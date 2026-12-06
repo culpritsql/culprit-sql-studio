@@ -10,10 +10,8 @@ pub struct ReaderWork {
     pub setup: Option<(u32, Option<culprit_read::ClientReadMetrics>)>,
 }
 
-pub struct SourceReadMetrics {
-    pub client: culprit_read::ClientReadMetrics,
-    pub session: Option<culprit_mssql_knowledge::resources::session_read::SourceSessionWork>,
-}
+pub type SourceReadMetrics =
+    culprit_mssql_knowledge::resources::session_read::qualification::CapturedRead<culprit_read::ClientReadMetrics>;
 
 pub(crate) fn requested(outcome: &ReadOutcome) -> ReadTaskOutcome {
     match outcome {

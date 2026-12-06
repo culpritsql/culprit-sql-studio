@@ -709,91 +709,116 @@ pub(super) fn open(
     match plan_collection(request)? {
         MssqlCollectionPlan::QueryHistory(selection) => {
             let reader = open_query_history(pool, selection, host, port)?;
-            Ok(Box::new(culprit_core::facts::mssql::QueryStoreSource::new(reader, |work| {
-                ReadWorkMetrics::from_mssql_session(work.client, work.session)
-            })))
+            Ok(Box::new(culprit_core::facts::mssql::QueryStoreSource::new(
+                reader,
+                culprit_core::facts::mssql::bind_reader_work,
+            )))
         }
         MssqlCollectionPlan::Cache(read, request) => {
-            let (binding, focus) =
-                culprit_core::facts::mssql::CacheBinding::admit(&request, read, |work: crate::SourceReadMetrics| {
-                    ReadWorkMetrics::from_mssql_session(work.client, work.session)
-                })?;
+            let (binding, focus) = culprit_core::facts::mssql::CacheBinding::admit(
+                &request,
+                read,
+                culprit_core::facts::mssql::bind_reader_work,
+            )?;
             let native = open_cache(pool, read, &request.budget, focus, None, host, port)?;
             Ok(Box::new(binding.bind(native, &request)?))
         }
         MssqlCollectionPlan::Catalog(read, request) => {
             let native = open_catalog(pool, read, &request.budget, host, port)?;
-            Ok(Box::new(culprit_core::facts::mssql::bind_catalog_capture(native, &request, read, |work| {
-                ReadWorkMetrics::from_mssql_session(work.client, work.session)
-            })?))
+            Ok(Box::new(culprit_core::facts::mssql::bind_catalog_capture(
+                native,
+                &request,
+                read,
+                culprit_core::facts::mssql::bind_reader_work,
+            )?))
         }
         MssqlCollectionPlan::Frozen(MssqlFrozenKind::BackupHistory, request) => {
             let native = backup_history::open(pool, &request.budget, host, port)?;
-            Ok(Box::new(culprit_core::facts::mssql::bind_backup_history_capture(native, &request, |work| {
-                ReadWorkMetrics::from_mssql_session(work.client, work.session)
-            })?))
+            Ok(Box::new(culprit_core::facts::mssql::bind_backup_history_capture(
+                native,
+                &request,
+                culprit_core::facts::mssql::bind_reader_work,
+            )?))
         }
         MssqlCollectionPlan::Frozen(MssqlFrozenKind::AgentJobs, request) => {
             culprit_core::facts::mssql::require_agent_selection(&request)?;
             let native = crate::jobs::open(pool, &request.subject, &request.budget, host, port)?;
-            Ok(Box::new(culprit_core::facts::mssql::bind_agent_capture(native, &request, |work| {
-                ReadWorkMetrics::from_mssql_session(work.client, work.session)
-            })?))
+            Ok(Box::new(culprit_core::facts::mssql::bind_agent_capture(
+                native,
+                &request,
+                culprit_core::facts::mssql::bind_reader_work,
+            )?))
         }
         MssqlCollectionPlan::Frozen(MssqlFrozenKind::PagePopulation, request) => {
             let population = culprit_core::facts::mssql::page_population_request(&request)?;
             let native = page_population::open(pool, population, &request.budget, host, port, None)?;
-            Ok(Box::new(culprit_core::facts::mssql::bind_page_population_capture(native, &request, |work| {
-                ReadWorkMetrics::from_mssql_session(work.client, work.session)
-            })?))
+            Ok(Box::new(culprit_core::facts::mssql::bind_page_population_capture(
+                native,
+                &request,
+                culprit_core::facts::mssql::bind_reader_work,
+            )?))
         }
         MssqlCollectionPlan::Frozen(MssqlFrozenKind::Cleanup, request) => {
             culprit_core::facts::mssql::require_cleanup_selection(&request)?;
             let reader = cleanup::open(pool, &request.budget, host, port, None)?;
-            Ok(Box::new(culprit_core::facts::mssql::bind_cleanup_capture(reader, &request, |work| {
-                ReadWorkMetrics::from_mssql_session(work.client, work.session)
-            })?))
+            Ok(Box::new(culprit_core::facts::mssql::bind_cleanup_capture(
+                reader,
+                &request,
+                culprit_core::facts::mssql::bind_reader_work,
+            )?))
         }
         MssqlCollectionPlan::Frozen(MssqlFrozenKind::TaskSpace, request) => {
             let scope = culprit_core::facts::mssql::task_space_request(&request)?;
             let native = task_space::open(pool, scope, &request.budget, host, port, None)?;
-            Ok(Box::new(culprit_core::facts::mssql::bind_task_space_capture(native, &request, |work| {
-                ReadWorkMetrics::from_mssql_session(work.client, work.session)
-            })?))
+            Ok(Box::new(culprit_core::facts::mssql::bind_task_space_capture(
+                native,
+                &request,
+                culprit_core::facts::mssql::bind_reader_work,
+            )?))
         }
         MssqlCollectionPlan::Frozen(MssqlFrozenKind::WorkerStarvation, request) => {
             let expected = culprit_core::facts::mssql::worker_request(&request)?;
             let reader = worker_starvation::open(pool, expected, &request.budget, host, port, None)?;
-            Ok(Box::new(culprit_core::facts::mssql::bind_worker_capture(reader, &request, |work| {
-                ReadWorkMetrics::from_mssql_session(work.client, work.session)
-            })?))
+            Ok(Box::new(culprit_core::facts::mssql::bind_worker_capture(
+                reader,
+                &request,
+                culprit_core::facts::mssql::bind_reader_work,
+            )?))
         }
         MssqlCollectionPlan::Frozen(MssqlFrozenKind::CompilerAdmission, request) => {
             let lookup = culprit_core::facts::mssql::compiler_request(&request)?;
             let reader = compiler_admission::open(pool, lookup, &request.budget, host, port, None)?;
-            Ok(Box::new(culprit_core::facts::mssql::bind_compiler_capture(reader, &request, |work| {
-                ReadWorkMetrics::from_mssql_session(work.client, work.session)
-            })?))
+            Ok(Box::new(culprit_core::facts::mssql::bind_compiler_capture(
+                reader,
+                &request,
+                culprit_core::facts::mssql::bind_reader_work,
+            )?))
         }
         MssqlCollectionPlan::Frozen(MssqlFrozenKind::RequestMemory, request) => {
             let lookup = culprit_core::facts::mssql::grant_request(&request)?;
             let reader = request_memory::open(pool, lookup, &request.budget, host, port, None)?;
-            Ok(Box::new(culprit_core::facts::mssql::bind_grant_capture(reader, &request, |work| {
-                ReadWorkMetrics::from_mssql_session(work.client, work.session)
-            })?))
+            Ok(Box::new(culprit_core::facts::mssql::bind_grant_capture(
+                reader,
+                &request,
+                culprit_core::facts::mssql::bind_reader_work,
+            )?))
         }
         MssqlCollectionPlan::Frozen(MssqlFrozenKind::Census, request) => {
             let native = activity::open(pool, &request.subject, &request.budget, host, port, None)?;
-            Ok(Box::new(culprit_core::facts::mssql::bind_census_capture(native, &request, |work| {
-                ReadWorkMetrics::from_mssql_session(work.client, work.session)
-            })?))
+            Ok(Box::new(culprit_core::facts::mssql::bind_census_capture(
+                native,
+                &request,
+                culprit_core::facts::mssql::bind_reader_work,
+            )?))
         }
         MssqlCollectionPlan::Frozen(MssqlFrozenKind::Blocking, request) => {
             let lookup = culprit_core::facts::mssql::blocking_request(&request)?;
             let native = blocking::open(pool, lookup, &request.budget, host, port, None)?;
-            Ok(Box::new(culprit_core::facts::mssql::bind_blocking_capture(native, &request, |work| {
-                ReadWorkMetrics::from_mssql_session(work.client, work.session)
-            })?))
+            Ok(Box::new(culprit_core::facts::mssql::bind_blocking_capture(
+                native,
+                &request,
+                culprit_core::facts::mssql::bind_reader_work,
+            )?))
         }
         MssqlCollectionPlan::Registered(read) => read.open(pool, host, port),
     }

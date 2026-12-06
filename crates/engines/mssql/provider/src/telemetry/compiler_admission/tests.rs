@@ -16,7 +16,7 @@ type CompilerSource = FrozenSource<BoundFrozenReader<CompilerRead, SourceReadMet
 fn from_reader(reader: ActivityReader<FakeRead>, request: &CollectionRequest) -> Result<CompilerSource> {
     let lookup = compiler_request(request)?;
     let native = Box::new(CompilerReader { reader, lookup, owner: None });
-    bind_compiler_capture(native, request, |work| ReadWorkMetrics::from_mssql_session(work.client, work.session))
+    bind_compiler_capture(native, request, culprit_core::facts::mssql::bind_reader_work)
 }
 
 fn request() -> CollectionRequest {

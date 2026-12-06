@@ -55,9 +55,11 @@ fn with_io<R: crate::read::NativeRead + 'static>(
     let mut request = request.clone();
     request.budget = bounded_budget(&request.budget);
     let native = Box::new(BackupHistoryReader::new(io, host, port, request.budget.max_snapshot_rows));
-    culprit_core::facts::mssql::bind_backup_history_capture(native, &request, |work| {
-        ReadWorkMetrics::from_mssql_session(work.client, work.session)
-    })
+    culprit_core::facts::mssql::bind_backup_history_capture(
+        native,
+        &request,
+        culprit_core::facts::mssql::bind_reader_work,
+    )
 }
 
 #[cfg(test)]

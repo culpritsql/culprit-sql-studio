@@ -60,9 +60,7 @@ pub(super) fn for_profile(
     culprit_core::facts::mssql::require_census_selection(request)?;
     let profile = culprit_core::facts::mssql::activity_read_approval(request, admission, crate::verify_builtin_safety)?;
     let reader = open(pool, &request.subject, &request.budget, host, port, Some(profile))?;
-    culprit_core::facts::mssql::bind_census_capture(reader, request, |work| {
-        ReadWorkMetrics::from_mssql_session(work.client, work.session)
-    })
+    culprit_core::facts::mssql::bind_census_capture(reader, request, culprit_core::facts::mssql::bind_reader_work)
 }
 
 #[cfg(test)]
@@ -70,9 +68,11 @@ fn bind<R: crate::read::NativeRead + 'static>(
     reader: CensusReader<R>,
     request: &CollectionRequest,
 ) -> Result<ActivitySource> {
-    culprit_core::facts::mssql::bind_census_capture(Box::new(reader), request, |work| {
-        ReadWorkMetrics::from_mssql_session(work.client, work.session)
-    })
+    culprit_core::facts::mssql::bind_census_capture(
+        Box::new(reader),
+        request,
+        culprit_core::facts::mssql::bind_reader_work,
+    )
 }
 
 #[cfg(test)]

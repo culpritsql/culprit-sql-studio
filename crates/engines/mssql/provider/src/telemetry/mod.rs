@@ -115,9 +115,11 @@ pub(crate) fn profile_source(
             let approval =
                 culprit_core::facts::mssql::activity_read_approval(request, profile, crate::verify_builtin_safety)?;
             let native = cleanup::open(pool, &request.budget, host, port, Some(approval))?;
-            Ok(Box::new(culprit_core::facts::mssql::bind_cleanup_capture(native, request, |work| {
-                culprit_core::telemetry::ReadWorkMetrics::from_mssql_session(work.client, work.session)
-            })?))
+            Ok(Box::new(culprit_core::facts::mssql::bind_cleanup_capture(
+                native,
+                request,
+                culprit_core::facts::mssql::bind_reader_work,
+            )?))
         }
         _ => Err(culprit_model::Error::new(
             culprit_model::ErrorCode::Unsupported,
@@ -159,9 +161,11 @@ pub(crate) fn safety_source(
             let guard = SourceProfileGuard::new(request, profile)?;
             let lookup = culprit_core::facts::mssql::grant_request(request)?;
             let reader = request_memory::open(pool, lookup, &request.budget, host, port, Some(guard.native_guard()))?;
-            let inner = culprit_core::facts::mssql::bind_grant_capture(reader, request, |work| {
-                culprit_core::telemetry::ReadWorkMetrics::from_mssql_session(work.client, work.session)
-            })?;
+            let inner = culprit_core::facts::mssql::bind_grant_capture(
+                reader,
+                request,
+                culprit_core::facts::mssql::bind_reader_work,
+            )?;
             Ok(Box::new(GuardedTelemetrySource::new(inner, guard)))
         }
         RecipeSelector::Focused(
@@ -230,9 +234,11 @@ pub(crate) fn safety_source(
             let scope = culprit_core::facts::mssql::task_space_request(request)?;
             let guard = SourceProfileGuard::new(request, profile)?;
             let native = task_space::open(pool, scope, &request.budget, host, port, Some(guard.native_guard()))?;
-            let inner = culprit_core::facts::mssql::bind_task_space_capture(native, request, |work| {
-                ReadWorkMetrics::from_mssql_session(work.client, work.session)
-            })?;
+            let inner = culprit_core::facts::mssql::bind_task_space_capture(
+                native,
+                request,
+                culprit_core::facts::mssql::bind_reader_work,
+            )?;
             Ok(Box::new(GuardedTelemetrySource::new(inner, guard)))
         }
         RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Mssql(
@@ -290,7 +296,7 @@ pub(crate) fn recipes() -> Vec<culprit_core::telemetry::RecipeDescriptor> {
 
 mod query_history;
 use crate::{conn::Pool, read::ReadSession as Session};
-use culprit_core::telemetry::{CollectionRequest, ReadWorkMetrics, TelemetrySource};
+use culprit_core::telemetry::{CollectionRequest, TelemetrySource};
 use culprit_model::Result;
 use culprit_protocol::CollectionStop;
 pub use query_history::HistorySelection;
