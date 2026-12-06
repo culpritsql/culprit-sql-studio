@@ -149,7 +149,7 @@ async fn windowed_rows<R: NativeRead>(
     Ok(rows)
 }
 fn samples(rows: Vec<Rec>, after: Option<&str>) -> ReadResult<Vec<Sample>> {
-    let samples = rows.iter().map(Sample::decode).collect::<Result<Vec<_>>>()?;
+    let samples = rows.iter().map(|row| Sample::decode(row)).collect::<Result<Vec<_>>>()?;
     let mut before = after;
     for sample in &samples {
         if before.is_some_and(|before| before >= sample.at.as_str()) {
