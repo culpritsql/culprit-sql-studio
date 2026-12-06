@@ -1,5 +1,8 @@
 //! sys.dm_exec_plan_attributes flags describe compiled context; they are not @@OPTIONS or compilation counters.
-use super::{MssqlCacheEntryMemory, format, same_cache_keys_except, same_native_range, same_native_statement, t};
+use super::{
+    CacheEntryStatement, MssqlCacheEntryMemory, format, same_cache_keys_except, same_native_range,
+    same_native_statement, t,
+};
 
 // Only the documented boolean SET flags may become ON/OFF advice. Parallel, internal, parameterization,
 // date and language flags keep their native values without acquiring session-setting semantics.
@@ -21,13 +24,13 @@ struct ChangedOption {
     left_enabled: bool,
 }
 
-pub(super) struct Difference<'a> {
+pub struct Difference<'a> {
     left: &'a MssqlCacheEntryMemory,
     right: &'a MssqlCacheEntryMemory,
     options: Vec<ChangedOption>,
 }
 
-pub(super) fn select<'a>(left: &'a MssqlCacheEntryMemory, right: &'a MssqlCacheEntryMemory) -> Option<Difference<'a>> {
+pub fn select<'a>(left: &'a MssqlCacheEntryMemory, right: &'a MssqlCacheEntryMemory) -> Option<Difference<'a>> {
     if !same_native_statement(left, right)
         || !same_original_statement(left, right)
         || left.cache_object_type != "Compiled Plan"
@@ -62,7 +65,7 @@ pub(super) fn same_original_selection(left: &MssqlCacheEntryMemory, right: &Mssq
 }
 
 fn original_matches(
-    statement: &super::CacheEntryStatement,
+    statement: &CacheEntryStatement,
     left: &MssqlCacheEntryMemory,
     right: &MssqlCacheEntryMemory,
 ) -> bool {
@@ -87,7 +90,7 @@ fn mask(entry: &MssqlCacheEntryMemory) -> Option<u32> {
 }
 
 impl Difference<'_> {
-    pub(super) fn render(&self) -> (String, String) {
+    pub fn render(&self) -> (String, String) {
         let options = self
             .options
             .iter()

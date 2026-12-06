@@ -1,27 +1,28 @@
 //! Compare complete supplied selections. A newly observed context is not a cache creation or a harmful variant.
-use super::{
-    CacheEntryContextDifference, CacheEntryMemoryReport, Entry, Metric, MssqlCacheEntryMemory, NativeReadContext,
-    Result, SourceOutcome, SourceState, canonical_time, entry_words, explain, format, invalid, key, known_keys,
-    same_cache_keys_except, same_native_statement, set_options, t, validate,
-};
-use crate::{CacheEntryPopulationComparison, CacheEntryRetainedChange};
 use culprit_model::locate_error;
 
-pub struct CacheEntryMemoryEvidence<'a> {
+use super::{
+    CacheEntryContextDifference, CacheEntryMemoryReport, CacheEntryMemoryRow, CacheEntryPopulationComparison,
+    CacheEntryRetainedChange, Entry, Metric, MssqlCacheEntryMemory, NativeReadContext, Result, SourceOutcome,
+    SourceState, canonical_time, entry_words, explain, format, invalid, key, known_keys, same_cache_keys_except,
+    same_native_statement, set_options, t, validate,
+};
+
+pub struct CacheEntryMemoryInput<'a> {
     pub context: &'a NativeReadContext,
-    pub observations: &'a [&'a crate::Observation],
+    pub rows: &'a [CacheEntryMemoryRow<'a>],
     pub source: Option<&'a SourceOutcome>,
     /// Archive completeness is independent of the native source's intentionally selected population.
     pub read_complete: bool,
 }
 
 pub fn compare(
-    previous: CacheEntryMemoryEvidence<'_>,
-    current: CacheEntryMemoryEvidence<'_>,
+    previous: CacheEntryMemoryInput<'_>,
+    current: CacheEntryMemoryInput<'_>,
 ) -> Result<CacheEntryMemoryReport> {
-    let before = validate(previous.context, previous.observations, previous.source)?;
-    let after = validate(current.context, current.observations, current.source)?;
-    let mut report = explain(current.context, current.observations, current.source)?;
+    let before = validate(previous.context, previous.rows, previous.source)?;
+    let after = validate(current.context, current.rows, current.source)?;
+    let mut report = explain(current.context, current.rows, current.source)?;
     if let Some(reason) = refusal(&previous, &current) {
         report.limitations.push(reason.words());
         return Ok(report);
@@ -78,7 +79,7 @@ impl Refusal {
     }
 }
 
-fn refusal(previous: &CacheEntryMemoryEvidence<'_>, current: &CacheEntryMemoryEvidence<'_>) -> Option<Refusal> {
+fn refusal(previous: &CacheEntryMemoryInput<'_>, current: &CacheEntryMemoryInput<'_>) -> Option<Refusal> {
     if !previous.read_complete || !current.read_complete {
         return Some(Refusal::Incomplete);
     }
@@ -172,7 +173,7 @@ fn additional_contexts(
 ) -> Vec<CacheEntryContextDifference> {
     after
         .iter()
-        .filter_map(|(current_ref, current)| {
+        .filter_map(|(current_key, current)| {
             if before.iter().any(|(_, previous)| {
                 same_incarnation(previous, current)
                     || same_native_statement(previous, current)
@@ -190,8 +191,8 @@ fn additional_contexts(
             })?;
             let (explanation, investigation) = difference.render();
             Some(CacheEntryContextDifference {
-                left_observation_key: anchor.0.key.clone(),
-                right_observation_key: current_ref.key.clone(),
+                left_observation_key: anchor.0.to_owned(),
+                right_observation_key: (*current_key).to_owned(),
                 attributes: vec!["set_options".into()],
                 explanation: format!("{} {}", t!("view.cache_entry_memory.comparison.additional"), explanation),
                 investigation,
@@ -203,8 +204,8 @@ fn additional_contexts(
 fn render_retained(entry: Retained<'_>) -> CacheEntryRetainedChange {
     let Retained { before, after, before_bytes, after_bytes, lookup_delta } = entry;
     CacheEntryRetainedChange {
-        baseline_observation_key: before.0.key.clone(),
-        observation_key: after.0.key.clone(),
+        baseline_observation_key: before.0.to_owned(),
+        observation_key: after.0.to_owned(),
         metrics: vec![
             Metric::said_text(
                 key!("view.cache_entry_memory.comparison.metric.byte_change"),
