@@ -1,5 +1,5 @@
 use super::*;
-use culprit_model::ErrorCode;
+use culprit_model::{ErrorCode, NativeQueryIdentity};
 use culprit_protocol::CollectionStop;
 use std::collections::{BTreeMap, VecDeque};
 

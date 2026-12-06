@@ -11,8 +11,6 @@ use culprit_postgres_knowledge::{
     scan::pressure::{self as knowledge, ScanPressure as Pressure},
 };
 
-pub use culprit_postgres_knowledge::scan::pressure::statements_io_column;
-
 /// The pressure counters, each source read through `Coverage::read` (`crate::sources`).
 pub async fn collect(
     client: &mut impl QueryRead,
