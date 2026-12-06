@@ -1066,7 +1066,12 @@ async fn hub_13_sql_tables_169_fields_and_hub_postgres_boundaries_are_verified()
             );
         }
         let pg_recipes: BTreeSet<String> =
-            culprit_postgres_provider::telemetry_recipes().into_iter().map(|r| r.id).collect();
+            culprit_workspace::registry::registration(culprit_core::engine_ids::POSTGRES)
+                .unwrap()
+                .telemetry_recipes()
+                .iter()
+                .map(|r| r.id.clone())
+                .collect();
         for required_recipe in [
             "postgres.activity",
             "postgres.statement-counters",

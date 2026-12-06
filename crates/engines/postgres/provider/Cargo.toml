@@ -21,7 +21,6 @@ culprit-postgres-knowledge = { path = "../knowledge" }
 culprit-postgres-portable = { path = "../portable", default-features = false, features = ["native-profile", "plan-codecs"] }
 culprit-pgwire.workspace = true
 culprit-pgwire-host.workspace = true
-culprit-core.workspace = true
 culprit-protocol.workspace = true
 culprit-read.workspace = true
 async-trait.workspace = true

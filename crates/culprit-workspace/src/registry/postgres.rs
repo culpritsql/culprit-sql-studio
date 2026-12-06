@@ -1,16 +1,26 @@
 //! Bind settled Postgres operations and owner-native plans at provider registration.
+#[cfg(test)]
+impl PostgresBinding {
+    pub(crate) fn new(spec: &culprit_core::ConnectionSpec) -> Result<Self> {
+        PostgresProvider::new(spec).map(Self)
+    }
+}
 use culprit_core::{
     ExplainMode, LiveState, Plan, Provider, Result, ResultSet, ServerInfo, SessionAction, SessionActionOutcome,
     SessionActionTarget, SnapshotAcquisition, SnapshotOptions, facts::postgres::bind_plan,
 };
 use culprit_postgres_provider::{PostgresProvider, component_version};
 
-pub(super) struct PostgresBinding(pub(super) PostgresProvider);
+pub(crate) struct PostgresBinding(pub(super) PostgresProvider);
 
+mod builtin_safety;
+pub(crate) mod recipes;
+mod telemetry;
+pub(crate) use builtin_safety::verify as verify_builtin_safety;
 #[async_trait::async_trait]
 impl Provider for PostgresBinding {
     fn as_telemetry(&self) -> Option<&dyn culprit_core::TelemetryProvider> {
-        Some(&self.0)
+        Some(self)
     }
 
     fn source_shutdown(&self) -> culprit_core::telemetry::SourceShutdown {
@@ -122,3 +132,40 @@ impl Provider for PostgresBinding {
         self.0.execute(sql, limit).await
     }
 }
+#[async_trait::async_trait]
+impl culprit_core::TelemetryProvider for PostgresBinding {
+    fn telemetry_source_for_safety(
+        &self,
+        request: &culprit_core::telemetry::CollectionRequest,
+        profile: &culprit_core::telemetry::SourceProfileAdmission,
+    ) -> Result<Box<dyn culprit_core::telemetry::TelemetrySource>> {
+        let policy =
+            profile.builtin_policy().ok_or_else(|| culprit_core::telemetry::CollectionStop::SourceChanged.error())?;
+        if !builtin_safety::verify(policy)? {
+            return Err(culprit_core::telemetry::CollectionStop::SourceChanged.error());
+        }
+        telemetry::safety_source(&self.0, request, profile)
+    }
+    fn telemetry_source_for_profile(
+        &self,
+        request: &culprit_core::telemetry::CollectionRequest,
+        profile: &culprit_core::telemetry::SourceProfileAdmission,
+    ) -> Result<Box<dyn culprit_core::telemetry::TelemetrySource>> {
+        recipes::profile_source(&self.0, request, profile)
+    }
+    fn telemetry_source(
+        &self,
+        request: &culprit_core::telemetry::CollectionRequest,
+    ) -> Result<Box<dyn culprit_core::telemetry::TelemetrySource>> {
+        recipes::open(&self.0, request)
+    }
+    async fn telemetry_resources(
+        &self,
+        request: &culprit_core::telemetry::ResourceDiscoveryRequest,
+    ) -> Result<Vec<culprit_core::telemetry::CollectionResource>> {
+        telemetry::resources(&self.0, request).await
+    }
+}
+
+#[cfg(test)]
+mod fixtures;

@@ -1,8 +1,13 @@
 //! The existing owned native reader exposes streaming to the shared snapshot pager; no extra connection owner.
-use super::*;
+use crate::{
+    read::{NativeRead, ReadSession},
+    rows::Row,
+};
+use culprit_model::Result;
+use culprit_read::ReadBatch;
 
 #[async_trait::async_trait]
-pub(super) trait SnapshotIo: NativeRead {
+pub trait SnapshotIo: NativeRead {
     async fn begin_stream(
         &mut self,
         sql: &str,

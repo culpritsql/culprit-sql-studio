@@ -4,9 +4,9 @@ use crate::{
     native,
     read::{NativeRead, ReadSession},
 };
-use culprit_core::read_adapter::{BoundFrozenReader, FrozenSource, bind_postgres_jobs};
-use culprit_core::{Result, telemetry::*};
+use culprit_model::Result;
 use culprit_postgres_knowledge::timescale::jobs::acquisition::{JobRead, SettledJobs};
+use culprit_protocol::{CollectionBudget, SourceShutdown};
 use culprit_read::{ClientReadMetrics, NativeFrozenCapture};
 
 mod freshness;
@@ -32,7 +32,7 @@ async fn collect_from<R: NativeRead>(
     SettledJobs { original: result, shutdown: reader.close().await, byte_limit: budget.total_bytes as usize }
 }
 
-struct Reader<R = ReadSession> {
+pub struct JobReader<R = ReadSession> {
     io: R,
     host: String,
     port: u16,
@@ -40,30 +40,20 @@ struct Reader<R = ReadSession> {
     observed: bool,
     freshness: FreshnessObjectives,
 }
-pub(crate) fn source(
-    connector: Connector,
-    request: &CollectionRequest,
-    freshness: FreshnessObjectives,
-) -> Result<Box<dyn TelemetrySource>> {
-    request.validate()?;
-    request.subject.require_database()?;
-    if request.selection != CollectionSelection::plain_snapshot(SnapshotDataset::Jobs) {
-        return Err(native::invalid());
+impl JobReader {
+    pub(crate) fn new(connector: Connector, budget: CollectionBudget, freshness: FreshnessObjectives) -> Self {
+        Self {
+            host: connector.host.clone(),
+            port: connector.port,
+            io: ReadSession::new(connector, budget.clone()),
+            budget,
+            observed: false,
+            freshness,
+        }
     }
-    let mut request = request.clone();
-    request.budget = native::jobs::bounded_budget(&request.budget);
-    let reader = Reader {
-        host: connector.host.clone(),
-        port: connector.port,
-        io: ReadSession::new(connector, request.budget.clone()),
-        budget: request.budget.clone(),
-        observed: false,
-        freshness,
-    };
-    Ok(Box::new(FrozenSource::new(BoundFrozenReader::new(Box::new(reader), bind_postgres_jobs, Into::into), &request)?))
 }
 #[async_trait::async_trait]
-impl<R: NativeRead> NativeFrozenCapture for Reader<R> {
+impl<R: NativeRead> NativeFrozenCapture for JobReader<R> {
     type Frame = JobRead;
     type Work = ClientReadMetrics;
     async fn observe(&mut self) -> Result<JobRead> {

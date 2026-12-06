@@ -217,7 +217,7 @@ fn catalog(meta: &Metadata) -> Result<&StatementCatalog> {
 // PG18 extension 1.12's native function contract, including fields not interpreted by this decoder.
 // Old/partial extension installs never inherit a native work bound from a server version or outer LIMIT.
 // https://github.com/postgres/postgres/blob/REL_18_STABLE/contrib/pg_stat_statements/pg_stat_statements--1.11--1.12.sql
-pub(crate) const GUARDED_COLUMNS: &[&str] = &[
+pub const GUARDED_COLUMNS: &[&str] = &[
     "userid",
     "dbid",
     "toplevel",

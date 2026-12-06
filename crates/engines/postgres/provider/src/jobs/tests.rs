@@ -1,12 +1,16 @@
 use super::*;
 use crate::native::jobs::{bounded_budget, test_support};
+use culprit_core::{
+    read_adapter::{BoundFrozenReader, FrozenSource, bind_postgres_jobs},
+    telemetry::*,
+};
 fn frozen(io: crate::progress::test_support::Reader) -> Box<dyn TelemetrySource> {
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
         selection: CollectionSelection::plain_snapshot(SnapshotDataset::Jobs),
         budget: bounded_budget(&CollectionBudget::default()),
     };
-    let reader = Reader {
+    let reader = JobReader {
         io,
         host: "fixture.invalid".into(),
         port: 9,

@@ -640,12 +640,12 @@ fn builtin_pg_workspace(root: &Path) -> (CollectorConfig, Workspace, Arc<AtomicU
             panic!("metadata-only enrollment cannot open a provider")
         }),
         ProviderConstructionPolicy::DeferredNativeWork,
-        culprit_postgres_provider::telemetry_recipes(),
+        crate::registry::postgres::recipes::declarations(),
     )
     .unwrap()
     .with_builtin_safety(
         culprit_postgres_provider::component_version(),
-        Arc::new(culprit_postgres_provider::verify_builtin_safety),
+        Arc::new(crate::registry::postgres::verify_builtin_safety),
     )
     .unwrap()
     .with_profile_source(
@@ -877,16 +877,16 @@ fn standard_builtin_pg_profile_selectors_enroll_activity_settings_and_text_disab
             panic!("metadata-only enrollment cannot open a provider")
         }),
         ProviderConstructionPolicy::DeferredNativeWork,
-        culprit_postgres_provider::telemetry_recipes(),
+        crate::registry::postgres::recipes::declarations(),
     )
     .unwrap()
     .with_builtin_safety(
         culprit_postgres_provider::component_version(),
-        Arc::new(culprit_postgres_provider::verify_builtin_safety),
+        Arc::new(crate::registry::postgres::verify_builtin_safety),
     )
     .unwrap()
     .with_profile_source(
-        culprit_postgres_provider::telemetry_profile_selectors(),
+        crate::registry::postgres::recipes::profile_selectors(),
         Arc::new(|provider, request, profile| provider.telemetry()?.telemetry_source_for_profile(request, profile)),
     )
     .unwrap();

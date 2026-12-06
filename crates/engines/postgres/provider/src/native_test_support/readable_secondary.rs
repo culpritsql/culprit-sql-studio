@@ -5,9 +5,13 @@ use crate::{
     read::{NativeRead, QueryRead, ReadSession},
     rows::quote_ident,
 };
-use culprit_core::TelemetryProvider;
-use culprit_core::engine_ids;
-use culprit_core::{ConnectionSpec, telemetry::*};
+use culprit_model::{NativeActivityIdentity, plan::digest};
+use culprit_postgres_knowledge::secondary_recovery::RecoveryEndpoint;
+use culprit_protocol::{
+    CollectionBudget, CollectionStop, SourceShutdown, collector_fleet::ActivityPolicy, connection::ConnectionSpec,
+    request_work::RequestOrigin,
+};
+use culprit_read::ClientReadMetrics;
 use culprit_read::cancellation::CollectionCancellation;
 use futures_util::{FutureExt, future::LocalBoxFuture};
 use std::{panic::AssertUnwindSafe, time::Duration};
@@ -73,7 +77,7 @@ impl ReadableSecondaryFixture {
     }
     async fn open(receipt_case: &'static str) -> Self {
         let roster = crate::native_roster();
-        let engine = roster.require(&engine_ids::POSTGRES).unwrap();
+        let engine = roster.require(&culprit_postgres_knowledge::ID).unwrap();
         assert_eq!(std::env::var("CULPRIT_PG_RECOVERY_FIXTURE").as_deref(), Ok("owned-physical-standby"));
         let nonce = std::env::var("CULPRIT_PG_REPLICATION_NONCE").unwrap();
         assert_eq!(nonce, super::owner());
@@ -81,7 +85,7 @@ impl ReadableSecondaryFixture {
             let port = std::env::var(variable).unwrap().parse::<u16>().unwrap();
             assert!(port >= 1024 && port != 5432);
             ConnectionSpec {
-                engine: Some(engine_ids::POSTGRES),
+                engine: Some(culprit_postgres_knowledge::ID),
                 host: "127.0.0.1".into(),
                 port: Some(port),
                 database: Some(DATABASE.into()),
@@ -145,19 +149,19 @@ impl ReadableSecondaryFixture {
             recovery_conflict_confirmed: false,
         }
     }
-    pub async fn verify_native_reader_retirement(&self) -> (ReadWorkMetrics, ReadWorkMetrics) {
+    pub async fn verify_native_reader_retirement(&self) -> (ClientReadMetrics, ClientReadMetrics) {
         let roster = crate::native_roster();
-        let engine = roster.require(&engine_ids::POSTGRES).unwrap();
+        let engine = roster.require(&culprit_postgres_knowledge::ID).unwrap();
         case::require_active(&self.cancellation).unwrap();
         let connector = crate::wire::connector(&self.specification, engine).unwrap();
         let timeout = Box::pin(crate::read::native_acceptance::timeout_confirmed(&connector)).await;
         case::require_active(&self.cancellation).unwrap();
         let cancellation = Box::pin(crate::read::native_acceptance::dropped_caller_confirmed(&connector)).await;
-        (timeout.into(), cancellation.into())
+        (timeout, cancellation)
     }
     pub async fn prepare(&mut self) {
         let roster = crate::native_roster();
-        let engine = roster.require(&engine_ids::POSTGRES).unwrap();
+        let engine = roster.require(&culprit_postgres_knowledge::ID).unwrap();
         self.primary.execute("SET statement_timeout='1s';SET lock_timeout='1s'").await.unwrap();
         self.schema_created = true;
         self.primary
@@ -285,10 +289,10 @@ impl ReadableSecondaryFixture {
     /// This is not a canonical capture, episode answer, or permission to call an ended reader a culprit.
     pub async fn recovery_endpoint(
         &self,
-        original: &ActivityRequestFocus,
-    ) -> (Box<PostgresRecoveryEndpoint>, ReadWorkMetrics, u32) {
+        original: RequestOrigin<'_>,
+    ) -> (Box<RecoveryEndpoint>, ClientReadMetrics, u32) {
         let roster = crate::native_roster();
-        let engine = roster.require(&engine_ids::POSTGRES).unwrap();
+        let engine = roster.require(&culprit_postgres_knowledge::ID).unwrap();
         case::require_active(&self.cancellation).unwrap();
         let connector = crate::wire::connector(&self.specification, engine).unwrap();
         let mut io = ReadSession::new(
@@ -317,7 +321,7 @@ impl ReadableSecondaryFixture {
             let point = Box::pin(native::readable_secondary_recovery::read(
                 &mut EndpointReceipt { reader: &mut held, receipt_case: self.receipt_case },
                 &meta,
-                &original.original.key,
+                original.actor,
             ))
             .await?;
             let final_context = Box::pin(native::local_context::complete(
@@ -328,39 +332,19 @@ impl ReadableSecondaryFixture {
                 Some(&owner),
             ))
             .await?;
-            if !final_context.full_visibility
-                || !focused_request_original_scope_matches(original, &final_context.context)
-            {
+            if !final_context.full_visibility || !original.matches_scope(&final_context.context) {
                 return Err(CollectionStop::SourceChanged.error());
             }
-            Ok::<_, culprit_core::Error>(point)
+            Ok::<_, culprit_model::Error>(point)
         }
         .await;
         assert_eq!(io.close().await, SourceShutdown::Quiescent);
-        let metrics = culprit_core::telemetry::ReadWorkMetrics::from(io.metrics().unwrap());
+        let metrics = io.metrics().unwrap();
         let queries = io.queries();
         assert_eq!(queries, 6);
         assert!(!metrics.has_unconfirmed_work());
         assert_eq!((metrics.active_tasks, metrics.untracked_tasks), (0, 0));
         (result.unwrap(), metrics, queries)
-    }
-    pub async fn short_caller_source(&self, request: &CollectionRequest) -> ReadWorkMetrics {
-        case::require_active(&self.cancellation).unwrap();
-        let mut strict = request.clone();
-        strict.budget.max_queries = 8;
-        let provider = crate::PostgresProvider::new(&self.specification).unwrap();
-        let mut source = provider.telemetry_source(&strict).unwrap();
-        let error = source.describe().await.unwrap_err();
-        assert_eq!(CollectionStop::from_error(&error), CollectionStop::QueryLimit);
-        let queries = source.query_count();
-        assert_eq!(queries, 8, "setup is inside the caller's ceiling; final native proof cannot be skipped");
-        assert!(source.finish().await.is_err());
-        assert_eq!(source.query_count(), queries);
-        assert_eq!(source.close().await, SourceShutdown::Quiescent);
-        assert_eq!(provider.source_shutdown(), SourceShutdown::Quiescent);
-        let metrics = source.read_metrics().unwrap();
-        assert!(metrics.is_valid() && !metrics.has_unconfirmed_work());
-        metrics
     }
     /// Explicit short-probe shutdown is separate from the real replay-conflict acceptance path.
     pub async fn cancel_reader(&mut self) -> u32 {
@@ -383,45 +367,6 @@ impl ReadableSecondaryFixture {
             assert!(tokio::time::Instant::now() < until, "the exact owned backend must retire");
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
-    }
-    pub async fn ended_source(
-        &self,
-        request: &CollectionRequest,
-    ) -> (PostgresReadableSecondaryRecoveryPoint, ReadWorkMetrics, u32) {
-        case::require_active(&self.cancellation).unwrap();
-        let provider = crate::PostgresProvider::new(&self.specification).unwrap();
-        let mut source = provider.telemetry_source(request).unwrap();
-        let result = async {
-            let description = source.describe().await?;
-            let CollectionRead::Page { records, next_cursor: None } =
-                source.read_page(TelemetryStream::OperationalSamples, None).await?
-            else {
-                return Err(CollectionStop::InvalidPage.error());
-            };
-            let [
-                TelemetryRecord::Operational(culprit_core::Observation {
-                    body:
-                        culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
-                            culprit_core::facts::PostgresFact::ReadableSecondaryRecovery(point),
-                        )),
-                    ..
-                }),
-            ] = records.as_slice()
-            else {
-                return Err(CollectionStop::InvalidPage.error());
-            };
-            assert!(culprit_core::telemetry::postgres_recovery_fits_source(point, &description));
-            assert_eq!(source.finish().await?, SourceCompletion::Verified);
-            Ok::<_, culprit_core::Error>(point.as_ref().clone())
-        }
-        .await;
-        assert_eq!(source.close().await, SourceShutdown::Quiescent);
-        assert_eq!(provider.source_shutdown(), SourceShutdown::Quiescent);
-        let queries = source.query_count();
-        let metrics = source.read_metrics().unwrap();
-        assert!(!metrics.has_unconfirmed_work());
-        assert_eq!(queries, 6);
-        (result.unwrap(), metrics, queries)
     }
     async fn cleanup(&mut self) -> bool {
         let mut settled = true;
@@ -455,7 +400,7 @@ impl<R: QueryRead> QueryRead for EndpointReceipt<'_, R> {
     fn connection_generation(&self) -> Option<u64> {
         self.reader.connection_generation()
     }
-    async fn query(&mut self, sql: &str, limit: usize) -> culprit_core::Result<Vec<crate::rows::Row>> {
+    async fn query(&mut self, sql: &str, limit: usize) -> culprit_model::Result<Vec<crate::rows::Row>> {
         let rows = self.reader.query(sql, limit).await?;
         let values = rows
             .iter()

@@ -14,23 +14,21 @@
 //!    `PostgresSlruChange::Observed` on `multixact_offset` / `multixact_member` with `view.transaction_metadata.multixact.{mechanism,action}`
 //!    and zero culprits, then resolves cleanly after actor retirement (`records == 0`).
 use super::*;
+use crate::registry::postgres::PostgresBinding;
 use culprit_collector_host::{
     analytical::test_support::native_capture::{Captured, OwnedCaptures},
     capture::SourceFactory,
 };
-use culprit_core::TelemetryProvider;
 use culprit_core::evidence::EvidenceCapture;
 use culprit_core::telemetry::PostgresQuestion;
-use culprit_postgres_provider::{
-    PostgresProvider,
-    native_test_support::{
-        self as owned, MULTIXACT_ROWS, TXMETA_OVERFLOW_APP, TXMETA_RETAINER_APP, TransactionMetadataInterventionFixture,
-    },
+use culprit_core::{Provider as _, TelemetryProvider};
+use culprit_postgres_provider::native_test_support::{
+    self as owned, MULTIXACT_ROWS, TXMETA_OVERFLOW_APP, TXMETA_RETAINER_APP, TransactionMetadataInterventionFixture,
 };
 use culprit_read::cancellation::CollectionCancellation;
 use serde_json::json;
 
-struct Factory(PostgresProvider);
+struct Factory(PostgresBinding);
 #[async_trait::async_trait]
 impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for Factory {
     fn capture_admission(
@@ -381,7 +379,7 @@ async fn capture_activity(
 ) -> Box<Captured> {
     let cap = Box::new(
         Box::pin(captures.capture("owned-pg18-txmeta", request, cancellation, move |_| {
-            Factory(PostgresProvider::new(spec).unwrap())
+            Factory(PostgresBinding::new(spec).unwrap())
         }))
         .await
         .unwrap(),
@@ -398,7 +396,7 @@ async fn read_transaction_metadata_source(
     focus: &SourceReadFocus,
     execution: &SourceReadExecutionScope,
 ) -> (CollectionDescription, Vec<TelemetryRecord>, u32) {
-    let provider = PostgresProvider::new(spec).unwrap();
+    let provider = PostgresBinding::new(spec).unwrap();
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
         selection: CollectionSelection::SourceRead {

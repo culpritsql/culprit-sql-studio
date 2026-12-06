@@ -15,7 +15,7 @@ use culprit_postgres_knowledge::family::catalog::{
     self as family_catalog, DefinitionKind, DefinitionRead, DefinitionText,
 };
 
-pub(crate) async fn tables(client: &mut impl QueryRead, version_num: u32) -> Result<Vec<TableStat>> {
+pub async fn tables(client: &mut impl QueryRead, version_num: u32) -> Result<Vec<TableStat>> {
     use culprit_postgres_knowledge::catalog_scan::{SizeRead, table_query};
     let rows = match query(client, &table_query(version_num, SizeRead::Physical, None)).await {
         Ok(rows) => rows,
@@ -30,7 +30,7 @@ pub(crate) async fn tables(client: &mut impl QueryRead, version_num: u32) -> Res
         .collect()
 }
 
-pub(crate) async fn indexes(client: &mut impl QueryRead, probe: &Probe) -> Result<Vec<IndexStat>> {
+pub async fn indexes(client: &mut impl QueryRead, probe: &Probe) -> Result<Vec<IndexStat>> {
     let sql = culprit_postgres_knowledge::catalog_scan::index_query(
         probe.version_num,
         probe.timescale_version.is_some(),
@@ -57,7 +57,7 @@ pub(crate) async fn indexes(client: &mut impl QueryRead, probe: &Probe) -> Resul
     Ok(indexes)
 }
 
-pub(crate) async fn columns(client: &mut impl QueryRead, version: u32) -> Result<Vec<ColumnInfo>> {
+pub async fn columns(client: &mut impl QueryRead, version: u32) -> Result<Vec<ColumnInfo>> {
     DefinitionRead::new(DefinitionKind::Columns, version, DefinitionText::Observed, 100_001)
         .acquire(|sql, limit| async move { client.query(&sql, limit).await })
         .await?
@@ -66,7 +66,7 @@ pub(crate) async fn columns(client: &mut impl QueryRead, version: u32) -> Result
         .collect()
 }
 
-pub(crate) async fn foreign_keys(client: &mut impl QueryRead) -> Result<Vec<ForeignKey>> {
+pub async fn foreign_keys(client: &mut impl QueryRead) -> Result<Vec<ForeignKey>> {
     DefinitionRead::new(DefinitionKind::ForeignKeys, 110_000, DefinitionText::Withheld, 100_001)
         .acquire(|sql, limit| async move { client.query(&sql, limit).await })
         .await?

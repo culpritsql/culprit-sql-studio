@@ -5,7 +5,7 @@
 use super::*;
 use culprit_model::{NativeIdentity, SharedResourceIdentity, SharedResourceKind, time::canonical_time};
 
-pub(crate) struct Instance {
+pub struct Instance {
     pub identity: SharedResourceIdentity,
     pub observed_at: String,
 }

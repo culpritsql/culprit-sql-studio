@@ -1,4 +1,5 @@
 //! A generation-bound PostgreSQL cache and retainer read for one selected request.
+
 use crate::{
     native::{
         self, activity as native_activity,
@@ -22,7 +23,7 @@ const MAX_SQL_POOL: usize = 64 * 1024;
 #[cfg(test)]
 mod tests;
 
-pub(crate) struct TransactionSelection<'a> {
+pub struct TransactionSelection<'a> {
     pub execution: &'a LocalResourceReadScope,
     pub key: &'a ActivityKey,
     pub statement: &'a NativeIdentity,
@@ -63,7 +64,7 @@ fn current(
         .map(|row| row.facts.as_ref().ok_or_else(|| CollectionStop::SourceUnavailable.error()))
         .transpose()
 }
-pub(crate) async fn capture<R: NativeRead>(
+pub async fn capture<R: NativeRead>(
     reader: &mut R,
     host: &str,
     port: u16,
@@ -121,7 +122,7 @@ pub(crate) async fn capture<R: NativeRead>(
     }
     Ok(TransactionRead { context, point })
 }
-pub(crate) async fn observe_point<R: QueryRead>(
+pub async fn observe_point<R: QueryRead>(
     reader: &mut R,
     meta: &Metadata,
     budget: &CollectionBudget,
@@ -178,4 +179,21 @@ pub(crate) async fn observe_point<R: QueryRead>(
         return Err(native::invalid());
     }
     Ok(Some(Box::new(point)))
+}
+
+const MAX_QUERIES: u32 = 12;
+const MAX_BYTES: u32 = 1024 * 1024;
+
+const STATEMENT_TIMEOUT_MS: u32 = 1000;
+const TOTAL_TIMEOUT_MS: u32 = 5000;
+pub fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
+    let mut budget = requested.clone();
+    budget.max_queries = budget.max_queries.min(MAX_QUERIES);
+    budget.max_snapshot_rows = budget.max_snapshot_rows.min(MAX_TRANSACTION_METADATA_BACKENDS as u32);
+    budget.page_rows = budget.page_rows.min(budget.max_snapshot_rows);
+    budget.total_bytes = budget.total_bytes.min(MAX_BYTES);
+    budget.page_bytes = budget.page_bytes.min(budget.total_bytes);
+    budget.statement_timeout_ms = budget.statement_timeout_ms.min(STATEMENT_TIMEOUT_MS);
+    budget.total_timeout_ms = budget.total_timeout_ms.min(TOTAL_TIMEOUT_MS);
+    budget
 }

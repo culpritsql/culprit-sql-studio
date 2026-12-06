@@ -1,7 +1,6 @@
 //! Postgres provider for Culprit: read-only snapshots from the statistics views, plans via EXPLAIN, live sessions.
 
-mod builtin_safety;
-pub use builtin_safety::verify as verify_builtin_safety;
+pub mod capture;
 mod catalog;
 mod collect;
 pub(crate) use culprit_pgwire_host::connect;
@@ -42,7 +41,6 @@ mod trust;
 mod wire;
 mod workload;
 
-use async_trait::async_trait;
 use culprit_model::snapshot_options::SnapshotOptions;
 use culprit_model::{
     ComponentVersion, Environment, Error, ResolvedEngine, Result, Roster, ServerInfo, SessionAction,
@@ -55,16 +53,6 @@ use culprit_postgres_knowledge::backend_activity::LiveSessions;
 use culprit_protocol::{Session, SessionActionOutcome, SessionActionTarget};
 use culprit_protocol::{SourceShutdown, connection::ConnectionSpec};
 pub use workload::{leading_keyword, plannable};
-
-/// Native source declarations share the dispatch catalog; live availability and work-cost qualification remain separate.
-pub fn telemetry_recipes() -> Vec<culprit_core::telemetry::RecipeDescriptor> {
-    telemetry::declarations()
-}
-
-/// Existing baseline readers capable of enforcing an independently admitted native profile. No admission is issued.
-pub fn telemetry_profile_selectors() -> Vec<culprit_core::telemetry::RecipeSelector> {
-    telemetry::profile_selectors()
-}
 
 /// Identity of this crate's collector and native-plan parser, including a build revision when supplied.
 pub fn component_version() -> ComponentVersion {
@@ -133,41 +121,6 @@ impl PostgresProvider {
         let mut reader = read::ReadSession::application(self.connector.clone(), INTERACTIVE, scope);
         let result = trust::recorded::resolve(&mut reader, statement, self.connector.owner().spec()).await;
         reader.finish(result).await
-    }
-}
-
-#[async_trait]
-impl culprit_core::TelemetryProvider for PostgresProvider {
-    fn telemetry_source_for_safety(
-        &self,
-        request: &culprit_core::telemetry::CollectionRequest,
-        profile: &culprit_core::telemetry::SourceProfileAdmission,
-    ) -> Result<Box<dyn culprit_core::telemetry::TelemetrySource>> {
-        let policy =
-            profile.builtin_policy().ok_or_else(|| culprit_core::telemetry::CollectionStop::SourceChanged.error())?;
-        if !builtin_safety::verify(policy)? {
-            return Err(culprit_core::telemetry::CollectionStop::SourceChanged.error());
-        }
-        telemetry::safety_source(self.connector.clone(), request, profile)
-    }
-    fn telemetry_source_for_profile(
-        &self,
-        request: &culprit_core::telemetry::CollectionRequest,
-        profile: &culprit_core::telemetry::SourceProfileAdmission,
-    ) -> Result<Box<dyn culprit_core::telemetry::TelemetrySource>> {
-        telemetry::profile_source(self.connector.clone(), request, profile)
-    }
-    fn telemetry_source(
-        &self,
-        request: &culprit_core::telemetry::CollectionRequest,
-    ) -> Result<Box<dyn culprit_core::telemetry::TelemetrySource>> {
-        telemetry::source(self.connector.clone(), request, &self.freshness)
-    }
-    async fn telemetry_resources(
-        &self,
-        request: &culprit_core::telemetry::ResourceDiscoveryRequest,
-    ) -> Result<Vec<culprit_core::telemetry::CollectionResource>> {
-        telemetry::resources(self.connector.clone(), request).await
     }
 }
 

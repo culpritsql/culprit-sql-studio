@@ -2,22 +2,19 @@ use crate::{native, read::QueryRead, rows::Row};
 use culprit_model::{ErrorCode, ObservationBounds, Result, SharedResourceIdentity, time::canonical_time};
 use culprit_protocol::{CollectionStop, NativeReadContext, SourcePartition};
 
-pub(crate) struct Context {
+pub struct Context {
     metadata: native::metadata::Metadata,
     member: SharedResourceIdentity,
     member_observed_at: String,
 }
 
-pub(crate) struct Completion {
-    pub(crate) context: NativeReadContext,
-    pub(crate) full_visibility: bool,
+pub struct Completion {
+    pub context: NativeReadContext,
+    pub full_visibility: bool,
 }
 
 impl Context {
-    pub(crate) async fn observe<R: QueryRead>(
-        reader: &mut R,
-        metadata: &native::metadata::Metadata,
-    ) -> Result<Option<Self>> {
+    pub async fn observe<R: QueryRead>(reader: &mut R, metadata: &native::metadata::Metadata) -> Result<Option<Self>> {
         let instance = match native::instance::read(reader, metadata.version).await {
             Ok(instance) => instance,
             Err(error) if optional(&error) => {
@@ -35,7 +32,7 @@ impl Context {
         }))
     }
 
-    pub(crate) fn read_context(&self) -> Result<NativeReadContext> {
+    pub fn read_context(&self) -> Result<NativeReadContext> {
         self.context_until(&self.member_observed_at)
     }
 
@@ -113,7 +110,7 @@ pub(crate) fn unknown(metadata: &native::metadata::Metadata, until: &str) -> Res
 }
 
 /// Complete the same held read. A later permission grant cannot fill missing initial member authority.
-pub(crate) async fn complete<R: QueryRead>(
+pub async fn complete<R: QueryRead>(
     reader: &mut R,
     host: &str,
     port: u16,
@@ -161,7 +158,7 @@ fn optional(error: &culprit_model::Error) -> bool {
 }
 
 /// A borrowed transport witness owns no login, cancellation, close or retry policy.
-pub(crate) struct SameConnection<'a, R> {
+pub struct SameConnection<'a, R> {
     reader: &'a mut R,
     generation: u64,
 }
@@ -200,7 +197,7 @@ impl<'a, R> SameConnection<'a, R> {
         Ok(())
     }
 
-    pub(crate) fn new(reader: &'a mut R, generation: u64) -> Self {
+    pub fn new(reader: &'a mut R, generation: u64) -> Self {
         Self { reader, generation }
     }
 }

@@ -3,8 +3,9 @@ use crate::{
     connect::Connector,
     rows::{quote_ident, tagged},
 };
-use culprit_core::ConnectionSpec;
-use culprit_core::telemetry::{CollectionBudget, digest};
+use culprit_model::plan::digest;
+use culprit_protocol::CollectionBudget;
+use culprit_protocol::connection::ConnectionSpec;
 use culprit_read::cancellation::CollectionCancellation;
 use futures_util::{FutureExt, future::LocalBoxFuture};
 use std::{panic::AssertUnwindSafe, time::Duration};
@@ -166,7 +167,7 @@ impl MaintenanceFixture {
 
     async fn open(case: &str, automatic_case: Option<AutomaticCase>) -> Self {
         let roster = crate::native_roster();
-        let engine = roster.require(&culprit_core::engine_ids::POSTGRES).unwrap();
+        let engine = roster.require(&culprit_postgres_knowledge::ID).unwrap();
         assert!(matches!(
             case,
             "waiting"
@@ -406,7 +407,7 @@ impl MaintenanceFixture {
         if self.admin_in_flight
             || self.transaction_metadata.is_some() && self.cancellation.is_cancelled()
             || self.actor_control_unconfirmed
-            || self.connector.source_shutdown() != culprit_core::telemetry::SourceShutdown::Quiescent
+            || self.connector.source_shutdown() != culprit_protocol::SourceShutdown::Quiescent
         {
             // Physical close/abort does not confirm SQL cancellation. Stop all further fixture SQL; the exact
             // nonce-owned supervisor destroys this disposable database after the first failure is reported.
@@ -497,7 +498,6 @@ impl Drop for MaintenanceFixture {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use culprit_core::engine_ids;
     #[test]
     fn every_owned_case_and_companion_keeps_the_full_nonce_without_native_identifier_truncation() {
         let owner = "0123456789abcdef01234567";
@@ -543,13 +543,13 @@ mod tests {
     async fn unconfirmed_control_with_no_remaining_client_never_heals_or_dispatches_cleanup_sql() {
         let roster = crate::native_roster();
         let specification = ConnectionSpec {
-            engine: Some(engine_ids::POSTGRES),
+            engine: Some(culprit_postgres_knowledge::ID),
             host: "never-contact.invalid".into(),
             port: Some(9),
             ..Default::default()
         };
         let connector = {
-            let owner = roster.require(&engine_ids::POSTGRES).unwrap();
+            let owner = roster.require(&culprit_postgres_knowledge::ID).unwrap();
             crate::wire::connector(&specification, owner)
         }
         .unwrap();

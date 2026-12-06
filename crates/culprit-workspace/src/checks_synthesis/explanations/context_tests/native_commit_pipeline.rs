@@ -3,6 +3,7 @@
 //! -> `commit_pipeline` & Gold `CulpritIncidentsV1`, proving materially reduced shared WAL sync work without
 //! charging server-wide WAL counters to a selected query.
 use super::*;
+use crate::registry::postgres::PostgresBinding;
 use culprit_collector_host::{
     analytical::test_support::native_capture::{Captured, OwnedCaptures},
     capture::SourceFactory,
@@ -15,15 +16,12 @@ use culprit_core::{
     CommitPipelineCounterKind, CommitPipelineIntervalMechanism, CommitPipelineIntervalScope, CommitPipelineStage,
     MeasurementScope, limits::OperationGuard,
 };
-use culprit_postgres_provider::{
-    PostgresProvider,
-    native_test_support::{self as owned, COMMIT_INTERVENTION_ROWS, CommitPipelineFixture},
-};
+use culprit_postgres_provider::native_test_support::{self as owned, COMMIT_INTERVENTION_ROWS, CommitPipelineFixture};
 use culprit_read::cancellation::CollectionCancellation;
 use serde_json::json;
 use std::time::Duration;
 
-struct Factory(PostgresProvider);
+struct Factory(PostgresBinding);
 #[async_trait::async_trait]
 impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for Factory {
     fn capture_admission(
@@ -45,7 +43,7 @@ async fn owned_batched_commits_materially_reduce_same_reset_shared_wal_sync_work
     let mut fixture = Box::pin(CommitPipelineFixture::open()).await;
     let spec = fixture.specification.copy_with_credentials();
     let cancellation = CollectionCancellation::default();
-    let provider = PostgresProvider::new(&spec).unwrap();
+    let provider = PostgresBinding::new(&spec).unwrap();
     let discovery =
         ResourceDiscoveryRequest { kind: SharedResourceKind::Instance, budget: CollectionBudget::default() };
     let resources = provider.telemetry_resources(&discovery).await.unwrap();
@@ -191,7 +189,7 @@ async fn capture_shared(
 ) -> Box<Captured> {
     let captured = Box::new(
         Box::pin(captures.capture("owned-commit-pipeline", request, cancellation, move |_| {
-            Factory(PostgresProvider::new(spec).unwrap())
+            Factory(PostgresBinding::new(spec).unwrap())
         }))
         .await
         .unwrap(),

@@ -13,6 +13,7 @@ use culprit_model::{
     time::canonical_time,
 };
 use culprit_postgres_knowledge::backend_activity::{BLOCKING_SOURCE as SOURCE, BlockingRead};
+use culprit_protocol::MAX_BLOCKING_PARTICIPANTS;
 use culprit_protocol::{
     CollectionBudget, CollectionStop, MAX_BLOCKING_LOOKUPS, NativeReadContext, SourcePartition,
     activity::{
@@ -25,13 +26,13 @@ use culprit_read::NativeProfileGuard;
 use std::collections::BTreeSet;
 
 const MAX_BLOCKING_SQL_BYTES: usize = 64 * 1024;
-pub(crate) struct BlockingSelection<'a> {
+pub struct BlockingSelection<'a> {
     pub origin: RequestOrigin<'a>,
     pub original_database_oid: Option<&'a str>,
     pub budget: &'a CollectionBudget,
     pub grammar: &'a GrammarProfile,
 }
-pub(crate) async fn capture<R: NativeRead>(
+pub async fn capture<R: NativeRead>(
     reader: &mut R,
     host: &str,
     port: u16,
@@ -154,7 +155,7 @@ pub(crate) async fn capture<R: NativeRead>(
         maintenance: maintenance_progress,
     })
 }
-pub(crate) fn pid(value: &str) -> Result<u32> {
+pub fn pid(value: &str) -> Result<u32> {
     value
         .parse::<u32>()
         .ok()
@@ -215,4 +216,23 @@ fn visible_actor(
                 .ok_or_else(|| Error::new(ErrorCode::PermissionDenied, culprit_model::t!("collection.invalid_source")))
         })
         .transpose()
+}
+
+// Setup, two database/member bounds, two actor reads, eight paired closure reads, resources and selected SQL.
+const MAX_BLOCKING_QUERIES: u32 = 25;
+const MAX_BLOCKING_BYTES: u32 = 1024 * 1024;
+
+const STATEMENT_TIMEOUT_MS: u32 = 1_000;
+const TOTAL_TIMEOUT_MS: u32 = 5_000;
+
+pub fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
+    let mut budget = requested.clone();
+    budget.max_queries = budget.max_queries.min(MAX_BLOCKING_QUERIES);
+    budget.max_snapshot_rows = budget.max_snapshot_rows.min(MAX_BLOCKING_PARTICIPANTS);
+    budget.page_rows = budget.page_rows.min(MAX_BLOCKING_PARTICIPANTS);
+    budget.total_bytes = budget.total_bytes.min(MAX_BLOCKING_BYTES);
+    budget.page_bytes = budget.page_bytes.min(budget.total_bytes);
+    budget.statement_timeout_ms = budget.statement_timeout_ms.min(STATEMENT_TIMEOUT_MS);
+    budget.total_timeout_ms = budget.total_timeout_ms.min(TOTAL_TIMEOUT_MS);
+    budget
 }

@@ -15,9 +15,6 @@ pub(crate) fn not_its_own() -> culprit_model::Error {
 }
 
 #[cfg(test)]
-pub(crate) async fn begin(
-    reader: &mut impl culprit_pgwire_host::QueryRead,
-    elevated: bool,
-) -> culprit_model::Result<()> {
+pub async fn begin(reader: &mut impl culprit_pgwire_host::QueryRead, elevated: bool) -> culprit_model::Result<()> {
     culprit_pgwire_host::trust::begin(reader, elevated, withheld).await
 }

@@ -3,7 +3,7 @@ use culprit_model::DatabaseIdentity;
 use std::collections::BTreeSet;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct StatementCatalog {
+pub struct StatementCatalog {
     pub schema: String,
     pub columns: BTreeSet<String>,
     pub info: bool,
@@ -12,7 +12,7 @@ pub(crate) struct StatementCatalog {
 }
 
 #[derive(Clone, Debug)]
-pub(crate) struct Metadata {
+pub struct Metadata {
     pub database: DatabaseIdentity,
     pub database_oid: String,
     pub version: u32,
@@ -32,7 +32,7 @@ impl Metadata {
         !self.standby
     }
 
-    pub(crate) fn activity_epoch(&self) -> String {
+    pub fn activity_epoch(&self) -> String {
         culprit_postgres_knowledge::secondary_recovery::postgres_activity_epoch(
             &self.database_oid,
             &self.started_at,
@@ -62,11 +62,11 @@ impl Metadata {
         self.same_source(other) && (!self.standby || self.replay_pause_access == other.replay_pause_access)
     }
 }
-pub(crate) async fn read<R: QueryRead>(reader: &mut R, host: &str, port: u16) -> Result<Metadata> {
+pub async fn read<R: QueryRead>(reader: &mut R, host: &str, port: u16) -> Result<Metadata> {
     read_context(reader, host, port, Catalogs::Statements).await
 }
 /// The same native database/process/permission context, without inspecting an unrelated extension catalog.
-pub(crate) async fn activity<R: QueryRead>(reader: &mut R, host: &str, port: u16) -> Result<Metadata> {
+pub async fn activity<R: QueryRead>(reader: &mut R, host: &str, port: u16) -> Result<Metadata> {
     read_context(reader, host, port, Catalogs::Activity).await
 }
 pub(crate) async fn operational<R: QueryRead>(reader: &mut R, host: &str, port: u16) -> Result<Metadata> {

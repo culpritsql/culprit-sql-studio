@@ -1,4 +1,5 @@
 //! Bracket a selected request and both recovery endpoints on one connection generation.
+
 use crate::{
     native::{
         self, activity as native_activity,
@@ -134,4 +135,22 @@ pub(crate) async fn capture<R: NativeRead>(
         before,
         after,
     })
+}
+
+const MAX_QUERIES: u32 = 9; // metadata/member2 + actor1 + endpoint2 + actor1 + final metadata/member2 + SET1
+const STATEMENT_TIMEOUT_MS: u32 = 1000;
+const TOTAL_TIMEOUT_MS: u32 = 5000;
+const MAX_TOTAL_BYTES: u32 = 256 * 1024;
+const MAX_PAGE_BYTES: u32 = 64 * 1024;
+const MAX_RECORDS: u32 = 1;
+pub fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
+    let mut value = requested.clone();
+    value.max_queries = value.max_queries.min(MAX_QUERIES);
+    value.max_snapshot_rows = value.max_snapshot_rows.min(MAX_RECORDS);
+    value.page_rows = value.page_rows.min(MAX_RECORDS);
+    value.statement_timeout_ms = value.statement_timeout_ms.min(STATEMENT_TIMEOUT_MS);
+    value.total_timeout_ms = value.total_timeout_ms.min(TOTAL_TIMEOUT_MS);
+    value.total_bytes = value.total_bytes.min(MAX_TOTAL_BYTES);
+    value.page_bytes = value.page_bytes.min(MAX_PAGE_BYTES).min(value.total_bytes);
+    value
 }
