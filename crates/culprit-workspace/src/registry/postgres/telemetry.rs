@@ -5,7 +5,10 @@ use culprit_core::{Error, ErrorCode, Result, telemetry::*};
 
 use culprit_postgres_provider::{
     PostgresProvider,
-    capture::{ActivityReader, FocusedProgress, PageRead as Recipe, current_work_budget, job_budget, progress_budget},
+    capture::{
+        ActivityReader, FocusedProgress, PostgresSnapshotReader, SnapshotIo, current_work_budget, job_budget,
+        progress_budget,
+    },
 };
 pub(super) mod activity;
 pub(super) mod blocking;
@@ -31,14 +34,12 @@ pub(crate) async fn resources(
     Ok(resources)
 }
 
-pub(super) fn bound_source<R: culprit_postgres_provider::capture::SnapshotIo>(
-    reader: culprit_postgres_provider::capture::PostgresSnapshotReader<R>,
+type PostgresPageSource<R> = SnapshotSource<BoundPagedReader<PostgresSnapshotReader<R>, PostgresPageBinding>>;
+
+pub(super) fn bound_source<R: SnapshotIo>(
+    reader: PostgresSnapshotReader<R>,
     request: &CollectionRequest,
-) -> Result<
-    SnapshotSource<
-        BoundPagedReader<culprit_postgres_provider::capture::PostgresSnapshotReader<R>, PostgresPageBinding>,
-    >,
-> {
+) -> Result<PostgresPageSource<R>> {
     SnapshotSource::new(BoundPagedReader::new(reader, PostgresPageBinding::new(request)), request)
 }
 pub(crate) fn safety_source(
@@ -106,7 +107,7 @@ use culprit_pgwire_host::{Connector, NativeRead, ReadSession};
 use culprit_postgres_provider::native_test_support::inspection::metadata::Metadata;
 #[cfg(test)]
 use culprit_postgres_provider::{
-    capture::{PostgresSnapshotReader, ProgressReader, SnapshotIo},
+    capture::{PageRead as Recipe, ProgressReader},
     native_test_support::inspection::{self, metadata},
 };
 #[cfg(test)]

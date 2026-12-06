@@ -1,8 +1,8 @@
 use super::*;
-use crate::progress::test_support::{self as fixture, AT, BACKEND, REQUEST, Reader};
+use crate::progress::test_support::{self as fixture, AT, Reader};
 use culprit_protocol::activity::ActivityWaitClass;
 
-pub(crate) use crate::native_test_support::cache_rows::{cache_row, cache_row_at, cache_row_with_wait, slrus};
+use crate::native_test_support::cache_rows::{cache_row, slrus};
 async fn meta() -> Metadata {
     let mut io = Reader {
         replies: [Ok(vec![fixture::metadata_with("f", "2026-11-14T00:00:00Z")])].into(),

@@ -272,7 +272,7 @@ async fn live_copy_retains_native_current_work_without_a_fake_phase_or_completio
     .await
     .unwrap();
     assert_eq!(io.calls.len(), 11, "owned session setup is the twelfth and final admitted query");
-    assert_eq!(io.calls.len() as u32 + 1, 12);
+    assert_eq!(current_work_budget(&CollectionBudget::upper_limits()).max_queries, 12);
     assert!(io.replies.is_empty());
     let super::CapturedProgress::CurrentWork(snapshot) = &captured.progress else {
         panic!("COPY belongs to current work, not maintenance")

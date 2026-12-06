@@ -60,6 +60,15 @@ mod tests {
         assert_eq!(scope, MeasurementScope::Session);
         assert_eq!(original.unit.as_deref(), Some("kB"));
         assert_eq!(original.boot_value.as_deref(), Some("4096"));
-        assert_eq!(observation.to_postgres_setting().unwrap().value, "4MB");
+        let setting = culprit_postgres_knowledge::family::settings::project(
+            culprit_postgres_knowledge::family::settings::NAMESPACE,
+            scope,
+            &original.name,
+            original.setting.as_deref(),
+            original.unit.as_deref(),
+            original.boot_value.as_deref(),
+        )
+        .unwrap();
+        assert_eq!(setting.value, "4MB");
     }
 }

@@ -12,7 +12,6 @@ use tokio::{task::JoinHandle, time::timeout};
 use tokio_postgres::{CancelToken, Client};
 
 pub const CONTROL_TIMEOUT: Duration = Duration::from_secs(3);
-#[cfg(test)]
 pub const SHARED_APPLICATION: &str = "fixture-shared-pooled-driver";
 const ACTOR_STATEMENT_TIMEOUT: &str = "50s";
 struct StatementResult {
@@ -95,7 +94,6 @@ impl Actor {
             output_release: None,
         })
     }
-    #[cfg(test)]
     pub async fn hold_gate(&mut self, key: i64) -> Result<()> {
         if self.settlement_failed {
             return Err(unconfirmed());
@@ -112,7 +110,6 @@ impl Actor {
         })
         .await
     }
-    #[cfg(test)]
     pub fn wait_on_gate(&mut self, key: i64) -> Result<()> {
         case::require_active(&self.cancellation)?;
         if self.task.is_some() || self.settlement_failed {
@@ -158,7 +155,7 @@ impl Actor {
         self.start_original(tagged(&sql))
     }
     /// Only nonce-owned fixture workload is intentionally visible to Activity; controls remain tagged.
-    pub(crate) fn start_workload(&mut self, sql: String) -> Result<()> {
+    pub fn start_workload(&mut self, sql: String) -> Result<()> {
         self.start_original(sql)
     }
     /// The original RowStream stays owned and unpolled until this actor's normal join/retirement.
@@ -284,7 +281,7 @@ impl Actor {
         self.settlement_failed = false;
         Ok(())
     }
-    pub(crate) async fn one(
+    pub async fn one(
         &mut self,
         sql: &str,
         parameters: &[&(dyn tokio_postgres::types::ToSql + Sync)],
@@ -303,7 +300,6 @@ impl Actor {
         self.settlement_failed = false;
         Ok(row)
     }
-    #[cfg(test)]
     pub fn close_idle(&mut self) -> Result<()> {
         if self.task.is_some() {
             return Err(unconfirmed());

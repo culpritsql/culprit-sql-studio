@@ -126,8 +126,9 @@ exec postgres -D "$PGDATA" -c "cluster_name=$CULPRIT_REPLICATION_MARKER" "$@"
             "CULPRIT_PG_REPLICATION_PASSWORD": self.primary.password,
         }
         for crate, selection in selected_tests or [("culprit-workspace", "registry::postgres::telemetry::native_tests::replication::")]:
-            self.primary.test(crate, selection, library=True, environment=environment,
-                              test_features=("postgres-native-tests",) if crate == "culprit-workspace" else ())
+            installed = crate == "culprit-workspace" and selection.startswith("registry::postgres::")
+            self.primary.test(crate, selection, library=installed or crate != "culprit-workspace", environment=environment,
+                              test_features=("postgres-native-tests",) if installed else ())
 
 
 class PostgresReadableRecovery(PostgresReplication):

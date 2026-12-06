@@ -1,4 +1,5 @@
 use super::*;
+use culprit_postgres_knowledge::timescale::jobs::evidence::MAX_TIMESCALE_JOB_LABEL_BYTES;
 
 fn changed_catalog(change: impl FnOnce(&mut Vec<serde_json::Value>)) -> Vec<Row> {
     let mut catalog = catalog();
