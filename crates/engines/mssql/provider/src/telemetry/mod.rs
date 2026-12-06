@@ -218,10 +218,6 @@ pub(crate) fn safety_source(
     }
 }
 
-pub(crate) fn profile_selectors() -> Vec<culprit_core::telemetry::RecipeSelector> {
-    recipes::profile_selectors()
-}
-
 #[cfg(test)]
 pub(crate) fn page_wait_source_from_reader<R: crate::read::NativeRead + 'static>(
     reader: crate::activity::ActivityReader<R>,
