@@ -19,7 +19,7 @@ async fn database_properties_replay_keeps_original_native_namespace_codes_unknow
         assert_eq!(analysis.context.source, source);
         assert_eq!(analysis.report.native_source.as_ref(), Some(&source.observation.snapshot().unwrap().sources[0]));
         assert_eq!(analysis.report.read_complete, Some(true));
-        let read = DatabasePropertiesRead::from_source(
+        let read = culprit_core::telemetry::database_properties_read(
             &source,
             rows.into_iter()
                 .map(|row| {

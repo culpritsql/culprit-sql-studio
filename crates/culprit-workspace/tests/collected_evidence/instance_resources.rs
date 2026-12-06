@@ -73,7 +73,7 @@ async fn instance_points_replay_exact_original_scope_populations_flags_and_pure_
                 row
             })
             .collect::<Vec<_>>();
-        let read = InstanceResourceRead::from_source(&source, &original, true).unwrap();
+        let read = culprit_core::telemetry::instance_resource_read(&source, &original, true).unwrap();
         let expected = culprit_core::analysis::instance_resources::explain(&read).unwrap();
         assert_eq!(analysis.context.source, source);
         assert_eq!(*analysis.report, expected);

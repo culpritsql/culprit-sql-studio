@@ -538,7 +538,7 @@ async fn explicit_shared_snapshots_and_focus_retain_actual_resource_authority_an
                     .iter()
                     .all(|owner| matches!(owner, ActivityWaitOwner::Unknown { .. }))
             );
-            assert!(restored.fits_source_scope(&source));
+            assert!(culprit_core::telemetry::page_wait_fits_source(restored, &source));
             for field in ["owner", "epoch", "bounds"] {
                 let mut wrong = source.clone();
                 match field {
@@ -574,7 +574,7 @@ async fn explicit_shared_snapshots_and_focus_retain_actual_resource_authority_an
                     }
                     _ => unreachable!(),
                 }
-                assert!(!restored.fits_source_scope(&wrong), "{field}");
+                assert!(!culprit_core::telemetry::page_wait_fits_source(restored, &wrong), "{field}");
             }
         }
         if let SourceObservation::Snapshot {
