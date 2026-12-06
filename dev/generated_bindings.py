@@ -46,7 +46,7 @@ NATIVE_PLAN = {
 }
 MODEL = PLAN_MODEL | frozenset(name + ".ts" for name in """
     ObservedWaitResource WaitResourceKind
-    FileIoCounters FileSize FileSizeLimit
+    FileIoCounters FileSize FileSizeLimit RecordedFileSize RecordedFileSizeLimit
     StatementOrigin
     MeasurementValue CounterNature NativeCounterSample NativeCounterSet CounterRatioGap CounterRatioIssue CounterRatioKind CounterRatioSupport NativeCounterRatio
     CounterUnit

@@ -1,4 +1,6 @@
-pub use culprit_model::resources::{FileIoCounters, FileSize, FileSizeLimit};
+pub use culprit_model::resources::{
+    FileIoCounters, RecordedFileSize as FileSize, RecordedFileSizeLimit as FileSizeLimit,
+};
 
 #[cfg(test)]
 use super::*;
