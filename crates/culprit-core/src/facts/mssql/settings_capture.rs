@@ -4,7 +4,7 @@ use crate::{
     read_adapter::{BoundFrozenReader, FrozenObservation, FrozenSource},
     telemetry::*,
 };
-use culprit_mssql::catalog::settings::{SettingsFrame, bounded_budget};
+use culprit_mssql::catalog::settings::{SETTINGS_CAPTURE_SOURCE, SettingsFrame, bounded_budget};
 
 pub fn bind_settings_capture<W: Send + 'static>(
     reader: Box<dyn culprit_read::NativeFrozenCapture<Frame = SettingsFrame, Work = W>>,
@@ -56,7 +56,7 @@ fn bind_frame(frame: SettingsFrame) -> Result<FrozenObservation> {
         description: CollectionDescription {
             target,
             partition,
-            source: "settings-state".into(),
+            source: SETTINGS_CAPTURE_SOURCE.into(),
             continuity: SourceContinuity::Unverified,
             observation,
         },

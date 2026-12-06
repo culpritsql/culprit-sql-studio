@@ -10,6 +10,11 @@ pub use report::{TableMemoryOrigin, TableMemoryRead, TableMemoryReport, unavaila
 
 pub const MSSQL_TABLE_MEMORY_SOURCE: &str = crate::read_sources::resources::TABLE_MEMORY.id;
 
+/// SQL Server `database_id` and `object_id` catalog keys are signed 32-bit `INT` values.
+pub fn is_valid_target(target: &MssqlObjectIdentity) -> bool {
+    target.is_valid() && target.database_id <= i32::MAX as u32 && target.object_id <= i32::MAX as u32
+}
+
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[derive(culprit_model::EngineOwners)]
@@ -91,9 +96,7 @@ impl MssqlTableMemory {
     }
 
     pub fn is_valid(&self) -> bool {
-        self.table.is_valid()
-            && self.table.database_id <= i32::MAX as u32
-            && self.table.object_id <= i32::MAX as u32
+        is_valid_target(&self.table)
             && self.observed_at.len() <= 64
             && ObservationBounds::new(&self.observed_at, &self.observed_at).is_some()
             && [
@@ -154,4 +157,23 @@ impl MssqlTableMemory {
 
 fn invalid() -> culprit_model::Error {
     CollectionStop::InvalidPage.error()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn table_memory_target_enforces_sql_server_int_bounds() {
+        let valid = MssqlObjectIdentity {
+            database_id: 5,
+            object_id: i32::MAX as u32,
+            created_without_offset: "2026-01-01T00:00:00".into(),
+        };
+        assert!(is_valid_target(&valid));
+        let overflow_db = MssqlObjectIdentity { database_id: i32::MAX as u32 + 1, ..valid.clone() };
+        assert!(!is_valid_target(&overflow_db));
+        let overflow_obj = MssqlObjectIdentity { object_id: i32::MAX as u32 + 1, ..valid };
+        assert!(!is_valid_target(&overflow_obj));
+    }
 }

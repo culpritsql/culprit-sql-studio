@@ -29,6 +29,14 @@ pub struct DiscoveredResource {
     pub instance_system_health_supported: Option<bool>,
 }
 
+impl DiscoveredResource {
+    /// Deadlock history depends on the `system_health` Extended Events session; an explicit `false` withdraws it,
+    /// while `None` keeps registered discovery routes intact.
+    pub fn supports_deadlock_history(&self) -> bool {
+        self.instance_system_health_supported != Some(false)
+    }
+}
+
 pub struct HistoryTable {
     relation: &'static str,
     columns: fn() -> String,
@@ -133,3 +141,30 @@ pub mod native_fields;
 pub mod schedulers;
 
 pub mod scan_pressure;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use culprit_model::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
+
+    fn discovered(system_health: Option<bool>) -> DiscoveredResource {
+        DiscoveredResource {
+            identity: SharedResourceIdentity {
+                engine: crate::ID,
+                kind: SharedResourceKind::Instance,
+                namespace: NativeIdentity::new("ns"),
+                native: NativeIdentity::new("inst"),
+            },
+            observed_at: "2026-01-01T00:00:00Z".into(),
+            engine_edition: 3,
+            instance_system_health_supported: system_health,
+        }
+    }
+
+    #[test]
+    fn discovered_resource_withdraws_deadlock_history_only_when_system_health_is_explicitly_unsupported() {
+        assert!(discovered(Some(true)).supports_deadlock_history());
+        assert!(discovered(None).supports_deadlock_history());
+        assert!(!discovered(Some(false)).supports_deadlock_history());
+    }
+}

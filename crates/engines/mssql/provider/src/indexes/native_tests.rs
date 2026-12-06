@@ -5,10 +5,15 @@ use crate::{
     read::ReadSession,
     test_support::{OwnedSourceFixture, connect, verify_owned_source},
 };
+use culprit_mssql_knowledge::catalog::indexes::MssqlColumnstoreConfiguration;
 #[cfg(test)]
-use culprit_core::telemetry::*;
-use culprit_mssql_knowledge::catalog::{MssqlCatalogAvailability, indexes::MssqlColumnstoreConfiguration};
+use culprit_mssql_knowledge::catalog::{
+    MssqlCatalogAvailability,
+    indexes::{MAX_MSSQL_CONFIGURATION_PARTITIONS, MssqlIndexConfiguration},
+};
 use culprit_mssql_portable::plan::MssqlObjectIdentity;
+#[cfg(test)]
+use culprit_protocol::CollectionBudget;
 use culprit_protocol::SourceShutdown;
 use futures_util::FutureExt;
 use std::{

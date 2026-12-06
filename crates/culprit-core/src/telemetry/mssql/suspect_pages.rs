@@ -9,7 +9,7 @@ use culprit_mssql::suspect_pages::{READ, SuspectPageSample, SuspectPagesRead, Su
 use culprit_protocol::CollectionStop;
 use culprit_protocol::{CapturedReadFields, CollectionDescriptionFields, ObservationFrame};
 
-pub const SUSPECT_PAGES_CAPTURE: &str = "suspect-page-history-state";
+pub use culprit_mssql::suspect_pages::CAPTURE_SOURCE as SUSPECT_PAGES_CAPTURE;
 
 pub fn suspect_page_observation(sample: SuspectPageSample) -> Observation {
     Observation::declared_sample(DeclaredSample::SuspectPages(Box::new(sample)))

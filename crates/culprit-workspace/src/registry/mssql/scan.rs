@@ -6,6 +6,6 @@ mod full_scan;
 mod harness;
 mod operations;
 mod opt_in;
-mod plans;
+pub(super) mod plans;
 mod populations;
 mod replication;

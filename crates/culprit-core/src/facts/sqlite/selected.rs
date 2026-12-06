@@ -12,7 +12,8 @@ use culprit_protocol::MeaningKey;
 use culprit_sqlite_knowledge::{
     reads::{self, FileDataset, FileScope},
     selected::{
-        self, CatalogPoint, Gauge, GaugeUnit, SETTINGS_CONTEXT, SETTINGS_NAMESPACE, SelectedRow, setting_is_measurement,
+        self, CATALOG_OBJECT_TYPE_PROPERTY, CatalogPoint, Gauge, GaugeUnit, RetainedSetting, SETTINGS_CONTEXT,
+        SETTINGS_NAMESPACE, SelectedRow, setting_is_measurement,
     },
 };
 use std::collections::BTreeMap;
@@ -115,7 +116,7 @@ fn catalog_record(sample: CatalogPoint, with_counters: bool) -> Result<Telemetry
     };
     if with_counters {
         let mut counters = counters(catalog.identity.clone(), Vec::new());
-        counters.properties.insert("object_type".into(), catalog.object_type.clone());
+        counters.properties.insert(CATALOG_OBJECT_TYPE_PROPERTY.into(), catalog.object_type.clone());
         Ok(TelemetryRecord::Operational(Observation::sample(
             reads::SCHEMA_SOURCE,
             catalog.key()?,
@@ -179,22 +180,19 @@ pub(crate) fn check_description(source: &CollectionDescription) -> Result<()> {
 }
 
 pub(crate) fn project_setting(row: &SettingObservation, for_checks: bool) -> Result<Option<crate::Setting>> {
-    let raw = row.value.as_deref().ok_or_else(invalid)?;
-    let mut setting = selected::project_setting(&row.name, raw, &row.namespace, row.native_context.as_deref())?;
-    let pragma = culprit_sqlite_knowledge::file::FilePragma::from_name(&row.name).ok_or_else(invalid)?;
-    let nature = if setting_is_measurement(pragma) { SettingNature::Measurement } else { SettingNature::Configuration };
-    if row.source != reads::FILE_SOURCE
-        || row.scope != MeasurementScope::Database
-        || row.nature != nature
-        || row.default_value.is_some()
-    {
-        return Err(invalid());
-    }
-    if nature == SettingNature::Measurement {
-        return if for_checks { Ok(None) } else { Err(invalid()) };
-    }
-    setting.scope = "database".into();
-    Ok(Some(setting))
+    selected::project_retained_setting(
+        RetainedSetting {
+            source: &row.source,
+            namespace: &row.namespace,
+            name: &row.name,
+            scope: row.scope,
+            is_measurement: row.nature == SettingNature::Measurement,
+            value: row.value.as_deref(),
+            native_context: row.native_context.as_deref(),
+            has_default: row.default_value.is_some(),
+        },
+        for_checks,
+    )
 }
 
 pub(crate) fn check_record(source: &CollectionDescription, record: &TelemetryRecord) -> Result<()> {
@@ -210,8 +208,9 @@ pub(crate) fn check_record(source: &CollectionDescription, record: &TelemetryRec
         }
         TelemetryRecord::Operational(row) if row.source.as_str() == source.source && row.scope == MeasurementScope::Database => {
             match &row.body {
-                ObservationBody::CatalogCounters(point) => selected::accepts_catalog_kind(dataset, &point.catalog.object_type)
-                    && matches!(dataset, FileDataset::Tables | FileDataset::Indexes) && point.counters.counters.is_empty(),
+                ObservationBody::CatalogCounters(point) => {
+                    selected::accepts_catalog_counters(dataset, &point.catalog.object_type, point.counters.counters.len())
+                }
                 ObservationBody::CounterSet(point) => {
                     !point.counters.is_empty()
                         && point.counters.iter().all(|counter| {

@@ -11,7 +11,7 @@ use culprit_model::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
 use culprit_mssql::row::{NativeRow, Val};
 use culprit_mssql_provider::{
     CacheRead, capture_budgets,
-    native_test_support::scripted::{self, cache as native, replace},
+    native_test_support::scripted::{cache as native, replace},
 };
 use culprit_plans::insights::PlanInsight;
 use culprit_read::ReadBatch;
@@ -77,10 +77,10 @@ fn app_authority(at: &str) -> NativeRow {
     )
 }
 
-pub(super) async fn bind_cached_row(
+pub(in crate::registry::mssql) async fn bind_cached_record(
     row: NativeRow,
     authority_patch: &[(&str, Val)],
-) -> Result<(CollectionDescription, MssqlCachedDefinition)> {
+) -> Result<(CollectionDescription, ObjectDefinitionRecord)> {
     let before = replace(&app_authority("2020-01-01T06:02:00Z"), authority_patch);
     let after = replace(&app_authority("2020-01-01T06:02:01Z"), authority_patch);
     let binding = native::binding_row(row.clone());
@@ -94,7 +94,7 @@ pub(super) async fn bind_cached_row(
     ];
     let batches = vec![Ok(ReadBatch { rows: vec![native::with_role(&row, true)], complete: true })];
     let (driver, trace) =
-        scripted::streaming_provider("controlled-fixture.invalid", 1433, Some(1), replies, batches).unwrap();
+        super::harness::stream_provider("controlled-fixture.invalid", 1433, Some(1), replies, batches);
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
         selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions)),
@@ -110,20 +110,27 @@ pub(super) async fn bind_cached_row(
         };
         assert!(next_cursor.is_none());
         let TelemetryRecord::ObjectDefinition(record) = &records[0] else { panic!("object definition") };
-        let ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
-            culprit_core::facts::MssqlFact::MssqlCachedDefinition(definition),
-        )) = &record.fact
-        else {
-            panic!("cached MSSQL definition")
-        };
-        let definition = (**definition).clone();
         let completed = initial.completed(source.finish().await?)?.unwrap();
-        Ok((completed, definition))
+        Ok((completed, record.clone()))
     }
     .await;
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
     assert_eq!(trace.close_count(), 1);
     outcome
+}
+
+pub(super) async fn bind_cached_row(
+    row: NativeRow,
+    authority_patch: &[(&str, Val)],
+) -> Result<(CollectionDescription, MssqlCachedDefinition)> {
+    let (completed, record) = bind_cached_record(row, authority_patch).await?;
+    let ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::MssqlCachedDefinition(definition),
+    )) = record.fact
+    else {
+        panic!("cached MSSQL definition")
+    };
+    Ok((completed, *definition))
 }
 
 pub(super) async fn bind_retained_row(
@@ -143,7 +150,7 @@ pub(super) async fn bind_retained_row(
     ];
     let batches = vec![Ok(ReadBatch { rows: vec![native::with_role(&row, true)], complete: true })];
     let (driver, trace) =
-        scripted::streaming_provider("controlled-fixture.invalid", 1433, Some(1), replies, batches).unwrap();
+        super::harness::stream_provider("controlled-fixture.invalid", 1433, Some(1), replies, batches);
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
         selection: CollectionSelection::plain_snapshot(SnapshotDataset::RetainedPlans),

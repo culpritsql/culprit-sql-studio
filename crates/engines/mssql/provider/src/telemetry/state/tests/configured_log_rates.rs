@@ -16,55 +16,26 @@ fn configured_identity() -> Rec {
 
 #[tokio::test]
 async fn governance_configuration_is_a_separate_point_in_the_existing_identity_query_and_close_owner() {
-    let roster = crate::native_roster();
     let mut source = source_initial(true, false, configured_identity(), identity());
-    let description = source.describe().await.unwrap();
-    let header = description.observation.snapshot().unwrap();
-    let coverage = header.sources.iter().find(|source| source.source == CONFIGURED_LOG_RATES_SOURCE).unwrap();
+    let frame = source.observe().await.unwrap();
+    let coverage = frame.sources.iter().find(|source| source.source == CONFIGURED_LOG_RATES_SOURCE).unwrap();
     assert_eq!(coverage.records, 1);
     assert!(!coverage.complete_scope);
-    assert_eq!(header.observed_from, canonical_time("2020-01-01T06:01:59Z").unwrap());
+    assert_eq!(frame.context.observed_from, canonical_time("2020-01-01T06:01:59Z").unwrap());
     let before_finish = source.query_count();
-    let mut cursor = None;
-    let mut points = Vec::new();
-    loop {
-        let CollectionRead::Page { records, next_cursor } =
-            source.read_page(TelemetryStream::OperationalSamples, cursor.as_deref()).await.unwrap()
-        else {
-            panic!()
-        };
-        points.extend(records);
-        cursor = next_cursor;
-        if cursor.is_none() {
-            break;
-        }
-    }
-    assert_eq!(points.len(), 12);
-    let capture = CaptureIdentity { observation_id: "current-native-governance".into(), revision: None };
-    let exported = points
-        .into_iter()
-        .map(|row| {
-            ExportedRecord::new_in(&description, &capture, row, roster.require(&description.target.engine()).unwrap())
-                .unwrap()
-        })
-        .collect::<Vec<_>>();
-    let point = exported
+    assert_eq!(record_count(&frame), 12);
+    let point = frame
+        .batches
         .iter()
-        .find_map(|row| match &row.record {
-            TelemetryRecord::Operational(culprit_core::Observation {
-                body:
-                    culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                        culprit_core::facts::MssqlFact::ConfiguredLogRateLimits(point),
-                    )),
-                ..
-            }) => Some(point),
+        .find_map(|batch| match &batch.population {
+            OperationalPopulation::ConfiguredLogRates(point) => Some(point),
             _ => None,
         })
         .unwrap();
     assert_eq!(point.workload_group_bytes_per_second.as_deref(), Some("9007199254740993"));
     assert_eq!(point.resource_pool_bytes_per_second.as_deref(), Some("0"));
     assert!(point.instance_bytes_per_second.is_none());
-    assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
+    assert!(source.verify().await.unwrap());
     assert_eq!(source.query_count(), before_finish + 1);
     assert_eq!(
         source
@@ -82,36 +53,14 @@ async fn governance_configuration_is_a_separate_point_in_the_existing_identity_q
 async fn malformed_optional_configuration_does_not_erase_other_operational_facts_or_retry_native_metadata() {
     let initial = replace(&configured_identity(), &[("configured_log_instance", Val::Int(-1))]);
     let mut source = source_initial(true, false, initial, identity());
-    let description = source.describe().await.unwrap();
-    let header = description.observation.snapshot().unwrap();
-    assert_eq!(header.records, 11);
-    let coverage = header.sources.iter().find(|source| source.source == CONFIGURED_LOG_RATES_SOURCE).unwrap();
+    let frame = source.observe().await.unwrap();
+    assert_eq!(record_count(&frame), 11);
+    let coverage = frame.sources.iter().find(|source| source.source == CONFIGURED_LOG_RATES_SOURCE).unwrap();
     assert_eq!(coverage.state, SourceState::Unavailable);
     assert_eq!(coverage.records, 0);
-    let mut rows = Vec::new();
-    let mut cursor = None;
-    loop {
-        let CollectionRead::Page { records, next_cursor } =
-            source.read_page(TelemetryStream::OperationalSamples, cursor.as_deref()).await.unwrap()
-        else {
-            panic!("operational page")
-        };
-        rows.extend(records);
-        cursor = next_cursor;
-        if cursor.is_none() {
-            break;
-        }
-    }
-    assert_eq!(rows.len(), 11);
-    assert!(!rows.iter().any(|row| matches!(
-        row,
-        TelemetryRecord::Operational(culprit_core::Observation {
-            body: culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::ConfiguredLogRateLimits(_),
-            )),
-            ..
-        })
-    )));
+    assert!(
+        !frame.batches.iter().any(|batch| matches!(batch.population, OperationalPopulation::ConfiguredLogRates(_)))
+    );
     assert_eq!(
         source
             .trace

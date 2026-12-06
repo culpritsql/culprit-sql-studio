@@ -77,17 +77,11 @@ pub fn bind_writer_observation(
 fn bind_writer_read(read: WriterRead, request: &CollectionRequest) -> Result<FrozenObservation> {
     let focus = writer_selection(request)?;
     let source = crate::source_id::PAGE_WAIT_TARGETS;
+    let stopped = read.observation.stopped();
     let WriterRead { context, observation } = read;
     let observation = bind_writer_observation(observation, &context, focus, &request.budget)?;
     let mut coverage = StateSourceCoverage::observed(source.into(), 1, false);
-    if observation.candidates.iter().any(|candidate| {
-        matches!(candidate.plan, DefinitionPayload::Unavailable { reason: PayloadUnavailable::Oversized })
-            || candidate.request.as_ref().is_some_and(|request| {
-                matches!(request.statement, DefinitionPayload::Unavailable { reason: PayloadUnavailable::Oversized })
-            })
-    }) {
-        coverage.stopped = Some(CollectionStop::ByteLimit);
-    }
+    coverage.stopped = stopped;
     let record = TelemetryRecord::Operational(Observation::engine_sample(
         source,
         observation.key()?,

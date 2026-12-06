@@ -290,46 +290,35 @@ impl<R: NativeRead> NativeFrozenCapture for CounterReader<R> {
 pub(super) mod fixtures {
     use super::*;
     use crate::resources::test_support::{FakeRead, traced::ReadTrace};
-    use culprit_core::{
-        facts::mssql::{bind_counter_capture, bind_reader_work},
-        read_adapter::{BoundFrozenReader, FrozenSource},
-        telemetry::CollectionRequest,
-    };
     use std::ops::{Deref, DerefMut};
-    pub(in crate::telemetry) struct Bound {
-        source: FrozenSource<BoundFrozenReader<CounterFrame, SourceReadMetrics>>,
+
+    pub(in crate::telemetry) struct NativeCounter {
+        capture: CounterCapture,
         pub(in crate::telemetry) trace: Arc<ReadTrace>,
     }
-    impl Deref for Bound {
-        type Target = FrozenSource<BoundFrozenReader<CounterFrame, SourceReadMetrics>>;
+    impl Deref for NativeCounter {
+        type Target = dyn NativeFrozenCapture<Frame = CounterFrame, Work = SourceReadMetrics>;
         fn deref(&self) -> &Self::Target {
-            &self.source
+            &*self.capture
         }
     }
-    impl DerefMut for Bound {
+    impl DerefMut for NativeCounter {
         fn deref_mut(&mut self) -> &mut Self::Target {
-            &mut self.source
+            &mut *self.capture
         }
     }
     pub(in crate::telemetry) fn capture(
         io: FakeRead,
         point: CounterRead,
-        request: &CollectionRequest,
+        subject: &CollectionSubject,
+        caller: &CollectionBudget,
         profile: Option<ActivityApproval>,
-    ) -> Result<Bound> {
-        let budget = budget(point, &request.budget);
+    ) -> Result<NativeCounter> {
+        let budget = budget(point, caller);
         let limit = ReadSession::budget_after_setup(budget.clone())?.max_queries;
         let (io, trace) = io.with_query_limit(limit).traced();
-        let native = from_reader(
-            io,
-            point,
-            &request.subject,
-            budget.max_snapshot_rows,
-            "fixture.invalid".into(),
-            1433,
-            profile,
-        )?;
-        let request = CollectionRequest { budget, ..request.clone() };
-        Ok(Bound { source: bind_counter_capture(native, point, &request, bind_reader_work)?, trace })
+        let capture =
+            from_reader(io, point, subject, budget.max_snapshot_rows, "fixture.invalid".into(), 1433, profile)?;
+        Ok(NativeCounter { capture, trace })
     }
 }

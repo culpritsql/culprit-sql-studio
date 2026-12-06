@@ -39,11 +39,16 @@ impl MssqlReplicationScope {
                         && context.target.database().and_then(|database| database.incarnation.as_deref()) == Some(member.namespace.id.as_str()))
     }
 
-    pub fn validates_original(&self, context: &NativeReadContext, coverage: &[StateSourceCoverage]) -> bool {
-        self.is_valid_for(context)
+    /// Replica topology snapshots are partial views and never claim complete scope.
+    pub fn validates_coverage(&self, coverage: &[StateSourceCoverage]) -> bool {
+        self.is_valid()
             && coverage
                 .iter()
                 .all(|source| !super::samples::is_topology_source(&source.source) || !source.complete_scope)
+    }
+
+    pub fn validates_original(&self, context: &NativeReadContext, coverage: &[StateSourceCoverage]) -> bool {
+        self.is_valid_for(context) && self.validates_coverage(coverage)
     }
 }
 
@@ -112,4 +117,20 @@ impl MssqlHyperscaleReplica {
 
 fn native_label(value: &str, max_utf16_units: usize) -> bool {
     value.encode_utf16().count() <= max_utf16_units && !value.chars().any(char::is_control)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn replication_scope_rejects_complete_scope_for_topology_sources() {
+        let scope = MssqlReplicationScope { database_id: 5, replica_id: "11111111-2222-3333-4444-555555555555".into() };
+        let partial_topology = StateSourceCoverage::observed(MSSQL_HYPERSCALE_REPLICAS_SOURCE.into(), 1, false);
+        let complete_topology = StateSourceCoverage::observed(MSSQL_HYPERSCALE_REPLICAS_SOURCE.into(), 1, true);
+        let complete_other = StateSourceCoverage::collected("replication_progress".into(), 1);
+
+        assert!(scope.validates_coverage(&[partial_topology, complete_other]));
+        assert!(!scope.validates_coverage(&[complete_topology]));
+    }
 }

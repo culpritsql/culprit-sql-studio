@@ -1,5 +1,3 @@
-use culprit_core::engine_ids;
-use culprit_core::telemetry::MssqlDataset;
 mod native_catalog;
 use super::*;
 use crate::{
@@ -7,7 +5,11 @@ use crate::{
     resources::test_support::{FakeRead, latest_row, replace},
     value::{Rec, Val},
 };
-use culprit_core::SourceState;
+use culprit_mssql_knowledge::{
+    operations::{queues::QueueKind, storage::OperationalRows},
+    query_store::snapshot::{QueryPlanPoint, QueryPlanRows},
+    resources::counter_capture::{CounterRead, CounterRows},
+};
 
 fn identity() -> Rec {
     Rec::of(&[
@@ -18,8 +20,7 @@ fn identity() -> Rec {
     ])
 }
 fn database_context() -> subject::Identity {
-    let mut database =
-        culprit_core::DatabaseIdentity::server(engine_ids::MSSQL, "sample", "fixture.invalid", 1433, None);
+    let mut database = DatabaseIdentity::server(culprit_mssql_knowledge::ID, "sample", "fixture.invalid", 1433, None);
     database.incarnation = Some("logical-guid".into());
     subject::Identity::Database { database, physical: "physical-guid".into() }
 }
@@ -54,17 +55,13 @@ fn sequence() -> Rec {
         ("cycles", Val::Int(0)),
     ])
 }
-fn request() -> CollectionRequest {
-    CollectionRequest {
-        subject: culprit_core::telemetry::CollectionSubject::Database,
-        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Operational),
-        budget: CollectionBudget { page_rows: 2, ..Default::default() },
-    }
+fn budget() -> CollectionBudget {
+    CollectionBudget { page_rows: 2, ..Default::default() }
 }
-fn source(metadata: bool, fail_files: bool, final_identity: Rec) -> BoundOperational {
+fn source(metadata: bool, fail_files: bool, final_identity: Rec) -> NativeOperational {
     source_initial(metadata, fail_files, identity(), final_identity)
 }
-fn source_initial(metadata: bool, fail_files: bool, initial_identity: Rec, final_identity: Rec) -> BoundOperational {
+fn source_initial(metadata: bool, fail_files: bool, initial_identity: Rec, final_identity: Rec) -> NativeOperational {
     source_with_properties(
         metadata,
         fail_files,
@@ -79,7 +76,7 @@ fn source_with_properties(
     initial_identity: Rec,
     final_identity: Rec,
     properties: Rec,
-) -> BoundOperational {
+) -> NativeOperational {
     let has_configured_log_rates = initial_identity.columns().any(|(name, _)| name == "configured_log_database_id");
     let mut replies = vec![
         Ok(vec![Rec::of(&[
@@ -97,7 +94,7 @@ fn source_with_properties(
         }
         replies.push(Ok(vec![pressure(false)]));
         replies.push(if fail_files && kind == native::Kind::Filegroups {
-            Err(ReadError::Source(culprit_core::Error::new(ErrorCode::PermissionDenied, "fixture permission denied")))
+            Err(ReadError::Source(Error::new(ErrorCode::PermissionDenied, "fixture permission denied")))
         } else {
             Ok(match kind {
                 native::Kind::Sequences => vec![sequence()],
@@ -118,7 +115,17 @@ fn source_with_properties(
         Ok(vec![Rec::of(&[("adr", Val::Int(0))])]),
     ]);
     replies.extend([Ok(vec![clock(metadata, "2020-01-01T06:02:01Z")]), Ok(vec![final_identity])]);
-    BoundOperational::with_io(FakeRead::new(replies), &request(), "fixture.invalid".into(), 1433).unwrap()
+    NativeOperational::with_io(
+        FakeRead::new(replies),
+        &CollectionSubject::Database,
+        &budget(),
+        "fixture.invalid".into(),
+        1433,
+    )
+    .unwrap()
+}
+fn record_count(frame: &OperationalFrame) -> usize {
+    frame.batches.iter().map(|batch| batch.population.record_count()).sum()
 }
 
 #[tokio::test]
@@ -136,65 +143,46 @@ async fn missing_index_capture_preserves_partial_associations_and_catalog_visibi
             replies.push(if links {
                 Ok(Vec::new())
             } else {
-                Err(ReadError::Source(culprit_core::Error::new(ErrorCode::PermissionDenied, "fixture")))
+                Err(ReadError::Source(Error::new(ErrorCode::PermissionDenied, "fixture")))
             });
         }
         replies.extend([Ok(vec![clock(final_metadata, "2020-01-01T06:02:01Z")]), Ok(vec![identity()])]);
-        let request = CollectionRequest {
-            subject: culprit_core::telemetry::CollectionSubject::Database,
-            selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::MissingIndexes)),
-            budget: Default::default(),
-        };
-        let mut source = crate::telemetry::missing_indexes::fixture(FakeRead::new(replies), &request).unwrap();
-        let description = source.describe().await.unwrap();
-        let coverage = &description.observation.snapshot().unwrap().sources[0];
-        assert_eq!(coverage.source, crate::sources::MISSING_INDEXES.name);
+        let budget = crate::telemetry::streamed::catalog_budget(&CollectionBudget::default());
+        let mut source = crate::telemetry::missing_indexes::from_reader(
+            FakeRead::new(replies),
+            &budget,
+            "fixture.invalid".into(),
+            1433,
+        );
+        let frame = source.observe().await.unwrap();
+        assert_eq!(frame.coverage.source, crate::sources::MISSING_INDEXES.name);
         if metadata {
-            assert_eq!(coverage.records, 1);
-            assert_eq!(coverage.complete_scope, final_metadata && links);
+            assert_eq!(frame.coverage.records, 1);
+            assert_eq!(frame.coverage.complete_scope, final_metadata && links);
             assert_eq!(
-                coverage.state,
+                frame.coverage.state,
                 if final_metadata && links { SourceState::Collected } else { SourceState::Partial }
             );
-            let CollectionRead::Page { records, .. } =
-                source.read_page(TelemetryStream::OperationalSamples, None).await.unwrap()
-            else {
-                panic!("advice page")
-            };
-            let TelemetryRecord::Operational(observation) = &records[0] else { panic!("observation") };
-            let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::MssqlMissingIndex(index),
-            )) = &observation.body
-            else {
-                panic!("advice")
-            };
-            assert_eq!(index.query_hashes.is_some(), links);
-            assert_eq!(observation.key, index.key().unwrap());
-            assert!(observation.is_valid());
+            assert_eq!(frame.indexes.len(), 1);
+            assert_eq!(frame.indexes[0].query_hashes.is_some(), links);
+            assert!(frame.indexes[0].key().is_ok());
         } else {
-            assert_eq!(coverage.state, SourceState::Unavailable);
-            assert_eq!(coverage.records, 0);
-            let CollectionRead::Page { records, .. } =
-                source.read_page(TelemetryStream::OperationalSamples, None).await.unwrap()
-            else {
-                panic!("empty page")
-            };
-            assert!(records.is_empty());
+            assert_eq!(frame.coverage.state, SourceState::Unavailable);
+            assert_eq!(frame.coverage.records, 0);
+            assert!(frame.indexes.is_empty());
         }
-        assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
+        assert!(source.verify().await.unwrap());
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
     }
 }
 
 #[tokio::test]
 async fn bounded_operational_pages_retain_units_exact_sequence_values_and_unknown_parts() {
-    let roster = crate::native_roster();
     let mut source = source(true, false, identity());
-    let description = source.describe().await.unwrap();
-    let snapshot = description.observation.snapshot().unwrap();
-    assert_eq!(snapshot.records, 11);
+    let frame = source.observe().await.unwrap();
+    assert_eq!(record_count(&frame), 11);
     assert_eq!(
-        snapshot.sources.iter().find(|source| source.source == crate::sources::SUSPECT_PAGES.name).unwrap().state,
+        frame.sources.iter().find(|source| source.source == crate::sources::SUSPECT_PAGES.name).unwrap().state,
         SourceState::NotApplicable
     );
     for shared in [
@@ -203,64 +191,38 @@ async fn bounded_operational_pages_retain_units_exact_sequence_values_and_unknow
         crate::sources::PROCESSOR_TOPOLOGY.name,
         crate::sources::COMPILATION_GATEWAYS.name,
     ] {
-        assert!(!snapshot.sources.iter().any(|source| source.source == shared));
+        assert!(!frame.sources.iter().any(|source| source.source == shared));
     }
-    let mut cursor = None;
-    let mut records = vec![];
-    loop {
-        let CollectionRead::Page { records: page, next_cursor } =
-            source.read_page(TelemetryStream::OperationalSamples, cursor.as_deref()).await.unwrap()
-        else {
-            panic!("complete page")
-        };
-        assert!(page.len() <= 2);
-        records.extend(page);
-        if next_cursor.is_none() {
-            break;
-        }
-        cursor = next_cursor;
-    }
-    assert_eq!(records.len(), 11);
-    assert_eq!(source.finish().await.unwrap(), culprit_core::telemetry::SourceCompletion::Verified);
-    for record in &records {
-        let exported = ExportedRecord::new_in(
-            &description,
-            &CaptureIdentity { observation_id: "state-fixture".into(), revision: None },
-            record.clone(),
-            roster.require(&description.target.engine()).unwrap(),
-        )
-        .unwrap();
-        assert!(exported.record_id.is_some());
-    }
-    let sequence = records
+    let sequence = frame
+        .batches
         .iter()
-        .find_map(|record| match record {
-            TelemetryRecord::Operational(culprit_core::Observation {
-                body: culprit_core::ObservationBody::Sequence(sequence),
-                ..
-            }) => Some(sequence),
+        .find_map(|batch| match &batch.population {
+            OperationalPopulation::Storage(rows) => match rows.as_ref() {
+                OperationalRows::Sequences(rows) => Some(&rows[0].capacity),
+                _ => None,
+            },
             _ => None,
         })
         .expect("exact sequence evidence");
     assert_eq!(sequence.current, "9007199254740993");
+    assert!(source.verify().await.unwrap());
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
 }
 
 #[tokio::test]
 async fn missing_permissions_and_restricted_metadata_are_never_reported_as_empty_sources() {
     let mut source = source(false, true, identity());
-    let description = source.describe().await.unwrap();
-    let sources = &description.observation.snapshot().unwrap().sources;
-    for source in [crate::sources::FILE_CAPACITY.name, crate::sources::SEQUENCE_CAPACITY.name] {
-        let source = sources.iter().find(|item| item.source == source).unwrap();
-        assert_eq!(source.state, SourceState::Unavailable);
-        assert_eq!(source.records, 0);
-        assert_eq!(source.error_code, Some(ErrorCode::PermissionDenied));
-        assert!(!source.complete_scope);
+    let frame = source.observe().await.unwrap();
+    for name in [crate::sources::FILE_CAPACITY.name, crate::sources::SEQUENCE_CAPACITY.name] {
+        let coverage = frame.sources.iter().find(|item| item.source == name).unwrap();
+        assert_eq!(coverage.state, SourceState::Unavailable);
+        assert_eq!(coverage.records, 0);
+        assert_eq!(coverage.error_code, Some(ErrorCode::PermissionDenied));
+        assert!(!coverage.complete_scope);
     }
-    assert_eq!(sources[0].state, SourceState::Collected);
+    assert_eq!(frame.sources[0].state, SourceState::Collected);
     assert_eq!(
-        sources.iter().find(|source| source.source == crate::sources::LOG_CAPACITY.name).unwrap().state,
+        frame.sources.iter().find(|source| source.source == crate::sources::LOG_CAPACITY.name).unwrap().state,
         SourceState::Collected
     );
 }
@@ -278,12 +240,17 @@ async fn source_pressure_stops_before_further_statistics_clocks_or_verification_
             Ok(vec![property_clock(true, "2020-01-01T06:02:00Z")]),
             Ok(vec![sample]),
         ];
-        let mut source =
-            BoundOperational::with_io(FakeRead::new(replies), &request(), "fixture.invalid".into(), 1433).unwrap();
-        assert_eq!(CollectionStop::from_error(&source.describe().await.unwrap_err()), reason);
+        let mut source = NativeOperational::with_io(
+            FakeRead::new(replies),
+            &CollectionSubject::Database,
+            &budget(),
+            "fixture.invalid".into(),
+            1433,
+        )
+        .unwrap();
+        assert_eq!(CollectionStop::from_error(&source.observe().await.err().unwrap()), reason);
 
-        assert!(source.finish().await.is_err());
-        assert!(source.read_page(TelemetryStream::OperationalSamples, None).await.is_err());
+        assert!(source.verify().await.is_err());
         assert_eq!(source.query_count(), 4);
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
     }
@@ -293,25 +260,19 @@ async fn source_pressure_stops_before_further_statistics_clocks_or_verification_
 async fn a_read_only_replica_is_rejected_before_operational_reads_and_at_final_verification() {
     let readonly = replace(&identity(), &[("updateability", Val::Text("READ_ONLY".into()))]);
     let replies = vec![Ok(vec![Rec::of(&[("edition", Val::Int(5))])]), Ok(vec![readonly.clone()])];
-    let mut initial =
-        BoundOperational::with_io(FakeRead::new(replies), &request(), "fixture.invalid".into(), 1433).unwrap();
-    assert_eq!(initial.describe().await.unwrap_err().code, ErrorCode::Unsupported);
+    let mut initial = NativeOperational::with_io(
+        FakeRead::new(replies),
+        &CollectionSubject::Database,
+        &budget(),
+        "fixture.invalid".into(),
+        1433,
+    )
+    .unwrap();
+    assert_eq!(initial.observe().await.err().unwrap().code, ErrorCode::Unsupported);
     assert_eq!(initial.query_count(), 2);
     let mut changed = source(true, false, readonly);
-    changed.describe().await.unwrap();
-    let mut cursor = None;
-    loop {
-        let CollectionRead::Page { next_cursor, .. } =
-            changed.read_page(TelemetryStream::OperationalSamples, cursor.as_deref()).await.unwrap()
-        else {
-            panic!("page")
-        };
-        cursor = next_cursor;
-        if cursor.is_none() {
-            break;
-        }
-    }
-    assert_eq!(changed.finish().await.unwrap_err().code, ErrorCode::Unsupported);
+    changed.observe().await.unwrap();
+    assert_eq!(changed.verify().await.unwrap_err().code, ErrorCode::Unsupported);
 }
 
 fn point_reader(reply: crate::read::ReadResult<Vec<Rec>>) -> FakeRead {
@@ -326,61 +287,39 @@ fn point_reader(reply: crate::read::ReadResult<Vec<Rec>>) -> FakeRead {
     ];
     FakeRead::new(replies)
 }
-fn point_source(
-    dataset: SnapshotDataset,
+fn wait_point_source(
     reply: crate::read::ReadResult<Vec<Rec>>,
-) -> crate::telemetry::counter_capture::fixtures::Bound {
-    let mut request = request();
-    request.selection = CollectionSelection::plain_snapshot(dataset);
+) -> crate::telemetry::counter_capture::fixtures::NativeCounter {
     crate::telemetry::counter_capture::fixtures::capture(
         point_reader(reply),
-        culprit_mssql_knowledge::resources::counter_capture::CounterRead::Waits,
-        &request,
+        CounterRead::Waits,
+        &CollectionSubject::Database,
+        &budget(),
         None,
     )
     .unwrap()
 }
 
 #[tokio::test]
-async fn retiring_description_does_not_authorize_a_second_native_read_on_the_same_snapshot() {
-    let mut source =
-        BoundOperational::with_io(FakeRead::new(vec![]).pause_on_query(1), &request(), "fixture.invalid".into(), 1433)
-            .unwrap();
-    assert!(tokio::time::timeout(std::time::Duration::from_millis(1), source.describe()).await.is_err());
+async fn retiring_observation_does_not_verify_and_closes_the_held_reader_once() {
+    let mut source = NativeOperational::with_io(
+        FakeRead::new(vec![]).pause_on_query(1),
+        &CollectionSubject::Database,
+        &budget(),
+        "fixture.invalid".into(),
+        1433,
+    )
+    .unwrap();
+    assert!(tokio::time::timeout(std::time::Duration::from_millis(1), source.observe()).await.is_err());
     assert_eq!(source.query_count(), 1);
-    assert!(source.describe().await.is_err());
-    assert!(source.finish().await.is_err());
+    assert!(source.verify().await.is_err());
     assert_eq!(source.query_count(), 1);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
     assert_eq!(source.trace.close_count(), 1);
 }
 
 #[tokio::test]
-async fn buffered_snapshot_lifecycle_never_reopens_closed_or_failed_work_or_repeats_verification() {
-    let mut source = point_source(SnapshotDataset::Mssql(MssqlDataset::WaitCounters), Ok(Vec::new()));
-    source.describe().await.unwrap();
-    let calls = source.query_count();
-    assert!(source.finish().await.is_err(), "drain the explicit empty page before verification");
-    assert_eq!(source.query_count(), calls);
-    source.read_page(TelemetryStream::WaitCounterSamples, None).await.unwrap();
-    assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
-    let calls = source.query_count();
-    assert!(source.finish().await.is_err());
-    assert!(source.describe().await.is_err());
-    assert!(source.read_page(TelemetryStream::WaitCounterSamples, None).await.is_err());
-    assert_eq!(source.query_count(), calls);
-    assert_eq!(source.close().await, SourceShutdown::Quiescent);
-    assert!(source.finish().await.is_err());
-    assert_eq!(source.query_count(), calls);
-    let mut source = point_source(SnapshotDataset::Mssql(MssqlDataset::WaitCounters), Ok(Vec::new()));
-    assert_eq!(source.close().await, SourceShutdown::Quiescent);
-    assert!(source.describe().await.is_err());
-    assert_eq!(source.query_count(), 0);
-}
-
-#[tokio::test]
 async fn wait_snapshots_export_native_types_and_counter_semantics_with_per_source_closure() {
-    let roster = crate::native_roster();
     let row = |wait: &str| {
         Rec::of(&[
             ("wait_type", Val::Text(wait.into())),
@@ -390,71 +329,44 @@ async fn wait_snapshots_export_native_types_and_counter_semantics_with_per_sourc
             ("max_wait_time_ms", Val::Int(10)),
         ])
     };
-    let mut source =
-        point_source(SnapshotDataset::Mssql(MssqlDataset::WaitCounters), Ok(vec![row("WRITELOG"), row("SLEEP_TASK")]));
-    let description = source.describe().await.unwrap();
-    let snapshot = description.observation.snapshot().unwrap();
-    assert_eq!(snapshot.dataset, SnapshotDataset::Mssql(MssqlDataset::WaitCounters));
-    assert_eq!(snapshot.sources[0].records, 2);
-    assert!(snapshot.sources[0].complete_scope);
-    let CollectionRead::Page { records, next_cursor } =
-        source.read_page(TelemetryStream::WaitCounterSamples, None).await.unwrap()
-    else {
-        panic!("page")
-    };
-    assert!(next_cursor.is_none());
+    let mut source = wait_point_source(Ok(vec![row("WRITELOG"), row("SLEEP_TASK")]));
+    let frame = source.observe().await.unwrap();
+    assert_eq!(frame.coverage.records, 2);
+    assert!(frame.coverage.complete_scope);
+    let Some(CounterRows::Waits(records)) = frame.rows else { panic!("native wait counters") };
     assert_eq!(records.len(), 2);
-    let capture = CaptureIdentity { observation_id: "wait-fixture".into(), revision: None };
-    let mut ids = std::collections::BTreeSet::new();
-    for record in records {
-        let exported = ExportedRecord::new_in(
-            &description,
-            &capture,
-            record,
-            roster.require(&description.target.engine()).unwrap(),
-        )
-        .unwrap();
-        assert!(ids.insert(exported.record_id.unwrap()));
-        let TelemetryRecord::WaitCounter(counter) = exported.record else { panic!("native wait counter") };
-        assert_eq!(counter.wait_time_ms, "9007199254740993");
-        assert_eq!(counter.reset, culprit_core::ResetMarker::Unknown);
+    for counter in records {
+        assert_eq!(counter.wait_time_ms.get(), 9_007_199_254_740_993);
     }
-    assert_eq!(TelemetryStream::WaitCounterSamples.semantics(), TelemetrySemantics::CumulativeCounter);
-    assert_eq!(source.finish().await.unwrap(), culprit_core::telemetry::SourceCompletion::Verified);
+    assert!(source.verify().await.unwrap());
     assert_eq!(source.query_count(), 7);
 }
 
 #[tokio::test]
 async fn failed_wait_counter_reads_preserve_unknown_coverage_without_claiming_a_clean_database() {
-    let mut source = point_source(
-        SnapshotDataset::Mssql(MssqlDataset::WaitCounters),
-        Err(ReadError::Stopped(CollectionStop::RowLimit)),
-    );
-    let description = source.describe().await.unwrap();
-    let snapshot = description.observation.snapshot().unwrap();
-    assert_eq!(snapshot.records, 0);
-    assert_eq!(snapshot.sources[0].state, SourceState::Unavailable);
-    assert_eq!(snapshot.sources[0].stopped, Some(CollectionStop::RowLimit));
-    assert!(!snapshot.sources[0].complete_scope);
-    assert!(
-        matches!(source.read_page(TelemetryStream::WaitCounterSamples, None).await.unwrap(), CollectionRead::Page { records, next_cursor: None } if records.is_empty())
-    );
-    assert_eq!(source.finish().await.unwrap(), culprit_core::telemetry::SourceCompletion::Verified);
+    let mut source = wait_point_source(Err(ReadError::Stopped(CollectionStop::RowLimit)));
+    let frame = source.observe().await.unwrap();
+    assert_eq!(frame.coverage.records, 0);
+    assert_eq!(frame.coverage.state, SourceState::Unavailable);
+    assert_eq!(frame.coverage.stopped, Some(CollectionStop::RowLimit));
+    assert!(!frame.coverage.complete_scope);
+    assert!(frame.rows.is_none());
+    assert!(source.verify().await.unwrap());
 }
 
 #[tokio::test]
 async fn unassigned_queue_scope_preserves_raw_work_without_publishing_complete_database_absence() {
     let queued = replace(&crate::queues::tests::row(), &[("unattributed_count", Val::Int(1))]);
-    let request = request();
+    let budget = budget();
     let mut reader = OperationalReader::new(
         FakeRead::new(vec![Ok(vec![pressure(false)]), Ok(vec![queued])]),
-        request.subject,
-        request.budget.clone(),
+        CollectionSubject::Database,
+        budget.clone(),
         "fixture.invalid".into(),
         1433,
         None,
     );
-    let mut populations = Populations::new(request.budget.max_snapshot_rows);
+    let mut populations = Populations::new(budget.max_snapshot_rows);
     let coverage = reader
         .family(&database_context(), point::Family::Queue(QueueKind::WorkerTasks), true, &mut populations)
         .await
@@ -464,31 +376,13 @@ async fn unassigned_queue_scope_preserves_raw_work_without_publishing_complete_d
     assert_eq!(coverage.records, 1);
     assert_eq!(populations.batches.len(), 1);
     let batch = populations.batches.pop().unwrap();
-    let rows = culprit_core::facts::mssql::bind_operational_batch(batch).unwrap();
-    let row = &rows[0];
-    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-        culprit_core::facts::MssqlFact::Queue(sample),
-    )) = &row.body
-    else {
-        panic!("queue")
-    };
+    let OperationalPopulation::Queue(sample) = batch.population else { panic!("queue") };
     assert_eq!(sample.count, "0");
     assert_eq!(sample.unattributed_count, "1");
 }
 
-fn bound_settings_source<R: NativeRead + 'static>(
-    reader: R,
-    request: &culprit_core::telemetry::CollectionRequest,
-) -> impl culprit_core::telemetry::TelemetrySource {
-    let capture =
-        crate::telemetry::settings::from_reader(reader, "fixture.invalid".into(), 1433, &request.budget, None);
-    culprit_core::facts::mssql::bind_settings_capture(capture, request, culprit_core::facts::mssql::bind_reader_work)
-        .unwrap()
-}
-
 #[tokio::test]
 async fn settings_use_one_point_profile_with_source_coverage_and_stable_capture_ids() {
-    let roster = crate::native_roster();
     use crate::settings::{
         Kind,
         tests::{database, options, scoped},
@@ -502,82 +396,35 @@ async fn settings_use_one_point_profile_with_source_coverage_and_stable_capture_
         replies.extend([Ok(vec![pressure(false)]), Ok(vec![row])]);
     }
     replies.extend([Ok(vec![clock(true, "2020-01-01T06:02:01Z")]), Ok(vec![identity()])]);
-    let request = CollectionRequest {
-        subject: culprit_core::telemetry::CollectionSubject::Database,
-        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Settings),
-        budget: CollectionBudget { page_rows: 32, ..Default::default() },
-    };
-    let mut source = bound_settings_source(FakeRead::new(replies), &request);
-    let description = source.describe().await.unwrap();
-    let snapshot = description.observation.snapshot().unwrap();
-    assert_eq!(snapshot.records, 46);
-    assert_eq!(snapshot.sources.len(), 4);
+    let budget = CollectionBudget { page_rows: 32, ..Default::default() };
+    let mut source =
+        crate::telemetry::settings::from_reader(FakeRead::new(replies), "fixture.invalid".into(), 1433, &budget, None);
+    let frame = source.observe().await.unwrap();
+    assert_eq!(frame.values.len(), 46);
+    assert_eq!(frame.coverage.len(), 4);
     assert_eq!(
-        snapshot.sources.iter().find(|row| row.source == Kind::Server.source().name).unwrap().state,
+        frame.coverage.iter().find(|row| row.source == Kind::Server.source().name).unwrap().state,
         SourceState::NotApplicable
     );
-    let mut records = Vec::new();
-    let mut cursor = None;
-    let mut pages = 0;
-    loop {
-        let CollectionRead::Page { records: page, next_cursor } =
-            source.read_page(TelemetryStream::SettingObservations, cursor.as_deref()).await.unwrap()
-        else {
-            panic!("settings page")
-        };
-        pages += 1;
-        records.extend(page);
-        cursor = next_cursor;
-        if cursor.is_none() {
-            break;
-        }
-    }
-    assert!(pages > 1, "settings retain every record across the bounded native page size");
-    let capture = CaptureIdentity { observation_id: "settings-fixture".into(), revision: None };
-    let ids = records
+    let options = frame
+        .values
         .iter()
-        .map(|record| {
-            ExportedRecord::new_in(
-                &description,
-                &capture,
-                record.clone(),
-                roster.require(&description.target.engine()).unwrap(),
-            )
-            .unwrap()
-            .record_id
-            .unwrap()
-        })
-        .collect::<std::collections::BTreeSet<_>>();
-    assert_eq!(ids.len(), 46);
-    let options = records
-        .iter()
-        .filter_map(|record| match record {
-            TelemetryRecord::Setting(value) if value.source == Kind::QueryStore.source().name => {
-                assert_eq!(value.namespace, Kind::QueryStore.catalog().namespace());
-                assert_eq!(value.scope, Kind::QueryStore.catalog().scope());
-                Some((value.name.as_str(), value.nature))
-            }
-            _ => None,
+        .filter(|value| value.catalog.source() == Kind::QueryStore.source().name)
+        .map(|value| {
+            assert_eq!(value.catalog.namespace(), Kind::QueryStore.catalog().namespace());
+            assert_eq!(value.catalog.scope(), Kind::QueryStore.catalog().scope());
+            (value.name.as_str(), value.nature)
         })
         .collect::<std::collections::BTreeMap<_, _>>();
     assert_eq!(options.len(), 21);
-    assert_eq!(
-        options,
-        crate::query_store::options::fields()
-            .map(|(name, nature)| (name, culprit_core::telemetry::SettingNature::from(nature)))
-            .collect::<std::collections::BTreeMap<_, _>>()
-    );
-    assert_eq!(source.finish().await.unwrap(), culprit_core::telemetry::SourceCompletion::Verified);
+    assert_eq!(options, crate::query_store::options::fields().collect::<std::collections::BTreeMap<_, _>>());
+    assert!(source.verify().await.unwrap());
     assert_eq!(source.query_count(), 11, "the expanded option roster shares the same native dispatch");
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
 }
 #[tokio::test]
 async fn settings_flattened_from_one_native_row_cannot_overrun_the_total_snapshot_budget() {
-    let request = CollectionRequest {
-        subject: culprit_core::telemetry::CollectionSubject::Database,
-        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Settings),
-        budget: CollectionBudget { max_snapshot_rows: 1, ..Default::default() },
-    };
+    let budget = CollectionBudget { max_snapshot_rows: 1, ..Default::default() };
     let mut replies = vec![
         Ok(vec![Rec::of(&[("edition", Val::Int(5))])]),
         Ok(vec![identity()]),
@@ -587,72 +434,42 @@ async fn settings_flattened_from_one_native_row_cannot_overrun_the_total_snapsho
         replies.extend([Ok(vec![pressure(false)]), Ok(values)]);
     }
     replies.extend([Ok(vec![clock(true, "2020-01-01T06:02:01Z")]), Ok(vec![identity()])]);
-    let mut source = bound_settings_source(FakeRead::new(replies), &request);
-    let original = source.describe().await.unwrap();
-    let snapshot = original.observation.snapshot().unwrap();
-    assert_eq!(snapshot.records, 0);
-    assert_eq!(snapshot.sources[0].state, SourceState::Unavailable);
-    assert_eq!(snapshot.sources[0].stopped, Some(CollectionStop::RowLimit));
-    assert!(!snapshot.sources[0].complete_scope);
-    assert!(
-        matches!(source.read_page(TelemetryStream::SettingObservations,None).await.unwrap(),CollectionRead::Page{records,..} if records.is_empty())
-    );
-    assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
+    let mut source =
+        crate::telemetry::settings::from_reader(FakeRead::new(replies), "fixture.invalid".into(), 1433, &budget, None);
+    let frame = source.observe().await.unwrap();
+    assert!(frame.values.is_empty());
+    assert_eq!(frame.coverage[0].state, SourceState::Unavailable);
+    assert_eq!(frame.coverage[0].stopped, Some(CollectionStop::RowLimit));
+    assert!(!frame.coverage[0].complete_scope);
+    assert!(source.verify().await.unwrap());
     assert_eq!(source.query_count(), 11);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
 }
 
 #[tokio::test]
 async fn slow_cache_profile_owns_its_counts_and_bytes_without_joining_fast_operational_reads() {
-    let roster = crate::native_roster();
-    let request = CollectionRequest {
-        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::PlanCacheSummary)),
-        ..request()
-    };
-    let mut source =
-        super::super::query_plan::fixture(point_reader(Ok(vec![crate::cache_summary::tests::row()])), &request)
-            .unwrap();
-    let description = source.describe().await.unwrap();
-    let snapshot = description.observation.snapshot().unwrap();
-    assert_eq!(snapshot.sources.len(), 1);
-    assert_eq!(snapshot.records, 6);
-    assert_eq!(snapshot.sources[0].source, crate::sources::PLAN_CACHE_USE.name);
-    assert!(snapshot.sources[0].complete_scope);
-    let mut cursor = None;
-    let mut records = Vec::new();
-    loop {
-        let CollectionRead::Page { records: page, next_cursor } =
-            source.read_page(TelemetryStream::OperationalSamples, cursor.as_deref()).await.unwrap()
-        else {
-            panic!("page")
-        };
-        assert!(page.len() <= 2);
-        records.extend(page);
-        cursor = next_cursor;
-        if cursor.is_none() {
-            break;
-        }
-    }
-    assert_eq!(records.len(), 6);
-    assert_eq!(source.finish().await.unwrap(), culprit_core::telemetry::SourceCompletion::Verified);
-    assert!(records.into_iter().all(|record| {
-        ExportedRecord::new_in(
-            &description,
-            &CaptureIdentity { observation_id: "cache-fixture".into(), revision: None },
-            record,
-            roster.require(&description.target.engine()).unwrap(),
-        )
-        .is_ok()
-    }));
+    let budget = budget();
+    let mut source = crate::telemetry::query_plan::from_reader(
+        point_reader(Ok(vec![crate::cache_summary::tests::row()])),
+        QueryPlanPoint::CacheSummary,
+        budget.max_snapshot_rows,
+        "fixture.invalid".into(),
+        1433,
+    );
+    let frame = source.observe().await.unwrap();
+    assert_eq!(frame.sources.len(), 1);
+    assert_eq!(frame.sources[0].records, 6);
+    assert_eq!(frame.sources[0].source, crate::sources::PLAN_CACHE_USE.name);
+    assert!(frame.sources[0].complete_scope);
+    assert!(matches!(frame.rows, QueryPlanRows::CacheSummary(Some(_))));
+    assert!(source.verify().await.unwrap());
     assert!(!point::families().iter().any(|family| family.source().name == crate::sources::PLAN_CACHE_USE.name));
 }
 
 #[tokio::test]
 async fn a_failed_tuning_source_preserves_successful_siblings_and_their_individual_coverage() {
-    let roster = crate::native_roster();
     use crate::query_store::tuning::native::tests::{forced_row, layout_row, option_row};
-    let mut request = request();
-    request.selection = CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::Tuning));
+    let budget = crate::telemetry::query_plan::tuning_budget(&budget());
     let replies = vec![
         Ok(vec![Rec::of(&[("edition", Val::Int(5))])]),
         Ok(vec![identity()]),
@@ -662,7 +479,7 @@ async fn a_failed_tuning_source_preserves_successful_siblings_and_their_individu
         Ok(vec![pressure(false)]),
         Ok(vec![option_row()]),
         Ok(vec![pressure(false)]),
-        Err(ReadError::Source(culprit_core::Error::new(ErrorCode::PermissionDenied, "fixture denied"))),
+        Err(ReadError::Source(Error::new(ErrorCode::PermissionDenied, "fixture denied"))),
         Ok(vec![pressure(false)]),
         Ok(vec![forced_row()]),
         Ok(vec![pressure(false)]),
@@ -670,61 +487,54 @@ async fn a_failed_tuning_source_preserves_successful_siblings_and_their_individu
         Ok(vec![clock(true, "2020-01-01T06:02:01Z")]),
         Ok(vec![identity()]),
     ];
-    let mut source = super::super::query_plan::fixture(FakeRead::new(replies), &request).unwrap();
-    let description = source.describe().await.unwrap();
-    let snapshot = description.observation.snapshot().unwrap();
-    assert_eq!(snapshot.records, 2);
-    assert_eq!(snapshot.sources.len(), 4);
-    assert_eq!(snapshot.sources[1].state, SourceState::Unavailable);
-    assert!(!snapshot.sources[1].complete_scope);
-    assert_eq!(snapshot.sources[3].state, SourceState::Empty);
-    assert!(snapshot.sources[3].complete_scope);
-    let CollectionRead::Page { records, next_cursor: None } =
-        source.read_page(TelemetryStream::TuningObservations, None).await.unwrap()
-    else {
-        panic!("two records")
-    };
-    assert_eq!(records.len(), 2);
-    assert!(records.into_iter().all(|record| {
-        ExportedRecord::new_in(
-            &description,
-            &CaptureIdentity { observation_id: "tuning-fixture".into(), revision: None },
-            record,
-            roster.require(&description.target.engine()).unwrap(),
-        )
-        .is_ok()
-    }));
-    assert_eq!(source.finish().await.unwrap(), culprit_core::telemetry::SourceCompletion::Verified);
+    let mut source = crate::telemetry::query_plan::from_reader(
+        FakeRead::new(replies),
+        QueryPlanPoint::Tuning,
+        budget.max_snapshot_rows,
+        "fixture.invalid".into(),
+        1433,
+    );
+    let frame = source.observe().await.unwrap();
+    let QueryPlanRows::Tuning(rows) = frame.rows else { panic!("tuning rows") };
+    assert_eq!(rows.len(), 2);
+    assert_eq!(frame.sources.len(), 4);
+    assert_eq!(frame.sources[1].state, SourceState::Unavailable);
+    assert!(!frame.sources[1].complete_scope);
+    assert_eq!(frame.sources[3].state, SourceState::Empty);
+    assert!(frame.sources[3].complete_scope);
+    assert!(source.verify().await.unwrap());
 }
 
 #[tokio::test]
 async fn failed_tuning_layout_never_retries_metadata_or_runs_unusable_source_or_pressure_queries() {
-    let mut request = request();
-    request.selection = CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::Tuning));
+    let budget = crate::telemetry::query_plan::tuning_budget(&budget());
     let replies = vec![
         Ok(vec![Rec::of(&[("edition", Val::Int(5))])]),
         Ok(vec![identity()]),
         Ok(vec![clock(true, "2020-01-01T06:02:00Z")]),
         Ok(vec![pressure(false)]),
-        Err(ReadError::Source(culprit_core::Error::new(ErrorCode::PermissionDenied, "fixture metadata denied"))),
+        Err(ReadError::Source(Error::new(ErrorCode::PermissionDenied, "fixture metadata denied"))),
         Ok(vec![clock(true, "2020-01-01T06:02:01Z")]),
         Ok(vec![identity()]),
     ];
-    let mut source = super::super::query_plan::fixture(FakeRead::new(replies), &request).unwrap();
-    let description = source.describe().await.unwrap();
-    let snapshot = description.observation.snapshot().unwrap();
-    assert_eq!(snapshot.records, 0);
-    assert_eq!(snapshot.sources.len(), 4);
-    assert!(snapshot.sources.iter().all(|source| source.state == SourceState::Unavailable && !source.complete_scope));
-    assert_eq!(source.query_count(), 6);
-    assert!(
-        matches!(source.read_page(TelemetryStream::TuningObservations,None).await.unwrap(),CollectionRead::Page{records,next_cursor:None} if records.is_empty())
+    let mut source = crate::telemetry::query_plan::from_reader(
+        FakeRead::new(replies),
+        QueryPlanPoint::Tuning,
+        budget.max_snapshot_rows,
+        "fixture.invalid".into(),
+        1433,
     );
-    assert_eq!(source.finish().await.unwrap(), culprit_core::telemetry::SourceCompletion::Verified);
+    let frame = source.observe().await.unwrap();
+    let QueryPlanRows::Tuning(rows) = frame.rows else { panic!("tuning rows") };
+    assert!(rows.is_empty());
+    assert_eq!(frame.sources.len(), 4);
+    assert!(frame.sources.iter().all(|source| source.state == SourceState::Unavailable && !source.complete_scope));
+    assert_eq!(source.query_count(), 6);
+    assert!(source.verify().await.unwrap());
     assert_eq!(source.query_count(), 7);
 }
 
-fn terminal_failures() -> Vec<culprit_core::Error> {
+fn terminal_failures() -> Vec<Error> {
     [
         CollectionStop::TimedOut,
         CollectionStop::Cancelled,
@@ -741,7 +551,7 @@ fn terminal_failures() -> Vec<culprit_core::Error> {
     .chain(
         [ErrorCode::Timeout, ErrorCode::AuthFailed, ErrorCode::ConnectionFailed]
             .into_iter()
-            .map(|code| culprit_core::Error::new(code, "fixture native read failed")),
+            .map(|code| Error::new(code, "fixture native read failed")),
     )
     .collect()
 }
@@ -749,19 +559,16 @@ fn terminal_failures() -> Vec<culprit_core::Error> {
 #[tokio::test]
 async fn terminal_instance_reads_stop_before_sibling_sources_and_cannot_publish_staged_records() {
     use crate::instance::test_support::{epoch, metadata};
-    let request = CollectionRequest {
-        subject: CollectionSubject::Shared {
-            resource: SharedResourceIdentity {
-                engine: engine_ids::MSSQL,
-                kind: SharedResourceKind::Instance,
-                namespace: NativeIdentity::new("fixture-machine").qualified("kind", "sql-server-network-machine"),
-                native: NativeIdentity::new("fixture-machine\\NATIVE").qualified("kind", "sql-server-instance"),
-            },
+    let subject = CollectionSubject::Shared {
+        resource: SharedResourceIdentity {
+            engine: culprit_mssql_knowledge::ID,
+            kind: SharedResourceKind::Instance,
+            namespace: NativeIdentity::new("fixture-machine").qualified("kind", "sql-server-network-machine"),
+            native: NativeIdentity::new("fixture-machine\\NATIVE").qualified("kind", "sql-server-instance"),
         },
-        ..request()
     };
     for error in terminal_failures() {
-        let mut source = BoundOperational::with_io(
+        let mut source = NativeOperational::with_io(
             FakeRead::new(vec![
                 Ok(vec![metadata()]),
                 Ok(vec![epoch(100)]),
@@ -769,18 +576,17 @@ async fn terminal_instance_reads_stop_before_sibling_sources_and_cannot_publish_
                 Ok(vec![space_row()]),
                 Err(ReadError::Source(error.clone())),
             ]),
-            &request,
+            &subject,
+            &budget(),
             "unused-member-route.invalid".into(),
             1433,
         )
         .unwrap();
-        let actual = source.describe().await.unwrap_err();
+        let actual = source.observe().await.err().unwrap();
         assert_eq!(actual.code, error.code);
         assert_eq!(actual.detail, error.detail);
 
-        assert!(source.describe().await.is_err());
-        assert!(source.finish().await.is_err());
-        assert!(source.read_page(TelemetryStream::OperationalSamples, None).await.is_err());
+        assert!(source.verify().await.is_err());
         assert_eq!(source.query_count(), 5, "no sibling, clock, pressure or identity query follows the stop");
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
         assert_eq!(source.trace.close_count(), 1);
@@ -789,12 +595,9 @@ async fn terminal_instance_reads_stop_before_sibling_sources_and_cannot_publish_
 
 #[tokio::test]
 async fn terminal_tuning_layout_reads_stop_before_follow_up_sources_or_verification_queries() {
-    let request = CollectionRequest {
-        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::Tuning)),
-        ..request()
-    };
+    let budget = crate::telemetry::query_plan::tuning_budget(&budget());
     for error in terminal_failures() {
-        let mut source = super::super::query_plan::fixture(
+        let mut source = crate::telemetry::query_plan::from_reader(
             FakeRead::new(vec![
                 Ok(vec![Rec::of(&[("edition", Val::Int(5))])]),
                 Ok(vec![identity()]),
@@ -802,13 +605,15 @@ async fn terminal_tuning_layout_reads_stop_before_follow_up_sources_or_verificat
                 Ok(vec![pressure(false)]),
                 Err(ReadError::Source(error.clone())),
             ]),
-            &request,
-        )
-        .unwrap();
-        let actual = source.describe().await.unwrap_err();
+            QueryPlanPoint::Tuning,
+            budget.max_snapshot_rows,
+            "fixture.invalid".into(),
+            1433,
+        );
+        let actual = source.observe().await.err().unwrap();
         assert_eq!(actual.code, error.code);
         assert_eq!(actual.detail, error.detail);
-        assert!(source.finish().await.is_err());
+        assert!(source.verify().await.is_err());
         assert_eq!(source.query_count(), 5);
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
     }
@@ -816,12 +621,9 @@ async fn terminal_tuning_layout_reads_stop_before_follow_up_sources_or_verificat
 
 #[tokio::test]
 async fn terminal_optional_index_associations_stop_before_the_final_clock_and_identity_queries() {
-    let request = CollectionRequest {
-        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::MissingIndexes)),
-        ..request()
-    };
+    let budget = crate::telemetry::streamed::catalog_budget(&budget());
     for error in terminal_failures() {
-        let mut source = crate::telemetry::missing_indexes::fixture(
+        let mut source = crate::telemetry::missing_indexes::from_reader(
             FakeRead::new(vec![
                 Ok(vec![Rec::of(&[("edition", Val::Int(5))])]),
                 Ok(vec![identity()]),
@@ -830,13 +632,14 @@ async fn terminal_optional_index_associations_stop_before_the_final_clock_and_id
                 Ok(vec![crate::missing_indexes::tests::row()]),
                 Err(ReadError::Source(error.clone())),
             ]),
-            &request,
-        )
-        .unwrap();
-        let actual = source.describe().await.unwrap_err();
+            &budget,
+            "fixture.invalid".into(),
+            1433,
+        );
+        let actual = source.observe().await.err().unwrap();
         assert_eq!(actual.code, error.code);
         assert_eq!(actual.detail, error.detail);
-        assert!(source.finish().await.is_err());
+        assert!(source.verify().await.is_err());
         assert_eq!(source.query_count(), 6);
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
     }
@@ -844,9 +647,8 @@ async fn terminal_optional_index_associations_stop_before_the_final_clock_and_id
 
 #[tokio::test]
 async fn total_snapshot_row_exhaustion_stops_without_another_native_probe_or_final_clock() {
-    let request =
-        CollectionRequest { budget: CollectionBudget { max_snapshot_rows: 1, ..Default::default() }, ..request() };
-    let mut source = BoundOperational::with_io(
+    let budget = CollectionBudget { max_snapshot_rows: 1, ..budget() };
+    let mut source = NativeOperational::with_io(
         FakeRead::new(vec![
             Ok(vec![Rec::of(&[("edition", Val::Int(5))])]),
             Ok(vec![identity()]),
@@ -854,15 +656,15 @@ async fn total_snapshot_row_exhaustion_stops_without_another_native_probe_or_fin
             Ok(vec![pressure(false)]),
             Ok(vec![space_row()]),
         ]),
-        &request,
+        &CollectionSubject::Database,
+        &budget,
         "fixture.invalid".into(),
         1433,
     )
     .unwrap();
-    assert_eq!(CollectionStop::from_error(&source.describe().await.unwrap_err()), CollectionStop::RowLimit);
+    assert_eq!(CollectionStop::from_error(&source.observe().await.err().unwrap()), CollectionStop::RowLimit);
 
-    assert!(source.finish().await.is_err());
-    assert!(source.read_page(TelemetryStream::OperationalSamples, None).await.is_err());
+    assert!(source.verify().await.is_err());
     assert_eq!(source.query_count(), 3);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
 }
@@ -872,25 +674,10 @@ mod configured_log_rates;
 #[tokio::test]
 async fn selected_operational_properties_share_the_first_clock_dispatch_and_keep_native_state_separate() {
     let mut source = source(true, false, identity());
-    let description = source.describe().await.unwrap();
-    let header = description.observation.snapshot().unwrap();
-    let coverage = header.sources.iter().find(|row| row.source == DATABASE_PROPERTIES_SOURCE).unwrap();
+    let frame = source.observe().await.unwrap();
+    let coverage = frame.sources.iter().find(|row| row.source == DATABASE_PROPERTIES_SOURCE).unwrap();
     assert_eq!(coverage.records, 1);
-    let CollectionRead::Page { records, .. } =
-        source.read_page(TelemetryStream::OperationalSamples, None).await.unwrap()
-    else {
-        panic!("operational page")
-    };
-    let TelemetryRecord::Operational(culprit_core::Observation {
-        body:
-            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::DatabaseProperties(point),
-            )),
-        ..
-    }) = &records[0]
-    else {
-        panic!()
-    };
+    let OperationalPopulation::DatabaseProperties(point) = &frame.batches[0].population else { panic!() };
     assert_eq!(point.database, "sample");
     assert_eq!(point.catalog_state.code, Some(0));
     assert_eq!(point.catalog_read_only, Some(false));
@@ -913,15 +700,14 @@ async fn hidden_optional_database_properties_keep_the_original_clock_and_other_o
         ("property_error_number", Val::Int(229)),
     ]);
     let mut source = source_with_properties(true, false, identity(), identity(), properties);
-    let description = source.describe().await.unwrap();
-    let header = description.observation.snapshot().unwrap();
-    let coverage = header.sources.iter().find(|row| row.source == DATABASE_PROPERTIES_SOURCE).unwrap();
+    let frame = source.observe().await.unwrap();
+    let coverage = frame.sources.iter().find(|row| row.source == DATABASE_PROPERTIES_SOURCE).unwrap();
     assert_eq!(coverage.state, SourceState::Unavailable);
     assert_eq!(coverage.records, 0);
     assert_eq!(coverage.error_code, Some(ErrorCode::PermissionDenied));
-    assert_eq!(header.records, 10);
-    assert_eq!(header.observed_from, canonical_time("2020-01-01T06:02:00Z").unwrap());
-    assert!(header.sources.iter().any(|row| row.state == SourceState::Collected));
+    assert_eq!(record_count(&frame), 10);
+    assert_eq!(frame.context.observed_from, canonical_time("2020-01-01T06:02:00Z").unwrap());
+    assert!(frame.sources.iter().any(|row| row.state == SourceState::Collected));
     assert_eq!(source.trace.calls().iter().filter(|call| call.sql == crate::database_properties::query()).count(), 1);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
 }

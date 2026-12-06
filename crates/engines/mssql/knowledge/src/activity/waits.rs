@@ -265,3 +265,102 @@ pub fn categories(totals: &WaitTotals) -> Vec<WaitStat> {
         })
         .collect()
 }
+
+/// Live wait summary grouped by SQL Server wait category and mechanism.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CurrentWait {
+    pub mechanism: Option<WaitMechanism>,
+    pub category: &'static str,
+    pub wait_type: String,
+    pub wait_ms: f64,
+    pub tasks: f64,
+}
+
+/// Aggregate active SQL Server session waits, dropping benign background waits and sorting by duration descending.
+pub fn current_waits(sessions: &[culprit_protocol::Session]) -> Vec<CurrentWait> {
+    let mut by: BTreeMap<(&'static str, Option<WaitMechanism>), (f64, f64, String)> = BTreeMap::new();
+    for session in sessions {
+        let Some(wait) = session.wait.as_deref() else {
+            continue;
+        };
+        if BENIGN_WAITS.contains(&wait) {
+            continue;
+        }
+        let Some(wait_ms) = session.wait_ms else { continue };
+        let entry = by.entry((wait_type_category(wait), mechanism(wait))).or_default();
+        entry.0 += wait_ms;
+        entry.1 += 1.0;
+        if entry.2.is_empty() {
+            entry.2 = wait.to_string();
+        }
+    }
+    let mut out: Vec<CurrentWait> = by
+        .into_iter()
+        .map(|((category, mechanism), (wait_ms, tasks, wait_type))| CurrentWait {
+            mechanism,
+            category,
+            wait_type,
+            wait_ms,
+            tasks,
+        })
+        .collect();
+    let measured = |wait: &CurrentWait| (wait.wait_ms.is_finite() && wait.wait_ms >= 0.0).then_some(wait.wait_ms);
+    out.sort_by(|a, b| culprit_model::waits::compare_wait_duration(measured(b), measured(a)));
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use culprit_protocol::Session;
+
+    fn session_with_wait(wait: Option<&str>, wait_ms: Option<f64>) -> Session {
+        Session {
+            id: "51".into(),
+            user: None,
+            application: None,
+            host: None,
+            database: Some("shop".into()),
+            state: "suspended".into(),
+            command: None,
+            waiting_on_lock: None,
+            wait: wait.map(str::to_owned),
+            wait_ms,
+            wait_resources: None,
+            blocked_by: None,
+            elapsed_ms: None,
+            transaction_ms: None,
+            cpu_ms: None,
+            reads: None,
+            sql: None,
+            sql_context: None,
+            activity_key: None,
+            action_target: None,
+            resource_usage: None,
+            progress_eligible: None,
+        }
+    }
+
+    #[test]
+    fn current_waits_filters_benign_waits_groups_by_category_and_mechanism_and_sorts_by_duration() {
+        let sessions = vec![
+            session_with_wait(Some("WAITFOR"), Some(9_000.0)),
+            session_with_wait(Some("LCK_M_X"), Some(120.0)),
+            session_with_wait(Some("LCK_M_S"), Some(80.0)),
+            session_with_wait(Some(CLIENT_RESULT_OUTPUT_WAIT), Some(500.0)),
+            session_with_wait(Some("PAGEIOLATCH_SH"), None),
+        ];
+        let waits = current_waits(&sessions);
+        assert_eq!(waits.len(), 2);
+        assert_eq!(waits[0].category, WaitClass::Network.category());
+        assert_eq!(waits[0].mechanism, Some(WaitMechanism::ClientResultOutput));
+        assert_eq!(waits[0].wait_type, CLIENT_RESULT_OUTPUT_WAIT);
+        assert_eq!(waits[0].wait_ms, 500.0);
+        assert_eq!(waits[0].tasks, 1.0);
+        assert_eq!(waits[1].category, WaitClass::Lock.category());
+        assert_eq!(waits[1].mechanism, None);
+        assert_eq!(waits[1].wait_type, "LCK_M_X");
+        assert_eq!(waits[1].wait_ms, 200.0);
+        assert_eq!(waits[1].tasks, 2.0);
+    }
+}

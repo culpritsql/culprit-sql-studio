@@ -179,22 +179,16 @@ impl<R: NativeRead> NativeFrozenCapture for ProcessorReader<R> {
 pub(super) mod fixtures {
     use super::*;
     use crate::resources::test_support::{FakeRead, traced::ReadTrace};
-    use culprit_core::{
-        facts::mssql::{bind_processor_capture, bind_reader_work},
-        read_adapter::{BoundFrozenReader, FrozenSource},
-        telemetry::CollectionRequest,
-    };
 
-    pub(in crate::telemetry) type Bound = FrozenSource<BoundFrozenReader<ProcessorFrame, SourceReadMetrics>>;
     pub(in crate::telemetry) fn capture(
         io: FakeRead,
         point: ProcessorRead,
-        request: &CollectionRequest,
-    ) -> Result<(Bound, Arc<ReadTrace>)> {
-        let budget = point.budget(&request.budget);
+        subject: &CollectionSubject,
+        caller: &CollectionBudget,
+    ) -> Result<(ProcessorCapture, Arc<ReadTrace>)> {
+        let budget = point.budget(caller);
         let limit = ReadSession::budget_after_setup(budget.clone())?.max_queries;
         let (io, trace) = io.with_query_limit(limit).traced();
-        let native = from_reader(io, point, &request.subject, budget)?;
-        Ok((bind_processor_capture(native, point, request, bind_reader_work)?, trace))
+        Ok((from_reader(io, point, subject, budget)?, trace))
     }
 }

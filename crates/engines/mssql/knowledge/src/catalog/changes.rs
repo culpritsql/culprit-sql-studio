@@ -9,6 +9,13 @@ pub enum CatalogChangeAction {
     Changed,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CatalogChangeKind {
+    Table,
+    Trigger { table: Option<String> },
+    Code,
+}
+
 pub struct CatalogChange {
     pub object: MssqlCatalogObject,
     pub at: String,
@@ -28,6 +35,14 @@ impl CatalogChange {
         let created = new.map(|_| Self { object: object.clone(), at: created, action: CatalogChangeAction::Created });
         let modified = altered.then_some(Self { object, at: modified, action: CatalogChangeAction::Changed });
         Ok(created.into_iter().chain(modified))
+    }
+
+    pub fn kind(&self) -> CatalogChangeKind {
+        match self.object.native_type.as_str() {
+            "U" => CatalogChangeKind::Table,
+            "TR" => CatalogChangeKind::Trigger { table: self.parent_table() },
+            _ => CatalogChangeKind::Code,
+        }
     }
 
     pub fn qualified_name(&self) -> String {
@@ -69,5 +84,44 @@ impl CatalogChangeAction {
             _ if created => message!("provider.mssql.change.function.created", name = qualified),
             _ => message!("provider.mssql.change.function.altered", name = qualified),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn change(native_type: &str, parent: Option<(&str, &str)>) -> CatalogChange {
+        CatalogChange {
+            object: MssqlCatalogObject {
+                identity: culprit_mssql_portable::plan::MssqlObjectIdentity {
+                    database_id: 5,
+                    object_id: 42,
+                    created_without_offset: "2026-01-01T00:00:00".into(),
+                },
+                schema: "sales".into(),
+                name: "obj".into(),
+                native_type: native_type.into(),
+                modified_without_offset: "2026-01-01T00:00:00".into(),
+                parent_object_id: parent.map(|_| 7),
+                parent_schema: parent.map(|(s, _)| s.into()),
+                parent_name: parent.map(|(_, t)| t.into()),
+            },
+            at: "2026-01-01T00:00:00Z".into(),
+            action: CatalogChangeAction::Changed,
+        }
+    }
+
+    #[test]
+    fn sys_objects_type_codes_classify_tables_triggers_and_code() {
+        assert_eq!(change("U", None).kind(), CatalogChangeKind::Table);
+        assert_eq!(
+            change("TR", Some(("sales", "orders"))).kind(),
+            CatalogChangeKind::Trigger { table: Some("sales.orders".into()) }
+        );
+        assert_eq!(change("TR", None).kind(), CatalogChangeKind::Trigger { table: None });
+        assert_eq!(change("P", None).kind(), CatalogChangeKind::Code);
+        assert_eq!(change("V", None).kind(), CatalogChangeKind::Code);
+        assert_eq!(change("FN", None).kind(), CatalogChangeKind::Code);
     }
 }

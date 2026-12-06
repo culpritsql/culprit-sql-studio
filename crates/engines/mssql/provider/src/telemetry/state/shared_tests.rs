@@ -4,20 +4,20 @@ use crate::{
     resources::test_support::{FakeRead, instance_pressure_row, replace},
     value::{Rec, Val},
 };
+use culprit_mssql_knowledge::operations::storage::OperationalRows;
 
-pub(super) fn request() -> CollectionRequest {
-    CollectionRequest {
-        subject: CollectionSubject::Shared {
-            resource: SharedResourceIdentity {
-                engine: culprit_core::engine_ids::MSSQL,
-                kind: SharedResourceKind::Instance,
-                namespace: NativeIdentity::new("fixture-machine").qualified("kind", "sql-server-network-machine"),
-                native: NativeIdentity::new("fixture-machine\\NATIVE").qualified("kind", "sql-server-instance"),
-            },
+pub(super) fn subject() -> CollectionSubject {
+    CollectionSubject::Shared {
+        resource: SharedResourceIdentity {
+            engine: culprit_mssql_knowledge::ID,
+            kind: SharedResourceKind::Instance,
+            namespace: NativeIdentity::new("fixture-machine").qualified("kind", "sql-server-network-machine"),
+            native: NativeIdentity::new("fixture-machine\\NATIVE").qualified("kind", "sql-server-instance"),
         },
-        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Operational),
-        budget: CollectionBudget { page_rows: 2, ..Default::default() },
     }
+}
+pub(super) fn budget() -> CollectionBudget {
+    CollectionBudget { page_rows: 2, ..Default::default() }
 }
 fn replies(final_identity: Rec) -> Vec<crate::read::ReadResult<Vec<Rec>>> {
     vec![
@@ -44,87 +44,71 @@ fn replies(final_identity: Rec) -> Vec<crate::read::ReadResult<Vec<Rec>>> {
         Ok(vec![epoch(100)]),
     ]
 }
-fn source(final_identity: Rec, shutdown: SourceShutdown) -> BoundOperational {
+fn source(final_identity: Rec, shutdown: SourceShutdown) -> NativeOperational {
     let mut reader = FakeRead::new(replies(final_identity));
     reader.shutdown = shutdown;
-    BoundOperational::with_io(reader, &request(), "unused-member-route.invalid".into(), 1433).unwrap()
+    NativeOperational::with_io(reader, &subject(), &budget(), "unused-member-route.invalid".into(), 1433).unwrap()
 }
 
-fn supplied_state(source: &str) -> culprit_core::SourceState {
+fn supplied_state(source: &str) -> SourceState {
     if source == crate::sources::PERFORMANCE_COUNTERS.name {
         // This fixture supplies one ordinary counter and no requested Resource Governor rows.
-        culprit_core::SourceState::Partial
+        SourceState::Partial
     } else {
-        culprit_core::SourceState::Collected
+        SourceState::Collected
     }
 }
 
 #[tokio::test]
 async fn instance_capture_reuses_native_readers_and_never_charges_the_shared_facts_to_a_database() {
-    let roster = crate::native_roster();
     let mut source = source(metadata(), SourceShutdown::Quiescent);
-    let description = source.describe().await.unwrap();
-    assert!(matches!(description.target, CollectionTarget::Shared(_)));
-    let CollectionTarget::Shared(member) = &description.target else { panic!() };
-    let SourcePartition::InstanceLocal { member: Some(owner), epoch: Some(epoch) } = &description.partition else {
+    let frame = source.observe().await.unwrap();
+    let CollectionTarget::Shared(member) = &frame.context.target else { panic!() };
+    let SourcePartition::InstanceLocal { member: Some(owner), epoch: Some(epoch) } = &frame.context.partition else {
         panic!("the already-read native process authority must survive export");
     };
     assert_eq!(owner, member);
     assert!(valid_digest(epoch));
-    assert!(description.is_partition_qualified());
-    let snapshot = description.observation.snapshot().unwrap();
-    assert_eq!(snapshot.sources.len(), 9);
-    assert_eq!(snapshot.records, 13);
+    assert_eq!(frame.sources.len(), 9);
+    let total: usize = frame.batches.iter().map(|batch| batch.population.record_count()).sum();
+    assert_eq!(total, 13);
     assert!(
-        snapshot.sources.iter().all(|source| source.state == supplied_state(&source.source)),
+        frame.sources.iter().all(|source| source.state == supplied_state(&source.source)),
         "native source availability: {:?}",
-        snapshot.sources,
+        frame.sources,
     );
-    let capture = CaptureIdentity { observation_id: "native-instance".into(), revision: None };
-    let mut cursor = None;
-    let mut records = vec![];
-    loop {
-        let CollectionRead::Page { records: page, next_cursor } =
-            source.read_page(TelemetryStream::OperationalSamples, cursor.as_deref()).await.unwrap()
-        else {
-            panic!()
-        };
-        records.extend(page);
-        cursor = next_cursor;
-        if cursor.is_none() {
-            break;
-        }
-    }
-    for record in records {
-        let row = ExportedRecord::new_in(
-            &description,
-            &capture,
-            record.clone(),
-            roster.require(&description.target.engine()).unwrap(),
-        )
-        .unwrap_or_else(|error| panic!("original observation {record:?} failed: {error:?}"));
-        assert!(row.record_id.is_some());
-        let TelemetryRecord::Operational(observation) = row.record else { panic!() };
-        match observation.body {
-            culprit_core::ObservationBody::CounterSample(counter) => {
-                assert_eq!(counter.scope, culprit_core::MeasurementScope::Server)
+    for batch in &frame.batches {
+        match &batch.population {
+            OperationalPopulation::Storage(rows) => match rows.as_ref() {
+                OperationalRows::Spaces(spaces) => {
+                    for row in spaces {
+                        assert_eq!(row.space.scope, FileScope::Server);
+                    }
+                }
+                _ => panic!("shared storage family"),
+            },
+            OperationalPopulation::Counters(sets) => {
+                for set in sets {
+                    assert_eq!(set.scope, MeasurementScope::Server);
+                }
             }
-            culprit_core::ObservationBody::CounterSet(set) => {
-                assert_eq!(set.scope, culprit_core::MeasurementScope::Server)
+            OperationalPopulation::Topology(topology) => {
+                assert_eq!(topology.record_count(), 5);
+                if let Some(cpu) = topology.cpu_counters() {
+                    assert_eq!(cpu.scope, MeasurementScope::Server);
+                }
             }
-            culprit_core::ObservationBody::OperationalSpace(space) => {
-                assert_eq!(space.scope, culprit_core::FileScope::Server)
+            OperationalPopulation::Gateways(gateways) => {
+                assert_eq!(gateways.len(), 1);
             }
-            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::MssqlInstanceResources(point),
-            )) => {
+            OperationalPopulation::InstanceResources(point) => {
                 assert!(point.has_complete_population());
-                assert!(point.matches_context(&description.snapshot_read_context().unwrap()));
+                assert!(point.matches_context(&frame.context));
             }
             _ => panic!("shared native resource family"),
         }
     }
-    assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
+    assert!(source.verify().await.unwrap());
     assert_eq!(source.query_count(), 18);
     assert_eq!(source.trace.calls().iter().filter(|call| call.sql.contains("sys.dm_os_process_memory")).count(), 1);
     assert!(
@@ -136,42 +120,31 @@ async fn instance_capture_reuses_native_readers_and_never_charges_the_shared_fac
 
 #[tokio::test]
 async fn a_wrong_native_instance_stops_before_statistics_and_recycled_processes_cannot_verify_a_capture() {
-    let mut wrong = request();
-    let CollectionSubject::Shared { resource } = &mut wrong.subject else { panic!() };
+    let mut wrong = subject();
+    let CollectionSubject::Shared { resource } = &mut wrong else { panic!() };
     resource.native.id = "another-instance".into();
-    let mut source = BoundOperational::with_io(
+    let mut source = NativeOperational::with_io(
         FakeRead::new(vec![Ok(vec![metadata()]), Ok(vec![epoch(100)])]),
         &wrong,
+        &budget(),
         "fixture.invalid".into(),
         1433,
     )
     .unwrap();
-    assert_eq!(CollectionStop::from_error(&source.describe().await.err().unwrap()), CollectionStop::SourceChanged);
+    assert_eq!(CollectionStop::from_error(&source.observe().await.err().unwrap()), CollectionStop::SourceChanged);
     assert_eq!(source.query_count(), 2);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
     let mut source = self::source(replace(&metadata(), &[("process_id", Val::Int(43))]), SourceShutdown::Quiescent);
-    source.describe().await.unwrap();
-    let mut cursor = None;
-    loop {
-        let CollectionRead::Page { next_cursor, .. } =
-            source.read_page(TelemetryStream::OperationalSamples, cursor.as_deref()).await.unwrap()
-        else {
-            panic!()
-        };
-        cursor = next_cursor;
-        if cursor.is_none() {
-            break;
-        }
-    }
-    assert_eq!(source.finish().await.unwrap(), SourceCompletion::Changed);
+    source.observe().await.unwrap();
+    assert!(!source.verify().await.unwrap());
+    assert_eq!(source.close().await, SourceShutdown::Quiescent);
 }
 
 #[tokio::test]
 async fn shared_source_preserves_unconfirmed_shutdown_for_the_capture_owner() {
     let mut source = source(metadata(), SourceShutdown::Unconfirmed);
-    source.describe().await.unwrap();
+    source.observe().await.unwrap();
     assert_eq!(source.close().await, SourceShutdown::Unconfirmed);
-    assert!(source.read_page(TelemetryStream::OperationalSamples, None).await.is_err());
 }
 
 #[tokio::test]
@@ -179,9 +152,9 @@ async fn the_emitted_shared_partition_is_the_existing_native_process_generation_
     let mut reader = FakeRead::new(vec![Ok(vec![metadata()]), Ok(vec![epoch(100)])]);
     let native = crate::instance::read(&mut reader).await.unwrap().0;
     let mut source = source(metadata(), SourceShutdown::Quiescent);
-    let description = source.describe().await.unwrap();
+    let frame = source.observe().await.unwrap();
     assert_eq!(
-        description.partition,
+        frame.context.partition,
         SourcePartition::InstanceLocal {
             member: Some(native.identity.clone()),
             epoch: Some(native.capture_epoch().unwrap()),
@@ -195,27 +168,26 @@ async fn the_emitted_shared_partition_is_the_existing_native_process_generation_
 async fn unavailable_tempdb_log_keeps_the_independent_data_population_and_does_not_requery() {
     const LOG_LAYOUT_REPLY: usize = 4;
     for (field, value, expected) in [
-        ("log_permission", Val::Int(0), culprit_core::ErrorCode::PermissionDenied),
-        ("usage_columns", Val::Int(2), culprit_core::ErrorCode::Unsupported),
+        ("log_permission", Val::Int(0), ErrorCode::PermissionDenied),
+        ("usage_columns", Val::Int(2), ErrorCode::Unsupported),
     ] {
         let mut replies = replies(metadata());
         replies[LOG_LAYOUT_REPLY] =
             Ok(vec![replace(&crate::operations::native::test_support::temp_log_layout_row(), &[(field, value)])]);
         replies.remove(LOG_LAYOUT_REPLY + 1).expect("the omitted log-usage reply must be a successful native read");
         let mut source =
-            BoundOperational::with_io(FakeRead::new(replies), &request(), "fixture.invalid".into(), 1433).unwrap();
-        let description = source.describe().await.unwrap();
-        let snapshot = description.observation.snapshot().unwrap();
-        let log =
-            snapshot.sources.iter().find(|source| source.source == culprit_core::source_id::LOG_CAPACITY).unwrap();
-        let data =
-            snapshot.sources.iter().find(|source| source.source == culprit_core::source_id::TEMP_CAPACITY).unwrap();
-        assert_eq!(log.state, culprit_core::SourceState::Unavailable);
+            NativeOperational::with_io(FakeRead::new(replies), &subject(), &budget(), "fixture.invalid".into(), 1433)
+                .unwrap();
+        let frame = source.observe().await.unwrap();
+        let log = frame.sources.iter().find(|source| source.source == crate::sources::LOG_CAPACITY.name).unwrap();
+        let data = frame.sources.iter().find(|source| source.source == crate::sources::TEMP_CAPACITY.name).unwrap();
+        assert_eq!(log.state, SourceState::Unavailable);
         assert_eq!(log.error_code, Some(expected));
         assert_eq!(log.records, 0);
-        assert_eq!(data.state, culprit_core::SourceState::Collected);
+        assert_eq!(data.state, SourceState::Collected);
         assert_eq!(data.records, 1);
-        assert_eq!(snapshot.records, 12);
+        let total: usize = frame.batches.iter().map(|batch| batch.population.record_count()).sum();
+        assert_eq!(total, 12);
         assert_eq!(
             source
                 .trace
@@ -238,58 +210,33 @@ async fn unavailable_tempdb_log_keeps_the_independent_data_population_and_does_n
 async fn metadata_memory_feature_and_data_visibility_remain_separate_without_withdrawing_existing_shared_sources() {
     const METADATA_LAYOUT_REPLY: usize = 7;
     for (field, value, state, error) in [
-        ("metadata_enabled", Val::Int(0), culprit_core::SourceState::Collected, None),
-        ("metadata_enabled", Val::Null, culprit_core::SourceState::Partial, None),
-        (
-            "permission",
-            Val::Int(0),
-            culprit_core::SourceState::Partial,
-            Some(culprit_core::ErrorCode::PermissionDenied),
-        ),
-        (
-            "columns_present",
-            Val::Int(5),
-            culprit_core::SourceState::Partial,
-            Some(culprit_core::ErrorCode::Unsupported),
-        ),
+        ("metadata_enabled", Val::Int(0), SourceState::Collected, None),
+        ("metadata_enabled", Val::Null, SourceState::Partial, None),
+        ("permission", Val::Int(0), SourceState::Partial, Some(ErrorCode::PermissionDenied)),
+        ("columns_present", Val::Int(5), SourceState::Partial, Some(ErrorCode::Unsupported)),
     ] {
         let mut replies = replies(metadata());
         replies[METADATA_LAYOUT_REPLY] =
             Ok(vec![replace(&crate::tempdb_metadata_memory::tests::layout_row(), &[(field, value)])]);
         replies.remove(METADATA_LAYOUT_REPLY + 1).expect("the omitted consumer reply must be a successful native read");
         let mut source =
-            BoundOperational::with_io(FakeRead::new(replies), &request(), "fixture.invalid".into(), 1433).unwrap();
-        let description = source.describe().await.unwrap();
-        let snapshot = description.observation.snapshot().unwrap();
-        let metadata = snapshot
-            .sources
-            .iter()
-            .find(|source| source.source == culprit_core::source_id::TEMPDB_METADATA_MEMORY)
-            .unwrap();
+            NativeOperational::with_io(FakeRead::new(replies), &subject(), &budget(), "fixture.invalid".into(), 1433)
+                .unwrap();
+        let frame = source.observe().await.unwrap();
+        let metadata =
+            frame.sources.iter().find(|source| source.source == crate::sources::TEMPDB_METADATA_MEMORY.name).unwrap();
         assert_eq!(metadata.state, state);
         assert_eq!(metadata.error_code, error);
         assert_eq!(
             metadata.records, 1,
             "the native feature point is retained independently from missing consumer data"
         );
-        for native in &snapshot.sources {
+        for native in &frame.sources {
             if native.source != metadata.source {
                 assert_eq!(native.state, supplied_state(&native.source), "{}", native.source);
             }
         }
-        let mut cursor = None;
-        loop {
-            let CollectionRead::Page { next_cursor, .. } =
-                source.read_page(TelemetryStream::OperationalSamples, cursor.as_deref()).await.unwrap()
-            else {
-                panic!()
-            };
-            cursor = next_cursor;
-            if cursor.is_none() {
-                break;
-            }
-        }
-        assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
+        assert!(source.verify().await.unwrap());
         assert_eq!(source.query_count(), 17);
         assert_eq!(
             source.trace.calls().iter().filter(|call| call.sql.contains("FROM sys.dm_db_xtp_memory_consumers")).count(),

@@ -60,9 +60,7 @@ pub mod scripted {
     }
 
     pub use crate::read::ReadError as ScriptError;
-    pub use crate::read::scripted::{
-        ScanHandler, provider, provider_in_environment, scan_provider, streaming_provider,
-    };
+    pub use crate::read::scripted::{ScanHandler, provider, provider_in_environment, scan_provider, stream_provider};
     pub use crate::read::scripted_input::{Call, traced::ReadTrace};
 }
 
@@ -130,6 +128,8 @@ pub use crate::test_support::idle_census::{
 };
 pub use crate::test_support::owned_case::{finish_case, require_active, until_cancelled};
 pub use crate::test_support::query_store_probes::seed_closed_interval;
+#[cfg(debug_assertions)]
+pub use crate::test_support::suspect_pages_scan;
 pub use crate::test_support::{FileOracle, ReplicaWorkload, TableMemoryControl, with_replica_workload};
 pub use crate::test_support::{SUSPECT_HISTORY_CONTROL_QUERIES, SuspectHistoryControl, SuspectHistorySettlement};
 pub use crate::test_support::{receipt_directory, save_cost_receipt, shutdown_state};

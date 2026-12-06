@@ -1,7 +1,6 @@
 //! Client-observed collection work. Native CPU and I/O costs remain separate database measurements.
 use super::{
-    CollectionDescription, DefinitionPayload, DeliveryProblem, Deserialize, PayloadUnavailable, ReadConnectionWork,
-    Result, Serialize, TS,
+    CollectionDescription, DefinitionPayload, DeliveryProblem, Deserialize, ReadConnectionWork, Result, Serialize, TS,
 };
 use culprit_protocol::{ReadQueryMetrics, valid_read_templates};
 mod mssql;
@@ -76,22 +75,11 @@ impl ReadWorkMetrics {
         if !self.is_valid() {
             return Err(DeliveryProblem::Integrity.error());
         }
-        let templates = self
-            .templates
-            .iter()
-            .map(|metric| {
-                let mut metric = metric.clone();
-                if metric.statement.is_available() {
-                    metric.statement = DefinitionPayload::Unavailable { reason: PayloadUnavailable::Restricted };
-                }
-                metric
-            })
-            .collect();
         Ok(ReadWorkSummary {
             connection_work: self.connection_work.clone(),
             active_tasks: self.active_tasks,
             untracked_tasks: self.untracked_tasks,
-            templates,
+            templates: culprit_read::restrict_read_templates(&self.templates),
             native_session_work: self
                 .native_session_work
                 .as_ref()

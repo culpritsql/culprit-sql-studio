@@ -6,6 +6,8 @@ use culprit_protocol::{CollectionTarget, NativeReadContext, SourcePartition};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+pub const MAX_NATIVE_SESSION_WORK_BYTES: usize = 16 * 1024;
+
 pub struct SessionReadSource<'a> {
     pub target: &'a CollectionTarget,
     pub partition: &'a SourcePartition,
@@ -220,6 +222,9 @@ impl<Qualification> MssqlSessionReadWork<Qualification> {
                 _ => true,
             }
     }
+    pub fn has_unconfirmed_work(&self) -> bool {
+        self.settlement == NativeReadSettlement::Unconfirmed
+    }
     pub fn state(&self, binding: NativeReadOwnerBinding) -> NativeReadWorkState {
         if self.issue.is_some()
             || self.settlement == NativeReadSettlement::Unconfirmed
@@ -230,6 +235,17 @@ impl<Qualification> MssqlSessionReadWork<Qualification> {
             NativeReadWorkState::Settled
         } else {
             NativeReadWorkState::Observing
+        }
+    }
+    pub fn summary(&self, reference: String, binding: NativeReadOwnerBinding) -> NativeSessionReadSummary {
+        let state = self.state(binding);
+        NativeSessionReadSummary {
+            reference,
+            settlement: self.settlement,
+            issue: self.issue,
+            binding,
+            state,
+            interval: self.interval_summary(state).map(Box::new),
         }
     }
 }

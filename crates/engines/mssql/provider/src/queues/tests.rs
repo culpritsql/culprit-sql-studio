@@ -3,7 +3,8 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::{Rec, Val},
 };
-use culprit_core::SourceState;
+use culprit_model::SourceState;
+use culprit_protocol::SourceShutdown;
 
 pub(crate) fn row() -> Rec {
     Rec::of(&[("confirmed_count", Val::Int(0)), ("unattributed_count", Val::Int(0)), ("longest_wait_ms", Val::Null)])
@@ -20,7 +21,7 @@ async fn queue_gauges_keep_exact_counts_native_units_thresholds_and_unknown_wait
         assert_eq!(sample.longest_wait_ms, None);
         assert_eq!(sample.minimum_wait_ms, minimum_wait_ms(kind));
         assert!(sample.attribution_complete());
-        assert!(culprit_core::facts::mssql::bind_queue(sample).is_valid());
+        assert!(sample.is_valid());
     }
 }
 #[tokio::test]
@@ -91,20 +92,18 @@ async fn compilation_admission_counts_requests_in_this_database_separately_from_
     assert!(!query.sql.contains("sys.dm_exec_query_memory_grants"));
     assert!(matches!(query.parameters.as_slice(), [Parameter::Integer(1000)]));
     let signal = record_application_result(&mut Coverage::default(), sample.kind, Ok(sample)).unwrap();
-    assert_eq!(signal.key, culprit_core::signal_id::COMPILATION_WAITING);
+    assert_eq!(signal.key, culprit_model::resources::signal_id::COMPILATION_WAITING);
     assert_eq!(signal.measurement_scope, Some(MeasurementScope::Database));
 }
 
 #[tokio::test]
 async fn an_unconfirmed_queue_reader_discards_all_fresh_gauges_and_marks_each_source_unavailable() {
-    for shutdown in
-        [culprit_core::telemetry::SourceShutdown::Quiescent, culprit_core::telemetry::SourceShutdown::Unconfirmed]
-    {
+    for shutdown in [SourceShutdown::Quiescent, SourceShutdown::Unconfirmed] {
         let mut reader = FakeRead::new(KINDS.iter().map(|_| Ok(vec![row()])).collect());
         reader.shutdown = shutdown;
         let mut coverage = Coverage::default();
         let signals = collect_queues(reader, "fixture permission hint".into(), &mut coverage).await;
-        if shutdown == culprit_core::telemetry::SourceShutdown::Unconfirmed {
+        if shutdown == SourceShutdown::Unconfirmed {
             assert!(signals.is_empty(), "uncertain native work cannot establish even a healthy zero queue");
             assert!(coverage.outcomes().iter().all(|source| source.state == SourceState::Unavailable));
         } else {

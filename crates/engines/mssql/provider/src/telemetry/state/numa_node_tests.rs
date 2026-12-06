@@ -1,23 +1,22 @@
 use super::*;
-use crate::telemetry::processor_capture::fixtures::{Bound, capture};
+use crate::telemetry::processor_capture::{ProcessorCapture, fixtures::capture};
 use crate::{
     instance::test_support::{epoch, metadata},
     resources::test_support::{FakeRead, replace},
     value::Val,
 };
-use culprit_core::SourceState;
-use culprit_core::telemetry::MssqlDataset;
-use culprit_mssql_knowledge::resources::processor_capture::ProcessorRead::NumaNodes;
+use culprit_mssql_knowledge::resources::{
+    numa_nodes::MssqlNumaNodeKind,
+    processor_capture::{ProcessorPopulation, ProcessorRead::NumaNodes},
+};
 use std::sync::atomic::Ordering;
-fn request(total: u32) -> CollectionRequest {
-    let mut request = super::shared_tests::request();
-    request.selection = CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::NumaNodes));
-    request.budget.max_queries = total;
-    request
+
+fn budget(total: u32) -> CollectionBudget {
+    CollectionBudget { max_queries: total, ..super::shared_tests::budget() }
 }
-fn source(total: u32, deny_cpu: bool, changed: bool) -> Bound {
+fn source(total: u32, deny_cpu: bool, changed: bool) -> ProcessorCapture {
     let io = replies(deny_cpu, changed, "2020-01-01T06:02:01Z").with_generation(1);
-    capture(io, NumaNodes, &request(total)).unwrap().0
+    capture(io, NumaNodes, &super::shared_tests::subject(), &budget(total)).unwrap().0
 }
 fn replies(deny_cpu: bool, changed: bool, final_at: &str) -> FakeRead {
     let cpu = MssqlNumaNodeKind::Cpu;
@@ -25,10 +24,7 @@ fn replies(deny_cpu: bool, changed: bool, final_at: &str) -> FakeRead {
     let mut replies =
         vec![Ok(vec![metadata()]), Ok(vec![epoch(100)]), Ok(vec![super::tests::clock(false, "2020-01-01T06:02:00Z")])];
     if deny_cpu {
-        replies.push(Err(crate::read::ReadError::Source(culprit_core::Error::new(
-            culprit_core::ErrorCode::PermissionDenied,
-            "fixture denial",
-        ))))
+        replies.push(Err(crate::read::ReadError::Source(Error::new(ErrorCode::PermissionDenied, "fixture denial"))))
     } else {
         replies.extend([Ok(crate::numa_nodes::tests::layout(cpu)), Ok(vec![crate::numa_nodes::tests::row(cpu)])]);
     }
@@ -44,32 +40,20 @@ fn replies(deny_cpu: bool, changed: bool, final_at: &str) -> FakeRead {
     ]);
     FakeRead::new(replies)
 }
-async fn drain(source: &mut Bound) -> Vec<TelemetryRecord> {
-    let mut rows = Vec::new();
-    let mut cursor = None;
-    loop {
-        let CollectionRead::Page { records, next_cursor } =
-            source.read_page(TelemetryStream::OperationalSamples, cursor.as_deref()).await.unwrap()
-        else {
-            panic!()
-        };
-        rows.extend(records);
-        cursor = next_cursor;
-        if cursor.is_none() {
-            break;
-        }
-    }
-    rows
-}
 #[tokio::test]
 async fn explicit_node_profile_pays_ten_native_reads_plus_setup_and_preserves_two_original_populations() {
-    let (mut source, trace) =
-        capture(replies(false, false, "2020-01-01T06:02:01Z").with_generation(1), NumaNodes, &request(11)).unwrap();
-    let description = source.describe().await.unwrap();
-    let rows = drain(&mut source).await;
-    assert!(numa_node_header_is_valid(&description));
-    assert_eq!(rows.len(), 2);
-    assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
+    let (mut source, trace) = capture(
+        replies(false, false, "2020-01-01T06:02:01Z").with_generation(1),
+        NumaNodes,
+        &super::shared_tests::subject(),
+        &budget(11),
+    )
+    .unwrap();
+    let frame = source.observe().await.unwrap();
+    assert!(frame.context.is_valid());
+    assert_eq!(frame.sources.len(), 2);
+    assert_eq!(frame.populations.iter().map(ProcessorPopulation::record_count).sum::<usize>(), 2);
+    assert!(source.verify().await.unwrap());
     assert_eq!(source.query_count() + ReadSession::SESSION_SETUP_QUERIES, 11);
     assert!(trace.calls.lock().unwrap().iter().all(|call| call.sql.contains("/* culprit */")));
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
@@ -77,40 +61,39 @@ async fn explicit_node_profile_pays_ten_native_reads_plus_setup_and_preserves_tw
 #[tokio::test]
 async fn one_denied_family_preserves_the_other_and_tighter_total_withholds_final_verification() {
     let mut denied = source(11, true, false);
-    let description = denied.describe().await.unwrap();
-    let rows = drain(&mut denied).await;
-    assert_eq!(rows.len(), 1);
-    let sources = &description.observation.snapshot().unwrap().sources;
-    assert_eq!(sources[0].state, SourceState::Unavailable);
-    assert_eq!(sources[1].state, SourceState::Collected);
-    assert_eq!(denied.finish().await.unwrap(), SourceCompletion::Verified);
+    let frame = denied.observe().await.unwrap();
+    assert_eq!(frame.populations.iter().map(ProcessorPopulation::record_count).sum::<usize>(), 1);
+    assert_eq!(frame.sources[0].state, SourceState::Unavailable);
+    assert_eq!(frame.sources[1].state, SourceState::Collected);
+    assert!(denied.verify().await.unwrap());
     assert_eq!(denied.close().await, SourceShutdown::Quiescent);
     let mut tight = source(10, false, false);
-    tight.describe().await.unwrap();
-    drain(&mut tight).await;
-    assert_eq!(CollectionStop::from_error(&tight.finish().await.unwrap_err()), CollectionStop::QueryLimit);
+    tight.observe().await.unwrap();
+    assert_eq!(CollectionStop::from_error(&tight.verify().await.unwrap_err()), CollectionStop::QueryLimit);
     assert_eq!(tight.close().await, SourceShutdown::Quiescent);
 }
 #[tokio::test]
 async fn process_or_socket_reuse_cannot_verify_and_unknown_socket_stops_before_node_work() {
     let mut process = source(11, false, true);
-    process.describe().await.unwrap();
-    drain(&mut process).await;
-    assert_eq!(process.finish().await.unwrap(), SourceCompletion::Changed);
+    process.observe().await.unwrap();
+    assert!(!process.verify().await.unwrap());
     assert_eq!(process.close().await, SourceShutdown::Quiescent);
     let mut socket = capture(
         replies(false, false, "2020-01-01T06:02:01Z").with_generation(1).change_generation_at(9),
         NumaNodes,
-        &request(11),
+        &super::shared_tests::subject(),
+        &budget(11),
     )
     .unwrap()
     .0;
-    socket.describe().await.unwrap();
-    drain(&mut socket).await;
-    assert_eq!(socket.finish().await.unwrap(), SourceCompletion::Changed);
+    socket.observe().await.unwrap();
+    assert!(!socket.verify().await.unwrap());
     assert_eq!(socket.close().await, SourceShutdown::Quiescent);
-    let mut unknown = capture(replies(false, false, "2020-01-01T06:02:01Z"), NumaNodes, &request(11)).unwrap().0;
-    assert_eq!(CollectionStop::from_error(&unknown.describe().await.unwrap_err()), CollectionStop::SourceUnavailable);
+    let mut unknown =
+        capture(replies(false, false, "2020-01-01T06:02:01Z"), NumaNodes, &super::shared_tests::subject(), &budget(11))
+            .unwrap()
+            .0;
+    assert_eq!(CollectionStop::from_error(&unknown.observe().await.err().unwrap()), CollectionStop::SourceUnavailable);
     assert_eq!(unknown.query_count(), 2);
     assert_eq!(unknown.close().await, SourceShutdown::Quiescent);
 }
@@ -120,16 +103,14 @@ fn node_recipe_does_not_accept_database_or_pool_and_intersects_every_caller_limi
         CollectionSubject::Database,
         CollectionSubject::Shared {
             resource: SharedResourceIdentity {
-                engine: culprit_core::engine_ids::MSSQL,
+                engine: culprit_mssql_knowledge::ID,
                 kind: SharedResourceKind::Pool,
                 namespace: NativeIdentity::new("pool-space"),
                 native: NativeIdentity::new("pool"),
             },
         },
     ] {
-        let mut request = request(11);
-        request.subject = subject;
-        assert!(capture(FakeRead::new(vec![]), NumaNodes, &request).is_err());
+        assert!(capture(FakeRead::new(vec![]), NumaNodes, &subject, &budget(11)).is_err());
     }
     let caller = CollectionBudget {
         max_queries: 7,
@@ -147,15 +128,19 @@ fn node_recipe_does_not_accept_database_or_pool_and_intersects_every_caller_limi
 
 #[tokio::test]
 async fn final_native_clock_must_not_precede_the_last_population_boundary() {
-    for (at, expected) in [
-        ("2020-01-01T06:02:01Z", SourceCompletion::Verified),
-        ("2020-01-01T06:02:02Z", SourceCompletion::Verified),
-        ("2020-01-01T06:02:00.9999999Z", SourceCompletion::Changed),
-    ] {
-        let mut source = capture(replies(false, false, at).with_generation(1), NumaNodes, &request(11)).unwrap().0;
-        source.describe().await.unwrap();
-        drain(&mut source).await;
-        assert_eq!(source.finish().await.unwrap(), expected, "{at}");
+    for (at, expected) in
+        [("2020-01-01T06:02:01Z", true), ("2020-01-01T06:02:02Z", true), ("2020-01-01T06:02:00.9999999Z", false)]
+    {
+        let mut source = capture(
+            replies(false, false, at).with_generation(1),
+            NumaNodes,
+            &super::shared_tests::subject(),
+            &budget(11),
+        )
+        .unwrap()
+        .0;
+        source.observe().await.unwrap();
+        assert_eq!(source.verify().await.unwrap(), expected, "{at}");
         assert_eq!(source.query_count(), 10);
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
     }
@@ -169,8 +154,9 @@ async fn cancelled_node_metadata_read_stops_before_the_other_population_and_stil
         Err(crate::read::ReadError::Stopped(CollectionStop::Cancelled)),
     ]);
     io.shutdown = SourceShutdown::Unconfirmed;
-    let (mut source, trace) = capture(io.with_generation(1), NumaNodes, &request(11)).unwrap();
-    let error = source.describe().await.unwrap_err();
+    let (mut source, trace) =
+        capture(io.with_generation(1), NumaNodes, &super::shared_tests::subject(), &budget(11)).unwrap();
+    let error = source.observe().await.err().unwrap();
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::Cancelled);
     assert_eq!(source.query_count(), 4);
     assert_eq!(source.close().await, SourceShutdown::Unconfirmed);

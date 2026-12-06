@@ -801,28 +801,26 @@ pub fn bind_replication_read(
 }
 
 pub fn bind_catalog_change(change: culprit_postgres_knowledge::scan::CatalogChange) -> crate::ChangeEvent {
-    use crate::{ChangeEvent, EventAction, EventKind, EventSource, message};
+    use crate::{ChangeEvent, EventAction, EventKind, EventSource};
     use culprit_postgres_knowledge::scan::CatalogChange;
+    let subject = change.subject();
+    let title = change.title();
+    let detail = change.detail();
     match change {
-        CatalogChange::ConfigurationReloaded { at } => ChangeEvent::new(
-            EventKind::Setting,
-            EventSource::Database,
-            "reload",
-            &at,
-            message!("provider.postgres.change.reload"),
-        )
-        .action(EventAction::Changed)
-        .detail(message!("provider.postgres.change.reload_detail")),
-        CatalogChange::IndexCreated { at, table, index } => ChangeEvent::new(
-            EventKind::Index,
-            EventSource::Database,
-            &format!("{table}.{index}"),
-            &at,
-            message!("provider.postgres.change.index", index = &index, table = &table),
-        )
-        .action(EventAction::Created)
-        .table(table)
-        .object(index),
+        CatalogChange::ConfigurationReloaded { at } => {
+            let event = ChangeEvent::new(EventKind::Setting, EventSource::Database, &subject, &at, title)
+                .action(EventAction::Changed);
+            match detail {
+                Some(detail) => event.detail(detail),
+                None => event,
+            }
+        }
+        CatalogChange::IndexCreated { at, table, index } => {
+            ChangeEvent::new(EventKind::Index, EventSource::Database, &subject, &at, title)
+                .action(EventAction::Created)
+                .table(table)
+                .object(index)
+        }
     }
 }
 
@@ -901,18 +899,17 @@ pub fn bind_sessions(
     owner: culprit_model::ResolvedEngine,
     read: culprit_postgres_knowledge::backend_activity::LiveSessions,
 ) -> crate::LiveState {
-    let mut waits: Vec<crate::WaitStat> = Vec::new();
-    for session in read.sessions.iter().filter(|s| s.state == "active") {
-        let category = session.wait.as_deref().and_then(|w| w.split(':').next()).unwrap_or("CPU").to_string();
-        let wait_type = session.wait.as_deref().and_then(|w| w.split_once(": ")).map(|(_, e)| e.to_string());
-        match waits.iter_mut().find(|w| w.category == category && w.wait_type == wait_type) {
-            Some(existing) => existing.tasks = Some(existing.tasks.unwrap_or(0.0) + 1.0),
-            None => {
-                waits.push(crate::WaitStat { mechanism: None, category, wait_type, wait_ms: None, tasks: Some(1.0) })
-            }
-        }
-    }
-    waits.sort_by(|a, b| b.tasks.unwrap_or(0.0).total_cmp(&a.tasks.unwrap_or(0.0)));
+    let waits = read
+        .active_waits()
+        .into_iter()
+        .map(|wait| crate::WaitStat {
+            mechanism: None,
+            category: wait.category,
+            wait_type: wait.wait_type,
+            wait_ms: None,
+            tasks: Some(wait.tasks),
+        })
+        .collect();
     let locks = read.locks.into_iter().map(bind_backend_lock).collect::<Vec<_>>();
     let blocking = crate::blocking::analyze_in(owner.spec(), &read.sessions, &locks, &read.unqualified_owners);
     crate::LiveState {

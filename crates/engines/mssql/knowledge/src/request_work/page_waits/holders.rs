@@ -26,6 +26,30 @@ pub struct HolderRead {
     pub optional_sql_error: Option<culprit_model::ErrorCode>,
 }
 
+impl HolderRead {
+    /// Task or payload source unavailability takes precedence over oversized payload truncation.
+    pub fn stopped<'a>(
+        task_visibility_unavailable: bool,
+        payloads: impl IntoIterator<Item = &'a culprit_model::plan::DefinitionPayload>,
+    ) -> Option<CollectionStop> {
+        use culprit_model::plan::{DefinitionPayload, PayloadUnavailable};
+        let mut oversized = false;
+        let mut source_unavailable = false;
+        for payload in payloads {
+            oversized |= matches!(payload, DefinitionPayload::Unavailable { reason: PayloadUnavailable::Oversized });
+            source_unavailable |=
+                matches!(payload, DefinitionPayload::Unavailable { reason: PayloadUnavailable::SourceUnavailable });
+        }
+        if task_visibility_unavailable || source_unavailable {
+            Some(CollectionStop::SourceUnavailable)
+        } else if oversized {
+            Some(CollectionStop::ByteLimit)
+        } else {
+            None
+        }
+    }
+}
+
 /// A selected native task address has at most one owner. Two returned rows mean ambiguity, never permission
 /// to choose a representative. The source stops retaining owner candidates at this bound.
 pub const MAX_PAGE_TASK_HOLDER_ROWS: u32 = 2;
@@ -324,4 +348,22 @@ impl<Request: PageWaitRequest> PageTaskHolderObservation<Request> {
 
 fn nonzero_address(value: &str) -> bool {
     value.len() == 16 && value.bytes().all(|byte| byte.is_ascii_hexdigit()) && value.bytes().any(|byte| byte != b'0')
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use culprit_model::plan::{DefinitionPayload, PayloadUnavailable};
+
+    #[test]
+    fn holder_stop_prefers_source_unavailable_over_oversized_payload() {
+        let oversized = DefinitionPayload::Unavailable { reason: PayloadUnavailable::Oversized };
+        let unavailable = DefinitionPayload::Unavailable { reason: PayloadUnavailable::SourceUnavailable };
+        let not_collected = DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected };
+
+        assert_eq!(HolderRead::stopped(true, [&oversized]), Some(CollectionStop::SourceUnavailable));
+        assert_eq!(HolderRead::stopped(false, [&oversized, &unavailable]), Some(CollectionStop::SourceUnavailable));
+        assert_eq!(HolderRead::stopped(false, [&oversized]), Some(CollectionStop::ByteLimit));
+        assert_eq!(HolderRead::stopped(false, [&not_collected]), None);
+    }
 }

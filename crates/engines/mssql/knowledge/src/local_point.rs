@@ -7,6 +7,8 @@ use crate::{
 use culprit_model::{NativeIdentity, StateSourceCoverage};
 use culprit_protocol::{CollectionBudget, NativeReadContext};
 
+pub const DATABASE_PERFORMANCE_COUNTERS_CAPTURE_SOURCE: &str = "database-performance-counter-state";
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum LocalPoint {
     DatabasePerformanceCounters,
@@ -24,6 +26,12 @@ impl LocalPoint {
         match self {
             Self::DatabasePerformanceCounters => crate::read_sources::resources::PERFORMANCE_COUNTERS.id,
             Self::SuspectPages => READ.source.name,
+        }
+    }
+    pub fn capture_source(self) -> &'static str {
+        match self {
+            Self::DatabasePerformanceCounters => DATABASE_PERFORMANCE_COUNTERS_CAPTURE_SOURCE,
+            Self::SuspectPages => crate::suspect_pages::CAPTURE_SOURCE,
         }
     }
     pub fn budget(self, requested: &CollectionBudget) -> CollectionBudget {

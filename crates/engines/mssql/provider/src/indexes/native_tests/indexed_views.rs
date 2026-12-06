@@ -122,14 +122,14 @@ async fn read_views(fixture: &mut Fixture<'_>, view: &str, stream: bool) -> Vec<
     .catch_unwind()
     .await;
     let shutdown = Box::pin(reader.close()).await;
-    let metrics = crate::test_support::captured_read_metrics(reader.source_metrics());
+    let metrics = reader.source_metrics();
     if shutdown != SourceShutdown::Quiescent {
         fixture.control_available = false;
     }
     drop(reader);
     drop(pool);
     assert_eq!(shutdown, SourceShutdown::Quiescent);
-    assert!(!metrics.unwrap().has_unconfirmed_work());
+    assert!(!crate::read::measurement::has_unconfirmed_work(&metrics.unwrap()));
     match result {
         Err(panic) => resume_unwind(panic),
         Ok(result) => result.expect("actual native indexed-view catalog"),

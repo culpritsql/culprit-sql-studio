@@ -122,6 +122,8 @@ pub fn application(
     })
 }
 
+pub const SETTINGS_CAPTURE_SOURCE: &str = "settings-state";
+
 /// Native metadata when an approved reader bound this qualified local acquisition.
 pub struct LocalSettingsVersion {
     pub managed_instance: bool,

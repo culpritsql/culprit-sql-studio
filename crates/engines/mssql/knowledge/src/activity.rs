@@ -146,6 +146,19 @@ impl WaitSample {
             self.max_wait_time_ms.get(),
         ]
     }
+
+    pub fn mechanism(&self) -> Option<culprit_model::waits::WaitMechanism> {
+        waits::mechanism(&self.name)
+    }
+
+    pub fn source_id(&self) -> &'static str {
+        crate::read_sources::activity::WAITS.id
+    }
+
+    /// `DBCC SQLPERF` can reset wait counters independently of startup without exposing a reset generation.
+    pub fn reset_marker(&self) -> culprit_model::ResetMarker {
+        culprit_model::ResetMarker::Unknown
+    }
 }
 
 pub const WORKLOAD_GROUP_EDITIONS: &[i64] = &[2, 3, 4];
@@ -243,5 +256,20 @@ mod tests {
         assert!(agent_jobs::available(boxed, ReadRoute::OptInScan));
         assert!(!backup_history::available(boxed, ReadRoute::OptInScan));
         assert!(backup_history::available(boxed, ReadRoute::Selected));
+    }
+
+    #[test]
+    fn wait_sample_declares_unknown_reset_marker_and_native_mechanism() {
+        let sample = WaitSample {
+            name: waits::CLIENT_RESULT_OUTPUT_WAIT.into(),
+            scope: culprit_model::MeasurementScope::Server,
+            waiting_tasks_count: culprit_model::Counter::new(2),
+            wait_time_ms: culprit_model::Counter::new(15),
+            signal_wait_time_ms: culprit_model::Counter::new(1),
+            max_wait_time_ms: culprit_model::Counter::new(10),
+        };
+        assert_eq!(sample.reset_marker(), culprit_model::ResetMarker::Unknown);
+        assert_eq!(sample.source_id(), crate::read_sources::activity::WAITS.id);
+        assert_eq!(sample.mechanism(), Some(culprit_model::waits::WaitMechanism::ClientResultOutput));
     }
 }

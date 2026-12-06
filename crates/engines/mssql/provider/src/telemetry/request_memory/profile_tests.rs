@@ -8,25 +8,21 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::{Rec, Val},
 };
-use culprit_core::telemetry::MssqlDataset;
+use culprit_model::{ErrorCode, SharedResourceKind};
+use culprit_protocol::SourcePartition;
 
-fn request() -> CollectionRequest {
-    CollectionRequest {
-        subject: CollectionSubject::Database,
-        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::CurrentRequestMemory)),
-        budget: CollectionBudget { page_rows: 1, max_snapshot_rows: 64, ..Default::default() },
-    }
+fn budget() -> CollectionBudget {
+    CollectionBudget { page_rows: 1, max_snapshot_rows: 64, ..Default::default() }
 }
 
-fn source(replies: Vec<Vec<Rec>>) -> MemorySource {
-    let request = request();
+fn reader(replies: Vec<Vec<Rec>>) -> GrantReader<FakeRead> {
     let reader = ActivityReader::new(
         FakeRead::new(replies.into_iter().map(Ok).collect()),
-        read_options(&request.budget),
+        read_options(&budget()),
         "fixture.invalid".into(),
         1433,
     );
-    from_reader(reader, &request).unwrap()
+    from_reader(reader, None)
 }
 
 fn azure_replies(native: Rec, final_context: Rec) -> Vec<Vec<Rec>> {
@@ -40,35 +36,6 @@ fn azure_replies(native: Rec, final_context: Rec) -> Vec<Vec<Rec>> {
     ]
 }
 
-async fn grant(source: &mut MemorySource, description: &CollectionDescription) -> ExecutionGrantObservation {
-    let roster = crate::native_roster();
-    let CollectionRead::Page { records, next_cursor } =
-        source.read_page(TelemetryStream::OperationalSamples, None).await.unwrap()
-    else {
-        panic!()
-    };
-    assert_eq!(records.len(), 1);
-    assert!(next_cursor.is_none());
-    let exported = ExportedRecord::new_in(
-        description,
-        &CaptureIdentity { observation_id: "memory-native-profile".into(), revision: None },
-        records.into_iter().next().unwrap(),
-        roster.require(&description.target.engine()).unwrap(),
-    )
-    .unwrap();
-    let TelemetryRecord::Operational(culprit_core::Observation {
-        body:
-            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::ExecutionGrant(grant),
-            )),
-        ..
-    }) = exported.record
-    else {
-        panic!()
-    };
-    *grant
-}
-
 #[tokio::test]
 async fn factory_options_admit_boxed_memory_with_its_original_local_owner_role_and_nine_query_bound() {
     for writable in ["READ_WRITE", "READ_ONLY"] {
@@ -77,7 +44,7 @@ async fn factory_options_admit_boxed_memory_with_its_original_local_owner_role_a
             &[("updateability", Val::Text(writable.into()))],
         );
         let native = replace(&row(), &[("edition", Val::Int(3)), ("updateability", Val::Text(writable.into()))]);
-        let mut source = source(vec![
+        let mut source = reader(vec![
             vec![metadata()],
             vec![epoch(100)],
             vec![owner.clone()],
@@ -88,19 +55,21 @@ async fn factory_options_admit_boxed_memory_with_its_original_local_owner_role_a
             vec![epoch(100)],
             vec![owner],
         ]);
-        let description = source.describe().await.unwrap();
-        assert!(description.target.database().unwrap().incarnation.is_none());
-        let SourcePartition::InstanceLocal { member: Some(member), epoch: Some(_) } = &description.partition else {
-            panic!()
+        let captured = source.observe().await.unwrap();
+        assert!(captured.context.target.database().unwrap().incarnation.is_none());
+        let SourcePartition::InstanceLocal { member: Some(member), epoch: Some(_) } = &captured.context.partition
+        else {
+            panic!("expected qualified instance-local partition")
         };
         assert_eq!(member.kind, SharedResourceKind::Instance);
-        assert!(description.partition.is_qualified());
+        assert!(captured.context.partition.is_qualified());
         assert_eq!(source.query_count(), 6);
-        let grant = grant(&mut source, &description).await;
+        assert_eq!(captured.grants.len(), 1);
+        let grant = &captured.grants[0];
         assert_eq!(grant.requested_kibibytes.as_deref(), Some("9007199254740993"));
         assert!(grant.request.as_ref().unwrap().statement.is_available());
         assert!(grant.workload_group_tempdb.is_none());
-        assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
+        assert!(source.verify().await.unwrap());
         assert_eq!(source.query_count(), 9);
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
     }
@@ -108,20 +77,20 @@ async fn factory_options_admit_boxed_memory_with_its_original_local_owner_role_a
 
 #[tokio::test]
 async fn factory_options_preserve_azure_logical_and_physical_identity_after_endpoint_discovery() {
-    let mut source = source(azure_replies(row(), context()));
-    let description = source.describe().await.unwrap();
-    assert_eq!(description.target.database().unwrap().incarnation.as_deref(), Some("logical-guid"));
-    let SourcePartition::InstanceLocal { member: Some(member), epoch: Some(_) } = &description.partition else {
-        panic!()
+    let mut source = reader(azure_replies(row(), context()));
+    let captured = source.observe().await.unwrap();
+    assert_eq!(captured.context.target.database().unwrap().incarnation.as_deref(), Some("logical-guid"));
+    let SourcePartition::InstanceLocal { member: Some(member), epoch: Some(_) } = &captured.context.partition else {
+        panic!("expected qualified instance-local partition")
     };
     assert_eq!(member.kind, SharedResourceKind::Node);
     assert_eq!(member.namespace.id, "logical-guid");
     assert_eq!(member.native.id, "91487244-730d-4b83-8e49-d482241c7288");
-    assert!(description.partition.is_qualified());
+    assert!(captured.context.partition.is_qualified());
     assert_eq!(source.query_count(), 5);
-    let grant = grant(&mut source, &description).await;
-    assert!(grant.workload_group_tempdb.is_none());
-    assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
+    assert_eq!(captured.grants.len(), 1);
+    assert!(captured.grants[0].workload_group_tempdb.is_none());
+    assert!(source.verify().await.unwrap());
     assert_eq!(source.query_count(), 6);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
 }
@@ -130,13 +99,13 @@ async fn factory_options_preserve_azure_logical_and_physical_identity_after_endp
 async fn endpoint_discovery_does_not_bypass_azure_primary_or_known_platform_admission() {
     for role in [Val::Text("READ_ONLY".into()), Val::Null] {
         let mut source =
-            source(vec![vec![crate::grants::tests::platform()], vec![replace(&context(), &[("updateability", role)])]]);
-        assert_eq!(source.describe().await.unwrap_err().code, culprit_core::ErrorCode::Unsupported);
+            reader(vec![vec![crate::grants::tests::platform()], vec![replace(&context(), &[("updateability", role)])]]);
+        assert_eq!(source.observe().await.err().unwrap().code, ErrorCode::Unsupported);
         assert_eq!(source.query_count(), 2, "no column inventory or grant read follows an unknown/secondary role");
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
     }
-    let mut unknown = source(vec![vec![replace(&metadata(), &[("edition", Val::Int(0))])]]);
-    assert_eq!(unknown.describe().await.unwrap_err().code, culprit_core::ErrorCode::Unsupported);
+    let mut unknown = reader(vec![vec![replace(&metadata(), &[("edition", Val::Int(0))])]]);
+    assert_eq!(unknown.observe().await.err().unwrap().code, ErrorCode::Unsupported);
     assert_eq!(unknown.query_count(), 1);
     assert_eq!(unknown.close().await, SourceShutdown::Quiescent);
 }
@@ -148,8 +117,8 @@ async fn changed_azure_logical_physical_or_role_identity_refuses_the_original_fr
         ("physical_incarnation", "another-physical-database"),
         ("updateability", "READ_ONLY"),
     ] {
-        let mut source = source(azure_replies(replace(&row(), &[(field, Val::Text(changed.into()))]), context()));
-        let error = source.describe().await.unwrap_err();
+        let mut source = reader(azure_replies(replace(&row(), &[(field, Val::Text(changed.into()))]), context()));
+        let error = source.observe().await.err().unwrap();
         assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged, "{field}");
         assert_eq!(source.query_count(), 4, "{field}: no replacement read or SQL enrichment");
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
@@ -160,10 +129,9 @@ async fn changed_azure_logical_physical_or_role_identity_refuses_the_original_fr
 async fn changed_final_azure_logical_or_physical_owner_cannot_verify_the_frozen_capture() {
     for field in ["incarnation", "physical_incarnation"] {
         let mut source =
-            source(azure_replies(row(), replace(&context(), &[(field, Val::Text("another-owner".into()))])));
-        let description = source.describe().await.unwrap();
-        grant(&mut source, &description).await;
-        assert_eq!(source.finish().await.unwrap(), SourceCompletion::Changed, "{field}");
+            reader(azure_replies(row(), replace(&context(), &[(field, Val::Text("another-owner".into()))])));
+        source.observe().await.unwrap();
+        assert!(!source.verify().await.unwrap(), "{field}");
         assert_eq!(source.query_count(), 6);
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
     }

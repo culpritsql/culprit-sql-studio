@@ -66,6 +66,14 @@ impl MssqlCachedPayload {
     }
 }
 
+/// Table-valued parameter bindings require available statement SQL; other relational inputs do not.
+pub fn statement_identifies_inputs(sql: &DefinitionPayload, bindings: &[MssqlRelationalInputBinding]) -> bool {
+    sql.is_available()
+        || bindings
+            .iter()
+            .all(|binding| binding.input.kind != culprit_model::plan::facts::RelationalInputKind::TableValuedParameter)
+}
+
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, fixed = crate::ID)]
 pub struct MssqlCachedDefinition {
@@ -99,6 +107,16 @@ impl MssqlCachedDefinition {
                 .as_ref()
                 .is_none_or(|schema| schema.is_valid_for(&self.context, self.module_parameters.as_ref()))
             && self.relational_input_proof.as_ref().is_none_or(|proof| proof.matches_cached_contents(self))
+    }
+    pub fn accepts_relational_inputs(&self, bindings: &[MssqlRelationalInputBinding]) -> bool {
+        self.estimated_plan.payload.is_available() && statement_identifies_inputs(&self.statement.payload, bindings)
+    }
+    pub fn is_complete_scope(&self) -> bool {
+        self.context.identity.has_plan_handle()
+            && !matches!(
+                self.estimated_plan.payload,
+                DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected }
+            )
     }
     pub fn redact(&mut self) {
         self.statement
@@ -152,9 +170,45 @@ impl MssqlRetainedPlanDefinition {
             && self.relational_input_proof.as_ref().is_none_or(|proof| proof.matches_retained_contents(self))
             && self.parameter_context_proof.as_ref().is_none_or(|proof| proof.matches_contents(self))
     }
+    pub fn accepts_relational_inputs(&self, bindings: &[MssqlRelationalInputBinding]) -> bool {
+        self.batch_plan.payload.is_available() && statement_identifies_inputs(&self.statement.payload, bindings)
+    }
+    pub fn accepts_parameter_context(&self) -> bool {
+        self.batch_plan.payload.is_available()
+    }
+    pub fn is_complete_scope(&self) -> bool {
+        self.context.identity.has_plan_handle()
+            && !matches!(
+                self.batch_plan.payload,
+                DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected }
+            )
+    }
     pub fn redact(&mut self) {
         self.statement
             .redact(|text| DefinitionPayload::sql_with_grammar(text, culprit_mssql_portable::PROFILE.grammar()));
         self.batch_plan.redact(redact_showplan_payload);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use culprit_model::plan::facts::{RelationalInput, RelationalInputKind, RelationalInputProvenance};
+
+    fn binding(kind: RelationalInputKind, provenance: RelationalInputProvenance) -> MssqlRelationalInputBinding {
+        MssqlRelationalInputBinding { node_id: 1, input: RelationalInput { kind, provenance } }
+    }
+
+    #[test]
+    fn tvp_bindings_require_available_sql_while_other_relational_inputs_do_not() {
+        let missing = DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected };
+        let available = DefinitionPayload::sql_with_grammar("SELECT 1", culprit_mssql_portable::PROFILE.grammar());
+        let tvp =
+            [binding(RelationalInputKind::TableValuedParameter, RelationalInputProvenance::NativeParameterMetadata)];
+        let table_var =
+            [binding(RelationalInputKind::LocalTableVariable, RelationalInputProvenance::NativeDeclaration)];
+        assert!(!statement_identifies_inputs(&missing, &tvp));
+        assert!(statement_identifies_inputs(&available, &tvp));
+        assert!(statement_identifies_inputs(&missing, &table_var));
     }
 }

@@ -5,8 +5,10 @@ use culprit_core::{
     engine_ids,
 };
 use culprit_mssql::row::{NativeRow, Val};
-use culprit_mssql_provider::native_test_support::scripted::{self, ScanHandler, ScriptError};
+use culprit_mssql_provider::native_test_support::scripted::{self, ReadTrace, ScanHandler, ScriptError, StreamScript};
 use culprit_protocol::SourceShutdown;
+use culprit_read::ReadBatch;
+use std::sync::Arc;
 
 pub(super) type ScanReply = (std::result::Result<Vec<NativeRow>, ScriptError>, Option<SourceShutdown>);
 
@@ -62,6 +64,16 @@ pub(super) fn scan_options() -> SnapshotOptions {
 
 pub(super) fn binding(host: &str, handler: ScanHandler) -> MssqlBinding {
     MssqlBinding(scripted::scan_provider(host, 1433, handler).unwrap())
+}
+
+pub(super) fn stream_provider(
+    host: &str,
+    port: u16,
+    generation: Option<u64>,
+    replies: Vec<std::result::Result<Vec<NativeRow>, ScriptError>>,
+    batches: Vec<std::result::Result<ReadBatch<NativeRow>, ScriptError>>,
+) -> (culprit_mssql_provider::MssqlProvider, Arc<ReadTrace>) {
+    scripted::stream_provider(host, port, StreamScript { replies, batches, generation, ..Default::default() }).unwrap()
 }
 
 pub(super) fn compose(acquisition: SnapshotAcquisition) -> SnapshotDraft {

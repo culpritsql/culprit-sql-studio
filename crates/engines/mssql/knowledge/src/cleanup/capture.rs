@@ -1,6 +1,10 @@
 //! Each scan sample retains the clock bounds of its own native read.
 use crate::operations::{persistent_versions::MssqlPersistentVersionStore, transactions::MssqlCleanupHorizon};
 
+pub const CLEANUP_CAPTURE_SOURCE: &str = "mssql-cleanup";
+pub const CLEANUP_HORIZON_OBSERVATION_KEY: &str = "oldest-cleanup-transaction";
+pub const PERSISTENT_VERSION_STORE_OBSERVATION_KEY: &str = "persistent-version-store";
+
 pub struct CleanupSample<T> {
     pub observed_from: String,
     pub observed_until: String,

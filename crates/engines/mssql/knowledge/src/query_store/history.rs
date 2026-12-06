@@ -7,6 +7,8 @@ use culprit_protocol::{
 };
 use std::collections::{BTreeMap, BTreeSet};
 
+pub const REPLICA_GROUP_DIMENSION: &str = "replica_group_id";
+
 #[derive(Clone)]
 pub struct HistoryMetadata {
     pub interval: TelemetryInterval,
@@ -14,6 +16,20 @@ pub struct HistoryMetadata {
     pub settings: HistorySettings,
     pub population_catalog: Option<NativeRuntimePopulationCatalog>,
     pub replica_group_ids: Vec<String>,
+}
+
+impl HistoryMetadata {
+    pub fn population_qualifiers(identity: &culprit_model::NativeIdentity) -> BTreeMap<String, String> {
+        [(REPLICA_GROUP_DIMENSION.into(), identity.id.clone())].into()
+    }
+
+    pub fn dimensions(&self) -> BTreeMap<String, Vec<String>> {
+        if self.replica_group_ids.is_empty() {
+            BTreeMap::new()
+        } else {
+            [(REPLICA_GROUP_DIMENSION.into(), self.replica_group_ids.clone())].into()
+        }
+    }
 }
 
 #[derive(Clone)]

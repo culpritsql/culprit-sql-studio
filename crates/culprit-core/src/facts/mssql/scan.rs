@@ -7,7 +7,7 @@ use crate::{
     telemetry::{CompilationSnapshot, CompilerAdmissionSnapshot, DATABASE_PROPERTIES_SOURCE, MSSQL_AGENT_JOBS_SOURCE},
 };
 use culprit_model::{Coverage, MeasurementScope, SnapshotBaseFields};
-use culprit_mssql::scan::MssqlScanOriginals;
+use culprit_mssql::scan::{MssqlScanOriginals, ScanIndexUsageScope};
 
 pub fn bind_database_property(
     point: culprit_mssql::catalog::database_properties::DatabasePropertiesObservation,
@@ -132,13 +132,14 @@ pub fn bind_wait_counters(
 
 impl SnapshotNative {
     pub fn bind_mssql_scan(&mut self, base: &mut SnapshotBaseFields, originals: MssqlScanOriginals) -> Coverage {
+        let index_usage_scope = match originals.index_usage_scope() {
+            ScanIndexUsageScope::ConnectedMember => IndexUsageScope::ConnectedMember,
+        };
         if let Some(read) = originals.indexed_views {
             self.record_mssql(source_id::INDEXES, MeasurementScope::Database, MssqlFact::IndexedViews(read));
         }
-        self.observations.push(Observation::database(
-            source_id::INDEXES,
-            ObservationBody::IndexUsageScope(IndexUsageScope::ConnectedMember),
-        ));
+        self.observations
+            .push(Observation::database(source_id::INDEXES, ObservationBody::IndexUsageScope(index_usage_scope)));
         let cleanup = originals.cleanup;
         for read in cleanup
             .persistent_versions

@@ -183,6 +183,35 @@ pub struct LiveSessions {
     pub session_actions: Vec<culprit_model::SessionAction>,
 }
 
+/// Active PostgreSQL backend wait bucket parsed from `"wait_event_type: wait_event"` (or `"CPU"` when none).
+#[derive(Clone, Debug, PartialEq)]
+pub struct ActiveWait {
+    pub category: String,
+    pub wait_type: Option<String>,
+    pub tasks: f64,
+}
+
+/// Aggregate active PostgreSQL backend waits and sort descending by task count.
+pub fn active_waits(sessions: &[Session]) -> Vec<ActiveWait> {
+    let mut waits: Vec<ActiveWait> = Vec::new();
+    for session in sessions.iter().filter(|s| s.state == "active") {
+        let category = session.wait.as_deref().and_then(|w| w.split(':').next()).unwrap_or("CPU").to_string();
+        let wait_type = session.wait.as_deref().and_then(|w| w.split_once(": ")).map(|(_, e)| e.to_string());
+        match waits.iter_mut().find(|w| w.category == category && w.wait_type == wait_type) {
+            Some(existing) => existing.tasks += 1.0,
+            None => waits.push(ActiveWait { category, wait_type, tasks: 1.0 }),
+        }
+    }
+    waits.sort_by(|a, b| b.tasks.total_cmp(&a.tasks));
+    waits
+}
+
+impl LiveSessions {
+    pub fn active_waits(&self) -> Vec<ActiveWait> {
+        active_waits(&self.sessions)
+    }
+}
+
 pub const BLOCKING_SOURCE: &str = "postgres-blocking";
 pub struct BlockingRead {
     pub frame: culprit_protocol::activity::ActivityFrame<BackendPoint>,
@@ -190,4 +219,55 @@ pub struct BlockingRead {
     pub request_end: culprit_model::identity::BlockingRequestState,
     pub closure: culprit_protocol::activity::BlockingClosureDescription,
     pub maintenance: Option<Box<crate::maintenance_progress::PostgresMaintenanceProgressObservation>>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn session(state: &str, wait: Option<&str>) -> Session {
+        Session {
+            id: "101".into(),
+            user: None,
+            application: None,
+            host: None,
+            database: Some("app".into()),
+            state: state.into(),
+            command: None,
+            waiting_on_lock: None,
+            wait: wait.map(str::to_owned),
+            wait_ms: None,
+            wait_resources: None,
+            blocked_by: None,
+            elapsed_ms: None,
+            transaction_ms: None,
+            cpu_ms: None,
+            reads: None,
+            sql: None,
+            sql_context: None,
+            activity_key: None,
+            action_target: None,
+            resource_usage: None,
+            progress_eligible: None,
+        }
+    }
+
+    #[test]
+    fn active_waits_filters_active_backends_splits_wait_events_defaults_cpu_and_sorts_by_tasks() {
+        let sessions = vec![
+            session("idle", Some("Client: ClientRead")),
+            session("active", Some("Lock: relation")),
+            session("active", None),
+            session("active", Some("Lock: relation")),
+            session("active", Some("IO: DataFileRead")),
+        ];
+        assert_eq!(
+            active_waits(&sessions),
+            vec![
+                ActiveWait { category: "Lock".into(), wait_type: Some("relation".into()), tasks: 2.0 },
+                ActiveWait { category: "CPU".into(), wait_type: None, tasks: 1.0 },
+                ActiveWait { category: "IO".into(), wait_type: Some("DataFileRead".into()), tasks: 1.0 },
+            ]
+        );
+    }
 }

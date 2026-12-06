@@ -39,7 +39,7 @@ async fn oldest_native_holder_keeps_identity_ticks_precise_counters_and_two_diff
     assert_eq!(app.seconds, 90.0);
     assert_eq!(app.held_bytes, Some(1_048_576.0));
     assert_eq!(app.wrote, Some(false));
-    assert!(culprit_core::facts::mssql::bind_cleanup_horizon(horizon).is_valid());
+    assert!(horizon.is_valid());
 }
 #[tokio::test]
 async fn row_version_writers_are_distinct_from_snapshot_isolation_and_own_sessions_remain_in_raw() {
@@ -67,7 +67,7 @@ async fn a_successful_empty_horizon_is_a_measurement_and_a_failure_is_unavailabl
     let mut reader = FakeRead::new(vec![Ok(vec![]), Err(ReadError::Stopped(CollectionStop::TimedOut))]);
     let empty = read(&mut reader, Selection::Application).await.unwrap();
     assert!(empty.oldest_confirmed.is_none());
-    assert!(culprit_core::facts::mssql::bind_cleanup_horizon(empty.clone()).is_valid());
+    assert!(empty.is_valid());
     let mut coverage = Coverage::default();
     assert!(record_application_result(&mut coverage, Ok(&empty), None).is_none());
     assert_eq!(coverage.outcomes()[0].state, SourceState::Empty);

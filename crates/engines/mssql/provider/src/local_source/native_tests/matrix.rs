@@ -52,7 +52,7 @@ async fn capture(
     // Always settle before inspecting/asserting the captured result or writing its receipt.
     let shutdown = reader.close().await;
     let quiet = reader.is_quiet().await;
-    let metrics = crate::test_support::captured_read_metrics(reader.source_metrics());
+    let metrics = reader.source_metrics();
     let accounting = reader.report();
     let receipt = json!({
         "experiment":experiment,
@@ -80,9 +80,13 @@ async fn capture(
     assert_native_row(&first, detail);
     assert_native_row(&last, detail);
     let metrics = metrics.expect("actual native reader accounting");
-    assert!(metrics.is_valid() && !metrics.has_unconfirmed_work());
+    assert!(
+        crate::read::measurement::is_valid_source_metrics(&metrics)
+            && !crate::read::measurement::has_unconfirmed_work(&metrics)
+    );
     let id = digest(query(IdentityDetail::Endpoint, detail).as_bytes());
     let projection = metrics
+        .client
         .templates
         .iter()
         .find(|metric| metric.template_id == id)
@@ -90,14 +94,9 @@ async fn capture(
     assert_eq!(projection.completed_tasks, 2);
     assert_eq!(projection.rows_decoded, "2", "one context row at each native bound, independent of unrelated sessions");
     assert_eq!(projection.failures, 0);
-    assert_eq!(metrics.templates.len(), 3, "no workload/population query enters the source window");
+    assert_eq!(metrics.client.templates.len(), 3, "no workload/population query enters the source window");
     assert_eq!(accounting["measurement_complete"], true, "missing native counters cannot qualify a numeric sample");
-    let culprit_core::telemetry::NativeSessionReadWork::Engine(culprit_core::facts::EngineFact::Mssql(
-        culprit_core::facts::MssqlFact::MssqlSessionReadWork(work),
-    )) = metrics.native_session_work.as_deref().expect("native self-session observations")
-    else {
-        panic!()
-    };
+    let work = metrics.session.as_ref().expect("native self-session observations");
     assert_eq!(work.settlement, NativeReadSettlement::Quiescent);
     assert_eq!(work.issue, None);
     let interval = work.interval.as_ref().expect("original native owner interval");

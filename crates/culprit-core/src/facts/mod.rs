@@ -395,9 +395,9 @@ impl EngineFact {
             Self::Mssql(fact) => fact.is_operational_health(),
             Self::Postgres(fact) => fact.is_operational_health(),
             Self::Mysql(fact) => fact.is_operational_health(),
-            Self::Yugabyte(_) => false,
-            Self::Clickhouse(_) => false,
-            Self::Sqlite(_) => true,
+            Self::Yugabyte(fact) => fact.is_operational_health(),
+            Self::Clickhouse(fact) => fact.is_operational_health(),
+            Self::Sqlite(fact) => fact.is_operational_health(),
         }
     }
 
@@ -1211,10 +1211,9 @@ impl EngineFact {
     pub(crate) fn commit_context_summary(&self) -> Option<String> {
         match self {
             Self::Mssql(fact) => fact.commit_context_summary(),
-            _ if self.is_maintenance_progress_sample() => {
-                Some(culprit_postgres_knowledge::family::maintenance_commit_context())
-            }
-            _ => None,
+            Self::Postgres(fact) => fact.commit_context_summary(),
+            Self::Yugabyte(fact) => fact.commit_context_summary(),
+            Self::Mysql(_) | Self::Clickhouse(_) | Self::Sqlite(_) => None,
         }
     }
 

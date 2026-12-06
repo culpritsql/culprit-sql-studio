@@ -381,7 +381,7 @@ impl ReadSession {
     ) -> ReadResult<()> {
         #[cfg(all(feature = "native-test-support", debug_assertions))]
         if self.script.is_some() {
-            return self.scripted_begin_stream(sql, parameters, row_limit);
+            return self.scripted_begin_stream(sql, parameters, row_limit).await;
         }
         if self.streaming.is_some() {
             return Err(ReadError::Stopped(CollectionStop::CancellationUnconfirmed));
@@ -396,7 +396,7 @@ impl ReadSession {
     pub(crate) async fn next_batch(&mut self) -> ReadResult<ReadBatch> {
         #[cfg(all(feature = "native-test-support", debug_assertions))]
         if self.script.is_some() {
-            return self.scripted_next_batch();
+            return self.scripted_next_batch().await;
         }
         culprit_read::next_stream_batch!(
             self.streaming,

@@ -1,30 +1,125 @@
 //! Paid SQL Server read phases. Preparation and observation each own unqualified session work and actual SET work.
-use super::{MssqlSessionReadWork, SourceSessionWork};
+use super::{MAX_NATIVE_SESSION_WORK_BYTES, MssqlSessionReadWork, NativeReadOwnerBinding, SourceSessionWork};
 use culprit_protocol::CollectionBudget;
+use serde::Serialize;
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Phase<C> {
     pub queries: u32,
     pub client: C,
+    #[serde(serialize_with = "serialize_source_session")]
     pub session: Option<SourceSessionWork>,
     pub session_setup: C,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+fn serialize_source_session<S: serde::Serializer>(
+    session: &Option<SourceSessionWork>,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    #[derive(Serialize)]
+    struct Unqualified<'a> {
+        qualification_work: Option<()>,
+        settlement: super::NativeReadSettlement,
+        issue: Option<super::NativeReadWorkIssue>,
+        interval: Option<&'a super::MssqlSessionReadInterval>,
+    }
+    session
+        .as_ref()
+        .map(|work| {
+            if let Some(never) = work.qualification_work.as_deref() {
+                match *never {}
+            }
+            Unqualified {
+                qualification_work: None,
+                settlement: work.settlement,
+                issue: work.issue,
+                interval: work.interval.as_deref(),
+            }
+        })
+        .serialize(serializer)
+}
+
+impl<C> Phase<C> {
+    pub fn is_valid(&self, valid_client: impl Fn(&C) -> bool, tasks: impl Fn(&C) -> u64) -> bool {
+        self.queries <= CollectionBudget::upper_limits().max_queries
+            && valid_client(&self.client)
+            && self.session.as_ref().is_none_or(|work| work.is_valid(|never| match *never {}))
+            && valid_client(&self.session_setup)
+            && tasks(&self.client) <= u64::from(self.queries)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Qualification<C> {
     pub aggregate_budget: CollectionBudget,
     pub preparation: Phase<C>,
     pub observer: Phase<C>,
 }
 
+impl<C> Qualification<C> {
+    pub fn is_valid(&self, valid_client: impl Fn(&C) -> bool, tasks: impl Fn(&C) -> u64) -> bool {
+        self.aggregate_budget.validate().is_ok()
+            && self.preparation.is_valid(&valid_client, &tasks)
+            && self.observer.is_valid(&valid_client, &tasks)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct CapturedRead<C> {
     pub client: C,
     pub session: Option<MssqlSessionReadWork<Qualification<C>>>,
 }
 
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct CapturedReadSummary<C> {
+    pub client: C,
+    pub session: Option<super::NativeSessionReadSummary>,
+}
+
 impl<C> CapturedRead<C> {
     pub fn unqualified(client: C, session: Option<SourceSessionWork>) -> Self {
         Self { client, session: session.map(SourceSessionWork::into_unqualified) }
+    }
+
+    pub fn has_unconfirmed_work(&self, client_unconfirmed: impl FnOnce(&C) -> bool) -> bool {
+        client_unconfirmed(&self.client)
+            || self.session.as_ref().is_some_and(MssqlSessionReadWork::has_unconfirmed_work)
+    }
+
+    pub fn is_valid(&self, valid_client: impl Fn(&C) -> bool, tasks: impl Fn(&C) -> u64) -> bool {
+        valid_client(&self.client)
+            && self
+                .session
+                .as_ref()
+                .is_none_or(|session| session.is_valid(|proof| proof.is_valid(&valid_client, &tasks)))
+    }
+
+    pub fn summary(
+        &self,
+        valid_client: impl Fn(&C) -> bool,
+        tasks: impl Fn(&C) -> u64,
+        restrict_client: impl Fn(&C) -> culprit_model::Result<C>,
+    ) -> culprit_model::Result<CapturedReadSummary<C>>
+    where
+        C: Serialize,
+    {
+        if !self.is_valid(&valid_client, &tasks) {
+            return Err(culprit_model::error_detail::DeliveryProblem::Integrity.error());
+        }
+        let client = restrict_client(&self.client)?;
+        let session = self
+            .session
+            .as_ref()
+            .map(|work| {
+                let bytes = serde_json::to_vec(work)
+                    .map_err(|_| culprit_model::error_detail::DeliveryProblem::Integrity.error())?;
+                if bytes.len() > MAX_NATIVE_SESSION_WORK_BYTES {
+                    return Err(culprit_model::error_detail::DeliveryProblem::Integrity.error());
+                }
+                Ok(work.summary(culprit_model::plan::digest(&bytes), NativeReadOwnerBinding::Unverified))
+            })
+            .transpose()?;
+        Ok(CapturedReadSummary { client, session })
     }
 }
 

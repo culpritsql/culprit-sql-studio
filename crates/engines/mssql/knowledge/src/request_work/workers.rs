@@ -306,6 +306,13 @@ impl<Request> MssqlWorkerStarvationPoint<Request> {
 }
 
 impl<Request: WorkerRequestObservation> MssqlWorkerStarvationPoint<Request> {
+    pub fn is_complete_scope(&self) -> bool {
+        !self.tasks_limited
+            && !self.waits_limited
+            && self.requests.iter().all(MssqlWorkerRequest::is_qualified)
+            && self.tasks.iter().all(|task| !task.worker_binding_unavailable())
+    }
+
     pub fn is_valid(&self) -> bool {
         let mut tasks = BTreeSet::new();
         let mut waits = BTreeSet::new();

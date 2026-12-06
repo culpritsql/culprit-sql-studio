@@ -187,6 +187,9 @@ impl CachedStatementRuntime {
     pub fn measured(&self) -> bool {
         self.context.identity.has_plan_handle()
     }
+    pub fn is_complete_scope(&self) -> bool {
+        self.measured()
+    }
     pub fn is_valid(&self) -> bool {
         self.context.is_valid()
             && self.query_plan_hash.as_deref().is_none_or(native_query_hash)

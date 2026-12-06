@@ -36,6 +36,9 @@ pub(crate) mod query_store_probes;
 #[cfg(any(test, feature = "native-test-support"))]
 pub(crate) mod recorded_runtime;
 #[cfg(any(test, feature = "native-test-support"))]
+#[cfg(all(feature = "native-test-support", debug_assertions))]
+pub mod suspect_pages_scan;
+#[cfg(any(test, feature = "native-test-support"))]
 pub(crate) use actual_plans::actual_plan_capture;
 #[cfg(any(test, feature = "native-test-support"))]
 pub(crate) use actual_plans::actual_plan_capture_admitted;

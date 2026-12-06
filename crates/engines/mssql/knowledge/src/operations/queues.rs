@@ -13,6 +13,24 @@ pub enum QueueKind {
     /// Requests delayed by compiler admission; these are waiters, not execution-grant or compiler-memory owners.
     CompilationRequests,
 }
+
+impl QueueKind {
+    pub const fn source_id(self) -> &'static str {
+        match self {
+            Self::MemoryGrants => crate::read_sources::activity::PENDING_GRANTS.id,
+            Self::WorkerTasks => crate::read_sources::activity::WORKER_QUEUE.id,
+            Self::CompilationRequests => crate::read_sources::query_store::COMPILATION_QUEUE.id,
+        }
+    }
+
+    pub const fn observation_key(self) -> &'static str {
+        match self {
+            Self::MemoryGrants => "memory-grants",
+            Self::WorkerTasks => "worker-tasks",
+            Self::CompilationRequests => "compilation-requests",
+        }
+    }
+}
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, fixed = crate::ID)]
 pub struct QueueSample {

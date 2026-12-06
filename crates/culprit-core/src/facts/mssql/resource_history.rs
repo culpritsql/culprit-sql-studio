@@ -51,7 +51,7 @@ pub fn bind_resource_discovery(
         .into_iter()
         .map(|route| {
             let mut collections = registered(&route.identity, route.engine_edition);
-            if route.instance_system_health_supported == Some(false) {
+            if !route.supports_deadlock_history() {
                 collections.retain(|collection| *collection != TelemetryCollection::DeadlockHistory);
             }
             CollectionResource { identity: route.identity, observed_at: route.observed_at, collections }

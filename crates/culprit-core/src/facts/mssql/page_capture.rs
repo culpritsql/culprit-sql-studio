@@ -151,7 +151,8 @@ fn bind_page_read(
     original_activity: Option<crate::telemetry::DiagnosticCaptureRef>,
 ) -> crate::Result<FrozenObservation> {
     use crate::telemetry::*;
-    let PagePopulationRead { context, snapshot, limited, task_visibility_unavailable, .. } = read;
+    let stopped = read.stopped();
+    let PagePopulationRead { context, snapshot, .. } = read;
     let source = culprit_mssql::read_sources::activity::PAGE_WAIT_TARGETS.id;
     if snapshot.source != source
         || !snapshot.is_valid()
@@ -162,11 +163,7 @@ fn bind_page_read(
     }
     let count = u32::try_from(snapshot.observations.len()).map_err(|_| culprit_mssql::row::invalid_data())?;
     let mut coverage = StateSourceCoverage::observed(source.into(), count, false);
-    coverage.stopped = if limited {
-        Some(CollectionStop::RowLimit)
-    } else {
-        task_visibility_unavailable.then_some(CollectionStop::SourceUnavailable)
-    };
+    coverage.stopped = stopped;
     let header = StateSnapshotDescription {
         dataset: SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets),
         observed_from: snapshot.observed_from,

@@ -16,7 +16,8 @@ pub fn columnstore_target(request: &CollectionRequest) -> Result<&MssqlColumnsto
 }
 
 fn bind_frame(frame: ColumnstoreFrame, request: &CollectionRequest) -> Result<FrozenObservation> {
-    let ColumnstoreFrame { context, target, index_type, rows, complete } = frame;
+    let coverage = frame.coverage(frame.rows.len() as u32);
+    let ColumnstoreFrame { context, target, index_type, rows, .. } = frame;
     if columnstore_target(request)? != &target {
         return Err(CollectionStop::SourceChanged.error());
     }
@@ -30,11 +31,6 @@ fn bind_frame(frame: ColumnstoreFrame, request: &CollectionRequest) -> Result<Fr
             )))
         })
         .collect::<Result<Vec<_>>>()?;
-    let mut coverage =
-        StateSourceCoverage::observed(MSSQL_COLUMNSTORE_ROWGROUPS_SOURCE.into(), records.len() as u32, complete);
-    if !complete {
-        coverage.stopped = Some(CollectionStop::RowLimit);
-    }
     let description = CollectionDescription {
         target: context.target,
         partition: context.partition,

@@ -95,37 +95,31 @@ where
         let name = header.read.source();
         let (record, complete_scope) = match (header.read, row) {
             (CacheRead::StatementGrants, CacheRow::StatementGrants(row)) => {
+                let complete = row.is_complete_scope();
                 let record = TelemetryRecord::Operational(Observation::sample(
                     name,
                     row.context.identity.key()?,
                     ObservationBody::Engine(EngineFact::Mssql(MssqlFact::MssqlStatementGrants(row.clone()))),
                 ));
-                (record, row.context.identity.has_plan_handle())
+                (record, complete)
             }
             (CacheRead::Runtime, CacheRow::Runtime(row)) => {
+                let complete = row.is_complete_scope();
                 let record = TelemetryRecord::Operational(Observation::sample(
                     name,
                     row.context.identity.key()?,
                     ObservationBody::Engine(EngineFact::Mssql(MssqlFact::MssqlCachedRuntime(row.clone()))),
                 ));
-                (record, row.measured())
+                (record, complete)
             }
             (CacheRead::Definitions, CacheRow::Definition(read)) => {
                 let definition = bind_cached_definition(read.as_ref().clone(), Some(source))?;
-                let complete = definition.context.identity.has_plan_handle()
-                    && !matches!(
-                        definition.estimated_plan.payload,
-                        DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected }
-                    );
+                let complete = definition.is_complete_scope();
                 (object(name, MssqlFact::MssqlCachedDefinition(Box::new(definition)))?, complete)
             }
             (CacheRead::RetainedPlans, CacheRow::Retained(read)) => {
                 let definition = bind_retained_definition(read.as_ref().clone(), Some(source))?;
-                let complete = definition.context.identity.has_plan_handle()
-                    && !matches!(
-                        definition.batch_plan.payload,
-                        DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected }
-                    );
+                let complete = definition.is_complete_scope();
                 (object(name, MssqlFact::MssqlRetainedPlan(Box::new(definition)))?, complete)
             }
             _ => return Err(culprit_mssql::row::invalid_data()),

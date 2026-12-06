@@ -1,20 +1,51 @@
-//! Supply held native readers to a test provider. Only query results and shutdown status cross this boundary.
-use super::{NativeRead, Parameter, ReadBatch, ReadError, ReadResult, ReadSession, value_bytes};
+//! Supply one held native reader to a test provider. Only its query results cross this boundary.
+use super::{NativeRead, NativeStreamRead, Parameter, ReadBatch, ReadError, ReadResult, ReadSession, value_bytes};
 use crate::{
     MssqlProvider,
     read::scripted_input::{FakeRead, traced::ReadTrace},
+    telemetry::StreamScript,
     value::Rec,
 };
 use culprit_model::{Environment, Result};
 use culprit_mssql_knowledge::row::NativeRow;
 use culprit_protocol::{CollectionStop, SourceShutdown, connection::ConnectionSpec};
-use std::{
-    collections::VecDeque,
-    sync::{Arc, Mutex},
-};
+use std::collections::VecDeque;
+use std::sync::{Arc, Mutex};
 
-type Reader = Box<dyn NativeRead + Sync>;
-type NativeBatch = std::result::Result<culprit_read::ReadBatch<NativeRow>, ReadError>;
+enum Reader {
+    Query(Box<dyn NativeRead + Sync>),
+    Stream(Box<dyn NativeStreamRead + Sync>),
+}
+
+impl Reader {
+    async fn query(&mut self, sql: &str, parameters: Vec<Parameter>, limit: usize) -> ReadResult<Vec<Rec>> {
+        match self {
+            Self::Query(reader) => reader.query(sql, parameters, limit).await,
+            Self::Stream(reader) => reader.query(sql, parameters, limit).await,
+        }
+    }
+
+    fn as_stream_mut(&mut self) -> Option<&mut (dyn NativeStreamRead + Sync)> {
+        match self {
+            Self::Query(_) => None,
+            Self::Stream(reader) => Some(reader.as_mut()),
+        }
+    }
+
+    fn connection_generation(&self) -> Option<u64> {
+        match self {
+            Self::Query(reader) => reader.connection_generation(),
+            Self::Stream(reader) => reader.connection_generation(),
+        }
+    }
+
+    async fn close(&mut self) -> SourceShutdown {
+        match self {
+            Self::Query(reader) => reader.close().await,
+            Self::Stream(reader) => reader.close().await,
+        }
+    }
+}
 
 pub type ScanReply = (std::result::Result<Vec<NativeRow>, ReadError>, Option<SourceShutdown>);
 pub type ScanHandler = Arc<dyn Fn(&str, &[Parameter], usize) -> ScanReply + Send + Sync>;
@@ -35,45 +66,6 @@ pub fn provider_in_environment(
     generation: Option<u64>,
     replies: Vec<std::result::Result<Vec<NativeRow>, ReadError>>,
 ) -> Result<(MssqlProvider, Arc<ReadTrace>)> {
-    let (reader, trace) = traced_reader(generation, replies);
-    let slot = Slot::Single(Mutex::new(Some(SingleSlot {
-        reader: Box::new(reader),
-        batches: VecDeque::new(),
-        trace: Some(trace.clone()),
-    })));
-    Ok((with_slot(host, port, environment, slot)?, trace))
-}
-
-pub fn streaming_provider(
-    host: &str,
-    port: u16,
-    generation: Option<u64>,
-    replies: Vec<std::result::Result<Vec<NativeRow>, ReadError>>,
-    batches: Vec<NativeBatch>,
-) -> Result<(MssqlProvider, Arc<ReadTrace>)> {
-    let (reader, trace) = traced_reader(generation, replies);
-    let batches = batches
-        .into_iter()
-        .map(|batch| {
-            batch.map(|batch| ReadBatch {
-                rows: batch.rows.into_iter().map(Rec::from_native).collect(),
-                complete: batch.complete,
-            })
-        })
-        .collect();
-    let slot =
-        Slot::Single(Mutex::new(Some(SingleSlot { reader: Box::new(reader), batches, trace: Some(trace.clone()) })));
-    Ok((with_slot(host, port, Environment::Development, slot)?, trace))
-}
-
-pub fn scan_provider(host: &str, port: u16, handler: ScanHandler) -> Result<MssqlProvider> {
-    with_slot(host, port, Environment::Development, Slot::Scan(handler))
-}
-
-fn traced_reader(
-    generation: Option<u64>,
-    replies: Vec<std::result::Result<Vec<NativeRow>, ReadError>>,
-) -> (crate::read::scripted_input::traced::TracedRead, Arc<ReadTrace>) {
     let rows =
         replies.into_iter().map(|reply| reply.map(|rows| rows.into_iter().map(Rec::from_native).collect())).collect();
     let reader = FakeRead::new(rows);
@@ -81,19 +73,53 @@ fn traced_reader(
         Some(generation) => reader.with_generation(generation),
         None => reader,
     };
-    reader.traced()
+    let (reader, trace) = reader.traced();
+    Ok((install_slot(host, port, environment, Slot::single(Reader::Query(Box::new(reader))))?, trace))
+}
+
+pub fn scan_provider(host: &str, port: u16, handler: ScanHandler) -> Result<MssqlProvider> {
+    install_slot(host, port, Environment::Development, Slot(SlotKind::Scan(handler)))
+}
+
+pub fn stream_provider(host: &str, port: u16, script: StreamScript) -> Result<(MssqlProvider, Arc<ReadTrace>)> {
+    let native_rows = |rows: Vec<NativeRow>| rows.into_iter().map(Rec::from_native).collect();
+    let replies = script.replies.into_iter().map(|reply| reply.map(native_rows)).collect();
+    let mut reader = FakeRead::new(replies);
+    if let Some(generation) = script.generation {
+        reader = reader.with_generation(generation);
+    }
+    if let Some(at) = script.change_generation_at {
+        reader = reader.change_generation_at(at);
+    }
+    if script.unconfirmed_shutdown {
+        reader.shutdown = SourceShutdown::Unconfirmed;
+    }
+    let batches: VecDeque<ReadResult<ReadBatch>> = script
+        .batches
+        .into_iter()
+        .map(|batch| batch.map(|batch| ReadBatch { rows: native_rows(batch.rows), complete: batch.complete }))
+        .collect();
+    let (reader, trace) = reader.traced_stream(batches, script.pause_batches);
+    Ok((with_stream_reader(host, port, reader)?, trace))
 }
 
 pub(crate) fn with_reader(host: &str, port: u16, reader: impl NativeRead + Sync + 'static) -> Result<MssqlProvider> {
-    with_slot(
-        host,
-        port,
-        Environment::Development,
-        Slot::Single(Mutex::new(Some(SingleSlot { reader: Box::new(reader), batches: VecDeque::new(), trace: None }))),
-    )
+    install_reader(host, port, Reader::Query(Box::new(reader)))
 }
 
-fn with_slot(host: &str, port: u16, environment: Environment, slot: Slot) -> Result<MssqlProvider> {
+pub(crate) fn with_stream_reader(
+    host: &str,
+    port: u16,
+    reader: impl NativeStreamRead + Sync + 'static,
+) -> Result<MssqlProvider> {
+    install_reader(host, port, Reader::Stream(Box::new(reader)))
+}
+
+fn install_reader(host: &str, port: u16, reader: Reader) -> Result<MssqlProvider> {
+    install_slot(host, port, Environment::Development, Slot::single(reader))
+}
+
+fn install_slot(host: &str, port: u16, environment: Environment, slot: Slot) -> Result<MssqlProvider> {
     let mut provider = MssqlProvider::new(&ConnectionSpec {
         engine: Some(culprit_mssql_knowledge::ID),
         host: host.into(),
@@ -107,51 +133,28 @@ fn with_slot(host: &str, port: u16, environment: Environment, slot: Slot) -> Res
     Ok(provider)
 }
 
-pub(crate) struct SingleSlot {
-    reader: Reader,
-    batches: VecDeque<ReadResult<ReadBatch>>,
-    trace: Option<Arc<ReadTrace>>,
-}
-
-pub(crate) enum Slot {
-    Single(Mutex<Option<SingleSlot>>),
+enum SlotKind {
+    Single(Mutex<Option<Reader>>),
     Scan(ScanHandler),
 }
 
+pub(crate) struct Slot(SlotKind);
+
 impl Slot {
+    fn single(reader: Reader) -> Self {
+        Self(SlotKind::Single(Mutex::new(Some(reader))))
+    }
+
     pub(super) fn claim(&self) -> Session {
-        match self {
-            Self::Single(slot) => match slot.lock().unwrap().take() {
-                Some(single) => Session {
-                    reader: Some(single.reader),
-                    batches: single.batches,
-                    trace: single.trace,
-                    stream_limit: None,
-                    pending: false,
-                    shutdown: None,
-                },
-                None => Session {
-                    reader: None,
-                    batches: VecDeque::new(),
-                    trace: None,
-                    stream_limit: None,
-                    pending: false,
-                    shutdown: None,
-                },
-            },
-            Self::Scan(handler) => Session {
-                reader: Some(Box::new(RoutedRead {
-                    handler: handler.clone(),
-                    queries: 0,
-                    shutdown: SourceShutdown::Quiescent,
-                })),
-                batches: VecDeque::new(),
-                trace: None,
-                stream_limit: None,
-                pending: false,
-                shutdown: None,
-            },
-        }
+        let reader = match &self.0 {
+            SlotKind::Single(slot) => slot.lock().unwrap().take(),
+            SlotKind::Scan(handler) => Some(Reader::Query(Box::new(RoutedRead {
+                handler: handler.clone(),
+                queries: 0,
+                shutdown: SourceShutdown::Quiescent,
+            }))),
+        };
+        Session { reader, pending: false, streaming: None, shutdown: None }
     }
 }
 
@@ -191,16 +194,14 @@ impl NativeRead for RoutedRead {
 
 pub(super) struct Session {
     reader: Option<Reader>,
-    batches: VecDeque<ReadResult<ReadBatch>>,
-    trace: Option<Arc<ReadTrace>>,
-    stream_limit: Option<usize>,
     pending: bool,
+    streaming: Option<culprit_read::ReadBudget>,
     shutdown: Option<SourceShutdown>,
 }
 
 impl Session {
     fn ready(&self) -> ReadResult<()> {
-        if self.pending {
+        if self.pending || self.streaming.is_some() {
             return Err(ReadError::Stopped(CollectionStop::CancellationUnconfirmed));
         }
         if self.reader.is_none() || self.shutdown.is_some() {
@@ -210,7 +211,7 @@ impl Session {
     }
 
     pub(super) fn pending(&self) -> bool {
-        self.pending
+        self.pending || self.streaming.is_some()
     }
 
     pub(super) fn generation(&self) -> Option<u64> {
@@ -221,10 +222,10 @@ impl Session {
     }
 
     pub(super) async fn close(&mut self) -> SourceShutdown {
-        self.stream_limit = None;
         if let Some(reader) = self.reader.as_mut() {
             self.shutdown = Some(reader.close().await);
             self.pending = false;
+            self.streaming = None;
         }
         self.shutdown.unwrap_or(SourceShutdown::Quiescent)
     }
@@ -256,57 +257,73 @@ impl ReadSession {
         Ok(rows)
     }
 
-    pub(super) fn scripted_begin_stream(
+    pub(super) async fn scripted_begin_stream(
         &mut self,
         sql: &str,
         parameters: Vec<Parameter>,
         limit: usize,
     ) -> ReadResult<()> {
-        let script = self.script.as_ref().unwrap();
-        script.ready()?;
-        if script.stream_limit.is_some() {
-            return Err(ReadError::Stopped(CollectionStop::CancellationUnconfirmed));
+        self.script.as_ref().unwrap().ready()?;
+        if !matches!(self.script.as_ref().unwrap().reader, Some(Reader::Stream(_))) {
+            return Err(ReadError::Stopped(CollectionStop::SourceUnavailable));
         }
-        let _timeout = self.admit()?;
+        let timeout = self.admit()?;
+        let total_bytes = self.budget.total_bytes as usize;
         let script = self.script.as_mut().unwrap();
-        if let Some(trace) = &script.trace {
-            trace.begin_stream(sql, &parameters, limit);
-        }
-        script.stream_limit = Some(limit);
+        script.pending = true;
+        let stream = script
+            .reader
+            .as_mut()
+            .and_then(Reader::as_stream_mut)
+            .ok_or(ReadError::Stopped(CollectionStop::SourceUnavailable))?;
+        let result = tokio::time::timeout(timeout, stream.begin_stream(sql, parameters, limit))
+            .await
+            .map_err(|_| ReadError::Stopped(CollectionStop::TimedOut))?;
+        script.pending = false;
+        result?;
+        script.streaming = Some(culprit_read::ReadBudget::new(limit, total_bytes));
         Ok(())
     }
 
-    pub(super) fn scripted_next_batch(&mut self) -> ReadResult<ReadBatch> {
+    pub(super) async fn scripted_next_batch(&mut self) -> ReadResult<ReadBatch> {
         let script = self.script.as_ref().unwrap();
-        script.ready()?;
-        let Some(limit) = script.stream_limit else {
+        if script.pending {
+            return Err(ReadError::Stopped(CollectionStop::CancellationUnconfirmed));
+        }
+        if script.reader.is_none() || script.shutdown.is_some() {
+            return Err(ReadError::Stopped(CollectionStop::SourceUnavailable));
+        }
+        if script.streaming.is_none() {
             return Err(ReadError::Stopped(CollectionStop::InvalidPage));
-        };
-        let next = self
-            .script
+        }
+        let timeout = self.remaining_statement_time()?;
+        let script = self.script.as_mut().unwrap();
+        script.pending = true;
+        let stream = script
+            .reader
             .as_mut()
-            .unwrap()
-            .batches
-            .pop_front()
-            .unwrap_or_else(|| Ok(ReadBatch { rows: Vec::new(), complete: true }));
-        let batch = match next {
-            Ok(batch) => {
-                if batch.complete {
-                    self.script.as_mut().unwrap().stream_limit = None;
-                }
-                batch
-            }
+            .and_then(Reader::as_stream_mut)
+            .ok_or(ReadError::Stopped(CollectionStop::SourceUnavailable))?;
+        let result = tokio::time::timeout(timeout, stream.next_batch())
+            .await
+            .map_err(|_| ReadError::Stopped(CollectionStop::TimedOut))?;
+        script.pending = false;
+        let batch = match result {
+            Ok(batch) => batch,
             Err(error) => {
-                self.script.as_mut().unwrap().stream_limit = None;
+                script.streaming = None;
                 return Err(error);
             }
         };
-        let mut budget = culprit_read::ReadBudget::new(limit, self.budget.page_bytes as usize);
+        let budget = script.streaming.as_mut().unwrap();
         for row in &batch.rows {
-            budget
-                .row_started()
-                .and_then(|_| budget.charge_values(value_bytes(row)))
-                .map_err(|error| ReadError::Stopped(CollectionStop::from_error(&error)))?;
+            if let Err(error) = budget.row_started().and_then(|_| budget.charge_values(value_bytes(row))) {
+                script.streaming = None;
+                return Err(ReadError::Stopped(CollectionStop::from_error(&error)));
+            }
+        }
+        if batch.complete {
+            script.streaming = None;
         }
         Ok(batch)
     }
