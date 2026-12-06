@@ -88,6 +88,20 @@ fn paged_storage_accepts_native_points_after_its_start_but_does_not_claim_closed
 }
 
 #[test]
+fn a_retained_native_file_stays_bound_to_the_database_that_exposed_it() {
+    let source = snapshot_source();
+    let original = StorageRead::from_source(&source, rows(), true).unwrap();
+    let retained: StorageRead = serde_json::from_slice(&serde_json::to_vec(&original).unwrap()).unwrap();
+    assert_eq!(retained, original);
+    assert!(retained.is_valid());
+    for (engine, database) in [(crate::engine_ids::MSSQL, "other"), (crate::engine_ids::POSTGRES, "sample")] {
+        let mut changed = source.clone();
+        changed.target = crate::DatabaseIdentity::server(engine, database, "fixture.invalid", 1433, None).into();
+        assert!(StorageRead::from_source(&changed, rows(), true).is_err());
+    }
+}
+
+#[test]
 fn storage_rows_must_fit_both_final_bounds_even_when_the_open_source_accepted_them() {
     let roster = culprit_portable_roster::builtin_roster();
     let capture = CaptureIdentity { observation_id: "storage-final-bounds".into(), revision: None };

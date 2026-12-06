@@ -665,6 +665,13 @@ impl crate::Observation {
     }
 }
 
+impl crate::ObservationBody {
+    pub(crate) fn database_file(&self) -> Option<&MssqlDatabaseFile> {
+        let Self::Engine(EngineFact::Mssql(MssqlFact::MssqlDatabaseFile(file))) = self else { return None };
+        Some(file)
+    }
+}
+
 mod report_projection;
 
 pub(crate) use report_projection::MssqlReportFact;
