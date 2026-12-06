@@ -126,6 +126,7 @@ MSSQL_WORKER_STARVATION_TEST = (
 )
 MSSQL_REFUSED_CONNECTION = "registry::mssql::refused_connection::"
 MSSQL_RELATIONAL_INPUT_TESTS = "registry::mssql::relational_inputs::"
+MSSQL_NATIVE_CAPTURES = "registry::mssql::native_captures::"
 MYSQL_OPERATIONAL_TESTS = "registry::mysql::fixture::operational::"
 
 
@@ -599,7 +600,7 @@ SELECT 1;"""
                     self.test(crate, selection, test_features=("postgres-native-tests",))
                 elif crate == "culprit-workspace" and selection.startswith("registry::mysql::fixture::"):
                     self.test(crate, selection, test_features=("mysql-native-tests",))
-                elif crate == "culprit-workspace" and (selection.startswith((MSSQL_RELATIONAL_INPUT_TESTS, MSSQL_REFUSED_CONNECTION))
+                elif crate == "culprit-workspace" and (selection.startswith((MSSQL_RELATIONAL_INPUT_TESTS, MSSQL_REFUSED_CONNECTION, MSSQL_NATIVE_CAPTURES))
                                                      or selection == MSSQL_WORKER_STARVATION_TEST):
                     self.test(crate, selection, test_features=("mssql-native-tests",))
                 else:
@@ -636,6 +637,7 @@ SELECT 1;"""
             self.test("culprit-mssql-provider", "statement::tests::live_")
             self.test("culprit-mssql-provider", "memory_clerks::tests::live_")
             self.test("culprit-workspace", MSSQL_RELATIONAL_INPUT_TESTS, test_features=("mssql-native-tests",))
+            self.test("culprit-workspace", MSSQL_NATIVE_CAPTURES, test_features=("mssql-native-tests",))
             # Includes scheduler fields, telemetry and protocol/cancellation native tests, without a duplicate run.
             self.test("culprit-mssql-provider", "native_tests::")
         else:

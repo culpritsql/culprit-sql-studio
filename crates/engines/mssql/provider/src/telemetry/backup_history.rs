@@ -63,6 +63,4 @@ fn with_io<R: crate::read::NativeRead + 'static>(
 }
 
 #[cfg(test)]
-mod native_tests;
-#[cfg(test)]
 mod tests;
