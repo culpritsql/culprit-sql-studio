@@ -1,11 +1,12 @@
 //! Numeric projection does not establish a definition, application origin, observation window or denominator.
-use super::{
-    CollectionStop, MAX_STATEMENT_METRICS, MeasurementValue, RuntimeMetric, RuntimeMetricKey, StatementCounter,
-    StatementCounterSample,
+use super::{StatementCounter, StatementCounterSample};
+use crate::CollectionStop;
+use culprit_model::{
+    Error, ResetMarker, Result,
+    native_counters::MeasurementValue,
+    runtime_measurement::{MAX_STATEMENT_METRICS, RuntimeMetric, RuntimeMetricKey, RuntimeMetricUnit},
+    workload::{QueryStat, Spread},
 };
-use crate::telemetry::ParallelWorkerCounts;
-use crate::{QueryStat, Spread};
-use culprit_model::runtime_measurement::RuntimeMetricUnit;
 use std::collections::BTreeSet;
 
 #[cfg(test)]
@@ -15,7 +16,6 @@ mod tests;
 /// This transient projection is not a replacement for the original counters and their independent reset markers.
 #[derive(Clone, Debug, PartialEq)]
 pub struct StatementQueryMetrics {
-    pub parallel_workers: Option<ParallelWorkerCounts>,
     pub executions: f64,
     pub total_time_ms: f64,
     pub mean_time_ms: f64,
@@ -31,9 +31,9 @@ pub struct StatementQueryMetrics {
 impl StatementQueryMetrics {
     /// A point may have unknown lifetime and still contain a measured total. That supplies no rate, share,
     /// first execution time, execution population or application classification.
-    pub fn from_sample(sample: &StatementCounterSample) -> crate::Result<Option<Self>> {
+    pub fn from_sample(sample: &StatementCounterSample) -> Result<Option<Self>> {
         if !sample.is_valid() {
-            return Err(crate::locate_error!(invalid()));
+            return Err(culprit_model::locate_error!(invalid()));
         }
         let distribution = sample
             .distributions
@@ -57,14 +57,14 @@ impl StatementQueryMetrics {
     pub fn from_counters(
         counters: &[StatementCounter],
         duration_distribution: Option<&RuntimeMetric>,
-    ) -> crate::Result<Option<Self>> {
+    ) -> Result<Option<Self>> {
         let mut keys = BTreeSet::new();
         if counters.len() > MAX_STATEMENT_METRICS
             || counters.iter().any(|counter| !counter.is_valid() || !keys.insert(&counter.key))
             || duration_distribution
                 .is_some_and(|distribution| distribution.key != RuntimeMetricKey::Duration || !distribution.is_valid())
         {
-            return Err(crate::locate_error!(invalid()));
+            return Err(culprit_model::locate_error!(invalid()));
         }
         let total = |key: RuntimeMetricKey| counters.iter().find(|counter| counter.key == key);
         let Some(executions) = total(RuntimeMetricKey::Executions).and_then(count) else { return Ok(None) };
@@ -82,7 +82,6 @@ impl StatementQueryMetrics {
             })
         };
         Ok(Some(Self {
-            parallel_workers: ParallelWorkerCounts::from_postgres_counters(counters),
             executions,
             total_time_ms,
             mean_time_ms,
@@ -100,7 +99,7 @@ impl StatementQueryMetrics {
 
     /// Assemble the shared QueryStat shape once. The caller remains responsible for the exact original identity
     /// and SQL definition. Counter reset times are deliberately not first_seen execution timestamps.
-    pub fn into_query(self, id: String, text: String) -> QueryStat {
+    pub fn into_query<P, C, V, W, T>(self, id: String, text: String, costs: Option<C>) -> QueryStat<P, C, V, W, T> {
         QueryStat {
             native_identity: None,
             native_plan_identity: None,
@@ -131,17 +130,15 @@ impl StatementQueryMetrics {
             waits_coverage: None,
             trend: None,
             spread: self.min_time_ms.map(|min_ms| Spread { min_ms: Some(min_ms), ..Default::default() }),
-            costs: self
-                .parallel_workers
-                .map(|workers| crate::QueryCosts { parallel_workers: Some(workers), ..Default::default() }),
+            costs,
             rows_affected: None,
             plan_id: None,
         }
     }
 }
 
-fn same_reset(left: &crate::ResetMarker, right: &crate::ResetMarker) -> bool {
-    !matches!(left, crate::ResetMarker::Unknown) && left == right
+fn same_reset(left: &ResetMarker, right: &ResetMarker) -> bool {
+    !matches!(left, ResetMarker::Unknown) && left == right
 }
 
 fn count(counter: &StatementCounter) -> Option<f64> {
@@ -158,6 +155,6 @@ fn reads(counter: &StatementCounter) -> Option<f64> {
         .flatten()
 }
 
-fn invalid() -> crate::Error {
+fn invalid() -> Error {
     CollectionStop::InvalidPage.error()
 }

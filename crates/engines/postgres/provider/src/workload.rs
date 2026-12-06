@@ -8,9 +8,9 @@ use crate::{
 use culprit_core::i18n::{Message, MessageValue};
 use culprit_core::telemetry::{
     CollectionStop, MeasurementValue, RuntimeMetric, RuntimeMetricKey, RuntimeMetricUnit, StatementCounter,
-    StatementQueryMetrics,
 };
 use culprit_core::{PlanKind, QueryFamily, QueryStat, Result, Setting, SnapshotOptions, WaitStat, Workload, t};
+use culprit_protocol::StatementQueryMetrics;
 
 pub(crate) struct CollectedWorkload {
     pub(crate) workload: Workload,
@@ -44,8 +44,8 @@ fn query_stat(row: &crate::rows::Row) -> Result<QueryStat> {
         }
     }
     for (name, key) in [
-        ("parallel_workers_to_launch", culprit_core::telemetry::PG_WORKERS_REQUESTED),
-        ("parallel_workers_launched", culprit_core::telemetry::PG_WORKERS_LAUNCHED),
+        ("parallel_workers_to_launch", culprit_postgres_knowledge::statements::PG_WORKERS_REQUESTED),
+        ("parallel_workers_launched", culprit_postgres_knowledge::statements::PG_WORKERS_LAUNCHED),
     ] {
         if let Some(total) = row.text(name) {
             counters.push(StatementCounter {
@@ -67,7 +67,8 @@ fn query_stat(row: &crate::rows::Row) -> Result<QueryStat> {
     // This scan query computes one native aggregate. It does not claim a reset-qualified retained entry.
     let metrics = StatementQueryMetrics::from_counters(&counters, Some(&distribution))?
         .ok_or_else(|| CollectionStop::InvalidPage.error())?;
-    let mut query = metrics.into_query(row.string("id"), row.string("query"));
+    let costs = culprit_postgres_knowledge::statements::parallel_workers(&counters).map(Into::into);
+    let mut query = metrics.into_query(row.string("id"), row.string("query"), costs);
     query.temporary_work = crate::native::statements::temporary_work(row)?;
     query.native_identity = Some(crate::native::statements::scan_identity(row)?);
     // stats_since is the counter lifetime, not the first execution of this SQL.

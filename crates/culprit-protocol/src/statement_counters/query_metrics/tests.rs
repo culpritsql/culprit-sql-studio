@@ -2,9 +2,9 @@ use super::{
     MeasurementValue, RuntimeMetric, RuntimeMetricKey, RuntimeMetricUnit, StatementCounter, StatementCounterSample,
     StatementQueryMetrics,
 };
-use crate::telemetry::StatementDistribution;
-use crate::{MeasurementScope, ResetMarker};
+use crate::StatementDistribution;
 use culprit_model::NativeQueryIdentity;
+use culprit_model::{MeasurementScope, ResetMarker};
 
 fn counter(key: RuntimeMetricKey, unit: RuntimeMetricUnit, total: MeasurementValue) -> StatementCounter {
     StatementCounter { key, unit, total }
@@ -196,8 +196,11 @@ fn invalid_duplicates_wrong_units_and_time_overflow_cannot_create_a_query() {
 #[test]
 fn query_assembly_preserves_the_callers_text_without_inventing_execution_history_or_native_authority() {
     let sample = point();
-    let query =
-        metrics(&sample).into_query("selected-original-id".into(), "SELECT private_value FROM original_table".into());
+    let query: culprit_model::workload::QueryStat = metrics(&sample).into_query(
+        "selected-original-id".into(),
+        "SELECT private_value FROM original_table".into(),
+        None,
+    );
     assert_eq!(query.executions, 4.0);
     assert_eq!(query.mean_time_ms, 5.0);
     assert_eq!(query.text, "SELECT private_value FROM original_table");
