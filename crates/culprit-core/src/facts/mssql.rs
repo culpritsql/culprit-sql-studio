@@ -11,6 +11,7 @@ use crate::telemetry::*;
 /// Host instantiation of the SQL Server catalogue. The owner defines the wire cases.
 pub type MssqlFact = culprit_mssql::facts::MssqlFact<
     ActivityObservation,
+    ActivityRequestFocus,
     ActivityRequestMemoryFocusResult,
     RecordedOperationalRead,
     RecordedManagedInstanceResourceRead,
@@ -25,7 +26,6 @@ pub type MssqlFact = culprit_mssql::facts::MssqlFact<
     CompilerAdmissionSnapshot,
     RecordedPerformanceCounters,
     RecordedQueryHistoryRead,
-    MssqlCurrentExecutionProfilePoint,
     MssqlReadableSecondaryRecoveryPoint,
     AvailabilityReplicaSample,
     GeoReplicationSample,

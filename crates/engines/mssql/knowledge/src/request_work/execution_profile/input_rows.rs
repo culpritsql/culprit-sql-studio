@@ -1,11 +1,10 @@
 //! Native output comparisons require an observed serial scan denominator. They never diagnose harm or input size.
 use super::*;
-use crate::plan_facts::RelationalInputKind;
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, fixed = crate::ID)]
 pub enum ExecutionInputRowsUnavailable {
     LimitedProfiles,
     PlanTopologyUnavailable,
@@ -16,8 +15,8 @@ pub enum ExecutionInputRowsUnavailable {
 }
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "state", rename_all = "kebab-case", deny_unknown_fields)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, fixed = crate::ID)]
 pub enum ExecutionInputRows {
     /// One reported serial scan, not final input cardinality or whole-query completion.
     SerialScan {
@@ -63,7 +62,7 @@ impl ExecutionInputRows {
             }
             serial_path(node, operators)?;
             let row = rows[0];
-            if node.kind != crate::NodeKind::Scan || row.physical_operator != node.native_operator {
+            if node.kind != NodeKind::Scan || row.physical_operator != node.native_operator {
                 return Err(ExecutionInputRowsUnavailable::PlanTopologyUnavailable);
             }
             let counts = &row.counters;

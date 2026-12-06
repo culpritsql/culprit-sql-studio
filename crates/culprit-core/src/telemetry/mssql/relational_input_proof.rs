@@ -8,9 +8,9 @@ pub use culprit_mssql::plan_cache::definitions::{
     MssqlRelationalInputProof,
 };
 
-mod execution;
-pub(in crate::telemetry) use execution::execution_inputs_match;
-pub use execution::{bind_execution_relational_inputs, execution_relational_inputs_match};
+pub use culprit_mssql::request_work::execution_profile::{
+    bind_execution_relational_inputs, execution_relational_inputs_match,
+};
 
 pub fn source_supports_relational_inputs(source: &CollectionDescription) -> bool {
     scope(source).is_ok()

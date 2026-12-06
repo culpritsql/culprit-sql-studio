@@ -5,7 +5,6 @@ use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "kebab-case")]
-#[ts(export)]
 pub enum ExecutionTaskWaitKind {
     BufferRead,
     NativeLock,
@@ -13,7 +12,6 @@ pub enum ExecutionTaskWaitKind {
 }
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "kebab-case")]
-#[ts(export)]
 pub enum ParallelOperatorContextGap {
     ParticipantChanged,
     ProfilesUnavailable,
@@ -33,7 +31,6 @@ pub enum ParallelOperatorContextGap {
 }
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-#[ts(export)]
 pub struct ParallelOperatorObservation {
     pub node_id: u32,
     pub thread_id: u32,
@@ -66,16 +63,15 @@ impl ParallelOperatorObservation {
 }
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-#[ts(export)]
 pub struct ParallelOperatorContext {
     pub examined_profile_rows: u32,
     pub observations: Vec<ParallelOperatorObservation>,
     pub gaps: Vec<ParallelOperatorContextGap>,
 }
 impl ParallelOperatorContext {
-    pub fn from_point(point: &MssqlCurrentExecutionProfilePoint) -> Result<Self> {
+    pub fn from_point<Focus: ExecutionFocus>(point: &MssqlCurrentExecutionProfilePoint<Focus>) -> Result<Self> {
         if !point.is_valid() {
-            return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
+            return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
         }
         let mut result = Self { examined_profile_rows: 0, observations: vec![], gaps: vec![] };
         if point.binding != FocusedRequestBinding::Matched || point.membership != FocusedRequestMembership::Observed {
@@ -112,8 +108,7 @@ impl ParallelOperatorContext {
         Ok(result)
     }
     fn observe(&mut self, row: &MssqlOperatorThreadProfile, profile: &ProfileContext<'_>) {
-        let (point, operators, after, from, until) =
-            (profile.point, profile.operators, profile.after, profile.from, profile.until);
+        let (operators, after, from, until) = (profile.operators, profile.after, profile.from, profile.until);
         let Some(operator) =
             operators.node(row.node_id).filter(|operator| operator.native_operator == row.physical_operator)
         else {
@@ -140,9 +135,7 @@ impl ParallelOperatorContext {
         let Some(wait) = task.wait.as_ref() else {
             return;
         };
-        let Some(kind) =
-            crate::engines::native_spec_for_id(&point.context.target.engine()).execution_task_wait(&wait.native_type)
-        else {
+        let Some(kind) = wait_kind(&wait.native_type) else {
             self.add_gap(ParallelOperatorContextGap::UnsupportedWait);
             return;
         };
@@ -196,7 +189,6 @@ impl ParallelOperatorContext {
     }
 }
 struct ProfileContext<'a> {
-    point: &'a MssqlCurrentExecutionProfilePoint,
     operators: &'a MssqlExecutionOperators,
     after: &'a MssqlSelectedWorkerPoint,
     from: &'a str,
@@ -206,8 +198,8 @@ struct ProfileContext<'a> {
     task_node_counts: BTreeMap<&'a str, u32>,
 }
 impl<'a> ProfileContext<'a> {
-    fn new(
-        point: &'a MssqlCurrentExecutionProfilePoint,
+    fn new<Focus: ExecutionFocus>(
+        point: &'a MssqlCurrentExecutionProfilePoint<Focus>,
         rows: &'a [MssqlOperatorThreadProfile],
         operators: &'a MssqlExecutionOperators,
         after: &'a MssqlSelectedWorkerPoint,
@@ -223,14 +215,13 @@ impl<'a> ProfileContext<'a> {
             let task = point
                 .workers_before
                 .as_ref()
-                .and_then(|before| before.same_assigned_task(after, &point.focus.original.key, address));
+                .and_then(|before| before.same_assigned_task(after, point.focus.actor(), address));
             if let Some(task) = task {
                 checked_tasks.insert(address, task);
                 node_tasks.entry(row.node_id).or_default().insert(address);
             }
         }
         Self {
-            point,
             operators,
             after,
             from,
@@ -250,4 +241,31 @@ fn nonnegative(value: Option<&str>) -> Option<i64> {
 }
 fn available(value: &Option<String>) -> Option<String> {
     value.as_ref().filter(|value| nonnegative(Some(value)).is_some()).cloned()
+}
+
+fn wait_kind(native: &str) -> Option<ExecutionTaskWaitKind> {
+    if MssqlParallelExchangeWait::from_native(native).is_some() {
+        return Some(ExecutionTaskWaitKind::ExchangeSynchronization);
+    }
+    match native {
+        // Shared-mode PAGEIOLATCH is a buffer read from disk; other latch modes retain their own meaning.
+        "PAGEIOLATCH_SH" => Some(ExecutionTaskWaitKind::BufferRead),
+        "LCK_M_S" | "LCK_M_U" | "LCK_M_X" | "LCK_M_IS" | "LCK_M_IX" | "LCK_M_SIX" | "LCK_M_SCH_S" | "LCK_M_SCH_M"
+        | "LCK_M_RS_S" | "LCK_M_RS_U" => Some(ExecutionTaskWaitKind::NativeLock),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn native_endpoint_waits_preserve_only_qualified_read_lock_and_exchange_roles() {
+        assert_eq!(wait_kind("PAGEIOLATCH_SH"), Some(ExecutionTaskWaitKind::BufferRead));
+        assert_eq!(wait_kind("LCK_M_S"), Some(ExecutionTaskWaitKind::NativeLock));
+        assert_eq!(wait_kind("CXCONSUMER"), Some(ExecutionTaskWaitKind::ExchangeSynchronization));
+        for unknown in ["PAGEIOLATCH_EX", "PAGEIOLATCH_NL", "PAGELATCH_SH", "LCK_M_future", ""] {
+            assert_eq!(wait_kind(unknown), None);
+        }
+    }
 }

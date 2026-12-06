@@ -2,7 +2,6 @@
 
 use super::*;
 use crate::retained_synthesis::collected_evidence::catalogs;
-mod execution_profile;
 use culprit_mssql_portable as portable;
 pub use culprit_mssql_portable::ID;
 pub(super) use portable::PRIMARY_PRODUCT;
@@ -301,10 +300,6 @@ impl NativeEngineSpec for Mssql {
 
     fn editor_catalog_queries(&self) -> Option<EditorCatalogQueries> {
         Some(EDITOR_CATALOG)
-    }
-
-    fn execution_task_wait(&self, native_type: &str) -> Option<crate::telemetry::ExecutionTaskWaitKind> {
-        execution_profile::wait_kind(native_type)
     }
 
     fn commit_counter_kind(

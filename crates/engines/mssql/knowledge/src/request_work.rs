@@ -129,3 +129,5 @@ pub mod workers;
 pub mod compiler;
 
 pub mod page_waits;
+
+pub mod execution_profile;

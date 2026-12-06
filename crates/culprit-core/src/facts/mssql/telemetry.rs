@@ -950,7 +950,7 @@ impl MssqlCaptureFact for MssqlFact {
             | Self::CurrentRequestWork(_) => false,
             Self::ReadableSecondaryRecovery(point) => point.fits_source(source),
             Self::MssqlWorkerStarvation(point) => worker_point_fits_source(point, source),
-            Self::MssqlCurrentExecutionProfile(point) => point.fits_source(source),
+            Self::MssqlCurrentExecutionProfile(point) => execution_profile_fits_source(point, source),
             Self::MssqlTableMemory(point) => table_memory_point_fits_source(point, source),
             Self::MssqlColumnstoreRowgroup(point) => columnstore_point_fits_source(point, source),
             Self::MssqlFullTextPopulation(point) => full_text_point_fits_source(point, source),

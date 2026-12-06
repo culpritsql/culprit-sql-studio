@@ -70,7 +70,7 @@ ConnectionOutcomeReference.ts ConnectionOutcomeReport.ts ConnectionOutcomeSnapsh
 ConnectionSecurity.ts ConnectionSecurityInfo.ts ConnectionSpec.ts ContentionBaseline.ts CountBaseline.ts
 CounterRatioEntry.ts
 CounterRatioReport.ts CurrentExecutionPrerequisite.ts
-CurrentExecutionProfileAnswer.ts CurrentExecutionProfileEvidence.ts CurrentExecutionProfileReport.ts
+CurrentExecutionProfileAnswer.ts CurrentExecutionProfileReport.ts
 CurrentRequestWorkEntry.ts CurrentRequestWorkProfile.ts CurrentRequestWorkReport.ts
 CurrentRequestWorkSnapshot.ts Dashboard.ts DashboardLive.ts DataIoAccounting.ts
 DatabasePropertiesReport.ts
@@ -96,9 +96,6 @@ DigestQuery.ts DigestTopQuery.ts DistributionPopulation.ts DocdbIndex.ts DocdbTa
 Drift.ts DriftItem.ts DriftKind.ts DriftPresence.ts DriftSide.ts ElapsedTimeExplanation.ts EngineFact.ts
 Error.ts ErrorCode.ts ErrorDetail.ts EscalationBaseline.ts EventAction.ts EventHistoryDescription.ts
 EventKind.ts EventLink.ts EventSource.ts
-ExecutionInputRows.ts
-ExecutionInputRowsUnavailable.ts ExecutionProfileAvailability.ts ExecutionProfileNodeEvidence.ts
-ExecutionProfileThreadEvidence.ts ExecutionTaskContext.ts ExecutionTaskWaitKind.ts ExecutionThreadRange.ts
 ExplainMode.ts ExportedRecord.ts FileFeedPosition.ts FileFeedRange.ts
 Finding.ts FindingBloat.ts FindingCause.ts FindingFacts.ts FindingLargeRows.ts
 FindingLockWait.ts FindingLogWrite.ts FindingPlanChange.ts FindingPlanRecommendation.ts FindingRole.ts
@@ -137,22 +134,19 @@ MssqlAgentJobsSnapshot.ts
 MssqlAnswer.ts MssqlAzureReplicaState.ts
 MssqlBlockingSessionPoint.ts
 MssqlCaptureAnalysis.ts
-MssqlCurrentExecutionProfilePoint.ts MssqlCurrentPlanUnavailable.ts
-MssqlDiagnosticFocus.ts MssqlExecutionOperator.ts MssqlExecutionOperators.ts
-MssqlExecutionOperatorsUnavailable.ts MssqlExecutionProfiles.ts MssqlExecutionProfilesUnavailable.ts
-MssqlExecutionRelationalInputs.ts MssqlFocusedRecipeKind.ts
+MssqlCurrentPlanUnavailable.ts
+MssqlDiagnosticFocus.ts
+MssqlFocusedRecipeKind.ts
 MssqlIdleSessionConnection.ts
 MssqlLockTransaction.ts
 MssqlNumaNodeKind.ts MssqlObjectLockAvailability.ts MssqlObjectLockBlocker.ts MssqlObjectLockMode.ts
-MssqlObjectLockPoint.ts MssqlObjectLockResource.ts MssqlObjectLockWaitEdge.ts MssqlOperatorThreadCounters.ts
-MssqlOperatorThreadProfile.ts
-MssqlParallelExchangeWait.ts
+MssqlObjectLockPoint.ts MssqlObjectLockResource.ts MssqlObjectLockWaitEdge.ts
 MssqlPoolOperationalRead.ts
 MssqlPrerequisite.ts MssqlQualificationReadWork.ts
 MssqlReadableSecondaryRecoveryPoint.ts
 MssqlRecoveryEndpoint.ts MssqlRedoRequest.ts
 MssqlReplicaDatabaseProgress.ts
-MssqlSelectedWorkerPoint.ts MssqlSessionContext.ts
+MssqlSessionContext.ts
 MssqlSessionTimeTokens.ts
 MysqlAnswer.ts MysqlCaptureAnalysis.ts
 MysqlDataset.ts MysqlDigestReading.ts MysqlDigestRegression.ts
@@ -175,7 +169,7 @@ OperationalReports.ts OperationalSpace.ts OriginalObservationVerdict.ts
 OriginalProbeResult.ts OutboxEntry.ts OutboxProblem.ts OutboxStatus.ts OutputBlockingCase.ts
 OutputBlockingDependency.ts OutputBlockingEvidence.ts OutputBlockingExplanation.ts OutputBlockingIssue.ts
 OutputBlockingReport.ts OutputBlockingStatus.ts OutputGrantRetentionAnswer.ts OutputGrantRetentionReport.ts
-OutputGrantRetentionStatus.ts OutputRowsSoFar.ts
+OutputGrantRetentionStatus.ts
 PageServerReadAvailability.ts PageServerReadEntry.ts PageServerReadEntryIdentity.ts
 PageServerReadExplanation.ts PageServerReadReport.ts PageServerReadStatistics.ts PageServerReadSummary.ts
 PageTaskHolderBound.ts PageTaskHolderExplanation.ts
@@ -187,8 +181,8 @@ PageWaitRecordedRequest.ts PageWaitReport.ts
 PageWaitTaskReference.ts
 PageWaitWriterExplanation.ts PageWaitWriterFocus.ts PageWaitWriterReport.ts
 PageWaitWriterRequest.ts
-PagedCaptureHeader.ts PagedSnapshotDescription.ts ParallelOperatorContext.ts ParallelOperatorContextGap.ts
-ParallelOperatorObservation.ts ParallelWorkerCounts.ts PartitionConfigurationEntry.ts
+PagedCaptureHeader.ts PagedSnapshotDescription.ts
+ParallelWorkerCounts.ts PartitionConfigurationEntry.ts
 PerformanceCounterAvailability.ts PerformanceCounterEntry.ts
 PerformanceCounterPopulation.ts PerformanceCounterReport.ts PipelineProvenance.ts PlanBaseline.ts
 PlanCacheUse.ts PlanDefinition.ts PlanHistory.ts PlanIndexUse.ts PlanSwitch.ts PlanVariant.ts

@@ -11,6 +11,7 @@ use crate::plan_cache::memory::{CacheEntryMemoryFocus, MssqlCacheEntryMemory};
 use crate::plan_cache::runtime::CachedStatementRuntime;
 use crate::query_store::compilation::MssqlQueryCompilation;
 use crate::request_work::compiler::CompilerWaiterObservation;
+use crate::request_work::execution_profile::MssqlCurrentExecutionProfilePoint;
 use crate::request_work::original::MssqlCurrentRequestWorkObservation;
 use crate::request_work::page_waits::{PageWaitObservation, PageWaitSnapshot};
 use crate::request_work::page_waits::{holders::PageTaskHolderObservation, writers::PageWaitWriterObservation};
@@ -78,6 +79,7 @@ use ts_rs::TS;
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = crate::ID)]
 pub enum MssqlFact<
     Request,
+    ExecutionFocus,
     ActivityRequestMemoryFocusResult,
     RecordedOperationalRead,
     RecordedManagedInstanceResourceRead,
@@ -92,7 +94,6 @@ pub enum MssqlFact<
     CompilerAdmissionSnapshot,
     RecordedPerformanceCounters,
     RecordedQueryHistoryRead,
-    MssqlCurrentExecutionProfilePoint,
     MssqlReadableSecondaryRecoveryPoint,
     AvailabilityReplicaSample,
     GeoReplicationSample,
@@ -146,7 +147,7 @@ pub enum MssqlFact<
     DatabaseProperties(Box<DatabasePropertiesObservation>),
     MssqlInstanceResources(Box<MssqlInstanceResourceObservation>),
     MssqlWorkerStarvation(Box<MssqlWorkerStarvationPoint<Request>>),
-    MssqlCurrentExecutionProfile(Box<MssqlCurrentExecutionProfilePoint>),
+    MssqlCurrentExecutionProfile(Box<MssqlCurrentExecutionProfilePoint<ExecutionFocus>>),
     MssqlOutOfMemory(Box<MssqlOutOfMemoryObservation>),
     MssqlExtendedEvent(Box<MssqlExtendedEventObservation>),
     MssqlAgentJob(Box<MssqlAgentJob>),
@@ -284,6 +285,7 @@ pub enum MssqlFact<
 
 impl<
     Request,
+    ExecutionFocus,
     ActivityRequestMemoryFocusResult,
     RecordedOperationalRead,
     RecordedManagedInstanceResourceRead,
@@ -298,7 +300,6 @@ impl<
     CompilerAdmissionSnapshot,
     RecordedPerformanceCounters,
     RecordedQueryHistoryRead,
-    MssqlCurrentExecutionProfilePoint,
     MssqlReadableSecondaryRecoveryPoint,
     AvailabilityReplicaSample,
     GeoReplicationSample,
@@ -312,6 +313,7 @@ impl<
 >
     MssqlFact<
         Request,
+        ExecutionFocus,
         ActivityRequestMemoryFocusResult,
         RecordedOperationalRead,
         RecordedManagedInstanceResourceRead,
@@ -326,7 +328,6 @@ impl<
         CompilerAdmissionSnapshot,
         RecordedPerformanceCounters,
         RecordedQueryHistoryRead,
-        MssqlCurrentExecutionProfilePoint,
         MssqlReadableSecondaryRecoveryPoint,
         AvailabilityReplicaSample,
         GeoReplicationSample,
