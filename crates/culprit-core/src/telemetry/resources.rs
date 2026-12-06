@@ -1,6 +1,6 @@
 //! Provider-neutral resource samples. Native adapters supply explicit units, scope and aggregation.
 use super::{
-    CaptureIdentity, CollectionDescription, CollectionStop, DateTime, Deserialize, SampleHistoryHeader, Serialize,
+    CaptureIdentity, CollectionDescription, CollectionStop, Deserialize, SampleHistoryHeader, Serialize,
     SourceObservation, TS, require_rule,
 };
 #[cfg(test)]
@@ -67,18 +67,7 @@ pub struct ResourceMeasurement {
 }
 impl ResourceMeasurement {
     pub fn is_valid(&self) -> bool {
-        let mut keys = std::collections::HashSet::new();
-        self.at.len() <= 64
-            && DateTime::parse_from_rfc3339(&self.at).is_ok()
-            && self
-                .replica_id
-                .as_deref()
-                .is_none_or(|id| !id.is_empty() && id.len() <= 128 && id.chars().all(|ch| !ch.is_control()))
-            && (1..=64).contains(&self.metrics.len())
-            && self
-                .metrics
-                .iter()
-                .all(|metric| metric.is_valid() && keys.insert((metric.key.as_str(), metric.scope, metric.statistic)))
+        culprit_model::resources::valid_resource_measurement(&self.at, self.replica_id.as_deref(), &self.metrics)
     }
 }
 

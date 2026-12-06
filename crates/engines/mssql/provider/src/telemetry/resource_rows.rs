@@ -1,7 +1,7 @@
 //! Export pagination owns stream position and receipt counts; native resources are already decoded and validated.
 use crate::query_store::decode;
-use culprit_core::{Result, telemetry::*};
-use culprit_mssql_knowledge::resources::history::ResourceHistorySample;
+use culprit_model::Result;
+use culprit_mssql_knowledge::resources::history::{ResourceHistoryPage, ResourceHistorySample};
 #[derive(Default)]
 pub(super) struct ResourcePager {
     position: Option<String>,
@@ -15,29 +15,19 @@ impl ResourcePager {
         }
         Ok(())
     }
-    pub(super) fn accept(&mut self, rows: Vec<ResourceHistorySample>, limit: u32) -> Result<CollectionRead> {
+    pub(super) fn accept(&mut self, mut rows: Vec<ResourceHistorySample>, limit: u32) -> Result<ResourceHistoryPage> {
         if limit == 0 || rows.len() > limit as usize + 1 {
             return Err(decode::malformed());
         }
         let more = rows.len() > limit as usize;
-        let mut records = Vec::new();
-        for sample in rows {
-            let sample = culprit_core::facts::mssql::bind_resource_sample(sample);
-            if !sample.is_valid() {
-                return Err(decode::malformed());
-            }
-            if records.len() < limit as usize {
-                records.push(TelemetryRecord::from(sample));
-            }
+        if !rows.iter().all(ResourceHistorySample::is_valid) {
+            return Err(decode::malformed());
         }
-        let next = records.last().and_then(|row| match row {
-            TelemetryRecord::ResourceSample(row) => Some(row.at().to_owned()),
-            _ => None,
-        });
-        self.rows = self.rows.checked_add(records.len() as u32).ok_or_else(decode::malformed)?;
-        self.position = next;
+        rows.truncate(limit as usize);
+        self.rows = self.rows.checked_add(rows.len() as u32).ok_or_else(decode::malformed)?;
+        self.position = rows.last().map(|sample| sample.at().to_owned());
         self.finished = !more;
-        Ok(CollectionRead::Page { records, next_cursor: if more { self.position.clone() } else { None } })
+        Ok(ResourceHistoryPage::Page { records: rows, next_cursor: if more { self.position.clone() } else { None } })
     }
     pub(super) fn complete(&self, expected: u32) -> bool {
         self.finished && self.rows == expected

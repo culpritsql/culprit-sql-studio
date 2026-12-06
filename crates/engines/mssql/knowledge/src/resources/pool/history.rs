@@ -68,6 +68,10 @@ impl PoolResourceSample {
         &self.at
     }
 
+    pub fn metrics(&self) -> &[ResourceMetricSample] {
+        &self.metrics
+    }
+
     pub fn into_parts(self) -> (String, Vec<ResourceMetricSample>) {
         (self.at, self.metrics)
     }
