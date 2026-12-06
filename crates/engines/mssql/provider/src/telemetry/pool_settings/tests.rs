@@ -118,6 +118,35 @@ async fn pool_settings_reuse_state_owner_with_nine_total_dispatches_original_hea
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
 }
 #[tokio::test]
+async fn pool_page_charges_the_original_envelope_before_advancing_its_cursor() {
+    let mut baseline = source_from_replies(replies(), &request(9));
+    baseline.describe().await.unwrap();
+    let rows = drain(&mut baseline).await;
+    assert_eq!(baseline.finish().await.unwrap(), SourceCompletion::Verified);
+    assert_eq!(baseline.close().await, SourceShutdown::Quiescent);
+
+    let charged = |row: &TelemetryRecord| (serde_json::to_vec(row).unwrap().len() + 4096) as u32;
+    let first = charged(&rows[0]);
+    let first_two = first + charged(&rows[1]);
+    for (bytes, count) in [(first - 1, 0), (first, 1), (first_two - 1, 1), (first_two, 2)] {
+        let mut request = request(9);
+        request.budget.page_bytes = bytes;
+        let mut source = source_from_replies(replies(), &request);
+        source.describe().await.unwrap();
+        match source.read_page(TelemetryStream::SettingObservations, None).await.unwrap() {
+            CollectionRead::Stopped(CollectionStop::ByteLimit) => assert_eq!(count, 0),
+            CollectionRead::Page { records, next_cursor } => {
+                assert!(count > 0);
+                assert_eq!(records, rows[..count]);
+                assert_eq!(next_cursor, Some(count.to_string()));
+            }
+            other => panic!("unexpected pool settings page {other:?}"),
+        }
+        assert_eq!(source.close().await, SourceShutdown::Quiescent);
+    }
+}
+
+#[tokio::test]
 async fn denied_hidden_or_unknown_layout_keeps_original_membership_and_explicit_unavailable_not_healthy_empty() {
     for denied in [false, true] {
         let mut rows = replies();

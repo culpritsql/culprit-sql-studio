@@ -33,6 +33,9 @@ pub enum MssqlCollectionPlan {
 
 #[derive(Clone, Copy)]
 pub enum MssqlFrozenKind {
+    Settings,
+    ColumnstoreRowgroups,
+    FullTextPopulations,
     TableMemory,
     PoolSettings,
     MissingIndexes,
@@ -460,21 +463,17 @@ const REGISTRATIONS: &[Registration] = &[
     )
     .bounded(table_memory::bounded_budget)
     .version(2),
-    Registration::database(
+    Registration::new(
         "mssql.columnstore-rowgroups",
         RecipeSelector::Focused(FocusedRecipeKind::Mssql(MssqlFocusedRecipeKind::ColumnstoreRowgroups)),
-        |pool, request, host, port| {
-            Ok(Box::new(columnstore_rowgroups::RowgroupSource::new(pool, request, host, port)?))
-        },
+        Constructor::Frozen(MssqlFrozenKind::ColumnstoreRowgroups),
     )
     .bounded(columnstore_rowgroups::bounded_budget)
     .version(3),
-    Registration::database(
+    Registration::new(
         "mssql.full-text-populations",
         RecipeSelector::Focused(FocusedRecipeKind::Mssql(MssqlFocusedRecipeKind::FullTextPopulations)),
-        |pool, request, host, port| {
-            Ok(Box::new(full_text_populations::FullTextPopulationSource::new(pool, request, host, port)?))
-        },
+        Constructor::Frozen(MssqlFrozenKind::FullTextPopulations),
     )
     .bounded(full_text_populations::bounded_budget)
     .version(2),
@@ -590,7 +589,14 @@ const REGISTRATIONS: &[Registration] = &[
     .bounded(replication::bounded_budget)
     .baseline()
     .version(read_sources::replication::REPLICATION_RECIPE.version),
-    state!("mssql.settings", SnapshotDataset::Settings).bounded(state::settings_budget).baseline().version(8),
+    Registration::new(
+        "mssql.settings",
+        RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Settings)),
+        Constructor::Frozen(MssqlFrozenKind::Settings),
+    )
+    .bounded(culprit_mssql_knowledge::catalog::settings::bounded_budget)
+    .baseline()
+    .version(8),
     Registration::new(
         "mssql.resource-pool-settings",
         culprit_core::facts::mssql::resource_pool_settings_selector(),
@@ -798,6 +804,14 @@ pub(super) fn open(
                 culprit_core::facts::mssql::bind_reader_work,
             )?))
         }
+        MssqlCollectionPlan::Frozen(MssqlFrozenKind::Settings, request) => {
+            let native = settings::open(pool, &request.budget, host, port, None)?;
+            Ok(Box::new(culprit_core::facts::mssql::bind_settings_capture(
+                native,
+                &request,
+                culprit_core::facts::mssql::bind_reader_work,
+            )?))
+        }
         MssqlCollectionPlan::Frozen(MssqlFrozenKind::PoolSettings, request) => {
             let native = pool_settings::open(pool, &request.subject, &request.budget, host, port)?;
             Ok(Box::new(culprit_core::facts::mssql::bind_pool_settings_capture(
@@ -809,6 +823,24 @@ pub(super) fn open(
         MssqlCollectionPlan::Frozen(MssqlFrozenKind::MissingIndexes, request) => {
             let native = missing_indexes::open(pool, &request.budget, host, port)?;
             Ok(Box::new(culprit_core::facts::mssql::bind_missing_index_capture(
+                native,
+                &request,
+                culprit_core::facts::mssql::bind_reader_work,
+            )?))
+        }
+        MssqlCollectionPlan::Frozen(MssqlFrozenKind::ColumnstoreRowgroups, request) => {
+            let target = culprit_core::facts::mssql::columnstore_target(&request)?.clone();
+            let native = columnstore_rowgroups::open(pool, target, &request.budget, host, port)?;
+            Ok(Box::new(culprit_core::facts::mssql::bind_columnstore_capture(
+                native,
+                &request,
+                culprit_core::facts::mssql::bind_reader_work,
+            )?))
+        }
+        MssqlCollectionPlan::Frozen(MssqlFrozenKind::FullTextPopulations, request) => {
+            let target = culprit_core::facts::mssql::full_text_target(&request)?.clone();
+            let native = full_text_populations::open(pool, target, &request.budget, host, port)?;
+            Ok(Box::new(culprit_core::facts::mssql::bind_full_text_capture(
                 native,
                 &request,
                 culprit_core::facts::mssql::bind_reader_work,

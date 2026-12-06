@@ -1,7 +1,6 @@
 use crate::{
     Result,
     read_adapter::{BoundFrozenReader, FrozenObservation, FrozenSource},
-    serialization::{JsonSizeError, json_size},
     telemetry::*,
 };
 use culprit_mssql::{
@@ -10,19 +9,9 @@ use culprit_mssql::{
 };
 
 pub fn table_memory_target(request: &CollectionRequest) -> Result<&MssqlObjectIdentity> {
-    request.validate()?;
-    request.subject.require_database()?;
-    let CollectionSelection::Snapshot {
-        dataset: SnapshotDataset::Mssql(MssqlDataset::TableMemory),
-        source: None,
-        focus: None,
-        target: Some(target),
-        partition: None,
-    } = &request.selection
+    let super::MssqlFact::TableMemorySelection(target) =
+        super::selected_snapshot::selected_target(request, MssqlDataset::TableMemory)?
     else {
-        return Err(invalid_data());
-    };
-    let crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::TableMemorySelection(target)) = target.as_ref() else {
         return Err(invalid_data());
     };
     Ok(target)
@@ -67,11 +56,7 @@ fn bind_frame(frame: TableMemoryFrame, request: &CollectionRequest) -> Result<Fr
             },
         ),
     };
-    json_size(&(&description, &records), request.budget.total_bytes as usize).map_err(|error| match error {
-        JsonSizeError::LimitExceeded => CollectionStop::ByteLimit.error(),
-        JsonSizeError::Serialization => invalid_data(),
-    })?;
-    Ok(FrozenObservation { description, records })
+    super::selected_snapshot::bounded_observation(description, records, &request.budget)
 }
 
 pub fn bind_table_memory_capture<W: Send + 'static>(

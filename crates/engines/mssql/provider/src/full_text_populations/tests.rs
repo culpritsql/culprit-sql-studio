@@ -3,7 +3,7 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::Val,
 };
-use culprit_core::engine_ids;
+use culprit_core::{engine_ids, telemetry::*};
 pub(crate) fn selection() -> MssqlFullTextPopulationTarget {
     MssqlFullTextPopulationTarget {
         table: MssqlObjectIdentity {
@@ -113,14 +113,8 @@ async fn original_native_scope_nulls_zero_and_unknown_status_are_retained_withou
         let mut reader = FakeRead::new(vec![Ok(vec![native])]);
         let read = read(&mut reader, &selected, 4, StatePermission::ServerPerformanceState).await.unwrap();
         assert_eq!(read.coverage.state, culprit_core::SourceState::Collected);
-        let records = read.records(&context, &selected).unwrap();
-        let TelemetryRecord::Operational(row) = &records[0] else { panic!() };
-        let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-            culprit_core::facts::MssqlFact::MssqlFullTextPopulation(point),
-        )) = &row.body
-        else {
-            panic!()
-        };
+        let points = read.observations(&context, &selected).unwrap();
+        let point = &points[0];
         assert_eq!(point.status, status.map(|value| value as i32));
         assert_eq!(point.outstanding_batch_count, Some(0));
         assert_eq!(point.started_without_offset.as_deref(), Some("2020-01-01T00:00:00.007"));
@@ -148,7 +142,7 @@ async fn permission_layout_unknown_and_empty_keep_distinct_availability_without_
         let mut reader = FakeRead::new(vec![Ok(vec![native])]);
         let result = read(&mut reader, &selection(), 4, StatePermission::ServerPerformanceState).await.unwrap();
         assert_eq!(result.coverage.error_code, expected);
-        assert!(result.records(&context(), &selection()).unwrap().is_empty());
+        assert!(result.observations(&context(), &selection()).unwrap().is_empty());
         assert_eq!(reader.calls.len(), 1);
     }
 }
@@ -182,7 +176,7 @@ async fn malformed_counts_time_or_native_description_fail_binding_instead_of_bec
     ] {
         let mut reader = FakeRead::new(vec![Ok(vec![replace(&row(), &[(field, value)])])]);
         let native = read(&mut reader, &selection(), 4, StatePermission::ServerPerformanceState).await.unwrap();
-        assert!(native.records(&context(), &selection()).is_err(), "{field}");
+        assert!(native.observations(&context(), &selection()).is_err(), "{field}");
     }
 }
 

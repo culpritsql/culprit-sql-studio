@@ -4,11 +4,25 @@ use culprit_model::{ErrorCode, Result, error_detail::CollectionStop};
 use culprit_protocol::{CollectionBudget, CollectionReadFields, NativeReadContext, TelemetryStream};
 use serde::Serialize;
 use std::collections::VecDeque;
-const ENVELOPE_ALLOWANCE: usize = 1024;
+/// Bytes reserved for the exported record envelope in addition to the serialized native record.
+#[derive(Clone, Copy)]
+pub struct RecordEnvelope(usize);
 
-fn paged_size(record: &impl Serialize) -> Result<usize> {
-    Ok(serde_json::to_vec(record).map_err(|_| invalid_source())?.len() + ENVELOPE_ALLOWANCE)
+impl RecordEnvelope {
+    pub const fn new(bytes: usize) -> Self {
+        Self(bytes)
+    }
+
+    fn encoded_size(self, record: &impl Serialize) -> Result<usize> {
+        serde_json::to_vec(record).map_err(|_| invalid_source())?.len().checked_add(self.0).ok_or_else(invalid_source)
+    }
 }
+impl Default for RecordEnvelope {
+    fn default() -> Self {
+        Self(1024)
+    }
+}
+
 pub struct SnapshotBuffer<R> {
     rows: VecDeque<SnapshotRecord<R>>,
     budget: CollectionBudget,
@@ -37,7 +51,7 @@ impl<R: Serialize> SnapshotBuffer<R> {
             let Some(next) = self.rows.front() else {
                 break;
             };
-            let size = paged_size(&next.record)?;
+            let size = RecordEnvelope::default().encoded_size(&next.record)?;
             if bytes + size > self.budget.page_bytes as usize {
                 if rows.is_empty() {
                     return Err(CollectionStop::ByteLimit.error());
@@ -52,6 +66,7 @@ impl<R: Serialize> SnapshotBuffer<R> {
 }
 
 pub struct FrozenStream<R> {
+    envelope: RecordEnvelope,
     stream: TelemetryStream,
     records: Vec<R>,
     position: usize,
@@ -59,7 +74,10 @@ pub struct FrozenStream<R> {
 }
 impl<R: Clone + Serialize> FrozenStream<R> {
     pub fn new(stream: TelemetryStream, records: Vec<R>) -> Self {
-        Self { stream, records, position: 0, finished: false }
+        Self::with_envelope(stream, records, RecordEnvelope::default())
+    }
+    pub fn with_envelope(stream: TelemetryStream, records: Vec<R>, envelope: RecordEnvelope) -> Self {
+        Self { envelope, stream, records, position: 0, finished: false }
     }
     pub fn stream(&self) -> TelemetryStream {
         self.stream
@@ -81,8 +99,8 @@ impl<R: Clone + Serialize> FrozenStream<R> {
         let mut records = Vec::new();
         let mut bytes = 0;
         for record in self.records.iter().skip(self.position).take(budget.page_rows as usize) {
-            let size = paged_size(record)?;
-            if bytes + size > budget.page_bytes as usize {
+            let size = self.envelope.encoded_size(record)?;
+            if size > budget.page_bytes as usize - bytes {
                 if records.is_empty() {
                     return Ok(CollectionReadFields::Stopped(CollectionStop::ByteLimit));
                 }

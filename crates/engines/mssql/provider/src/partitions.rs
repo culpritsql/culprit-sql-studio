@@ -2,12 +2,10 @@
 use crate::read::{NativeRead, Parameter, ReadError, invalid_data};
 #[cfg(test)]
 use crate::value::Rec;
-use culprit_core::{
-    Result,
-    telemetry::{CollectionStop, MAX_CATALOG_EXPRESSION_BYTES},
-};
+use culprit_model::{Result, catalog::MAX_CATALOG_EXPRESSION_BYTES};
 use culprit_mssql_knowledge::catalog::expression as catalog_expression;
 use culprit_mssql_knowledge::catalog::partitions::Boundary;
+use culprit_protocol::CollectionStop;
 const MAX_APPLICATION_BOUNDARIES: usize = 20_000;
 pub(crate) use culprit_mssql_knowledge::catalog::sql::PartitionSelection as Selection;
 

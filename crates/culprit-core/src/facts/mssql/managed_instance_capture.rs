@@ -4,7 +4,6 @@ use crate::{
     read_adapter::{BoundFrozenReader, FrozenObservation, FrozenSource},
     telemetry::*,
 };
-use culprit_model::plan::{JsonSizeError, json_size};
 use culprit_mssql::resources::managed_instance::{ManagedInstanceHistoryFrame, bounded_budget, owns_target};
 use culprit_mssql::row::invalid_data;
 
@@ -34,9 +33,5 @@ fn bind_frame(frame: ManagedInstanceHistoryFrame, request: &CollectionRequest) -
         observation: managed_instance_observation(frame.history),
     };
     let records = frame.samples.into_iter().map(TelemetryRecord::from).collect::<Vec<_>>();
-    json_size(&(&description, &records), request.budget.total_bytes as usize).map_err(|error| match error {
-        JsonSizeError::LimitExceeded => CollectionStop::ByteLimit.error(),
-        JsonSizeError::Serialization => invalid_data(),
-    })?;
-    Ok(FrozenObservation { description, records })
+    super::selected_snapshot::bounded_observation(description, records, &request.budget)
 }

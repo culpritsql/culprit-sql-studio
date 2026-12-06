@@ -1,7 +1,7 @@
 //! Paging an already observed, bounded frame never knows a native driver or a database family.
 use super::{PagedProgress, invalid_source};
 use crate::{Result, telemetry::*};
-use culprit_read::{FrozenStream, NativeFrozenCapture};
+use culprit_read::{FrozenStream, NativeFrozenCapture, RecordEnvelope};
 
 pub struct FrozenObservation {
     pub description: CollectionDescription,
@@ -9,6 +9,9 @@ pub struct FrozenObservation {
 }
 #[async_trait::async_trait]
 pub trait ObservationReader: Send {
+    fn check_lifetime(&self) -> Result<()> {
+        Ok(())
+    }
     async fn observe(&mut self, request: &CollectionRequest) -> Result<FrozenObservation>;
     async fn verify(&mut self, description: &CollectionDescription) -> Result<bool>;
     fn query_count(&self) -> u32;
@@ -34,6 +37,9 @@ impl<F: Send, W: Send> BoundFrozenReader<F, W> {
 
 #[async_trait::async_trait]
 impl<F: Send, W: Send> ObservationReader for BoundFrozenReader<F, W> {
+    fn check_lifetime(&self) -> Result<()> {
+        self.native.check_lifetime()
+    }
     async fn observe(&mut self, request: &CollectionRequest) -> Result<FrozenObservation> {
         (self.frame)(self.native.observe().await?, request)
     }
@@ -56,6 +62,7 @@ impl<F: Send, W: Send> ObservationReader for BoundFrozenReader<F, W> {
 }
 
 pub struct FrozenSource<R: ObservationReader> {
+    envelope: RecordEnvelope,
     reader: R,
     request: CollectionRequest,
     description: Option<CollectionDescription>,
@@ -64,8 +71,12 @@ pub struct FrozenSource<R: ObservationReader> {
 }
 impl<R: ObservationReader> FrozenSource<R> {
     pub fn new(reader: R, request: &CollectionRequest) -> Result<Self> {
+        Self::with_envelope(reader, request, RecordEnvelope::default())
+    }
+    pub fn with_envelope(reader: R, request: &CollectionRequest, envelope: RecordEnvelope) -> Result<Self> {
         request.validate()?;
         Ok(Self {
+            envelope,
             reader,
             request: request.clone(),
             description: None,
@@ -87,7 +98,7 @@ impl<R: ObservationReader> TelemetrySource for FrozenSource<R> {
             .collection()
             .source_streams()
             .iter()
-            .map(|stream| FrozenStream::new(*stream, vec![]))
+            .map(|stream| FrozenStream::with_envelope(*stream, vec![], self.envelope))
             .collect();
         for record in frame.records {
             let stream =
@@ -106,6 +117,7 @@ impl<R: ObservationReader> TelemetrySource for FrozenSource<R> {
         self.reader.read_metrics()
     }
     async fn read_page(&mut self, stream: TelemetryStream, cursor: Option<&str>) -> Result<CollectionRead> {
+        self.reader.check_lifetime()?;
         self.progress.reading(stream, cursor)?;
         let result = self
             .streams

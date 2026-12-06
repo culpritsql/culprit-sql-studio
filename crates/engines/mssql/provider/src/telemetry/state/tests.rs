@@ -464,6 +464,16 @@ async fn unassigned_queue_scope_preserves_raw_work_without_publishing_complete_d
     assert_eq!(sample.unattributed_count, "1");
 }
 
+fn bound_settings_source<R: NativeRead + 'static>(
+    reader: R,
+    request: &culprit_core::telemetry::CollectionRequest,
+) -> impl culprit_core::telemetry::TelemetrySource {
+    let capture =
+        crate::telemetry::settings::from_reader(reader, "fixture.invalid".into(), 1433, &request.budget, None);
+    culprit_core::facts::mssql::bind_settings_capture(capture, request, culprit_core::facts::mssql::bind_reader_work)
+        .unwrap()
+}
+
 #[tokio::test]
 async fn settings_use_one_point_profile_with_source_coverage_and_stable_capture_ids() {
     let roster = crate::native_roster();
@@ -485,7 +495,7 @@ async fn settings_use_one_point_profile_with_source_coverage_and_stable_capture_
         selection: CollectionSelection::plain_snapshot(SnapshotDataset::Settings),
         budget: CollectionBudget { page_rows: 32, ..Default::default() },
     };
-    let mut source = StateSource::with_io(FakeRead::new(replies), &request, "fixture.invalid".into(), 1433).unwrap();
+    let mut source = bound_settings_source(FakeRead::new(replies), &request);
     let description = source.describe().await.unwrap();
     let snapshot = description.observation.snapshot().unwrap();
     assert_eq!(snapshot.records, 46);
@@ -556,21 +566,28 @@ async fn settings_flattened_from_one_native_row_cannot_overrun_the_total_snapsho
         selection: CollectionSelection::plain_snapshot(SnapshotDataset::Settings),
         budget: CollectionBudget { max_snapshot_rows: 1, ..Default::default() },
     };
-    let mut source = StateSource::with_io(
-        FakeRead::new(vec![Ok(vec![pressure(false)]), Ok(vec![crate::settings::tests::database()])]),
-        &request,
-        "fixture.invalid".into(),
-        1433,
-    )
-    .unwrap();
-    source.identity = Some(database_context());
-    let coverage =
-        source.read_families(&[point::Family::Settings(crate::settings::Kind::Database)], true).await.unwrap();
-    assert!(source.rows.is_empty());
-    assert_eq!(coverage[0].state, SourceState::Unavailable);
-    assert_eq!(coverage[0].stopped, Some(CollectionStop::RowLimit));
-    assert!(!coverage[0].complete_scope);
-    assert_eq!(source.query_count(), 2);
+    let mut replies = vec![
+        Ok(vec![Rec::of(&[("edition", Val::Int(5))])]),
+        Ok(vec![identity()]),
+        Ok(vec![clock(true, "2020-01-01T06:02:00Z")]),
+    ];
+    for values in [vec![crate::settings::tests::database()], vec![], vec![crate::settings::tests::options()]] {
+        replies.extend([Ok(vec![pressure(false)]), Ok(values)]);
+    }
+    replies.extend([Ok(vec![clock(true, "2020-01-01T06:02:01Z")]), Ok(vec![identity()])]);
+    let mut source = bound_settings_source(FakeRead::new(replies), &request);
+    let original = source.describe().await.unwrap();
+    let snapshot = original.observation.snapshot().unwrap();
+    assert_eq!(snapshot.records, 0);
+    assert_eq!(snapshot.sources[0].state, SourceState::Unavailable);
+    assert_eq!(snapshot.sources[0].stopped, Some(CollectionStop::RowLimit));
+    assert!(!snapshot.sources[0].complete_scope);
+    assert!(
+        matches!(source.read_page(TelemetryStream::SettingObservations,None).await.unwrap(),CollectionRead::Page{records,..} if records.is_empty())
+    );
+    assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
+    assert_eq!(source.query_count(), 11);
+    assert_eq!(source.close().await, SourceShutdown::Quiescent);
 }
 
 #[tokio::test]
