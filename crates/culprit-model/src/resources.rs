@@ -1,5 +1,8 @@
 //! Normalized snapshot resource measurements. Exact native observations remain beside these values.
 
+mod file_io;
+pub use file_io::{FileIoCounters, FileSize, FileSizeLimit};
+
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};

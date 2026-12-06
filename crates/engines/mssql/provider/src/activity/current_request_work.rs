@@ -125,8 +125,10 @@ impl<R: NativeRead> ActivityReader<R> {
         } else {
             StateSourceCoverage::observed(SOURCE.into(), observations.len() as u32, !observations.is_empty())
         };
-        let observations =
-            observations.into_iter().map(|point| point.into_observation(SOURCE)).collect::<Result<Vec<_>>>()?;
+        let observations = observations
+            .into_iter()
+            .map(|point| mssql_request_work_observation(point, SOURCE))
+            .collect::<Result<Vec<_>>>()?;
         let snapshot = CurrentRequestWorkSnapshot {
             profile: CurrentRequestWorkProfile::MssqlRequest,
             source: SOURCE.into(),

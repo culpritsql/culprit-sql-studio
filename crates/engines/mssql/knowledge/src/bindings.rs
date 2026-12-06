@@ -33,6 +33,18 @@ use ts_rs::{Config, TS};
 fn export_engine_declarations() {
     let Some(directory) = std::env::var_os("CULPRIT_MSSQL_KNOWLEDGE_EXPORT_DIR") else { return };
     let config = Config::from_env().with_out_dir(directory);
+    crate::request_work::original::MssqlCurrentRequestPlan::export(&config).unwrap();
+    crate::request_work::original::MssqlCurrentRequestWork::export(&config).unwrap();
+    crate::request_work::original::MssqlCurrentRequestWorkObservation::export(&config).unwrap();
+    crate::resources::session_read::MssqlSessionReadWork::<()>::export(&config).unwrap();
+    crate::resources::session_read::MssqlSessionReadInterval::export(&config).unwrap();
+    crate::resources::session_read::MssqlSessionReadPoint::export(&config).unwrap();
+    crate::resources::session_read::NativeReadOwnerBinding::export(&config).unwrap();
+    crate::resources::session_read::NativeReadSettlement::export(&config).unwrap();
+    crate::resources::session_read::NativeReadWorkIssue::export(&config).unwrap();
+    crate::resources::session_read::NativeReadWorkState::export(&config).unwrap();
+    crate::resources::session_read::NativeSessionIntervalSummary::export(&config).unwrap();
+    crate::resources::session_read::NativeSessionReadSummary::export(&config).unwrap();
     crate::agent_jobs::MssqlAgentJobActivity::export(&config).unwrap();
     crate::agent_jobs::MssqlAgentJob::export(&config).unwrap();
     crate::agent_jobs::MssqlAgentStep::export(&config).unwrap();
@@ -93,8 +105,6 @@ fn export_engine_declarations() {
     crate::resources::instance::MssqlIoWaitPoint::export(&config).unwrap();
     crate::resources::instance::InstanceResourceRead::export(&config).unwrap();
     crate::facts::MssqlFact::<
-        (),
-        (),
         (),
         (),
         (),

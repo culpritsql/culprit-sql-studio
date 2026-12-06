@@ -46,6 +46,7 @@ NATIVE_PLAN = {
     "postgres": frozenset({"PostgresFailureKind.ts"}),
 }
 MODEL = PLAN_MODEL | frozenset(name + ".ts" for name in """
+    FileIoCounters FileSize FileSizeLimit
     StatementOrigin
     MeasurementValue CounterNature NativeCounterSample NativeCounterSet CounterRatioGap CounterRatioIssue CounterRatioKind CounterRatioSupport NativeCounterRatio
     CounterUnit
@@ -209,6 +210,9 @@ def binding_owners():
             ClickHouseOriginalCondition WindowClickHouseCapture
         """.split()),
         "mssql-knowledge": frozenset(name + ".ts" for name in """
+            MssqlCurrentRequestPlan MssqlCurrentRequestWork MssqlCurrentRequestWorkObservation
+            MssqlSessionReadWork
+            MssqlSessionReadInterval MssqlSessionReadPoint NativeReadOwnerBinding NativeReadSettlement NativeReadWorkIssue NativeReadWorkState NativeSessionIntervalSummary NativeSessionReadSummary
             MssqlAgentJobActivity MssqlAgentJob MssqlAgentStep MssqlAgentHistory MssqlAgentContextBound MssqlAgentSession MssqlAgentService MssqlAgentContext MssqlAgentObject MssqlAgentAccess MssqlAgentCapability MssqlAgentAvailability MssqlAgentVisibility MssqlAgentMetadataRecheck MssqlAgentJobsMetadata
             MssqlCompilationStage MssqlCompilationTimings MssqlQueryCompilation
             StatementGrantStatistics

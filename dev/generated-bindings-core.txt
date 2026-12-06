@@ -99,8 +99,8 @@ EventKind.ts EventLink.ts EventSource.ts ExecutionGrantObservation.ts ExecutionG
 ExecutionGrantResourceObservation.ts ExecutionGrantState.ts ExecutionInputRows.ts
 ExecutionInputRowsUnavailable.ts ExecutionProfileAvailability.ts ExecutionProfileNodeEvidence.ts
 ExecutionProfileThreadEvidence.ts ExecutionTaskContext.ts ExecutionTaskWaitKind.ts ExecutionThreadRange.ts
-ExplainMode.ts ExportedRecord.ts FileFeedPosition.ts FileFeedRange.ts FileIoCounters.ts FileSize.ts
-FileSizeLimit.ts Finding.ts FindingBloat.ts FindingCause.ts FindingFacts.ts FindingLargeRows.ts
+ExplainMode.ts ExportedRecord.ts FileFeedPosition.ts FileFeedRange.ts
+Finding.ts FindingBloat.ts FindingCause.ts FindingFacts.ts FindingLargeRows.ts
 FindingLockWait.ts FindingLogWrite.ts FindingPlanChange.ts FindingPlanRecommendation.ts FindingRole.ts
 FindingRuntimeVariation.ts FixActionKind.ts FixWithholdingBasis.ts FocusSourceState.ts FocusedRecipeKind.ts
 FocusedRequestBinding.ts FocusedRequestMembership.ts FocusedRequestResult.ts FocusedSnapshotHeader.ts
@@ -137,8 +137,7 @@ MssqlAgentJobsSnapshot.ts
 MssqlAnswer.ts MssqlAzureReplicaState.ts
 MssqlBlockingSessionPoint.ts MssqlCachedDefinition.ts MssqlCachedPayload.ts
 MssqlCaptureAnalysis.ts
-MssqlCurrentExecutionProfilePoint.ts MssqlCurrentPlanUnavailable.ts MssqlCurrentRequestPlan.ts
-MssqlCurrentRequestWork.ts MssqlCurrentRequestWorkObservation.ts
+MssqlCurrentExecutionProfilePoint.ts MssqlCurrentPlanUnavailable.ts
 MssqlDiagnosticFocus.ts MssqlExecutionOperator.ts MssqlExecutionOperators.ts
 MssqlExecutionOperatorsUnavailable.ts MssqlExecutionProfiles.ts MssqlExecutionProfilesUnavailable.ts
 MssqlExecutionRelationalInputs.ts MssqlFocusedRecipeKind.ts
@@ -156,8 +155,8 @@ MssqlReadableResourceHistory.ts MssqlReadableResourceLimitation.ts MssqlReadable
 MssqlRecoveryEndpoint.ts MssqlRedoRequest.ts MssqlRelationalInputBinding.ts MssqlRelationalInputProof.ts
 MssqlReplicaDatabaseProgress.ts
 MssqlResourceReplicaRole.ts MssqlRetainedPlanDefinition.ts
-MssqlSelectedWorkerPoint.ts MssqlSessionContext.ts MssqlSessionReadInterval.ts MssqlSessionReadPoint.ts
-MssqlSessionReadWork.ts MssqlSessionTimeTokens.ts
+MssqlSelectedWorkerPoint.ts MssqlSessionContext.ts
+MssqlSessionTimeTokens.ts
 MssqlStoredTempdbDataLimits.ts
 MssqlWorkerBinding.ts MssqlWorkerRequest.ts
 MssqlWorkerStarvationPoint.ts MssqlWorkerTask.ts MssqlWorkerWait.ts MssqlWorkloadGroupTempdbObservation.ts
@@ -170,10 +169,9 @@ NamedRule.ts NativeBlockingOwnerContext.ts
 NativeCatalogCounters.ts NativeCatalogDefinition.ts
 NativeDefinitionReference.ts NativeLockEvidence.ts NativeLogAnalysis.ts
 NativeLogArtifact.ts NativeLogFormat.ts NativeMeasurementKey.ts
-NativeReadOwnerBinding.ts NativeReadSettlement.ts NativeReadWorkIssue.ts NativeReadWorkState.ts
 NativeRecordIdentity.ts NativeRelationLockEdge.ts NativeReplicationSample.ts NativeResourceReplicaRole.ts
 NativeRetainedPlan.ts NativeRuntimePopulation.ts NativeRuntimePopulationCatalog.ts
-NativeSessionIntervalSummary.ts NativeSessionReadSummary.ts NativeSessionReadWork.ts NativeSettingsContext.ts
+NativeSessionReadWork.ts NativeSettingsContext.ts
 NativeSettingsFormat.ts NativeSourceReadScope.ts NativeWaitMeaning.ts
 NothingToCheck.ts NumaNodeEntry.ts NumaNodeField.ts
 NumaNodeFieldAvailability.ts NumaNodePopulationReport.ts NumaNodeReport.ts ObjectDefinitionFact.ts

@@ -1,5 +1,7 @@
 //! Request-local durations and the independent sample of its plan.
 
+pub mod original;
+
 use culprit_check_kit::request_work::{RequestWorkDetails, counter_metrics};
 use culprit_model::{Metric, format, key, t};
 use serde::{Deserialize, Serialize};

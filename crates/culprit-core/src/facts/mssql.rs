@@ -34,15 +34,13 @@ pub type MssqlFact = culprit_mssql::facts::MssqlFact<
     PageTaskHolderObservation,
     TaskSpaceObservation,
     ExecutionGrantObservation,
-    FileIoCounters,
     MssqlReadableSecondaryRecoveryPoint,
-    MssqlCurrentRequestWorkObservation,
     MssqlCachedDefinition,
     MssqlRetainedPlanDefinition,
     AvailabilityReplicaSample,
     GeoReplicationSample,
     MssqlAzureReplicaState,
-    MssqlSessionReadWork,
+    MssqlQualificationReadWork,
     MssqlReadableResourceHistory,
     ActivityWaitFocusResult,
     PageTaskHolderFocus,
@@ -591,7 +589,7 @@ impl MssqlHostFact for MssqlFact {
 
     fn fits_current_request_work_source(&self, source: &CollectionDescription) -> bool {
         match self {
-            Self::CurrentRequestWork(point) => point.fits_source_scope(source),
+            Self::CurrentRequestWork(point) => mssql_request_work_fits_source(point, source),
             _ => false,
         }
     }
@@ -604,7 +602,8 @@ impl MssqlHostFact for MssqlFact {
     ) -> bool {
         match self {
             Self::CurrentRequestWork(point) => {
-                profile == CurrentRequestWorkProfile::MssqlRequest && point.matches_result(context, result)
+                profile == CurrentRequestWorkProfile::MssqlRequest
+                    && mssql_request_work_matches_result(point, context, result)
             }
             _ => false,
         }

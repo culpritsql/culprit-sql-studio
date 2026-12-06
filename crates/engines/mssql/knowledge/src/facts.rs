@@ -9,9 +9,11 @@ use crate::plan_cache::grants::StatementGrantStatistics;
 use crate::plan_cache::memory::{CacheEntryMemoryFocus, MssqlCacheEntryMemory};
 use crate::plan_cache::runtime::CachedStatementRuntime;
 use crate::query_store::compilation::MssqlQueryCompilation;
+use crate::request_work::original::MssqlCurrentRequestWorkObservation;
 use crate::resources::files::MssqlDatabaseFile;
 use crate::resources::instance::MssqlInstanceResourceObservation;
 use crate::resources::pool::{MssqlPoolCurrentAuthority, settings::MssqlPoolSettingsMembership};
+use crate::resources::session_read::MssqlSessionReadWork;
 use crate::workload_advice::originals::{NativeForcedPlan, NativeQueryHint, NativeTuningRecommendation};
 use crate::workload_advice::{
     QueryStoreScope,
@@ -21,6 +23,7 @@ use crate::workload_advice::{
     },
 };
 use culprit_model::plan::DefinitionPayload;
+use culprit_model::resources::FileIoCounters;
 
 use crate::backup_history::{MssqlBackupHistoryObservation, MssqlBackupHistoryScope};
 use crate::catalog::check_constraints::MssqlCheckConstraint;
@@ -88,15 +91,13 @@ pub enum MssqlFact<
     PageTaskHolderObservation,
     TaskSpaceObservation,
     ExecutionGrantObservation,
-    FileIoCounters,
     MssqlReadableSecondaryRecoveryPoint,
-    MssqlCurrentRequestWorkObservation,
     MssqlCachedDefinition,
     MssqlRetainedPlanDefinition,
     AvailabilityReplicaSample,
     GeoReplicationSample,
     MssqlAzureReplicaState,
-    MssqlSessionReadWork,
+    SessionQualification,
     MssqlReadableResourceHistory,
     ActivityWaitFocusResult,
     PageTaskHolderFocus,
@@ -201,7 +202,7 @@ pub enum MssqlFact<
     GeoLink(Box<GeoReplicationSample>),
     HyperscaleReplica(Box<MssqlHyperscaleReplica>),
     AzureReplicaState(Box<MssqlAzureReplicaState>),
-    MssqlSessionReadWork(Box<MssqlSessionReadWork>),
+    MssqlSessionReadWork(Box<MssqlSessionReadWork<SessionQualification>>),
 
     // Source-observation header scopes
     MssqlReadableResources(Box<MssqlReadableResourceHistory>),
@@ -307,15 +308,13 @@ impl<
     PageTaskHolderObservation,
     TaskSpaceObservation,
     ExecutionGrantObservation,
-    FileIoCounters,
     MssqlReadableSecondaryRecoveryPoint,
-    MssqlCurrentRequestWorkObservation,
     MssqlCachedDefinition,
     MssqlRetainedPlanDefinition,
     AvailabilityReplicaSample,
     GeoReplicationSample,
     MssqlAzureReplicaState,
-    MssqlSessionReadWork,
+    SessionQualification,
     MssqlReadableResourceHistory,
     ActivityWaitFocusResult,
     PageTaskHolderFocus,
@@ -348,15 +347,13 @@ impl<
         PageTaskHolderObservation,
         TaskSpaceObservation,
         ExecutionGrantObservation,
-        FileIoCounters,
         MssqlReadableSecondaryRecoveryPoint,
-        MssqlCurrentRequestWorkObservation,
         MssqlCachedDefinition,
         MssqlRetainedPlanDefinition,
         AvailabilityReplicaSample,
         GeoReplicationSample,
         MssqlAzureReplicaState,
-        MssqlSessionReadWork,
+        SessionQualification,
         MssqlReadableResourceHistory,
         ActivityWaitFocusResult,
         PageTaskHolderFocus,
