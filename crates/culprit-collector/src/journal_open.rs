@@ -12,6 +12,7 @@ use std::{
 
 pub const CAPTURE_JOURNAL_FILENAME: &str = "journal.sqlite3";
 pub const DELIVERY_JOURNAL_FILENAME: &str = "delivery.sqlite3";
+#[cfg(any(test, feature = "test-support"))]
 pub const FILE_SINK_JOURNAL_FILENAME: &str = "warehouse.sqlite3";
 pub const RECOVERY_JOURNAL_FILENAME: &str = "recovery.sqlite3";
 pub const SCHEDULE_JOURNAL_FILENAME: &str = "schedule.sqlite3";

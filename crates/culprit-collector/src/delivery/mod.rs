@@ -4,6 +4,7 @@ mod archive_worker;
 pub mod committed_cache;
 pub mod driver;
 pub mod evidence;
+#[cfg(any(test, feature = "test-support"))]
 pub mod file_sink;
 mod hydration;
 pub mod journal;
