@@ -36,8 +36,8 @@ fn bound(mut reader: Reader<Read>, request: &CollectionRequest) -> impl Telemetr
 #[tokio::test]
 async fn constructing_a_session_memory_capture_does_not_connect_or_run_setup() {
     let connector = Arc::new(
-        Connector::new(&culprit_core::ConnectionSpec {
-            engine: Some(culprit_core::engine_ids::MYSQL),
+        Connector::new(&culprit_protocol::connection::ConnectionSpec {
+            engine: Some(culprit_mysql_knowledge::ID),
             host: "127.0.0.1".into(),
             port: Some(1),
             user: Some("unused".into()),

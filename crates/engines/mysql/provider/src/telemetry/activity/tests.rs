@@ -4,12 +4,12 @@ use crate::{
     read::test_support::Read,
     rows::Rec,
 };
-use culprit_core::ConnectionSpec;
 use culprit_core::read_adapter::{BoundFrozenReader, FrozenSource, bind_mysql_frozen};
+use culprit_protocol::connection::ConnectionSpec;
 
 pub(in crate::telemetry) fn specification() -> ConnectionSpec {
     ConnectionSpec {
-        engine: Some(culprit_core::engine_ids::MYSQL),
+        engine: Some(culprit_mysql_knowledge::ID),
         host: "127.0.0.1".into(),
         port: Some(1),
         database: Some("shop".into()),
@@ -148,7 +148,7 @@ async fn a_missing_native_member_retains_partial_activity_and_never_supplies_an_
     assert_eq!(capture.records.len(), 2);
     assert!(matches!(&capture.description.partition, SourcePartition::InstanceLocal { member: None, epoch: Some(_) }));
     let coverage = &capture.description.observation.activity().unwrap().coverage;
-    assert_eq!(coverage.state, culprit_core::SourceState::Partial);
+    assert_eq!(coverage.state, culprit_model::SourceState::Partial);
     assert!(!coverage.complete_scope);
     assert_eq!(reader.query_count(), 20);
     assert!(capture.description.partition_is_consistent());
@@ -212,7 +212,7 @@ async fn foreign_default_schema_and_cancelled_frames_close_the_same_native_owner
         let queried = source.query_count();
         assert!(matches!(
             failure.detail,
-            Some(culprit_core::ErrorDetail::CollectionStopped(
+            Some(culprit_model::ErrorDetail::CollectionStopped(
                 CollectionStop::Cancelled | CollectionStop::SourceChanged
             ))
         ));

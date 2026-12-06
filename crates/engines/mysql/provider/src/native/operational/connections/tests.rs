@@ -80,7 +80,7 @@ async fn duplicate_unrequested_or_malformed_native_values_stop_without_fallback_
         let mut reader = Read::with(vec![Ok(rows)]);
         assert_eq!(
             read(&mut reader).await.unwrap_err().detail,
-            Some(culprit_core::ErrorDetail::CollectionStopped(CollectionStop::InvalidPage))
+            Some(culprit_model::ErrorDetail::CollectionStopped(CollectionStop::InvalidPage))
         );
         assert_eq!(reader.query_count(), 1);
         assert!(reader.replies.is_empty());

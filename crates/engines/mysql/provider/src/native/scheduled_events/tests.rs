@@ -37,7 +37,7 @@ async fn native_permission_or_missing_layout_keeps_original_scheduler_setting_wi
         let captured = capture(&mut io, &connector(), &budget()).await.unwrap();
         assert_eq!(captured.snapshot.metadata.scheduler_setting, Some(MysqlEventSchedulerSetting::Off));
         assert!(captured.snapshot.observations.is_empty());
-        assert_eq!(captured.snapshot.sources[0].state, culprit_core::SourceState::Unavailable);
+        assert_eq!(captured.snapshot.sources[0].state, culprit_model::SourceState::Unavailable);
         assert_eq!(
             captured.snapshot.sources[0].error_code,
             Some(if denied { ErrorCode::PermissionDenied } else { ErrorCode::Unsupported })
@@ -60,7 +60,7 @@ async fn partial_or_unknown_visibility_null_status_and_truncated_rows_never_beco
         }
         let mut io = Read::with(rows);
         let captured = capture(&mut io, &connector(), &budget()).await.unwrap();
-        assert_eq!(captured.snapshot.sources[0].state, culprit_core::SourceState::Partial);
+        assert_eq!(captured.snapshot.sources[0].state, culprit_model::SourceState::Partial);
         assert!(!captured.snapshot.sources[0].complete_scope);
         let _ = io.close().await;
     }

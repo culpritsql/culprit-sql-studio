@@ -16,7 +16,7 @@ const STARTED_SECOND: u64 = OBSERVED_SECOND - 100;
 
 pub(crate) fn connector() -> Arc<Connector> {
     Arc::new(
-        Connector::new(&culprit_core::ConnectionSpec {
+        Connector::new(&culprit_protocol::connection::ConnectionSpec {
             host: "fixture.invalid".into(),
             database: Some("shop".into()),
             user: Some("unused".into()),
@@ -140,8 +140,8 @@ pub(crate) fn original_focus_in(partition: SourcePartition) -> ActivityRequestFo
     );
     let epoch = source_native::local_context::process_epoch(STARTED_SECOND);
     let source = CollectionDescription {
-        target: culprit_core::DatabaseIdentity::server(
-            culprit_core::engine_ids::MYSQL,
+        target: culprit_model::DatabaseIdentity::server(
+            culprit_mysql_knowledge::ID,
             "shop",
             "fixture.invalid",
             3306,
@@ -157,7 +157,7 @@ pub(crate) fn original_focus_in(partition: SourcePartition) -> ActivityRequestFo
             observed_from: BEFORE.into(),
             observed_until: AFTER.into(),
             at: POINT.into(),
-            scope: culprit_core::MeasurementScope::Database,
+            scope: culprit_model::MeasurementScope::Database,
             population: ActivityPopulation::DefaultDatabaseConnections,
             native_rows: 1,
             observations: 1,

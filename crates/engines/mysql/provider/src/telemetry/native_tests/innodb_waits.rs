@@ -44,7 +44,7 @@ async fn operational_capture_owns_the_innodb_wait_counters_and_the_native_window
                 (row.source == INNODB_METRICS && set.identity.id == name).then_some(set)
             })
             .expect("mapped metric");
-        assert_eq!(set.scope, culprit_core::MeasurementScope::Server);
+        assert_eq!(set.scope, culprit_model::MeasurementScope::Server);
         if !running {
             assert!(set.counters.is_empty());
             continue;
@@ -59,7 +59,7 @@ async fn operational_capture_owns_the_innodb_wait_counters_and_the_native_window
         let sample = set.counters.iter().find(|s| s.key == "count_reset").unwrap();
         assert_eq!(
             sample.reset,
-            reset_at.or(enabled_at).map_or(culprit_core::ResetMarker::Unknown, culprit_core::ResetMarker::At)
+            reset_at.or(enabled_at).map_or(culprit_model::ResetMarker::Unknown, culprit_model::ResetMarker::At)
         );
         assert!(sample.value.integer().is_some());
     }

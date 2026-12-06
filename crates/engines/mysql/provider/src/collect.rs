@@ -375,7 +375,7 @@ mod tests {
 
     fn fixture_route() -> std::sync::Arc<Connector> {
         std::sync::Arc::new(
-            Connector::new(&culprit_core::ConnectionSpec {
+            Connector::new(&culprit_protocol::connection::ConnectionSpec {
                 engine: Some(culprit_mysql_knowledge::ID),
                 host: "db.example.invalid".into(),
                 port: Some(1),
@@ -518,7 +518,7 @@ mod tests {
             assert!(source.is_valid() && context.is_none() && points.is_empty());
             let (_, missing, _) = coverage.finish();
             assert_eq!(
-                missing[0].fix.as_ref().map(culprit_core::LocalizedText::text),
+                missing[0].fix.as_ref().map(culprit_model::LocalizedText::text),
                 Some(format!("GRANT SELECT ON {privilege} TO 'monitor'@'%';").as_str())
             );
         }
@@ -569,7 +569,7 @@ mod tests {
                 assert!(source.is_valid() && context.is_none() && points.is_empty());
                 let (_, missing, _) = coverage.finish();
                 assert_eq!(
-                    missing[0].fix.as_ref().map(culprit_core::LocalizedText::text),
+                    missing[0].fix.as_ref().map(culprit_model::LocalizedText::text),
                     Some("native recovery guidance")
                 );
             }

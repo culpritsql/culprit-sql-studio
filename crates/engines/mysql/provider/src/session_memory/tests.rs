@@ -4,7 +4,7 @@ use crate::{
     read::test_support::Read,
     rows::Rec,
 };
-use culprit_core::SourceState;
+use culprit_model::SourceState;
 use culprit_protocol::SourceShutdown;
 use mysql_async::Value;
 
