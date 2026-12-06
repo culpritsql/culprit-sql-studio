@@ -10,6 +10,8 @@ use ts_rs::TS;
 
 use crate::{docdb::TerminationReason, maintenance_progress::YsqlMaintenanceProgressObservation};
 
+pub mod incidents;
+
 /// Shared node measurements, separate from the selected database's pressure signals and workload period.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -172,6 +174,17 @@ impl YsqlTerminationObservation {
 
     pub fn measurement_scope(&self) -> MeasurementScope {
         MeasurementScope::Node
+    }
+
+    pub fn confirms_local_termination(
+        &self,
+        target: &CollectionTarget,
+        partition: &SourcePartition,
+        source: &str,
+        observed_until: &str,
+    ) -> bool {
+        self.fits_capture(target, partition, source, Some(observed_until))
+            && self.emitter_node.as_deref() == Some(self.node.as_str())
     }
 }
 

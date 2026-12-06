@@ -144,7 +144,7 @@ impl ProviderIncidentSource {
                 source == MSSQL_REPLICATION_STATE_SOURCE && database_on_instance(super::mssql::ENGINE)
             }
             Self::YsqlOperational => {
-                database_target(super::yugabyte::ENGINE) && ysql_operational_node(source).is_some()
+                culprit_yugabyte_knowledge::evidence::incidents::owns_operational_source(target, partition, source)
             }
             Self::PostgresArchiver => {
                 source == POSTGRES_INSTANCE_STATE_SOURCE && shared_instance(super::postgres::ENGINE)
