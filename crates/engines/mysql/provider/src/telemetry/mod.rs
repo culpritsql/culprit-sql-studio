@@ -500,11 +500,3 @@ impl<R: snapshot_io::SnapshotIo> SnapshotReader for MysqlSnapshotReader<R> {
         self.io.close().await
     }
 }
-
-pub(crate) fn require_group_instance(request: &CollectionRequest) -> Result<&SharedResourceIdentity> {
-    shared_instance(request, SnapshotDataset::Mysql(MysqlDataset::GroupReplication))
-}
-
-pub(crate) fn require_galera_instance(request: &CollectionRequest) -> Result<&SharedResourceIdentity> {
-    shared_instance(request, SnapshotDataset::Mysql(MysqlDataset::Galera))
-}

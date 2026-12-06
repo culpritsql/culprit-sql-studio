@@ -66,6 +66,16 @@ impl Acquisition {
             Self::Snapshot(_) => budget,
         }
     }
+    fn frozen(
+        connector: Arc<Connector>,
+        request: &CollectionRequest,
+        dataset: SnapshotDataset,
+        open: fn(Arc<Connector>, SharedResourceIdentity, &CollectionBudget) -> FrozenReader,
+    ) -> Result<MysqlSource> {
+        let expected = shared_instance(request, dataset)?.clone();
+        Ok(MysqlSource::Frozen { request: request.clone(), reader: open(connector, expected, &request.budget) })
+    }
+
     fn open(self, connector: Arc<Connector>, request: &CollectionRequest) -> Result<MysqlSource> {
         let source = match self {
             Self::Activity => activity::source(connector, request),
@@ -74,23 +84,34 @@ impl Acquisition {
             Self::Deadlocks => events::source(connector, request),
             Self::RuntimeDistributions => runtime_distributions::source(connector, request),
             Self::NativeFailures => {
-                let expected = shared_instance(request, SnapshotDataset::NativeFailures)?.clone();
-                return Ok(MysqlSource::Frozen {
-                    request: request.clone(),
-                    reader: native_failures::source(connector, expected, &request.budget),
-                });
+                return Self::frozen(connector, request, SnapshotDataset::NativeFailures, native_failures::source);
             }
             Self::Jobs => crate::jobs::source(connector, request),
             Self::SessionMemory => {
-                let expected = shared_instance(request, SnapshotDataset::Mysql(MysqlDataset::SessionMemory))?.clone();
-                return Ok(MysqlSource::Frozen {
-                    request: request.clone(),
-                    reader: session_memory::source(connector, expected, &request.budget),
-                });
+                return Self::frozen(
+                    connector,
+                    request,
+                    SnapshotDataset::Mysql(MysqlDataset::SessionMemory),
+                    session_memory::source,
+                );
             }
-            Self::GroupReplication => crate::group_replication::source(connector, request),
+            Self::GroupReplication => {
+                return Self::frozen(
+                    connector,
+                    request,
+                    SnapshotDataset::Mysql(MysqlDataset::GroupReplication),
+                    crate::group_replication::source,
+                );
+            }
             Self::ThreadPool => thread_pool::source(connector, request),
-            Self::Galera => crate::galera::source(connector, request),
+            Self::Galera => {
+                return Self::frozen(
+                    connector,
+                    request,
+                    SnapshotDataset::Mysql(MysqlDataset::Galera),
+                    crate::galera::source,
+                );
+            }
             Self::CurrentRequestWork => crate::progress::source(connector, request),
             Self::Snapshot(recipe) => snapshot_source(connector, request, recipe),
         }?;

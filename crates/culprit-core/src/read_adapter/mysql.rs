@@ -5,11 +5,15 @@ use crate::{
     Observation, Result,
     facts::{EngineFact, MysqlFact},
     telemetry::{
-        CollectionDescription, CollectionTarget, MysqlDataset, SnapshotDataset, SourceContinuity, SourceObservation,
-        SourcePartition, StateSnapshotDescription, StateSourceCoverage, TelemetryRecord,
+        CollectionDescription, CollectionStop, CollectionTarget, MARIADB_GALERA_SOURCE, MYSQL_GROUP_REPLICATION_SOURCE,
+        MysqlDataset, SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition, StateSnapshotDescription,
+        StateSourceCoverage, TelemetryRecord, galera_context, galera_point_fits_source, group_replication_context,
     },
 };
-use culprit_mysql_knowledge::{frozen_capture::FrozenCapture, reads::sources};
+use culprit_mysql_knowledge::{
+    frozen_capture::{FrozenCapture, InstanceCapture},
+    reads::sources,
+};
 
 pub fn bind_mysql_frozen(capture: FrozenCapture) -> Result<FrozenObservation> {
     match capture {
@@ -70,5 +74,84 @@ pub fn bind_mysql_frozen(capture: FrozenCapture) -> Result<FrozenObservation> {
                 .collect::<Result<_>>()?;
             Ok(FrozenObservation { description, records })
         }
+        FrozenCapture::Galera { owner, metadata, point, coverage } => {
+            let description = instance_snapshot(
+                owner,
+                MARIADB_GALERA_SOURCE,
+                MysqlDataset::Galera,
+                u32::from(point.is_some()),
+                vec![coverage],
+                MysqlFact::GaleraScope { metadata: Box::new(metadata) },
+            );
+            galera_context(&description)?;
+            let records = if let Some(point) = point {
+                let key = point.key()?;
+                if !galera_point_fits_source(&point, &description) {
+                    return Err(CollectionStop::InvalidPage.error());
+                }
+                vec![TelemetryRecord::Operational(Observation::engine_sample(
+                    MARIADB_GALERA_SOURCE,
+                    key,
+                    MysqlFact::MariadbGalera(point).into(),
+                ))]
+            } else {
+                vec![]
+            };
+            Ok(FrozenObservation { description, records })
+        }
+        FrozenCapture::GroupReplication { owner, metadata, points, coverage } => {
+            let description = instance_snapshot(
+                owner,
+                MYSQL_GROUP_REPLICATION_SOURCE,
+                MysqlDataset::GroupReplication,
+                points.len() as u32,
+                coverage,
+                MysqlFact::GroupReplicationScope { metadata: Box::new(metadata.clone()) },
+            );
+            let bounds = group_replication_context(&description)?;
+            let records = points
+                .into_iter()
+                .map(|point| {
+                    if !point.fits_capture(&metadata, &bounds.observed_from, &bounds.observed_until) {
+                        return Err(CollectionStop::InvalidPage.error());
+                    }
+                    Ok(TelemetryRecord::Operational(Observation::engine_sample(
+                        point.source(),
+                        point.key()?,
+                        MysqlFact::MysqlGroupReplication(Box::new(point)).into(),
+                    )))
+                })
+                .collect::<Result<_>>()?;
+            Ok(FrozenObservation { description, records })
+        }
+    }
+}
+
+fn instance_snapshot(
+    owner: InstanceCapture,
+    source: &'static str,
+    dataset: MysqlDataset,
+    records: u32,
+    sources: Vec<StateSourceCoverage>,
+    scope: MysqlFact,
+) -> CollectionDescription {
+    CollectionDescription {
+        partition: SourcePartition::InstanceLocal {
+            member: Some(owner.member.clone()),
+            epoch: Some(owner.process_epoch),
+        },
+        target: CollectionTarget::Shared(owner.member),
+        source: source.into(),
+        continuity: SourceContinuity::Unverified,
+        observation: SourceObservation::engine_snapshot(
+            StateSnapshotDescription {
+                dataset: SnapshotDataset::Mysql(dataset),
+                observed_from: owner.observed_from,
+                observed_until: owner.observed_until,
+                records,
+                sources,
+            },
+            scope,
+        ),
     }
 }
