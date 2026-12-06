@@ -227,22 +227,75 @@ async fn completed_query_store_identity_replaces_endpoint_only_snapshot_identity
         ("first_compile", Val::Text("2020-01-01T06:00:00Z".into())),
         ("last_compile", Val::Text("2020-01-01T06:01:00Z".into())),
     ]);
-    let qs_replies = Arc::new(Mutex::new(VecDeque::from(vec![
-        vec![layout.clone()],
-        groups.clone(),
-        vec![window],
-        vec![runtime(1, 4_000.0), runtime(7, 40_000.0)],
-        vec![],
-        vec![lengths],
-        vec![definition],
-        vec![NativeRow::of(&[("minutes", Val::Int(60))])],
-        vec![],
-        vec![compilation_row()],
-        vec![db_compile],
-        vec![final_window],
-        vec![layout],
-        groups,
-    ])));
+    let qs_replies: Arc<Mutex<VecDeque<(&'static str, &'static [&'static str], Vec<NativeRow>)>>> =
+        Arc::new(Mutex::new(VecDeque::from(vec![
+            (
+                "layout",
+                &["OBJECT_ID(N'sys.query_store_runtime_stats')", "avg_tempdb_space_used"][..],
+                vec![layout.clone()],
+            ),
+            (
+                "replicas",
+                &["FROM sys.query_store_replicas", "replica_group_id,role_type,replica_name"][..],
+                groups.clone(),
+            ),
+            (
+                "window",
+                &["FROM sys.query_store_runtime_stats_interval", "FROM sys.database_query_store_options"][..],
+                vec![window],
+            ),
+            (
+                "runtime",
+                &["FROM culprit_runtime rs", "SUM(rs.culprit_duration_us) AS duration_us"][..],
+                vec![runtime(1, 4_000.0), runtime(7, 40_000.0)],
+            ),
+            (
+                "missing_index_askers",
+                &["FROM sys.dm_db_missing_index_group_stats_query", "JOIN sys.query_store_query qsq"][..],
+                vec![],
+            ),
+            (
+                "query_lengths",
+                &["DATALENGTH(t.query_sql_text) AS source_bytes", "LEFT JOIN sys.query_store_query_text"][..],
+                vec![lengths],
+            ),
+            ("query_definitions", &["AS payload", "LEFT JOIN sys.query_context_settings"][..], vec![definition]),
+            (
+                "series_interval",
+                &["SELECT CAST(interval_length_minutes AS int) AS minutes FROM sys.database_query_store_options"][..],
+                vec![NativeRow::of(&[("minutes", Val::Int(60))])],
+            ),
+            (
+                "series_totals",
+                &["FROM culprit_runtime rs", "AS bucket,", "SUM(rs.culprit_duration_us) / 1000.0 AS total_ms"][..],
+                vec![],
+            ),
+            (
+                "compilation",
+                &["FROM sys.query_store_query q", "q.count_compiles", "@ids.nodes('/ids/id')"][..],
+                vec![compilation_row()],
+            ),
+            (
+                "db_compilation",
+                &["SUM(CAST(q.count_compiles AS float)) AS compiles", "FROM sys.query_store_query q"][..],
+                vec![db_compile],
+            ),
+            (
+                "final_window",
+                &["FROM sys.query_store_runtime_stats_interval", "FROM sys.database_query_store_options"][..],
+                vec![final_window],
+            ),
+            (
+                "layout_recheck",
+                &["OBJECT_ID(N'sys.query_store_runtime_stats')", "avg_tempdb_space_used"][..],
+                vec![layout],
+            ),
+            (
+                "replicas_recheck",
+                &["FROM sys.query_store_replicas", "replica_group_id,role_type,replica_name"][..],
+                groups,
+            ),
+        ])));
     let remaining = qs_replies.clone();
     let probe_qs_options = qs_options_row();
     let handler: scripted::ScanHandler = Arc::new(move |sql, _params, _limit| {
@@ -253,7 +306,10 @@ async fn completed_query_store_identity_replaces_endpoint_only_snapshot_identity
             return (Ok(vec![probe_qs_options.clone()]), None);
         }
         if sql.contains("sys.query_store_") || sql.contains("sys.database_query_store_options") {
-            let rows = qs_replies.lock().unwrap().pop_front().expect("unexpected Query Store query");
+            let (step, expected, rows) = qs_replies.lock().unwrap().pop_front().expect("unexpected Query Store query");
+            for clause in expected {
+                assert!(sql.contains(clause), "Query Store step {step} expected clause {clause:?}, got: {sql}");
+            }
             return (Ok(rows), None);
         }
         (denied(), None)
