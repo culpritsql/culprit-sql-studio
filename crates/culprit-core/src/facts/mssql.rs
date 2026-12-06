@@ -4,6 +4,8 @@ mod agent_incident;
 mod backup_history;
 pub use backup_history::bind_backup_history;
 mod investigations;
+mod live;
+pub use live::bind_live;
 mod replication;
 pub use investigations::PageWaitTargetCapture;
 mod snapshot;
