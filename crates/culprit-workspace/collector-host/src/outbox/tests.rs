@@ -961,3 +961,43 @@ fn an_unsupported_capture_manifest_never_decodes_the_capture_body() {
         assert_eq!(kind(&error), expected);
     }
 }
+
+#[test]
+fn store_lifecycle_enforces_epoch_and_recovery_transitions() {
+    let remote = RevisionAuthority::Recovery { store_id: "a".repeat(64) };
+    let mut state = StoreLifecycle::initial();
+    assert!(!state.is_recovered());
+    assert!(!state.has_epoch());
+    assert!(!state.native_epoch_enabled());
+    assert!(!state.native_reservation_started());
+    assert!(!state.allows_reservation(&remote, true));
+    assert!(!state.allows_reservation(&remote, false));
+    assert!(state.allows_reservation(&RevisionAuthority::Local, false));
+
+    state.finish_recovery();
+    assert!(state.is_recovered());
+    assert_eq!(state.plan_diagnostic_epoch(7).unwrap(), true);
+    state.enter_diagnostic_epoch(7);
+    assert_eq!(state.epoch(), Some(7));
+    assert!(state.allows_reservation(&remote, true));
+    assert!(!state.allows_reservation(&remote, false));
+    assert_eq!(state.plan_diagnostic_epoch(7).unwrap(), false);
+    assert!(state.plan_diagnostic_epoch(8).is_err());
+
+    assert!(state.plan_remote_epoch(8).is_err());
+    assert_eq!(state.plan_remote_epoch(7).unwrap(), false);
+    state.enter_remote_epoch(7);
+    assert!(state.native_epoch_enabled());
+    assert!(!state.native_reservation_started());
+    assert!(state.allows_reservation(&remote, false));
+    assert!(state.plan_remote_epoch(7).is_err());
+
+    state.record_reservation(7, true);
+    assert!(!state.native_reservation_started());
+    state.record_reservation(7, false);
+    assert!(state.native_reservation_started());
+    state.begin_recovery();
+    assert!(!state.is_recovered());
+    assert_eq!(state.epoch(), Some(7));
+    assert!(state.native_reservation_started());
+}

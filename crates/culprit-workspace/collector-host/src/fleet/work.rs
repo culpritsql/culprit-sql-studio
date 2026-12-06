@@ -385,7 +385,7 @@ mod tests {
     fn native_database_identity_survives_a_rename_without_permitting_a_recreated_database() {
         let mut checkpoint = Checkpoint::default();
         let mut database = culprit_model::DatabaseIdentity::server(
-            culprit_model::EngineId::from_static("postgres"),
+            culprit_model::EngineId::from_static("fixture"),
             "app",
             "first.invalid",
             5432,

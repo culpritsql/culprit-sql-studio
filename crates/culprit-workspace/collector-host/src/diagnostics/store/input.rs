@@ -684,7 +684,7 @@ impl CaptureStore {
                 }
                 return Ok(());
             }
-        } else if self.epoch.is_some() && installation == InputInstallation::Pending {
+        } else if self.lifecycle.has_epoch() && installation == InputInstallation::Pending {
             return Err(locate_error!(DeliveryProblem::Conflict.error()));
         }
         let parent_json = encode(&input.parent)?;
@@ -795,7 +795,7 @@ impl CaptureStore {
         &mut self,
         recovered: crate::delivery::diagnostic_recovery::RecoveredDiagnosticCheckpoint,
     ) -> Result<()> {
-        if self.epoch.is_some() {
+        if self.lifecycle.has_epoch() {
             return Err(locate_error!(DeliveryProblem::Conflict.error()));
         }
         let (range, checkpoint) = recovered.into_parts();

@@ -42,37 +42,18 @@ impl EvidenceReader {
     ) -> Result<IncidentDiscoveryPage> {
         let request = request.within_budget(budget)?;
         contract.validate()?;
-        if contract.destination() != self.store.destination() {
-            return Err(locate_error!(DeliveryProblem::DestinationChanged.error()));
-        }
-        if contract.schema_digest() != self.store.catalog().digest() {
-            return Err(locate_error!(DeliveryProblem::UnsupportedSchema.error()));
-        }
-        let deadline = tokio::time::Instant::now() + Duration::from_millis(u64::from(budget.timeout_ms));
-        let mut metrics = EvidenceReadMetrics::default();
-        let mut state = ReadState { budget, metrics: &mut metrics };
-        state.query()?;
-        let reading = self.store.incident_candidates(contract, &request, state.byte_limit()?);
-        let rows = tokio::time::timeout_at(deadline, reading)
-            .await
-            .map_err(|_| locate_error!(CollectionStop::TimedOut.error()))??;
-        state.response(&rows)?;
-        if rows.rows.len() > request.page_rows as usize + 1 {
-            return Err(locate_error!(invalid()));
-        }
-        state.metrics.pages = 1;
-        state.metrics.returned_rows = u32::try_from(rows.rows.len()).map_err(|_| locate_error!(capacity()))?;
-        let candidates = rows
-            .rows
-            .iter()
-            .map(|row| {
-                let values = self.store.logical_values(TelemetryStream::DerivedIncidents, row)?;
-                super::incidents::IncidentCandidateHint::from_values(&values)
-            })
-            .collect::<Result<Vec<_>>>()?;
-        if tokio::time::Instant::now() >= deadline {
-            return Err(locate_error!(CollectionStop::TimedOut.error()));
-        }
+        let (candidates, metrics) = self
+            .read_candidates(
+                contract,
+                request.page_rows,
+                budget,
+                |byte_limit| self.store.incident_candidates(contract, &request, byte_limit),
+                |_, row| {
+                    let values = self.store.logical_values(TelemetryStream::DerivedIncidents, row)?;
+                    super::incidents::IncidentCandidateHint::from_values(&values)
+                },
+            )
+            .await?;
         super::incidents::page(&request, candidates, metrics)
     }
 
@@ -84,38 +65,18 @@ impl EvidenceReader {
         budget: EvidenceReadBudget,
     ) -> Result<ResourceDiscoveryPage> {
         let request = request.within_budget(contract, budget)?;
-        if contract.destination() != self.store.destination() {
-            return Err(locate_error!(DeliveryProblem::DestinationChanged.error()));
-        }
-        let catalog = self.store.catalog();
-        if contract.schema_digest() != catalog.digest() {
-            return Err(locate_error!(DeliveryProblem::UnsupportedSchema.error()));
-        }
-        let deadline = tokio::time::Instant::now() + Duration::from_millis(u64::from(budget.timeout_ms));
-        let mut metrics = EvidenceReadMetrics::default();
-        let mut state = ReadState { budget, metrics: &mut metrics };
-        state.query()?;
-        let reading = self.store.resource_candidates(contract, &request, state.byte_limit()?);
-        let rows = tokio::time::timeout_at(deadline, reading)
-            .await
-            .map_err(|_| locate_error!(CollectionStop::TimedOut.error()))??;
-        state.response(&rows)?;
-        if rows.rows.len() > request.selection.page_rows as usize + 1 {
-            return Err(locate_error!(invalid()));
-        }
-        state.metrics.pages = 1;
-        state.metrics.returned_rows = u32::try_from(rows.rows.len()).map_err(|_| locate_error!(capacity()))?;
-        let candidates = rows
-            .rows
-            .iter()
-            .map(|row| {
-                let values = catalog.publication().logical_values(row)?;
-                super::resources::PublishedResourceHint::from_values(contract, &request, &values)
-            })
-            .collect::<Result<Vec<_>>>()?;
-        if tokio::time::Instant::now() >= deadline {
-            return Err(locate_error!(CollectionStop::TimedOut.error()));
-        }
+        let (candidates, metrics) = self
+            .read_candidates(
+                contract,
+                request.selection.page_rows,
+                budget,
+                |byte_limit| self.store.resource_candidates(contract, &request, byte_limit),
+                |catalog, row| {
+                    let values = catalog.publication().logical_values(row)?;
+                    super::resources::PublishedResourceHint::from_values(contract, &request, &values)
+                },
+            )
+            .await?;
         super::resources::page(contract, &request, candidates, metrics)
     }
 
@@ -127,6 +88,32 @@ impl EvidenceReader {
         budget: EvidenceReadBudget,
     ) -> Result<FleetDiscoveryPage> {
         let request = request.within_budget(contract, budget)?;
+        let (candidates, metrics) = self
+            .read_candidates(
+                contract,
+                request.selection.page_rows,
+                budget,
+                |byte_limit| self.store.fleet_candidates(contract, &request, byte_limit),
+                |catalog, row| {
+                    let values = catalog.publication().logical_values(row)?;
+                    request.hint_from_values(contract, &values)
+                },
+            )
+            .await?;
+        super::fleet::page(contract, &request, candidates, metrics)
+    }
+
+    async fn read_candidates<T, Fut>(
+        &self,
+        contract: &Contract,
+        page_rows: u32,
+        budget: EvidenceReadBudget,
+        query: impl FnOnce(usize) -> Fut,
+        mut decode: impl FnMut(&dyn ProjectionCatalog, &[Value]) -> Result<T>,
+    ) -> Result<(Vec<T>, EvidenceReadMetrics)>
+    where
+        Fut: std::future::Future<Output = Result<AnalyticalReadPage>>,
+    {
         if contract.destination() != self.store.destination() {
             return Err(locate_error!(DeliveryProblem::DestinationChanged.error()));
         }
@@ -138,28 +125,21 @@ impl EvidenceReader {
         let mut metrics = EvidenceReadMetrics::default();
         let mut state = ReadState { budget, metrics: &mut metrics };
         state.query()?;
-        let reading = self.store.fleet_candidates(contract, &request, state.byte_limit()?);
+        let reading = query(state.byte_limit()?);
         let rows = tokio::time::timeout_at(deadline, reading)
             .await
             .map_err(|_| locate_error!(CollectionStop::TimedOut.error()))??;
         state.response(&rows)?;
-        if rows.rows.len() > request.selection.page_rows as usize + 1 {
+        if rows.rows.len() > page_rows as usize + 1 {
             return Err(locate_error!(invalid()));
         }
         state.metrics.pages = 1;
         state.metrics.returned_rows = u32::try_from(rows.rows.len()).map_err(|_| locate_error!(capacity()))?;
-        let candidates = rows
-            .rows
-            .iter()
-            .map(|row| {
-                let values = catalog.publication().logical_values(row)?;
-                request.hint_from_values(contract, &values)
-            })
-            .collect::<Result<Vec<_>>>()?;
+        let candidates = rows.rows.iter().map(|row| decode(catalog.as_ref(), row)).collect::<Result<Vec<_>>>()?;
         if tokio::time::Instant::now() >= deadline {
             return Err(locate_error!(CollectionStop::TimedOut.error()));
         }
-        super::fleet::page(contract, &request, candidates, metrics)
+        Ok((candidates, metrics))
     }
 
     pub async fn read_capture<D: EvidenceDomain>(

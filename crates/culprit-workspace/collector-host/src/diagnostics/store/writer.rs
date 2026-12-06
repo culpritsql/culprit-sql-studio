@@ -64,7 +64,7 @@ impl Files {
         input: DiagnosticInput,
         update: DiagnosticUpdate,
     ) -> Result<CaptureIdentity> {
-        if !self.recovered || !self.journal.unfinished()?.is_empty() {
+        if !self.lifecycle.is_recovered() || !self.journal.unfinished()?.is_empty() {
             self.recover()?;
         }
         let existing: Option<StoredDiagnosticStep> = self.journal.with_conn(|conn| {

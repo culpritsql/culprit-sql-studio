@@ -830,48 +830,23 @@ fn reservation_charge(request: &CollectionRequest, request_bytes: u64) -> Result
         .ok_or_else(|| locate_error!(problem(OutboxProblem::Capacity)))
 }
 
+const JOURNAL_WAL_CONFIG: crate::journal_open::WalJournalConfig =
+    crate::journal_open::WalJournalConfig::bounded(JOURNAL_PAGES, 2 * 1024 * 1024);
+
 fn open_writer(path: &Path) -> Result<Connection> {
-    Connection::open_with_flags(
-        path,
-        rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
-    )
-    .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))
+    crate::journal_open::open_writer(path, storage)
 }
 fn configure_connection(conn: &Connection) -> Result<()> {
-    conn.busy_timeout(std::time::Duration::from_millis(250))
-        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-    let pages: i64 = conn
-        .pragma_query_value(None, "page_count", |row| row.get(0))
-        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-    if pages > JOURNAL_PAGES {
-        return Err(locate_error!(problem(OutboxProblem::Integrity)));
-    }
-
-    Ok(())
+    crate::journal_open::check_connection(
+        conn,
+        JOURNAL_WAL_CONFIG.max_pages,
+        JOURNAL_WAL_CONFIG.busy_timeout,
+        storage,
+        || problem(OutboxProblem::Integrity),
+    )
 }
 fn configure_owner(conn: &Connection) -> Result<()> {
-    conn.execute_batch(
-        "PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON;
-          PRAGMA wal_autocheckpoint=128; PRAGMA journal_size_limit=2097152; PRAGMA cache_size=-2048;
-          PRAGMA mmap_size=0; PRAGMA trusted_schema=OFF;",
-    )
-    .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-    let limit: i64 = conn
-        .pragma_update_and_check(None, "max_page_count", JOURNAL_PAGES, |row| row.get(0))
-        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-    let mode: String = conn
-        .pragma_query_value(None, "journal_mode", |row| row.get(0))
-        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-    let sync: i64 = conn
-        .pragma_query_value(None, "synchronous", |row| row.get(0))
-        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-    let page_size: i64 = conn
-        .pragma_query_value(None, "page_size", |row| row.get(0))
-        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-    if mode != "wal" || sync != 2 || limit != JOURNAL_PAGES || page_size != 4096 {
-        return Err(locate_error!(problem(OutboxProblem::Storage)));
-    }
-    Ok(())
+    crate::journal_open::configure_wal(conn, JOURNAL_WAL_CONFIG, storage, || problem(OutboxProblem::Integrity))
 }
 
 pub(crate) fn encode(value: &impl serde::Serialize) -> Result<String> {

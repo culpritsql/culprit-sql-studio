@@ -86,14 +86,142 @@ pub(crate) enum RevisionAuthority {
     Recovery { store_id: String },
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum EpochPhase {
+    /// No revision epoch opened yet; recovery restoration is still permitted.
+    Unopened,
+    /// Revision epoch open for local outputs only (remote diagnostic epoch, or local before any native capture).
+    LocalOutputsOnly { epoch: i64 },
+    /// Remote epoch enabled for native captures, before any native reservation has started.
+    RemoteNativeEnabled { epoch: i64 },
+    /// At least one native reservation has started in this epoch; synthesis policy registration is closed.
+    NativeReserved { epoch: i64 },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum StoreLifecycle {
+    Unrecovered { phase: EpochPhase },
+    Recovered { phase: EpochPhase },
+}
+
+impl StoreLifecycle {
+    pub(crate) const fn initial() -> Self {
+        Self::Unrecovered { phase: EpochPhase::Unopened }
+    }
+
+    pub(crate) const fn phase(self) -> EpochPhase {
+        match self {
+            Self::Unrecovered { phase } | Self::Recovered { phase } => phase,
+        }
+    }
+
+    fn set_phase(&mut self, phase: EpochPhase) {
+        *self = match *self {
+            Self::Unrecovered { .. } => Self::Unrecovered { phase },
+            Self::Recovered { .. } => Self::Recovered { phase },
+        };
+    }
+
+    pub(crate) const fn is_recovered(self) -> bool {
+        matches!(self, Self::Recovered { .. })
+    }
+
+    pub(crate) const fn epoch(self) -> Option<i64> {
+        match self.phase() {
+            EpochPhase::Unopened => None,
+            EpochPhase::LocalOutputsOnly { epoch }
+            | EpochPhase::RemoteNativeEnabled { epoch }
+            | EpochPhase::NativeReserved { epoch } => Some(epoch),
+        }
+    }
+
+    pub(crate) const fn has_epoch(self) -> bool {
+        self.epoch().is_some()
+    }
+
+    #[cfg(test)]
+    pub(crate) const fn native_epoch_enabled(self) -> bool {
+        matches!(self.phase(), EpochPhase::RemoteNativeEnabled { .. } | EpochPhase::NativeReserved { .. })
+    }
+
+    pub(crate) const fn native_reservation_started(self) -> bool {
+        matches!(self.phase(), EpochPhase::NativeReserved { .. })
+    }
+
+    pub(crate) fn allows_reservation(self, authority: &RevisionAuthority, is_local_output: bool) -> bool {
+        match authority {
+            RevisionAuthority::Local => true,
+            RevisionAuthority::Recovery { .. } => match self.phase() {
+                EpochPhase::Unopened => false,
+                EpochPhase::LocalOutputsOnly { .. } => is_local_output,
+                EpochPhase::RemoteNativeEnabled { .. } | EpochPhase::NativeReserved { .. } => true,
+            },
+        }
+    }
+
+    pub(crate) fn begin_recovery(&mut self) {
+        *self = Self::Unrecovered { phase: self.phase() };
+    }
+
+    pub(crate) fn finish_recovery(&mut self) {
+        *self = Self::Recovered { phase: self.phase() };
+    }
+
+    pub(crate) fn record_reservation(&mut self, epoch: i64, is_local_output: bool) {
+        let next = if !is_local_output {
+            EpochPhase::NativeReserved { epoch }
+        } else {
+            match self.phase() {
+                EpochPhase::Unopened | EpochPhase::LocalOutputsOnly { .. } => EpochPhase::LocalOutputsOnly { epoch },
+                EpochPhase::RemoteNativeEnabled { .. } => EpochPhase::RemoteNativeEnabled { epoch },
+                EpochPhase::NativeReserved { .. } => EpochPhase::NativeReserved { epoch },
+            }
+        };
+        self.set_phase(next);
+    }
+
+    pub(crate) fn plan_remote_epoch(self, epoch: i64) -> Result<bool> {
+        match self.phase() {
+            EpochPhase::Unopened => Ok(true),
+            EpochPhase::LocalOutputsOnly { epoch: current } if current == epoch => Ok(false),
+            EpochPhase::LocalOutputsOnly { .. }
+            | EpochPhase::RemoteNativeEnabled { .. }
+            | EpochPhase::NativeReserved { .. } => Err(locate_error!(DeliveryProblem::Fenced.error())),
+        }
+    }
+
+    pub(crate) fn enter_remote_epoch(&mut self, epoch: i64) {
+        self.set_phase(EpochPhase::RemoteNativeEnabled { epoch });
+    }
+
+    pub(crate) fn plan_diagnostic_epoch(self, epoch: i64) -> Result<bool> {
+        match self.phase() {
+            EpochPhase::Unopened => Ok(true),
+            EpochPhase::LocalOutputsOnly { epoch: current }
+            | EpochPhase::RemoteNativeEnabled { epoch: current }
+            | EpochPhase::NativeReserved { epoch: current }
+                if current == epoch =>
+            {
+                Ok(false)
+            }
+            EpochPhase::LocalOutputsOnly { .. }
+            | EpochPhase::RemoteNativeEnabled { .. }
+            | EpochPhase::NativeReserved { .. } => Err(locate_error!(DeliveryProblem::Fenced.error())),
+        }
+    }
+
+    pub(crate) fn enter_diagnostic_epoch(&mut self, epoch: i64) {
+        if matches!(self.phase(), EpochPhase::Unopened) {
+            self.set_phase(EpochPhase::LocalOutputsOnly { epoch });
+        }
+    }
+}
+
 pub(crate) struct CaptureStore {
     pub(crate) capture_admission: Arc<dyn CaptureAdmission<culprit_core::telemetry::BuiltinCaptureFiles>>,
     pub(crate) root: PathBuf,
     pub(crate) journal: repository::Journal,
-    pub(crate) epoch: Option<i64>,
-    pub(crate) native_epoch_enabled: bool,
-    pub(crate) recovered: bool,
-    pub(crate) native_reservation_started: bool,
+    pub(crate) lifecycle: StoreLifecycle,
     pub(crate) authority: RevisionAuthority,
 }
 
@@ -127,7 +255,7 @@ fn reserve_capture(
     extensions: &dyn extensions::OutboxExtensions,
     connection: &str,
     request: &CollectionRequest,
-    owner_epoch: &mut Option<i64>,
+    lifecycle: &mut StoreLifecycle,
     control: Option<&connection_control::Registration>,
     binding: Option<&completed_capture::CaptureBinding>,
 ) -> Result<repository::Capture> {
@@ -135,7 +263,7 @@ fn reserve_capture(
         extensions.reserve_allowance(tx.raw(), request, space.count, space.used, space.charge, limits)?;
         connection_control::reserve_allowance(tx, request, control, space.count, space.used, space.charge, limits)?;
         let (capture, epoch) =
-            repository::Journal::allocate(tx.raw(), outbox_id, connection, request, *owner_epoch, space, binding)?;
+            repository::Journal::allocate(tx.raw(), outbox_id, connection, request, lifecycle.epoch(), space, binding)?;
         let identity = &capture.identity;
         if let Some(control) = control {
             repository::Journal::set_connection_enrollment(
@@ -149,7 +277,7 @@ fn reserve_capture(
         repository::pin_focus(tx.raw(), &identity.observation_id, saved_binding::prerequisites(&request.selection))?;
         Ok((capture, epoch))
     })?;
-    *owner_epoch = Some(epoch);
+    lifecycle.record_reservation(epoch, request.collection().is_local_output());
     Ok(capture)
 }
 
@@ -239,10 +367,7 @@ impl Files {
                 capture_admission,
                 root: path.into(),
                 journal,
-                epoch: None,
-                native_epoch_enabled: false,
-                recovered: false,
-                native_reservation_started: false,
+                lifecycle: StoreLifecycle::initial(),
                 authority: identity.authority,
             },
             extensions,
@@ -267,10 +392,7 @@ impl Files {
                 capture_admission,
                 root: path.into(),
                 journal,
-                epoch: None,
-                native_epoch_enabled: false,
-                recovered: false,
-                native_reservation_started: false,
+                lifecycle: StoreLifecycle::initial(),
                 authority: identity.authority,
             },
             extensions,
@@ -297,7 +419,7 @@ impl Files {
     }
 
     pub fn recover(&mut self) -> Result<OutboxRecovery> {
-        self.recovered = false;
+        self.lifecycle.begin_recovery();
         self.check_inventory()?;
         self.resume_eviction()?;
         self.resume_discard()?;
@@ -358,7 +480,7 @@ impl Files {
             report.interrupted += 1;
         }
         report.source_debts = self.journal.debts()?;
-        self.recovered = true;
+        self.lifecycle.finish_recovery();
         Ok(report)
     }
     pub fn acknowledge_source_quiescence(&mut self, observation_id: &str) -> Result<()> {
@@ -373,7 +495,7 @@ impl Files {
         if unfinished.iter().any(|capture| !capture.request.collection().is_local_output()) {
             return Ok(false);
         }
-        if !self.recovered || !unfinished.is_empty() {
+        if !self.lifecycle.is_recovered() || !unfinished.is_empty() {
             self.recover()?;
         }
         Ok(true)
@@ -565,9 +687,7 @@ impl Files {
         control: Option<&connection_control::Registration>,
         binding: Option<&completed_capture::CaptureBinding>,
     ) -> Result<Reservation> {
-        if matches!(self.authority, RevisionAuthority::Recovery { .. })
-            && (self.epoch.is_none() || !request.collection().is_local_output() && !self.native_epoch_enabled)
-        {
+        if !self.lifecycle.allows_reservation(&self.authority, request.collection().is_local_output()) {
             return Err(locate_error!(problem(OutboxProblem::RecoveryRequired)));
         }
         request.validate()?;
@@ -587,7 +707,7 @@ impl Files {
             }
             binding => binding.cloned(),
         };
-        if !self.recovered || !self.journal.unfinished()?.is_empty() {
+        if !self.lifecycle.is_recovered() || !self.journal.unfinished()?.is_empty() {
             self.recover()?;
         }
         self.extensions.verify_reservation_prerequisites(&mut self.store, request)?;
@@ -596,13 +716,10 @@ impl Files {
             self.extensions.as_ref(),
             connection,
             request,
-            &mut self.store.epoch,
+            &mut self.store.lifecycle,
             control,
             binding.as_ref(),
         )?;
-        if !request.collection().is_local_output() {
-            self.store.native_reservation_started = true;
-        }
         let directory = self.directory(&capture.identity.observation_id)?;
         Ok(Reservation { entry: capture, directory })
     }
@@ -618,10 +735,8 @@ impl Files {
             return Err(locate_error!(DeliveryProblem::DestinationChanged.error()));
         }
         let epoch = i64::try_from(fence.epoch()).map_err(|_| locate_error!(problem(OutboxProblem::Integrity)))?;
-        if self.native_epoch_enabled || self.epoch.is_some_and(|current| current != epoch) {
-            return Err(locate_error!(DeliveryProblem::Fenced.error()));
-        }
-        if !self.recovered {
+        let needs_journal_epoch = self.lifecycle.plan_remote_epoch(epoch)?;
+        if !self.lifecycle.is_recovered() {
             return Err(locate_error!(problem(OutboxProblem::RecoveryRequired)));
         }
         if self.journal.debts()? > 0 {
@@ -630,11 +745,10 @@ impl Files {
         if !self.journal.unfinished()?.is_empty() {
             return Err(locate_error!(problem(OutboxProblem::RecoveryRequired)));
         }
-        if self.epoch.is_none() {
+        if needs_journal_epoch {
             self.journal.begin_remote_epoch(fence.epoch(), high_sequence)?;
-            self.epoch = Some(epoch);
         }
-        self.native_epoch_enabled = true;
+        self.lifecycle.enter_remote_epoch(epoch);
         Ok(())
     }
     pub(crate) fn begin_diagnostic_epoch(
@@ -645,15 +759,14 @@ impl Files {
         if !matches!(&self.authority,RevisionAuthority::Recovery {store_id} if *store_id==fence.store_id()) {
             return Err(locate_error!(DeliveryProblem::DestinationChanged.error()));
         }
-        if !self.recovered || !self.journal.unfinished()?.is_empty() {
+        if !self.lifecycle.is_recovered() || !self.journal.unfinished()?.is_empty() {
             return Err(locate_error!(problem(OutboxProblem::RecoveryRequired)));
         }
         let epoch = i64::try_from(fence.epoch()).map_err(|_| locate_error!(problem(OutboxProblem::Integrity)))?;
-        if let Some(current) = self.epoch {
-            return if current == epoch { Ok(()) } else { Err(locate_error!(DeliveryProblem::Fenced.error())) };
+        if self.lifecycle.plan_diagnostic_epoch(epoch)? {
+            self.journal.begin_remote_epoch(fence.epoch(), high_sequence)?;
+            self.lifecycle.enter_diagnostic_epoch(epoch);
         }
-        self.journal.begin_remote_epoch(fence.epoch(), high_sequence)?;
-        self.epoch = Some(epoch);
         Ok(())
     }
     fn check_inventory(&self) -> Result<()> {

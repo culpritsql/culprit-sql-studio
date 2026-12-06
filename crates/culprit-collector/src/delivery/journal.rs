@@ -144,8 +144,7 @@ impl Journal {
             .sync_all()
             .map_err(|io| io_failure(locate_error!(storage()), &io))?;
         let owner = own(root)?;
-        let mut connection = Connection::open(path)
-            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
+        let mut connection = crate::journal_open::open_writer(&path, storage)?;
         configure(&connection)?;
         let tx = connection
             .transaction()
@@ -178,8 +177,7 @@ impl Journal {
             return Err(locate_error!(error, "delivery.journal.format_supported"));
         }
         drop(preflight);
-        let connection = Connection::open_with_flags(&path, rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE)
-            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
+        let connection = crate::journal_open::open_writer(&path, storage)?;
         configure(&connection)?;
         let stored: String = connection
             .query_row("SELECT contract FROM identity", [], |row| row.get(0))
@@ -634,15 +632,13 @@ fn own(root: &Path) -> Result<durable_fs::ExclusiveFile> {
 }
 
 fn configure(connection: &Connection) -> Result<()> {
-    connection
-        .execute_batch(
-            "PRAGMA journal_mode=WAL;PRAGMA synchronous=FULL;PRAGMA trusted_schema=OFF;PRAGMA foreign_keys=ON;",
-        )
-        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-    connection
-        .pragma_update(None, "max_page_count", JOURNAL_PAGES)
-        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-    Ok(())
+    const JOURNAL_SIZE_LIMIT: i64 = 2 * 1024 * 1024;
+    crate::journal_open::configure_wal(
+        connection,
+        crate::journal_open::WalJournalConfig::bounded(i64::from(JOURNAL_PAGES), JOURNAL_SIZE_LIMIT),
+        storage,
+        integrity,
+    )
 }
 
 #[cfg(test)]

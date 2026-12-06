@@ -96,7 +96,7 @@ mod tests {
 
     fn original_fixture() -> (CollectionRequest, CollectionDescription, FileFeedRange) {
         let resource = SharedResourceIdentity {
-            engine: culprit_core::engine_ids::POSTGRES,
+            engine: culprit_portable_roster::builtin_roster().engines().next().unwrap().id(),
             kind: SharedResourceKind::Instance,
             namespace: NativeIdentity::new("fixture-cluster"),
             native: NativeIdentity::new("fixture-node"),

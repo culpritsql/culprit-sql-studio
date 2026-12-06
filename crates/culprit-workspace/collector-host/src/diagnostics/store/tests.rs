@@ -657,5 +657,5 @@ async fn caching_unknown_authenticated_history_after_epoch_binding_does_not_enqu
         .unwrap();
     assert_eq!(count, 1);
     assert_eq!(cold.journal.debts().unwrap(), 0);
-    assert!(!cold.native_epoch_enabled);
+    assert!(!cold.lifecycle.native_epoch_enabled());
 }
