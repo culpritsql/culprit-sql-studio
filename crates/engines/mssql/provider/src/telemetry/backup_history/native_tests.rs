@@ -1,7 +1,7 @@
 //! One explicitly nonce-owned backup proves the real registered source. No production backup or media access.
 use super::*;
 use crate::{
-    read::{Parameter, ReadError},
+    read::{NativeRead, Parameter, ReadError, invalid_data},
     test_support::{
         OwnedSourceFixture,
         owned_captures::{Captured, OwnedCaptures},

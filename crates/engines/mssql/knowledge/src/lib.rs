@@ -17,6 +17,7 @@ pub mod configured_log_rates;
 pub mod database_identity;
 pub mod dataset;
 pub mod declared_read;
+pub mod focused_recipe;
 pub mod heap_table;
 pub mod included_columns;
 pub mod index_filter;
@@ -64,7 +65,6 @@ pub mod optimizer_requests;
 
 pub mod plan_replacement;
 pub mod pressure_checks;
-#[cfg(feature = "plan-codecs")]
 pub mod scan_workload;
 pub mod workload_advice;
 

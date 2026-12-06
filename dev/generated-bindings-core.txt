@@ -127,7 +127,6 @@ MssqlAgentJobsSnapshot.ts
 MssqlAnswer.ts
 MssqlCaptureAnalysis.ts
 MssqlDiagnosticFocus.ts
-MssqlFocusedRecipeKind.ts
 MssqlPoolOperationalRead.ts
 MssqlPrerequisite.ts MssqlQualificationReadWork.ts
 MssqlReadableSecondaryRecoveryPoint.ts

@@ -54,10 +54,7 @@ impl MssqlSessionContext {
         &self,
         visitor: &mut culprit_model::engine_owners::OwnerVisitor<'_, culprit_model::EngineId>,
     ) -> culprit_model::engine_owners::OwnerWalkResult {
-        match visitor.owner() {
-            Some(_) => visitor.check_context(|id| *id == crate::ID),
-            None => visitor.claim(&crate::ID),
-        }
+        visitor.check_or_claim_owner(&crate::ID)
     }
 
     pub fn is_valid_for<Native>(

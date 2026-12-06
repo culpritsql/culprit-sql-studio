@@ -50,7 +50,7 @@ async fn holder_recipe_is_selector_required_investigation_only_lazy_and_respects
     assert_eq!(
         recipe.selector,
         RecipeSelector::Focused(FocusedRecipeKind::Mssql(
-            culprit_core::telemetry::MssqlFocusedRecipeKind::PageTaskHolders
+            culprit_mssql_knowledge::focused_recipe::MssqlFocusedRecipeKind::PageTaskHolders
         ))
     );
     assert_eq!(recipe.purpose, RecipePurpose::Investigation);

@@ -169,6 +169,14 @@ impl<'a, Id> OwnerVisitor<'a, Id> {
         if self.owner().is_some_and(accepts) { Ok(()) } else { self.stop(OwnerWalkError::InvalidContext) }
     }
 
+    /// A native value must match the enclosing source. A standalone value declares its own owner.
+    pub fn check_or_claim_owner(&mut self, expected: &Id) -> OwnerWalkResult
+    where
+        Id: PartialEq,
+    {
+        if self.owner().is_some() { self.check_context(|owner| owner == expected) } else { self.claim(expected) }
+    }
+
     /// Validate record integrity before claiming the owner established by that record.
     pub fn check_integrity(&mut self, valid: bool) -> OwnerWalkResult {
         self.ensure_running()?;

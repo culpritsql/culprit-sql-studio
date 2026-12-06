@@ -2,7 +2,7 @@
 
 mod agent_incident;
 mod backup_history;
-pub use backup_history::bind_backup_history;
+pub use backup_history::{bind_backup_history, bind_backup_history_capture};
 mod blocking;
 pub use blocking::{bind_blocking, blocking_lookup};
 mod census;

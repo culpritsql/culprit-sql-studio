@@ -9,10 +9,8 @@ use culprit_mssql_portable::plan::{self, ExtendedEventsBatch, MssqlPlanFacts};
 pub use input::{
     CachedInputContext, OriginalStatementEvidence, PlanInputOrigin, original_statement_evidence, parse_cached_statement,
 };
-pub use plan::{is_empty, statement_types};
+pub use plan::{MssqlPlan, is_empty, statement_types};
 pub use statement::{native_statement_from_prefix, statement_from_prefix};
-
-pub type MssqlPlan = PlanWire<MssqlPlanFacts>;
 
 pub struct RetainedActualPlan {
     pub plan: MssqlPlan,
