@@ -242,9 +242,7 @@ pub(crate) use mssql::{
     pool_authority_matches_snapshot, qualified_backup_original, qualified_columnstore_original,
     request_grant_fits_source, retained_suspect_pages_from_captured,
 };
-use mssql::{
-    binding, original_worker_queue_matches, page_wait_tasks_selection, positive_worker_queue, request_resources,
-};
+use mssql::{binding, original_worker_queue_matches, page_wait_tasks_selection, request_resources};
 pub use mssql::{
     cdc_point_fits_source, change_feed_point_fits_source, database_properties_read, full_text_point_fits_source,
     instance_resource_read, table_memory_point_fits_source,

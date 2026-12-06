@@ -121,6 +121,17 @@ impl EngineFact {
         self.postgres_failure_point().map(|_| Condition::PostgresFailure)
     }
 
+    pub(crate) fn original_resource_condition(
+        &self,
+        source: crate::telemetry::DiagnosticSourceKind,
+        owner: &crate::EngineId,
+    ) -> Option<crate::telemetry::DiagnosticOriginalCondition> {
+        match self {
+            Self::Mssql(fact) => fact.original_resource_condition(source, owner),
+            Self::Mysql(_) | Self::Postgres(_) | Self::Yugabyte(_) | Self::Clickhouse(_) | Self::Sqlite(_) => None,
+        }
+    }
+
     fn admission_owner(&self) -> Option<crate::EngineId> {
         Some(self.engine())
     }
