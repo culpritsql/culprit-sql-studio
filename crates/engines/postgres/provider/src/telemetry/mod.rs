@@ -169,8 +169,14 @@ impl Recipe {
                 Ok((record.source.to_string(), TelemetryRecord::Operational(record)))
             }
             Self::Definitions => {
-                let definition =
-                    native::statements::definition(row, meta, source, budget.max_sql_bytes as usize, grammar)?;
+                let (identity, original) = native::statements::definition(row, meta)?;
+                let definition = QueryDefinition::from_family_statement(
+                    identity,
+                    original,
+                    source,
+                    budget.max_sql_bytes as usize,
+                    grammar,
+                )?;
                 let record = ObjectDefinitionRecord::new(
                     "pg_stat_statements".into(),
                     ObjectDefinitionFact::Statement(Box::new(definition)),
@@ -252,7 +258,7 @@ impl Recipe {
                 ))
             }
             Self::Replication => {
-                let row = native::replication::decode(row)?;
+                let row = culprit_core::facts::postgres::bind_replication_point(native::replication::decode(row)?);
                 Ok((row.source.clone(), TelemetryRecord::Replication(row)))
             }
             Self::Indexes => {
@@ -273,7 +279,13 @@ impl Recipe {
                 );
                 Ok((record.source.to_string(), TelemetryRecord::Operational(record)))
             }
-            Self::Settings => Ok(("pg_settings".into(), TelemetryRecord::Setting(native::settings::decode(row)?))),
+            Self::Settings => Ok((
+                "pg_settings".into(),
+                TelemetryRecord::Setting(SettingObservation::from_family_setting(
+                    native::settings::decode(row)?,
+                    None,
+                )?),
+            )),
             Self::Operational | Self::InstanceOperational => {
                 let selection = if matches!(self, Self::InstanceOperational) {
                     native::operational::Selection::Instance
@@ -563,7 +575,14 @@ impl<R: SnapshotIo> SnapshotReader for PostgresSnapshotReader<R> {
                         return Err(native::invalid());
                     };
                     let observed_at = native::text(row, "observed_at")?;
-                    native::statements::validate_guarded_definition(definition, &observed_at, meta, description)?;
+                    let from = match &description.observation {
+                        SourceObservation::PagedSnapshot { snapshot, .. } => Some(snapshot.observed_from.as_str()),
+                        _ => None,
+                    };
+                    native::statements::validate_guarded_definition(&definition.identity, &observed_at, meta, from)?;
+                    if definition.id != definition.identity.definition_id(description)? {
+                        return Err(native::invalid());
+                    }
                 }
                 _ => (),
             }

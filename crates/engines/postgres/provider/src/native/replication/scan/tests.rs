@@ -54,11 +54,11 @@ async fn denied_optional_calls_keep_the_real_receiver_and_unknown_values_with_th
     assert!(!io.calls[1].contains("pg_is_wal_replay_paused"));
     assert!(!io.calls[1].contains("pg_get_wal_replay_pause_state"));
     assert_eq!(acquired.replicas[0].state.as_deref(), Some("streaming"));
-    let ReplicationFact::Native(sample) = &acquired.snapshot.observations[0].fact else { panic!() };
+    let sample = &acquired.snapshot.observations[0].sample;
     assert_eq!(sample.measurements.properties["replay_pause_access"], "{\"requested\":false,\"state\":false}");
     assert!(!sample.measurements.properties.contains_key("replay_pause_requested"));
     assert!(!sample.measurements.properties.contains_key("replay_pause_state"));
-    assert!(acquired.snapshot.is_valid());
+    assert!(culprit_core::facts::postgres::bind_replication_read(acquired.snapshot.clone()).unwrap().is_valid());
 }
 fn reader(rows: Vec<Row>, visible: bool) -> Reader {
     Reader { replies: [Ok(vec![context(false, visible)]), Ok(rows)].into(), ..Default::default() }
@@ -75,17 +75,12 @@ async fn one_existing_acquisition_retains_raw_facts_source_counts_and_legacy_pro
     assert!(io.replies.is_empty());
     assert_eq!(acquired.replicas.len(), 2);
     assert_eq!(acquired.snapshot.observations.len(), 2);
-    assert!(matches!(
-        acquired.snapshot.context,
-        culprit_core::telemetry::ReplicationReadContext::Observation {
-            context: ObservationReadContext::Collector { .. }
-        }
-    ));
+    assert!(matches!(acquired.snapshot.context, ObservationReadContext::Collector { .. }));
     assert!(
         acquired.snapshot.context.native().is_none(),
         "drained acquisition does not create native member/epoch proof"
     );
-    assert!(acquired.snapshot.is_valid());
+    assert!(culprit_core::facts::postgres::bind_replication_read(acquired.snapshot.clone()).unwrap().is_valid());
     assert!(
         acquired
             .snapshot

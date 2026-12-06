@@ -6,9 +6,7 @@ use super::{
 };
 use crate::telemetry::{NativeCounterSet, NativeReplicationSample, ReadableSecondaryRecoveryAnswer};
 
-use culprit_postgres_knowledge::secondary_recovery::{
-    self as native, RecoveryFocus, RecoveryPointScope, RecoveryReplay, ReplayFacts,
-};
+use culprit_postgres_knowledge::secondary_recovery::{self as native, RecoveryFocus, RecoveryPointScope};
 pub use culprit_postgres_knowledge::secondary_recovery::{
     MAX_RECOVERY_PROCESSES, MAX_RECOVERY_RELATION_EDGES, PostgresRecoveryConflictKind, PostgresRecoveryProcess,
     PostgresRecoveryRelationEdge,
@@ -17,16 +15,6 @@ pub use culprit_postgres_knowledge::secondary_recovery::{
 pub type PostgresRecoveryEndpoint = native::PostgresRecoveryEndpoint<NativeCounterSet, NativeReplicationSample>;
 pub type PostgresReadableSecondaryRecoveryPoint =
     native::PostgresReadableSecondaryRecoveryPoint<ActivityRequestFocus, NativeCounterSet, NativeReplicationSample>;
-
-impl RecoveryReplay for NativeReplicationSample {
-    fn facts(&self) -> Option<ReplayFacts<'_>> {
-        self.is_valid().then_some(ReplayFacts {
-            identity: &self.measurements.identity,
-            properties: &self.measurements.properties,
-            scope: self.measurements.scope,
-        })
-    }
-}
 
 impl RecoveryFocus for ActivityRequestFocus {
     fn checked_recovery_bounds(

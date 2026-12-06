@@ -1,6 +1,7 @@
 use super::*;
-use culprit_core::engine_ids;
 use culprit_core::{DatabaseIdentity, MeasurementScope};
+use culprit_core::{engine_ids, telemetry::*};
+use culprit_model::workload::StatementTemporaryWork;
 use std::collections::BTreeSet;
 
 fn metadata(version: u32) -> Metadata {
@@ -343,7 +344,10 @@ fn builtin_statement_definition_decoder_keeps_its_source_id_for_partial_missing_
                     .map(|name| (name.into(), original.text(name)))
                     .chain([("query".into(), text.map(str::to_owned)), ("source_text_bytes".into(), bytes)]),
             );
-            let decoded = definition(&native, &metadata, &source, 1024, crate::fixture_owner().grammar()).unwrap();
+            let (id, original) = definition(&native, &metadata).unwrap();
+            let decoded =
+                QueryDefinition::from_family_statement(id, original, &source, 1024, crate::fixture_owner().grammar())
+                    .unwrap();
             assert_eq!(decoded.id, decoded.identity.definition_id(&source).unwrap());
             assert_eq!(decoded.identity.qualifiers["userid"], "10");
             assert_eq!(decoded.identity.qualifiers["stats_since"], "2020-01-01T12:00:00.000000000Z");
@@ -518,13 +522,28 @@ fn restricted_disabled_and_culprit_tagged_definitions_preserve_honest_origin_and
                 .map(|name| (name.into(), original.text(name)))
                 .chain([("query".into(), Some(raw.into())), ("source_text_bytes".into(), Some(raw.len().to_string()))]),
         );
-        let decoded = definition(&native, &meta, &source, 1024, crate::fixture_owner().grammar()).unwrap();
+        let (id, original) = definition(&native, &meta).unwrap();
+        let decoded =
+            QueryDefinition::from_family_statement(id, original, &source, 1024, crate::fixture_owner().grammar())
+                .unwrap();
         assert_eq!(decoded.origin, expected_origin, "{raw}");
         match expected_unavailable {
             Some(reason) => assert_eq!(decoded.sql, DefinitionPayload::Unavailable { reason }, "{raw}"),
             None => assert!(decoded.sql.is_available(), "{raw}"),
         }
-        assert!(validate_guarded_definition(&decoded, "2020-01-02T00:00:00.500Z", &meta, &source).is_ok());
-        assert!(validate_guarded_definition(&decoded, "2020-01-01T23:59:59Z", &meta, &source).is_err());
+        let SourceObservation::PagedSnapshot { snapshot: header, .. } = &source.observation else { panic!() };
+        assert!(
+            validate_guarded_definition(
+                &decoded.identity,
+                "2020-01-02T00:00:00.500Z",
+                &meta,
+                Some(&header.observed_from)
+            )
+            .is_ok()
+        );
+        assert!(
+            validate_guarded_definition(&decoded.identity, "2020-01-01T23:59:59Z", &meta, Some(&header.observed_from))
+                .is_err()
+        );
     }
 }

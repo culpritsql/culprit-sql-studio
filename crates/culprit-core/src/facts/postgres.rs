@@ -761,3 +761,41 @@ pub fn bind_plan(
 
 mod progress;
 pub use progress::project_postgres_progress;
+
+/// Attach the native settings originals to their completed or unqualified read.
+pub fn bind_settings_read(
+    read: culprit_postgres_knowledge::settings::cohort::PostgresSettingsRead<
+        culprit_postgres_knowledge::family::settings::SettingRow,
+    >,
+) -> crate::Result<crate::telemetry::PostgresSettingsRead> {
+    let observations = read
+        .observations
+        .into_iter()
+        .map(|row| crate::telemetry::SettingObservation::from_family_setting(row, None))
+        .collect::<crate::Result<_>>()?;
+    Ok(crate::telemetry::PostgresSettingsRead {
+        settings_context: read.settings_context,
+        observations,
+        population_complete: read.population_complete,
+        acquisition: read.acquisition,
+    })
+}
+
+pub fn bind_replication_point(
+    point: culprit_postgres_knowledge::replication::ReplicationPoint,
+) -> crate::telemetry::ReplicationObservation {
+    crate::telemetry::ReplicationObservation {
+        source: point.source,
+        fact: crate::telemetry::ReplicationFact::Native(Box::new(point.sample)),
+    }
+}
+pub fn bind_replication_read(
+    read: culprit_postgres_knowledge::replication::ReplicationRead,
+) -> crate::Result<crate::telemetry::ReplicationSnapshot> {
+    let snapshot = crate::telemetry::ReplicationSnapshot {
+        context: read.context.into(),
+        sources: read.sources,
+        observations: read.observations.into_iter().map(bind_replication_point).collect(),
+    };
+    snapshot.is_valid().then_some(snapshot).ok_or_else(|| culprit_protocol::CollectionStop::InvalidPage.error())
+}

@@ -1,6 +1,14 @@
 //! Native replication state and measurements; connection strings and credentials are never selected.
 use super::*;
-use culprit_core::{MeasurementScope, Replica, ReplicaCondition, ReplicaRole, telemetry::*};
+use culprit_model::{
+    MeasurementScope, NativeActivityIdentity, NativeIdentity,
+    measurement::CounterUnit,
+    native_counters::{CounterNature, MeasurementValue, NativeCounterSample, NativeCounterSet},
+    replication::NativeReplicationSample,
+    resources::{Replica, ReplicaCondition, ReplicaRole},
+    time::canonical_time,
+};
+use culprit_postgres_knowledge::replication::{ReplicationPoint, ReplicationRead};
 use serde_json::Value;
 use std::collections::BTreeMap;
 mod decode;

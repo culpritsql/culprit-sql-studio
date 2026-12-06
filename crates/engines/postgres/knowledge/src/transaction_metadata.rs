@@ -44,6 +44,21 @@ impl TransactionMetadataWait {
     }
 }
 
+pub fn native_wait_class(native: Option<&str>) -> Option<ActivityWaitClass> {
+    match native {
+        Some("LWLock: SubtransSLRU" | "LWLock: SubtransBuffer") => Some(ActivityWaitClass::SubtransactionMetadata),
+        Some(
+            "LWLock: MultiXactMemberSLRU"
+            | "LWLock: MultiXactMemberBuffer"
+            | "LWLock: MultiXactOffsetSLRU"
+            | "LWLock: MultiXactOffsetBuffer"
+            | "LWLock: MultiXactGen"
+            | "LWLock: MultiXactTruncation",
+        ) => Some(ActivityWaitClass::MultiTransactionMetadata),
+        _ => None,
+    }
+}
+
 pub const POSTGRES_TRANSACTION_METADATA_SOURCE: &str = "postgres-transaction-metadata";
 pub const MAX_TRANSACTION_METADATA_BACKENDS: usize = 32;
 

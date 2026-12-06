@@ -9,18 +9,8 @@ use culprit_postgres_knowledge::transaction_metadata::slru_names;
 pub(crate) fn classify(frame: &mut ActivityFrame) {
     for record in &mut frame.records {
         let Some(wait) = record.facts.as_mut().and_then(|actor| actor.wait.as_mut()) else { continue };
-        wait.class = match wait.native_type.as_deref() {
-            Some("LWLock: SubtransSLRU" | "LWLock: SubtransBuffer") => Some(ActivityWaitClass::SubtransactionMetadata),
-            Some(
-                "LWLock: MultiXactMemberSLRU"
-                | "LWLock: MultiXactMemberBuffer"
-                | "LWLock: MultiXactOffsetSLRU"
-                | "LWLock: MultiXactOffsetBuffer"
-                | "LWLock: MultiXactGen"
-                | "LWLock: MultiXactTruncation",
-            ) => Some(ActivityWaitClass::MultiTransactionMetadata),
-            _ => wait.class,
-        };
+        wait.class = culprit_postgres_knowledge::transaction_metadata::native_wait_class(wait.native_type.as_deref())
+            .or(wait.class);
     }
 }
 pub(crate) struct Reading {

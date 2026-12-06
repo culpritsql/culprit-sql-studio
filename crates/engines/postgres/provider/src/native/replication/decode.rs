@@ -1,7 +1,7 @@
 //! Retain source-native positions and clocks exactly; measurements never create a consumer or source owner.
 use super::*;
 
-pub(crate) fn decode(row: &Row) -> Result<ReplicationObservation> {
+pub(crate) fn decode(row: &Row) -> Result<ReplicationPoint> {
     let source = text(row, "native_source")?;
     let values: BTreeMap<String, Value> = serde_json::from_str(&text(row, "native_values")?).map_err(|_| invalid())?;
     validate_source(&source, &values)?;
@@ -134,7 +134,7 @@ pub(crate) fn decode(row: &Row) -> Result<ReplicationObservation> {
             unit,
             nature: CounterNature::Gauge,
             scope,
-            reset: culprit_core::ResetMarker::Unknown,
+            reset: culprit_model::ResetMarker::Unknown,
             native_object: source.clone(),
             native_name: name.into(),
             native_instance: None,
@@ -167,7 +167,7 @@ pub(crate) fn decode(row: &Row) -> Result<ReplicationObservation> {
     if !sample.is_valid() {
         return Err(invalid());
     }
-    Ok(ReplicationObservation { source, fact: ReplicationFact::Native(Box::new(sample)) })
+    Ok(ReplicationPoint { source, sample })
 }
 
 fn validate_source(source: &str, values: &BTreeMap<String, Value>) -> Result<()> {

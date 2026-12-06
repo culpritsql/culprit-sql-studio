@@ -205,3 +205,16 @@ pub fn owns_database_replication(engine: &culprit_model::EngineId) -> bool {
 
 mod trend;
 pub use trend::CHANNEL_TREND;
+
+/// Native sender, slot or recovery point returned by the selected statistics relation.
+#[derive(Clone, Debug)]
+pub struct ReplicationPoint {
+    pub source: String,
+    pub sample: culprit_model::replication::NativeReplicationSample,
+}
+#[derive(Clone, Debug)]
+pub struct ReplicationRead {
+    pub context: culprit_protocol::ObservationReadContext,
+    pub sources: Vec<culprit_model::StateSourceCoverage>,
+    pub observations: Vec<ReplicationPoint>,
+}

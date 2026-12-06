@@ -1,6 +1,6 @@
 //! Bind PostgreSQL settings observations to their held read and capture envelopes.
 use super::*;
-use culprit_core::telemetry::*;
+use culprit_postgres_knowledge::family::settings::SettingRow;
 use culprit_postgres_knowledge::settings::SELECTED;
 
 mod scan;
@@ -22,8 +22,8 @@ pub(crate) fn parameter(names: impl IntoIterator<Item = &'static str>) -> culpri
     culprit_pgwire_host::ArrayParameter::Text(names.into_iter().map(str::to_owned).collect())
 }
 
-pub(crate) fn decode(row: &Row) -> Result<SettingObservation> {
-    SettingObservation::from_family_setting(SELECTED.decode(row)?, None)
+pub(crate) fn decode(row: &Row) -> Result<SettingRow> {
+    SELECTED.decode(row)
 }
 
 #[cfg(test)]
@@ -55,10 +55,11 @@ mod tests {
             .into_iter()
             .map(|(key, value)| (key.into(), value.map(str::to_owned))),
         );
-        let observation = decode(&row).unwrap();
+        let original = decode(&row).unwrap();
+        let observation = culprit_core::telemetry::SettingObservation::from_family_setting(original, None).unwrap();
         assert_eq!(observation.scope, MeasurementScope::Session);
         assert_eq!(observation.unit.as_deref(), Some("kB"));
-        assert_eq!(observation.default_source, SettingDefaultSource::NativeValue);
+        assert_eq!(observation.default_source, culprit_core::telemetry::SettingDefaultSource::NativeValue);
         assert_eq!(observation.to_postgres_setting().unwrap().value, "4MB");
     }
 }
