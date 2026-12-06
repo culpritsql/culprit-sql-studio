@@ -1,10 +1,11 @@
-//! The existing reservation interpreter owns the native mechanism; this question adds original scope and gaps.
+//! Bind client-output-wait retention answers to the owner's pure interpreter.
 use crate::{
     MemoryParticipantMechanism, SourceOutcome,
     facts::{EngineFact, MssqlFact},
     telemetry::*,
 };
-use culprit_model::{Result, format, locate_error};
+use culprit_model::{Result, locate_error};
+use culprit_mssql::request_work::memory::output_retention::{self as owner, RetentionOutcome};
 
 pub fn explain(
     answer: &OutputGrantRetentionAnswer,
@@ -75,48 +76,40 @@ pub fn explain(
         }
     }
     let entry = subject_key.as_ref().and_then(|key| memory.entries.iter().find(|entry| &entry.observation_key == key));
-    let status = if entry
+    let (status, outcome) = if entry
         .is_some_and(|entry| entry.mechanism == Some(MemoryParticipantMechanism::ReservationDuringClientOutputWait))
     {
-        OutputGrantRetentionStatus::Observed
+        (OutputGrantRetentionStatus::Observed, RetentionOutcome::Observed)
     } else if entry.is_some() {
-        OutputGrantRetentionStatus::NotEstablished
+        (OutputGrantRetentionStatus::NotEstablished, RetentionOutcome::NotEstablished)
     } else {
-        OutputGrantRetentionStatus::ContextUnavailable
+        (OutputGrantRetentionStatus::ContextUnavailable, RetentionOutcome::ContextUnavailable)
     };
-    let (summary, investigation, verify) = if status == OutputGrantRetentionStatus::Observed {
+    let observed_words = if outcome == RetentionOutcome::Observed {
         let entry = entry.ok_or_else(|| locate_error!(invalid()))?;
-        (entry.explanation.clone(), entry.investigation.clone(), entry.verify.clone())
+        Some((entry.explanation.as_str(), entry.investigation.as_str(), entry.verify.as_str()))
     } else {
-        (
-            crate::t!("view.output_grant_retention.not_established"),
-            crate::t!("view.output_grant_retention.action"),
-            crate::t!("view.output_grant_retention.verify"),
-        )
+        None
     };
-    let mut limitations = memory.limitations.clone();
-    limitations.extend([
-        crate::t!("view.output_grant_retention.limit.cause"),
-        crate::t!("view.output_grant_retention.limit.points"),
-        crate::t!("view.output_grant_retention.limit.locks"),
-    ]);
-    if !read.read_complete {
-        limitations.push(crate::t!("view.output_grant_retention.limit.read"));
-    }
-    if status != OutputGrantRetentionStatus::Observed {
-        limitations.push(crate::t!("view.output_grant_retention.limit.absence"));
-    }
-    if let Some(value) = &answer.original_wait_ms {
-        limitations.push(crate::t!("view.output_grant_retention.original_wait", value = format::digits(value.clone())));
-    }
-    if let Some(value) = &answer.observed_output_wait_ms {
-        limitations.push(crate::t!("view.output_grant_retention.observed_wait", value = format::digits(value.clone())));
-    }
-    if answer.original_wait_ms.is_none() || answer.observed_output_wait_ms.is_none() {
-        limitations.push(crate::t!("view.output_grant_retention.limit.duration"));
-    }
-    Ok(OutputGrantRetentionReport { status, subject_key, memory, summary, investigation, verify, limitations })
+    let presentation = owner::render(
+        outcome,
+        observed_words,
+        memory.limitations.clone(),
+        read.read_complete,
+        answer.original_wait_ms.as_deref(),
+        answer.observed_output_wait_ms.as_deref(),
+    );
+    Ok(OutputGrantRetentionReport {
+        status,
+        subject_key,
+        memory,
+        summary: presentation.summary,
+        investigation: presentation.investigation,
+        verify: presentation.verify,
+        limitations: presentation.limitations,
+    })
 }
+
 fn invalid() -> crate::Error {
     CollectionStop::InvalidPage.error()
 }

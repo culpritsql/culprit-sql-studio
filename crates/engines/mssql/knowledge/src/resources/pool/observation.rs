@@ -82,6 +82,31 @@ pub enum MssqlPoolNativeScope {
     },
 }
 impl MssqlPoolNativeScope {
+    pub fn limitations(&self) -> Vec<String> {
+        let mut result = vec![culprit_model::t!("view.pool_operational.limit.scope")];
+        if let Self::Unavailable { reason } = self {
+            result.push(match reason {
+                MssqlPoolNativeLimitation::UnqualifiedTier => culprit_model::t!("view.pool_operational.limit.tier"),
+                MssqlPoolNativeLimitation::VisibilityUnavailable => {
+                    culprit_model::t!("view.pool_operational.limit.visibility")
+                }
+                MssqlPoolNativeLimitation::ProcessEpochUnavailable => {
+                    culprit_model::t!("view.pool_operational.limit.epoch")
+                }
+                MssqlPoolNativeLimitation::ComputeMemberUnavailable => {
+                    culprit_model::t!("view.pool_operational.limit.member")
+                }
+                MssqlPoolNativeLimitation::MemberRosterUnavailable => {
+                    culprit_model::t!("view.pool_operational.limit.roster")
+                }
+                MssqlPoolNativeLimitation::MemberRosterLimit => {
+                    culprit_model::t!("view.pool_operational.limit.roster_limit")
+                }
+            });
+        }
+        result
+    }
+
     pub fn is_valid_for(&self, anchor: &MssqlPoolCurrentPoint) -> bool {
         if !anchor.is_valid_for_operational() {
             return false;
