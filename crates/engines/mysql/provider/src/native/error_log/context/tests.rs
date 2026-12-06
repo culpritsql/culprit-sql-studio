@@ -1,6 +1,6 @@
 use super::*;
 use crate::{read::test_support::Read, rows::Rec};
-use culprit_model::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
+use culprit_model::{ErrorCode, NativeIdentity, SharedResourceIdentity, SharedResourceKind};
 use mysql_async::Value;
 
 pub(crate) const UUID: &str = "f54a461c-0001-4000-8000-000000000001";

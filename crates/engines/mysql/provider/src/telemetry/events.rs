@@ -69,12 +69,9 @@ impl NativeFrozenCapture for Reader {
         let status = native::text(&rows[0], "status")?;
         let mut records = vec![];
         if let Some(buffer) = crate::native_plan::deadlocks::latest_section(&status) {
-            let zones = self.io.read("SELECT @@system_time_zone AS system_zone", vec![], 1).await?;
-            let utc = zones
-                .first()
-                .map(|row| native::text(row, "system_zone"))
-                .transpose()?
-                .is_some_and(|zone| matches!(zone.as_str(), "UTC" | "GMT"));
+            let zones = self.io.read(culprit_mysql_knowledge::instance::SYSTEM_TIME_ZONE_SQL, vec![], 1).await?;
+            let utc =
+                zones.first().map(culprit_mysql_knowledge::instance::is_utc_system_zone).transpose()?.unwrap_or(false);
             // A local time in a repeated DST hour is ambiguous. Do not turn today's UTC offset into historical proof.
             if !utc {
                 return Err(CollectionStop::SourceUnavailable.error());

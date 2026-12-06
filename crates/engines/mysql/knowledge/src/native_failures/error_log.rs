@@ -1,11 +1,106 @@
 //! Native error-log records retain their source vocabulary; connection numbers never establish a query owner.
+use crate::reads::{Flavor, NativeEvidenceRow, row_integer, row_text};
 use chrono::{DateTime, Utc};
-use culprit_model::{Counter, Result, SharedResourceIdentity, plan::MAX_NATIVE_FAILURE_OBSERVATIONS};
+use culprit_model::{Counter, Error, ErrorCode, Result, SharedResourceIdentity, plan::MAX_NATIVE_FAILURE_OBSERVATIONS};
 use culprit_protocol::CollectionStop;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 const MAX_NATIVE_MESSAGE_BYTES: usize = 65_535;
+pub const MAX_ROWS: usize = 128;
+
+pub const CONTEXT_SQL: &str =
+    "SELECT @@GLOBAL.server_uuid AS server_uuid, @@GLOBAL.log_error_services AS log_error_services";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Availability {
+    Available,
+    UnsupportedProduct,
+    UnsupportedVersion,
+    InstrumentationDisabled,
+}
+
+pub fn availability(flavor: Flavor, version: &str, instrumentation: bool) -> Availability {
+    if flavor == Flavor::Mariadb {
+        Availability::UnsupportedProduct
+    } else if !culprit_model::version_at_least(version, [8, 0, 22]) {
+        Availability::UnsupportedVersion
+    } else if !instrumentation {
+        Availability::InstrumentationDisabled
+    } else {
+        Availability::Available
+    }
+}
+
+pub fn unavailable(support: Availability) -> Error {
+    let message = match support {
+        Availability::UnsupportedProduct => culprit_model::message!("provider.mysql.native_failures.mariadb"),
+        Availability::UnsupportedVersion => culprit_model::message!("provider.mysql.native_failures.version"),
+        Availability::InstrumentationDisabled => {
+            culprit_model::message!("provider.mysql.native_failures.instrumentation")
+        }
+        Availability::Available => return crate::invalid(),
+    };
+    Error::new(ErrorCode::Unsupported, message)
+}
+
+#[derive(Clone, Copy)]
+enum Field {
+    Logged,
+    Thread,
+    Priority,
+    ErrorCode,
+    Subsystem,
+}
+
+impl Field {
+    const ALL: [Self; 5] = [Self::Logged, Self::Thread, Self::Priority, Self::ErrorCode, Self::Subsystem];
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Logged => "logged_microseconds",
+            Self::Thread => "thread_id",
+            Self::Priority => "priority",
+            Self::ErrorCode => "error_code",
+            Self::Subsystem => "subsystem",
+        }
+    }
+
+    fn projection(self) -> String {
+        let native = match self {
+            // A TIMESTAMP column is read as its internal epoch directly, without an ambiguous local-time parse.
+            // https://dev.mysql.com/doc/refman/8.4/en/date-and-time-functions.html#function_unix-timestamp
+            Self::Logged => "CAST(UNIX_TIMESTAMP(LOGGED) * 1000000 AS UNSIGNED)",
+            Self::Thread => "THREAD_ID",
+            Self::Priority => "PRIO",
+            Self::ErrorCode => "ERROR_CODE",
+            Self::Subsystem => "SUBSYSTEM",
+        };
+        format!("{native} AS {}", self.name())
+    }
+}
+
+/// Bind row limit (`limit + 1`). Free-form `DATA` is deliberately omitted.
+pub fn query() -> String {
+    let fields = Field::ALL.map(Field::projection).join(", ");
+    format!("SELECT {fields} FROM performance_schema.error_log LIMIT ?")
+}
+
+pub fn decode(row: &impl NativeEvidenceRow, position: u32) -> Result<MysqlErrorLogObservation> {
+    let observation = MysqlErrorLogObservation {
+        position,
+        logged_at: MysqlErrorLogObservation::logged_at_from_microseconds(row_integer(row, Field::Logged.name())?)?,
+        thread_id: row.unsigned(Field::Thread.name())?.map(|value| value.to_string()),
+        priority: row_text(row, Field::Priority.name())?,
+        error_code: row.native_text(Field::ErrorCode.name())?,
+        subsystem: row.native_text(Field::Subsystem.name())?,
+        message: None,
+    };
+    if !observation.is_valid() {
+        return Err(crate::invalid());
+    }
+    Ok(observation)
+}
 
 /// The error-log buffer exposes connection identifiers, not Performance Schema thread identifiers.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]

@@ -1,6 +1,7 @@
 use super::{Availability, availability};
 use crate::{native, native::instance, read::QueryRead};
-use culprit_model::{Error, ErrorCode, Result};
+use culprit_model::Result;
+pub(crate) use culprit_mysql_knowledge::native_failures::error_log::unavailable;
 
 /// The route's verified native hosting instance. Process and session qualifiers remain private to this read;
 /// retained diagnostics can come from a previous run and cannot acquire the current process generation.
@@ -16,30 +17,14 @@ pub(crate) async fn read<R: QueryRead>(reader: &mut R) -> Result<(Context, Strin
     if support != Availability::Available {
         return Err(unavailable(support));
     }
-    let configuration = native::one(
-        reader,
-        "SELECT @@GLOBAL.server_uuid AS server_uuid, @@GLOBAL.log_error_services AS log_error_services",
-        vec![],
-    )
-    .await?;
+    let configuration =
+        native::one(reader, culprit_mysql_knowledge::native_failures::error_log::CONTEXT_SQL, vec![]).await?;
     let context = Context {
         instance: platform.identify(reader, &configuration).await?,
         // An empty current pipeline must not erase diagnostics retained from an earlier configuration.
         log_error_services: configuration.native_text("log_error_services")?.ok_or_else(native::invalid)?,
     };
     Ok((context, platform.observed_at))
-}
-
-pub(crate) fn unavailable(support: Availability) -> Error {
-    let message = match support {
-        Availability::UnsupportedProduct => culprit_model::message!("provider.mysql.native_failures.mariadb"),
-        Availability::UnsupportedVersion => culprit_model::message!("provider.mysql.native_failures.version"),
-        Availability::InstrumentationDisabled => {
-            culprit_model::message!("provider.mysql.native_failures.instrumentation")
-        }
-        Availability::Available => return native::invalid(),
-    };
-    Error::new(ErrorCode::Unsupported, message)
 }
 
 #[cfg(test)]

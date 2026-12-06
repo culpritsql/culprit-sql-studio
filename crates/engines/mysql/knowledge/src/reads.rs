@@ -567,6 +567,42 @@ pub const RECIPES: &[(MysqlDataset, &str, u32)] = &[
 
 /// Strict binary-driver fields keep an absent column distinct from native NULL.
 pub trait NativeEvidenceRow {
+    fn has_column(&self, field: &str) -> bool;
     fn unsigned(&self, field: &str) -> Result<Option<u64>>;
     fn native_text(&self, field: &str) -> Result<Option<String>>;
+}
+
+/// Forgiving row access for interactive and scan projections where servers vary in column formatting.
+pub trait ScanRow: NativeEvidenceRow {
+    fn text(&self, field: &str) -> Option<String>;
+    fn first_text(&self) -> Option<String>;
+    fn number(&self, field: &str) -> Option<f64>;
+    fn flag(&self, field: &str) -> bool;
+    fn string(&self, field: &str) -> String {
+        self.text(field).unwrap_or_default()
+    }
+}
+
+pub(crate) fn row_text(row: &impl NativeEvidenceRow, field: &str) -> Result<String> {
+    row.native_text(field)?.filter(|value| !value.is_empty()).ok_or_else(invalid)
+}
+
+pub(crate) fn row_integer(row: &impl NativeEvidenceRow, field: &str) -> Result<u64> {
+    row.unsigned(field)?.ok_or_else(invalid)
+}
+
+pub(crate) fn row_flag(row: &impl NativeEvidenceRow, field: &str) -> Result<bool> {
+    match row_integer(row, field)? {
+        0 => Ok(false),
+        1 => Ok(true),
+        _ => Err(invalid()),
+    }
+}
+
+pub(crate) fn row_enabled(row: &impl NativeEvidenceRow, field: &str) -> Result<bool> {
+    match row_text(row, field)?.as_str() {
+        "YES" => Ok(true),
+        "NO" => Ok(false),
+        _ => Err(invalid()),
+    }
 }
