@@ -11,6 +11,7 @@ use std::sync::Arc;
 
 mod backup_history;
 mod change_feed;
+mod history;
 use native_capture::Captured;
 
 struct OwnedCaptures {

@@ -1,6 +1,5 @@
 //! Native collection adapters over bounded statistics readers and stable parameterized queries.
 use culprit_mssql_knowledge::dataset::MssqlDataset;
-use culprit_mssql_knowledge::focused_recipe::MssqlFocusedRecipeKind;
 mod backup_history;
 mod blocking;
 mod cache_entry_memory;
@@ -267,6 +266,3 @@ use std::sync::Arc;
 
 #[cfg(test)]
 pub(crate) mod history_tests;
-
-#[cfg(test)]
-mod native_history;

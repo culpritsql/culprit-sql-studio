@@ -13,7 +13,7 @@ pub(crate) mod owned_control;
 mod owned_source;
 #[cfg(any(test, feature = "native-test-support"))]
 pub(crate) mod parameter_variants;
-#[cfg(test)]
+#[cfg(any(test, feature = "native-test-support"))]
 pub(crate) mod query_store_probes;
 #[cfg(any(test, feature = "native-test-support"))]
 pub(crate) mod recorded_runtime;

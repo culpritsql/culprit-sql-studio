@@ -79,7 +79,7 @@ MSSQL_EMPTY_CATALOG_TEST = ("indexes::native_tests::configuration_scale::"
                             "owned_index_and_heap_partition_projection_records_small_and_medium_catalog_work")
 MSSQL_DATABASE_COUNTER_TEST = ("telemetry::state::native_tests::"
                                "owned_selected_database_performance_counters_use_the_real_factory_and_sealed_original_outbox")
-MSSQL_QUERY_HISTORY_TEST = ("telemetry::native_history::"
+MSSQL_QUERY_HISTORY_TEST = ("registry::mssql::native_captures::history::"
                             "owned_boxed_history_keeps_native_acquisition_separate_from_data_identity_and_replays_canonically")
 MSSQL_SCALAR_GRANT_TEST = ("registry::mssql::relational_inputs::scalar_grant::"
                            "original_scalar_grant_queue_and_unchanged_work_survive_holder_release_and_retained_recovery")
@@ -110,7 +110,7 @@ OPTIONAL_NATIVE_MODULES = {
         "local_native_writer_plans_keep_targeted_writes_separate_from_readers_and_other_resources",
         "exact_original_scalar_metadata_is_observed_without_memory_collection",
         "exact_original_scalar_metadata_is_observed_between_memory_source_phases",
-        AG_WORKLOAD_TEST, MSSQL_EMPTY_CATALOG_TEST, MSSQL_DATABASE_COUNTER_TEST, MSSQL_QUERY_HISTORY_TEST, *MSSQL_FULL_TEXT_TESTS, MSSQL_SQL2016_TEST,
+        AG_WORKLOAD_TEST, MSSQL_EMPTY_CATALOG_TEST, MSSQL_DATABASE_COUNTER_TEST, *MSSQL_FULL_TEXT_TESTS, MSSQL_SQL2016_TEST,
     ),
 }
 POSTGRES_OUTPUT_CONSUMER_TEST = ("checks_synthesis::explanations::context_tests::native_output_blocking::"
@@ -588,7 +588,7 @@ SELECT 1;"""
         skips = [skip] if isinstance(skip, str) else list(skip or [])
         optional = OPTIONAL_NATIVE_MODULES.get(crate, ())
         if self.fixture.engine == "mssql" and crate == "culprit-workspace":
-            optional += (MSSQL_SCALAR_GRANT_TEST, MSSQL_REFUSED_CONNECTION)
+            optional += (MSSQL_SCALAR_GRANT_TEST, MSSQL_REFUSED_CONNECTION, MSSQL_QUERY_HISTORY_TEST)
         skips += [module for module in optional if module not in selection]
         run_tests(self.commands, crate, selection, self.test_environment() | (environment or {}),
                   library=library, skip=list(dict.fromkeys(skips)), test_features=test_features)
@@ -825,7 +825,7 @@ def selected_mssql_cases(selected_tests, allowed_cases):
 MSSQL_DEDICATED_CASES = {
     "mssql-empty-catalog": (EmptyCatalogDatabase, (("culprit-mssql-provider", MSSQL_EMPTY_CATALOG_TEST),)),
     "mssql-database-counters": (Database, (("culprit-mssql-provider", MSSQL_DATABASE_COUNTER_TEST),)),
-    "mssql-query-history": (EmptyCatalogDatabase, (("culprit-mssql-provider", MSSQL_QUERY_HISTORY_TEST),)),
+    "mssql-query-history": (EmptyCatalogDatabase, (("culprit-workspace", MSSQL_QUERY_HISTORY_TEST),)),
     "mssql-scalar-grant": (ScalarGrantDatabase, (("culprit-workspace", MSSQL_SCALAR_GRANT_TEST),)),
     "mssql-fulltext": (FullTextDatabase, tuple(("culprit-mssql-provider", case) for case in MSSQL_FULL_TEXT_TESTS)),
 }

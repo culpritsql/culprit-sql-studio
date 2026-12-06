@@ -111,7 +111,7 @@ struct ReadQuery {
 
 enum QueryDispatch {
     Monitoring,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "native-test-support"))]
     OwnedApplication,
 }
 impl ReadQuery {
@@ -125,7 +125,7 @@ impl ReadQuery {
     ) -> Self {
         let sql = match dispatch {
             QueryDispatch::Monitoring => crate::statement_origin::monitoring_batch(sql),
-            #[cfg(test)]
+            #[cfg(any(test, feature = "native-test-support"))]
             QueryDispatch::OwnedApplication => sql.into(),
         };
         Self { sql, parameters, row_limit, byte_limit, output, admission: None, profile: None }
@@ -332,7 +332,7 @@ impl ReadSession {
     ) -> std::result::Result<Vec<Rec>, ReadError> {
         self.query_with_dispatch(sql, parameters, row_limit, QueryDispatch::Monitoring).await
     }
-    #[cfg(test)]
+    #[cfg(any(test, feature = "native-test-support"))]
     pub(crate) async fn owned_application_probe(
         &mut self,
         probe: &crate::test_support::query_store_probes::OwnedApplicationProbe,

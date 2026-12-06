@@ -954,7 +954,7 @@ class MssqlNativePrerequisites(unittest.TestCase):
             database.test("culprit-mssql-provider", "native_tests::")
         skips = tests.call_args.kwargs["skip"]
         for name in [smoke.AG_WORKLOAD_TEST, smoke.MSSQL_EMPTY_CATALOG_TEST, smoke.MSSQL_DATABASE_COUNTER_TEST,
-                     smoke.MSSQL_QUERY_HISTORY_TEST, *smoke.MSSQL_FULL_TEXT_TESTS, smoke.MSSQL_SQL2016_TEST]:
+                     *smoke.MSSQL_FULL_TEXT_TESTS, smoke.MSSQL_SQL2016_TEST]:
             self.assertTrue(any(skip in name for skip in skips))
         for name in [
             "tables::native_tests::owned_full_text_catalog_keeps_no_index_and_denied_null_fields_without_losing_ordinary_tables",
@@ -1001,7 +1001,7 @@ class NativeSelection(unittest.TestCase):
         instance_control = "activity::native_tests::census::instance::"
         schema_queue_control = "activity::page_targets::native_tests::schema_queue::"
         dedicated = [smoke.AG_WORKLOAD_TEST, smoke.MSSQL_EMPTY_CATALOG_TEST, smoke.MSSQL_DATABASE_COUNTER_TEST,
-                     smoke.MSSQL_QUERY_HISTORY_TEST, *smoke.MSSQL_FULL_TEXT_TESTS, smoke.MSSQL_SQL2016_TEST]
+                     *smoke.MSSQL_FULL_TEXT_TESTS, smoke.MSSQL_SQL2016_TEST]
         for selection, expected in [
             ("native_tests::", [mars_control, instance_control, schema_queue_control, "telemetry::replication::native_tests::", "jobs::", strict_holder, strict_writer, cache_control, phase_control]),
             ("jobs::native_tests::", [mars_control, instance_control, schema_queue_control, "telemetry::replication::native_tests::", strict_holder, strict_writer, cache_control, phase_control]),
@@ -1222,15 +1222,19 @@ class NativeSelection(unittest.TestCase):
         database.test = Mock()
         history = smoke.MSSQL_QUERY_HISTORY_TEST
         self.assertNotIn("native_tests::", history)
-        self.assertEqual(smoke.MSSQL_DEDICATED_CASES["mssql-query-history"], (smoke.EmptyCatalogDatabase, (("culprit-mssql-provider", history),)))
+        self.assertEqual(smoke.MSSQL_DEDICATED_CASES["mssql-query-history"], (smoke.EmptyCatalogDatabase, (("culprit-workspace", history),)))
         database.verify()
         selections = [call.args for call in database.test.call_args_list]
         self.assertEqual(selections[0], ("culprit-workspace", "live_providers::live_registered_provider"))
         self.assertEqual(selections.count(("culprit-mssql-provider", "native_tests::")), 1)
-        self.assertEqual(selections.count(("culprit-mssql-provider", history)), 0)
+        self.assertEqual(selections.count(("culprit-workspace", history)), 0)
         database.test.reset_mock()
-        database.verify([("culprit-mssql-provider", history)])
-        database.test.assert_called_once_with("culprit-mssql-provider", history, library=True, skip=None)
+        database.verify([("culprit-workspace", history)])
+        database.test.assert_called_once_with("culprit-workspace", history, test_features=("mssql-native-tests",))
+        database.test_environment = Mock(return_value={})
+        with patch.object(smoke, "run_tests") as tests:
+            smoke.Database.test(database, "culprit-workspace", smoke.MSSQL_NATIVE_CAPTURES)
+        self.assertIn(history, tests.call_args.kwargs["skip"])
         database.test.reset_mock()
         database.verify([("culprit-mssql-provider", "native_tests::")])
         database.test.assert_called_once_with("culprit-mssql-provider", "native_tests::", library=True, skip=None)

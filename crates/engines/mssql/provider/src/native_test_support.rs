@@ -33,6 +33,7 @@ pub use crate::relational_inputs::native_tests::scalar::grant_archive::{
 
 pub use crate::test_support::OwnedSourceFixture;
 pub use crate::test_support::owned_case::{finish_case, require_active};
+pub use crate::test_support::query_store_probes::seed_closed_interval;
 pub use crate::test_support::{receipt_directory, save_cost_receipt};
 
 /// Admit the nonce-owned database and build an independent reader for the test's reserved loopback port.
