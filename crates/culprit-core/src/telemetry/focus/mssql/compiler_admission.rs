@@ -89,26 +89,13 @@ impl ActivityCompilationAdmissionFocusResult {
     }
 
     pub fn matches_observations<'a>(&self, rows: impl IntoIterator<Item = &'a crate::Observation>) -> bool {
-        let mut waiter = 0usize;
-        let mut gateways = BTreeSet::new();
+        let mut participants = crate::telemetry::CompilerAdmissionReferences::default();
         for row in rows {
             if !self.accepts_observation(row) {
                 return false;
             }
-            match &row.body {
-                crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
-                    crate::facts::MssqlFact::CompilerWaiter(_),
-                )) => waiter += 1,
-                crate::ObservationBody::CounterSet(counters) => {
-                    if !gateways.insert(&counters.identity) {
-                        return false;
-                    }
-                }
-                _ => return false,
-            }
+            participants.record(row);
         }
-        self.is_valid()
-            && waiter == usize::from(self.membership == CompilationAdmissionMembership::Observed)
-            && gateways.len() == self.gateways.len()
+        participants.matches_result(self)
     }
 }

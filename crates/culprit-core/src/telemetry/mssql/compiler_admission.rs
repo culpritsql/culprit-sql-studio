@@ -3,8 +3,8 @@ use super::{CollectionDescription, NativeReadContext, Result};
 use crate::Error;
 use crate::telemetry::valid_key;
 use crate::telemetry::{ActivityObservation, ActivityWaitClass, CompilationAdmissionMembership, SourceObservation};
-use culprit_model::NativeIdentity;
 use culprit_model::ObservationBounds;
+use culprit_mssql::request_work::compiler::CompilerParticipants;
 use culprit_protocol::CollectionStop;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -94,11 +94,7 @@ fn invalid() -> Error {
 pub(in crate::telemetry) mod tests;
 
 #[derive(Default)]
-pub struct CompilerAdmissionReferences {
-    gateways: BTreeSet<NativeIdentity>,
-    waiters: usize,
-    duplicate: bool,
-}
+pub struct CompilerAdmissionReferences(CompilerParticipants);
 impl CompilerAdmissionReferences {
     pub fn record(&mut self, row: &crate::Observation) {
         if row.source != crate::source_id::COMPILATION_GATEWAYS {
@@ -107,10 +103,8 @@ impl CompilerAdmissionReferences {
         match &row.body {
             crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
                 crate::facts::MssqlFact::CompilerWaiter(_),
-            )) => self.waiters += 1,
-            crate::ObservationBody::CounterSet(counters) => {
-                self.duplicate |= !self.gateways.insert(counters.identity.clone())
-            }
+            )) => self.0.record_waiter(),
+            crate::ObservationBody::CounterSet(counters) => self.0.record_gateway(&counters.identity),
             _ => (),
         }
     }
@@ -127,10 +121,14 @@ impl CompilerAdmissionReferences {
         else {
             return true;
         };
-        !self.duplicate
-            && result.is_valid()
-            && self.waiters == usize::from(result.membership == CompilationAdmissionMembership::Observed)
-            && self.gateways.len() == result.gateways.len()
-            && result.gateways.iter().all(|identity| self.gateways.contains(identity))
+        self.matches_result(result)
+    }
+
+    pub(in crate::telemetry) fn matches_result(
+        &self,
+        result: &crate::telemetry::ActivityCompilationAdmissionFocusResult,
+    ) -> bool {
+        result.is_valid()
+            && self.0.matches(result.membership == CompilationAdmissionMembership::Observed, &result.gateways)
     }
 }
