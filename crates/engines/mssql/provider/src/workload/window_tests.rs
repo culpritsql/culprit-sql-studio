@@ -11,8 +11,9 @@ use crate::{
 };
 use culprit_core::{
     SourceState, source_id,
-    telemetry::{CollectionStop, SourceShutdown, WaitCaptureState},
+    telemetry::{CollectionStop, SourceShutdown},
 };
+use culprit_protocol::wait_semantics::WaitCaptureState;
 
 #[tokio::test]
 async fn current_wait_mode_changes_retain_valid_runtime_and_only_qualify_wait_source_coverage() {

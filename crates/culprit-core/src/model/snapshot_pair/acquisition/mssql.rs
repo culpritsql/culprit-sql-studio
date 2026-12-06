@@ -1,5 +1,5 @@
 //! Bind SQL Server plans and statement companions at their retained query and variant positions.
-use super::{SnapshotNative, WorkloadNative, workload_rows};
+use super::super::{SnapshotNative, WorkloadNative, workload_rows};
 use crate::{QueryCostsNative, Result, facts::mssql::bind_plan};
 use culprit_model::workload::{self, QueryEvidence};
 use culprit_mssql::scan_workload;

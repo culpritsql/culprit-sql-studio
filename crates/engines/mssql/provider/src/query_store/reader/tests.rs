@@ -139,7 +139,7 @@ async fn vanished_native_membership_retires_the_window_but_current_mode_changes_
     assert_eq!(reader.verify_window().await.unwrap(), WindowVerification::WaitCaptureChanged);
     let window = reader.window(60).await.unwrap();
     assert!(window.retained && window.end.is_some() && window.hours == 1.0);
-    assert_eq!(window.capture, culprit_core::telemetry::WaitCaptureState::Disabled);
+    assert_eq!(window.capture, culprit_protocol::wait_semantics::WaitCaptureState::Disabled);
     assert!(reader.read_rows("SELECT /* culprit */ 1").await.unwrap().is_empty());
     assert_eq!(reader.queries(), 4, "current wait configuration does not retire a stable runtime population");
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
