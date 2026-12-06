@@ -3,11 +3,9 @@
 use crate::waits::category_info_in;
 use crate::{ActivityReport, SnapshotDraft as Snapshot, WaitsReport};
 use culprit_check_kit::Scan;
-// bridge(core-cut): removed by the Core re-export sweep
-pub use culprit_checks::views::waits::WaitBasis;
 #[cfg(test)]
 use culprit_checks::views::waits::mean_recorded_ms;
-use culprit_checks::views::waits::{WaitReading, WaitsInput};
+use culprit_checks::views::waits::{WaitBasis, WaitReading, WaitsInput};
 use culprit_model::waits::{WaitClass, WaitMechanism};
 #[cfg(test)]
 use culprit_model::{WaitScope, t};
