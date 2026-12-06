@@ -123,3 +123,44 @@ pub fn bind_operational_scan(database: &str, scan: OperationalScan) -> BoundOper
     }
     BoundOperationalScan { observations, suspect_pages: scan.suspect_pages, coverage }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::bind_operational_scan;
+    use crate::{
+        DatabaseIdentity, ObservationBody, SourceState, engine_ids,
+        facts::{EngineFact, MssqlFact},
+        telemetry::CollectionStop,
+    };
+    use culprit_model::Coverage;
+    use culprit_mssql::operations::storage::{FILE_CAPACITY, LOG_CAPACITY, OperationalScan, SettledOperation};
+    use culprit_protocol::ObservationReadContext;
+    use std::time::SystemTime;
+
+    #[test]
+    fn unconfirmed_operational_scan_preserves_incomplete_storage_read_and_unavailable_sources() {
+        let now = SystemTime::now();
+        let scan = OperationalScan {
+            target: DatabaseIdentity::server(engine_ids::MSSQL, "sample", "fixture.invalid", 1433, None).into(),
+            context: ObservationReadContext::collector(now, now),
+            read_complete: false,
+            reads: [&LOG_CAPACITY, &FILE_CAPACITY]
+                .into_iter()
+                .map(|source| SettledOperation { source, result: Err(CollectionStop::CancellationUnconfirmed.error()) })
+                .collect(),
+            suspect_pages: None,
+            coverage: Coverage::default(),
+        };
+        let bound = bind_operational_scan("sample", scan);
+        let [observation] = bound.observations.as_slice() else { panic!("expected one StorageRead observation") };
+        let ObservationBody::Engine(EngineFact::Mssql(MssqlFact::Storage(read))) = &observation.body else {
+            panic!("expected MssqlFact::Storage")
+        };
+        assert!(read.observations.is_empty());
+        assert!(!read.read_complete);
+        assert!(!read.sources.is_empty());
+        assert!(read.sources.iter().all(|source| {
+            source.state == SourceState::Unavailable && source.stopped == Some(CollectionStop::CancellationUnconfirmed)
+        }));
+    }
+}
