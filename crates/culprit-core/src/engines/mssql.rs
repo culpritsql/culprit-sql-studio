@@ -135,6 +135,7 @@ pub(crate) static ANALYSIS_POLICY: culprit_check_kit::engine_policy::EngineAnaly
         id: &portable::ID,
         plan: &PLAN_ANALYSIS_POLICY,
         brief_rules: &portable::BRIEF_RULES,
+        non_config_settings: &["query_store_options.current_storage_size_mb"],
     };
 
 impl NativeEngineSpec for Mssql {
