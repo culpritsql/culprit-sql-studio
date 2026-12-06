@@ -544,7 +544,7 @@ fn scoped_signal_label(key: &str, scope: SignalScope) -> Option<culprit_model::i
     })
 }
 
-fn wait_not_per_statement(_: ServerPolicyInput<'_>, _: &str) -> String {
+fn wait_not_per_statement(_: ServerPolicyInput<'_>, _: culprit_model::WaitClass) -> String {
     t!("core.engines.mssql.wait_not_per_statement")
 }
 

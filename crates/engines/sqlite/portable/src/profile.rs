@@ -464,7 +464,7 @@ fn lock_history(_server: ServerPolicyInput<'_>) -> LockHistory {
     }
 }
 
-fn wait_not_per_statement(_server: ServerPolicyInput<'_>, _category: &str) -> String {
+fn wait_not_per_statement(_server: ServerPolicyInput<'_>, _category: culprit_model::WaitClass) -> String {
     t!("core.engines.sqlite.wait_not_per_statement")
 }
 

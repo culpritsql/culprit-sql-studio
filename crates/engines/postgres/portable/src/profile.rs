@@ -533,9 +533,9 @@ fn lock_history(_: ServerPolicyInput<'_>) -> LockHistory {
     LockHistory { capture: LockCapture::LogLockWaits, label: key!("support.lock_holder.log.postgres") }
 }
 
-fn wait_not_per_statement(_: ServerPolicyInput<'_>, category: &str) -> String {
+fn wait_not_per_statement(_: ServerPolicyInput<'_>, category: culprit_model::WaitClass) -> String {
     match category {
-        "io" => t!("core.engines.postgres.wait_not_per_statement.io"),
+        culprit_model::WaitClass::Io => t!("core.engines.postgres.wait_not_per_statement.io"),
         _ => t!("core.engines.postgres.wait_not_per_statement.other", now = t!("core.dashboard.tile.now")),
     }
 }

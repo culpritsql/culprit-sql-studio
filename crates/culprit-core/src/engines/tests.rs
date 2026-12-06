@@ -441,8 +441,16 @@ fn words(owner: crate::ResolvedEngine) -> Vec<String> {
             let d = spec.database_setting(policy, name, value);
             line(&format!("database_setting.{i}.{name}"), format!("{:?}", d.map(|d| (d.how, d.sql))));
         }
-        for category in ["io", "lock", "cpu", "memory"] {
-            line(&format!("wait_not_per_statement.{i}.{category}"), spec.wait_not_per_statement(policy, category));
+        for category in [
+            crate::waits::WaitClass::Io,
+            crate::waits::WaitClass::Lock,
+            crate::waits::WaitClass::Cpu,
+            crate::waits::WaitClass::Memory,
+        ] {
+            line(
+                &format!("wait_not_per_statement.{i}.{}", category.key()),
+                spec.wait_not_per_statement(policy, category),
+            );
         }
         for workload in [true, false] {
             line(

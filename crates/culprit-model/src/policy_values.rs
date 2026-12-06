@@ -17,6 +17,124 @@ pub enum WaitScope {
     Statements,
 }
 
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[serde(rename_all = "kebab-case")]
+#[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub enum WaitClass {
+    Cpu,
+    Workers,
+    Rpc,
+    Storage,
+    Io,
+    Rows,
+    Lock,
+    Latch,
+    Log,
+    LogGovernance,
+    Network,
+    Parallelism,
+    Memory,
+    Compilation,
+    Other,
+}
+
+impl WaitClass {
+    pub const ALL: &[Self] = &[
+        Self::Cpu,
+        Self::Workers,
+        Self::Rpc,
+        Self::Storage,
+        Self::Io,
+        Self::Rows,
+        Self::Lock,
+        Self::Latch,
+        Self::Log,
+        Self::LogGovernance,
+        Self::Network,
+        Self::Parallelism,
+        Self::Memory,
+        Self::Compilation,
+        Self::Other,
+    ];
+
+    pub fn from_recorded_category(label: &str) -> Option<Self> {
+        Self::ALL
+            .iter()
+            .copied()
+            .find(|class| class.category().eq_ignore_ascii_case(label) || class.key().eq_ignore_ascii_case(label))
+    }
+
+    /// Known analytical classes, without treating an unrecognized native label as a proven `Other` measurement.
+    pub fn from_label(label: &str) -> Option<Self> {
+        let class = match label.to_ascii_lowercase().as_str() {
+            "cpu" | "running" => Self::Cpu,
+            "workers" | "worker thread" => Self::Workers,
+            "rpc" => Self::Rpc,
+            "storage" => Self::Storage,
+            "io" | "buffer io" | "other disk io" | "disk" => Self::Io,
+            "rows" | "table io" => Self::Rows,
+            "lock" => Self::Lock,
+            "latch" | "buffer latch" | "lwlock" | "bufferpin" => Self::Latch,
+            "log" | "tran log io" | "wal" => Self::Log,
+            "log-governance" | "log governance" | "log rate governor" => Self::LogGovernance,
+            "network" | "network io" | "client" => Self::Network,
+            "parallelism" => Self::Parallelism,
+            "memory" => Self::Memory,
+            "compilation" => Self::Compilation,
+            "other" => Self::Other,
+            _ => return None,
+        };
+        Some(class)
+    }
+
+    /// Fold an engine category name into the shared wait classes, defaulting unrecognized labels to `Other`.
+    pub fn classify(label: &str) -> Self {
+        Self::from_label(label).unwrap_or(Self::Other)
+    }
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Cpu => "cpu",
+            Self::Workers => "workers",
+            Self::Rpc => "rpc",
+            Self::Storage => "storage",
+            Self::Io => "io",
+            Self::Rows => "rows",
+            Self::Lock => "lock",
+            Self::Latch => "latch",
+            Self::Log => "log",
+            Self::LogGovernance => "log-governance",
+            Self::Network => "network",
+            Self::Parallelism => "parallelism",
+            Self::Memory => "memory",
+            Self::Compilation => "compilation",
+            Self::Other => "other",
+        }
+    }
+
+    /// Stable machine categories consumed by the existing pure analysis; native names remain separate facts.
+    pub fn category(self) -> &'static str {
+        match self {
+            Self::Cpu => "CPU",
+            Self::Workers => "Workers",
+            Self::Rpc => "RPC",
+            Self::Storage => "Storage",
+            Self::Io => "IO",
+            Self::Rows => "Rows",
+            Self::Lock => "Lock",
+            Self::Latch => "Latch",
+            Self::Log => "Log",
+            Self::LogGovernance => "Log Governance",
+            Self::Network => "Network",
+            Self::Parallelism => "Parallelism",
+            Self::Memory => "Memory",
+            Self::Compilation => "Compilation",
+            Self::Other => "Other",
+        }
+    }
+}
+
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[derive(crate::EngineOwners)]

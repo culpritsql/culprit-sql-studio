@@ -4,7 +4,7 @@
 
 pub(crate) use crate::analysis::support::{app_queries_in, parse_epoch_seconds};
 #[cfg(test)]
-pub(crate) use crate::waits::category_key;
+pub(crate) use crate::waits::WaitClass;
 pub(crate) use crate::{EngineAccess, Finding, Pressure, SignalStatus, SignalUnit, SnapshotDraft as Snapshot};
 #[cfg(test)]
 pub(crate) use culprit_model::finding::Confidence;

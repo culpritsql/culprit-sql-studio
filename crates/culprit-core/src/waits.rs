@@ -62,7 +62,7 @@ impl WaitSample {
         self.categories.iter().map(move |category| {
             let duration_ms = category.measured_wait_ms();
             WaitSampleCategory {
-                label: category_info_in(category_key(&category.category), profile).0,
+                label: category_info_in(WaitClass::classify(&category.category), profile).0,
                 duration_ms,
                 share: duration_ms.map(|duration| if self.total_ms > 0.0 { duration / self.total_ms } else { 0.0 }),
                 top_wait: category.wait_type.as_deref(),
@@ -137,88 +137,76 @@ impl std::ops::DerefMut for Pressure {
     }
 }
 
-pub fn category_info_in(key: &str, profile: &crate::Profile) -> (String, String) {
+pub fn category_info_in(class: WaitClass, profile: &crate::Profile) -> (String, String) {
     let name = profile.label();
-    let (label, meaning) = match key {
-        "rpc" => (t!("core.waits.category.rpc.label"), t!("core.waits.category.rpc.meaning")),
-        "storage" => (t!("core.waits.category.storage.label"), t!("core.waits.category.storage.meaning")),
-        "cpu" => (t!("core.waits.category.cpu.label"), t!("core.waits.category.cpu.meaning")),
-        "workers" => (t!("core.waits.category.workers.label"), t!("core.waits.category.workers.meaning")),
-        "io" => (t!("core.waits.category.io.label"), t!("core.waits.category.io.meaning")),
-        "rows" => (t!("core.waits.category.rows.label"), t!("core.waits.category.rows.meaning")),
-        "lock" => (t!("core.waits.category.lock.label"), t!("core.waits.category.lock.meaning")),
-        "latch" => (t!("core.waits.category.latch.label"), t!("core.waits.category.latch.meaning")),
-        "log" => (t!("core.waits.category.log.label"), profile.wait_log_category_meaning()),
-        "log-governance" => {
+    let (label, meaning) = match class {
+        WaitClass::Rpc => (t!("core.waits.category.rpc.label"), t!("core.waits.category.rpc.meaning")),
+        WaitClass::Storage => (t!("core.waits.category.storage.label"), t!("core.waits.category.storage.meaning")),
+        WaitClass::Cpu => (t!("core.waits.category.cpu.label"), t!("core.waits.category.cpu.meaning")),
+        WaitClass::Workers => (t!("core.waits.category.workers.label"), t!("core.waits.category.workers.meaning")),
+        WaitClass::Io => (t!("core.waits.category.io.label"), t!("core.waits.category.io.meaning")),
+        WaitClass::Rows => (t!("core.waits.category.rows.label"), t!("core.waits.category.rows.meaning")),
+        WaitClass::Lock => (t!("core.waits.category.lock.label"), t!("core.waits.category.lock.meaning")),
+        WaitClass::Latch => (t!("core.waits.category.latch.label"), t!("core.waits.category.latch.meaning")),
+        WaitClass::Log => (t!("core.waits.category.log.label"), profile.wait_log_category_meaning()),
+        WaitClass::LogGovernance => {
             (t!("core.waits.category.log_governance.label"), t!("core.waits.category.log_governance.meaning"))
         }
-        "network" => {
+        WaitClass::Network => {
             (t!("core.waits.category.network.label"), t!("core.waits.category.network.meaning", engine = name))
         }
-        "parallelism" => (t!("core.waits.category.parallelism.label"), t!("core.waits.category.parallelism.meaning")),
-        "memory" => (t!("core.waits.category.memory.label"), t!("core.waits.category.memory.meaning")),
-        "compilation" => (t!("core.waits.category.compilation.label"), t!("core.waits.category.compilation.meaning")),
-        _ => (t!("core.waits.category.other.label"), t!("core.waits.category.other.meaning", engine = name)),
+        WaitClass::Parallelism => {
+            (t!("core.waits.category.parallelism.label"), t!("core.waits.category.parallelism.meaning"))
+        }
+        WaitClass::Memory => (t!("core.waits.category.memory.label"), t!("core.waits.category.memory.meaning")),
+        WaitClass::Compilation => {
+            (t!("core.waits.category.compilation.label"), t!("core.waits.category.compilation.meaning"))
+        }
+        WaitClass::Other => {
+            (t!("core.waits.category.other.label"), t!("core.waits.category.other.meaning", engine = name))
+        }
     };
     let meaning = profile.unavailable_wait_categories().map(|reason| crate::i18n::t(reason, &[])).unwrap_or(meaning);
     (label, meaning)
 }
 
-pub fn category_gist_in(key: &str, profile: &crate::Profile) -> String {
+pub fn category_gist_in(class: WaitClass, profile: &crate::Profile) -> String {
     if let Some(reason) = profile.unavailable_wait_categories() {
         return crate::i18n::t(reason, &[]);
     }
-    match key {
-        "rpc" => t!("core.waits.category.rpc.gist"),
-        "storage" => t!("core.waits.category.storage.gist"),
-        "cpu" => t!("core.waits.category.cpu.gist"),
-        "workers" => t!("core.waits.category.workers.gist"),
-        "io" => t!("core.waits.category.io.gist"),
-        "rows" => t!("core.waits.category.rows.gist"),
-        "lock" => t!("core.waits.category.lock.gist"),
-        "latch" => t!("core.waits.category.latch.gist"),
-        "log" => profile.wait_log_category_gist(),
-        "log-governance" => t!("core.waits.category.log_governance.gist"),
-        "network" => t!("core.waits.category.network.gist", engine = profile.label()),
-        "parallelism" => t!("core.waits.category.parallelism.gist"),
-        "memory" => t!("core.waits.category.memory.gist"),
-        "compilation" => t!("core.waits.category.compilation.gist"),
+    match class {
+        WaitClass::Rpc => t!("core.waits.category.rpc.gist"),
+        WaitClass::Storage => t!("core.waits.category.storage.gist"),
+        WaitClass::Cpu => t!("core.waits.category.cpu.gist"),
+        WaitClass::Workers => t!("core.waits.category.workers.gist"),
+        WaitClass::Io => t!("core.waits.category.io.gist"),
+        WaitClass::Rows => t!("core.waits.category.rows.gist"),
+        WaitClass::Lock => t!("core.waits.category.lock.gist"),
+        WaitClass::Latch => t!("core.waits.category.latch.gist"),
+        WaitClass::Log => profile.wait_log_category_gist(),
+        WaitClass::LogGovernance => t!("core.waits.category.log_governance.gist"),
+        WaitClass::Network => t!("core.waits.category.network.gist", engine = profile.label()),
+        WaitClass::Parallelism => t!("core.waits.category.parallelism.gist"),
+        WaitClass::Memory => t!("core.waits.category.memory.gist"),
+        WaitClass::Compilation => t!("core.waits.category.compilation.gist"),
         // Its meaning is one sentence already.
-        _ => category_info_in(key, profile).1,
+        WaitClass::Other => category_info_in(class, profile).1,
     }
 }
 
-/// Fold an engine category name into the shared keys.
-pub fn category_key(category: &str) -> &'static str {
-    known_category_key(category).unwrap_or("other")
+/// Fold an engine category name into the shared wait classes.
+pub fn category_class(category: &str) -> WaitClass {
+    WaitClass::classify(category)
 }
 
-/// Known analytical names, without treating an unrecognized native label as a proven Other measurement.
-pub fn known_category_key(category: &str) -> Option<&'static str> {
-    let class = match category.to_ascii_lowercase().as_str() {
-        "cpu" | "running" => WaitClass::Cpu,
-        "workers" | "worker thread" => WaitClass::Workers,
-        "rpc" => WaitClass::Rpc,
-        "storage" => WaitClass::Storage,
-        "io" | "buffer io" | "other disk io" | "disk" => WaitClass::Io,
-        "rows" | "table io" => WaitClass::Rows,
-        "lock" => WaitClass::Lock,
-        "latch" | "buffer latch" | "lwlock" | "bufferpin" => WaitClass::Latch,
-        "log" | "tran log io" | "wal" => WaitClass::Log,
-        "log-governance" | "log governance" | "log rate governor" => WaitClass::LogGovernance,
-        "network" | "network io" | "client" => WaitClass::Network,
-        "parallelism" => WaitClass::Parallelism,
-        "memory" => WaitClass::Memory,
-        "compilation" => WaitClass::Compilation,
-        "other" => WaitClass::Other,
-        _ => return None,
-    };
-    Some(class.key())
+/// Known analytical wait classes, without treating an unrecognized native label as a proven Other measurement.
+pub fn known_category_class(category: &str) -> Option<WaitClass> {
+    WaitClass::from_label(category)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{QueryWaitCoverage, Signal, SignalScope, SignalStatus, SignalUnit, WaitClass, WaitStat, category_key};
+    use super::{QueryWaitCoverage, Signal, SignalScope, SignalStatus, SignalUnit, WaitClass, WaitStat};
 
     fn query_with_waits() -> crate::QueryStat {
         serde_json::from_value(serde_json::json!({
@@ -366,27 +354,28 @@ mod tests {
         let mut out = Vec::new();
         for fixture_owner in roster.engines() {
             let engine = fixture_owner.id();
-            for key in [
-                "rpc",
-                "storage",
-                "cpu",
-                "workers",
-                "io",
-                "rows",
-                "lock",
-                "latch",
-                "log",
-                "network",
-                "parallelism",
-                "memory",
-                "compilation",
-                "other",
+            for class in [
+                WaitClass::Rpc,
+                WaitClass::Storage,
+                WaitClass::Cpu,
+                WaitClass::Workers,
+                WaitClass::Io,
+                WaitClass::Rows,
+                WaitClass::Lock,
+                WaitClass::Latch,
+                WaitClass::Log,
+                WaitClass::Network,
+                WaitClass::Parallelism,
+                WaitClass::Memory,
+                WaitClass::Compilation,
+                WaitClass::Other,
             ] {
-                let (label, meaning) = crate::waits::category_info_in(key, fixture_owner.spec());
+                let (label, meaning) = crate::waits::category_info_in(class, fixture_owner.spec());
+                let key = class.key();
                 out.push(format!("{engine:?} {key}: {label} | {meaning}"));
                 // Its gist is the meaning's first sentence, word for word as a tile has always said it.
                 let first = meaning.find(". ").map_or(meaning.as_str(), |end| &meaning[..=end]);
-                assert_eq!(crate::waits::category_gist_in(key, fixture_owner.spec()), first, "{engine:?} {key}");
+                assert_eq!(crate::waits::category_gist_in(class, fixture_owner.spec()), first, "{engine:?} {key}");
             }
         }
         let got = out.join("\n");
@@ -482,16 +471,16 @@ EngineId("clickhouse") other: Everything else | ClickHouse reports query duratio
     #[test]
     fn engine_categories_share_keys() {
         let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::POSTGRES]).unwrap();
-        assert_eq!(category_key("Network"), "network");
-        assert_eq!(category_key("Tran Log IO"), "log");
-        assert_eq!(category_key("Log Rate Governor"), "log-governance");
-        assert_eq!(category_key("Log Governance"), "log-governance");
-        assert_eq!(category_key("LWLock"), "latch");
-        assert_eq!(category_key("Table IO"), "rows");
-        assert_eq!(category_key("Idle"), "other");
+        assert_eq!(WaitClass::classify("Network"), WaitClass::Network);
+        assert_eq!(WaitClass::classify("Tran Log IO"), WaitClass::Log);
+        assert_eq!(WaitClass::classify("Log Rate Governor"), WaitClass::LogGovernance);
+        assert_eq!(WaitClass::classify("Log Governance"), WaitClass::LogGovernance);
+        assert_eq!(WaitClass::classify("LWLock"), WaitClass::Latch);
+        assert_eq!(WaitClass::classify("Table IO"), WaitClass::Rows);
+        assert_eq!(WaitClass::classify("Idle"), WaitClass::Other);
         assert_eq!(
             crate::waits::category_info_in(
-                "network",
+                WaitClass::Network,
                 crate::test_support::engine(&roster, &crate::engine_ids::POSTGRES).spec()
             )
             .0,

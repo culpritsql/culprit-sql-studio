@@ -295,8 +295,7 @@ mod telemetry_model {
 
     impl culprit_model::waits::RecordedWait for WaitStat {
         fn class(&self) -> Option<crate::telemetry::WaitClass> {
-            crate::waits::known_category_key(&self.category)
-                .and_then(|key| crate::telemetry::WaitClass::ALL.iter().copied().find(|class| class.key() == key))
+            crate::telemetry::WaitClass::from_label(&self.category)
         }
 
         fn duration_ms(&self) -> Option<f64> {

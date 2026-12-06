@@ -4,7 +4,7 @@ use super::{
     Capability, ItemKind, Profile, Tile, TileItem, TileKey, TileMetric, TileStatus, WaitScope, family_in, format,
     is_off, missing_reason, setting, t,
 };
-use crate::SnapshotDraft as Snapshot;
+use crate::{SnapshotDraft as Snapshot, waits::WaitClass};
 
 /// Waiting of `ms` is a real amount over the stretch the report covers: about a minute a day, over at least an hour of
 /// it. A sample taken just now needs a second of waiting in it.
@@ -58,7 +58,7 @@ pub(super) fn waits(s: &Snapshot, owner: crate::ResolvedEngine, profile: &Profil
             .iter()
             .take(6)
             .map(|c| {
-                let mut item = TileItem::new(ItemKind::Wait, c.key.clone(), c.label.clone());
+                let mut item = TileItem::new(ItemKind::Wait, c.key.key(), c.label.clone());
                 item.share = Some(c.share);
                 item.value = Some(t!("view.dashboard.waits.of_sample_weight", share = format::percent(c.share)));
                 item
@@ -69,7 +69,7 @@ pub(super) fn waits(s: &Snapshot, owner: crate::ResolvedEngine, profile: &Profil
     let report = report.filter(|r| !r.categories.is_empty());
     let Some(r) = report else { return waits_missing(s, owner, profile) };
     let top = &r.categories[0];
-    let named = r.categories.iter().find(|c| c.key != "other");
+    let named = r.categories.iter().find(|c| c.key != WaitClass::Other);
     // The slow log's native lock timer is a recorded total, not a measured portion of query elapsed time.
     if r.scope == WaitScope::Statements
         && s.workload.as_ref().and_then(|workload| workload.kind()) == Some(crate::WorkloadKind::SlowLog)
@@ -93,7 +93,7 @@ pub(super) fn waits(s: &Snapshot, owner: crate::ResolvedEngine, profile: &Profil
             .iter()
             .take(6)
             .map(|c| {
-                let mut item = TileItem::new(ItemKind::Wait, c.key.clone(), c.label.clone());
+                let mut item = TileItem::new(ItemKind::Wait, c.key.key(), c.label.clone());
                 item.value = Some(format::duration(c.wait_ms));
                 item.query_id = c.queries.first().map(|q| q.id.clone());
                 item
@@ -101,7 +101,7 @@ pub(super) fn waits(s: &Snapshot, owner: crate::ResolvedEngine, profile: &Profil
             .collect();
         return tile;
     }
-    let takeaway = if top.key == "other" {
+    let takeaway = if top.key == WaitClass::Other {
         // "Everything else" leading says nothing; say what is known and how much isn't.
         match named {
             Some(c) => t!(
@@ -117,18 +117,22 @@ pub(super) fn waits(s: &Snapshot, owner: crate::ResolvedEngine, profile: &Profil
         match r.categories.get(1).filter(|c| c.share >= 0.05) {
             Some(next) => t!(
                 "view.dashboard.waits.most_then",
-                top = in_sentence(&top.key),
+                top = in_sentence(top.key),
                 top_share = format::percent(top.share),
-                next = in_sentence(&next.key),
+                next = in_sentence(next.key),
                 next_share = format::percent(next.share)
             ),
             None => {
-                t!("view.dashboard.waits.most", top = in_sentence(&top.key), top_share = format::percent(top.share))
+                t!("view.dashboard.waits.most", top = in_sentence(top.key), top_share = format::percent(top.share))
             }
         }
     };
-    let contended: f64 =
-        r.categories.iter().filter(|c| matches!(c.key.as_str(), "lock" | "latch" | "memory")).map(|c| c.share).sum();
+    let contended: f64 = r
+        .categories
+        .iter()
+        .filter(|c| matches!(c.key, WaitClass::Lock | WaitClass::Latch | WaitClass::Memory))
+        .map(|c| c.share)
+        .sum();
     // Contention worth watching is a real amount of it, and this database's: totals since startup are the whole
     // server's (every database on it), except on Azure SQL Database where the server is the database.
     let shared = r.scope == WaitScope::SinceStartup
@@ -137,13 +141,13 @@ pub(super) fn waits(s: &Snapshot, owner: crate::ResolvedEngine, profile: &Profil
     let watch = contended >= 0.25 && !shared && r.total_ms.is_some_and(|ms| material(s, r.scope, contended * ms));
     let status = if watch { TileStatus::Watch } else { TileStatus::Info };
     let mut tile = Tile::new(TileKey::Waits, status, takeaway);
-    let lead = if top.key == "other" { named.unwrap_or(top) } else { top };
+    let lead = if top.key == WaitClass::Other { named.unwrap_or(top) } else { top };
     // Totals since startup cover a different stretch than database time: say which, rather than set them side by side.
     let since_start = r.scope == WaitScope::SinceStartup;
     tile.detail = if since_start {
         Some(format!("{}.", r.source.trim_end_matches('.')))
     } else {
-        lead.detail.clone().or_else(|| Some(crate::waits::category_gist_in(&lead.key, profile)))
+        lead.detail.clone().or_else(|| Some(crate::waits::category_gist_in(lead.key, profile)))
     };
     let label = if since_start {
         t!("view.dashboard.waits.metric.since_start")
@@ -161,7 +165,7 @@ pub(super) fn waits(s: &Snapshot, owner: crate::ResolvedEngine, profile: &Profil
         .iter()
         .take(6)
         .map(|c| {
-            let mut item = TileItem::new(ItemKind::Wait, c.key.clone(), c.label.clone());
+            let mut item = TileItem::new(ItemKind::Wait, c.key.key(), c.label.clone());
             item.value = Some(format::percent(c.share));
             item.share = Some(c.share);
             item.query_id = c.queries.first().map(|q| q.id.clone());
@@ -171,25 +175,25 @@ pub(super) fn waits(s: &Snapshot, owner: crate::ResolvedEngine, profile: &Profil
     tile
 }
 
-/// A kind of waiting (its key, `culprit_core::waits::category_key`) as a sentence names it after its first word: "Most
-/// time goes to disk reads". Its own message, never its label lowercased: a language that capitalizes nouns keeps them.
-pub(super) fn in_sentence(key: &str) -> String {
-    match key {
-        "rpc" => t!("view.dashboard.waits.category.rpc"),
-        "storage" => t!("view.dashboard.waits.category.storage"),
-        "cpu" => t!("view.dashboard.waits.category.cpu"),
-        "workers" => t!("view.dashboard.waits.category.workers"),
-        "io" => t!("view.dashboard.waits.category.io"),
-        "rows" => t!("view.dashboard.waits.category.rows"),
-        "lock" => t!("view.dashboard.waits.category.lock"),
-        "latch" => t!("view.dashboard.waits.category.latch"),
-        "log" => t!("view.dashboard.waits.category.log"),
-        "log-governance" => t!("view.dashboard.waits.category.log_governance"),
-        "network" => t!("view.dashboard.waits.category.network"),
-        "parallelism" => t!("view.dashboard.waits.category.parallelism"),
-        "memory" => t!("view.dashboard.waits.category.memory"),
-        "compilation" => t!("view.dashboard.waits.category.compilation"),
-        _ => t!("view.dashboard.waits.category.other"),
+/// A kind of waiting (`WaitClass`) as a sentence names it after its first word: "Most time goes to disk reads".
+/// Its own message, never its label lowercased: a language that capitalizes nouns keeps them.
+pub(super) fn in_sentence(class: WaitClass) -> String {
+    match class {
+        WaitClass::Rpc => t!("view.dashboard.waits.category.rpc"),
+        WaitClass::Storage => t!("view.dashboard.waits.category.storage"),
+        WaitClass::Cpu => t!("view.dashboard.waits.category.cpu"),
+        WaitClass::Workers => t!("view.dashboard.waits.category.workers"),
+        WaitClass::Io => t!("view.dashboard.waits.category.io"),
+        WaitClass::Rows => t!("view.dashboard.waits.category.rows"),
+        WaitClass::Lock => t!("view.dashboard.waits.category.lock"),
+        WaitClass::Latch => t!("view.dashboard.waits.category.latch"),
+        WaitClass::Log => t!("view.dashboard.waits.category.log"),
+        WaitClass::LogGovernance => t!("view.dashboard.waits.category.log_governance"),
+        WaitClass::Network => t!("view.dashboard.waits.category.network"),
+        WaitClass::Parallelism => t!("view.dashboard.waits.category.parallelism"),
+        WaitClass::Memory => t!("view.dashboard.waits.category.memory"),
+        WaitClass::Compilation => t!("view.dashboard.waits.category.compilation"),
+        WaitClass::Other => t!("view.dashboard.waits.category.other"),
     }
 }
 

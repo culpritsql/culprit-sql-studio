@@ -140,7 +140,7 @@ fn health<'s>(
         let io_ms: f64 = snapshot
             .waits
             .iter()
-            .filter(|w| crate::waits::category_key(&w.category) == "io")
+            .filter(|w| crate::waits::WaitClass::classify(&w.category) == crate::waits::WaitClass::Io)
             .filter_map(crate::WaitStat::measured_wait_ms)
             .sum();
         let runtime = snapshot.workload.as_ref().map(|w| w.total_time_ms).unwrap_or(0.0);

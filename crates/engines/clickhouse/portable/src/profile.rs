@@ -451,7 +451,7 @@ fn lock_history(_server: ServerPolicyInput<'_>) -> LockHistory {
     }
 }
 
-fn wait_not_per_statement(_: ServerPolicyInput<'_>, _: &str) -> String {
+fn wait_not_per_statement(_: ServerPolicyInput<'_>, _: culprit_model::WaitClass) -> String {
     t!("core.engines.clickhouse.waits")
 }
 
