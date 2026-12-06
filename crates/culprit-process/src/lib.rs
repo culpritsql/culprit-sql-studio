@@ -355,7 +355,12 @@ mod tests {
             Ok("env-grandchild") => {
                 let allowed = std::env::var("CULPRIT_TEST_ALLOWED").unwrap_or_default();
                 let secret = std::env::var("CULPRIT_TEST_PARENT_SECRET").unwrap_or_default();
-                let _ = writeln!(std::io::stdout(), "ALLOWED={allowed};SECRET={secret}");
+                let http_proxy = std::env::var("HTTP_PROXY").unwrap_or_default();
+                let https_proxy = std::env::var("https_proxy").unwrap_or_default();
+                let _ = writeln!(
+                    std::io::stdout(),
+                    "ALLOWED={allowed};SECRET={secret};HTTP_PROXY={http_proxy};https_proxy={https_proxy}"
+                );
             }
             _ => {}
         }
@@ -423,6 +428,22 @@ mod tests {
         // Verify direct constructor clears env by default.
         let bare = command("example-binary", &[]);
         assert!(bare.as_std().get_envs().next().is_none());
+    }
+
+    #[tokio::test]
+    async fn base_env_never_forwards_proxy_urls_with_credentials() {
+        for var in ["HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"] {
+            assert!(!BASE_ENV.contains(&var), "BASE_ENV must not blindly forward {var}");
+        }
+        let mut parent = child("env-parent");
+        parent
+            .env("HTTP_PROXY", "http://alice:canary-proxy-pass@proxy.example.invalid:8080")
+            .env("https_proxy", "https://bob:canary-https-pass@proxy.example.invalid:8443");
+        let output = run_output(parent).await.unwrap();
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(stdout.contains("HTTP_PROXY=;https_proxy="), "proxy env leaked into child: {stdout}");
+        assert!(!stdout.contains("canary-proxy-pass") && !stdout.contains("canary-https-pass"));
     }
 
     async fn assert_child_stopped(timeout: bool) {
