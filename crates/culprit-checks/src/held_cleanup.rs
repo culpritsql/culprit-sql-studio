@@ -1,8 +1,8 @@
 //! Interpret cleanup evidence on the holding mechanism declared by the admitted engine.
 
 use culprit_check_kit::{
-    Applicability, CheckDecl, Contributed, Decision, Diagnosis, Evidence as CheckEvidence, GradedSignal, Scan, Verdict,
-    Wording, Words,
+    Applicability, CheckDecl, Contributed, Decision, Diagnosis, Evidence as CheckEvidence, GradedSignal, Scan,
+    SignalGradeKind, Verdict, Wording, Words,
     evidence::Requirement,
     maintenance::{CleanupWords, RetainedCleanup},
     workload_finding::number,
@@ -32,6 +32,7 @@ pub fn declaration(id: CheckId) -> CheckDecl {
     declaration.refine_role = Some(FindingRole::HeldCleanup);
     declaration.graded_signal =
         Some(GradedSignal { key: MetricKey::parse(OLDEST_TRANSACTION).expect("a valid signal key") });
+    declaration.signal_grade_kind = SignalGradeKind::CleanupHolder;
     declaration
 }
 

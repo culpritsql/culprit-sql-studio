@@ -1052,6 +1052,14 @@ pub enum TimelineSource {
     NativeIntervals,
 }
 
+impl TimelineSource {
+    /// Whether this timeline records every statement run in fixed engine-kept intervals,
+    /// authorizing high-confidence shift detection rather than sampled or scan-diffed estimates.
+    pub const fn is_complete_interval_history(self) -> bool {
+        matches!(self, Self::QueryStore)
+    }
+}
+
 /// Native wording for a terminal-event history's coverage and missing comparison.
 #[derive(Clone, Copy)]
 pub struct TerminalHistoryWording {

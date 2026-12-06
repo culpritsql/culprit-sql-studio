@@ -4,6 +4,7 @@
 
 use culprit_model::catalog::ForeignKey;
 use culprit_model::finding::{ForeignKeyIndex, IndexNote};
+use culprit_model::i18n::{self, Arg, CatalogKey};
 use culprit_model::{FindingId, IndexState, Severity, format, t};
 
 /// Borrowed per-index catalog facts required to produce schema-view notes.
@@ -35,7 +36,9 @@ pub struct IndexNoteContext<'a> {
     pub taken_at: &'a str,
     pub since: &'a str,
     pub covers_all_read_members: bool,
-    pub foreign_key_requires_backing_index: bool,
+    /// Engine-declared message key (`since`, `key`) explaining why an unread index backing a foreign
+    /// key cannot be dropped when the storage engine requires a backing index.
+    pub required_foreign_key_note: Option<CatalogKey<'static>>,
     pub watched_long_enough: bool,
     pub watched_days_known: bool,
 }
@@ -115,16 +118,17 @@ fn unread(row: &IndexNoteRow<'_>, context: &IndexNoteContext<'_>) -> Option<(Sev
         return Some((Severity::High, text, row.unused_finding.clone()));
     }
     if let Some(fk) = row.backs_foreign_key {
-        let text = if context.foreign_key_requires_backing_index {
-            t!("view.index_notes.foreign_key_innodb", since = since, key = &fk.name)
-        } else {
-            t!(
+        let text = match context.required_foreign_key_note {
+            Some(note_key) => {
+                i18n::t(note_key, &[("since", Arg::Text(since.to_owned())), ("key", Arg::Text(fk.name.clone()))])
+            }
+            None => t!(
                 "view.index_notes.foreign_key_scan",
                 since = since,
                 key = &fk.name,
                 parent = &fk.ref_table,
                 table = row.table
-            )
+            ),
         };
         return Some((Severity::Low, text, None));
     }

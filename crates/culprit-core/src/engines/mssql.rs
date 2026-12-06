@@ -118,6 +118,10 @@ const ARCHIVE_PLACEHOLDERS: &[&str] = crate::source_id::archive_sources![
 ];
 
 impl NativeEngineSpec for Mssql {
+    fn signal_rules(&self) -> &'static [culprit_model::resources::SignalRule] {
+        portable::SIGNAL_RULES
+    }
+
     fn plan_rule_labels(&self) -> &'static [culprit_check_kit::plan_rule_labels::RuleLabel] {
         portable::plan::PLAN_RULE_LABELS
     }
