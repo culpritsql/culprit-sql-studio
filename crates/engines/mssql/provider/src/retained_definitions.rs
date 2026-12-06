@@ -112,6 +112,9 @@ pub(crate) fn original(
             diagnostics::report("plan-payload", row, None, None, _error);
         })?,
     };
+    if !definition.is_valid() {
+        return Err(crate::read::invalid_data());
+    }
     Ok(DefinitionRead { definition, evidence })
 }
 

@@ -174,3 +174,11 @@ fn a_single_record_fits_the_page_policy_and_unavailable_bodies_are_not_truncated
     assert!(Limits::from_budget(&CollectionBudget { page_bytes: 1024, ..budget }).is_err());
     assert!(select_sql(&limits).contains(cached_statements::DATABASE_PREDICATE));
 }
+
+#[test]
+fn original_cache_observation_validates_the_native_plan_hash_before_host_binding() {
+    let limits = Limits::from_budget(&CollectionBudget::default()).unwrap();
+    let row = replace(&row(), &[("query_plan_hash", Val::Text("bad-hash".into()))]);
+    let result = original(&row, &limits, None, crate::conn::standalone_owner());
+    assert!(matches!(result,Err(error) if CollectionStop::from_error(&error)==CollectionStop::InvalidPage));
+}

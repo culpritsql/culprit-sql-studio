@@ -90,9 +90,6 @@ impl CacheRecipe for RetainedPlans {
         let admitted = layout.bindings.contains(&context);
         let mut read = retained_definitions::original(row, &layout.native, admitted.then_some(origin), layout.engine)?;
         if !admitted {
-            if !read.definition.is_valid() {
-                return Err(crate::read::invalid_data());
-            }
             read.definition.batch_plan.payload =
                 DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected };
             read.definition.module_parameters = None;

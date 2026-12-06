@@ -92,6 +92,9 @@ pub(crate) fn original(
         current_type_schema,
         relational_input_proof: None,
     };
+    if !definition.is_valid() {
+        return Err(crate::read::invalid_data());
+    }
     Ok(DefinitionRead { definition, evidence })
 }
 
