@@ -467,7 +467,10 @@ async fn query_store_history_streams_runtime_and_wait_fragments_through_binding(
     let exported_plan = ExportedRecord::new_in(&description, &capture, plan_defs[0].clone(), owner).unwrap();
     assert!(!serde_json::to_string(&exported_plan).unwrap().contains("private-plan-literal"));
 
-    assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
+    let completion = source.finish().await.unwrap();
+    assert!(completion.is_verified(), "expected verified QueryHistory completion, got {completion:?}");
+    assert!(matches!(completion, SourceCompletion::QueryHistory(_)));
+    assert!(description.completed(completion).unwrap().is_some());
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
 }
 

@@ -237,7 +237,8 @@ async fn observe(
     assert_eq!(scope.target.database().unwrap().database, owned.database);
     assert_eq!(accounting["measurement_complete"], true);
     assert!(metrics.as_ref().is_some_and(|metrics| {
-        metrics.is_valid(culprit_read::ClientReadMetrics::is_valid, culprit_read::ClientReadMetrics::task_count)
+        metrics.client.is_valid()
+            && metrics.session.as_ref().is_none_or(|work| work.is_valid(|_| false))
             && !metrics.has_unconfirmed_work(culprit_read::ClientReadMetrics::has_unconfirmed_work)
     }));
     verify_facts(&facts, &catalog.tables, family);

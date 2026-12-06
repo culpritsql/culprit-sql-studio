@@ -34,7 +34,8 @@ pub(super) fn validate(
         .map(|read| read.template_id)
         .into_iter()
         .collect::<BTreeSet<_>>();
-    if !metrics.is_valid(ClientReadMetrics::is_valid, ClientReadMetrics::task_count)
+    if !metrics.client.is_valid()
+        || metrics.session.as_ref().is_some_and(|work| !work.is_valid(|_| false))
         || metrics.has_unconfirmed_work(ClientReadMetrics::has_unconfirmed_work)
         || metrics.client.untracked_tasks != 0
         || queries as usize != expected.len()
@@ -67,6 +68,23 @@ fn validate_payload_shapes(selected_queries: usize, options: &SnapshotOptions) -
 }
 fn invalid() -> Error {
     CollectionStop::InvalidPage.error()
+}
+
+pub(super) fn redacted_diagnostic(metrics: &crate::SourceReadMetrics) -> Result<serde_json::Value> {
+    if !metrics.client.is_valid() || metrics.session.as_ref().is_some_and(|work| !work.is_valid(|_| false)) {
+        return Err(culprit_model::error_detail::DeliveryProblem::Integrity.error());
+    }
+    Ok(serde_json::json!({
+        "client": {
+            "connection_work": metrics.client.connection_work,
+            "active_tasks": metrics.client.active_tasks,
+            "untracked_tasks": metrics.client.untracked_tasks,
+            "templates": culprit_read::restrict_read_templates(&metrics.client.templates),
+        },
+        "has_unconfirmed_work": metrics.has_unconfirmed_work(ClientReadMetrics::has_unconfirmed_work),
+        "session_settlement": metrics.session.as_ref().map(|work| work.settlement),
+        "session_issue": metrics.session.as_ref().and_then(|work| work.issue),
+    }))
 }
 
 #[cfg(test)]
@@ -134,9 +152,7 @@ mod tests {
     #[test]
     fn failure_accounting_retains_exact_template_counts_without_serializing_source_sql() {
         let metrics = metrics();
-        let summary = metrics
-            .summary(ClientReadMetrics::is_valid, ClientReadMetrics::task_count, ClientReadMetrics::restricted)
-            .unwrap();
+        let summary = redacted_diagnostic(&metrics).unwrap();
         let diagnostic = serde_json::json!({"expected_reads":expected_reads(3, 2),"read_work":summary});
         let encoded = serde_json::to_string(&diagnostic).unwrap();
         for (role, sql) in templates(3, 2) {

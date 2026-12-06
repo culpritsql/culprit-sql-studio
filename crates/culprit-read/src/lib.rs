@@ -18,6 +18,8 @@ pub use paged_capture::NativePagedCapture;
 mod profile;
 mod session;
 mod statement_accounting;
+#[cfg(test)]
+mod statement_accounting_tests;
 pub use statement_accounting::{
     ClientReadMetrics, ReadMetricsRecorder, ReadTaskOutcome, has_unconfirmed_client_work, restrict_read_templates,
 };

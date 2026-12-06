@@ -320,10 +320,22 @@ async fn compilation_capture_preserves_stage_timings_and_distinguishes_incarnati
         budget: CollectionBudget::default(),
         selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::QueryCompilation)),
     };
-    let (mut source, _) = bind(
-        Script { batches: vec![Ok(culprit_read::ReadBatch { rows, complete: true })], ..Default::default() },
-        &request,
-    );
+    let script = scripted::StreamScript {
+        replies: vec![
+            Ok(vec![NativeRow::of(&[("edition", Val::Int(5))])]),
+            Ok(vec![authority(FIRST)]),
+            Ok(vec![super::query_store::clock_row(true, FIRST)]),
+            Ok(vec![super::query_store::azure_pressure_row()]),
+            Ok(vec![super::query_store::azure_pressure_row()]),
+            Ok(vec![authority(LAST)]),
+            Ok(vec![super::query_store::clock_row(true, LAST)]),
+        ],
+        batches: vec![Ok(culprit_read::ReadBatch { rows, complete: true })],
+        generation: Some(1),
+        ..Default::default()
+    };
+    let (driver, _) = scripted::stream_provider("fixture.invalid", 1433, script).unwrap();
+    let mut source = MssqlBinding(driver).telemetry_source(&request).unwrap();
     let initial = source.describe().await.unwrap();
     let CollectionRead::Page { records, next_cursor } =
         source.read_page(TelemetryStream::OperationalSamples, None).await.unwrap()
