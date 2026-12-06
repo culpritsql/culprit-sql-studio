@@ -98,13 +98,20 @@ async fn changed_physical_identity_and_wrong_cursors_cannot_verify_or_reopen_a_c
 }
 
 #[tokio::test]
-async fn non_azure_database_profiles_keep_their_original_refusal_before_grant_reading() {
-    let native = replace(&instance_metadata(), &[("edition", Val::Int(8))]);
-    let (mut source, _) =
-        source(vec![Ok(vec![native]), Ok(vec![instance_epoch(100)]), Ok(vec![database_context(8)])], &request(), None);
-    assert_eq!(source.describe().await.unwrap_err().code, ErrorCode::Unsupported);
-    assert_eq!(source.query_count(), 3);
-    assert!(source.describe().await.is_err());
-    assert_eq!(source.query_count(), 3);
-    assert_eq!(source.close().await, SourceShutdown::Quiescent);
+async fn unsupported_and_readonly_profiles_refuse_and_retire_before_grant_reading() {
+    let unsupported = replace(&instance_metadata(), &[("edition", Val::Int(6))]);
+    let (mut unsupported_source, _) = source(vec![Ok(vec![unsupported])], &request(), None);
+    assert_eq!(unsupported_source.describe().await.unwrap_err().code, ErrorCode::Unsupported);
+    assert_eq!(unsupported_source.query_count(), 1);
+    assert!(unsupported_source.describe().await.is_err());
+    assert_eq!(unsupported_source.query_count(), 1);
+    assert_eq!(unsupported_source.close().await, SourceShutdown::Quiescent);
+
+    let readonly = replace(&database_context(5), &[("updateability", Val::Text("READ_ONLY".into()))]);
+    let (mut readonly_source, _) = source(vec![Ok(vec![azure_platform()]), Ok(vec![readonly])], &request(), None);
+    assert_eq!(readonly_source.describe().await.unwrap_err().code, ErrorCode::Unsupported);
+    assert_eq!(readonly_source.query_count(), 2);
+    assert!(readonly_source.describe().await.is_err());
+    assert_eq!(readonly_source.query_count(), 2);
+    assert_eq!(readonly_source.close().await, SourceShutdown::Quiescent);
 }
