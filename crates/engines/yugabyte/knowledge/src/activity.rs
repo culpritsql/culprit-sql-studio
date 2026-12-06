@@ -329,7 +329,7 @@ mod tests {
     }
 
     #[test]
-    fn yugabyte_blocking_classifier_uses_postgres_family_lock_spellings() {
+    fn yugabyte_blocking_classifier_uses_family_lock_spellings() {
         use culprit_protocol::activity::LockWait;
         use culprit_protocol::blocking::lock_phrase_in;
 

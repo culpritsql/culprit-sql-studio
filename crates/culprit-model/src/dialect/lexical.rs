@@ -45,7 +45,13 @@ pub fn quoted_end(
     while i < bytes.len() {
         let c = bytes[i];
         if backslash_escapes && c == b'\\' {
-            i += 2;
+            i += 1;
+            if i < bytes.len() {
+                i += 1;
+                while i < bytes.len() && (bytes[i] & 0xC0) == 0x80 {
+                    i += 1;
+                }
+            }
         } else if c == close {
             if bytes.get(i + 1) == Some(&close) {
                 i += 2;

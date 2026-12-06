@@ -159,7 +159,7 @@ pub(crate) static GRAMMAR: GrammarProfile = GrammarProfile {
     unicode_quotes: None,
     parenthesized_parameter_prefixes: b"",
     e_prefixed_string_escapes: true,
-    escape_string_continuation_space: b" \t\x0c",
+    escape_string_continuation_space: b" \t\x0b\x0c",
     hash_line_comment: culprit_model::dialect::HashLineComment::Disabled,
     slash_line_comments: false,
     line_comment_end: culprit_model::dialect::LineCommentEnd::CrOrLf,
