@@ -3,8 +3,12 @@ use crate::{
     read::{invalid_data, optional_integer},
     value::Rec,
 };
-use culprit_core::{Result, telemetry::*};
+use culprit_model::Result;
+use culprit_mssql_knowledge::catalog::indexes::{
+    MAX_MSSQL_INDEX_COLUMNS, MssqlColumnstoreColumn, MssqlColumnstoreConfiguration, MssqlIndexSnapshot,
+};
 use culprit_mssql_knowledge::catalog::visibility::index_column_capability as capability;
+use culprit_mssql_portable::plan::MssqlCatalogIndexColumn;
 use serde::Deserialize;
 
 pub(super) struct QueryParts {

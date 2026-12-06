@@ -3,7 +3,8 @@ use crate::{
     read::{invalid_data, optional_integer, optional_signed_integer, optional_text},
     value::Rec,
 };
-use culprit_core::{Result, telemetry::*};
+use culprit_model::Result;
+use culprit_mssql_knowledge::catalog::tables::MssqlTableTemporalConfiguration;
 
 pub(super) struct QueryParts {
     pub before_temporal: String,

@@ -2,11 +2,12 @@
 use crate::read::{NativeRead, Parameter, ReadError};
 #[cfg(test)]
 use crate::value::Rec;
-use culprit_core::{
-    ColumnInfo, Result,
-    telemetry::{CollectionStop, MAX_CATALOG_EXPRESSION_BYTES},
+use culprit_model::{
+    Result,
+    catalog::{ColumnInfo, MAX_CATALOG_EXPRESSION_BYTES},
 };
 use culprit_mssql_knowledge::catalog::columns::NativeColumn;
+use culprit_protocol::CollectionStop;
 
 const APPLICATION_COLUMNS: usize = 10_000;
 pub(crate) use culprit_mssql_knowledge::catalog::sql::columns as select_sql;

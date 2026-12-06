@@ -57,12 +57,24 @@ fn display(value: Option<String>) -> Option<f64> {
     value.and_then(|value| value.parse::<u64>().ok()).map(|value| value as f64)
 }
 
+#[derive(Clone, Debug)]
+pub struct ProjectedTable {
+    pub row: TableStat,
+    pub native: MssqlTableExt,
+}
+
+#[derive(Clone, Debug)]
+pub struct ProjectedIndex {
+    pub row: IndexStat,
+    pub native: Option<MssqlIndexExt>,
+}
+
 impl MssqlTableSnapshot {
-    pub fn into_table_stat(self) -> Option<(TableStat, MssqlTableExt)> {
+    pub fn into_table_stat(self) -> Option<ProjectedTable> {
         let value = self;
         let has_primary_key = value.has_primary_key?;
-        Some((
-            TableStat {
+        Some(ProjectedTable {
+            row: TableStat {
                 schema: value.schema,
                 name: value.name,
                 kind: None,
@@ -93,19 +105,19 @@ impl MssqlTableSnapshot {
                 partition_of: None,
                 counters_since: None,
             },
-            MssqlTableExt {
+            native: MssqlTableExt {
                 full_text: Some(value.full_text),
                 heap_configuration: value.heap_configuration,
                 storage_configuration: Some(value.storage_configuration),
                 tracked_by_cdc: value.tracked_by_cdc,
                 temporal_configuration: Some(value.temporal_configuration),
             },
-        ))
+        })
     }
 }
 
 impl MssqlIndexSnapshot {
-    pub fn into_index_stat(self, presentation: MssqlIndexPresentation) -> Option<(IndexStat, Option<MssqlIndexExt>)> {
+    pub fn into_index_stat(self, presentation: MssqlIndexPresentation) -> Option<ProjectedIndex> {
         let index = self;
         if index.parent_kind != MssqlIndexParentKind::Table {
             return None;
@@ -130,8 +142,8 @@ impl MssqlIndexSnapshot {
             .map(|column| if column.descending { format!("{} DESC", column.name) } else { column.name.clone() })
             .collect();
         let mssql = MssqlIndexExt { columnstore: index.columnstore, configuration: index.configuration };
-        Some((
-            IndexStat {
+        Some(ProjectedIndex {
+            row: IndexStat {
                 filter_facts: presentation.filter_facts,
                 schema: index.parent_schema,
                 table: index.parent_name,
@@ -160,8 +172,8 @@ impl MssqlIndexSnapshot {
                 opclasses: None,
                 counters_since: None,
             },
-            (!mssql.is_empty()).then_some(mssql),
-        ))
+            native: (!mssql.is_empty()).then_some(mssql),
+        })
     }
 }
 

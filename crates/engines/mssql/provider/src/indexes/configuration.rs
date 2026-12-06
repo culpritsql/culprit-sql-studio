@@ -3,7 +3,17 @@ use crate::{
     read::{invalid_data, optional_boolean, optional_integer, optional_text},
     value::Rec,
 };
-use culprit_core::{Result, telemetry::*};
+use culprit_model::Result;
+use culprit_mssql_knowledge::catalog::{
+    MssqlCatalogAvailability,
+    indexes::{
+        MAX_MSSQL_CONFIGURATION_PARTITIONS, MssqlIndexConfiguration, MssqlIndexParentKind, MssqlIndexSnapshot,
+        MssqlPartitionCompression, MssqlStoredIndexOptions,
+    },
+    tables::MssqlTableSnapshot,
+};
+use culprit_mssql_portable::plan::MssqlObjectIdentity;
+use culprit_protocol::CollectionStop;
 const PARTITION_JSON_BYTES: usize = 32 * 1024;
 
 #[derive(Clone, Copy)]

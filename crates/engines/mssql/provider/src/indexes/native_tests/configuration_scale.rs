@@ -253,20 +253,14 @@ async fn read(
             .table_indexes
             .into_iter()
             .map(|index| {
-                index.mssql.and_then(|m| m.configuration).map(|configuration| *configuration).ok_or_else(invalid_data)
+                index.native.and_then(|m| m.configuration).map(|configuration| *configuration).ok_or_else(invalid_data)
             })
             .collect(),
         Family::Heaps => Box::pin(crate::tables::application(&mut admitted, native_statistics))
             .await?
             .tables
             .into_iter()
-            .map(|table| {
-                table
-                    .mssql
-                    .and_then(|m| m.heap_configuration)
-                    .map(|configuration| *configuration)
-                    .ok_or_else(invalid_data)
-            })
+            .map(|table| table.native.heap_configuration.map(|configuration| *configuration).ok_or_else(invalid_data))
             .collect(),
     }
 }

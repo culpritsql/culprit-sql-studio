@@ -116,7 +116,7 @@ async fn read_views(fixture: &mut Fixture<'_>, view: &str, stream: bool) -> Vec<
             assert!(read.parent_prefix_complete);
             assert!(!read.with_usage);
             assert!(
-                !read.table_indexes.iter().any(|index| index.table == view),
+                !read.table_indexes.iter().any(|index| index.row.table == view),
                 "a view cannot enter table-only advice"
             );
             read.indexed_views.into_iter().filter(|index| index.parent_name == view).collect()

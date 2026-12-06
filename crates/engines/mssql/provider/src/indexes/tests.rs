@@ -3,6 +3,7 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::Val,
 };
+use culprit_model::plan::digest;
 
 pub(crate) fn row() -> Rec {
     let filter = "([owner]=N'private-owner')";
@@ -70,7 +71,7 @@ async fn shared_index_projection_keeps_column_names_order_exact_counts_and_redac
     assert!(observation.is_valid());
     observation.key = digest(b"a different index");
     assert!(!observation.is_valid(), "an alternate row key cannot duplicate one native index in the same capture");
-    let app = raw.project().unwrap();
+    let app = raw.project().unwrap().row;
     assert_eq!(app.columns, vec!["id", "owner\u{1f}name DESC"]);
     assert_eq!(app.include, vec!["payload"]);
     assert_eq!(app.filter.as_deref(), Some("([owner]=N'private-owner')"));
@@ -84,14 +85,14 @@ fn absent_native_row_unsupported_usage_and_a_measured_zero_remain_distinct() {
     let absent = decode(&cold(), &layout(true)).unwrap();
     let MssqlIndexUsage::Observed(usage) = &absent.snapshot.usage else { panic!("observation") };
     assert!(!usage.row_present && usage.user_seeks.is_none());
-    assert_eq!(absent.project().unwrap().reads, Some(0.0));
+    assert_eq!(absent.project().unwrap().row.reads, Some(0.0));
     let not_requested = decode(&cold(), &layout(false)).unwrap();
     assert_eq!(not_requested.snapshot.usage, MssqlIndexUsage::NotCollected);
-    assert!(not_requested.project().unwrap().reads.is_none());
+    assert!(not_requested.project().unwrap().row.reads.is_none());
     for change in [("type", Val::Int(4)), ("parent_memory_optimized", Val::Int(1))] {
         let unsupported = decode(&replace(&cold(), &[change]), &layout(true)).unwrap();
         assert_eq!(unsupported.snapshot.usage, MssqlIndexUsage::NotApplicable);
-        assert!(unsupported.project().unwrap().reads.is_none());
+        assert!(unsupported.project().unwrap().row.reads.is_none());
     }
     let measured = replace(&row(), &[("user_seeks", Val::Int(0))]);
     let measured = decode(&measured, &layout(true)).unwrap();
@@ -120,7 +121,7 @@ async fn only_a_completed_permission_refusal_allows_catalog_fallback() {
     let denied = culprit_core::Error::new(culprit_core::ErrorCode::PermissionDenied, "fixture");
     let mut reader = FakeRead::new(vec![Err(ReadError::Source(denied)), Ok(vec![cold()])]);
     let read = application(&mut reader, true).await.unwrap();
-    assert!(!read.with_usage && read.table_indexes[0].reads.is_none());
+    assert!(!read.with_usage && read.table_indexes[0].row.reads.is_none());
     assert_eq!(reader.calls.len(), 2);
     for stop in [CollectionStop::TimedOut, CollectionStop::CancellationUnconfirmed, CollectionStop::RowLimit] {
         let mut reader = FakeRead::new(vec![Err(ReadError::Stopped(stop))]);
