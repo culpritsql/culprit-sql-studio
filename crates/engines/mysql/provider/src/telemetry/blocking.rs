@@ -129,7 +129,10 @@ fn open(
         Detail::Blocking => bounded_budget(&request.budget),
         Detail::MetadataLocks => metadata_budget(&request.budget),
     };
-    let connector = profile.map_or_else(|| connector.clone(), |profile| Arc::new(connector.with_profile(profile)));
+    let connector = profile.map_or_else(
+        || connector.clone(),
+        |profile| Arc::new(connector.with_profile(crate::builtin_safety::native_profile(profile))),
+    );
     let reader = Reader {
         io: ReadSession::new(connector.clone(), request.budget.clone(), Scope::Server),
         connector,
@@ -156,7 +159,7 @@ impl<R: OwnedRead> ObservationReader for Reader<R> {
     }
     async fn verify(&mut self, description: &CollectionDescription) -> Result<bool> {
         if let Some(profile) = self.connector.profile() {
-            profile.verify_final(&description.activity_read_context()?, self.io.connection_generation())?;
+            profile.guard.verify_final(&description.activity_read_context()?, self.io.connection_generation())?;
         }
         Ok(self.verified.as_ref() == Some(description)
             && self.generation.is_some()
@@ -190,7 +193,7 @@ async fn capture<R: QueryRead>(
     let opening = reader.connection_generation();
     let before = Box::new(Box::pin(metadata::activity(reader, connector)).await?);
     if matches!(detail, Detail::MetadataLocks)
-        && !crate::builtin_safety::supported(before.connection.flavor, &before.connection.version)
+        && !crate::native_profile::supported(before.connection.flavor, &before.connection.version)
     {
         return Err(culprit_core::Error::new(
             culprit_core::ErrorCode::Unsupported,
@@ -200,8 +203,8 @@ async fn capture<R: QueryRead>(
     if !before.connection.performance_schema || !before.process_wide {
         return Err(CollectionStop::SourceUnavailable.error());
     }
-    if let Some(policy) = connector.profile().and_then(SourceProfileGuard::builtin_policy) {
-        crate::builtin_safety::verify_metadata(policy, &before)?;
+    if let Some(profile) = connector.profile() {
+        profile.verify_metadata(&before)?;
     }
     let generation =
         reader.connection_generation().filter(|id| *id > 0).ok_or_else(|| CollectionStop::SourceUnavailable.error())?;
@@ -214,7 +217,7 @@ async fn capture<R: QueryRead>(
         return Err(CollectionStop::SourceChanged.error());
     }
     if let Some(profile) = connector.profile() {
-        profile.bind_native(&initial, held.connection_generation())?;
+        profile.guard.bind_native(&initial, held.connection_generation())?;
     }
     if !native::activity::instrumentation_enabled(&mut held).await?
         || !native::locks::selected::instrumented(&mut held).await?
@@ -243,7 +246,7 @@ async fn capture<R: QueryRead>(
         return Err(CollectionStop::SourceChanged.error());
     }
     if let Some(profile) = connector.profile() {
-        profile.verify_final(&context, held.connection_generation())?;
+        profile.guard.verify_final(&context, held.connection_generation())?;
     }
     if let CollectionSelection::SourceRead { execution, .. } = &request.selection
         && !execution.matches_context(&context)

@@ -267,7 +267,7 @@ impl<R: snapshot_io::SnapshotIo> MysqlSnapshotReader<R> {
             return Err(CollectionStop::SourceChanged.error());
         }
         if let Some(profile) = self.connector.profile() {
-            profile.check_connection(generation)?;
+            profile.guard.check_connection(generation)?;
         }
         Ok(())
     }
@@ -300,7 +300,7 @@ impl<R: snapshot_io::SnapshotIo> SnapshotReader for MysqlSnapshotReader<R> {
             if !context.has_qualified_local_owner() {
                 return Err(CollectionStop::SourceUnavailable.error());
             }
-            self.connector.profile().ok_or_else(native::invalid)?.bind_native(&context, Some(generation))?;
+            self.connector.profile().ok_or_else(native::invalid)?.guard.bind_native(&context, Some(generation))?;
             self.generation = Some(generation);
             self.check_held_profile()?;
             Some(context)
@@ -447,6 +447,7 @@ impl<R: snapshot_io::SnapshotIo> SnapshotReader for MysqlSnapshotReader<R> {
             self.connector
                 .profile()
                 .ok_or_else(native::invalid)?
+                .guard
                 .verify_final(&context, self.io.connection_generation())?;
             Some(Box::new(context))
         } else if self.binds_instance_owner() && self.generation.is_some() {

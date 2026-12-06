@@ -159,7 +159,7 @@ async fn reader(
     let flag = active.clone();
     let admission = baseline_profile_expectation(request, &expected, move || flag.load(Ordering::Acquire));
     let profile = culprit_core::read_adapter::SourceProfileGuard::new(request, &admission).unwrap();
-    let connector = Arc::new(original.with_profile(profile.clone()));
+    let connector = Arc::new(original.with_profile(crate::builtin_safety::native_profile(profile.clone())));
     (
         MysqlSnapshotReader {
             io: Stream {

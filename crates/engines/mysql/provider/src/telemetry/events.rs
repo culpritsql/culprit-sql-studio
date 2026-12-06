@@ -56,7 +56,10 @@ fn open(
     crate::probe::database_of(&connector)?;
     let mut request = request.clone();
     request.budget = bounded_budget(&request.budget);
-    let connector = profile.map_or_else(|| connector.clone(), |profile| Arc::new(connector.with_profile(profile)));
+    let connector = profile.map_or_else(
+        || connector.clone(),
+        |profile| Arc::new(connector.with_profile(crate::builtin_safety::native_profile(profile))),
+    );
     Ok(Box::new(FrozenSource::new(
         Reader {
             io: ReadSession::new(connector.clone(), request.budget.clone(), Scope::Server),

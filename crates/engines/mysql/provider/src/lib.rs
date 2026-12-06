@@ -960,3 +960,4 @@ mod group_replication;
 mod galera;
 
 mod native_plan;
+mod native_profile;

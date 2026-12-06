@@ -1,5 +1,6 @@
 //! Source-owned safety for bounded native metadata readers, distinct from measured target cost.
-use crate::connect::Flavor;
+#[cfg(test)]
+use crate::{connect::Flavor, native_profile::supported};
 use culprit_core::telemetry::MysqlQuestion;
 use culprit_core::{Result, telemetry::*};
 #[cfg(test)]
@@ -63,6 +64,8 @@ fn templates() -> String {
         include_str!("rows.rs"),
         include_str!("probe.rs"),
         include_str!("native/mod.rs"),
+        include_str!("native_profile.rs"),
+        include_str!("../../../../culprit-read/src/profile.rs"),
         include_str!("native/instance.rs"),
         include_str!("telemetry/mod.rs"),
         include_str!("telemetry/settings_profile.rs"),
@@ -119,36 +122,18 @@ pub fn verify(policy: &BuiltinRecipeSafety) -> Result<bool> {
             && matches!(&recipe.admission,RecipeAdmission::BuiltinSafety(selected) if selected.as_ref()==policy)
     }))
 }
-pub(crate) fn verify_native(policy: &BuiltinRecipeSafety, flavor: Flavor, version: &str) -> Result<()> {
-    if !supported(flavor, version) || !verify(policy)? {
-        return Err(CollectionStop::SourceChanged.error());
-    }
-    Ok(())
+pub(crate) fn native_profile(
+    approved: culprit_core::read_adapter::SourceProfileGuard,
+) -> crate::native_profile::NativeProfile {
+    use std::sync::Arc;
+
+    let compiled_policy = approved
+        .builtin_policy()
+        .cloned()
+        .map(|policy| Arc::new(move || verify(&policy)) as Arc<dyn Fn() -> Result<bool> + Send + Sync>);
+    crate::native_profile::NativeProfile::new(approved.native_guard(), compiled_policy)
 }
-pub(crate) fn verify_metadata(policy: &BuiltinRecipeSafety, meta: &crate::native::metadata::Metadata) -> Result<()> {
-    verify_native(policy, meta.connection.flavor, &meta.connection.version)?;
-    // The first owned native acceptance is a writable database. Replica/read-only support remains explicit
-    // future qualification, rather than borrowing this policy from an unexercised native role.
-    if meta.connection.read_only {
-        return Err(culprit_core::Error::new(
-            culprit_core::ErrorCode::Unsupported,
-            culprit_core::t!("collection.unsupported"),
-        ));
-    }
-    Ok(())
-}
-pub(crate) fn supported(flavor: Flavor, version: &str) -> bool {
-    let version = if flavor == Flavor::Mariadb { version.strip_prefix("5.5.5-").unwrap_or(version) } else { version };
-    let numeric = match flavor {
-        Flavor::Mysql => version,
-        Flavor::Mariadb => match version.split_once("-MariaDB") {
-            Some((numeric, _)) => numeric,
-            None => return false,
-        },
-    };
-    let numbers = numeric.split('.').map(str::parse::<u32>).collect::<std::result::Result<Vec<_>, _>>();
-    matches!((flavor, numbers.as_deref()), (Flavor::Mysql, Ok([8, 4, _])) | (Flavor::Mariadb, Ok([11, 8, _])))
-}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -169,7 +154,7 @@ mod tests {
                 (Flavor::Mariadb, "11.8.9-MariaDB-ubu2404"),
                 (Flavor::Mariadb, "5.5.5-11.8.3-MariaDB"),
             ] {
-                assert!(verify_native(policy, flavor, version).is_ok());
+                assert!(supported(flavor, version));
             }
             for (flavor, version) in [
                 (Flavor::Mysql, "8.0.42"),
@@ -180,7 +165,7 @@ mod tests {
                 (Flavor::Mysql, "8.4"),
                 (Flavor::Mysql, ""),
             ] {
-                assert!(verify_native(policy, flavor, version).is_err());
+                assert!(!supported(flavor, version));
             }
             let mut changed = policy.as_ref().clone();
             changed.templates_sha256 = digest(b"foreign-reader");

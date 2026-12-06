@@ -76,7 +76,7 @@ impl<O: Operation> Task<O> {
             accounting: &self.accounting,
             shutdown: &mut shutdown,
             interrupted: &mut interrupted,
-            profile: self.connector.profile(),
+            profile: self.connector.profile().map(|profile| &profile.guard),
         };
         let result = async {
             if !peer.initialized {
@@ -185,7 +185,7 @@ pub(super) struct Phase<'a> {
     accounting: &'a Accounting,
     shutdown: &'a mut SourceShutdown,
     interrupted: &'a mut bool,
-    profile: Option<&'a culprit_core::read_adapter::SourceProfileGuard>,
+    profile: Option<&'a culprit_read::NativeProfileGuard>,
 }
 impl Phase<'_> {
     async fn optional_setup(&mut self, client: &mut Conn, sql: String) -> Result<()> {
@@ -272,7 +272,7 @@ impl Phase<'_> {
         let sql = format!(
             "{} /* culprit:monitor */ /* culprit:template:{} */ {}",
             self.marker,
-            culprit_core::telemetry::digest(request.sql.as_bytes()),
+            culprit_model::plan::digest(request.sql.as_bytes()),
             request.sql
         );
         if request.parameters.is_empty() && !request.prepared {
@@ -392,8 +392,8 @@ async fn initialize(
         .native_text("version")?
         .ok_or_else(|| CollectionStop::InvalidPage.error())?;
     let flavor = Flavor::of_version(&version);
-    if let Some(policy) = connector.profile().and_then(culprit_core::read_adapter::SourceProfileGuard::builtin_policy) {
-        crate::builtin_safety::verify_native(policy, flavor, &version)?;
+    if let Some(profile) = connector.profile() {
+        profile.verify_version(flavor, &version)?;
     }
     connector.record_version(version);
     // Do not inherit a server/application default that could retain metadata locks across polls.
