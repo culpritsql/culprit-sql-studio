@@ -85,7 +85,7 @@ MODEL = PLAN_MODEL | frozenset(name + ".ts" for name in """
 PROTOCOL = frozenset(name + ".ts" for name in """
     ActivityBlockingStatus ActivityCondition ActivityDetailStatus ActivityPopulation ActivityProgress ActivitySnapshotDescription
     ActivityWaitClass ActivityWaitOwner BlockingObservation TransactionWaitOwner UnknownWaitOwner
-    ConnectionSpec SshConfig ActivitySessionContext NativeBlockingOwnerContext NativeRelationLockEdge
+    ConnectionSpec SshConfig ActivitySessionContext LockWait NativeBlockingOwnerContext NativeRelationLockEdge
     ReadConnectionAttempt ReadConnectionOutcome ReadConnectionPhase ReadConnectionStage ReadConnectionUse ReadConnectionWork
     ReadQueryMetrics ReadStopCount
     SampleHistoryDescription Session SessionActionOutcome SessionActionTarget SessionResourceUsage SessionStatementContext

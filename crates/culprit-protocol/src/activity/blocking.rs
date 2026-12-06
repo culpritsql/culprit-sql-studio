@@ -4,6 +4,42 @@ use culprit_model::{ActivityKey, NativeIdentity};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+/// The lock a waiting session asked for and didn't get.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
+pub struct LockWait<Native> {
+    /// The waiting session.
+    pub session: String,
+    /// The lock mode it asked for, as the engine names it: `X`, `U`, `S`, `ShareLock`, `X,REC_NOT_GAP`.
+    pub mode: Option<String>,
+    /// What is locked: `KEY`, `PAGE`, `OBJECT`, `transactionid`, `RECORD`, `TABLE`.
+    pub resource: Option<String>,
+    /// `schema.table`, when the engine can tell.
+    pub object: Option<String>,
+    pub index: Option<String>,
+    /// Original native lock point, independent of object labels and of the SQL that acquired a holder's lock.
+    pub native: Option<Box<Native>>,
+}
+
+impl<Native> Default for LockWait<Native> {
+    fn default() -> Self {
+        Self { session: String::new(), mode: None, resource: None, object: None, index: None, native: None }
+    }
+}
+
+impl<Native> LockWait<Native> {
+    pub fn map_native<Bound>(self, bind: impl FnOnce(Native) -> Bound) -> LockWait<Bound> {
+        LockWait {
+            session: self.session,
+            mode: self.mode,
+            resource: self.resource,
+            object: self.object,
+            index: self.index,
+            native: self.native.map(|native| Box::new(bind(*native))),
+        }
+    }
+}
+
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[derive(culprit_model::EngineOwners)]
@@ -69,6 +105,27 @@ fn native_count(value: &str) -> bool {
 mod tests {
     use super::*;
     use culprit_model::NativeActivityIdentity;
+    #[test]
+    fn binding_a_lock_wait_preserves_all_labels_and_only_converts_observed_native_detail() {
+        let wait = LockWait {
+            session: "42".to_owned(),
+            mode: Some("S".to_owned()),
+            resource: Some("OBJECT".to_owned()),
+            object: None,
+            index: Some("ix".to_owned()),
+            native: Some(Box::new(0_u32)),
+        };
+        let bound = wait.map_native(|id| id.to_string());
+        assert_eq!(bound.session, "42");
+        assert_eq!(bound.mode.as_deref(), Some("S"));
+        assert_eq!(bound.resource.as_deref(), Some("OBJECT"));
+        assert!(bound.object.is_none());
+        assert_eq!(bound.index.as_deref(), Some("ix"));
+        assert_eq!(bound.native.as_deref().map(String::as_str), Some("0"));
+        let missing: LockWait<String> = LockWait::<u32>::default().map_native(|_| unreachable!());
+        assert!(missing.native.is_none());
+    }
+
     fn point() -> NativeBlockingOwnerContext {
         let session = NativeActivityIdentity { id: "55".into(), generation: "native-login".into() };
         NativeBlockingOwnerContext {

@@ -106,7 +106,10 @@ impl Provider for MssqlBinding {
     }
 
     async fn lock_waits(&self) -> Result<Vec<LockWait>> {
-        self.0.lock_waits().await
+        self.0
+            .lock_waits()
+            .await
+            .map(|waits| waits.into_iter().map(|wait| wait.map_native(|never| match never {})).collect())
     }
 
     async fn deadlocks_in(&self, since_hours: f64, _engine: EngineAccess) -> Result<DeadlockReport> {

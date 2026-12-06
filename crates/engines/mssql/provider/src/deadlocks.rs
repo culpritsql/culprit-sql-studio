@@ -2,7 +2,9 @@
 //! Database from an explicitly configured database-scoped event session. Server target-data views are never read. The parser also
 //! reads saved .xdl files; XML with a DTD is refused, so entities never resolve.
 
-use culprit_core::{DeadlockReport, LockWait, MeasurementScope, Result, t};
+use culprit_model::{MeasurementScope, Result, plan::deadlock::DeadlockReport, t};
+use culprit_protocol::activity::LockWait;
+use std::convert::Infallible;
 
 use crate::read::rows as query;
 use crate::read::{NativeRead, ReadError, integer, invalid_data, text};
@@ -36,9 +38,9 @@ LEFT JOIN sys.indexes i ON i.object_id = p.object_id AND i.index_id = p.index_id
 WHERE wt.session_id IS NOT NULL AND wt.session_id <> @@SPID
 "#;
 
-pub(crate) async fn lock_waits(client: &mut impl NativeRead) -> Result<Vec<LockWait>> {
+pub(crate) async fn lock_waits(client: &mut impl NativeRead) -> Result<Vec<LockWait<Infallible>>> {
     let rows = query(client, LOCK_WAITS_SQL).await?;
-    let mut out: Vec<LockWait> = Vec::new();
+    let mut out: Vec<LockWait<Infallible>> = Vec::new();
     for r in rows {
         let session = r.string("session_id");
         // A parallel request has one waiting task per thread; one lock per session is enough to explain it.
@@ -82,7 +84,7 @@ pub(crate) async fn recent<R: NativeRead>(io: &mut R, since_hours: f64) -> Resul
     let server = io.query(native::SERVER, vec![], 1).await.map_err(ReadError::into_error)?;
     let server = server.first().ok_or_else(invalid_data)?;
     let database = text(server, "db")?;
-    let until = culprit_core::telemetry::canonical_time(&text(server, "observed_at")?)?;
+    let until = culprit_model::time::canonical_time(&text(server, "observed_at")?)?;
     let now = chrono::DateTime::parse_from_rfc3339(&until).map_err(|_| invalid_data())?;
     let cutoff = now - chrono::Duration::hours(i64::from(hours));
     let from = cutoff.to_rfc3339();
