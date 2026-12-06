@@ -7,51 +7,8 @@ use super::{
 };
 use std::collections::BTreeSet;
 
+pub use culprit_protocol::activity::{BlockingClosureDescription, BlockingClosureStatus, MAX_BLOCKING_DEPTH};
 pub use culprit_protocol::{MAX_BLOCKING_LOOKUPS, MAX_BLOCKING_PARTICIPANTS};
-pub const MAX_BLOCKING_DEPTH: u32 = 8;
-
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub enum BlockingClosureStatus {
-    NotRead,
-    /// The bounded traversal finished. Hidden/ended owner contexts can still remain unresolved.
-    Observed,
-    LookupLimit,
-    DepthLimit,
-    ParticipantLimit,
-    /// The focused native lock-resource/mode prefix or final blocker roster reached its separate evidence bound.
-    LockEvidenceLimit,
-}
-impl BlockingClosureStatus {
-    pub fn is_limited(self) -> bool {
-        matches!(self, Self::LookupLimit | Self::DepthLimit | Self::ParticipantLimit | Self::LockEvidenceLimit)
-    }
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub struct BlockingClosureDescription {
-    pub status: BlockingClosureStatus,
-    pub max_lookups: u32,
-    pub max_depth: u32,
-    pub max_participants: u32,
-}
-
-impl BlockingClosureDescription {
-    pub fn is_valid(&self) -> bool {
-        (1..=MAX_BLOCKING_LOOKUPS).contains(&self.max_lookups)
-            && (1..=MAX_BLOCKING_DEPTH).contains(&self.max_depth)
-            && (1..=MAX_BLOCKING_PARTICIPANTS).contains(&self.max_participants)
-    }
-
-    pub fn is_limited(&self) -> bool {
-        self.status.is_limited()
-    }
-}
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]

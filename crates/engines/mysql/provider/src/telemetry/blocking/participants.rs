@@ -1,8 +1,9 @@
 //! Selected native request/session points through Activity's one projection and decoder.
 use super::*;
+use culprit_protocol::activity::{ActivityFrameParticipant, ActivityIndex};
 #[derive(Clone)]
 pub(super) struct Frame {
-    pub rows: Vec<ActivityObservation>,
+    pub rows: Vec<BlockingParticipant>,
     pub at: String,
     pub limited: bool,
 }
@@ -90,7 +91,6 @@ fn decode(
         }
         at = Some(stamp);
         let mut actor = native::activity::decode(row, &meta.connection.database_name, instrumented)?
-            .map(culprit_core::read_adapter::bind_mysql_activity_point)
             .ok_or_else(|| CollectionStop::SourceUnavailable.error())?;
         if let Some((max_sql, grammar)) = sql.filter(|_| actor.key.request.is_some()) {
             actor.statement = native::activity::payload::decode(row, max_sql, grammar)?.0;
@@ -98,16 +98,16 @@ fn decode(
         if !actor.is_valid() {
             return Err(native::invalid());
         }
-        rows.push(actor);
+        rows.push(BlockingParticipant { point: actor, lock: None });
     }
-    ActivityEvidence::validate(&rows)?;
+    ActivityIndex::new(&rows)?;
     Ok(Frame { rows, at: at.unwrap_or(canonical_time(&meta.connection.at)?), limited })
 }
-pub(super) fn same_request(row: &ActivityObservation, focus: &ActivityRequestFocus) -> bool {
-    row.key == focus.original.key && row.statement_identity.as_ref() == Some(&focus.statement_identity)
+pub(super) fn same_request(row: &BlockingParticipant, focus: &ActivityRequestFocus) -> bool {
+    row.point.key == focus.original.key && row.point.statement_identity.as_ref() == Some(&focus.statement_identity)
 }
 pub(super) fn request_state(frame: &Frame, focus: &ActivityRequestFocus) -> BlockingRequestState {
-    match frame.rows.iter().find(|row| row.key.session.id == focus.original.key.session.id) {
+    match frame.rows.iter().find(|row| row.point.key.session.id == focus.original.key.session.id) {
         None => BlockingRequestState::Missing,
         Some(row) if same_request(row, focus) => BlockingRequestState::SameStatement,
         Some(_) => BlockingRequestState::Changed,

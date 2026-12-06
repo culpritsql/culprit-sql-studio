@@ -20,6 +20,7 @@ use culprit_protocol::{
 };
 
 pub enum FrozenCapture {
+    Blocking(Box<crate::blocking_capture::BlockingCapture>),
     ErrorLog {
         snapshot: MysqlErrorLogSnapshot,
         complete_scope: bool,

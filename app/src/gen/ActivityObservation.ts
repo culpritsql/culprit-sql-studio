@@ -8,8 +8,9 @@ import type { ActivitySessionContext } from "./ActivitySessionContext";
 import type { ActivityWait } from "./ActivityWait";
 import type { DefinitionPayload } from "./DefinitionPayload";
 import type { NativeIdentity } from "./NativeIdentity";
+import type { SessionNativeContext } from "./SessionNativeContext";
 
-export type ActivityObservation = { session_context?: ActivitySessionContext, blocking_status: ActivityBlockingStatus, 
+export type ActivityObservation = { session_context?: ActivitySessionContext<SessionNativeContext>, blocking_status: ActivityBlockingStatus, 
 /**
  * Native current lock-wait verdict, independent of owner visibility or measured wait duration.
  * None means the source could not establish whether this actor is waiting on a lock.

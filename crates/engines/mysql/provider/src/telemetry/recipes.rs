@@ -80,11 +80,11 @@ impl Acquisition {
     }
 
     fn open(self, connector: Arc<Connector>, request: &CollectionRequest) -> Result<MysqlSource> {
-        let source = match self {
-            Self::Activity => return activity::source(connector, request),
+        match self {
+            Self::Activity => activity::source(connector, request),
             Self::Blocking => blocking::source(connector, request),
             Self::MetadataLocks => blocking::metadata_source(connector, request),
-            Self::Deadlocks => return events::source(connector, request),
+            Self::Deadlocks => events::source(connector, request),
             Self::RuntimeDistributions => {
                 request.subject.require_database()?;
                 if request.selection
@@ -92,13 +92,13 @@ impl Acquisition {
                 {
                     return Err(native::invalid());
                 }
-                return Ok(MysqlSource::Frozen {
+                Ok(MysqlSource::Frozen {
                     request: Box::new(request.clone()),
                     reader: runtime_distributions::source(connector, &request.budget),
-                });
+                })
             }
             Self::NativeFailures => {
-                return Self::frozen(connector, request, SnapshotDataset::NativeFailures, native_failures::source);
+                Self::frozen(connector, request, SnapshotDataset::NativeFailures, native_failures::source)
             }
             Self::Jobs => {
                 request.subject.require_database()?;
@@ -108,46 +108,36 @@ impl Acquisition {
                 let mut request = request.clone();
                 request.budget = crate::jobs::bounded_budget(&request.budget);
                 request.budget.validate()?;
-                return Ok(MysqlSource::Frozen {
+                Ok(MysqlSource::Frozen {
                     reader: crate::jobs::source(connector, &request.budget),
                     request: Box::new(request),
-                });
+                })
             }
-            Self::SessionMemory => {
-                return Self::frozen(
-                    connector,
-                    request,
-                    SnapshotDataset::Mysql(MysqlDataset::SessionMemory),
-                    session_memory::source,
-                );
-            }
-            Self::GroupReplication => {
-                return Self::frozen(
-                    connector,
-                    request,
-                    SnapshotDataset::Mysql(MysqlDataset::GroupReplication),
-                    crate::group_replication::source,
-                );
-            }
+            Self::SessionMemory => Self::frozen(
+                connector,
+                request,
+                SnapshotDataset::Mysql(MysqlDataset::SessionMemory),
+                session_memory::source,
+            ),
+            Self::GroupReplication => Self::frozen(
+                connector,
+                request,
+                SnapshotDataset::Mysql(MysqlDataset::GroupReplication),
+                crate::group_replication::source,
+            ),
             Self::ThreadPool => {
                 let expected = shared_instance(request, SnapshotDataset::Operational)?.clone();
-                return Ok(MysqlSource::Frozen {
+                Ok(MysqlSource::Frozen {
                     request: Box::new(request.clone()),
                     reader: thread_pool::source(connector, expected, &request.budget)?,
-                });
+                })
             }
             Self::Galera => {
-                return Self::frozen(
-                    connector,
-                    request,
-                    SnapshotDataset::Mysql(MysqlDataset::Galera),
-                    crate::galera::source,
-                );
+                Self::frozen(connector, request, SnapshotDataset::Mysql(MysqlDataset::Galera), crate::galera::source)
             }
-            Self::CurrentRequestWork => return crate::progress::source(connector, request),
-            Self::Snapshot(recipe) => return snapshot_source(connector, request, recipe),
-        }?;
-        Ok(MysqlSource::Framed(source))
+            Self::CurrentRequestWork => crate::progress::source(connector, request),
+            Self::Snapshot(recipe) => snapshot_source(connector, request, recipe),
+        }
     }
     fn available_on_instance(self, platform: &native::instance::Platform) -> bool {
         match self {

@@ -8,7 +8,12 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 mod blocking;
-pub use blocking::{LockWait, NativeBlockingOwnerContext, NativeRelationLockEdge};
+pub use blocking::{LockWait, MAX_ACTIVITY_LOCK_RESOURCES, NativeBlockingOwnerContext, NativeRelationLockEdge};
+mod context;
+pub use context::{
+    BlockingClosureDescription, BlockingClosureStatus, BlockingContextSelection, MAX_BLOCKING_DEPTH, all_observed,
+    bounded_context_for,
+};
 mod index;
 pub use index::{ActivityFrameParticipant, ActivityIndex};
 mod session;

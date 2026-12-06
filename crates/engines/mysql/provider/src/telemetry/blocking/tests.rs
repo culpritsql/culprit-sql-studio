@@ -2,6 +2,7 @@ use super::super::activity::tests::{connector, context, epoch, original_actor_on
 use super::*;
 use crate::{native::activity::test_support as actor, read::test_support::Read};
 use culprit_core::TelemetryProvider;
+use culprit_core::read_adapter::{FrozenObservation, bind_mysql_frozen};
 
 pub(super) fn waiter(at: &str, payload: bool) -> Rec {
     let row = actor::row_with(
@@ -87,7 +88,7 @@ fn metadata_edge() -> Rec {
         ("blocking_native_thread", 102u64.into()),
     ])
 }
-pub(super) fn reader() -> Reader<Read> {
+pub(super) fn reader(request: &CollectionRequest) -> Reader<Read> {
     Reader {
         detail: Detail::Blocking,
         io: Read::with(vec![
@@ -110,10 +111,16 @@ pub(super) fn reader() -> Reader<Read> {
         .with_native_phases()
         .with_query_budget(33, 7),
         connector: connector(),
+        request: request.clone(),
         verified: None,
         generation: None,
     }
 }
+pub(super) async fn bound_observation(reader: &mut Reader<Read>) -> Result<FrozenObservation> {
+    let frame = reader.observe().await?;
+    bind_mysql_frozen(frame, &reader.request)
+}
+
 fn evidence<'a>(
     source: &'a CollectionDescription,
     records: &'a [TelemetryRecord],
@@ -132,7 +139,7 @@ fn evidence<'a>(
 async fn selected_native_metadata_owner_survives_both_points_eof_and_all_thirty_three_owned_phases() {
     for version in ["8.4.6", "11.8.9-MariaDB-ubu2404"] {
         let (request, _) = request_on(version).await;
-        let mut reader = reader();
+        let mut reader = reader(&request);
         for index in [0, 12] {
             let row = reader.io.replies[index].as_mut().unwrap().remove(0);
             reader.io.replies[index] = Ok(vec![row.with_fields(&[("version", version.into())])]);
@@ -141,7 +148,8 @@ async fn selected_native_metadata_owner_survives_both_points_eof_and_all_thirty_
             let row = reader.io.replies[index].as_mut().unwrap().remove(0);
             reader.io.replies[index] = Ok(vec![row.with_fields(&[("native_member", member(version).into())])]);
         }
-        let mut source = FrozenSource::new(reader, &request).unwrap();
+        let mut source =
+            MysqlSource::Frozen { request: Box::new(request), reader: Box::new(reader) }.into_telemetry().unwrap();
         let description = source.describe().await.unwrap();
         assert_eq!(source.query_count(), 33);
         let CollectionRead::Page { records, next_cursor: None } =
@@ -166,9 +174,9 @@ async fn selected_native_metadata_owner_survives_both_points_eof_and_all_thirty_
 async fn caller_thirty_two_cannot_publish_a_frame_without_the_mandatory_final_native_guard() {
     let (mut request, _) = request().await;
     request.budget.max_queries = 32;
-    let mut reader = reader();
+    let mut reader = reader(&request);
     reader.io = reader.io.with_query_budget(32, 7);
-    let error = reader.observe(&request).await.err().unwrap();
+    let error = reader.observe().await.err().unwrap();
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::QueryLimit);
     assert!(reader.verified.is_none());
     assert_eq!(reader.query_count(), 32);
@@ -178,7 +186,7 @@ async fn caller_thirty_two_cannot_publish_a_frame_without_the_mandatory_final_na
 async fn ended_reused_or_changed_requests_cannot_donate_later_lock_edges_or_sql_to_the_original() {
     for defect in ["root-ended", "root-reused", "holder-reused", "edge-foreign", "edges-empty"] {
         let (request, _) = request().await;
-        let mut reader = reader();
+        let mut reader = reader(&request);
         match defect {
             "root-ended" => reader.io.replies[11] = Ok(vec![holder("2020-01-01T06:00:01.300000Z", 102)]),
             "root-reused" => {
@@ -202,7 +210,7 @@ async fn ended_reused_or_changed_requests_cannot_donate_later_lock_edges_or_sql_
                 reader.io.replies[11] = Ok(vec![waiter("2020-01-01T06:00:01.300000Z", false)]);
             }
         }
-        let observed = reader.observe(&request).await.unwrap();
+        let observed = bound_observation(&mut reader).await.unwrap();
         let (rows, result) = evidence(&observed.description, &observed.records);
         let frame = ActivityFrameEvidence::new(&observed.description, &rows, true).unwrap();
         assert!(!result.has_complete_owner_context(&frame), "{defect}");
@@ -216,7 +224,7 @@ async fn ended_reused_or_changed_requests_cannot_donate_later_lock_edges_or_sql_
 async fn original_member_epoch_role_and_held_transport_remain_mandatory_before_publication() {
     for defect in ["member", "role", "server", "transport", "unknown-transport"] {
         let (request, _) = request().await;
-        let mut reader = reader();
+        let mut reader = reader(&request);
         match defect {
             "member" => {
                 reader.io.replies[14] = Ok(vec![
@@ -238,7 +246,7 @@ async fn original_member_epoch_role_and_held_transport_remain_mandatory_before_p
             "transport" => reader.io.change_generation_after = Some(8),
             _ => reader.io.generation = None,
         }
-        assert!(reader.observe(&request).await.is_err(), "{defect}");
+        assert!(reader.observe().await.is_err(), "{defect}");
         assert!(reader.verified.is_none());
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     }
@@ -248,11 +256,11 @@ async fn native_errors_at_every_selected_phase_stop_once_preserve_first_cause_an
     for index in 0..15 {
         for stop in [CollectionStop::Cancelled, CollectionStop::TimedOut, CollectionStop::CancellationUnconfirmed] {
             let (request, _) = request().await;
-            let mut reader = reader();
+            let mut reader = reader(&request);
             reader.io.replies[index] = Err(stop.error());
             reader.io.change_generation_after = Some(index + 1);
             reader.io.shutdown = Some(SourceShutdown::Unconfirmed);
-            let error = reader.observe(&request).await.err().unwrap();
+            let error = reader.observe().await.err().unwrap();
             assert_eq!(CollectionStop::from_error(&error), stop, "phase{index}");
             assert_eq!(reader.io.queries.len(), index + 1);
             assert!(reader.verified.is_none());
@@ -266,7 +274,7 @@ async fn native_errors_at_every_selected_phase_stop_once_preserve_first_cause_an
 #[tokio::test]
 async fn construction_and_close_do_no_native_work_and_stricter_declared_caps_stay_stricter() {
     let (request, _) = request().await;
-    let mut source = source(connector(), &request).unwrap();
+    let mut source = source(connector(), &request).unwrap().into_telemetry().unwrap();
     assert_eq!(source.query_count(), 0);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
     assert_eq!(source.query_count(), 0);
@@ -299,14 +307,14 @@ async fn source_owned_builtin_admission_keeps_native_scope_and_refuses_forged_fo
     )
     .unwrap();
     assert!(admission.qualification().is_none());
-    let mut native = reader();
+    let mut native = reader(&request);
     native.connector =
         Arc::new(native.connector.with_profile(crate::builtin_safety::native_profile(
             SourceProfileGuard::new(&request, &admission).unwrap(),
         )));
-    let observed = native.observe(&request).await.unwrap();
+    let observed = bound_observation(&mut native).await.unwrap();
     assert_eq!(observed.records.len(), 2);
-    assert!(native.verify(&observed.description).await.unwrap());
+    assert!(native.verify().await.unwrap());
     assert_eq!(native.query_count(), 33);
     assert_eq!(native.close().await, SourceShutdown::Quiescent);
     let mut forged = policy.as_ref().clone();
@@ -349,15 +357,12 @@ async fn source_owned_builtin_admission_keeps_native_scope_and_refuses_forged_fo
         || true,
     )
     .unwrap();
-    let mut wrong = reader();
+    let mut wrong = reader(&request);
     wrong.connector =
         Arc::new(wrong.connector.with_profile(crate::builtin_safety::native_profile(
             SourceProfileGuard::new(&request, &admission).unwrap(),
         )));
-    assert_eq!(
-        CollectionStop::from_error(&wrong.observe(&request).await.err().unwrap()),
-        CollectionStop::SourceChanged
-    );
+    assert_eq!(CollectionStop::from_error(&wrong.observe().await.err().unwrap()), CollectionStop::SourceChanged);
     assert_eq!(wrong.query_count(), 12, "scope must bind after setup/native metadata and before a population query");
     assert!(wrong.verified.is_none());
     assert_eq!(wrong.close().await, SourceShutdown::Quiescent);
@@ -385,7 +390,7 @@ async fn source_owned_builtin_admission_keeps_native_scope_and_refuses_forged_fo
 async fn actual_selected_reader_binds_native_index_keys_and_withholds_owner_sql_bodies() {
     for version in ["8.4.6", "11.8.9-MariaDB-ubu2404"] {
         let (request, _) = request_on(version).await;
-        let mut native = reader();
+        let mut native = reader(&request);
         for index in [0, 12] {
             let row = native.io.replies[index].as_mut().unwrap().remove(0);
             native.io.replies[index] = Ok(vec![row.with_fields(&[("version", version.into())])]);
@@ -394,7 +399,7 @@ async fn actual_selected_reader_binds_native_index_keys_and_withholds_owner_sql_
             let row = native.io.replies[index].as_mut().unwrap().remove(0);
             native.io.replies[index] = Ok(vec![row.with_fields(&[("native_member", member(version).into())])]);
         }
-        let result = native.observe(&request).await.unwrap();
+        let result = bound_observation(&mut native).await.unwrap();
         assert_eq!(result.records.len(), 2);
         assert_eq!(native.io.queries.len(), 15);
         let selected = if version.contains("MariaDB") { Value::UInt(1) } else { Value::UInt(101) };
