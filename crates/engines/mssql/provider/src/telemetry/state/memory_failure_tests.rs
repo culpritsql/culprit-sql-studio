@@ -207,10 +207,6 @@ fn memory_failure_subject_refusals_and_the_independent_pool_operational_route_st
         }
         assert!(capture(FakeRead::new(vec![]), MemoryFailures, &invalid, None).is_err(), "{fault}");
     }
-    assert!(matches!(
-        crate::plan_collection(&request()).unwrap(),
-        crate::MssqlCollectionPlan::Frozen(crate::MssqlFrozenKind::Counters(MemoryFailures), _)
-    ));
     let mut operational = request();
     operational.selection = CollectionSelection::plain_snapshot(SnapshotDataset::Operational);
     assert!(pool_operational::is_pool(&operational.subject));

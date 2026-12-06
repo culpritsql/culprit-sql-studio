@@ -107,7 +107,7 @@ impl WorkerStarvationFixture<'_> {
             .open_actor(WORKER_LOCK_WAITER_APP, cancellation)
             .await
             .inspect_err(phase_failure("connect named waiter"))?;
-        let (parallel_client, parallel_id) = self
+        let (mut parallel_client, parallel_id) = self
             .open_actor(WORKER_PARALLEL_APP, cancellation)
             .await
             .inspect_err(phase_failure("connect named parallel actor"))?;
@@ -141,8 +141,13 @@ impl WorkerStarvationFixture<'_> {
             }
         }
 
+        // Compile the actual scan on its own session before the gate can block a compilation-time read.
+        owned_case::until_cancelled(cancellation, fixture::execute(&mut parallel_client, PARALLEL_CONTRIBUTOR_SQL))
+            .await
+            .inspect_err(phase_failure("warm named parallel scan"))?;
         self.fixture.start_holder_gate_with_statement(GATE_SQL).await.inspect_err(phase_failure("hold native gate"))?;
 
+        owned_case::require_active(cancellation)?;
         actors::start(
             &mut self.fixture.workers,
             vec![(waiter_client, 1u8, LOCK_WAITER_SQL.into()), (parallel_client, 2u8, PARALLEL_CONTRIBUTOR_SQL.into())],
@@ -150,10 +155,9 @@ impl WorkerStarvationFixture<'_> {
         )
         .await
         .inspect_err(phase_failure("start named worker actors"))?;
-        // Witness the named parallel request under the normal worker limit before the competing burst.
-        super::parallel_tasks::wait_for_parallel_tasks(self.fixture, &parallel_id, cancellation)
+        super::parallel_tasks::wait_for_parallel_tasks(self.fixture, &parallel_id, Some(&waiter_id), cancellation)
             .await
-            .inspect_err(phase_failure("wait for named parallel workers"))?;
+            .inspect_err(phase_failure("wait for named worker actors"))?;
 
         owned_case::require_active(cancellation)?;
         self.worker_limit_changed = true;
