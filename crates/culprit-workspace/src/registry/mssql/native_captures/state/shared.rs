@@ -303,3 +303,54 @@ async fn shared_instance_capture_and_scan_use_the_same_native_memory_and_schedul
     assert_eq!(member.source_shutdown(), SourceShutdown::Quiescent);
     assert_eq!(master.source_shutdown(), SourceShutdown::Quiescent);
 }
+
+#[tokio::test]
+#[ignore = "requires the owned loopback SQL Server provider fixture"]
+async fn owned_instance_wait_counters_bind_valid_server_observations_with_unknown_reset() {
+    let roster = culprit_portable_roster::builtin_roster();
+    let fixture = OwnedSourceFixture::open("culprit").await.unwrap();
+    let member = MssqlBinding(fixture.provider());
+    let identity = instance(&member).await;
+    let request = CollectionRequest {
+        subject: CollectionSubject::Shared { resource: identity.clone() },
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::WaitCounters)),
+        budget: CollectionBudget::default(),
+    };
+    let mut source = member.telemetry_source(&request).unwrap();
+    let description = source.describe().await.unwrap();
+    assert_eq!(description.target, CollectionTarget::Shared(identity));
+    assert!(description.is_partition_qualified());
+    let owner = roster.require(&description.target.engine()).unwrap();
+    let capture = CaptureIdentity { observation_id: "owned-instance-wait-counters".into(), revision: None };
+    let mut cursor = None;
+    let mut counters = Vec::new();
+    loop {
+        let CollectionRead::Page { records, next_cursor } =
+            source.read_page(TelemetryStream::WaitCounterSamples, cursor.as_deref()).await.unwrap()
+        else {
+            panic!("owned wait-counter page")
+        };
+        for record in records {
+            let exported = ExportedRecord::new_in(&description, &capture, record, owner).unwrap();
+            assert_eq!(
+                serde_json::from_slice::<ExportedRecord>(&serde_json::to_vec(&exported).unwrap()).unwrap(),
+                exported
+            );
+            let TelemetryRecord::WaitCounter(row) = exported.record else { panic!("wait-counter record") };
+            assert!(row.is_valid());
+            assert!(row.is_valid_for(culprit_core::engine_ids::MSSQL));
+            assert_eq!(row.scope, MeasurementScope::Server);
+            assert_eq!(row.reset, culprit_core::ResetMarker::Unknown);
+            counters.push(row);
+        }
+        cursor = next_cursor;
+        if cursor.is_none() {
+            break;
+        }
+    }
+    assert!(!counters.is_empty());
+    assert!(WaitCounterSnapshot::from_source(&description, counters, true).unwrap().is_valid());
+    assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
+    assert_eq!(source.close().await, SourceShutdown::Quiescent);
+    assert_eq!(member.source_shutdown(), SourceShutdown::Quiescent);
+}

@@ -6,6 +6,7 @@ mod compilation;
 mod full_text;
 mod hyperscale_log_components;
 mod pool_discovery;
+mod query_store;
 mod table_memory;
 use super::MssqlBinding;
 use culprit_core::{TelemetryProvider, telemetry::*};

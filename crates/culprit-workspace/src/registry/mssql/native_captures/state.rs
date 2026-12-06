@@ -43,13 +43,26 @@ async fn owned_boxed_settings_use_the_actual_factory_and_same_native_decoder_thr
             let coverage=sources.iter().find(|source|source.source==kind.source()).unwrap();
             assert_eq!(coverage.state,SourceState::Collected,"{coverage:?}");assert!(coverage.complete_scope&&coverage.records>0);
         }
-        let mut server=0;let mut database=0;
+        let mut server=0;let mut database=0;let mut query_store=Vec::new();
         for (index,row) in captured.records.iter().enumerate(){
             captured.reference(index)?.validate_canonical_record(source,&row.record)?;
+            assert_eq!(serde_json::from_slice::<ExportedRecord>(&serde_json::to_vec(row).unwrap()).unwrap(),*row);
             let TelemetryRecord::Setting(value)=&row.record else{panic!("native Setting observations only")};
             assert!(value.is_valid());assert!(!value.name.contains("culprit_settings_frame"));
             if value.namespace=="sys.configurations" {assert_eq!(value.scope,MeasurementScope::Server);assert!(value.value_in_use.is_some());server+=1;}
-            else {assert_eq!(value.scope,MeasurementScope::Database);database+=1;}
+            else {
+                assert_eq!(value.scope,MeasurementScope::Database);database+=1;
+                if value.namespace==SettingsCatalog::QueryStore.namespace(){query_store.push(value);}
+            }
+        }
+        assert_eq!(query_store.len(),culprit_mssql::query_store::options::fields().count());
+        for (name,nature) in culprit_mssql::query_store::options::fields(){
+            let value=query_store.iter().find(|value|value.name==name).expect("declared native Query Store option alias");
+            assert_eq!(value.nature,nature.into());assert_eq!(value.scope,MeasurementScope::Database);
+            assert_eq!(value.default_value,None);assert_eq!(value.native_is_default,None);
+            if matches!(name,"desired_state"|"desired_state_desc"|"actual_state"|"actual_state_desc"|"readonly_reason"|"current_storage_size_mb"|"max_storage_size_mb"){
+                assert!(value.value.is_some(),"live Query Store option {name} must carry a value");
+            }
         }
         assert_eq!(server,4);assert!(database>0);assert!(captured.manifest.source_queries<=culprit_mssql::catalog::settings::bounded_budget(&CollectionBudget::upper_limits()).max_queries);
         originals.verify_retained(&captured).await?;

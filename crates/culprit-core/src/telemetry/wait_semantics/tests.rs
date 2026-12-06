@@ -154,3 +154,27 @@ fn a_historical_output_wait_counter_keeps_exact_native_counts_without_current_pa
     row.mechanism = Some(WaitMechanism::LogRateGovernance(LogRateGovernanceReason::ReplicaLogApply));
     assert!(!row.is_valid_for(crate::engine_ids::MSSQL));
 }
+
+#[test]
+fn wait_counter_observation_rejects_malformed_counts_and_invalid_reset_markers() {
+    let valid_wire = WaitCounterObservation {
+        mechanism: None,
+        source: crate::source_id::WAITS.into(),
+        wait_type: "WRITELOG".into(),
+        scope: crate::MeasurementScope::Database,
+        reset: crate::ResetMarker::Unknown,
+        waiting_tasks_count: "0".into(),
+        wait_time_ms: "1".into(),
+        signal_wait_time_ms: "0".into(),
+        max_wait_time_ms: "1".into(),
+    };
+    assert!(valid_wire.is_valid());
+    for bad in ["-1", "1.5", "18446744073709551616", "", "NaN"] {
+        let mut invalid = valid_wire.clone();
+        invalid.wait_time_ms = bad.into();
+        assert!(!invalid.is_valid(), "{bad}");
+    }
+    let mut invalid_reset = valid_wire;
+    invalid_reset.reset = crate::ResetMarker::At("unknown-time".into());
+    assert!(!invalid_reset.is_valid());
+}
