@@ -210,7 +210,7 @@
             "kind": "wait",
             "label": "Row access",
             "query_id": null,
-            "share": 0.9946136342566969,
+            "share": 0.994613634256697,
             "status": null,
             "value": "99%"
           },
@@ -221,7 +221,7 @@
             "kind": "wait",
             "label": "Disk reads",
             "query_id": null,
-            "share": 0.005346067210619796,
+            "share": 0.005346067210619797,
             "status": null,
             "value": "<1%"
           },
@@ -243,7 +243,7 @@
             "key": "total",
             "label": "Recorded time since start",
             "text": "8 min",
-            "value": 463670.206726155
+            "value": 463670.20672615495
           }
         ],
         "next": "culprit waits mariadb-demo",

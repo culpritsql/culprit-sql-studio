@@ -351,7 +351,7 @@
      "meaning": "Time inside InnoDB fetching and changing rows. MySQL's table I/O instrument counts rows served from memory too, so this is storage-engine work, not only disk.",
      "mechanisms": [],
      "queries": [],
-     "share": 0.9946136342566969,
+     "share": 0.994613634256697,
      "top_wait": "wait/io/table/sql/handler",
      "wait_ms": 461172.709408455
     },
@@ -363,7 +363,7 @@
      "meaning": "Waiting for data to come from disk because it wasn't in memory. Usually scans of large tables, or memory too small for the data the workload keeps touching.",
      "mechanisms": [],
      "queries": [],
-     "share": 0.005346067210619796,
+     "share": 0.005346067210619797,
      "top_wait": "wait/io/file/innodb/innodb_data_file",
      "wait_ms": 2478.81208872
     },
@@ -422,7 +422,7 @@
    ],
    "scope": "since-startup",
    "source": "performance_schema totals since MariaDB started 69 minutes ago",
-   "total_ms": 463670.206726155
+   "total_ms": 463670.20672615495
   },
   "yugabyte-demo": {
    "activity": {

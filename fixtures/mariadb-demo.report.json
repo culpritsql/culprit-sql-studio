@@ -2644,6 +2644,19 @@
     },
     "query_families": [],
     "resources": [],
+    "scan_request": {
+      "collect_memory_failures": false,
+      "collect_native_failures": false,
+      "collect_page_wait_targets": false,
+      "collect_request_memory": false,
+      "collect_session_memory": false,
+      "collect_shared_resources": false,
+      "collect_task_space": false,
+      "plans": 25,
+      "population": "default",
+      "top_queries": 60,
+      "window_minutes": 10080
+    },
     "server": {
       "capabilities": [
         "table-stats",
@@ -3019,7 +3032,6 @@
           "parameters": null,
           "physical_reads": null,
           "plan": {
-            "plan_version": 1,
             "engine": "mysql",
             "facts": {
               "changed_columns": [],
@@ -3052,6 +3064,7 @@
               "scan_context": true
             },
             "kind": "estimated",
+            "plan_version": 1,
             "props": {
               "flavor": "MariaDB"
             },
@@ -3119,6 +3132,12 @@
                           "id": 3,
                           "index": null,
                           "kind": "scan",
+                          "names": {
+                            "relation": {
+                              "relation": "orders",
+                              "schema": "shop"
+                            }
+                          },
                           "object": "shop.orders",
                           "op": "Table scan",
                           "predicate": null,
@@ -3135,13 +3154,7 @@
                           "self_cost": 83.0178672,
                           "subtree_cost": 83.0178672,
                           "table_rows": null,
-                          "warnings": [],
-                          "names": {
-                            "relation": {
-                              "schema": "shop",
-                              "relation": "orders"
-                            }
-                          }
+                          "warnings": []
                         }
                       ],
                       "detail": null,
@@ -3408,7 +3421,6 @@
           "parameters": null,
           "physical_reads": null,
           "plan": {
-            "plan_version": 1,
             "engine": "mysql",
             "facts": {
               "changed_columns": [],
@@ -3423,6 +3435,7 @@
               "scan_context": true
             },
             "kind": "estimated",
+            "plan_version": 1,
             "props": {
               "flavor": "MariaDB"
             },
@@ -3476,6 +3489,13 @@
                   "id": 1,
                   "index": "ix_orders_status_created",
                   "kind": "seek",
+                  "names": {
+                    "index": "ix_orders_status_created",
+                    "relation": {
+                      "relation": "orders",
+                      "schema": "shop"
+                    }
+                  },
                   "object": "shop.orders",
                   "op": "Index range scan",
                   "predicate": "orders.status = '?' and orders.created_at >= '?'",
@@ -3497,14 +3517,7 @@
                   "self_cost": 2.15041973,
                   "subtree_cost": 2.15041973,
                   "table_rows": null,
-                  "warnings": [],
-                  "names": {
-                    "relation": {
-                      "schema": "shop",
-                      "relation": "orders"
-                    },
-                    "index": "ix_orders_status_created"
-                  }
+                  "warnings": []
                 }
               ],
               "detail": null,
@@ -3672,7 +3685,6 @@
           "parameters": null,
           "physical_reads": null,
           "plan": {
-            "plan_version": 1,
             "engine": "mysql",
             "facts": {
               "changed_columns": [],
@@ -3687,6 +3699,7 @@
               "scan_context": true
             },
             "kind": "estimated",
+            "plan_version": 1,
             "props": {
               "flavor": "MariaDB"
             },
@@ -3749,6 +3762,12 @@
                       "id": 2,
                       "index": null,
                       "kind": "scan",
+                      "names": {
+                        "relation": {
+                          "relation": "orders",
+                          "schema": "shop"
+                        }
+                      },
                       "object": "shop.orders",
                       "op": "Table scan",
                       "predicate": "o.promo_code = '?'",
@@ -3765,13 +3784,7 @@
                       "self_cost": 83.0178672,
                       "subtree_cost": 83.0178672,
                       "table_rows": null,
-                      "warnings": [],
-                      "names": {
-                        "relation": {
-                          "schema": "shop",
-                          "relation": "orders"
-                        }
-                      }
+                      "warnings": []
                     }
                   ],
                   "detail": "o.total desc",
@@ -4041,7 +4054,6 @@
           "parameters": null,
           "physical_reads": null,
           "plan": {
-            "plan_version": 1,
             "engine": "mysql",
             "facts": {
               "changed_columns": [],
@@ -4056,6 +4068,7 @@
               "scan_context": true
             },
             "kind": "estimated",
+            "plan_version": 1,
             "props": {
               "flavor": "MariaDB"
             },
@@ -4105,6 +4118,13 @@
                       "id": 2,
                       "index": "fk_orders_customer",
                       "kind": "seek",
+                      "names": {
+                        "index": "fk_orders_customer",
+                        "relation": {
+                          "relation": "orders",
+                          "schema": "shop"
+                        }
+                      },
                       "object": "shop.orders",
                       "op": "Index lookup",
                       "predicate": "orders.customer_id <=> ?",
@@ -4126,14 +4146,7 @@
                       "self_cost": 0.00708384,
                       "subtree_cost": 0.00708384,
                       "table_rows": null,
-                      "warnings": [],
-                      "names": {
-                        "relation": {
-                          "schema": "shop",
-                          "relation": "orders"
-                        },
-                        "index": "fk_orders_customer"
-                      }
+                      "warnings": []
                     }
                   ],
                   "detail": "orders.created_at desc",
@@ -4351,7 +4364,6 @@
           "parameters": null,
           "physical_reads": null,
           "plan": {
-            "plan_version": 1,
             "engine": "mysql",
             "facts": {
               "changed_columns": [],
@@ -4366,6 +4378,7 @@
               "scan_context": true
             },
             "kind": "estimated",
+            "plan_version": 1,
             "props": {
               "flavor": "MariaDB"
             },
@@ -4422,6 +4435,13 @@
                       "id": 1,
                       "index": "fk_items_order",
                       "kind": "seek",
+                      "names": {
+                        "index": "fk_items_order",
+                        "relation": {
+                          "relation": "order_items",
+                          "schema": "shop"
+                        }
+                      },
                       "object": "shop.order_items",
                       "op": "Index lookup",
                       "predicate": null,
@@ -4443,14 +4463,7 @@
                       "self_cost": 0.00345856,
                       "subtree_cost": 0.00345856,
                       "table_rows": null,
-                      "warnings": [],
-                      "names": {
-                        "relation": {
-                          "schema": "shop",
-                          "relation": "order_items"
-                        },
-                        "index": "fk_items_order"
-                      }
+                      "warnings": []
                     },
                     {
                       "act_executions": null,
@@ -4487,6 +4500,13 @@
                       "id": 2,
                       "index": "PRIMARY",
                       "kind": "seek",
+                      "names": {
+                        "index": "PRIMARY",
+                        "relation": {
+                          "relation": "products",
+                          "schema": "shop"
+                        }
+                      },
                       "object": "shop.products",
                       "op": "Unique index lookup",
                       "predicate": null,
@@ -4508,14 +4528,7 @@
                       "self_cost": 0.00171364,
                       "subtree_cost": 0.00171364,
                       "table_rows": null,
-                      "warnings": [],
-                      "names": {
-                        "relation": {
-                          "schema": "shop",
-                          "relation": "products"
-                        },
-                        "index": "PRIMARY"
-                      }
+                      "warnings": []
                     }
                   ],
                   "detail": null,
@@ -4770,19 +4783,6 @@
       "window_hours": 0.016666666666666666,
       "window_start": "2026-10-11T16:04:46Z",
       "windowed": false
-    },
-    "scan_request": {
-      "window_minutes": 10080,
-      "top_queries": 60,
-      "plans": 25,
-      "population": "default",
-      "collect_shared_resources": false,
-      "collect_request_memory": false,
-      "collect_memory_failures": false,
-      "collect_native_failures": false,
-      "collect_session_memory": false,
-      "collect_page_wait_targets": false,
-      "collect_task_space": false
     }
   },
   "source_acquisitions": [],

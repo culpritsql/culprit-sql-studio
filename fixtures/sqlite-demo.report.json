@@ -1081,6 +1081,19 @@
     "pressure": null,
     "query_families": [],
     "resources": [],
+    "scan_request": {
+      "collect_memory_failures": false,
+      "collect_native_failures": false,
+      "collect_page_wait_targets": false,
+      "collect_request_memory": false,
+      "collect_session_memory": false,
+      "collect_shared_resources": false,
+      "collect_task_space": false,
+      "plans": 25,
+      "population": "default",
+      "top_queries": 60,
+      "window_minutes": 10080
+    },
     "server": {
       "capabilities": [
         "table-stats",
@@ -1370,7 +1383,6 @@
           "parameters": null,
           "physical_reads": null,
           "plan": {
-            "plan_version": 1,
             "engine": "sqlite",
             "facts": {
               "changed_columns": [],
@@ -1385,6 +1397,7 @@
               "scan_context": true
             },
             "kind": "estimated",
+            "plan_version": 1,
             "props": {
               "Generic Plan": "Planned without parameter values: with statistics that hold value distributions, the chosen index can depend on them."
             },
@@ -1427,6 +1440,12 @@
                   "id": 6,
                   "index": null,
                   "kind": "scan",
+                  "names": {
+                    "relation": {
+                      "relation": "orders",
+                      "schema": "main"
+                    }
+                  },
                   "object": "orders",
                   "op": "Scan",
                   "predicate": null,
@@ -1439,13 +1458,7 @@
                   "self_cost": 0.0,
                   "subtree_cost": 0.0,
                   "table_rows": null,
-                  "warnings": [],
-                  "names": {
-                    "relation": {
-                      "schema": "main",
-                      "relation": "orders"
-                    }
-                  }
+                  "warnings": []
                 },
                 {
                   "act_executions": null,
@@ -1633,7 +1646,6 @@
           "parameters": null,
           "physical_reads": null,
           "plan": {
-            "plan_version": 1,
             "engine": "sqlite",
             "facts": {
               "changed_columns": [],
@@ -1648,6 +1660,7 @@
               "scan_context": true
             },
             "kind": "estimated",
+            "plan_version": 1,
             "props": {
               "Generic Plan": "Planned without parameter values: with statistics that hold value distributions, the chosen index can depend on them."
             },
@@ -1677,6 +1690,13 @@
                   "id": 7,
                   "index": "ix_orders_status_again",
                   "kind": "seek",
+                  "names": {
+                    "index": "ix_orders_status_again",
+                    "relation": {
+                      "relation": "orders",
+                      "schema": "main"
+                    }
+                  },
                   "object": "orders",
                   "op": "Search",
                   "predicate": null,
@@ -1689,14 +1709,7 @@
                   "self_cost": 0.0,
                   "subtree_cost": 0.0,
                   "table_rows": null,
-                  "warnings": [],
-                  "names": {
-                    "relation": {
-                      "schema": "main",
-                      "relation": "orders"
-                    },
-                    "index": "ix_orders_status_again"
-                  }
+                  "warnings": []
                 },
                 {
                   "act_executions": null,
@@ -1884,7 +1897,6 @@
           "parameters": null,
           "physical_reads": null,
           "plan": {
-            "plan_version": 1,
             "engine": "sqlite",
             "facts": {
               "changed_columns": [],
@@ -1916,6 +1928,7 @@
               "scan_context": true
             },
             "kind": "estimated",
+            "plan_version": 1,
             "props": {
               "Generic Plan": "Planned without parameter values: with statistics that hold value distributions, the chosen index can depend on them."
             },
@@ -1952,6 +1965,12 @@
                   "id": 7,
                   "index": null,
                   "kind": "scan",
+                  "names": {
+                    "relation": {
+                      "relation": "customers",
+                      "schema": "main"
+                    }
+                  },
                   "object": "customers",
                   "op": "Scan",
                   "predicate": null,
@@ -1964,13 +1983,7 @@
                   "self_cost": 0.0,
                   "subtree_cost": 0.0,
                   "table_rows": null,
-                  "warnings": [],
-                  "names": {
-                    "relation": {
-                      "schema": "main",
-                      "relation": "customers"
-                    }
-                  }
+                  "warnings": []
                 },
                 {
                   "act_executions": null,
@@ -1991,6 +2004,12 @@
                   "id": 13,
                   "index": null,
                   "kind": "other",
+                  "names": {
+                    "relation": {
+                      "relation": "orders",
+                      "schema": "main"
+                    }
+                  },
                   "object": "orders",
                   "op": "Bloom Filter",
                   "predicate": null,
@@ -2001,13 +2020,7 @@
                   "self_cost": 0.0,
                   "subtree_cost": 0.0,
                   "table_rows": null,
-                  "warnings": [],
-                  "names": {
-                    "relation": {
-                      "schema": "main",
-                      "relation": "orders"
-                    }
-                  }
+                  "warnings": []
                 },
                 {
                   "act_executions": null,
@@ -2034,6 +2047,12 @@
                   "id": 22,
                   "index": "automatic index",
                   "kind": "seek",
+                  "names": {
+                    "relation": {
+                      "relation": "orders",
+                      "schema": "main"
+                    }
+                  },
                   "object": "orders",
                   "op": "Search",
                   "predicate": null,
@@ -2047,13 +2066,7 @@
                   "self_cost": 0.0,
                   "subtree_cost": 0.0,
                   "table_rows": null,
-                  "warnings": [],
-                  "names": {
-                    "relation": {
-                      "schema": "main",
-                      "relation": "orders"
-                    }
-                  }
+                  "warnings": []
                 }
               ],
               "detail": null,
@@ -2236,7 +2249,6 @@
           "parameters": null,
           "physical_reads": null,
           "plan": {
-            "plan_version": 1,
             "engine": "sqlite",
             "facts": {
               "changed_columns": [],
@@ -2251,6 +2263,7 @@
               "scan_context": true
             },
             "kind": "estimated",
+            "plan_version": 1,
             "props": {
               "Generic Plan": "Planned without parameter values: with statistics that hold value distributions, the chosen index can depend on them."
             },
@@ -2279,6 +2292,12 @@
                   "id": 5,
                   "index": "integer primary key",
                   "kind": "seek",
+                  "names": {
+                    "relation": {
+                      "relation": "customers",
+                      "schema": "main"
+                    }
+                  },
                   "object": "customers",
                   "op": "Search",
                   "predicate": null,
@@ -2289,13 +2308,7 @@
                   "self_cost": 0.0,
                   "subtree_cost": 0.0,
                   "table_rows": null,
-                  "warnings": [],
-                  "names": {
-                    "relation": {
-                      "schema": "main",
-                      "relation": "customers"
-                    }
-                  }
+                  "warnings": []
                 }
               ],
               "detail": null,
@@ -2430,7 +2443,6 @@
           "parameters": null,
           "physical_reads": null,
           "plan": {
-            "plan_version": 1,
             "engine": "sqlite",
             "facts": {
               "changed_columns": [],
@@ -2445,6 +2457,7 @@
               "scan_context": true
             },
             "kind": "estimated",
+            "plan_version": 1,
             "props": {
               "Generic Plan": "Planned without parameter values: with statistics that hold value distributions, the chosen index can depend on them."
             },
@@ -2473,6 +2486,12 @@
                   "id": 33,
                   "index": "primary key",
                   "kind": "seek",
+                  "names": {
+                    "relation": {
+                      "relation": "order_items",
+                      "schema": "main"
+                    }
+                  },
                   "object": "order_items",
                   "op": "Search",
                   "predicate": null,
@@ -2483,13 +2502,7 @@
                   "self_cost": 0.0,
                   "subtree_cost": 0.0,
                   "table_rows": null,
-                  "warnings": [],
-                  "names": {
-                    "relation": {
-                      "schema": "main",
-                      "relation": "order_items"
-                    }
-                  }
+                  "warnings": []
                 }
               ],
               "detail": null,
@@ -2625,19 +2638,6 @@
       "window_hours": 1.4991666666666668,
       "window_start": "2026-10-15T09:00:00Z",
       "windowed": true
-    },
-    "scan_request": {
-      "window_minutes": 10080,
-      "top_queries": 60,
-      "plans": 25,
-      "population": "default",
-      "collect_shared_resources": false,
-      "collect_request_memory": false,
-      "collect_memory_failures": false,
-      "collect_native_failures": false,
-      "collect_session_memory": false,
-      "collect_page_wait_targets": false,
-      "collect_task_space": false
     }
   },
   "source_acquisitions": [],

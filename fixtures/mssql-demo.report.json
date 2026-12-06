@@ -2296,6 +2296,17 @@
       ],
       "check": "last-page-insert",
       "confidence": "medium",
+      "facts": {
+        "bloat": null,
+        "cause": "index-page-latch-contention",
+        "histogram_columns": [],
+        "index_keys": [],
+        "large_rows": null,
+        "lock_wait": null,
+        "log_write": null,
+        "plan_change": null,
+        "recommended_plan": null
+      },
       "fix": {
         "cost": null,
         "sql": null,
@@ -2345,18 +2356,7 @@
       "verify": [
         "Confirm that current PAGELATCH wait resources map to this index; distinguish them from PAGEIOLATCH storage waits and PFS/GAM/SGAM allocation pages.",
         "After fixing the confirmed cause, compare completed statements per second and their time under comparable load. Compare the increase in page-latch wait time over equal intervals; cumulative totals need not stop growing."
-      ],
-      "facts": {
-        "bloat": null,
-        "cause": "index-page-latch-contention",
-        "histogram_columns": [],
-        "index_keys": [],
-        "large_rows": null,
-        "lock_wait": null,
-        "log_write": null,
-        "plan_change": null,
-        "recommended_plan": null
-      }
+      ]
     },
     {
       "actionability": "history",
@@ -4665,6 +4665,19 @@
     },
     "query_families": [],
     "resources": [],
+    "scan_request": {
+      "collect_memory_failures": false,
+      "collect_native_failures": false,
+      "collect_page_wait_targets": false,
+      "collect_request_memory": false,
+      "collect_session_memory": false,
+      "collect_shared_resources": false,
+      "collect_task_space": false,
+      "plans": 25,
+      "population": "default",
+      "top_queries": 60,
+      "window_minutes": 10080
+    },
     "server": {
       "capabilities": [
         "query-store",
@@ -5693,7 +5706,6 @@
           "parameters": "@P1 nvarchar(4000)",
           "physical_reads": 311.0,
           "plan": {
-            "plan_version": 1,
             "engine": "mssql",
             "facts": {
               "cardinality_estimator": 160,
@@ -5743,6 +5755,7 @@
               "scan_context": true
             },
             "kind": "estimated",
+            "plan_version": 1,
             "props": {
               "CachedPlanSize": "32",
               "CardinalityEstimationModelVersion": "160",
@@ -5811,6 +5824,13 @@
                   "id": 2,
                   "index": "ix_customers_email",
                   "kind": "scan",
+                  "names": {
+                    "index": "ix_customers_email",
+                    "relation": {
+                      "relation": "customers",
+                      "schema": "shop"
+                    }
+                  },
                   "object": "shop.customers",
                   "op": "Index Scan",
                   "predicate": "CONVERT_IMPLICIT(nvarchar(200),[culprit_demo].[shop].[customers].[email],0)=[@P1]",
@@ -5846,14 +5866,7 @@
                   "table_rows": 200000.0,
                   "warnings": [
                     "residual-predicate"
-                  ],
-                  "names": {
-                    "relation": {
-                      "schema": "shop",
-                      "relation": "customers"
-                    },
-                    "index": "ix_customers_email"
-                  }
+                  ]
                 },
                 {
                   "act_executions": null,
@@ -5884,6 +5897,13 @@
                   "id": 4,
                   "index": "pk_customers",
                   "kind": "lookup",
+                  "names": {
+                    "index": "pk_customers",
+                    "relation": {
+                      "relation": "customers",
+                      "schema": "shop"
+                    }
+                  },
                   "object": "shop.customers",
                   "op": "Key Lookup",
                   "predicate": null,
@@ -5916,14 +5936,7 @@
                   "self_cost": 0.00328314,
                   "subtree_cost": 0.00328314,
                   "table_rows": 200000.0,
-                  "warnings": [],
-                  "names": {
-                    "relation": {
-                      "schema": "shop",
-                      "relation": "customers"
-                    },
-                    "index": "pk_customers"
-                  }
+                  "warnings": []
                 }
               ],
               "detail": "Inner Join",
@@ -6201,7 +6214,6 @@
           "parameters": "@P1 bigint",
           "physical_reads": 7864.999999999999,
           "plan": {
-            "plan_version": 1,
             "engine": "mssql",
             "facts": {
               "cardinality_estimator": 160,
@@ -6229,8 +6241,8 @@
                 "include": [],
                 "inequality": [],
                 "target": {
-                  "schema": "shop",
-                  "relation": "order_items"
+                  "relation": "order_items",
+                  "schema": "shop"
                 }
               }
             ],
@@ -6251,8 +6263,8 @@
                     "include": [],
                     "inequality": [],
                     "target": {
-                      "schema": "shop",
-                      "relation": "order_items"
+                      "relation": "order_items",
+                      "schema": "shop"
                     }
                   },
                   "nodes": [
@@ -6269,6 +6281,7 @@
               "scan_context": true
             },
             "kind": "estimated",
+            "plan_version": 1,
             "props": {
               "CachedPlanSize": "24",
               "CardinalityEstimationModelVersion": "160",
@@ -6338,6 +6351,13 @@
                   "id": 1,
                   "index": "pk_order_items",
                   "kind": "scan",
+                  "names": {
+                    "index": "pk_order_items",
+                    "relation": {
+                      "relation": "order_items",
+                      "schema": "shop"
+                    }
+                  },
                   "object": "shop.order_items",
                   "op": "Clustered Index Scan",
                   "predicate": "[culprit_demo].[shop].[order_items].[order_id]=[@P1]",
@@ -6372,14 +6392,7 @@
                   "table_rows": 1500000.0,
                   "warnings": [
                     "residual-predicate"
-                  ],
-                  "names": {
-                    "relation": {
-                      "schema": "shop",
-                      "relation": "order_items"
-                    },
-                    "index": "pk_order_items"
-                  }
+                  ]
                 }
               ],
               "detail": "Gather Streams",
@@ -6656,7 +6669,6 @@
           "parameters": "@P1 tinyint",
           "physical_reads": 3768.0,
           "plan": {
-            "plan_version": 1,
             "engine": "mssql",
             "facts": {
               "cardinality_estimator": 160,
@@ -6682,6 +6694,7 @@
               "scan_context": true
             },
             "kind": "estimated",
+            "plan_version": 1,
             "props": {
               "CachedPlanSize": "32",
               "CardinalityEstimationModelVersion": "160",
@@ -6735,6 +6748,13 @@
                   "id": 2,
                   "index": "ix_support_tickets_priority",
                   "kind": "seek",
+                  "names": {
+                    "index": "ix_support_tickets_priority",
+                    "relation": {
+                      "relation": "support_tickets",
+                      "schema": "shop"
+                    }
+                  },
                   "object": "shop.support_tickets",
                   "op": "Index Seek",
                   "predicate": null,
@@ -6768,14 +6788,7 @@
                   "self_cost": 0.00359865,
                   "subtree_cost": 0.00359865,
                   "table_rows": 300000.0,
-                  "warnings": [],
-                  "names": {
-                    "relation": {
-                      "schema": "shop",
-                      "relation": "support_tickets"
-                    },
-                    "index": "ix_support_tickets_priority"
-                  }
+                  "warnings": []
                 },
                 {
                   "act_executions": null,
@@ -6807,6 +6820,13 @@
                   "id": 4,
                   "index": "pk_support_tickets",
                   "kind": "lookup",
+                  "names": {
+                    "index": "pk_support_tickets",
+                    "relation": {
+                      "relation": "support_tickets",
+                      "schema": "shop"
+                    }
+                  },
                   "object": "shop.support_tickets",
                   "op": "Key Lookup",
                   "predicate": null,
@@ -6839,14 +6859,7 @@
                   "self_cost": 0.905129,
                   "subtree_cost": 0.905129,
                   "table_rows": 300000.0,
-                  "warnings": [],
-                  "names": {
-                    "relation": {
-                      "schema": "shop",
-                      "relation": "support_tickets"
-                    },
-                    "index": "pk_support_tickets"
-                  }
+                  "warnings": []
                 }
               ],
               "detail": "Inner Join",
@@ -7122,7 +7135,6 @@
           "parameters": "@P1 int,@P2 int",
           "physical_reads": 0.0,
           "plan": {
-            "plan_version": 1,
             "engine": "mssql",
             "facts": {
               "cardinality_estimator": 160,
@@ -7152,8 +7164,8 @@
                   "shipped_at"
                 ],
                 "target": {
-                  "schema": "shop",
-                  "relation": "orders"
+                  "relation": "orders",
+                  "schema": "shop"
                 }
               }
             ],
@@ -7176,8 +7188,8 @@
                       "shipped_at"
                     ],
                     "target": {
-                      "schema": "shop",
-                      "relation": "orders"
+                      "relation": "orders",
+                      "schema": "shop"
                     }
                   },
                   "nodes": [
@@ -7194,6 +7206,7 @@
               "scan_context": true
             },
             "kind": "estimated",
+            "plan_version": 1,
             "props": {
               "CachedPlanSize": "24",
               "CardinalityEstimationModelVersion": "160",
@@ -7282,6 +7295,13 @@
                   "id": 1,
                   "index": "pk_orders",
                   "kind": "scan",
+                  "names": {
+                    "index": "pk_orders",
+                    "relation": {
+                      "relation": "orders",
+                      "schema": "shop"
+                    }
+                  },
                   "object": "shop.orders",
                   "op": "Clustered Index Scan",
                   "predicate": "[culprit_demo].[shop].[orders].[shipped_at]>=dateadd(day,[@P1],'2026-01-01 00:00:00.000') AND [culprit_demo].[shop].[orders].[shipped_at]<dateadd(day,[@P2],'2026-01-01 00:00:00.000')",
@@ -7316,14 +7336,7 @@
                   "table_rows": 1000000.0,
                   "warnings": [
                     "residual-predicate"
-                  ],
-                  "names": {
-                    "relation": {
-                      "schema": "shop",
-                      "relation": "orders"
-                    },
-                    "index": "pk_orders"
-                  }
+                  ]
                 }
               ],
               "detail": "Gather Streams",
@@ -7614,7 +7627,6 @@
           "parameters": "@P1 int",
           "physical_reads": 0.0,
           "plan": {
-            "plan_version": 1,
             "engine": "mssql",
             "facts": {
               "cardinality_estimator": 160,
@@ -7640,6 +7652,7 @@
               "scan_context": true
             },
             "kind": "estimated",
+            "plan_version": 1,
             "props": {
               "CachedPlanSize": "24",
               "CardinalityEstimationModelVersion": "160",
@@ -7690,6 +7703,13 @@
               "id": 0,
               "index": "pk_products",
               "kind": "seek",
+              "names": {
+                "index": "pk_products",
+                "relation": {
+                  "relation": "products",
+                  "schema": "shop"
+                }
+              },
               "object": "shop.products",
               "op": "Clustered Index Seek",
               "predicate": null,
@@ -7723,14 +7743,7 @@
               "self_cost": 0.0032831,
               "subtree_cost": 0.0032831,
               "table_rows": 20000.0,
-              "warnings": [],
-              "names": {
-                "relation": {
-                  "schema": "shop",
-                  "relation": "products"
-                },
-                "index": "pk_products"
-              }
+              "warnings": []
             },
             "statement": "SELECT [id], [name], [price] FROM [shop].[products] WHERE [id] = @P1",
             "total_cost": 0.0032831,
@@ -7901,7 +7914,6 @@
           "parameters": "@P1 int",
           "physical_reads": 10560.0,
           "plan": {
-            "plan_version": 1,
             "engine": "mssql",
             "facts": {
               "cardinality_estimator": 160,
@@ -7928,6 +7940,7 @@
               "scan_context": true
             },
             "kind": "estimated",
+            "plan_version": 1,
             "props": {
               "CachedPlanSize": "32",
               "CardinalityEstimationModelVersion": "160",
@@ -7988,6 +8001,13 @@
                       "id": 2,
                       "index": "ix_orders_customer_id",
                       "kind": "seek",
+                      "names": {
+                        "index": "ix_orders_customer_id",
+                        "relation": {
+                          "relation": "orders",
+                          "schema": "shop"
+                        }
+                      },
                       "object": "shop.orders",
                       "op": "Index Seek",
                       "predicate": null,
@@ -8021,14 +8041,7 @@
                       "self_cost": 0.0032875,
                       "subtree_cost": 0.0032875,
                       "table_rows": 1000000.0,
-                      "warnings": [],
-                      "names": {
-                        "relation": {
-                          "schema": "shop",
-                          "relation": "orders"
-                        },
-                        "index": "ix_orders_customer_id"
-                      }
+                      "warnings": []
                     },
                     {
                       "act_executions": null,
@@ -8059,6 +8072,13 @@
                       "id": 4,
                       "index": "pk_orders",
                       "kind": "lookup",
+                      "names": {
+                        "index": "pk_orders",
+                        "relation": {
+                          "relation": "orders",
+                          "schema": "shop"
+                        }
+                      },
                       "object": "shop.orders",
                       "op": "Key Lookup",
                       "predicate": null,
@@ -8091,14 +8111,7 @@
                       "self_cost": 0.0132947,
                       "subtree_cost": 0.0132947,
                       "table_rows": 1000000.0,
-                      "warnings": [],
-                      "names": {
-                        "relation": {
-                          "schema": "shop",
-                          "relation": "orders"
-                        },
-                        "index": "pk_orders"
-                      }
+                      "warnings": []
                     }
                   ],
                   "detail": "Inner Join",
@@ -8437,7 +8450,6 @@
           "parameters": null,
           "physical_reads": 0.0,
           "plan": {
-            "plan_version": 1,
             "engine": "mssql",
             "facts": {
               "cardinality_estimator": 160,
@@ -8462,6 +8474,7 @@
               "scan_context": true
             },
             "kind": "estimated",
+            "plan_version": 1,
             "props": {
               "CachedPlanSize": "16",
               "CardinalityEstimationModelVersion": "160",
@@ -8512,6 +8525,12 @@
               "id": 0,
               "index": "FFtUpdateIdx",
               "kind": "scan",
+              "names": {
+                "relation": {
+                  "relation": "filetable_updates_2105058535",
+                  "schema": "sys"
+                }
+              },
               "object": "sys.filetable_updates_2105058535",
               "op": "Clustered Index Scan",
               "predicate": null,
@@ -8544,13 +8563,7 @@
               "self_cost": 0.0032831,
               "subtree_cost": 0.0032831,
               "table_rows": 0.0,
-              "warnings": [],
-              "names": {
-                "relation": {
-                  "schema": "sys",
-                  "relation": "filetable_updates_2105058535"
-                }
-              }
+              "warnings": []
             },
             "statement": "select table_id, item_guid, oplsn_fseqno, oplsn_bOffset, oplsn_slotid\n from [culprit_demo].[sys].[filetable_updates_2105058535] with (readpast) order by table_id",
             "total_cost": 0.0032831,
@@ -8805,7 +8818,6 @@
           "parameters": "@1 tinyint",
           "physical_reads": 0.0,
           "plan": {
-            "plan_version": 1,
             "engine": "mssql",
             "facts": {
               "cardinality_estimator": 160,
@@ -8831,6 +8843,7 @@
               "scan_context": true
             },
             "kind": "estimated",
+            "plan_version": 1,
             "props": {
               "CachedPlanSize": "32",
               "CardinalityEstimationModelVersion": "160",
@@ -8900,6 +8913,13 @@
                               "id": 5,
                               "index": "pk_orders",
                               "kind": "seek",
+                              "names": {
+                                "index": "pk_orders",
+                                "relation": {
+                                  "relation": "orders",
+                                  "schema": "shop"
+                                }
+                              },
                               "object": "shop.orders",
                               "op": "Clustered Index Seek",
                               "predicate": null,
@@ -8933,14 +8953,7 @@
                               "self_cost": 0.0032831,
                               "subtree_cost": 0.0032831,
                               "table_rows": 1000000.0,
-                              "warnings": [],
-                              "names": {
-                                "relation": {
-                                  "schema": "shop",
-                                  "relation": "orders"
-                                },
-                                "index": "pk_orders"
-                              }
+                              "warnings": []
                             }
                           ],
                           "detail": null,
@@ -9110,6 +9123,13 @@
               "id": 1,
               "index": "pk_orders",
               "kind": "modify",
+              "names": {
+                "index": "pk_orders",
+                "relation": {
+                  "relation": "orders",
+                  "schema": "shop"
+                }
+              },
               "object": "shop.orders",
               "op": "Clustered Index Update",
               "predicate": null,
@@ -9133,14 +9153,7 @@
               "self_cost": 0.030003,
               "subtree_cost": 0.0332863,
               "table_rows": null,
-              "warnings": [],
-              "names": {
-                "relation": {
-                  "schema": "shop",
-                  "relation": "orders"
-                },
-                "index": "pk_orders"
-              }
+              "warnings": []
             },
             "statement": "UPDATE [shop].[orders] set [status] = [status]  WHERE [id]=@1",
             "total_cost": 0.0332863,
@@ -9356,7 +9369,6 @@
           "parameters": "@1 tinyint",
           "physical_reads": 0.0,
           "plan": {
-            "plan_version": 1,
             "engine": "mssql",
             "facts": {
               "cardinality_estimator": 160,
@@ -9382,6 +9394,7 @@
               "scan_context": true
             },
             "kind": "estimated",
+            "plan_version": 1,
             "props": {
               "CachedPlanSize": "16",
               "CardinalityEstimationModelVersion": "160",
@@ -9430,6 +9443,13 @@
               "id": 0,
               "index": "pk_orders",
               "kind": "seek",
+              "names": {
+                "index": "pk_orders",
+                "relation": {
+                  "relation": "orders",
+                  "schema": "shop"
+                }
+              },
               "object": "shop.orders",
               "op": "Clustered Index Seek",
               "predicate": null,
@@ -9463,14 +9483,7 @@
               "self_cost": 0.0032831,
               "subtree_cost": 0.0032831,
               "table_rows": 1000000.0,
-              "warnings": [],
-              "names": {
-                "relation": {
-                  "schema": "shop",
-                  "relation": "orders"
-                },
-                "index": "pk_orders"
-              }
+              "warnings": []
             },
             "statement": "SELECT [status] FROM [shop].[orders] WHERE [id]=@1",
             "total_cost": 0.0032831,
@@ -9606,7 +9619,6 @@
           "parameters": "@2 tinyint,@1 int",
           "physical_reads": 0.0,
           "plan": {
-            "plan_version": 1,
             "engine": "mssql",
             "facts": {
               "cardinality_estimator": 160,
@@ -9632,6 +9644,7 @@
               "scan_context": true
             },
             "kind": "estimated",
+            "plan_version": 1,
             "props": {
               "CachedPlanSize": "24",
               "CardinalityEstimationModelVersion": "160",
@@ -9676,6 +9689,13 @@
               "id": 0,
               "index": "pk_orders",
               "kind": "modify",
+              "names": {
+                "index": "pk_orders",
+                "relation": {
+                  "relation": "orders",
+                  "schema": "shop"
+                }
+              },
               "object": "shop.orders",
               "op": "Clustered Index Update",
               "predicate": null,
@@ -9699,14 +9719,7 @@
               "self_cost": 0.0132842,
               "subtree_cost": 0.0132842,
               "table_rows": null,
-              "warnings": [],
-              "names": {
-                "relation": {
-                  "schema": "shop",
-                  "relation": "orders"
-                },
-                "index": "pk_orders"
-              }
+              "warnings": []
             },
             "statement": "UPDATE [shop].[orders] set [total] = [total]+@1  WHERE [id]=@2",
             "total_cost": 0.0132842,
@@ -9911,7 +9924,6 @@
           "parameters": "@id int",
           "physical_reads": 0.0,
           "plan": {
-            "plan_version": 1,
             "engine": "mssql",
             "facts": {
               "cardinality_estimator": 160,
@@ -9938,8 +9950,8 @@
                 "include": [],
                 "inequality": [],
                 "target": {
-                  "schema": "shop",
-                  "relation": "order_items"
+                  "relation": "order_items",
+                  "schema": "shop"
                 }
               },
               {
@@ -9952,8 +9964,8 @@
                 ],
                 "inequality": [],
                 "target": {
-                  "schema": "shop",
-                  "relation": "order_items"
+                  "relation": "order_items",
+                  "schema": "shop"
                 }
               }
             ],
@@ -9974,8 +9986,8 @@
                     "include": [],
                     "inequality": [],
                     "target": {
-                      "schema": "shop",
-                      "relation": "order_items"
+                      "relation": "order_items",
+                      "schema": "shop"
                     }
                   },
                   "nodes": [
@@ -9992,6 +10004,7 @@
               "scan_context": true
             },
             "kind": "estimated",
+            "plan_version": 1,
             "props": {
               "CachedPlanSize": "88",
               "CardinalityEstimationModelVersion": "160",
@@ -10079,6 +10092,13 @@
                                               "id": 9,
                                               "index": "pk_orders",
                                               "kind": "seek",
+                                              "names": {
+                                                "index": "pk_orders",
+                                                "relation": {
+                                                  "relation": "orders",
+                                                  "schema": "shop"
+                                                }
+                                              },
                                               "object": "shop.orders",
                                               "op": "Clustered Index Seek",
                                               "predicate": null,
@@ -10112,14 +10132,7 @@
                                               "self_cost": 0.0032831,
                                               "subtree_cost": 0.0032831,
                                               "table_rows": 1000000.0,
-                                              "warnings": [],
-                                              "names": {
-                                                "relation": {
-                                                  "schema": "shop",
-                                                  "relation": "orders"
-                                                },
-                                                "index": "pk_orders"
-                                              }
+                                              "warnings": []
                                             }
                                           ],
                                           "detail": "Distribute Streams",
@@ -10220,6 +10233,13 @@
                                                   "id": 12,
                                                   "index": "pk_order_items",
                                                   "kind": "scan",
+                                                  "names": {
+                                                    "index": "pk_order_items",
+                                                    "relation": {
+                                                      "relation": "order_items",
+                                                      "schema": "shop"
+                                                    }
+                                                  },
                                                   "object": "shop.order_items",
                                                   "op": "Clustered Index Scan",
                                                   "predicate": "[culprit_demo].[shop].[order_items].[order_id] as [i1].[order_id]=(1)",
@@ -10254,14 +10274,7 @@
                                                   "table_rows": 1500000.0,
                                                   "warnings": [
                                                     "residual-predicate"
-                                                  ],
-                                                  "names": {
-                                                    "relation": {
-                                                      "schema": "shop",
-                                                      "relation": "order_items"
-                                                    },
-                                                    "index": "pk_order_items"
-                                                  }
+                                                  ]
                                                 }
                                               ],
                                               "detail": "Repartition Streams",
@@ -10335,6 +10348,13 @@
                                               "id": 13,
                                               "index": "pk_products",
                                               "kind": "seek",
+                                              "names": {
+                                                "index": "pk_products",
+                                                "relation": {
+                                                  "relation": "products",
+                                                  "schema": "shop"
+                                                }
+                                              },
                                               "object": "shop.products",
                                               "op": "Clustered Index Seek",
                                               "predicate": "[culprit_demo].[shop].[products].[price] as [p1].[price]>(0.00)",
@@ -10367,14 +10387,7 @@
                                               "self_cost": 0.0032831,
                                               "subtree_cost": 0.0032831,
                                               "table_rows": 20000.0,
-                                              "warnings": [],
-                                              "names": {
-                                                "relation": {
-                                                  "schema": "shop",
-                                                  "relation": "products"
-                                                },
-                                                "index": "pk_products"
-                                              }
+                                              "warnings": []
                                             }
                                           ],
                                           "detail": "Inner Join",
@@ -10494,6 +10507,13 @@
                                       "id": 14,
                                       "index": "ix_orders_customer_id",
                                       "kind": "seek",
+                                      "names": {
+                                        "index": "ix_orders_customer_id",
+                                        "relation": {
+                                          "relation": "orders",
+                                          "schema": "shop"
+                                        }
+                                      },
                                       "object": "shop.orders",
                                       "op": "Index Seek",
                                       "predicate": null,
@@ -10527,14 +10547,7 @@
                                       "self_cost": 0.00328751,
                                       "subtree_cost": 0.00328751,
                                       "table_rows": 1000000.0,
-                                      "warnings": [],
-                                      "names": {
-                                        "relation": {
-                                          "schema": "shop",
-                                          "relation": "orders"
-                                        },
-                                        "index": "ix_orders_customer_id"
-                                      }
+                                      "warnings": []
                                     }
                                   ],
                                   "detail": "Inner Join",
@@ -10626,6 +10639,13 @@
                                   "id": 16,
                                   "index": "pk_order_items",
                                   "kind": "scan",
+                                  "names": {
+                                    "index": "pk_order_items",
+                                    "relation": {
+                                      "relation": "order_items",
+                                      "schema": "shop"
+                                    }
+                                  },
                                   "object": "shop.order_items",
                                   "op": "Clustered Index Scan",
                                   "predicate": "PROBE([Opt_Bitmap1036],[culprit_demo].[shop].[order_items].[order_id] as [i2].[order_id])",
@@ -10661,14 +10681,7 @@
                                   "table_rows": 1500000.0,
                                   "warnings": [
                                     "residual-predicate"
-                                  ],
-                                  "names": {
-                                    "relation": {
-                                      "schema": "shop",
-                                      "relation": "order_items"
-                                    },
-                                    "index": "pk_order_items"
-                                  }
+                                  ]
                                 }
                               ],
                               "detail": "Inner Join",
@@ -10742,6 +10755,13 @@
                               "id": 17,
                               "index": "pk_products",
                               "kind": "seek",
+                              "names": {
+                                "index": "pk_products",
+                                "relation": {
+                                  "relation": "products",
+                                  "schema": "shop"
+                                }
+                              },
                               "object": "shop.products",
                               "op": "Clustered Index Seek",
                               "predicate": "[culprit_demo].[shop].[products].[price] as [p2].[price]>(0.00)",
@@ -10774,14 +10794,7 @@
                               "self_cost": 0.0257257,
                               "subtree_cost": 0.0257257,
                               "table_rows": 20000.0,
-                              "warnings": [],
-                              "names": {
-                                "relation": {
-                                  "schema": "shop",
-                                  "relation": "products"
-                                },
-                                "index": "pk_products"
-                              }
+                              "warnings": []
                             }
                           ],
                           "detail": "Inner Join",
@@ -11426,7 +11439,6 @@
           "parameters": null,
           "physical_reads": 0.0,
           "plan": {
-            "plan_version": 1,
             "engine": "mssql",
             "facts": {
               "cardinality_estimator": 160,
@@ -11451,6 +11463,7 @@
               "scan_context": true
             },
             "kind": "estimated",
+            "plan_version": 1,
             "props": {
               "CachedPlanSize": "32",
               "CardinalityEstimationModelVersion": "160",
@@ -11811,7 +11824,6 @@
           "parameters": null,
           "physical_reads": 0.0,
           "plan": {
-            "plan_version": 1,
             "engine": "mssql",
             "facts": {
               "cardinality_estimator": 160,
@@ -11871,6 +11883,7 @@
               "scan_context": true
             },
             "kind": "estimated",
+            "plan_version": 1,
             "props": {
               "CachedPlanSize": "48",
               "CardinalityEstimationModelVersion": "160",
@@ -11948,6 +11961,13 @@
                           "id": 3,
                           "index": "ix_order_items_product_id",
                           "kind": "scan",
+                          "names": {
+                            "index": "ix_order_items_product_id",
+                            "relation": {
+                              "relation": "order_items",
+                              "schema": "shop"
+                            }
+                          },
                           "object": "shop.order_items",
                           "op": "Index Scan",
                           "predicate": null,
@@ -11981,14 +12001,7 @@
                           "self_cost": 4.12736,
                           "subtree_cost": 4.12736,
                           "table_rows": 1500000.0,
-                          "warnings": [],
-                          "names": {
-                            "relation": {
-                              "schema": "shop",
-                              "relation": "order_items"
-                            },
-                            "index": "ix_order_items_product_id"
-                          }
+                          "warnings": []
                         }
                       ],
                       "detail": null,
@@ -12094,6 +12107,13 @@
                                   "id": 7,
                                   "index": "ix_order_items_product_id",
                                   "kind": "scan",
+                                  "names": {
+                                    "index": "ix_order_items_product_id",
+                                    "relation": {
+                                      "relation": "order_items",
+                                      "schema": "shop"
+                                    }
+                                  },
                                   "object": "shop.order_items",
                                   "op": "Index Scan",
                                   "predicate": null,
@@ -12127,14 +12147,7 @@
                                   "self_cost": 4.12736,
                                   "subtree_cost": 4.12736,
                                   "table_rows": 1500000.0,
-                                  "warnings": [],
-                                  "names": {
-                                    "relation": {
-                                      "schema": "shop",
-                                      "relation": "order_items"
-                                    },
-                                    "index": "ix_order_items_product_id"
-                                  }
+                                  "warnings": []
                                 }
                               ],
                               "detail": null,
@@ -12797,19 +12810,6 @@
       "window_hours": 4.563055555555556,
       "window_start": "2026-10-11T07:40:00Z",
       "windowed": true
-    },
-    "scan_request": {
-      "window_minutes": 10080,
-      "top_queries": 60,
-      "plans": 25,
-      "population": "default",
-      "collect_shared_resources": false,
-      "collect_request_memory": false,
-      "collect_memory_failures": false,
-      "collect_native_failures": false,
-      "collect_session_memory": false,
-      "collect_page_wait_targets": false,
-      "collect_task_space": false
     }
   },
   "source_acquisitions": [],

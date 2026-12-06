@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 ROSTER = frozenset({"Engine.ts", "SqlSyntax.ts", "DatabaseProduct.ts", "engines.json",
                     "Plan.ts", "AnyNativePlan.ts", "PlanRule.ts", "PlanFormat.ts"})
 PLAN_MODEL = frozenset(name + ".ts" for name in """
-    Severity Unit Metric Period UtcInstant SqlIdent PlanRelationKind PlanRelationName
+    Severity Unit Metric Period UtcInstant Sha256Digest SqlIdent PlanRelationKind PlanRelationName
     PlanNodeNames PlanTemporaryTableUse PlanJoinKind PlanBitmapOperation PortablePlan
     ActualSummary ActivityClient Deadlock DeadlockFix DeadlockFixKind DeadlockPattern DeadlockProcess
     DeadlockReport DeadlockResource DefinitionPayload ExecutionProtection ExportFile ExportFormat ExportNote ExportOptions
@@ -319,7 +319,7 @@ def binding_owners():
         "sqlite-knowledge": frozenset({"SqliteFact.ts", "SqliteFileHealth.ts"}),
         "core-replies": CORE_REPLIES,
         "roster": ROSTER,
-        "model": MODEL | {"format-cases.json"},
+        "model": MODEL | {"format-cases.json", "serde_json/JsonValue.ts"},
         "protocol": PROTOCOL,
         "plans": PLANS,
         **NATIVE_PLAN,

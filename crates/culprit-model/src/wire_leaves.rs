@@ -126,7 +126,7 @@ impl From<UtcInstant> for String {
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, TS, crate::EngineOwners)]
 #[engine_owners(api = crate)]
 #[serde(try_from = "String", into = "String")]
-#[ts(type = "string")]
+#[ts(rename = "Sha256Digest", type = "string")]
 pub struct Digest(String);
 
 impl Digest {
