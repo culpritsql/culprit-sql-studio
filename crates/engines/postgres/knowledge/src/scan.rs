@@ -30,11 +30,13 @@ pub struct ScanOperations {
     pub timescale_filtered: bool,
 }
 
-pub struct PostgresAcquisition<Setting> {
-    base: SnapshotBase,
-    hypertables: BTreeMap<(String, String), HypertableStorage>,
-    settings: Option<Box<PostgresSettingsRead<Setting>>>,
-    operations: ScanOperations,
+pub struct PostgresAcquisition<Setting>(PostgresScanParts<Setting>);
+
+pub struct PostgresScanParts<Setting> {
+    pub base: SnapshotBase,
+    pub hypertables: BTreeMap<(String, String), HypertableStorage>,
+    pub settings: Option<Box<PostgresSettingsRead<Setting>>>,
+    pub operations: ScanOperations,
 }
 
 impl<Setting> PostgresAcquisition<Setting> {
@@ -55,22 +57,15 @@ impl<Setting> PostgresAcquisition<Setting> {
         {
             return Err(CollectionStop::InvalidPage.error());
         }
-        Ok(Self { base, hypertables, settings, operations })
+        Ok(Self(PostgresScanParts { base, hypertables, settings, operations }))
     }
 
     pub fn base(&self) -> &SnapshotBase {
-        &self.base
+        &self.0.base
     }
 
-    pub fn into_parts(
-        self,
-    ) -> (
-        SnapshotBase,
-        BTreeMap<(String, String), HypertableStorage>,
-        Option<Box<PostgresSettingsRead<Setting>>>,
-        ScanOperations,
-    ) {
-        (self.base, self.hypertables, self.settings, self.operations)
+    pub fn into_parts(self) -> PostgresScanParts<Setting> {
+        self.0
     }
 }
 

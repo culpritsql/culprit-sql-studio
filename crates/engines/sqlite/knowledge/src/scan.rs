@@ -237,14 +237,13 @@ pub fn acquire(
                 None
             }
         };
-    let identity = identity
-        .map(|mut identity| {
-            identity.database = database.clone();
-            identity
-        })
-        .or_else(|| {
-            Some(DatabaseIdentity { engine: ID, database, location: DatabaseLocation::Unknown, incarnation: None })
-        });
+    let identity = match identity {
+        Some(mut selected) => {
+            selected.database = database;
+            selected
+        }
+        None => DatabaseIdentity { engine: ID, database, location: DatabaseLocation::Unknown, incarnation: None },
+    };
     let base = SnapshotBase::assemble(
         SnapshotBaseFields {
             id: taken_at.as_str().replace(['-', ':'], ""),
@@ -253,7 +252,7 @@ pub fn acquire(
             taken_at,
             duration_ms: 0.0,
             server,
-            identity,
+            identity: Some(identity),
             runtime_populations: None,
             workload: None,
             query_families: Vec::new(),

@@ -1,6 +1,6 @@
 //! Bind PostgreSQL scan originals to the shared catalog and plan slots.
 use culprit_model::SnapshotBase;
-use culprit_postgres_knowledge::scan::{PostgresAcquisition, ScanOperations};
+use culprit_postgres_knowledge::scan::{PostgresAcquisition, PostgresScanParts, ScanOperations};
 
 use super::{Acquisition, SnapshotAcquisition, require_source_ownership};
 use crate::model::{scan_request::RecordedScanRequest, snapshot_pair::workload_rows};
@@ -47,7 +47,7 @@ impl PostgresPending {
 
     pub(super) fn compose(self) -> Result<Snapshot> {
         let Self { input, bindings, scan_request } = self;
-        let (base, mut hypertables, settings, operations) = input.into_parts();
+        let PostgresScanParts { base, mut hypertables, settings, operations } = input.into_parts();
         let mut fields = base.into_fields();
         let PostgresScanBindings { workload, pressure, posture, jobs } = bindings;
         let mut native = SnapshotNative::empty(engine_ids::POSTGRES);
