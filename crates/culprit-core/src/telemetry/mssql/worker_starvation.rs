@@ -5,9 +5,7 @@ use crate::telemetry::{
     SnapshotCaptureHeader, SourceObservation, SourceReadQuestion, TelemetryRecord,
 };
 use crate::telemetry::{MssqlDataset, MssqlQuestion};
-use culprit_model::{ActivityScopeBasis, NativeActivityIdentity, SharedResourceIdentity};
-use serde::{Deserialize, Serialize};
-use ts_rs::TS;
+use culprit_model::{ActivityScopeBasis, NativeActivityIdentity};
 
 pub use culprit_mssql::request_work::workers::{
     MAX_WORKER_REQUESTS, MAX_WORKER_TASKS, MAX_WORKER_WAITERS, MssqlWorkerBinding, MssqlWorkerTask, MssqlWorkerWait,
@@ -114,18 +112,5 @@ pub(in crate::telemetry) fn original_worker_queue_matches(
 #[cfg(test)]
 mod tests;
 
-/// The same source-free explanation is used by durable incident history and every Gold consumer.
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[ts(export)]
-pub struct WorkerStarvationReport {
-    pub context: NativeReadContext,
-    pub worker_scope: SharedResourceIdentity,
-    pub observed_at: String,
-    pub source_state: crate::SourceState,
-    pub evidence: WorkerStarvationEvidence,
-    pub summary: String,
-    pub mechanisms: Vec<String>,
-    pub investigation: String,
-    pub verify: String,
-    pub limitations: Vec<String>,
-}
+// bridge(core-cut): removed by the Core re-export sweep
+pub use culprit_mssql::request_work::workers::report::WorkerStarvationReport;
