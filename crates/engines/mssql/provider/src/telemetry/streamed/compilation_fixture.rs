@@ -17,14 +17,18 @@ pub(super) fn authority(at: &str) -> Rec {
     replace(&crate::activity::database_context::fixture::row(5), &[("observed_at", Val::Text(at.into()))])
 }
 pub(super) fn native(before: Rec, after: Rec, shutdown: SourceShutdown) -> StreamingRead {
+    with_authority(before, after, shutdown, true)
+}
+pub(super) fn with_authority(before: Rec, after: Rec, shutdown: SourceShutdown, selected: bool) -> StreamingRead {
+    let (first_proof, last_proof) = if selected { (clock(LAST), after) } else { (after, clock(LAST)) };
     let mut native = FakeRead::new(vec![
         Ok(vec![Rec::of(&[("edition", Val::Int(5))])]),
         Ok(vec![before]),
         Ok(vec![clock(FIRST)]),
         Ok(vec![pressure()]),
         Ok(vec![pressure()]),
-        Ok(vec![clock(LAST)]),
-        Ok(vec![after]),
+        Ok(vec![first_proof]),
+        Ok(vec![last_proof]),
     ]);
     native.shutdown = shutdown;
     StreamingRead {

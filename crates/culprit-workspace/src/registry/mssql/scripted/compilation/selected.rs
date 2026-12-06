@@ -1,5 +1,8 @@
 //! The actual streamed owner consumes controlled protocol rows; no durable parent/native cost is qualified.
 use super::*;
+use culprit_mssql::query_store::compilation::Compilation;
+use culprit_mssql::sql_parameter::SqlParameter as Parameter;
+use culprit_read::ReadBatch;
 
 struct OriginalQuery {
     source: CollectionDescription,
@@ -7,11 +10,10 @@ struct OriginalQuery {
     request: CollectionRequest,
 }
 fn original_query(query_id: &str) -> OriginalQuery {
-    let roster = crate::native_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let mut request = request();
     let CollectionSelection::SourceRead { focus, execution } = &mut request.selection else { panic!() };
-    let mut query =
-        crate::query_store::costs::Compilation::decode(&crate::query_store::tests::compilation_row()).unwrap().identity;
+    let mut query = Compilation::decode(&compilation::row()).unwrap().identity;
     query.query_id = query_id.into();
     let plan = NativePlanIdentity {
         plan_id: "7".into(),
@@ -83,21 +85,23 @@ fn original_query(query_id: &str) -> OriginalQuery {
     request.validate().unwrap();
     OriginalQuery { source, row, request }
 }
+type Batch = std::result::Result<ReadBatch<NativeRow>, ScriptError>;
+fn batch(row: NativeRow, complete: bool) -> Batch {
+    Ok(ReadBatch { rows: vec![row], complete })
+}
 fn selected_source(
     request: &CollectionRequest,
-    batches: Vec<ReadResult<ReadBatch>>,
+    batches: Vec<Batch>,
     shutdown: SourceShutdown,
-) -> BoundLogical<StreamingRead> {
-    let mut io = native(authority(FIRST), authority(LAST), shutdown);
-    io.batches = batches.into();
-    logical_source(io, request, "fixture.invalid".into(), 1433, QueryCompilation).unwrap()
+) -> (Box<dyn TelemetrySource>, Arc<ReadTrace>) {
+    bind(Script { batches, shutdown, ..Default::default() }, request)
 }
 fn answer(
     original: &OriginalQuery,
     source: &CollectionDescription,
     records: Vec<TelemetryRecord>,
 ) -> QueryCompilationAnswer {
-    let roster = crate::native_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let capture = DiagnosticCaptureRef {
         capture: CaptureIdentity {
             observation_id: "selected-query-result".into(),
@@ -131,13 +135,13 @@ fn answer(
     )
     .unwrap()
 }
-fn assert_selected_call(source: &BoundLogical<StreamingRead>, id: &str, limit: usize) {
-    let calls = &source.reader().native().io.native.calls;
+fn assert_selected_call(trace: &ReadTrace, id: &str, limit: usize) {
+    let calls = trace.calls();
     assert_eq!(calls.len(), 6, "four description reads, existing pressure admission, one body stream");
     let call = &calls[5];
-    assert_eq!(call.sql, crate::query_store::costs::compilation_sql());
+    assert_eq!(call.sql, compilation::selected_sql());
     let [Parameter::Text(actual)] = call.parameters.as_slice() else { panic!("one typed native ID selector") };
-    let Parameter::Text(expected) = crate::query_store::reader::ids_parameter(&[id.into()]).unwrap() else { panic!() };
+    let expected = format!("<ids><id id=\"{id}\"/></ids>");
     assert_eq!(actual, &expected);
     assert_eq!(call.limit, limit);
 }
@@ -145,11 +149,8 @@ fn assert_selected_call(source: &BoundLogical<StreamingRead>, id: &str, limit: u
 #[tokio::test]
 async fn original_query_reuses_selected_template_encoder_decoder_and_eight_read_owner() {
     let original = original_query("3");
-    let mut source = selected_source(
-        &original.request,
-        vec![batch(crate::query_store::tests::compilation_row(), true)],
-        SourceShutdown::Quiescent,
-    );
+    let (mut source, trace) =
+        selected_source(&original.request, vec![batch(compilation::row(), true)], SourceShutdown::Quiescent);
     assert_eq!(source.query_count(), 0);
     let initial = source.describe().await.unwrap();
     assert_eq!(source.query_count(), 4);
@@ -159,7 +160,7 @@ async fn original_query_reuses_selected_template_encoder_decoder_and_eight_read_
         panic!()
     };
     assert!(next_cursor.is_none());
-    assert_selected_call(&source, "3", original.request.budget.max_snapshot_rows as usize + 1);
+    assert_selected_call(&trace, "3", original.request.budget.max_snapshot_rows as usize + 1);
     let completed = initial.completed(source.finish().await.unwrap()).unwrap().unwrap();
     assert_eq!(source.query_count(), 8);
     let answer = answer(&original, &completed, records);
@@ -170,21 +171,18 @@ async fn original_query_reuses_selected_template_encoder_decoder_and_eight_read_
     assert_eq!(counters.reset, culprit_core::ResetMarker::Unknown);
     assert_eq!(answer.unresolved, QueryCompilationGap::ALL);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
-    assert_eq!(source.reader().native().io.native.closed, 1);
+    assert_eq!(trace.close_count(), 1);
 }
 
 #[tokio::test]
 async fn general_snapshot_and_compiler_gateway_history_keep_all_query_statement_and_limit() {
     let request = request();
-    let mut source = selected_source(
-        &request,
-        vec![batch(crate::query_store::tests::compilation_row(), true)],
-        SourceShutdown::Quiescent,
-    );
+    let (mut source, trace) =
+        selected_source(&request, vec![batch(compilation::row(), true)], SourceShutdown::Quiescent);
     source.describe().await.unwrap();
     source.read_page(TelemetryStream::OperationalSamples, None).await.unwrap();
-    let call = &source.reader().native().io.native.calls[5];
-    assert_eq!(call.sql, crate::query_store::costs::compilation_snapshot_sql());
+    let call = &trace.calls()[5];
+    assert_eq!(call.sql, compilation::snapshot_sql());
     assert!(
         matches!(call.parameters.as_slice(), [Parameter::Integer(limit)] if *limit == request.budget.max_snapshot_rows as i64 + 1)
     );
@@ -192,17 +190,15 @@ async fn general_snapshot_and_compiler_gateway_history_keep_all_query_statement_
     source.finish().await.unwrap();
     assert_eq!(source.query_count(), 8);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
-    let mut snapshot = logical_snapshot(
-        QueryCompilation,
-        crate::query_store::tests::compilation_row(),
-        true,
-        true,
-        request.budget.clone(),
-    );
+    let snapshot_request = CollectionRequest {
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::QueryCompilation)),
+        ..request.clone()
+    };
+    let (mut snapshot, snapshot_trace) = bind(Script::default(), &snapshot_request);
     snapshot.describe().await.unwrap();
     snapshot.read_page(TelemetryStream::OperationalSamples, None).await.unwrap();
-    let call = &snapshot.reader().native().io.native.calls[5];
-    assert_eq!(call.sql, crate::query_store::costs::compilation_snapshot_sql());
+    let call = &snapshot_trace.calls()[5];
+    assert_eq!(call.sql, compilation::snapshot_sql());
     assert!(
         matches!(call.parameters.as_slice(), [Parameter::Integer(limit)] if *limit == request.budget.max_snapshot_rows as i64 + 1)
     );
@@ -217,13 +213,13 @@ async fn empty_and_recycled_incarnations_keep_explicit_answer_gaps_without_fallb
         let original = original_query("3");
         let rows = if changed {
             vec![replace(
-                &crate::query_store::tests::compilation_row(),
+                &compilation::row(),
                 &[("query_initial_compile_at", Val::Text("2020-01-01T06:00:01.1533333Z".into()))],
             )]
         } else {
             vec![]
         };
-        let mut source =
+        let (mut source, trace) =
             selected_source(&original.request, vec![Ok(ReadBatch { rows, complete: true })], SourceShutdown::Quiescent);
         let initial = source.describe().await.unwrap();
         let CollectionRead::Page { records, next_cursor } =
@@ -232,7 +228,7 @@ async fn empty_and_recycled_incarnations_keep_explicit_answer_gaps_without_fallb
             panic!()
         };
         assert!(next_cursor.is_none());
-        assert_selected_call(&source, "3", original.request.budget.max_snapshot_rows as usize + 1);
+        assert_selected_call(&trace, "3", original.request.budget.max_snapshot_rows as usize + 1);
         let completed = initial.completed(source.finish().await.unwrap()).unwrap().unwrap();
         let answer = answer(&original, &completed, records);
         assert_eq!(
@@ -256,29 +252,29 @@ async fn empty_and_recycled_incarnations_keep_explicit_answer_gaps_without_fallb
 #[tokio::test]
 async fn bigint_and_caller_row_bounds_remain_exact_and_foreign_query_rows_refuse() {
     let original = original_query(&i64::MAX.to_string());
-    let row = replace(&crate::query_store::tests::compilation_row(), &[("query_id", Val::Int(i64::MAX))]);
-    let mut source = selected_source(&original.request, vec![batch(row, true)], SourceShutdown::Quiescent);
+    let row = replace(&compilation::row(), &[("query_id", Val::Int(i64::MAX))]);
+    let (mut source, trace) = selected_source(&original.request, vec![batch(row, true)], SourceShutdown::Quiescent);
     source.describe().await.unwrap();
     source.read_page(TelemetryStream::OperationalSamples, None).await.unwrap();
-    assert_selected_call(&source, &i64::MAX.to_string(), original.request.budget.max_snapshot_rows as usize + 1);
+    assert_selected_call(&trace, &i64::MAX.to_string(), original.request.budget.max_snapshot_rows as usize + 1);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
     let mut original = original_query("3");
     original.request.budget.max_snapshot_rows = 1;
     original.request.budget.page_rows = 1;
-    let rows = vec![crate::query_store::tests::compilation_row(); 2];
-    let mut source =
+    let rows = vec![compilation::row(); 2];
+    let (mut source, trace) =
         selected_source(&original.request, vec![Ok(ReadBatch { rows, complete: true })], SourceShutdown::Quiescent);
     source.describe().await.unwrap();
     assert_eq!(
         CollectionStop::from_error(&source.read_page(TelemetryStream::OperationalSamples, None).await.unwrap_err()),
         CollectionStop::RowLimit
     );
-    assert_selected_call(&source, "3", 2);
+    assert_selected_call(&trace, "3", 2);
     assert!(source.finish().await.is_err());
     assert_eq!(source.query_count(), 6, "no final or replacement query after overflow");
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
-    let row = replace(&crate::query_store::tests::compilation_row(), &[("query_id", Val::Int(4))]);
-    let mut source = selected_source(&original.request, vec![batch(row, true)], SourceShutdown::Quiescent);
+    let row = replace(&compilation::row(), &[("query_id", Val::Int(4))]);
+    let (mut source, _) = selected_source(&original.request, vec![batch(row, true)], SourceShutdown::Quiescent);
     source.describe().await.unwrap();
     assert_eq!(
         CollectionStop::from_error(&source.read_page(TelemetryStream::OperationalSamples, None).await.unwrap_err()),
@@ -291,19 +287,19 @@ async fn bigint_and_caller_row_bounds_remain_exact_and_foreign_query_rows_refuse
 #[tokio::test]
 async fn unrepresentable_native_id_refuses_before_streaming_without_all_query_fallback() {
     let original = original_query("9223372036854775808");
-    let mut source = selected_source(&original.request, vec![], SourceShutdown::Quiescent);
+    let (mut source, trace) = selected_source(&original.request, vec![], SourceShutdown::Quiescent);
     assert!(source.describe().await.is_err());
     assert_eq!(source.query_count(), 4);
-    assert_eq!(source.reader().native().io.starts, 0);
+    assert_eq!(trace.stream_count(), 0);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
 }
 
 #[tokio::test]
 async fn cancellation_retirement_and_final_owner_change_preserve_failure_and_shutdown_without_more_work() {
     let original = original_query("3");
-    let mut source = selected_source(
+    let (mut source, _) = selected_source(
         &original.request,
-        vec![Err(ReadError::Stopped(CollectionStop::Cancelled))],
+        vec![Err(ScriptError::Stopped(CollectionStop::Cancelled))],
         SourceShutdown::Unconfirmed,
     );
     source.describe().await.unwrap();
@@ -314,24 +310,18 @@ async fn cancellation_retirement_and_final_owner_change_preserve_failure_and_shu
     assert!(source.finish().await.is_err());
     assert_eq!(source.query_count(), 6);
     assert_eq!(source.close().await, SourceShutdown::Unconfirmed);
-    let mut source = selected_source(&original.request, vec![], SourceShutdown::Unconfirmed);
+    let (mut source, trace) = selected_source(&original.request, vec![], SourceShutdown::Unconfirmed);
     source.describe().await.unwrap();
     assert_eq!(source.close().await, SourceShutdown::Unconfirmed);
     assert!(source.read_page(TelemetryStream::OperationalSamples, None).await.is_err());
     assert_eq!(source.query_count(), 4);
-    assert_eq!(source.reader().native().io.starts, 0);
+    assert_eq!(trace.stream_count(), 0);
     let after = replace(
         &authority(LAST),
         &[("physical_incarnation", Val::Text("77777777-1111-2222-3333-444444444444".into()))],
     );
-    let mut source = logical_source(
-        native(authority(FIRST), after, SourceShutdown::Unconfirmed),
-        &original.request,
-        "fixture.invalid".into(),
-        1433,
-        QueryCompilation,
-    )
-    .unwrap();
+    let (mut source, _) =
+        bind(Script { after, shutdown: SourceShutdown::Unconfirmed, ..Default::default() }, &original.request);
     source.describe().await.unwrap();
     source.read_page(TelemetryStream::OperationalSamples, None).await.unwrap();
     assert_eq!(source.finish().await.unwrap(), SourceCompletion::Changed);

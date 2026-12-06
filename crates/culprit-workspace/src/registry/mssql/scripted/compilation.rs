@@ -1,0 +1,253 @@
+//! Exercise the native Query Store reader and the host's source-read binding against the original request.
+use super::*;
+use culprit_core::facts::mssql::{LogicalBinding, bind_activity_point, bind_reader_work};
+use culprit_mssql_provider::LogicalRead::QueryCompilation;
+use scripted::compilation::{self, FIRST, LAST, Script, authority};
+mod selected;
+
+fn original_focus() -> ActivityRequestFocus {
+    let (context, point) = compilation::original_waiter();
+    let original = bind_activity_point(point);
+    let at = &context.observed_from;
+    let epoch = context.partition.native_epoch().unwrap().to_owned();
+    let sessions = culprit_core::source_id::SESSIONS;
+    let source = CollectionDescription {
+        target: context.target,
+        partition: context.partition,
+        source: sessions.into(),
+        continuity: SourceContinuity::Unverified,
+        observation: SourceObservation::plain_activity(ActivitySnapshotDescription {
+            database_writable: context.database_writable,
+            epoch: Some(epoch.clone()),
+            at: at.clone(),
+            observed_from: at.clone(),
+            observed_until: at.clone(),
+            population: ActivityPopulation::ActiveRequestsOpenTransactionsAndBlockers,
+            scope: culprit_model::MeasurementScope::Database,
+            native_rows: 1,
+            observations: 1,
+            coverage: StateSourceCoverage::observed(sessions.into(), 1, true),
+        }),
+    };
+    let capture = CaptureIdentity {
+        observation_id: "original-compiler-wait".into(),
+        revision: Some(CaptureRevision {
+            outbox_id: "sealed-compiler-wait".into(),
+            owner_epoch: "1".into(),
+            sequence: "1".into(),
+        }),
+    };
+    let exported = ExportedRecord::new_in(
+        &source,
+        &capture,
+        TelemetryRecord::from(original.clone()),
+        culprit_portable_roster::builtin_roster().require(&source.target.engine()).unwrap(),
+    )
+    .unwrap();
+    let parent =
+        DiagnosticEvidenceRef::from_export(&source, &digest(b"original compiler wait manifest"), &exported, 0).unwrap();
+    ActivityRequestFocus {
+        parent,
+        target: source.target,
+        partition: source.partition,
+        database_writable: context.database_writable,
+        source: source.source,
+        epoch,
+        original_observed_at: at.clone(),
+        statement_identity: original.statement_identity.clone().unwrap(),
+        original,
+    }
+}
+
+fn bind(script: Script, request: &CollectionRequest) -> (Box<dyn TelemetrySource>, Arc<ReadTrace>) {
+    let (binding, focus) = LogicalBinding::admit(request, QueryCompilation, bind_reader_work).unwrap();
+    let (native, trace) = script.capture(&request.budget, focus);
+    (Box::new(binding.bind(native, request).unwrap()), trace)
+}
+
+fn request() -> CollectionRequest {
+    let original = original_focus();
+    let context = NativeReadContext {
+        target: original.target.clone(),
+        partition: original.partition.clone(),
+        database_writable: original.database_writable,
+        observed_from: original.original_observed_at.clone(),
+        observed_until: original.original_observed_at.clone(),
+    };
+    let prerequisite = prerequisite(&original);
+    CollectionRequest {
+        subject: CollectionSubject::Database,
+        budget: CollectionBudget::default(),
+        selection: CollectionSelection::SourceRead {
+            focus: Box::new(SourceReadFocus {
+                basis: Box::new(original.parent),
+                target: original.target,
+                question: SourceReadQuestion::Mssql(MssqlQuestion::CompilationHistory),
+                prerequisite: SourceReadPrerequisite::Mssql(MssqlPrerequisite::CompilationAdmission {
+                    report: Box::new(prerequisite),
+                }),
+            }),
+            execution: Box::new(NativeSourceReadScope::from_context(&context).unwrap().into()),
+        },
+    }
+}
+fn prerequisite(original: &ActivityRequestFocus) -> CompilationAdmissionReport {
+    let roster = culprit_portable_roster::builtin_roster();
+    let waiter = CompilerWaiterObservation { observed_at: FIRST.into(), request: original.original.clone() };
+    let source_name = culprit_mssql::read_sources::query_store::COMPILATION_GATEWAYS.id.to_owned();
+    let native = culprit_core::Observation::sample(
+        source_name.clone(),
+        waiter.key().unwrap(),
+        culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::CompilerWaiter(Box::new(waiter)),
+        )),
+    );
+    let source = CollectionDescription {
+        target: original.target.clone(),
+        partition: original.partition.clone(),
+        source: source_name.clone(),
+        continuity: SourceContinuity::Unverified,
+        observation: SourceObservation::engine_snapshot(
+            StateSnapshotDescription {
+                dataset: SnapshotDataset::Mssql(MssqlDataset::CompilerAdmission),
+                records: 1,
+                observed_from: FIRST.into(),
+                observed_until: FIRST.into(),
+                sources: vec![StateSourceCoverage::observed(source_name, 1, false)],
+            },
+            culprit_core::facts::MssqlFact::FocusedCompilationAdmissionScope {
+                result: Box::new(ActivityCompilationAdmissionFocusResult {
+                    focus: original.clone(),
+                    observed_from: FIRST.into(),
+                    observed_until: FIRST.into(),
+                    source: FocusSourceState::Matched,
+                    membership: CompilationAdmissionMembership::Observed,
+                    gateways: vec![],
+                }),
+            },
+        ),
+    };
+    let capture = CaptureIdentity {
+        observation_id: "protocol-only-original-compiler-context".into(),
+        revision: Some(CaptureRevision {
+            outbox_id: "native-unit-fixture".into(),
+            owner_epoch: "1".into(),
+            sequence: "2".into(),
+        }),
+    };
+    let row = ExportedRecord::new_in(
+        &source,
+        &capture,
+        TelemetryRecord::Operational(native),
+        roster.require(&source.target.engine()).unwrap(),
+    )
+    .unwrap();
+    CompilationAdmissionReport {
+        observation: DiagnosticEvidenceRef::from_export(&source, &digest(b"protocol-context-manifest"), &row, 0)
+            .unwrap(),
+        gateways: vec![],
+    }
+}
+fn source(before: NativeRow, after: NativeRow, shutdown: SourceShutdown) -> (Box<dyn TelemetrySource>, Arc<ReadTrace>) {
+    bind(Script { before, after, shutdown, ..Default::default() }, &request())
+}
+
+#[tokio::test]
+async fn qualified_source_read_preserves_logical_namespace_and_existing_eight_query_held_lifecycle() {
+    let request = request();
+    let (mut source, trace) = source(authority(FIRST), authority(LAST), SourceShutdown::Quiescent);
+    assert_eq!(source.query_count(), 0);
+    let initial = source.describe().await.unwrap();
+    assert_eq!(source.query_count(), 4);
+    assert_eq!(trace.stream_count(), 0);
+    assert_eq!(initial.partition, SourcePartition::Target);
+    assert!(initial.observation.execution_context().unwrap().has_qualified_local_owner());
+    assert!(initial.matches_request(&request).is_ok());
+    let CollectionRead::Page { records, next_cursor } =
+        source.read_page(TelemetryStream::OperationalSamples, None).await.unwrap()
+    else {
+        panic!()
+    };
+    assert_eq!(records.len(), 1);
+    assert!(next_cursor.is_none());
+    let TelemetryRecord::Operational(row) = &records[0] else { panic!() };
+    assert!(matches!(
+        row.body,
+        culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::MssqlQueryCompilation(_)
+        ))
+    ));
+    let completion = source.finish().await.unwrap();
+    let final_source = initial.completed(completion).unwrap().unwrap();
+    assert!(matches!(
+        final_source.observation,
+        SourceObservation::Snapshot { header: Some(SnapshotCaptureHeader::SourceRead(_)), scope: Some(_), .. }
+    ));
+    assert!(final_source.matches_request(&request).is_ok());
+    let data = final_source.snapshot_read_context().unwrap();
+    assert_eq!(data.partition, SourcePartition::Target);
+    assert_eq!(data.database_writable, None);
+    assert_eq!(source.query_count(), 8);
+    assert_eq!(trace.stream_count(), 1);
+    assert_eq!(source.close().await, SourceShutdown::Quiescent);
+}
+
+#[tokio::test]
+async fn changed_initial_member_database_process_or_updateability_never_reaches_layout_resources_or_body() {
+    for (field, value) in [
+        ("replica_id", Val::Text("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa".into())),
+        ("physical_incarnation", Val::Text("99999999-1111-2222-3333-444444444444".into())),
+        ("incarnation", Val::Text("88888888-1111-2222-3333-444444444444".into())),
+        ("updateability", Val::Text("READ_ONLY".into())),
+        ("updateability", Val::Null),
+        ("local_process_id", Val::Int(12)),
+    ] {
+        let before = replace(&authority(FIRST), &[(field, value)]);
+        let (mut source, trace) = source(before, authority(LAST), SourceShutdown::Quiescent);
+        assert_eq!(
+            CollectionStop::from_error(&source.describe().await.unwrap_err()),
+            CollectionStop::SourceChanged,
+            "{field}"
+        );
+        assert_eq!(source.query_count(), 2, "{field}: only edition and initial native authority");
+        assert_eq!(trace.stream_count(), 0);
+        assert_eq!(source.close().await, SourceShutdown::Quiescent);
+    }
+}
+
+#[tokio::test]
+async fn final_owner_change_withholds_all_provisional_rows_and_preserves_uncertain_shutdown() {
+    let after = replace(
+        &authority(LAST),
+        &[("physical_incarnation", Val::Text("77777777-1111-2222-3333-444444444444".into()))],
+    );
+    let (mut source, _) = source(authority(FIRST), after, SourceShutdown::Unconfirmed);
+    source.describe().await.unwrap();
+    source.read_page(TelemetryStream::OperationalSamples, None).await.unwrap();
+    assert_eq!(source.finish().await.unwrap(), SourceCompletion::Changed);
+    assert_eq!(source.query_count(), 8);
+    assert_eq!(source.close().await, SourceShutdown::Unconfirmed);
+    assert!(source.read_page(TelemetryStream::OperationalSamples, None).await.is_err());
+}
+
+#[tokio::test]
+async fn terminal_initial_failure_has_no_followup_native_read_or_fallback() {
+    for stop in [CollectionStop::Cancelled, CollectionStop::TimedOut] {
+        let (mut source, trace) = bind(Script { initial_stop: Some(stop), ..Default::default() }, &request());
+        assert_eq!(CollectionStop::from_error(&source.describe().await.unwrap_err()), stop);
+        assert_eq!(source.query_count(), 2);
+        assert_eq!(trace.stream_count(), 0);
+        assert_eq!(source.close().await, SourceShutdown::Quiescent);
+    }
+}
+
+#[test]
+fn undeclared_recipe_refuses_the_source_question_without_native_construction_work() {
+    let (driver, trace) = scripted::provider("fixture.invalid", 1433, None, vec![]).unwrap();
+    assert!(
+        MssqlBinding(driver)
+            .cache_source(culprit_mssql_provider::CacheRead::StatementGrants, &request(), None)
+            .is_err()
+    );
+    assert!(trace.calls().is_empty());
+}
