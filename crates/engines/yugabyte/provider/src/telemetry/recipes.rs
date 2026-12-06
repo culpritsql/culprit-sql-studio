@@ -51,7 +51,16 @@ impl Route {
                 );
                 Ok(Box::new(culprit_core::read_adapter::FrozenSource::new(reader, request)?))
             }
-            Self::Operational => operational::source(connector, request),
+            Self::Operational => {
+                let native = operational::OperationalReader::new(connector, &request.budget);
+                Ok(Box::new(SnapshotSource::new(
+                    culprit_core::read_adapter::BoundPagedReader::new(
+                        native,
+                        culprit_core::read_adapter::YugabyteOperationalBinding,
+                    ),
+                    request,
+                )?))
+            }
             Self::Snapshot(recipe) => snapshot_source(connector, request, recipe),
         }
     }

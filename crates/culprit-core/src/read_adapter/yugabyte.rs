@@ -275,3 +275,60 @@ pub fn bind_yugabyte_progress(
     }
     Ok(super::FrozenObservation { description, records })
 }
+
+use culprit_yugabyte_knowledge::operational::{OperationalHeader, OperationalRead, OperationalRow};
+pub struct YugabyteOperationalBinding;
+impl<R> PageBinding<R> for YugabyteOperationalBinding
+where
+    R: NativePagedCapture<
+            Header = OperationalHeader,
+            Row = culprit_read::SnapshotRecord<OperationalRow>,
+            Settings = Infallible,
+            Work = ClientReadMetrics,
+        >,
+{
+    fn description(&self, header: &OperationalHeader) -> Result<CollectionDescription> {
+        Ok(CollectionDescription {
+            target: header.target.clone().into(),
+            partition: SourcePartition::Target,
+            source: ysql_operational_source(&header.node),
+            continuity: SourceContinuity::Unverified,
+            observation: SourceObservation::paged(PagedSnapshotDescription {
+                dataset: SnapshotDataset::Operational,
+                observed_from: header.observed_from.clone(),
+                sources: OperationalRead::ALL.iter().map(|kind| kind.source().into()).collect(),
+            }),
+        })
+    }
+    fn record(
+        &self,
+        row: &culprit_read::SnapshotRecord<OperationalRow>,
+        _: &OperationalHeader,
+        _: &CollectionDescription,
+    ) -> Result<SnapshotRecord> {
+        let source = row.source.as_str();
+        let point = match &row.record {
+            OperationalRow::Counters(set) => {
+                Observation::sample(source, set.key()?, ObservationBody::CounterSet(Box::new(set.clone())))
+            }
+            OperationalRow::Termination(event) => Observation::sample(
+                source,
+                event.key()?,
+                ObservationBody::Engine(crate::facts::EngineFact::Yugabyte(crate::facts::YugabyteFact::Termination(
+                    Box::new(event.clone()),
+                ))),
+            ),
+        };
+        Ok(SnapshotRecord {
+            source: row.source.clone(),
+            complete_scope: row.complete_scope,
+            record: TelemetryRecord::Operational(point),
+        })
+    }
+    fn settings(&self, settings: Infallible) -> Result<NativeSettingsContext> {
+        match settings {}
+    }
+    fn work(&self, work: ClientReadMetrics) -> ReadWorkMetrics {
+        work.into()
+    }
+}

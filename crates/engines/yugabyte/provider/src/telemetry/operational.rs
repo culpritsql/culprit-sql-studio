@@ -1,56 +1,60 @@
-//! Native multi-source recipes use the same snapshot lifecycle and source-by-source coverage as every provider.
-use super::*;
-use crate::native::operational::Kind;
-use culprit_core::read_adapter::SnapshotBuffer;
-struct OperationalReader {
+//! Capture bounded multi-source originals on the same connection through the final metadata check.
+use crate::native::{
+    self,
+    metadata::{self, Metadata},
+    operational,
+};
+use culprit_model::{ErrorCode, Result};
+use culprit_pgwire_host::{Connector, NativeRead, ReadSession};
+use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown};
+use culprit_read::{ClientReadMetrics, NativePagedCapture, ReadBatch, SnapshotRecheck, SnapshotRecord, SnapshotScope};
+use culprit_yugabyte_knowledge::operational::{OperationalHeader, OperationalRead as Kind, OperationalRow};
+use std::convert::Infallible;
+pub struct OperationalReader {
     io: ReadSession,
     host: String,
     port: u16,
     metadata: Option<Metadata>,
     budget: CollectionBudget,
-    rows: Option<SnapshotBuffer>,
+    rows: Option<Vec<SnapshotRecord<OperationalRow>>>,
     scopes: Vec<SnapshotScope>,
 }
-pub(super) fn source(connector: Connector, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
-    Ok(Box::new(SnapshotSource::new(
-        OperationalReader {
+impl OperationalReader {
+    pub(crate) fn new(connector: Connector, budget: &CollectionBudget) -> Self {
+        Self {
             host: connector.host.clone(),
             port: connector.port,
-            io: ReadSession::new(connector, request.budget.clone()),
+            io: ReadSession::new(connector, budget.clone()),
             metadata: None,
-            budget: request.budget.clone(),
+            budget: budget.clone(),
             rows: None,
             scopes: vec![],
-        },
-        request,
-    )?))
+        }
+    }
 }
 #[async_trait::async_trait]
-impl SnapshotReader for OperationalReader {
-    type Row = SnapshotRecord;
-    async fn describe(&mut self, _: &CollectionRequest) -> Result<CollectionDescription> {
+impl NativePagedCapture for OperationalReader {
+    type Header = OperationalHeader;
+    type Row = SnapshotRecord<OperationalRow>;
+    type Settings = Infallible;
+    type Work = ClientReadMetrics;
+    async fn describe(&mut self) -> Result<OperationalHeader> {
         let meta = metadata::read(&mut self.io, &self.host, self.port).await?;
-        let description = CollectionDescription {
-            partition: culprit_core::telemetry::SourcePartition::Target,
-            target: meta.database.clone().into(),
-            source: culprit_core::telemetry::ysql_operational_source(&meta.node),
-            continuity: SourceContinuity::Unverified,
-            observation: SourceObservation::paged(PagedSnapshotDescription {
-                dataset: SnapshotDataset::Operational,
-                observed_from: meta.probe.now.clone(),
-                sources: Kind::ALL.iter().map(|kind| kind.source().into()).collect(),
-            }),
+        let description = OperationalHeader {
+            target: meta.database.clone(),
+            node: meta.node.clone(),
+            observed_from: meta.probe.now.clone(),
         };
         self.metadata = Some(meta);
         Ok(description)
     }
-    async fn begin(&mut self, _: &CollectionRequest) -> Result<()> {
+    async fn begin(&mut self) -> Result<()> {
         let meta = self.metadata.as_ref().ok_or_else(native::invalid)?;
         let mut rows = vec![];
         for &kind in Kind::ALL {
             let source = kind.source();
             let notices = self.io.notices();
-            match kind.read(&mut self.io, meta, &self.budget).await {
+            match operational::read(kind, &mut self.io, meta, &self.budget).await {
                 Ok((records, complete)) => {
                     let complete = complete && self.io.notices() == notices;
                     rows.extend(records.into_iter().map(|record| SnapshotRecord {
@@ -74,16 +78,13 @@ impl SnapshotReader for OperationalReader {
                 Err(error) => return Err(error),
             }
         }
-        self.rows = Some(SnapshotBuffer::new(rows, &self.budget)?);
+        self.rows = Some(rows);
         Ok(())
     }
-    async fn next_batch(&mut self) -> Result<ReadBatch<SnapshotRecord>> {
-        self.rows.as_mut().ok_or_else(native::invalid)?.next_batch()
+    async fn next_batch(&mut self) -> Result<ReadBatch<Self::Row>> {
+        Ok(ReadBatch { rows: self.rows.take().ok_or_else(native::invalid)?, complete: true })
     }
-    fn decode(&self, row: &SnapshotRecord, _: &CollectionDescription) -> Result<SnapshotRecord> {
-        Ok(row.clone())
-    }
-    async fn recheck(&mut self, _: &CollectionDescription) -> Result<SnapshotRecheck> {
+    async fn recheck(&mut self) -> Result<SnapshotRecheck<Self::Settings>> {
         let after = metadata::read(&mut self.io, &self.host, self.port).await?;
         Ok(SnapshotRecheck {
             settings_context: None,
@@ -96,8 +97,8 @@ impl SnapshotReader for OperationalReader {
     fn query_count(&self) -> u32 {
         self.io.queries()
     }
-    fn read_metrics(&self) -> Option<ReadWorkMetrics> {
-        self.io.metrics().map(Into::into)
+    fn read_metrics(&self) -> Option<ClientReadMetrics> {
+        self.io.metrics()
     }
     async fn close(&mut self) -> SourceShutdown {
         self.io.close().await

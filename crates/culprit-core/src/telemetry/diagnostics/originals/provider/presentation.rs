@@ -1,6 +1,6 @@
 use super::{
-    CollectionDescription, ProviderIncident, ReplicationIncident, TelemetryRecord, TerminationReason,
-    YsqlStorageWaitEvidence,
+    CollectionDescription, ProviderIncident, ReplicationIncident, StorageWaitObservation, TelemetryRecord,
+    TerminationReason, YsqlStorageWaitEvidence,
 };
 use crate::telemetry::DiagnosticLifecycle;
 use culprit_mysql_knowledge::{
