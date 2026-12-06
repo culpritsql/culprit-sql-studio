@@ -611,9 +611,9 @@ pub use wait_semantics::{
     WaitMechanism,
 };
 pub use yugabyte::{
-    YB_SERVERS_METRICS_SOURCE, YB_TERMINATED_QUERIES_SOURCE, YSQL_ASH_SOURCE, YSQL_OPERATIONAL_SOURCE_PREFIX,
-    YsqlStorageOperation, YsqlStorageRequest, YsqlStorageWaitEvidence, YsqlTerminationObservation,
-    ysql_operational_node, ysql_operational_source,
+    StorageWaitObservation, YB_SERVERS_METRICS_SOURCE, YB_TERMINATED_QUERIES_SOURCE, YSQL_ASH_SOURCE,
+    YSQL_OPERATIONAL_SOURCE_PREFIX, YsqlStorageOperation, YsqlStorageRequest, YsqlStorageWaitEvidence,
+    YsqlTerminationObservation, ysql_operational_node, ysql_operational_source,
 };
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]

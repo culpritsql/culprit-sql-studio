@@ -1,7 +1,9 @@
 use crate::probe::{self, node_id};
 use crate::read::query;
-use culprit_core::{Environment, LiveState, LockWait, Result, Session, t};
+use culprit_model::{Environment, Result, t};
 use culprit_pgwire_host::{Connector, ReadSession};
+use culprit_protocol::{Session, activity::LockWait};
+use culprit_yugabyte_knowledge::interactive::YsqlSessions;
 use std::collections::HashMap;
 mod actions;
 pub(crate) use actions::interrupt;
@@ -10,12 +12,16 @@ pub(crate) fn literal(s: &str) -> String {
     format!("'{}'", s.replace('\'', "''"))
 }
 
-pub(crate) async fn live(connector: &Connector, environment: Environment) -> Result<LiveState> {
-    let mut observed = crate::read::interactive_observe(connector.clone(), culprit_core::limits::OBSERVE_TIMEOUT);
+pub(crate) async fn live(connector: &Connector, environment: Environment) -> Result<YsqlSessions> {
+    let mut observed = crate::read::interactive_observe(connector.clone(), culprit_model::limits::OBSERVE_TIMEOUT);
     let result = read_live(&mut observed, connector, environment).await;
     observed.finish(result).await
 }
-async fn read_live(observed: &mut ReadSession, connector: &Connector, environment: Environment) -> Result<LiveState> {
+async fn read_live(
+    observed: &mut ReadSession,
+    connector: &Connector,
+    environment: Environment,
+) -> Result<YsqlSessions> {
     let p = probe::read_from(observed).await?;
     let source = if environment.is_production() {
         None
@@ -130,7 +136,7 @@ async fn read_live(observed: &mut ReadSession, connector: &Connector, environmen
     notes.push(t!("provider.yugabyte.sessions.lock_limits"));
     let count = observed.notices();
     let locks = query(observed, &culprit_yugabyte_knowledge::activity::lock_query(p.oid, None, 2001)?).await;
-    let mut waits = Vec::<LockWait>::new();
+    let mut waits = Vec::new();
     match locks {
         Ok(rows) => {
             if rows.len() > 2000 || observed.notices() != count {
@@ -164,23 +170,18 @@ async fn read_live(observed: &mut ReadSession, connector: &Connector, environmen
     }
     notes.sort();
     notes.dedup();
-    let blocking = culprit_core::blocking::analyze_in(connector.owner().spec(), &sessions, &waits, &[]);
     let session_actions = actions::offered(&sessions, environment, connector.owner().spec());
-    Ok(LiveState {
-        activity_census: None,
-        session_census: None,
+    Ok(YsqlSessions {
         taken_at: activity.at,
         sessions,
-        waits: vec![],
+        locks: waits,
         notes,
-        blocking,
         session_actions,
         session_actions_note: if environment.is_production() {
             Some(t!("provider.yugabyte.sessions.actions_production"))
         } else {
             Some(t!("provider.yugabyte.sessions.actions_rules"))
         },
-        session_action_route: None,
     })
 }
 
@@ -195,13 +196,13 @@ fn optional_context<T>(result: Result<T>) -> Result<Option<T>> {
             if (error.detail.is_none()
                 && matches!(
                     error.code,
-                    culprit_core::ErrorCode::PermissionDenied | culprit_core::ErrorCode::Unsupported
+                    culprit_model::ErrorCode::PermissionDenied | culprit_model::ErrorCode::Unsupported
                 ))
                 || matches!(
                     error.detail,
-                    Some(culprit_core::ErrorDetail::CollectionStopped(
-                        culprit_core::telemetry::CollectionStop::SourceUnavailable
-                            | culprit_core::telemetry::CollectionStop::InvalidPage
+                    Some(culprit_model::ErrorDetail::CollectionStopped(
+                        culprit_protocol::CollectionStop::SourceUnavailable
+                            | culprit_protocol::CollectionStop::InvalidPage
                     ))
                 ) =>
         {

@@ -3,9 +3,9 @@ use super::{
     ActivitySessionContext, CleanupCase, CollectionDescription, CollectionTarget, MSSQL_DATABASE_EVENTS_SOURCE,
     MssqlExtendedEventKind, NativePlanIdentityExt, NativeQueryIdentityExt, NativeReadContext, SessionLifecycle,
     SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition, StateSnapshotDescription,
-    StateSourceCoverage, TelemetryRecord, YSQL_ASH_SOURCE, YsqlStorageOperation, YsqlStorageRequest,
-    YsqlStorageWaitEvidence, cleanup_evidence, digest, memory_failure_evidence, native_failure_evidence_cases,
-    task_space_evidence_cases, ysql_operational_source,
+    StateSourceCoverage, StorageWaitObservation, TelemetryRecord, YSQL_ASH_SOURCE, YsqlStorageOperation,
+    YsqlStorageRequest, YsqlStorageWaitEvidence, cleanup_evidence, digest, memory_failure_evidence,
+    native_failure_evidence_cases, task_space_evidence_cases, ysql_operational_source,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

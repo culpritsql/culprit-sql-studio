@@ -1,7 +1,7 @@
 //! Bind settled Yugabyte operations and owner-native plans at provider registration.
 use culprit_core::{
     ExplainMode, LiveState, Plan, Provider, Result, ResultSet, ServerInfo, SnapshotAcquisition, SnapshotOptions,
-    facts::yugabyte::bind_plan,
+    facts::yugabyte::{bind_plan, bind_progress, bind_sessions, bind_wait_sample},
 };
 use culprit_yugabyte_provider::{YugabyteProvider, component_version};
 
@@ -62,15 +62,15 @@ impl Provider for YugabyteBinding {
     }
 
     async fn live(&self) -> Result<LiveState> {
-        self.0.live().await
+        self.0.live().await.map(|read| bind_sessions(self.0.engine(), read))
     }
 
     async fn wait_sample(&self, seconds: u32) -> Result<culprit_core::WaitSample> {
-        self.0.wait_sample(seconds).await
+        self.0.wait_sample(seconds).await.map(bind_wait_sample)
     }
 
     async fn query_progress(&self, id: &str, with_plan: bool) -> Result<culprit_core::QueryProgress> {
-        self.0.query_progress(id, with_plan).await
+        self.0.query_progress(id, with_plan).await.map(bind_progress)
     }
 
     async fn interrupt_session(

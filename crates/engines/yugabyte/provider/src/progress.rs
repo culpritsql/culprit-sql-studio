@@ -2,16 +2,22 @@ use crate::{
     probe,
     sessions::{literal, target},
 };
-use culprit_core::{QueryProgress, Result, format, t, telemetry::*};
+#[cfg(test)]
+use culprit_core::telemetry::*;
+use culprit_model::{ActivityKey, NativeActivityIdentity, Result, format, t};
 #[cfg(test)]
 use culprit_pgwire::ObservedSession;
 use culprit_pgwire::rows::Row;
-use culprit_pgwire_host::{Connector, NativeRead, ReadSession};
+use culprit_pgwire_host::Connector;
+#[cfg(test)]
+use culprit_pgwire_host::NativeRead;
+use culprit_protocol::CollectionBudget;
+use culprit_yugabyte_knowledge::interactive::YsqlProgress;
 
 mod index;
 mod reader;
 mod source;
-pub(crate) use source::source;
+pub use source::ProgressReader;
 #[cfg(test)]
 mod retained_tests;
 #[cfg(test)]
@@ -40,8 +46,8 @@ enum Command {
 }
 
 impl Command {
-    fn for_statement(text: &str, owner: culprit_core::ResolvedEngine) -> Option<Self> {
-        let statement = culprit_core::sql::check_for_grammar(text, owner);
+    fn for_statement(text: &str, owner: culprit_model::ResolvedEngine) -> Option<Self> {
+        let statement = culprit_model::sql::check_for_grammar(text, owner);
         match statement.verb.as_str() {
             "CREATE" if culprit_model::sql::creates_index_for_grammar(text, owner.grammar()) => Some(Self::Index),
             "REINDEX" => Some(Self::Index),
@@ -145,27 +151,23 @@ fn copy_step(
     (text, t!("provider.yugabyte.progress.copy_note"))
 }
 
-pub(crate) async fn read(connector: &Connector, id: &str, with_plan: bool) -> Result<(QueryProgress, bool)> {
+pub(crate) async fn read(connector: &Connector, id: &str, with_plan: bool) -> Result<(YsqlProgress, bool)> {
     target(id)?;
-    let mut session = crate::read::interactive_observe(connector.clone(), culprit_core::limits::OBSERVE_TIMEOUT);
+    let mut session = crate::read::interactive_observe(connector.clone(), culprit_model::limits::OBSERVE_TIMEOUT);
     let result = read_from(&mut session, id, with_plan, connector.owner()).await;
     session.finish(result).await
 }
 
 #[cfg(test)]
-pub(crate) async fn read_session(
-    session: &ObservedSession,
-    id: &str,
-    with_plan: bool,
-) -> Result<(QueryProgress, bool)> {
+pub(crate) async fn read_session(session: &ObservedSession, id: &str, with_plan: bool) -> Result<(YsqlProgress, bool)> {
     read_from(&mut culprit_pgwire_host::BorrowedRead::new(session), id, with_plan, crate::fixture_owner()).await
 }
 pub(crate) async fn read_from(
     session: &mut impl culprit_pgwire_host::NoticeRead,
     id: &str,
     with_plan: bool,
-    owner: culprit_core::ResolvedEngine,
-) -> Result<(QueryProgress, bool)> {
+    owner: culprit_model::ResolvedEngine,
+) -> Result<(YsqlProgress, bool)> {
     let (node, pid, started) = target(id)?;
     let p = probe::read_from(session).await?;
     let relation = if p.global { "pg_catalog.\"gv$pg_stat_activity\"" } else { "pg_catalog.pg_stat_activity" };
@@ -189,7 +191,7 @@ pub(crate) async fn read_from(
         ),
     )
     .await?;
-    let mut progress = QueryProgress::unobserved(id, culprit_core::engine_ids::YUGABYTE, p.now);
+    let mut progress = YsqlProgress { session: id.into(), taken_at: p.now, ..Default::default() };
     progress.note = Some(t!("provider.yugabyte.progress.note"));
     let Some(row) = activity else {
         progress.note = Some(t!("provider.yugabyte.progress.backend_gone"));
@@ -268,7 +270,7 @@ pub(crate) async fn read_from(
                 if error.detail.is_some()
                     || !matches!(
                         error.code,
-                        culprit_core::ErrorCode::PermissionDenied | culprit_core::ErrorCode::Unsupported
+                        culprit_model::ErrorCode::PermissionDenied | culprit_model::ErrorCode::Unsupported
                     ) =>
             {
                 return Err(error);

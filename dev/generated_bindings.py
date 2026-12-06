@@ -215,7 +215,7 @@ def binding_owners():
         "yugabyte-knowledge": frozenset(name + ".ts" for name in """
             DocdbIndex DocdbTable DocdbStatementMetrics MemoryLimit NodeResource NodeResources ProcessMemory QueryTermination
             TerminationHistory TerminationReason YsqlIndexBuildProgress YsqlMaintenanceProgressObservation
-            YsqlTerminationObservation YugabyteFact
+            YsqlStorageOperation YsqlStorageRequest YsqlTerminationObservation YugabyteFact
         """.split()),
         "clickhouse-knowledge": frozenset(name + ".ts" for name in """
             ClickHouseActivityMinute ClickHouseAsyncInsert ClickHouseCurrentRequestWorkObservation

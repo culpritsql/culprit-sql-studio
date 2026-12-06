@@ -162,25 +162,29 @@ where
 }
 
 /// Only the native type/event establishes a category. A missing event is unknown, not measured CPU time.
-pub fn wait_category(kind: &str, event: &str) -> &'static str {
+pub fn wait_class(kind: &str, event: &str) -> culprit_model::waits::WaitClass {
+    use culprit_model::waits::WaitClass;
     if event == "WAL_Read" {
-        return "Storage";
+        return WaitClass::Storage;
     }
     if event.starts_with("WAL_") || event.starts_with("Raft_WaitingFor") {
-        return "Log";
+        return WaitClass::Log;
     }
     if matches!(event, "LockedBatchEntry_Lock" | "ConflictResolution_WaitOnConflictingTxns") {
-        return "Lock";
+        return WaitClass::Lock;
     }
     match kind.to_ascii_lowercase().as_str() {
-        "cpu" => "CPU",
-        "lock" => "Lock",
-        "lwlock" | "bufferpin" => "Latch",
-        "rpcwait" => "RPC",
-        "diskio" | "io" => "Storage",
-        "client" => "Network",
-        _ => "Other",
+        "cpu" => WaitClass::Cpu,
+        "lock" => WaitClass::Lock,
+        "lwlock" | "bufferpin" => WaitClass::Latch,
+        "rpcwait" => WaitClass::Rpc,
+        "diskio" | "io" => WaitClass::Storage,
+        "client" => WaitClass::Network,
+        _ => WaitClass::Other,
     }
+}
+pub fn wait_category(kind: &str, event: &str) -> &'static str {
+    wait_class(kind, event).category()
 }
 
 /// Native DocDB lock projection. No key bytes or SQL bodies.

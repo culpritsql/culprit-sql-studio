@@ -1,102 +1,69 @@
-//! Focused capture uses the same explicit index-progress reader as Live, with one native owner and budget.
-use super::*;
-use crate::native;
-use culprit_core::engine_ids;
-use culprit_core::read_adapter::{FrozenObservation, FrozenSource, ObservationReader};
+//! The selected actor and the read session remain owned until focused capture settles.
+use super::{bounded_budget, reader};
+use culprit_model::Result;
+use culprit_pgwire_host::{Connector, NativeRead, NoticeRead, ReadSession};
+use culprit_protocol::{
+    CollectionBudget, SourceShutdown,
+    request_work::{FocusedRequestRead, NativeRequestOrigin},
+};
+use culprit_read::{ClientReadMetrics, NativeFrozenCapture};
+use culprit_yugabyte_knowledge::maintenance_progress::YsqlMaintenanceProgressObservation;
 
-struct Reader<R = ReadSession> {
+pub struct ProgressReader<R = ReadSession> {
     io: R,
     host: String,
     port: u16,
-    verified: Option<CollectionDescription>,
+    focus: NativeRequestOrigin,
+    budget: CollectionBudget,
+    observed: bool,
 }
-
-pub(crate) fn source(connector: Connector, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
-    request.validate()?;
-    request.subject.require_database()?;
-    let CollectionSelection::Snapshot {
-        dataset: SnapshotDataset::MaintenanceProgress,
-        source: None,
-        focus: Some(SnapshotSelectionFocus::Request(focus)),
-        target: None,
-        partition: None,
-    } = &request.selection
-    else {
-        return Err(native::invalid());
-    };
-    if focus.target.engine() != engine_ids::YUGABYTE {
-        return Err(native::invalid());
-    }
-    if focus.original.key.session.id.split_once('/').is_none() {
-        return Err(native::invalid());
-    }
-    let mut request = request.clone();
-    request.budget = bounded_budget(&request.budget);
-    let reader = Reader {
-        host: connector.host.clone(),
-        port: connector.port,
-        io: ReadSession::new(connector, request.budget.clone()),
-        verified: None,
-    };
-    Ok(Box::new(FrozenSource::new(reader, &request)?))
-}
-
-#[async_trait::async_trait]
-impl<R: NativeRead + culprit_pgwire_host::NoticeRead> ObservationReader for Reader<R> {
-    async fn observe(&mut self, request: &CollectionRequest) -> Result<FrozenObservation> {
-        let CollectionSelection::Snapshot {
-            dataset: SnapshotDataset::MaintenanceProgress,
-            source: None,
-            focus: Some(SnapshotSelectionFocus::Request(focus)),
-            target: None,
-            partition: None,
-        } = &request.selection
-        else {
-            return Err(native::invalid());
-        };
-        let captured = reader::capture(&mut self.io, &self.host, self.port, focus, &request.budget).await?;
-        let records = captured.observations.into_iter().map(TelemetryRecord::Operational).collect::<Vec<_>>();
-        let description = CollectionDescription {
-            target: captured.context.target,
-            partition: captured.context.partition,
-            source: "yugabyte-maintenance-progress".into(),
-            continuity: SourceContinuity::Unverified,
-            observation: SourceObservation::maintenance_progress(
-                StateSnapshotDescription {
-                    dataset: SnapshotDataset::MaintenanceProgress,
-                    observed_from: captured.context.observed_from,
-                    observed_until: captured.context.observed_until,
-                    records: records.len() as u32,
-                    sources: vec![captured.coverage],
-                },
-                Box::new(captured.result),
-            ),
-        };
-        if let Err(mismatch) = description.matches_request(request) {
-            return Err(CollectionStop::SourceChanged.error().with_diagnostic_from(&mismatch));
+impl ProgressReader {
+    pub(crate) fn new(connector: Connector, focus: NativeRequestOrigin, requested: &CollectionBudget) -> Self {
+        let budget = bounded_budget(requested);
+        Self {
+            host: connector.host.clone(),
+            port: connector.port,
+            io: ReadSession::new(connector, budget.clone()),
+            focus,
+            budget,
+            observed: false,
         }
-        self.verified = Some(description.clone());
-        Ok(FrozenObservation { description, records })
     }
-    async fn verify(&mut self, description: &CollectionDescription) -> Result<bool> {
-        Ok(self.verified.as_ref() == Some(description))
+}
+#[async_trait::async_trait]
+impl<R: NativeRead + NoticeRead> NativeFrozenCapture for ProgressReader<R> {
+    type Frame = FocusedRequestRead<YsqlMaintenanceProgressObservation>;
+    type Work = ClientReadMetrics;
+    async fn observe(&mut self) -> Result<Self::Frame> {
+        let frame = reader::capture(&mut self.io, &self.host, self.port, self.focus.as_origin(), &self.budget).await?;
+        self.observed = true;
+        Ok(frame)
+    }
+    async fn verify(&mut self) -> Result<bool> {
+        Ok(self.observed)
     }
     fn query_count(&self) -> u32 {
         self.io.queries()
     }
-    fn read_metrics(&self) -> Option<ReadWorkMetrics> {
-        self.io.metrics().map(Into::into)
+    fn read_metrics(&self) -> Option<Self::Work> {
+        self.io.metrics()
     }
     async fn close(&mut self) -> SourceShutdown {
         self.io.close().await
     }
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::progress::test_support::{self, Reader as NativeReader};
-    fn frozen(io: NativeReader) -> FrozenSource<Reader<NativeReader>> {
+    use culprit_core::{
+        read_adapter::{BoundFrozenReader, FrozenSource, bind_yugabyte_progress},
+        telemetry::*,
+    };
+    fn frozen(
+        io: NativeReader,
+    ) -> FrozenSource<BoundFrozenReader<FocusedRequestRead<YsqlMaintenanceProgressObservation>, ClientReadMetrics>>
+    {
         let request = CollectionRequest {
             subject: CollectionSubject::Database,
             selection: CollectionSelection::focused_request_snapshot(
@@ -105,7 +72,16 @@ mod tests {
             ),
             budget: bounded_budget(&CollectionBudget::default()),
         };
-        FrozenSource::new(Reader { io, host: "fixture.invalid".into(), port: 9, verified: None }, &request).unwrap()
+        let reader = ProgressReader {
+            io,
+            host: "fixture.invalid".into(),
+            port: 9,
+            focus: test_support::original_focus().request_origin().into_owned(),
+            budget: request.budget.clone(),
+            observed: false,
+        };
+        FrozenSource::new(BoundFrozenReader::new(Box::new(reader), bind_yugabyte_progress, Into::into), &request)
+            .unwrap()
     }
     #[tokio::test]
     async fn native_owner_is_held_through_frozen_paging_and_closed_without_a_second_reader() {

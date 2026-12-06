@@ -55,54 +55,29 @@ fn bind<R>(row: R, actor: Option<ActivityRow>) -> Result<ActivityRecord<R>> {
 }
 
 pub fn bind_actor(actor: ActivityRow) -> Result<ActivityObservation> {
-    Ok(bind_point(actor.into_point()?, ActivityBlockingStatus::Known))
+    Ok(bind_point(actor.into_point()?))
 }
 
-pub fn bind_point(
-    point: culprit_postgres_knowledge::family::activity_point::BackendPoint,
-    blocking_status: ActivityBlockingStatus,
-) -> ActivityObservation {
-    let backend = point.session;
-    ActivityObservation {
-        session_context: Some(Box::new(ActivitySessionContext {
-            lifecycle: PostgresSessionContext::lifecycle(point.idle),
-            login_age_ms: None,
-            last_request_end_age_ms: None,
-            client_library: None,
-            client_process_id: None,
-            native: Some(Box::new(SessionNativeContext::Postgres(PostgresSessionContext {
-                database_oid: backend.database_oid,
-                database_name: backend.database_name,
-                backend_type: backend.backend_type,
-            }))),
-        })),
-        blocking_status,
-        last_request_age_ms: backend.last_request_age_ms,
-        open_transactions: Some(backend.open_transactions),
-        transaction_age_ms: backend.transaction_age_ms,
-        session_counters: ActivityCounters::default(),
-        request_counters: (!point.idle).then(ActivityCounters::default),
-        key: point.key,
-        idle: point.idle,
-        scope: point.scope,
-        state: point.state,
-        database: point.database,
-        command: point.command,
-        elapsed_ms: point.elapsed_ms,
-        waiting_on_lock: point.waiting_on_lock,
-        wait: point.wait.map(|wait| ActivityWait {
-            class: None,
-            identified_resources: vec![],
-            resources: None,
-            native_type: Some(wait.native_type),
-            elapsed_ms: wait.elapsed_ms,
-            owners: vec![],
-        }),
-        query_hash: point.query_hash,
-        statement_identity: point.statement_identity,
-        client: point.client,
-        statement: point.statement,
-    }
+pub fn bind_point(point: culprit_postgres_knowledge::family::activity_point::BackendPoint) -> ActivityObservation {
+    let lifecycle = PostgresSessionContext::lifecycle(point.idle);
+    ActivityObservation::from_point(
+        point,
+        |backend| {
+            Some(Box::new(ActivitySessionContext {
+                lifecycle,
+                login_age_ms: None,
+                last_request_end_age_ms: None,
+                client_library: None,
+                client_process_id: None,
+                native: Some(Box::new(SessionNativeContext::Postgres(PostgresSessionContext {
+                    database_oid: backend.database_oid,
+                    database_name: backend.database_name,
+                    backend_type: backend.backend_type,
+                }))),
+            }))
+        },
+        |never| match never {},
+    )
 }
 
 pub async fn observe<R, F>(database_oid: &str, limit: usize, query: impl FnOnce(usize) -> F) -> Result<BaselineFrame<R>>

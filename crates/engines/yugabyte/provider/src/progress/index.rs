@@ -1,8 +1,13 @@
 //! YSQL index progress is local to the issuing backend. Heap blocks and PostgreSQL lockers are not YSQL work.
 use crate::{native, probe, read::QueryRead, sessions::literal};
-use culprit_core::{Result, telemetry::*};
+use culprit_model::{ActivityKey, NativeActivityIdentity, Result, time::canonical_time};
 use culprit_pgwire::rows::Row;
+use culprit_protocol::CollectionStop;
 use culprit_yugabyte_knowledge::family::activity;
+use culprit_yugabyte_knowledge::{
+    family::maintenance_command::MaintenanceCommand,
+    maintenance_progress::{YsqlIndexBuildProgress, YsqlMaintenanceProgressObservation},
+};
 
 pub(super) const SOURCE: &str = "pg_stat_progress_create_index";
 

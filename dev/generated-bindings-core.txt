@@ -267,6 +267,5 @@ WindowReplicationPoint.ts WindowResourceCapture.ts WindowRowPlacement.ts WindowR
 WindowSpillPoint.ts WindowStoragePoint.ts WindowTelemetry.ts WindowWaitDelta.ts WindowWaitInterval.ts
 WorkerStarvationAnswer.ts
 WorkerStarvationReport.ts Workload.ts WorkloadDependency.ts
-YsqlStorageOperation.ts YsqlStorageRequest.ts
 clickhouse-observation-sources.json serde_json/JsonValue.ts
 source-ids.json

@@ -1,5 +1,5 @@
 //! Borrowed input for replanning a recorded statement. Opaque report IDs never become native authority.
-use crate::telemetry::NativeQueryIdentity;
+use culprit_model::NativeQueryIdentity;
 
 #[derive(Clone, Copy)]
 pub struct RecordedStatement<'a> {

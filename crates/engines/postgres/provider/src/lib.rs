@@ -128,7 +128,7 @@ impl PostgresProvider {
         })
     }
 
-    async fn recorded_text(&self, statement: culprit_core::RecordedStatement<'_>) -> Result<String> {
+    async fn recorded_text(&self, statement: culprit_protocol::RecordedStatement<'_>) -> Result<String> {
         let scope = read::ApplicationReadScope::until(tokio::time::Instant::now() + OBSERVE_TIMEOUT);
         let mut reader = read::ReadSession::application(self.connector.clone(), INTERACTIVE, scope);
         let result = trust::recorded::resolve(&mut reader, statement, self.connector.owner().spec()).await;
@@ -242,7 +242,7 @@ impl PostgresProvider {
         session.finish(outcome).await
     }
 
-    pub async fn explain_recorded(&self, statement: culprit_core::RecordedStatement<'_>) -> Result<PostgresPlan> {
+    pub async fn explain_recorded(&self, statement: culprit_protocol::RecordedStatement<'_>) -> Result<PostgresPlan> {
         let text = self.recorded_text(statement).await?;
         self.explain(&text, ExplainMode::Estimated).await
     }

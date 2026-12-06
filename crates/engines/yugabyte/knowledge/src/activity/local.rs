@@ -4,7 +4,10 @@ use crate::family::{
     activity_point::BackendPoint,
 };
 use culprit_model::Result;
-use culprit_protocol::{CollectionStop, NativeRow, activity::ActivityIndex};
+use culprit_protocol::{
+    CollectionStop, NativeRow,
+    activity::{ActivityBlockingStatus, ActivityIndex},
+};
 use std::future::Future;
 
 pub struct LocalParticipants {
@@ -17,6 +20,7 @@ pub struct LocalParticipants {
 
 pub fn qualify(actor: ActivityRow, node: &str) -> Result<BackendPoint> {
     let mut point = actor.into_point()?;
+    point.blocking_status = ActivityBlockingStatus::Unknown;
     point.key.session.id = format!("{node}/{}", point.key.session.id);
     if let Some(identity) = &mut point.statement_identity {
         identity.qualifiers.insert("node".into(), node.into());
