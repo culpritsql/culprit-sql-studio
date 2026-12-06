@@ -16,6 +16,7 @@ use std::collections::BTreeSet;
 use ts_rs::TS;
 
 pub mod capture;
+pub mod output_retention;
 pub mod participants;
 pub mod report;
 mod workload_group_tempdb;

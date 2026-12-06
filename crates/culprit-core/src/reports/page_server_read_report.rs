@@ -1,6 +1,6 @@
 //! Explanations retain the original runtime/plan identity. Remote read statistics establish no current owner.
 use crate::{
-    Metric, SourceState,
+    SourceState,
     collected_analysis::CollectedEvidenceContext,
     query_store_statement_report::{QueryStoreDefinitionRead, QueryStoreStatementExplanation},
     telemetry::{
@@ -11,18 +11,8 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub struct PageServerReadExplanation {
-    pub availability: PageServerReadAvailability,
-    pub title: String,
-    pub summary: String,
-    pub metrics: Vec<Metric>,
-    pub limitations: Vec<String>,
-    pub investigate: String,
-    pub verify: String,
-}
+// bridge(core-cut): removed by the Core re-export sweep
+pub use culprit_mssql::query_store::page_server_reads::report::PageServerReadExplanation;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
