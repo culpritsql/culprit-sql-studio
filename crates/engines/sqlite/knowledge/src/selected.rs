@@ -61,9 +61,45 @@ impl Gauge {
 
 pub const SETTINGS_NAMESPACE: &str = "main.file";
 pub const SETTINGS_CONTEXT: &str = "file";
+pub const CATALOG_OBJECT_TYPE_PROPERTY: &str = "object_type";
 
 pub fn setting_is_measurement(pragma: FilePragma) -> bool {
     matches!(pragma, FilePragma::PageCount | FilePragma::FreelistCount)
+}
+
+pub struct RetainedSetting<'a> {
+    pub source: &'a str,
+    pub namespace: &'a str,
+    pub name: &'a str,
+    pub scope: culprit_model::MeasurementScope,
+    pub is_measurement: bool,
+    pub value: Option<&'a str>,
+    pub native_context: Option<&'a str>,
+    pub has_default: bool,
+}
+
+/// Validate a retained SQLite setting observation and project it into a check/report setting.
+/// Measurement pragmas return `Ok(None)` when admitted for checks and fail when requested as configuration.
+pub fn project_retained_setting(
+    row: RetainedSetting<'_>,
+    for_checks: bool,
+) -> Result<Option<culprit_model::catalog::Setting>> {
+    let raw = row.value.ok_or_else(invalid)?;
+    let mut setting = project_setting(row.name, raw, row.namespace, row.native_context)?;
+    let pragma = FilePragma::from_name(row.name).ok_or_else(invalid)?;
+    let expected_measurement = setting_is_measurement(pragma);
+    if row.source != FILE_SOURCE
+        || row.scope != culprit_model::MeasurementScope::Database
+        || row.is_measurement != expected_measurement
+        || row.has_default
+    {
+        return Err(invalid());
+    }
+    if expected_measurement {
+        return if for_checks { Ok(None) } else { Err(invalid()) };
+    }
+    setting.scope = "database".into();
+    Ok(Some(setting))
 }
 
 pub fn project_setting(
@@ -88,6 +124,13 @@ pub fn accepts_catalog_kind(dataset: FileDataset, object_type: &str) -> bool {
         FileDataset::Triggers => object_type == "trigger",
         _ => false,
     }
+}
+
+/// Only `Tables` and `Indexes` datasets carry `CatalogCounters` records, and their counter list is always empty.
+pub fn accepts_catalog_counters(dataset: FileDataset, object_type: &str, counter_count: usize) -> bool {
+    accepts_catalog_kind(dataset, object_type)
+        && matches!(dataset, FileDataset::Tables | FileDataset::Indexes)
+        && counter_count == 0
 }
 
 pub fn gauge_unit(dataset: FileDataset, identity: &str, name: &str, source: &str, field: &str) -> Option<GaugeUnit> {
@@ -486,4 +529,52 @@ fn sequences(reader: &mut impl Session, out: &mut Vec<SelectedRow>) -> Result<Op
         ));
     }
     Ok(Some(rows))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use culprit_model::MeasurementScope;
+
+    fn retained<'a>(name: &'a str, value: &'a str, is_measurement: bool) -> RetainedSetting<'a> {
+        RetainedSetting {
+            source: FILE_SOURCE,
+            namespace: SETTINGS_NAMESPACE,
+            name,
+            scope: MeasurementScope::Database,
+            is_measurement,
+            value: Some(value),
+            native_context: Some(SETTINGS_CONTEXT),
+            has_default: false,
+        }
+    }
+
+    #[test]
+    fn retained_setting_distinguishes_configuration_and_measurement_pragmas() {
+        let config = project_retained_setting(retained("journal_mode", "wal", false), false).unwrap().unwrap();
+        assert_eq!(config.name, "journal_mode");
+        assert_eq!(config.value, "wal");
+        assert_eq!(config.scope, "database");
+
+        assert!(project_retained_setting(retained("page_count", "128", true), true).unwrap().is_none());
+        assert!(project_retained_setting(retained("page_count", "128", true), false).is_err());
+        assert!(project_retained_setting(retained("page_count", "128", false), true).is_err());
+
+        let mut wrong_source = retained("journal_mode", "wal", false);
+        wrong_source.source = "other";
+        assert!(project_retained_setting(wrong_source, true).is_err());
+
+        let mut with_default = retained("journal_mode", "wal", false);
+        with_default.has_default = true;
+        assert!(project_retained_setting(with_default, true).is_err());
+    }
+
+    #[test]
+    fn catalog_counters_are_accepted_only_for_empty_tables_and_indexes() {
+        assert!(accepts_catalog_counters(FileDataset::Tables, "table", 0));
+        assert!(accepts_catalog_counters(FileDataset::Indexes, "index", 0));
+        assert!(!accepts_catalog_counters(FileDataset::Tables, "table", 1));
+        assert!(!accepts_catalog_counters(FileDataset::Objects, "table", 0));
+        assert!(!accepts_catalog_counters(FileDataset::Triggers, "trigger", 0));
+    }
 }
