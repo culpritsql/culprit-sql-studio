@@ -1,4 +1,5 @@
 //! Bind the SQL Server driver's settled results at native provider registration.
+pub(crate) mod builtin_safety;
 mod cache;
 mod catalog;
 mod logical;
@@ -35,7 +36,7 @@ fn builtin_guard(
         .map(|admission| {
             let policy =
                 admission.builtin_policy().ok_or_else(|| culprit_protocol::CollectionStop::SourceChanged.error())?;
-            if !culprit_mssql_provider::verify_builtin_safety(policy)? {
+            if !builtin_safety::verify(policy)? {
                 return Err(culprit_protocol::CollectionStop::SourceChanged.error());
             }
             SourceProfileGuard::new(request, admission)
@@ -346,13 +347,7 @@ fn activity_approval(
     admission: Option<&SourceProfileAdmission>,
 ) -> Result<Option<culprit_mssql_provider::ActivityApproval>> {
     admission
-        .map(|admission| {
-            culprit_core::facts::mssql::activity_read_approval(
-                request,
-                admission,
-                culprit_mssql_provider::verify_builtin_safety,
-            )
-        })
+        .map(|admission| culprit_core::facts::mssql::activity_read_approval(request, admission, builtin_safety::verify))
         .transpose()
 }
 
@@ -749,7 +744,7 @@ impl TelemetryProvider for MssqlBinding {
             _ => {
                 let policy =
                     profile.builtin_policy().ok_or_else(|| culprit_protocol::CollectionStop::SourceChanged.error())?;
-                if !culprit_mssql_provider::verify_builtin_safety(policy)? {
+                if !builtin_safety::verify(policy)? {
                     return Err(culprit_protocol::CollectionStop::SourceChanged.error());
                 }
                 match profile.selector() {

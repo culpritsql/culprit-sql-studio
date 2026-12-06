@@ -3,10 +3,9 @@ use super::*;
 use crate::read::{Parameter, ReadSession};
 use futures_util::FutureExt;
 mod actor;
-pub(super) mod setup;
+use crate::test_support::idle_census::{IdleClients, IdleIdentity, MAX_IDLE_CENSUS_CLIENTS};
 use crate::test_support::owned_case;
-use setup::IdleClients;
-const IDLE_POPULATIONS: [usize; 2] = [3, 32];
+const IDLE_POPULATIONS: [usize; 2] = [3, MAX_IDLE_CENSUS_CLIENTS];
 const ROUNDS: usize = 2;
 const COST_CASE_BOUND: Duration = Duration::from_secs(90);
 struct CensusCostRound<'a> {
@@ -17,19 +16,6 @@ struct CensusCostRound<'a> {
     controls_idle: bool,
     root: Option<&'a str>,
 }
-
-pub(super) struct IdleIdentity {
-    pub(super) session: NativeActivityIdentity,
-    pub(super) connection_id: String,
-    pub(super) connected_without_offset: String,
-}
-const IDENTIFY_IDLE_SQL: &str = r#"SELECT /* culprit idle fixture identity */
- CONVERT(varchar(16),s.session_id) AS session_id,CONVERT(varchar(40),CAST(s.login_time AS datetime2),126) AS session_generation,
- DB_NAME(s.database_id) AS database_name,CONVERT(varchar(36),c.connection_id) AS connection_id,
- CONVERT(varchar(40),CAST(c.connect_time AS datetime2),126) AS connected_without_offset
- FROM sys.dm_exec_sessions s JOIN sys.dm_exec_connections c ON c.session_id=s.session_id
- AND c.most_recent_session_id=s.session_id AND c.parent_connection_id IS NULL
- WHERE s.session_id=@@SPID"#;
 
 const WITNESS_SQL: &str = r#"SELECT TOP (5) /* culprit census fixture witness */
  CONVERT(varchar(16),s.session_id) AS session_id,CONVERT(varchar(40),CAST(s.login_time AS datetime2),126) AS session_generation,
@@ -90,7 +76,7 @@ async fn run(directory: &Path, cancellation: &CollectionCancellation) -> Result<
         crate::test_support::owned_captures::OwnedCaptures::from_pool(fixture.pool.clone(), fixture.port)?;
     owned_case::require_active(cancellation)?;
     let mut actor = actor::Actor::start(&fixture)?;
-    let mut clients = IdleClients::new();
+    let mut clients = IdleClients::default();
     let mut original = None;
     let outcome = AssertUnwindSafe(async {
         let identity = Box::pin(actor.ready(cancellation)).await?;
@@ -148,7 +134,7 @@ async fn run(directory: &Path, cancellation: &CollectionCancellation) -> Result<
     }).catch_unwind().await;
     // Query settlement and socket retirement are independent. Every retained client is awaited even after
     // identity failure, cancellation or panic; physical close cannot discharge an undrained identity query.
-    clients.fence_unconfirmed(&fixture.pool);
+    clients.fence_unconfirmed(&fixture);
     let idle_retirement = AssertUnwindSafe(Box::pin(clients.retire())).catch_unwind().await;
     let actor_retirement = AssertUnwindSafe(Box::pin(actor.finish())).catch_unwind().await;
     let needs_supervisor = !matches!(&idle_retirement, Ok(Ok(())))

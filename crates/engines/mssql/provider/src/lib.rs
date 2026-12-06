@@ -13,7 +13,7 @@ mod ado;
 mod advice;
 mod backup_history;
 mod builtin_safety;
-pub use builtin_safety::verify as verify_builtin_safety;
+pub use builtin_safety::{policy as builtin_safety_policy, verify as verify_builtin_safety};
 mod cache_entry_memory;
 mod cache_summary;
 mod cached_definitions;

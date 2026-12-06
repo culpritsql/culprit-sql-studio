@@ -4,6 +4,7 @@ use crate::{
     read::{integer, signed_integer, text},
     value::Rec,
 };
+#[cfg(feature = "native-test-support")]
 use futures_util::FutureExt;
 use std::time::Duration;
 const MAX_INTERVAL_WAIT_MS: u64 = 60_000;
@@ -13,6 +14,7 @@ const CONFIGURE: &str = concat!(
     "WAITFOR /* culprit */ DELAY '00:00:00.250'; ",
     "EXEC /* culprit */ sys.sp_query_store_flush_db"
 );
+#[cfg(feature = "native-test-support")]
 const FLUSH: &str = "EXEC /* culprit */ sys.sp_query_store_flush_db";
 const WINDOW: &str = concat!(
     "SELECT TOP(2) /* culprit */ ",
@@ -50,7 +52,8 @@ impl Window {
     }
 }
 
-pub(crate) async fn seed_closed_interval(
+#[cfg(feature = "native-test-support")]
+pub async fn seed_closed_interval(
     fixture: &OwnedSourceFixture,
     directory: &Path,
     cancellation: &CollectionCancellation,

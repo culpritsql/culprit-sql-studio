@@ -1,12 +1,10 @@
-//! Exact boxed SQL2022 collection through the real source gate, lease, Outbox and canonical readback.
-use crate::{
-    read::{invalid_data, measurement::shutdown_state},
-    test_support::{
-        OwnedSourceFixture, owned_captures::OwnedCaptures, owned_case::finish_case,
-        query_store_probes::seed_closed_interval, receipt_directory, save_cost_receipt,
-    },
-};
+//! Replay the installed Query Store history reader from its sealed original.
+use super::{OwnedCaptures, shutdown_state};
 use culprit_core::{Result, telemetry::*};
+use culprit_mssql::row::invalid_data;
+use culprit_mssql_provider::native_test_support::{
+    OwnedSourceFixture, finish_case, receipt_directory, save_cost_receipt, seed_closed_interval,
+};
 use culprit_read::cancellation::CollectionCancellation;
 use futures_util::FutureExt;
 use serde_json::json;
@@ -15,7 +13,7 @@ use tokio::time::Instant;
 const ADMISSION_TIMEOUT: Duration = Duration::from_secs(10);
 const CASE_TIMEOUT: Duration = Duration::from_secs(120);
 #[tokio::test]
-#[ignore = "requires fresh explicit nonce-owned loopback SQL2022 with READ_WRITE/ALL Query Store and CULPRIT_NATIVE_COST_RECEIPT_DIR; owned-only one-minute configuration/probe; select telemetry::native_history explicitly"]
+#[ignore = "requires fresh explicit nonce-owned loopback SQL2022 with READ_WRITE/ALL Query Store and CULPRIT_NATIVE_COST_RECEIPT_DIR; owned-only one-minute configuration/probe; select the dedicated mssql-query-history fixture"]
 async fn owned_boxed_history_keeps_native_acquisition_separate_from_data_identity_and_replays_canonically() {
     let directory = receipt_directory();
     let cancellation = CollectionCancellation::default();
@@ -35,7 +33,7 @@ async fn owned_boxed_history_keeps_native_acquisition_separate_from_data_identit
     )
     .await;
     save_cost_receipt(&directory,"query-history-native-outcome",&json!({"completed":!expired&&matches!(&result,Ok(Ok(()))),"case_deadline_exceeded":expired,
-        "cancelled":cancellation.is_cancelled(),"source_shutdown":shutdown_state(fixture.pool.source_shutdown()),
+        "cancelled":cancellation.is_cancelled(),"source_shutdown":shutdown_state(fixture.source_shutdown()),
         "client_elapsed_ms":started.elapsed().as_secs_f64()*1000.0,"production_admission":"unqualified","native_cpu_io_cost_qualified":false,
         "cleanup":"all original setup/source owners settle or fence; supervisor owns nonce database and one-row probe-table teardown; no retry or external replay"})).expect("private native outcome");
     match result {
@@ -46,9 +44,9 @@ async fn owned_boxed_history_keeps_native_acquisition_separate_from_data_identit
 }
 async fn run(fixture: &OwnedSourceFixture, directory: &Path, cancellation: &CollectionCancellation) -> Result<()> {
     let (query, interval) = seed_closed_interval(fixture, directory, cancellation).await?;
-    let mut captures = OwnedCaptures::from_pool(fixture.pool.clone(), fixture.port)?;
+    let mut captures = OwnedCaptures::new(fixture.provider())?;
     let capture = captures
-        .capture_with_cancellation(
+        .capture(
             CollectionSelection::QueryHistory { from: interval.from.clone(), until: interval.until.clone() },
             cancellation,
         )
@@ -135,10 +133,7 @@ async fn run(fixture: &OwnedSourceFixture, directory: &Path, cancellation: &Coll
     }
     captures.verify_retained(&capture).await?;
     let metrics = capture.manifest.read_metrics.as_ref().ok_or_else(invalid_data)?;
-    if !metrics.is_valid()
-        || metrics.has_unconfirmed_work()
-        || fixture.pool.source_shutdown() != SourceShutdown::Quiescent
-    {
+    if !metrics.is_valid() || metrics.has_unconfirmed_work() || fixture.source_shutdown() != SourceShutdown::Quiescent {
         return Err(CollectionStop::CancellationUnconfirmed.error());
     }
     save_cost_receipt(

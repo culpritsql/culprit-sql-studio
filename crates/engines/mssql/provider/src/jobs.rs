@@ -172,7 +172,7 @@ fn source_coverage(read: &AgentInventory) -> Result<Coverage> {
     Ok(coverage)
 }
 
-fn unsupported() -> Error {
+pub(crate) fn unsupported() -> Error {
     Error::new(ErrorCode::Unsupported, culprit_model::t!("view.mssql_agent_jobs.unavailable"))
 }
 

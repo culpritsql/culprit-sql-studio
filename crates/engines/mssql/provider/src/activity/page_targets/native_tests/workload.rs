@@ -1,36 +1,36 @@
-#[cfg(test)]
+#[cfg(any(test, feature = "native-test-support"))]
 use super::fixture::invalid;
 use super::fixture::{Fixture, actors};
 use culprit_core::Result;
-#[cfg(test)]
+#[cfg(any(test, feature = "native-test-support"))]
 use std::time::Instant;
 
-#[cfg(test)]
+#[cfg(any(test, feature = "native-test-support"))]
 pub(super) const WRITERS_PER_PATTERN: usize = 8;
-#[cfg(test)]
+#[cfg(any(test, feature = "native-test-support"))]
 pub(super) const ABBA_INSERTS_PER_WORKER: usize = 2048;
-#[cfg(test)]
+#[cfg(any(test, feature = "native-test-support"))]
 pub(super) const HOLDER_INSERTS_PER_WORKER: usize = ABBA_INSERTS_PER_WORKER;
-#[cfg(test)]
-pub(crate) const WRITER_APPLICATIONS: [&str; 2] = ["page-fixture-write-a", "page-fixture-write-b"];
-#[cfg(test)]
+#[cfg(any(test, feature = "native-test-support"))]
+pub const WRITER_APPLICATIONS: [&str; 2] = ["page-fixture-write-a", "page-fixture-write-b"];
+#[cfg(any(test, feature = "native-test-support"))]
 const HOLDER_LOCK_TIMEOUT_MS: u32 = 5000;
-#[cfg(test)]
+#[cfg(any(test, feature = "native-test-support"))]
 const MAX_INSERTS: usize = 16_384;
-#[cfg(test)]
+#[cfg(any(test, feature = "native-test-support"))]
 const _: () = assert!(ABBA_INSERTS_PER_WORKER <= MAX_INSERTS);
 #[cfg(test)]
 const RUN_MS: u32 = 4000;
-#[cfg(test)]
+#[cfg(any(test, feature = "native-test-support"))]
 const QUOTA_RUN_MS: u32 = 20_000;
 
 #[derive(Debug)]
-pub(crate) struct CompletedWorker {
+pub struct CompletedWorker {
     pub pattern: u8,
     pub inserts: u64,
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "native-test-support"))]
 struct WorkerStatement {
     pattern: u8,
     sql: String,
@@ -67,7 +67,7 @@ impl Fixture {
 
     /// One bounded batch repeats its gated one-row INSERT at the same native statement locator. Each native
     /// request/token check still applies; this neither forces a holder nor changes the independent A/B workload.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "native-test-support"))]
     pub async fn start_holder_workload(&mut self) -> Result<Instant> {
         if !self.holder_gate_active() {
             return Err(invalid("owned repeated-INSERT actors require their retained seed gate"));
@@ -81,7 +81,7 @@ impl Fixture {
         self.start_workers(workers).await
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "native-test-support"))]
     async fn start_workers(&mut self, workers: Vec<WorkerStatement>) -> Result<Instant> {
         self.require_idle_workload()?;
         // Establish every connection before starting the comparable native work window.
@@ -109,7 +109,7 @@ impl Fixture {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "native-test-support"))]
 fn holder_statement(pattern: u8) -> String {
     // The seed gate is inside the actual repeated INSERT, so original capture does not select a separate
     // gate statement. Count only inserted rows, bounded by both the existing native deadline and actor quota.

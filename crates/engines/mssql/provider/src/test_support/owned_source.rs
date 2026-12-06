@@ -12,7 +12,11 @@ use crate::{
 use std::{sync::Arc, time::Instant};
 
 #[cfg(feature = "native-test-support")]
+pub mod agent;
+#[cfg(feature = "native-test-support")]
 mod backup;
+#[cfg(feature = "native-test-support")]
+pub mod replica_workload;
 
 const OWNER_BYTES: usize = 24;
 const SHORT_HOST_OWNER_BYTES: usize = 14;
@@ -135,6 +139,11 @@ impl OwnedSourceFixture {
     #[cfg(feature = "native-test-support")]
     pub fn source_shutdown(&self) -> culprit_protocol::SourceShutdown {
         self.pool.source_shutdown()
+    }
+
+    #[cfg(feature = "native-test-support")]
+    pub fn admission_elapsed_ms(&self) -> f64 {
+        self.admission_elapsed_ms
     }
 }
 

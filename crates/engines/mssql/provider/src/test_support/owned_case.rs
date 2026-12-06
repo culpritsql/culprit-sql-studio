@@ -142,7 +142,7 @@ pub async fn finish_case<T>(
 }
 
 #[cfg(any(test, feature = "native-test-support"))]
-pub(crate) async fn until_cancelled<T>(
+pub async fn until_cancelled<T>(
     cancellation: &CollectionCancellation,
     work: impl Future<Output = Result<T>>,
 ) -> Result<T> {

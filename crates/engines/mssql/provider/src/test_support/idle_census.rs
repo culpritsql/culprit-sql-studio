@@ -1,5 +1,32 @@
 //! Retains every attempted idle client until awaited retirement; uncertain identity work never heals on close.
-use super::*;
+use crate::{
+    conn::{MsClient, SessionKind},
+    read::{ReadSession, invalid_data, text},
+    test_support::{OwnedSourceFixture, owned_case, save_cost_receipt},
+};
+use culprit_model::{NativeActivityIdentity, Result, SharedResourceIdentity};
+use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown};
+use culprit_read::cancellation::CollectionCancellation;
+use serde_json::json;
+use std::{panic::AssertUnwindSafe, path::Path, time::Duration};
+
+pub const MAX_IDLE_CENSUS_CLIENTS: usize = 32;
+pub const INSTANCE_DISCOVERY_QUERIES: u32 = 2 + ReadSession::SESSION_SETUP_QUERIES;
+const SETUP_TIMEOUT: Duration = Duration::from_secs(5);
+
+pub struct IdleIdentity {
+    pub session: NativeActivityIdentity,
+    pub connection_id: String,
+    pub connected_without_offset: String,
+}
+const IDENTIFY_IDLE_SQL: &str = r#"SELECT /* culprit idle fixture identity */
+ CONVERT(varchar(16),s.session_id) AS session_id,CONVERT(varchar(40),CAST(s.login_time AS datetime2),126) AS session_generation,
+ DB_NAME(s.database_id) AS database_name,CONVERT(varchar(36),c.connection_id) AS connection_id,
+ CONVERT(varchar(40),CAST(c.connect_time AS datetime2),126) AS connected_without_offset
+ FROM sys.dm_exec_sessions s JOIN sys.dm_exec_connections c ON c.session_id=s.session_id
+ AND c.most_recent_session_id=s.session_id AND c.parent_connection_id IS NULL
+ WHERE s.session_id=@@SPID"#;
+
 use futures_util::FutureExt;
 
 #[derive(Default)]
@@ -22,15 +49,13 @@ impl Work {
     }
 }
 
-pub(in super::super) struct IdleClients {
+#[derive(Default)]
+pub struct IdleClients {
     clients: Vec<MsClient>,
     identities: Vec<IdleIdentity>,
     work: Work,
 }
 impl IdleClients {
-    pub fn new() -> Self {
-        Self { clients: Vec::new(), identities: Vec::new(), work: Work::default() }
-    }
     pub fn identities(&self) -> &[IdleIdentity] {
         &self.identities
     }
@@ -40,7 +65,7 @@ impl IdleClients {
         fixture: &OwnedSourceFixture,
         cancellation: &CollectionCancellation,
     ) -> Result<()> {
-        if population > *IDLE_POPULATIONS.last().ok_or_else(invalid_data)? {
+        if population > MAX_IDLE_CENSUS_CLIENTS {
             return Err(invalid_data());
         }
         while self.clients.len() < population {
@@ -93,7 +118,11 @@ impl IdleClients {
         self.identities.push(identity(&crate::value::Rec::from_row(row), &fixture.database)?);
         Ok(())
     }
-    pub fn fence_unconfirmed(&self, pool: &crate::conn::Pool) {
+    pub fn fence_unconfirmed(&self, fixture: &OwnedSourceFixture) {
+        self.fence_pool(&fixture.pool);
+    }
+
+    fn fence_pool(&self, pool: &crate::conn::Pool) {
         if self.work.has_unconfirmed_identity() {
             pool.mark_uncertain();
         }
@@ -152,6 +181,54 @@ fn identity(row: &crate::value::Rec, database: &str) -> Result<IdleIdentity> {
     })
 }
 
+pub struct CensusInstance {
+    pub identity: SharedResourceIdentity,
+    pub edition: i64,
+    pub major: u32,
+    pub epoch: String,
+}
+
+pub async fn discover_instance(
+    fixture: &OwnedSourceFixture,
+    directory: &Path,
+    cancellation: &CollectionCancellation,
+) -> Result<CensusInstance> {
+    let mut budget = crate::telemetry::activity::bounded_budget(&CollectionBudget::default());
+    budget.max_queries = INSTANCE_DISCOVERY_QUERIES;
+    let mut reader = ReadSession::collection(fixture.pool.clone(), budget)?;
+    let outcome =
+        AssertUnwindSafe(owned_case::until_cancelled(cancellation, Box::pin(crate::instance::read(&mut reader))))
+            .catch_unwind()
+            .await;
+    let shutdown = reader.close().await;
+    let saved = save_cost_receipt(
+        directory,
+        "instance-census-native-discovery",
+        &json!({
+            "queries":reader.queries(),"max_queries_including_setup":INSTANCE_DISCOVERY_QUERIES,
+            "shutdown":crate::read::measurement::shutdown_state(shutdown),"outside_instance_source_measurement":true,
+            "source_cost_qualified":false,
+        }),
+    );
+    let (native, _) = match outcome {
+        Ok(result) => result?,
+        Err(panic) => std::panic::resume_unwind(panic),
+    };
+    saved?;
+    if shutdown != SourceShutdown::Quiescent {
+        return Err(CollectionStop::CancellationUnconfirmed.error());
+    }
+    if reader.queries() > INSTANCE_DISCOVERY_QUERIES || !matches!(native.engine_edition(), 2..=4) {
+        return Err(invalid_data());
+    }
+    Ok(CensusInstance {
+        epoch: native.capture_epoch()?,
+        identity: native.identity.clone(),
+        edition: native.engine_edition(),
+        major: native.major,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -189,7 +266,7 @@ mod tests {
                 ..Default::default()
             },
         };
-        clients.fence_unconfirmed(&pool);
+        clients.fence_pool(&pool);
         assert_eq!(pool.source_shutdown(), SourceShutdown::Unconfirmed);
         assert_eq!(
             CollectionStop::from_error(&pool.ensure_available().unwrap_err()),

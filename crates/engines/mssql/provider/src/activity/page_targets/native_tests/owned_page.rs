@@ -1,0 +1,44 @@
+//! The driver owns the admitted page fixture, its original actor clients and their retirement.
+use super::fixture::{self, Fixture, invalid};
+use culprit_model::Result;
+use futures_util::future::LocalBoxFuture;
+use std::time::Instant;
+
+pub use super::workload::{CompletedWorker, WRITER_APPLICATIONS};
+mod current_work;
+mod schema_queue;
+pub use schema_queue::{GATE_APP, OTHER_APP, VICTIM_APP};
+
+pub struct PageFixture<'a>(&'a mut Fixture);
+
+impl PageFixture<'_> {
+    pub fn provider(&self) -> Result<crate::MssqlProvider> {
+        let pool = self.0.pool.as_ref().ok_or_else(|| invalid("owned fixture pool absent"))?;
+        Ok(crate::MssqlProvider {
+            endpoint_host: "127.0.0.1".into(),
+            endpoint_port: self.0.port,
+            environment: culprit_model::Environment::Development,
+            pool: pool.clone(),
+        })
+    }
+
+    pub async fn start_holder_gate(&mut self) -> Result<()> {
+        self.0.start_holder_gate().await
+    }
+
+    pub async fn start_holder_workload(&mut self) -> Result<Instant> {
+        self.0.start_holder_workload().await
+    }
+
+    pub async fn release_holder_gate(&mut self) -> Result<()> {
+        self.0.release_holder_gate().await
+    }
+
+    pub async fn finish_workload(&mut self) -> Result<Vec<CompletedWorker>> {
+        self.0.finish_workload().await
+    }
+}
+
+pub async fn run_page_case(test: impl for<'a, 'f> FnOnce(&'a mut PageFixture<'f>) -> LocalBoxFuture<'a, Result<()>>) {
+    Box::pin(fixture::run(|fixture| Box::pin(async move { test(&mut PageFixture(fixture)).await }))).await
+}
