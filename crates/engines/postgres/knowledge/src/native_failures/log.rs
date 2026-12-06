@@ -292,6 +292,18 @@ pub struct PostgresLogFailuresSnapshot {
 }
 
 impl PostgresLogFailuresSnapshot {
+    pub fn from_observations(
+        source: String,
+        observed_from: String,
+        observed_until: String,
+        resource: Option<SharedResourceIdentity>,
+        mut observations: Vec<PostgresLogFailureObservation>,
+    ) -> Result<Self> {
+        observations.sort_by_key(|row| row.position);
+        let snapshot = Self { source, observed_from, observed_until, resource, observations };
+        snapshot.is_valid().then_some(snapshot).ok_or_else(|| culprit_protocol::CollectionStop::InvalidPage.error())
+    }
+
     pub fn is_valid(&self) -> bool {
         culprit_protocol::NativeFailureWindow {
             source: &self.source,

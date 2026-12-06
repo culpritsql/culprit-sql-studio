@@ -355,24 +355,6 @@ impl MysqlRecords for MysqlFact {
     }
 }
 
-pub(super) fn native_failures_from_observations(
-    source: String,
-    observed_from: String,
-    observed_until: String,
-    resource: Option<SharedResourceIdentity>,
-    observations: &[Observation],
-) -> Result<MysqlFact> {
-    let rows = observations
-        .iter()
-        .map(|observation| match &observation.body {
-            ObservationBody::Engine(EngineFact::Mysql(MysqlFact::MysqlErrorLog(row))) => Ok(row.as_ref().clone()),
-            _ => Err(CollectionStop::InvalidPage.error()),
-        })
-        .collect::<Result<Vec<_>>>()?;
-    let snapshot = MysqlErrorLogSnapshot::from_observations(source, observed_from, observed_until, resource, rows)?;
-    Ok(MysqlFact::ErrorLog(Box::new(snapshot)))
-}
-
 fn set_singleton(
     snapshot: &mut Snapshot,
     source: &str,

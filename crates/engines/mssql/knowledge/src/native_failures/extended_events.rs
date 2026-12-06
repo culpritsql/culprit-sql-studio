@@ -1,6 +1,6 @@
 //! SQL Server preserves native Extended Events rows and clears client identity for sharing.
 
-use culprit_model::SharedResourceIdentity;
+use culprit_model::{Result, SharedResourceIdentity};
 pub use culprit_mssql_portable::plan::{MssqlExtendedEventKind, MssqlExtendedEventObservation};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -21,6 +21,18 @@ pub struct MssqlExtendedEventsSnapshot {
 }
 
 impl MssqlExtendedEventsSnapshot {
+    pub fn from_observations(
+        source: String,
+        observed_from: String,
+        observed_until: String,
+        resource: Option<SharedResourceIdentity>,
+        mut observations: Vec<MssqlExtendedEventObservation>,
+    ) -> Result<Self> {
+        observations.sort_by_key(|row| row.position);
+        let snapshot = Self { source, observed_from, observed_until, resource, observations };
+        snapshot.is_valid().then_some(snapshot).ok_or_else(|| culprit_protocol::CollectionStop::InvalidPage.error())
+    }
+
     pub fn is_valid(&self) -> bool {
         culprit_protocol::NativeFailureWindow {
             source: &self.source,

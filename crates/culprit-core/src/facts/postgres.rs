@@ -554,26 +554,6 @@ impl PostgresRecords for PostgresFact {
     }
 }
 
-pub(super) fn native_failures_from_observations(
-    source: String,
-    observed_from: String,
-    observed_until: String,
-    resource: Option<SharedResourceIdentity>,
-    observations: &[Observation],
-) -> crate::Result<PostgresFact> {
-    let invalid = || CollectionStop::InvalidPage.error();
-    let mut rows = observations
-        .iter()
-        .map(|obs| match &obs.body {
-            ObservationBody::Engine(EngineFact::Postgres(PostgresFact::PostgresLog(row))) => Ok(row.as_ref().clone()),
-            _ => Err(invalid()),
-        })
-        .collect::<crate::Result<Vec<_>>>()?;
-    rows.sort_by_key(|row| row.position);
-    let snapshot = PostgresLogFailuresSnapshot { source, observed_from, observed_until, resource, observations: rows };
-    snapshot.is_valid().then(|| PostgresFact::LogFailures(Box::new(snapshot))).ok_or_else(invalid)
-}
-
 #[cfg(any(test, feature = "test-support"))]
 fn set_singleton(
     snapshot: &mut Snapshot,

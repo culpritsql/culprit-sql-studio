@@ -642,28 +642,6 @@ impl MssqlHostFact for MssqlFact {
     fn redact_maintenance_statement(&mut self, _redact_fn: fn(&mut NativeIdentity)) {}
 }
 
-pub(super) fn native_failures_from_observations(
-    source: String,
-    observed_from: String,
-    observed_until: String,
-    resource: Option<SharedResourceIdentity>,
-    observations: &[crate::Observation],
-) -> crate::Result<MssqlFact> {
-    let invalid = || CollectionStop::InvalidPage.error();
-    let mut rows = observations
-        .iter()
-        .map(|obs| match &obs.body {
-            crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(MssqlFact::MssqlExtendedEvent(row))) => {
-                Ok(row.as_ref().clone())
-            }
-            _ => Err(invalid()),
-        })
-        .collect::<crate::Result<Vec<_>>>()?;
-    rows.sort_by_key(|row| row.position);
-    let snapshot = MssqlExtendedEventsSnapshot { source, observed_from, observed_until, resource, observations: rows };
-    snapshot.is_valid().then(|| MssqlFact::ExtendedEvents(Box::new(snapshot))).ok_or_else(invalid)
-}
-
 pub(super) fn snapshot_question_scope(question: crate::telemetry::SourceReadQuestion) -> Option<super::EngineFact> {
     match question {
         SourceReadQuestion::Mssql(q) => Some(MssqlFact::SourceQuestion(q).into()),
