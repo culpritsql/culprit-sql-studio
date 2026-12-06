@@ -18,7 +18,7 @@ import time
 from dataclasses import dataclass, replace
 
 from replication_fixtures import MySqlReplication, PostgresReplication, PostgresReadableRecovery
-from mssql_replication_fixture import AG_WORKLOAD_TEST, SqlServerReplication
+from mssql_replication_fixture import AG_REPLICATION_TEST, AG_WORKLOAD_TEST, SqlServerReplication
 from mysql_replication_fixture import MySqlMovingReplication
 from mysql_group_replication_fixture import MySqlGroupReplication
 from mariadb_galera_fixture import MariaDbGalera
@@ -104,7 +104,6 @@ OPTIONAL_NATIVE_MODULES = {
         "registry::postgres::telemetry::transaction_metadata::native_tests::",
     ),
     "culprit-mssql-provider": (
-        "telemetry::replication::native_tests::",
         "exact_original_scalar_metadata_is_observed_without_memory_collection",
         "exact_original_scalar_metadata_is_observed_between_memory_source_phases",
         MSSQL_EMPTY_CATALOG_TEST, MSSQL_SQL2016_TEST,
@@ -612,7 +611,7 @@ SELECT 1;"""
         optional = OPTIONAL_NATIVE_MODULES.get(crate, ())
         if self.fixture.engine == "mssql" and crate == "culprit-workspace":
             optional += (MSSQL_SCALAR_GRANT_TEST, MSSQL_REFUSED_CONNECTION, MSSQL_QUERY_HISTORY_TEST,
-                         MSSQL_AGENT_TESTS, MSSQL_CDC_TESTS, MSSQL_INSTANCE_CENSUS, MSSQL_MARS_CENSUS, MSSQL_STRICT_HOLDER, MSSQL_STRICT_WRITER, MSSQL_SCHEMA_QUEUE, AG_WORKLOAD_TEST,
+                         MSSQL_AGENT_TESTS, MSSQL_CDC_TESTS, MSSQL_INSTANCE_CENSUS, MSSQL_MARS_CENSUS, MSSQL_STRICT_HOLDER, MSSQL_STRICT_WRITER, MSSQL_SCHEMA_QUEUE, AG_REPLICATION_TEST, AG_WORKLOAD_TEST,
                          MSSQL_DATABASE_COUNTER_TEST, *MSSQL_FULL_TEXT_TESTS)
         skips += [module for module in optional if module not in selection]
         run_tests(self.commands, crate, selection, self.test_environment() | (environment or {}),
@@ -1200,7 +1199,7 @@ DO $$ BEGIN FOR i IN 1..1000000 LOOP PERFORM pg_current_xact_id(); COMMIT; END L
         fixture = replace(next(fixture for fixture in FIXTURES if fixture.name == "mssql"), name="mssql-hadr")
         with HadrDatabase(fixture) as database:
             database.seed()
-            database.verify(args.test or [("culprit-mssql-provider", "telemetry::replication::native_tests::")])
+            database.verify(args.test or [("culprit-workspace", AG_REPLICATION_TEST)])
         count += 1
     if "mssql-replication" in args.fixtures:
         fixture = next(fixture for fixture in FIXTURES if fixture.name == "mssql")

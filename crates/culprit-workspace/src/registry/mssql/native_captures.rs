@@ -29,6 +29,7 @@ mod page_wait;
 mod pool_operational;
 mod readable_member;
 mod replica_workload;
+mod replication;
 mod request_memory;
 mod rowgroups;
 mod scalar;

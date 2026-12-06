@@ -88,6 +88,8 @@ pub(crate) use readable_secondary_recovery::open as open_recovery;
 mod replication;
 pub use replication::ReplicationCapture;
 pub(crate) use replication::open as open_replication;
+#[cfg(feature = "native-test-support")]
+pub use replication::{ReplicationQualificationHost, run_replication_qualification};
 mod request_memory;
 pub use request_memory::GrantCapture;
 pub(crate) use request_memory::open as open_request_memory;
@@ -97,14 +99,14 @@ pub use retained_definitions::require_retained_cache_budget;
 pub use streamed::LogicalCapture;
 pub use streamed::cache::CacheCapture;
 pub(crate) use streamed::cache::open as open_cache;
-#[cfg(all(feature = "native-test-support", debug_assertions))]
-pub use streamed::{cache_script, catalog_script, StreamScript, StreamReply};
 pub use streamed::catalog::CatalogCapture;
 pub(crate) use streamed::catalog::open as open_catalog;
 #[cfg(all(feature = "native-test-support", debug_assertions))]
 pub use streamed::compilation_script;
 #[cfg(feature = "native-test-support")]
 pub use streamed::{CompilationCostFixture, compilation_cost_fixture};
+#[cfg(all(feature = "native-test-support", debug_assertions))]
+pub use streamed::{StreamReply, StreamScript, cache_script, catalog_script};
 pub(crate) use streamed::{measure as measure_compilation, open as open_logical};
 mod table_memory;
 pub use table_memory::TableMemoryCapture;
