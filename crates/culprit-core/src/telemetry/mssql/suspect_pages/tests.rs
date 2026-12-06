@@ -258,6 +258,7 @@ fn sharing_withdraws_the_entire_original_history_and_is_idempotent() {
         }
         let json = serde_json::to_value(&redacted).unwrap();
         let retained: crate::Snapshot = serde_json::from_value(json.clone()).unwrap();
+        let retained = retained.into_draft().unwrap();
         assert_eq!(
             json,
             serde_json::to_value(
