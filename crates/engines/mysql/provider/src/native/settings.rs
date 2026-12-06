@@ -7,7 +7,7 @@ pub(crate) fn names(flavor: Flavor) -> Result<Vec<&'static str>> {
     Ok(setting_names(flavor).collect())
 }
 pub(crate) fn query(flavor: Flavor) -> Result<String> {
-    Ok(VariableSet::Configuration.query(&names(flavor)?))
+    VariableSet::Configuration.query(&names(flavor)?)
 }
 pub(crate) fn decode(row: &Rec, flavor: Flavor) -> Result<GlobalVariableReading> {
     GlobalVariableReading::decode(flavor, row)

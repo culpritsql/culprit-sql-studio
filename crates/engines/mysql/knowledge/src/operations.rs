@@ -81,6 +81,10 @@ pub fn global_variables(flavor: Flavor) -> impl Iterator<Item = GlobalVariable> 
     })
 }
 
+pub(crate) fn all_setting_names() -> impl Iterator<Item = &'static str> {
+    SETTINGS.iter().map(|&(name, ..)| name)
+}
+
 pub fn setting_names(flavor: Flavor) -> impl Iterator<Item = &'static str> {
     global_variables(flavor).map(|field| field.name)
 }
