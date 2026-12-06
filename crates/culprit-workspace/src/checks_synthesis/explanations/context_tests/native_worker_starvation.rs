@@ -10,7 +10,7 @@
 //!    (`QueueKind::WorkerTasks == "0"`) -> canonical reopen -> Gold `DerivedDiagnosis` (answered + stopped controls).
 use super::*;
 use culprit_collector_host::{
-    analytical::test_support::native_capture::{Captured, OwnedCaptures, fixture_capture_route},
+    analytical::test_support::native_capture::{Captured, OwnedCaptures, fixture_capture_route, report_failure},
     capture::SourceFactory,
     outbox::CompletedCaptureBudget,
     synthesis::{SynthesisCapture, SynthesisInput, SynthesisRequest},
@@ -54,10 +54,12 @@ async fn owned_mssql_worker_starvation_burst_and_controlled_census_reach_canonic
 }
 
 async fn prove(fixture: &mut WorkerStarvationFixture<'_>, cancellation: &CollectionCancellation) -> Result<()> {
-    fixture.initialize_tables(cancellation).await?;
+    fixture.initialize_tables(cancellation).await.inspect_err(|error| report_failure("worker seed tables", error))?;
     let mut captures = OwnedCaptures::new()?;
 
-    let started = Box::pin(fixture.start_starvation_episode(cancellation)).await?;
+    let started = Box::pin(fixture.start_starvation_episode(cancellation))
+        .await
+        .inspect_err(|error| report_failure("worker starvation start", error))?;
     assert!(started.warm_open_queries > 0, "isolated diagnostic pool must already hold an open warm session");
     assert_ne!(
         started.starved_probe_status,
@@ -68,24 +70,33 @@ async fn prove(fixture: &mut WorkerStarvationFixture<'_>, cancellation: &Collect
     // Capture genuine `SCHEDULERS` `work_queue_count > 0` (`MssqlWorkerQueue`) as the staggered waves turn over workers!
     let shared_subject = CollectionSubject::Shared { resource: started.instance.clone() };
     let op_sel = CollectionSelection::plain_snapshot(SnapshotDataset::Operational);
-    let basis =
-        Box::pin(capture_subject(&mut captures, fixture, shared_subject.clone(), op_sel.clone(), cancellation)).await?;
-    let (episode, focus, execution, queue_during_burst) = build_worker_question(&basis)?;
+    let basis = Box::pin(capture_subject(&mut captures, fixture, shared_subject.clone(), op_sel.clone(), cancellation))
+        .await
+        .inspect_err(|error| report_failure("worker scheduler burst capture", error))?;
+    let (episode, focus, execution, queue_during_burst) = build_worker_question(&basis)
+        .inspect_err(|error| report_failure("worker bind original scheduler row", error))?;
     assert!(
         queue_during_burst > 0,
         "native scheduler work_queue_count must be positive during saturation: {queue_during_burst}"
     );
 
-    Box::pin(fixture.drain_staggered_burst_waves(cancellation)).await?;
+    Box::pin(fixture.drain_staggered_burst_waves(cancellation))
+        .await
+        .inspect_err(|error| report_failure("worker burst settlement", error))?;
 
     let worker_subject = execution.subject();
     let worker_sel = CollectionSelection::SourceRead { focus: Box::new(focus.clone()), execution: Box::new(execution) };
-    let worker_cap =
-        Box::pin(capture_subject(&mut captures, fixture, worker_subject, worker_sel, cancellation)).await?;
+    let worker_cap = Box::pin(capture_subject(&mut captures, fixture, worker_subject, worker_sel, cancellation))
+        .await
+        .inspect_err(|error| report_failure("worker same-request census capture", error))?;
 
-    Box::pin(fixture.finish_all(cancellation)).await?;
+    Box::pin(fixture.finish_all(cancellation))
+        .await
+        .inspect_err(|error| report_failure("worker hold release and settlement", error))?;
 
-    let post_op = Box::pin(capture_subject(&mut captures, fixture, shared_subject, op_sel, cancellation)).await?;
+    let post_op = Box::pin(capture_subject(&mut captures, fixture, shared_subject, op_sel, cancellation))
+        .await
+        .inspect_err(|error| report_failure("worker scheduler recovery capture", error))?;
     let queue_after_recovery = worker_queue_count(&post_op)?;
     assert_eq!(
         queue_after_recovery, 0,
@@ -96,7 +107,9 @@ async fn prove(fixture: &mut WorkerStarvationFixture<'_>, cancellation: &Collect
         Box::pin(captures.verify_retained(cap)).await?;
     }
 
-    let reopened = Box::pin(reopen_all(&captures, [&basis, &worker_cap, &post_op])).await?;
+    let reopened = Box::pin(reopen_all(&captures, [&basis, &worker_cap, &post_op]))
+        .await
+        .inspect_err(|error| report_failure("worker exact originals reopen", error))?;
     let refs = reopened.captures().collect::<Vec<_>>();
     let [r_basis, r_worker, _r_post_op] = refs.as_slice() else { panic!() };
 

@@ -125,32 +125,37 @@ impl WorkerStarvationFixture<'_> {
                 ..CollectionBudget::default()
             },
         };
-        let mut main_warm = main_endpoint.open(&warm_req)?;
-        let warm_desc = main_warm.describe().await?;
+        let main_warm = main_endpoint.open(&warm_req).inspect_err(phase_failure("open main warm reader"))?;
+        let (warm_desc, _) = warm_activity(main_warm).await.inspect_err(phase_failure("warm main reader"))?;
         let SourcePartition::InstanceLocal { member: Some(instance), .. } = warm_desc.partition else {
-            let _ = main_warm.close().await;
             return Err(invalid("MSSQL Activity warm capture lacked native InstanceLocal member"));
         };
-        let _ = main_warm.read_page(TelemetryStream::ActivityObservations, None).await?;
-        let _ = main_warm.finish().await?;
-        assert_eq!(main_warm.close().await, SourceShutdown::Quiescent);
 
         let isolated_pool = self.fixture.isolated_pool("culprit-starved-probe");
-        let mut warm_src =
-            crate::telemetry::source(isolated_pool.clone(), &warm_req, "127.0.0.1".into(), self.fixture.port)?;
-        let _ = warm_src.describe().await?;
-        let _ = warm_src.read_page(TelemetryStream::ActivityObservations, None).await?;
-        let _ = warm_src.finish().await?;
-        let warm_open_queries = warm_src.query_count();
-        assert_eq!(warm_src.close().await, SourceShutdown::Quiescent);
+        let warm_src =
+            crate::telemetry::source(isolated_pool.clone(), &warm_req, "127.0.0.1".into(), self.fixture.port)
+                .inspect_err(phase_failure("open isolated warm reader"))?;
+        let (_, warm_open_queries) =
+            warm_activity(warm_src).await.inspect_err(phase_failure("warm isolated reader"))?;
 
         // Pre-connect all actor sessions before setting max worker threads = 128.
-        let (waiter_client, waiter_id) = self.open_actor(WORKER_LOCK_WAITER_APP, cancellation).await?;
-        let (parallel_client, parallel_id) = self.open_actor(WORKER_PARALLEL_APP, cancellation).await?;
+        let (waiter_client, waiter_id) = self
+            .open_actor(WORKER_LOCK_WAITER_APP, cancellation)
+            .await
+            .inspect_err(phase_failure("connect named waiter"))?;
+        let (parallel_client, parallel_id) = self
+            .open_actor(WORKER_PARALLEL_APP, cancellation)
+            .await
+            .inspect_err(phase_failure("connect named parallel actor"))?;
         let mut sustained_clients = Vec::with_capacity(SUSTAINED_EXTRA_ACTORS);
         for idx in 0..SUSTAINED_EXTRA_ACTORS {
             owned_case::require_active(cancellation)?;
-            sustained_clients.push(self.fixture.client(&format!("mssql-worker-sustained-{idx}")).await?);
+            sustained_clients.push(
+                self.fixture
+                    .client(&format!("mssql-worker-sustained-{idx}"))
+                    .await
+                    .inspect_err(phase_failure("connect sustained actors"))?,
+            );
         }
         let mut wave_clients = Vec::with_capacity(STAGGERED_WAVES * ACTORS_PER_WAVE);
         for wave in 0..STAGGERED_WAVES {
@@ -166,20 +171,19 @@ impl WorkerStarvationFixture<'_> {
             }
         }
 
-        self.fixture.start_holder_gate_with_statement(GATE_SQL).await?;
+        self.fixture.start_holder_gate_with_statement(GATE_SQL).await.inspect_err(phase_failure("hold native gate"))?;
 
         owned_case::require_active(cancellation)?;
         self.worker_limit_changed = true;
-        self.set_max_workers(STARVED_WORKER_LIMIT).await.inspect_err(|error| {
-            eprintln!("owned worker starvation cap change failed ({:?})", error.code);
-        })?;
+        self.set_max_workers(STARVED_WORKER_LIMIT).await.inspect_err(phase_failure("lower worker cap"))?;
 
         actors::start(
             &mut self.fixture.workers,
             vec![(waiter_client, 1u8, LOCK_WAITER_SQL.into()), (parallel_client, 2u8, PARALLEL_CONTRIBUTOR_SQL.into())],
             |pattern, row| Ok(CompletedWorker { pattern, inserts: actors::completion_count(row, "completed")? }),
         )
-        .await?;
+        .await
+        .inspect_err(phase_failure("start named worker actors"))?;
         // Give the named parallel actor a head start on the serial burst.
         tokio::time::sleep(Duration::from_millis(120)).await;
 
@@ -206,7 +210,8 @@ impl WorkerStarvationFixture<'_> {
             },
         };
         let mut starved_src =
-            crate::telemetry::source(isolated_pool.clone(), &starved_req, "127.0.0.1".into(), self.fixture.port)?;
+            crate::telemetry::source(isolated_pool.clone(), &starved_req, "127.0.0.1".into(), self.fixture.port)
+                .inspect_err(phase_failure("open starved reader"))?;
         let starved_probe_status = match starved_src.describe().await {
             Ok(_) => CollectionStatus::Complete,
             Err(err) => CollectionStatus::Incomplete(CollectionStop::from_error(&err)),
@@ -299,6 +304,27 @@ impl WorkerStarvationFixture<'_> {
             }
         }
     }
+}
+
+fn phase_failure(phase: &str) -> impl FnOnce(&culprit_model::Error) + '_ {
+    move |error| eprintln!("owned worker starvation {phase} failed ({:?})", error.code)
+}
+
+async fn warm_activity(mut source: Box<dyn TelemetrySource>) -> Result<(CollectionDescription, u32)> {
+    let result = async {
+        let description = source.describe().await?;
+        source.read_page(TelemetryStream::ActivityObservations, None).await?;
+        if source.finish().await? != SourceCompletion::Verified {
+            return Err(invalid("owned worker starvation warm observation was not verified"));
+        }
+        Ok((description, source.query_count()))
+    }
+    .await;
+    let shutdown = source.close().await;
+    if shutdown != SourceShutdown::Quiescent {
+        return result.and(Err(CollectionStop::CancellationUnconfirmed.error()));
+    }
+    result
 }
 
 async fn run_actor(mut client: MsClient, sql: String) -> Result<()> {
