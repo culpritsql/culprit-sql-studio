@@ -32,7 +32,7 @@ pub struct OutboxStatus {
     pub limits: OutboxLimits,
     pub captures: u32,
     pub ready: u32,
-    pub quarantine_rules: super::QuarantineCounts,
+    pub quarantine_rules: culprit_protocol::QuarantineCounts,
     pub source_debts: u32,
     /// Unconfirmed native shutdowns, distinct from work currently owned by a running capture.
     pub unconfirmed_sources: u32,

@@ -266,7 +266,7 @@ mod telemetry_model {
         }
     }
 
-    pub use culprit_model::catalog::IndexFilterFacts;
+    use culprit_model::catalog::IndexFilterFacts;
 
     pub use culprit_model::catalog::ColumnInfo;
 
@@ -622,8 +622,8 @@ mod telemetry_model {
 }
 
 pub use telemetry_model::{
-    CollectorNote, ColumnInfo, ForeignKey, IndexFilterFacts, IndexStat, LiveState, MissingIndex, MssqlIndexExt,
-    MssqlTableExt, REPLICA_SETTING, ResourceSample, Setting, SnapshotDeclaration, SnapshotDraft, TableStat, WaitStat,
+    CollectorNote, ColumnInfo, ForeignKey, IndexStat, LiveState, MissingIndex, MssqlIndexExt, MssqlTableExt,
+    REPLICA_SETTING, ResourceSample, Setting, SnapshotDeclaration, SnapshotDraft, TableStat, WaitStat,
 };
 
 pub use culprit_model::interactive::ResultSet;

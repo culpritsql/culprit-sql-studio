@@ -11,14 +11,13 @@ mod innodb;
 mod innodb_metric;
 mod innodb_purge;
 mod mysql;
+use culprit_mysql_knowledge::admission_history::MysqlConnectionRefusalInterval;
+use culprit_mysql_knowledge::digest_history::MysqlDigestRegression;
 use culprit_mysql_knowledge::innodb_purge::{InnodbPurgeBacklog, InnodbPurgeReading};
 use culprit_mysql_knowledge::innodb_waits::{InnodbWaitInterval, InnodbWaitReading};
 use culprit_mysql_knowledge::operations::{INNODB_HISTORY_LENGTH, INNODB_METRICS, INNODB_PURGE_LIMIT};
 pub use history::{counter_history_predecessor, counter_history_predecessors};
-pub use mysql::{
-    MYSQL_DIGEST_SOURCE, MysqlConnectionRefusalInterval, MysqlDigestFrame, MysqlDigestReading, MysqlDigestRegression,
-    MysqlOperationalFrame, MysqlStatusReading,
-};
+pub use mysql::{MysqlDigestFrame, MysqlOperationalFrame};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum CounterHistorySource {

@@ -70,7 +70,7 @@ pub use deadlock::{
     LockHolder,
 };
 pub use dialect::snapshot_table_ddls_for;
-pub use dialect::{Dialect, NewIndex, Online, TableDdl, TableDdlItem};
+pub use dialect::{Dialect, NewIndex, Online};
 pub use engines::{
     CleanupEvidence, DatabaseProduct, PlanningStep, ProductFacts, Profile, ReadUnit, SettingChange, SqlSyntax,
     WriteLog, WriteRows, ysql_session_target,
@@ -94,17 +94,17 @@ pub use measurement::{
 };
 pub use model::{
     Ability, Cadence, Capability, CapabilityAction, CollectorNote, ColumnInfo, CounterScope, CounterSet,
-    EngineAbilities, Environment, ForeignKey, IndexFilterFacts, IndexNative, IndexStat, IndexState, LiveState,
-    MissingCapability, MissingIndex, MssqlIndexExt, MssqlTableExt, PER_DAY_MIN_HOURS, PlanAttachment, PlanHistory,
-    PlanHistoryKind, PlanVariant, Properties, QueryCostsNative, QueryNative, QueryStat, QueryTrend, QueryVariantFamily,
-    RATE_MIN_HOURS, REPLICA_SETTING, ResourceSample, ResultSet, SNAPSHOT_FORMAT, ScanSpan, ServerInfo, Session,
-    SessionAction, SessionActionOutcome, SessionActionRequest, SessionActionRoute, SessionActionTarget,
-    SessionResourceUsage, SessionStatementContext, Setting, Snapshot, SnapshotAcquisition, SnapshotBase,
-    SnapshotBaseFields, SnapshotDeclaration, SnapshotDraft, SnapshotNative, SpanLength, Spread, StatementActivity,
-    StatementCost, StatisticsInfo, TableNative, TableStat, Timeline, TimelineSource, WaitStat, Workload, WorkloadKind,
-    WorkloadNative, WorkloadPlanSlot, last_span, last_span_message, log_span, log_span_message, session_number,
-    since_reset_span, since_reset_span_message, span_length, span_when, span_words, span_words_message,
-    strip_direction, version_at_least, wire_name,
+    EngineAbilities, Environment, ForeignKey, IndexNative, IndexStat, IndexState, LiveState, MissingCapability,
+    MissingIndex, MssqlIndexExt, MssqlTableExt, PER_DAY_MIN_HOURS, PlanAttachment, PlanHistory, PlanHistoryKind,
+    PlanVariant, Properties, QueryCostsNative, QueryNative, QueryStat, QueryTrend, QueryVariantFamily, RATE_MIN_HOURS,
+    REPLICA_SETTING, ResourceSample, ResultSet, SNAPSHOT_FORMAT, ScanSpan, ServerInfo, Session, SessionAction,
+    SessionActionOutcome, SessionActionRequest, SessionActionRoute, SessionActionTarget, SessionResourceUsage,
+    SessionStatementContext, Setting, Snapshot, SnapshotAcquisition, SnapshotBase, SnapshotBaseFields,
+    SnapshotDeclaration, SnapshotDraft, SnapshotNative, SpanLength, Spread, StatementActivity, StatementCost,
+    StatisticsInfo, TableNative, TableStat, Timeline, TimelineSource, WaitStat, Workload, WorkloadKind, WorkloadNative,
+    WorkloadPlanSlot, last_span, last_span_message, log_span, log_span_message, session_number, since_reset_span,
+    since_reset_span_message, span_length, span_when, span_words, span_words_message, strip_direction,
+    version_at_least, wire_name,
 };
 pub use native_log_analysis::{
     ExtendedEventsBatch, ExtendedEventsFormat, ImportedEventDeadlock, ImportedEventLocation, NativeLogArtifact,
@@ -153,7 +153,6 @@ mod collected_window;
 mod commit_pipeline;
 pub mod compilation;
 pub mod connection_outcomes;
-pub mod counter_rates;
 pub mod coverage;
 pub mod dashboard;
 pub mod derived_diagnosis;
@@ -423,7 +422,6 @@ pub use crate::warehouse_window::{
     WindowSpillPoint, WindowStoragePoint, WindowTelemetry, WindowWaitDelta, WindowWaitInterval, WindowWorkload,
     prepare_window_report_for_reader, window_native_clock,
 };
-pub use culprit_model::cleanup_report;
 pub use culprit_model::cleanup_report::{
     CleanupBoundary, CleanupExplanation, CleanupMechanism, CleanupReference, CleanupReport,
 };

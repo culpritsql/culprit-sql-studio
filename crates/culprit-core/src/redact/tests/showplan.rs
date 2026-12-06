@@ -133,3 +133,57 @@ fn plan_in_matches_native_showplan_redactor_and_digests_across_document_sizes() 
         assert!(!text.contains("compiled-sample🦀"));
     }
 }
+
+#[test]
+fn showplan_redacts_remote_query_namespaced_and_unknown_attributes_and_both_quote_modes() {
+    let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
+    let mssql_plan_policy = crate::test_support::engine(&roster, &crate::engine_ids::MSSQL).plan_policy();
+
+    let raw = r#"<?xml version="1.0"?><p:ShowPlanXML xmlns:p="http://schemas.microsoft.com/sqlserver/2004/07/showplan"><p:BatchSequence><p:Batch><p:Statements><p:StmtSimple p:StatementText="SELECT * FROM dbo.orders WHERE secret = 'CANARY_NS_STMT' AND note = &quot;CANARY_NS_DQ&quot;" p:StatementSubTreeCost="1.25" StatementType="SELECT" QueryHash="0x0123456789ABCDEF" UnknownSecret="CANARY_UNKNOWN_ATTR" Hint="CANARY_HINT_ATTR"><p:Dispatcher><p:ParameterSensitivePredicate p:LowBoundary="CANARY_NS_BOUND" p:HighBoundary="CANARY_NS_HIGH"/></p:Dispatcher><p:QueryPlan><p:RelOp NodeId="1" PhysicalOp="Remote Query" LogicalOp="Remote Query" EstimateRows="4.5"><p:RemoteQuery RemoteSource="CANARY_REMOTE_SRV" RemoteQuery="SELECT * FROM t WHERE s = 'CANARY_REMOTE_SQL' AND pwd = &quot;CANARY_REMOTE_DQ&quot;"/><p:RemoteScan p:RemoteSource="CANARY_NS_RSRV" p:RemoteQuery="SELECT 'CANARY_NS_RSQL'"/><p:Object p:Database="[CANARY_NS_DB]" p:Server="[CANARY_NS_SRV]" Schema="[dbo]" Table="[orders]"/><p:ScalarOperator ConstValue="&quot;CANARY_DQ_CONST&quot;"/></p:RelOp><p:ParameterList><p:ColumnReference Column="@p" ParameterDataType="nvarchar(100)" p:ParameterCompiledValue="(&quot;CANARY_DQ_COMPILED&quot;)" ParameterRuntimeValue="(&quot;CANARY_DQ_RUNTIME&quot;)"/></p:ParameterList></p:QueryPlan></p:StmtSimple></p:Statements></p:Batch></p:BatchSequence></p:ShowPlanXML>"#;
+
+    let once = crate::telemetry::plan_in(raw, mssql_plan_policy);
+    assert!(once.is_valid());
+    let xml = available(&once);
+
+    for canary in [
+        "CANARY_NS_STMT",
+        "CANARY_NS_DQ",
+        "CANARY_UNKNOWN_ATTR",
+        "CANARY_HINT_ATTR",
+        "CANARY_NS_BOUND",
+        "CANARY_NS_HIGH",
+        "CANARY_REMOTE_SRV",
+        "CANARY_REMOTE_SQL",
+        "CANARY_REMOTE_DQ",
+        "CANARY_NS_RSRV",
+        "CANARY_NS_RSQL",
+        "CANARY_NS_DB",
+        "CANARY_NS_SRV",
+        "CANARY_DQ_CONST",
+        "CANARY_DQ_COMPILED",
+        "CANARY_DQ_RUNTIME",
+    ] {
+        assert!(!xml.contains(canary), "showplan leaked {canary} in {xml}");
+    }
+
+    assert_eq!(attribute(xml, "StmtSimple", "StatementSubTreeCost"), "1.25");
+    assert_eq!(attribute(xml, "StmtSimple", "StatementType"), "SELECT");
+    assert_eq!(attribute(xml, "StmtSimple", "QueryHash"), "0x0123456789ABCDEF");
+    assert_eq!(attribute(xml, "StmtSimple", "UnknownSecret"), "…");
+    assert_eq!(attribute(xml, "StmtSimple", "Hint"), "…");
+    assert_eq!(attribute(xml, "ParameterSensitivePredicate", "LowBoundary"), "?");
+    assert_eq!(attribute(xml, "ParameterSensitivePredicate", "HighBoundary"), "?");
+    assert_eq!(attribute(xml, "RemoteQuery", "RemoteSource"), "[server]");
+    assert_eq!(attribute(xml, "Object", "Database"), "[database]");
+    assert_eq!(attribute(xml, "Object", "Server"), "[server]");
+    assert_eq!(attribute(xml, "Object", "Schema"), "[dbo]");
+    assert_eq!(attribute(xml, "Object", "Table"), "[orders]");
+    assert_eq!(attribute(xml, "RelOp", "NodeId"), "1");
+    assert_eq!(attribute(xml, "RelOp", "PhysicalOp"), "Remote Query");
+    assert_eq!(attribute(xml, "RelOp", "EstimateRows"), "4.5");
+    assert_eq!(attribute(xml, "ColumnReference", "Column"), "@p");
+    assert_eq!(attribute(xml, "ColumnReference", "ParameterDataType"), "nvarchar(100)");
+
+    let twice = crate::telemetry::plan_in(xml, mssql_plan_policy);
+    assert_eq!(once, twice);
+}

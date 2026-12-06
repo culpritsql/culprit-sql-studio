@@ -10,6 +10,8 @@ use super::{
     request_memory_investigation_fixture,
 };
 use crate::{LockWait, blocking::*};
+use culprit_postgres_knowledge::relation_locks::{PostgresLockBlocker, PostgresLockPoint};
+use culprit_protocol::MAX_FOCUSED_LOCK_SNAPSHOT_ROWS;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OutputBlockingCaseFixture {
     Mssql,

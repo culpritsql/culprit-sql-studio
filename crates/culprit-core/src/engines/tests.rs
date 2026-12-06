@@ -1,7 +1,8 @@
 //! What each engine says, word for word, in English: its facts as the app reads them (said from the catalog), and the
 //! advice, settings, fixes, notes and refusals the checks and surfaces ask it for.
 
-use crate::engines::{mysql_wait_category, ysql_node_member};
+use crate::engines::mysql_wait_category;
+use culprit_yugabyte_knowledge::statements::node_member as ysql_node_member;
 use std::borrow::Cow;
 
 use super::{

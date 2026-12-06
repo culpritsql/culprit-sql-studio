@@ -137,7 +137,7 @@ pub enum AuditOutcome {
     Denied,
 }
 
-/// One tool call by a coding agent. SQL text is recorded for tools that send SQL to the database.
+/// One tool call by a coding agent. SQL text is recorded in grammar-redacted template form only.
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 pub struct AuditEntry {
     pub ts: String,
@@ -149,7 +149,15 @@ pub struct AuditEntry {
     pub duration_ms: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sql: Option<String>,
-    // Original hypothetical CREATE INDEX statements accompanying an explain request.
+    /// Original byte length of the submitted SQL statement prior to redaction.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(skip)]
+    pub sql_len: Option<usize>,
+    /// Workspace-keyed HMAC fingerprint from ingress stamping when a redaction key is available.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(skip)]
+    pub sql_fingerprint: Option<String>,
+    // Redacted hypothetical CREATE INDEX statements accompanying an explain request.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub with_indexes: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1033,8 +1041,54 @@ impl Workspace {
         Ok(())
     }
 
+    /// Stamp a statement with the workspace's keyed ingress redaction key when provisioned.
+    /// Returns `None` rather than an unsalted hash when no redaction key is available.
+    pub fn audit_sql_fingerprint(&self, raw_sql: &str) -> Option<String> {
+        let ingress =
+            crate::redaction_ingress::RedactionIngress::load(&self.paths.config, self.secrets.as_ref()).ok()?;
+        Some(ingress.stamp_kind(culprit_model::SensitiveKind::QueryId, raw_sql).as_str().to_owned())
+    }
+
+    fn sanitize_audit_entry(&self, entry: &AuditEntry) -> AuditEntry {
+        let mut sanitized = entry.clone();
+        if sanitized.sql.is_none() && sanitized.with_indexes.is_none() {
+            return sanitized;
+        }
+        let grammar = sanitized
+            .connection
+            .as_deref()
+            .and_then(|name| self.store.get(name).ok())
+            .and_then(|conn| self.roster.resolve(&conn.engine).ok())
+            .or_else(|| self.roster.resolve(&culprit_core::engine_ids::POSTGRES).ok())
+            .or_else(|| self.roster.engines().next())
+            .map(|engine| engine.grammar());
+        if let Some(raw) = sanitized.sql.as_deref() {
+            if sanitized.sql_len.is_none() {
+                sanitized.sql_len = Some(raw.len());
+            }
+            if sanitized.sql_fingerprint.is_none() {
+                sanitized.sql_fingerprint = self.audit_sql_fingerprint(raw);
+            }
+            sanitized.sql = Some(match grammar {
+                Some(grammar) => culprit_model::disclosure::SqlDisclosure::redacted(grammar).sql(raw).into_owned(),
+                None => "…".into(),
+            });
+        }
+        if let Some(indexes) = sanitized.with_indexes.as_ref() {
+            sanitized.with_indexes = Some(match grammar {
+                Some(grammar) => {
+                    let policy = culprit_model::disclosure::SqlDisclosure::redacted(grammar);
+                    indexes.iter().map(|ddl| policy.sql(ddl).into_owned()).collect()
+                }
+                None => indexes.iter().map(|_| "…".into()).collect(),
+            });
+        }
+        sanitized
+    }
+
     /// Append one agent tool call to the audit log (readable by the current user only).
     pub fn audit(&self, entry: &AuditEntry) -> Result<()> {
+        let sanitized = self.sanitize_audit_entry(entry);
         let path = self.audit_file();
         private_fs::create_dir(&self.paths.data).map_err(|e| io_error(&self.paths.data, e))?;
         if fs::metadata(&path).map(|m| m.len() > AUDIT_ROTATE_BYTES).unwrap_or(false) {
@@ -1047,7 +1101,7 @@ impl Workspace {
             use std::os::unix::fs::OpenOptionsExt;
             options.mode(0o600);
         }
-        let mut line = serde_json::to_vec(entry).map_err(|e| Error::internal(e.to_string()))?;
+        let mut line = serde_json::to_vec(&sanitized).map_err(|e| Error::internal(e.to_string()))?;
         line.push(b'\n');
         options.open(&path).and_then(|mut f| f.write_all(&line)).map_err(|e| io_error(&path, e))
     }
@@ -1219,6 +1273,7 @@ mod tests {
     #[test]
     fn audit_appends_privately() {
         let (ws, dir) = workspace("audit");
+        let raw_sql = "SELECT id FROM orders WHERE secret = 'audit-workspace-canary' AND n = 77711";
         for (i, tool) in ["findings", "run_query"].into_iter().enumerate() {
             ws.audit(&AuditEntry {
                 ts: rfc3339(now()),
@@ -1227,7 +1282,9 @@ mod tests {
                 connection: Some("pg-demo".into()),
                 outcome: AuditOutcome::Ok,
                 duration_ms: i as f64,
-                sql: (tool == "run_query").then(|| "SELECT 1".into()),
+                sql: (tool == "run_query").then(|| raw_sql.into()),
+                sql_len: None,
+                sql_fingerprint: None,
                 with_indexes: None,
                 message: None,
             })
@@ -1235,7 +1292,12 @@ mod tests {
         }
         let log = ws.audit_log(10).unwrap();
         assert_eq!(log.iter().map(|e| e.tool.as_str()).collect::<Vec<_>>(), ["findings", "run_query"]);
-        assert_eq!(ws.audit_log(1).unwrap()[0].sql.as_deref(), Some("SELECT 1"));
+        let latest = &ws.audit_log(1).unwrap()[0];
+        assert_eq!(latest.sql.as_deref(), Some("SELECT id FROM orders WHERE secret = '?' AND n = ?"));
+        assert_eq!(latest.sql_len, Some(raw_sql.len()));
+        assert!(latest.sql_fingerprint.is_none(), "unprovisioned workspace must not emit an unsalted hash");
+        let raw_file = fs::read_to_string(dir.join("audit.jsonl")).unwrap();
+        assert!(!raw_file.contains("audit-workspace-canary") && !raw_file.contains("77711"));
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -1243,6 +1305,54 @@ mod tests {
             assert_eq!(mode & 0o777, 0o600);
         }
         let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn audit_records_keyed_fingerprint_per_workspace_without_raw_literals() {
+        let roster = std::sync::Arc::new(culprit_portable_roster::builtin_roster());
+        let root_a = std::env::temp_dir().join(format!("culprit-audit-keyed-a-{}", std::process::id()));
+        let root_b = std::env::temp_dir().join(format!("culprit-audit-keyed-b-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root_a);
+        let _ = fs::remove_dir_all(&root_b);
+        let ws_a =
+            Workspace::create_in(&root_a, roster.clone(), std::sync::Arc::new(crate::secrets::Memory::default()))
+                .unwrap();
+        let ws_b =
+            Workspace::create_in(&root_b, roster, std::sync::Arc::new(crate::secrets::Memory::default())).unwrap();
+        for ws in [&ws_a, &ws_b] {
+            ws.add_connection(NewConnection {
+                name: "pg-demo".into(),
+                input: "postgres://app@localhost:55432/shop".into(),
+                ..Default::default()
+            })
+            .unwrap();
+        }
+        let raw_sql = "SELECT id FROM orders WHERE token = 'keyed-audit-canary'";
+        let entry = AuditEntry {
+            ts: rfc3339(now()),
+            client: "test".into(),
+            tool: "explain".into(),
+            connection: Some("pg-demo".into()),
+            outcome: AuditOutcome::Ok,
+            duration_ms: 1.0,
+            sql: Some(raw_sql.into()),
+            sql_len: None,
+            sql_fingerprint: None,
+            with_indexes: None,
+            message: None,
+        };
+        ws_a.audit(&entry).unwrap();
+        ws_b.audit(&entry).unwrap();
+        let row_a = &ws_a.audit_log(1).unwrap()[0];
+        let row_b = &ws_b.audit_log(1).unwrap()[0];
+        assert_eq!(row_a.sql_len, Some(raw_sql.len()));
+        let fp_a = row_a.sql_fingerprint.as_deref().expect("keyed fingerprint from ingress");
+        let fp_b = row_b.sql_fingerprint.as_deref().expect("keyed fingerprint from ingress");
+        assert!(fp_a.starts_with("redacted-") && fp_b.starts_with("redacted-"));
+        assert_ne!(fp_a, fp_b, "fingerprint must be keyed per workspace, not an unsalted hash");
+        assert!(!fs::read_to_string(root_a.join("audit.jsonl")).unwrap().contains("keyed-audit-canary"));
+        let _ = fs::remove_dir_all(root_a);
+        let _ = fs::remove_dir_all(root_b);
     }
 
     // What the person answering in the app reads, word for word: its messages come from locales/en.json.

@@ -115,6 +115,3 @@ pub(in crate::telemetry) fn original_worker_queue_matches(
 
 #[cfg(test)]
 mod tests;
-
-// bridge(core-cut): removed by the Core re-export sweep
-pub use culprit_mssql::request_work::workers::report::WorkerStarvationReport;

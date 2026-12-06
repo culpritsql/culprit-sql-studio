@@ -3,6 +3,7 @@ use super::{
 };
 use crate::{SourceState, telemetry::*};
 use culprit_model::{DatabaseIdentity, MeasurementScope};
+use culprit_mssql::resources::MSSQL_MEMORY_CLERK_OBJECT as MEMORY_CLERK_NATIVE_OBJECT;
 use culprit_mssql::resources::memory_clerks::report::{MemoryClerkEntry, MemoryClerkField};
 use std::collections::BTreeMap;
 

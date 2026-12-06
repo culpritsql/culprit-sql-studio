@@ -3,8 +3,7 @@ use crate::{SourceState, telemetry::*};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-// bridge(core-cut): removed by the Core re-export sweep
-pub use culprit_mssql::query_store::runtime_fragments::QueryRuntimeFragmentMetric;
+use culprit_mssql::query_store::runtime_fragments::QueryRuntimeFragmentMetric;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]

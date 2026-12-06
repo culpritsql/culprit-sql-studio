@@ -5,7 +5,7 @@ use crate::telemetry::{MeasurementValue, RuntimeMetricKey, RuntimeMetricUnit};
 use culprit_model::{NativeQueryIdentity, ObservationBounds};
 use culprit_protocol::CollectionStop;
 
-pub use culprit_mysql_knowledge::digest_history::{MYSQL_DIGEST_SOURCE, MysqlDigestReading, MysqlDigestRegression};
+use culprit_mysql_knowledge::digest_history::{MYSQL_DIGEST_SOURCE, MysqlDigestReading, MysqlDigestRegression};
 
 use culprit_mysql_knowledge::digest_history::{DigestCounter, ROWS_EXAMINED_KEY, complete_digest_capture};
 use std::collections::BTreeMap;

@@ -26,7 +26,7 @@ fn copy() -> CurrentRequestWorkSnapshot {
         }),
         transaction: None,
     };
-    let statement_identity = crate::engines::postgres_activity_statement_identity(
+    let statement_identity = culprit_postgres_knowledge::family::activity::statement_identity(
         &actor.session.id,
         &actor.session.generation,
         &actor.request.as_ref().unwrap().generation,

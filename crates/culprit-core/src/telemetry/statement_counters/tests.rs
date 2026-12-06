@@ -150,7 +150,7 @@ fn missing_read_rows_preserve_original_counts_and_each_source_clock_and_namespac
 fn typed_node_membership_survives_opaque_sharing_without_reparsing_private_native_labels() {
     let roster = culprit_portable_roster::builtin_roster();
     let mut point = sample(Some("9007199254740993"), Some("0"));
-    let member = crate::engines::ysql_node_member("0123456789abcdef0123456789abcdef").unwrap();
+    let member = culprit_yugabyte_knowledge::statements::node_member("0123456789abcdef0123456789abcdef").unwrap();
     point.scope = MeasurementScope::Node;
     point.member = Some(member.clone());
     point.identity.qualifiers.insert("node".into(), member.native.id.clone());
@@ -201,12 +201,12 @@ fn export_admission_requires_the_original_typed_member_and_native_point_bounds()
     let roster = culprit_portable_roster::builtin_roster();
     let mut point = sample(Some("1"), Some("0"));
     point.scope = MeasurementScope::Node;
-    point.member = crate::engines::ysql_node_member("0123456789abcdef0123456789abcdef");
+    point.member = culprit_yugabyte_knowledge::statements::node_member("0123456789abcdef0123456789abcdef");
     let mut input = snapshot(point);
     let context = input.context.as_mut().unwrap();
     context.target = DatabaseIdentity::server(crate::engine_ids::YUGABYTE, "app", "fixture.invalid", 5433, None).into();
     context.partition = SourcePartition::InstanceLocal {
-        member: crate::engines::ysql_node_member("0123456789abcdef0123456789abcdef"),
+        member: culprit_yugabyte_knowledge::statements::node_member("0123456789abcdef0123456789abcdef"),
         epoch: Some("native-process".into()),
     };
     let source = CollectionDescription {
@@ -253,7 +253,7 @@ fn export_admission_requires_the_original_typed_member_and_native_point_bounds()
         let TelemetryRecord::Operational(row) = &mut changed else { panic!() };
         let crate::ObservationBody::StatementCounters(point) = &mut row.body else { panic!() };
         if change == "member" {
-            point.member = crate::engines::ysql_node_member("11111111111111111111111111111111");
+            point.member = culprit_yugabyte_knowledge::statements::node_member("11111111111111111111111111111111");
         } else {
             point.observed_at = "2020-01-01T11:59:59Z".into();
         }

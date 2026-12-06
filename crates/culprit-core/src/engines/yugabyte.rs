@@ -10,8 +10,6 @@ pub use portable::session_target;
 
 pub(super) struct Yugabyte;
 
-pub use culprit_yugabyte_knowledge::statements::node_member;
-
 const ARCHIVE_PLACEHOLDERS: &[&str] = crate::source_id::archive_sources![
     crate::source_id::TABLES,
     crate::source_id::INDEXES,

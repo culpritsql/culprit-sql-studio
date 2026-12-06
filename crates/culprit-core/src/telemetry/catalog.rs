@@ -9,7 +9,7 @@ use crate::telemetry::valid_key;
 mod mssql;
 pub(in crate::telemetry) use super::primitives::valid_local_time as local_time;
 pub(crate) use mssql::MssqlDefinitionFact;
-pub use mssql::{MssqlCatalogAvailability, MssqlConstraintIssueFields, MssqlIndexPresentation};
+pub use mssql::{MssqlCatalogAvailability, MssqlIndexPresentation};
 
 pub use culprit_model::catalog::{
     CatalogExpression, MAX_CATALOG_EXPRESSION_BYTES, NativeCatalogCounters, NativeCatalogDefinition,
