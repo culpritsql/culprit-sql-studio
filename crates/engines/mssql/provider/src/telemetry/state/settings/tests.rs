@@ -100,11 +100,23 @@ fn reader(rows: Vec<ReadResult<Vec<Rec>>>, request: &CollectionRequest) -> FakeR
     FakeRead::new(rows).with_generation(1).with_query_limit(super::bounded_budget(&request.budget).max_queries)
 }
 
-fn fixture(io: FakeRead, request: &CollectionRequest, admission: Option<&SourceProfileAdmission>) -> SettingsFixture {
+async fn settings_approval(mut original: FakeRead) -> crate::activity::ActivityApproval {
+    use crate::telemetry::subject::DatabaseAuthority;
+    use culprit_mssql_knowledge::database_identity::GovernanceProjection;
+    let owner = DatabaseAuthority::LocalDatabase
+        .read(&mut original, "fixture.invalid", 1433, GovernanceProjection::Identity)
+        .await
+        .unwrap()
+        .identity;
+    crate::telemetry::scripted_profile::builtin(owner.target(), owner.partition().unwrap(), Some(true), || true)
+}
+
+fn fixture(
+    io: FakeRead,
+    request: &CollectionRequest,
+    approval: Option<crate::activity::ActivityApproval>,
+) -> SettingsFixture {
     let (reader, trace) = io.traced();
-    let approval = admission.map(|admission| {
-        culprit_core::facts::mssql::activity_read_approval(request, admission, crate::verify_builtin_safety).unwrap()
-    });
     let capture =
         crate::telemetry::settings::from_reader(reader, "fixture.invalid".into(), 1433, &request.budget, approval);
     let source = culprit_core::facts::mssql::bind_settings_capture(
@@ -483,23 +495,12 @@ async fn a_later_catalog_row_cannot_borrow_the_first_rows_native_authority() {
 
 #[tokio::test]
 async fn profiled_settings_bind_builtin_safety_emit_snapshot_acquisition_and_refuse_untested_major() {
-    use std::sync::atomic::{AtomicBool, Ordering};
-    let recipe = crate::telemetry::recipes().into_iter().find(|r| r.id == "mssql.settings").unwrap();
-    let RecipeAdmission::BuiltinSafety(policy) = recipe.admission else { panic!() };
+    use std::sync::atomic::Ordering;
     let mut bounded = request();
-    bounded.budget = recipe.budget.clone();
-    let active = Arc::new(AtomicBool::new(true));
-    let flag = active.clone();
-    let admission = SourceProfileAdmission::for_builtin(
-        digest(b"mssql-settings-route"),
-        *policy,
-        None,
-        bounded.budget.clone(),
-        move || flag.load(Ordering::Acquire),
-    )
-    .unwrap();
+    bounded.budget = super::bounded_budget(&bounded.budget);
+    let approve = || settings_approval(reader(replies(), &bounded));
 
-    let mut source = fixture(reader(replies(), &bounded), &bounded, Some(&admission));
+    let mut source = fixture(reader(replies(), &bounded), &bounded, Some(approve().await));
     let description = source.describe().await.unwrap();
     assert!(description.partition_is_consistent());
     assert_eq!(
@@ -512,7 +513,7 @@ async fn profiled_settings_bind_builtin_safety_emit_snapshot_acquisition_and_ref
     assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
 
-    let mut retired = fixture(reader(replies(), &bounded), &bounded, Some(&admission));
+    let mut retired = fixture(reader(replies(), &bounded), &bounded, Some(approve().await));
     retired.describe().await.unwrap();
     let dispatches = retired.query_count();
     retired.trace.retired.store(true, Ordering::SeqCst);
@@ -527,14 +528,14 @@ async fn profiled_settings_bind_builtin_safety_emit_snapshot_acquisition_and_ref
     let mut sql15 = replies();
     sql15[1] = Ok(vec![replace(&metadata(), &[("major", Val::Text("15".into()))])]);
     sql15[3] = Ok(vec![replace(&authority("2020-01-01T06:00:00Z"), &[("major", Val::Int(15))])]);
-    let mut refused = fixture(reader(sql15, &bounded), &bounded, Some(&admission));
+    let mut refused = fixture(reader(sql15, &bounded), &bounded, Some(approve().await));
     assert_eq!(CollectionStop::from_error(&refused.describe().await.unwrap_err()), CollectionStop::SourceChanged);
     assert_eq!(refused.query_count(), 4);
     assert_eq!(refused.close().await, SourceShutdown::Quiescent);
 }
 
 #[tokio::test]
-async fn profiled_azure_sql_settings_operational_and_waits_bind_target_authority_and_verify_completion() {
+async fn profiled_azure_sql_settings_and_waits_bind_the_same_database_and_verify_completion() {
     let azure_identity = Rec::of(&[
         ("database_name", Val::Text("sample".into())),
         ("incarnation", Val::Text("logical-guid".into())),
@@ -542,21 +543,11 @@ async fn profiled_azure_sql_settings_operational_and_waits_bind_target_authority
         ("updateability", Val::Text("READ_WRITE".into())),
     ]);
     // 1. Settings under Standard profile on Azure SQL Database (edition = 5).
-    let settings_recipe = crate::telemetry::recipes().into_iter().find(|r| r.id == "mssql.settings").unwrap();
-    let RecipeAdmission::BuiltinSafety(settings_policy) = settings_recipe.admission else { panic!() };
-    let settings_req = CollectionRequest {
-        subject: CollectionSubject::Database,
-        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Settings),
-        budget: settings_recipe.budget.clone(),
-    };
-    let settings_admission = SourceProfileAdmission::for_builtin(
-        digest(b"azure-settings-route"),
-        *settings_policy,
-        None,
-        settings_req.budget.clone(),
-        || true,
-    )
-    .unwrap();
+    let mut settings_req = request();
+    settings_req.budget = super::bounded_budget(&settings_req.budget);
+    let original =
+        reader(vec![Ok(vec![Rec::of(&[("edition", Val::Int(5))])]), Ok(vec![azure_identity.clone()])], &settings_req);
+    let approval = settings_approval(original).await;
     let mut settings_rows = vec![
         Ok(vec![Rec::of(&[("edition", Val::Int(5))])]),
         Ok(vec![azure_identity.clone()]),
@@ -568,7 +559,7 @@ async fn profiled_azure_sql_settings_operational_and_waits_bind_target_authority
     }
     settings_rows
         .extend([Ok(vec![super::super::tests::clock(true, "2020-01-01T06:02:01Z")]), Ok(vec![azure_identity.clone()])]);
-    let mut settings_src = fixture(reader(settings_rows, &settings_req), &settings_req, Some(&settings_admission));
+    let mut settings_src = fixture(reader(settings_rows, &settings_req), &settings_req, Some(approval));
     let desc = settings_src.describe().await.unwrap();
     assert_eq!(desc.partition, SourcePartition::Target);
     assert_eq!(desc.target.database().unwrap().incarnation.as_deref(), Some("logical-guid"));
@@ -577,39 +568,38 @@ async fn profiled_azure_sql_settings_operational_and_waits_bind_target_authority
     assert_eq!(settings_src.close().await, SourceShutdown::Quiescent);
 
     // 2. WaitCounters under Standard profile on Azure SQL Database (edition = 5).
-    let waits_recipe = crate::telemetry::recipes().into_iter().find(|r| r.id == "mssql.wait-counters").unwrap();
-    let RecipeAdmission::BuiltinSafety(waits_policy) = waits_recipe.admission else { panic!() };
     let waits_req = CollectionRequest {
         subject: CollectionSubject::Database,
         selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::WaitCounters)),
-        budget: waits_recipe.budget.clone(),
+        budget: wait_counter_budget(&CollectionBudget::default()),
     };
-    let waits_admission = SourceProfileAdmission::for_builtin(
-        digest(b"azure-waits-route"),
-        *waits_policy,
-        None,
-        waits_req.budget.clone(),
-        || true,
-    )
-    .unwrap();
+    let approval =
+        crate::telemetry::scripted_profile::builtin(desc.target.clone(), desc.partition.clone(), Some(true), || true);
     let waits_rows = vec![
         Ok(vec![Rec::of(&[("edition", Val::Int(5))])]),
         Ok(vec![azure_identity.clone()]),
         Ok(vec![super::super::tests::clock(false, "2020-01-01T06:02:00Z")]),
         Ok(vec![super::super::tests::pressure(false)]),
-        Ok(vec![]),
+        Ok(vec![crate::waits::tests::row("WRITELOG", 91)]),
         Ok(vec![super::super::tests::clock(false, "2020-01-01T06:02:01Z")]),
         Ok(vec![azure_identity]),
     ];
     let mut waits_src =
         StateSource::with_io(FakeRead::new(waits_rows).with_generation(1), &waits_req, "fixture.invalid".into(), 1433)
             .unwrap();
-    let guard = culprit_core::read_adapter::SourceProfileGuard::new(&waits_req, &waits_admission).unwrap();
-    waits_src.builtin_policy = guard.builtin_policy().cloned();
-    waits_src.profile = Some(guard);
+    waits_src.profile = Some(approval);
     let waits_desc = waits_src.describe().await.unwrap();
+    assert_eq!(waits_desc.target, desc.target);
     assert_eq!(waits_desc.partition, SourcePartition::Target);
-    waits_src.read_page(TelemetryStream::WaitCounterSamples, None).await.unwrap();
+    let CollectionRead::Page { records, next_cursor: None } =
+        waits_src.read_page(TelemetryStream::WaitCounterSamples, None).await.unwrap()
+    else {
+        panic!("one checked wait-counter page")
+    };
+    assert_eq!(records.len(), 1);
+    let TelemetryRecord::WaitCounter(wait) = &records[0] else { panic!("native wait counter") };
+    assert_eq!(wait.wait_type, "WRITELOG");
+    assert_eq!(wait.wait_time_ms, "91");
     assert_eq!(waits_src.finish().await.unwrap(), SourceCompletion::Verified);
     assert_eq!(waits_src.close().await, SourceShutdown::Quiescent);
 }

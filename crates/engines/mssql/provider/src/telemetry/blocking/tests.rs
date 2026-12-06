@@ -81,26 +81,15 @@ async fn the_real_frozen_adapter_pages_once_and_reuses_its_completed_native_fina
 async fn focused_safety_profile_checks_the_selected_source_and_the_original_connection_generation() {
     use crate::{activity::blocking::tests::focus_with_scope, resources::test_support::FakeRead};
     let (focus, scope) = focus_with_scope().await;
-    let recipe = crate::telemetry::recipes().into_iter().find(|recipe| recipe.id == "mssql.blocking").unwrap();
+    let role = focus.database_writable;
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
         selection: CollectionSelection::focused_blocking(focus),
-        budget: recipe.budget.clone(),
+        budget: bounded_budget(&CollectionBudget::upper_limits()),
     };
-    let execution = RecipeExecutionAdmission::for_recipe(&recipe, &scope, &request.budget).unwrap();
-    let RecipeAdmission::BuiltinSafety(policy) = recipe.admission else { panic!() };
-    let admission = SourceProfileAdmission::for_builtin(
-        digest(b"selected-native-blocking-profile"),
-        *policy,
-        Some(execution.scope().clone()),
-        request.budget.clone(),
-        || true,
-    )
-    .unwrap();
     for change_connection in [false, true] {
         let guard =
-            culprit_core::facts::mssql::activity_read_approval(&request, &admission, crate::verify_builtin_safety)
-                .unwrap();
+            crate::telemetry::scripted_profile::builtin(scope.target.clone(), scope.partition.clone(), role, || true);
         let io = FakeRead::new(replies(vec![waiter(), owner()], true, true)).with_generation(1);
         let io = if change_connection { io.change_generation_at(5) } else { io };
         let reader = ActivityReader::new(

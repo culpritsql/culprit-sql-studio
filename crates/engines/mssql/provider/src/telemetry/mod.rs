@@ -14,6 +14,8 @@ pub(crate) use change_capture::open as open_change_capture;
 mod check_constraints;
 mod cleanup;
 mod database_observation;
+#[cfg(test)]
+mod scripted_profile;
 mod settings;
 pub use settings::SettingsCapture;
 pub(crate) use settings::open as open_settings;
