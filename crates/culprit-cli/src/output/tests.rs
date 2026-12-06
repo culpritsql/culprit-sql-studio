@@ -267,6 +267,17 @@ fn cli_error_diagnostics_render_a_typed_retry_delay() {
 }
 
 #[test]
+fn cli_storage_diagnostics_use_the_admitted_namespace_display() {
+    let (kind, native) = StorageCode::classify_local_journal(13).unwrap();
+    let error = Error::internal("unchanged").with_class(FailureClass::Io { kind, code: Some(native) });
+    assert_eq!(diagnostic_lines(error.diagnostic()).last().as_deref(), Some("SQLite error 13"));
+    let error = Error::internal("unchanged")
+        .with_class(FailureClass::Io { kind: culprit_core::error::IoFailure::Other, code: Some(StorageCode::Os(13)) });
+    let expected = t!("cli.error.os_code", code = "13");
+    assert_eq!(diagnostic_lines(error.diagnostic()).last().as_deref(), Some(expected.as_str()));
+}
+
+#[test]
 fn report_json_has_one_version_and_shape_with_or_without_a_saved_path() {
     let report: Report = serde_json::from_str(include_str!("../../../../fixtures/sqlite-demo.report.json")).unwrap();
     let scanned = serde_json::to_value(report_json(&report, Some(Path::new("fixture.json")))).unwrap();

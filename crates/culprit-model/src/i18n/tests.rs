@@ -188,7 +188,9 @@ fn keys_used() -> BTreeSet<String> {
             }
         }
     }
-    let mut out = BTreeSet::new();
+    // Storage diagnostics declare their display key with the wire namespace.
+    let storage: serde_json::Value = serde_json::from_str(include_str!("../../schema/storage-code.json")).unwrap();
+    let mut out = BTreeSet::from([storage["diagnostic_key"].as_str().unwrap().to_owned()]);
     scan(&root().join("crates"), &mut out);
     scan(&root().join("app/src"), &mut out);
     scan(&root().join("app/src-tauri/src"), &mut out);

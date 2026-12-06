@@ -4,14 +4,22 @@ use crate::{
     conn_cmd::CloudArg,
     output::{Format, Out},
 };
-use clap::{Args, ValueEnum};
+use clap::{
+    Args, ValueEnum,
+    builder::{PossibleValuesParser, TypedValueParser},
+};
 use culprit_collector_host::fleet::onboarding::OnboardingOptions;
 use culprit_core::{Error, Result, format, t};
 use culprit_workspace::{
     Cloud, DiscoveryResult, Workspace,
     inventory_onboarding::{
-        HelmValuesRenderer, InventoryRenderer, JsonConfigRenderer, OnboardingTargetSpec, PlannedInventory,
-        plan_discovered_inventory_with_owner_in, write_rendered_artifacts,
+        HelmValuesRenderer, InventoryRenderer, JsonConfigRenderer, PlannedInventory,
+        plan_discovered_inventory_with_owner_in,
+        presets::{
+            AWS_CLICKHOUSE_DEFAULTS, AZURE_ADX_DEFAULTS, AwsOptions, AzureOptions, ONBOARDING_PRESETS,
+            OnboardingPreset, TargetOptions,
+        },
+        write_rendered_artifacts,
     },
 };
 use serde::Serialize;
@@ -28,10 +36,10 @@ pub(crate) enum RenderFormatChoice {
     CollectorJson,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
-pub(crate) enum TargetKindChoice {
-    Adx,
-    Clickhouse,
+fn target_kind_parser() -> impl TypedValueParser<Value = &'static OnboardingPreset> {
+    PossibleValuesParser::new(ONBOARDING_PRESETS.iter().map(OnboardingPreset::name)).map(|name| {
+        ONBOARDING_PRESETS.iter().find(|preset| preset.name() == name).expect("the parser admitted a registered preset")
+    })
 }
 
 #[derive(Args)]
@@ -57,15 +65,15 @@ pub(crate) struct SyncInventoryArgs {
     pub exclude_production: bool,
     #[arg(long, default_value = "database-telemetry", help = culprit_core::t!("onboarding.cli.pipeline"))]
     pub pipeline: String,
-    #[arg(long, value_enum, help = culprit_core::t!("onboarding.cli.target_kind"))]
-    pub target_kind: Option<TargetKindChoice>,
+    #[arg(long, value_parser = target_kind_parser(), help = culprit_core::t!("onboarding.cli.target_kind"))]
+    pub target_kind: Option<&'static OnboardingPreset>,
     #[arg(long)]
     pub storage_account: Option<String>,
-    #[arg(long, default_value = "culprit-native")]
+    #[arg(long, default_value = AZURE_ADX_DEFAULTS.storage_container)]
     pub storage_container: String,
     #[arg(long)]
     pub adx_endpoint: Option<String>,
-    #[arg(long, default_value = "culprit")]
+    #[arg(long, default_value = AZURE_ADX_DEFAULTS.database)]
     pub adx_database: String,
     #[arg(long)]
     pub tenant_id: Option<String>,
@@ -73,19 +81,19 @@ pub(crate) struct SyncInventoryArgs {
     pub client_id: Option<String>,
     #[arg(long)]
     pub s3_bucket: Option<String>,
-    #[arg(long, default_value = "us-east-1")]
+    #[arg(long, default_value = AWS_CLICKHOUSE_DEFAULTS.region)]
     pub s3_region: String,
     #[arg(long, value_name = "AWS_ACCOUNT_ID", help = culprit_core::t!("onboarding.cli.s3_expected_owner"))]
     pub s3_expected_owner: Option<String>,
     #[arg(long)]
     pub clickhouse_endpoint: Option<String>,
-    #[arg(long, default_value = "culprit")]
+    #[arg(long, default_value = AWS_CLICKHOUSE_DEFAULTS.database)]
     pub clickhouse_database: String,
     #[arg(long)]
     pub aws_profile: Option<String>,
-    #[arg(long, default_value = "culprit_writer")]
+    #[arg(long, default_value = AWS_CLICKHOUSE_DEFAULTS.user)]
     pub clickhouse_user: String,
-    #[arg(long, default_value = "CULPRIT_CLICKHOUSE_PASSWORD")]
+    #[arg(long, default_value = AWS_CLICKHOUSE_DEFAULTS.password_env)]
     pub clickhouse_password_env: String,
     #[arg(long, default_value = "/var/lib/culprit")]
     pub runtime_root: PathBuf,
@@ -112,48 +120,46 @@ pub(crate) async fn run(
         include_production: !args.exclude_production,
         explicit_query_history: false,
     };
-    let PlannedInventory { plan, aws_owner } = match (&args.discovered_json, args.cloud) {
+    let cloud = args.cloud.map(|cloud| match cloud {
+        CloudArg::Azure => Cloud::Azure,
+        CloudArg::Aws => Cloud::Aws,
+    });
+    let PlannedInventory { plan, aws_owner } = match (&args.discovered_json, cloud) {
         (Some(path), _) => plan_discovered_inventory_with_owner_in(&read_discovery_json(path)?, &options, &roster)?,
-        (None, Some(CloudArg::Azure)) => {
-            if !args.regions.is_empty() {
+        (None, Some(cloud)) => {
+            if cloud == Cloud::Azure && !args.regions.is_empty() {
                 return Err(Error::invalid(t!("cli.discover.region_aws")));
             }
-            Workspace::open(roster)?.plan_cloud_inventory_in(Cloud::Azure, &[], &args.terms, &options).await?
-        }
-        (None, Some(CloudArg::Aws)) => {
-            Workspace::open(roster)?.plan_cloud_inventory_in(Cloud::Aws, &args.regions, &args.terms, &options).await?
+            Workspace::open(roster)?.plan_cloud_inventory_in(cloud, &args.regions, &args.terms, &options).await?
         }
         (None, None) => return Err(Error::invalid(t!("onboarding.invalid_options"))),
     };
 
-    let effective_target = args.target_kind.unwrap_or(match args.cloud {
-        Some(CloudArg::Aws) => TargetKindChoice::Clickhouse,
-        _ => TargetKindChoice::Adx,
-    });
-    let target_spec = match effective_target {
-        TargetKindChoice::Adx => OnboardingTargetSpec::AzureAdx {
-            pipeline: args.pipeline.clone(),
-            storage_account: args.storage_account.unwrap_or_else(|| "replacewithstorageacct".into()),
-            storage_container: args.storage_container,
-            adx_endpoint: args
-                .adx_endpoint
-                .unwrap_or_else(|| "https://replace-cluster.westeurope.kusto.windows.net".into()),
-            adx_database: args.adx_database,
-            tenant_id: args.tenant_id,
-            client_id: args.client_id,
+    let preset = args.target_kind.unwrap_or_else(|| OnboardingPreset::for_discovery(cloud));
+    let target_spec = preset.configure(
+        args.pipeline,
+        TargetOptions {
+            azure: AzureOptions {
+                storage_account: args.storage_account,
+                storage_container: Some(args.storage_container),
+                endpoint: args.adx_endpoint,
+                database: Some(args.adx_database),
+                tenant_id: args.tenant_id,
+                client_id: args.client_id,
+            },
+            aws: AwsOptions {
+                bucket: args.s3_bucket,
+                region: Some(args.s3_region),
+                expected_owner: args.s3_expected_owner,
+                endpoint: args.clickhouse_endpoint,
+                database: Some(args.clickhouse_database),
+                profile: args.aws_profile,
+                user: Some(args.clickhouse_user),
+                password_env: Some(args.clickhouse_password_env),
+            },
         },
-        TargetKindChoice::Clickhouse => OnboardingTargetSpec::AwsClickHouse {
-            pipeline: args.pipeline.clone(),
-            s3_bucket: args.s3_bucket.unwrap_or_else(|| "replace-culprit-archive".into()),
-            s3_region: args.s3_region,
-            s3_expected_owner: args.s3_expected_owner.or(aws_owner).unwrap_or_else(|| "000000000000".into()),
-            clickhouse_endpoint: args.clickhouse_endpoint.unwrap_or_else(|| "https://clickhouse.internal:8443".into()),
-            clickhouse_database: args.clickhouse_database,
-            aws_profile: args.aws_profile,
-            clickhouse_user: args.clickhouse_user,
-            clickhouse_password_env: args.clickhouse_password_env,
-        },
-    };
+        aws_owner,
+    )?;
 
     let json_renderer = JsonConfigRenderer { runtime_root: args.runtime_root };
     let renderer: &dyn InventoryRenderer = match args.render_format {
@@ -328,6 +334,22 @@ mod tests {
         assert_eq!(errors[1].message, t!("onboarding.invalid_options"));
         assert_eq!(errors[2].message, t!("onboarding.discovery_incomplete"));
         assert_eq!(errors[3].hint.as_deref(), Some("mssql"));
+    }
+
+    #[test]
+    fn target_kind_values_come_from_the_preset_registration() {
+        let command = target_kind_parser();
+        let names = command.possible_values().unwrap().map(|value| value.get_name().to_owned()).collect::<Vec<_>>();
+        assert_eq!(names, ["adx", "clickhouse"]);
+        let args = ["culprit", "collect", "sync-inventory", "--cloud", "aws", "--output-dir", "/tmp/out"];
+        for preset in ONBOARDING_PRESETS {
+            let cli = crate::Cli::try_parse_from(args.into_iter().chain(["--target-kind", preset.name()])).unwrap();
+            let crate::Command::Collect(crate::collect_cmd::CollectCommand::SyncInventory(args)) = cli.command else {
+                panic!("expected SyncInventory");
+            };
+            assert_eq!(args.target_kind.unwrap().name(), preset.name());
+        }
+        assert!(crate::Cli::try_parse_from(args.into_iter().chain(["--target-kind", "unknown"])).is_err());
     }
 
     #[test]

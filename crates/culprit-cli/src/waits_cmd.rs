@@ -10,7 +10,7 @@ use culprit_core::{
 };
 use culprit_model::disclosure::SqlDisclosure;
 use culprit_workspace::presentation::query_history::RetainedHistory;
-use culprit_workspace::presentation::waits::yugabyte::ClusterWaits;
+use culprit_workspace::presentation::waits::overview::RetainedOverview;
 use culprit_workspace::{Workspace, presentation::sections::ReportSections, presentation::waits::wire};
 use serde_json::json;
 
@@ -86,7 +86,7 @@ fn print_snapshot(name: &str, admitted: &culprit_core::ResolvedReport<'_>, out: 
     let snapshot = admitted.snapshot().wire();
     let waits = culprit_workspace::explain_waits_in(admitted.snapshot());
     let sections = ReportSections::retained(admitted)?;
-    let cluster = ClusterWaits::from_snapshot(admitted.snapshot());
+    let overview = RetainedOverview::from_snapshot(admitted.snapshot());
     let history = RetainedHistory::from_report(admitted);
     match out.format() {
         Format::Json => {
@@ -94,23 +94,19 @@ fn print_snapshot(name: &str, admitted: &culprit_core::ResolvedReport<'_>, out: 
                 "connection": name,
                 "waits": waits,
                 "pressure": snapshot.pressure.as_ref().map(|pressure| &pressure.base),
-                "operations": snapshot.counters_summary(),
+                "operations": overview.operations(),
             });
             let policy = SqlDisclosure::redacted(admitted.snapshot().engine().grammar());
             wire::write_retained(&mut value, admitted, policy)?;
             sections.write_json(&mut value, None);
-            let mut notes = snapshot
-                .source_problem(&[culprit_core::source_id::DOCDB_ACTIVITY_HISTORY])
-                .into_iter()
-                .collect::<Vec<_>>();
-            notes.extend(snapshot.source_problem(&[culprit_core::source_id::SESSIONS]));
+            let notes = overview.notes().collect::<Vec<_>>();
             if !notes.is_empty() {
                 value["notes"] = json!(notes);
             }
             println!("{}", serde_json::to_string_pretty(&value).unwrap_or_default());
         }
         format => {
-            print_report(name, snapshot, waits.as_ref(), &cluster);
+            print_report(name, snapshot, waits.as_ref(), &overview);
             for section in sections.iter() {
                 if format == Format::Md {
                     println!("\n{}", section.markdown());
@@ -136,7 +132,7 @@ fn bar(share: f64) -> String {
     format!("{}{}", "█".repeat(filled), "·".repeat(20 - filled))
 }
 
-fn print_report(name: &str, snapshot: &Snapshot, waits: Option<&WaitsReport>, cluster: &ClusterWaits<'_>) {
+fn print_report(name: &str, snapshot: &Snapshot, waits: Option<&WaitsReport>, overview: &RetainedOverview<'_>) {
     match waits {
         Some(w) => {
             let title = if w.activity.is_some() {
@@ -211,105 +207,22 @@ fn print_report(name: &str, snapshot: &Snapshot, waits: Option<&WaitsReport>, cl
         }
         None => {
             println!("{}", t!("cli.waits.none", name = name));
-            if let Some(reason) = snapshot.source_problem(&[culprit_core::source_id::DOCDB_ACTIVITY_HISTORY]) {
+            if let Some(reason) = overview.activity_unavailable() {
                 println!("{}", t!("cli.waits.activity_unavailable", reason = reason));
             }
             println!("{}", t!("cli.waits.sample_now", command = format!("culprit waits {name} --now")));
         }
     }
-    if let Some(reason) = snapshot.source_problem(&[culprit_core::source_id::SESSIONS]) {
+    if let Some(reason) = overview.sessions_unavailable() {
         println!("\n{}", t!("cli.note", note = reason));
     }
-    print!("{}", cluster.termination_text());
+    print!("{}", overview.termination_text());
     if let Some(p) = &snapshot.pressure {
         print_signals(&t!("cli.waits.health"), p, &p.signals);
         print_storage(&p.files);
         print_replicas(&p.replicas);
     }
-    print!("{}", cluster.node_resources_text());
-    let o = snapshot.counters_summary();
-    for space in o.spaces {
-        let growth = match space.growth_enabled {
-            Some(true) => t!("cli.waits.growth.configured"),
-            Some(false) => t!("cli.waits.growth.unavailable"),
-            None => t!("cli.unknown"),
-        };
-        let space_line = t!(
-            "cli.waits.space",
-            used = format::bytes(space.used_bytes),
-            total = format::bytes(space.total_bytes),
-            scope = scope_label(space.scope),
-            growth = growth
-        );
-        println!("{}: {space_line} {}", space.name, t!("cli.waits.headroom"));
-        if let Some(reason) = &space.reuse_wait {
-            println!("  {}", t!("cli.waits.log_reuse", reason = reason));
-        }
-        for part in &space.parts {
-            println!("  {}: {}", part.name, format::bytes(part.bytes));
-        }
-    }
-    for c in &o.counters {
-        let since = c.since.clone().unwrap_or_else(|| t!("cli.waits.unknown_reset"));
-        let recorded = t!(
-            "cli.waits.counter",
-            n = c.count,
-            count = format::count(c.count),
-            scope = scope_label(c.scope),
-            since = since
-        );
-        println!(
-            "{} · {}: {recorded} {}",
-            culprit_core::wire_name(&c.kind).replace('-', " "),
-            c.subject,
-            t!("cli.waits.counter_not_incident")
-        );
-    }
-    if let Some(wal) = &o.sqlite {
-        let size = wal.wal_bytes.map_or_else(|| t!("cli.unknown"), format::bytes);
-        println!("{} {}", t!("cli.waits.wal", size = size), t!("cli.waits.wal_not_work"));
-    }
-    for seq in &o.sequences {
-        let line = t!(
-            "cli.waits.sequence",
-            current = seq.current.to_string(),
-            minimum = seq.minimum.to_string(),
-            maximum = seq.maximum.to_string(),
-            increment = seq.increment.to_string(),
-            cycles = seq.cycles.to_string()
-        );
-        println!("{}: {line} {}", seq.name, t!("cli.waits.sequence_no_forecast"));
-    }
-    for age in &o.multixacts {
-        println!("{}: {}", age.subject, t!("cli.waits.multixact", age = format::count(age.age)));
-    }
-    if let Some(cluster) = &o.cluster {
-        let state = cluster.local_state.clone().unwrap_or_else(|| t!("cli.waits.state_unknown"));
-        println!(
-            "{}",
-            t!(
-                "cli.waits.galera",
-                ready = flag_label(cluster.ready),
-                connected = flag_label(cluster.connected),
-                primary = flag_label(cluster.primary_component),
-                state = state
-            )
-        );
-    }
-}
-
-fn scope_label(scope: culprit_core::FileScope) -> String {
-    match scope {
-        culprit_core::FileScope::Database => t!("cli.waits.scope.database"),
-        culprit_core::FileScope::Server => t!("cli.waits.scope.server"),
-    }
-}
-fn flag_label(value: Option<bool>) -> String {
-    match value {
-        Some(true) => t!("cli.yes"),
-        Some(false) => t!("cli.no"),
-        None => t!("cli.unknown"),
-    }
+    print!("{}", overview.operations_text());
 }
 
 fn print_sample(name: &str, s: &WaitSample, publication: &wire::LiveSample<'_>) {

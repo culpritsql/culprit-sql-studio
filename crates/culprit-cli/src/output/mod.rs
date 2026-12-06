@@ -14,7 +14,7 @@ use clap::ValueEnum;
 use culprit_core::{
     AuthKind, CheckInfo, Environment, Error, Finding, LockedCheck, QueryStat, Report, ResolvedEngine, ResolvedServer,
     ServerInfo, SessionActionOutcome, Severity,
-    error::{ErrorDiagnostic, FailureClass, HttpFailure},
+    error::{ErrorDiagnostic, FailureClass, HttpFailure, StorageCode},
     format, t,
 };
 use culprit_model::disclosure::SqlDisclosure;
@@ -45,12 +45,13 @@ pub(crate) fn diagnostic_lines(diagnostic: Option<&ErrorDiagnostic>) -> impl Ite
     [
         locator.map(|locator| t!("cli.error.locator", locator = locator)),
         class.map(|class| t!("cli.error.class", class = class.label())),
-        class.and_then(FailureClass::storage_code).and_then(|code| {
+        class.and_then(FailureClass::storage_code).map(|code| {
             let number = code.number().to_string();
-            match code.namespace() {
-                "os" => Some(t!("cli.error.os_code", code = number)),
-                "sqlite" => Some(t!("cli.error.sqlite_code", code = number)),
-                _ => None,
+            match code {
+                StorageCode::Os(_) => t!("cli.error.os_code", code = number),
+                StorageCode::Native(native) => {
+                    culprit_model::i18n::t(native.diagnostic_key(), &[("code", number.into())])
+                }
             }
         }),
         retry.map(|seconds| t!("cli.error.retry_after", delay = format::duration(f64::from(seconds) * 1_000.0))),
@@ -302,14 +303,11 @@ impl Out {
         let engine = server.as_ref().map(ResolvedServer::name).unwrap_or_else(|| engine_name(info, owner));
         let name = self.paint(BOLD, &info.name);
         println!("{}", t!("cli.connections.saved", name = name, engine = engine, display = &info.display));
-        match (&info.query_log, owner.spec().abilities().sessions) {
-            (Some(log), _) => println!("{}", t!("cli.connections.query_log", log = log, name = &info.name)),
-            (None, false) => println!(
-                "{} {}",
-                t!("cli.connections.no_query_log"),
-                t!("cli.connections.sqlite_history", name = &info.name)
-            ),
-            (None, true) => {}
+        if let Some(log) = &info.query_log {
+            println!("{}", t!("cli.connections.query_log", log = log, name = &info.name));
+        } else if let Some(key) = owner.spec().connection.display.external_history_hint {
+            let hint = culprit_model::i18n::t(key, &[("name", info.name.as_str().into())]);
+            println!("{} {hint}", t!("cli.connections.no_query_log"));
         }
         println!("{}", t!("cli.next", command = format!("culprit scan {}", info.name)));
     }
@@ -827,10 +825,9 @@ impl Out {
             return Ok(());
         }
         for (c, engines) in checks.iter().zip(admitted) {
-            // The MySQL provider serves MariaDB too, and every MySQL check runs on both.
             let engines: Vec<&str> = engines
                 .iter()
-                .map(|e| if e.id() == culprit_core::engine_ids::MYSQL { "MySQL/MariaDB" } else { e.label() })
+                .map(|engine| engine.spec().connection.display.check_family.unwrap_or_else(|| engine.label()))
                 .collect();
             println!("{}  {}", self.paint(BOLD, &format!("{:<16}", c.id.as_str())), c.title);
             println!("{}", self.paint(DIM, &format!("{:<18}{} · {}", "", engines.join(", "), c.description)));
@@ -971,15 +968,13 @@ fn markdown_report_with(report: &Report, findings: &[&Finding]) -> String {
     out
 }
 
-/// The engine as people know it: a MySQL connection whose last scan met MariaDB is MariaDB.
+/// Use the admitted owner's branding for the recorded server product when it distinguishes one.
 pub(super) fn engine_name(c: &ConnectionInfo, owner: ResolvedEngine) -> &'static str {
-    let recorded = c.last_report.as_ref().and_then(|r| r.product.as_deref());
-    owner
-        .spec()
-        .products()
-        .iter()
-        .find(|product| product.label == "MariaDB" && recorded.is_some_and(|name| name.contains(product.label)))
-        .map_or_else(|| owner.label(), |product| product.label)
+    let display = &owner.spec().connection.display;
+    display
+        .saved_product
+        .and_then(|label| label(c.last_report.as_ref()?.product.as_deref()?))
+        .unwrap_or_else(|| owner.label())
 }
 
 /// Database text in a Markdown table cell: pipes would split the row, and HTML would render where the report is pasted.

@@ -51,6 +51,7 @@ pub struct NativeStorageCode {
 struct StorageWire {
     namespace: &'static str,
     label: &'static str,
+    diagnostic_key: &'static str,
     classes: &'static [(IoFailure, &'static [i32])],
 }
 
@@ -87,6 +88,12 @@ impl StorageCode {
             Self::Os(number) => number,
             Self::Native(code) => code.number,
         }
+    }
+}
+
+impl NativeStorageCode {
+    pub fn diagnostic_key(self) -> &'static str {
+        NATIVE_STORAGE.diagnostic_key
     }
 }
 

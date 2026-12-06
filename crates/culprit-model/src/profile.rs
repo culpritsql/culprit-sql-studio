@@ -39,7 +39,21 @@ pub struct ConnectionAuthentication {
     pub entra_username_from_token: bool,
 }
 
+pub struct ConnectionDisplay {
+    /// Label shared by checks that apply to every supported product of this engine.
+    pub check_family: Option<&'static str>,
+    /// Recognize a separately branded product in an already recorded server description.
+    pub saved_product: Option<fn(&str) -> Option<&'static str>>,
+    /// Advice when statement history must come from an external log.
+    pub external_history_hint: Option<&'static str>,
+}
+
+impl ConnectionDisplay {
+    pub const STANDARD: Self = Self { check_family: None, saved_product: None, external_history_hint: None };
+}
+
 pub struct ConnectionProfile {
+    pub display: ConnectionDisplay,
     /// Additional names accepted when a person explicitly selects this engine.
     pub selection_aliases: &'static [&'static str],
     pub connection_options: &'static [(&'static str, &'static str)],

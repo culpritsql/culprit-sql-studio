@@ -55,6 +55,7 @@ static PROFILE: Profile = Profile {
 };
 
 static CONNECTION: ConnectionProfile = ConnectionProfile {
+    display: culprit_model::profile::ConnectionDisplay::STANDARD,
     selection_aliases: &[],
     connection_options: &[],
     default_database: "fixture",
