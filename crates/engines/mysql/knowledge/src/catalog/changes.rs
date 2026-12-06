@@ -1,10 +1,72 @@
 //! Dated native catalog changes observed in one selected database.
 
+use crate::reads::ScanRow;
 use culprit_model::{
     catalog::{CatalogChangeEvent, CatalogEventAction, CatalogEventKind},
     i18n::Message,
     message,
+    period::epoch,
 };
+
+pub const RECORDED_MAX_ROWS: usize = 300;
+
+/// Bind `(database, since_sql_timestamp)`.
+pub const RECORDED_TABLES_SQL: &str = "SELECT TABLE_SCHEMA AS s, TABLE_NAME AS n, TABLE_TYPE AS kind,
+            DATE_FORMAT(CREATE_TIME, '%Y-%m-%dT%H:%i:%sZ') AS at
+       FROM information_schema.TABLES
+      WHERE TABLE_SCHEMA = ? AND CREATE_TIME > ? ORDER BY CREATE_TIME DESC LIMIT 300";
+
+/// Bind `(database, since_sql_timestamp)`.
+pub const RECORDED_ROUTINES_SQL: &str = "SELECT ROUTINE_SCHEMA AS s, ROUTINE_NAME AS n, ROUTINE_TYPE AS kind,
+            DATE_FORMAT(CREATED, '%Y-%m-%dT%H:%i:%sZ') AS created,
+            DATE_FORMAT(LAST_ALTERED, '%Y-%m-%dT%H:%i:%sZ') AS altered
+       FROM information_schema.ROUTINES
+      WHERE ROUTINE_SCHEMA = ? AND LAST_ALTERED > ? ORDER BY LAST_ALTERED DESC LIMIT 300";
+
+/// Bind `(database, since_sql_timestamp)`.
+pub const RECORDED_TRIGGERS_SQL: &str = "SELECT TRIGGER_NAME AS n, EVENT_OBJECT_SCHEMA AS s, EVENT_OBJECT_TABLE AS t,
+            DATE_FORMAT(CREATED, '%Y-%m-%dT%H:%i:%sZ') AS at
+       FROM information_schema.TRIGGERS
+      WHERE TRIGGER_SCHEMA = ? AND CREATED > ? LIMIT 300";
+
+/// Bind `(since_sql_timestamp,)`.
+pub const RECORDED_SETTINGS_SQL: &str = "SELECT VARIABLE_NAME AS n, DATE_FORMAT(SET_TIME, '%Y-%m-%dT%H:%i:%sZ') AS at
+       FROM performance_schema.variables_info
+      WHERE VARIABLE_SOURCE IN ('DYNAMIC', 'PERSISTED') AND SET_TIME > ? LIMIT 300";
+
+pub fn decode_table_change(row: &impl ScanRow) -> Option<CatalogChange> {
+    let at = row.text("at")?;
+    let name = format!("{}.{}", row.string("s"), row.string("n"));
+    let kind = if row.string("kind").eq_ignore_ascii_case("VIEW") {
+        CatalogChangeKind::View
+    } else {
+        CatalogChangeKind::Table
+    };
+    Some(CatalogChange { kind, name, at })
+}
+
+pub fn decode_routine_change(row: &impl ScanRow) -> Option<CatalogChange> {
+    let name = format!("{}.{}", row.string("s"), row.string("n"));
+    let procedure = row.string("kind").eq_ignore_ascii_case("PROCEDURE");
+    let (created, altered) = (row.text("created"), row.text("altered"));
+    let new =
+        created.as_deref().and_then(epoch).zip(altered.as_deref().and_then(epoch)).is_some_and(|(c, a)| a - c < 2.0);
+    let at = altered.or(created)?;
+    Some(CatalogChange { kind: CatalogChangeKind::Routine { procedure, created: new }, name, at })
+}
+
+pub fn decode_trigger_change(row: &impl ScanRow) -> Option<CatalogChange> {
+    let at = row.text("at")?;
+    let table = format!("{}.{}", row.string("s"), row.string("t"));
+    let name = row.string("n");
+    Some(CatalogChange { kind: CatalogChangeKind::Trigger { table }, name, at })
+}
+
+pub fn decode_setting_change(row: &impl ScanRow) -> Option<CatalogChange> {
+    let at = row.text("at")?;
+    let name = row.string("n");
+    Some(CatalogChange { kind: CatalogChangeKind::Setting, name, at })
+}
 
 pub enum CatalogChangeKind {
     Table,
@@ -104,6 +166,14 @@ mod tests {
             "Trigger orders_audit on shop.orders was created"
         );
         assert_eq!(setting_title("max_connections").render(), "max_connections was set");
+    }
+
+    #[test]
+    fn recorded_change_queries_bind_timestamps_as_parameters() {
+        for sql in [RECORDED_TABLES_SQL, RECORDED_ROUTINES_SQL, RECORDED_TRIGGERS_SQL] {
+            assert_eq!(sql.matches('?').count(), 2, "{sql}");
+        }
+        assert_eq!(RECORDED_SETTINGS_SQL.matches('?').count(), 1);
     }
 
     #[test]

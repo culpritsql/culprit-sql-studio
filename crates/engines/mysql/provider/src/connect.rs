@@ -290,7 +290,8 @@ impl Connector {
             }
         }
         if let (Scope::Database, Some(db)) = (scope, &self.database) {
-            conn.query_drop(format!("USE `{}` {TAG}", db.replace('`', "``"))).await.map_err(map_error)?;
+            let quoted = self.owner.grammar().quote_strict(db);
+            conn.query_drop(format!("USE {quoted} {TAG}")).await.map_err(map_error)?;
         }
         Ok(conn)
     }
@@ -486,7 +487,7 @@ fn map_error_with_certificate_hint(error: mysql_async::Error, certificate_hint: 
                     Class::Permission,
                     Some(t!(
                         "provider.mysql.error.grant_hint",
-                        sql = "GRANT PROCESS ON *.* TO <user>; GRANT SELECT ON performance_schema.* TO <user>;"
+                        sql = culprit_mysql_knowledge::scan::signals::PERMISSION_GRANT_HINT
                     )),
                 ),
                 1049 => (ErrorCode::NotFound, Class::MissingObject, Some(t!("provider.mysql.error.database_hint"))),

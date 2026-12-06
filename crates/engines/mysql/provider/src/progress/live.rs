@@ -50,15 +50,10 @@ pub(super) async fn plan<R: QueryRead>(
     if flavor == Flavor::Mysql && !with_plan {
         return Ok(PlanEvidence::default());
     }
-    if flavor == Flavor::Mariadb
-        && !culprit_model::version_at_least(version.strip_prefix("5.5.5-").unwrap_or(version), [10, 9, 0])
-    {
+    if !culprit_mysql_knowledge::activity::live_plan_supported(flavor, version) {
         return Ok(PlanEvidence { note: Some(mariadb_no_analyze()), ..Default::default() });
     }
-    let sql = match flavor {
-        Flavor::Mysql => format!("EXPLAIN FORMAT=JSON FOR CONNECTION {session}"),
-        Flavor::Mariadb => format!("SHOW ANALYZE FORMAT=JSON FOR {session}"),
-    };
+    let sql = culprit_mysql_knowledge::activity::live_plan_sql(flavor, session);
     let record = match reader.explain(&sql).await {
         Ok(record) => record,
         Err(error) if optional(&error) => {

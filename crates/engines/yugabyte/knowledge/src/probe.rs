@@ -107,14 +107,10 @@ pub struct Probe {
 }
 
 impl Probe {
-    pub fn server(&self) -> ServerInfo {
+    pub fn server_with_product(&self, product: String) -> ServerInfo {
         ServerInfo {
             engine: culprit_yugabyte_portable::ID,
-            product: format!(
-                "YugabyteDB {} (YSQL PostgreSQL {})",
-                self.version,
-                format_args!("{}.{}", self.compatibility / 10000, self.compatibility % 10000)
-            ),
+            product,
             version: self.version.clone(),
             edition: None,
             cloud: None,

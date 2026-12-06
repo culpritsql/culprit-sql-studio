@@ -2,7 +2,15 @@
 use crate::read::{QueryRead, query_one};
 use culprit_model::{Result, t};
 
-pub use culprit_postgres_knowledge::probe::{Probe, StatementsAccess, ensure_postgres};
+pub use culprit_postgres_knowledge::probe::{Probe, StatementsAccess};
+
+pub fn ensure_postgres(build: &str) -> Result<()> {
+    if build.contains("-YB-") {
+        return Err(culprit_model::Error::invalid(t!("provider.postgres.error.yugabyte"))
+            .with_hint(t!("provider.postgres.error.yugabyte_hint")));
+    }
+    Ok(())
+}
 
 pub async fn probe(
     client: &mut impl QueryRead,
@@ -79,5 +87,13 @@ mod tests {
                 matches!(statement_access_failure(failure), StatementsAccess::Failed(message) if message == "native 55000 prerequisite")
             );
         }
+    }
+
+    #[test]
+    fn rejects_non_postgres_build_banner_in_connection_guard() {
+        let other = ensure_postgres("PostgreSQL 15.2-YB-2.20.1.0-b0 on x86_64-pc-linux-gnu").unwrap_err();
+        assert_eq!(other.code, culprit_model::ErrorCode::InvalidInput);
+        assert!(other.hint.as_deref().unwrap().contains("--engine yugabyte"));
+        assert!(ensure_postgres("PostgreSQL 16.4 on aarch64-unknown-linux-gnu").is_ok());
     }
 }

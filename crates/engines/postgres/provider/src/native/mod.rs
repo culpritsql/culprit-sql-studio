@@ -46,7 +46,7 @@ pub(crate) async fn one<R: QueryRead>(reader: &mut R, sql: &str) -> Result<Row> 
     }
     Ok(rows.remove(0))
 }
-#[cfg(test)]
+#[cfg(any(test, feature = "native-test-support"))]
 pub(crate) use culprit_postgres_knowledge::family::iso_micros as iso;
 
 pub(crate) mod readable_secondary_recovery;

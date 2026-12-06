@@ -1,5 +1,6 @@
 use super::*;
 use crate::{progress::test_support::*, read::test_support::Read};
+use culprit_model::time::canonical_time;
 
 async fn context() -> Context {
     Context::capture_live(&mut Read::with(without_performance_schema(BEFORE, "8.4.0")), &connector()).await.unwrap()

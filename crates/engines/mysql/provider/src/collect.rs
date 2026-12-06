@@ -14,11 +14,13 @@ use culprit_model::{
     snapshot::{Environment, SnapshotBase, SnapshotBaseFields},
 };
 use culprit_model::{WorkloadKind, snapshot_options::SnapshotOptions};
-use culprit_mysql_knowledge::scan::{MysqlAcquisition, statement_outcomes::StatementOutcomeRead};
+use culprit_mysql_knowledge::scan::{
+    MysqlAcquisition,
+    signals::{PS_GRANT, statement_permission_hint},
+    statement_outcomes::StatementOutcomeRead,
+};
 use culprit_protocol::{CollectionStop, SourceShutdown};
 use std::time::Instant;
-
-const PS_GRANT: &str = "GRANT SELECT ON performance_schema.* TO";
 
 /// Collect a full snapshot. Each collector that fails becomes a note; only an unreachable server is an error.
 pub async fn acquire(
@@ -289,8 +291,7 @@ fn statement_error(error: Error, performance_schema: bool, grant_target: &str) -
     if error.code != ErrorCode::PermissionDenied || matches!(error.detail, Some(ErrorDetail::CollectionStopped(_))) {
         return error;
     }
-    let grant = if performance_schema { PS_GRANT } else { "GRANT SELECT ON mysql.slow_log TO" };
-    error.with_hint(format!("{grant} {grant_target};"))
+    error.with_hint(statement_permission_hint(performance_schema, grant_target))
 }
 
 #[cfg(any(test, feature = "native-test-support"))]

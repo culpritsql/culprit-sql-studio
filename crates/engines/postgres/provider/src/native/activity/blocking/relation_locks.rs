@@ -1,4 +1,5 @@
 //! One bounded focused projection reuses the native activity owner and does not change baseline/Live lock SQL.
+mod sql;
 use super::*;
 use culprit_postgres_knowledge::{
     relation_locks::{PostgresLockBlocker, PostgresLockPoint},
@@ -32,7 +33,7 @@ pub(super) async fn read<R: QueryRead>(
     if visited.is_empty() {
         return Ok(false);
     }
-    let query = culprit_postgres_knowledge::relation_locks::focused_locks_query(frame, by_pid, visited)?;
+    let query = sql::focused_locks_query(frame, by_pid, visited)?;
     let rows = reader.query(&query, visited.len()).await?;
     let mut observed = BTreeSet::new();
     let mut limited = false;

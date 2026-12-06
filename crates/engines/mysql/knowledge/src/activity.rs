@@ -237,3 +237,180 @@ pub fn wait_instrument(event: &str) -> Option<(culprit_model::waits::WaitClass, 
 pub fn wait_category(event: &str) -> &'static str {
     wait_instrument(event).map_or("Other", |(_, category)| category)
 }
+
+pub fn consumers_query(stages: bool) -> &'static str {
+    if stages {
+        "SELECT NAME AS name, ENABLED AS enabled FROM performance_schema.setup_consumers WHERE NAME IN ('global_instrumentation','thread_instrumentation','events_statements_current','events_stages_current')"
+    } else {
+        "SELECT NAME AS name, ENABLED AS enabled FROM performance_schema.setup_consumers WHERE NAME IN ('global_instrumentation','thread_instrumentation','events_statements_current')"
+    }
+}
+
+pub struct ActivityConsumers {
+    pub statements: bool,
+    pub stages: Option<bool>,
+}
+
+pub fn decode_consumers(
+    rows: &[impl crate::reads::NativeEvidenceRow],
+    stages: bool,
+) -> culprit_model::Result<ActivityConsumers> {
+    let mut values = std::collections::BTreeMap::new();
+    for row in rows {
+        let name = crate::reads::row_text(row, "name")?;
+        let value = crate::reads::row_enabled(row, "enabled")?;
+        if !matches!(name.as_str(), "global_instrumentation" | "thread_instrumentation" | "events_statements_current")
+            && !(stages && name == "events_stages_current")
+            || values.insert(name, value).is_some()
+        {
+            return Err(crate::invalid());
+        }
+    }
+    let statements = ["global_instrumentation", "thread_instrumentation", "events_statements_current"]
+        .iter()
+        .all(|name| values.get(*name) == Some(&true));
+    Ok(ActivityConsumers { statements, stages: stages.then(|| values.get("events_stages_current").copied()).flatten() })
+}
+
+/// Interactive process-list query with optional Performance Schema thread/statement generation joins.
+pub fn live_query(flavor: crate::reads::Flavor, actions: bool) -> String {
+    let extra = match flavor {
+        crate::reads::Flavor::Mariadb => {
+            "p.TIME_MS AS ms, p.PROGRESS AS progress, p.STAGE AS stage, p.MAX_STAGE AS max_stage"
+        }
+        crate::reads::Flavor::Mysql => "NULL AS ms, NULL AS progress, NULL AS stage, NULL AS max_stage",
+    };
+    let generations = if actions { format!(", {GENERATION_COLUMNS}") } else { String::new() };
+    let joins = if actions {
+        "LEFT JOIN performance_schema.threads t ON t.PROCESSLIST_ID=p.ID
+         LEFT JOIN performance_schema.events_statements_current e ON e.THREAD_ID=t.THREAD_ID"
+    } else {
+        ""
+    };
+    format!(
+        "SELECT p.ID AS id, p.USER AS user_name, p.HOST AS host, p.DB AS db, p.COMMAND AS command, p.TIME AS seconds,
+             p.STATE AS state, p.INFO AS info, {extra},
+             TIMESTAMPDIFF(MICROSECOND,tx.trx_started,NOW(6))/1000 AS trx_ms{generations}
+             FROM information_schema.PROCESSLIST p
+             LEFT JOIN information_schema.INNODB_TRX tx ON tx.trx_mysql_thread_id=p.ID
+             {joins}
+             WHERE p.ID<>CONNECTION_ID() AND p.COMMAND NOT IN ('Daemon','Binlog Dump','Binlog Dump GTID')
+               AND p.USER<>'system user'"
+    )
+}
+
+/// MySQL KILL does not accept prepared-statement parameters; `id` is a validated nonzero session number.
+pub fn kill_statement(action: culprit_model::SessionAction, id: u64) -> String {
+    match action {
+        culprit_model::SessionAction::Cancel => format!("KILL QUERY {id}"),
+        culprit_model::SessionAction::Terminate => format!("KILL CONNECTION {id}"),
+    }
+}
+
+/// Bind `(sql_bytes_u64, session_id_u64, database_name)`.
+pub fn progress_session_query(flavor: crate::reads::Flavor) -> String {
+    let stage = match flavor {
+        crate::reads::Flavor::Mysql => "NULL AS stage,NULL AS max_stage,NULL AS progress",
+        crate::reads::Flavor::Mariadb => "STAGE AS stage,MAX_STAGE AS max_stage,PROGRESS AS progress",
+    };
+    format!(
+        "SELECT ID AS id,DB AS db,COMMAND AS command,STATE AS state,
+        CASE WHEN OCTET_LENGTH(INFO)<=? THEN INFO ELSE NULL END AS sql_text,
+        OCTET_LENGTH(INFO) AS sql_text_bytes,{stage},
+        DATE_FORMAT(UTC_TIMESTAMP(6), '%Y-%m-%dT%H:%i:%s.%fZ') AS observed_at
+        FROM information_schema.PROCESSLIST WHERE ID=? AND DB=? AND ID<>CONNECTION_ID()
+        AND COMMAND NOT IN ('Daemon','Binlog Dump','Binlog Dump GTID') AND USER<>'system user'
+        AND (INFO IS NULL OR (INFO NOT LIKE '%/* culprit */%' AND INFO NOT LIKE '%/* culprit:%')) LIMIT 2"
+    )
+}
+
+pub struct ProgressSessionPoint {
+    pub session: String,
+    pub at: String,
+    pub database: String,
+    pub command: String,
+    pub state: Option<String>,
+    pub sql: Option<String>,
+    pub stage: Option<(u64, u64, Option<f64>)>,
+}
+
+impl ProgressSessionPoint {
+    pub fn context(
+        &self,
+        context: culprit_protocol::NativeReadContext,
+    ) -> culprit_protocol::activity::SessionProgressContext {
+        culprit_protocol::activity::SessionProgressContext {
+            source: "information_schema.PROCESSLIST".into(),
+            context,
+            observed_at: self.at.clone(),
+            session: self.session.clone(),
+            database: self.database.clone(),
+        }
+    }
+}
+
+pub fn decode_progress_session(
+    row: &impl crate::reads::ScanRow,
+    session: u64,
+    own_connection_id: u64,
+    database_name: &str,
+    sql_bytes: usize,
+    tag: &str,
+) -> culprit_model::Result<Option<ProgressSessionPoint>> {
+    if row.unsigned("id")? != Some(session) || session == own_connection_id {
+        return Err(crate::invalid());
+    }
+    let Some(database) = row.native_text("db")?.filter(|database| database == database_name) else {
+        return Ok(None);
+    };
+    let command = crate::reads::row_text(row, "command")?;
+    if matches!(command.as_str(), "Daemon" | "Binlog Dump" | "Binlog Dump GTID") {
+        return Ok(None);
+    }
+    let sql = row.native_text("sql_text")?;
+    let source_bytes = row.unsigned("sql_text_bytes")?;
+    if sql.as_ref().is_some_and(|sql| sql.len() > sql_bytes || sql.contains(tag) || sql.contains("/* culprit:"))
+        || sql.as_ref().zip(source_bytes).is_some_and(|(sql, bytes)| sql.len() as u64 != bytes)
+    {
+        return Err(crate::invalid());
+    }
+    let index = row.unsigned("stage")?;
+    let total = row.unsigned("max_stage")?;
+    if !row.has_column("progress") {
+        return Err(crate::invalid());
+    }
+    let percent = row
+        .text("progress")
+        .map(|value| {
+            value
+                .parse::<f64>()
+                .ok()
+                .filter(|value| value.is_finite() && (0.0..=100.0).contains(value))
+                .ok_or_else(crate::invalid)
+        })
+        .transpose()?;
+    let stage = index
+        .zip(total)
+        .filter(|(index, total)| *index > 0 && index <= total)
+        .map(|(index, total)| (index, total, percent.map(|percent| percent / 100.0)));
+    Ok(Some(ProgressSessionPoint {
+        session: session.to_string(),
+        at: culprit_model::time::canonical_time(&crate::reads::row_text(row, "observed_at")?)?,
+        database,
+        command,
+        state: row.native_text("state")?.filter(|state| !state.is_empty()),
+        sql,
+        stage,
+    }))
+}
+
+pub fn live_plan_supported(flavor: crate::reads::Flavor, version: &str) -> bool {
+    flavor != crate::reads::Flavor::Mariadb || flavor.version_at_least(version, [10, 9, 0])
+}
+
+pub fn live_plan_sql(flavor: crate::reads::Flavor, session: u64) -> String {
+    match flavor {
+        crate::reads::Flavor::Mysql => format!("EXPLAIN FORMAT=JSON FOR CONNECTION {session}"),
+        crate::reads::Flavor::Mariadb => format!("SHOW ANALYZE FORMAT=JSON FOR {session}"),
+    }
+}

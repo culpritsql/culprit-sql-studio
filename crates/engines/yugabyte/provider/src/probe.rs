@@ -9,6 +9,15 @@ pub use culprit_yugabyte_knowledge::probe::Probe;
 #[cfg(feature = "native-test-support")]
 pub use culprit_yugabyte_knowledge::probe::timestamp;
 
+pub(crate) fn server(probe: &Probe) -> culprit_model::ServerInfo {
+    probe.server_with_product(format!(
+        "YugabyteDB {} (YSQL PostgreSQL {}.{})",
+        probe.version,
+        probe.compatibility / 10000,
+        probe.compatibility % 10000,
+    ))
+}
+
 pub(crate) async fn require_all_stats_from(reader: &mut impl culprit_pgwire_host::QueryRead) -> Result<()> {
     if crate::read::query_one(reader, &culprit_yugabyte_knowledge::probe::require_all_stats_sql())
         .await?

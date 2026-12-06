@@ -121,13 +121,7 @@ pub(crate) fn lock_waits(milliseconds: Option<f64>) -> Vec<WaitStat> {
 
 /// Culprit's own statements, plans, and the driver handshakes nobody can act on.
 fn ignored(sql: &str) -> bool {
-    let head = sql.trim_start().to_ascii_uppercase();
-    sql.contains(TAG)
-        || head.starts_with("EXPLAIN ")
-        || head.starts_with("ANALYZE FORMAT")
-        || head.starts_with("SHOW ")
-        || head.starts_with("SELECT @@")
-        || head.starts_with("SET ")
+    culprit_mysql_knowledge::workload::slow_log_ignored(sql, TAG)
 }
 
 /// Runs of one statement shape.

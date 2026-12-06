@@ -114,7 +114,7 @@ pub fn metadata_sql(catalogs: MetadataCatalogs) -> String {
 }
 
 pub fn decode_metadata(row: &impl NativeRow, host: &str, port: u16) -> Result<Metadata> {
-    crate::probe::ensure_postgres(&text(row, "build")?)?;
+    let _build = text(row, "build")?;
     let database = DatabaseIdentity::server(culprit_postgres_portable::ID, &text(row, "database")?, host, port, None);
     let statements = match (opt_text(row, "pgss_schema"), opt_text(row, "pgss_columns")) {
         (Some(schema), Some(columns)) => Some(StatementCatalog {

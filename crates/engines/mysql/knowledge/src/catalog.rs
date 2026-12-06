@@ -4,7 +4,10 @@ use culprit_model::{Counter, EngineOwners};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::{label, reads::Flavor};
+use crate::{
+    label,
+    reads::{Flavor, ScanRow},
+};
 
 mod changes;
 mod index_pages;
@@ -12,12 +15,135 @@ mod innodb_dictionary;
 mod innodb_filename;
 mod projection;
 mod retained;
-pub use changes::{CatalogChange, CatalogChangeKind};
+pub use changes::{
+    CatalogChange, CatalogChangeKind, RECORDED_MAX_ROWS, RECORDED_ROUTINES_SQL, RECORDED_SETTINGS_SQL,
+    RECORDED_TABLES_SQL, RECORDED_TRIGGERS_SQL, decode_routine_change, decode_setting_change, decode_table_change,
+    decode_trigger_change,
+};
 pub use index_pages::IndexPages;
 pub use innodb_dictionary::{InnoDbDictionary, InnoDbLeaf};
 pub use innodb_filename::innodb_schema_path;
 pub use projection::{apply_mixed_collations, delete_rule, index_key_part};
 pub use retained::RetainedCatalogRow;
+
+pub const TABLE_IO_SUMMARY_SQL: &str =
+    "SELECT OBJECT_NAME AS name, COUNT_INSERT AS inserts, COUNT_UPDATE AS updates, COUNT_DELETE AS deletes
+       FROM performance_schema.table_io_waits_summary_by_table WHERE OBJECT_SCHEMA = CAST(? AS BINARY)";
+
+pub const TABLE_FULL_SCAN_SQL: &str =
+    "SELECT OBJECT_NAME AS name, COUNT_READ AS read_rows FROM performance_schema.table_io_waits_summary_by_index_usage
+      WHERE OBJECT_SCHEMA = CAST(? AS BINARY) AND INDEX_NAME IS NULL";
+
+pub const INDEX_USAGE_SQL: &str = "SELECT i.OBJECT_NAME AS t, i.INDEX_NAME AS i, i.COUNT_FETCH AS read_count,
+            t.COUNT_INSERT + t.COUNT_UPDATE + t.COUNT_DELETE AS write_count
+       FROM performance_schema.table_io_waits_summary_by_index_usage i
+       LEFT JOIN performance_schema.table_io_waits_summary_by_table t
+         ON t.OBJECT_TYPE = i.OBJECT_TYPE AND t.OBJECT_SCHEMA = CAST(i.OBJECT_SCHEMA AS BINARY)
+        AND t.OBJECT_NAME = CAST(i.OBJECT_NAME AS BINARY)
+      WHERE i.OBJECT_SCHEMA = CAST(? AS BINARY) AND i.INDEX_NAME IS NOT NULL";
+
+pub const USERSTAT_TABLE_SQL: &str = "SELECT TABLE_NAME AS t, ROWS_CHANGED AS changed FROM information_schema.TABLE_STATISTICS WHERE TABLE_SCHEMA = CAST(? AS BINARY)";
+
+pub const USERSTAT_INDEX_SQL: &str = "SELECT TABLE_NAME AS t, INDEX_NAME AS i, ROWS_READ AS rows_read FROM information_schema.INDEX_STATISTICS WHERE TABLE_SCHEMA = CAST(? AS BINARY)";
+
+pub const WARNING_COUNT_SQL: &str = "SELECT @@warning_count AS warnings";
+pub const INNODB_PAGE_SIZE_SQL: &str = "SELECT @@innodb_page_size AS page";
+
+pub const UNTRACKED_STATEMENTS_SQL: &str = "SELECT COUNT_STAR AS calls, SUM_TIMER_WAIT / 1000000000 AS total_ms
+       FROM performance_schema.events_statements_summary_by_digest WHERE DIGEST IS NULL";
+
+pub const STATEMENT_STATUS_CONSUMERS_SQL: &str =
+    "SELECT NAME AS name, ENABLED AS enabled FROM performance_schema.setup_consumers
+      WHERE NAME IN ('statements_digest', 'events_statements_current', 'global_instrumentation')";
+
+pub fn innodb_leaves_query(limit: usize) -> String {
+    format!("{INNODB_LEAVES} LIMIT {limit}")
+}
+
+pub fn innodb_dictionary_limited_query(flavor: Flavor, version: &str, limit: usize) -> String {
+    format!("{} LIMIT {limit}", innodb_dictionary_query(flavor, version))
+}
+
+fn innodb_statistics_scope(key_count: usize) -> Option<String> {
+    if key_count == 0 {
+        return None;
+    }
+    let parameters = vec!["?"; key_count].join(", ");
+    Some(format!("database_name = CAST(? AS BINARY) AND CAST(table_name AS BINARY) IN ({parameters})"))
+}
+
+/// Bind `(schema, key_0, ..., key_{n-1})`.
+pub fn innodb_analyze_times_query(key_count: usize) -> Option<String> {
+    let scope = innodb_statistics_scope(key_count)?;
+    Some(format!(
+        "SELECT table_name AS name, DATE_FORMAT(last_update, '%Y-%m-%dT%H:%i:%sZ') AS analyzed
+                FROM mysql.innodb_table_stats WHERE {scope}"
+    ))
+}
+
+/// Bind `(schema, key_0, ..., key_{n-1})`.
+pub fn innodb_index_pages_query(key_count: usize) -> Option<String> {
+    let scope = innodb_statistics_scope(key_count)?;
+    Some(format!(
+        "SELECT table_name AS t, index_name AS i, stat_value AS pages FROM mysql.innodb_index_stats
+               WHERE {scope} AND stat_name = 'size'"
+    ))
+}
+
+pub fn replica_status_sql(flavor: Flavor) -> &'static str {
+    if flavor == Flavor::Mariadb { "SHOW ALL REPLICAS STATUS" } else { "SHOW REPLICA STATUS" }
+}
+
+pub fn legacy_replica_status_sql(flavor: Flavor) -> &'static str {
+    if flavor == Flavor::Mariadb { "SHOW ALL SLAVES STATUS" } else { "SHOW SLAVE STATUS" }
+}
+
+pub fn index_definition_sql(
+    db: &str,
+    table: &str,
+    name: &str,
+    columns: &[String],
+    primary: bool,
+    unique: bool,
+) -> String {
+    let quoted = |ident: &str| culprit_mysql_portable::PROFILE.grammar().quote_strict(ident);
+    if primary {
+        format!("ALTER TABLE {}.{} ADD PRIMARY KEY ({})", quoted(db), quoted(table), columns.join(", "))
+    } else {
+        format!(
+            "CREATE {}INDEX {} ON {}.{} ({})",
+            if unique { "UNIQUE " } else { "" },
+            quoted(name),
+            quoted(db),
+            quoted(table),
+            columns.join(", ")
+        )
+    }
+}
+
+pub fn decode_untracked_statement_settings(row: &impl ScanRow) -> Vec<culprit_model::catalog::Setting> {
+    let status = |name: &str, value: String| culprit_model::catalog::Setting {
+        name: name.into(),
+        value,
+        default_value: None,
+        scope: "status".into(),
+    };
+    vec![
+        status("performance_schema.untracked_statements", row.string("calls")),
+        status("performance_schema.untracked_ms", row.string("total_ms")),
+    ]
+}
+
+pub fn decode_consumer_status_settings(rows: &[impl ScanRow]) -> Vec<culprit_model::catalog::Setting> {
+    rows.iter()
+        .map(|row| culprit_model::catalog::Setting {
+            name: format!("performance_schema.consumer.{}", row.string("name")),
+            value: row.string("enabled"),
+            default_value: None,
+            scope: "status".into(),
+        })
+        .collect()
+}
 
 /// Resolve one configured database to its catalog spelling under the server's identifier rules.
 /// The scalar result refuses an ambiguous lookup before exact native joins use the selected identity.
