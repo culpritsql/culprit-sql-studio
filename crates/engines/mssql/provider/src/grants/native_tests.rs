@@ -101,16 +101,7 @@ async fn native_cache_grants_share_exact_rows_with_app_observations_and_preserve
     // Settle this original owner before inspecting a native error, result or accounting assertion.
     let workload_shutdown = workload_reader.close().await;
     let workload_metrics = workload_reader.source_metrics();
-    let summary = workload_metrics
-        .as_ref()
-        .map(|metrics| {
-            metrics.summary(
-                culprit_read::ClientReadMetrics::is_valid,
-                culprit_read::ClientReadMetrics::task_count,
-                culprit_read::ClientReadMetrics::restricted,
-            )
-        })
-        .transpose();
+    let summary = workload_metrics.as_ref().map(accounting::redacted_diagnostic).transpose();
     eprintln!(
         "{}",
         serde_json::json!({

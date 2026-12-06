@@ -120,3 +120,151 @@ pub const QUERY_HINTS: Source = Source {
     reads: crate::read_sources::query_store::QUERY_HINTS.reads,
     delivers: &[],
 };
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use culprit_model::{
+        ResetMarker,
+        plan::{DefinitionPayload, PayloadUnavailable},
+    };
+
+    fn sample_hint(hint: DefinitionPayload) -> NativeQueryHint {
+        NativeQueryHint {
+            hint_id: "7".into(),
+            query_id: "11".into(),
+            scope: QueryStoreScope::Local,
+            hint,
+            failures: "0".into(),
+            last_failure_reason: None,
+            native_source: Some(0),
+            native_source_name: Some("USER".into()),
+            reset: ResetMarker::Unknown,
+        }
+    }
+
+    fn sample_recommendation(script: DefinitionPayload) -> NativeTuningRecommendation {
+        NativeTuningRecommendation {
+            plan_scope: QueryStoreScope::Local,
+            name: "FLGP_1".into(),
+            kind: "FORCE_LAST_GOOD_PLAN".into(),
+            reason: Some("Regressed CPU".into()),
+            state: Some("Active".into()),
+            state_reason: None,
+            score: Some(50),
+            query_id: Some("11".into()),
+            regressed: TuningPlanStatistics {
+                plan_id: Some("100".into()),
+                executions: Some("10".into()),
+                aborted: Some("0".into()),
+                avg_cpu_us: Some(500.0),
+                stdev_cpu_us: Some(10.0),
+            },
+            recommended: TuningPlanStatistics {
+                plan_id: Some("99".into()),
+                executions: Some("10".into()),
+                aborted: Some("0".into()),
+                avg_cpu_us: Some(50.0),
+                stdev_cpu_us: Some(5.0),
+            },
+            script,
+            index: None,
+            valid_since_without_offset: None,
+            last_refresh_without_offset: None,
+            applied_without_offset: None,
+            valid_since_utc_estimate: None,
+            applied_utc_estimate: None,
+            last_execution_at: None,
+            is_executable: Some(true),
+            is_revertable: Some(true),
+        }
+    }
+
+    #[test]
+    fn redact_for_grammar_strips_literals_from_query_hints_and_keeps_unavailable_unchanged() {
+        let grammar = culprit_mssql_portable::PROFILE.grammar();
+        let canary = "secret_hint_literal_991";
+        let raw = format!("OPTION (OPTIMIZE FOR (@p = '{canary}'), MAXDOP 4)");
+        let mut hint = sample_hint(DefinitionPayload::from_redacted_text(raw));
+        hint.redact_for_grammar(grammar);
+        assert!(valid_tuning_query_hint(&hint));
+        let DefinitionPayload::Available { text, .. } = &hint.hint else {
+            panic!("expected redacted available hint payload");
+        };
+        assert!(!text.contains(canary));
+        assert!(text.contains("OPTIMIZE FOR"));
+
+        let mut unavailable = sample_hint(DefinitionPayload::Unavailable { reason: PayloadUnavailable::Oversized });
+        unavailable.redact_for_grammar(grammar);
+        assert_eq!(unavailable.hint, DefinitionPayload::Unavailable { reason: PayloadUnavailable::Oversized });
+    }
+
+    #[test]
+    fn redact_for_grammar_strips_literals_from_recommendations_and_keeps_unavailable_unchanged() {
+        let grammar = culprit_mssql_portable::PROFILE.grammar();
+        let canary = "secret_script_literal_774";
+        let raw = format!("CREATE NONCLUSTERED INDEX [ix_a] ON [dbo].[t]([c]) WHERE [tag] = '{canary}'");
+        let mut rec = sample_recommendation(DefinitionPayload::from_redacted_text(raw));
+        rec.redact_for_grammar(grammar);
+        assert!(valid_tuning_recommendation(&rec));
+        let DefinitionPayload::Available { text, .. } = &rec.script else {
+            panic!("expected redacted available script payload");
+        };
+        assert!(!text.contains(canary));
+        assert!(text.contains("CREATE NONCLUSTERED INDEX"));
+
+        let mut unavailable =
+            sample_recommendation(DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected });
+        unavailable.redact_for_grammar(grammar);
+        assert_eq!(unavailable.script, DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected });
+    }
+
+    #[test]
+    fn tuning_row_redact_for_grammar_delegates_to_hint_and_recommendation_and_leaves_option_and_forced_plan_intact() {
+        let grammar = culprit_mssql_portable::PROFILE.grammar();
+        let hint_canary = "row_hint_secret_123";
+        let mut hint_row = TuningRow::Hint(Box::new(sample_hint(DefinitionPayload::from_redacted_text(format!(
+            "OPTION (OPTIMIZE FOR (@x = '{hint_canary}'))"
+        )))));
+        hint_row.redact_for_grammar(grammar);
+        let TuningRow::Hint(hint) = hint_row else { unreachable!() };
+        let DefinitionPayload::Available { text, .. } = &hint.hint else { panic!("expected available hint") };
+        assert!(!text.contains(hint_canary));
+
+        let rec_canary = "row_rec_secret_456";
+        let mut rec_row =
+            TuningRow::Recommendation(Box::new(sample_recommendation(DefinitionPayload::from_redacted_text(format!(
+                "EXEC sp_query_store_force_plan @query_id = 1, @note = '{rec_canary}'"
+            )))));
+        rec_row.redact_for_grammar(grammar);
+        let TuningRow::Recommendation(rec) = rec_row else { unreachable!() };
+        let DefinitionPayload::Available { text, .. } = &rec.script else { panic!("expected available script") };
+        assert!(!text.contains(rec_canary));
+
+        let option = AutomaticTuningOption {
+            name: "FORCE_LAST_GOOD_PLAN".into(),
+            desired: "ON".into(),
+            actual: "ON".into(),
+            reason: None,
+        };
+        let mut option_row = TuningRow::Option(option.clone());
+        option_row.redact_for_grammar(grammar);
+        let TuningRow::Option(after_option) = option_row else { unreachable!() };
+        assert_eq!(after_option, option);
+
+        let forced = NativeForcedPlan {
+            plan_scope: QueryStoreScope::Local,
+            query_id: "11".into(),
+            plan_id: "99".into(),
+            failures: "2".into(),
+            last_failure_reason: Some("NO_PLAN".into()),
+            last_execution_at: None,
+            forcing: Some("MANUAL".into()),
+            reset: ResetMarker::Unknown,
+        };
+        let mut forced_row = TuningRow::ForcedPlan(Box::new(forced.clone()));
+        forced_row.redact_for_grammar(grammar);
+        let TuningRow::ForcedPlan(after_forced) = forced_row else { unreachable!() };
+        assert_eq!(*after_forced, forced);
+    }
+}
