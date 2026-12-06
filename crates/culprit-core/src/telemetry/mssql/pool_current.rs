@@ -1,10 +1,21 @@
 //! Current pool-native visibility and anchor membership. Neither a pool incarnation nor historical membership.
-use super::*;
+use super::{
+    CollectionDescription, MSSQL_POOL_CURRENT_SOURCE, MSSQL_POOL_OPERATIONAL_SOURCE, MssqlPoolCurrentAuthority,
+    MssqlPoolScopeQualification, Observation, Result, SharedResourceKind, SnapshotDataset,
+    mssql_pool_operational_candidate, pool_accepts_operational,
+};
 use crate::telemetry::MssqlDataset;
+use culprit_mssql::resources::pool::{is_mssql_pool_shared_target, requires_pool_wait_authority};
 mod native;
-pub use native::*;
+pub(crate) use native::pool_accepts_operational;
+pub use native::{MssqlPoolOperationalRead, mssql_pool_operational_candidate};
 
-pub use culprit_mssql::resources::pool::*;
+pub use culprit_mssql::resources::pool::{
+    MAX_MSSQL_POOL_MEMBERS, MAX_MSSQL_POOL_SCOPE_BYTES, MSSQL_POOL_CURRENT_SOURCE, MSSQL_POOL_OPERATIONAL_SOURCE,
+    MSSQL_POOL_OPERATIONAL_SOURCES, MssqlPoolCurrentAuthority, MssqlPoolCurrentPoint, MssqlPoolNativeAuthority,
+    MssqlPoolNativeLimitation, MssqlPoolNativeMember, MssqlPoolNativeScope, MssqlPoolScopeQualification,
+    operational_qualification, settings,
+};
 pub(crate) fn pool_authority_matches_snapshot(
     authority: &MssqlPoolCurrentAuthority,
     snapshot: &StateSnapshotDescription,
@@ -39,12 +50,7 @@ pub fn mssql_pool_current_authority(source: &CollectionDescription) -> Result<Op
         }
         return Ok(None);
     };
-    let expected_source =
-        if authority.native.is_some() { MSSQL_POOL_OPERATIONAL_SOURCE } else { MSSQL_POOL_CURRENT_SOURCE };
-    if source.source != expected_source
-        || source.partition != SourcePartition::Target
-        || source.continuity != SourceContinuity::Unverified
-        || source.target != CollectionTarget::Shared(authority.before.pool.clone())
+    if !authority.matches_original(&source.target, &source.source, &source.partition, &source.continuity)
         || !pool_authority_matches_snapshot(authority, snapshot)
     {
         return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
@@ -56,17 +62,13 @@ impl WaitCounterObservation {
         let authority = match mssql_pool_current_authority(source) {
             Ok(Some(authority)) => authority,
             Ok(None) => {
-                return !(matches!(&source.target, CollectionTarget::Shared(pool) if pool.engine == crate::engine_ids::MSSQL && pool.kind == SharedResourceKind::Pool)
-                    || source.target.engine() == crate::engine_ids::MSSQL
-                        && self.scope == crate::MeasurementScope::Pool);
+                return !(is_mssql_pool_shared_target(&source.target)
+                    || requires_pool_wait_authority(&source.target.engine(), self.scope));
             }
             Err(_) => return false,
         };
-        authority.before.scope_qualification() == MssqlPoolScopeQualification::Qualified
+        authority.accepts_wait_counter(&self.source, self.scope, &self.reset)
             && self.is_valid_for(crate::engine_ids::MSSQL)
-            && self.source == crate::source_id::WAITS
-            && self.scope == crate::MeasurementScope::Pool
-            && self.reset == crate::ResetMarker::Unknown
     }
 }
 
@@ -83,14 +85,6 @@ pub(in crate::telemetry) fn mssql_pool_current_rejects_operational(
             ..
         } if authority.native.is_some() && !pool_accepts_operational(authority, header, row)
     )
-}
-
-pub(in crate::telemetry) fn is_mssql_pool_shared_target(target: &CollectionTarget) -> bool {
-    matches!(target, CollectionTarget::Shared(pool) if pool.engine == crate::engine_ids::MSSQL && pool.kind == SharedResourceKind::Pool)
-}
-
-pub(in crate::telemetry) fn is_mssql_pool_engine(engine: crate::EngineId) -> bool {
-    engine == crate::engine_ids::MSSQL
 }
 
 #[cfg(test)]

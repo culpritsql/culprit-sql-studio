@@ -80,7 +80,10 @@ impl<'a> RetainedAccess<'a> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{
+        Contributions, DeliveryProblem, EngineId, PlanPolicy, PlanReadStep, Report, ReportInput, ReportPartsBuilder,
+        ResolvedEngine, Result, RetainedAccess, RetainedPlans, RetainedReportParts, Roster, Snapshot,
+    };
 
     #[test]
     fn retained_report_builder_consumes_bound_injected_query_store_cases() {

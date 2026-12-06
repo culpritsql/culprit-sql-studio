@@ -1,5 +1,8 @@
 //! Original native catalog/role points share the existing informational property report.
-use super::*;
+use super::{
+    DatabasePropertiesObservation, DatabasePropertyField, MssqlDatabaseReplicaRole, MssqlDatabaseReplicaRoleSource,
+    MssqlDatabaseReplicaRoleUnavailable, field, format, t,
+};
 
 pub(super) fn fields(point: &DatabasePropertiesObservation) -> Vec<DatabasePropertyField> {
     let role = point.local_replica_role.as_ref();

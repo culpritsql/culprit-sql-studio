@@ -1,5 +1,10 @@
 //! A focused capture selects its interpreter and admission policy together. The collector supplies immutable rows.
-use super::*;
+use super::{
+    ActivityRequestFocus, CollectionDescription, CollectionTarget, DIAGNOSTIC_CONTROLLER_VERSION, DeliveryProblem,
+    DiagnosticCaptureRef, DiagnosticCheckpoint, DiagnosticEvidenceRef, DiagnosticFocusUpdate,
+    DiagnosticInvestigationIntent, DiagnosticOriginalRow, Result, SourceObservation, TelemetryRecord,
+    analyze_diagnostic_blocking, analyze_diagnostic_current_request_work, invalid,
+};
 
 pub struct ReferencedObservation<'a, T> {
     pub reference: &'a DiagnosticEvidenceRef,

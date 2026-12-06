@@ -1,5 +1,10 @@
 //! Exact selected-object memory gauges, reused unchanged by SDK and both offline destinations.
-use super::*;
+use super::{
+    CaptureIdentity, CollectionDescription, CollectionStop, ExportedRecord, MSSQL_TABLE_MEMORY_SOURCE,
+    MssqlObjectIdentity, MssqlTableMemory, MssqlTableMemoryMetadata, NativeIdentity, Observation, ObservationBody,
+    SharedResourceIdentity, SharedResourceKind, SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition,
+    StateSnapshotDescription, StateSourceCoverage, TelemetryRecord,
+};
 use crate::telemetry::MssqlDataset;
 use culprit_model::{DatabaseIdentity, ErrorCode};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

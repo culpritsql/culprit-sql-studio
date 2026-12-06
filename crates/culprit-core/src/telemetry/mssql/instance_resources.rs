@@ -1,5 +1,8 @@
 //! Bind the native point to the actual SQL Server capture and sampled source envelope.
-use super::*;
+use super::{
+    CollectionDescription, CollectionStop, Error, Observation, ObservationBody, ObservationReadContext, Result,
+    SnapshotDataset,
+};
 pub use culprit_mssql::resources::instance::{
     INSTANCE_RESOURCES_SOURCE, InstanceResourceRead, MAX_INSTANCE_RESOURCE_GRANT_REQUESTS,
     MAX_INSTANCE_RESOURCE_PENDING_IOS, MAX_INSTANCE_RESOURCE_SCHEDULERS, MAX_INSTANCE_RESOURCE_WAITING_TASKS,
@@ -21,7 +24,7 @@ pub(crate) fn instance_resource_point_fits_source(
     }) && source.snapshot_read_context().is_ok_and(|context| point.matches_context(&context))
 }
 
-pub(crate) fn instance_resource_read(
+pub fn instance_resource_read(
     source: &CollectionDescription,
     observations: &[crate::Observation],
     read_complete: bool,

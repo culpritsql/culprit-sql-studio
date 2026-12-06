@@ -256,7 +256,11 @@ pub(super) fn invalid_source() -> Error {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{
+        Borrow, ConnectionSpec, EngineAccess, EngineId, Error, GrammarProfile, PlanPolicy, PlanView, Report,
+        ResolveResult, ResolvedConnection, ResolvedEngine, ResolvedReport, ResolvedServer, ResolvedSnapshot, Result,
+        Roster, Snapshot, admit_children, admit_claims, collect_claims, invalid_source, require_owner, t,
+    };
     use crate::{BaselinePurpose, BaselineReference, EngineRefusal, ReportEvidence, ScanReference};
 
     #[test]

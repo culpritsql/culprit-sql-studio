@@ -303,7 +303,21 @@ def final_knowledge_rules(root):
         yield owner, package, allowed, consumers
 
 
+def verify_direct_owner_dependencies(workspace, knowledge_rules):
+    allowed_consumers = {package: consumers for _, package, _, consumers in knowledge_rules}
+    for owner in workspace.packages:
+        if owner in SOURCES or owner.startswith("culprit-notify-"):
+            allowed_consumers[owner] = {"culprit-workspace"}
+    for consumer in workspace.packages:
+        for alias, declarations in workspace.dependencies(consumer).items():
+            for dependency in declarations:
+                owner = dependency.get("package", alias)
+                if owner in allowed_consumers and consumer not in allowed_consumers[owner]:
+                    raise RuntimeError(f"{consumer} directly depends on {owner} outside its composition boundary")
+
+
 def verify_final_manifest_graphs(workspace, roots, knowledge_rules):
+    verify_direct_owner_dependencies(workspace, knowledge_rules)
     for package in sorted(roots | {package for _, package, _, _ in knowledge_rules}):
         if package not in workspace.packages:
             raise RuntimeError(f"missing final package: {package}")
@@ -1049,7 +1063,7 @@ ENGINE_REFERENCE_CEILINGS = {
     "culprit-cli": 0,
     "culprit-mcp": 0,
 }
-CORE_HELPER_CALL_CEILING = 21
+CORE_HELPER_CALL_CEILING = 14
 SPEC_VARIANT_CEILING = 0
 PORTABLE_FIELD_CEILING = 0
 CLI_DIRECT_STORE_CEILING = 0
@@ -2652,8 +2666,8 @@ def cli_store_sites(root):
 
 
 # Include inline tests, integration fixtures under src, and include!-only files in the namespace contract.
-CORE_PUBLIC_GLOB_CEILING = 288
-CORE_PARENT_GLOB_CEILING = 1170
+CORE_PUBLIC_GLOB_CEILING = 0
+CORE_PARENT_GLOB_CEILING = 1169
 
 
 def core_namespace_ceilings(root):

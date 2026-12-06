@@ -1,5 +1,8 @@
 //! Table and write relationships are selected from catalog identity and numeric detector facts.
-use super::*;
+use super::{
+    BTreeMap, BTreeSet, Finding, FindingCause, FindingRole, QueryStat, Refine, Severity, finding_table, format, key,
+    leaf, merge, position_on, ran_once, signals, support, t,
+};
 use crate::RefinementDecision;
 use culprit_model::finding::{FindingBloat, FindingLogWrite};
 

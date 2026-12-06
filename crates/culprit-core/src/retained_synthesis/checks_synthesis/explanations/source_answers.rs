@@ -1,5 +1,12 @@
 //! Native answers select already verified context for an incident explanation.
-use super::*;
+use super::{
+    Arc, CollectionDescription, DeliveryProblem, DiagnosticEpisode, EvidenceCapture, Explanation, IncidentExplanations,
+    MssqlAnswer, MssqlPrerequisite, MysqlAnswer, MysqlPrerequisite, OriginalProjection, OutputGrantRetentionAnswer,
+    PostgresAnswer, Result, Roster, SnapshotCaptureHeader, SourceObservation, SourceReadAnswer,
+    SourceReadExecutionScope, SourceReadFocus, SourceReadPrerequisite, SourceReadStageState, SourceState,
+    TelemetryRecord, TransactionMetadataAnswer, TransactionMetadataWait, invalid, locate_error,
+    reopen_mysql_metadata_lock_answer, resolve,
+};
 use crate::evidence::NativeProjection;
 mod metadata_locks;
 mod mssql;
@@ -133,7 +140,15 @@ pub(in crate::retained_synthesis::checks_synthesis) fn matches_result(
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{
+        AnswerOriginals, CollectionDescription, DeliveryProblem, DiagnosticEpisode, Explanation, IncidentExplanations,
+        MssqlAnswer, MssqlPrerequisite, MysqlAnswer, MysqlPrerequisite, NativeProjection, OriginalProjection,
+        OutputGrantRetentionAnswer, PostgresAnswer, Result, Roster, SnapshotCaptureHeader, SourceObservation,
+        SourceReadAnswer, SourceReadExecutionScope, SourceReadFocus, SourceReadPrerequisite, SourceReadStageState,
+        SourceState, TelemetryRecord, TransactionMetadataAnswer, TransactionMetadataWait, explanations, invalid,
+        locate_error, matches_result, readable_secondary_recovery, reopen_mysql_metadata_lock_answer, resolve,
+        select_originals, selected,
+    };
 
     use crate::evidence::EvidenceCapture;
     use crate::evidence::ObjectRecoveryReader;

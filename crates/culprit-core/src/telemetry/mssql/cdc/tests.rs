@@ -1,4 +1,10 @@
-use super::*;
+use super::{
+    CaptureIdentity, CollectionDescription, CollectionTarget, ErrorCode, ExportedRecord, MSSQL_CDC_ERRORS_SOURCE,
+    MSSQL_CDC_SCANS_SOURCE, MSSQL_CDC_STATUS_SOURCE, MssqlCdcData, MssqlCdcError, MssqlCdcObservation,
+    MssqlCdcPermission, MssqlCdcStatus, Observation, ObservationBody, SnapshotDataset, SourceContinuity,
+    SourceObservation, SourcePartition, StateSnapshotDescription, StateSourceCoverage, TelemetryRecord,
+    native_read_context,
+};
 use crate::telemetry::MssqlDataset;
 fn point() -> MssqlCdcObservation {
     MssqlCdcObservation {

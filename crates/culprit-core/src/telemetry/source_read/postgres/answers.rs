@@ -1,4 +1,4 @@
-use super::*;
+use super::{NativeRecordIdentity, PostgresQuestion, SourceReadFocus, TransactionMetadataAnswer, source_read};
 
 native_answers!(PostgresAnswer, PostgresQuestion,
     TransactionMetadata(TransactionMetadataAnswer) => TransactionMetadata,

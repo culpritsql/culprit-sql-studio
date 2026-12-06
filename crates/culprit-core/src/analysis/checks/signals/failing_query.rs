@@ -1,6 +1,6 @@
 //! Bind native error classifications and advice to admitted application statements.
 
-use super::*;
+use super::{Category, CheckInfo, Finding, log_lock_waits, query_handle_of, t};
 use crate::analysis::evidence::{QueryMeasure, Requirement as Evidence};
 use culprit_check_kit::{
     Contributed, Scan,

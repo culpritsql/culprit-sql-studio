@@ -1,5 +1,18 @@
 //! Controlled native facts for the one canonical EOF/receipt reader; these are not live native qualification.
-use super::*;
+use super::{
+    ActivityBlockingStatus, ActivityCondition, ActivityPolicy, ActivityPopulation, ActivityRequestFocus,
+    ActivitySnapshotDescription, BlockingRequestState, CaptureIdentity, CaptureRevision, CollectionDescription,
+    CounterNature, CounterUnit, DiagnosticCaptureRef, DiagnosticEpisode, DiagnosticEvidenceRef, DiagnosticScope,
+    DiagnosticSignal, ExportedRecord, FocusedRequestBinding, FocusedRequestMembership, MeasurementValue,
+    MssqlReadableSecondaryRecoveryPoint, MssqlRecoveryEndpoint, MssqlRedoRequest, MssqlWorkCase, NativeCounterSample,
+    NativeCounterSet, NativeIdentity, NativeReadContext, NativeReplicationSample, Observation,
+    PostgresReadableSecondaryRecoveryPoint, PostgresRecoveryConflictKind, PostgresRecoveryEndpoint,
+    PostgresRecoveryProcess, PostgresRecoveryRelationEdge, ReadableSecondaryRecoveryAnswer, ReplicationCase,
+    ReplicationFact, ReplicationObservation, SnapshotCaptureHeader, SourceContinuity, SourceObservation,
+    SourcePartition, SourceReadExecutionScope, SourceReadFocus, SourceReadQuestion, StateSourceCoverage,
+    TelemetryRecord, TransactionMetadataWait, canonical_time, digest, mssql_current_work_evidence,
+    postgres_activity_epoch, postgres_recovery_source_read, replication_evidence, transaction_metadata_original,
+};
 use culprit_model::{EngineId, MeasurementScope, ResetMarker};
 use std::collections::BTreeMap;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

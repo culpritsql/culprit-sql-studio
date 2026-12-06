@@ -1,5 +1,5 @@
 mod cpu_originals;
-use super::*;
+use super::admit_explanation;
 
 pub(crate) fn explain(snapshot: &mut Snapshot) -> Option<Box<crate::InstanceResourceReport>> {
     let current = match crate::analysis::instance_resources::explain_snapshot(snapshot) {

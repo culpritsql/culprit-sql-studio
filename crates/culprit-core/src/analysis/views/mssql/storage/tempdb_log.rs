@@ -1,5 +1,5 @@
 //! Shared tempdb log points stay independent of data-file allocations, application SQL and transaction owners.
-use super::*;
+use super::{OperationalSpace, t};
 
 pub(super) fn free_bytes(space: &OperationalSpace) -> Option<String> {
     let total = space.total_bytes.as_deref()?.parse::<u64>().ok()?;

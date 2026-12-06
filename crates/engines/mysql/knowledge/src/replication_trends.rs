@@ -1,4 +1,5 @@
 //! Native replication gauges and their original measurement bindings.
+use culprit_model::native_counters::{CounterNature, CounterUnit, NativeCounterSet};
 use culprit_model::{EngineId, MeasurementScope, NativeIdentity, StateSourceCoverage, i18n::Message};
 use culprit_protocol::{CollectionTarget, DiagnosticEvidenceRef, NativeReadContext, NativeRecordIdentity};
 
@@ -278,6 +279,39 @@ pub trait ChannelMeasurements {
     fn scope(&self) -> MeasurementScope;
     fn property(&self, name: &str) -> Option<&str>;
     fn gauge(&self, key: &str, unit: ChannelUnit, native_fields: &[&str]) -> Option<u64>;
+}
+
+impl ChannelMeasurements for NativeCounterSet {
+    fn identity(&self) -> &NativeIdentity {
+        &self.identity
+    }
+
+    fn scope(&self) -> MeasurementScope {
+        self.scope
+    }
+
+    fn property(&self, name: &str) -> Option<&str> {
+        self.properties.get(name).map(String::as_str)
+    }
+
+    fn gauge(&self, key: &str, unit: ChannelUnit, native_fields: &[&str]) -> Option<u64> {
+        let unit = match unit {
+            ChannelUnit::Count => CounterUnit::Count,
+            ChannelUnit::Seconds => CounterUnit::Seconds,
+        };
+        self.counters
+            .iter()
+            .find(|value| {
+                value.key == key
+                    && value.native_object == CHANNEL_SOURCE
+                    && native_fields.contains(&value.native_name.as_str())
+                    && value.unit == unit
+                    && value.nature == CounterNature::Gauge
+                    && value.scope == self.scope
+            })?
+            .value
+            .integer()
+    }
 }
 
 pub fn channel_name(data: &impl ChannelMeasurements) -> Option<&str> {

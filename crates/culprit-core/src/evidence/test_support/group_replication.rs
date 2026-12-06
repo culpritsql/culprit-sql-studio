@@ -1,5 +1,10 @@
 //! One exact original group/member corpus drives SDK, stores and local consumers without a provider.
-use super::*;
+use super::{
+    CaptureIdentity, CollectionDescription, CollectionStop, CollectionTarget, ExportedRecord, MysqlGroupMember,
+    MysqlGroupReplicationMetadata, MysqlGroupReplicationPoint, MysqlGroupStatistics, NativeIdentity, Observation,
+    ObservationBody, SharedResourceIdentity, SharedResourceKind, SnapshotDataset, SourceContinuity, SourceObservation,
+    SourcePartition, StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, group_replication_context,
+};
 use crate::telemetry::MysqlDataset;
 use culprit_model::{ErrorCode, SourceState};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

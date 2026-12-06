@@ -39,13 +39,19 @@ class Workspace:
     def __init__(self, root: Path, overlay: Path | None = None):
         self.root = root
         self.overlay = overlay
-        self.workspace = self.load(Path("Cargo.toml"))["workspace"]["dependencies"]
+        workspace = self.load(Path("Cargo.toml"))["workspace"]
+        self.workspace = workspace["dependencies"]
         self.packages = {}
-        paths = set(root.glob("crates/**/Cargo.toml"))
-        if overlay:
-            paths.update(root / p.relative_to(overlay) for p in overlay.glob("crates/**/Cargo.toml"))
-        for path in sorted(paths):
-            rel = path.relative_to(root)
+        # Include composition roots outside crates/, including the desktop app.
+        patterns = {"crates/**/Cargo.toml"} | {
+            f"{member}/Cargo.toml" for member in workspace.get("members", ())
+        }
+        paths = {
+            path.relative_to(base)
+            for base in (root, overlay) if base is not None
+            for pattern in patterns for path in base.glob(pattern) if path.is_file()
+        }
+        for rel in sorted(paths):
             manifest = self.load(rel)
             self.packages[manifest["package"]["name"]] = manifest
     def load(self, path):

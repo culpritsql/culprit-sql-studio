@@ -1,4 +1,4 @@
-use super::*;
+use super::admit_explanation;
 
 pub(crate) fn explain(snapshot: &mut Snapshot) -> Option<Box<crate::TempdbMetadataMemoryReport>> {
     let read = crate::facts::mssql::tempdb_metadata_memory(snapshot)?;

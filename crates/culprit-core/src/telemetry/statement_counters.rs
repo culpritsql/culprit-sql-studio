@@ -1,5 +1,10 @@
 //! Cumulative statement totals are point observations, never fabricated native intervals.
-use super::*;
+use super::{
+    CollectionBudget, CollectionDescription, CollectionStop, DateTime, Deserialize, ErrorCode, MAX_STATEMENT_METRICS,
+    MeasurementValue, NativeQueryIdentity, NativeReadContext, Observation, ObservationBody, ObservationBounds,
+    PagedCaptureHeader, Result, RuntimeMetric, RuntimeMetricKey, RuntimeMetricUnit, Serialize, SharedResourceIdentity,
+    SharedResourceKind, SnapshotDataset, SourceObservation, SourcePartition, StateSourceCoverage, TS, valid_reset,
+};
 mod query_metrics;
 pub use query_metrics::StatementQueryMetrics;
 #[cfg(test)]

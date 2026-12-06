@@ -46,13 +46,13 @@ async fn capture(
 ) -> Result<()> {
     let started = Instant::now();
     let mut reader = measured(fixture, source_budget(), cancellation).await?;
-    reader.trace_result(&digest(sql().as_bytes()))?;
+    reader.trace_result(&digest(counter_query(CounterRead::Shared).as_bytes()))?;
     let scope = reader.scope().clone();
     let result = until_cancelled(cancellation, read(&mut reader, MAX_COUNTERS)).await;
     let settlement = settle(&mut reader).await;
     let raw_rows = reader.take_result();
     let mut receipt = settlement.receipt();
-    receipt["template_id"] = json!(digest(sql().as_bytes()));
+    receipt["template_id"] = json!(digest(counter_query(CounterRead::Shared).as_bytes()));
     receipt["tested_budget"] = json!(source_budget());
     receipt["source_scope"] = json!(scope);
     receipt["stage"] = json!(stage);
@@ -158,7 +158,7 @@ fn verify_input(read: &PerformanceRead, raw_rows: &[crate::value::Rec], metrics:
     assert!(exported[0].is_valid());
     let metrics = metrics.templates.as_slice();
     let [template] = metrics else { panic!("one measured production template") };
-    assert_eq!(template.template_id, digest(sql().as_bytes()));
+    assert_eq!(template.template_id, digest(counter_query(CounterRead::Shared).as_bytes()));
     assert_eq!(template.completed_tasks, 1);
     assert_eq!(template.failures, 0);
     assert_eq!(template.rows_decoded, read.native_rows.to_string());
@@ -216,7 +216,7 @@ async fn plan_control(
     if cancellation.is_cancelled() {
         return Err(CollectionStop::Cancelled.error());
     }
-    let sql = sql();
+    let sql = counter_query(CounterRead::Shared);
     let sent = crate::statement_origin::monitoring_batch(&sql);
     let mut actor = connect(
         &config(

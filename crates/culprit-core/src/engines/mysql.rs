@@ -1,6 +1,10 @@
 //! MySQL and MariaDB, told apart by the server's product where they differ.
 
-use super::*;
+use super::{
+    Dialect, EditorCatalogQueries, EngineAccess, ExistingIndexAdvice, ExistingIndexChange, IndexVisibility,
+    MissingWaitEvidence, NativeEngineSpec, OperationalDashboard, ProductDescriptor, Profile, ResolvedSnapshot,
+    ServerInfo, SettingChange, key, t,
+};
 use crate::model::Capability;
 use crate::retained_synthesis::collected_evidence::catalogs;
 

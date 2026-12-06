@@ -1,5 +1,5 @@
 //! Presentation uses the persisted answer; it never rebinds a query or infers a failed execution's cause.
-use super::*;
+use super::{QueryCompilationAnswer, QueryCompilationGap, QueryCompilationSelection, SourceState, format, t};
 
 pub(super) fn append(answer: &QueryCompilationAnswer, reasons: &mut Vec<String>) {
     reasons.push(match &answer.selection {

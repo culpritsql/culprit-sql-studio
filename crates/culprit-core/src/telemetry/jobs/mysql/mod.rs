@@ -1,10 +1,13 @@
 //! Bind the event owner's native read to the host's authenticated observations.
-use super::*;
-use culprit_mysql_knowledge::jobs::{self, ScheduledEventRecord};
+use super::{
+    CollectionBudget, CollectionDescription, NativeReadContext, Result, SnapshotDataset, SourceContinuity,
+    SourceObservation, StateSnapshotDescription, invalid,
+};
+use culprit_mysql_knowledge::jobs::{self, EventAcquisition, ScheduledEventRecord};
 
 pub use jobs::{
-    EventAcquisition, MysqlEventCatalogLayout, MysqlEventSchedulerSetting, MysqlEventStatus, MysqlEventType,
-    MysqlEventsMetadata, MysqlScheduledEvent, SOURCE as MYSQL_SCHEDULED_EVENTS_SOURCE,
+    MysqlEventCatalogLayout, MysqlEventSchedulerSetting, MysqlEventStatus, MysqlEventType, MysqlEventsMetadata,
+    MysqlScheduledEvent, SOURCE as MYSQL_SCHEDULED_EVENTS_SOURCE,
 };
 pub type MysqlEventsSnapshot = jobs::MysqlEventsSnapshot<crate::Observation>;
 pub const MAX_MYSQL_SCHEDULED_EVENTS: usize = jobs::MAX_EVENTS as usize;
@@ -90,7 +93,7 @@ pub fn bind_event_acquisition(read: EventAcquisition) -> MysqlEventsSnapshot {
         .into_iter()
         .map(|sample| {
             crate::Observation::engine_sample(
-                sample.source,
+                sample.source.as_str(),
                 sample.key,
                 crate::facts::EngineFact::Mysql(crate::facts::MysqlFact::MysqlScheduledEvent(Box::new(sample.row))),
             )

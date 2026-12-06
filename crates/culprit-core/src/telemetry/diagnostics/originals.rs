@@ -1,14 +1,29 @@
 //! Original source signals reuse the incident journal without inventing an Activity participant or event lifetime.
-use super::*;
+use super::{
+    ActivityKey, ActivityPopulation, CollectionDescription, CollectionTarget, CounterIncidentInterval,
+    DIAGNOSTICS_SOURCE, Deserialize, DiagnosticAnalysisIssue, DiagnosticAnalysisStatus, DiagnosticEpisode,
+    DiagnosticLifecycle, DiagnosticReport, DiagnosticRevision, DiagnosticScope, DiagnosticSignal,
+    NativeActivityIdentity, NativeIdentity, NativeRecordIdentity, Observation, ObservationBody, ObservationBounds,
+    ProviderIncident, ProviderIncidentSource, ReplicationPressureTrigger, Result, Serialize, SharedResourceKind,
+    SnapshotDataset, SourcePartition, SourceState, TS, TelemetryCollection, TelemetryRange, TelemetryRecord,
+    diagnostic_baseline_can_resolve, diagnostic_original_input_qualification, digest, digest_value, invalid,
+    owns_database_events, protocol, t,
+};
 use culprit_mssql::query_store::failure::QueryHistoryFailure;
 mod classifier;
 pub(in crate::telemetry) use classifier::OriginalCaptureClassifier;
 pub use culprit_clickhouse_knowledge::health::original::ClickHouseOriginalCondition;
 mod mssql;
 mod provider;
-pub use provider::*;
+pub(in crate::telemetry) use provider::PostgresCleanupRoster;
+pub use provider::{
+    MysqlPurgedGtids, OriginalIncidentDetail, OriginalObservationVerdict, PostgresCleanupPin, ProviderIncident,
+    ProviderIncidentSource, ReplicationIncident, mysql_purged_gtids_from_observation,
+};
 mod qualification;
-pub use qualification::*;
+pub use qualification::{
+    DiagnosticInputIneligibility, DiagnosticInputQualification, diagnostic_original_input_qualification,
+};
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
@@ -293,7 +308,19 @@ fn known_generation(identity: &NativeActivityIdentity) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{
+        ActivityKey, ActivityPopulation, ClickHouseOriginalCondition, CollectionDescription, CollectionTarget,
+        CounterIncidentInterval, DIAGNOSTICS_SOURCE, Deserialize, DiagnosticAnalysisIssue, DiagnosticAnalysisStatus,
+        DiagnosticEpisode, DiagnosticLifecycle, DiagnosticOriginalCondition, DiagnosticPopulation, DiagnosticReport,
+        DiagnosticRevision, DiagnosticScope, DiagnosticSignal, DiagnosticSourceKind, NativeActivityIdentity,
+        NativeIdentity, NativeRecordIdentity, Observation, ObservationBody, ObservationBounds,
+        OriginalCaptureClassifier, ProviderIncident, ProviderIncidentSource, QueryHistoryFailure,
+        ReplicationPressureTrigger, Result, Serialize, SharedResourceKind, SnapshotDataset, SourcePartition,
+        SourceState, TS, TelemetryCollection, TelemetryRange, TelemetryRecord, classifier,
+        diagnostic_baseline_can_resolve, diagnostic_original_input_qualification, diagnostic_original_observed_until,
+        diagnostic_original_source_kind, diagnostics, digest, digest_value, invalid, known_generation, mssql,
+        original_revision, owns_database_events, protocol, provider, qualification, t,
+    };
     use crate::evidence::test_support::{DiagnosticOriginalCase, diagnostic_original_evidence};
 
     #[test]

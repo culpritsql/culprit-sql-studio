@@ -1,4 +1,8 @@
-use super::*;
+use super::{
+    CollectionDescription, HYPERSCALE_LOG_COMPONENTS_SOURCE, HyperscaleLogComponent, NativeIdentity, Observation,
+    ObservationBody, SharedResourceIdentity, SharedResourceKind, SnapshotDataset, SourceContinuity, SourceObservation,
+    SourcePartition, StateSnapshotDescription, StateSourceCoverage, TelemetryRecord,
+};
 use crate::telemetry::MssqlDataset;
 /// Controlled native component reports; these fixtures are not native execution/cost qualification.
 pub fn hyperscale_log_component_evidence_cases() -> Vec<(CollectionDescription, Vec<TelemetryRecord>)> {

@@ -1,5 +1,9 @@
 //! One synthetic native context for the two independent database log-capture corpora.
-use super::*;
+use super::{
+    CdcCase, ChangeFeedCase, CollectionDescription, MssqlChangeCaptureFamily, NativeIdentity, NativeReadContext,
+    ObservationBody, SharedResourceIdentity, SharedResourceKind, SourceObservation, SourcePartition, TelemetryRecord,
+    cdc_evidence, change_feed_evidence,
+};
 use culprit_model::DatabaseIdentity;
 pub(super) fn context(writable: bool) -> NativeReadContext {
     NativeReadContext {

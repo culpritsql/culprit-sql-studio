@@ -1,8 +1,15 @@
 //! Client-observed collection work. Native CPU and I/O costs remain separate database measurements.
-use super::*;
+use super::{
+    CollectionDescription, CollectionStop, DefinitionPayload, DeliveryProblem, Deserialize, NativeSessionReadSummary,
+    NativeSessionReadWork, PayloadUnavailable, ReadConnectionWork, Result, Serialize, TS, valid_digest,
+};
 mod mssql;
 mod pre_dispatch;
-pub use mssql::*;
+pub use mssql::{
+    MssqlQualificationReadWork, MssqlSessionReadInterval, MssqlSessionReadPoint, MssqlSessionReadWork,
+    NativeReadOwnerBinding, NativeReadSettlement, NativeReadWorkIssue, NativeReadWorkState,
+    NativeSessionIntervalSummary, NativeSessionReadSummary, NativeSessionReadWork, ReadPhaseAccounting,
+};
 pub const MAX_READ_TEMPLATES: usize = 32;
 pub const MAX_READ_TEMPLATE_TEXT_BYTES: usize = 8 * 1024;
 pub const MAX_READ_TEMPLATE_PREVIEW_BYTES: usize = 64 * 1024;

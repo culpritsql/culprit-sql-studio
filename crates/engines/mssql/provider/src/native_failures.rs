@@ -13,7 +13,7 @@ use crate::{
 use culprit_core::coverage::CoverageExt as _;
 use culprit_core::read_adapter::{FrozenObservation, FrozenSource, ObservationReader};
 use culprit_core::{
-    Coverage, Error, ErrorCode, NativeLogLimits, Result, SnapshotDraft as Snapshot, t,
+    Coverage, Error, ErrorCode, NativeLogLimits, Result, t,
     telemetry::{
         CollectionBudget, CollectionDescription, CollectionRequest, CollectionSelection, CollectionStop,
         CollectionSubject, CollectionTarget, MSSQL_DATABASE_EVENTS_SOURCE, MSSQL_SYSTEM_HEALTH_EVENTS_SOURCE,
@@ -605,12 +605,14 @@ WHERE s.name=@P1 AND c.event_session_id=@P2 AND {generation_matches}
     })
 }
 
-pub(crate) async fn collect(pool: Arc<Pool>, host: &str, port: u16, snapshot: &mut Snapshot) {
+pub(crate) async fn collect(
+    pool: Arc<Pool>,
+    host: &str,
+    port: u16,
+) -> (Option<culprit_core::telemetry::MssqlExtendedEventsSnapshot>, Coverage) {
     let budget = bounded_budget(&CollectionBudget::default());
     let mut io = ReadSession::new(pool, budget);
-    let (captured, coverage) = collect_from(&mut io, host, port).await;
-    culprit_core::facts::mssql::set_extended_events(snapshot, captured);
-    coverage.append_to(snapshot);
+    collect_from(&mut io, host, port).await
 }
 
 pub(crate) async fn collect_from<R: NativeRead>(

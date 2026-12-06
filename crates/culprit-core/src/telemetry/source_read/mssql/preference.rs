@@ -1,6 +1,6 @@
 //! One live acquisition can retain an identical input context for two independent interpretations.
 //! Canonical question order remains a storage rule, never an excuse to reacquire transient native evidence.
-use super::*;
+use super::{MssqlAnswer, MssqlPrerequisite};
 use crate::telemetry::MssqlQuestion;
 
 impl DiagnosticEpisode {

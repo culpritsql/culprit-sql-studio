@@ -1,10 +1,13 @@
-use super::*;
+use super::{
+    CollectionDescription, DiagnosticEpisode, DiagnosticEvidenceRef, DiagnosticSignal, ExportedRecord, Result,
+    SourceReadFocus, SourceReadOriginals, SourceReadPrerequisite, SourceReadQuestion,
+};
 pub use culprit_postgres_knowledge::source_question::PostgresQuestion;
 
 mod transaction_metadata;
 mod transaction_metadata_continuation;
 
-pub use transaction_metadata::*;
+pub use transaction_metadata::TransactionMetadataAnswer;
 pub use transaction_metadata_continuation::TransactionMetadataContinuation;
 
 mod answers;

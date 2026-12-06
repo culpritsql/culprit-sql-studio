@@ -1,4 +1,4 @@
-use super::*;
+use super::{SessionMemoryContext, SessionMemoryObservation, SessionMemorySnapshot};
 
 const SOURCE: &str = crate::source_id::SESSION_MEMORY;
 const INSTANCE_UUID: &str = "b4571c74-3001-4000-8000-000000000001";

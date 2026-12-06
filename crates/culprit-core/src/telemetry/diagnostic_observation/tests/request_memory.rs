@@ -1,4 +1,15 @@
-use super::*;
+use super::{
+    ActivityBlockingStatus, ActivityObservation, ActivityRequestFocus, ActivityRequestMemoryFocusResult,
+    ActivityWaitClass, CaptureIdentity, CaptureRevision, CollectionDescription, DiagnosticAnalysisIssue,
+    DiagnosticAnalysisStatus, DiagnosticCaptureRef, DiagnosticCheckpoint, DiagnosticEpisode, DiagnosticEvidenceRef,
+    DiagnosticFocus, DiagnosticFocusPlan, DiagnosticLifecycle, DiagnosticMemoryRow, DiagnosticObservationUpdate,
+    DiagnosticReport, DiagnosticSignal, ExecutionGrantObservation, ExecutionGrantQueue, ExecutionGrantState,
+    ExportedRecord, FocusSourceState, GrantStatementRelationship, MAX_DIAGNOSTIC_INPUTS, MeasurementScope,
+    MssqlDiagnosticFocus, NativeIdentity, Observation, RequestGrantAssociation, RequestMemoryMembership,
+    SharedResourceIdentity, SharedResourceKind, SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition,
+    StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, actor, analyze_diagnostic_memory, digest, frame,
+    observe,
+};
 use crate::telemetry::MssqlDataset;
 
 fn memory_actor() -> ActivityObservation {

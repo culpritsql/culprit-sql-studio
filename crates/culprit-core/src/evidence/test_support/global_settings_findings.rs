@@ -1,5 +1,10 @@
 //! Controlled original SHOW/global settings facts; canonical readers still supply all original proof.
-use super::*;
+use super::{
+    CollectionDescription, CollectionTarget, MARIADB_SERVER_UID_NAMESPACE, NativeIdentity, NativeReadContext,
+    NativeSettingsContext, NativeSettingsFormat, SettingNature, SettingObservation, SharedResourceIdentity,
+    SharedResourceKind, SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition,
+    StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, digest,
+};
 use culprit_model::{DatabaseIdentity, MeasurementScope};
 use culprit_mysql_knowledge::settings::GlobalVariableReading;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

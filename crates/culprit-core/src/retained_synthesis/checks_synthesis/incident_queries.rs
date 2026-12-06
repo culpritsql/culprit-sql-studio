@@ -1,6 +1,10 @@
 //! One saved incident has one shared detail budget across affected, causal and candidate query roles.
 //! Omitting presentation detail never changes the original capture, native evidence or established role.
-use super::*;
+use super::{
+    ActivityWaitOwner, DefinitionPayload, DerivedCausalRole, DerivedCausalRoleKind, DerivedIncidentQuery,
+    DerivedQueryIdentity, DiagnosticEvidenceRef, LocalizedText, MAX_DERIVED_QUERIES, PayloadUnavailable, Result,
+    incidents, invalid,
+};
 use crate::format;
 use crate::t;
 use culprit_model::locate_error;
@@ -65,7 +69,11 @@ fn identity_key(query: &DerivedIncidentQuery) -> Result<Vec<u8>> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{
+        ActivityWaitOwner, DefinitionPayload, DerivedCausalRole, DerivedCausalRoleKind, DerivedIncidentQuery,
+        DerivedQueryIdentity, DiagnosticEvidenceRef, LocalizedText, MAX_DERIVED_QUERIES, PayloadUnavailable, Result,
+        format, identity_key, incidents, invalid, limit_details, locate_error, order_by_identity, t,
+    };
 
     fn query(id: usize, cause: bool) -> DerivedIncidentQuery {
         let (_, output) = crate::evidence::test_support::derived_diagnosis_output(false, false);

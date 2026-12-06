@@ -1,4 +1,11 @@
-use super::*;
+use super::{
+    CollectionDescription, MappedPageTarget, MssqlPageTaskHolderPoint, MssqlPageTaskWait, NativeReadContext,
+    PageTaskHolderObservation, PageWaitAddress, PageWaitObservation, PageWaitRelation, PageWaitRequestState,
+    PageWaitResolution, PageWriterTargetState, Result, same_sql_server_page,
+};
+use crate::WaitResourceKind;
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -56,7 +63,7 @@ impl PageTaskHolderFocus {
     ) -> bool {
         self.is_valid()
             && &self.page == reference
-            && row.fits_source_scope(source)
+            && crate::telemetry::page_wait_fits_source(row, source)
             && source.target == self.participant.target
             && source.partition == self.participant.partition
             && match &source.observation {

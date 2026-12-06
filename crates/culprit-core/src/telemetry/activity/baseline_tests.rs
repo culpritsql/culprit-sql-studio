@@ -1,4 +1,7 @@
-use super::*;
+use super::{
+    ActivityEvidence, ActivityPolicy, ActivityPopulation, ActivitySnapshotDescription, CollectionStop, ErrorCode,
+    NativeIdentity, StateSourceCoverage,
+};
 
 fn description(records: u32, complete: bool) -> ActivitySnapshotDescription {
     ActivitySnapshotDescription {

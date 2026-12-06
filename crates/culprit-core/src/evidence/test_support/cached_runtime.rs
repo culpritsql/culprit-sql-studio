@@ -1,5 +1,10 @@
 //! Completed native statement work retains the exact cache identity and optional spill-page distribution.
-use super::*;
+use super::{
+    BTreeMap, CachedCounterDistribution, CachedRuntimeMetric, CachedStatementContext, CachedStatementIdentity,
+    CachedStatementRuntime, CollectionDescription, Observation, ObservationBody, SnapshotDataset, SourceContinuity,
+    SourceObservation, SourcePartition, StateSnapshotDescription, StateSourceCoverage, StatementOrigin,
+    TelemetryRecord, fixture,
+};
 use crate::telemetry::MssqlDataset;
 
 pub fn cached_runtime_evidence_cases() -> Vec<(CollectionDescription, Vec<TelemetryRecord>)> {

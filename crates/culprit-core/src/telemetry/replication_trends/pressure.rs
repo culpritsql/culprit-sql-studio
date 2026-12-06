@@ -1,5 +1,9 @@
 //! The immutable opening measurements stay with an episode until the same native subject returns to baseline.
-use super::*;
+use super::{
+    CollectionDescription, Deserialize, DiagnosticEvidenceRef, NativeIdentity, NativeRecordIdentity,
+    ProviderIncidentSource, ReplicationGauge, ReplicationGaugeSample, Serialize, TS, TelemetryRecord, exact_counter,
+    replication_scope_complete, replication_trend_context,
+};
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]

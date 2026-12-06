@@ -1,4 +1,4 @@
-use super::*;
+use super::{MemoryFailureSnapshot, SourceOutcome, explain};
 use crate::telemetry::MemoryFailureJsonDocument;
 use crate::{SourceState, telemetry::MssqlOutOfMemoryObservation};
 use culprit_model::MeasurementScope;

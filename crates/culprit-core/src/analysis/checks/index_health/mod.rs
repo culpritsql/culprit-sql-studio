@@ -13,9 +13,17 @@ mod over_indexed;
 mod overlapping_index;
 mod scan_heavy;
 
-pub use over_indexed::*;
-pub use overlapping_index::*;
-pub use scan_heavy::*;
+pub use over_indexed::over_indexed_info;
+pub(crate) use over_indexed::{
+    MANY_INDEXES, MANY_WRITES_A_DAY, OverIndexedCheck, index_writes_in, over_indexed_declaration,
+};
+pub use overlapping_index::overlapping_index_info;
+pub(crate) use overlapping_index::{
+    OverlappingIndexCheck, overlapping_index_declaration, overlapping_index_finding_id, overlapping_pairs_in,
+};
+pub(crate) use scan_heavy::bind;
+pub use scan_heavy::scan_heavy_info;
+pub(crate) use scan_heavy::{ScanHeavyCheck, full_scans_measured};
 
 /// The checks this area registers (`crate::all()` runs every area's), in the order their findings tie.
 pub(crate) const CHECKS: &[super::BuiltinCheck] = &[&OverlappingIndexCheck, &OverIndexedCheck, &ScanHeavyCheck];

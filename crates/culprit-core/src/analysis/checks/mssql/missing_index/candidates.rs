@@ -1,7 +1,7 @@
 //! Missing-index candidate merging, existing index overlap/widening analysis, table size/history checks, and INCLUDE
 //! trimming shared by the `missing-index` check and the index advisor.
 
-use super::*;
+use super::{EngineId, MissingIndex, QueryStat, check_query_plan, permits_table_index_advice_in};
 
 pub use culprit_mssql::optimizer_requests::Candidate;
 

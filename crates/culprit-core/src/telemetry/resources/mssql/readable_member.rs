@@ -1,5 +1,5 @@
 //! Bind the owner-declared history to the live or saved collection envelope.
-use super::*;
+use super::SourceObservation;
 pub use culprit_mssql::resources::readable_history::{
     MSSQL_READABLE_RESOURCE_HISTORY_SOURCE, MssqlReadableResourceHistory, MssqlReadableResourceLimitation,
 };

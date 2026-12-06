@@ -1,14 +1,11 @@
-use super::*;
+use super::{CollectionDescription, MssqlChangeCaptureFamily, SourceContinuity, valid_change_capture_header};
 pub use culprit_mssql::operations::change_feed::{
     MAX_MSSQL_CHANGE_FEED_ERROR_ROWS, MAX_MSSQL_CHANGE_FEED_SCAN_ROWS, MSSQL_CHANGE_FEED_ERRORS_SOURCE,
     MSSQL_CHANGE_FEED_SCANS_SOURCE, MSSQL_CHANGE_FEED_STATUS_SOURCE, MssqlChangeFeedAvailability, MssqlChangeFeedData,
     MssqlChangeFeedError, MssqlChangeFeedObservation, MssqlChangeFeedScanSession,
 };
 
-pub(crate) fn change_feed_point_fits_source(
-    point: &MssqlChangeFeedObservation,
-    source: &CollectionDescription,
-) -> bool {
+pub fn change_feed_point_fits_source(point: &MssqlChangeFeedObservation, source: &CollectionDescription) -> bool {
     source.continuity == SourceContinuity::Unverified
         && source.observation.snapshot().is_some_and(|header| {
             valid_change_capture_header(MssqlChangeCaptureFamily::ChangeFeed, header)

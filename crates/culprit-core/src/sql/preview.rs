@@ -133,7 +133,10 @@ pub fn table_preview_sql_for_grammar(grammar: &GrammarProfile, options: &TablePr
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{
+        ColumnSort, Deserialize, Error, GrammarProfile, PreviewLimit, Result, ResultSet, Serialize, SortDirection, TS,
+        TablePreviewOptions, filter_error, predicate, readings_for_grammar, t, table_preview_sql_for_grammar,
+    };
 
     fn options(filter: &str) -> TablePreviewOptions {
         TablePreviewOptions {

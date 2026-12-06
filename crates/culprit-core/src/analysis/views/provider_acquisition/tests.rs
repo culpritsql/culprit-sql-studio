@@ -1,4 +1,7 @@
-use super::*;
+use super::{
+    ProviderAcquisitionReport, ProviderAcquisitionSummary, ProviderReadDisposition, RecordedProviderAcquisition,
+    SourceAdmissionRoute, explain, explain_snapshot, t,
+};
 use crate::{ProviderReadKind, ProviderReadObservation, telemetry::*};
 fn summary(separate: bool, complete: bool) -> ProviderAcquisitionSummary {
     let owner =

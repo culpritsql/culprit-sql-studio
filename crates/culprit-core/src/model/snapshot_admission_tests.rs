@@ -92,7 +92,7 @@ fn report_admission_checks_snapshot_and_section_identity_before_policy() {
     let mut report = sqlite_report_with_evidence();
     report.operational.sections = Some(vec![culprit_model::GenericSection {
         header: culprit_model::SectionHeader {
-            id: crate::reports::suspect_pages::SECTION_ID.into(),
+            id: culprit_mssql::suspect_pages::SOURCE.into(),
             title: crate::LocalizedText::raw(""),
             provenance: culprit_model::SectionProvenance {
                 engine: crate::engine_ids::MSSQL,

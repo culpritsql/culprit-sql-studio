@@ -1,5 +1,8 @@
 //! Resolve shared maintenance causes from typed source facts, then apply state and render their explanation.
-use super::*;
+use super::{
+    BTreeMap, BTreeSet, Finding, FindingCause, FindingRole, Refine, RefineFixture, Severity, SubjectKind, format, key,
+    support, t,
+};
 use crate::{CatalogObjectRef, CleanupHolder, RefinementDecision, RefinementOutcome};
 
 #[derive(Clone, Copy)]
@@ -275,7 +278,11 @@ impl Rule {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{
+        BTreeMap, BTreeSet, COMPILES, CatalogObjectRef, CleanupHolder, Decision, Evidence, Finding, FindingCause,
+        FindingRole, Policy, Refine, RefineFixture, RefinementDecision, RefinementOutcome, Rule, Severity, SlotHold,
+        SubjectKind, decide, format, key, retention_proofs, support, t, table_identity, unique_subject_table,
+    };
     use crate::OpenTransaction;
     use culprit_model::finding::Category;
     fn slot() -> (Snapshot, Vec<Finding>) {

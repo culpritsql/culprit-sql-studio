@@ -148,7 +148,29 @@ pub use views::readable_secondary_recovery;
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{
+        Arc, Capability, Check, CheckInfo, DeclaredScanCheck, LockedCheck, Pipeline, Prepare, QueryOrder, Refine,
+        RegisteredCheck, Report, ServerInfo, Snapshot, TOTAL_WAIT_METRICS, advisor, agent_brief_in, all_stopped,
+        analyze_admitted, analyze_portable_snapshot, annotate_plans_in, application_query_positions,
+        apply_sql_fixes_in, backup_history, brief, cache_entry_memory, cdc, change_feed, checks, cleanup,
+        columnstore_rowgroups, commit_pipeline, compilation, compiler_admission, completed_spills, config,
+        configured_log_rates, connection_outcomes, counter_ratios, current_execution_profile, current_request_work,
+        dashboard, dashboard_in, database_properties, deadlocks, declared_check, digest, digest_in, digest_since_in,
+        drift, drift_in, finding_step_in, finding_step_share_in, focused_blocking, full_text_populations, galera,
+        gone_after_rescan, grade_portable_dashboard, group_replication, history_diff, hyperscale_log_components,
+        incident_history, index_advice_in, index_configuration, index_health, indexed_views, indexes, infos_in,
+        instance_resources, jobs, lint_sql_in, maintenance, maintenance_blocking, maintenance_progress,
+        managed_instance_resources, memory_clerks, memory_failures, metric_text, missing_for, native_failures,
+        output_grant_retention, page_server_reads, page_waits, performance_counters, pipeline, pipeline_in,
+        plugin_scan, pool_settings, portable, present_retained_plan_in, pressure, provider_acquisition, queries,
+        query_is_history, query_plan_insights_in, query_ranking, query_runtime_fragments, query_share, query_stopped,
+        query_store_definitions, query_wait_fragments, ran_once, readable_secondary_recovery, refine, registry,
+        replication, request_memory, runtime_distributions, scan_origin, session_census, session_memory, signals,
+        source_overhead, statement_grants, statement_work, storage, summarize_in, summary, suspect_pages,
+        table_catalog, table_full_text, table_memory, table_temporal, task_space, tempdb_metadata_memory,
+        temporary_work, test_access, transaction_metadata, tuning, views, wait_counters, waits, without_database,
+        worker_starvation,
+    };
     use crate::{CheckEngines, EngineAccess, ResolvedReport, ResolvedSnapshot};
     use culprit_model::EngineRefusal;
 

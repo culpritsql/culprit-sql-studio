@@ -1,4 +1,4 @@
-use super::*;
+use super::{FileIoContext, IoAccounting};
 use crate::{FileIo, FileKind, FileScope};
 
 fn log(context: FileIoContext) -> FileIo {

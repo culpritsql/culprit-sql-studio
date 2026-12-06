@@ -610,7 +610,13 @@ pub fn has_compilation_directive(text: &str, grammar: &GrammarProfile, directive
 
 #[cfg(test)]
 mod index_statement_tests {
-    use super::*;
+    use super::{
+        CompilationDirective, GrammarProfile, creates_index_for_grammar, creates_unfiltered_index_for_grammar,
+        cte_write_target_for_grammar, has_limit_for_grammar, has_source_extension, identifier_without_escapes,
+        index_creation, is_file_line_token, limit_count_for_grammar, offset_count_for_grammar, parse_comment_call_site,
+        readings_for_grammar, split_comment_kv, split_file_and_line, split_whitespace_kv, table_aliases_for_grammar,
+        tables_in_for_grammar, unquote_comment_val, without_parameter_list,
+    };
 
     #[test]
     fn creates_index_matches_legacy_entry() {

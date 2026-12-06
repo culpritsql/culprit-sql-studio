@@ -1,5 +1,9 @@
 //! One independently adverse later original can owe one second metadata point, never an unbounded sampler.
-use super::*;
+use super::{
+    CollectionDescription, DiagnosticEpisode, DiagnosticEvidenceRef, DiagnosticSignal, ExportedRecord, PostgresAnswer,
+    PostgresPrerequisite, Result, SourceReadFocus, SourceReadPrerequisite, SourceReadQuestion,
+    TransactionMetadataAnswer,
+};
 use crate::telemetry::PostgresQuestion;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]

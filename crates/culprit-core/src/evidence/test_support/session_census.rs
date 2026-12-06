@@ -1,5 +1,9 @@
 //! Native-shaped census facts without a live/native-cost or current-owner qualification claim.
-use super::*;
+use super::{
+    ActivityCensusRead, ActivityCounters, ActivityObservation, ActivityPopulation, ActivityScopeBasis,
+    CollectionDescription, CollectionStop, MssqlIdleSessionConnection, NativeActivityIdentity, SessionLifecycle,
+    SessionNativeContext, SourceObservation, StateSourceCoverage, TelemetryRecord,
+};
 mod groups;
 mod mysql;
 mod postgres;

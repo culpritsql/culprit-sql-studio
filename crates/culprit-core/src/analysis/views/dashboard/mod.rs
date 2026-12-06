@@ -36,8 +36,10 @@ use findings::*;
 use health::*;
 use indexes::*;
 use plans::*;
-pub use right_now::*;
-pub(crate) use signal_tiles::*;
+use right_now::not_read;
+pub use right_now::now;
+pub(crate) use signal_tiles::worst_finding;
+use signal_tiles::{collector_note, connections, failures, replication, statistics, storage};
 use top_queries::*;
 use waits::*;
 

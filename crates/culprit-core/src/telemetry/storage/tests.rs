@@ -1,4 +1,10 @@
-use super::*;
+use super::{
+    CaptureIdentity, CollectionDescription, CollectionTarget, DatabaseIdentity, ErrorCode, ExportedRecord, FileKind,
+    MssqlDatabaseFile, NativeIdentity, Observation, ObservationBody, ObservationReadContext, PagedSnapshotDescription,
+    SharedResourceIdentity, SharedResourceKind, SnapshotDataset, SourceCompletion, SourceContinuity, SourceObservation,
+    SourcePartition, SpaceAllocation, SpaceAllocationKind, StateSnapshotDescription, StateSourceCoverage,
+    StorageFileSizeBasis, StoragePopulation, StorageRead, TelemetryRecord,
+};
 mod shared_tempdb_log;
 fn rows() -> Vec<crate::Observation> {
     let fixture: serde_json::Value =

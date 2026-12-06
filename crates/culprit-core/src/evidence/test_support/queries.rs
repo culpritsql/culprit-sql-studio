@@ -1,5 +1,12 @@
 //! One native query closure exercises both warehouse readers without provider-specific reconstruction.
-use super::*;
+use super::{
+    CollectionDescription, CollectionTarget, DefinitionPayload, MeasurementValue, NativeDefinitionReference,
+    NativeIdentity, NativeMeasurementKey, NativePlanIdentity, NativePlanIdentityExt, NativeQueryIdentity,
+    NativeQueryIdentityExt, NativeWaitMeaning, PlanDefinition, QueryDefinition, QueryHistoryDescription,
+    QueryHistoryPopulationBinding, QueryWaitSemantics, RuntimeMeasurement, RuntimeMetric, RuntimeMetricKey,
+    RuntimeMetricUnit, SourceObservation, StatementOrigin, StatementReferences, TelemetryInterval, TelemetryRecord,
+    WaitCaptureCoverage, WaitCaptureState, WaitClass, WaitDisposition, WaitMeasurement, fixture, plan_in,
+};
 
 pub(super) fn source() -> CollectionDescription {
     let (mut manifest, _) = fixture();

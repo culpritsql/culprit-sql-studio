@@ -1,4 +1,4 @@
-use super::*;
+use super::{ColumnInfo, IndexStat, TableStat, table_ddl_refs};
 use crate::{
     EngineAccess,
     signals::{DocdbIndex, DocdbTable, TableStorage},

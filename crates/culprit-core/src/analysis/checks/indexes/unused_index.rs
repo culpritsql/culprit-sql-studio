@@ -1,10 +1,13 @@
 //! Compose the portable usage diagnosis and the owner's invalid-index contribution in one slot.
 use super::diagnosis::{catalog_contribution, index_subject_key, search_rows, usage};
-use super::*;
+use super::{
+    Capability, Category, CheckInfo, Finding, IndexStat, Snapshot, counter_days_for_rate, disabled_leading_index,
+    lower_set, redundant_indexes_in, scan_groups_in, t,
+};
 use crate::analysis::evidence::Requirement as Evidence;
 use culprit_check_kit::{Check as PortableCheck, CheckDecl, Contributed, Scan};
 use culprit_checks::indexes::{CatalogCheck, CatalogRule, catalog, unused::unread_subject_key};
-use culprit_postgres_family_knowledge::invalid_index::{InvalidIndexCheck, InvalidIndexFacts, invalid_subject_key};
+use culprit_postgres_knowledge::family::invalid_index::{InvalidIndexCheck, InvalidIndexFacts, invalid_subject_key};
 
 const ID: &str = "unused-index";
 

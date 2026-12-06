@@ -132,7 +132,14 @@ impl<R: ObservationReader> TelemetrySource for FrozenSource<R> {
 }
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{
+        CollectionBudget, CollectionDescription, CollectionRead, CollectionRequest, CollectionSelection,
+        CollectionStop, CollectionSubject, CollectionTarget, ENVELOPE_ALLOWANCE, FrozenObservation, FrozenSource,
+        FrozenStream, NativeIdentity, NativeReadContext, ObservationReader, PagedProgress, QueryHistoryDescription,
+        QueryHistoryPopulationBinding, ReadWorkMetrics, Result, SharedResourceIdentity, SharedResourceKind,
+        SourceCompletion, SourceContinuity, SourceObservation, SourcePartition, SourceShutdown, TelemetryCollection,
+        TelemetryInterval, TelemetryRecord, TelemetrySource, TelemetryStream, invalid_source,
+    };
     #[test]
     fn empty_frozen_stream_finishes_and_rejects_a_second_read() {
         let mut stream = FrozenStream::new(TelemetryStream::ActivityObservations, vec![]);
@@ -146,7 +153,14 @@ mod tests {
 
 #[cfg(test)]
 mod history_completion_tests {
-    use super::*;
+    use super::{
+        CollectionBudget, CollectionDescription, CollectionRead, CollectionRequest, CollectionSelection,
+        CollectionStop, CollectionSubject, CollectionTarget, ENVELOPE_ALLOWANCE, FrozenObservation, FrozenSource,
+        FrozenStream, NativeIdentity, NativeReadContext, ObservationReader, PagedProgress, QueryHistoryDescription,
+        QueryHistoryPopulationBinding, ReadWorkMetrics, Result, SharedResourceIdentity, SharedResourceKind,
+        SourceCompletion, SourceContinuity, SourceObservation, SourcePartition, SourceShutdown, TelemetryCollection,
+        TelemetryInterval, TelemetryRecord, TelemetrySource, TelemetryStream, invalid_source,
+    };
     use crate::engine_ids;
     struct Reader {
         source: CollectionDescription,

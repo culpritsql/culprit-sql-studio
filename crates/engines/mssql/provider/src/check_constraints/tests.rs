@@ -1,6 +1,7 @@
 use super::*;
 use crate::{resources::test_support::replace, value::Val};
 use culprit_core::telemetry::{DefinitionPayload, ObjectDefinitionFact, ObjectDefinitionRecord, PayloadUnavailable};
+use culprit_model::catalog::MAX_CATALOG_EXPRESSION_BYTES;
 pub(crate) fn row() -> Rec {
     let definition = "([amount]>=(42))";
     Rec::of(&[

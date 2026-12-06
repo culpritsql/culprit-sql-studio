@@ -19,7 +19,7 @@ impl<'a> FailedSteps<'a> {
                 continue;
             };
             if !original.is_read_complete()
-                || !metadata.matches_source(original.source(), snapshot)
+                || !crate::telemetry::agent_metadata_matches_source(metadata, original.source(), snapshot)
                 || metadata.recheck != MssqlAgentMetadataRecheck::Unchanged
                 || !metadata.available(MssqlAgentObject::History)
             {
@@ -33,8 +33,9 @@ impl<'a> FailedSteps<'a> {
                 else {
                     return None;
                 };
-                (metadata.accepts(snapshot, row) && point.key().is_ok_and(|key| key == row.key))
-                    .then_some((position, point.as_ref()))
+                (crate::telemetry::agent_accepts_row(metadata, snapshot, row)
+                    && point.key().is_ok_and(|key| key == row.key))
+                .then_some((position, point.as_ref()))
             });
             steps.extend(
                 failed_agent_run_steps(history)

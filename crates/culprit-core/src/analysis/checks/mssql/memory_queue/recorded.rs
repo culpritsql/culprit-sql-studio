@@ -1,6 +1,6 @@
 //! Admit a native memory queue acquisition before supplying it to the owner.
 
-use super::*;
+use super::EngineAccess;
 use crate::analysis::support::request_memory::qualified_participants_in;
 use crate::{MemoryParticipantMechanism, SourceState, telemetry::*};
 use culprit_mssql::memory_queue::{QueueParticipant, QueuePoint};

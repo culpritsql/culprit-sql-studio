@@ -1,5 +1,11 @@
 //! One original runtime corpus; SDK, local captures and both stores reuse these same rows and gaps.
-use super::*;
+use super::{
+    CollectionDescription, MSSQL_FULL_TEXT_POPULATIONS_SOURCE, MssqlFullTextPopulation,
+    MssqlFullTextPopulationMetadata, MssqlFullTextPopulationTarget, MssqlObjectIdentity, NativeIdentity,
+    NativeReadContext, Observation, ObservationBody, SharedResourceIdentity, SharedResourceKind, SnapshotDataset,
+    SourceContinuity, SourceObservation, SourcePartition, StateSnapshotDescription, StateSourceCoverage,
+    TelemetryRecord,
+};
 use crate::telemetry::MssqlDataset;
 use culprit_model::{DatabaseIdentity, ErrorCode};
 

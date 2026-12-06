@@ -1,5 +1,5 @@
 //! Compilation policy uses the shared exact Query Store binder; compiler wording stays local.
-use super::*;
+use super::{MssqlQueryCompilation, QueryStoreDefinitionEvidence, Result, invalid, t};
 use crate::analysis::views::query_store_definitions::{
     QueryStoreDefinitionBinding, QueryStoreDefinitions, QueryStoreStatementScope, StatementEvidence,
 };

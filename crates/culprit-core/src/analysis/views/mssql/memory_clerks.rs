@@ -4,7 +4,7 @@ use crate::{
     telemetry::{
         CapturedOperationalRead, CollectionBudget, CounterNature, CounterUnit, MEMORY_CLERK_NATIVE_OBJECT,
         MeasurementValue, NativeCounterSet, NativeReadContext, ObservationReadContext, StateSourceCoverage, digest,
-        memory_clerk_candidate, memory_clerk_source_is_valid,
+        memory_clerk_candidate, memory_clerk_source_is_valid, pool_accepts_operational,
     },
 };
 use culprit_model::{Error, MeasurementScope, Result, format, locate_error, t};

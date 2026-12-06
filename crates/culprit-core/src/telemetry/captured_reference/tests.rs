@@ -1,4 +1,11 @@
-use super::*;
+use super::{
+    CaptureIdentity, CaptureRevision, CapturedPosition, CapturedReadRef, CapturedRecordReference, CapturedStreamRows,
+    CollectionDescription, CollectionTarget, DatabaseIdentity, DiagnosticEvidenceRef, ExportedRecord, MeasurementValue,
+    NativeDefinitionReference, NativeIdentity, NativeMeasurementKey, NativeQueryIdentity, NativeQueryIdentityExt,
+    QueryHistoryDescription, QueryHistoryPopulationBinding, Result, RuntimeMeasurement, RuntimeMetricUnit,
+    SourceContinuity, SourceObservation, SourcePartition, StatementReferences, TelemetryInterval, TelemetryRecord,
+    TelemetryStream, WaitMeasurement, digest,
+};
 
 struct Original {
     source: CollectionDescription,

@@ -1,4 +1,13 @@
-use super::*;
+use super::{
+    ActivityFrameEvidence, ActivityFrameRow, ActivityObservation, ActivityRequestSelector, CollectionBudget,
+    CollectionDescription, CollectionRequest, CollectionSelection, ComponentVersion, DIAGNOSTIC_CONTROLLER_VERSION,
+    DefinitionPayload, DiagnosticAnalysisIssue, DiagnosticAnalysisStatus, DiagnosticCaptureRef, DiagnosticCheckpoint,
+    DiagnosticEpisode, DiagnosticEvidenceRef, DiagnosticFocus, DiagnosticFocusPlan, DiagnosticInvestigationIntent,
+    DiagnosticInvestigationLineage, ExportedRecord, FocusedRecipeKind, MssqlDiagnosticFocus, MssqlFocusedRecipeKind,
+    NativeIdentity, RecipeAdmission, RecipeDescriptor, RecipeSelector, SnapshotDataset, SourceContinuity,
+    SourceObservation, SourcePartition, StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, actor, digest,
+    frame, mssql_request_statement_identity, native_read_context, observe, owner_manifest, scenario,
+};
 use crate::telemetry::MssqlDataset;
 
 struct PopulationCase {

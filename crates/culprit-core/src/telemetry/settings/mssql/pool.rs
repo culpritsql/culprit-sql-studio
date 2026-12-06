@@ -1,5 +1,4 @@
 //! Native resource-pool settings keep selected database ownership and optional elastic membership separate.
-use super::*;
 
 use culprit_mssql::resources::pool::settings::valid_pool_setting_value;
 pub use culprit_mssql::resources::pool::settings::{
@@ -64,7 +63,7 @@ impl SettingObservation {
 }
 
 mod read;
-pub use read::*;
+pub use read::{CapturedPoolSettingsRead, RecordedPoolSettingsRead, validate_mssql_pool_settings_read};
 
 #[cfg(test)]
 mod tests;

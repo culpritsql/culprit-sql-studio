@@ -1,5 +1,14 @@
 //! Controlled SQL Server native originals for transport/pure/Gold conformance. No runtime or cost qualification.
-use super::*;
+use super::{
+    ActivityBlockingFocusResult, ActivityBlockingStatus, ActivityClient, ActivityFrameEvidence, ActivityFrameRow,
+    ActivityKey, ActivityObservation, ActivityPopulation, ActivityRequestFocus, ActivityScopeBasis,
+    ActivitySnapshotDescription, ActivityWaitOwner, BlockingClosureDescription, BlockingClosureStatus,
+    BlockingRequestState, CollectionDescription, DefinitionPayload, DiagnosticEvidenceRef, ExportedRecord,
+    FocusedRequestBinding, FocusedRequestMembership, MAX_BLOCKING_DEPTH, MAX_BLOCKING_LOOKUPS,
+    MAX_BLOCKING_PARTICIPANTS, NativeActivityIdentity, NativeIdentity, PayloadUnavailable, Recovery,
+    SharedResourceIdentity, SharedResourceKind, SourceContinuity, SourceObservation, SourcePartition,
+    StateSourceCoverage, TelemetryRecord, activity_observation, digest,
+};
 use crate::{LockWait, blocking::*};
 use culprit_model::MeasurementScope;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

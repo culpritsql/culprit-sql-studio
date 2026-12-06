@@ -1,5 +1,9 @@
 //! Original replication captures use the same pure explanation as scans, without reopening a provider.
-use super::*;
+use super::{
+    CapturedState, CollectionDescription, DeliveryProblem, EvidenceCapture, EvidenceFamily, ReplicationObservation,
+    ReplicationSnapshot, Result, Roster, SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition,
+    StateSnapshotDescription, StateSourceCoverage,
+};
 use crate::collected_resource_analysis::CollectedReplicationAnalysis;
 use crate::retained_synthesis::remap_integrity;
 use culprit_model::locate_error;
@@ -52,7 +56,12 @@ fn explain_read_impl(
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{
+        CapturedState, CollectedReplicationAnalysis, CollectionDescription, DeliveryProblem, EvidenceCapture,
+        EvidenceFamily, ReplicationObservation, ReplicationSnapshot, Result, Roster, SnapshotDataset, SourceContinuity,
+        SourceObservation, SourcePartition, StateSnapshotDescription, StateSourceCoverage, explain_read,
+        explain_read_impl, explain_replication_read, locate_error, remap_integrity, replication_impl,
+    };
     use crate::DatabaseIdentity;
 
     #[test]

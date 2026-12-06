@@ -94,7 +94,7 @@ impl QueryDefinition {
     /// Bind source-owned text and identity to this exact selected definition envelope.
     pub fn from_family_statement(
         identity: NativeQueryIdentity,
-        native: culprit_postgres_family_knowledge::statements::StatementDefinition,
+        native: culprit_postgres_knowledge::family::statements::StatementDefinition,
         source: &CollectionDescription,
         max_sql_bytes: usize,
         grammar: &crate::dialect::GrammarProfile,
@@ -161,7 +161,13 @@ impl PlanDefinition {
 
 #[cfg(test)]
 mod coverage_tests {
-    use super::*;
+    use super::{
+        CollectionDescription, CollectionStop, DefinitionCoverage, DefinitionPayload, Deserialize, NativePlanIdentity,
+        NativePlanIdentityExt, NativeQueryIdentity, NativeQueryIdentityExt, PayloadUnavailable, PlanDefinition,
+        QueryDefinition, REDACTION_VERSION, ReferenceCoverage, Result, Serialize, StatementOrigin, TS, mssql,
+        query_store_database_namespace, query_store_query_identity_is_complete, query_store_query_incarnation_key,
+        redacted_plan, valid_digest,
+    };
 
     #[test]
     fn informational_integrity_cannot_be_promoted_to_resolved_coverage() {
@@ -194,7 +200,13 @@ mod coverage_tests {
 
 #[cfg(test)]
 mod grammar_payload_tests {
-    use super::*;
+    use super::{
+        CollectionDescription, CollectionStop, DefinitionCoverage, DefinitionPayload, Deserialize, NativePlanIdentity,
+        NativePlanIdentityExt, NativeQueryIdentity, NativeQueryIdentityExt, PayloadUnavailable, PlanDefinition,
+        QueryDefinition, REDACTION_VERSION, ReferenceCoverage, Result, Serialize, StatementOrigin, TS, mssql,
+        query_store_database_namespace, query_store_query_identity_is_complete, query_store_query_incarnation_key,
+        redacted_plan, valid_digest,
+    };
 
     #[test]
     fn scoped_statement_payload_matches_saved_for_each_engine() {

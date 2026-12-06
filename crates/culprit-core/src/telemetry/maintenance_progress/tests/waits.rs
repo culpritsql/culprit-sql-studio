@@ -1,4 +1,6 @@
-use super::*;
+use super::{
+    MaintenanceCommand, PostgresIndexBuildWait, PostgresIndexWaitPhase, PostgresMaintenanceWork, base_pg_point,
+};
 
 #[test]
 fn documented_concurrent_phases_classify_the_original_maintenance_waiter_only() {

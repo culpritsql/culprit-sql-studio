@@ -1,4 +1,7 @@
-use super::*;
+use super::{
+    MssqlAnswer, MssqlPrerequisite, RelationalInputAnswer, RelationalInputGap, RelationalInputSelection,
+    TelemetryRecord,
+};
 use crate::telemetry::MssqlQuestion;
 use crate::{DatabaseIdentity, MeasurementScope, SourceState};
 
@@ -152,7 +155,9 @@ fn fixture_with_updateability(database_writable: bool) -> Fixture {
     let work = ExportedRecord::new_in(
         &work_source,
         &capture("current-native-point", "2"),
-        TelemetryRecord::Operational(point.into_observation(work_source.source.clone()).unwrap()),
+        TelemetryRecord::Operational(
+            crate::telemetry::mssql_request_work_observation(point, work_source.source.clone()).unwrap(),
+        ),
         crate::test_support::engine(&roster, &work_source.target.engine()),
     )
     .unwrap();

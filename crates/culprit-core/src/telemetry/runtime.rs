@@ -1,5 +1,8 @@
 //! Interval aggregates carry their actual units. Missing measurements remain absent.
-use super::*;
+use super::{
+    CollectionDescription, Deserialize, NativeIdentity, Result, Serialize, StatementReferences, TS, canonical_time,
+    identity, valid_counter, valid_utc_instant,
+};
 mod page_server_reads;
 pub use page_server_reads::{PageServerReadAvailability, PageServerReadStatistics, PageServerReadSummary};
 #[cfg(test)]
@@ -19,9 +22,6 @@ fn required_nullable<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
     Option::<T>::deserialize(reader)
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[serde(tag = "kind", content = "value", rename_all = "kebab-case", deny_unknown_fields)]
-#[ts(export)]
 pub use culprit_model::native_counters::MeasurementValue;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]

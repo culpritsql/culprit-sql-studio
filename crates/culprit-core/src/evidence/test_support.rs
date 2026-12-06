@@ -1168,7 +1168,15 @@ pub use diagnostic_originals::{DiagnosticOriginalCase, diagnostic_original_evide
 
 mod current_execution_profile;
 mod temporary_resources;
-pub use current_execution_profile::*;
+pub use current_execution_profile::{
+    ExecutionProfileCase, ExecutionProfileFixture, ExecutionRelationalCase, ParallelOperatorCase,
+    assert_current_execution_profile_capture, current_execution_profile_basis,
+    current_execution_profile_context_reuse_fixture, current_execution_profile_evidence_cases,
+    current_execution_profile_fixture, current_execution_profile_fixture_without_exchange_wait,
+    current_execution_profile_relational_fixture, current_execution_profile_relational_result,
+    current_execution_profile_result, current_execution_profile_result_with_input_context,
+    current_execution_profile_work, parallel_operator_fixture, parallel_operator_result,
+};
 mod worker_starvation;
 pub use temporary_resources::{temporary_resource_basis, temporary_resource_history, temporary_resource_result};
 pub use worker_starvation::{
@@ -1200,7 +1208,9 @@ pub use commit_pipeline::{
     commit_pipeline_fixture, commit_pipeline_interval_fixture,
 };
 mod output_grant;
-pub use output_grant::*;
+pub use output_grant::{
+    OutputGrantCase, OutputGrantOriginal, output_grant_evidence, output_grant_original, output_grant_result,
+};
 mod output_blocking;
 pub use output_blocking::{OutputBlockingCaseFixture, OutputBlockingFixture, output_blocking_fixture};
 mod readable_secondary_recovery;

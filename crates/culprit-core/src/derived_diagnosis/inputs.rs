@@ -1,5 +1,5 @@
 //! Neutral input authority is an exact original receipt. Physical warehouse ranges are resolved later.
-use super::*;
+use super::{Deserialize, DiagnosticCaptureRef, ObservationBounds, Serialize, TS, utc};
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]

@@ -1,4 +1,9 @@
-use super::*;
+use super::{
+    CollectionDescription, DatabaseIdentity, NativeIdentity, ObjectDefinitionFact, ObjectDefinitionRecord,
+    PlanParameterContext, SharedResourceIdentity, SharedResourceKind, SnapshotDataset, SourceContinuity,
+    SourceObservation, SourcePartition, StateSnapshotDescription, StateSourceCoverage, bind_retained_parameter_context,
+    cached_definitions, digest, parameter_context_matches_source, plan_in, retained_tests,
+};
 use crate::plan_facts::PlanParameterIssue;
 use crate::plan_facts::{
     PlanParameter, PlanParameterComparison, PlanParameterUse, PlanParameterUseKind, PlanParameterValueState,
@@ -50,8 +55,7 @@ fn original_safe_comparisons_bind_the_exact_native_statement_payload_and_source_
     let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
     let source = source();
     let mut definition = super::super::retained_tests::retained();
-    let redaction_roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
-    definition.redact(redaction_roster.require(&crate::engine_ids::MSSQL).unwrap().spec());
+    definition.redact();
     let proof = crate::telemetry::bind_retained_parameter_context(&source, &definition, context()).unwrap();
     assert!(parameter_context_matches_source(&proof, &source, &definition));
     assert_eq!(proof.context.parameters[0].data_type.as_deref(), Some("[dbo].[CustomerType]"));
@@ -116,11 +120,11 @@ fn excessive_metadata_retains_an_explicit_gap_without_a_selected_parameter_subse
 fn unsafe_original_metadata_cannot_gain_export_authority_by_being_masked_later() {
     let source = source();
     let mut definition = super::super::retained_tests::retained();
-    let redaction_roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
-    definition.redact(redaction_roster.require(&crate::engine_ids::MSSQL).unwrap().spec());
+    definition.redact();
     let mut proof = crate::telemetry::bind_retained_parameter_context(&source, &definition, context()).unwrap();
     proof.context.parameters[0].data_type = Some("[private-native-database].[dbo].[CustomerType]".into());
-    proof.input_sha256 = input(&proof.source_scope, &definition, &proof.context).unwrap();
+    proof.input_sha256 =
+        MssqlParameterContextProof::content_fingerprint(&proof.source_scope, &definition, &proof.context).unwrap();
     assert!(!proof.is_valid(), "content equality cannot authorize unredacted metadata");
     definition.parameter_context_proof = Some(proof);
     assert!(!definition.is_valid());

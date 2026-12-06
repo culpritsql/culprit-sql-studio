@@ -1,6 +1,5 @@
 //! An existing incident can justify one bounded native task population from its exact earlier Activity frame.
 //! The incident request is a trigger, not a claim that every observed task belongs to that request.
-use super::*;
 use crate::telemetry::MssqlDiagnosticFocus;
 
 /// Native actors from one original Activity capture, without SQL, client details or copied counter bodies.

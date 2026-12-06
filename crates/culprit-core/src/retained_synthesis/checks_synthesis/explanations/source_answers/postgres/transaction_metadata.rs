@@ -4,7 +4,7 @@ use crate::t;
 use crate::telemetry::PostgresQuestion;
 use culprit_model::locate_error;
 mod postgres;
-use super::*;
+use super::{DiagnosticEpisode, Explanation, OriginalProjection, PostgresAnswer, Result};
 use postgres::{resolved_point, slru_inputs};
 pub fn append(
     originals: &[&dyn OriginalProjection<NativeProjection>],

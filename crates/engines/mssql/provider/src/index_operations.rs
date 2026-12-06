@@ -2,46 +2,14 @@
 mod layout;
 mod projection;
 pub(crate) mod targeted;
-use crate::{
-    read::{
-        NativeRead, Parameter, ReadError, integer, invalid_data, optional_boolean, optional_integer, optional_text,
-    },
-    value::Rec,
-};
+use crate::read::{NativeRead, Parameter, ReadError};
 use culprit_core::coverage::CoverageExt as _;
 use culprit_core::{Result, telemetry::*};
+use culprit_mssql_knowledge::catalog::index_operations::MssqlIndexOperations;
 pub(crate) use layout::{Layout, select_sql};
 
-pub(crate) fn decode(row: &Rec, layout: &Layout) -> Result<MssqlIndexOperations> {
-    let counters = layout
-        .counters()
-        .map(|(kind, column)| Ok((kind, optional_integer(row, column)?.map(|value| value.to_string()))))
-        .collect::<Result<_>>()?;
-    let default =
-        optional_text(row, "leading_default")?.as_deref().and_then(culprit_core::sql::mssql_default_generator);
-    let value = MssqlIndexOperations {
-        identity: MssqlIndexIdentity {
-            database_id: integer(row, "database_id")?.try_into().map_err(|_| invalid_data())?,
-            object_id: integer(row, "object_id")?.try_into().map_err(|_| invalid_data())?,
-            index_id: integer(row, "index_id")?.try_into().map_err(|_| invalid_data())?,
-            partition_number: integer(row, "partition_number")?.try_into().map_err(|_| invalid_data())?,
-            hobt_id: optional_integer(row, "hobt_id")?.map(|value| value.to_string()),
-        },
-        schema: optional_text(row, "schema_name")?,
-        object: optional_text(row, "object_name")?,
-        index: optional_text(row, "index_name")?,
-        object_type: optional_text(row, "object_type")?,
-        engine_internal: optional_boolean(row, "engine_internal")?,
-        leading_key_is_identity: optional_boolean(row, "leading_identity")?,
-        leading_key_default: default,
-        optimize_for_sequential_key: optional_boolean(row, "optimize_sequential")?,
-        counters,
-        reset: culprit_core::ResetMarker::Unknown,
-    };
-    if !value.is_valid() {
-        return Err(invalid_data());
-    }
-    Ok(value)
+pub(crate) fn decode(row: &crate::value::Rec, layout: &Layout) -> Result<MssqlIndexOperations> {
+    MssqlIndexOperations::decode(row, layout.counters())
 }
 
 const MAX_APPLICATION_ROWS: usize = 10_000;
@@ -65,8 +33,9 @@ async fn application<R: NativeRead>(reader: &mut R) -> Result<projection::Summar
 pub(crate) async fn collect(
     pool: std::sync::Arc<crate::conn::Pool>,
     probe: &crate::probe::Probe,
-    snapshot: &mut culprit_core::SnapshotDraft,
-) {
+    tables: &mut [culprit_core::TableStat],
+    indexes: &mut [culprit_core::IndexStat],
+) -> culprit_core::Coverage {
     let mut reader = crate::read::ReadSession::application(pool);
     let result = application(&mut reader).await;
     let result = reader.finish(result).await;
@@ -83,10 +52,10 @@ pub(crate) async fn collect(
             }
         }
         Ok(summary) => {
-            for table in &mut snapshot.tables {
+            for table in tables {
                 table.forwarded_fetches = summary.forwarded.get(&(table.schema.clone(), table.name.clone())).copied();
             }
-            for index in &mut snapshot.indexes {
+            for index in indexes {
                 index.contention =
                     summary.contention.get(&(index.schema.clone(), index.table.clone(), index.name.clone())).cloned();
             }
@@ -101,7 +70,7 @@ pub(crate) async fn collect(
             }
         }
     }
-    coverage.append_to(snapshot);
+    coverage
 }
 #[cfg(test)]
 mod native_tests;

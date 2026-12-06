@@ -1,4 +1,8 @@
-use super::*;
+use super::{
+    CounterNature, CounterUnit, MSSQL_SCHEDULER_FIELDS, MSSQL_SCHEDULER_OBJECT, MeasurementValue, MssqlNativeField,
+    MssqlNativeFieldKind, MssqlNativeFieldValue, MssqlSchedulerPoint, NativeCounterSample, NativeCounterSet,
+    NativeIdentity,
+};
 use std::collections::BTreeMap;
 
 fn sample() -> NativeCounterSet {
@@ -12,11 +16,11 @@ fn sample() -> NativeCounterSet {
     };
     for field in MSSQL_SCHEDULER_FIELDS {
         match field.kind {
-            Identity => (),
-            IntegerProperty | BooleanProperty => {
+            MssqlNativeFieldKind::Identity => (),
+            MssqlNativeFieldKind::IntegerProperty | MssqlNativeFieldKind::BooleanProperty => {
                 sample.properties.insert(field.name.into(), "0".into());
             }
-            TextProperty => {
+            MssqlNativeFieldKind::TextProperty => {
                 sample.properties.insert(field.name.into(), "VISIBLE ONLINE".into());
             }
             MssqlNativeFieldKind::UnqualifiedCounter { .. } => {

@@ -44,7 +44,7 @@ fn instance_report(case: InstanceResourceCase) -> InstanceResourceReport {
             row
         })
         .collect::<Vec<_>>();
-    let read = InstanceResourceRead::from_source(&source, &observations, true).unwrap();
+    let read = culprit_core::telemetry::instance_resource_read(&source, &observations, true).unwrap();
     culprit_core::analysis::instance_resources::explain(&read).unwrap()
 }
 

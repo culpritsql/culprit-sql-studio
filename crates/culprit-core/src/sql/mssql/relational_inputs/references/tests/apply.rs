@@ -1,4 +1,4 @@
-use super::*;
+use super::{MAX_RELATIONAL_SQL_BYTES, expressions, mssql_relational_references, parameter};
 
 const SQL: &str = "SELECT d.input_id FROM @Rows AS r CROSS APPLY (SELECT r.id AS input_id) AS d";
 

@@ -2,8 +2,8 @@
 use super::*;
 use std::collections::BTreeSet;
 
-const MAX_RATIOS: usize = 32;
-const MAX_REJECTED_INPUTS: usize = MAX_RATIOS * 2;
+pub const MAX_NATIVE_COUNTER_RATIOS: usize = 32;
+const MAX_REJECTED_INPUTS: usize = MAX_NATIVE_COUNTER_RATIOS * 2;
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "kebab-case")]
@@ -210,7 +210,7 @@ impl NativeCounterRatio {
 pub(super) fn valid(sample: &NativeCounterSet) -> bool {
     let mut pairs = BTreeSet::new();
     let mut gaps = BTreeSet::new();
-    sample.ratios.len() <= MAX_RATIOS
+    sample.ratios.len() <= MAX_NATIVE_COUNTER_RATIOS
         && sample.ratio_gaps.len() <= MAX_REJECTED_INPUTS
         && sample
             .ratios

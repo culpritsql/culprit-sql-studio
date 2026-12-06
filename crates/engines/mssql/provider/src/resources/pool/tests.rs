@@ -53,7 +53,7 @@ async fn a_nonpooled_database_is_absent_and_invalid_or_secondary_metadata_is_nev
 
 #[test]
 fn pool_fields_preserve_unknown_values_shared_scope_and_native_aggregation_limits() {
-    let record = sample::decode(&row("2020-01-01T06:00:15Z"), Pricing::Vcore).unwrap();
+    let record = sample::project(&row("2020-01-01T06:00:15Z"), PoolPricing::Vcore).unwrap();
     let metric = |key: &str| record.metrics.iter().find(|metric| metric.key == key).unwrap();
     assert_eq!(record.replica_id, None);
     assert_eq!(metric("cpu").value, Some(0.0));
@@ -72,11 +72,11 @@ fn pool_fields_preserve_unknown_values_shared_scope_and_native_aggregation_limit
     let target = CollectionTarget::Shared(pool);
     assert!(metric("cpu").describes_subject(target.measurement_scope()));
     assert!(!metric("instance_memory").describes_subject(target.measurement_scope()));
-    let dtu = sample::decode(&row("2020-01-01T06:00:15Z"), Pricing::Dtu).unwrap();
+    let dtu = sample::project(&row("2020-01-01T06:00:15Z"), PoolPricing::Dtu).unwrap();
     assert_eq!(dtu.metrics.iter().find(|metric| metric.key == "edtu").unwrap().value, Some(0.0));
     for value in [Val::Float(-1.0), Val::Float(f64::INFINITY), Val::Text("unknown".into())] {
         assert!(
-            sample::decode(&replace(&row("2020-01-01T06:00:15Z"), &[("avg_cpu_percent", value)]), Pricing::Vcore)
+            sample::project(&replace(&row("2020-01-01T06:00:15Z"), &[("avg_cpu_percent", value)]), PoolPricing::Vcore)
                 .is_err()
         );
     }
@@ -111,7 +111,7 @@ fn pool_accounting_cannot_borrow_a_member_database_hyperscale_profile() {
         ("database_edition", Val::Text("Hyperscale".into())),
         ("replica_id", Val::Text("91487244-730d-4b83-8e49-d482241c7288".into())),
     ]);
-    let point = sample::decode(&Rec::of(&fields), Pricing::Vcore).unwrap();
+    let point = sample::project(&Rec::of(&fields), PoolPricing::Vcore).unwrap();
     assert_eq!(point.data_io_accounting, DataIoAccounting::Unknown);
     assert!(point.replica_id.is_none());
 }

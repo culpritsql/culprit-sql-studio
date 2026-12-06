@@ -1,5 +1,9 @@
 //! One bounded companion compares retained native counter epochs; no source work or query attribution.
-use super::*;
+use super::{
+    CommitPipelineCounter, CommitPipelineCounterKind, CommitPipelineIntervalGap, CommitPipelineIntervalIssue,
+    CommitPipelineReport, DiagnosticEvidenceRef, MAX_COMMIT_PIPELINE_FACTS, NativeCounterSet, NativeReadContext,
+    Original, ResolvedEngine, Result, StateSourceCoverage, canonical_time, culprit_core,
+};
 use std::collections::BTreeMap;
 mod compare;
 mod points;

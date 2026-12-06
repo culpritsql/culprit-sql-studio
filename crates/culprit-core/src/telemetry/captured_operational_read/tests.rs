@@ -1,7 +1,15 @@
 //! Controlled native facts test structural retention; the fixture issues no archive authentication.
 use crate::telemetry::MssqlDataset;
 mod hyperscale_log_components;
-use super::*;
+use super::{
+    CaptureIdentity, CaptureRevision, CapturedOperationalRead, CapturedSnapshotOrigin, CapturedSnapshotPosition,
+    CollectionDescription, CollectionStop, CollectionTarget, CounterUnit, DatabaseIdentity, DeliveryProblem,
+    DiagnosticCaptureRef, ErrorCode, ExportedRecord, MAX_RECORDED_OPERATIONAL_READS, MeasurementValue,
+    NativeCounterSample, NativeCounterSet, NativeIdentity, Observation, ObservationBody, RecordedOperationalRead,
+    Result, SharedResourceIdentity, SharedResourceKind, SnapshotDataset, SourceContinuity, SourceObservation,
+    SourcePartition, StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, append_recorded_operational_read,
+    digest,
+};
 use crate::{MeasurementScope, SourceState};
 
 fn read() -> CapturedOperationalRead {

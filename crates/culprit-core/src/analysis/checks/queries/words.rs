@@ -1,7 +1,7 @@
 //! What the statement checks' shared helpers say, word for word, in the shapes no check's own test reaches: their
 //! words come from locales/en.json, and moving them there must not change a word of English.
 
-use super::*;
+use super::{average_metrics, bulk_insert, many_keys, regression, short_when, when_phrase};
 
 #[test]
 fn many_rows_in_one_statement_are_said_in_each_engines_terms() {

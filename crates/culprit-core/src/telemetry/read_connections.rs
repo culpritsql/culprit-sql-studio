@@ -1,5 +1,7 @@
 //! Original capture-route self-observation. These client phases establish no database/member or native cost.
-use super::*;
+use super::{
+    CollectionStop, Deserialize, Error, ObservationBounds, ReadStopCount, Serialize, TS, canonical_time, valid_digest,
+};
 use crate::ErrorCode;
 
 fn required_nullable<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(

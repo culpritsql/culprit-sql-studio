@@ -1,5 +1,9 @@
 //! Retained catalog dataset projection for PostgreSQL, YugabyteDB, and MySQL inside `CatalogContext`.
-use super::*;
+use super::{
+    CatalogContext, CatalogExpression, ConstraintIssue, DefinitionPayload, MeasurementValue, NativeCatalogCounters,
+    NativeCatalogDefinition, ObjectDefinitionFact, ObjectDefinitionRecord, Observation, ObservationBody,
+    OriginalProjection, Result, SnapshotDataset, SourceOutcome, SourceState, TelemetryRecord, record_provenance,
+};
 use crate::evidence::NativeProjection;
 use crate::{
     CatalogObjectRef, ColumnInfo, ConstraintKind, DerivedContextIssue as Issue, ForeignKey, IndexStat, LocalizedText,

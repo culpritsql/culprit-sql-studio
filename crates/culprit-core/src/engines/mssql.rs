@@ -1,6 +1,9 @@
 //! SQL Server and Azure SQL.
 
-use super::*;
+use super::{
+    EditorCatalogQueries, EngineAccess, ExistingIndexAdvice, ExistingIndexChange, MissingWaitEvidence,
+    NativeEngineSpec, OperationalDashboard, Profile, ResolvedSnapshot, SettingChange, key, t,
+};
 use crate::retained_synthesis::collected_evidence::catalogs;
 use culprit_mssql_portable as portable;
 pub use culprit_mssql_portable::ID;

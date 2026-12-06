@@ -1,8 +1,8 @@
 //! Private source-session proof and a public numerical projection. Neither is a native-cost approval.
-use super::*;
+use super::MssqlQualificationReadWork;
 
 mod qualification;
-pub use qualification::*;
+pub use qualification::{MssqlQualificationReadWork, ReadPhaseAccounting};
 
 const MAX_NATIVE_SESSION_WORK_BYTES: usize = 16 * 1024;
 
@@ -16,7 +16,9 @@ pub use culprit_mssql::resources::session_read::{
 pub type MssqlSessionReadWork =
     culprit_mssql::resources::session_read::MssqlSessionReadWork<MssqlQualificationReadWork>;
 
-#[derive(crate::EngineOwners)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
+#[serde(tag = "profile", content = "observation", rename_all = "kebab-case")]
+#[ts(export)]
 pub enum NativeSessionReadWork {
     Engine(crate::facts::EngineFact),
 }
@@ -98,8 +100,5 @@ impl NativeSessionReadWork {
     }
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-#[ts(export)]
 #[cfg(test)]
 mod tests;

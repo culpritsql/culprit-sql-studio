@@ -1,4 +1,8 @@
-use super::*;
+use super::{
+    CollectionDescription, CollectionSelection, CollectionSubject, MSSQL_POOL_CURRENT_SOURCE,
+    MssqlPoolCurrentAuthority, MssqlPoolCurrentPoint, MssqlPoolScopeQualification, SharedResourceKind, SnapshotDataset,
+    WaitCounterSnapshot,
+};
 use crate::telemetry::MssqlDataset;
 use crate::{MeasurementScope, ResetMarker, SourceState};
 fn point(at: &str) -> MssqlPoolCurrentPoint {

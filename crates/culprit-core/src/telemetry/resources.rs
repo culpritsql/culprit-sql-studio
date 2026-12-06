@@ -1,7 +1,24 @@
 //! Provider-neutral resource samples. Native adapters supply explicit units, scope and aggregation.
-use super::*;
+use super::{
+    CaptureIdentity, CaptureRevision, CollectionDescription, CollectionStop, CollectionTarget, DatabaseIdentity,
+    DateTime, Deserialize, DiagnosticEvidenceRef, ExportedRecord, MssqlManagedInstanceResourceSample, NativeIdentity,
+    SampleHistoryDescription, SampleHistoryHeader, Serialize, SharedResourceIdentity, SharedResourceKind,
+    SourceContinuity, SourceObservation, SourcePartition, TS, TelemetryRecord, digest,
+};
 pub(in crate::telemetry) mod mssql;
-pub use mssql::*;
+pub use mssql::{
+    CapturedManagedInstanceResourceRead, MAX_MSSQL_MANAGED_INSTANCE_RESOURCE_ROWS,
+    MAX_MSSQL_MANAGED_INSTANCE_RESOURCE_WINDOW_SECONDS, MSSQL_MANAGED_INSTANCE_RESOURCE_PERIOD_MS,
+    MSSQL_MANAGED_INSTANCE_RESOURCES_SOURCE, MSSQL_READABLE_RESOURCE_HISTORY_SOURCE,
+    MssqlManagedInstanceResourceHistory, MssqlManagedInstanceResourceLayout, MssqlManagedInstanceResourceSample,
+    MssqlReadableResourceHistory, MssqlReadableResourceLimitation, RecordedManagedInstanceResourceRead,
+    managed_instance_observation, readable_resource_observation,
+};
+pub(super) use mssql::{is_mssql_readable_resource_source, mssql_managed_instance_snapshot_stream};
+pub(crate) use mssql::{
+    managed_instance_history, managed_instance_history_matches, readable_resource_accepts,
+    validate_managed_instance_sample,
+};
 
 pub use culprit_model::resources::{
     DataIoAccounting, ResourceLimitBasis, ResourceMetricSample, ResourceStatistic, ResourceUnit,
@@ -109,7 +126,14 @@ impl ResourceSampleRecord {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{
+        CaptureIdentity, CaptureRevision, CollectionDescription, CollectionStop, CollectionTarget, DataIoAccounting,
+        DatabaseIdentity, DateTime, Deserialize, DiagnosticEvidenceRef, ExportedRecord,
+        MssqlManagedInstanceResourceSample, MssqlResourceReplicaRole, NativeIdentity, NativeResourceReplicaRole,
+        ResourceLimitBasis, ResourceMeasurement, ResourceMetricSample, ResourceSampleRecord, ResourceStatistic,
+        ResourceUnit, SampleHistoryDescription, SampleHistoryHeader, Serialize, SharedResourceIdentity,
+        SharedResourceKind, SourceContinuity, SourceObservation, SourcePartition, TS, TelemetryRecord, digest, mssql,
+    };
     fn sample() -> ResourceMeasurement {
         ResourceMeasurement {
             replica_role: None,

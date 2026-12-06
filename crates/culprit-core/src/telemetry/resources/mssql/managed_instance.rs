@@ -1,5 +1,5 @@
 //! Concrete union binding for the SQL Server managed-instance history source.
-use super::*;
+use super::{CollectionDescription, SourceObservation, SourcePartition};
 
 pub use culprit_mssql::resources::managed_instance::{
     MAX_MSSQL_MANAGED_INSTANCE_RESOURCE_ROWS, MAX_MSSQL_MANAGED_INSTANCE_RESOURCE_WINDOW_SECONDS,
@@ -33,4 +33,5 @@ pub fn managed_instance_observation(history: MssqlManagedInstanceResourceHistory
 mod tests;
 
 mod read;
-pub use read::*;
+pub use read::{CapturedManagedInstanceResourceRead, RecordedManagedInstanceResourceRead};
+pub(crate) use read::{managed_instance_history, validate_managed_instance_sample};

@@ -1,5 +1,13 @@
 //! Normalize exported rows and enforce the source's admission rules.
-use super::*;
+use super::{
+    ActivityCaptureHeader, ActivityObservation, CollectionDescription, DefinitionPayload, DiagnosticCheckpointPart,
+    FocusedSnapshotHeader, IncidentDatabaseSelector, NativePlanIdentityExt, NativeQueryIdentityExt,
+    ObjectDefinitionFact, Observation, ObservationBody, PagedCaptureHeader, PagedSnapshotDescription,
+    ResourceMeasurement, ResourceSampleRecord, Result, SampleHistoryHeader, SnapshotCaptureHeader, SnapshotDataset,
+    SourceObservation, StateSnapshotDescription, TelemetryRecord, TelemetryStream, canonical_time, invalid_page,
+    mssql_pool_operational_candidate, plan_for_profile, require_rule, unscoped_operational_row_fits,
+    validate_managed_instance_sample,
+};
 use crate::locate_error;
 
 impl TelemetryRecord {

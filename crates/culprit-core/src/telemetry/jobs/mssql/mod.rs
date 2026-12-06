@@ -1,5 +1,5 @@
 //! SQL Server Agent definitions, recorded activity and retained history are distinct instance-scoped facts.
-use super::*;
+use super::{CollectionStop, Error};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub use culprit_mssql::agent_jobs::{
@@ -17,7 +17,7 @@ pub use failures::failed_agent_run_steps;
 mod metadata;
 mod read;
 pub(crate) use metadata::{agent_accepts_row, agent_metadata_matches_snapshot, agent_metadata_matches_source};
-pub use read::*;
+pub use read::MssqlAgentJobsSnapshot;
 
 fn invalid() -> crate::Error {
     CollectionStop::InvalidPage.error()

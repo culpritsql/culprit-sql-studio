@@ -898,7 +898,9 @@ impl MssqlCaptureFact for MssqlFact {
     ) -> bool {
         match self {
             Self::ExecutionGrant(row) => {
-                result.focus.matches_capture_scope(source) && result.accepts_observation(row) && row.fits_source(source)
+                result.focus.matches_capture_scope(source)
+                    && result.accepts_observation(row)
+                    && crate::telemetry::request_grant_fits_source(row, source)
             }
             _ => false,
         }
@@ -914,7 +916,7 @@ impl MssqlCaptureFact for MssqlFact {
             (SnapshotDataset::Mssql(MssqlDataset::CurrentRequestMemory), Self::ExecutionGrant(grant)) => {
                 crate::telemetry::request_memory_acquisition_context(source).is_ok_and(|context| context == *execution)
                     && grant.fits_context(execution)
-                    && grant.fits_source(source)
+                    && crate::telemetry::request_grant_fits_source(grant, source)
                     && ObservationBounds::new(&execution.observed_from, &execution.observed_until)
                         .is_some_and(|bounds| bounds.contains(&grant.observed_at))
                     && source.target.database().is_some_and(|database| grant.fits_database_capture(&database.database))
@@ -923,12 +925,12 @@ impl MssqlCaptureFact for MssqlFact {
                 point.fits_source(source)
             }
             (SnapshotDataset::Mssql(MssqlDataset::WorkerStarvation), Self::MssqlWorkerStarvation(point)) => {
-                point.fits_source(source)
+                crate::telemetry::worker_point_fits_source(point, source)
             }
             (
                 SnapshotDataset::Mssql(MssqlDataset::CurrentExecutionProfile),
                 Self::MssqlCurrentExecutionProfile(point),
-            ) => point.fits_source(source),
+            ) => crate::telemetry::execution_profile_fits_source(point, source),
             _ => false,
         }
     }

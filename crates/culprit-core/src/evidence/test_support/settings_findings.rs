@@ -1,5 +1,10 @@
 //! Controlled native Settings originals, shared across pure/Gold and physical canonical reader controls.
-use super::*;
+use super::{
+    CollectionDescription, CollectionTarget, NativeIdentity, NativeReadContext, NativeSettingsContext,
+    NativeSettingsFormat, SettingDefaultSource, SettingNature, SettingObservation, SharedResourceIdentity,
+    SharedResourceKind, SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition,
+    StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, postgres_activity_epoch,
+};
 use culprit_model::{DatabaseIdentity, MeasurementScope};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

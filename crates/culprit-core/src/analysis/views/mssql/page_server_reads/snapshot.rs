@@ -1,5 +1,5 @@
 //! Scan, saved-file and agent views use one presence/source policy over the original retained workload.
-use super::*;
+use super::{PageServerReadReport, Result, explain_workload};
 
 pub fn explain_snapshot(snapshot: &crate::SnapshotDraft) -> Result<Option<PageServerReadReport>> {
     let Some(workload) = snapshot.workload.as_ref() else { return Ok(None) };

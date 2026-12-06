@@ -1,5 +1,10 @@
 //! Controlled native points for one shared operator/task context policy, reused by pure/Gold/both-store controls.
-use super::*;
+use super::{
+    CollectionDescription, DefinitionPayload, ExecutionProfileCase, ExecutionProfileFixture, MssqlCurrentRequestPlan,
+    MssqlExecutionOperators, MssqlExecutionOperatorsUnavailable, MssqlExecutionProfiles, NodeKind, ObservationBody,
+    SourceReadExecutionScope, SourceReadFocus, TelemetryRecord, basis_with_exchange_wait,
+    current_execution_profile_result, fixture_from_basis, plan_in,
+};
 #[derive(Clone, Copy, Debug)]
 pub enum ParallelOperatorCase {
     IoRead,
@@ -111,7 +116,7 @@ pub fn parallel_operator_result(
         }
     }
     row.key = point.key().unwrap();
-    assert!(point.fits_source(&source));
+    assert!(crate::telemetry::execution_profile_fits_source(point, &source));
     (source, records)
 }
 

@@ -1,5 +1,11 @@
 //! Structural canonical bindings, not native acquisition or cost qualification.
-use super::*;
+use super::{
+    CachedStatementContext, CachedStatementIdentity, CurrentExecutionProfileEvidence, DefinitionPayload,
+    ExecutionInputRows, MssqlCurrentExecutionProfilePoint, MssqlCurrentRequestPlan, MssqlExecutionOperator,
+    MssqlExecutionOperators, MssqlExecutionProfiles, MssqlExecutionProfilesUnavailable, MssqlExecutionRelationalInputs,
+    MssqlModuleParameters, MssqlRelationalInputBinding, PayloadUnavailable, SourcePartition, StatementOrigin,
+    bind_execution_relational_inputs, current_execution_profile, digest, plan_in,
+};
 use crate::plan_facts::{RelationalInput, RelationalInputKind, RelationalInputProvenance};
 
 fn bound_point(known: bool) -> MssqlCurrentExecutionProfilePoint {

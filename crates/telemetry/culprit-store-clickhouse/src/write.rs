@@ -1,5 +1,8 @@
 //! ClickHouse write registration. Credentials are fetched when the sink is opened.
 
+mod options;
+pub use options::WriteOptions;
+
 use crate::{
     READ,
     catalog::SchemaCatalog,
@@ -10,6 +13,7 @@ use crate::{
 };
 use culprit_auth::CredentialResolver;
 
+use culprit_evidence::analytical::write_store::{OpenedStore, StoreDeployment, StoreWriteProvider};
 use culprit_evidence::{
     analytical::indexes::ProjectionIndexWriter, delivery::object_store::transport::ObjectTransport,
 };
@@ -20,11 +24,18 @@ pub const WRITE: WriteRegistration = WriteRegistration;
 
 pub struct WriteRegistration;
 
-impl WriteRegistration {
-    pub fn name(&self) -> &'static str {
+impl StoreWriteProvider for WriteRegistration {
+    fn name(&self) -> &'static str {
         READ.name()
     }
+    fn deployment_assets(&self, replicated: bool) -> Result<StoreDeployment> {
+        let layout = if replicated { TableLayout::Replicated } else { TableLayout::SingleNode };
+        let assets = self.deployment(layout)?;
+        StoreDeployment::from_assets(&assets, assets.script())
+    }
+}
 
+impl WriteRegistration {
     pub fn configure(
         &self,
         query: &ClickHouseConfig,
@@ -61,16 +72,16 @@ pub struct WriteDestination {
     policy: WritePolicy,
 }
 
-impl WriteDestination {
-    pub fn destination(&self) -> &str {
+impl culprit_evidence::analytical::write_store::StoreWriteDestination for WriteDestination {
+    fn destination(&self) -> &str {
         &self.id
     }
 
-    pub fn schema_digest(&self) -> &str {
+    fn schema_digest(&self) -> &str {
         self.catalog.digest()
     }
 
-    pub fn open(self) -> Result<(ClickHouseStore, ProjectionIndexWriter)> {
+    fn open(self: Box<Self>) -> Result<OpenedStore> {
         let credential = self.credentials.password(&self.profile)?;
         let ingestion = Arc::new(ClickHouseIngestor::new(
             self.query,
@@ -78,6 +89,9 @@ impl WriteDestination {
             self.policy,
         )?);
         let query = ingestion.query_transport();
-        Ok((ClickHouseStore::new(query, ingestion)?, ProjectionIndexWriter::new(self.validation)))
+        Ok(OpenedStore {
+            store: Arc::new(ClickHouseStore::new(query, ingestion)?),
+            indexes: ProjectionIndexWriter::new(self.validation),
+        })
     }
 }

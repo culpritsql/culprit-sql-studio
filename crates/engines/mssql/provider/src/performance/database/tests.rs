@@ -187,5 +187,8 @@ fn native_query_uses_one_bounded_catalog_witness_and_exact_binary_counter_instan
     }
     assert_eq!(sql.matches("SYSUTCDATETIME()").count(), 1);
     assert_eq!(sql.matches("DATABASEPROPERTYEX").count(), 1);
-    assert!(!super::super::sql().contains("catalog_matches"), "shared _Total selection keeps its original query");
+    assert!(
+        !counter_query(CounterRead::Shared).contains("catalog_matches"),
+        "shared _Total selection keeps its original query"
+    );
 }

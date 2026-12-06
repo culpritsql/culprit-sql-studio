@@ -6,6 +6,52 @@ use culprit_model::{Result, error_detail::DeliveryProblem, locate_error};
 use serde::{Deserialize, Serialize};
 use std::{path::Path, sync::Arc};
 
+/// A store's write registration shares its kind with the corresponding read registration.
+pub trait StoreWriteProvider: Send + Sync {
+    fn name(&self) -> &'static str;
+    fn deployment_assets(&self, replicated: bool) -> Result<StoreDeployment>;
+}
+
+pub struct StoreDeployment {
+    pub document: serde_json::Value,
+    pub script: String,
+}
+
+impl StoreDeployment {
+    pub fn from_assets(assets: &impl Serialize, script: String) -> Result<Self> {
+        let document = serde_json::to_value(assets)
+            .map_err(|_| culprit_model::Error::internal(culprit_model::t!("collection.manifest_failed")))?;
+        Ok(Self { document, script })
+    }
+}
+
+/// The store owns decoding and validation of its write configuration.
+pub trait StoreWriteOptions {
+    fn configure_target(
+        &self,
+        credentials: Arc<dyn culprit_protocol::CredentialResolver>,
+        validation: Arc<dyn crate::delivery::object_store::transport::ObjectTransport>,
+    ) -> Result<Box<dyn StoreWriteDestination>>;
+}
+
+/// A configured write target can be inspected before any delivery session is opened.
+pub trait StoreWriteDestination: Send + Sync {
+    fn destination(&self) -> &str;
+    fn schema_digest(&self) -> &str;
+    fn visibility_timeout_ms(&self) -> Option<u32> {
+        None
+    }
+    fn staging_scope(&self) -> Option<&str> {
+        None
+    }
+    fn open(self: Box<Self>) -> Result<OpenedStore>;
+}
+
+pub struct OpenedStore {
+    pub store: Arc<dyn AnalyticalStore>,
+    pub indexes: super::indexes::ProjectionIndexWriter,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct DeliveryAttempt {

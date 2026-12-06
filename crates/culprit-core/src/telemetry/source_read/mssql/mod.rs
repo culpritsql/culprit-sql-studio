@@ -1,4 +1,4 @@
-use super::*;
+use super::{MssqlCleanupTransaction, NativeQueryIdentity, Observation, ObservationBody, TelemetryRecord};
 pub use culprit_mssql::source_read::{MssqlQuestion, SharedResourceReadScope};
 
 mod execution_profile;
@@ -8,12 +8,13 @@ mod relational_input;
 mod temporary;
 mod workers;
 
-pub use execution_profile::*;
-pub use output_grant::*;
-pub use query_compilation::*;
-pub use relational_input::*;
-pub use temporary::*;
-pub use workers::*;
+pub use execution_profile::{CurrentExecutionPrerequisite, CurrentExecutionProfileAnswer};
+pub use output_grant::{OutputGrantRetentionAnswer, OutputGrantRetentionReport, OutputGrantRetentionStatus};
+pub use query_compilation::{QueryCompilationAnswer, QueryCompilationGap, QueryCompilationSelection};
+pub(super) use relational_input::{CurrentPlanPoint, current_plan_point};
+pub use relational_input::{RelationalInputAnswer, RelationalInputGap, RelationalInputSelection};
+pub use temporary::{TemporaryResourceAnswer, TemporaryResourceContribution, TemporaryResourceMechanism};
+pub use workers::WorkerStarvationAnswer;
 
 pub(in crate::telemetry::source_read) fn retains_query_compilation_record(
     record: &TelemetryRecord,

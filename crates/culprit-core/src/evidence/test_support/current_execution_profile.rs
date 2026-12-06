@@ -1,5 +1,17 @@
 //! Controlled native-shaped originals. Only the ordinary canonical writer/EOF reader produces proof handles.
-use super::*;
+use super::{
+    ActivityCondition, ActivityPolicy, ActivityPopulation, ActivityRequestFocus, ActivitySnapshotDescription,
+    ActivityWait, CaptureIdentity, CaptureRevision, CollectionDescription, CurrentExecutionProfileAnswer,
+    CurrentExecutionProfileEvidence, DefinitionPayload, DiagnosticAnalysisStatus, DiagnosticCaptureRef,
+    DiagnosticEpisode, DiagnosticEvidenceRef, DiagnosticReport, DiagnosticScope, DiagnosticSignal, ExportedRecord,
+    FocusedRequestBinding, FocusedRequestMembership, FocusedSnapshotHeader, MssqlCurrentExecutionProfilePoint,
+    MssqlCurrentRequestPlan, MssqlExecutionOperator, MssqlExecutionOperators, MssqlExecutionOperatorsUnavailable,
+    MssqlExecutionProfiles, MssqlExecutionProfilesUnavailable, MssqlOperatorThreadCounters, MssqlOperatorThreadProfile,
+    MssqlSelectedWorkerPoint, MssqlWorkCase, MssqlWorkerBinding, MssqlWorkerTask, MssqlWorkerWait, NativeReadContext,
+    Observation, ObservationBody, PayloadUnavailable, SnapshotCaptureHeader, SnapshotDataset, SourceContinuity,
+    SourceObservation, SourcePartition, SourceReadExecutionScope, SourceReadFocus, SourceReadQuestion,
+    StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, digest, mssql_current_work_evidence, plan_in,
+};
 use crate::NodeKind;
 use crate::telemetry::MssqlDataset;
 use crate::telemetry::MssqlQuestion;
@@ -307,7 +319,7 @@ pub fn current_execution_profile_result(
             Box::new(context),
         ),
     };
-    assert!(point.fits_source(&source));
+    assert!(crate::telemetry::execution_profile_fits_source(&point, &source));
     let records = vec![TelemetryRecord::Operational(crate::Observation::sample(
         source.source.clone(),
         key,
@@ -506,7 +518,7 @@ pub fn assert_current_execution_profile_capture(
     else {
         panic!()
     };
-    assert!(point.fits_source(source));
+    assert!(crate::telemetry::execution_profile_fits_source(point, source));
     assert!(CurrentExecutionProfileEvidence::from_point(point).unwrap().is_valid());
 }
 

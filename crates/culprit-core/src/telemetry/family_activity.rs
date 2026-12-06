@@ -1,6 +1,6 @@
 //! Bind the shared native activity read to the current session and capture envelopes.
 use crate::{Result, Session, dialect::GrammarProfile, telemetry::*};
-use culprit_postgres_family_knowledge::activity::{self, ActivityRow};
+use culprit_postgres_knowledge::family::activity::{self, ActivityRow};
 use culprit_protocol::NativeRow;
 use std::{collections::BTreeSet, future::Future};
 

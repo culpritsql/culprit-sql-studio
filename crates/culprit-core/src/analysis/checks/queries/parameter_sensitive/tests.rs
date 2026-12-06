@@ -1,4 +1,4 @@
-use super::*;
+use super::{Finding, run};
 use crate::analysis::support::tests::sample;
 use crate::{PlanVariant, QueryStat, SnapshotDraft as Snapshot};
 use culprit_model::finding::{Actionability, Confidence, FindingRuntimeVariation};

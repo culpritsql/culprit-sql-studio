@@ -1,5 +1,5 @@
 use super::LocalCaptureReadPlan as Plan;
-use super::*;
+use super::{GaleraReport, GroupReplicationReport};
 use crate::telemetry::{MysqlDataset, SnapshotDataset as Dataset};
 native_analyses!(
     MysqlCaptureAnalysis, MysqlSnapshotReport,

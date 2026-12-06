@@ -1,5 +1,15 @@
 //! The original database generation and the shared execution generation deliberately differ.
-use super::*;
+use super::{
+    ActivityPolicy, CaptureIdentity, CaptureRevision, CollectionBudget, CollectionDescription, CollectionTarget,
+    CounterUnit, DIAGNOSTIC_CONTROLLER_VERSION, DIAGNOSTICS_SOURCE, DiagnosticActivityRow, DiagnosticAnalysisStatus,
+    DiagnosticCaptureDescription, DiagnosticCheckpointPart, DiagnosticEvidenceRef, DiagnosticInvestigationEvent,
+    DiagnosticInvestigationIntent, DiagnosticInvestigationOutcome, DiagnosticRevision, DiagnosticSharedOwner,
+    ExportedRecord, InvestigationFixture, MeasurementScope, NativeCounterSample, NativeCounterSet, NativeIdentity,
+    Observation, ObservationBody, RecipeAdmission, RecipeCostScope, RecipeSubject, SharedResourceIdentity,
+    SharedResourceKind, SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition, SourceWorkState,
+    StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, digest, investigation_fixture,
+    observe_diagnostic_activity,
+};
 
 pub struct SharedInvestigationFixture {
     pub investigation: InvestigationFixture,

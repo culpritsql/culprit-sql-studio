@@ -1,5 +1,8 @@
 //! One native Settings original feeds the installed pure pipeline without query-history or current catalog claims.
-use super::*;
+use super::{
+    AnalysisOrigin, CollectedAnalysisLimit, CollectedAnalysisLimitation, OriginalProjection, Result, RetainedAccess,
+    SourceState, catalogs, finish_retained_report, invalid, limit, settings_snapshot_with, source_id,
+};
 use crate::evidence::NativeProjection;
 use crate::{Report, locate_error, telemetry::*};
 use culprit_postgres_knowledge::settings::cohort::RecordedConfigurationCoverage;

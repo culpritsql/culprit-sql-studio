@@ -1,7 +1,10 @@
 //! Controlled canonical source/rows are sealed before the existing warehouse proof reader opens them.
 //! These are source-free interpretation controls, not native cost/readiness qualification.
 use super::super::window_fixture::{capture_selected, case, window};
-use super::*;
+use super::{
+    CollectionDescription, CollectionStop, DeliveryProblem, EvidenceCapture, MAX_COLLECTED_WINDOW_INPUTS,
+    OriginalProjection, TelemetryRecord, admit_input, analyze_originals, analyze_window, analyze_window_originals,
+};
 use crate::evidence::NativeProjection;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 

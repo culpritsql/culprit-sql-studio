@@ -1,5 +1,5 @@
 //! Saved Settings keep their original stream and use the common immutable snapshot receipt owner.
-use super::*;
+use super::{MSSQL_POOL_SETTING_NAMES, MssqlPoolSettingsMembership, mssql_pool_settings_membership};
 
 pub fn validate_mssql_pool_settings_read<'a>(
     source: &'a CollectionDescription,

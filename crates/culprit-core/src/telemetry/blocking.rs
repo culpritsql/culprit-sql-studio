@@ -1,5 +1,10 @@
 //! A focused lock closure retains its current frame without upgrading the original participant's source proof.
-use super::*;
+use super::{
+    ActivityEvidence, ActivityFrameEvidence, ActivityObservation, ActivityRequestFocus, ActivityScopeBasis,
+    ActivitySnapshotDescription, CollectionDescription, Deserialize, FocusedRequestBinding, FocusedRequestMembership,
+    NativeReadContext, ObservationBounds, Serialize, SourcePartition, TS, focused_request_original_scope_matches,
+    focused_request_scope_changed,
+};
 use std::collections::BTreeSet;
 
 pub use culprit_protocol::{MAX_BLOCKING_LOOKUPS, MAX_BLOCKING_PARTICIPANTS};

@@ -1,5 +1,8 @@
 //! The original selected population is independent of a later scan's namespace, member and clocks.
-use super::*;
+use super::{
+    CapturedOperationalRead, PerformanceCounterPopulation, PerformanceCounterReport, RecordedPerformanceCounters,
+    Result, SnapshotDataset, SourceState, explain_source_in, invalid, t,
+};
 use crate::telemetry::MssqlDataset;
 use culprit_model::locate_error;
 

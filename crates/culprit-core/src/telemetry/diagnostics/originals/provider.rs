@@ -4,7 +4,15 @@ mod postgres;
 mod recovery;
 mod replication;
 mod sequences;
-use super::*;
+use super::{
+    CollectionDescription, CounterIncidentInterval, CounterNature, CounterUnit, Deserialize,
+    MARIADB_THREAD_POOL_GROUPS, MysqlConnectionRefusalInterval, MysqlDigestRegression, NativeRecordIdentity,
+    ObservationBody, ObservationBounds, PostgresErrorInterval, ReplicationMemberInterval, ReplicationMemberReceipt,
+    ReplicationPressureTrigger, Serialize, TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE, TIMESCALE_JOB_RUNS_SOURCE, TS,
+    TelemetryRecord, TimescaleRelationLabel, YB_SERVERS_METRICS_SOURCE, YB_TERMINATED_QUERIES_SOURCE, YSQL_ASH_SOURCE,
+    YsqlStorageRequest, YsqlStorageWaitEvidence, canonical_time, native_guid, positive, replication, valid_digest,
+};
+use crate::telemetry::replication_trends::ReplicationMemberReceipt;
 use crate::{EngineId, MeasurementScope, TerminationReason};
 use culprit_mysql_knowledge::{
     innodb_purge::InnodbPurgeBacklog, innodb_waits::InnodbWaitInterval, operations::INNODB_METRICS,

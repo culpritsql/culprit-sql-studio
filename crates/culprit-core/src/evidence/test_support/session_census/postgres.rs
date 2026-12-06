@@ -1,5 +1,11 @@
 //! Native-shaped PostgreSQL caller labels and generations, shared by canonical SDK/Outbox/store consumers.
-use super::*;
+use super::{
+    ActivityBlockingStatus, ActivityCensusRead, ActivityClient, ActivityCounters, ActivityKey, ActivityObservation,
+    ActivityPopulation, ActivityScopeBasis, ActivitySessionContext, ActivitySnapshotDescription, ActivityWait,
+    CollectionDescription, DefinitionPayload, NativeActivityIdentity, NativeIdentity, PayloadUnavailable,
+    PostgresSessionContext, SessionLifecycle, SessionNativeContext, SharedResourceIdentity, SharedResourceKind,
+    SourceContinuity, SourceObservation, SourcePartition, StateSourceCoverage, TelemetryRecord, digest,
+};
 use culprit_model::{DatabaseIdentity, MeasurementScope};
 
 pub(super) fn shared_labels() -> (CollectionDescription, Vec<TelemetryRecord>) {

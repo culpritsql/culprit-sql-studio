@@ -1,6 +1,9 @@
 //! Match native content bindings against the authenticated host collection.
 use super::cached_definitions::binding::{definition_dataset, definition_scope};
-use super::*;
+use super::{
+    CollectionDescription, MssqlCachedDefinition, MssqlCurrentTypeSchema, MssqlRetainedPlanDefinition, Result,
+    SnapshotDataset, parameter_context_matches_source,
+};
 use crate::telemetry::MssqlDataset;
 use culprit_mssql::plan_cache::definitions::MSSQL_RELATIONAL_INPUT_SCOPE_DOMAIN as SCOPE_DOMAIN;
 pub use culprit_mssql::plan_cache::definitions::{
@@ -24,7 +27,7 @@ pub fn bind_cached_relational_inputs(
     if definition_dataset(source) != Some(SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions)) {
         return Err(crate::locate_error!(invalid()));
     }
-    crate::telemetry::bind_cached_relational_inputs_scope(scope(source)?, definition, bindings)
+    MssqlRelationalInputProof::for_cached_scope(scope(source)?, definition, bindings)
 }
 
 pub fn bind_retained_relational_inputs(
@@ -35,7 +38,7 @@ pub fn bind_retained_relational_inputs(
     if definition_dataset(source) != Some(SnapshotDataset::RetainedPlans) {
         return Err(crate::locate_error!(invalid()));
     }
-    crate::telemetry::bind_retained_relational_inputs_scope(scope(source)?, definition, bindings)
+    MssqlRelationalInputProof::for_retained_scope(scope(source)?, definition, bindings)
 }
 
 pub fn cached_relational_inputs_match(

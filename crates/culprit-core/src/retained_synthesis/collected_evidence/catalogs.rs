@@ -1,5 +1,7 @@
 //! Authenticated catalogs are acquisition-time context. They never reconstruct a historical execution schema.
-use super::*;
+use super::{
+    CatalogProvenance, DeliveryProblem, OriginalProjection, Result, RetainedAccess, Roster, SourceOutcome, SourceState,
+};
 use crate::evidence::NativeProjection;
 use crate::{ColumnInfo, ConstraintIssue, ForeignKey, IndexStat, Setting, StatisticsInfo, TableStat, telemetry::*};
 mod mssql;

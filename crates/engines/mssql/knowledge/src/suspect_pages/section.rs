@@ -3,9 +3,9 @@ use culprit_model::{
     Coverage, GenericSection, LocalizedText, Result, SectionBody, SectionCell, SectionProvenance, SectionReason,
     SectionValue, SourceOutcome, message,
 };
-use culprit_protocol::ObservationFrame;
+use culprit_protocol::{CollectionStop, ObservationFrame};
 
-use super::{READ, SuspectPagesRead};
+use super::{READ, SOURCE, SuspectPagesRead, SuspectPagesScope};
 
 const PUBLIC_FIELDS: &[&str] =
     &["database", "native_database_id", "observed_at", "retained_rows", "active_rows", "last_active_at"];
@@ -67,4 +67,51 @@ pub fn build_section(
 
 fn text(key: &str, label: impl Into<LocalizedText>, value: String) -> SectionValue {
     SectionValue { key: key.into(), label: label.into(), cell: SectionCell::Text { text: LocalizedText::raw(value) } }
+}
+
+pub fn from_scan(origin: SectionProvenance, database_name: &str, read: &SuspectPagesRead) -> Result<GenericSection> {
+    if origin.engine != crate::ID
+        || origin.scan_id.is_none()
+        || !matches!(&read.description.scope, SuspectPagesScope::Scan { .. })
+        || read.description.target.database().is_none_or(|database| {
+            database.database != database_name || origin.database.as_ref().is_some_and(|identity| database != identity)
+        })
+    {
+        return Err(CollectionStop::InvalidPage.error());
+    }
+    word_read(read, origin)
+}
+
+pub fn from_retained(read: &SuspectPagesRead) -> Result<GenericSection> {
+    if !matches!(&read.description.scope, SuspectPagesScope::Selected { .. }) {
+        return Err(CollectionStop::InvalidPage.error());
+    }
+    let ObservationFrame::Snapshot { observed_until, .. } = &read.description.observation else {
+        return Err(CollectionStop::InvalidPage.error());
+    };
+    let origin = SectionProvenance {
+        engine: read.description.target.engine(),
+        scan_id: None,
+        database: read.description.target.database().cloned(),
+        taken_at: observed_until.clone(),
+    };
+    word_read(read, origin)
+}
+
+pub fn coverage_only(origin: SectionProvenance, source: &SourceOutcome) -> Result<GenericSection> {
+    if origin.engine != crate::ID || origin.scan_id.is_none() || source.source != SOURCE {
+        return Err(CollectionStop::InvalidPage.error());
+    }
+    let mut coverage = Coverage::default();
+    let state = source.state;
+    if let Some(reason) = &source.reason {
+        coverage.recorded_message(&READ.source, state, reason.message());
+    } else {
+        coverage.recorded(&READ.source, state, None);
+    }
+    build_section(None, &coverage, origin)?.ok_or_else(|| CollectionStop::InvalidPage.error())
+}
+
+fn word_read(read: &SuspectPagesRead, origin: SectionProvenance) -> Result<GenericSection> {
+    build_section(Some(read), &Coverage::default(), origin)?.ok_or_else(|| CollectionStop::InvalidPage.error())
 }

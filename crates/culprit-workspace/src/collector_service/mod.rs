@@ -36,6 +36,7 @@ use culprit_collector_host::service::CollectorService;
 use culprit_collector_host::service::ServiceReporter;
 use culprit_collector_host::service::run_delivery;
 use culprit_core::{Result, telemetry::*};
+use culprit_evidence::analytical::write_store::StoreWriteDestination;
 use culprit_evidence::delivery::contract::Contract;
 use culprit_read::cancellation::CollectionCancellation;
 use std::{collections::BTreeSet, path::Path, sync::Arc};
@@ -51,14 +52,14 @@ struct Adapters {
     workspace: Workspace,
     credentials: Arc<dyn culprit_auth::CredentialResolver>,
     recovery: Arc<ObjectRecoveryStore>,
-    destination: Box<dyn destination::SinkFactory>,
+    destination: Box<dyn StoreWriteDestination>,
     contract: Contract,
 }
 struct ConfiguredAdapters {
     workspace: Workspace,
     credentials: Arc<dyn culprit_auth::CredentialResolver>,
     recovery: Arc<dyn culprit_evidence::delivery::object_store::transport::ObjectTransport>,
-    destination: Box<dyn destination::SinkFactory>,
+    destination: Box<dyn StoreWriteDestination>,
     contract: Contract,
 }
 impl ConfiguredAdapters {
@@ -253,8 +254,9 @@ async fn run_configured(
         archive: archive.health_reader(),
         analytical: journal.health_reader(),
     };
-    let delivery_policy = adapters.destination.delivery_policy();
-    let sink = adapters.destination.open(
+    let delivery_policy = destination::delivery_policy(adapters.destination.as_ref());
+    let sink = destination::open(
+        adapters.destination,
         adapters.contract.clone(),
         adapters.recovery.clone(),
         &config.state.join("scratch"),

@@ -64,7 +64,7 @@ pub fn window_label(minutes: u32) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{MAX_WINDOW_MINUTES, MINUTES_PER_DAY, parse_window, window_label};
 
     #[test]
     fn reads_days_hours_and_minutes() {

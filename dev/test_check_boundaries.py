@@ -10,7 +10,7 @@ import runpy
 from contextlib import redirect_stdout
 from io import StringIO
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 
 from test_signature_probes import SignatureProbeTests  # Run external signature probes in the standing gate.
@@ -721,8 +721,13 @@ class DependencyBoundaryTests(unittest.TestCase):
         english.assert_any_call("", BOUNDARIES.WASM_TARGET)
         build_selection.assert_called_once()
         filters.assert_called_once()
-        run.assert_called_once_with([sys.executable, "-B", BOUNDARIES.ROOT / "dev/warehouse-read-boundary.py"],
-                                    cwd=BOUNDARIES.ROOT, check=True)
+        packages = [BOUNDARIES.MODEL_PACKAGE, *(owner.package for owner in BOUNDARIES.BUILTIN_MANIFEST.owners)]
+        self.assertEqual(run.call_args_list, [
+            call([sys.executable, "-B", BOUNDARIES.WAREHOUSE_GUARD], cwd=BOUNDARIES.ROOT, check=True),
+            call(["cargo", "check", "--locked", "--no-default-features", "--features",
+                  "culprit-model/native-profile", *(arg for package in packages for arg in ("-p", package))],
+                 cwd=BOUNDARIES.ROOT, check=True),
+        ])
 
     def test_source_only_runs_final_guards_without_resolved_dependency_checks(self):
         with patch.object(BOUNDARIES, "verify_retired_telemetry_feature") as retirement, \
@@ -966,6 +971,27 @@ class FinalArchitectureTests(unittest.TestCase):
                     generic_root = set() if knowledge_root else {root}
                     with self.assertRaisesRegex(RuntimeError, rf"{root} .*forbidden manifest dependencies culprit-core"):
                         BOUNDARIES.verify_final_manifest_graphs(workspace, generic_root, knowledge_root)
+
+    def test_direct_owner_edges_include_external_workspace_members_and_inherited_target_aliases(self):
+        for owner in ("culprit-postgres-provider", "culprit-postgres-knowledge", "culprit-notify-webhook"):
+            with self.subTest(owner=owner), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                (root / "Cargo.toml").write_text(
+                    '[workspace]\nmembers = ["app/desktop", "engines/*"]\n[workspace.dependencies]\n'
+                    f'implementation = {{ package = "{owner}", path = "engines/component" }}\n'
+                )
+                (root / "engines/component").mkdir(parents=True)
+                (root / "engines/component/Cargo.toml").write_text(f'[package]\nname = "{owner}"\n')
+                app = root / "app/desktop/Cargo.toml"
+                app.parent.mkdir(parents=True)
+                rules = [("postgres", "culprit-postgres-knowledge", set(), {"culprit-core", "culprit-postgres-provider"})]
+                declaration = 'implementation = { workspace = true, optional = true }\n'
+                app.write_text('[package]\nname = "desktop"\n[dev-dependencies]\n' + declaration)
+                BOUNDARIES.verify_direct_owner_dependencies(self.guard["Workspace"](root), rules)
+                with app.open("a") as manifest:
+                    manifest.write('[target."cfg(windows)".build-dependencies]\n' + declaration)
+                with self.assertRaisesRegex(RuntimeError, f"desktop directly depends on {owner}"):
+                    BOUNDARIES.verify_direct_owner_dependencies(self.guard["Workspace"](root), rules)
 
     def test_all_features_includes_implicit_optional_edges(self):
         workspace = self.fixture()
@@ -1290,6 +1316,32 @@ class ArchitectureCeilingTests(unittest.TestCase):
         self.assertEqual(len(observed["glob re-export"]), 3)
         self.assertEqual(len(observed["parent glob import"]), 2)
         self.assertTrue(any("declared::nested::*" in site for site in observed["glob re-export"]))
+
+    def test_explicit_exports_leave_the_parent_glob_count_unchanged(self):
+        source = self.write("crates/culprit-core/src/retained.rs", '''
+            mod owner {
+                pub struct Record;
+                pub(crate) struct Key;
+            }
+            pub use owner::*;
+            #[cfg(test)]
+            mod tests {
+                use super::*;
+            }
+        ''')
+        before = {rule: sites for rule, _, _, sites in BOUNDARIES.core_namespace_ceilings(self.root)}
+        self.assertEqual(len(before["glob re-export"]), 1)
+        self.assertEqual(len(before["parent glob import"]), 1)
+        with self.assertRaisesRegex(RuntimeError, r"1 glob re-export \(ratchet ceiling 0\)"):
+            BOUNDARIES.verify_ceilings(self.root)
+        source.write_text(source.read_text().replace(
+            "pub use owner::*;", "pub use owner::Record;\n            pub(crate) use owner::Key;",
+        ))
+        after = {rule: (ceiling, sites) for rule, _, ceiling, sites in
+                 BOUNDARIES.core_namespace_ceilings(self.root)}
+        self.assertEqual(after["glob re-export"], (0, []))
+        self.assertEqual(len(after["parent glob import"][1]), 1)
+        BOUNDARIES.verify_ceilings(self.root)
 
     def test_final_layout_checks_both_analysis_roots(self):
         core = "crates/culprit-core/src/analysis"
@@ -2132,7 +2184,7 @@ class ArchitectureCeilingTests(unittest.TestCase):
                 BOUNDARIES.verify_ceilings(self.root)
 
     def test_spec_variants_follow_returned_records_and_aliases_only(self):
-        self.write("crates/culprit-core/src/lib.rs", "mod engines; mod model; pub use model::policy::*;")
+        self.write("crates/culprit-core/src/lib.rs", "mod engines; mod model; pub use model::policy::{Mode, Wrapper};")
         self.write("crates/culprit-core/src/model/mod.rs", "pub mod policy;")
         self.write("crates/culprit-core/src/engines/mod.rs", '''
             mod native {
@@ -2977,6 +3029,33 @@ class SecretBoundaryTests(unittest.TestCase):
                     self.verify()
         self.wire.write_text("macro_rules! catalog [ (only) => { struct Hidden(crate::Secret); }; ]; catalog![other];")
         with self.assertRaisesRegex(RuntimeError, "wire.rs: cannot expand catalog"):
+            self.verify()
+
+    def test_explicit_reexports_follow_the_selected_macro_declaration(self):
+        declarations = """
+            mod shape {
+                macro_rules! record {
+                    ($(#[$attribute:meta])* $visibility:vis $name:ident { $($fields:tt)* }) => {
+                        $(#[$attribute])*
+                        $visibility struct $name { $($fields)* }
+                    };
+                    (no_item $name:ident) => {};
+                }
+                record! { #[allow(dead_code)] pub WireRecord { pub value: u8 } }
+            }
+            pub use shape::WireRecord;
+            struct Envelope(WireRecord);
+        """
+        self.wire.write_text(declarations)
+        self.verify()
+        self.wire.write_text(declarations.replace("pub value: u8", "pub value: crate::Secret")
+                             + "#[derive(Debug)] struct DebugEnvelope(Envelope);")
+        with self.assertRaisesRegex(RuntimeError, r"wire.rs: secret holder DebugEnvelope derives Debug"):
+            self.verify()
+        self.wire.write_text(declarations.replace(
+            "#[allow(dead_code)] pub WireRecord { pub value: u8 }", "no_item WireRecord",
+        ))
+        with self.assertRaisesRegex(RuntimeError, r"wire.rs: unresolved Rust type .*WireRecord"):
             self.verify()
 
     def test_catalogs_require_one_tag_each_and_reject_other_compiler_errors(self):

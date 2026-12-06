@@ -1,5 +1,7 @@
 //! One recorded distribution owns its identity, observation clock and population, independently of runtime totals.
-use super::*;
+use super::{
+    CollectionStop, DateTime, Deserialize, NativeIdentity, Result, Serialize, TS, canonical_time, digest, valid_reset,
+};
 use crate::{MeasurementScope, ResetMarker, RuntimeDistribution};
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]

@@ -1261,7 +1261,6 @@ dependencies = [
  "culprit-mysql-portable",
  "culprit-plans",
  "culprit-portable-roster",
- "culprit-postgres-family-knowledge",
  "culprit-postgres-knowledge",
  "culprit-postgres-portable",
  "culprit-protocol",

@@ -55,6 +55,6 @@ fn public_worker_details_retain_values_and_clocks_without_native_target_member_o
             "public locators are not native authority"
         );
         assert_eq!(point.as_ref(), &original);
-        assert!(point.fits_source(&source));
+        assert!(culprit_core::telemetry::worker_point_fits_source(point, &source));
     }
 }

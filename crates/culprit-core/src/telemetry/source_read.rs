@@ -1,12 +1,19 @@
 //! Finite source questions keep logical data identity separate from the qualified execution/cost owner.
-use super::*;
+use super::{
+    ActivityCaptureHeader, ActivityRequestFocus, CollectionDescription, CollectionStop, CollectionTarget,
+    CompilationAdmissionReport, DatabaseIdentity, DatabaseIdentityExt, Deserialize, DiagnosticEvidenceRef, Error,
+    ExportedRecord, MssqlPrerequisite, MysqlPrerequisite, NativeReadContext, NativeRecordIdentity, Observation,
+    PostgresPrerequisite, Result, Serialize, SharedResourceKind, SnapshotCaptureHeader, SourceObservation,
+    SourcePartition, SourceReadQuestion, TS, TelemetryRecord, TelemetryStream, canonical_time, digest,
+};
 use crate::telemetry::MssqlDataset;
 use crate::telemetry::PostgresDataset;
 
 mod question;
 #[macro_use]
 mod answer;
-pub use answer::*;
+pub use answer::SourceReadAnswer;
+use answer::SourceReadOriginals;
 mod stage;
 pub(in crate::telemetry) use stage::ObservationOrdinal;
 pub use stage::{SourceReadStage, SourceReadStageState};
@@ -23,10 +30,21 @@ mod postgres;
 mod preference;
 pub use preference::SourceReadContextReuse;
 mod readable_secondary_recovery;
-pub use mssql::*;
-pub use mysql::*;
-pub use postgres::*;
-pub use readable_secondary_recovery::*;
+pub use mssql::{
+    CurrentExecutionPrerequisite, CurrentExecutionProfileAnswer, MssqlAnswer, MssqlPrerequisite, MssqlQuestion,
+    OutputGrantRetentionAnswer, OutputGrantRetentionReport, OutputGrantRetentionStatus, QueryCompilationAnswer,
+    QueryCompilationGap, QueryCompilationSelection, RelationalInputAnswer, RelationalInputGap,
+    RelationalInputSelection, SharedResourceReadScope, TemporaryResourceAnswer, TemporaryResourceContribution,
+    TemporaryResourceMechanism, WorkerStarvationAnswer,
+};
+pub use mysql::{
+    MYSQL_METADATA_LOCK_CONTEXT_SOURCE, MetadataLockContextAnswer, MysqlAnswer, MysqlPrerequisite, MysqlQuestion,
+    reopen_mysql_metadata_lock_answer,
+};
+pub use postgres::{
+    PostgresAnswer, PostgresPrerequisite, PostgresQuestion, TransactionMetadataAnswer, TransactionMetadataContinuation,
+};
+pub use readable_secondary_recovery::ReadableSecondaryRecoveryAnswer;
 
 /// Native updateability qualifies this exact execution expectation. It names neither a replica role nor a
 /// query/execution population, and cannot supply a member or process identity that the source did not report.
@@ -74,7 +92,7 @@ impl NativeSourceReadScope {
     }
 }
 
-pub use question::*;
+pub use question::SourceReadQuestion;
 /// Only compilation history requires a prior gateway answer. A native log-governance wait is itself the
 /// original incident evidence; it cannot borrow or manufacture a compilation prerequisite.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]

@@ -1,4 +1,9 @@
-use super::*;
+use super::{
+    ActivityKey, ActivityScopeBasis, CurrentRequestWorkProfile, CurrentRequestWorkSnapshot, DatabaseIdentity,
+    DefinitionPayload, FocusedRequestMembership, MssqlCurrentPlanUnavailable, MssqlCurrentRequestPlan,
+    MssqlCurrentRequestWork, MssqlCurrentRequestWorkObservation, NativeActivityIdentity, SourcePartition, SourceState,
+    StateSourceCoverage, explain, mssql_request_statement_identity, snapshot, t,
+};
 use crate::format;
 
 fn input() -> CurrentRequestWorkSnapshot {
@@ -42,7 +47,7 @@ fn input() -> CurrentRequestWorkSnapshot {
             current_plan: MssqlCurrentRequestPlan::Unavailable { reason: MssqlCurrentPlanUnavailable::NotObserved },
         }),
     };
-    value.observations = vec![obs.into_observation(value.source.clone()).unwrap()];
+    value.observations = vec![crate::telemetry::mssql_request_work_observation(obs, value.source.clone()).unwrap()];
     value
 }
 

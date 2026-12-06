@@ -1,13 +1,22 @@
 //! Native maintenance progress is a bounded point, not completion history, lock acquisition or resource ownership.
-use super::*;
+use super::{
+    ActivityKey, CollectionDescription, FocusedRequestResult, NativeIdentity, NativeReadContext, Observation,
+    SnapshotDataset, StateSnapshotDescription, StateSourceCoverage,
+};
 
 mod postgres;
 pub use culprit_postgres_knowledge::family::{
     maintenance_command::MaintenanceCommand, maintenance_progress::MAX_MAINTENANCE_PROGRESS_PHASE_BYTES,
 };
-pub use postgres::*;
+pub use postgres::{
+    PostgresAnalyzeProgress, PostgresClusterProgress, PostgresIndexBuildProgress, PostgresIndexBuildWait,
+    PostgresIndexWaitPhase, PostgresMaintenanceProgressObservation, PostgresMaintenanceWork, PostgresVacuumProgress,
+    bind_postgres_maintenance,
+};
+pub(crate) use postgres::{maintenance_matches_waiter, postgres_maintenance_matches};
 mod yugabyte;
-pub use yugabyte::*;
+pub(crate) use yugabyte::yugabyte_maintenance_matches;
+pub use yugabyte::{YsqlIndexBuildProgress, YsqlMaintenanceProgressObservation, bind_yugabyte_maintenance};
 
 pub(crate) fn maintenance_fits_source(
     source: &CollectionDescription,
@@ -30,12 +39,12 @@ pub(super) fn maintenance_matches_result(
 }
 
 pub type MaintenanceProgressSnapshot =
-    culprit_postgres_family_knowledge::maintenance_progress::MaintenanceProgressSnapshot<
+    culprit_postgres_knowledge::family::maintenance_progress::MaintenanceProgressSnapshot<
         FocusedRequestResult,
         crate::Observation,
     >;
 
-impl culprit_postgres_family_knowledge::maintenance_progress::ProgressCapture<crate::Observation>
+impl culprit_postgres_knowledge::family::maintenance_progress::ProgressCapture<crate::Observation>
     for FocusedRequestResult
 {
     fn accepts_header(&self, context: &NativeReadContext, coverage: &StateSourceCoverage) -> bool {

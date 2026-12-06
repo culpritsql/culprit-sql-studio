@@ -3,7 +3,12 @@ use crate::{Metric, SourceOutcome, telemetry::NativeReadContext};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 mod executions;
-pub use executions::*;
+pub use executions::{
+    JobAcquisitionReference, JobExecution, JobExecutionAssessment, JobExecutionDiagnostics, JobExecutionEvent,
+    JobExecutionIdentity, JobExecutionKind, JobExecutionLabel, JobExecutionLabelOrigin, JobExecutionPlacement,
+    JobExecutionProjection, JobExecutionReference, JobExecutionSourceCoverage, JobExecutionStatus, JobExecutionTime,
+    MAX_JOB_EXECUTION_ENTRIES, MAX_JOB_EXECUTION_RECORDS, MAX_JOB_EXECUTION_SOURCES,
+};
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]

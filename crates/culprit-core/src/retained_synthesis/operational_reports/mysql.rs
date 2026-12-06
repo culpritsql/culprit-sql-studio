@@ -1,4 +1,4 @@
-use super::*;
+use super::{CapturedOperationalRead, LocalSnapshotReport, Result};
 use crate::local_capture_analysis::MysqlCaptureAnalysis;
 use crate::local_capture_analysis::MysqlSnapshotReport;
 

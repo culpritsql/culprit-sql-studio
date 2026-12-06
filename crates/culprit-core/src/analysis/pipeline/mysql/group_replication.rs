@@ -1,5 +1,5 @@
 //! A later scan supplies no database/member/table continuity for independently authenticated originals.
-use super::*;
+use super::recorded_operational;
 pub(crate) fn explain(snapshot: &mut Snapshot) -> Option<Vec<crate::GroupReplicationReport>> {
     super::recorded_operational::explain(
         &crate::facts::mysql::group_replication(snapshot),

@@ -1,5 +1,9 @@
 //! Whole compatible native intervals feed the existing comparison rules. Missing query populations are not zero.
-use super::*;
+use super::{
+    BTreeMap, Changes, CollectedComparisonGap, CollectedQueryPopulation, CollectedWindowComparison, OriginalProjection,
+    Part, PlanVariant, PreparedPopulation, PublishedResourceWindow, QueryStat, Result, RetainedAccess, TimelineSource,
+    canonical_time, groups, invalid, merge, selection, validation,
+};
 use crate::changes::{CompareOptions, Period, PeriodData, PeriodStats, PlanPeriods, QueryPeriods};
 use crate::evidence::NativeProjection;
 use culprit_model::locate_error;

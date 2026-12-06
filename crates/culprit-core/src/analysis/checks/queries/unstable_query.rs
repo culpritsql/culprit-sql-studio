@@ -1,6 +1,9 @@
 //! Bind admitted statement plans and catalog evidence for the run-variation check.
 
-use super::*;
+use super::{
+    Category, CheckInfo, Finding, NodeKind, QueryStat, check_query_plan, first_verb, inserted_unique_key,
+    log_lock_waits, main_statement, names_table, query_handle_of, recorded_waits, squeeze, t, write_targets_with,
+};
 use crate::analysis::evidence::{QueryMeasure, Requirement as Evidence};
 use culprit_check_kit::{Contributed, Scan};
 use culprit_checks::unstable_query::{UnstableDiagnosis, WriteReading};
@@ -142,7 +145,12 @@ fn writes_without_reading(plan: &Plan) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{
+        Category, CheckInfo, Contributed, Evidence, Finding, ID, NodeKind, QueryMeasure, QueryStat, Scan,
+        UnstableDiagnosis, UnstableQueryCheck, WriteReading, bind, check_query_plan, first_verb, inserted_unique_key,
+        log_lock_waits, main_statement, names_table, query_handle_of, recorded_waits, run, squeeze, t, unstable_query,
+        unstable_query_info, values_rows, write_reading, write_targets_with, writes_without_reading,
+    };
 
     fn fixture(name: &str) -> Snapshot {
         let text =

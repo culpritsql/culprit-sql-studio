@@ -1,5 +1,10 @@
 //! These structural cost fixtures do not qualify real native work or replace a registration's cost verifier.
-use super::*;
+use super::{
+    CollectionBudget, ComponentVersion, DiagnosticAnalysisIssue, DiagnosticAnalysisStatus, DiagnosticEpisode,
+    DiagnosticExecutionBinding, DiagnosticFocus, DiagnosticInvestigationEvent, DiagnosticInvestigationIntent,
+    DiagnosticInvestigationOutcome, DiagnosticRevision, FocusedRecipeKind, MssqlDiagnosticFocus,
+    MssqlFocusedRecipeKind, RecipeAdmission, RecipeDescriptor, RecipeSelector, SourceWorkState, scenario,
+};
 
 pub(in super::super) fn writer_intent()
 -> (DiagnosticInvestigationIntent, DiagnosticEpisode, RecipeDescriptor, ComponentVersion) {

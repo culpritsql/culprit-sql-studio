@@ -1,4 +1,8 @@
-use super::*;
+use super::{
+    CapturedReadFields, CollectionDescription, CollectionDescriptionFields, Observation, ObservationFrame, READ,
+    SUSPECT_PAGES_CAPTURE, SharedResourceKind, SnapshotDataset, SourceState, SuspectPageSample, SuspectPagesRead,
+    SuspectPagesScope, UtcInstant, retained_suspect_pages, suspect_page_observation, suspect_page_sample,
+};
 use crate::telemetry::MssqlDataset;
 use culprit_model::Counter;
 use culprit_mssql::suspect_pages::{SuspectPageRow, sample, valid_sample};

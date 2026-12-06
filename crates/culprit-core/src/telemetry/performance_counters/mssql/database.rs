@@ -1,5 +1,10 @@
 //! The selected population binds one original native database identity, never a database-looking counter label.
-use super::*;
+use super::{
+    CollectionDescription, CollectionStop, DATABASE_PERFORMANCE_NAME_PROPERTY, Error, NativeCounterSet,
+    NativeReadContext, ObservationBounds, Result, SharedResourceKind, SnapshotDataset, SourceObservation,
+    SourcePartition, StateSnapshotDescription, database_performance_name_is_admissible,
+    validate_database_performance_identity,
+};
 use crate::SourceState;
 use crate::telemetry::MssqlDataset;
 use culprit_mssql::resources::performance::PROFILE;

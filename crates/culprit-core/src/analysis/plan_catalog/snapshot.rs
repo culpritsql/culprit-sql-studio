@@ -8,7 +8,11 @@ use culprit_model::format;
 
 use culprit_plans::insights::PlanInput;
 
-use super::*;
+use super::{
+    COST_THRESHOLD, CatalogColumn, CatalogContext, CatalogIndex, CatalogTable, DATABASE_MAXDOP, EngineId, HashMap,
+    SERVER_MAXDOP, apply_catalog_for, apply_changed_columns, apply_index_methods, apply_possible_keys,
+    apply_possible_keys_for, mark_query_for, mark_table_indexes_for,
+};
 
 struct SnapshotCatalog<'a> {
     owner: EngineId,

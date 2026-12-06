@@ -1,5 +1,9 @@
 //! The existing one-root/index/manifest loader and metadata allowance. Absence is a value ONLY after a valid root.
-use super::*;
+use super::{
+    CommittedRange, DeliveryProblem, DiagnosticCaptureRef, EvidenceCaptureMetadata, EvidenceReadBudget,
+    EvidenceReadMetrics, EvidenceService, Future, MetadataAccounting, ObjectRecoveryReader, ReadFence, Result,
+    SessionUsage, capacity,
+};
 use culprit_evidence::delivery::recovery::reopen;
 use std::sync::Arc;
 

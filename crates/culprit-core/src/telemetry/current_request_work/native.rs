@@ -1,5 +1,8 @@
 //! Closed source-owned request details keep native identity and counter meanings independent.
-use super::*;
+use super::{
+    ActivityKey, ActivityRequestFocus, ActivityScopeBasis, Deserialize, ENGINE, EngineId, NativeIdentity, Serialize,
+    TS, mssql, mysql, postgres, t,
+};
 use culprit_clickhouse_knowledge::evidence::CURRENT_REQUEST_WORK;
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]

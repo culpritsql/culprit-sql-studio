@@ -1,5 +1,9 @@
 //! One immutable question focus owns its finite state transitions.
-use super::*;
+use super::{
+    ActivityCondition, Deserialize, DiagnosticAnalysisIssue, DiagnosticCaptureRef, DiagnosticEpisode,
+    DiagnosticLifecycle, DiagnosticSignal, QuestionStage, Result, Serialize, SourceReadAnswer, SourceReadFocus,
+    SourceReadPrerequisite, TS, invalid, investigations, question_stage_key,
+};
 
 /// Only the implemented transaction metadata question can own one later observation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]

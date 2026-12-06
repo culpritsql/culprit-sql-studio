@@ -1,5 +1,10 @@
 //! A focused native lookup names one authenticated original participant, never a new broad population.
-use super::*;
+use super::{
+    ActivityObservation, ActivityScopeBasis, CollectionDescription, CollectionStop, CollectionSubject,
+    CollectionTarget, Deserialize, DiagnosticEvidenceRef, NativeIdentity, NativeRecordIdentity, ObservationBounds,
+    PageWaitObservation, PageWaitRelation, PageWaitRequestState, Result, Serialize, SourcePartition, TS,
+    TelemetryStream, canonical_time, digest,
+};
 use crate::{ObservedWaitResource, WaitResourceKind};
 
 mod blocking;
@@ -8,7 +13,7 @@ mod mssql;
 pub use mssql::ActivityRequestSelector;
 mod plan;
 mod recorded;
-pub use recorded::*;
+pub use recorded::{RecordedExecutionFocus, RecordedExecutionLookup};
 mod question;
 mod request_memory;
 pub use mssql::{

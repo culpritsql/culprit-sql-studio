@@ -1,5 +1,7 @@
 //! Offline request work uses its original native owner and event binding; no live source fills a readback gap.
-use super::*;
+use super::{
+    CapturedState, CurrentRequestWorkSnapshot, DeliveryProblem, EvidenceCapture, Result, SnapshotDataset, invalid,
+};
 use crate::collected_resource_analysis::CollectedCurrentRequestWorkAnalysis;
 use crate::retained_synthesis::remap_integrity;
 use culprit_model::locate_error;

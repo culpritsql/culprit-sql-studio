@@ -1,6 +1,9 @@
 use std::collections::BTreeSet;
 
-use super::*;
+use super::{
+    ClickhouseFact, EngineFact, IndexUsageScope, LoggedFailure, MssqlFact, MysqlFact, Observation, ObservationBody,
+    OperationalCounter, PostgresFact, SequenceCapacity, SpaceUsage, SqliteFact, YugabyteFact,
+};
 
 #[test]
 fn owner_batches_reopen_in_native_order_and_refuse_duplicate_or_foreign_rows() {

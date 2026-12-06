@@ -1,5 +1,8 @@
 //! One bounded native-row index per compatible window/population; no per-query scans of every capture.
-use super::*;
+use super::{
+    BTreeMap, CollectedQueryPopulation, OriginalProjection, PlanDefinition, Result, RuntimeMeasurement,
+    TelemetryRecord, native_query_key, populations,
+};
 use crate::evidence::NativeProjection;
 
 pub(super) struct NativeInputs<'a> {

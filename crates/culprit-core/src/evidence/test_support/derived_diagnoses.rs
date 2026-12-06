@@ -1,5 +1,10 @@
 //! Controlled derived outputs consume the existing original revision corpus, not invented native observations.
-use super::*;
+use super::{
+    CollectionDescription, DERIVED_DIAGNOSIS_SOURCE, DefinitionPayload, DerivedOutputCoverageSet,
+    DiagnosticAnalysisIssue, DiagnosticAnalysisStatus, DiagnosticEvidenceRef, DiagnosticLifecycle, DiagnosticRevision,
+    ExportedRecord, IncidentHistoryCase, ObservationBody, SourceContinuity, SourceObservation, TelemetryRecord,
+    TelemetryStream, diagnostic_evidence_cases, digest, fixture, incident_history_evidence,
+};
 use crate::evidence::NativeCaptureRows;
 use crate::{
     AnalysisOrigin, DerivedAttributionStatus, DerivedCause, DerivedChange, DerivedDiagnosis, DerivedDiagnosisCounts,
@@ -388,7 +393,19 @@ pub fn assert_derived_capture(
 
 #[cfg(test)]
 mod first_observation_tests {
-    use super::*;
+    use super::{
+        Actionability, AnalysisOrigin, Category, ChangeEvent, CollectionDescription, ComponentVersion, Confidence,
+        DERIVED_DIAGNOSIS_SOURCE, DefinitionPayload, DerivedAttributionStatus, DerivedCause, DerivedChange,
+        DerivedDiagnosis, DerivedDiagnosisCounts, DerivedDiagnosisDescription, DerivedDisplayContext, DerivedFinding,
+        DerivedGuidance, DerivedIncident, DerivedIncidentQuery, DerivedInputReference, DerivedInputRole,
+        DerivedOutputCoverage, DerivedOutputCoverageSet, DerivedOutputGap, DiagnosticAnalysisIssue,
+        DiagnosticAnalysisStatus, DiagnosticEvidenceRef, DiagnosticLifecycle, DiagnosticRevision, EventKind,
+        EventSource, ExportedRecord, Finding, FirstObservationCase, Impact, IncidentDatabaseSelector,
+        IncidentHistoryCase, IncidentHistoryEntry, NativeCaptureRows, ObservationBody, Severity, SourceContinuity,
+        SourceObservation, Subject, SubjectKind, TelemetryRecord, TelemetryStream, VerificationBasis,
+        derived_diagnosis_output, diagnostic_evidence_cases, digest, first_observation_evidence, fixture, from_history,
+        incident_history_evidence,
+    };
     #[test]
     fn later_active_head_uses_the_existing_original_episode_and_real_revision_transition() {
         for shared in [false, true] {

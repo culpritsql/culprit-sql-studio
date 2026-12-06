@@ -1,5 +1,10 @@
 //! Controlled source facts for canonical reader/controller tests; no native execution or qualification claim.
-use super::*;
+use super::{
+    CollectionDescription, CurrentExecutionProfileAnswer, CurrentExecutionProfileEvidence, DefinitionPayload,
+    DiagnosticEvidenceRef, ExecutionProfileCase, ExportedRecord, MssqlCurrentRequestPlan,
+    MssqlExecutionRelationalInputs, ObservationBody, SourceReadExecutionScope, SourceReadFocus, TelemetryRecord,
+    current_execution_profile_fixture, current_execution_profile_result, digest,
+};
 
 /// The selected XML/header input was acquired under the same current point, with no positive variable-input type.
 /// This exercises the metadata carrier and its real validator, rather than substituting a readiness Boolean.
@@ -35,7 +40,7 @@ pub fn current_execution_profile_result_with_input_context(
         plan_native_sha256: digest(plan.as_bytes()),
         proof: None,
     }));
-    assert!(point.fits_source(&source));
+    assert!(crate::telemetry::execution_profile_fits_source(point, &source));
     assert!(CurrentExecutionProfileEvidence::from_point(point).unwrap().has_relational_input_context());
     row.key = point.key().unwrap();
     (source, rows)
@@ -43,7 +48,13 @@ pub fn current_execution_profile_result_with_input_context(
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{
+        CollectionDescription, CurrentExecutionProfileAnswer, CurrentExecutionProfileEvidence, DefinitionPayload,
+        DiagnosticEvidenceRef, ExecutionProfileCase, ExportedRecord, MssqlCurrentRequestPlan,
+        MssqlExecutionRelationalInputs, ObservationBody, SourceReadExecutionScope, SourceReadFocus, TelemetryRecord,
+        current_execution_profile, current_execution_profile_fixture, current_execution_profile_result,
+        current_execution_profile_result_with_input_context, digest,
+    };
     #[test]
     fn canonical_input_context_remains_independent_of_type_and_profile_availability() {
         let roster = culprit_portable_roster::builtin_roster();

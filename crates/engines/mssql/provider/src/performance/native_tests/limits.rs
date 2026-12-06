@@ -68,7 +68,7 @@ async fn bounded(
     case: Case,
 ) -> Result<()> {
     let mut reader = measured(fixture, case.budget(), cancellation).await?;
-    let watch = reader.watch_template(&digest(sql().as_bytes()))?;
+    let watch = reader.watch_template(&digest(counter_query(CounterRead::Shared).as_bytes()))?;
     if matches!(case, Case::Expired) {
         tokio::time::sleep(Duration::from_millis(3)).await;
     }
@@ -85,7 +85,7 @@ async fn bounded(
     let stop = result.as_ref().err().map(CollectionStop::from_error);
     let mut receipt = settlement.receipt();
     receipt["case"] = json!(case.name());
-    receipt["template_id"] = json!(digest(sql().as_bytes()));
+    receipt["template_id"] = json!(digest(counter_query(CounterRead::Shared).as_bytes()));
     receipt["source_template"] = json!(true);
     receipt["tested_budget"] = json!(case.budget());
     receipt["requested_counter_limit"] = json!(limit);
@@ -153,7 +153,7 @@ async fn bounded(
 
 fn record_limit_requests(receipt: &mut Value, case: Case, stop: Option<CollectionStop>, settlement: &Settlement) {
     let metrics = settlement.metrics.as_ref().filter(|metrics| metrics.is_valid());
-    let template_id = digest(sql().as_bytes());
+    let template_id = digest(counter_query(CounterRead::Shared).as_bytes());
     let metric = metrics.and_then(|metrics| metrics.templates.iter().find(|metric| metric.template_id == template_id));
     // Only a positive original typed request establishes this evidence. Missing causes remain unknown.
     let requested = |reason| {
@@ -190,7 +190,7 @@ async fn caller_cancellation(
     cancellation: &CollectionCancellation,
 ) -> Result<()> {
     let mut reader = measured(fixture, source_budget(), cancellation).await?;
-    let watch = reader.watch_template(&digest(sql().as_bytes()))?;
+    let watch = reader.watch_template(&digest(counter_query(CounterRead::Shared).as_bytes()))?;
     let attempt = {
         let work = read(&mut reader, MAX_COUNTERS);
         tokio::pin!(work);
@@ -219,7 +219,7 @@ async fn caller_cancellation(
     };
     let mut receipt = settlement.receipt();
     receipt["case"] = json!(state);
-    receipt["template_id"] = json!(digest(sql().as_bytes()));
+    receipt["template_id"] = json!(digest(counter_query(CounterRead::Shared).as_bytes()));
     receipt["source_template"] = json!(true);
     receipt["actual_template_active_observed"] = json!(watch.was_active());
     receipt["caller_dropped_after_exact_active_observation"] = json!(exercised);
@@ -274,7 +274,7 @@ mod tests {
     fn original_byte_request_survives_unconfirmed_close_without_claiming_a_successful_limit_experiment() {
         let outcome = ReadTaskOutcome { unconfirmed: true, ..ReadTaskOutcome::stopped(CollectionStop::ByteLimit) };
         let receipt = receipt(
-            Some(metrics(sql().as_str(), outcome)),
+            Some(metrics(counter_query(CounterRead::Shared).as_str(), outcome)),
             SourceShutdown::Unconfirmed,
             Some(CollectionStop::CancellationUnconfirmed),
         );
@@ -290,11 +290,12 @@ mod tests {
     #[test]
     fn missing_foreign_invalid_or_unknown_original_causes_are_never_guessed_from_the_final_error() {
         let unknown = ReadTaskOutcome { failed: true, ..Default::default() };
-        let mut invalid = metrics(sql().as_str(), ReadTaskOutcome::stopped(CollectionStop::ByteLimit));
+        let mut invalid =
+            metrics(counter_query(CounterRead::Shared).as_str(), ReadTaskOutcome::stopped(CollectionStop::ByteLimit));
         invalid.templates[0].stop_causes[0].tasks = 0;
         for metrics in [
             None,
-            Some(metrics(sql().as_str(), unknown)),
+            Some(metrics(counter_query(CounterRead::Shared).as_str(), unknown)),
             Some(metrics("SELECT another_template", ReadTaskOutcome::stopped(CollectionStop::ByteLimit))),
             Some(invalid),
         ] {
@@ -312,7 +313,10 @@ mod tests {
             (SourceShutdown::Quiescent, Some(CollectionStop::CancellationUnconfirmed), false),
         ] {
             let receipt = receipt(
-                Some(metrics(sql().as_str(), ReadTaskOutcome::stopped(CollectionStop::ByteLimit))),
+                Some(metrics(
+                    counter_query(CounterRead::Shared).as_str(),
+                    ReadTaskOutcome::stopped(CollectionStop::ByteLimit),
+                )),
                 shutdown,
                 stop,
             );

@@ -1,5 +1,9 @@
 //! Compare complete supplied selections. A newly observed context is not a cache creation or a harmful variant.
-use super::*;
+use super::{
+    CacheEntryContextDifference, CacheEntryMemoryReport, Entry, Metric, MssqlCacheEntryMemory, NativeReadContext,
+    Result, SourceOutcome, SourceState, canonical_time, entry_words, explain, format, invalid, key, known_keys,
+    same_cache_keys_except, same_native_statement, set_options, t, validate,
+};
 use crate::{CacheEntryPopulationComparison, CacheEntryRetainedChange};
 use culprit_model::locate_error;
 

@@ -1,4 +1,11 @@
-use super::*;
+use super::{
+    ActivityObservation, ActivityPopulation, ActivitySnapshotDescription, CaptureIdentity, CaptureRevision,
+    CollectionDescription, DatabaseIdentity, DiagnosticScope, ExportedRecord, MssqlDataset, NativeIdentity,
+    NativePlanIdentity, NativePlanIdentityExt, NativeQueryIdentity, NativeQueryIdentityExt, QueryHistoryDescription,
+    QueryHistoryPopulationBinding, SharedResourceIdentity, SharedResourceKind, SnapshotDataset, SourceContinuity,
+    SourceObservation, SourcePartition, StateSnapshotDescription, StateSourceCoverage, TelemetryInterval,
+    TelemetryRecord,
+};
 use crate::{MeasurementScope, SourceState};
 use serde_json::json;
 

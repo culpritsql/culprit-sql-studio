@@ -1,4 +1,4 @@
-use super::*;
+use super::{admit_explanation, t};
 
 pub(super) fn explain(snapshot: &mut Snapshot) -> Option<Box<crate::ConfiguredLogRateReport>> {
     snapshot.pressure.as_ref()?.native.configured_log_rates.as_ref()?;

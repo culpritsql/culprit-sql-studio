@@ -1,5 +1,11 @@
 //! One completed cache population and an independent original definition; receipts are created by real capture helpers.
-use super::*;
+use super::{
+    CollectionDescription, CollectionStop, CollectionTarget, DefinitionPayload, MssqlCachedDefinition,
+    MssqlCachedPayload, MssqlRetainedPlanDefinition, NativeIdentity, ObjectDefinitionFact, ObjectDefinitionRecord,
+    Observation, ObservationBody, PayloadUnavailable, SharedResourceIdentity, SharedResourceKind, SnapshotDataset,
+    SourceObservation, SourcePartition, StateSnapshotDescription, StateSourceCoverage, StatementOrigin,
+    TelemetryRecord, cached_runtime_evidence_cases, digest,
+};
 use crate::telemetry::MssqlDataset;
 use crate::{CompletedSpillState, CompletedSpillStatementBinding};
 

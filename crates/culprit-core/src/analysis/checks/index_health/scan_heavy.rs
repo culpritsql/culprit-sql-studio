@@ -1,5 +1,8 @@
 //! Supply admitted statement and timing facts to the portable table scan diagnosis.
-use super::*;
+use super::{
+    Capability, Category, CheckInfo, Finding, Handle, QueryStat, check_query_plan, counter_days_for_rate,
+    counters_measure_a_day_in, mentions_word, query_impact, scan_groups_in, severity_for_statement_share,
+};
 use crate::analysis::checks::indexes::{IndexWriteCost, index_write_cost, wording::CounterPeriod};
 use crate::analysis::evidence::Requirement as Evidence;
 use crate::analysis::support::{check_monitoring_query, check_queries_touching, query_handle_of};
@@ -141,7 +144,12 @@ impl<'a> portable::Measurements<'a> for Measurements<'a> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{
+        Capability, Category, CheckInfo, CounterPeriod, Evidence, Finding, Handle, ID, IndexWriteCost, Measurements,
+        PortableQuery, PortableTable, QueryStat, ScanHeavyCheck, bind, check_monitoring_query, check_queries_touching,
+        check_query_plan, counter_days_for_rate, counters_measure_a_day_in, index_write_cost, mentions_word, portable,
+        query_handle_of, query_impact, run, scan_groups_in, scan_heavy_info, severity_for_statement_share, t,
+    };
     use crate::{CheckEngines, EngineAccess, NodeKind};
 
     #[test]

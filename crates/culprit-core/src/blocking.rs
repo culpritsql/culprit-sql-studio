@@ -14,10 +14,24 @@ mod native_lock;
 mod native_output;
 mod output_retention;
 pub use activity::analyze_activity_in;
-pub use metadata_queue::*;
-pub use native_lock::*;
-pub use native_output::*;
-pub use output_retention::*;
+pub use metadata_queue::{
+    MetadataQueueAffected, MetadataQueueCandidate, MetadataQueueCandidateActor, MetadataQueueCascade,
+    MetadataQueueEvidence, MetadataQueueHolder, MetadataQueueIssue, MetadataQueueResource, MetadataQueueStatus,
+    metadata_queue,
+};
+pub use native_lock::{
+    MAX_FOCUSED_LOCK_SNAPSHOT_ROWS, MAX_NATIVE_RELATION_LOCK_MODES, MssqlBlockingSessionPoint, MssqlLockTransaction,
+    MssqlObjectLockAvailability, MssqlObjectLockBlocker, MssqlObjectLockMode, MssqlObjectLockPoint,
+    MssqlObjectLockResource, MssqlObjectLockWaitEdge, MysqlMetadataLockAvailability, MysqlMetadataLockOrigin,
+    MysqlMetadataLockPoint, MysqlMetadataLockResource, MysqlMetadataLockTicket, MysqlMetadataTransactionEvent,
+    NativeLockEvidence, NativeRelationLockEdge, PostgresLockBlocker, PostgresLockPoint, PostgresRelationLockMode,
+    PostgresRelationLockTag,
+};
+pub use native_output::NativeBlockingOwnerContext;
+pub use output_retention::{
+    OutputBlockingCase, OutputBlockingDependency, OutputBlockingEvidence, OutputBlockingIssue, OutputBlockingStatus,
+    output_blocking, output_blocking_in,
+};
 
 /// The lock a waiting session asked for and didn't get.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, Default)]
@@ -455,7 +469,12 @@ fn advice(profile: &crate::Profile, kind: HeadKind, head: &str, wait_type: Optio
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{
+        BTreeMap, BTreeSet, BlockNode, Blocking, BlockingChain, Deserialize, HashMap, HeadKind, LockWait,
+        NativeLockEvidence, Serialize, Session, TS, activity, advice, analyze_activity_in, analyze_in, chain_in,
+        collect, descendants, format, graph_in, head_kind, lock_kind, lock_phrase, metadata_queue, most_common,
+        native_lock, native_output, node, output_retention, qualified_contexts, statement_verb, t,
+    };
 
     fn session(id: &str, state: &str, blocked_by: Option<&str>) -> Session {
         Session {

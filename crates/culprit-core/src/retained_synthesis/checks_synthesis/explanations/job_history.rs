@@ -1,5 +1,5 @@
 //! Job-history projections add evidence from the same verified capture.
-use super::*;
+use super::{Explanation, OriginalProjection, Result, TelemetryRecord, agent_steps, timescale};
 use crate::evidence::NativeProjection;
 
 pub struct JobHistory<'a> {

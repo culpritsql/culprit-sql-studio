@@ -3,6 +3,7 @@ use crate::{NewConnection, credentials::CredentialProfile, recovery_config::Reco
 use culprit_auth_azure::IdentityConfig;
 use culprit_blob_azure::AzureBlobConfig;
 use culprit_core::{AuthKind, Environment};
+use culprit_store_adx::write::{AdxDeliveryConfig, AdxDeliveryTransport};
 
 pub(super) fn config(root: &Path) -> CollectorConfig {
     let workspace = root.join("workspace");
@@ -65,7 +66,7 @@ pub(super) fn config(root: &Path) -> CollectorConfig {
             credential: "recovery".into(),
             options: serde_json::json!({"account":"nevercontact", "container":"recovery", "prefix":"test/alpha"}),
         },
-        target: TargetConfig::Adx {
+        target: TargetConfig::Adx(culprit_store_adx::write::WriteOptions {
             credential: "analytics".into(),
             query: culprit_store_adx::client::AdxConfig {
                 endpoint: "https://never-contact.westeurope.kusto.windows.net".into(),
@@ -81,7 +82,7 @@ pub(super) fn config(root: &Path) -> CollectorConfig {
                     },
                 },
             },
-        },
+        }),
         limits: OutboxLimits::default(),
         health_listen: "127.0.0.1:9098".parse().unwrap(),
     }
@@ -98,7 +99,7 @@ fn offline_validation_configures_all_adapters_without_tokens_connections_or_runt
         &CollectorRuntime::new(std::sync::Arc::new(culprit_portable_roster::builtin_roster())),
     )
     .unwrap();
-    let policy = adapters.destination.delivery_policy();
+    let policy = destination::delivery_policy(adapters.destination.as_ref());
     assert_eq!(policy.visibility_delay_ms, 60_000);
     assert_eq!(policy.visibility_timeout_ms, Some(360_000));
     assert!(!config.state.exists());
@@ -117,7 +118,9 @@ fn omitted_adx_transport_selects_queued_delivery_without_a_ready_container() {
     let mut value = serde_json::to_value(config(root.path())).unwrap();
     value["target"]["delivery"] = serde_json::json!({"credential":"analytics"});
     let config: CollectorConfig = serde_json::from_value(value.clone()).unwrap();
-    let TargetConfig::Adx { delivery, .. } = &config.target else { panic!("ADX fixture") };
+    let TargetConfig::Adx(culprit_store_adx::write::WriteOptions { delivery, .. }) = &config.target else {
+        panic!("ADX fixture")
+    };
     assert!(matches!(delivery.transport, AdxDeliveryTransport::Queued { endpoint: None }));
     CollectorRuntime::new(std::sync::Arc::new(culprit_portable_roster::builtin_roster())).validate(&config).unwrap();
     assert!(!config.state.exists());
@@ -335,14 +338,18 @@ async fn collector_recovery_signs_s3_requests_with_ambient_keys_without_the_aws_
 fn invalid_routes_overlapping_state_and_unknown_configuration_fields_are_refused_offline() {
     let root = tempfile::tempdir().unwrap();
     let mut config = config(root.path());
-    let TargetConfig::Adx { query, .. } = &mut config.target else { panic!("ADX fixture") };
+    let TargetConfig::Adx(culprit_store_adx::write::WriteOptions { query, .. }) = &mut config.target else {
+        panic!("ADX fixture")
+    };
     query.endpoint = "https://untrusted.invalid".into();
     assert!(
         CollectorRuntime::new(std::sync::Arc::new(culprit_portable_roster::builtin_roster()))
             .validate(&config)
             .is_err()
     );
-    let TargetConfig::Adx { query, .. } = &mut config.target else { panic!("ADX fixture") };
+    let TargetConfig::Adx(culprit_store_adx::write::WriteOptions { query, .. }) = &mut config.target else {
+        panic!("ADX fixture")
+    };
     query.endpoint = "https://never-contact.westeurope.kusto.windows.net".into();
     config.state = config.workspace.join("runtime");
     assert!(
@@ -365,7 +372,9 @@ fn missing_unattended_source_authentication_and_identical_native_and_ready_names
     let root = tempfile::tempdir().unwrap();
     let mut config = config(root.path());
     let storage: AzureBlobConfig = serde_json::from_value(config.recovery.options.clone()).unwrap();
-    let TargetConfig::Adx { delivery, .. } = &mut config.target else { panic!("ADX fixture") };
+    let TargetConfig::Adx(culprit_store_adx::write::WriteOptions { delivery, .. }) = &mut config.target else {
+        panic!("ADX fixture")
+    };
     let AdxDeliveryTransport::EventGrid { ready } = &mut delivery.transport else { panic!("Event Grid fixture") };
     *ready = storage.clone();
     assert!(
@@ -373,7 +382,9 @@ fn missing_unattended_source_authentication_and_identical_native_and_ready_names
             .validate(&config)
             .is_err()
     );
-    let TargetConfig::Adx { delivery, .. } = &mut config.target else { panic!("ADX fixture") };
+    let TargetConfig::Adx(culprit_store_adx::write::WriteOptions { delivery, .. }) = &mut config.target else {
+        panic!("ADX fixture")
+    };
     let AdxDeliveryTransport::EventGrid { ready } = &mut delivery.transport else { panic!("Event Grid fixture") };
     ready.container = "ready".into();
     config.inventory.targets[0].connection = "not-saved".into();
@@ -442,7 +453,9 @@ fn role_profiles_are_independent_and_delivery_only_does_not_resolve_source_crede
         &CollectorRuntime::new(std::sync::Arc::new(culprit_portable_roster::builtin_roster())),
     )
     .unwrap();
-    let TargetConfig::Adx { credential, .. } = &mut config.target else { panic!("ADX fixture") };
+    let TargetConfig::Adx(culprit_store_adx::write::WriteOptions { credential, .. }) = &mut config.target else {
+        panic!("ADX fixture")
+    };
     *credential = "not-configured-analytics".into();
     assert!(
         ConfiguredAdapters::new(
@@ -465,14 +478,14 @@ fn clickhouse_configuration_uses_its_password_profile_without_acquiring_it_offli
             variable: "CULPRIT_UNSET_WAREHOUSE_FIXTURE_PASSWORD_6D7B".into(),
         },
     );
-    config.target = TargetConfig::ClickHouse {
+    config.target = TargetConfig::ClickHouse(culprit_store_clickhouse::write::WriteOptions {
         query: culprit_store_clickhouse::client::ClickHouseConfig {
             endpoint: "https://never-contact.example".into(),
             database: "fixture".into(),
         },
         credential: "warehouse".into(),
         write: Default::default(),
-    };
+    });
     let configured = ConfiguredAdapters::new(
         &config,
         SourceMode::Collect,
@@ -487,7 +500,10 @@ fn clickhouse_configuration_uses_its_password_profile_without_acquiring_it_offli
     CollectorRuntime::new(std::sync::Arc::new(culprit_portable_roster::builtin_roster()))
         .validate(&CollectorConfig::from_file(&path).unwrap())
         .unwrap();
-    let TargetConfig::ClickHouse { credential, .. } = &mut config.target else { panic!("ClickHouse fixture") };
+    let TargetConfig::ClickHouse(culprit_store_clickhouse::write::WriteOptions { credential, .. }) = &mut config.target
+    else {
+        panic!("ClickHouse fixture")
+    };
     *credential = "analytics".into();
     assert!(
         CollectorRuntime::new(std::sync::Arc::new(culprit_portable_roster::builtin_roster()))

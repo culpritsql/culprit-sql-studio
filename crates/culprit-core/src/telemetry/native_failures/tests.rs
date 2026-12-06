@@ -1,4 +1,9 @@
-use super::*;
+use super::{
+    CaptureIdentity, CollectionDescription, CollectionTarget, ExportedRecord, MAX_NATIVE_FAILURE_OBSERVATIONS,
+    MysqlErrorLogObservation, MysqlErrorLogSnapshot, NativeIdentity, Observation, ObservationBody,
+    SharedResourceIdentity, SharedResourceKind, SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition,
+    StateSnapshotDescription, StateSourceCoverage, TelemetryRecord,
+};
 
 fn row(position: u32) -> MysqlErrorLogObservation {
     MysqlErrorLogObservation {

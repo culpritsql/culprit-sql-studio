@@ -24,8 +24,14 @@ mod collection;
 mod native_capture;
 #[cfg(feature = "collector")]
 pub use collection::inspect_source_overhead;
-#[cfg(any(feature = "store-adx", feature = "store-clickhouse"))]
-pub mod collector_service;
+mod store_registry;
+macro_rules! collector_service_when_writable {
+    ($($kind:ident, $read:literal, $write:literal, $adapter:ident, $options:ty;)+) => {
+        #[cfg(any($(feature = $write),+))]
+        pub mod collector_service;
+    };
+}
+store_registry::registered_stores!(collector_service_when_writable);
 mod connection;
 mod connection_preview;
 pub mod connstr;

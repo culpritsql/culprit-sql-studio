@@ -1,5 +1,9 @@
 //! Controlled original native scalar evidence shared by SDK and both warehouse adapters. No SQL is executed.
-use super::*;
+use super::{
+    CollectionDescription, MssqlRetainedPlanDefinition, ObjectDefinitionFact, ObjectDefinitionRecord,
+    PayloadUnavailable, SnapshotDataset, SourceState, TelemetryRecord, bind_retained_parameter_context,
+    cached_definition, cached_payload_plan, cached_payload_sql, missing_payload, qualified_source,
+};
 use crate::plan_facts::{
     PlanParameter, PlanParameterComparison as Comparison, PlanParameterContext, PlanParameterIssue as Issue,
     PlanParameterUse, PlanParameterUseKind, PlanParameterValueState as State,

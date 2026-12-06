@@ -1,5 +1,8 @@
 //! Attach the owner's interpretation to the concrete native read.
-use super::*;
+use super::{
+    BlockingRequestState, CollectionStop, MssqlCurrentRequestPlan, MssqlFact, ReadableSecondaryRecoveryAnswer,
+    ReadableSecondaryRecoveryReport,
+};
 
 pub(crate) trait MssqlReportFact {
     fn native_failure_descriptor(&self)

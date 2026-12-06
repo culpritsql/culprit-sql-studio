@@ -1,5 +1,11 @@
 //! The same native diagnostics exercise SDK consumers and both physical warehouse adapters.
-use super::*;
+use super::{
+    ActivityClient, CollectionDescription, CollectionTarget, DefinitionPayload, MssqlExtendedEventKind,
+    MssqlExtendedEventObservation, MysqlErrorLogObservation, NativeIdentity, Observation, ObservationBody,
+    PostgresLogDeadlock, PostgresLogDeadlockProcess, PostgresLogDeadlockResource, PostgresLogFailureObservation,
+    SharedResourceIdentity, SharedResourceKind, SnapshotDataset, SourceObservation, StateSnapshotDescription,
+    StateSourceCoverage, TelemetryRecord, fixture,
+};
 
 pub fn native_failure_evidence_cases() -> Vec<(CollectionDescription, Vec<TelemetryRecord>)> {
     vec![mysql(), postgres(), mssql()]

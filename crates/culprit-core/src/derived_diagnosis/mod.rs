@@ -12,13 +12,20 @@ mod inputs;
 mod records;
 mod redaction;
 mod validation;
-pub use comparison::*;
-pub use coverage::*;
+pub use comparison::DerivedChangeEvaluation;
+pub use coverage::{DerivedOutputCoverage, DerivedOutputCoverageSet, DerivedOutputGap};
 pub use culprit_protocol::IncidentDatabaseSelector;
-pub use description::*;
-pub use evaluation::*;
-pub use inputs::*;
-pub use records::*;
+pub use description::{DerivedDiagnosisCounts, DerivedDiagnosisDescription};
+pub use evaluation::{
+    DerivedCheckEvaluation, DerivedContextIssue, DerivedFindingAssessment, DerivedFindingEvaluations,
+    DerivedFindingScope, MAX_DERIVED_CHECK_STATES, MAX_DERIVED_EVALUATION_BYTES,
+};
+pub use inputs::{DerivedCatalogProvenance, DerivedCatalogTime, DerivedInputReference, DerivedInputRole};
+pub use records::{
+    DerivedAttributionStatus, DerivedCaller, DerivedCausalRole, DerivedCausalRoleKind, DerivedCause, DerivedChange,
+    DerivedDiagnosis, DerivedDisplayContext, DerivedFinding, DerivedGuidance, DerivedIncident, DerivedIncidentQuery,
+    DerivedQuery, DerivedQueryIdentity,
+};
 pub const MAX_DERIVED_REFERENCES: usize = 256;
 pub use culprit_protocol::MAX_SYNTHESIS_CAPTURES as MAX_DERIVED_CAPTURES;
 pub const MAX_DERIVED_ROWS: usize = 4096;

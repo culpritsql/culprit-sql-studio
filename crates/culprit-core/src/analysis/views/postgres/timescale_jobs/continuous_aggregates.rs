@@ -1,4 +1,6 @@
-use super::*;
+use super::{
+    JobEntry, JobEntryKind, Metric, Observation, Result, TimescaleContinuousAggregate, TimescaleRelationLabel, t,
+};
 
 pub(super) fn entry(
     row: &crate::Observation,

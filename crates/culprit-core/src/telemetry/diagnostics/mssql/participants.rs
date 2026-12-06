@@ -1,6 +1,8 @@
 //! The page report determines which authenticated activity frame and earlier page point are needed.
 //! Storage supplies those originals. Local and recovered records go through the same proof.
-use super::*;
+use super::{
+    ActivityFrameEvidence, ActivityRequestFocus, CollectionDescription, DeliveryProblem, DiagnosticReport, Result,
+};
 
 pub struct ReportActivityEvidence<'a> {
     pub activity: &'a DiagnosticEvidenceRef,

@@ -1,5 +1,9 @@
 //! CLI selection is presentation over the same window result, then one continuation of its paid session.
-use super::*;
+use super::{
+    BTreeMap, CollectionCancellation, DefinitionPayload, DeliveryProblem, DerivedIncident, DiagnosticEvidenceRef,
+    EvidenceReadBudget, EvidenceService, PublishedResourceSelector, Result, WarehouseArtifactQuery,
+    WarehouseArtifactReport, WarehouseArtifactTextRead, WarehouseWindowReport, WindowPublishedAnalysis, read,
+};
 use crate::warehouse_projection::replay::NamedWindowQuery;
 /// Borrowed presentation locator only; the ordinary original reader authenticates all selected rows again.
 pub struct WindowArtifactChoice<'a> {

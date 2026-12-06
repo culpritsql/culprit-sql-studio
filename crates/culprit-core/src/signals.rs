@@ -24,7 +24,10 @@ pub use culprit_yugabyte_knowledge::catalog_scan::{DocdbIndex, DocdbTable};
 pub use culprit_model::FileKind;
 
 mod telemetry_signals {
-    use super::*;
+    use super::{
+        BTreeMap, Deserialize, DocdbIndex, DocdbMetrics, DocdbTable, FileKind, QueryStat, Serialize, Snapshot, TS,
+        plan_row_bytes,
+    };
 
     /// Exact compile totals for one retained Query Store entry. Query Store does not timestamp every compilation, so
     /// totals can be compared with windowed runs only when the entry's first compile falls inside that window and the
@@ -760,7 +763,17 @@ mod telemetry_signals {
 
     #[cfg(test)]
     mod merge_tests {
-        use super::*;
+        use super::{
+            BTreeMap, ColumnHistogram, CompileHistory, ConstraintIssue, ConstraintKind, ContentionBaseline,
+            CountBaseline, Deserialize, DocdbIndex, DocdbMetrics, DocdbStatementMetrics, DocdbTable,
+            EscalationBaseline, FileIo, FileKind, FileReference, FileScope, FileWriteOperation, HypertableChunk,
+            HypertableStorage, IndexContention, IndexEscalationCounts, IndexLockCounts, PortableFileSize,
+            PortableFileSizeLimit, QueryCosts, QueryStat, Replica, ReplicaCondition, ReplicaRole, SAME_START_SECONDS,
+            Serialize, SizeBaseline, Snapshot, StatementWorkBaseline, TS, TableStorage, contention_indexes,
+            escalation_delta, escalation_points, escalation_table, escalation_table_key, escalation_tables,
+            file_reference_key, index_reset_at_or_before, known_index_counter_owner, merge_logs, merged_from,
+            plan_row_bytes, restarted, rows_bytes, same_index_counter_generation, valid_counter_delta,
+        };
         #[test]
         fn trigger_names_may_contain_the_event_separator_and_malformed_entries_are_not_facts() {
             let storage = TableStorage {
@@ -949,7 +962,13 @@ mod telemetry_signals {
     }
 }
 
-pub use telemetry_signals::*;
+pub use telemetry_signals::{
+    ColumnHistogram, CompileHistory, ConstraintIssue, ConstraintKind, ContentionBaseline, CountBaseline,
+    DocdbStatementMetrics, EscalationBaseline, FileIo, FileReference, FileScope, FileWriteOperation, HypertableChunk,
+    HypertableStorage, IndexContention, IndexEscalationCounts, IndexLockCounts, PortableFileSize,
+    PortableFileSizeLimit, QueryCosts, Replica, ReplicaCondition, ReplicaRole, SizeBaseline, StatementWorkBaseline,
+    TableStorage, escalations_by_table, file_reference_key, fill_row_bytes, merge_logs, merged_from, rows_bytes,
+};
 
 #[cfg(test)]
 mod contention_tests;

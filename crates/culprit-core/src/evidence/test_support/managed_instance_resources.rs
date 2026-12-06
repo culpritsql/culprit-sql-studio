@@ -1,5 +1,11 @@
 //! Controlled original MI history; this corpus executes no SQL and claims no live platform or cost proof.
-use super::*;
+use super::{
+    CollectionDescription, CollectionStop, CollectionTarget, ExportedRecord, MSSQL_MANAGED_INSTANCE_RESOURCES_SOURCE,
+    MssqlCatalogAvailability, MssqlManagedInstanceResourceHistory, MssqlManagedInstanceResourceLayout,
+    MssqlManagedInstanceResourceSample, NativeIdentity, NativeReadContext, ResourceSampleRecord,
+    SharedResourceIdentity, SharedResourceKind, SourceContinuity, SourceObservation, SourcePartition,
+    StateSourceCoverage, TelemetryRecord, fixture,
+};
 
 pub fn managed_instance_resource_evidence() -> (CollectionDescription, Vec<TelemetryRecord>) {
     let roster = culprit_portable_roster::builtin_roster();

@@ -575,7 +575,11 @@ mod owner_output_tests;
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{
+        Arc, Check, CollectorNote, Contributions, Finding, LockedCheck, Pipeline, PlanCatalogStep, Prepare, Refine,
+        RegisteredCheck, Report, ScanInputs, Snapshot, Step, admit_explanation, jobs, lock_time_that_counts_the_run,
+        measurement_context, operational_reports, preparation, rank, runtime_populations, t,
+    };
     use crate::WaitStat;
     use culprit_model::Capability;
 

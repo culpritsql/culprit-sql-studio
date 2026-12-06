@@ -1,4 +1,4 @@
-use super::*;
+use super::{EngineAccess, FileIo, FileKind, Finding, Severity, SlowStorageCheck, Unit, format, t};
 
 fn slow_files(snapshot: &Snapshot) -> Vec<Finding> {
     crate::analysis::checks::test_kit_run(&SlowStorageCheck, snapshot)

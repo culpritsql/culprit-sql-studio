@@ -1,4 +1,4 @@
-use super::*;
+use super::{CollectionDescription, NativeReadContext, Result, SnapshotDataset};
 use crate::telemetry::MssqlDataset;
 pub use culprit_mssql::operations::table_memory::{
     MSSQL_TABLE_MEMORY_SOURCE, MssqlTableMemory, MssqlTableMemoryMetadata,
@@ -43,7 +43,7 @@ pub fn table_memory_context(source: &CollectionDescription) -> Result<NativeRead
     Ok(context)
 }
 
-pub(crate) fn table_memory_point_fits_source(point: &MssqlTableMemory, source: &CollectionDescription) -> bool {
+pub fn table_memory_point_fits_source(point: &MssqlTableMemory, source: &CollectionDescription) -> bool {
     let Ok(context) = table_memory_context(source) else { return false };
     let SourceObservation::Snapshot {
         header: None,

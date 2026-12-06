@@ -173,7 +173,7 @@ async fn verify_trigger_metadata(pool: &Arc<Pool>, snapshot: &culprit_core::Snap
                     .await
                     .map_err(crate::read::ReadError::into_error)?;
                 rows.iter()
-                    .map(culprit_mssql_knowledge::catalog::triggers::MssqlDmlTrigger::decode)
+                    .map(|row| culprit_mssql_knowledge::catalog::triggers::MssqlDmlTrigger::decode(row))
                     .collect::<culprit_core::Result<Vec<_>>>()
             })
         })
@@ -398,7 +398,7 @@ async fn verify_object_metadata(pool: &Arc<Pool>) {
         .unwrap();
     let objects = rows
         .iter()
-        .map(culprit_mssql_knowledge::catalog::objects::MssqlCatalogObject::decode)
+        .map(|row| culprit_mssql_knowledge::catalog::objects::MssqlCatalogObject::decode(row))
         .collect::<Result<Vec<_>>>()
         .unwrap();
     let object = objects.iter().find(|object| object.name == "scan_fixture").unwrap();

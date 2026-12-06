@@ -1,5 +1,8 @@
 //! Index evidence transfers are selected from column facts and plans, before any finding is modified.
-use super::*;
+use super::{
+    BTreeSet, Finding, FindingCause, FindingRole, Refine, format, lifecycle, merge, missing_index_serves_scan, support,
+    t,
+};
 use crate::{RefinementDecision, RefinementOutcome};
 
 #[derive(Clone, Copy)]
@@ -340,7 +343,11 @@ impl Rule {
 
 #[cfg(test)]
 mod identity_tests {
-    use super::*;
+    use super::{
+        Action, BTreeSet, Decision, Finding, FindingCause, FindingRole, Policy, Refine, RefinementDecision,
+        RefinementOutcome, Rule, decide_in, format, lifecycle, merge, missing_index_serves_scan, normal, same_table,
+        support, t,
+    };
     #[test]
     fn neither_direction_of_an_unqualified_ambiguous_name_establishes_one_table() {
         let mut s: Snapshot = serde_json::from_str(include_str!("../../../../../fixtures/mssql-demo.json")).unwrap();

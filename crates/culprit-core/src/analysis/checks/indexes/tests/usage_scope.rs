@@ -1,4 +1,4 @@
-use super::*;
+use super::{Capability, Snapshot, is_unused, unused_index, watched_long_enough};
 use crate::{CheckEvidence, CheckStatus, CleanupKind, operations::IndexUsageScope};
 
 fn snapshot() -> Snapshot {

@@ -1,4 +1,9 @@
-use super::*;
+use super::{
+    ActivityPopulation, ActivitySnapshotDescription, CollectionDescription, CurrentExecutionProfileEvidence,
+    DiagnosticEvidenceRef, ExecutionInputRows, ExecutionInputRowsUnavailable, ExecutionProfileNodeEvidence,
+    ExportedRecord, MssqlCurrentExecutionProfilePoint, MssqlExecutionOperators, MssqlExecutionProfiles,
+    OutputRowsSoFar, SourceContinuity, SourceObservation, SourcePartition, StateSourceCoverage, TelemetryRecord,
+};
 
 fn native_point() -> MssqlCurrentExecutionProfilePoint {
     use crate::telemetry::*;

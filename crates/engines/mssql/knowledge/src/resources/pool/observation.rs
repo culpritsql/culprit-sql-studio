@@ -1,5 +1,11 @@
 use super::*;
-use culprit_model::{Result, native_counters::NativeCounterSet, plan::digest, valid_digest};
+use culprit_model::{
+    Result,
+    native_counters::NativeCounterSet,
+    plan::digest,
+    resources::{FileIoCounters, FileScope, IoAccounting},
+    valid_digest,
+};
 use culprit_protocol::CollectionStop;
 use std::collections::BTreeSet;
 
@@ -184,6 +190,23 @@ impl MssqlPoolNativeAuthority {
     }
 }
 impl MssqlPoolCurrentAuthority {
+    pub fn accepts_file_io(&self, file: &FileIoCounters) -> bool {
+        let Some((_, members)) = self.native.as_ref().and_then(|native| native.before.observed()) else {
+            return false;
+        };
+        file.reset == ResetMarker::Unknown
+            && (file.scope == FileScope::Database
+                && members.iter().any(|member| {
+                    file.native_database_id == member.database_id.to_string()
+                        && file.database.as_deref().is_none_or(|name| name == member.database_name)
+                })
+                || self.before.native_tier.as_deref() == Some("Hyperscale")
+                    && file.scope == FileScope::Server
+                    && file.native_database_id == "0"
+                    && file.context.read == IoAccounting::CachePage
+                    && file.context.replica_id.is_none())
+    }
+
     pub fn accepts_counter_set(&self, source: &str, sample: &NativeCounterSet) -> bool {
         use crate::read_sources::resources::{MEMORY_CLERKS, PERFORMANCE_COUNTERS, SCHEDULERS};
         use crate::resources::performance::{PROFILE, resource_governor_candidate};

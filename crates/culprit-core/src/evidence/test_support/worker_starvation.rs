@@ -1,5 +1,15 @@
 //! Controlled native-shaped corpus shared by controller and canonical EOF consumer controls. No cost proof.
-use super::*;
+use super::{
+    ActivityScopeBasis, ActivityWait, ActivityWaitClass, ActivityWaitOwner, CaptureIdentity, CaptureRevision,
+    CollectionDescription, CollectionTarget, DefinitionPayload, DiagnosticEvidenceRef, ExportedRecord,
+    MSSQL_SCHEDULER_FIELDS, MSSQL_SCHEDULER_OBJECT, MeasurementValue, MssqlNativeFieldKind, MssqlPrerequisite,
+    MssqlWorkerBinding, MssqlWorkerRequest, MssqlWorkerStarvationPoint, MssqlWorkerTask, MssqlWorkerWait,
+    NativeCounterSample, NativeCounterSet, NativeIdentity, NativeReadContext, Observation, ObservationBody,
+    SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition, SourceReadExecutionScope, SourceReadFocus,
+    SourceReadPrerequisite, SourceReadQuestion, StateSnapshotDescription, StateSourceCoverage, TaskRequestCheck,
+    TaskRequestState, TelemetryRecord, activity_observation, digest, request_memory_investigation_fixture,
+    shared_investigation_fixture,
+};
 use crate::telemetry::MssqlDataset;
 use crate::telemetry::MssqlQuestion;
 use culprit_evidence::original_projection::OriginalProjection;
@@ -302,7 +312,7 @@ pub fn assert_worker_starvation_capture(
     else {
         panic!()
     };
-    assert!(point.fits_source(source));
+    assert!(crate::telemetry::worker_point_fits_source(point, source));
     let facts = crate::telemetry::worker_starvation_evidence(point).unwrap();
     assert_eq!((facts.assigned_workers, facts.unassigned_threadpool_waits), (4, 1));
     assert_eq!(point.threadpool_waits[0].elapsed_ms.as_deref(), Some("9007199254740993"));
@@ -312,7 +322,18 @@ pub fn assert_worker_starvation_capture(
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{
+        ActivityScopeBasis, ActivityWait, ActivityWaitClass, ActivityWaitOwner, BTreeMap, CaptureIdentity,
+        CaptureRevision, CollectionDescription, CollectionTarget, DefinitionPayload, DiagnosticEvidenceRef,
+        ExportedRecord, MSSQL_SCHEDULER_FIELDS, MSSQL_SCHEDULER_OBJECT, MeasurementScope, MeasurementValue,
+        MssqlDataset, MssqlNativeFieldKind, MssqlPrerequisite, MssqlQuestion, MssqlWorkerBinding, MssqlWorkerRequest,
+        MssqlWorkerStarvationPoint, MssqlWorkerTask, MssqlWorkerWait, NativeCounterSample, NativeCounterSet,
+        NativeIdentity, NativeReadContext, Observation, ObservationBody, OriginalProjection, SnapshotDataset,
+        SourceContinuity, SourceObservation, SourcePartition, SourceReadExecutionScope, SourceReadFocus,
+        SourceReadPrerequisite, SourceReadQuestion, StateSnapshotDescription, StateSourceCoverage, TaskRequestCheck,
+        TaskRequestState, TelemetryRecord, activity_observation, actor, digest, request_memory_investigation_fixture,
+        shared_investigation_fixture, task, wait, worker_starvation_basis, worker_starvation_result,
+    };
     #[test]
     fn worker_basis_declares_its_actual_controlled_native_owner_before_canonical_receipts_and_refuses_unknowns() {
         let roster = culprit_portable_roster::builtin_roster();

@@ -1,4 +1,15 @@
-use super::*;
+use super::{
+    ActivityObservation, ActivityPolicy, ActivityPopulation, ActivitySnapshotDescription, ActivityWait,
+    ActivityWaitClass, BlockingRequestState, CaptureIdentity, CaptureRevision, CollectionDescription,
+    DIAGNOSTIC_CONTROLLER_VERSION, DatabaseIdentity, DiagnosticActivityRow, DiagnosticCaptureRef, DiagnosticCheckpoint,
+    DiagnosticEpisode, DiagnosticEvidenceRef, DiagnosticSignal, ExportedRecord, MeasurementScope, NativeIdentity,
+    Observation, ObservationBody, POSTGRES_TRANSACTION_METADATA_SOURCE, PostgresAnswer, PostgresSlruKind,
+    PostgresTransactionMetadata, RetentionCoverage, RetentionSnapshot, RetentionSourceCoverage, SharedResourceIdentity,
+    SharedResourceKind, SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition, SourceReadAnswer,
+    SourceReadFocus, SourceReadQuestion, SourceReadStageState, StateSnapshotDescription, StateSourceCoverage,
+    TelemetryRecord, TransactionMetadataAnswer, cache, digest, observe_diagnostic_activity, slru,
+    transaction_metadata_fits_source,
+};
 use crate::telemetry::PostgresDataset;
 use crate::telemetry::PostgresQuestion;
 pub(super) struct Trial {

@@ -1,6 +1,9 @@
 //! The dashboard's waits tile.
 
-use super::*;
+use super::{
+    Capability, ItemKind, Profile, Tile, TileItem, TileKey, TileMetric, TileStatus, WaitScope, family_in, format,
+    is_off, missing_reason, setting, t,
+};
 
 /// Waiting of `ms` is a real amount over the stretch the report covers: about a minute a day, over at least an hour of
 /// it. A sample taken just now needs a second of waiting in it.
@@ -249,7 +252,10 @@ pub(super) fn waits_missing(s: &Snapshot, owner: crate::ResolvedEngine, profile:
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{
+        Capability, ItemKind, Profile, Tile, TileItem, TileKey, TileMetric, TileStatus, WaitScope, family_in, format,
+        in_sentence, is_off, material, missing_reason, setting, t, waits, waits_missing,
+    };
 
     #[test]
     fn slow_log_native_lock_totals_do_not_become_elapsed_shares_or_pressure_grades() {

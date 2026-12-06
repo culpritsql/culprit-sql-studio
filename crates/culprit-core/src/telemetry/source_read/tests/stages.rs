@@ -1,6 +1,11 @@
 //! The collection tests use genuine independent question fixtures as structural model data. An episode still
 //! refuses a foreign question's original basis; these tests mint no joint incident or native admission.
-use super::*;
+use super::{
+    CollectionBudget, DiagnosticAnalysisIssue, DiagnosticAnalysisStatus, DiagnosticEpisode, DiagnosticFocus,
+    DiagnosticFocusPlan, DiagnosticInvestigationIntent, DiagnosticLifecycle, DiagnosticRecoveryProof,
+    DiagnosticRevision, MAX_DIAGNOSTIC_INPUTS, Original, SourceReadFocus, SourceReadQuestion, SourceReadStage,
+    SourceReadStageState, SourceReadStages, TelemetryRecord, digest, log_rates, original, recipe, result_capture,
+};
 use crate::telemetry::{MssqlQuestion, MysqlQuestion, PostgresQuestion};
 
 fn pending(focus: &SourceReadFocus) -> SourceReadStage {

@@ -1,5 +1,10 @@
 //! One original selected-current-rowgroup corpus, reused by SDK and both offline destinations.
-use super::*;
+use super::{
+    CollectionDescription, CollectionStop, MssqlColumnstoreRowgroup, MssqlColumnstoreTarget, MssqlObjectIdentity,
+    NativeIdentity, NativeReadContext, Observation, ObservationBody, SharedResourceIdentity, SharedResourceKind,
+    SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition, StateSnapshotDescription,
+    StateSourceCoverage, TelemetryRecord,
+};
 use crate::telemetry::MssqlDataset;
 use culprit_model::{DatabaseIdentity, ErrorCode};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

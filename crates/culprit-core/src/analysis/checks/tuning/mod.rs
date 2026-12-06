@@ -9,8 +9,10 @@ pub(crate) mod scope;
 
 pub(crate) use scope::plan_workload;
 
-pub use crate::analysis::checks::mssql::tuning_advice::*;
-pub use query_family::*;
+pub(crate) use crate::analysis::checks::mssql::tuning_advice::TuningAdviceCheck;
+pub use crate::analysis::checks::mssql::tuning_advice::tuning_advice_info;
+pub(crate) use query_family::QueryFamilyCheck;
+pub use query_family::query_family_info;
 
 /// The checks this area registers (`crate::all()` runs every area's), in the order their findings tie.
 pub(crate) const CHECKS: &[super::BuiltinCheck] = &[&TuningAdviceCheck, &QueryFamilyCheck];

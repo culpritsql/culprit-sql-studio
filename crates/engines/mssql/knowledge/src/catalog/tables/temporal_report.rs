@@ -1,28 +1,26 @@
 //! Persisted same-table settings, separate from measured cleanup, retained rows and parent ownership.
-use crate::{SourceState, telemetry::MssqlCatalogAvailability};
+use crate::catalog::MssqlCatalogAvailability;
+use culprit_model::SourceState;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
-#[derive(Serialize, Deserialize, TS, Clone, Debug)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, fixed = crate::ID)]
 pub struct TableTemporalField {
     pub key: String,
     pub label: String,
     pub text: String,
     pub availability: MssqlCatalogAvailability,
 }
-#[derive(Serialize, Deserialize, TS, Clone, Debug)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, fixed = crate::ID)]
 pub struct TableTemporalEntry {
     pub schema: String,
     pub table: String,
     pub observation_key: Option<String>,
     pub fields: Vec<TableTemporalField>,
 }
-#[derive(Serialize, Deserialize, TS, Clone, Debug)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, fixed = crate::ID)]
 pub struct TableTemporalReport {
     pub title: String,
     pub summary: String,

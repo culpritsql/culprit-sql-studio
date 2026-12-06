@@ -1,6 +1,10 @@
 //! The dashboard's storage, connections, replication and failing-queries tiles: one sentence each from the server's signals.
 
-use super::*;
+use super::{
+    Capability, DashboardSignalSlot, Finding, ItemKind, Profile, QueryStat, Report, Severity, Signal, Tile, TileItem,
+    TileKey, TileMetric, TileStatus, app_queries_with_profile, family_in, format, is_off, no_workload, query_handle,
+    setting, severity_status, signal_status, signal_value, span, t, window_phrase,
+};
 use crate::IoAccounting;
 use crate::analysis::support::check_query_plan;
 use crate::{FileIo, FileKind, Replica, ReplicaRole};

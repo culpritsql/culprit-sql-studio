@@ -1,6 +1,6 @@
 //! Compilation context for an exact retained Query Store query is not a plan-regression or TVP verdict.
 //! The current acquisition owner is independent of the failed historical execution population.
-use super::*;
+use super::{MssqlAnswer, MssqlPrerequisite, NativeQueryIdentity, ObservationBody, TelemetryRecord};
 use crate::telemetry::MssqlDataset;
 use crate::telemetry::MssqlQuestion;
 use std::collections::BTreeSet;

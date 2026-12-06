@@ -1,5 +1,8 @@
 //! ADX write registration. The host supplies independent query, ingestion and recovery credentials.
 
+mod options;
+pub use options::{AdxDeliveryConfig, AdxDeliveryTransport, WriteOptions};
+
 use crate::{
     READ,
     catalog::SchemaCatalog,
@@ -12,6 +15,7 @@ use crate::{
 };
 use culprit_auth::BearerTokenProvider;
 
+use culprit_evidence::analytical::write_store::{OpenedStore, StoreDeployment, StoreWriteProvider};
 use culprit_evidence::{
     analytical::indexes::ProjectionIndexWriter, delivery::object_store::transport::ObjectTransport,
 };
@@ -30,11 +34,22 @@ pub enum Staging<'a> {
     EventGrid { ready: Arc<dyn ObjectTransport>, access_scope: String },
 }
 
-impl WriteRegistration {
-    pub fn name(&self) -> &'static str {
+impl StoreWriteProvider for WriteRegistration {
+    fn name(&self) -> &'static str {
         READ.name()
     }
+    fn deployment_assets(&self, replicated: bool) -> Result<StoreDeployment> {
+        if replicated {
+            return Err(culprit_model::Error::invalid(culprit_model::t!(
+                "delivery.cli.replicated_requires_clickhouse"
+            )));
+        }
+        let assets = self.deployment()?;
+        StoreDeployment::from_assets(&assets, assets.script())
+    }
+}
 
+impl WriteRegistration {
     pub fn configure(
         &self,
         query: &AdxConfig,
@@ -70,24 +85,27 @@ pub struct WriteDestination {
     staging_scope: Option<String>,
 }
 
-impl WriteDestination {
-    pub fn destination(&self) -> &str {
+impl culprit_evidence::analytical::write_store::StoreWriteDestination for WriteDestination {
+    fn destination(&self) -> &str {
         self.query.destination()
     }
 
-    pub fn schema_digest(&self) -> &str {
+    fn schema_digest(&self) -> &str {
         self.catalog.digest()
     }
 
-    pub fn visibility_timeout_ms(&self) -> u32 {
-        VISIBILITY_TIMEOUT_MS
+    fn visibility_timeout_ms(&self) -> Option<u32> {
+        Some(VISIBILITY_TIMEOUT_MS)
     }
 
-    pub fn staging_scope(&self) -> Option<&str> {
+    fn staging_scope(&self) -> Option<&str> {
         self.staging_scope.as_deref()
     }
 
-    pub fn open(self) -> Result<(AdxStore, ProjectionIndexWriter)> {
-        Ok((AdxStore::new(self.query, self.ingestion)?, ProjectionIndexWriter::new(self.validation)))
+    fn open(self: Box<Self>) -> Result<OpenedStore> {
+        Ok(OpenedStore {
+            store: Arc::new(AdxStore::new(self.query, self.ingestion)?),
+            indexes: ProjectionIndexWriter::new(self.validation),
+        })
     }
 }

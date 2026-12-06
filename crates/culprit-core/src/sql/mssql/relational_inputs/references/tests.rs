@@ -1,4 +1,7 @@
-use super::*;
+use super::{
+    MAX_RELATIONAL_REFERENCES, MAX_RELATIONAL_SQL_BYTES, MssqlRelationName, MssqlRelationReference, expressions,
+    mssql_relational_references,
+};
 
 mod apply;
 mod cte;

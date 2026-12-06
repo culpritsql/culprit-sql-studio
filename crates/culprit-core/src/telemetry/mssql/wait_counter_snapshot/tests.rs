@@ -1,4 +1,4 @@
-use super::*;
+use super::{CollectionDescription, MAX_WAIT_COUNTER_OBSERVATIONS, SnapshotDataset, WaitCounterSnapshot};
 use crate::telemetry::MssqlDataset;
 use crate::{MeasurementScope, ResetMarker, SourceState};
 use std::time::{Duration, SystemTime};

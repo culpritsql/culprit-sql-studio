@@ -1,5 +1,13 @@
 //! Synthetic selected PostgreSQL COPY points use the same receipt/export framework as MySQL work.
-use super::*;
+use super::{
+    ActivityKey, ActivityPopulation, ActivityScopeBasis, CaptureIdentity, Case, CollectionBudget,
+    CollectionDescription, CollectionRequest, CollectionSelection, CollectionSubject, CurrentRequestWorkProfile,
+    DefinitionPayload, ExportedRecord, FROM, FocusedRequestBinding, FocusedRequestMembership, FocusedRequestResult,
+    NativeActivityIdentity, NativeIdentity, PostgresCopyCommand, PostgresCopyIo, PostgresCopyProgress,
+    PostgresCopyWorkObservation, SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition,
+    StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, UNTIL, bind_postgres_copy, focus_from_original,
+    original,
+};
 
 #[derive(Clone, Copy)]
 enum CopyCase {

@@ -1,4 +1,7 @@
-use super::*;
+use super::{
+    CollectionDescription, CollectionStop, CounterHistorySource, Result, counter_history_depth, counter_history_source,
+    identity, parse_utc_instant, protocol,
+};
 
 /// The latest non-overlapping observation is the only eligible endpoint for a one-window comparison.
 pub fn counter_history_predecessor<'a>(

@@ -1,4 +1,7 @@
-use super::*;
+use super::{
+    Flavor, GlobalVariableReading, MeasurementScope, NativeSettingsFormat, SettingDefaultSource, SettingNature,
+    SettingObservation,
+};
 
 fn reading(flavor: Flavor, name: &str, value: Option<String>) -> Option<SettingObservation> {
     SettingObservation::from_mysql_global_variable(GlobalVariableReading::new(flavor, name, value)?)

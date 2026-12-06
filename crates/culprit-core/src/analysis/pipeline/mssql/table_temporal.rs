@@ -1,4 +1,4 @@
-use super::*;
+use super::admit_explanation;
 pub(crate) fn explain(snapshot: &mut Snapshot) -> Option<Box<crate::TableTemporalReport>> {
     match crate::analysis::table_temporal::explain_snapshot(snapshot) {
         Ok(report) => report.map(Box::new),

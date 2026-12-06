@@ -11,6 +11,11 @@ pub struct RecoveryTarget {
     pub access_scope: String,
 }
 
+/// A typed staging location binds its credential and reports the container or bucket boundary.
+pub trait StagingLocation {
+    fn configure_staging(&self, profile: &str, credentials: &dyn CredentialResolver) -> Result<RecoveryTarget>;
+}
+
 pub trait RecoveryProvider: Send + Sync {
     fn name(&self) -> &str;
     fn configure(

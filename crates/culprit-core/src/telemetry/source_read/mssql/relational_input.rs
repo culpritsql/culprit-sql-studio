@@ -1,6 +1,6 @@
 //! One adverse request may ask about its independently observed current cached plan. The retained plan
 //! never becomes that request's execution, runtime values or a harmful-reuse verdict.
-use super::*;
+use super::{MssqlAnswer, MssqlPrerequisite, Observation, ObservationBody, TelemetryRecord};
 use crate::telemetry::MssqlQuestion;
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
@@ -325,7 +325,7 @@ pub(in crate::telemetry::source_read) fn current_plan_point<'a>(
     else {
         return None;
     };
-    if !point.fits_source_scope(source)
+    if !crate::telemetry::mssql_request_work_fits_source(point, source)
         || snapshot.records != 1
         || snapshot.coverage_state().ok()? != crate::SourceState::Collected
         || result.binding != FocusedRequestBinding::Matched

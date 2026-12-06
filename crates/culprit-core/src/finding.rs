@@ -12,7 +12,11 @@ pub use culprit_model::finding::{
 pub use culprit_model::{Fix, Metric, Severity, Unit};
 
 mod telemetry_finding {
-    use super::*;
+    use super::{
+        Actionability, Category, CategoryCount, CheckInfo, Confidence, Deserialize, Fix, ForeignKeyIndex, Impact,
+        IndexNote, LockedCheck, Metric, PlanIndexUse, QueryRef, RunsSaid, Serialize, Severity, SeverityCount,
+        SnapshotDraft, Subject, SubjectKind, Summary, TS, Unit, VerificationBasis, t,
+    };
 
     /// The concrete finding sent by Core, with the portable fields and Core's original evidence in one wire object.
     #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
@@ -336,7 +340,7 @@ mod telemetry_finding {
                 self.snapshot_identities_match()
                     && self.operational.sections.iter().flatten().all(|section| {
                         matches_scan(&section.header.provenance)
-                            && (section.header.id != crate::reports::suspect_pages::SECTION_ID
+                            && (section.header.id != culprit_mssql::suspect_pages::SOURCE
                                 || self.snapshot.server.engine == crate::engine_ids::MSSQL)
                     })
                     && self
@@ -433,11 +437,16 @@ mod telemetry_finding {
     }
 }
 
-pub use telemetry_finding::*;
+pub use telemetry_finding::{Finding, OperationalReports, Report, canonical_index_key, snapshot_index_usage};
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{
+        Actionability, Category, CategoryCount, CheckInfo, Confidence, Deserialize, Finding, Fix, ForeignKeyIndex,
+        Impact, IndexNote, LockedCheck, Metric, OperationalReports, PlanIndexUse, QueryRef, Report, RunsSaid,
+        Serialize, Severity, SeverityCount, SnapshotDraft, Subject, SubjectKind, Summary, TS, Unit, VerificationBasis,
+        t, telemetry_finding,
+    };
 
     #[test]
     fn finding_keeps_native_and_portable_facts_in_the_same_wire_object() {

@@ -1,5 +1,5 @@
 //! A later lookup can explain retained evidence without rewriting its original native observation.
-use super::*;
+use super::{CollectionStop, DiagnosticCheckpoint, DiagnosticRevision, Error};
 mod analysis;
 pub use analysis::{FocusedAnalysis, FocusedAnalysisInput, ReferencedObservation};
 mod blocking;

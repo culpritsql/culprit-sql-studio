@@ -1,5 +1,9 @@
 //! Consume the one typed native proof. A holder's current SQL is never relabeled as acquiring SQL.
-use super::*;
+use super::{
+    ActivityKey, ActivityWaitOwner, Actors, BlockingReport, DefinitionPayload, DerivedCaller, DerivedCausalRole,
+    DerivedCausalRoleKind, DerivedQueryIdentity, OriginalProjection, PayloadUnavailable, Result, TelemetryRecord,
+    actor, incidents, invalid, queries,
+};
 use crate::evidence::NativeProjection;
 use culprit_model::locate_error;
 

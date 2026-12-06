@@ -1,5 +1,9 @@
 //! Unique source-capture brackets precede exact native population matching; no older agreeable fallback.
-use super::*;
+use super::{
+    BTreeSet, CollectionTarget, CommitPipelineInterval, CommitPipelineIntervalScope, CommitPipelineReport, Frame,
+    MAX_COMMIT_PIPELINE_FACTS, MeasurementScope, ObservationBounds, Result, SourcePartition, SourceState,
+    compatible_owner, frame_gap, gap, instant, invalid, values,
+};
 use CommitPipelineIntervalIssue as Issue;
 use culprit_model::locate_error;
 

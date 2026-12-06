@@ -1,6 +1,6 @@
 //! The dashboard's indexes tile.
 
-use super::*;
+use super::{HashSet, ItemKind, Report, Tile, TileItem, TileKey, TileMetric, TileStatus, format, t};
 
 pub(super) fn indexes(report: &Report, advice: &crate::IndexAdvice) -> Tile {
     // A query that asks for two indexes still only takes its share of time once. A foreign key's index is for deletes on

@@ -50,7 +50,7 @@ fn metadata() -> TimescaleJobsMetadata {
 fn state(index: u32) -> culprit_core::Observation {
     let point = TimescaleJobState {
         position: index + 1,
-        observed_at: culprit_model::UtcInstant::parse(FROM).unwrap(),
+        observed_at: FROM.to_owned(),
         job_id: (1000 + index).to_string(),
         procedure: TimescaleJobProcedure { schema: "public".into(), name: "private-job-procedure".into() },
         owner: "private-job-owner".into(),
@@ -104,7 +104,7 @@ fn report() -> Box<Report> {
     let mut observations = (0..8).map(state).collect::<Vec<_>>();
     let run = TimescaleJobRun {
         position: 1,
-        observed_at: culprit_model::UtcInstant::parse(UNTIL).unwrap(),
+        observed_at: UNTIL.to_owned(),
         native_run_id: Some("9007199254740994".into()),
         job_id: "1000".into(),
         procedure: Some(TimescaleReportedJobProcedure {

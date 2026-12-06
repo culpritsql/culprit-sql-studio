@@ -1,5 +1,13 @@
 //! A single consistent Activity→Work→selected-profile corpus; only canonical readers produce authenticated handles.
-use super::*;
+use super::{
+    CollectionDescription, CurrentExecutionProfileEvidence, DefinitionPayload, ExecutionProfileCase,
+    ExecutionProfileFixture, ExportedRecord, MssqlCurrentPlanUnavailable, MssqlCurrentRequestPlan,
+    MssqlExecutionOperator, MssqlExecutionOperators, MssqlExecutionOperatorsUnavailable, MssqlExecutionProfiles,
+    MssqlExecutionRelationalInputs, MssqlModuleParameters, MssqlRelationalInputBinding, NodeKind, Observation,
+    ObservationBody, PayloadUnavailable, SourceReadExecutionScope, SourceReadFocus, TelemetryRecord,
+    basis_with_exchange_wait, bind_execution_relational_inputs, current_execution_profile_result, digest,
+    execution_relational_inputs_match, fixture_from_basis, mssql_request_statement_identity, plan_in,
+};
 use crate::plan_facts::{RelationalInput, RelationalInputKind, RelationalInputProvenance};
 const SQL: &str = "SELECT r.id FROM @Rows r";
 const HEADER: &str = "CREATE PROC dbo.consume @Rows dbo.RowsType READONLY AS ";
@@ -228,13 +236,24 @@ pub fn current_execution_profile_relational_result(
         }
     }
     row.key = point.key().unwrap();
-    assert!(point.fits_source(&source));
+    assert!(crate::telemetry::execution_profile_fits_source(point, &source));
     (source, rows)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{
+        CollectionDescription, CurrentExecutionProfileEvidence, DECLARE, DefinitionPayload, ExecutionProfileCase,
+        ExecutionProfileFixture, ExecutionRelationalCase, ExportedRecord, HEADER, MssqlCurrentPlanUnavailable,
+        MssqlCurrentRequestPlan, MssqlExecutionOperator, MssqlExecutionOperators, MssqlExecutionOperatorsUnavailable,
+        MssqlExecutionProfiles, MssqlExecutionRelationalInputs, MssqlModuleParameters, MssqlRelationalInputBinding,
+        NodeKind, Observation, ObservationBody, PayloadUnavailable, RelationalInput, RelationalInputKind,
+        RelationalInputProvenance, SQL, SourceReadExecutionScope, SourceReadFocus, TelemetryRecord,
+        basis_with_exchange_wait, bind_execution_relational_inputs, current_execution_profile,
+        current_execution_profile_relational_fixture, current_execution_profile_relational_result,
+        current_execution_profile_result, digest, execution_relational_inputs_match, fixture_from_basis,
+        mssql_request_statement_identity, plan_in,
+    };
     #[test]
     fn consistent_originals_preserve_serial_kind_runtime_counts_and_every_explicit_missing_boundary() {
         for case in ExecutionRelationalCase::ALL {
@@ -251,7 +270,7 @@ mod tests {
             else {
                 panic!()
             };
-            assert!(point.fits_source(&fixture.source));
+            assert!(crate::telemetry::execution_profile_fits_source(point, &fixture.source));
             assert_eq!(CurrentExecutionProfileEvidence::from_point(point).unwrap(), fixture.answer.evidence);
             let read: ExportedRecord = serde_json::from_slice(&serde_json::to_vec(&fixture.row).unwrap()).unwrap();
             assert_eq!(read, fixture.row);

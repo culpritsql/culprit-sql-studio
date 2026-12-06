@@ -1,4 +1,4 @@
-use super::*;
+use super::{ObservedWaitResource, PageWaitAddress, WaitResourceKind, same_sql_server_page};
 
 const NATIVE: &str = "6:1:372 (LATCH 0x0000000BF6759098: Class: BUFFER KP: 0 SH: 0 UP: 0 EX: 1 DT: 0 Sublatch: 0 HasWaiters: 1 Task: 0x0000000B96434108 AnyReleasor: 0)";
 
@@ -53,7 +53,7 @@ fn coordinates_never_cross_wait_kinds_native_provenance_or_different_pages() {
     other.kind = WaitResourceKind::PageIo;
     assert!(!crate::telemetry::same_sql_server_page(&original, &other));
     other.kind = WaitResourceKind::DataLock;
-    assert!(!other.same_sql_server_page(&other));
+    assert!(!culprit_mssql::request_work::page_waits::same_sql_server_page(&other, &other));
     other.kind = original.kind;
     other.native.qualifiers.insert("source".into(), "sys.dm_exec_requests.wait_resource".into());
     assert!(!crate::telemetry::same_sql_server_page(&original, &other));

@@ -1,8 +1,14 @@
 //! Bind the native recovery point to the host's original activity and authenticated source.
-use super::*;
+use super::{
+    ActivityRequestFocus, CollectionDescription, CounterNature, CounterUnit, MeasurementValue, NativeActivityIdentity,
+    NativeCounterSet, NativeIdentity, NativeReadContext, NativeReplicationSample, ObservationBounds,
+    ReadableSecondaryRecoveryAnswer, RecoveryReaderEvidence, RecoveryReaderRole, Result, SourceReadFocus,
+    TelemetryRecord, dedup_readers, into_recovery_source_read, recovery_envelope_bounds, recovery_fits_source,
+    recovery_point_key,
+};
 
 use culprit_postgres_knowledge::secondary_recovery::{
-    self as native, ConflictCounter, RecoveryConflicts, RecoveryFocus, RecoveryPointScope, RecoveryReplay, ReplayFacts,
+    self as native, RecoveryFocus, RecoveryPointScope, RecoveryReplay, ReplayFacts,
 };
 pub use culprit_postgres_knowledge::secondary_recovery::{
     MAX_RECOVERY_PROCESSES, MAX_RECOVERY_RELATION_EDGES, PostgresRecoveryConflictKind, PostgresRecoveryProcess,
@@ -12,29 +18,6 @@ pub use culprit_postgres_knowledge::secondary_recovery::{
 pub type PostgresRecoveryEndpoint = native::PostgresRecoveryEndpoint<NativeCounterSet, NativeReplicationSample>;
 pub type PostgresReadableSecondaryRecoveryPoint =
     native::PostgresReadableSecondaryRecoveryPoint<ActivityRequestFocus, NativeCounterSet, NativeReplicationSample>;
-
-impl RecoveryConflicts for NativeCounterSet {
-    fn identity(&self) -> Option<&NativeIdentity> {
-        self.is_valid().then_some(&self.identity)
-    }
-    fn scope(&self) -> crate::MeasurementScope {
-        self.scope
-    }
-    fn counters(&self) -> impl Iterator<Item = ConflictCounter<'_>> {
-        self.counters.iter().map(|counter| ConflictCounter {
-            native_name: &counter.native_name,
-            scope: counter.scope,
-            cumulative_count: counter.nature == CounterNature::Cumulative && counter.unit == CounterUnit::Count,
-            integer_value: match &counter.value {
-                MeasurementValue::Integer(value) => Some(value),
-                _ => None,
-            },
-            key: &counter.key,
-            native_object: &counter.native_object,
-            reset: &counter.reset,
-        })
-    }
-}
 
 impl RecoveryReplay for NativeReplicationSample {
     fn facts(&self) -> Option<ReplayFacts<'_>> {

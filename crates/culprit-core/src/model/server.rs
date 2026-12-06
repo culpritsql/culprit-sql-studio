@@ -2,7 +2,7 @@ pub use culprit_model::{ServerInfo, version_at_least};
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{ServerInfo, version_at_least};
 
     #[test]
     fn core_review_platform_refuses_a_foreign_owner_without_mutation() {

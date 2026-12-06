@@ -1,4 +1,9 @@
-use super::*;
+use super::{
+    ActivityKey, ActivityScopeBasis, CurrentRequestWorkProfile, CurrentRequestWorkSnapshot, DatabaseIdentity,
+    DefinitionPayload, EngineFact, FocusedRequestMembership, NativeActivityIdentity, ObservationBody,
+    PayloadUnavailable, PostgresCopyCommand, PostgresCopyIo, PostgresCopyProgress, PostgresCopyWorkObservation,
+    SourcePartition, StateSourceCoverage, Unit, bind_postgres_copy, explain, metric, snapshot, t,
+};
 use crate::facts::PostgresFact;
 use crate::format;
 

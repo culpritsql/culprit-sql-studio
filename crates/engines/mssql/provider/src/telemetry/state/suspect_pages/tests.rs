@@ -86,8 +86,8 @@ async fn original_denial_is_separate_from_empty_and_never_adds_a_fallback_dispat
 }
 #[tokio::test]
 async fn suspect_pages_scan_and_selected_replay_agree_on_positive_zero_and_denial() {
-    use culprit_core::reports::suspect_pages;
     use culprit_core::telemetry::retained_suspect_pages;
+    use culprit_mssql_knowledge::suspect_pages;
 
     for (native_error, active, total) in [(0, 2, 4), (0, 0, 0), (229, 0, 0)] {
         let batch = replace(

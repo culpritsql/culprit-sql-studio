@@ -1,5 +1,5 @@
 //! Bind the owner-defined candidates to the original host focus and receipt.
-use super::*;
+use super::Result;
 
 mod focus;
 pub use culprit_mssql::request_work::page_waits::writers::{

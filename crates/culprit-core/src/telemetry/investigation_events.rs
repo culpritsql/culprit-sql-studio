@@ -1,6 +1,9 @@
 //! Immutable owner events describe admission and attempt history; they never approve native source work.
 use super::diagnostics::digest_value;
-use super::*;
+use super::{
+    CollectionStop, Deserialize, DiagnosticAnalysisIssue, DiagnosticCaptureRef, DiagnosticEpisode,
+    DiagnosticInvestigationIntent, Result, Serialize, SourceWorkState, TS,
+};
 
 pub use culprit_protocol::collector_fleet::DiagnosticAttemptReceipt;
 

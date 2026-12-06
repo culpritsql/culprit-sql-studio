@@ -1,5 +1,7 @@
 //! Bind the native interval to the authenticated recorded rows.
-use super::*;
+use super::{
+    CollectionDescription, DiagnosticOriginalRow, ProviderIncidentSource, TelemetryRecord, replication_scope_complete,
+};
 
 pub use culprit_mysql_knowledge::member_history::{
     ReplicationMemberCondition, ReplicationMemberCounters, ReplicationMemberIdentity, ReplicationMemberInterval,

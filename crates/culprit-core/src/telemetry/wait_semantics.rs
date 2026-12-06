@@ -1,5 +1,5 @@
 //! A source declares native category meaning once; a consumer never guesses it from an engine or source name.
-use super::*;
+use super::{Deserialize, Serialize, TS};
 use serde::de::{MapAccess, Visitor};
 use std::{collections::BTreeMap, fmt};
 

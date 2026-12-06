@@ -1,5 +1,5 @@
 //! A result-output request can ask about its reservation; the answer never identifies a slow client or network cause.
-use super::*;
+use super::{MssqlAnswer, MssqlPrerequisite, Observation, ObservationBody, TelemetryRecord};
 use crate::telemetry::MssqlDataset;
 use crate::telemetry::MssqlQuestion;
 use std::collections::BTreeSet;
@@ -132,7 +132,7 @@ impl OutputGrantRetentionAnswer {
             else {
                 return Err(crate::locate_error!(invalid()));
             };
-            if !grant.fits_source(source)
+            if !crate::telemetry::request_grant_fits_source(grant, source)
                 || !grant.is_admission_participant(
                     &request.target.database().ok_or_else(|| crate::locate_error!(invalid()))?.database,
                 )

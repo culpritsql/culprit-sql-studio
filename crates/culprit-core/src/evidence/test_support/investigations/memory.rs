@@ -1,5 +1,15 @@
 //! Synthetic native points and structural receipts test transport; no fixture grants production work authority.
-use super::*;
+use super::{
+    ActivityBlockingStatus, ActivityClient, ActivityPolicy, ActivityRequestMemoryFocusResult, ActivityWaitClass,
+    CollectionBudget, CollectionDescription, CollectionRequest, DefinitionPayload, DiagnosticActivityRow,
+    DiagnosticEvidenceRef, DiagnosticFocusPlan, DiagnosticInvestigationIntent, DiagnosticSignal,
+    ExecutionGrantObservation, ExecutionGrantState, ExportedRecord, FocusSourceState, FocusedRecipeKind,
+    GrantStatementRelationship, InvestigationFixture, MAX_REQUEST_MEMORY_OBSERVATIONS, MssqlFocusedRecipeKind,
+    NativeActivityIdentity, NativeIdentity, Observation, ObservationBody, PayloadUnavailable, RecipeAdmission,
+    RecipeSelector, RequestMemoryMembership, SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition,
+    StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, digest, investigation_fixture,
+    observe_diagnostic_activity, request_memory_evidence,
+};
 use crate::telemetry::MssqlDataset;
 
 pub fn request_memory_investigation_fixture() -> InvestigationFixture {

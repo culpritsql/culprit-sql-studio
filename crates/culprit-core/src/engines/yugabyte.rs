@@ -1,5 +1,8 @@
 //! YugabyteDB: PostgreSQL's SQL grammar over DocDB's distributed LSM storage.
-use super::*;
+use super::{
+    Dialect, EditorCatalogQueries, ExistingIndexAdvice, ExistingIndexChange, MissingWaitEvidence, NativeEngineSpec,
+    OperationalDashboard, Profile, ResolvedSnapshot, SettingChange, key, postgres, t,
+};
 use crate::retained_synthesis::collected_evidence::catalogs;
 
 use culprit_yugabyte_portable as portable;
@@ -31,7 +34,7 @@ const ARCHIVE_PLACEHOLDERS: &[&str] = crate::source_id::archive_sources![
 impl NativeEngineSpec for Yugabyte {
     fn replica_lag_advice(&self) -> culprit_checks::replica_lag::NativeAdvice {
         culprit_checks::replica_lag::NativeAdvice {
-            inspect_slot: Some(culprit_postgres_family_knowledge::replica_view::slot_inspection_sql),
+            inspect_slot: Some(culprit_yugabyte_knowledge::family::replica_view::slot_inspection_sql),
             ..Default::default()
         }
     }
@@ -212,7 +215,12 @@ fn ysql_native_keys(index: &crate::IndexStat, quote: &dyn Fn(&str) -> String) ->
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{
+        ARCHIVE_PLACEHOLDERS, Dialect, EditorCatalogQueries, ExistingIndexAdvice, ExistingIndexChange,
+        MissingWaitEvidence, NativeEngineSpec, OperationalDashboard, Profile, ResolvedSnapshot, SettingChange,
+        Yugabyte, catalogs, key, node_member, portable, postgres, qualified_query_retries, retry_diagnosis,
+        session_target, t, ysql_native_keys, ysql_node_member, ysql_session_target,
+    };
     use crate::NewIndex;
     #[test]
     fn session_identity_validation_keeps_native_scope_and_rejects_malformed_targets() {

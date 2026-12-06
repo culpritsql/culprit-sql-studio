@@ -1,4 +1,7 @@
-use super::*;
+use super::{
+    CollectionDescription, NativeSettingsFormat, OriginalProjection, Setting, SettingNature, SettingObservation,
+    SourcePartition, native_operations,
+};
 use crate::evidence::NativeProjection;
 use crate::{DerivedContextIssue as Issue, EngineId, MeasurementScope};
 

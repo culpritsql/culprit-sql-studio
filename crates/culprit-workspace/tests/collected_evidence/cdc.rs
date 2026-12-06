@@ -47,7 +47,7 @@ async fn cdc_originals_keep_all_native_outcomes_and_one_canonical_explanation_wi
                 )) = &row.body
             {
                 assert_eq!(point.reset, culprit_core::ResetMarker::Unknown);
-                assert!(point.fits_source(&source));
+                assert!(culprit_core::telemetry::cdc_point_fits_source(point, &source));
             }
         }
     }

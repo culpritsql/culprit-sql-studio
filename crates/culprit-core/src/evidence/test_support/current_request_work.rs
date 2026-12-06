@@ -1,5 +1,16 @@
 //! Controlled current MySQL/MariaDB events replay through the ordinary authenticated operational envelope.
-use super::*;
+use super::{
+    ActivityBlockingStatus, ActivityClient, ActivityKey, ActivityObservation, ActivityPopulation, ActivityRequestFocus,
+    ActivityScopeBasis, ActivitySnapshotDescription, CollectionBudget, CollectionDescription, CollectionRequest,
+    CollectionSelection, CollectionStop, CollectionSubject, CurrentRequestWorkProfile, DefinitionPayload,
+    DiagnosticEvidenceRef, ExportedRecord, FocusedRequestBinding, FocusedRequestMembership, FocusedRequestResult,
+    MysqlCurrentRequestWork, MysqlCurrentRequestWorkObservation, MysqlStageEvent, MysqlStageObservation,
+    MysqlStageUnavailable, NativeActivityIdentity, NativeIdentity, Observation, ObservationBody, PayloadUnavailable,
+    Recovery, SharedResourceIdentity, SharedResourceKind, SnapshotDataset, SourceContinuity, SourceObservation,
+    SourcePartition, StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, activity_observation,
+    assert_operational_capture, bind_mysql_request_work, digest, mysql_request_work_fits_source,
+    postgres_copy_fits_source,
+};
 use culprit_clickhouse_knowledge::evidence::{
     ClickHouseProcessInterval, clickhouse_running_actor, clickhouse_running_statement,
 };
@@ -413,7 +424,7 @@ pub fn assert_current_request_work_capture(
                 );
             }
             crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::CurrentRequestWork(point)) => {
-                assert!(point.fits_source_scope(source));
+                assert!(crate::telemetry::mssql_request_work_fits_source(point, source));
                 assert_eq!(&point.actor, result.expected_actor().unwrap());
                 assert_eq!(point.work.reads.as_deref(), Some("9007199254740993"));
                 assert_eq!(point.work.writes.as_deref(), Some("0"));

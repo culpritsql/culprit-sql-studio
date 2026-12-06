@@ -1,4 +1,4 @@
-use super::*;
+use super::{MssqlNumaNodeKind, MssqlNumaNodePoint};
 use std::collections::BTreeMap;
 fn sample(kind: MssqlNumaNodeKind) -> NativeCounterSet {
     let mut sample = NativeCounterSet {

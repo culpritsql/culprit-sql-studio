@@ -1,5 +1,10 @@
 //! A controlled source/row contract for canonical publication tests; no native readiness/qualification is issued.
-use super::*;
+use super::{
+    CollectionDescription, CollectionTarget, DataIoAccounting, MSSQL_READABLE_RESOURCE_HISTORY_SOURCE,
+    MssqlReadableResourceHistory, MssqlResourceReplicaRole, NativeIdentity, NativeReadContext,
+    NativeResourceReplicaRole, ResourceSampleRecord, SampleHistoryHeader, SharedResourceIdentity, SharedResourceKind,
+    SourceContinuity, SourceObservation, SourcePartition, TelemetryRecord, resource_io_evidence,
+};
 pub fn readable_resource_history_case(member: Option<&str>) -> (CollectionDescription, Vec<TelemetryRecord>) {
     let (mut source, mut records) = resource_io_evidence(DataIoAccounting::ComputeLocalSsd);
     let CollectionTarget::Database(database) = &mut source.target else { panic!() };

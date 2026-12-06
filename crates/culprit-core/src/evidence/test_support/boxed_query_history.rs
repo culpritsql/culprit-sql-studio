@@ -1,6 +1,12 @@
 //! Controlled boxed native history is sealed through the real Outbox/warehouse corpus helpers.
 //! No copied database GUID, fake replica role, or production cost qualification is supplied here.
-use super::*;
+use super::{
+    CaptureIdentity, CollectionDescription, ExportedRecord, NativeIdentity, NativePlanIdentityExt,
+    NativeQueryIdentityExt, NativeReadContext, PageServerReadAvailability, PageServerReadStatistics,
+    QueryHistoryPopulationBinding, QueryHistoryPopulationBindingEntry, SharedResourceIdentity, SharedResourceKind,
+    SourceCompletion, SourceObservation, SourcePartition, TelemetryRecord, digest, page_server_read_evidence_cases,
+    page_server_reads,
+};
 
 pub fn boxed_query_history_evidence() -> (CollectionDescription, Vec<TelemetryRecord>) {
     let roster = culprit_portable_roster::builtin_roster();

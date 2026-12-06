@@ -1,6 +1,8 @@
 use std::collections::BTreeMap;
 
-use super::*;
+use super::{
+    EngineId, EngineRefusal, PlanView, ResolvedReport, ResolvedSnapshot, Roster, ValueAdmissionError, lookup_observer,
+};
 use crate::{EngineOwners, OwnerVisitor, OwnerWalkResult};
 
 fn sqlite_only() -> Roster {
@@ -104,7 +106,10 @@ fn a_manual_visitor_cannot_swallow_the_first_refusal() {
 }
 
 mod fixtures {
-    use super::*;
+    use super::{
+        BTreeMap, EngineId, EngineOwners, EngineRefusal, OwnerVisitor, OwnerWalkResult, PlanView, ResolvedReport,
+        Roster, ValueAdmissionError, lookup_observer, refused, sqlite_only,
+    };
     use crate::{
         BaselinePurpose, BaselineReference, PlanHistory, PlanHistoryKind, Report, ResolvedSnapshot, ScanReference,
         SnapshotDraft as Snapshot,

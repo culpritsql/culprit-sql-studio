@@ -1,5 +1,9 @@
 //! Original Activity headers and rows retained for informational session census and offline reanalysis.
-use super::*;
+use super::{
+    ActivityFrameEvidence, ActivityFrameRow, ActivityObservation, CollectionDescription, CollectionStop,
+    CollectionTarget, Deserialize, Error, MAX_ACTIVITY_FRAME_OBSERVATIONS, Result, Serialize, SessionNativeContext,
+    SourcePartition, TS,
+};
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -53,7 +57,11 @@ impl ActivityCensusRead {
 
 #[cfg(test)]
 mod reply_admission_tests {
-    use super::*;
+    use super::{
+        ActivityCensusRead, ActivityFrameEvidence, ActivityFrameRow, ActivityObservation, CollectionDescription,
+        CollectionStop, CollectionTarget, Deserialize, Error, MAX_ACTIVITY_FRAME_OBSERVATIONS, Result, Serialize,
+        SessionNativeContext, SourcePartition, TS,
+    };
     use crate::engines::ValueAdmissionError;
 
     fn census(name: &str) -> ActivityCensusRead {

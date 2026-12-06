@@ -1,5 +1,9 @@
 //! Optimizer admission is shared context. Gateway counts do not identify a request's pool or a memory holder.
-use super::*;
+use super::{
+    ActivityObservation, ActivityWaitClass, CollectionDescription, CollectionStop, CompilationAdmissionMembership,
+    Deserialize, Error, NativeIdentity, NativeReadContext, Observation, ObservationBody, ObservationBounds, Result,
+    Serialize, SourceObservation, TS,
+};
 use std::collections::BTreeSet;
 
 #[cfg(test)]

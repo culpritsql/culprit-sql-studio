@@ -1,7 +1,7 @@
 //! Plan step selection and step cost-share explanations shared by the agent brief, plan viewer (`Plan.view`), CLI tree,
 //! and exports.
 
-use super::*;
+use super::{Finding, PlanNode, QueryRef};
 
 pub fn finding_step_in<'a>(
     finding: &Finding,

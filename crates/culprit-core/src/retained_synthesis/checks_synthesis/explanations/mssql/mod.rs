@@ -1,4 +1,12 @@
-use super::*;
+use super::{
+    ActivityClient, CollectionDescription, CompilerAdmissionSnapshot, DefinitionPayload, DerivedIncidentQuery,
+    DiagnosticEpisode, DiagnosticEvidenceRef, DiagnosticReport, DiagnosticSignal, EngineAccess, EngineFact,
+    ExecutionGrantState, Explanation, ExportedRecord, IncidentHistoryEvidence, LocalSnapshotReport, MappedPageTarget,
+    Observation, ObservationBody, OriginalProjection, PageTaskHolderRelation, PageWaitObservation, PageWaitRelation,
+    PageWaitRequestState, PageWaitTargetKind, PageWriterRelation, ResolvedEngine, Result, RetainedAccess, Roster,
+    SnapshotDataset, SourceObservation, TaskSpaceExplanation, TaskSpaceReport, TelemetryRecord, causal_actors,
+    incidents, invalid, native_rows, page_wait_fits_source, push_unique, queries, resolve, source,
+};
 use crate::evidence::NativeProjection;
 use crate::local_capture_analysis::MssqlCaptureAnalysis;
 use crate::local_capture_analysis::MssqlSnapshotReport;
@@ -621,7 +629,19 @@ impl TelemetryRecord {
 
 #[cfg(test)]
 mod dataset_tests {
-    use super::*;
+    use super::{
+        ActivityClient, CollectionDescription, CompilerAdmissionSnapshot, DatasetObserver, DefinitionPayload,
+        DerivedIncidentQuery, DiagnosticEpisode, DiagnosticEvidenceRef, DiagnosticReport, DiagnosticSignal,
+        EngineAccess, EngineFact, ExecutionGrantState, Explanation, ExportedRecord, IncidentHistoryEvidence,
+        LocalSnapshotReport, MappedPageTarget, MssqlCaptureAnalysis, MssqlDataset, MssqlRetainedExplanation,
+        MssqlSnapshotReport, NativeProjection, Observation, ObservationBody, OriginalProjection,
+        PageTaskHolderRelation, PageWaitObservation, PageWaitRelation, PageWaitRequestState, PageWaitTargetKind,
+        PageWriterRelation, ResolvedEngine, Result, RetainedAccess, Roster, SnapshotDataset, SourceObservation,
+        TaskSpaceExplanation, TaskSpaceReport, TelemetryRecord, causal_actors, compilation, dataset_observer,
+        explanations, holders, incidents, invalid, key, locate_error, mapped_target_detail, memory_failure_observation,
+        native_rows, page, page_observation, page_wait_fits_source, push_unique, queries, request_memory, resolve,
+        source, t, task_space_observation, task_space_report, task_space_request, writers,
+    };
     use crate::evidence::test_support;
 
     #[test]

@@ -1,6 +1,6 @@
 //! The `slow-storage` check: Average read and write latency per database file since startup: sys.dm_io_virtual_file_stats, pg_stat_io (16+, with track_io_timing), performance_schema file I/O.
 
-use super::*;
+use super::{Category, CheckInfo, Finding, t};
 use crate::analysis::evidence::Requirement as Evidence;
 const ID: &str = "slow-storage";
 

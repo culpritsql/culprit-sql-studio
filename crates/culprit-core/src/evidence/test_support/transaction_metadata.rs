@@ -1,5 +1,18 @@
 //! One source-free corpus for native cache/SLRU/xmin evidence. These controlled rows are not native qualification.
-use super::*;
+use super::{
+    ActivityBlockingStatus, ActivityCounters, ActivityKey, ActivityObservation, ActivityPolicy, ActivityPopulation,
+    ActivityScopeBasis, ActivitySessionContext, ActivitySnapshotDescription, ActivityWait, BlockingRequestState,
+    CaptureIdentity, CaptureRevision, CleanupHorizon, CollectionDescription, CollectionStop, DefinitionPayload,
+    DiagnosticActivityRow, DiagnosticCaptureRef, DiagnosticEpisode, DiagnosticEvidenceRef, ExportedRecord,
+    NativeActivityIdentity, NativeIdentity, NativeReadContext, Observation, ObservationBody,
+    POSTGRES_TRANSACTION_METADATA_SOURCE, PostgresSessionContext, PostgresSlruCounters, PostgresSlruKind,
+    PostgresSubtransactionCache, PostgresTransactionMetadata, RetentionCoverage, RetentionSnapshot,
+    RetentionSourceCoverage, SessionNativeContext, SharedResourceIdentity, SharedResourceKind, SnapshotCaptureHeader,
+    SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition, SourceReadExecutionScope, SourceReadFocus,
+    SourceReadQuestion, StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, TransactionMetadataAnswer,
+    TransactionMetadataWait, activity_observation, digest, observe_diagnostic_activity, retention_evidence,
+    transaction_metadata_fits_source,
+};
 use crate::telemetry::PostgresDataset;
 use crate::telemetry::PostgresQuestion;
 use culprit_model::{MeasurementScope, SourceState};
@@ -564,4 +577,7 @@ pub fn transaction_metadata_slru_original() -> TransactionMetadataOriginal {
 }
 
 mod continuation;
-pub use continuation::*;
+pub use continuation::{
+    TransactionMetadataContinuationCase, TransactionMetadataObservation, transaction_metadata_continuation_history,
+    transaction_metadata_continuation_result,
+};

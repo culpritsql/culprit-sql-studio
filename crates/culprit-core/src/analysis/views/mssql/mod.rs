@@ -1,7 +1,12 @@
 //! SQL Server and Azure SQL report views.
 
 pub(super) use crate::analysis::support::source_coverage;
-pub(super) use crate::telemetry::*;
+#[cfg(test)]
+pub(super) use crate::telemetry::{
+    CollectionStop, MssqlDatabaseFile, MssqlDatabaseFileProfile, NativeReadContext, ObservationReadContext,
+    SourcePartition, StateSourceCoverage,
+};
+pub(super) use crate::telemetry::{StorageFileSizeBasis, StoragePopulation, StorageRead};
 
 pub(crate) mod agent_jobs;
 pub mod backup_history;

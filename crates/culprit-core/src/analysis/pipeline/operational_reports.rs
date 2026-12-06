@@ -119,7 +119,10 @@ pub(super) fn explain(snapshot: &mut Snapshot, access: EngineAccess) -> Operatio
 #[cfg(test)]
 mod tests {
     use super::super::mssql::{database_properties, instance_resources, memory_clerks, performance_counters};
-    use super::*;
+    use super::{
+        EngineAccess, EngineOwners, OperationalReports, PreparationStep, ReportPreparation, Snapshot, common_steps,
+        prepare,
+    };
     use crate::{SourceOutcome, SourceState, source_id, telemetry};
     use culprit_model::EngineId;
 
@@ -157,7 +160,7 @@ mod tests {
             assert!(reports.performance_counters.is_empty());
             assert!(reports.memory_clerks.is_none());
             assert!(reports.database_properties.is_none());
-            assert!(reports.section(crate::reports::suspect_pages::SECTION_ID).is_none());
+            assert!(reports.section(culprit_mssql::suspect_pages::SOURCE).is_none());
         }
     }
 
@@ -220,7 +223,7 @@ mod tests {
             let owner = roster.require(&engine).unwrap();
             let report = super::super::Pipeline::builtin().run_admitted(snapshot.clone(), roster, owner).unwrap();
             let reports = report.operational;
-            let section = reports.section(crate::reports::suspect_pages::SECTION_ID).unwrap().clone();
+            let section = reports.section(culprit_mssql::suspect_pages::SOURCE).unwrap().clone();
             let actual = (
                 reports.instance_resources.unwrap(),
                 reports.performance_counters,

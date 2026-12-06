@@ -216,6 +216,21 @@ fn agent(secure: bool) -> &'static ureq::Agent {
 #[path = "../../../../tests/support/http.rs"]
 mod http_fixture;
 
+#[cfg(feature = "write")]
+impl culprit_evidence::delivery::object_store::provider::StagingLocation for AzureBlobConfig {
+    fn configure_staging(
+        &self,
+        profile: &str,
+        credentials: &dyn CredentialResolver,
+    ) -> Result<culprit_evidence::delivery::object_store::provider::RecoveryTarget> {
+        let target = configure(self.clone(), profile, credentials)?;
+        Ok(culprit_evidence::delivery::object_store::provider::RecoveryTarget {
+            transport: target.transport,
+            access_scope: target.access_scope,
+        })
+    }
+}
+
 /// Native recovery registration; archive and warehouse policy remain in the shared collector.
 #[cfg(feature = "write")]
 pub struct AzureRecoveryProvider;

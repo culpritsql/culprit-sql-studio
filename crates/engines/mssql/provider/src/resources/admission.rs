@@ -1,6 +1,7 @@
 //! One native resource-safety policy for bounded optional reads, independent of the scan/collector adapter.
 use crate::read::{NativeRead, ReadError};
 use culprit_core::telemetry::CollectionStop;
+use culprit_mssql_knowledge::resources::pool::history::{PoolPricing, PoolResourceSample};
 
 const MAX_SAMPLE_AGE_SECONDS: i64 = 60;
 const PRESSURE_CPU_PERCENT: f64 = 70.0;
@@ -55,16 +56,16 @@ pub(crate) async fn admit_pool_resources(reader: &mut impl NativeRead) -> std::r
     let [row] = rows.as_slice() else {
         return Err(ReadError::Stopped(CollectionStop::PressureUnavailable));
     };
-    let sample = super::pool::sample::decode(row, super::pool::Pricing::Unknown)
+    let sample = PoolResourceSample::decode(row, PoolPricing::Unknown)
         .map_err(|_| ReadError::Stopped(CollectionStop::PressureUnavailable))?;
     let observed =
         crate::read::text(row, "observed_at").ok().and_then(|at| chrono::DateTime::parse_from_rfc3339(&at).ok());
-    let sampled = chrono::DateTime::parse_from_rfc3339(&sample.at).ok();
+    let sampled = chrono::DateTime::parse_from_rfc3339(sample.at()).ok();
     let age = observed
         .zip(sampled)
         .filter(|(observed, sampled)| observed >= sampled)
         .map(|(observed, sampled)| (observed - sampled).num_seconds());
-    admit_values(age, |metric| super::pool::sample::admission_value(&sample, metric)).map_err(ReadError::Stopped)
+    admit_values(age, |metric| sample.value_for_column(metric.native_column())).map_err(ReadError::Stopped)
 }
 
 #[cfg(test)]

@@ -1,9 +1,12 @@
 //! Native PostgreSQL configuration values share one checked scan/retained projection.
-use super::*;
+use super::{CollectionStop, Result, SettingDefaultSource, SettingNature, SettingObservation};
 use crate::{MeasurementScope, Setting};
 
 mod read;
-pub use read::*;
+pub use read::{
+    PostgresConfigurationAdvice, PostgresSettingsAcquisition, PostgresSettingsAcquisitionGap,
+    PostgresSettingsAdviceLimit, PostgresSettingsContext, PostgresSettingsRead,
+};
 
 pub(in crate::telemetry::settings) const SETTINGS_ENGINE: crate::EngineId = crate::engine_ids::POSTGRES;
 
@@ -92,7 +95,10 @@ impl SettingObservation {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{
+        CollectionStop, MeasurementScope, Result, Setting, SettingDefaultSource, SettingNature, SettingObservation,
+        applies_to_role, read, settings,
+    };
     fn native(value: Option<&str>, unit: Option<&str>) -> SettingObservation {
         SettingObservation {
             source: "pg_settings".into(),

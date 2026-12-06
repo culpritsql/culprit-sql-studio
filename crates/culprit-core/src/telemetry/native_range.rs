@@ -1,5 +1,8 @@
 //! Native source qualification for the protocol's range framework.
-use super::*;
+use super::{
+    CapturedRange, CollectionDescription, CollectionRequest, CollectionSubject, CollectionTarget, DeliveryProblem,
+    DiagnosticInvestigationLineage, ReadWorkMetrics, Result, TelemetryStream,
+};
 use culprit_model::locate_error;
 use culprit_protocol::StreamAdvance;
 

@@ -1,4 +1,7 @@
-use super::*;
+use super::{
+    CollectionDescription, DiagnosticCaptureRef, MssqlPageTaskHolder, Observation, ObservedWaitResource,
+    PageTaskHolderRelation, Result, Scenario, SnapshotDataset, WaitResourceKind, fixture,
+};
 use crate::telemetry::MssqlDataset;
 
 fn observe(scenario: &Scenario, previous: Option<&DiagnosticCheckpoint>) -> Result<DiagnosticObservationUpdate> {

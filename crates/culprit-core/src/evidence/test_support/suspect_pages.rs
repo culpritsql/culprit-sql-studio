@@ -1,5 +1,10 @@
 //! Manufactured retained-history states shared by SDK, local originals and both physical codecs.
-use super::*;
+use super::{
+    CollectionDescription, DatabasePerformanceCounterCase, EXPORT_FORMAT_VERSION, MssqlDataset, REPRESENTATION_VERSION,
+    RowReceipt, SUSPECT_PAGES_CAPTURE, SnapshotDataset, SourceObservation, SourcePartition, StateSourceCoverage,
+    TelemetryRecord, TelemetryStream, assert_operational_capture, database_performance_counter_evidence,
+    retained_suspect_pages, suspect_page_context, suspect_page_observation, suspect_page_sample,
+};
 use crate::evidence::{CommittedRange, EvidenceCapture, VerifiedOriginal};
 use crate::{LocalizedText, SourceState, format, t};
 use culprit_evidence::{
@@ -188,7 +193,7 @@ pub fn suspect_page_history_section(case: SuspectPageHistoryCase) -> crate::Gene
     let observations =
         records.iter().map(|record| record.operational().expect("suspect-page original")).collect::<Vec<_>>();
     let read = crate::telemetry::retained_suspect_pages(&source, &observations, true).unwrap();
-    crate::reports::suspect_pages::from_retained(&read).unwrap()
+    culprit_mssql::suspect_pages::from_retained(&read).unwrap()
 }
 
 pub fn suspect_page_history_evidence(case: SuspectPageHistoryCase) -> (CollectionDescription, Vec<TelemetryRecord>) {

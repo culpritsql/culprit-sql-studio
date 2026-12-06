@@ -1,5 +1,8 @@
 //! Build the native compact baseline from the host snapshot or authenticated originals.
-use super::*;
+use super::{
+    CollectionStop, CompilationBaseline, CompilationCounterPoint, MAX_QUERY_COMPILATION_OBSERVATIONS,
+    NativeReadContext, Observation, ObservationBody, Result,
+};
 
 pub fn compilation_counter_point(row: &crate::Observation) -> Result<CompilationCounterPoint> {
     if !row.is_valid() {

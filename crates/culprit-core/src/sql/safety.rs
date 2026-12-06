@@ -310,7 +310,13 @@ pub fn is_session_statement(text: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{
+        Error, ErrorCode, ErrorDetail, GrammarProfile, Range, ReadSafetyProfile, Result, StatementCheck,
+        StatementProblem, WRITES, check_for_grammar, check_for_profile, lex_with_spans,
+        read_only_statement_for_grammar, read_only_statement_for_profile, read_only_statement_with_policy,
+        readings_for_grammar, reads_only_for_grammar, reads_only_for_profile, side_effect_family,
+        single_statement_for_grammar, statement_reads_only_for_grammar, t, too_many, without_parameter_list,
+    };
 
     #[test]
     fn scoped_read_admission_signatures_require_the_engine_handle() {

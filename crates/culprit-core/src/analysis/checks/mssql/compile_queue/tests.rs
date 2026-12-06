@@ -1,4 +1,4 @@
-use super::*;
+use super::{CompileQueueCheck, SourceState, signal_id, t};
 use crate::analysis::views::compilation::tests::{native as retained_native, observation};
 use crate::analysis::waits::snapshot_with;
 use crate::{

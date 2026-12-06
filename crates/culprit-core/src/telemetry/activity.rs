@@ -1,13 +1,21 @@
 //! Provider-neutral activity facts and bounded selection of persistent issues and their blocker context.
 pub use culprit_protocol::ActivityReferenceCoverage;
 
-use super::*;
+use super::{
+    ActivityClient, ActivityFrameEvidence, ActivitySessionContext, BlockingClosureDescription, CollectionDescription,
+    CollectionStop, DefinitionPayload, Deserialize, ErrorCode, MAX_BLOCKING_PARTICIPANTS, NativeIdentity,
+    ObservationBounds, PageServerReadStatistics, Result, Serialize, SessionLifecycle, SessionNativeContext,
+    StateSourceCoverage, TS,
+};
 mod request_resources;
 pub use request_resources::RequestResourceCounters;
 use std::collections::{BTreeMap, BTreeSet};
 mod context;
 mod session_context;
-pub use session_context::*;
+pub use session_context::{
+    ActivitySessionContext, MssqlIdleSessionConnection, MssqlSessionContext, MssqlSessionTimeTokens,
+    MysqlSessionContext, PostgresSessionContext, SessionLifecycle, SessionNativeContext,
+};
 
 pub use culprit_protocol::collector_fleet::ActivityPolicy;
 

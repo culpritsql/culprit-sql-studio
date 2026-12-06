@@ -1,5 +1,10 @@
 //! Guarded current task relationships answer only their own original point question, without recovery claims.
-use super::*;
+use super::{
+    CollectionDescription, DIAGNOSTIC_CONTROLLER_VERSION, DiagnosticAnalysisIssue, DiagnosticAnalysisStatus,
+    DiagnosticCaptureRef, DiagnosticCheckpoint, DiagnosticEpisode, DiagnosticFocusUpdate,
+    DiagnosticInvestigationIntent, DiagnosticReport, DiagnosticRevision, Observation, ObservationBody,
+    PageWaitRequestState, ReferencedObservation, Result, SourceObservation, TelemetryRecord, invalid,
+};
 
 pub type DiagnosticPageTaskHolderRow<'a> = ReferencedObservation<'a, crate::Observation>;
 

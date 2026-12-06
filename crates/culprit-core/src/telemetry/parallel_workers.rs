@@ -1,5 +1,5 @@
 //! Exact counts from the same statement population. Values remain lossless when serialized for Studio.
-use super::*;
+use super::{Deserialize, MeasurementValue, RuntimeMetricKey, RuntimeMetricUnit, Serialize, StatementCounter, TS};
 
 pub const PG_WORKERS_REQUESTED: &str = "postgres.parallel-workers-requested";
 pub const PG_WORKERS_LAUNCHED: &str = "postgres.parallel-workers-launched";
@@ -33,7 +33,10 @@ impl ParallelWorkerCounts {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{
+        Deserialize, MeasurementValue, PG_WORKERS_LAUNCHED, PG_WORKERS_REQUESTED, ParallelWorkerCounts,
+        RuntimeMetricKey, RuntimeMetricUnit, Serialize, StatementCounter, TS,
+    };
     fn counter(key: &str, value: u64) -> StatementCounter {
         StatementCounter {
             key: RuntimeMetricKey::Native(key.into()),

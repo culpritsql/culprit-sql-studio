@@ -29,7 +29,7 @@ impl AdmittedCounterRate {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::AdmittedCounterRate;
     #[test]
     fn rates_require_finite_positive_span_and_nonnegative_measured_total() {
         for total in [-1.0, f64::NAN, f64::INFINITY] {

@@ -1,4 +1,7 @@
-use super::*;
+use super::{
+    PageWaitBlockingParticipation, PageWaitExplanation, PageWaitRelation, PageWaitRequestState, PageWaitResolution,
+    PageWaitTargetKind, SourceState, WaitResourceKind, explain, observation, source, t,
+};
 
 fn position_message(followed: bool) -> String {
     if followed { t!("view.page_waits.leaf.followed") } else { t!("view.page_waits.leaf.end") }

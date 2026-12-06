@@ -1,5 +1,8 @@
 //! A finding is covered only by an identified cause. Select relationships without mutating findings or reading prose.
-use super::*;
+use super::{
+    BTreeMap, BTreeSet, Finding, FindingCause, Refine, RefineFixture, Severity, SubjectKind,
+    does_not_explain_elapsed_time, lifecycle, support, table_leaf,
+};
 use crate::{NodeKind, PlanKind, PlanWarning, RefinementDecision, RefinementOutcome};
 use culprit_model::finding::{ElapsedTimeExplanation, FindingRole, QueryRef};
 
@@ -296,7 +299,12 @@ pub(super) fn explained_heavy_query(s: &Snapshot, findings: &mut Vec<Finding>) {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{
+        BTreeMap, BTreeSet, Decision, ElapsedTimeExplanation, Finding, FindingCause, FindingRole, NodeKind, PlanKind,
+        PlanWarning, Policy, Refine, RefineFixture, RefinementDecision, RefinementOutcome, Rule, Severity, SubjectKind,
+        decide, decide_in, does_not_explain_elapsed_time, heavy_causes, lifecycle, selected_spilling_sort,
+        shares_query, spill_covering_sort, spilling_sort_proofs, support, table_leaf,
+    };
     use culprit_model::Fix;
     use culprit_model::finding::{Category, QueryRef};
 

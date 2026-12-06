@@ -1,4 +1,10 @@
-use super::*;
+use super::{
+    CollectionDescription, DefinitionPayload, DerivedDiagnosisDescription, DerivedIncident, DerivedIncidentQuery,
+    DiagnosticEpisode, DiagnosticEvidenceRef, DiagnosticOriginalCondition, DiagnosticPopulation, DiagnosticScope,
+    DiagnosticSignal, DiagnosticSourceKind, ExportedRecord, IncidentDatabaseSelector, Observation, ObservationBody,
+    OutputBudget, Result, RetainedAccess, TelemetryRange, TelemetryRecord, digest, explanations, incident_queries,
+    invalid, queries,
+};
 use crate::evidence::NativeProjection;
 use crate::t;
 use culprit_evidence::original_projection::OriginalProjection;
@@ -272,7 +278,14 @@ pub(super) fn distinct(queries: Vec<DerivedIncidentQuery>) -> Result<Vec<Derived
 
 #[cfg(test)]
 mod redaction_tests {
-    use super::*;
+    use super::{
+        BTreeSet, CollectionDescription, DefinitionPayload, DerivedDiagnosisDescription, DerivedIncident,
+        DerivedIncidentQuery, DiagnosticEpisode, DiagnosticEvidenceRef, DiagnosticOriginalCondition,
+        DiagnosticPopulation, DiagnosticScope, DiagnosticSignal, DiagnosticSourceKind, ExportedRecord,
+        IncidentDatabaseSelector, NativeProjection, Observation, ObservationBody, OriginalProjection, OutputBudget,
+        Result, RetainedAccess, TelemetryRange, TelemetryRecord, affected, contributes_to_episode, digest, distinct,
+        explanations, incident_queries, invalid, locate_error, queries, resolve, revision_rows, t,
+    };
 
     use crate::evidence::test_support;
 

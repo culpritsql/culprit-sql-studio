@@ -1,5 +1,8 @@
 use super::super::{CacheEntryMemoryEvidence, compare};
-use super::*;
+use super::{
+    CacheEntryMemoryReport, CacheKeyAttribute, DefinitionPayload, NativeReadContext, Observation, PayloadUnavailable,
+    SourceOutcome, SourcePartition, SourceState, context, digest, native, observation, t,
+};
 
 #[derive(Clone)]
 struct Frame {
