@@ -310,6 +310,10 @@ pub fn write_typescript(directory: &Path) -> Result<(), ExportError> {
     crate::cloud::CloudUnit::export(&config)?;
     crate::cloud::ThrottleEpisode::export(&config)?;
     crate::cloud::ThrottleKind::export(&config)?;
+    crate::sql::ColumnSort::export(&config)?;
+    crate::sql::SortDirection::export(&config)?;
+    crate::sql::TablePreview::export(&config)?;
+    crate::sql::TablePreviewOptions::export(&config)?;
     Ok(())
 }
 

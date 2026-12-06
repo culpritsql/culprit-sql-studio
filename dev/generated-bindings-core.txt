@@ -47,7 +47,7 @@ CollectedWindowSupersession.ts CollectionDescription.ts CollectionProvenance.ts 
 CollectionResource.ts CollectionSelection.ts CollectionStatus.ts CollectionStop.ts
 CollectorCaptureOutcome.ts CollectorConnectionDescription.ts
 CollectorConnectionNativeLink.ts CollectorConnectionObservation.ts CollectorConnectionOriginalEvidence.ts
-ColumnSort.ts CommitPipelineContextBinding.ts
+CommitPipelineContextBinding.ts
 CommitPipelineCounter.ts CommitPipelineCounterKind.ts CommitPipelineCoverage.ts CommitPipelineFact.ts
 CommitPipelineIncrease.ts CommitPipelineInterval.ts CommitPipelineIntervalGap.ts CommitPipelineIntervalIssue.ts
 CommitPipelineIntervalMechanism.ts CommitPipelineIntervalScope.ts CommitPipelineIntervalValue.ts
@@ -215,7 +215,7 @@ SessionNativeContext.ts
 SettingDefaultSource.ts SettingNature.ts
 SettingObservation.ts SeverityCount.ts Signal.ts SignalStatus.ts SignalUnit.ts
 SizeBaseline.ts Snapshot.ts SnapshotCaptureHeader.ts SnapshotDataset.ts
-SnapshotSelectionFocus.ts SortDirection.ts SourceAcquisitionSeal.ts SourceConnectionExplanation.ts
+SnapshotSelectionFocus.ts SourceAcquisitionSeal.ts SourceConnectionExplanation.ts
 SourceNativeIntervalExplanation.ts SourceObservation.ts SourceOverheadCaptureSummary.ts SourceOverheadReport.ts
 SourceReadAnswer.ts SourceReadExecutionScope.ts SourceReadFocus.ts SourceReadHeader.ts
 SourceReadPrerequisite.ts SourceReadQuestion.ts SourceReadStage.ts SourceReadStageState.ts SourceReadStages.ts
@@ -229,7 +229,7 @@ StatementWorkBaseline.ts StatementWorkEntry.ts StatementWorkReport.ts StorageEnt
 StoragePointRef.ts StorageRead.ts
 StorageReport.ts Subject.ts SubjectKind.ts Summary.ts SuspectPageRow.ts SuspectPagesScope.ts
 TableAdvice.ts TableAdviceKind.ts TableDdl.ts TableDdlItem.ts
-TablePreview.ts TablePreviewOptions.ts TableStat.ts TableStorage.ts
+TableStat.ts TableStorage.ts
 TaskAllocationActivity.ts
 TaskSpaceCurrentRequest.ts TaskSpaceExplanation.ts
 TaskSpaceReport.ts TelemetryCollection.ts

@@ -1,5 +1,5 @@
-use super::MaintenanceKind;
 use crate::EngineId;
+use culprit_model::MaintenanceKind;
 
 #[test]
 fn each_sql_grammar_classifies_only_its_own_current_maintenance_operations() {

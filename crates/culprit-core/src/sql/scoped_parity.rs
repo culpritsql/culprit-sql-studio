@@ -1,11 +1,12 @@
 use super::{
     ColumnSort, SortDirection, TablePreviewOptions, block_comments_for_grammar, block_comments_in_prefix_for_grammar,
-    check_for_grammar, cte_write_target_for_grammar, has_limit_for_grammar, isolated_counter_update_for_grammar, lexer,
+    check_for_grammar, cte_write_target_for_grammar, has_limit_for_grammar, isolated_counter_update_for_grammar,
     limit_count_for_grammar, maintenance_statement_for_grammar, offset_count_for_grammar,
     read_only_statement_for_grammar, resolve_write_targets_for_grammar, single_statement_for_grammar,
     table_aliases_for_grammar, table_preview_sql_for_grammar, tables_in_for_grammar,
 };
 use crate::Result;
+use culprit_model::sql::lexer;
 
 fn comparable<T>(result: Result<T>) -> std::result::Result<T, serde_json::Value> {
     result.map_err(|error| serde_json::to_value(error).unwrap())
@@ -348,12 +349,12 @@ fn scoped_write_target_resolution_matches_saved_entry() {
         scoped.server.engine = engine.clone();
         scoped.workload.as_mut().unwrap().queries[0].text =
             "WITH q AS (SELECT id FROM orders) UPDATE q SET seq = seq + 1".into();
-        resolve_write_targets_for_grammar(&mut scoped, owner.grammar());
+        resolve_write_targets_for_grammar(&mut scoped.workload.as_mut().unwrap().queries, owner.grammar());
         assert_eq!(scoped.queries()[0].resolved_write_target.as_deref(), Some("orders"), "{engine:?}");
 
         scoped.workload.as_mut().unwrap().queries[0].text =
             "WITH q AS (SELECT id FROM orders) UPDATE orders SET seq = seq + 1".into();
-        resolve_write_targets_for_grammar(&mut scoped, owner.grammar());
+        resolve_write_targets_for_grammar(&mut scoped.workload.as_mut().unwrap().queries, owner.grammar());
 
         let mut expected = source.clone();
         expected.server.engine = engine.clone();
@@ -369,7 +370,7 @@ fn the_existing_lexer_retains_exact_literal_fragments_and_all_other_views_keep_t
     let roster = culprit_portable_roster::builtin_roster();
     let mssql_grammar = crate::test_support::engine(&roster, &crate::engine_ids::MSSQL).grammar();
     let postgres_grammar = crate::test_support::engine(&roster, &crate::engine_ids::POSTGRES).grammar();
-    use crate::sql::lexer::{literal_fragments_for_grammar, literal_free_readings_for_grammar};
+    use culprit_model::sql::lexer::{literal_fragments_for_grammar, literal_free_readings_for_grammar};
     assert_eq!(
         literal_fragments_for_grammar("USE HINT(/*'not a literal'*/'QUERY_PLAN_PROFILE')", mssql_grammar),
         Some(vec!["'QUERY_PLAN_PROFILE'"])

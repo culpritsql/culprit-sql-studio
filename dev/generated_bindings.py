@@ -81,6 +81,7 @@ MODEL = PLAN_MODEL | frozenset(name + ".ts" for name in """
     ActivityCategory ActivityQuery ActivityReport WaitCategory WaitMechanismSummary WaitQuery WaitsReport
     DatabaseFailure ErrorDiagnostic FailureClass HttpFailure IoFailure StorageCode
     CloudLimitKind CloudPoint CloudSeries CloudSignals CloudUnit ThrottleEpisode ThrottleKind
+    ColumnSort SortDirection TablePreview TablePreviewOptions
 """.split())
 
 PROTOCOL = frozenset(name + ".ts" for name in """

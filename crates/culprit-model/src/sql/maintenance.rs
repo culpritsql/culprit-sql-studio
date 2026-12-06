@@ -132,6 +132,3 @@ fn balanced(tokens: &[Token<'_>]) -> bool {
 pub(crate) fn invalid() -> Error {
     Error::invalid(crate::t!("collection.invalid_source"))
 }
-
-#[cfg(test)]
-mod tests;
