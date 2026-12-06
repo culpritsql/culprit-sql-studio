@@ -68,10 +68,14 @@ pub fn write_prepared(response: &mut Value, report: &culprit_core::OperationalRe
                     json!(views.iter().map(|view| change_capture::value(view.into())).collect::<Vec<_>>())
             }
             PreparedSection::GroupReplication(views) => {
-                response["group_replication"] = json!(views.iter().map(group_replication::value).collect::<Vec<_>>())
+                response["group_replication"] = json!(
+                    views.iter().map(|report| member_replication::value(report.public_view())).collect::<Vec<_>>()
+                )
             }
             PreparedSection::Galera(views) => {
-                response["galera"] = json!(views.iter().map(galera::value).collect::<Vec<_>>())
+                response["galera"] = json!(
+                    views.iter().map(|report| member_replication::value(report.public_view())).collect::<Vec<_>>()
+                )
             }
             PreparedSection::TableMemory(views) => {
                 response["table_memory"] = json!(views.iter().map(table_memory::value).collect::<Vec<_>>())
@@ -1373,9 +1377,7 @@ mod tests {
     }
 }
 
-pub mod group_replication;
-
-pub mod galera;
+pub mod member_replication;
 
 pub mod pool_settings;
 

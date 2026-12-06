@@ -24,14 +24,8 @@ mod collection;
 mod native_capture;
 #[cfg(feature = "collector")]
 pub use collection::inspect_source_overhead;
-mod store_registry;
-macro_rules! collector_service_when_writable {
-    ($($kind:ident, $read:literal, $write:literal, $adapter:ident, $options:ty;)+) => {
-        #[cfg(any($(feature = $write),+))]
-        pub mod collector_service;
-    };
-}
-store_registry::registered_stores!(collector_service_when_writable);
+#[cfg(feature = "analytical-delivery")]
+pub mod collector_service;
 mod connection;
 mod connection_preview;
 pub mod connstr;
@@ -40,6 +34,7 @@ pub mod deadlocks;
 pub mod discover;
 mod event_context;
 mod execution;
+mod store_registry;
 pub use execution::PreparedPlan;
 pub mod export;
 pub mod files;

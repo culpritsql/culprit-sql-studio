@@ -1,5 +1,11 @@
-use super::*;
+use super::{Flavor, Rec, channel, decode, mysql_channel_observation, query, read};
 use crate::read::test_support::Read;
+use culprit_core::telemetry::{NativeReplicationSample, ReplicationFact, ReplicationObservation, TelemetryRecord};
+use culprit_model::{
+    measurement::{CounterUnit, MeasurementScope},
+    native_counters::{CounterNature, MeasurementValue, NativeCounterSample},
+};
+use culprit_protocol::CollectionStop;
 use mysql_async::Value;
 
 fn mysql(channel: &str) -> Rec {
@@ -205,7 +211,7 @@ async fn both_native_products_use_one_bounded_show_for_every_channel_without_opt
         let mut reader = Read::with(vec![Ok(rows)]).with_query_budget(1, 0);
         let points = read(&mut reader, flavor, version).await.unwrap();
         assert_eq!(points.len(), 2);
-        assert_ne!(points[0].fact.key(), points[1].fact.key());
+        assert_ne!(points[0].key().unwrap(), points[1].key().unwrap());
         assert_eq!(reader.queries.len(), 1);
         assert_eq!(reader.queries[0], (command.into(), vec![], culprit_core::limits::MAX_RESULT_ROWS));
         assert!(reader.replies.is_empty());
@@ -253,7 +259,7 @@ fn a_binlog_refusal_identifies_missing_gtids_only_on_the_stopped_auto_positioned
         let message = format!(
             "Got fatal error 1236 from {wrapper} when reading data from binary log: '{detail} PRIVATE_GTID_CANARY'"
         );
-        let record = observation(
+        let original = channel(
             &mysql("orders").with_fields(&[
                 ("replica_io_running", state.into()),
                 ("auto_position", Value::UInt(auto)),
@@ -263,6 +269,7 @@ fn a_binlog_refusal_identifies_missing_gtids_only_on_the_stopped_auto_positioned
             flavor,
         )
         .unwrap();
+        let record = mysql_channel_observation(original).unwrap();
         assert_eq!(culprit_core::telemetry::mysql_purged_gtids_from_observation(&record).is_some(), confirmed);
         let archived = serde_json::to_string(&record).unwrap();
         assert!(!archived.contains("PRIVATE_GTID_CANARY"));

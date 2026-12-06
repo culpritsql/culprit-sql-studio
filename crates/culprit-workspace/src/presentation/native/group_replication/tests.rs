@@ -1,5 +1,6 @@
-use super::*;
-use crate::presentation::waits::wire::group_replication::value as public_json;
+use super::member_replication;
+use crate::presentation::waits::wire::member_replication::value as public_json;
+use culprit_core::GroupReplicationReport;
 use culprit_core::evidence::test_support::GroupReplicationCase;
 use culprit_core::evidence::test_support::group_replication_evidence;
 fn report(case: GroupReplicationCase) -> GroupReplicationReport {
@@ -23,7 +24,7 @@ fn report(case: GroupReplicationCase) -> GroupReplicationReport {
 #[test]
 fn canonical_member_state_exact_wide_totals_queues_and_next_steps_are_bounded_without_native_proof_payloads() {
     let report = report(GroupReplicationCase::Queued);
-    let text = group_replication(&report);
+    let text = member_replication(report.public_view());
     assert!(text.contains(&report.title));
     assert!(text.contains(&report.entries[0].explanation));
     assert!(text.contains(&culprit_core::format::digits("9007199254740993".into())));
@@ -32,7 +33,7 @@ fn canonical_member_state_exact_wide_totals_queues_and_next_steps_are_bounded_wi
     }
     assert!(text.contains("2020-01-01T00:00:00Z"));
     assert!(text.chars().count() < 8192);
-    let value = public_json(&report);
+    let value = public_json(report.public_view());
     assert_eq!(value["native_rows"], 2);
     assert_eq!(
         value["entries"][0]["groups"][1]["fields"][0]["value"],
@@ -61,7 +62,7 @@ fn independent_denied_partial_native_null_and_zero_remain_distinct_in_canonical_
         GroupReplicationCase::Disabled,
     ] {
         let report = report(case);
-        let value = public_json(&report);
+        let value = public_json(report.public_view());
         assert_eq!(value["sources"], serde_json::to_value(&report.sources).unwrap());
         assert_eq!(value["read_complete"], true);
         assert_eq!(value["native_rows"], report.native_rows.unwrap());
@@ -75,4 +76,32 @@ fn independent_denied_partial_native_null_and_zero_remain_distinct_in_canonical_
             assert!(value["entries"].as_array().unwrap().is_empty());
         }
     }
+}
+
+#[test]
+fn shared_output_uses_independent_clocks_and_withholds_member_fields_in_any_position() {
+    use culprit_check_kit::replication::ReplicationField;
+
+    let mut report = report(GroupReplicationCase::Queued);
+    let entry = &mut report.entries[0];
+    let private = ReplicationField {
+        key: "member_id".into(),
+        label: "Private member".into(),
+        value: Some("private-member-canary".into()),
+    };
+    entry.fields.push(private.clone());
+    entry.groups[0].fields.push(private);
+    let value = public_json(report.public_view());
+    let fields = value["entries"][0]["fields"].as_array().unwrap();
+    let keys = fields.iter().map(|field| field["key"].as_str().unwrap()).collect::<Vec<_>>();
+    assert_eq!(keys, ["state", "role", "version", "member_observed_at", "statistics_observed_at"]);
+    assert_eq!(fields[3]["value"], "2020-01-01T00:00:00.4Z");
+    assert_eq!(fields[4]["value"], "2020-01-01T00:00:00.5Z");
+    assert_eq!(value["original_read_bounds"]["until"], "2020-01-01T00:00:01Z");
+    let text = member_replication(report.public_view());
+    for hidden in ["private-member-canary", "2020-01-01T00:00:00.4Z", "2020-01-01T00:00:00.5Z"] {
+        assert!(!text.contains(hidden));
+    }
+    assert!(text.contains("2020-01-01T00:00:01Z"));
+    assert!(!value.to_string().contains("private-member-canary"));
 }

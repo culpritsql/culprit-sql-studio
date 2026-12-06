@@ -6,4 +6,8 @@ import type { StatementQuote } from "./StatementQuote";
 /**
  * Where the application change belongs and what evidence must precede it.
  */
-export type AdviceFacts = { disposition: AdviceDisposition, application: ApplicationAdvice, diagnostic_cleanup: boolean, upkeep_on_connection_close: boolean, statement_quote: StatementQuote | null, running_totals_explained: boolean, disappears_after_rescan: boolean, };
+export type AdviceFacts = { disposition: AdviceDisposition, application: ApplicationAdvice, 
+/**
+ * The workload change that must precede an increase in allocated capacity.
+ */
+batch_writes_before_capacity_change?: boolean, diagnostic_cleanup: boolean, upkeep_on_connection_close: boolean, statement_quote: StatementQuote | null, running_totals_explained: boolean, disappears_after_rescan: boolean, };

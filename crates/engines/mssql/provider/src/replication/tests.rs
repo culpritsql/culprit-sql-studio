@@ -272,7 +272,16 @@ async fn malformed_rows_duplicates_and_overflow_fail_instead_of_producing_a_clea
         let mut reader = FakeRead::new(vec![Ok(rows)]);
         assert!(read(&mut reader, 5, Selection::GeoLinks, limit).await.is_err());
     }
-    assert_eq!(bytes(&Some(i64::MAX.to_string())), None, "native KB overflow is not a display value");
+    let overflow = replace(&availability(), &[("redo_queue_kb", Val::Int(i64::MAX))]);
+    let fact = availability_replica(&overflow).unwrap();
+    let ReplicationFact::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::AvailabilityGroup(raw),
+    )) = &fact
+    else {
+        panic!("availability replica");
+    };
+    assert_eq!(raw.progress.redo_queue_kb.as_deref(), Some(i64::MAX.to_string().as_str()));
+    assert_eq!(application(&fact).unwrap().lag_bytes, None, "native KB overflow is not a display value");
 }
 
 #[test]

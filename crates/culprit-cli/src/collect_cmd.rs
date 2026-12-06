@@ -354,22 +354,17 @@ async fn once(args: OnceArgs, out: &Out, roster: std::sync::Arc<culprit_core::Ro
 }
 #[derive(Args)]
 pub(crate) struct SchemaArgs {
-    #[arg(long, value_enum, default_value_t=StoreChoice::Adx, help=culprit_core::t!("delivery.cli.store"))]
-    store: StoreChoice,
+    #[arg(long,
+        value_parser = clap::builder::PossibleValuesParser::new(culprit_workspace::collector_service::installed_store_kinds()),
+        default_value = culprit_workspace::collector_service::installed_store_kinds().next(),
+        help = culprit_core::t!("delivery.cli.store"))]
+    store: String,
     #[arg(long, requires="store", help=culprit_core::t!("delivery.cli.replicated"))]
     replicated: bool,
 }
-#[derive(Clone, Copy, PartialEq, Eq, ValueEnum)]
-enum StoreChoice {
-    Adx,
-    Clickhouse,
-}
 pub(crate) fn schema(args: SchemaArgs, out: &Out) -> Result<u8> {
     use std::io::Write;
-    let kind = culprit_model::StoreKind::parse(match args.store {
-        StoreChoice::Adx => "adx",
-        StoreChoice::Clickhouse => "clickhouse",
-    })?;
+    let kind = culprit_model::StoreKind::parse(args.store)?;
     let (value, script) = culprit_workspace::collector_service::deployment_assets(&kind, args.replicated)?;
     if out.format() == Format::Json {
         out.value(&value);

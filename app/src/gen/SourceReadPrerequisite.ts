@@ -8,4 +8,4 @@ import type { PostgresPrerequisite } from "./PostgresPrerequisite";
  * Only compilation history requires a prior gateway answer. A native log-governance wait is itself the
  * original incident evidence; it cannot borrow or manufacture a compilation prerequisite.
  */
-export type SourceReadPrerequisite = { "kind": "observed-readable-secondary-reader", "proof": { request: ActivityRequestFocus, } } | { "kind": "mssql", "proof": MssqlPrerequisite } | { "kind": "postgres", "proof": PostgresPrerequisite } | { "kind": "mysql", "proof": MysqlPrerequisite };
+export type SourceReadPrerequisite = { "kind": "observed-readable-secondary-reader", "proof": { request: ActivityRequestFocus, } } | { "kind": "mssql", "proof": MssqlPrerequisite } | { "kind": "postgres", "proof": PostgresPrerequisite } | { "kind": "mysql", "proof": MysqlPrerequisite<ActivityRequestFocus> };

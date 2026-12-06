@@ -69,8 +69,3 @@ impl MssqlPoolOperationalRead {
             })
     }
 }
-
-pub fn mssql_pool_operational_candidate(source: &CollectionDescription) -> bool {
-    is_mssql_pool_shared_target(&source.target)
-        && source.observation.snapshot().is_some_and(|snapshot| snapshot.dataset == SnapshotDataset::Operational)
-}

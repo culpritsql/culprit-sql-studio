@@ -5,4 +5,4 @@ import type { NativeReadContext } from "./NativeReadContext";
 /**
  * The source and its native point clock remain available for empty reads and embedding-provider sources.
  */
-export type RequestMemorySnapshot = { context: NativeReadContext, source: string, observed_at: string, observations: Array<ExecutionGrantObservation>, };
+export type RequestMemorySnapshot<Request> = { context: NativeReadContext, source: string, observed_at: string, observations: Array<ExecutionGrantObservation<Request>>, };

@@ -2,5 +2,6 @@
 import type { MssqlAgentContextBound } from "./MssqlAgentContextBound";
 import type { MssqlAgentService } from "./MssqlAgentService";
 import type { MssqlAgentSession } from "./MssqlAgentSession";
+import type { UtcInstant } from "./UtcInstant";
 
-export type MssqlAgentContext = { observed_at: string, bound: MssqlAgentContextBound, session: MssqlAgentSession | null, services: Array<MssqlAgentService>, services_limited: boolean, };
+export type MssqlAgentContext = { observed_at: UtcInstant, bound: MssqlAgentContextBound, session: MssqlAgentSession | null, services: Array<MssqlAgentService>, services_limited: boolean, };

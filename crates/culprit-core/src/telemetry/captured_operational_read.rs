@@ -71,6 +71,10 @@ impl CapturedOperationalRead {
         {
             return false;
         }
+        let retained_scope = match &self.description.observation {
+            SourceObservation::Snapshot { header: None, scope, .. } => scope.as_ref(),
+            _ => None,
+        };
         let mut counts = header
             .sources
             .iter()
@@ -82,7 +86,7 @@ impl CapturedOperationalRead {
                 return false;
             };
             if !row.is_valid()
-                || mssql_pool_current_rejects_operational(&self.description, header, row)
+                || retained_scope.is_some_and(|scope| !scope.accepts_retained_operational_row(header, row))
                 || !matches!(coverage.state, crate::SourceState::Collected | crate::SourceState::Partial)
                 || !keys.insert((row.source.as_str(), row.key.as_str()))
                 || *count >= coverage.records as usize

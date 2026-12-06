@@ -48,7 +48,7 @@ pub(super) fn captured(analysis: &LocalSnapshotAnalysis) -> Result<Value> {
 fn report_value(analysis: &LocalSnapshotAnalysis) -> Result<Value> {
     Ok(match analysis.report() {
         LocalSnapshotReport::Mssql(report) => return mssql::report_value(analysis, report),
-        LocalSnapshotReport::Mysql(report) => return mysql::report_value(analysis, report),
+        LocalSnapshotReport::Mysql(report) => mysql::report_value(analysis, report),
         LocalSnapshotReport::ConnectionOutcomes(report) => connection_outcomes(analysis, report),
         LocalSnapshotReport::Jobs { report, section } => jobs(analysis, report, section)?,
         LocalSnapshotReport::CurrentRequestWork(report) => current_request_work(analysis, report)?,
@@ -228,11 +228,6 @@ fn reference(analysis: &LocalSnapshotAnalysis, key: &str) -> String {
         .as_bytes(),
     )
 }
-
-/// Select only the original key the shared interpretation qualified; this adapter makes no lifecycle decision.
-mod group_replication;
-
-mod galera;
 
 mod mssql;
 mod mysql;

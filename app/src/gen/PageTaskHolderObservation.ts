@@ -5,16 +5,16 @@ import type { PageTaskHolderTargetCheck } from "./PageTaskHolderTargetCheck";
 import type { PageWaitObservation } from "./PageWaitObservation";
 import type { PageWriterTargetState } from "./PageWriterTargetState";
 
-export type PageTaskHolderObservation = { observed_from: string, observed_until: string, focus_key: string, target_state: PageWriterTargetState, 
+export type PageTaskHolderObservation<Request> = { observed_from: string, observed_until: string, focus_key: string, target_state: PageWriterTargetState, 
 /**
  * One canonical new page/request/task observation. Its task is the first holder point's raw native row.
  */
-page: PageWaitObservation | null, 
+page: PageWaitObservation<Request> | null, 
 /**
  * Independent final header/catalog point. It never overwrites the earlier page's checked mapping or clock.
  */
-final_target: PageTaskHolderTargetCheck | null, before: MssqlPageTaskHolderPoint, 
+final_target: PageTaskHolderTargetCheck | null, before: MssqlPageTaskHolderPoint<Request>, 
 /**
  * The final task row is a distinct native observation, not a rewritten first point.
  */
-after_task: MssqlPageTaskWait | null, after: MssqlPageTaskHolderPoint, };
+after_task: MssqlPageTaskWait | null, after: MssqlPageTaskHolderPoint<Request>, };

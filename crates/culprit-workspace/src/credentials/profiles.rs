@@ -11,7 +11,7 @@ impl ConfiguredCredentials {
         Ok(Self(culprit_warehouse::profiles::ConfiguredCredentials::with_aws_runner(profiles, aws_runner())?))
     }
 
-    #[cfg(any(feature = "store-adx", feature = "store-clickhouse"))]
+    #[cfg(feature = "analytical-delivery")]
     pub(crate) fn for_collector(profiles: &BTreeMap<String, CredentialProfile>) -> Result<Self> {
         Ok(Self(culprit_warehouse::profiles::ConfiguredCredentials::for_collector(profiles, aws_runner())?))
     }

@@ -114,7 +114,7 @@ async fn native_wrong_numeric_types_negative_values_and_nonfinite_values_never_b
 
 #[test]
 fn optional_catalog_is_bounded_dynamically_guarded_and_never_referenced_by_the_final_settings_select() {
-    let sql = query(COLUMNS);
+    let sql = pool_current_settings_query();
     assert!(sql.contains("IF OBJECT_ID(N'sys.database_service_objectives') IS NOT NULL"));
     assert!(sql.contains("EXEC sys.sp_executesql"));
     assert!(sql.contains("SELECT /* culprit */ @rows=COUNT(*)"));
@@ -126,6 +126,9 @@ fn optional_catalog_is_bounded_dynamically_guarded_and_never_referenced_by_the_f
     assert!(!final_select.contains("CROSS JOIN"));
     assert!(final_select.contains("g.database_id=DB_ID() AND g.database_name=DB_NAME()"));
     for value in [Val::Null, Val::Int(-1), Val::Int(3), Val::Text("0".into())] {
-        assert!(membership_error(&replace(&settings_member(BEFORE), &[("elastic_pool_visibility", value)])).is_err());
+        assert!(
+            pool_settings_membership_error(&replace(&settings_member(BEFORE), &[("elastic_pool_visibility", value)]))
+                .is_err()
+        );
     }
 }

@@ -5,7 +5,7 @@ import type { MssqlWorkerWait } from "./MssqlWorkerWait";
 import type { NativeReadContext } from "./NativeReadContext";
 import type { SharedResourceIdentity } from "./SharedResourceIdentity";
 
-export type MssqlWorkerStarvationPoint = { 
+export type MssqlWorkerStarvationPoint<Request> = { 
 /**
  * Actual native acquisition owner. Its database route, when present, does not own this task population.
  */
@@ -17,4 +17,4 @@ worker_scope: SharedResourceIdentity, observed_at: string, tasks: Array<MssqlWor
 /**
  * A separate bounded THREADPOOL census includes waits with no session/task/request association.
  */
-threadpool_waits: Array<MssqlWorkerWait>, requests: Array<MssqlWorkerRequest>, tasks_limited: boolean, waits_limited: boolean, };
+threadpool_waits: Array<MssqlWorkerWait>, requests: Array<MssqlWorkerRequest<Request>>, tasks_limited: boolean, waits_limited: boolean, };

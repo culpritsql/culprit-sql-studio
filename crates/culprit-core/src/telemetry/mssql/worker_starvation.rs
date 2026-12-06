@@ -81,24 +81,27 @@ pub fn worker_point_fits_source(point: &MssqlWorkerStarvationPoint, source: &Col
         && source.source == crate::source_id::WORKER_QUEUE
 }
 
-/// Closed native descriptor validation precedes the positive condition. Counter names, totals on another
-/// population, missing/NULL fields and a task count cannot become worker queue pressure.
-pub(in crate::telemetry) fn positive_worker_queue(row: &crate::Observation) -> bool {
-    if !row.is_valid() {
-        return false;
-    }
-    match &row.body {
-        crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::Queue(queue))) => {
-            row.source == crate::source_id::WORKER_QUEUE
-                && queue.kind == QueueKind::WorkerTasks
-                && queue.count.parse::<u64>().is_ok_and(|count| count > 0)
+impl crate::Observation {
+    /// Closed native descriptor validation precedes the positive condition. Counter names, totals on another
+    /// population, missing/NULL fields and a task count cannot become worker queue pressure.
+    pub(in crate::telemetry) fn has_positive_worker_queue(&self) -> bool {
+        if !self.is_valid() {
+            return false;
         }
-        crate::ObservationBody::CounterSet(sample) if row.source == crate::source_id::SCHEDULERS => {
-            culprit_mssql::resources::schedulers::positive_worker_queue(sample)
+        match &self.body {
+            crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::Queue(queue))) => {
+                self.source == crate::source_id::WORKER_QUEUE
+                    && queue.kind == QueueKind::WorkerTasks
+                    && queue.count.parse::<u64>().is_ok_and(|count| count > 0)
+            }
+            crate::ObservationBody::CounterSet(sample) if self.source == crate::source_id::SCHEDULERS => {
+                culprit_mssql::resources::schedulers::positive_worker_queue(sample)
+            }
+            _ => false,
         }
-        _ => false,
     }
 }
+
 pub(in crate::telemetry) fn original_worker_queue_matches(
     source: &CollectionDescription,
     row: &TelemetryRecord,

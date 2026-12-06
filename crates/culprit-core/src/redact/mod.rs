@@ -714,6 +714,7 @@ fn redact_snapshot_with<E>(
             file.name = stamped_name(file.name_token.as_ref());
         }
         for replica in &mut p.replicas {
+            replica.name = opaque(&replica.name);
             replica.error = replica.error.as_deref().map(|e| {
                 if e.is_empty() { "".into() } else { "Replication error details omitted from shared data.".into() }
             });

@@ -113,8 +113,8 @@ mod investigations;
 mod io;
 mod jobs;
 mod maintenance_progress;
-mod memory_clerks;
-pub use memory_clerks::{MEMORY_CLERK_NATIVE_OBJECT, memory_clerk_candidate, memory_clerk_source_is_valid};
+pub use culprit_mssql::resources::MSSQL_MEMORY_CLERK_OBJECT as MEMORY_CLERK_NATIVE_OBJECT;
+pub use culprit_mssql::resources::memory_clerks::{memory_clerk_candidate, memory_clerk_source_is_valid};
 mod monitor;
 mod monitoring;
 mod mssql;
@@ -137,6 +137,7 @@ pub use culprit_clickhouse_knowledge::evidence::{
     MIN_PRESSURE_EXECUTION_MS, OBSERVATION_SOURCES, clickhouse_profile_events, identity_key, valid_clickhouse_endpoint,
 };
 pub use culprit_protocol::{FileFeedPosition, FileFeedRange};
+use mssql::binding;
 #[cfg(test)]
 pub(in crate::telemetry) use mssql::compiler_admission;
 pub(in crate::telemetry) use mssql::worker_starvation;
@@ -226,22 +227,20 @@ pub use mssql::{
     compilation_counter_point, compilation_namespace, compiler_gateway_facts, configured_log_rate_read,
     execution_profile_fits_source, execution_relational_inputs_match, full_text_population_context,
     full_text_population_header_is_valid, mssql_index_rows_are_consistent, mssql_lock_wait_type,
-    mssql_pool_current_authority, mssql_pool_operational_candidate, operational_qualification, page_wait_fits_source,
-    parameter_context_matches_source, request_memory_acquisition_context, retained_plan_proofs_match,
-    retained_relational_inputs_match, retained_suspect_pages, same_sql_server_page, source_supports_parameter_context,
-    source_supports_relational_inputs, suspect_page_context, suspect_page_observation, suspect_page_sample,
-    suspect_pages_header_is_valid, table_memory_context, table_memory_header_is_valid,
-    tempdb_metadata_memory_owner_is_qualified, tempdb_metadata_memory_source_is_valid, valid_change_capture_header,
-    worker_point_fits_source, worker_starvation_evidence,
+    mssql_pool_current_authority, operational_qualification, page_wait_fits_source, parameter_context_matches_source,
+    request_memory_acquisition_context, retained_plan_proofs_match, retained_relational_inputs_match,
+    retained_suspect_pages, same_sql_server_page, source_supports_parameter_context, source_supports_relational_inputs,
+    suspect_page_context, suspect_page_observation, suspect_page_sample, suspect_pages_header_is_valid,
+    table_memory_context, table_memory_header_is_valid, tempdb_metadata_memory_owner_is_qualified,
+    tempdb_metadata_memory_source_is_valid, valid_change_capture_header, worker_point_fits_source,
+    worker_starvation_evidence,
 };
 pub(crate) use mssql::{
-    backup_history_point_fits_source, component_fits_source, component_read, counter_set_has_valid_payload,
-    counter_set_matches_source, database_file_fits_source, database_properties_point_fits_source,
-    instance_resource_point_fits_source, pool_accepts_operational, pool_authority_matches_snapshot,
-    qualified_backup_original, qualified_columnstore_original, request_grant_fits_source,
-    retained_suspect_pages_from_captured,
+    backup_history_point_fits_source, component_fits_source, component_read, database_file_fits_source,
+    database_properties_point_fits_source, instance_resource_point_fits_source, pool_accepts_operational,
+    pool_authority_matches_snapshot, qualified_backup_original, qualified_columnstore_original,
+    request_grant_fits_source, retained_suspect_pages_from_captured,
 };
-use mssql::{binding, mssql_pool_current_rejects_operational};
 pub use mssql::{
     cdc_point_fits_source, change_feed_point_fits_source, database_properties_read, full_text_point_fits_source,
     instance_resource_read, table_memory_point_fits_source,
@@ -574,10 +573,7 @@ pub use resources::{
     RecordedManagedInstanceResourceRead, ResourceLimitBasis, ResourceMeasurement, ResourceMetricSample,
     ResourceSampleRecord, ResourceStatistic, ResourceUnit, managed_instance_observation, readable_resource_observation,
 };
-pub(crate) use resources::{
-    managed_instance_history, managed_instance_history_matches, readable_resource_accepts,
-    validate_managed_instance_sample,
-};
+pub(crate) use resources::{managed_instance_history_matches, readable_resource_accepts};
 pub use retained_actual::{RetainedActualPlan, RetainedActualPlanRequest, RetainedPlanProvenance};
 pub use retained_plans::NativeRetainedPlan;
 pub use runtime::{
@@ -700,7 +696,9 @@ impl CollectionRequest {
                     },
                     (dataset, Some(source), None, None, None) => {
                         if !valid_key(source)
-                            || !mssql::is_valid_source_snapshot_selection(&self.subject, *dataset, source)
+                            || *dataset != SnapshotDataset::Settings
+                            || source != MSSQL_POOL_SETTINGS_SOURCE
+                            || !culprit_mssql::resources::pool::settings::permits_settings_subject(&self.subject)
                         {
                             return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
                         }
@@ -976,7 +974,7 @@ pub type CollectionRead = CollectionReadFields<TelemetryRecord, String>;
 fn unscoped_operational_row_fits(row: &crate::Observation, source: &CollectionDescription) -> Result<bool> {
     use crate::ObservationBody;
     Ok(match &row.body {
-        ObservationBody::CounterSet(sample) => mssql::counter_set_fits_source(sample, row, source)?,
+        ObservationBody::CounterSet(sample) => source.accepts_unscoped_counter_set(sample, row.source.as_str())?,
         ObservationBody::OperationalSpace(point) => point.fits_source(source),
         ObservationBody::StatementCounters(point) => point.fits_source_scope(source),
         ObservationBody::DiagnosticRevision(_) | ObservationBody::DeclaredSample(_) => false,

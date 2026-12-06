@@ -44,6 +44,10 @@ fn export_engine_declarations() {
     crate::member_history::ReplicationMemberIdentity::export(&config).unwrap();
     crate::member_history::ReplicationMemberInterval::export(&config).unwrap();
     crate::member_history::ReplicationMemberReading::export(&config).unwrap();
+    crate::replication_reports::galera::GaleraOrigin::export(&config).unwrap();
+    crate::replication_reports::galera::GaleraReport::export(&config).unwrap();
+    crate::replication_reports::group_replication::GroupReplicationOrigin::export(&config).unwrap();
+    crate::replication_reports::group_replication::GroupReplicationReport::export(&config).unwrap();
     MysqlGroupMember::export(&config).unwrap();
     MysqlGroupReplicationMetadata::export(&config).unwrap();
     MysqlGroupReplicationPoint::export(&config).unwrap();

@@ -35,4 +35,3 @@ mod tests;
 
 mod read;
 pub use read::{CapturedManagedInstanceResourceRead, RecordedManagedInstanceResourceRead};
-pub(crate) use read::{managed_instance_history, validate_managed_instance_sample};

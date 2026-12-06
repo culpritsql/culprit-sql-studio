@@ -8,6 +8,7 @@ use crate::{
 use culprit_core::read_adapter::{FrozenObservation, FrozenSource, ObservationReader};
 use culprit_core::telemetry::*;
 use culprit_model::{Coverage, Result, SourceState};
+use culprit_mysql_knowledge::jobs::EventAcquisition;
 use std::sync::Arc;
 
 pub(crate) use culprit_mysql_knowledge::jobs::event_budget as bounded_budget;

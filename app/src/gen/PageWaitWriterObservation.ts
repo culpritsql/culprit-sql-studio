@@ -3,12 +3,12 @@ import type { PageWaitObservation } from "./PageWaitObservation";
 import type { PageWaitWriterCandidate } from "./PageWaitWriterCandidate";
 import type { PageWriterTargetState } from "./PageWriterTargetState";
 
-export type PageWaitWriterObservation = { observed_from: string, observed_until: string, focus_key: string, target_state: PageWriterTargetState, 
+export type PageWaitWriterObservation<Request> = { observed_from: string, observed_until: string, focus_key: string, target_state: PageWriterTargetState, 
 /**
  * The newly observed waiter and mapping retain their own point, separate from the original page receipt.
  */
-page: PageWaitObservation | null, 
+page: PageWaitObservation<Request> | null, 
 /**
  * One result for every admitted original candidate. This roster is never all writers at the resource.
  */
-candidates: Array<PageWaitWriterCandidate>, };
+candidates: Array<PageWaitWriterCandidate<Request>>, };

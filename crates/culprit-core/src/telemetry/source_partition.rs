@@ -10,6 +10,12 @@ use super::{
 };
 
 impl CollectionDescription {
+    /// A shared pool Operational snapshot needs its native authority even when no rows are read.
+    pub(super) fn requires_operational_scope(&self) -> bool {
+        self.observation.snapshot().is_some_and(|snapshot| snapshot.dataset == SnapshotDataset::Operational)
+            && culprit_mssql::resources::pool::is_mssql_pool_shared_target(&self.target)
+    }
+
     /// Structural native-instance census ownership; storage authenticity and selected-source admission stay separate.
     pub fn has_qualified_instance_activity(&self) -> bool {
         let SourceObservation::Activity { snapshot: frame, header: None, scope: None } = &self.observation else {
@@ -96,7 +102,7 @@ impl CollectionDescription {
         if let SourceObservation::Snapshot { snapshot, header: None, scope: Some(scope) } = &self.observation {
             return scope.scope_partition_is_consistent(self, snapshot);
         }
-        if mssql_pool_operational_candidate(self) {
+        if self.requires_operational_scope() {
             return false;
         }
         let dataset_verdict = match self.observation.collection() {

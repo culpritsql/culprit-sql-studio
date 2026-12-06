@@ -121,6 +121,17 @@ impl EngineFact {
         self.postgres_failure_point().map(|_| Condition::PostgresFailure)
     }
 
+    pub(crate) fn original_resource_condition(
+        &self,
+        source: crate::telemetry::DiagnosticSourceKind,
+        owner: &crate::EngineId,
+    ) -> Option<crate::telemetry::DiagnosticOriginalCondition> {
+        match self {
+            Self::Mssql(fact) => source.mssql_resource_condition(fact, owner),
+            Self::Mysql(_) | Self::Postgres(_) | Self::Yugabyte(_) | Self::Clickhouse(_) | Self::Sqlite(_) => None,
+        }
+    }
+
     fn admission_owner(&self) -> Option<crate::EngineId> {
         Some(self.engine())
     }
@@ -503,6 +514,13 @@ impl EngineFact {
         }
     }
 
+    pub(crate) fn sample_identity_is_capture_local(&self, header: &crate::telemetry::SampleHistoryHeader) -> bool {
+        match self {
+            Self::Mssql(fact) => fact.sample_identity_is_capture_local(header),
+            Self::Mysql(_) | Self::Postgres(_) | Self::Yugabyte(_) | Self::Clickhouse(_) | Self::Sqlite(_) => false,
+        }
+    }
+
     pub fn is_valid_sample_scope(
         &self,
         source: &crate::telemetry::CollectionDescription,
@@ -757,6 +775,17 @@ impl EngineFact {
             Self::Mysql(_) | Self::Postgres(_) | Self::Yugabyte(_) => false,
             Self::Clickhouse(fact) => fact.matches_recorded_execution_scope(dataset, scope),
             Self::Sqlite(_) => false,
+        }
+    }
+
+    pub(crate) fn accepts_retained_operational_row(
+        &self,
+        snapshot: &crate::telemetry::StateSnapshotDescription,
+        row: &crate::Observation,
+    ) -> bool {
+        match self {
+            Self::Mssql(fact) => fact.accepts_retained_operational_row(snapshot, row),
+            Self::Mysql(_) | Self::Postgres(_) | Self::Yugabyte(_) | Self::Clickhouse(_) | Self::Sqlite(_) => true,
         }
     }
 

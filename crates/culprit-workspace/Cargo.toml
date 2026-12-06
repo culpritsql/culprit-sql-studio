@@ -39,8 +39,9 @@ connection-tls-tests = [
     "mssql", "culprit-mssql-provider/native-test-support",
     "clickhouse", "culprit-clickhouse-provider/native-test-support",
 ]
-store-adx = ["collector", "warehouse-adx", "culprit-store-adx/write", "dep:culprit-blob-azure", "culprit-blob-azure/write"]
-store-clickhouse = ["collector", "warehouse-clickhouse", "culprit-store-clickhouse/write"]
+analytical-delivery = ["collector"]
+store-adx = ["analytical-delivery", "warehouse-adx", "culprit-store-adx/write", "dep:culprit-blob-azure", "culprit-blob-azure/write"]
+store-clickhouse = ["analytical-delivery", "warehouse-clickhouse", "culprit-store-clickhouse/write"]
 recovery-azure = ["collector", "evidence-azure", "culprit-blob-azure/write"]
 recovery-s3 = ["collector", "evidence-s3", "culprit-blob-s3/write"]
 notify = ["evidence", "dep:culprit-notify", "dep:ureq"]

@@ -3,7 +3,7 @@ use culprit_core::evidence::NativeRange;
 use culprit_evidence::delivery::recovery::RecoveryRead as _;
 pub mod config;
 mod destination;
-pub use destination::deployment_assets;
+pub use destination::{deployment_assets, installed_store_kinds};
 mod file_feeds;
 mod monitoring;
 mod recovery;

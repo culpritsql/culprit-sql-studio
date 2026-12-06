@@ -1341,6 +1341,9 @@ class ArchitectureCeilingTests(unittest.TestCase):
                  BOUNDARIES.core_namespace_ceilings(self.root)}
         self.assertEqual(after["glob re-export"], (0, []))
         self.assertEqual(len(after["parent glob import"][1]), 1)
+        with self.assertRaisesRegex(RuntimeError, r"1 parent glob import \(ratchet ceiling 0\)"):
+            BOUNDARIES.verify_ceilings(self.root)
+        source.write_text(source.read_text().replace("use super::*;", "use super::Record;"))
         BOUNDARIES.verify_ceilings(self.root)
 
     def test_final_layout_checks_both_analysis_roots(self):
@@ -2174,14 +2177,13 @@ class ArchitectureCeilingTests(unittest.TestCase):
         report = self.write(prefix + "report.rs", """
             pub fn present(value: crate::Qualified) -> u64 { value.measured }
         """)
-        with patch.object(BOUNDARIES, "CORE_HELPER_CALL_CEILING", 0):
+        BOUNDARIES.verify_ceilings(self.root)
+        report.write_text(report.read_text() + """
+            use crate::mssql::interpret as normalize;
+            fn compose(value: Option<u64>) -> Option<crate::Qualified> { value.map(normalize) }
+        """)
+        with self.assertRaisesRegex(RuntimeError, r"(?s)1 engine helper call.*report.rs.*normalize \(callback\)"):
             BOUNDARIES.verify_ceilings(self.root)
-            report.write_text(report.read_text() + """
-                use crate::mssql::interpret as normalize;
-                fn compose(value: Option<u64>) -> Option<crate::Qualified> { value.map(normalize) }
-            """)
-            with self.assertRaisesRegex(RuntimeError, r"(?s)1 engine helper call.*report.rs.*normalize \(callback\)"):
-                BOUNDARIES.verify_ceilings(self.root)
 
     def test_spec_variants_follow_returned_records_and_aliases_only(self):
         self.write("crates/culprit-core/src/lib.rs", "mod engines; mod model; pub use model::policy::{Mode, Wrapper};")
@@ -3393,6 +3395,26 @@ class SemanticBoundaryTests(unittest.TestCase):
                     projection.write_text(f"fn {name}() {{}}")
                     with self.assertRaisesRegex(RuntimeError, "catalog projection belongs to Knowledge"):
                         BOUNDARIES.verify_mysql_native_ownership(root, BOUNDARIES.RustSources(root))
+
+    def test_mysql_member_report_meaning_cannot_return_to_core(self):
+        for relative, mutation, expected in (
+            ("reports/galera_report.rs", "struct GaleraReport {}", "fact declaration"),
+            ("analysis/views/mysql/group_replication.rs",
+             'fn label() { t!("view.group_replication.member_error"); }', "report interpretation"),
+            ("analysis/pipeline/mysql/galera.rs",
+             'fn overflow() { message!("view.galera.presentation_limited"); }', "report interpretation"),
+        ):
+            with self.subTest(relative=relative), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary).resolve()
+                core = root / "crates/culprit-core/src"
+                path = core / relative
+                path.parent.mkdir(parents=True)
+                (core / "lib.rs").write_text(f'#[path = "{relative}"] mod report;')
+                path.write_text("use culprit_mysql_knowledge::replication_reports;")
+                BOUNDARIES.verify_mysql_native_ownership(root, BOUNDARIES.RustSources(root))
+                path.write_text(mutation)
+                with self.assertRaisesRegex(RuntimeError, expected):
+                    BOUNDARIES.verify_mysql_native_ownership(root, BOUNDARIES.RustSources(root))
 
     def test_mysql_history_binding_cannot_restore_native_fields(self):
         for file, field in (("mysql_admission.rs", "counter_member"),

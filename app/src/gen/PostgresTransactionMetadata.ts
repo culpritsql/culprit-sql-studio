@@ -9,4 +9,4 @@ import type { RetentionSnapshot } from "./RetentionSnapshot";
  * One selected native read. The bounded backend roster is confined to the selected database; it cannot
  * establish absence of overflow elsewhere in the cluster, or identify the exact cause of an SLRU wait.
  */
-export type PostgresTransactionMetadata = { observed_at: string, database_oid: string, database: string, focus: ActivityKey, request_end: BlockingRequestState, caches: Array<PostgresSubtransactionCache>, cache_rows: number, cache_limited: boolean, slrus: Array<PostgresSlruCounters>, retention: RetentionSnapshot, retainer_rows: number, retainer_limited: boolean, };
+export type PostgresTransactionMetadata<Actor> = { observed_at: string, database_oid: string, database: string, focus: ActivityKey, request_end: BlockingRequestState, caches: Array<PostgresSubtransactionCache<Actor>>, cache_rows: number, cache_limited: boolean, slrus: Array<PostgresSlruCounters>, retention: RetentionSnapshot, retainer_rows: number, retainer_limited: boolean, };

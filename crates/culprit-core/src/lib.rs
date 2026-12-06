@@ -95,16 +95,16 @@ pub use measurement::{
 pub use model::{
     Ability, Cadence, Capability, CapabilityAction, CollectorNote, ColumnInfo, CounterScope, CounterSet,
     EngineAbilities, Environment, ForeignKey, IndexFilterFacts, IndexNative, IndexStat, IndexState, LiveState,
-    MissingCapability, MissingIndex, MssqlIndexExt, MssqlTableExt, PER_DAY_MIN_HOURS, PlanAttachment, PlanHistory,
-    PlanHistoryKind, PlanVariant, PostgresScanBindings, Properties, QueryCostsNative, QueryNative, QueryStat,
-    QueryTrend, QueryVariantFamily, RATE_MIN_HOURS, REPLICA_SETTING, ResourceSample, ResultSet, SNAPSHOT_FORMAT,
-    ScanSpan, ServerInfo, Session, SessionAction, SessionActionOutcome, SessionActionRequest, SessionActionRoute,
-    SessionActionTarget, SessionResourceUsage, SessionStatementContext, Setting, Snapshot, SnapshotAcquisition,
-    SnapshotBase, SnapshotBaseFields, SnapshotDeclaration, SnapshotDraft, SnapshotNative, SpanLength, Spread,
-    StatementActivity, StatementCost, StatisticsInfo, TableNative, TableStat, Timeline, TimelineSource, WaitStat,
-    Workload, WorkloadKind, WorkloadNative, WorkloadPlanSlot, last_span, last_span_message, log_span, log_span_message,
-    session_number, since_reset_span, since_reset_span_message, span_length, span_when, span_words, span_words_message,
-    strip_direction, version_at_least, wire_name,
+    MissingCapability, MissingIndex, MssqlIndexExt, MssqlTableExt, MysqlScanBindings, PER_DAY_MIN_HOURS,
+    PlanAttachment, PlanHistory, PlanHistoryKind, PlanVariant, PostgresScanBindings, Properties, QueryCostsNative,
+    QueryNative, QueryStat, QueryTrend, QueryVariantFamily, RATE_MIN_HOURS, REPLICA_SETTING, ResourceSample, ResultSet,
+    SNAPSHOT_FORMAT, ScanSpan, ServerInfo, Session, SessionAction, SessionActionOutcome, SessionActionRequest,
+    SessionActionRoute, SessionActionTarget, SessionResourceUsage, SessionStatementContext, Setting, Snapshot,
+    SnapshotAcquisition, SnapshotBase, SnapshotBaseFields, SnapshotDeclaration, SnapshotDraft, SnapshotNative,
+    SpanLength, Spread, StatementActivity, StatementCost, StatisticsInfo, TableNative, TableStat, Timeline,
+    TimelineSource, WaitStat, Workload, WorkloadKind, WorkloadNative, WorkloadPlanSlot, last_span, last_span_message,
+    log_span, log_span_message, session_number, since_reset_span, since_reset_span_message, span_length, span_when,
+    span_words, span_words_message, strip_direction, version_at_least, wire_name,
 };
 pub use native_log_analysis::{
     ExtendedEventsBatch, ExtendedEventsFormat, ImportedEventDeadlock, ImportedEventLocation, NativeLogArtifact,
@@ -317,8 +317,6 @@ pub use crate::reports::database_properties_report::{DatabasePropertiesReport, D
 pub use crate::reports::full_text_population_report::{
     FullTextPopulationEntry, FullTextPopulationOrigin, FullTextPopulationReport,
 };
-pub use crate::reports::galera_report::{GaleraOrigin, GaleraReport};
-pub use crate::reports::group_replication_report::{GroupReplicationOrigin, GroupReplicationReport};
 pub use crate::reports::incident_history_report::{
     IncidentHistoryEntry, IncidentHistoryEvidence, IncidentHistoryProvenance, IncidentHistoryReport,
     MAX_INCIDENT_HISTORY_REVISIONS,
@@ -456,6 +454,10 @@ pub use culprit_mssql::resources::hyperscale_log_components::{
 };
 pub use culprit_mssql::resources::managed_instance::report::{
     ManagedInstanceResourceField, ManagedInstanceResourceInterval, ManagedInstanceResourceReport,
+};
+pub use culprit_mysql_knowledge::replication_reports::galera::{GaleraOrigin, GaleraReport};
+pub use culprit_mysql_knowledge::replication_reports::group_replication::{
+    GroupReplicationOrigin, GroupReplicationReport,
 };
 
 #[cfg(test)]
