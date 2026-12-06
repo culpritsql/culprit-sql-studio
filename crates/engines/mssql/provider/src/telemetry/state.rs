@@ -2,13 +2,11 @@
 use super::{point, progress::Progress, subject};
 use crate::{
     conn::Pool,
-    read::{NativeRead, ReadError, ReadSession, integer, invalid_data, stops_remaining_reads, text},
+    read::{NativeRead, ReadError, ReadSession, invalid_data, stops_remaining_reads},
 };
 use culprit_core::{ErrorCode, Result, telemetry::*};
 use culprit_mssql_knowledge::dataset::MssqlDataset;
 use std::sync::Arc;
-const CLOCK: &str = r#"SELECT /* culprit */ CONVERT(varchar(40),SYSUTCDATETIME(),127)+'Z' AS observed_at,
- HAS_PERMS_BY_NAME(DB_NAME(),'DATABASE','VIEW DEFINITION') AS metadata_visibility"#;
 const ENVELOPE_ALLOWANCE: usize = 4096;
 const MAX_BUFFERED_FAMILY_ROWS: usize = 10_000;
 const SNAPSHOT_CLOCK_QUERIES: u32 = 2;
@@ -94,11 +92,7 @@ pub(super) fn memory_failure_budget(requested: &CollectionBudget) -> CollectionB
     )
 }
 
-pub(super) async fn clock<R: NativeRead>(reader: &mut R) -> Result<(String, bool)> {
-    let rows = reader.query(CLOCK, vec![], 1).await.map_err(ReadError::into_error)?;
-    let row = rows.first().ok_or_else(invalid_data)?;
-    Ok((canonical_time(&text(row, "observed_at")?)?, integer(row, "metadata_visibility")? == 1))
-}
+pub(super) use super::native_clock::clock;
 
 pub(super) struct StateSource<R = ReadSession> {
     request: CollectionRequest,

@@ -42,7 +42,7 @@ mod indexes;
 mod instance;
 mod jobs;
 pub use jobs::AgentJobsCapture;
-pub use telemetry::PagePopulationCapture;
+pub use telemetry::{CleanupCapture, PagePopulationCapture};
 mod live;
 mod local_source;
 mod qualification;
@@ -262,6 +262,14 @@ impl MssqlProvider {
             self.endpoint_port,
             profile,
         )
+    }
+
+    pub fn open_cleanup(
+        &self,
+        budget: &culprit_protocol::CollectionBudget,
+        profile: Option<ActivityApproval>,
+    ) -> Result<CleanupCapture> {
+        telemetry::open_cleanup(self.pool.clone(), budget, self.endpoint_host.clone(), self.endpoint_port, profile)
     }
 
     pub fn open_agent_jobs(

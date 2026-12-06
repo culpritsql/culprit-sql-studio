@@ -2,6 +2,7 @@
 //! Native SQL, decoders, pressure admission and per-family outcomes remain with their existing owners.
 use super::*;
 use crate::operations::native;
+use crate::telemetry::cleanup::CleanupFamily;
 use culprit_core::{FileScope, MeasurementScope};
 
 pub(super) fn allows(family: point::Family) -> bool {
@@ -9,8 +10,8 @@ pub(super) fn allows(family: point::Family) -> bool {
         family,
         point::Family::Operation(native::Kind::Log | native::Kind::Filegroups)
             | point::Family::FileIo
-            | point::Family::VersionStore
-            | point::Family::PersistentVersions
+            | point::Family::Cleanup(CleanupFamily::Tempdb)
+            | point::Family::Cleanup(CleanupFamily::Persistent)
     )
 }
 pub(super) fn validate(
@@ -58,13 +59,13 @@ pub(super) fn validate(
                     && file.native_database_id == database_id
                     && file.database.as_deref().is_none_or(|name| name == database)
             }
-            (point::Family::VersionStore, culprit_core::ObservationBody::CounterSample(sample)) => {
+            (point::Family::Cleanup(CleanupFamily::Tempdb), culprit_core::ObservationBody::CounterSample(sample)) => {
                 sample.scope == MeasurementScope::Database
                     && sample.nature == CounterNature::Gauge
                     && sample.unit == CounterUnit::Kibibytes
             }
             (
-                point::Family::PersistentVersions,
+                point::Family::Cleanup(CleanupFamily::Persistent),
                 culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
                     culprit_core::facts::MssqlFact::MssqlPersistentVersionStore(_),
                 )),
