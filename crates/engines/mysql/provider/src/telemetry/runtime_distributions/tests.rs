@@ -78,7 +78,7 @@ fn reader() -> Reader<Read> {
     Reader { io: Read::with(replies), connector: connector(), budget: bounded_budget(&request().budget), context: None }
 }
 
-fn bound(reader: Reader<Read>, request: &CollectionRequest) -> impl TelemetrySource {
+fn bound(reader: Reader<Read>, request: &CollectionRequest) -> impl TelemetrySource + use<> {
     FrozenSource::new(BoundFrozenReader::new(Box::new(reader), bind_mysql_frozen, std::convert::identity), request)
         .unwrap()
 }
@@ -191,7 +191,7 @@ async fn final_recheck_cannot_bypass_the_caller_budget_after_session_setup() {
 async fn uncertain_histogram_shutdown_stops_before_any_followup_metadata_query() {
     let mut reader = reader();
     reader.io.replies[3] = Err(CollectionStop::CancellationUnconfirmed.error());
-    let mut source = FrozenSource::new(reader, &request()).unwrap();
+    let mut source = bound(reader, &request());
     assert_eq!(
         CollectionStop::from_error(&source.describe().await.unwrap_err()),
         CollectionStop::CancellationUnconfirmed
@@ -206,7 +206,7 @@ async fn uncertain_histogram_shutdown_stops_before_any_followup_metadata_query()
 async fn histogram_permission_failure_preserves_only_the_independent_summary_and_its_own_clock() {
     let mut reader = reader();
     reader.io.replies[3] = Err(culprit_core::Error::new(ErrorCode::PermissionDenied, "native histogram denied"));
-    let mut source = FrozenSource::new(reader, &request()).unwrap();
+    let mut source = bound(reader, &request());
     let description = source.describe().await.unwrap();
     let native = description.observation.snapshot().unwrap();
     assert_eq!(native.records, 1);

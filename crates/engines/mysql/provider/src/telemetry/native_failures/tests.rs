@@ -35,7 +35,7 @@ fn requested_owner(request: &CollectionRequest) -> SharedResourceIdentity {
     resource.clone()
 }
 
-fn bound(mut reader: Reader<Read>, request: &CollectionRequest) -> impl TelemetrySource {
+fn bound(mut reader: Reader<Read>, request: &CollectionRequest) -> impl TelemetrySource + use<> {
     reader.expected = requested_owner(request);
     reader.limit = request.budget.max_snapshot_rows as usize;
     FrozenSource::new(BoundFrozenReader::new(Box::new(reader), bind_mysql_frozen, std::convert::identity), request)

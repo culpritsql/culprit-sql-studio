@@ -1,5 +1,4 @@
 //! Thin native recipes over the shared snapshot lifecycle. No archive, scheduler or destination ownership.
-use culprit_core::telemetry::MysqlDataset;
 use culprit_core::telemetry::MysqlQuestion;
 mod activity;
 mod blocking;
