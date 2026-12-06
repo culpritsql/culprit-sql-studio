@@ -1,14 +1,15 @@
 //! Bounded native context only: no raw source/endpoint, SQL, manifest or private authentication material.
-use super::*;
+use crate::LocalSessionCensus;
+use culprit_core::Result;
 use culprit_core::telemetry::digest;
-use culprit_workspace::LocalSessionCensus;
+use serde_json::{Value, json};
 
-const ENTRY_LIMIT: usize = 5;
+use super::ENTRY_LIMIT;
 
 pub(super) fn captured(analysis: &LocalSessionCensus) -> Result<Value> {
     let report = analysis.report();
     let original = analysis.original();
-    let reference = culprit_workspace::presentation::reference(original.capture())?;
+    let reference = crate::presentation::reference(original.capture())?;
     let entries = report
         .entries
         .iter()

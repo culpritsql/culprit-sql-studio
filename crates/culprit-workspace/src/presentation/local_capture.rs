@@ -1,5 +1,6 @@
 //! Public projections of authenticated local captures. Tool transports keep their own authorization and limits.
-use crate::{LocalSnapshotAnalysis, LocalSnapshotReport, MssqlCapturedAnalysis};
+use super::query_history::Fragment;
+use crate::{LocalCapturedAnalysis, LocalSnapshotAnalysis, LocalSnapshotReport};
 use culprit_core::{
     Result,
     telemetry::{
@@ -10,13 +11,45 @@ use culprit_core::{
 use serde_json::{Value, json};
 
 use super::statement::public_json as statement;
+mod blocking;
+mod context;
+mod incident_history;
 mod mssql;
 mod mysql;
+mod replication;
+mod session_census;
+mod snapshots;
 
 pub const ENTRY_LIMIT: usize = 5;
 
-pub fn native_capture(report: MssqlCapturedAnalysis) -> Result<Value> {
-    mssql::captured(report)
+/// Project an authenticated capture for a public JSON reader.
+pub fn public_json(analysis: LocalCapturedAnalysis) -> Result<Value> {
+    Ok(match analysis {
+        LocalCapturedAnalysis::IncidentHistory(analysis) => incident_history::captured(&analysis)?,
+        LocalCapturedAnalysis::SourceOverhead(analysis) => json!({
+            "source_overhead": crate::presentation::waits::wire::source_acquisitions::value(analysis.report()),
+            "seal": analysis.original().map(|original| original.seal),
+            "local_verification_bytes": analysis.bytes_read(),
+        }),
+        LocalCapturedAnalysis::RuntimeFragments(analysis) => {
+            json!({"runtime_fragments":Fragment::Runtime(analysis.report()).public_json().inspect_err(|_| crate::RequestOperation::presentation_failed())?,"local_verification_bytes":analysis.bytes_read()})
+        }
+        LocalCapturedAnalysis::QueryWaitFragments(analysis) => {
+            json!({"query_wait_fragments": Fragment::Waits(analysis.report()).public_json().inspect_err(|_| crate::RequestOperation::presentation_failed())?, "local_verification_bytes": analysis.bytes_read()})
+        }
+        LocalCapturedAnalysis::Catalog(analysis) => json!({
+            "section": culprit_model::presentation::section::public_generic(analysis.section()),
+            "original": analysis.original(),
+            "collected_from": analysis.collected_from(),
+            "collected_until": analysis.collected_until(),
+            "local_verification_bytes": analysis.bytes_read(),
+        }),
+        LocalCapturedAnalysis::Snapshot(analysis) => snapshots::captured(&analysis)?,
+        LocalCapturedAnalysis::Blocking(analysis) => blocking::captured(&analysis)?,
+        LocalCapturedAnalysis::SessionCensus(analysis) => session_census::captured(&analysis)?,
+        LocalCapturedAnalysis::Replication(analysis) => replication::captured(&analysis)?,
+        LocalCapturedAnalysis::Mssql(native) => mssql::captured(native)?,
+    })
 }
 
 pub fn native_snapshot(analysis: &LocalSnapshotAnalysis) -> Result<Value> {

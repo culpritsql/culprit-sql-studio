@@ -1,7 +1,8 @@
 //! A bounded historical projection only; raw endpoints, native actor keys and live actions are withheld.
-use super::*;
-use culprit_workspace::LocalIncidentHistory;
-const ENTRY_LIMIT: usize = 5;
+use super::ENTRY_LIMIT;
+use crate::LocalIncidentHistory;
+use culprit_core::Result;
+use serde_json::{Value, json};
 pub(super) fn captured(analysis: &LocalIncidentHistory) -> Result<Value> {
     let mut result = value(analysis.report(), analysis.bytes_read())?;
     result["collected_from"] = json!(analysis.collected_from());

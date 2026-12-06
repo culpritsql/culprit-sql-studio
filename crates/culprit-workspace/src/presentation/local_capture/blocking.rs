@@ -1,12 +1,13 @@
 //! Only a closed two-capture owner may present a retained closure as bound to its original participant.
-use super::*;
+use crate::{LocalActivityRead, LocalBlockingAnalysis};
+use culprit_core::Result;
 use culprit_core::{
     blocking::{BlockNode, BlockingChain},
     telemetry::*,
 };
-use culprit_workspace::{LocalActivityRead, LocalBlockingAnalysis};
+use serde_json::{Value, json};
 
-const ENTRY_LIMIT: usize = 5;
+use super::ENTRY_LIMIT;
 const NODE_LIMIT: usize = 5;
 
 pub(super) fn captured(analysis: &LocalBlockingAnalysis) -> Result<Value> {
