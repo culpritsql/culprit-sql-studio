@@ -24,10 +24,8 @@ const CASE_TIMEOUT: Duration = Duration::from_secs(90);
 const ACTOR_SETTLEMENT_TIMEOUT: Duration = Duration::from_secs(10);
 const STARVED_WORKER_LIMIT: u32 = 128;
 const SUSTAINED_EXTRA_ACTORS: usize = 4;
-// Drive actual scheduler pressure with parallel requests while keeping the burst below the fixture's
-// simultaneous login envelope. The installed acceptance still requires a positive native work queue.
-const STAGGERED_WAVES: usize = 6;
-const ACTORS_PER_WAVE: usize = 18;
+const STAGGERED_WAVES: usize = 8;
+const ACTORS_PER_WAVE: usize = 19;
 const MAX_CONCURRENT_ACTOR_LOGINS: usize = 4;
 
 const SEED_PARALLEL_TABLE: &str = "CREATE TABLE dbo.culprit_worker_items(
@@ -51,19 +49,15 @@ const GATE_SQL: &str = "SET LOCK_TIMEOUT 2000;BEGIN TRANSACTION;
 const LOCK_WAITER_SQL: &str = "SET NOCOUNT ON;SET LOCK_TIMEOUT 25000;
     SELECT CONVERT(bigint, COUNT_BIG(*)) AS completed FROM dbo.page_fixture_select WITH(READCOMMITTEDLOCK) WHERE id = 0";
 
-const PARALLEL_LOCKED_SCAN: &str = "SELECT CONVERT(bigint, COUNT_BIG(*)) AS completed
-    FROM dbo.culprit_worker_items WITH(READCOMMITTEDLOCK)
-    WHERE grp = 0 HAVING COUNT_BIG(*) >= 0 OPTION(MAXDOP 2, USE HINT('ENABLE_PARALLEL_PLAN_PREFERENCE'));";
-
-fn parallel_contributor_sql() -> String {
-    format!("SET NOCOUNT ON;SET LOCK_TIMEOUT 25000; {PARALLEL_LOCKED_SCAN}")
-}
+const PARALLEL_CONTRIBUTOR_SQL: &str = "SET NOCOUNT ON;SET LOCK_TIMEOUT 25000;
+    SELECT CONVERT(bigint, COUNT_BIG(*)) AS completed FROM dbo.culprit_worker_items WITH(READCOMMITTEDLOCK)
+    WHERE grp = 0 HAVING COUNT_BIG(*) >= 0 OPTION(MAXDOP 2, USE HINT('ENABLE_PARALLEL_PLAN_PREFERENCE'))";
 
 fn burst_sql(lock_timeout_ms: u32) -> String {
     format!(
         "SET NOCOUNT ON;SET LOCK_TIMEOUT {lock_timeout_ms};
         BEGIN TRY
-            {PARALLEL_LOCKED_SCAN}
+            SELECT COUNT_BIG(*) AS completed FROM dbo.page_fixture_select WITH(READCOMMITTEDLOCK) WHERE id = 0;
         END TRY
         BEGIN CATCH
             SELECT CONVERT(bigint, ERROR_NUMBER()) AS completed;
@@ -192,7 +186,7 @@ impl WorkerStarvationFixture<'_> {
 
         actors::start(
             &mut self.fixture.workers,
-            vec![(waiter_client, 1u8, LOCK_WAITER_SQL.into()), (parallel_client, 2u8, parallel_contributor_sql())],
+            vec![(waiter_client, 1u8, LOCK_WAITER_SQL.into()), (parallel_client, 2u8, PARALLEL_CONTRIBUTOR_SQL.into())],
             |pattern, row| Ok(CompletedWorker { pattern, inserts: actors::completion_count(row, "completed")? }),
         )
         .await
