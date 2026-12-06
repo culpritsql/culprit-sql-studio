@@ -47,6 +47,8 @@ pub(in crate::registry::mssql) fn profile_source(
         ProfileRead::Deadlock => {
             binding.deadlock_source(request, super::deadlock_selection(request, true)?, Some(profile))
         }
-        ProfileRead::State => binding.0.telemetry_source_for_profile(request, profile),
+        ProfileRead::State => {
+            binding.0.telemetry_source_for_profile(request, profile, super::super::builtin_safety::verify)
+        }
     }
 }
