@@ -152,3 +152,42 @@ impl culprit_protocol::activity::ActivityLock for PostgresLockPoint {
         self.matches_lock_resource(key, lock.resource.as_deref(), lock.mode.as_deref())
     }
 }
+
+#[cfg(test)]
+mod blocking_wording_tests {
+    use culprit_protocol::activity::LockWait;
+    use culprit_protocol::blocking::{lock_kind_in, lock_phrase_in};
+
+    #[test]
+    fn postgres_lock_names_and_row_locks_read_as_words() {
+        let profile = &culprit_postgres_portable::PROFILE;
+        let ddl: LockWait<()> = LockWait {
+            session: "1".into(),
+            mode: Some("AccessExclusiveLock".into()),
+            resource: Some("relation".into()),
+            object: Some("public.orders".into()),
+            index: None,
+            native: None,
+        };
+        assert_eq!(lock_phrase_in(profile, None, Some(&ddl)).unwrap(), "a table-wide exclusive lock on public.orders");
+        let row: LockWait<()> = LockWait {
+            session: "9".into(),
+            mode: Some("ShareLock".into()),
+            resource: Some("transactionid".into()),
+            object: Some("public.orders".into()),
+            index: None,
+            native: None,
+        };
+        assert_eq!(
+            lock_phrase_in(profile, Some("Lock: transactionid"), Some(&row)).unwrap(),
+            "a row lock on public.orders"
+        );
+        let tuple = LockWait { resource: Some("tuple".into()), ..row.clone() };
+        assert_eq!(lock_kind_in(profile, None, Some(&tuple)).unwrap(), "a row lock");
+        let row_excl =
+            LockWait { mode: Some("RowExclusiveLock".into()), resource: Some("relation".into()), ..ddl.clone() };
+        assert_eq!(lock_kind_in(profile, None, Some(&row_excl)).unwrap(), "a RowExclusiveLock");
+        let siread = LockWait { mode: Some("SIREAD".into()), resource: Some("relation".into()), ..ddl };
+        assert_eq!(lock_kind_in(profile, None, Some(&siread)).unwrap(), "a SIREAD lock");
+    }
+}

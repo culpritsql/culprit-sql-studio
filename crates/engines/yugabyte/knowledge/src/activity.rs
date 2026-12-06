@@ -305,4 +305,24 @@ mod tests {
         }));
         assert_eq!(CollectionStop::from_error(&failed.err().unwrap()), CollectionStop::Cancelled);
     }
+
+    #[test]
+    fn yugabyte_blocking_classifier_uses_postgres_family_lock_spellings() {
+        use culprit_protocol::activity::LockWait;
+        use culprit_protocol::blocking::lock_phrase_in;
+
+        let profile = &culprit_yugabyte_portable::PROFILE;
+        let row: LockWait<()> = LockWait {
+            session: "9".into(),
+            mode: Some("ShareLock".into()),
+            resource: Some("transactionid".into()),
+            object: Some("public.orders".into()),
+            index: None,
+            native: None,
+        };
+        assert_eq!(
+            lock_phrase_in(profile, Some("Lock: transactionid"), Some(&row)).unwrap(),
+            "a row lock on public.orders"
+        );
+    }
 }

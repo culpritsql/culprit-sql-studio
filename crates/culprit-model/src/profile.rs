@@ -66,9 +66,9 @@ pub struct ConnectionProfile {
     pub session_actions: &'static [SessionAction],
     pub session_id_format: SessionIdFormat,
     pub validate_session_id: fn(&str) -> crate::Result<()>,
-    /// Validates an activity key's session generation when native session details are absent.
+    /// Validates `(session_id, session_generation, request, has_transaction)` when native session details are absent.
     /// `None` refuses generation authority when native details are absent.
-    pub validate_session_generation: Option<fn(&crate::ActivityKey) -> bool>,
+    pub validate_session_generation: Option<fn(&str, &str, Option<(&str, &str)>, bool) -> bool>,
     pub waiting_state: &'static str,
     pub validates_statements_on_server: bool,
     pub server_read_statements: &'static [&'static str],
@@ -392,6 +392,10 @@ pub struct ReportingProfile {
     pub session_wait_reports_lock_type: bool,
     pub idle_in_transaction_prevention_advice: TextSpec,
     pub reader_lock_rcsi_advice: Option<TextSpec>,
+    pub blocking_head_kind: fn(&str, bool) -> u8,
+    pub blocking_lock_kind: fn(Option<&str>, Option<&str>, Option<&str>) -> Option<(u8, u8, Option<String>)>,
+    pub is_lock_wait_type: fn(&str) -> bool,
+    pub is_reader_lock_wait: fn(&str) -> bool,
     pub numbers_query_store_plans: bool,
     pub wait_log_category_meaning: TextSpec,
     pub wait_log_category_gist: TextSpec,
@@ -737,8 +741,25 @@ impl Profile {
 
     /// Whether an activity key establishes session generation authority when native session details are absent.
     /// Engines that declare no rule refuse authority by default.
-    pub fn has_established_session_generation(&self, key: &crate::ActivityKey) -> bool {
-        self.connection.validate_session_generation.is_some_and(|validate| validate(key))
+    pub fn has_established_session_generation(
+        &self,
+        session_id: &str,
+        session_generation: &str,
+        request: Option<(&str, &str)>,
+        transaction: Option<&str>,
+    ) -> bool {
+        let valid = |value: &str| !value.is_empty() && value.len() <= 128 && value.chars().all(|ch| !ch.is_control());
+        if !valid(session_id)
+            || !valid(session_generation)
+            || !request.is_none_or(|(id, generation)| valid(id) && valid(generation))
+            || !transaction.is_none_or(valid)
+            || (request.is_some() && transaction.is_some())
+        {
+            return false;
+        }
+        self.connection
+            .validate_session_generation
+            .is_some_and(|validate| validate(session_id, session_generation, request, transaction.is_some()))
     }
 
     pub fn waiting_state(&self) -> &'static str {
@@ -1177,6 +1198,27 @@ impl Profile {
         self.reporting.reader_lock_rcsi_advice.as_ref().map(TextSpec::render)
     }
 
+    pub fn classify_blocking_head_code(&self, state: &str, has_transaction_ms: bool) -> u8 {
+        (self.reporting.blocking_head_kind)(state, has_transaction_ms)
+    }
+
+    pub fn classify_blocking_lock_code(
+        &self,
+        wait_type: Option<&str>,
+        mode: Option<&str>,
+        resource: Option<&str>,
+    ) -> Option<(u8, u8, Option<String>)> {
+        (self.reporting.blocking_lock_kind)(wait_type, mode, resource)
+    }
+
+    pub fn is_lock_wait_type(&self, wait_type: &str) -> bool {
+        (self.reporting.is_lock_wait_type)(wait_type)
+    }
+
+    pub fn is_reader_lock_wait(&self, wait_type: &str) -> bool {
+        (self.reporting.is_reader_lock_wait)(wait_type)
+    }
+
     pub fn numbers_query_store_plans(&self) -> bool {
         self.reporting.numbers_query_store_plans
     }
@@ -1280,4 +1322,56 @@ pub fn wait_per_unit(hours: f64, keys: [CatalogKey<'static>; 3], args: &[(&str, 
     let mut all = vec![("n", Arg::Number(n)), ("count", Arg::Text(crate::format::digits(format!("{n}"))))];
     all.extend(args.iter().cloned());
     i18n::t(key, &all)
+}
+
+/// Primitive classification codes returned by [`ReportingProfile`] blocking hooks.
+///
+/// Using primitive codes keeps [`ReportingProfile`]'s static surface independent of protocol-layer
+/// blocking types while letting each engine own its native state and lock spellings.
+pub mod blocking_codes {
+    pub const HEAD_RUNNING: u8 = 0;
+    pub const HEAD_IDLE: u8 = 1;
+    pub const HEAD_IDLE_IN_TRANSACTION: u8 = 2;
+
+    pub const SCOPE_NONE: u8 = 0;
+    pub const SCOPE_INSERT_INTENTION: u8 = 1;
+    pub const SCOPE_GAP: u8 = 2;
+    pub const SCOPE_ROW: u8 = 3;
+    pub const SCOPE_TABLE: u8 = 4;
+
+    pub const LOCK_EXCLUSIVE: u8 = 1;
+    pub const LOCK_SHARED: u8 = 2;
+    pub const LOCK_INTENT_EXCLUSIVE: u8 = 3;
+    pub const LOCK_INTENT_SHARED: u8 = 4;
+    pub const LOCK_UPDATE: u8 = 5;
+    pub const LOCK_INTENT_UPDATE: u8 = 6;
+    pub const LOCK_SHARED_AND_INTENT: u8 = 7;
+    pub const LOCK_SCHEMA_STABILITY: u8 = 8;
+    pub const LOCK_SCHEMA_CHANGE: u8 = 9;
+    pub const LOCK_BULK_LOAD: u8 = 10;
+    pub const LOCK_KEY_RANGE: u8 = 11;
+    pub const LOCK_ROW: u8 = 12;
+    pub const LOCK_TABLE_WIDE_EXCLUSIVE: u8 = 13;
+    pub const LOCK_ANY: u8 = 14;
+    pub const LOCK_NAMED: u8 = 15;
+    pub const LOCK_NAMED_MODE: u8 = 16;
+
+    pub fn default_head_state(state: &str, has_transaction_ms: bool) -> u8 {
+        let lower = state.to_ascii_lowercase();
+        if lower.contains("idle in transaction") || (lower == "idle" && has_transaction_ms) {
+            HEAD_IDLE_IN_TRANSACTION
+        } else if lower == "idle" {
+            HEAD_IDLE
+        } else {
+            HEAD_RUNNING
+        }
+    }
+
+    pub fn no_lock_kind(_: Option<&str>, _: Option<&str>, _: Option<&str>) -> Option<(u8, u8, Option<String>)> {
+        None
+    }
+
+    pub fn no_wait_match(_: &str) -> bool {
+        false
+    }
 }

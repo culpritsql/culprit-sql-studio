@@ -391,6 +391,10 @@ static REPORTING: ReportingProfile = ReportingProfile {
         args: &[],
     },
     reader_lock_rcsi_advice: None,
+    blocking_head_kind: culprit_model::profile::blocking_codes::default_head_state,
+    blocking_lock_kind: culprit_model::profile::blocking_codes::no_lock_kind,
+    is_lock_wait_type: culprit_model::profile::blocking_codes::no_wait_match,
+    is_reader_lock_wait: culprit_model::profile::blocking_codes::no_wait_match,
     numbers_query_store_plans: false,
     wait_log_category_meaning: TextSpec { key: catalog_key!("core.engines.clickhouse.waits"), args: &[] },
     wait_log_category_gist: TextSpec { key: catalog_key!("core.engines.clickhouse.waits"), args: &[] },
@@ -503,18 +507,24 @@ fn statistics_advice(_: culprit_model::StatisticsAdviceInput<'_>) -> (String, Op
 
 /// ClickHouse `system.processes` has no persistent server session incarnation; its running-query
 /// capture derives `session.generation` as the SHA-256 digest of `NativeIdentity(query_id).qualified("witness_us", witness)`.
-fn has_established_session_generation(key: &culprit_model::ActivityKey) -> bool {
-    let Some(request) = key.request.as_ref() else {
+fn has_established_session_generation(
+    session_id: &str,
+    session_generation: &str,
+    request: Option<(&str, &str)>,
+    has_transaction: bool,
+) -> bool {
+    let Some((request_id, request_generation)) = request else {
         return false;
     };
-    if !key.is_valid()
-        || key.transaction.is_some()
-        || !request.generation.parse::<u64>().is_ok_and(|at| at > 0 && at.to_string() == request.generation)
+    if session_id.is_empty()
+        || request_id.is_empty()
+        || has_transaction
+        || !request_generation.parse::<u64>().is_ok_and(|at| at > 0 && at.to_string() == request_generation)
     {
         return false;
     }
-    let identity = culprit_model::NativeIdentity::new(&request.id).qualified("witness_us", &request.generation);
-    serde_json::to_vec(&identity).is_ok_and(|bytes| culprit_model::plan::digest(&bytes) == key.session.generation)
+    let identity = culprit_model::NativeIdentity::new(request_id).qualified("witness_us", request_generation);
+    serde_json::to_vec(&identity).is_ok_and(|bytes| culprit_model::plan::digest(&bytes) == session_generation)
 }
 
 #[cfg(test)]
