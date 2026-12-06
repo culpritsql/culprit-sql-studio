@@ -118,6 +118,34 @@ const ARCHIVE_PLACEHOLDERS: &[&str] = crate::source_id::archive_sources![
 ];
 
 impl NativeEngineSpec for Mssql {
+    fn signal_rules(&self) -> &'static [culprit_model::resources::SignalRule] {
+        portable::SIGNAL_RULES
+    }
+
+    fn plan_rule_labels(&self) -> &'static [culprit_check_kit::plan_rule_labels::RuleLabel] {
+        portable::plan::PLAN_RULE_LABELS
+    }
+
+    fn plan_advice_downgrade_rules(&self) -> &'static [culprit_model::plan::PlanRuleId] {
+        portable::plan::ADVICE_DOWNGRADE_RULES
+    }
+
+    fn missing_index_hint_rule(&self) -> Option<culprit_model::plan::PlanRuleId> {
+        Some(portable::plan::MssqlPlanRule::MissingIndexHint.id())
+    }
+
+    fn statistics_maintenance_operation(&self, statement: &str) -> Option<&'static str> {
+        portable::mssql_statistics_target(statement).map(|_| portable::plan::STATISTICS_MAINTENANCE_OPERATION)
+    }
+
+    fn checks_plan_changed_columns(&self) -> bool {
+        true
+    }
+
+    fn synthetic_plan_column_prefixes(&self) -> &'static [&'static str] {
+        portable::plan::SYNTHETIC_COLUMN_PREFIXES
+    }
+
     fn evidence_policy(&self) -> culprit_check_kit::evidence::requirements::EvidencePolicy {
         culprit_check_kit::evidence::requirements::EvidencePolicy {
             settings_sources: &[

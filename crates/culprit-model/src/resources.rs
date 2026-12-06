@@ -178,6 +178,26 @@ pub enum SignalUnit {
     Seconds,
 }
 
+/// Engine-declared normalization metadata for one pressure signal key.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SignalRule {
+    pub key: &'static str,
+    /// Localized explanation replacing `signal.healthy` and forcing `SignalStatus::Info`.
+    pub explain: Option<crate::i18n::CatalogKey<'static>>,
+    /// Localized base label overriding `signal.label_message` before server-scope wrapping.
+    pub label: Option<crate::i18n::CatalogKey<'static>>,
+    /// Drop this signal when shared-instance counters are excluded (e.g. single-database managed tiers).
+    pub shared_instance_only: bool,
+    /// When `SignalScope::Now` and `value > 0.0`, grade as `Watch` with `health.queue_now`.
+    pub watch_nonzero_now: bool,
+}
+
+impl SignalRule {
+    pub const fn explain(key: &'static str, explain: crate::i18n::CatalogKey<'static>) -> Self {
+        Self { key, explain: Some(explain), label: None, shared_instance_only: false, watch_nonzero_now: false }
+    }
+}
+
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "kebab-case")]
 #[derive(crate::EngineOwners)]

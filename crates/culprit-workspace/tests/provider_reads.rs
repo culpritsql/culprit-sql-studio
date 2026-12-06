@@ -5,9 +5,9 @@ use std::sync::{
 };
 
 use culprit_core::{
-    ConnectionEndpoint, ConnectionSpec, ConnectionTransport, EngineId, Error, ErrorCode, ErrorDetail, Result,
-    sql::StatementProblem, t,
+    ConnectionEndpoint, ConnectionSpec, ConnectionTransport, EngineId, Error, ErrorCode, ErrorDetail, Result, t,
 };
+use culprit_model::error_detail::StatementProblem;
 
 #[derive(Default)]
 struct UnavailableRoute(AtomicUsize);

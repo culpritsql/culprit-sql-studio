@@ -2,6 +2,7 @@ use crate::EngineId;
 use crate::engines::mssql_statement_keywords;
 use crate::sql::*;
 use crate::test_support::engine as fixture_engine;
+use culprit_model::error_detail::StatementProblem;
 
 #[test]
 fn statement_problem_facts_do_not_depend_on_the_language() {

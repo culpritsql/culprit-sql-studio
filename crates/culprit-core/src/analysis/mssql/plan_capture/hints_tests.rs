@@ -7,7 +7,6 @@ use crate::{
     engines::ResolvedEngine,
     facts::{EngineFact, MssqlFact},
     plan_facts::RelationalInputKind,
-    sql::mssql_procedure_table_parameters,
     telemetry::{
         CachedStatementContext, CachedStatementIdentity, CaptureIdentity, CaptureRevision, CollectionDescription,
         DefinitionPayload, ExportedRecord, MssqlCachedDefinition, MssqlCachedPayload, MssqlDataset,
@@ -18,6 +17,7 @@ use crate::{
     },
 };
 use culprit_model::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
+use culprit_mssql_portable::plan::sql::mssql_procedure_table_parameters;
 
 fn mssql_owner() -> ResolvedEngine {
     culprit_portable_roster::builtin_roster().require(&engine_ids::MSSQL).unwrap()

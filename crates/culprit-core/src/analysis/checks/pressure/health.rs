@@ -74,7 +74,20 @@ pub(crate) fn grade_on_evidence_in(snapshot: &mut Snapshot, access: EngineAccess
     }
     let Some(p) = snapshot.pressure.as_mut() else { return };
     let uptime_hours = p.uptime_hours;
-    culprit_checks::health::normalize_pressure_signals(&mut p.signals, uptime_hours, &snapshot.server, profile, azure);
+    let signal_rules = [
+        crate::native_spec(access.resolved()).signal_rules(),
+        culprit_mssql_portable::SIGNAL_RULES,
+        culprit_postgres_portable::SIGNAL_RULES,
+        culprit_mysql_portable::SIGNAL_RULES,
+    ];
+    culprit_checks::health::normalize_pressure_signals(
+        &mut p.signals,
+        uptime_hours,
+        &snapshot.server,
+        profile,
+        azure,
+        &signal_rules,
+    );
     let dimensions: [(&str, String, ResourcePick); 5] = [
         ("cpu-use", t!("health.resource.label.cpu_use"), |s| s.cpu_pct),
         ("data-io", ResourceSample::common_data_io_accounting(&snapshot.resources).unwrap_or_default().label(), |s| {

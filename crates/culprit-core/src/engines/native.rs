@@ -4,6 +4,62 @@ use crate::Engine;
 
 /// Source-owned evidence, catalogs, and native admission for one engine.
 pub trait NativeEngineSpec: Send + Sync {
+    /// Engine-declared pressure signal normalization rules.
+    fn signal_rules(&self) -> &'static [culprit_model::resources::SignalRule] {
+        &[]
+    }
+
+    /// Engine-declared message key (`since`, `key`) explaining why an unread index backing a foreign
+    /// key cannot be dropped when the storage engine requires a backing index.
+    fn required_foreign_key_index_note(&self) -> Option<culprit_model::i18n::CatalogKey<'static>> {
+        None
+    }
+
+    /// Engine-declared display labels for engine-specific plan rules.
+    fn plan_rule_labels(&self) -> &'static [culprit_check_kit::plan_rule_labels::RuleLabel] {
+        &[]
+    }
+
+    /// Engine-specific plan rules downgraded when the enclosing statement is historical or immaterial.
+    fn plan_advice_downgrade_rules(&self) -> &'static [culprit_model::plan::PlanRuleId] {
+        &[]
+    }
+
+    /// Engine-specific plan rule whose missing-index hint is enriched against the snapshot's catalog.
+    fn missing_index_hint_rule(&self) -> Option<culprit_model::plan::PlanRuleId> {
+        None
+    }
+
+    /// Operation name stamped on plans that represent an engine-native statistics-maintenance statement.
+    fn statistics_maintenance_operation(&self, _statement: &str) -> Option<&'static str> {
+        None
+    }
+
+    /// Whether catalog enrichment recomputes implicit-conversion context from current column types.
+    fn checks_plan_changed_columns(&self) -> bool {
+        false
+    }
+
+    /// Whether catalog enrichment expands scan possible keys with their catalog key columns.
+    fn expands_plan_possible_keys(&self) -> bool {
+        false
+    }
+
+    /// Table kind attached to child chunks discovered from hypertable catalog metadata.
+    fn hypertable_chunk_table_kind(&self) -> Option<&'static str> {
+        None
+    }
+
+    /// Node table kinds preserved across plan catalog enrichment when no catalog override applies.
+    fn preserved_plan_table_kinds(&self) -> &'static [&'static str] {
+        &[]
+    }
+
+    /// Synthetic computed-expression output column prefixes omitted from lookup include suggestions.
+    fn synthetic_plan_column_prefixes(&self) -> &'static [&'static str] {
+        &[]
+    }
+
     /// Engine-declared source IDs used by portable evidence rules.
     fn evidence_policy(&self) -> culprit_check_kit::evidence::requirements::EvidencePolicy {
         culprit_check_kit::evidence::requirements::EvidencePolicy::default()

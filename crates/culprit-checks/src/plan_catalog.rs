@@ -19,18 +19,18 @@ use culprit_plans::insights::{conditions, relational_input_kind};
 const STATISTICS_MAINTENANCE: &str = "Statistics maintenance";
 const POSSIBLE_KEY_COLUMNS: &str = "possible_keys_columns";
 
-/// Mark or clear the statistics-maintenance property and typed fact on a plan.
-pub fn mark_statistics_maintenance<F: NativePlanFacts>(plan: &mut PlanWire<F>, is_maintenance: bool) {
+/// Mark or clear the engine-declared statistics-maintenance operation and display property on a plan.
+pub fn mark_statistics_maintenance<F: NativePlanFacts>(plan: &mut PlanWire<F>, operation: Option<&str>) {
     plan.facts_mut().statistics_maintenance = None;
     plan.edit_portable(|plan| {
         plan.props.remove(STATISTICS_MAINTENANCE);
         Ok(())
     })
     .expect("updating display properties preserves the paired plan");
-    if is_maintenance {
-        plan.facts_mut().statistics_maintenance = Some("UPDATE STATISTICS".into());
+    if let Some(operation) = operation {
+        plan.facts_mut().statistics_maintenance = Some(operation.into());
         plan.edit_portable(|plan| {
-            plan.props.insert(STATISTICS_MAINTENANCE.into(), "UPDATE STATISTICS".into());
+            plan.props.insert(STATISTICS_MAINTENANCE.into(), operation.into());
             Ok(())
         })
         .expect("updating display properties preserves the paired plan");
@@ -104,6 +104,8 @@ pub struct CatalogContext<'a> {
     pub tables: &'a [CatalogTable],
     pub partition_parents: &'a HashMap<(String, String), Option<PlanRelationName>>,
     pub table_kinds: &'a HashMap<String, Option<String>>,
+    /// Existing node table kinds declared by the engine as preserved when no catalog override exists.
+    pub preserved_table_kinds: &'a [&'a str],
     pub logical_rows: Option<&'a HashMap<String, Option<f64>>>,
     pub parallel_settings: Option<(&'a EngineId, &'a [(&'static str, String)])>,
     pub stopped: bool,
@@ -116,7 +118,7 @@ pub fn apply_catalog_for<F: NativePlanFacts>(plan: &mut PlanWire<F>, context: Ca
     }
     plan.edit_portable(|plan| {
         mark_partitions(&mut plan.root, context.partition_parents, context.database);
-        mark_table_kinds(&mut plan.root, context.table_kinds);
+        mark_table_kinds(&mut plan.root, context.table_kinds, context.preserved_table_kinds);
         if let Some(rows) = context.logical_rows {
             mark_logical_rows(&mut plan.root, rows);
         }
@@ -183,17 +185,13 @@ pub fn mark_logical_rows(node: &mut PlanNode, rows: &HashMap<String, Option<f64>
     }
 }
 
-pub fn mark_table_kinds(node: &mut PlanNode, kinds: &HashMap<String, Option<String>>) {
-    let unresolved = node.facts().table_kind.as_deref() == Some("timescale-unresolved");
-    node.facts_mut().table_kind = node
-        .object
-        .as_ref()
-        .and_then(|name| kinds.get(name))
-        .cloned()
-        .flatten()
-        .or_else(|| unresolved.then(|| "timescale-unresolved".into()));
+pub fn mark_table_kinds(node: &mut PlanNode, kinds: &HashMap<String, Option<String>>, preserved_table_kinds: &[&str]) {
+    let preserved =
+        node.facts().table_kind.as_deref().filter(|kind| preserved_table_kinds.contains(kind)).map(str::to_owned);
+    node.facts_mut().table_kind =
+        node.object.as_ref().and_then(|name| kinds.get(name)).cloned().flatten().or(preserved);
     for child in &mut node.children {
-        mark_table_kinds(child, kinds);
+        mark_table_kinds(child, kinds, preserved_table_kinds);
     }
 }
 

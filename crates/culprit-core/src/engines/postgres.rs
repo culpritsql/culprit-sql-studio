@@ -54,6 +54,22 @@ const ARCHIVE_PLACEHOLDERS: &[&str] = crate::source_id::archive_sources![
 ];
 
 impl NativeEngineSpec for Postgres {
+    fn signal_rules(&self) -> &'static [culprit_model::resources::SignalRule] {
+        portable::SIGNAL_RULES
+    }
+
+    fn plan_rule_labels(&self) -> &'static [culprit_check_kit::plan_rule_labels::RuleLabel] {
+        portable::plan::PLAN_RULE_LABELS
+    }
+
+    fn preserved_plan_table_kinds(&self) -> &'static [&'static str] {
+        portable::PRESERVED_TABLE_KINDS
+    }
+
+    fn hypertable_chunk_table_kind(&self) -> Option<&'static str> {
+        Some(portable::CHUNK_TABLE_KIND)
+    }
+
     fn evidence_policy(&self) -> culprit_check_kit::evidence::requirements::EvidencePolicy {
         culprit_check_kit::evidence::requirements::EvidencePolicy {
             settings_sources: &[culprit_postgres_knowledge::scan_sources::ADVICE_SETTINGS.name],

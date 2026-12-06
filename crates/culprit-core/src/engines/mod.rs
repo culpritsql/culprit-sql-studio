@@ -89,9 +89,6 @@ pub(crate) mod native_policy {
     }
 }
 
-// bridge(core-cut): removed by the Core re-export sweep
-pub use culprit_mssql_portable::mssql_statistics_target;
-
 /// Read-only catalog SQL in the engine's dialect. Column rows are schema, table, table kind, column and native type.
 #[derive(Clone, Copy)]
 pub struct EditorCatalogQueries {

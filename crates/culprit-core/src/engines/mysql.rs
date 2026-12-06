@@ -58,6 +58,22 @@ const fn same_source_name(left: &[u8], right: &[u8]) -> bool {
 }
 
 impl NativeEngineSpec for Mysql {
+    fn signal_rules(&self) -> &'static [culprit_model::resources::SignalRule] {
+        culprit_mysql_portable::SIGNAL_RULES
+    }
+
+    fn required_foreign_key_index_note(&self) -> Option<culprit_model::i18n::CatalogKey<'static>> {
+        Some(culprit_mysql_portable::REQUIRED_FOREIGN_KEY_NOTE)
+    }
+
+    fn plan_rule_labels(&self) -> &'static [culprit_check_kit::plan_rule_labels::RuleLabel] {
+        culprit_mysql_portable::plan::PLAN_RULE_LABELS
+    }
+
+    fn expands_plan_possible_keys(&self) -> bool {
+        true
+    }
+
     fn evidence_policy(&self) -> culprit_check_kit::evidence::requirements::EvidencePolicy {
         culprit_check_kit::evidence::requirements::EvidencePolicy {
             settings_sources: &[

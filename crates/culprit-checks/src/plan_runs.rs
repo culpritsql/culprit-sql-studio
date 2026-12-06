@@ -3,7 +3,7 @@
 use culprit_model::ReadUnit;
 use culprit_model::engine_access::PlanView;
 use culprit_model::plan::{NativePlanFacts, PlanWire};
-pub use culprit_model::plan::{PlanRunContext, PlanRunTimes};
+use culprit_model::plan::{PlanRunContext, PlanRunTimes};
 use culprit_model::workload::{PlanVariant, QueryStat, VariantIdentity};
 use culprit_model::{ResolvedEngine, Roster};
 

@@ -201,7 +201,7 @@ fn regression_of<'s, P, C, V: PlanVariantTiming, W, T>(
         severity = severity.max(Severity::Medium.min(amount));
     }
     let mut confidence =
-        if timeline.source == TimelineSource::QueryStore { Confidence::High } else { Confidence::Medium };
+        if timeline.source.is_complete_interval_history() { Confidence::High } else { Confidence::Medium };
     // A server that started just before the step runs its first hours on a cold cache: slower, and not for good. Under
     // a day of slow runs since then it is something to watch, not a regression yet.
     let restarted = started_at
@@ -444,7 +444,7 @@ fn words(
 }
 
 /// The step in a regression's runs, as its own finding says it ("Until Oct 11, 10:44 UTC it averaged …"), or
-/// (`told_elsewhere`) as a finding that takes it in says it ("Query Store's timeline: until …").
+/// (`told_elsewhere`) as a finding that takes it in says it (prefixed with the timeline source's name).
 pub fn step_sentence<P, C, V, W, T>(
     time: String,
     regression: &Regression<'_, P, C, V, W, T>,
