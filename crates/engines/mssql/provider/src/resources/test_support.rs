@@ -1,4 +1,6 @@
-pub(crate) use crate::read::scripted_input::{Call, FakeRead, traced};
+pub(crate) use crate::read::scripted_input::FakeRead;
+#[cfg(test)]
+pub(crate) use crate::read::scripted_input::{Call, traced};
 use crate::value::{Rec, Val};
 
 pub(crate) fn replace(row: &Rec, values: &[(&str, Val)]) -> Rec {

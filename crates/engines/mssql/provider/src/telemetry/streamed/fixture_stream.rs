@@ -1,5 +1,6 @@
 //! Scripted native batch reader shared by logical read and paid-phase fixtures.
 use super::*;
+use crate::read::ReadBatch;
 use crate::{
     read::ReadResult,
     resources::test_support::{FakeRead, latest_row, replace},
@@ -15,6 +16,9 @@ pub(super) struct StreamingRead {
 }
 #[async_trait::async_trait]
 impl NativeRead for StreamingRead {
+    fn engine(&self) -> culprit_model::ResolvedEngine {
+        self.native.engine()
+    }
     async fn query(&mut self, sql: &str, parameters: Vec<Parameter>, limit: usize) -> ReadResult<Vec<Rec>> {
         self.native.query(sql, parameters, limit).await
     }
