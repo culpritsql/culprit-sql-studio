@@ -1,7 +1,7 @@
 //! Only the originally admitted activity population can select paired task reads.
-use super::NativePageWaitSnapshot;
+use super::{NativePageWaitSnapshot, PageWaitRelation, PageWaitRequestState};
 use culprit_model::{ActivityKey, NativeIdentity, SharedResourceIdentity};
-use culprit_protocol::NativeReadContext;
+use culprit_protocol::{NativeReadContext, SourcePartition, request_work::NativeRequestOrigin};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -32,6 +32,7 @@ pub enum PagePopulation {
     Database,
     SharedTempdb(SharedResourceIdentity),
     Paired { original: Box<NativeReadContext>, requests: Vec<ActivityRequestSelector> },
+    Focused { lookup: Box<PageWaitLookup>, shared: Option<(SharedResourceIdentity, SourcePartition)> },
 }
 
 pub struct PagePopulationRead {
@@ -39,4 +40,32 @@ pub struct PagePopulationRead {
     pub snapshot: NativePageWaitSnapshot,
     pub limited: bool,
     pub task_visibility_unavailable: bool,
+    pub focus: Option<PageWaitFocusCheck>,
+}
+
+/// The host authenticates the parent receipt. The reader needs only these original native coordinates.
+pub struct PageWaitLookup {
+    pub origin: NativeRequestOrigin,
+    pub epoch: String,
+    pub query_hash: Option<String>,
+    pub wait_type: String,
+    pub resource: culprit_model::wait_resources::ObservedWaitResource,
+}
+
+pub struct PageWaitFocusCheck {
+    pub observed_from: String,
+    pub observed_until: String,
+    pub request: PageWaitRequestState,
+    pub wait: PageWaitRelation,
+}
+impl PageWaitFocusCheck {
+    pub fn is_valid_after(&self, original_at: &str) -> bool {
+        use culprit_model::time::ObservationBounds;
+        ObservationBounds::new(original_at, &self.observed_from).is_some()
+            && ObservationBounds::new(&self.observed_from, &self.observed_until).is_some()
+            && self.request.admits_wait_relation(self.wait)
+    }
+    pub fn permits_page_lookup(&self, original_at: &str) -> bool {
+        self.is_valid_after(original_at) && self.request.permits_page_lookup(self.wait)
+    }
 }

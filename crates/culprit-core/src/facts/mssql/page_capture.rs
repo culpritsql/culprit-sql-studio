@@ -16,22 +16,61 @@ pub fn bind_page_wait_snapshot(read: NativePageWaitSnapshot) -> PageWaitSnapshot
     }
 }
 
+pub fn page_wait_lookup(focus: &crate::telemetry::ActivityWaitFocus) -> crate::Result<PageWaitLookup> {
+    let participant = focus.participant();
+    if !focus.is_valid()
+        || participant.source != crate::source_id::SESSIONS
+        || participant.target.engine() != culprit_mssql::ID
+    {
+        return Err(culprit_mssql::row::invalid_data());
+    }
+    let wait_type = participant
+        .original
+        .wait
+        .as_ref()
+        .and_then(|wait| wait.native_type.clone())
+        .ok_or_else(culprit_mssql::row::invalid_data)?;
+    Ok(PageWaitLookup {
+        origin: participant.request_origin().into_owned(),
+        epoch: participant.epoch.clone(),
+        query_hash: participant.original.query_hash.clone(),
+        wait_type,
+        resource: focus.resource.clone(),
+    })
+}
+
+pub fn bind_page_wait_check(
+    focus: &crate::telemetry::ActivityWaitFocus,
+    check: PageWaitFocusCheck,
+) -> crate::Result<crate::telemetry::ActivityWaitFocusResult> {
+    use crate::telemetry::{ActivityWaitFocusResult, FocusSourceState};
+    let result = ActivityWaitFocusResult {
+        focus: focus.clone(),
+        observed_from: check.observed_from,
+        observed_until: check.observed_until,
+        source: FocusSourceState::Matched,
+        request: check.request,
+        wait: check.wait,
+    };
+    if result.is_valid() { Ok(result) } else { Err(culprit_mssql::row::invalid_data()) }
+}
+
 pub fn page_population_request(request: &crate::telemetry::CollectionRequest) -> crate::Result<PagePopulation> {
     use crate::{facts::EngineFact, telemetry::*};
     request.validate()?;
     let CollectionSelection::Snapshot {
         dataset: SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets),
         source: None,
-        focus: None,
+        focus,
         target,
-        partition: None,
+        partition,
     } = &request.selection
     else {
         return Err(culprit_mssql::row::invalid_data());
     };
-    match (&request.subject, target.as_deref()) {
-        (CollectionSubject::Database, None) => Ok(PagePopulation::Database),
-        (CollectionSubject::Shared { resource }, None) if resource.kind == SharedResourceKind::Instance => {
+    match (&request.subject, target.as_deref(), focus, partition) {
+        (CollectionSubject::Database, None, None, None) => Ok(PagePopulation::Database),
+        (CollectionSubject::Shared { resource }, None, None, None) if resource.kind == SharedResourceKind::Instance => {
             Ok(PagePopulation::SharedTempdb(resource.clone()))
         }
         (
@@ -41,7 +80,21 @@ pub fn page_population_request(request: &crate::telemetry::CollectionRequest) ->
                 original_requests,
                 ..
             })),
+            None,
+            None,
         ) => Ok(PagePopulation::Paired { original: original_context.clone(), requests: original_requests.clone() }),
+        (subject, None, Some(SnapshotSelectionFocus::Wait(focus)), partition) if focus.is_valid_for(subject) => {
+            let shared = match (subject, partition) {
+                (CollectionSubject::Database, None) => None,
+                (CollectionSubject::Shared { resource }, Some(partition))
+                    if resource.kind == SharedResourceKind::Instance =>
+                {
+                    Some((resource.clone(), partition.clone()))
+                }
+                _ => return Err(culprit_mssql::row::invalid_data()),
+            };
+            Ok(PagePopulation::Focused { lookup: Box::new(page_wait_lookup(focus)?), shared })
+        }
         _ => Err(culprit_mssql::row::invalid_data()),
     }
 }
@@ -49,7 +102,9 @@ use crate::{
     read_adapter::{BoundFrozenReader, FrozenObservation, FrozenSource},
     telemetry::{CollectionRequest, ReadWorkMetrics},
 };
-use culprit_mssql::request_work::page_waits::capture::{PagePopulation, PagePopulationRead};
+use culprit_mssql::request_work::page_waits::capture::{
+    PagePopulation, PagePopulationRead, PageWaitFocusCheck, PageWaitLookup,
+};
 pub fn bind_page_population_capture<W: Send + 'static>(
     reader: Box<dyn culprit_read::NativeFrozenCapture<Frame = PagePopulationRead, Work = W>>,
     request: &CollectionRequest,
@@ -57,9 +112,16 @@ pub fn bind_page_population_capture<W: Send + 'static>(
 ) -> crate::Result<FrozenSource<BoundFrozenReader<PagePopulationRead, W>>> {
     FrozenSource::new(BoundFrozenReader::new(reader, bind_page_population, work), request)
 }
-fn bind_page_population(read: PagePopulationRead, request: &CollectionRequest) -> crate::Result<FrozenObservation> {
+fn bind_page_population(mut read: PagePopulationRead, request: &CollectionRequest) -> crate::Result<FrozenObservation> {
     use crate::{facts::EngineFact, telemetry::*};
 
+    let focus = match (&request.selection, read.focus.take()) {
+        (CollectionSelection::Snapshot { focus: Some(SnapshotSelectionFocus::Wait(focus)), .. }, Some(check)) => {
+            Some(bind_page_wait_check(focus, check)?)
+        }
+        (CollectionSelection::Snapshot { focus: None, .. }, None) => None,
+        _ => return Err(culprit_mssql::row::invalid_data()),
+    };
     let original_activity = match &request.selection {
         CollectionSelection::Snapshot { target: Some(target), .. } => {
             let EngineFact::Mssql(super::MssqlFact::PageWaitTasksSelection { activity, original_context, .. }) =
@@ -75,20 +137,12 @@ fn bind_page_population(read: PagePopulationRead, request: &CollectionRequest) -
         CollectionSelection::Snapshot {
             dataset: SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets),
             source: None,
-            focus: None,
             target: None,
-            partition: None,
+            ..
         } => None,
         _ => return Err(culprit_mssql::row::invalid_data()),
     };
-    bind_page_read(read, None, original_activity)
-}
-
-pub fn bind_focused_page(
-    read: PagePopulationRead,
-    result: crate::telemetry::ActivityWaitFocusResult,
-) -> crate::Result<FrozenObservation> {
-    bind_page_read(read, Some(result), None)
+    bind_page_read(read, focus, original_activity)
 }
 
 fn bind_page_read(
@@ -97,7 +151,7 @@ fn bind_page_read(
     original_activity: Option<crate::telemetry::DiagnosticCaptureRef>,
 ) -> crate::Result<FrozenObservation> {
     use crate::telemetry::*;
-    let PagePopulationRead { context, snapshot, limited, task_visibility_unavailable } = read;
+    let PagePopulationRead { context, snapshot, limited, task_visibility_unavailable, .. } = read;
     let source = culprit_mssql::read_sources::activity::PAGE_WAIT_TARGETS.id;
     if snapshot.source != source
         || !snapshot.is_valid()

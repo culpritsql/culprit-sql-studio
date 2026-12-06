@@ -42,8 +42,8 @@ impl<R: NativeRead> ActivityReader<R> {
         focus: &PageWaitWriterFocus,
     ) -> Result<PageWaitWriterCapture> {
         validate_native_selectors(focus)?;
-        let selected = self.capture_focused_page_wait_targets(&focus.waiter).await?;
-        let captured = selected.capture;
+        let lookup = culprit_core::facts::mssql::page_wait_lookup(&focus.waiter)?;
+        let (captured, _) = self.read_page_wait_focus(&lookup, None).await?;
         let context = NativeReadContext {
             target: captured.collection_target(),
             partition: captured.source_partition()?,
