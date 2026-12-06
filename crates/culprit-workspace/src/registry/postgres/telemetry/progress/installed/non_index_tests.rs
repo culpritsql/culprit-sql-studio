@@ -23,8 +23,8 @@ async fn manual_vacuum_retains_legacy_and_new_native_counters_without_manufactur
         let captured = capture(&mut io).await.unwrap();
         assert!(io.replies.is_empty());
         assert_eq!(io.calls.len(), 7 + empty);
-        assert_eq!(captured.source, vacuum::SOURCE);
-        assert_eq!(captured.coverage.source, vacuum::SOURCE);
+        assert_eq!(captured.source, reader::VACUUM);
+        assert_eq!(captured.coverage.source, reader::VACUUM);
         assert!(!captured.coverage.complete_scope);
         let point = maintenance_point(&captured);
         assert_eq!(point.actor, original_focus().original.key);
@@ -64,7 +64,7 @@ async fn manual_vacuum_retains_legacy_and_new_native_counters_without_manufactur
 async fn analyze_retains_sampling_statistics_and_child_oid_as_independent_native_facts() {
     let mut io = progress_reader(180_000, 2, Some(analyze_progress(&[])));
     let captured = capture(&mut io).await.unwrap();
-    assert_eq!(captured.source, analyze::SOURCE);
+    assert_eq!(captured.source, reader::ANALYZE);
     assert_eq!(io.calls.len(), 9);
     let point = maintenance_point(&captured);
     assert_eq!(point.command, MaintenanceCommand::Analyze);
@@ -90,7 +90,7 @@ async fn cluster_and_vacuum_full_use_native_command_and_preserve_optional_index_
         let mut io = progress_reader(180_000, 3, Some(cluster_progress(command, &[("index_oid", Some(index))])));
         let captured = capture(&mut io).await.unwrap();
         assert_eq!(io.calls.len(), 10);
-        assert_eq!(captured.source, cluster::SOURCE);
+        assert_eq!(captured.source, reader::CLUSTER);
         let point = maintenance_point(&captured);
         assert_eq!(point.command, expected);
         assert_eq!(point.index_oid.as_deref(), Some(index));
@@ -109,7 +109,7 @@ async fn all_empty_views_are_nonexhaustive_and_optional_view_denial_is_not_compl
     for denied in [false, true] {
         let mut io = progress_reader(180_000, 4, None);
         if denied {
-            io.replies[3] = Err(Error::new(culprit_core::ErrorCode::PermissionDenied, "fixture denied"));
+            io.replies[3] = Err(Error::new(culprit_model::ErrorCode::PermissionDenied, "fixture denied"));
         }
         let captured = capture(&mut io).await.unwrap();
         assert_eq!(io.calls.len(), 10, "the admitted profile contains at most four selected view reads");
@@ -123,7 +123,7 @@ async fn all_empty_views_are_nonexhaustive_and_optional_view_denial_is_not_compl
         );
         assert_eq!(
             captured.coverage.state,
-            if denied { culprit_core::SourceState::Unavailable } else { culprit_core::SourceState::Partial }
+            if denied { culprit_model::SourceState::Unavailable } else { culprit_model::SourceState::Partial }
         );
         assert!(!io.calls.iter().any(|sql| sql.contains("pg_stat_progress_copy")));
     }
@@ -132,11 +132,11 @@ async fn all_empty_views_are_nonexhaustive_and_optional_view_denial_is_not_compl
 #[tokio::test]
 async fn one_optional_view_denial_does_not_hide_a_later_native_maintenance_point() {
     let mut io = progress_reader(180_000, 1, Some(vacuum_progress(180_000, &[])));
-    io.replies[3] = Err(Error::new(culprit_core::ErrorCode::PermissionDenied, "fixture denied"));
+    io.replies[3] = Err(Error::new(culprit_model::ErrorCode::PermissionDenied, "fixture denied"));
     let captured = capture(&mut io).await.unwrap();
-    assert_eq!(captured.source, vacuum::SOURCE);
+    assert_eq!(captured.source, reader::VACUUM);
     assert_eq!(captured.result.membership, FocusedRequestMembership::Observed);
-    assert_eq!(captured.coverage.state, culprit_core::SourceState::Partial);
+    assert_eq!(captured.coverage.state, culprit_model::SourceState::Partial);
 }
 
 #[tokio::test]
@@ -234,18 +234,18 @@ async fn manual_scope_uses_native_backend_type_and_never_infers_command_from_cur
         replies: [Ok(vec![metadata_on_version(90_600, "f", "2026-11-14T00:00:00Z")])].into(),
         ..Default::default()
     };
-    assert_eq!(capture(&mut old).await.unwrap_err().code, culprit_core::ErrorCode::Unsupported);
+    assert_eq!(capture(&mut old).await.unwrap_err().code, culprit_model::ErrorCode::Unsupported);
     assert_eq!(old.calls.len(), 1, "no actor or progress query without native client-backend classification");
 }
 
 #[test]
 fn version_projection_never_references_columns_absent_from_that_native_view_version() {
     let actor = original_focus().original.key;
-    let sql = analyze::sql("16384", &actor, 130_000).unwrap();
+    let sql = reader::analyze_sql("16384", &actor, 130_000).unwrap();
     assert!(sql.contains("p.current_child_table_relid::text"));
     assert!(sql.contains("NULL::text AS cost_delay_ms"));
     assert!(!sql.contains("p.delay_time"));
-    assert!(analyze::sql("16384", &actor, 180_000).unwrap().contains("p.delay_time::text AS cost_delay_ms"));
+    assert!(reader::analyze_sql("16384", &actor, 180_000).unwrap().contains("p.delay_time::text AS cost_delay_ms"));
 }
 
 #[tokio::test]
@@ -267,12 +267,12 @@ async fn live_copy_retains_native_current_work_without_a_fake_phase_or_completio
         None,
         &CollectionBudget::default(),
         reader::Mode::Live,
-        crate::fixture_owner().grammar(),
+        inspection::owner().grammar(),
     )
     .await
     .unwrap();
     assert_eq!(io.calls.len(), 11, "owned session setup is the twelfth and final admitted query");
-    assert_eq!(MAX_LIVE_PROGRESS_QUERIES, 12);
+    assert_eq!(io.calls.len() as u32 + 1, 12);
     assert!(io.replies.is_empty());
     let super::CapturedProgress::CurrentWork(snapshot) = &captured.progress else {
         panic!("COPY belongs to current work, not maintenance")
@@ -293,19 +293,19 @@ async fn live_copy_retains_native_current_work_without_a_fake_phase_or_completio
     assert!(query.contains("pg_stat_progress_copy"));
     assert!(query.contains("a.backend_start=") && query.contains("a.query_start="));
     let mut no_io = Reader::default();
-    let unavailable = copy::read(
+    let unavailable = reader::read_copy(
         &mut no_io,
         "16384",
         "shop",
         captured.actor.as_ref().unwrap(),
         130_000,
         None,
-        crate::fixture_owner().grammar(),
+        inspection::owner().grammar(),
     )
     .await
     .unwrap();
     assert!(unavailable.observation.is_none());
-    assert_eq!(unavailable.unavailable, Some(culprit_core::ErrorCode::Unsupported));
+    assert_eq!(unavailable.unavailable, Some(culprit_model::ErrorCode::Unsupported));
     assert!(no_io.calls.is_empty());
     let progress = project("42", captured);
     assert!(progress.phase.is_none());

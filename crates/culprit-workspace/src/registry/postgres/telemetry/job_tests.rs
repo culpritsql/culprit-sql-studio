@@ -1,23 +1,19 @@
-use super::*;
-use crate::native::jobs::{bounded_budget, test_support};
 use culprit_core::{
     read_adapter::{BoundFrozenReader, FrozenSource, bind_postgres_jobs},
     telemetry::*,
 };
-fn frozen(io: crate::progress::test_support::Reader) -> Box<dyn TelemetrySource> {
+use culprit_postgres_provider::capture::JobReader;
+use culprit_postgres_provider::{
+    capture::job_budget as bounded_budget,
+    native_test_support::{inspection::collect_jobs as collect_from, job_rows as test_support},
+};
+fn frozen(io: culprit_postgres_provider::native_test_support::scripted::Reader) -> Box<dyn TelemetrySource> {
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
         selection: CollectionSelection::plain_snapshot(SnapshotDataset::Jobs),
         budget: bounded_budget(&CollectionBudget::default()),
     };
-    let reader = JobReader {
-        io,
-        host: "fixture.invalid".into(),
-        port: 9,
-        budget: request.budget.clone(),
-        observed: false,
-        freshness: Default::default(),
-    };
+    let reader = JobReader::from_fixture(io, request.budget.clone());
     Box::new(
         FrozenSource::new(BoundFrozenReader::new(Box::new(reader), bind_postgres_jobs, Into::into), &request).unwrap(),
     )
@@ -26,20 +22,16 @@ fn frozen(io: crate::progress::test_support::Reader) -> Box<dyn TelemetrySource>
 async fn opt_in_spec_matches_native_failure_job_scan_coverage() {
     use culprit_core::SnapshotOptIn;
     let mut io = test_support::reader();
-    let (capture, coverage) = collect_from(
-        &mut io,
-        "fixture.invalid",
-        5432,
-        &bounded_budget(&CollectionBudget::default()),
-        &Default::default(),
-    )
-    .await
-    .bind(culprit_core::facts::postgres::bind_timescale_job_read);
+    let (capture, coverage) =
+        collect_from(&mut io, "fixture.invalid", 5432, &bounded_budget(&CollectionBudget::default()))
+            .await
+            .bind(culprit_core::facts::postgres::bind_timescale_job_read);
     assert!(capture.is_some());
     let outcomes = coverage.outcomes();
     assert_eq!(
         outcomes.iter().map(|source| source.source.as_str()).collect::<Vec<_>>(),
-        culprit_core::native_spec(crate::native_owner()).snapshot_opt_in_sources(SnapshotOptIn::NativeFailures)
+        culprit_core::native_spec(culprit_postgres_provider::native_test_support::inspection::owner())
+            .snapshot_opt_in_sources(SnapshotOptIn::NativeFailures)
     );
 }
 
@@ -67,18 +59,13 @@ async fn unconfirmed_close_never_publishes_positive_or_empty_job_evidence() {
             io.replies[2] = Ok(vec![]);
             io.replies[3] = Ok(vec![]);
         }
-        let (snapshot, coverage) = collect_from(
-            &mut io,
-            "fixture.invalid",
-            9,
-            &bounded_budget(&CollectionBudget::default()),
-            &Default::default(),
-        )
-        .await
-        .bind(culprit_core::facts::postgres::bind_timescale_job_read);
+        let (snapshot, coverage) =
+            collect_from(&mut io, "fixture.invalid", 9, &bounded_budget(&CollectionBudget::default()))
+                .await
+                .bind(culprit_core::facts::postgres::bind_timescale_job_read);
         assert!(snapshot.is_none());
         assert!(io.closed);
-        assert!(coverage.outcomes().iter().all(|source| source.state == culprit_core::SourceState::Unavailable));
+        assert!(coverage.outcomes().iter().all(|source| source.state == culprit_model::SourceState::Unavailable));
     }
 }
 #[tokio::test]
@@ -87,14 +74,14 @@ async fn source_failure_survives_shutdown_failure_without_a_success_or_reconnect
     io.unconfirmed = true;
     io.replies[2] = Err(CollectionStop::Cancelled.error());
     let (snapshot, coverage) =
-        collect_from(&mut io, "fixture.invalid", 9, &bounded_budget(&CollectionBudget::default()), &Default::default())
+        collect_from(&mut io, "fixture.invalid", 9, &bounded_budget(&CollectionBudget::default()))
             .await
             .bind(culprit_core::facts::postgres::bind_timescale_job_read);
     assert!(snapshot.is_none());
     assert!(io.closed);
     assert_eq!(io.calls.len(), 3);
     for source in coverage.outcomes() {
-        assert_eq!(source.state, culprit_core::SourceState::Unavailable);
+        assert_eq!(source.state, culprit_model::SourceState::Unavailable);
         let reason = source.reason.unwrap();
         assert!(reason.text().contains(&CollectionStop::Cancelled.error().message));
         assert!(reason.text().contains(&CollectionStop::CancellationUnconfirmed.error().message));

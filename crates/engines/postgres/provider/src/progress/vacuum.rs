@@ -7,9 +7,9 @@ use culprit_postgres_knowledge::maintenance_progress::{
     PostgresMaintenanceProgressObservation, PostgresMaintenanceWork, PostgresVacuumProgress,
 };
 
-pub(super) const SOURCE: &str = "pg_stat_progress_vacuum";
+pub const SOURCE: &str = "pg_stat_progress_vacuum";
 
-pub(super) fn sql(database_oid: &str, actor: &ActivityKey, version: u32) -> Result<String> {
+pub fn sql(database_oid: &str, actor: &ActivityKey, version: u32) -> Result<String> {
     // PostgreSQL 17 replaced tuple-capacity counters with dead-item byte/item counters.
     // https://www.postgresql.org/docs/17/progress-reporting.html#VACUUM-PROGRESS-REPORTING
     let dead_items = if version >= 170_000 {

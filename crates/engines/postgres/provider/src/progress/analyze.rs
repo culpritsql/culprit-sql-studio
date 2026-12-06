@@ -7,9 +7,9 @@ use culprit_postgres_knowledge::maintenance_progress::{
     PostgresAnalyzeProgress, PostgresMaintenanceProgressObservation, PostgresMaintenanceWork,
 };
 
-pub(super) const SOURCE: &str = "pg_stat_progress_analyze";
+pub const SOURCE: &str = "pg_stat_progress_analyze";
 
-pub(super) fn sql(database_oid: &str, actor: &ActivityKey, version: u32) -> Result<String> {
+pub fn sql(database_oid: &str, actor: &ActivityKey, version: u32) -> Result<String> {
     let delay = if version >= 180_000 { "p.delay_time::text" } else { "NULL::text" };
     selected::sql(
         SOURCE,

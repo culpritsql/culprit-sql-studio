@@ -15,6 +15,7 @@ pub(crate) struct PostgresBinding(pub(super) PostgresProvider);
 
 mod builtin_safety;
 pub(crate) mod recipes;
+pub(crate) use recipes::declarations;
 mod telemetry;
 pub(crate) use builtin_safety::verify as verify_builtin_safety;
 #[async_trait::async_trait]
@@ -169,3 +170,6 @@ impl culprit_core::TelemetryProvider for PostgresBinding {
 
 #[cfg(test)]
 mod fixtures;
+
+#[cfg(test)]
+mod scan;

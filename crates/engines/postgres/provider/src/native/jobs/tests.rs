@@ -9,21 +9,11 @@ async fn installed_columns_and_exact_native_facts_survive_one_bounded_owner_with
     assert_eq!(captured.metadata.successful_runs_logged, Some(false));
     assert!(!captured.context.has_qualified_local_owner());
     assert!(!captured.sources[1].complete_scope);
-    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
-        culprit_core::facts::PostgresFact::TimescaleJobState(state),
-    )) = &captured.observations[0].body
-    else {
-        panic!()
-    };
+    let TimescaleJobPoint::State(state) = captured.observations[0].scheduler_point().unwrap().2 else { panic!() };
     assert_eq!(state.statistics.as_ref().unwrap().total_runs.as_deref(), Some("9007199254740993"));
     assert_eq!(state.initial_start, Some(TimescaleJobTimestamp::NegativeInfinity));
     assert_eq!(state.next_start, Some(TimescaleJobTimestamp::PositiveInfinity));
-    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
-        culprit_core::facts::PostgresFact::TimescaleJobRun(run),
-    )) = &captured.observations[1].body
-    else {
-        panic!()
-    };
+    let TimescaleJobPoint::Run(run) = captured.observations[1].scheduler_point().unwrap().2 else { panic!() };
     assert_eq!(run.failure_kind(), None);
     assert_eq!(run.procedure.as_ref().unwrap().origin, TimescaleJobProcedureOrigin::StoredOrCurrent);
     for sql in &io.calls[2..4] {
@@ -43,7 +33,7 @@ async fn caller_row_limit_retains_original_positions_and_marks_both_truncation_a
     assert_eq!(captured.observations.len(), 1);
     assert_eq!(captured.sources[0].stopped, Some(CollectionStop::RowLimit));
     assert_eq!(captured.sources[1].stopped, Some(CollectionStop::RowLimit));
-    assert_eq!(captured.sources[1].state, culprit_core::SourceState::Unavailable);
+    assert_eq!(captured.sources[1].state, culprit_model::SourceState::Unavailable);
     assert_eq!(io.calls.len(), 5);
 }
 #[tokio::test]
@@ -123,7 +113,7 @@ async fn absent_extension_and_denied_views_never_construct_a_native_data_select(
     let snapshot = capture(&mut io, "fixture.invalid", 9, &bounded_budget(&CollectionBudget::default())).await.unwrap();
     assert_eq!(io.calls.len(), 4);
     assert!(snapshot.observations.is_empty());
-    assert!(snapshot.sources.iter().all(|source| source.state == culprit_core::SourceState::NotApplicable));
+    assert!(snapshot.sources.iter().all(|source| source.state == culprit_model::SourceState::NotApplicable));
     assert!(io.calls.iter().all(|sql| !sql.contains("FROM timescaledb_information.")));
     let mut io = reader();
     let denied = catalog()
@@ -136,7 +126,7 @@ async fn absent_extension_and_denied_views_never_construct_a_native_data_select(
     io.replies.remove(2);
     let snapshot = capture(&mut io, "fixture.invalid", 9, &bounded_budget(&CollectionBudget::default())).await.unwrap();
     assert_eq!(io.calls.len(), 4);
-    assert!(snapshot.sources.iter().all(|source| source.state == culprit_core::SourceState::Unavailable));
+    assert!(snapshot.sources.iter().all(|source| source.state == culprit_model::SourceState::Unavailable));
 }
 #[tokio::test]
 async fn optional_columns_are_projected_as_unknown_and_malformed_required_native_types_never_enter_queries() {
@@ -169,7 +159,7 @@ async fn optional_columns_are_projected_as_unknown_and_malformed_required_native
         snapshot.metadata.view(TimescaleJobViewKind::Jobs).unwrap().state,
         TimescaleJobViewState::UnsupportedColumns
     );
-    assert_eq!(snapshot.sources[0].state, culprit_core::SourceState::Unavailable);
+    assert_eq!(snapshot.sources[0].state, culprit_model::SourceState::Unavailable);
     assert_eq!(snapshot.observations.len(), 1);
     assert!(!io.calls.iter().any(|sql| sql.contains("FROM timescaledb_information.jobs j")));
 }
@@ -192,24 +182,14 @@ async fn only_the_verified_interface_strengthens_reported_procedure_label_proven
     );
     io.replies[3] = Ok(vec![row]);
     let captured = capture(&mut io, "fixture.invalid", 9, &bounded_budget(&CollectionBudget::default())).await.unwrap();
-    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
-        culprit_core::facts::PostgresFact::TimescaleJobRun(point),
-    )) = &captured.observations[1].body
-    else {
-        panic!()
-    };
+    let TimescaleJobPoint::Run(point) = captured.observations[1].scheduler_point().unwrap().2 else { panic!() };
     assert_eq!(point.procedure.as_ref().unwrap().origin, TimescaleJobProcedureOrigin::Stored);
     let mut io = reader();
     let unknown = catalog().iter().map(|row| replace(row, "extension_version", Some("2.99.0"))).collect::<Vec<_>>();
     io.replies[1] = Ok(unknown.clone());
     io.replies[5] = Ok(unknown);
     let captured = capture(&mut io, "fixture.invalid", 9, &bounded_budget(&CollectionBudget::default())).await.unwrap();
-    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
-        culprit_core::facts::PostgresFact::TimescaleJobRun(point),
-    )) = &captured.observations[1].body
-    else {
-        panic!()
-    };
+    let TimescaleJobPoint::Run(point) = captured.observations[1].scheduler_point().unwrap().2 else { panic!() };
     assert_eq!(point.procedure.as_ref().unwrap().origin, TimescaleJobProcedureOrigin::Unknown);
 }
 

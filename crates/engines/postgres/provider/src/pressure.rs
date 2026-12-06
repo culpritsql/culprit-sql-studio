@@ -466,8 +466,8 @@ mod tests {
         assert!(pressure.base.uptime_hours.is_none());
         assert!(pressure.base.signals.iter().all(|signal| signal.scope == SignalScope::Cumulative));
         assert!(pressure.base.signal("commits").is_none());
-        assert_eq!(pressure.base.signal(culprit_core::signal_id::TEMP_BYTES).unwrap().value, 512.0);
-        assert_eq!(pressure.base.signal(culprit_core::signal_id::CACHE_HIT).unwrap().value, 100.0);
+        assert_eq!(pressure.base.signal(culprit_model::resources::signal_id::TEMP_BYTES).unwrap().value, 512.0);
+        assert_eq!(pressure.base.signal(culprit_model::resources::signal_id::CACHE_HIT).unwrap().value, 100.0);
         assert_eq!(pressure.base.signal("deadlocks").unwrap().value, 0.0, "actual measured zero remains a fact");
         let read = crate::native::sessions::tests::snapshot(crate::native::sessions::tests::values());
         let mut pressure = Pressure::default();
@@ -562,7 +562,12 @@ mod tests {
 
     #[test]
     fn display_only_unknown_or_incomplete_retention_ages_never_become_graded_zeroes() {
-        use culprit_core::{MeasurementScope, SourceState, TransactionActivity, telemetry::*};
+        use culprit_model::{
+            MeasurementScope, NativeActivityIdentity, NativeIdentity, SourceState,
+            plan::PayloadUnavailable,
+            resources::{CleanupHolder, TransactionActivity},
+        };
+        use culprit_postgres_knowledge::retention::*;
         let holder = RetentionObservation {
             source: "pg_stat_activity".into(),
             identity: NativeIdentity::new("session-42"),
@@ -635,7 +640,8 @@ mod tests {
 
     #[test]
     fn recovery_coverage_retains_native_rows_and_explains_the_missing_cluster_boundary() {
-        use culprit_core::{SourceState, telemetry::*};
+        use culprit_model::SourceState;
+        use culprit_postgres_knowledge::retention::*;
         let row = crate::rows::Row::from_fields([
             ("native_source".into(), Some("pg_stat_activity".into())),
             (
@@ -659,7 +665,7 @@ mod tests {
         assert_eq!(state, SourceState::Partial);
         let outcome =
             coverage.outcomes().into_iter().find(|source| source.source == sources::OPEN_TRANSACTIONS.name).unwrap();
-        assert!(outcome.reason.as_ref().and_then(culprit_core::LocalizedText::source).is_some());
+        assert!(outcome.reason.as_ref().and_then(culprit_model::LocalizedText::source).is_some());
         assert!(outcome.reason_text().unwrap().contains("complete cleanup boundary is unknown"));
         let mut pressure = Pressure::default();
         project_cleanup(

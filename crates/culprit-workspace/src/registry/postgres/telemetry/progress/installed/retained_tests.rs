@@ -92,9 +92,9 @@ async fn missing_or_recycled_original_skips_the_progress_view_and_never_reports_
 #[tokio::test]
 async fn permission_denial_is_unavailable_while_native_null_and_ambiguous_rows_are_not_zero() {
     let mut reader = progress_reader(180_000, 4, None);
-    reader.replies[3] = Err(Error::new(culprit_core::ErrorCode::PermissionDenied, "fixture denied"));
+    reader.replies[3] = Err(Error::new(culprit_model::ErrorCode::PermissionDenied, "fixture denied"));
     let snapshot = capture(&mut reader, &original_focus()).await.unwrap();
-    assert_eq!(snapshot.coverage.state, culprit_core::SourceState::Unavailable);
+    assert_eq!(snapshot.coverage.state, culprit_model::SourceState::Unavailable);
     assert_eq!(snapshot.result.membership, FocusedRequestMembership::Unavailable);
     let mut reader = scripted_reader();
     reader.replies[3] = Ok(vec![progress(), progress()]);
@@ -129,7 +129,7 @@ async fn legacy_progress_skips_views_not_present_in_that_native_version_and_pres
     let actor = original_focus().original.key;
     for (version, views) in [(110_000, 1), (120_000, 3), (130_000, 4), (140_000, 4)] {
         let mut io = Reader { replies: (0..views).map(|_| Ok(vec![])).collect(), ..Default::default() };
-        assert!(maintenance::read(&mut io, "16384", &actor, version).await.unwrap().observation.is_none());
+        assert!(reader::read_maintenance(&mut io, "16384", &actor, version).await.unwrap().observation.is_none());
         assert_eq!(io.calls.len(), views);
         assert_eq!(io.calls.iter().any(|sql| sql.contains("pg_stat_progress_analyze")), version >= 130_000);
         assert_eq!(io.calls.iter().any(|sql| sql.contains("pg_stat_progress_cluster")), version >= 120_000);
@@ -138,7 +138,9 @@ async fn legacy_progress_skips_views_not_present_in_that_native_version_and_pres
     for stopped in [CollectionStop::Cancelled, CollectionStop::TimedOut, CollectionStop::QueryLimit] {
         let mut io = Reader { replies: [Err(stopped.error())].into(), ..Default::default() };
         assert_eq!(
-            CollectionStop::from_error(&maintenance::read(&mut io, "16384", &actor, 180_000).await.err().unwrap()),
+            CollectionStop::from_error(
+                &reader::read_maintenance(&mut io, "16384", &actor, 180_000).await.err().unwrap()
+            ),
             stopped
         );
         assert_eq!(io.calls.len(), 1);
@@ -158,7 +160,7 @@ async fn postgres_11_live_capture_uses_one_compatible_clock_projection_and_only_
         None,
         &CollectionBudget::default(),
         reader::Mode::Live,
-        crate::fixture_owner().grammar(),
+        inspection::owner().grammar(),
     )
     .await
     .unwrap();
@@ -188,7 +190,7 @@ async fn postgres_11_live_capture_uses_one_compatible_clock_projection_and_only_
         panic!("VACUUM retains its maintenance family")
     };
     assert!(snapshot.context.has_qualified_local_owner());
-    assert_eq!(snapshot.source, vacuum::SOURCE);
+    assert_eq!(snapshot.source, reader::VACUUM);
     let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
         culprit_core::facts::PostgresFact::MaintenanceProgress(point),
     )) = &snapshot.observations[0].body
@@ -197,7 +199,7 @@ async fn postgres_11_live_capture_uses_one_compatible_clock_projection_and_only_
     };
     assert_eq!(phase_fraction(point), Some(0.2));
     assert_eq!(snapshot.result.membership, FocusedRequestMembership::Observed);
-    assert_eq!(snapshot.coverage.state, culprit_core::SourceState::Partial);
+    assert_eq!(snapshot.coverage.state, culprit_model::SourceState::Partial);
     assert!(snapshot.is_valid());
     let progress = project("42", captured);
     assert_eq!(progress.phase.as_deref(), Some("VACUUM: scanning heap"));

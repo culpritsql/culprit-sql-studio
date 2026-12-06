@@ -1,7 +1,9 @@
 use super::*;
-use culprit_core::telemetry::{
-    MeasurementValue, RuntimeMetricKey, RuntimeMetricUnit, StatementCounter, StatementQueryMetrics,
+use culprit_model::{
+    native_counters::MeasurementValue,
+    runtime_measurement::{RuntimeMetricKey, RuntimeMetricUnit},
 };
+use culprit_protocol::{StatementCounter, StatementQueryMetrics};
 
 const SINCE: &str = "2026-01-01T10:00:00Z";
 const STARTED: &str = "2026-01-01T00:00:00Z";

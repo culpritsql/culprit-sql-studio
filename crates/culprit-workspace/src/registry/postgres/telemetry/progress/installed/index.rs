@@ -1,6 +1,8 @@
 use super::*;
-use crate::progress::{capture_from, test_support::*};
+use super::{capture_from, test_support::*};
 use culprit_core::telemetry::{FocusedRequestBinding, PostgresIndexWaitPhase};
+use culprit_pgwire::rows::Row;
+use reader::decode_index as decode;
 
 fn waiting(command: &str, phase: &str, pid: Option<&str>, changes: &[(&str, Option<&str>)]) -> Row {
     let mut fields = vec![
@@ -79,7 +81,7 @@ async fn wait_explanation_uses_the_unchanged_generation_guarded_read_and_no_extr
         9,
         "42",
         Some(&original_focus()),
-        &crate::progress::bounded_budget(&CollectionBudget::default()),
+        &bounded_budget(&CollectionBudget::default()),
     )
     .await
     .unwrap();

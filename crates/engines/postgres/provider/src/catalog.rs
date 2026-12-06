@@ -75,7 +75,7 @@ pub async fn foreign_keys(client: &mut impl QueryRead) -> Result<Vec<ForeignKey>
         .collect()
 }
 
-pub(crate) async fn settings(
+pub async fn settings(
     client: &mut impl QueryRead,
     host: &str,
     port: u16,

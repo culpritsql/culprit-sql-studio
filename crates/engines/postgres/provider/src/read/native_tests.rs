@@ -1,18 +1,15 @@
 //! Read safety on the existing owned loopback PostgreSQL fixture, never on a user-supplied database.
 use super::*;
 use crate::connect::Connector;
-use culprit_core::engine_ids;
-use culprit_core::{
-    ConnectionSpec,
-    telemetry::{CollectionBudget, CollectionStop, SourceShutdown},
-};
+
+use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown, connection::ConnectionSpec};
 use std::time::Duration;
 
 fn spec() -> ConnectionSpec {
     let database = std::env::var("CULPRIT_PREVIEW_PG_DATABASE").expect("owned provider fixture database");
     assert!(matches!(database.as_str(), "culprit_smoke" | "culprit_timescale"));
     ConnectionSpec {
-        engine: Some(engine_ids::POSTGRES),
+        engine: Some(culprit_postgres_portable::ID),
         host: "127.0.0.1".into(),
         port: Some(std::env::var("CULPRIT_PREVIEW_PG_PORT").unwrap().parse().unwrap()),
         database: Some(database),
@@ -25,7 +22,7 @@ fn spec() -> ConnectionSpec {
 fn connector() -> Connector {
     let roster = crate::native_roster();
     {
-        let owner = roster.require(&engine_ids::POSTGRES).unwrap();
+        let owner = roster.require(&culprit_postgres_portable::ID).unwrap();
         crate::wire::connector(&spec(), owner)
     }
     .unwrap()
@@ -38,12 +35,12 @@ fn session(budget: CollectionBudget) -> ReadSession {
 #[ignore = "requires the owned loopback PostgreSQL provider fixture"]
 async fn interactive_transport_loss_cannot_claim_quiet_shutdown() {
     let roster = crate::native_roster();
-    use culprit_core::{ConnectionEndpoint, ConnectionTransport};
+    use culprit_protocol::connection::{ConnectionEndpoint, ConnectionTransport};
     use std::sync::Arc;
     struct Route(std::net::SocketAddr);
     #[async_trait::async_trait]
     impl ConnectionTransport for Route {
-        async fn endpoint(&self, _: &str, _: u16) -> culprit_core::Result<ConnectionEndpoint> {
+        async fn endpoint(&self, _: &str, _: u16) -> culprit_model::Result<ConnectionEndpoint> {
             Ok(ConnectionEndpoint::new(self.0))
         }
     }
@@ -61,7 +58,7 @@ async fn interactive_transport_loss_cannot_claim_quiet_shutdown() {
         }
     });
     let routed = {
-        let owner = roster.require(&engine_ids::POSTGRES).unwrap();
+        let owner = roster.require(&culprit_postgres_portable::ID).unwrap();
         crate::wire::connector(&spec, owner)
     }
     .unwrap();
@@ -113,11 +110,11 @@ async fn scan_rows_are_bounded_and_drained_before_the_next_source_runs() {
     let client = connector().connect_unsettled_for_test(crate::connect::COLLECTOR).await.unwrap();
     for (sql, reason) in [
         (
-            format!("SELECT i FROM pg_catalog.generate_series(1,{}) i", culprit_core::limits::MAX_RESULT_ROWS + 1),
+            format!("SELECT i FROM pg_catalog.generate_series(1,{}) i", culprit_model::limits::MAX_RESULT_ROWS + 1),
             CollectionStop::RowLimit,
         ),
         (
-            format!("SELECT repeat('x',{}) AS oversized", culprit_core::limits::MAX_RESULT_BYTES + 1),
+            format!("SELECT repeat('x',{}) AS oversized", culprit_model::limits::MAX_RESULT_BYTES + 1),
             CollectionStop::ByteLimit,
         ),
     ] {
@@ -209,7 +206,7 @@ async fn native_disconnect_without_ready_poisoning_blocks_the_next_source_withou
     let (mut reader, result) = read.await.unwrap();
     assert_eq!(CollectionStop::from_error(&result.err().unwrap()), CollectionStop::CancellationUnconfirmed);
     assert_eq!(reader.close().await, SourceShutdown::Unconfirmed);
-    let default_spec = culprit_core::ConnectionSpec::default();
+    let default_spec = culprit_protocol::connection::ConnectionSpec::default();
     let provider = crate::PostgresProvider {
         freshness: Default::default(),
         executor: crate::SqlExecutor::with_connector(&default_spec, connection.clone()),

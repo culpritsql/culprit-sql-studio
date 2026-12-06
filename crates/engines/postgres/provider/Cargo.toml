@@ -15,7 +15,6 @@ doctest = false
 native-test-support = ["culprit-pgwire-host/native-test-support"]
 
 [dependencies]
-culprit-admission.workspace = true
 culprit-model = { path = "../../../culprit-model", default-features = false }
 culprit-postgres-knowledge = { path = "../knowledge" }
 culprit-postgres-portable = { path = "../portable", default-features = false, features = ["native-profile", "plan-codecs"] }
@@ -32,8 +31,4 @@ tokio-postgres.workspace = true
 
 [dev-dependencies]
 culprit-plans.workspace = true
-culprit-core = { workspace = true, features = ["test-support"] }
 culprit-pgwire-host = { workspace = true, features = ["native-test-support"] }
-culprit-evidence = { workspace = true, features = ["test-support"] }
-culprit-collector-host = { workspace = true, features = ["test-support"] }
-tempfile.workspace = true
