@@ -34,41 +34,25 @@ mod tests;
 pub(crate) mod untrusted_constraint;
 
 pub(crate) use crate::analysis::checks::mssql::hot_rows::HotRowsCheck;
-pub use crate::analysis::checks::mssql::hot_rows::hot_rows_info;
 pub(crate) use crate::analysis::checks::mssql::last_page_insert::LastPageInsertCheck;
-pub use crate::analysis::checks::mssql::last_page_insert::last_page_insert_info;
 pub(crate) use crate::analysis::checks::mssql::lock_escalations::LockEscalationsCheck;
-pub use crate::analysis::checks::mssql::lock_escalations::lock_escalations_info;
 pub(crate) use crate::analysis::checks::mysql::missing_histogram::MissingHistogramCheck;
-pub use crate::analysis::checks::mysql::missing_histogram::missing_histogram_info;
 pub(crate) use crate::analysis::checks::postgres::hot_updates::HotUpdatesCheck;
-pub use crate::analysis::checks::postgres::hot_updates::hot_updates_info;
 pub(crate) use crate::analysis::checks::postgres::jit_overhead::JitOverheadCheck;
-pub use crate::analysis::checks::postgres::jit_overhead::jit_overhead_info;
+pub use crate::analysis::checks::postgres::table_bloat::DEAD_EXPLAINS_BLOAT;
 pub(crate) use crate::analysis::checks::postgres::table_bloat::TableBloatCheck;
-pub use crate::analysis::checks::postgres::table_bloat::{DEAD_EXPLAINS_BLOAT, table_bloat_info};
 pub(crate) use big_result::BigResultCheck;
-pub use big_result::big_result_info;
 pub(crate) use connection_churn::ConnectionChurnCheck;
-pub use connection_churn::connection_churn_info;
 pub(crate) use failing_query::FailingQueryCheck;
-pub use failing_query::failing_query_info;
-pub use large_rows::large_rows_info;
 #[cfg(test)]
 pub(crate) use large_rows::restate_large_rows;
 pub(crate) use large_rows::{LargeRowsCheck, restate_large_rows_in};
-pub use lock_time::lock_time_info;
 pub(crate) use lock_time::{LockTimeCheck, lock_time_counts_the_run_in};
 pub(crate) use log_volume::LogVolumeCheck;
-pub use log_volume::log_volume_info;
-pub use planning_time::planning_time_info;
 pub(crate) use planning_time::{PlanningTimeCheck, comparable_planning_time};
 pub(crate) use replica_lag::ReplicaLagCheck;
-pub use replica_lag::replica_lag_info;
 pub(crate) use slow_storage::SlowStorageCheck;
-pub use slow_storage::slow_storage_info;
 pub(crate) use untrusted_constraint::UntrustedConstraintCheck;
-pub use untrusted_constraint::untrusted_constraint_info;
 
 /// The checks this area registers (`crate::all()` runs every area's), in the order their findings tie.
 pub(crate) use culprit_check_kit::workload_finding::share_words;

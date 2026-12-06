@@ -8,7 +8,6 @@ mod participants;
 pub use mssql::ReportActivityEvidence;
 mod originals;
 mod tasks;
-use originals::scope;
 pub use originals::{
     ClickHouseOriginalCondition, DiagnosticInputIneligibility, DiagnosticInputQualification,
     DiagnosticOriginalCondition, DiagnosticPopulation, DiagnosticSourceKind, MysqlPurgedGtids, OriginalIncidentDetail,

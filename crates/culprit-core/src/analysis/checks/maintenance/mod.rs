@@ -16,16 +16,12 @@ pub(crate) mod stale_stats;
 mod words;
 
 pub(crate) use crate::analysis::checks::mssql::heap_table::HeapTableCheck;
-pub use crate::analysis::checks::mssql::heap_table::heap_table_info;
 pub(crate) use crate::analysis::checks::postgres::dead_rows::DeadRowsCheck;
 #[cfg(test)]
 pub(crate) use crate::analysis::checks::postgres::dead_rows::dead_rows;
-pub use crate::analysis::checks::postgres::dead_rows::dead_rows_info;
 pub(crate) use crate::analysis::checks::postgres::xid_age::XidAgeCheck;
-pub use crate::analysis::checks::postgres::xid_age::xid_age_info;
 #[cfg(test)]
 pub(crate) use stale_stats::stale_stats;
-pub use stale_stats::stale_stats_info;
 pub(crate) use stale_stats::{CHANGES_SINCE_UPDATE, StaleStatsCheck};
 
 /// The checks this area registers (`crate::all()` runs every area's), in the order their findings tie.

@@ -8,7 +8,7 @@ pub use culprit_model::sql::lexer::{
 pub(crate) use culprit_model::sql::lexer::{
     Token, lex_with_spans, literal_fragments_for_grammar, literal_free_readings_for_grammar, readings_for_grammar,
 };
-pub use culprit_model::sql::{balanced_parens, block_comment_end, split_top_level_and, strip_outer_parens};
+pub use culprit_model::sql::{balanced_parens, block_comment_end, split_top_level_and};
 
 #[cfg(test)]
 pub(crate) use culprit_model::sql::lexer::lex_for_grammar;

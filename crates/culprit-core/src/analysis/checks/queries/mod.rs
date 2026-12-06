@@ -32,30 +32,20 @@ pub(crate) mod unstable_query;
 mod words;
 
 pub(crate) use crate::analysis::checks::mssql::plan_regression::PlanRegressionCheck;
-pub use crate::analysis::checks::mssql::plan_regression::plan_regression_info;
 pub(crate) use crate::analysis::checks::postgres::parallel_worker_shortfall::ParallelWorkerShortfallCheck;
-pub use crate::analysis::checks::postgres::parallel_worker_shortfall::parallel_worker_shortfall_info;
 pub(crate) use chatty_query::ChattyQueryCheck;
-pub use chatty_query::chatty_query_info;
 #[cfg(test)]
 pub(crate) use heavy_query::heavy_query;
-pub use heavy_query::heavy_query_info;
 pub(crate) use heavy_query::{
     HeavyQueryCheck, IdleKind, StatementKind, idle_kind_in, kind_of_with_plan, late_filter_rewrite_in, slow_log_only,
     title_with_cost,
 };
 pub(crate) use parameter_sensitive::ParameterSensitiveCheck;
-pub use parameter_sensitive::parameter_sensitive_info;
-pub use plan_insights::plan_insights_info;
 pub(crate) use plan_insights::{MIN_SHARE, PlanInsightsCheck, automatic_index_finding_id, plan_insights_for_queries};
 pub(crate) use plan_warnings::PlanWarningsCheck;
-pub use plan_warnings::plan_warnings_info;
-pub use regression::{Regression, regression_info};
 pub(crate) use regression::{RegressionCheck, RegressionDiagnosis, regression_timeline_in, short_when, when_phrase};
 pub(crate) use temp_spill::TempSpillCheck;
-pub use temp_spill::temp_spill_info;
 pub(crate) use unstable_query::UnstableQueryCheck;
-pub use unstable_query::unstable_query_info;
 
 /// The checks this area registers (`crate::all()` runs every area's), in the order their findings tie.
 pub(crate) const CHECKS: &[super::BuiltinCheck] = &[

@@ -182,7 +182,7 @@ pub use pool_current::{
     MSSQL_POOL_OPERATIONAL_SOURCES, MssqlPoolCurrentAuthority, MssqlPoolCurrentPoint, MssqlPoolNativeAuthority,
     MssqlPoolNativeLimitation, MssqlPoolNativeMember, MssqlPoolNativeScope, MssqlPoolOperationalRead,
     MssqlPoolScopeQualification, mssql_pool_current_authority, mssql_pool_operational_candidate,
-    operational_qualification, settings,
+    operational_qualification,
 };
 pub(crate) use pool_current::{pool_accepts_operational, pool_authority_matches_snapshot};
 pub use relational_input_proof::{

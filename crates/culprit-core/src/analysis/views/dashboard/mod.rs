@@ -38,7 +38,6 @@ use indexes::*;
 use plans::*;
 use right_now::not_read;
 pub use right_now::now;
-#[cfg(test)]
 pub(crate) use signal_tiles::worst_finding;
 use signal_tiles::{collector_note, connections, failures, replication, statistics, storage};
 use top_queries::*;
