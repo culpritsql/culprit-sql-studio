@@ -217,25 +217,8 @@ fn an_attached_plan_is_opened_under_its_own_admitted_owner() {
     )
     .unwrap();
     draft.workload.as_mut().unwrap().queries[0].plan = Some(plan.clone());
-    let acquire = || {
-        let checked = draft.checked_pair().unwrap();
-        let mut fields = checked.base().fields().clone();
-        fields.workload = None;
-        let base = SnapshotBase::assemble(fields, Default::default()).unwrap();
-        let input = culprit_postgres_knowledge::scan::PostgresAcquisition::new(
-            base,
-            Default::default(),
-            None,
-            Default::default(),
-        )
-        .unwrap();
-        SnapshotAcquisition::from_postgres(
-            input,
-            PostgresScanBindings { workload: draft.workload.clone(), pressure: None, posture: None, jobs: None },
-            &crate::SnapshotOptions::default(),
-        )
-        .unwrap()
-    };
+    // A checked host acquisition can attach a plan from an independently installed parser.
+    let acquire = || SnapshotAcquisition::from_snapshot(draft.clone()).unwrap();
     let excluding = culprit_portable_roster::builtin_subset(&[engine_ids::POSTGRES]).unwrap();
     let accepting = culprit_portable_roster::builtin_subset(&[engine_ids::POSTGRES, engine_ids::MSSQL]).unwrap();
     let error = acquire().compose(excluding.require(&engine_ids::POSTGRES).unwrap(), &excluding).unwrap_err();

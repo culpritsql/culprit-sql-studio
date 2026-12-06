@@ -1,12 +1,12 @@
 //! Bind PostgreSQL scan originals to the shared catalog and plan slots.
 use culprit_model::SnapshotBase;
-use culprit_postgres_knowledge::scan::{PostgresAcquisition, PostgresScanParts, ScanOperations};
+use culprit_postgres_knowledge::scan::{PostgresAcquisition, PostgresScanParts, PostgresWorkload, ScanOperations};
 
 use super::{Acquisition, SnapshotAcquisition, require_source_ownership};
 use crate::model::{scan_request::RecordedScanRequest, snapshot_pair::workload_rows};
 use crate::{
     FileScope, MeasurementScope, Observation, ObservationBody, PostureSnapshot, Result, Snapshot, SnapshotNative,
-    SnapshotOptions, TableNative, Workload, engine_ids,
+    SnapshotOptions, TableNative, engine_ids,
     facts::{EngineFact, PostgresFact},
     operations::IndexUsageScope,
     source_id,
@@ -16,7 +16,7 @@ use crate::{
 
 /// The plan, generic counter and retained-receipt values composed by Core.
 pub struct PostgresScanBindings {
-    pub workload: Option<Workload>,
+    pub workload: Option<PostgresWorkload>,
     pub pressure: Option<PressureNative>,
     pub posture: Option<Box<PostureSnapshot>>,
     pub jobs: Option<TimescaleJobsSnapshot>,
@@ -51,10 +51,34 @@ impl PostgresPending {
         let mut fields = base.into_fields();
         let PostgresScanBindings { workload, pressure, posture, jobs } = bindings;
         let mut native = SnapshotNative::empty(engine_ids::POSTGRES);
-        let (workload, workload_native) = workload_rows::split(workload)?;
-        fields.workload = workload;
+        fields.workload = workload
+            .map(|workload| {
+                workload.try_map_queries(|position, query| {
+                    query.try_map_evidence(|id, plan_id, row| {
+                        let bound = workload_rows::split_plans(
+                            row.plan,
+                            row.plan_history,
+                            crate::facts::postgres::bind_plan,
+                            position,
+                            id,
+                            plan_id,
+                        )?;
+                        if let Some(attachments) = bound.attachments.into_evidence() {
+                            native.workload.queries.insert(position, attachments);
+                        }
+                        Ok(culprit_model::workload::QueryEvidence {
+                            plan: bound.direct,
+                            plan_history: bound.history,
+                            costs: row.costs,
+                            plans: row.plans,
+                            waits: row.waits,
+                            temporary_work: row.temporary_work,
+                        })
+                    })
+                })
+            })
+            .transpose()?;
         fields.scan_request = scan_request;
-        native.workload = workload_native;
         native.pressure = pressure;
         for (position, table) in fields.tables.iter().enumerate() {
             if let Some(hypertable) = hypertables.remove(&(table.schema.clone(), table.name.clone())) {

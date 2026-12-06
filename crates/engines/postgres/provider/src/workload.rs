@@ -5,18 +5,25 @@ use crate::{
     read::{query, query_one},
     rows::iso,
 };
-use culprit_core::i18n::{Message, MessageValue};
-use culprit_core::telemetry::{
-    CollectionStop, MeasurementValue, RuntimeMetric, RuntimeMetricKey, RuntimeMetricUnit, StatementCounter,
+use culprit_model::{
+    Error, ErrorCode, Result, WorkloadKind,
+    catalog::Setting,
+    i18n::{Message, MessageValue},
+    native_counters::MeasurementValue,
+    plan::PlanKind,
+    runtime_measurement::{RuntimeMetric, RuntimeMetricKey, RuntimeMetricUnit},
+    snapshot_options::SnapshotOptions,
+    t,
+    waits::{WaitClass, WaitStat},
+    workload::QueryFamily,
 };
-use culprit_core::{PlanKind, QueryFamily, QueryStat, Result, Setting, SnapshotOptions, WaitStat, Workload, t};
-use culprit_protocol::StatementQueryMetrics;
-
+use culprit_postgres_knowledge::scan::{PostgresStatement as QueryStat, PostgresWorkload as Workload};
+use culprit_protocol::{CollectionStop, StatementCounter, StatementQueryMetrics};
 pub(crate) struct CollectedWorkload {
     pub(crate) workload: Workload,
     pub(crate) plan_note: Option<Message>,
     /// Why no statement was planned, when the login may not plan here (`crate::trust`).
-    pub(crate) plans_withheld: Option<culprit_core::Error>,
+    pub(crate) plans_withheld: Option<Error>,
     pub(crate) families: Vec<QueryFamily>,
     /// pg_stat_statements' own counters (entries evicted since reset), surfaced as status settings.
     pub(crate) status: Vec<Setting>,
@@ -76,7 +83,7 @@ fn query_stat(row: &crate::rows::Row) -> Result<QueryStat> {
     if let Some(ms) = row.number("io_ms").filter(|ms| *ms > 0.0) {
         query.waits.push(WaitStat {
             mechanism: None,
-            category: "IO".into(),
+            category: Some(WaitClass::Io),
             wait_type: Some(t!("provider.postgres.wait.data_files")),
             wait_ms: Some(ms),
             tasks: None,
@@ -96,7 +103,7 @@ pub(crate) async fn collect_workload(
     let base = statements_base(relation, probe.version_num, *parallel_workers);
     match collect_with_base(client, probe, options, &base, info.as_deref()).await {
         // An extension left on its pre-13 column names after pg_upgrade.
-        Err(e) if e.code == culprit_core::ErrorCode::InvalidInput && probe.version_num >= 130_000 => {
+        Err(e) if e.code == ErrorCode::InvalidInput && probe.version_num >= 130_000 => {
             collect_with_base(client, probe, options, &statements_base_legacy(relation), info.as_deref()).await
         }
         other => other,
@@ -171,7 +178,7 @@ async fn collect_with_base(
             counter_set: None,
             history_inputs: Vec::new(),
             source: "pg_stat_statements".into(),
-            kind: Some(culprit_core::WorkloadKind::StatementStats),
+            kind: Some(WorkloadKind::StatementStats),
             windowed: false,
             window_start,
             window_end,
@@ -298,11 +305,11 @@ async fn attach_plans(
                     .and_then(|r| r.text("track"))
                     .unwrap_or_default();
             if track.eq_ignore_ascii_case("all") {
-                return Err(culprit_core::Error::new(
-                    culprit_core::ErrorCode::PermissionDenied,
-                    culprit_core::message!("provider.postgres.plans.track_all"),
+                return Err(Error::new(
+                    ErrorCode::PermissionDenied,
+                    culprit_model::message!("provider.postgres.plans.track_all"),
                 )
-                .with_hint(culprit_core::message!("provider.postgres.plans.track_all_hint")));
+                .with_hint(culprit_model::message!("provider.postgres.plans.track_all_hint")));
             }
         }
     }
@@ -339,7 +346,6 @@ async fn attach_plans(
             {
                 continue;
             }
-            let Ok(plan) = culprit_core::facts::postgres::bind_plan(plan) else { continue };
             queries[index].plan = Some(plan);
             planned += 1;
         }
@@ -351,7 +357,7 @@ async fn attach_plans(
 fn plan_notes(planned: u32, attempted: u32, others: u32) -> Option<Message> {
     let mut notes = Vec::new();
     if planned < attempted {
-        notes.push(culprit_core::message!(
+        notes.push(culprit_model::message!(
             "provider.postgres.plans.some_failed",
             planned = MessageValue::Digits(planned.to_string()),
             n = attempted,
@@ -359,7 +365,7 @@ fn plan_notes(planned: u32, attempted: u32, others: u32) -> Option<Message> {
         ));
     }
     if others > 0 {
-        notes.push(culprit_core::message!(
+        notes.push(culprit_model::message!(
             "provider.postgres.plans.others_unplanned",
             n = others,
             count = MessageValue::Digits(others.to_string())
@@ -370,13 +376,13 @@ fn plan_notes(planned: u32, attempted: u32, others: u32) -> Option<Message> {
 
 async fn generic_plan_json(client: &mut impl QueryRead, statement: &str, probe: &Probe) -> Option<String> {
     // Statement text was written by whoever ran it; it must lex as exactly one statement before it reaches EXPLAIN.
-    let statement = culprit_core::sql::single_statement_for_grammar(statement, probe.owner.grammar()).ok()?;
+    let statement = culprit_model::sql::single_statement_for_grammar(statement, probe.owner.grammar()).ok()?;
     let (version_num, elevated) = (probe.version_num, probe.elevated);
     match crate::generic::plan_json(client, statement, version_num, elevated, &crate::wire::POLICY.plan).await {
         Ok(json) => Some(json),
         Err(_) => {
             let rewritten = cast_typed_placeholders(statement)?;
-            let rewritten = culprit_core::sql::single_statement_for_grammar(&rewritten, probe.owner.grammar()).ok()?;
+            let rewritten = culprit_model::sql::single_statement_for_grammar(&rewritten, probe.owner.grammar()).ok()?;
             crate::generic::plan_json(client, rewritten, version_num, elevated, &crate::wire::POLICY.plan).await.ok()
         }
     }

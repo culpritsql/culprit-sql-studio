@@ -88,14 +88,14 @@ fn native_and_scan_projection_share_exact_temporary_counts_units_and_timers() {
     assert_eq!(native.scope, MeasurementScope::Database);
     assert_eq!(native.reset, ResetMarker::At("2020-01-01T12:00:00.000000000Z".into()));
     let expected = temporary_work(&row()).unwrap().unwrap();
-    assert_eq!(statement_temporary_work(&native, "pg_stat_statements").unwrap(), vec![expected.clone()]);
+    assert_eq!(native.temporary_work("pg_stat_statements").unwrap(), vec![expected.clone()]);
     assert_eq!(
         expected,
         StatementTemporaryWork::BlockIo {
             source: "pg_stat_statements".into(),
             bytes_per_block: Some(16384),
-            read_blocks: Some("9007199254740993".into()),
-            written_blocks: Some("9223372036854775807".into()),
+            read_blocks: Some(culprit_model::Counter::new(9007199254740993)),
+            written_blocks: Some(culprit_model::Counter::new(9223372036854775807)),
             read_time_ms: Some(0.0),
             write_time_ms: Some(12.75),
         }
@@ -124,7 +124,7 @@ fn missing_block_size_remains_unknown_instead_of_using_a_default_page_size() {
     // sum(bigint) is numeric: a scan can retain a role-aggregate above one native bigint's maximum exactly.
     let aggregate = temporary_work(&fields(&[("temp_blks_written", Some("18446744073709551615"))])).unwrap();
     assert!(
-        matches!(aggregate, Some(StatementTemporaryWork::BlockIo { written_blocks: Some(value), .. }) if value == "18446744073709551615")
+        matches!(aggregate, Some(StatementTemporaryWork::BlockIo { written_blocks: Some(value), .. }) if value.get() == u64::MAX)
     );
 }
 
@@ -142,7 +142,7 @@ fn native_zero_timers_stay_distinct_from_missing_or_unavailable_timing() {
         StatementTemporaryWork::BlockIo {
             source: "pg_stat_statements".into(),
             bytes_per_block: None,
-            read_blocks: Some("0".into()),
+            read_blocks: Some(culprit_model::Counter::new(0)),
             written_blocks: None,
             read_time_ms: Some(0.0),
             write_time_ms: None,
