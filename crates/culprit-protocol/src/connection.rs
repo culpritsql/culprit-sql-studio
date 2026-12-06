@@ -193,23 +193,57 @@ pub fn effective_raw_mode<'a>(
     spec: &ConnectionSpec,
     requested: Option<&'a ConnectionSecurityMode>,
 ) -> Option<&'a ConnectionSecurityMode> {
-    requested.filter(|mode| !requires_verified_tls(spec) || mode.verifies_identity).or_else(|| {
+    requested.or_else(|| {
         let (default, _) = route_default(security, spec);
         security.raw_mode(default)
     })
 }
 
 /// Resolve declared raw modes before applying an authentication or route default.
+///
+/// Token-based authentication defaults to full verification when no mode is configured,
+/// and refuses any explicit mode that does not verify the server's identity rather than
+/// silently upgrading it.
 pub fn resolve_raw_mode<'a>(
     descriptor: &'a ConnectionSecuritySpec,
     spec: &ConnectionSpec,
 ) -> Result<&'a ConnectionSecurityMode> {
     let mut selected = None;
+    let requires_verified = requires_verified_tls(spec);
     for (option, value) in descriptor.raw_mode_options(&spec.options) {
         let mode = descriptor.raw_mode(value).ok_or_else(|| unknown_raw_mode(descriptor, option))?;
+        if requires_verified && !mode.verifies_identity {
+            return Err(Error::invalid(culprit_model::t!("core.connection_security.verified_required")));
+        }
         selected.get_or_insert(mode);
     }
-    effective_raw_mode(descriptor, spec, selected).ok_or_else(|| unknown_raw_mode(descriptor, &descriptor.mode_option))
+    let resolved = effective_raw_mode(descriptor, spec, selected)
+        .ok_or_else(|| unknown_raw_mode(descriptor, &descriptor.mode_option))?;
+    if requires_verified && !resolved.verifies_identity {
+        return Err(Error::invalid(culprit_model::t!("core.connection_security.verified_required")));
+    }
+    Ok(resolved)
+}
+
+/// Resolve a single non-empty CA option across declared aliases, rejecting conflicting values.
+pub fn resolve_ca_option<'a>(
+    security: &ConnectionSecuritySpec,
+    spec: &'a ConnectionSpec,
+) -> Result<Option<(&'a str, &'a str)>> {
+    let mut selected: Option<(&'a str, &'a str)> = None;
+    for (key, value) in security.raw_ca_options(&spec.options) {
+        if let Some((_, existing)) = selected {
+            let same = existing == value || (security.is_system_ca(existing) && security.is_system_ca(value));
+            if !same {
+                return Err(Error::invalid(culprit_model::t!(
+                    "core.connection_security.unsupported_certificate_options"
+                )));
+            }
+        } else {
+            selected = Some((key, value));
+        }
+    }
+    Ok(selected)
 }
 
 fn unknown_raw_mode(descriptor: &ConnectionSecuritySpec, option: &str) -> Error {

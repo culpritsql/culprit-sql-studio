@@ -85,13 +85,13 @@ impl Probe {
         format!("{} {short}", self.flavor.name())
     }
 
-    pub fn grant_target(&self) -> String {
+    pub fn grant_target(&self) -> Result<String> {
         match self.user.rsplit_once('@') {
-            Some((user, host)) => format!(
+            Some((user, host)) => Ok(format!(
                 "{}@{}",
-                culprit_mysql_portable::quote_string_literal(user),
-                culprit_mysql_portable::quote_string_literal(host),
-            ),
+                culprit_mysql_portable::quote_string_literal(user)?,
+                culprit_mysql_portable::quote_string_literal(host)?,
+            )),
             None => culprit_mysql_portable::quote_string_literal(&self.user),
         }
     }
@@ -458,12 +458,17 @@ mod tests {
     fn grant_target_escapes_backslashes_and_quotes_in_user_and_host() {
         let mut probe = fixture(Flavor::Mysql, true);
         probe.user = r"app\@host\".into();
-        assert_eq!(probe.grant_target(), r"'app\\'@'host\\'");
+        assert_eq!(probe.grant_target().unwrap(), r"'app\\'@'host\\'");
 
         probe.user = r"o'brien\@10.0.0.1\".into();
-        assert_eq!(probe.grant_target(), r"'o''brien\\'@'10.0.0.1\\'");
+        assert_eq!(probe.grant_target().unwrap(), r"'o''brien\\'@'10.0.0.1\\'");
 
         probe.user = r"service\".into();
-        assert_eq!(probe.grant_target(), r"'service\\'");
+        assert_eq!(probe.grant_target().unwrap(), r"'service\\'");
+
+        for bad in ["app\0@host", "app@host\x1a", "service\0", "service\x1a"] {
+            probe.user = bad.into();
+            assert_eq!(probe.grant_target().unwrap_err().code, culprit_model::ErrorCode::InvalidInput, "{bad:?}");
+        }
     }
 }
