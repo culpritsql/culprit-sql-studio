@@ -12,6 +12,11 @@ pub use input::{
 pub use plan::{MssqlPlan, is_empty, statement_types};
 pub use statement::{native_statement_from_prefix, statement_from_prefix};
 
+pub struct DefinitionRead<D> {
+    pub definition: D,
+    pub evidence: Option<OriginalStatementEvidence>,
+}
+
 pub struct RetainedActualPlan {
     pub plan: MssqlPlan,
     pub provenance: crate::plan_cache::retained::RetainedPlanProvenance,

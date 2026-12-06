@@ -89,8 +89,15 @@ impl SnapshotRecipe for RetainedPlans {
             return Err(CollectionStop::SourceChanged.error());
         }
         let admitted = layout.bindings.contains(&context);
-        let mut definition =
-            retained_definitions::decode_in(row, &layout.native, admitted.then_some(source), layout.engine)?;
+        let mut definition = culprit_core::facts::mssql::bind_retained_definition(
+            retained_definitions::original(
+                row,
+                &layout.native,
+                admitted.then(|| culprit_core::facts::mssql::cache_input_origin(source)).flatten(),
+                layout.engine,
+            )?,
+            admitted.then_some(source),
+        )?;
         if !admitted {
             definition.batch_plan.payload = DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected };
             definition.module_parameters = None;

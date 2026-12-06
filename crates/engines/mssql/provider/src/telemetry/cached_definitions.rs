@@ -37,8 +37,15 @@ impl SnapshotRecipe for CachedDefinitions {
     }
     fn decode(&self, row: &Rec, layout: &Self::Layout, source: &CollectionDescription) -> Result<TelemetryRecord> {
         let admitted = layout.bindings.contains(&crate::cached_statements::context_in(row, layout.engine.grammar())?);
-        let mut definition =
-            cached_definitions::decode_in(row, &layout.limits, admitted.then_some(source), layout.engine)?;
+        let mut definition = culprit_core::facts::mssql::bind_cached_definition(
+            cached_definitions::original(
+                row,
+                &layout.limits,
+                admitted.then(|| culprit_core::facts::mssql::cache_input_origin(source)).flatten(),
+                layout.engine,
+            )?,
+            admitted.then_some(source),
+        )?;
         if !admitted {
             definition.estimated_plan.payload =
                 DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected };

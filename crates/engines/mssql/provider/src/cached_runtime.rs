@@ -4,7 +4,10 @@ use crate::{
     read::{integer, invalid_data, optional_text},
     value::Rec,
 };
-use culprit_core::{Result, telemetry::*};
+use culprit_model::{Result, time::canonical_time};
+use culprit_mssql_knowledge::plan_cache::runtime::{
+    CachedCounterDistribution, CachedRuntimeMetric, CachedStatementRuntime,
+};
 use std::collections::BTreeMap;
 
 mod layout;
