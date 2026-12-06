@@ -223,31 +223,31 @@ fn agent_handler(empty_inventory: bool) -> scripted::ScanHandler {
         if let Some(reply) = route_probe(sql, 3, "shop") {
             return reply;
         }
-        if sql.contains("SERVERPROPERTY('ServerName')") {
+        if sql.contains("SERVERPROPERTY('ServerName')") && sql.contains("SERVERPROPERTY('ProcessID')") {
             return (Ok(vec![instance_metadata()]), None);
         }
-        if sql.contains("sqlserver_start_time_ms_ticks") {
+        if sql.contains("FROM sys.dm_os_sys_info") && sql.contains("sqlserver_start_time_ms_ticks") {
             return (Ok(vec![instance_epoch(100)]), None);
         }
-        if sql.contains("system_low_memory_signal_state") {
+        if sql.contains("FROM sys.dm_os_sys_memory") && sql.contains("system_low_memory_signal_state") {
             return (Ok(vec![instance_pressure()]), None);
         }
-        if sql.contains("IS_SRVROLEMEMBER(N'sysadmin')") {
+        if sql.contains("IS_SRVROLEMEMBER(N'sysadmin')") && sql.contains("msdb.dbo.sysjobs") {
             return (Ok(layout.clone()), None);
         }
-        if sql.contains("FROM msdb.dbo.syssessions") {
+        if sql.contains("FROM msdb.dbo.syssessions") && sql.contains("agent_started_without_offset") {
             return (Ok(vec![context.clone()]), None);
         }
-        if sql.contains("FROM msdb.dbo.sysjobs") {
+        if sql.contains("FROM msdb.dbo.sysjobs") && sql.contains("start_step_id") {
             return (Ok(if empty_inventory { vec![] } else { vec![job.clone()] }), None);
         }
-        if sql.contains("FROM msdb.dbo.sysjobsteps") {
+        if sql.contains("FROM msdb.dbo.sysjobsteps") && sql.contains("subsystem") {
             return (Ok(if empty_inventory { vec![] } else { vec![step.clone()] }), None);
         }
-        if sql.contains("FROM msdb.dbo.sysjobhistory") {
+        if sql.contains("FROM msdb.dbo.sysjobhistory") && sql.contains("run_duration") {
             return (Ok(if empty_inventory { vec![] } else { vec![history.clone()] }), None);
         }
-        if sql.contains("sys.server_event_sessions") {
+        if sql.contains("FROM sys.server_event_sessions") || sql.contains("FROM sys.dm_xe_sessions") {
             return (Err(ScriptError::Stopped(CollectionStop::TimedOut)), None);
         }
         (denied(), None)
@@ -277,19 +277,19 @@ async fn opt_in_spec_matches_task_space_coverage() {
         if let Some(reply) = route_probe(sql, 5, "shop") {
             return reply;
         }
-        if sql.contains("SERVERPROPERTY('ServerName')") {
+        if sql.contains("SERVERPROPERTY('ServerName')") && sql.contains("SERVERPROPERTY('ProcessID')") {
             return (Ok(vec![platform.clone()]), None);
         }
-        if sql.contains("task_space_permission") {
+        if sql.contains("FROM sys.databases sd") && sql.contains("AS task_space_permission") {
             return (Ok(vec![context.clone()]), None);
         }
-        if sql.contains("FROM sys.dm_db_task_space_usage") {
+        if sql.contains("FROM sys.dm_db_task_space_usage su") && sql.contains("user_objects_alloc_page_count") {
             return (Ok(vec![task.clone()]), None);
         }
-        if sql.contains("checked_session_id") {
+        if sql.contains("r.session_id AS checked_session_id") && sql.contains("FROM sys.dm_exec_requests") {
             return (Ok(vec![check.clone()]), None);
         }
-        if sql.contains("dm_exec_sql_text") {
+        if sql.contains("OUTER APPLY sys.dm_exec_sql_text(r.sql_handle)") {
             return (Ok(vec![details.clone()]), None);
         }
         (denied(), None)
@@ -304,16 +304,16 @@ async fn opt_in_spec_matches_shared_resources_coverage() {
         if let Some(reply) = route_probe(sql, 3, "shop") {
             return reply;
         }
-        if sql.contains("FROM sys.dm_os_memory_clerks") {
+        if sql.contains("FROM sys.dm_os_memory_clerks") && sql.contains("pages_kb") {
             return (Ok(vec![memory_clerks_row()]), None);
         }
-        if sql.contains("sys.all_columns") && sql.contains("sys.dm_os_schedulers") {
+        if sql.contains("FROM sys.all_columns") && sql.contains("OBJECT_ID(N'sys.dm_os_schedulers')") {
             return (Ok(schedulers_columns()), None);
         }
-        if sql.contains("system_low_memory_signal_state") {
+        if sql.contains("FROM sys.dm_os_sys_memory") && sql.contains("system_low_memory_signal_state") {
             return (Ok(vec![instance_pressure()]), None);
         }
-        if sql.contains("FROM sys.dm_os_schedulers") {
+        if sql.contains("FROM sys.dm_os_schedulers") && sql.contains("ORDER BY [scheduler_id]") {
             return (Ok(vec![schedulers_row()]), None);
         }
         (denied(), None)
@@ -351,13 +351,13 @@ async fn opt_in_spec_matches_memory_failures_coverage() {
         if let Some(reply) = route_probe(sql, 5, "shop") {
             return reply;
         }
-        if sql.contains("sys.dm_user_db_resource_governance") {
+        if sql.contains("FROM sys.dm_user_db_resource_governance g") && sql.contains("elastic_pool_name") {
             return (Ok(vec![pool_member()]), None);
         }
-        if sql.contains("SERVERPROPERTY('EngineEdition') AS int) AS edition") {
+        if sql.trim() == "SELECT /* culprit */ CAST(SERVERPROPERTY('EngineEdition') AS int) AS edition" {
             return (Ok(vec![NativeRow::of(&[("edition", Val::Int(5))])]), None);
         }
-        if sql.contains("sys.dm_os_out_of_memory_events") {
+        if sql.contains("FROM sys.dm_os_out_of_memory_events") && sql.contains("oom_cause") {
             return (Ok(vec![oom.clone(), oom.clone()]), None);
         }
         (denied(), None)
@@ -413,19 +413,19 @@ async fn opt_in_spec_matches_request_memory_coverage() {
         if let Some(reply) = route_probe(sql, 5, "shop") {
             return reply;
         }
-        if sql.contains("SERVERPROPERTY('ServerName')") {
+        if sql.contains("SERVERPROPERTY('ServerName')") && sql.contains("SERVERPROPERTY('ProcessID')") {
             return (Ok(vec![platform.clone()]), None);
         }
-        if sql.contains("database_created_without_offset") {
+        if sql.contains("FROM sys.databases sd") && sql.contains("database_created_without_offset") {
             return (Ok(vec![context.clone()]), None);
         }
-        if sql.contains("sys.all_columns") && sql.contains("sys.dm_exec_query_memory_grants") {
+        if sql.contains("FROM sys.all_columns") && sql.contains("OBJECT_ID(N'sys.dm_exec_query_memory_grants')") {
             return (Ok(activity_memory_columns()), None);
         }
-        if sql.contains("FROM sys.dm_exec_query_memory_grants") {
+        if sql.contains("FROM sys.dm_exec_query_memory_grants mg") && sql.contains("grant_requested_without_offset") {
             return (Ok(vec![grant_row.clone()]), None);
         }
-        if sql.contains("dm_exec_sql_text") {
+        if sql.contains("OUTER APPLY sys.dm_exec_sql_text(r.sql_handle)") {
             return (Ok(vec![details.clone()]), None);
         }
         (denied(), None)
@@ -460,13 +460,19 @@ async fn opt_in_spec_matches_page_wait_targets_coverage() {
         if let Some(reply) = route_probe(sql, 5, "shop") {
             return reply;
         }
-        if sql.contains("SERVERPROPERTY('ServerName')") {
+        if sql.contains("SERVERPROPERTY('ServerName')") && sql.contains("SERVERPROPERTY('ProcessID')") {
             return (Ok(vec![platform.clone()]), None);
         }
-        if sql.contains("page_info_available") && sql.contains("page_permission") {
+        if sql.contains("FROM sys.databases sd")
+            && sql.contains("AS page_info_available")
+            && sql.contains("AS page_permission")
+        {
             return (Ok(vec![lookup_context.clone()]), None);
         }
-        if sql.contains("PAGELATCH[_]") {
+        if sql.contains("FROM sys.dm_exec_requests r")
+            && sql.contains("PAGELATCH[_]%")
+            && sql.contains("@task_visibility AS task_visibility")
+        {
             return (Ok(vec![observation.clone()]), None);
         }
         (denied(), None)
