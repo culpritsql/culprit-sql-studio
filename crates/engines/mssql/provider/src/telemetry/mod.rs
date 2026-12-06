@@ -113,6 +113,8 @@ mod point;
 mod progress;
 mod resource_rows;
 mod resources;
+#[cfg(feature = "native-test-support")]
+pub use resources::readonly_history_fixture;
 pub use resources::{
     ManagedInstanceCapture, ManagedInstanceSelection, ResourceHistoryCapture, ResourceHistorySelection,
 };
