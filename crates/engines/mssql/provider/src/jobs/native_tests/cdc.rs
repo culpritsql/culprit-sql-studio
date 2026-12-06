@@ -315,7 +315,7 @@ impl Fixture {
                 else {
                     return Err(invalid_data());
                 };
-                assert!(point.fits_source(captured.source()?));
+                assert!(culprit_core::telemetry::cdc_point_fits_source(point, captured.source()?));
                 assert_eq!(point.reset, culprit_core::ResetMarker::Unknown);
             }
             Ok(captured)

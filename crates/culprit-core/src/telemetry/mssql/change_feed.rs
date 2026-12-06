@@ -5,10 +5,7 @@ pub use culprit_mssql::operations::change_feed::{
     MssqlChangeFeedError, MssqlChangeFeedObservation, MssqlChangeFeedScanSession,
 };
 
-pub(crate) fn change_feed_point_fits_source(
-    point: &MssqlChangeFeedObservation,
-    source: &CollectionDescription,
-) -> bool {
+pub fn change_feed_point_fits_source(point: &MssqlChangeFeedObservation, source: &CollectionDescription) -> bool {
     source.continuity == SourceContinuity::Unverified
         && source.observation.snapshot().is_some_and(|header| {
             valid_change_capture_header(MssqlChangeCaptureFamily::ChangeFeed, header)

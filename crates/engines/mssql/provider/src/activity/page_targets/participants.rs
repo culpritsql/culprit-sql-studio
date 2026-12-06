@@ -46,9 +46,9 @@ impl TaskPoint {
             return PageWaitRelation::Unqualified;
         }
         let original_source = task_waits::resource(&original.wait_type, &original.resource.native.id);
-        if original_source
-            .is_none_or(|resource| !culprit_core::telemetry::same_sql_server_page(resource, &original.resource))
-        {
+        if original_source.is_none_or(|resource| {
+            !culprit_mssql_knowledge::request_work::page_waits::same_sql_server_page(&resource, &original.resource)
+        }) {
             return PageWaitRelation::Unqualified;
         }
         match self.wait_type.as_deref() {

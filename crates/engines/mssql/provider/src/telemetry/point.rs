@@ -379,7 +379,7 @@ impl Family {
             Self::CompilationGateways => crate::compiler_gateways::read(reader, limit)
                 .await?
                 .iter()
-                .map(|sample| sample.observation().map(TelemetryRecord::Operational))
+                .map(|sample| crate::compiler_gateways::gateway_observation(sample).map(TelemetryRecord::Operational))
                 .collect::<Result<Vec<_>>>()?,
             Self::PersistentVersions => {
                 let Some(sample) = crate::version_store::persistent::read(reader).await? else {

@@ -3,7 +3,11 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::{Rec, Val},
 };
-use culprit_core::telemetry::{ObjectDefinitionFact, ObjectDefinitionRecord, SnapshotDataset};
+use culprit_core::telemetry::{
+    CaptureIdentity, CollectionDescription, ExportedRecord, ObjectDefinitionFact, ObjectDefinitionRecord,
+    SnapshotDataset, SourceContinuity, SourceObservation, StateSnapshotDescription, StateSourceCoverage,
+    TelemetryRecord,
+};
 pub(crate) fn row() -> Rec {
     Rec::of(&[
         ("database_id", Val::Int(5)), ("object_id", Val::Int(101)), ("name", Val::Text("FK_child_parent".into())),

@@ -1,8 +1,8 @@
 //! Connected-instance optional-read safety. Queues/flags are native point facts, not Azure utilization,
 //! database pressure grades, owner attribution or source-cost approval. The caller owns identity and shutdown.
 use crate::read::{NativeRead, ReadError, ReadResult};
-pub(crate) use culprit_mssql::resources::instance::pressure::InstancePressurePoint;
-use culprit_mssql::resources::instance::pressure::instance_pressure_sql;
+pub(crate) use culprit_mssql_knowledge::resources::instance::pressure::InstancePressurePoint;
+use culprit_mssql_knowledge::resources::instance::pressure::instance_pressure_sql;
 use culprit_protocol::CollectionStop;
 
 #[cfg(test)]

@@ -48,7 +48,7 @@ impl Population<'_> {
                 if instance != Some(owner.activity.database.database.as_str()) {
                     return None;
                 }
-                &PROFILE.database_field(object, name)
+                PROFILE.database_field(object, name)
             }
         }
     }

@@ -5,7 +5,7 @@ pub use culprit_mssql::operations::cdc::{
     MssqlCdcStatus,
 };
 
-pub(crate) fn cdc_point_fits_source(point: &MssqlCdcObservation, source: &CollectionDescription) -> bool {
+pub fn cdc_point_fits_source(point: &MssqlCdcObservation, source: &CollectionDescription) -> bool {
     source.continuity == SourceContinuity::Unverified
         && source.observation.snapshot().is_some_and(|header| {
             valid_change_capture_header(MssqlChangeCaptureFamily::Cdc, header)
