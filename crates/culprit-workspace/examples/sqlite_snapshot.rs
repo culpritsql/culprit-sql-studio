@@ -1,11 +1,11 @@
 //! Print a snapshot of a SQLite file as JSON, opened read-only.
 //!
-//! cargo run -p culprit-sqlite-provider --example sqlite_snapshot -- path/to/app.db
+//! cargo run -p culprit-workspace --example sqlite_snapshot -- path/to/app.db
 //!
 //! Other provider calls, for poking at a file by hand: `-- <path> probe`, `-- <path> explain <sql>`, `-- <path> run <sql>`.
 
-use culprit_core::{ConnectionSpec, ExplainMode, Provider, SnapshotOptions};
-use culprit_sqlite_provider::SqliteProvider;
+use culprit_core::{ConnectionSpec, ExplainMode, SnapshotOptions};
+use culprit_workspace::registry;
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -13,7 +13,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let path = args.next().ok_or("usage: snapshot <path> [probe | explain <sql> | run <sql>]")?;
     let spec =
         ConnectionSpec { engine: Some(culprit_core::engine_ids::SQLITE), database: Some(path), ..Default::default() };
-    let provider = SqliteProvider::new(&spec)?;
+    let provider = registry::provider(&spec)?;
     let command = args.next();
     let rest = args.collect::<Vec<_>>().join(" ");
     let json = match command.as_deref() {

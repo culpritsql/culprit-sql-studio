@@ -394,7 +394,8 @@ mod tests {
         let conn = rusqlite::Connection::open(&database).unwrap();
         conn.execute_batch("CREATE TABLE items (id INTEGER)").unwrap();
         drop(conn);
-        let provider = culprit_sqlite_provider::SqliteProvider::new(&culprit_core::ConnectionSpec {
+        let provider = crate::registry::provider(&culprit_core::ConnectionSpec {
+            engine: Some(culprit_core::engine_ids::SQLITE),
             database: Some(database.to_string_lossy().into_owned()),
             ..Default::default()
         })
@@ -410,7 +411,7 @@ mod tests {
             .unwrap();
         let roster = culprit_portable_roster::builtin_roster();
         let engine = roster.resolve(&culprit_core::engine_ids::SQLITE).unwrap();
-        attach(&provider, &mut snapshot, &path, &options, false, engine, &|| Ok(())).await.unwrap();
+        attach(provider.as_ref(), &mut snapshot, &path, &options, false, engine, &|| Ok(())).await.unwrap();
         assert_eq!(snapshot.source_outcome("query log").unwrap().state, culprit_core::SourceState::Partial);
         assert_eq!(snapshot.workload.as_ref().unwrap().total_executions, 1.0);
         let mut snapshot = provider
@@ -418,7 +419,9 @@ mod tests {
             .await
             .and_then(|input| input.compose(provider.engine(), &culprit_portable_roster::builtin_roster()))
             .unwrap();
-        attach(&provider, &mut snapshot, &root.join("missing.log"), &options, false, engine, &|| Ok(())).await.unwrap();
+        attach(provider.as_ref(), &mut snapshot, &root.join("missing.log"), &options, false, engine, &|| Ok(()))
+            .await
+            .unwrap();
         let listed = culprit_sqlite_provider::sources::ALL.iter().find(|source| source.name == "query log").unwrap();
         let outcome = snapshot.source_outcome(listed.name).unwrap();
         assert_eq!(outcome.state, culprit_core::SourceState::Unavailable);
