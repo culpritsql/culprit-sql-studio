@@ -908,13 +908,18 @@ fn flags_vacuum_full_cluster_blocking_reindex_and_suppresses_concurrent_quick_fi
     );
 }
 
-// A table's size, as the linter's titles say it: what the snapshot knows of it, word for word.
+// Moved to culprit-checks::sql_lint::tests::a_table_size_says_what_the_snapshot_knows.
+
 #[test]
-fn a_table_size_says_what_the_snapshot_knows() {
-    assert_eq!(super::table_size_label(2_000_000.0, 400.0 * 1024.0 * 1024.0), "2.0M rows, 400 MB");
-    assert_eq!(super::table_size_label(2_000_000.0, 0.0), "2.0M rows");
-    assert_eq!(super::table_size_label(0.0, 400.0 * 1024.0 * 1024.0), "400 MB");
-    assert_eq!(super::table_size_label(0.0, 0.0), "large table");
+fn lint_and_apply_refuse_scripts_over_the_input_byte_bound() {
+    let snapshot = postgres_snapshot();
+    let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
+    let owner = roster.require(&snapshot.server.engine).unwrap();
+    let access = crate::EngineAccess::admitted(owner);
+    let plans = crate::CheckEngines::Admitted(&roster).plans();
+    let oversized = "SELECT 1;\n".repeat((culprit_checks::sql_lint::MAX_LINT_SQL_BYTES / 10) + 2);
+    assert!(super::lint_sql_in(&snapshot, &oversized, access, plans).is_err());
+    assert!(super::apply_sql_fixes_in(&snapshot, &oversized, access, plans).is_err());
 }
 
 fn lint_target_snapshot(schema: &str, name: &str) -> Snapshot {

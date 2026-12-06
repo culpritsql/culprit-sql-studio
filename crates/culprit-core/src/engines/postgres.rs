@@ -9,6 +9,8 @@ use crate::retained_synthesis::collected_evidence::catalogs;
 use culprit_postgres_portable as portable;
 pub(super) use portable::PRIMARY_PRODUCT;
 
+pub(super) mod sql_lint;
+
 pub use culprit_postgres_knowledge::family::activity::statement_identity as activity_statement_identity;
 
 pub(super) struct Postgres;
@@ -54,6 +56,10 @@ const ARCHIVE_PLACEHOLDERS: &[&str] = crate::source_id::archive_sources![
 ];
 
 impl NativeEngineSpec for Postgres {
+    fn sql_lint_contribution(&self) -> &'static culprit_checks::sql_lint::SqlLintContribution {
+        &sql_lint::CONTRIBUTION
+    }
+
     fn signal_rules(&self) -> &'static [culprit_model::resources::SignalRule] {
         portable::SIGNAL_RULES
     }

@@ -1,203 +1,58 @@
-//! Index DDL, maintenance, `DROP`/`TRUNCATE`, and active workload reference checks.
+//! Portable `DROP TABLE`, `TRUNCATE`, active workload reference, and script-index collection helpers.
 
-use culprit_check_kit::index_findings::{subject, supports_online_index_in};
+use culprit_check_kit::index_findings::subject;
 use culprit_check_kit::severity_score as base_score;
-use culprit_model::finding::{Actionability, Category, Confidence, Finding, SubjectKind};
-use culprit_model::{Fix, OnlineIndexDdlKind, Severity, t};
+use culprit_model::dialect::GrammarProfile;
+use culprit_model::finding::{Actionability, Category, Confidence, SubjectKind};
+use culprit_model::{Fix, Severity, t};
 
-use super::lex::{compact_sql, parse_paren_list, tokenize};
-use super::lint_finding;
-use super::rewrite::{AcceptedStatement, Shape};
-use super::target::{established_index, established_table};
+use super::lex::{compact_sql, parse_paren_list, split_top_level_commas, tokenize};
 use super::{
-    GB, HIGH_TABLE_ROWS, LintTable, ScriptContext, SqlLintCatalog, find_table, is_large_table, push_table_metrics,
-    supports_concurrent_index, table_bytes, table_rows, table_size_label, unquote_ident,
+    LintStatementContext, LintSubject, LintTable, SqlLintOutcome, find_table, is_large_table, lint_finding,
+    push_table_metrics, table_bytes, table_rows, table_size_label,
 };
 
-pub(super) fn check_concurrent_in_tx(
-    ctx: &ScriptContext<'_>,
-    stmt: &str,
-    tokens: &[String],
-    upper: &[String],
-    in_transaction: bool,
-    findings: &mut Vec<Finding>,
-) {
-    if !in_transaction || ctx.profile.online_index_ddl() != OnlineIndexDdlKind::Concurrently {
-        return;
-    }
-    let Some(conc_pos) = upper.iter().position(|t| t == "CONCURRENTLY") else {
-        return;
-    };
-    let head = upper.first().map(String::as_str).unwrap_or("");
-    if !matches!(head, "CREATE" | "DROP" | "REINDEX") {
-        return;
-    }
-    let mut target_pos = conc_pos + 1;
-    if upper.get(target_pos).map(String::as_str) == Some("IF") {
-        if upper.get(target_pos + 1).map(String::as_str) == Some("NOT")
-            && upper.get(target_pos + 2).map(String::as_str) == Some("EXISTS")
-        {
-            target_pos += 3;
-        } else if upper.get(target_pos + 1).map(String::as_str) == Some("EXISTS") {
-            target_pos += 2;
-        }
-    }
-    if upper.get(target_pos).map(String::as_str) == Some("ON") {
-        target_pos += 1;
-        if upper.get(target_pos).map(String::as_str) == Some("ONLY") {
-            target_pos += 1;
-        }
-    }
-    let named =
-        tokens.get(target_pos).filter(|t| !matches!(t.as_str(), "(" | ")" | ";" | ",")).map(|s| unquote_ident(s));
-    // The finding's id and subject name the statement's target; one without a name is "index" there.
-    let target = named.clone().unwrap_or_else(|| "index".into());
-    let kind_word = if head == "REINDEX" && upper[..conc_pos].iter().any(|t| t == "TABLE") { "TABLE" } else { "INDEX" };
-    let mut f = lint_finding(
-        ctx.check_id,
-        "concurrent-in-tx",
-        &target,
-        Category::Indexes,
-        subject(SubjectKind::Index, &target),
-    );
-    f.actionability = Actionability::NeedsAttention;
-    f.confidence = Confidence::High;
-    f.severity = Severity::High;
-    f.impact.score = base_score(f.severity);
-    f.impact.set_label(t!("view.sql_lint.concurrent_in_tx.impact"));
-    f.title = t!(
-        "view.sql_lint.concurrent_in_tx.title",
-        statement = format!("{head} {kind_word} CONCURRENTLY"),
-        target = named.unwrap_or_else(|| t!("view.sql_lint.concurrent_in_tx.unnamed"))
-    );
-    f.summary = t!("view.sql_lint.concurrent_in_tx.summary", sql = compact_sql(stmt));
-    f.fix = Some(Fix { summary: t!("view.sql_lint.concurrent_in_tx.fix"), sql: None, cost: None });
-    f.verify = vec![t!("view.sql_lint.concurrent_in_tx.verify")];
-    findings.push(f);
-}
-
-pub(super) fn check_drop_or_truncate(
-    catalog: &SqlLintCatalog<'_>,
-    stmt: &str,
-    tokens: &[String],
-    upper: &[String],
-    edit: Option<&AcceptedStatement<'_>>,
-    ctx: &ScriptContext<'_>,
-    findings: &mut Vec<Finding>,
-) {
-    match upper.first().map(String::as_str) {
-        Some("DROP") if upper.get(1).map(String::as_str) == Some("INDEX") => {
+pub(super) fn check_drop_or_truncate(ctx: &LintStatementContext<'_>, outcome: &mut SqlLintOutcome) {
+    match ctx.upper.first().map(String::as_str) {
+        Some("DROP") if ctx.upper.get(1).map(String::as_str) == Some("TABLE") => {
             let mut pos = 2;
-            if upper.get(pos).map(String::as_str) == Some("IF")
-                && upper.get(pos + 1).map(String::as_str) == Some("EXISTS")
+            if ctx.upper.get(pos).map(String::as_str) == Some("IF")
+                && ctx.upper.get(pos + 1).map(String::as_str) == Some("EXISTS")
             {
                 pos += 2;
             }
-            let Some(raw_idx) = tokens.get(pos) else { return };
-            let idx_clean = unquote_ident(raw_idx);
-            let idx_leaf = idx_clean.rsplit('.').next().unwrap_or(&idx_clean);
-            let on_pos = upper.iter().position(|t| t == "ON").map(|pos| pos + 1);
-            let on_table = on_pos.and_then(|pos| tokens.get(pos)).and_then(|raw_tbl| find_table(catalog, raw_tbl));
-            let Some(ix) = catalog.indexes.iter().find(|i| {
-                i.name.eq_ignore_ascii_case(idx_leaf)
-                    && on_table
-                        .is_none_or(|t| i.schema.eq_ignore_ascii_case(t.schema) && i.table.eq_ignore_ascii_case(t.name))
-            }) else {
-                return;
-            };
-            let Some(table) = catalog.table(ix.schema, ix.table).filter(|t| is_large_table(t)) else {
-                return;
-            };
-            let online_ddl = ctx.profile.online_index_ddl();
-            let is_blocking = match online_ddl {
-                OnlineIndexDdlKind::Concurrently => {
-                    supports_concurrent_index(ctx.profile, Some(table)) && !upper.iter().any(|t| t == "CONCURRENTLY")
-                }
-                OnlineIndexDdlKind::InplaceLockNone => !(ctx.wording.uses_online_ddl)(upper),
-                OnlineIndexDdlKind::OnlineOn | OnlineIndexDdlKind::None => false,
-            };
-            if !is_blocking {
-                return;
-            }
-            let rows = table_rows(table);
-            let bytes = table_bytes(table);
-            let qual = table.qualified();
-            let mut f = lint_finding(
-                ctx.check_id,
-                "blocking-drop-index",
-                ix.name,
-                Category::Indexes,
-                subject(SubjectKind::Index, format!("{qual}.{}", ix.name)),
-            );
-            f.actionability = Actionability::NeedsAttention;
-            f.confidence = Confidence::High;
-            f.severity = if rows >= HIGH_TABLE_ROWS || bytes >= GB { Severity::High } else { Severity::Medium };
-            f.impact.score = base_score(f.severity);
-            let size = table_size_label(rows, bytes);
-            f.impact.set_label(size.clone());
-            let sql = compact_sql(stmt);
-            let words = if online_ddl == OnlineIndexDdlKind::InplaceLockNone {
-                let edit = edit.and_then(|edit| {
-                    let Shape::DropTableIndex { index, table: name } = edit.shape else { return None };
-                    if !established_table(ctx.profile.grammar(), catalog, name, table)
-                        || !established_index(ctx.profile.grammar(), catalog, index, ix, table, true)
-                    {
-                        return None;
-                    }
-                    let replacement = ctx.profile.dialect().drop_index_from_tokens(name.text, index.text)?;
-                    Some(edit.replace(replacement.strip_suffix(';')?))
-                });
-                (ctx.wording.drop_index_inplace_words)(ix.name, table.name, &qual, &size, &sql, edit)
-            } else {
-                let edit = edit.filter(|_| !ctx.in_transaction).and_then(|edit| {
-                    let Shape::DropIndex(name) = edit.shape else { return None };
-                    established_index(ctx.profile.grammar(), catalog, name, ix, table, false)
-                        .then(|| edit.replace(&format!("DROP INDEX CONCURRENTLY IF EXISTS {}", name.text)))
-                });
-                (ctx.wording.drop_index_concurrent_words)(ix.name, table.name, &qual, &size, &sql, edit)
-            };
-            f.title = words.title;
-            f.summary = words.summary;
-            f.fix = words.fix;
-            f.verify = words.verify;
-            push_table_metrics(&mut f, rows, bytes);
-            findings.push(f);
-        }
-        Some("DROP") if upper.get(1).map(String::as_str) == Some("TABLE") => {
-            let mut pos = 2;
-            if upper.get(pos).map(String::as_str) == Some("IF")
-                && upper.get(pos + 1).map(String::as_str) == Some("EXISTS")
+            if let Some(raw_table) = ctx.tokens.get(pos)
+                && let Some(table) = find_table(ctx.catalog, raw_table, ctx.profile.grammar())
             {
-                pos += 2;
-            }
-            if let Some(raw_table) = tokens.get(pos)
-                && let Some(table) = find_table(catalog, raw_table)
-            {
-                check_workload_references(stmt, table, None, "DROP TABLE", ctx, findings);
+                check_workload_references(ctx, table, None, "DROP TABLE", outcome);
             }
         }
         Some("TRUNCATE") => {
             let mut pos = 1;
-            if upper.get(pos).map(String::as_str) == Some("TABLE") {
+            if ctx.upper.get(pos).map(String::as_str) == Some("TABLE") {
                 pos += 1;
             }
-            if upper.get(pos).map(String::as_str) == Some("ONLY") {
+            if ctx.upper.get(pos).map(String::as_str) == Some("ONLY") {
                 pos += 1;
             }
-            let Some(raw_table) = tokens.get(pos) else { return };
-            let Some(table) = find_table(catalog, raw_table).filter(|t| is_large_table(t)) else {
+            let Some(raw_table) = ctx.tokens.get(pos) else { return };
+            let Some(table) = find_table(ctx.catalog, raw_table, ctx.profile.grammar()).filter(|t| is_large_table(t))
+            else {
                 return;
             };
             let rows = table_rows(table);
             let bytes = table_bytes(table);
             let qual = table.qualified();
-            let mut f = lint_finding(
+            let Some(mut f) = lint_finding(
                 ctx.check_id,
                 "truncate",
-                &qual,
+                LintSubject::Single(&qual),
                 Category::Maintenance,
                 subject(SubjectKind::Table, &qual),
-            );
+                &mut outcome.limitations,
+            ) else {
+                return;
+            };
             f.actionability = Actionability::NeedsAttention;
             f.confidence = Confidence::High;
             f.severity = Severity::High;
@@ -205,38 +60,45 @@ pub(super) fn check_drop_or_truncate(
             let size = table_size_label(rows, bytes);
             f.impact.set_label(size.clone());
             f.title = t!("view.sql_lint.truncate.title", table = table.name, size = &size);
-            f.summary = t!("view.sql_lint.truncate.summary", sql = compact_sql(stmt), table = &qual, size = size);
+            f.summary = t!("view.sql_lint.truncate.summary", sql = compact_sql(ctx.stmt), table = &qual, size = size);
             push_table_metrics(&mut f, rows, bytes);
             f.verify = vec![t!("view.sql_lint.truncate.verify")];
-            findings.push(f);
+            outcome.findings.push(f);
         }
         _ => {}
     }
 }
 
 pub(super) fn check_workload_references(
-    stmt: &str,
+    ctx: &LintStatementContext<'_>,
     table: &LintTable<'_>,
     column: Option<&str>,
     action: &str,
-    ctx: &ScriptContext<'_>,
-    findings: &mut Vec<Finding>,
+    outcome: &mut SqlLintOutcome,
 ) {
     let active = ctx.workload.active_queries_touching(table.schema, table.name, column);
     if active.is_empty() {
         return;
     }
     let qual = table.qualified();
-    let target = match column {
-        Some(col) => format!("{qual}.{col}"),
-        None => qual.clone(),
+    let subject_key = match column {
+        Some(col) => LintSubject::Qualified(&qual, col),
+        None => LintSubject::Single(&qual),
     };
     let target_short = match column {
         Some(col) => format!("{}.{col}", table.name),
         None => table.name.to_owned(),
     };
-    let mut f =
-        lint_finding(ctx.check_id, "workload-break", &target, Category::Queries, subject(SubjectKind::Table, &qual));
+    let Some(mut f) = lint_finding(
+        ctx.check_id,
+        "workload-break",
+        subject_key,
+        Category::Queries,
+        subject(SubjectKind::Table, &qual),
+        &mut outcome.limitations,
+    ) else {
+        return;
+    };
     f.actionability = Actionability::NeedsAttention;
     f.confidence = Confidence::High;
     f.severity = Severity::High;
@@ -248,7 +110,7 @@ pub(super) fn check_workload_references(
     f.title = t!("view.sql_lint.workload_break.title", action = action, target = &target_short, n = n, count = &count);
     f.summary = t!(
         "view.sql_lint.workload_break.summary",
-        sql = compact_sql(stmt),
+        sql = compact_sql(ctx.stmt),
         action = action,
         target = &target_short,
         n = n,
@@ -260,351 +122,10 @@ pub(super) fn check_workload_references(
         cost: None,
     });
     f.verify = vec![t!("view.sql_lint.workload_break.verify", target = &target_short, action = action)];
-    findings.push(f);
+    outcome.findings.push(f);
 }
 
-pub(super) fn check_maintenance(
-    catalog: &SqlLintCatalog<'_>,
-    stmt: &str,
-    tokens: &[String],
-    upper: &[String],
-    edit: Option<&AcceptedStatement<'_>>,
-    ctx: &ScriptContext<'_>,
-    findings: &mut Vec<Finding>,
-) {
-    if !ctx.profile.supports_vacuum_and_not_valid_constraints() {
-        return;
-    }
-    match upper.first().map(String::as_str) {
-        Some("VACUUM") => {
-            let mut pos = 1;
-            let mut is_full = false;
-            if upper.get(pos).map(String::as_str) == Some("(") {
-                let mut depth = 0usize;
-                for (i, tok) in upper.iter().enumerate().skip(pos) {
-                    match tok.as_str() {
-                        "(" => depth += 1,
-                        ")" => {
-                            depth = depth.saturating_sub(1);
-                            if depth == 0 {
-                                pos = i + 1;
-                                break;
-                            }
-                        }
-                        "FULL" if depth == 1 => {
-                            is_full = true;
-                        }
-                        _ => {}
-                    }
-                }
-            } else {
-                while let Some(tok) = upper.get(pos).map(String::as_str) {
-                    if tok == "FULL" {
-                        is_full = true;
-                        pos += 1;
-                    } else if matches!(tok, "FREEZE" | "VERBOSE" | "ANALYZE" | "ANALYSE") {
-                        pos += 1;
-                    } else {
-                        break;
-                    }
-                }
-            }
-            if !is_full {
-                return;
-            }
-            let Some(raw_table) = tokens.get(pos) else { return };
-            let Some(table) = find_table(catalog, raw_table).filter(|t| is_large_table(t)) else {
-                return;
-            };
-            let rows = table_rows(table);
-            let bytes = table_bytes(table);
-            let qual = table.qualified();
-            let mut f = lint_finding(
-                ctx.check_id,
-                "vacuum-full",
-                &qual,
-                Category::Maintenance,
-                subject(SubjectKind::Table, &qual),
-            );
-            f.actionability = Actionability::NeedsAttention;
-            f.confidence = Confidence::High;
-            f.severity = Severity::High;
-            f.impact.score = base_score(f.severity);
-            let size = table_size_label(rows, bytes);
-            f.impact.set_label(size.clone());
-            f.title = t!("view.sql_lint.vacuum_full.title", table = table.name, size = &size);
-            f.summary = t!("view.sql_lint.vacuum_full.summary", sql = compact_sql(stmt), table = &qual, size = size);
-            f.fix = Some(Fix {
-                summary: t!("view.sql_lint.vacuum_full.fix"),
-                sql: edit.and_then(|edit| {
-                    let Shape::Vacuum(name) = edit.shape else { return None };
-                    established_table(ctx.profile.grammar(), catalog, name, table)
-                        .then(|| edit.replace(&format!("VACUUM (ANALYZE) {}", name.text)))
-                }),
-                cost: None,
-            });
-            push_table_metrics(&mut f, rows, bytes);
-            f.verify = vec![t!("view.sql_lint.vacuum_full.verify")];
-            findings.push(f);
-        }
-        Some("CLUSTER") => {
-            let mut pos = 1;
-            if upper.get(pos).map(String::as_str) == Some("VERBOSE") {
-                pos += 1;
-            }
-            let Some(raw_table) = tokens.get(pos) else { return };
-            let Some(table) = find_table(catalog, raw_table).filter(|t| is_large_table(t)) else {
-                return;
-            };
-            let rows = table_rows(table);
-            let bytes = table_bytes(table);
-            let qual = table.qualified();
-            let mut f =
-                lint_finding(ctx.check_id, "cluster", &qual, Category::Maintenance, subject(SubjectKind::Table, &qual));
-            f.actionability = Actionability::NeedsAttention;
-            f.confidence = Confidence::High;
-            f.severity = Severity::High;
-            f.impact.score = base_score(f.severity);
-            let size = table_size_label(rows, bytes);
-            f.impact.set_label(size.clone());
-            f.title = t!("view.sql_lint.cluster.title", table = table.name, size = &size);
-            f.summary = t!("view.sql_lint.cluster.summary", sql = compact_sql(stmt), table = &qual, size = size);
-            f.fix = Some(Fix { summary: t!("view.sql_lint.cluster.fix"), sql: None, cost: None });
-            push_table_metrics(&mut f, rows, bytes);
-            f.verify = vec![t!("view.sql_lint.cluster.verify")];
-            findings.push(f);
-        }
-        Some("REINDEX") => {
-            if upper.iter().any(|t| t == "CONCURRENTLY") {
-                return;
-            }
-            let mut pos = 1;
-            if upper.get(pos).map(String::as_str) == Some("(") {
-                let mut depth = 0usize;
-                for (i, tok) in upper.iter().enumerate().skip(pos) {
-                    match tok.as_str() {
-                        "(" => depth += 1,
-                        ")" => {
-                            depth = depth.saturating_sub(1);
-                            if depth == 0 {
-                                pos = i + 1;
-                                break;
-                            }
-                        }
-                        _ => {}
-                    }
-                }
-            }
-            let kind = upper.get(pos).map(String::as_str).unwrap_or("");
-            let Some(raw_target) = tokens.get(pos + 1) else { return };
-            match kind {
-                "TABLE" => {
-                    let Some(table) = find_table(catalog, raw_target).filter(|t| is_large_table(t)) else {
-                        return;
-                    };
-                    if !supports_concurrent_index(ctx.profile, Some(table)) {
-                        return;
-                    }
-                    let rows = table_rows(table);
-                    let bytes = table_bytes(table);
-                    let qual = table.qualified();
-                    let mut f = lint_finding(
-                        ctx.check_id,
-                        "blocking-reindex",
-                        &qual,
-                        Category::Indexes,
-                        subject(SubjectKind::Table, &qual),
-                    );
-                    f.actionability = Actionability::NeedsAttention;
-                    f.confidence = Confidence::High;
-                    f.severity = if rows >= HIGH_TABLE_ROWS || bytes >= GB { Severity::High } else { Severity::Medium };
-                    f.impact.score = base_score(f.severity);
-                    let size = table_size_label(rows, bytes);
-                    f.impact.set_label(size.clone());
-                    f.title = t!("view.sql_lint.reindex_table.title", table = table.name, size = &size);
-                    f.summary =
-                        t!("view.sql_lint.reindex_table.summary", sql = compact_sql(stmt), table = &qual, size = size);
-                    f.fix = Some(Fix {
-                        summary: t!("view.sql_lint.reindex_table.fix"),
-                        sql: edit.filter(|_| !ctx.in_transaction).and_then(|edit| {
-                            let Shape::ReindexTable(name) = edit.shape else { return None };
-                            established_table(ctx.profile.grammar(), catalog, name, table)
-                                .then(|| edit.replace(&format!("REINDEX TABLE CONCURRENTLY {}", name.text)))
-                        }),
-                        cost: Some(t!("view.sql_lint.reindex.cost")),
-                    });
-                    push_table_metrics(&mut f, rows, bytes);
-                    f.verify = vec![t!("view.sql_lint.reindex_table.verify")];
-                    findings.push(f);
-                }
-                "INDEX" => {
-                    let idx_clean = unquote_ident(raw_target);
-                    let idx_leaf = idx_clean.rsplit('.').next().unwrap_or(&idx_clean);
-                    let Some(ix) = catalog.indexes.iter().find(|i| i.name.eq_ignore_ascii_case(idx_leaf)) else {
-                        return;
-                    };
-                    let Some(table) = catalog.table(ix.schema, ix.table).filter(|t| is_large_table(t)) else {
-                        return;
-                    };
-                    if !supports_concurrent_index(ctx.profile, Some(table)) {
-                        return;
-                    }
-                    let rows = table_rows(table);
-                    let bytes = table_bytes(table);
-                    let qual = table.qualified();
-                    let mut f = lint_finding(
-                        ctx.check_id,
-                        "blocking-reindex",
-                        ix.name,
-                        Category::Indexes,
-                        subject(SubjectKind::Index, format!("{qual}.{}", ix.name)),
-                    );
-                    f.actionability = Actionability::NeedsAttention;
-                    f.confidence = Confidence::High;
-                    f.severity = if rows >= HIGH_TABLE_ROWS || bytes >= GB { Severity::High } else { Severity::Medium };
-                    f.impact.score = base_score(f.severity);
-                    let size = table_size_label(rows, bytes);
-                    f.impact.set_label(size.clone());
-                    f.title =
-                        t!("view.sql_lint.reindex_index.title", index = ix.name, table = table.name, size = &size);
-                    f.summary = t!(
-                        "view.sql_lint.reindex_index.summary",
-                        sql = compact_sql(stmt),
-                        index = ix.name,
-                        table = &qual,
-                        size = size
-                    );
-                    f.fix = Some(Fix {
-                        summary: t!("view.sql_lint.reindex_index.fix"),
-                        sql: edit.filter(|_| !ctx.in_transaction).and_then(|edit| {
-                            let Shape::ReindexIndex(name) = edit.shape else { return None };
-                            established_index(ctx.profile.grammar(), catalog, name, ix, table, false)
-                                .then(|| edit.replace(&format!("REINDEX INDEX CONCURRENTLY {}", name.text)))
-                        }),
-                        cost: Some(t!("view.sql_lint.reindex.cost")),
-                    });
-                    push_table_metrics(&mut f, rows, bytes);
-                    f.verify = vec![t!("view.sql_lint.reindex_index.verify")];
-                    findings.push(f);
-                }
-                _ => {}
-            }
-        }
-        _ => {}
-    }
-}
-
-pub(super) fn check_create_index(
-    catalog: &SqlLintCatalog<'_>,
-    stmt: &str,
-    tokens: &[String],
-    edit: Option<&AcceptedStatement<'_>>,
-    ctx: &ScriptContext<'_>,
-    findings: &mut Vec<Finding>,
-) {
-    let upper: Vec<String> = tokens.iter().map(|t| t.to_ascii_uppercase()).collect();
-    if upper.first().map(String::as_str) != Some("CREATE") {
-        return;
-    }
-    let Some(idx_pos) = upper.iter().position(|t| t == "INDEX") else {
-        return;
-    };
-    if idx_pos > 3 {
-        return;
-    }
-    let has_concurrently = upper.iter().any(|t| t == "CONCURRENTLY");
-    let Some(on_pos) = upper.iter().position(|t| t == "ON") else {
-        return;
-    };
-    let after_on = if upper.get(on_pos + 1).map(String::as_str) == Some("ONLY") { on_pos + 2 } else { on_pos + 1 };
-    let Some(raw_table) = tokens.get(after_on) else {
-        return;
-    };
-    let Some(table) = find_table(catalog, raw_table) else {
-        return;
-    };
-    if !is_large_table(table) {
-        return;
-    }
-    let online_ddl = ctx.profile.online_index_ddl();
-    let is_blocking = match online_ddl {
-        OnlineIndexDdlKind::Concurrently => supports_concurrent_index(ctx.profile, Some(table)) && !has_concurrently,
-        OnlineIndexDdlKind::OnlineOn => {
-            supports_online_index_in(catalog.server, ctx.profile) && !has_online_on_option(&upper)
-        }
-        OnlineIndexDdlKind::InplaceLockNone => !(ctx.wording.uses_online_ddl)(&upper),
-        OnlineIndexDdlKind::None => false,
-    };
-    if !is_blocking {
-        return;
-    }
-    let rows = table_rows(table);
-    let bytes = table_bytes(table);
-    let accepted = edit.and_then(|edit| {
-        let Shape::CreateIndex { table: name, index_keyword_end } = edit.shape else { return None };
-        established_table(ctx.profile.grammar(), catalog, name, table).then_some((edit, index_keyword_end))
-    });
-    let fix_sql = match online_ddl {
-        OnlineIndexDdlKind::Concurrently => {
-            accepted.filter(|_| !ctx.in_transaction).map(|(edit, at)| edit.insert(at, " CONCURRENTLY"))
-        }
-        OnlineIndexDdlKind::OnlineOn => accepted.map(|(edit, _)| edit.append(" WITH (ONLINE = ON)")),
-        OnlineIndexDdlKind::InplaceLockNone => accepted.map(|(edit, _)| edit.append(ctx.wording.create_options)),
-        OnlineIndexDdlKind::None => return,
-    };
-    let case = BlockingIndex { table, rows, bytes, statement: stmt, online_ddl, fix_sql };
-    findings.push(blocking_index_finding(ctx, &case));
-}
-
-struct BlockingIndex<'a> {
-    table: &'a LintTable<'a>,
-    rows: f64,
-    bytes: f64,
-    statement: &'a str,
-    online_ddl: OnlineIndexDdlKind,
-    fix_sql: Option<String>,
-}
-
-impl BlockingIndex<'_> {
-    fn verdict(&self) -> culprit_check_kit::Verdict {
-        culprit_check_kit::Verdict {
-            actionability: Actionability::NeedsAttention,
-            confidence: Confidence::High,
-            severity: if self.rows >= HIGH_TABLE_ROWS || self.bytes >= GB { Severity::High } else { Severity::Medium },
-            category: Category::Indexes,
-        }
-    }
-
-    fn word(&self, ctx: &ScriptContext<'_>, qual: &str) -> culprit_check_kit::Words {
-        let size = table_size_label(self.rows, self.bytes);
-        let sql = compact_sql(self.statement);
-        (ctx.wording.create_index_words)(self.online_ddl, self.table.name, qual, &size, &sql, self.fix_sql.clone())
-    }
-}
-
-fn blocking_index_finding(ctx: &ScriptContext<'_>, case: &BlockingIndex<'_>) -> Finding {
-    let qual = case.table.qualified();
-    let verdict = case.verdict();
-    let words = case.word(ctx, &qual);
-    let mut finding =
-        lint_finding(ctx.check_id, "blocking-index", &qual, verdict.category, subject(SubjectKind::Table, &qual));
-    finding.actionability = verdict.actionability;
-    finding.confidence = verdict.confidence;
-    finding.severity = verdict.severity;
-    finding.impact.score = base_score(verdict.severity);
-    finding.impact.set_label(words.impact_label);
-    finding.title = words.title;
-    finding.summary = words.summary;
-    finding.fix = words.fix;
-    finding.verify = words.verify;
-    push_table_metrics(&mut finding, case.rows, case.bytes);
-    finding
-}
-
-pub(super) fn collect_script_indexes(
-    statements: &[String],
-    grammar: &culprit_model::dialect::GrammarProfile,
-) -> Vec<(String, Vec<String>)> {
+pub(super) fn collect_script_indexes(statements: &[String], grammar: &GrammarProfile) -> Vec<(String, Vec<String>)> {
     let mut out = Vec::new();
     for stmt in statements {
         let Some(tokens) = tokenize(stmt, grammar) else { continue };
@@ -626,7 +147,7 @@ pub(super) fn collect_script_indexes(
                 if upper.get(col_start).map(String::as_str) == Some("USING") {
                     col_start += 2;
                 }
-                if let Some((cols, _)) = parse_paren_list(&tokens, col_start) {
+                if let Some((cols, _)) = parse_paren_list(&tokens, col_start, grammar) {
                     out.push((table.clone(), cols));
                 }
             }
@@ -643,9 +164,7 @@ pub(super) fn collect_script_indexes(
                 let Some(table) = tokens.get(pos) else {
                     continue;
                 };
-                for (clause_tokens, clause_upper) in
-                    super::lex::split_top_level_commas(&tokens[pos + 1..], &upper[pos + 1..])
-                {
+                for (clause_tokens, clause_upper) in split_top_level_commas(&tokens[pos + 1..], &upper[pos + 1..]) {
                     if clause_upper.first().map(String::as_str) != Some("ADD") {
                         continue;
                     }
@@ -670,7 +189,7 @@ pub(super) fn collect_script_indexes(
                     if clause_upper.get(idx).map(String::as_str) == Some("USING") {
                         idx += 2;
                     }
-                    if let Some((cols, _)) = parse_paren_list(clause_tokens, idx) {
+                    if let Some((cols, _)) = parse_paren_list(clause_tokens, idx, grammar) {
                         out.push((table.clone(), cols));
                     }
                 }
@@ -679,8 +198,4 @@ pub(super) fn collect_script_indexes(
         }
     }
     out
-}
-
-pub(super) fn has_online_on_option(upper: &[String]) -> bool {
-    upper.windows(3).any(|w| w == ["ONLINE", "=", "ON"])
 }

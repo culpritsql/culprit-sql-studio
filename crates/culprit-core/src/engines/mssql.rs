@@ -9,6 +9,8 @@ use culprit_mssql_portable as portable;
 pub use culprit_mssql_portable::ID;
 pub(super) use portable::PRIMARY_PRODUCT;
 
+mod sql_lint;
+
 pub(super) struct Mssql;
 
 const EDITOR_CATALOG: EditorCatalogQueries = EditorCatalogQueries {
@@ -118,6 +120,10 @@ const ARCHIVE_PLACEHOLDERS: &[&str] = crate::source_id::archive_sources![
 ];
 
 impl NativeEngineSpec for Mssql {
+    fn sql_lint_contribution(&self) -> &'static culprit_checks::sql_lint::SqlLintContribution {
+        &sql_lint::CONTRIBUTION
+    }
+
     fn signal_rules(&self) -> &'static [culprit_model::resources::SignalRule] {
         portable::SIGNAL_RULES
     }

@@ -39,7 +39,17 @@ const EDITOR_CATALOG: EditorCatalogQueries = EditorCatalogQueries {
     supplemental: None,
 };
 
+static SQL_LINT_CONTRIBUTION: culprit_checks::sql_lint::SqlLintContribution =
+    culprit_checks::sql_lint::SqlLintContribution {
+        volatile_default_functions: &["RAND", "UUID"],
+        ..culprit_checks::sql_lint::SqlLintContribution::EMPTY
+    };
+
 impl NativeEngineSpec for ClickHouse {
+    fn sql_lint_contribution(&self) -> &'static culprit_checks::sql_lint::SqlLintContribution {
+        &SQL_LINT_CONTRIBUTION
+    }
+
     fn bind_scan_checks<'a>(
         &self,
         snapshot: &'a crate::SnapshotDraft,
