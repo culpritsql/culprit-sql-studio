@@ -39,8 +39,8 @@ impl<R: NativeRead> NativeRead for RecordedRuntime<R> {
     fn connection_generation(&self) -> Option<u64> {
         self.io.connection_generation()
     }
-    fn read_metrics(&self) -> Option<culprit_core::telemetry::ReadWorkMetrics> {
-        self.io.read_metrics()
+    fn source_metrics(&self) -> Option<crate::SourceReadMetrics> {
+        self.io.source_metrics()
     }
     fn observe_session_work(&mut self, observation: crate::read::session_work::Observation) {
         self.io.observe_session_work(observation)

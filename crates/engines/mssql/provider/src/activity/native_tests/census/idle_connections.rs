@@ -341,7 +341,7 @@ async fn measure(
     let result = AssertUnwindSafe(until_cancelled(cancellation, Box::pin(work))).catch_unwind().await;
     let shutdown = reader.close().await;
     let quiet = reader.io.is_quiet().await;
-    let metrics = reader.read_metrics();
+    let metrics = crate::test_support::captured_read_metrics(reader.source_metrics());
     let saved = save_cost_receipt(
         directory,
         &format!("idle-connection-cost-{population}-{round}"),

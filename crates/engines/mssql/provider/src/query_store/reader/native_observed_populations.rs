@@ -155,7 +155,7 @@ async fn project(reader: &mut Reader<MeasuredRead>, original: &culprit_model::Na
         native.page_server_reads,
         super::super::replicas::Population::AllGroups,
     );
-    let metrics = reader.read_metrics().ok_or_else(invalid_data)?;
+    let metrics = crate::test_support::captured_read_metrics(reader.source_metrics()).ok_or_else(invalid_data)?;
     let template_id = digest(template.as_bytes());
     let allowed = [
         (digest(runtime::LAYOUT.as_bytes()), 2),

@@ -105,7 +105,7 @@ async fn owned_context_projection_keeps_one_row_and_no_grant_with_unrelated_idle
             "fixture_admission_client_elapsed_ms":fixture.admission_elapsed_ms,
             "full_experiment_client_elapsed_ms":started.elapsed().as_secs_f64()*1000.0,
             "population_setup_and_release":population.accounting(),
-            "population_observer_read_metrics":observer.read_metrics(),
+            "population_observer_read_metrics":crate::test_support::captured_read_metrics(observer.source_metrics()),
             "outside_source_measurement":true,
         }),
     )

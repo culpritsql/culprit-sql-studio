@@ -69,7 +69,7 @@ mod native_tests {
             )
             .await;
         let shutdown = reader.close().await;
-        let metrics = reader.read_metrics();
+        let metrics = crate::test_support::captured_read_metrics(reader.source_metrics());
         // Native syntax errors must remain failures even when no original handles authorize payloads.
         // Confirm this same reader's shutdown before inspecting the result or accounting.
         assert_eq!(shutdown, SourceShutdown::Quiescent);

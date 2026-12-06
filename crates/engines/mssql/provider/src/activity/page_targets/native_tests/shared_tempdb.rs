@@ -310,7 +310,8 @@ async fn map_shared_allocation_pages(fixture: &Fixture, actor: &Actor) -> Result
 
 async fn settle_reader<T>(reader: &mut ActivityReader, result: Result<T>, expected_queries: u32) -> Result<T> {
     let shutdown = reader.close().await;
-    let metrics = reader.read_metrics().ok_or_else(|| invalid("native page reader metrics were absent"))?;
+    let metrics = crate::test_support::captured_read_metrics(reader.source_metrics())
+        .ok_or_else(|| invalid("native page reader metrics were absent"))?;
     if shutdown != SourceShutdown::Quiescent
         || metrics.has_unconfirmed_work()
         || metrics.untracked_tasks != 0

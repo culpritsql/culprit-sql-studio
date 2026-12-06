@@ -97,7 +97,7 @@ pub(crate) async fn seed_closed_interval(
         directory,
         "query-history-closed-window",
         &json!({
-            "queries":reader.queries(),"read_metrics":reader.read_metrics(),"client_elapsed_ms":started.elapsed().as_secs_f64()*1000.0,
+            "queries":reader.queries(),"read_metrics":crate::test_support::captured_read_metrics(reader.source_metrics()),"client_elapsed_ms":started.elapsed().as_secs_f64()*1000.0,
             "shutdown":shutdown_state(shutdown),"panicked":outcome.is_err(),"cancelled":cancellation.is_cancelled(),
             "error":outcome.as_ref().ok().and_then(|result|result.as_ref().err()).map(|error|error.code),
             "error_detail":outcome.as_ref().ok().and_then(|result|result.as_ref().err()).and_then(|error|error.detail),

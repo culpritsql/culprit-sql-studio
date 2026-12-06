@@ -299,7 +299,7 @@ fn consumed_transfer_preserves_lifetime_connection_history_and_sealed_preparatio
     assert_eq!(source.queries(), 0);
     assert!(source.session_setup.is_none());
     assert!(source.first_query_attempt.is_none(), "the first preparation query remains the original FirstQuery");
-    let source_metrics = source.read_metrics().unwrap();
+    let source_metrics = crate::test_support::captured_read_metrics(source.source_metrics()).unwrap();
     assert!(source_metrics.templates.is_empty());
     assert_eq!((source_metrics.active_tasks, source_metrics.untracked_tasks), (0, 0));
     assert!(source_metrics.native_session_work.is_none(), "transfer does not manufacture a native boundary");
@@ -308,7 +308,7 @@ fn consumed_transfer_preserves_lifetime_connection_history_and_sealed_preparatio
 
     // An external handle still observes the same lifetime recorder. Its uncertainty cannot be erased by transfer.
     drop(recorder.begin().phase(ReadConnectionStage::Acquire, None));
-    let updated = source.read_metrics().unwrap();
+    let updated = crate::test_support::captured_read_metrics(source.source_metrics()).unwrap();
     assert_eq!(updated.connection_work.as_ref().unwrap().attempted, 2);
     assert!(updated.has_unconfirmed_work());
     assert_eq!(preparation, sealed, "the sealed preparation snapshot does not alias the live recorder");
@@ -336,7 +336,7 @@ fn consumed_transfer_preserves_the_pending_first_query_token_on_the_same_attempt
     let template = digest(b"SELECT /* culprit */ pending_first_query");
     pending.phase(ReadConnectionStage::FirstQuery, Some(template.clone())).finish(ReadConnectionOutcome::Completed);
     assert!(source.first_query_attempt.is_none());
-    let work = source.read_metrics().unwrap().connection_work.unwrap();
+    let work = crate::test_support::captured_read_metrics(source.source_metrics()).unwrap().connection_work.unwrap();
     assert!(work.is_valid());
     assert_eq!(work, Box::new(recorder.snapshot().unwrap()));
     assert_eq!(work.attempted, 1);
@@ -356,7 +356,7 @@ async fn before_first_dispatch_and_final_before_release_use_one_original_session
     reader.finish_measurement().await.unwrap();
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
-    let metrics = reader.read_metrics().unwrap();
+    let metrics = crate::test_support::captured_read_metrics(reader.source_metrics()).unwrap();
     let work = body(&metrics);
     let interval = work.interval.as_ref().unwrap();
     assert_eq!(interval.initial.query_ordinal, 0);
@@ -390,16 +390,16 @@ async fn streaming_keeps_original_phase_open_until_terminal_batch_and_final_boun
     );
     reader.begin_stream("SELECT /* culprit */ value FROM native_catalog", vec![], 2).await.unwrap();
     assert!(!reader.next_batch().await.unwrap().complete);
-    assert_eq!(reader.read_metrics().unwrap().active_tasks, 1);
+    assert_eq!(crate::test_support::captured_read_metrics(reader.source_metrics()).unwrap().active_tasks, 1);
     assert!(reader.next_batch().await.unwrap().complete);
     reader.finish_measurement().await.unwrap();
     let _ = reader.close().await;
     assert!(
-        body(&reader.read_metrics().unwrap())
+        body(&crate::test_support::captured_read_metrics(reader.source_metrics()).unwrap())
             .qualification_work
             .as_ref()
             .unwrap()
-            .covers_source(&reader.read_metrics().unwrap(), 1)
+            .covers_source(&crate::test_support::captured_read_metrics(reader.source_metrics()).unwrap(), 1)
     );
 }
 #[tokio::test]
@@ -410,7 +410,7 @@ async fn close_during_partial_stream_never_dispatches_an_observer_repair() {
     let observed = reader.observer.queries();
     let _ = reader.close().await;
     assert_eq!(reader.observer.queries(), observed);
-    let metrics = reader.read_metrics().unwrap();
+    let metrics = crate::test_support::captured_read_metrics(reader.source_metrics()).unwrap();
     assert_eq!(body(&metrics).issue, Some(NativeReadWorkIssue::MissingFinalObservation));
     assert!(!body(&metrics).qualification_work.as_ref().unwrap().covers_source(&metrics, 1));
 }
@@ -477,7 +477,15 @@ async fn interrupted_preparation_retains_its_accounting_and_closes_both_original
     let _ = reader.close().await;
     assert_eq!(reader.queries(), 0);
     assert_eq!(reader.observer.queries(), before);
-    assert_eq!(body(&reader.read_metrics().unwrap()).qualification_work.as_ref().unwrap().preparation.queries, 1);
+    assert_eq!(
+        body(&crate::test_support::captured_read_metrics(reader.source_metrics()).unwrap())
+            .qualification_work
+            .as_ref()
+            .unwrap()
+            .preparation
+            .queries,
+        1
+    );
     assert_eq!(reader.owner.as_ref().unwrap().closed.load(Ordering::Relaxed), 1);
 }
 #[tokio::test]
@@ -489,7 +497,10 @@ async fn missing_repeated_or_interrupted_finish_cannot_be_repaired_by_cleanup() 
     assert!(reader.finish_measurement().await.is_err());
     let _ = reader.close().await;
     assert_eq!(reader.observer.queries(), observed);
-    assert_eq!(body(&reader.read_metrics().unwrap()).issue, Some(NativeReadWorkIssue::InvalidObservation));
+    assert_eq!(
+        body(&crate::test_support::captured_read_metrics(reader.source_metrics()).unwrap()).issue,
+        Some(NativeReadWorkIssue::InvalidObservation)
+    );
     let mut reader = protocol_reader();
     reader.query("SELECT /* culprit */ 42 AS result", vec![], 1).await.unwrap();
     reader.observer.io = FakeRead::new(vec![]).pause_on_query(1);
@@ -497,7 +508,10 @@ async fn missing_repeated_or_interrupted_finish_cannot_be_repaired_by_cleanup() 
     let observed = reader.observer.queries();
     let _ = reader.close().await;
     assert_eq!(reader.observer.queries(), observed);
-    assert_eq!(body(&reader.read_metrics().unwrap()).issue, Some(NativeReadWorkIssue::MissingFinalObservation));
+    assert_eq!(
+        body(&crate::test_support::captured_read_metrics(reader.source_metrics()).unwrap()).issue,
+        Some(NativeReadWorkIssue::MissingFinalObservation)
+    );
 }
 #[test]
 fn real_setup_guard_charges_same_parent_and_retains_unconfirmed_dropped_setup() {
@@ -560,6 +574,6 @@ async fn changed_observer_native_scope_or_transport_forbids_the_final_counter_sa
         assert_eq!(reader.observer.queries(), 5, "no final sample after contradictory native scope");
         let _ = reader.close().await;
         assert_eq!(reader.observer.queries(), 5);
-        assert_ne!(body(&reader.read_metrics().unwrap()).issue, None);
+        assert_ne!(body(&crate::test_support::captured_read_metrics(reader.source_metrics()).unwrap()).issue, None);
     }
 }

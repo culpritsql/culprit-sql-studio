@@ -152,9 +152,6 @@ pub(crate) trait NativeRead: Send {
     fn source_metrics(&self) -> Option<crate::SourceReadMetrics> {
         None
     }
-    fn read_metrics(&self) -> Option<culprit_core::telemetry::ReadWorkMetrics> {
-        self.source_metrics().map(culprit_core::facts::mssql::bind_reader_work)
-    }
     fn observe_session_work(&mut self, _observation: session_work::Observation) {}
     /// Final independent measurement belongs to the successful cancellable finish path, never cleanup.
     async fn finish_measurement(&mut self) -> ReadResult<()> {
@@ -311,12 +308,8 @@ impl ReadSession {
         Some(client)
     }
 
-    fn source_metrics(&self) -> Option<crate::SourceReadMetrics> {
+    pub(crate) fn source_metrics(&self) -> Option<crate::SourceReadMetrics> {
         Some(crate::SourceReadMetrics::unqualified(self.client_metrics()?, self.native_work.snapshot()))
-    }
-
-    pub(crate) fn read_metrics(&self) -> Option<culprit_core::telemetry::ReadWorkMetrics> {
-        self.source_metrics().map(culprit_core::facts::mssql::bind_reader_work)
     }
 
     pub(crate) fn queries(&self) -> u32 {
@@ -593,9 +586,6 @@ impl NativeRead for ReadSession {
     fn source_metrics(&self) -> Option<crate::SourceReadMetrics> {
         ReadSession::source_metrics(self)
     }
-    fn read_metrics(&self) -> Option<culprit_core::telemetry::ReadWorkMetrics> {
-        self.read_metrics()
-    }
     async fn close(&mut self) -> culprit_protocol::SourceShutdown {
         ReadSession::close(self).await
     }
@@ -832,7 +822,7 @@ mod tests {
                     ReadSession::collection(Arc::new(Pool::new(tiberius::Config::new(), None)), total).unwrap();
                 assert_eq!(reader.budget.max_queries, maximum.min(10) - ReadSession::SESSION_SETUP_QUERIES);
                 assert_eq!(reader.queries(), 0);
-                assert!(reader.read_metrics().is_none_or(|metrics| {
+                assert!(crate::test_support::captured_read_metrics(reader.source_metrics()).is_none_or(|metrics| {
                     metrics.templates.is_empty() && metrics.active_tasks == 0 && metrics.untracked_tasks == 0
                 }));
             }
@@ -845,13 +835,13 @@ mod tests {
         let mut reader =
             ReadSession::collection(pool, CollectionBudget { max_queries: 2, ..Default::default() }).unwrap();
         assert_eq!(reader.queries(), 0);
-        assert!(reader.read_metrics().is_none_or(|metrics| {
+        assert!(crate::test_support::captured_read_metrics(reader.source_metrics()).is_none_or(|metrics| {
             metrics.templates.is_empty() && metrics.active_tasks == 0 && metrics.untracked_tasks == 0
         }));
         assert_eq!(reader.close().await, culprit_protocol::SourceShutdown::Quiescent);
         assert_eq!(reader.close().await, culprit_protocol::SourceShutdown::Quiescent);
         assert_eq!(reader.queries(), 0);
-        assert!(reader.read_metrics().is_none_or(|metrics| {
+        assert!(crate::test_support::captured_read_metrics(reader.source_metrics()).is_none_or(|metrics| {
             metrics.templates.is_empty() && metrics.active_tasks == 0 && metrics.untracked_tasks == 0
         }));
         assert_eq!(reader.budget.max_queries, 1);

@@ -188,7 +188,7 @@ async fn read(
         Ok::<_,culprit_core::Error>(result)
     }).catch_unwind().await;
     let shutdown = reader.close().await;
-    let metrics = reader.read_metrics();
+    let metrics = crate::test_support::captured_read_metrics(reader.source_metrics());
     let queries = reader.queries();
     drop(reader);
     drop(pool);

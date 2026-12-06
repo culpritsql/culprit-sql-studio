@@ -174,7 +174,7 @@ impl<R: NativeRead> culprit_core::read_adapter::ObservationReader for EntryReade
         self.reader.queries()
     }
     fn read_metrics(&self) -> Option<ReadWorkMetrics> {
-        self.reader.read_metrics()
+        self.reader.source_metrics().map(culprit_core::facts::mssql::bind_reader_work)
     }
     async fn close(&mut self) -> SourceShutdown {
         self.reader.close().await

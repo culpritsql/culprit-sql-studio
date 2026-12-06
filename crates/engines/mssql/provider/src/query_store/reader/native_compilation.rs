@@ -210,7 +210,7 @@ async fn settle<T>(reader: &mut Reader<MeasuredRead>, started: Instant, result: 
 }
 fn verify_measurement(reader: &Reader<MeasuredRead>, receipt: &Value, sql: &str) {
     assert_eq!(reader.queries(), MAX_PROFILE_METADATA_QUERIES + 1);
-    let metrics = reader.read_metrics().unwrap();
+    let metrics = crate::test_support::captured_read_metrics(reader.source_metrics()).unwrap();
     let template = digest(sql.as_bytes());
     let source = metrics.templates.iter().find(|metric| metric.template_id == template).unwrap();
     assert_eq!(source.completed_tasks, 1, "exactly one unchanged actual source template");

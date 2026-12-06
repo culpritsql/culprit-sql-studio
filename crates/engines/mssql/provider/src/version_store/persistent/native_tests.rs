@@ -33,7 +33,7 @@ async fn native_persistent_versions_distinguish_disabled_adr_and_preserve_off_ro
     assert!(
         disabled.as_ref().is_ok_and(Option::is_none),
         "disabled ADR read: {disabled:?}; metrics: {:?}",
-        reader.read_metrics()
+        crate::test_support::captured_read_metrics(reader.source_metrics())
     );
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     drop(reader);

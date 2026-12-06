@@ -182,3 +182,10 @@ fn metadata_plan_presence_cannot_hide_a_positive_execution_grant() {
         r#"<ShowPlanXML><QueryPlan><MemoryGrantInfo GrantedMemory="1" /></QueryPlan></ShowPlanXML>"#.into(),
     ]);
 }
+
+#[cfg(test)]
+pub(crate) fn captured_read_metrics(
+    work: Option<crate::SourceReadMetrics>,
+) -> Option<culprit_core::telemetry::ReadWorkMetrics> {
+    work.map(culprit_core::facts::mssql::bind_reader_work)
+}
