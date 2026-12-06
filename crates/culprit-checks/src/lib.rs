@@ -37,6 +37,7 @@ pub mod temporary_work;
 pub mod temporary_work_evidence;
 pub mod unstable_query;
 pub mod untrusted_constraint;
+pub mod views;
 pub mod waits;
 pub mod worker_pressure;
 

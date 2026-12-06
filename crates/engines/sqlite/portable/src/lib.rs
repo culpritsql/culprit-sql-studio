@@ -2,9 +2,13 @@
 
 use culprit_model::EngineId;
 
+#[cfg(feature = "native-profile")]
+mod brief_rules;
 mod dialect;
 mod profile;
 
+#[cfg(feature = "native-profile")]
+pub use brief_rules::BRIEF_RULES;
 pub use dialect::GRAMMAR;
 pub use profile::{PLAN_POLICY, PROFILE};
 

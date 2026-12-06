@@ -32,6 +32,10 @@ const ARCHIVE_PLACEHOLDERS: &[&str] = crate::source_id::archive_sources![
 ];
 
 impl NativeEngineSpec for Yugabyte {
+    fn brief_rules(&self) -> &'static culprit_model::finding::BriefRules {
+        &portable::BRIEF_RULES
+    }
+
     fn evidence_policy(&self) -> culprit_check_kit::evidence::requirements::EvidencePolicy {
         culprit_yugabyte_knowledge::evidence_rules::POLICY
     }
