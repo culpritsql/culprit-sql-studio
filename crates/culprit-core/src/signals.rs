@@ -827,7 +827,7 @@ pub use telemetry_signals::{
     DocdbStatementMetrics, EscalationBaseline, FileIo, FileReference, FileScope, FileWriteOperation, HypertableChunk,
     HypertableStorage, IndexContention, IndexEscalationCounts, IndexLockCounts, PortableFileSize,
     PortableFileSizeLimit, QueryCosts, Replica, ReplicaCondition, ReplicaRole, SizeBaseline, StatementWorkBaseline,
-    TableStorage, escalations_by_table, file_reference_key, fill_row_bytes, merge_logs, merged_from, rows_bytes,
+    TableStorage, escalations_by_table, file_reference_key, merge_logs, merged_from, rows_bytes,
 };
 
 #[cfg(test)]
