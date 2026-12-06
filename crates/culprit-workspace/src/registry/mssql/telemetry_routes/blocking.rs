@@ -169,13 +169,36 @@ async fn the_real_frozen_adapter_pages_once_and_reuses_its_completed_native_fina
 #[tokio::test]
 async fn focused_safety_profile_checks_the_selected_source_and_the_original_connection_generation() {
     let focus = blocking_focus().await;
+    let scope = DiagnosticScope {
+        native_epoch: Some(focus.epoch.clone()),
+        target: focus.target.clone(),
+        partition: focus.partition.clone(),
+        source: focus.source.clone(),
+        population: DiagnosticPopulation::Activity {
+            population: ActivityPopulation::ActiveRequestsOpenTransactionsAndBlockers,
+        },
+        measurement_scope: MeasurementScope::Database,
+    };
+    let registration = crate::registry::registration(engine_ids::MSSQL).unwrap();
+    let recipe = registration.telemetry_recipes().iter().find(|recipe| recipe.id == "mssql.blocking").unwrap();
+    let RecipeAdmission::BuiltinSafety(policy) = &recipe.admission else {
+        panic!("expected builtin safety policy for mssql.blocking");
+    };
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
         selection: CollectionSelection::focused_blocking(focus),
-        budget: culprit_mssql_provider::capture_budgets::blocking(&CollectionBudget::upper_limits()),
+        budget: recipe.budget.clone(),
     };
+    let execution = RecipeExecutionAdmission::for_recipe(recipe, &scope, &request.budget).unwrap();
     for change_connection in [false, true] {
-        let admission = builtin_baseline_admission(&request, || true);
+        let admission = SourceProfileAdmission::for_builtin(
+            digest(b"mssql-blocking-focused-safety"),
+            *policy.clone(),
+            Some(execution.scope().clone()),
+            request.budget.clone(),
+            || true,
+        )
+        .unwrap();
         let (mut source, trace) =
             safety_source(blocking_replies(vec![waiter(), owner()], true, true), &request, &admission, Some(1));
         if change_connection {

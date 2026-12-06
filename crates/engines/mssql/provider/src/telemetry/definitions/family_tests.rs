@@ -147,8 +147,8 @@ async fn recycled_or_incomplete_native_family_stops_before_publishing_a_dictiona
         vec![("parent_query_initial_compile_at", Val::Null)],
     ] {
         let (mut reader, _) = referenced_reader(replace(&variant_definition_row("SELECT 1"), &changes), 1).await;
-        let result = reader.read_page(TelemetryStream::QueryDefinitions, None).await.unwrap();
-        assert!(matches!(result, HistoryPage::Stopped(CollectionStop::SourceChanged)));
+        let error = reader.read_page(TelemetryStream::QueryDefinitions, None).await.err().unwrap();
+        assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged);
         assert_eq!(reader.query_count(), 14);
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     }
