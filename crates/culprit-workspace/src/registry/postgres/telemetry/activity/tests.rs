@@ -48,6 +48,14 @@ impl QueryRead for Read {
         self.calls.push((sql.into(), limit));
         self.replies.pop_front().expect("only the bounded baseline native reads")
     }
+    async fn query_array_rows(
+        &mut self,
+        sql: &str,
+        _: culprit_pgwire_host::ArrayParameter,
+        limit: usize,
+    ) -> Result<Vec<Row>> {
+        self.query(sql, limit).await
+    }
 }
 fn metadata(at: &str, started: &str, visible: bool) -> Row {
     metadata_with_role(at, started, visible, Some(Some("f")))

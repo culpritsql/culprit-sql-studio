@@ -402,6 +402,22 @@ impl<R: QueryRead> QueryRead for EndpointReceipt<'_, R> {
     }
     async fn query(&mut self, sql: &str, limit: usize) -> culprit_model::Result<Vec<crate::rows::Row>> {
         let rows = self.reader.query(sql, limit).await?;
+        self.record_receipt(sql, limit, &rows);
+        Ok(rows)
+    }
+    async fn query_array_rows(
+        &mut self,
+        sql: &str,
+        values: culprit_pgwire_host::ArrayParameter,
+        limit: usize,
+    ) -> culprit_model::Result<Vec<crate::rows::Row>> {
+        let rows = self.reader.query_array_rows(sql, values, limit).await?;
+        self.record_receipt(sql, limit, &rows);
+        Ok(rows)
+    }
+}
+impl<R> EndpointReceipt<'_, R> {
+    fn record_receipt(&self, sql: &str, limit: usize, rows: &[crate::rows::Row]) {
         let values = rows
             .iter()
             .map(|row| {
@@ -422,6 +438,5 @@ impl<R: QueryRead> QueryRead for EndpointReceipt<'_, R> {
             }),
         )
         .unwrap();
-        Ok(rows)
     }
 }
