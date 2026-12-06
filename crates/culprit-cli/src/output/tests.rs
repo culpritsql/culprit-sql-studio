@@ -900,3 +900,148 @@ fn report_disclosure_removes_sql_literals_client_pii_and_identities_across_opera
         }
     }
 }
+
+#[test]
+fn redacted_report_strips_provenance_baseline_stamps_identities_measurement_and_scan_id() {
+    use culprit_core::{
+        AnalysisOrigin, AnalysisProvenance, BaselinePurpose, BaselineReference, ComponentVersion, DatabaseIdentity,
+        MeasurementContext, MeasurementPeriod, MeasurementScope, MeasurementSource, PipelineProvenance, ResetMarker,
+        ScanReference, engine_ids, telemetry::NativeIdentity,
+    };
+    use culprit_model::{RedactionStamps, RedactionToken, SensitiveKind};
+    use culprit_workspace::export::{ExportOptions, report_html_in, report_markdown_in};
+    use std::collections::BTreeMap;
+
+    let mut r = report();
+    let mut server_db = DatabaseIdentity::server(
+        engine_ids::MSSQL,
+        "canary-base-srv-db",
+        "canary-base-srv-host.invalid",
+        14331,
+        Some("CANARY_BASE_INSTANCE".into()),
+    );
+    server_db.incarnation = Some("canary-base-incarnation".into());
+
+    let mut meas_server_db = DatabaseIdentity::server(
+        engine_ids::MSSQL,
+        "canary-meas-srv-db",
+        "canary-meas-srv-host.invalid",
+        14332,
+        Some("CANARY_MEAS_INSTANCE".into()),
+    );
+    meas_server_db.incarnation = Some("canary-meas-incarnation".into());
+
+    let meas_file_db =
+        DatabaseIdentity::file(engine_ids::MSSQL, "canary-meas-file-db", "/canary/private/baseline-path.mdf".into());
+
+    let token = RedactionToken::parse(&format!("redacted-{}", "c".repeat(64))).unwrap();
+    let stamps = RedactionStamps::from_entries(BTreeMap::from([
+        ((SensitiveKind::HostEndpoint, "canary-stamp-cleartext-host.invalid".into()), token.clone()),
+        ((SensitiveKind::FilePath, "/canary/stamp-cleartext-file.mdf".into()), token),
+    ]));
+
+    r.provenance = Some(AnalysisProvenance {
+        analyzer: ComponentVersion { component: "culprit".into(), version: Some("0.6.5".into()), revision: None },
+        pipeline: PipelineProvenance { prepare: vec![], checks: vec![], refine: vec![] },
+        extensions: vec![],
+        origin: AnalysisOrigin::Snapshot,
+        collection: None,
+        previous_analyzer: None,
+        baselines: vec![
+            BaselineReference {
+                purpose: BaselinePurpose::WorkloadTrend,
+                scan: ScanReference {
+                    id: Some("canary-baseline-scan-id-1".into()),
+                    taken_at: "2026-10-01T09:00:00Z".into(),
+                    database: Some(server_db),
+                },
+                measurement: Some(MeasurementContext {
+                    database: meas_server_db,
+                    source: MeasurementSource::Named("canary-meas-source-server".into()),
+                    population: Some(
+                        NativeIdentity::new("canary-meas-pop-id").qualified("owner", "canary-meas-pop-qual"),
+                    ),
+                    scope: MeasurementScope::Database,
+                    period: MeasurementPeriod::Unknown,
+                    reset: ResetMarker::Generation("canary-meas-reset-gen".into()),
+                }),
+                redaction_stamps: Some(stamps),
+            },
+            BaselineReference {
+                purpose: BaselinePurpose::Operations,
+                scan: ScanReference {
+                    id: Some("canary-baseline-scan-id-2".into()),
+                    taken_at: "2026-10-01T08:00:00Z".into(),
+                    database: None,
+                },
+                measurement: Some(MeasurementContext {
+                    database: meas_file_db,
+                    source: MeasurementSource::Named("canary-meas-source-file".into()),
+                    population: None,
+                    scope: MeasurementScope::Database,
+                    period: MeasurementPeriod::Unknown,
+                    reset: ResetMarker::Unknown,
+                }),
+                redaction_stamps: None,
+            },
+        ],
+    });
+
+    let roster = culprit_portable_roster::builtin_roster();
+    let admitted = culprit_workspace::resolve_report(&r, &roster).unwrap();
+    let published = disclosure::report(&admitted).unwrap();
+
+    let published_baselines = &published.provenance.as_ref().expect("provenance kept").baselines;
+    assert_eq!(published_baselines.len(), 2);
+    for baseline in published_baselines {
+        assert!(baseline.redaction_stamps.is_none(), "baseline redaction_stamps must be stripped");
+        assert!(baseline.measurement.is_none(), "baseline measurement must be withheld");
+        assert!(baseline.scan.database.is_none(), "baseline scan.database must be withheld");
+        assert_eq!(baseline.scan.id.as_deref(), Some("…"), "baseline scan.id must be masked");
+    }
+
+    let raw_report_json = serde_json::to_string(&published).unwrap();
+    let cli_json = serde_json::to_string(&report_json(&published, None)).unwrap();
+    let cli_md = markdown_report(&published);
+    let cli_text = culprit_workspace::presentation::native::scan_text(&published.operational, true).join("\n");
+    let export_opts = ExportOptions { redact: true, ..ExportOptions::default() };
+    let export_md = report_markdown_in(&admitted, &export_opts).unwrap();
+    let export_html = report_html_in(&admitted, &export_opts).unwrap();
+
+    let canaries = [
+        "canary-baseline-scan-id-1",
+        "canary-baseline-scan-id-2",
+        "canary-base-srv-db",
+        "canary-base-srv-host.invalid",
+        "14331",
+        "CANARY_BASE_INSTANCE",
+        "canary-base-incarnation",
+        "canary-meas-srv-db",
+        "canary-meas-srv-host.invalid",
+        "14332",
+        "CANARY_MEAS_INSTANCE",
+        "canary-meas-incarnation",
+        "canary-meas-file-db",
+        "/canary/private/baseline-path.mdf",
+        "canary-meas-source-server",
+        "canary-meas-source-file",
+        "canary-meas-pop-id",
+        "canary-meas-pop-qual",
+        "canary-meas-reset-gen",
+        "canary-stamp-cleartext-host.invalid",
+        "/canary/stamp-cleartext-file.mdf",
+        "redaction_stamps",
+    ];
+    for (surface, body) in [
+        ("report_json", &raw_report_json),
+        ("cli_json", &cli_json),
+        ("cli_md", &cli_md),
+        ("cli_text", &cli_text),
+        ("export_md", &export_md),
+        ("export_html", &export_html),
+    ] {
+        for canary in canaries {
+            assert!(!body.contains(canary), "{surface} output leaked baseline canary `{canary}`");
+        }
+    }
+}
