@@ -112,7 +112,9 @@ async fn focused_safety_profile_checks_the_selected_source_and_the_original_conn
     )
     .unwrap();
     for change_connection in [false, true] {
-        let guard = culprit_core::read_adapter::SourceProfileGuard::new(&request, &admission).unwrap();
+        let guard =
+            culprit_core::facts::mssql::activity_read_approval(&request, &admission, crate::verify_builtin_safety)
+                .unwrap();
         let io = FakeRead::new(replies(vec![waiter(), owner()], true, true)).with_generation(1);
         let io = if change_connection { io.change_generation_at(5) } else { io };
         let reader = ActivityReader::new(

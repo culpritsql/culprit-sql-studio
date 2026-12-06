@@ -1,4 +1,7 @@
 //! One held native Activity reader. A selected census population shares enrichment and presentation facts.
+pub type ActivityApproval =
+    culprit_mssql_knowledge::activity::profile::ActivityReadApproval<culprit_read::NativeProfileGuard>;
+
 pub(crate) mod blocking;
 pub(crate) mod capture;
 pub(crate) mod census;
@@ -265,9 +268,9 @@ impl ActivityReader {
         options: ReadOptions,
         host: String,
         port: u16,
-        profile: culprit_core::read_adapter::SourceProfileGuard,
+        profile: culprit_read::NativeProfileGuard,
     ) -> Result<Self> {
-        let io = ReadSession::collection(pool, options.budget.clone())?.with_profile(profile.native_guard());
+        let io = ReadSession::collection(pool, options.budget.clone())?.with_profile(profile);
         Ok(Self::new(io, options, host, port))
     }
     pub(crate) fn open(pool: Arc<Pool>, options: ReadOptions, host: String, port: u16) -> Result<Self> {

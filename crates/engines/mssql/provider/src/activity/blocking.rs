@@ -27,7 +27,7 @@ impl<R: NativeRead> ActivityReader<R> {
     pub(crate) async fn capture_focused_blocking_with_profile(
         &mut self,
         focus: &BlockingLookup,
-        profile: Option<&culprit_core::read_adapter::SourceProfileGuard>,
+        profile: Option<&super::ActivityApproval>,
     ) -> Result<BlockingRead> {
         if RequestLocator::from_identity(focus.origin.as_origin().statement_identity).is_none() {
             return Err(invalid());

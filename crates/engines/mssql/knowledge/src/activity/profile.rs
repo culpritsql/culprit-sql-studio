@@ -1,0 +1,28 @@
+//! A measured approval binds the observed source. Built-in approvals also require the tested native platform.
+#[derive(Clone)]
+pub enum ActivityReadApproval<G> {
+    Measured(G),
+    Builtin(G),
+}
+
+impl<G> ActivityReadApproval<G> {
+    pub fn guard(&self) -> &G {
+        match self {
+            Self::Measured(guard) | Self::Builtin(guard) => guard,
+        }
+    }
+}
+
+pub fn supports_builtin_census(edition: i64, major: u32) -> bool {
+    (matches!(edition, 2..=4) && major == 16) || (matches!(edition, 5 | 8) && (12..=17).contains(&major))
+}
+
+pub fn supports_builtin_blocking(
+    edition: i64,
+    major: u32,
+    writable: Option<bool>,
+    standalone: bool,
+    qualified_database: bool,
+) -> bool {
+    edition == 3 && major == 16 && writable == Some(true) && standalone && qualified_database
+}

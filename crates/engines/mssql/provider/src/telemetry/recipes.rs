@@ -700,14 +700,14 @@ pub(super) fn open(
             })?))
         }
         MssqlCollectionPlan::Frozen(MssqlFrozenKind::Census, request) => {
-            let native = activity::open(pool, &request.subject, &request.budget, host, port)?;
+            let native = activity::open(pool, &request.subject, &request.budget, host, port, None)?;
             Ok(Box::new(culprit_core::facts::mssql::bind_census_capture(native, &request, |work| {
                 ReadWorkMetrics::from_mssql_session(work.client, work.session)
             })?))
         }
         MssqlCollectionPlan::Frozen(MssqlFrozenKind::Blocking, request) => {
             let lookup = culprit_core::facts::mssql::blocking_request(&request)?;
-            let native = blocking::open(pool, lookup, &request.budget, host, port)?;
+            let native = blocking::open(pool, lookup, &request.budget, host, port, None)?;
             Ok(Box::new(culprit_core::facts::mssql::bind_blocking_capture(native, &request, |work| {
                 ReadWorkMetrics::from_mssql_session(work.client, work.session)
             })?))
