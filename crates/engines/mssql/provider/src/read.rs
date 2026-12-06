@@ -870,8 +870,10 @@ mod tests {
                     ReadSession::collection(Arc::new(Pool::new(tiberius::Config::new(), None)), total).unwrap();
                 assert_eq!(reader.budget.max_queries, maximum.min(10) - ReadSession::SESSION_SETUP_QUERIES);
                 assert_eq!(reader.queries(), 0);
-                assert!(crate::test_support::captured_read_metrics(reader.source_metrics()).is_none_or(|metrics| {
-                    metrics.templates.is_empty() && metrics.active_tasks == 0 && metrics.untracked_tasks == 0
+                assert!(reader.source_metrics().is_none_or(|metrics| {
+                    metrics.client.templates.is_empty()
+                        && metrics.client.active_tasks == 0
+                        && metrics.client.untracked_tasks == 0
                 }));
             }
         }
@@ -883,14 +885,18 @@ mod tests {
         let mut reader =
             ReadSession::collection(pool, CollectionBudget { max_queries: 2, ..Default::default() }).unwrap();
         assert_eq!(reader.queries(), 0);
-        assert!(crate::test_support::captured_read_metrics(reader.source_metrics()).is_none_or(|metrics| {
-            metrics.templates.is_empty() && metrics.active_tasks == 0 && metrics.untracked_tasks == 0
+        assert!(reader.source_metrics().is_none_or(|metrics| {
+            metrics.client.templates.is_empty()
+                && metrics.client.active_tasks == 0
+                && metrics.client.untracked_tasks == 0
         }));
         assert_eq!(reader.close().await, culprit_protocol::SourceShutdown::Quiescent);
         assert_eq!(reader.close().await, culprit_protocol::SourceShutdown::Quiescent);
         assert_eq!(reader.queries(), 0);
-        assert!(crate::test_support::captured_read_metrics(reader.source_metrics()).is_none_or(|metrics| {
-            metrics.templates.is_empty() && metrics.active_tasks == 0 && metrics.untracked_tasks == 0
+        assert!(reader.source_metrics().is_none_or(|metrics| {
+            metrics.client.templates.is_empty()
+                && metrics.client.active_tasks == 0
+                && metrics.client.untracked_tasks == 0
         }));
         assert_eq!(reader.budget.max_queries, 1);
     }
