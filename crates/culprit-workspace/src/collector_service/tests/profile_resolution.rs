@@ -44,7 +44,9 @@ impl CredentialResolver for Profiles {
 fn generic_resolver_receives_each_roles_own_profile_without_acquiring_credentials() {
     let root = tempfile::tempdir().unwrap();
     let mut config = config(root.path());
-    let TargetConfig::Adx { delivery, .. } = &mut config.target else { panic!("ADX fixture") };
+    let TargetConfig::Adx(culprit_store_adx::write::WriteOptions { delivery, .. }) = &mut config.target else {
+        panic!("ADX fixture")
+    };
     delivery.credential = "staging".into();
     let profiles = Arc::new(Profiles::default());
     CollectorRuntime::new(std::sync::Arc::new(culprit_portable_roster::builtin_roster()))
@@ -72,7 +74,9 @@ fn generic_resolver_receives_each_roles_own_profile_without_acquiring_credential
 fn queued_ingestion_resolves_its_own_identity_without_resolving_a_staging_identity() {
     let root = tempfile::tempdir().unwrap();
     let mut config = config(root.path());
-    let TargetConfig::Adx { delivery, .. } = &mut config.target else { panic!("ADX fixture") };
+    let TargetConfig::Adx(culprit_store_adx::write::WriteOptions { delivery, .. }) = &mut config.target else {
+        panic!("ADX fixture")
+    };
     delivery.credential = "ingestion".into();
     delivery.transport = AdxDeliveryTransport::default();
     let profiles = Arc::new(Profiles::default());

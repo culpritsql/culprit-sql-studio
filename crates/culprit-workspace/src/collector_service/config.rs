@@ -1,13 +1,7 @@
 //! Static assignments and explicit source/recovery/target dependencies; configuration contains no credentials.
 use crate::credentials::CredentialProfile;
 use crate::recovery_config::RecoveryConfig;
-#[cfg(feature = "store-adx")]
-use culprit_blob_azure::AzureBlobConfig;
 use culprit_core::{Result, telemetry::*};
-#[cfg(feature = "store-adx")]
-use culprit_store_adx::client::AdxConfig;
-#[cfg(feature = "store-clickhouse")]
-use culprit_store_clickhouse::client::ClickHouseConfig;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
@@ -52,48 +46,26 @@ pub struct CollectorConfig {
     pub limits: OutboxLimits,
     pub health_listen: std::net::SocketAddr,
 }
-#[derive(Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
-pub enum TargetConfig {
-    #[cfg(feature = "store-adx")]
-    Adx { query: AdxConfig, credential: String, delivery: AdxDeliveryConfig },
-    #[cfg(feature = "store-clickhouse")]
-    #[serde(rename = "clickhouse")]
-    ClickHouse {
-        query: ClickHouseConfig,
-        credential: String,
-        #[serde(default)]
-        write: culprit_store_clickhouse::ingestion::WritePolicy,
-    },
+macro_rules! write_targets {
+    ($($kind:ident, $read:literal, $write:literal, $adapter:ident, $options:ty;)+) => {
+        #[derive(Serialize, Deserialize)]
+        #[serde(tag = "kind", rename_all = "lowercase", deny_unknown_fields)]
+        pub enum TargetConfig {
+            $(#[cfg(feature = $write)] $kind($options),)+
+        }
+        impl TargetConfig {
+            pub(super) fn write_options(&self) -> &dyn culprit_evidence::analytical::write_store::StoreWriteOptions {
+                match self {
+                    $(#[cfg(feature = $write)] Self::$kind(options) => options,)+
+                }
+            }
+        }
+        pub(super) const WRITERS: &[&dyn culprit_evidence::analytical::write_store::StoreWriteProvider] = &[
+            $(#[cfg(feature = $write)] &$adapter::WRITE,)+
+        ];
+    };
 }
-
-#[cfg(feature = "store-adx")]
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct AdxDeliveryConfig {
-    pub credential: String,
-    #[serde(default)]
-    pub transport: AdxDeliveryTransport,
-}
-
-#[cfg(feature = "store-adx")]
-#[derive(Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
-pub enum AdxDeliveryTransport {
-    Queued {
-        #[serde(default)]
-        endpoint: Option<String>,
-    },
-    EventGrid {
-        ready: AzureBlobConfig,
-    },
-}
-#[cfg(feature = "store-adx")]
-impl Default for AdxDeliveryTransport {
-    fn default() -> Self {
-        Self::Queued { endpoint: None }
-    }
-}
+crate::store_registry::registered_stores!(write_targets);
 
 impl CollectorConfig {
     pub fn from_file(path: &Path) -> Result<Self> {

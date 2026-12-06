@@ -11,12 +11,16 @@ pub fn builtin_runtime(roster: std::sync::Arc<culprit_model::Roster>) -> Evidenc
 }
 
 pub fn builtin_store_registry() -> stores::StoreRegistry {
-    let providers: Vec<std::sync::Arc<dyn EvidenceStoreProvider>> = vec![
-        #[cfg(feature = "warehouse-adx")]
-        std::sync::Arc::new(culprit_store_adx::READ),
-        #[cfg(feature = "warehouse-clickhouse")]
-        std::sync::Arc::new(culprit_store_clickhouse::READ),
-    ];
+    macro_rules! read_providers {
+        ($($kind:ident, $read:literal, $write:literal, $adapter:ident, $options:ty;)+) => {
+            vec![$(
+                #[cfg(feature = $read)]
+                std::sync::Arc::new($adapter::READ) as std::sync::Arc<dyn EvidenceStoreProvider>,
+            )+]
+        };
+    }
+    let providers: Vec<std::sync::Arc<dyn EvidenceStoreProvider>> =
+        crate::store_registry::registered_stores!(read_providers);
     let mut registry = stores::StoreRegistry::default();
     for provider in providers {
         registry.register(provider).expect("built-in store kinds are valid and unique");
