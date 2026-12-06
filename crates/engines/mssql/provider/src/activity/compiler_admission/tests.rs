@@ -1,10 +1,7 @@
 use crate::{
     activity::{
         IdentityDetail,
-        memory::{
-            focus::tests::original_focus,
-            tests::{context, reader_with_identity},
-        },
+        memory::tests::{context, reader_with_identity},
         tests::details,
     },
     read::ReadError,
@@ -16,42 +13,6 @@ use culprit_mssql_knowledge::request_work::compiler::CompilerLookup;
 use culprit_protocol::{CollectionStop, SourceShutdown, request_work::RequestOrigin};
 
 pub(crate) use crate::activity::fixture_metadata::waiter_row;
-
-// Temporary cross-builder shim still called by `telemetry::compiler_admission::tests`.
-pub(crate) fn focus() -> culprit_core::telemetry::ActivityRequestFocus {
-    use culprit_core::telemetry::*;
-    let roster = crate::native_roster();
-    let mut focus = original_focus();
-    focus.original = super::super::rows::record(&waiter_row()).unwrap().unwrap().observation();
-    focus.statement_identity = focus.original.statement_identity.clone().unwrap();
-    let source = CollectionDescription {
-        target: focus.target.clone(),
-        partition: focus.partition.clone(),
-        source: focus.source.clone(),
-        continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::plain_activity(ActivitySnapshotDescription {
-            database_writable: focus.database_writable,
-            epoch: Some(focus.epoch.clone()),
-            at: focus.original_observed_at.clone(),
-            observed_from: focus.original_observed_at.clone(),
-            observed_until: focus.original_observed_at.clone(),
-            population: ActivityPopulation::ActiveRequestsOpenTransactionsAndBlockers,
-            scope: culprit_core::MeasurementScope::Database,
-            native_rows: 1,
-            observations: 1,
-            coverage: StateSourceCoverage::observed(focus.source.clone(), 1, true),
-        }),
-    };
-    let row = ExportedRecord::new_in(
-        &source,
-        &focus.parent.capture,
-        TelemetryRecord::from(focus.original.clone()),
-        roster.require(&source.target.engine()).unwrap(),
-    )
-    .unwrap();
-    focus.parent = DiagnosticEvidenceRef::from_export(&source, &focus.parent.manifest_sha256, &row, 0).unwrap();
-    focus
-}
 
 fn native_lookup(
     database_writable: Option<bool>,

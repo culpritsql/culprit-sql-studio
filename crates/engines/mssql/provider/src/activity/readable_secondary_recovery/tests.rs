@@ -16,28 +16,6 @@ use culprit_protocol::{
 };
 use std::sync::atomic::Ordering;
 
-// Temporary cross-builder shim still called by `telemetry::readable_secondary_recovery::tests`.
-pub(crate) async fn focus_and_scope()
--> (culprit_core::telemetry::SourceReadFocus, culprit_core::telemetry::SourceReadExecutionScope) {
-    use culprit_core::telemetry::*;
-    let original = fixture::focus_for_role(false).await;
-    let context = NativeReadContext {
-        target: original.target.clone(),
-        partition: original.partition.clone(),
-        database_writable: Some(false),
-        observed_from: original.original_observed_at.clone(),
-        observed_until: original.original_observed_at.clone(),
-    };
-    let focus = SourceReadFocus {
-        basis: Box::new(original.parent.clone()),
-        target: original.target.clone(),
-        question: SourceReadQuestion::ReadableSecondaryRecovery,
-        prerequisite: SourceReadPrerequisite::ObservedReadableSecondaryReader { request: Box::new(original) },
-    };
-    let scope = SourceReadExecutionScope::from_context(focus.question, &context).unwrap();
-    (focus, scope)
-}
-
 async fn native_origin_and_scope() -> (NativeRequestOrigin, LocalResourceReadScope) {
     let mut reader = fixture::io(vec![
         Ok(vec![metadata()]),
