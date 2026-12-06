@@ -710,7 +710,11 @@ fn suspect_page_history_is_one_explicit_unqualified_local_point_without_operatio
             _
         )
     ));
-    assert!(super::super::point::shared_families(SnapshotDataset::Mssql(MssqlDataset::SuspectPages)).is_err());
+    assert!(
+        !super::super::point::shared_families()
+            .iter()
+            .any(|family| family.source().name == crate::sources::SUSPECT_PAGES.name)
+    );
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
         selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::SuspectPages)),

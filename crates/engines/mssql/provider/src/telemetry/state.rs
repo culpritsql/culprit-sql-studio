@@ -6,7 +6,7 @@ use crate::{
     read::{NativeRead, ReadError, ReadSession, invalid_data},
 };
 use culprit_core::{ErrorCode, Result, telemetry::*};
-use culprit_mssql_knowledge::read_sources::STATE_RECORD_ENVELOPE_BYTES;
+use culprit_mssql_knowledge::{operations::current::OperationalBatch, read_sources::STATE_RECORD_ENVELOPE_BYTES};
 use std::sync::Arc;
 #[cfg(test)]
 mod database_counters;
@@ -249,21 +249,27 @@ impl<R: NativeRead> StateSource<R> {
 /// original owner; other failures keep this family's unavailability without erasing independent facts.
 pub(super) fn record_family(
     family: point::Family,
-    result: Result<point::ReadOutcome>,
+    result: Result<Option<OperationalBatch>>,
     remaining: usize,
     rows: &mut Vec<TelemetryRecord>,
 ) -> Result<StateSourceCoverage> {
     let source = family.source().name.to_owned();
     match result {
-        Ok(point::ReadOutcome::NotApplicable) => Ok(StateSourceCoverage::not_applicable(source)),
-        Ok(point::ReadOutcome::Observed(batch)) => {
-            if batch.values.len() > remaining {
+        Ok(None) => Ok(StateSourceCoverage::not_applicable(source)),
+        Ok(Some(batch)) => {
+            let complete_scope = batch.complete_scope;
+            let error_code = batch.error_code;
+            let values = match culprit_core::facts::mssql::bind_operational_batch(batch) {
+                Ok(rows) => rows,
+                Err(error) => return source_failure(source, error),
+            };
+            if values.len() > remaining {
                 return Err(CollectionStop::RowLimit.error());
             }
-            let count = batch.values.len().try_into().map_err(|_| invalid_data())?;
-            let mut outcome = StateSourceCoverage::observed(source, count, batch.complete_scope);
-            outcome.error_code = batch.error_code;
-            rows.extend(batch.values);
+            let count = values.len().try_into().map_err(|_| invalid_data())?;
+            let mut outcome = StateSourceCoverage::observed(source, count, complete_scope);
+            outcome.error_code = error_code;
+            rows.extend(values.into_iter().map(TelemetryRecord::Operational));
             Ok(outcome)
         }
         Err(error) => source_failure(source, error),
@@ -307,7 +313,7 @@ impl<R: NativeRead> TelemetrySource for StateSource<R> {
             return Ok(source);
         }
         let shared = subject::is_shared(&self.request.subject)?;
-        let families = if shared { point::shared_families(dataset)? } else { point::families(dataset)? };
+        let families = if shared { point::shared_families() } else { point::families() };
         let detail = if !shared && dataset == SnapshotDataset::Operational {
             culprit_mssql_knowledge::database_identity::GovernanceProjection::ConfiguredLogRates
         } else {

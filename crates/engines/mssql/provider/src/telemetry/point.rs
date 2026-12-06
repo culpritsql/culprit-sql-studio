@@ -4,7 +4,15 @@ use crate::{
     operations::native,
     read::{NativeRead, ReadError},
 };
-use culprit_core::{Result, Source, telemetry::*};
+use culprit_model::{Result, Source};
+use culprit_mssql_knowledge::{
+    operations::{
+        current::{OperationalBatch, OperationalPopulation as Population},
+        queues::QueueKind,
+    },
+    resources::processor::MAX_MSSQL_PROCESSOR_OBSERVATIONS,
+};
+use culprit_protocol::CollectionStop;
 
 #[derive(Clone, Copy)]
 pub(super) enum Family {
@@ -25,39 +33,19 @@ pub(super) enum Availability {
     MissingMetadata,
     NotApplicable,
 }
-pub(super) enum ReadOutcome {
-    Observed(Records),
-    NotApplicable,
-}
-pub(super) struct Records {
-    pub values: Vec<TelemetryRecord>,
-    pub complete_scope: bool,
-    pub error_code: Option<culprit_model::ErrorCode>,
-}
-impl Records {
-    fn complete(values: Vec<TelemetryRecord>) -> Self {
-        Self { values, complete_scope: true, error_code: None }
-    }
-}
-pub(super) fn families(dataset: SnapshotDataset) -> Result<Vec<Family>> {
-    if dataset != SnapshotDataset::Operational {
-        return Err(crate::read::invalid_data());
-    }
-    Ok(native::Kind::SCAN
+pub(super) fn families() -> Vec<Family> {
+    native::Kind::SCAN
         .into_iter()
         .filter(|kind| *kind != native::Kind::Temp)
         .map(Family::Operation)
         .chain([Family::FileIo])
         .chain(crate::queues::KINDS.into_iter().map(Family::Queue))
         .chain([CleanupFamily::Tempdb, CleanupFamily::Horizon, CleanupFamily::Persistent].map(Family::Cleanup))
-        .collect())
+        .collect()
 }
 
-pub(super) fn shared_families(dataset: SnapshotDataset) -> Result<Vec<Family>> {
-    if dataset != SnapshotDataset::Operational {
-        return Err(crate::read::invalid_data());
-    }
-    Ok(vec![
+pub(super) fn shared_families() -> Vec<Family> {
+    vec![
         Family::Operation(native::Kind::Temp),
         Family::Operation(native::Kind::TempLog),
         Family::MemoryClerks,
@@ -67,7 +55,7 @@ pub(super) fn shared_families(dataset: SnapshotDataset) -> Result<Vec<Family>> {
         Family::PerformanceCounters,
         Family::ProcessorTopology,
         Family::CompilationGateways,
-    ])
+    ]
 }
 impl Family {
     pub fn source(self) -> &'static Source {
@@ -104,8 +92,10 @@ impl Family {
         reader: &mut R,
         limit: usize,
         owner: Option<&super::subject::Identity>,
-    ) -> Result<ReadOutcome> {
-        let records = match self {
+    ) -> Result<Option<OperationalBatch>> {
+        let source = self.source().name;
+        let complete = |population| Some(OperationalBatch::new(source, population, true));
+        let population = match self {
             Self::InstanceResources => {
                 if limit == 0 {
                     return Err(CollectionStop::RowLimit.error());
@@ -114,105 +104,70 @@ impl Family {
                     .await
                     .map_err(ReadError::into_error)?
                     .observation()?;
-                let complete_scope = point.has_complete_population();
-                let row = culprit_core::Observation::sample(
-                    self.source().name,
-                    point.key()?,
-                    culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                        culprit_core::facts::MssqlFact::MssqlInstanceResources(Box::new(point)),
-                    )),
-                );
-                return Ok(ReadOutcome::Observed(Records {
-                    values: vec![TelemetryRecord::Operational(row)],
-                    complete_scope,
-                    error_code: None,
-                }));
+                let complete = point.has_complete_population();
+                return Ok(Some(OperationalBatch::new(
+                    source,
+                    Population::InstanceResources(Box::new(point)),
+                    complete,
+                )));
             }
-            Self::MemoryClerks => counter_sets(self.source().name, crate::memory_clerks::read(reader, limit).await?)?,
+            Self::MemoryClerks => Population::Counters(crate::memory_clerks::read(reader, limit).await?),
+            Self::Schedulers => Population::Counters(crate::schedulers::read(reader, limit).await?),
             Self::TempdbMetadataMemory => {
-                let Some(super::subject::Identity::Instance(owner)) = owner else {
-                    return Ok(ReadOutcome::NotApplicable);
-                };
+                let Some(super::subject::Identity::Instance(owner)) = owner else { return Ok(None) };
                 let Some(read) = crate::tempdb_metadata_memory::read(reader, owner, limit).await? else {
-                    return Ok(ReadOutcome::NotApplicable);
+                    return Ok(None);
                 };
-                return Ok(ReadOutcome::Observed(Records {
-                    values: counter_sets(self.source().name, read.counters)?,
+                return Ok(Some(OperationalBatch {
+                    source,
+                    population: Population::Counters(read.counters),
                     complete_scope: read.complete_scope,
                     error_code: read.error_code,
                 }));
             }
-            Self::Schedulers => counter_sets(self.source().name, crate::schedulers::read(reader, limit).await?)?,
             Self::ProcessorTopology => {
                 let cpu = matches!(owner, Some(super::subject::Identity::Instance(_)));
-                let minimum_rows = if cpu { MAX_MSSQL_PROCESSOR_OBSERVATIONS as usize } else { 3 };
-                if limit < minimum_rows {
+                if limit < if cpu { MAX_MSSQL_PROCESSOR_OBSERVATIONS as usize } else { 3 } {
                     return Err(CollectionStop::RowLimit.error());
                 }
-                culprit_core::facts::mssql::bind_processor_topology(&crate::processors::read(reader, cpu).await?)?
-                    .into_iter()
-                    .map(TelemetryRecord::Operational)
-                    .collect()
+                Population::Topology(Box::new(crate::processors::read(reader, cpu).await?))
             }
-            Self::CompilationGateways => crate::compiler_gateways::read(reader, limit)
-                .await?
-                .iter()
-                .map(|gateway| {
-                    gateway
-                        .sample()
-                        .map(culprit_core::facts::mssql::bind_compiler_gateway)
-                        .map(TelemetryRecord::Operational)
-                })
-                .collect::<Result<Vec<_>>>()?,
+            Self::CompilationGateways => Population::Gateways(
+                crate::compiler_gateways::read(reader, limit)
+                    .await?
+                    .iter()
+                    .map(|gateway| gateway.sample())
+                    .collect::<Result<_>>()?,
+            ),
             Self::Cleanup(family) => {
-                let Some(row) = family.read(reader).await? else {
-                    return Ok(ReadOutcome::NotApplicable);
-                };
-                return Ok(ReadOutcome::Observed(Records {
-                    complete_scope: row.complete_scope(true),
-                    values: vec![TelemetryRecord::Operational(culprit_core::facts::mssql::bind_cleanup_row(row))],
-                    error_code: None,
-                }));
+                let Some(row) = family.read(reader).await? else { return Ok(None) };
+                let complete = row.complete_scope(true);
+                return Ok(Some(OperationalBatch::new(source, Population::Cleanup(Box::new(row)), complete)));
             }
-            Self::Operation(kind) => culprit_core::facts::mssql::bind_operational_rows(
-                kind.source().name,
-                native::read(reader, kind, limit).await?,
-            )?
-            .into_iter()
-            .map(TelemetryRecord::Operational)
-            .collect(),
+            Self::Operation(kind) => Population::Storage(Box::new(native::read(reader, kind, limit).await?)),
             Self::FileIo => {
-                let facts = crate::storage_io::read(reader, crate::storage_io::Selection::Database, limit).await?;
-                culprit_core::facts::mssql::bind_file_io(facts).into_iter().map(TelemetryRecord::Operational).collect()
+                Population::Files(crate::storage_io::read(reader, crate::storage_io::Selection::Database, limit).await?)
             }
             Self::PerformanceCounters => {
-                let Some(super::subject::Identity::Instance(owner)) = owner else {
-                    return Ok(ReadOutcome::NotApplicable);
-                };
-                let facts = crate::performance::read_for_instance(reader, limit, owner).await?;
-                let complete_scope = facts.resource_governor_complete;
-                let values = culprit_core::facts::mssql::bind_performance_counters(facts)?
-                    .into_iter()
-                    .map(TelemetryRecord::Operational)
-                    .collect();
-                return Ok(ReadOutcome::Observed(Records { values, complete_scope, error_code: None }));
+                let Some(super::subject::Identity::Instance(owner)) = owner else { return Ok(None) };
+                return Ok(Some(performance_batch(crate::performance::read_for_instance(reader, limit, owner).await?)));
             }
             Self::Queue(kind) => {
                 let sample = crate::queues::read(reader, kind).await?;
-                return Ok(ReadOutcome::Observed(Records {
-                    complete_scope: sample.attribution_complete(),
-                    error_code: None,
-                    values: vec![TelemetryRecord::Operational(culprit_core::facts::mssql::bind_queue(sample))],
-                }));
+                let complete = sample.attribution_complete();
+                return Ok(Some(OperationalBatch::new(source, Population::Queue(sample), complete)));
             }
         };
-        Ok(ReadOutcome::Observed(Records::complete(records)))
+        Ok(complete(population))
     }
 }
-
-fn counter_sets(source: &str, counters: Vec<NativeCounterSet>) -> Result<Vec<TelemetryRecord>> {
-    counters
-        .into_iter()
-        .map(|counters| culprit_core::Observation::from_counters(source, counters).map(TelemetryRecord::Operational))
-        .collect()
+pub(super) fn performance_batch(
+    read: culprit_mssql_knowledge::resources::performance::PerformanceRead,
+) -> OperationalBatch {
+    let complete = read.resource_governor_complete;
+    OperationalBatch::new(
+        crate::sources::PERFORMANCE_COUNTERS.name,
+        Population::Counters(read.into_counter_sets().collect()),
+        complete,
+    )
 }

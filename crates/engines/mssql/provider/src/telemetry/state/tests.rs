@@ -641,12 +641,7 @@ async fn slow_cache_profile_owns_its_counts_and_bytes_without_joining_fast_opera
         )
         .is_ok()
     }));
-    assert!(
-        !point::families(SnapshotDataset::Operational)
-            .unwrap()
-            .iter()
-            .any(|family| family.source().name == crate::sources::PLAN_CACHE_USE.name)
-    );
+    assert!(!point::families().iter().any(|family| family.source().name == crate::sources::PLAN_CACHE_USE.name));
 }
 
 #[tokio::test]

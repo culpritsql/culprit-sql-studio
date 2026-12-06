@@ -364,8 +364,7 @@ async fn exact_total_includes_setup_and_stricter_caller_cannot_receive_a_verifie
 
 #[test]
 fn the_local_family_policy_is_closed_and_the_selected_catalog_stays_unqualified() {
-    let admitted = point::families(SnapshotDataset::Operational)
-        .unwrap()
+    let admitted = point::families()
         .into_iter()
         .filter(|family| super::super::allows(*family))
         .map(|family| family.source().name)

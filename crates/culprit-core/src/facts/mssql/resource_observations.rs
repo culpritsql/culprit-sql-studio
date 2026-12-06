@@ -44,3 +44,30 @@ pub fn bind_file_io(rows: Vec<FileIoCounters>) -> Vec<Observation> {
         })
         .collect()
 }
+
+pub fn bind_operational_batch(batch: culprit_mssql::operations::current::OperationalBatch) -> Result<Vec<Observation>> {
+    use culprit_mssql::operations::current::OperationalPopulation as Population;
+    let source = batch.source;
+    Ok(match batch.population {
+        Population::Storage(rows) => super::bind_operational_rows(source, *rows)?,
+        Population::Files(rows) => bind_file_io(rows),
+        Population::Counters(rows) => {
+            rows.into_iter().map(|row| Observation::from_counters(source, row)).collect::<Result<_>>()?
+        }
+        Population::Queue(sample) => vec![bind_queue(sample)],
+        Population::Cleanup(row) => vec![super::bind_cleanup_row(*row)],
+        Population::Topology(row) => bind_processor_topology(&row)?,
+        Population::Gateways(rows) => rows.into_iter().map(super::bind_compiler_gateway).collect(),
+        Population::InstanceResources(point) => vec![Observation::engine_sample(
+            source,
+            point.key()?,
+            super::MssqlFact::MssqlInstanceResources(point).into(),
+        )],
+        Population::DatabaseProperties(point) => vec![super::bind_database_property(*point)?],
+        Population::ConfiguredLogRates(point) => vec![Observation::engine_sample(
+            source,
+            point.key()?,
+            super::MssqlFact::ConfiguredLogRateLimits(point).into(),
+        )],
+    })
+}

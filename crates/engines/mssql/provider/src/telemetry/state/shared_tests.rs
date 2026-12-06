@@ -223,8 +223,7 @@ async fn unavailable_tempdb_log_keeps_the_independent_data_population_and_does_n
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
     }
     assert!(
-        !point::families(SnapshotDataset::Operational)
-            .unwrap()
+        !point::families()
             .iter()
             .any(|family| { matches!(family, point::Family::Operation(crate::operations::native::Kind::TempLog)) })
     );

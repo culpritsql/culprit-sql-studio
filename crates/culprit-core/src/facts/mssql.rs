@@ -57,7 +57,7 @@ pub use counter_capture::bind_counter_capture;
 mod processor_capture;
 pub use processor_capture::bind_processor_capture;
 mod resource_observations;
-pub use resource_observations::{bind_file_io, bind_processor_topology, bind_queue};
+pub use resource_observations::{bind_file_io, bind_operational_batch, bind_processor_topology, bind_queue};
 mod local_point;
 pub use local_point::bind_local_point;
 mod settings_capture;

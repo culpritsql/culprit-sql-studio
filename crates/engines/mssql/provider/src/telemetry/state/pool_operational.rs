@@ -111,16 +111,11 @@ async fn read_family(
     family: point::Family,
     owner: &Context,
     limit: usize,
-) -> Result<point::ReadOutcome> {
+) -> Result<Option<OperationalBatch>> {
     match family {
         point::Family::PerformanceCounters => {
             let read = crate::performance::read_for_pool(reader, limit, owner).await?;
-            let complete_scope = read.resource_governor_complete;
-            let values = culprit_core::facts::mssql::bind_performance_counters(read)?
-                .into_iter()
-                .map(TelemetryRecord::Operational)
-                .collect();
-            Ok(point::ReadOutcome::Observed(point::Records { values, complete_scope, error_code: None }))
+            Ok(Some(point::performance_batch(read)))
         }
         point::Family::FileIo => {
             let files = crate::storage_io::read_pool(reader, limit, owner).await?;
@@ -131,9 +126,11 @@ async fn read_family(
             let complete_scope = members
                 .iter()
                 .all(|member| files.iter().any(|file| file.native_database_id == member.database_id.to_string()));
-            let values =
-                culprit_core::facts::mssql::bind_file_io(files).into_iter().map(TelemetryRecord::Operational).collect();
-            Ok(point::ReadOutcome::Observed(point::Records { values, complete_scope, error_code: None }))
+            Ok(Some(OperationalBatch::new(
+                family.source().name,
+                culprit_mssql_knowledge::operations::current::OperationalPopulation::Files(files),
+                complete_scope,
+            )))
         }
         point::Family::MemoryClerks
         | point::Family::Schedulers
