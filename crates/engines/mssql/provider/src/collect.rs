@@ -6,7 +6,7 @@ use std::time::Instant;
 
 use culprit_core::{
     Capability, Coverage, MeasurementScope, MissingCapability, Observation, ObservationBody, PopulationAcquisition,
-    ResourceSample, Result, Setting, SnapshotAcquisition, SnapshotOptions, UtcInstant, WaitStat, Workload,
+    ResourceSample, Result, Setting, SnapshotAcquisition, SnapshotOptions, UtcInstant, WaitStat,
     facts::MssqlFact,
     source_id,
     telemetry::{DATABASE_PROPERTIES_SOURCE, DatabasePropertiesRead, MSSQL_AGENT_JOBS_SOURCE},
@@ -24,6 +24,7 @@ use culprit_mssql_knowledge::catalog::{
     indexes::MssqlIndexedViewCatalog,
     projection::{CatalogRows, ProjectedIndex},
 };
+use culprit_mssql_knowledge::scan_workload::Workload;
 use evidence::ScanEvidence;
 
 /// What a part of the scan's sources could read: the shared account every provider keeps (`culprit_core::Coverage`).
@@ -35,7 +36,7 @@ struct WorkloadPart {
     workload: Option<Workload>,
     query_identities: std::collections::HashMap<String, culprit_core::telemetry::NativeQueryIdentity>,
     compilation_statements: std::collections::HashMap<String, crate::query_store::costs::CompilationStatement>,
-    waits: Vec<WaitStat>,
+    waits: Vec<culprit_model::waits::WaitStat>,
     outcome: Outcome,
     catalog: Option<culprit_core::RuntimePopulationCatalog>,
     configured_log_rates: Option<Result<Box<culprit_mssql_knowledge::resources::log_rates::ConfiguredLogRateRead>>>,
@@ -872,9 +873,7 @@ mod tests {
     }
 
     fn cache_result(coverage: culprit_core::Coverage, plan_errors: usize) -> crate::workload::WorkloadResult {
-        let mut snapshot: culprit_core::SnapshotDraft =
-            serde_json::from_str(include_str!("../../../../../fixtures/mssql-demo.json")).unwrap();
-        let mut workload = snapshot.workload.take().unwrap();
+        let mut workload = crate::workload::demo_workload();
         workload.kind = Some(culprit_core::WorkloadKind::PlanCache);
         assert!(!workload.queries.is_empty(), "the regression must preserve a real populated workload");
         crate::workload::WorkloadResult {

@@ -14,7 +14,7 @@ use crate::{QueryStat, SnapshotDraft as Snapshot};
 
 /// Estimated bytes per row a plan returns: SQL Server's AvgRowSize or PostgreSQL's width on the top operator.
 pub fn plan_row_bytes(plan: &Plan) -> Option<f64> {
-    plan.root.facts().estimated_row_bytes.filter(|w| w.is_finite() && *w > 0.0)
+    plan.output_row_bytes()
 }
 
 pub use culprit_yugabyte_portable::plan::DocdbMetrics;

@@ -430,6 +430,11 @@ pub fn too_deep() -> crate::Error {
 }
 
 impl PortablePlan {
+    /// Estimated bytes per row returned by the top operator.
+    pub fn output_row_bytes(&self) -> Option<f64> {
+        self.root.facts().estimated_row_bytes.filter(|width| width.is_finite() && *width > 0.0)
+    }
+
     pub fn render_recorded_messages(&mut self) {
         if let Some(source) = self.facts.sample_source {
             self.props.insert("Sample".into(), source.sentence());
