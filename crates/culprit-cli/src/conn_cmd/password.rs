@@ -182,4 +182,16 @@ mod tests {
         assert!(read_line(&b"no terminator"[..]).unwrap().expose_secret() == "no terminator");
         assert!(read_line(&b"\xff\n"[..]).is_err());
     }
+
+    #[cfg(unix)]
+    #[test]
+    fn stty_command_uses_absolute_path_and_does_not_forward_path() {
+        let command = EchoGuard::stty();
+        assert!(
+            std::path::Path::new(command.get_program()).is_absolute(),
+            "stty must resolve to an absolute path, got {:?}",
+            command.get_program()
+        );
+        assert!(command.get_envs().all(|(key, _)| key != "PATH"), "stty must not inherit PATH");
+    }
 }

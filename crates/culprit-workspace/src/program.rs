@@ -370,4 +370,35 @@ mod tests {
             chosen
         );
     }
+
+    #[tokio::test]
+    async fn plain_ssh_omits_aws_cli_environment() {
+        const CHILD: &str = "CULPRIT_TEST_PLAIN_SSH_ENV";
+        if std::env::var_os(CHILD).is_none() {
+            let mut child = crate::process::test_process_command("program::tests::plain_ssh_omits_aws_cli_environment");
+            child
+                .env(CHILD, "1")
+                .env("AWS_PROFILE", "canary-profile")
+                .env("AWS_SHARED_CREDENTIALS_FILE", "/tmp/canary-aws-credentials")
+                .env("AWS_CONFIG_FILE", "/tmp/canary-aws-config");
+            let output = culprit_process::run_output(child).await.unwrap();
+            assert!(
+                output.status.success(),
+                "plain SSH child test failed: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            return;
+        }
+        let temp = Temp::new();
+        temp.cli("bin", "ssh");
+        let command = build(Cli::Ssh, Platform::Linux, None, &[temp.0.join("bin")]).unwrap();
+        let leaked: Vec<_> = command
+            .get_envs()
+            .filter_map(|(key, value)| {
+                let name = key.to_str()?;
+                (value.is_some() && AWS_CLI_ENV.contains(&name)).then_some(name.to_owned())
+            })
+            .collect();
+        assert!(leaked.is_empty(), "plain SSH must not inherit AWS_CLI_ENV variables: {leaked:?}");
+    }
 }
