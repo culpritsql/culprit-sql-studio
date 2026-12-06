@@ -1,8 +1,10 @@
 //! Script the SQL reads beneath an installed provider, including its original settlement boundary.
 mod cache;
+mod catalog;
 mod columnstore;
 mod compilation;
 mod full_text;
+mod hyperscale_log_components;
 mod pool_discovery;
 mod table_memory;
 use super::MssqlBinding;
