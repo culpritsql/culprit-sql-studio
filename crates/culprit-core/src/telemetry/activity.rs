@@ -7,10 +7,9 @@ pub use culprit_protocol::{
 
 use super::{
     ActivityClient, ActivityFrameEvidence, CollectionDescription, CollectionStop, DefinitionPayload, Deserialize,
-    NativeIdentity, PageServerReadStatistics, Result, Serialize, TS,
+    NativeIdentity, Result, Serialize, TS,
 };
-mod request_resources;
-pub use request_resources::RequestResourceCounters;
+pub use culprit_protocol::activity::{ActivityCounters, RequestResourceCounters};
 use std::collections::{BTreeMap, BTreeSet};
 #[cfg(test)]
 mod context;
@@ -23,66 +22,6 @@ pub use session_context::{
 pub use culprit_protocol::collector_fleet::ActivityPolicy;
 
 pub use culprit_model::{ActivityKey, NativeActivityIdentity};
-
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, Default)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub struct ActivityCounters {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub resources: Option<Box<RequestResourceCounters>>,
-    pub cpu_ms: Option<String>,
-    pub logical_reads: Option<String>,
-    pub physical_reads: Option<String>,
-    pub writes: Option<String>,
-    /// Native request-lifetime page-server reads. No statement attribution, elapsed time or cache-miss inference.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub page_server_reads: Option<String>,
-}
-impl ActivityCounters {
-    fn is_valid(&self) -> bool {
-        self.resources.as_ref().is_none_or(|work| work.is_valid())
-            && [&self.cpu_ms, &self.logical_reads, &self.physical_reads, &self.writes]
-                .into_iter()
-                .all(|value| value.as_deref().is_none_or(counter))
-            && self
-                .page_server_reads
-                .as_deref()
-                .is_none_or(|value| PageServerReadStatistics::native_count(value).is_some())
-    }
-    pub fn progress(&self, before: &Self) -> ActivityProgress {
-        let native = self
-            .resources
-            .as_deref()
-            .zip(before.resources.as_deref())
-            .into_iter()
-            .flat_map(|(now, previous)| now.cumulative_pairs(previous));
-        let common = [
-            (&self.cpu_ms, &before.cpu_ms),
-            (&self.logical_reads, &before.logical_reads),
-            (&self.physical_reads, &before.physical_reads),
-            (&self.writes, &before.writes),
-            (&self.page_server_reads, &before.page_server_reads),
-        ]
-        .into_iter()
-        .filter_map(|(now, earlier)| now.as_deref().zip(earlier.as_deref()));
-        let mut progress = ActivityProgress::Unknown;
-        for (now, earlier) in common.chain(native) {
-            match now.parse::<u64>().ok().zip(earlier.parse::<u64>().ok()) {
-                Some((now, earlier)) if now > earlier => progress = ActivityProgress::ChangedCounters,
-                Some((now, earlier)) if now == earlier => {
-                    if progress == ActivityProgress::Unknown {
-                        progress = ActivityProgress::NoObservedCounterChange;
-                    }
-                }
-                Some(_) => return ActivityProgress::Unknown,
-                None => continue,
-            }
-        }
-        progress
-    }
-}
 
 pub use culprit_protocol::activity::MAX_ACTIVITY_LOCK_RESOURCES;
 

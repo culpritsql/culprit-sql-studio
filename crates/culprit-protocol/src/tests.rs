@@ -279,6 +279,8 @@ fn export_protocol_declarations() {
     activity::NativeRelationLockEdge::export(&config).unwrap();
     activity::ActivitySessionContext::<()>::export(&config).unwrap();
     RetainedActualPlanRequest::export(&config).unwrap();
+    activity::ActivityCounters::export(&config).unwrap();
+    activity::RequestResourceCounters::export(&config).unwrap();
     activity::SessionProgressContext::export(&config).unwrap();
     activity::BlockingClosureDescription::export(&config).unwrap();
     activity::BlockingClosureStatus::export(&config).unwrap();

@@ -9,6 +9,8 @@ use ts_rs::TS;
 
 mod blocking;
 pub use blocking::{LockWait, MAX_ACTIVITY_LOCK_RESOURCES, NativeBlockingOwnerContext, NativeRelationLockEdge};
+mod counters;
+pub use counters::{ActivityCounters, RequestResourceCounters};
 mod context;
 pub use context::{
     BlockingClosureDescription, BlockingClosureStatus, BlockingContextSelection, MAX_BLOCKING_DEPTH, all_observed,

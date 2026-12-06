@@ -1,7 +1,7 @@
 # Published Core bindings, including types reached by its report and capture compositions.
 # Add or remove an export here with its Rust definition. The UI tree is never the inventory.
 Actionability.ts ActivityBlockingFocusResult.ts ActivityCaptureHeader.ts
-ActivityCensusRead.ts ActivityCompilationAdmissionFocusResult.ts ActivityCounters.ts
+ActivityCensusRead.ts ActivityCompilationAdmissionFocusResult.ts
 ActivityEvent.ts ActivityHistory.ts ActivityMonitorEvent.ts ActivityMonitorOptions.ts
 ActivityMonitorSummary.ts ActivityObservation.ts ActivityPeriod.ts
 ActivityReferenceCoverage.ts ActivityRequestFocus.ts ActivityRequestMemoryFocusResult.ts
@@ -206,7 +206,7 @@ ReplicationGauge.ts ReplicationIncident.ts
 ReplicationObservation.ts
 ReplicationPressurePoint.ts ReplicationPressureTrigger.ts ReplicationReference.ts ReplicationReport.ts
 ReplicationReadContext.ts ReplicationSnapshot.ts Report.ts ReportedMssqlAgentStep.ts RequestMemoryMembership.ts
-RequestResourceCounters.ts ResourceDiscoveryRequest.ts
+ResourceDiscoveryRequest.ts
 ResourceMeasurement.ts ResourceSample.ts ResourceSampleRecord.ts
 RetainedActualPlan.ts
 RetainedFailureReport.ts
