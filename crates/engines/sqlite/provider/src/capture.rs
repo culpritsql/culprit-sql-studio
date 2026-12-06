@@ -4,9 +4,9 @@ use crate::{
     native::state::capture,
     read::{FileAccounting, FileReader},
 };
-use culprit_core::telemetry::ReadWorkMetrics;
 use culprit_model::{DatabaseIdentity, Result};
 use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown};
+use culprit_read::ClientReadMetrics;
 use culprit_sqlite_knowledge::{
     file::METADATA_TIMEOUT_MS,
     reads::{self, FileDataset},
@@ -67,7 +67,7 @@ impl CaptureReader {
         self.accounting.snapshot().0
     }
 
-    pub fn read_metrics(&self) -> Option<ReadWorkMetrics> {
+    pub fn read_metrics(&self) -> Option<ClientReadMetrics> {
         self.accounting.snapshot().1
     }
 

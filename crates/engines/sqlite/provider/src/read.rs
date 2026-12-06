@@ -5,7 +5,7 @@ pub(crate) use accounting::FileAccounting;
 use culprit_model::GrammarProfile;
 use culprit_model::{Result, limits};
 use culprit_protocol::{CollectionStop, ReadConnectionOutcome, ReadConnectionStage, SourceShutdown};
-use culprit_read::{ReadFence, StatementSettlement};
+use culprit_read::{ClientReadMetrics, ReadFence, StatementSettlement};
 
 use rusqlite::{Connection, OpenFlags};
 use std::{
@@ -15,7 +15,7 @@ use std::{
 };
 
 /// An absolute checkpoint for the same file reader from setup through connection close.
-pub type FileReadCheckpoint = Arc<dyn Fn(u32, Option<culprit_core::telemetry::ReadWorkMetrics>) + Send + Sync>;
+pub type FileReadCheckpoint = Arc<dyn Fn(u32, Option<ClientReadMetrics>) + Send + Sync>;
 
 pub struct FileReadObservation {
     pub checkpoint: FileReadCheckpoint,

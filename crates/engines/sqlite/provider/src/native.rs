@@ -1,9 +1,9 @@
 //! Native SQL is shared by app projections and bounded export. No page scan or application statement execution.
 pub(crate) mod state;
-#[cfg(test)]
-use culprit_core::telemetry::ReadWorkMetrics;
 use culprit_model::{Error, Result};
 use culprit_protocol::{CollectionBudget, CollectionStop};
+#[cfg(test)]
+use culprit_read::ClientReadMetrics;
 use culprit_read::ReadProgress;
 use rusqlite::{Connection, Params, types::ValueRef};
 use std::{borrow::Borrow, sync::atomic::Ordering};
@@ -38,7 +38,7 @@ impl<'a, C: Borrow<Connection>> CatalogReader<'a, C> {
         Self { conn, budget, bytes: 0, rows: 0, accounting }
     }
     #[cfg(test)]
-    fn accounting(&self) -> (u32, Option<ReadWorkMetrics>) {
+    fn accounting(&self) -> (u32, Option<ClientReadMetrics>) {
         self.accounting.snapshot()
     }
     pub(crate) fn query(&mut self, sql: &str, params: impl Params) -> Result<Vec<NativeRow>> {
@@ -131,7 +131,7 @@ mod tests {
             let metrics = metrics.unwrap();
             assert_eq!(metrics.active_tasks, 0);
             assert_eq!(metrics.templates[0].failures, 1);
-            assert!(!serde_json::to_string(&metrics).unwrap().contains("private-value"));
+            assert!(!serde_json::to_string(&metrics.templates).unwrap().contains("private-value"));
         }
         let budget = CollectionBudget { max_queries: 1, ..Default::default() };
         let mut reader = CatalogReader::new(&conn, &budget, crate::read::FileAccounting::new(budget.max_queries));

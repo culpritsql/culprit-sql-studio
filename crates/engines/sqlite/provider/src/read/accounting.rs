@@ -1,8 +1,7 @@
 //! One query budget and native-template accounting span setup, metadata and transaction cleanup.
-use culprit_core::telemetry::{ReadMetricsRecorder, ReadTaskOutcome, ReadWorkMetrics};
 use culprit_model::Result;
 use culprit_protocol::CollectionStop;
-use culprit_read::{ReadConnectionRecorder, ReadProgress};
+use culprit_read::{ClientReadMetrics, ReadConnectionRecorder, ReadMetricsRecorder, ReadProgress, ReadTaskOutcome};
 use std::sync::{
     Arc,
     atomic::{AtomicU32, Ordering},
@@ -72,10 +71,10 @@ impl FileAccounting {
         self.publish();
         result
     }
-    pub(crate) fn snapshot(&self) -> (u32, Option<ReadWorkMetrics>) {
+    pub(crate) fn snapshot(&self) -> (u32, Option<ClientReadMetrics>) {
         let metrics = self.metrics.snapshot().map(|mut metrics| {
             metrics.connection_work = self.connection_work.as_ref().and_then(|work| work.snapshot()).map(Box::new);
-            metrics.into()
+            metrics
         });
         (self.queries.load(Ordering::Relaxed), metrics)
     }
@@ -84,8 +83,8 @@ impl FileAccounting {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use culprit_core::telemetry::ReadStopCount;
     use culprit_model::{Error, ErrorCode, plan::digest};
+    use culprit_protocol::ReadStopCount;
 
     #[test]
     fn explicit_statement_budget_stops_are_retained_without_running_sql() {

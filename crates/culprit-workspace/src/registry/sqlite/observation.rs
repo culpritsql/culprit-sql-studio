@@ -19,7 +19,7 @@ impl FileReadObserver for FileObservation {
         reader.setup_included();
         let observer = reader.observer();
         FileReadObservation {
-            checkpoint: Arc::new(move |queries, metrics| observer.checkpoint(queries, metrics)),
+            checkpoint: Arc::new(move |queries, metrics| observer.checkpoint(queries, metrics.map(Into::into))),
             settle: Box::new(move |shutdown| reader.finish(shutdown)),
         }
     }
