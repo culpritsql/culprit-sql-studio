@@ -250,7 +250,6 @@ pub(crate) async fn indexes(
             table,
             name,
             columns,
-            contention: None,
             created_at_latest: None,
             partition_of: None,
             opclasses: None,
