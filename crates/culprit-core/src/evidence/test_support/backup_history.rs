@@ -7,6 +7,7 @@ use super::{
     StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, assert_operational_capture, backup_history_context,
     backup_history_point_fits_source, digest,
 };
+use crate::telemetry::MSSQL_BACKUP_HISTORY_SOURCE;
 use crate::telemetry::MssqlDataset;
 use culprit_model::{DatabaseIdentity, ErrorCode};
 

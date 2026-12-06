@@ -4,6 +4,11 @@ use super::{
     SourceReadExecutionScope, SourceReadFocus, SourceReadPrerequisite, SourceReadQuestion, SourceReadStage,
     SourceReadStageState, invalid, postgres::PostgresQuestionReceipts,
 };
+use crate::telemetry::{
+    ActivityCondition, DiagnosticAnalysisIssue, DiagnosticAnalysisStatus, DiagnosticEpisode, DiagnosticFocus,
+    DiagnosticFocusPlan, DiagnosticInvestigationIntent, DiagnosticLifecycle, DiagnosticReport, DiagnosticSignal,
+};
+use culprit_protocol::DiagnosticCaptureRef;
 
 impl DiagnosticEpisode {
     /// Return this question's immutable enrolled focus, or the one original prerequisite that can nominate it.

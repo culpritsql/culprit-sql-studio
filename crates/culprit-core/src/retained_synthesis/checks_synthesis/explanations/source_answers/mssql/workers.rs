@@ -1,6 +1,12 @@
 //! Select only checked actors from the retained native worker point. SQL and caller labels remain context.
 use super::super::{Explanation, OriginalProjection, Result, TelemetryRecord, invalid, resolve};
 use crate::evidence::NativeProjection;
+use crate::retained_synthesis::checks_synthesis::queries;
+use crate::telemetry::{
+    ActivityObservation, DefinitionPayload, MAX_PRESENTED_WORKER_ACTORS, MssqlWorkerStarvationPoint,
+    PayloadUnavailable, WorkerContributionKind, WorkerStarvationAnswer,
+};
+use crate::{DerivedCausalRole, DerivedCausalRoleKind, DerivedIncidentQuery, DerivedQueryIdentity};
 use culprit_model::locate_error;
 
 pub fn append(

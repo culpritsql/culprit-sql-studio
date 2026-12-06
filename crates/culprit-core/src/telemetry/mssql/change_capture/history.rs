@@ -1,8 +1,11 @@
 //! Own independent recorded families and their existing append/sharing policy without combining native evidence.
-use super::{
-    CapturedOperationalRead, DeliveryProblem, Deserialize, MssqlChangeCaptureFamily, RecordedOperationalRead, Result,
-    Serialize, TS, append_recorded_operational_read, valid_change_capture_header,
+use super::{MssqlChangeCaptureFamily, valid_change_capture_header};
+use crate::Result;
+use crate::telemetry::{
+    CapturedOperationalRead, DeliveryProblem, RecordedOperationalRead, append_recorded_operational_read,
 };
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq)]
 #[serde(deny_unknown_fields)]

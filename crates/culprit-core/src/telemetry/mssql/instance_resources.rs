@@ -1,14 +1,13 @@
 //! Bind the native point to the actual SQL Server capture and sampled source envelope.
-use super::{
-    CollectionDescription, CollectionStop, Error, Observation, ObservationBody, ObservationReadContext, Result,
-    SnapshotDataset,
-};
+use super::{CollectionDescription, ObservationBody, ObservationReadContext, Result, SnapshotDataset};
+use crate::{Error, Observation};
 pub use culprit_mssql::resources::instance::{
     INSTANCE_RESOURCES_SOURCE, InstanceResourceRead, MAX_INSTANCE_RESOURCE_GRANT_REQUESTS,
     MAX_INSTANCE_RESOURCE_PENDING_IOS, MAX_INSTANCE_RESOURCE_SCHEDULERS, MAX_INSTANCE_RESOURCE_WAITING_TASKS,
     MssqlInstanceMemoryPoint, MssqlInstanceResourceObservation, MssqlInstanceSchedulerPoint, MssqlIoWaitPoint,
     MssqlPendingIoPoint,
 };
+use culprit_protocol::CollectionStop;
 
 pub(crate) fn instance_resource_point_fits_source(
     point: &MssqlInstanceResourceObservation,

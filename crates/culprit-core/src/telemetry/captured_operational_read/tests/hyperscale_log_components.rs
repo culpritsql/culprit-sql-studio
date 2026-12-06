@@ -1,10 +1,15 @@
 use super::{
-    CapturedOperationalRead, CollectionDescription, CollectionTarget, DatabaseIdentity,
-    HYPERSCALE_LOG_COMPONENTS_SOURCE, HyperscaleLogComponent, Observation, ObservationBody, SnapshotDataset,
-    SourceContinuity, SourceObservation, SourcePartition, SourceState, StateSnapshotDescription, StateSourceCoverage,
-    TelemetryRecord, bind, digest,
+    CapturedOperationalRead, CollectionDescription, ObservationBody, SourceState, StateSourceCoverage, TelemetryRecord,
+    bind,
 };
 use crate::telemetry::MssqlDataset;
+use crate::telemetry::{
+    HYPERSCALE_LOG_COMPONENTS_SOURCE, HyperscaleLogComponent, SnapshotDataset, SourceObservation,
+    StateSnapshotDescription, digest,
+};
+use crate::{DatabaseIdentity, Observation};
+use culprit_model::SourceContinuity;
+use culprit_protocol::{CollectionTarget, SourcePartition};
 
 fn component_read() -> CapturedOperationalRead {
     let point: HyperscaleLogComponent =

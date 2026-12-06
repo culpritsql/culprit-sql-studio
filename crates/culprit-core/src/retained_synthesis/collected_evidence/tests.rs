@@ -5,10 +5,12 @@ use super::{
     analyze_settings_original_impl, catalogs, native_operations, operational, settings, snapshot, source_id,
     statement_counters, window_test_original,
 };
+use crate::SnapshotDraft as Snapshot;
 use crate::evidence::EvidenceCapture;
 use crate::evidence::NativeProjection;
 use crate::evidence::test_support;
 use crate::evidence::test_support::ReadOnlyFixture;
+use crate::retained_synthesis::collected_evidence::window_fixture;
 use crate::{EngineId, telemetry::*};
 use culprit_evidence::analytical::evidence::*;
 use std::sync::Arc;

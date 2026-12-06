@@ -1,9 +1,9 @@
 //! A later execution-grant point can explain a retained request, never absence of that request or its cause.
 use super::{
-    ActivityRequestFocus, ActivityScopeBasis, ActivityWaitClass, Deserialize, ExecutionGrantObservation,
-    FocusSourceState, MAX_REQUEST_MEMORY_OBSERVATIONS, NativeIdentity, ObservationBounds, Serialize, TS, WaitMechanism,
-    canonical_time,
+    ActivityRequestFocus, ActivityScopeBasis, Deserialize, FocusSourceState, NativeIdentity, ObservationBounds,
+    Serialize, TS, canonical_time,
 };
+use crate::telemetry::{ActivityWaitClass, ExecutionGrantObservation, MAX_REQUEST_MEMORY_OBSERVATIONS, WaitMechanism};
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]

@@ -5,6 +5,7 @@ use super::{
     SharedResourceIdentity, SharedResourceKind, SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition,
     StateSnapshotDescription, StateSourceCoverage, TelemetryRecord,
 };
+use crate::telemetry::MYSQL_SCHEDULED_EVENTS_SOURCE;
 
 #[derive(Clone, Copy)]
 pub enum MysqlEventsCase {

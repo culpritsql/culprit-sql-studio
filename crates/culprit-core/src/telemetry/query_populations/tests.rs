@@ -1,11 +1,15 @@
 use super::{
-    BTreeMap, CaptureIdentity, CollectionDescription, DatabaseIdentity, ExportedRecord, MAX_NATIVE_QUALIFIERS,
-    NativeIdentity, NativeMeasurementKey, QueryExecutionPopulation, QueryHistoryDescription,
-    QueryHistoryPopulationBinding, QueryHistoryPopulationBindingEntry, RuntimeMeasurement, RuntimeMetric,
-    RuntimeMetricKey, RuntimeMetricUnit, SourceContinuity, SourceObservation, SourcePartition, StatementReferences,
-    TelemetryInterval, TelemetryRecord,
+    BTreeMap, MAX_NATIVE_QUALIFIERS, NativeIdentity, QueryExecutionPopulation, QueryHistoryDescription,
+    QueryHistoryPopulationBinding, QueryHistoryPopulationBindingEntry, RuntimeMetricKey, RuntimeMetricUnit,
+};
+use crate::DatabaseIdentity;
+use crate::telemetry::{
+    CollectionDescription, ExportedRecord, NativeMeasurementKey, RuntimeMeasurement, RuntimeMetric, SourceObservation,
+    StatementReferences, TelemetryRecord,
 };
 use crate::{NativeRuntimePopulation, NativeRuntimePopulationCatalog};
+use culprit_model::{CaptureIdentity, SourceContinuity, TelemetryInterval};
+use culprit_protocol::SourcePartition;
 
 fn history() -> QueryHistoryDescription {
     let populations = [

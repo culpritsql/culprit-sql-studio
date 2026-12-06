@@ -1,10 +1,12 @@
 use super::{
-    ActivityKey, ActivityRequestFocus, ActivityScopeBasis, CachedStatementContext, CachedStatementIdentity,
-    CurrentRequestWorkProfile, CurrentRequestWorkSnapshot, DatabaseIdentity, DefinitionPayload,
-    MssqlCurrentPlanUnavailable, MssqlCurrentRequestPlan, MssqlCurrentRequestWork, MssqlCurrentRequestWorkObservation,
-    NativeActivityIdentity, NativeIdentity, ObservationBody, SourcePartition, StateSourceCoverage, StatementOrigin,
-    TelemetryRecord, focus, mssql_request_statement_identity, mssql_request_work_fits_source,
-    mssql_request_work_observation, plan_in, snapshot, source,
+    ActivityKey, ActivityRequestFocus, ActivityScopeBasis, CurrentRequestWorkProfile, CurrentRequestWorkSnapshot,
+    DatabaseIdentity, DefinitionPayload, MssqlCurrentRequestWorkObservation, NativeActivityIdentity, NativeIdentity,
+    ObservationBody, SourcePartition, StateSourceCoverage, TelemetryRecord, focus, snapshot, source,
+};
+use crate::telemetry::{
+    CachedStatementContext, CachedStatementIdentity, MssqlCurrentPlanUnavailable, MssqlCurrentRequestPlan,
+    MssqlCurrentRequestWork, StatementOrigin, mssql_request_statement_identity, mssql_request_work_fits_source,
+    mssql_request_work_observation, plan_in,
 };
 
 fn mssql_row(input: &CurrentRequestWorkSnapshot) -> &MssqlCurrentRequestWorkObservation {

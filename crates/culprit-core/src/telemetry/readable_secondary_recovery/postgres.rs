@@ -1,11 +1,14 @@
 //! Bind the native recovery point to the host's original activity and authenticated source.
 use super::{
-    ActivityRequestFocus, CollectionDescription, CounterNature, CounterUnit, MeasurementValue, NativeActivityIdentity,
-    NativeCounterSet, NativeIdentity, NativeReadContext, NativeReplicationSample, ObservationBounds,
-    ReadableSecondaryRecoveryAnswer, RecoveryReaderEvidence, RecoveryReaderRole, Result, SourceReadFocus,
-    TelemetryRecord, dedup_readers, into_recovery_source_read, recovery_envelope_bounds, recovery_fits_source,
-    recovery_point_key,
+    ActivityRequestFocus, CollectionDescription, NativeActivityIdentity, NativeReadContext, ObservationBounds,
+    RecoveryReaderEvidence, RecoveryReaderRole, Result, SourceReadFocus, TelemetryRecord, dedup_readers,
+    into_recovery_source_read, recovery_envelope_bounds, recovery_fits_source, recovery_point_key,
 };
+use crate::telemetry::{
+    CounterNature, CounterUnit, MeasurementValue, NativeCounterSet, NativeReplicationSample,
+    ReadableSecondaryRecoveryAnswer,
+};
+use culprit_model::NativeIdentity;
 
 use culprit_postgres_knowledge::secondary_recovery::{
     self as native, RecoveryFocus, RecoveryPointScope, RecoveryReplay, ReplayFacts,

@@ -1,5 +1,8 @@
 //! One native process CPU point. Process lifetime, acquisition clock and CPU capacity are separate facts.
 
+use crate::telemetry::{CounterNature, CounterUnit, MeasurementValue, NativeCounterSet};
+use culprit_model::valid_digest;
+use culprit_protocol::{CollectionStop, NativeReadContext, canonical_time};
 mod native;
 pub use native::{
     MAX_MSSQL_CPU_OBSERVATIONS, MAX_MSSQL_CPU_POOLS, MSSQL_CPU_HISTORY_KIND, MSSQL_CPU_HISTORY_OBJECT,

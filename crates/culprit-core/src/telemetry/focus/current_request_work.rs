@@ -1,8 +1,10 @@
 //! Existing long-running activity can ask about its exact current native event, without inventing a new symptom.
 use super::{
-    ActivityCondition, ActivityObservation, ActivityRequestFocus, CollectionDescription, CollectionStop,
-    CurrentRequestWorkProfile, DiagnosticAnalysisIssue, DiagnosticEpisode, DiagnosticEvidenceRef, DiagnosticFocus,
-    DiagnosticFocusPlan, DiagnosticSignal, Result,
+    ActivityObservation, ActivityRequestFocus, CollectionDescription, CollectionStop, DiagnosticEvidenceRef,
+    DiagnosticFocus, DiagnosticFocusPlan, Result,
+};
+use crate::telemetry::{
+    ActivityCondition, CurrentRequestWorkProfile, DiagnosticAnalysisIssue, DiagnosticEpisode, DiagnosticSignal,
 };
 
 impl ActivityRequestFocus {

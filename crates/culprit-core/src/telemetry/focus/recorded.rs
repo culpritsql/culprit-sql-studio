@@ -1,9 +1,11 @@
 //! A bounded historical lookup derives its identity from one authenticated terminal record.
 use super::{
-    ClickHouseInvestigation, ClickHouseInvestigationSelection, CollectionDescription, CollectionSelection, Deserialize,
-    DiagnosticEvidenceRef, DiagnosticOriginalCondition, DiagnosticPopulation, DiagnosticScope, DiagnosticSignal,
-    DiagnosticSourceKind, ExportedRecord, FocusedRecipeKind, RecipeSelector, Serialize, SourcePartition, TS,
-    TelemetryStream,
+    ClickHouseInvestigationSelection, CollectionDescription, Deserialize, DiagnosticEvidenceRef, Serialize,
+    SourcePartition, TS, TelemetryStream,
+};
+use crate::telemetry::{
+    ClickHouseInvestigation, CollectionSelection, DiagnosticOriginalCondition, DiagnosticPopulation, DiagnosticScope,
+    DiagnosticSignal, DiagnosticSourceKind, ExportedRecord, FocusedRecipeKind, RecipeSelector,
 };
 use culprit_clickhouse_knowledge::health::original::recorded_execution_target;
 

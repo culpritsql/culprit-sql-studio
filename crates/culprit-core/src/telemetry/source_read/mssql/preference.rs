@@ -2,6 +2,10 @@
 //! Canonical question order remains a storage rule, never an excuse to reacquire transient native evidence.
 use super::{MssqlAnswer, MssqlPrerequisite};
 use crate::telemetry::MssqlQuestion;
+use crate::telemetry::{
+    DiagnosticEpisode, SourceReadAnswer, SourceReadContextReuse, SourceReadFocus, SourceReadPrerequisite,
+    SourceReadQuestion, SourceReadStageState,
+};
 
 impl DiagnosticEpisode {
     /// The recorded sibling state stays intact. Only unadmitted identical retained-input work can be reused.

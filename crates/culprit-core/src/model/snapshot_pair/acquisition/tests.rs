@@ -1,6 +1,7 @@
 use super::{
     ClickHouseAcquisition, CollectionStop, PostgresScanBindings, ResolvedServer, SnapshotAcquisition, SnapshotDraft,
 };
+use crate::engine_ids;
 use crate::facts::clickhouse::observations;
 use culprit_model::{DatabaseLocation, snapshot::SnapshotBase};
 

@@ -1,4 +1,12 @@
 use super::{MSSQL_PROCESS_CPU_COUNTERS, MSSQL_PROCESS_CPU_KIND, MSSQL_PROCESS_CPU_OBJECT, MssqlProcessCpuPoint};
+use crate::telemetry::{
+    CollectionDescription, CounterNature, CounterUnit, ExportedRecord, MeasurementValue, NativeCounterSample,
+    NativeCounterSet, SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord, digest,
+};
+use culprit_model::{
+    CaptureIdentity, NativeIdentity, SharedResourceIdentity, SharedResourceKind, SourceContinuity, StateSourceCoverage,
+};
+use culprit_protocol::{CollectionTarget, NativeReadContext, SourcePartition};
 
 fn original() -> (NativeReadContext, NativeCounterSet) {
     let owner = SharedResourceIdentity {

@@ -1,12 +1,16 @@
-use super::{
-    CaptureIdentity, CollectionBudget, CollectionDescription, CollectionRequest, CollectionSelection,
-    CollectionSubject, CollectionTarget, ErrorCode, ExportedRecord, MSSQL_HYPERSCALE_REPLICAS_SOURCE,
-    MssqlHyperscaleReplica, MssqlReplicationScope, NativeIdentity, ReplicationFact, ReplicationObservation,
-    ReplicationSnapshot, SharedResourceIdentity, SharedResourceKind, SnapshotDataset, SourceContinuity,
-    SourceObservation, SourcePartition, StateSnapshotDescription, StateSourceCoverage, TelemetryRecord,
-};
+use super::{MSSQL_HYPERSCALE_REPLICAS_SOURCE, MssqlHyperscaleReplica, MssqlReplicationScope};
+use crate::ErrorCode;
 use crate::telemetry::MssqlDataset;
+use crate::telemetry::{
+    CollectionDescription, CollectionRequest, CollectionSelection, ExportedRecord, ReplicationFact,
+    ReplicationObservation, ReplicationSnapshot, SnapshotDataset, SourceObservation, StateSnapshotDescription,
+    TelemetryRecord,
+};
 use crate::{DatabaseIdentity, SourceState};
+use culprit_model::{
+    CaptureIdentity, NativeIdentity, SharedResourceIdentity, SharedResourceKind, SourceContinuity, StateSourceCoverage,
+};
+use culprit_protocol::{CollectionBudget, CollectionSubject, CollectionTarget, SourcePartition};
 const LOCAL: &str = "91487244-730d-4b83-8e49-d482241c7288";
 const REMOTE: &str = "11111111-1111-1111-1111-111111111111";
 pub(crate) fn source() -> CollectionDescription {

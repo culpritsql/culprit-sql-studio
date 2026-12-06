@@ -1,9 +1,11 @@
 //! Retained Query Store compilation totals supply bounded per-query compiler context and limitations,
 //! never a historical execution's caller, runtime inputs or a harmful plan-reuse verdict.
 use super::super::{Explanation, OriginalProjection, Result, Roster, TelemetryRecord, invalid, resolve};
+use crate::EngineAccess;
 use crate::evidence::NativeProjection;
 use crate::retained_synthesis::remap_integrity;
 use crate::t;
+use crate::telemetry::{QueryCompilationAnswer, QueryCompilationSelection};
 use culprit_core::analysis::compilation::CompilationEvidence;
 use culprit_model::locate_error;
 

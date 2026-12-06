@@ -1,9 +1,10 @@
 use super::{
-    CachedStatementContext, CachedStatementIdentity, CollectionTarget, NativePlanIdentity, NativeQueryIdentity,
-    ObservationBounds, RetainedActualPlan, RetainedActualPlanRequest, RetainedPlanProvenance, SourcePartition,
-    StatementOrigin,
+    CachedStatementContext, CollectionTarget, NativePlanIdentity, NativeQueryIdentity, RetainedActualPlan,
+    RetainedActualPlanRequest, RetainedPlanProvenance, SourcePartition,
 };
 use crate::telemetry::native_read_context::tests::read_context;
+use crate::telemetry::{CachedStatementIdentity, StatementOrigin};
+use culprit_model::ObservationBounds;
 
 fn query() -> NativeQueryIdentity {
     NativeQueryIdentity {

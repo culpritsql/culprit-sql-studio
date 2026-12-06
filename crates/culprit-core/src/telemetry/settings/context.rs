@@ -1,5 +1,5 @@
 //! Source-declared native Settings interpretation; public labels never establish its private read owner.
-use super::{Deserialize, SETTINGS_ENGINE, Serialize, SettingNature, SettingObservation, TS, mssql, postgres};
+use super::{Deserialize, Serialize, SettingNature, SettingObservation, TS, mssql, postgres};
 use crate::engines::retained_settings_product_id;
 use crate::{EngineId, ServerInfo, Setting};
 

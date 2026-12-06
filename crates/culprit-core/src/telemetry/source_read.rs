@@ -2,9 +2,9 @@
 use super::{
     ActivityCaptureHeader, ActivityRequestFocus, CollectionDescription, CollectionStop, CollectionTarget,
     CompilationAdmissionReport, DatabaseIdentity, DatabaseIdentityExt, Deserialize, DiagnosticEvidenceRef, Error,
-    ExportedRecord, MssqlPrerequisite, MysqlPrerequisite, NativeReadContext, NativeRecordIdentity, Observation,
-    PostgresPrerequisite, Result, Serialize, SharedResourceKind, SnapshotCaptureHeader, SourceObservation,
-    SourcePartition, SourceReadQuestion, TS, TelemetryRecord, TelemetryStream, canonical_time, digest,
+    ExportedRecord, NativeReadContext, NativeRecordIdentity, Observation, Result, Serialize, SharedResourceKind,
+    SnapshotCaptureHeader, SourceObservation, SourcePartition, TS, TelemetryRecord, TelemetryStream, canonical_time,
+    digest,
 };
 use crate::telemetry::MssqlDataset;
 use crate::telemetry::PostgresDataset;

@@ -1,8 +1,11 @@
 use super::{
-    CacheEntryMemoryFocus, CacheEntryStatement, CacheKeyAttribute, CachedStatementContext, CachedStatementIdentity,
-    DefinitionPayload, MAX_CACHE_KEY_VALUE_BYTES, MssqlCacheEntryMemory, NativeReadContext, PayloadUnavailable,
-    SourcePartition, StatementOrigin, native_read_context,
+    CacheEntryMemoryFocus, CacheEntryStatement, CacheKeyAttribute, MAX_CACHE_KEY_VALUE_BYTES, MssqlCacheEntryMemory,
 };
+use crate::telemetry::{
+    CachedStatementContext, CachedStatementIdentity, DefinitionPayload, PayloadUnavailable, StatementOrigin,
+    native_read_context,
+};
+use culprit_protocol::{NativeReadContext, SourcePartition};
 
 fn statement(start: u32) -> CacheEntryStatement {
     CacheEntryStatement {

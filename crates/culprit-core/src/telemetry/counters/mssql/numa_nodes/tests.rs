@@ -1,4 +1,9 @@
 use super::{MssqlNumaNodeKind, MssqlNumaNodePoint};
+use crate::telemetry::{
+    CounterNature, CounterUnit, MeasurementValue, MssqlNativeFieldKind, MssqlNativeFieldValue, NativeCounterSample,
+    NativeCounterSet,
+};
+use culprit_model::NativeIdentity;
 use std::collections::BTreeMap;
 fn sample(kind: MssqlNumaNodeKind) -> NativeCounterSet {
     let mut sample = NativeCounterSet {

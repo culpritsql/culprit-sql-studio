@@ -2,9 +2,11 @@
 use super::{CollectionDescription, NativeReadContext, Result, SnapshotDataset};
 use crate::facts::mssql::read_contract;
 use crate::telemetry::MssqlDataset;
+use crate::telemetry::{CapturedOperationalRead, SourceObservation, StateSnapshotDescription};
 use crate::{Observation, ObservationBody, SourceState, observation::DeclaredSample};
 use culprit_model::UtcInstant;
 use culprit_mssql::suspect_pages::{READ, SuspectPageSample, SuspectPagesRead, SuspectPagesScope, validate_read};
+use culprit_protocol::CollectionStop;
 use culprit_protocol::{CapturedReadFields, CollectionDescriptionFields, ObservationFrame};
 
 pub const SUSPECT_PAGES_CAPTURE: &str = "suspect-page-history-state";

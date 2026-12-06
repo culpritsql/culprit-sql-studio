@@ -1,5 +1,6 @@
 //! Concrete union binding for the SQL Server managed-instance history source.
-use super::{CollectionDescription, SourceObservation, SourcePartition};
+use super::{CollectionDescription, SourceObservation};
+use culprit_protocol::SourcePartition;
 
 pub use culprit_mssql::resources::managed_instance::{
     MAX_MSSQL_MANAGED_INSTANCE_RESOURCE_ROWS, MAX_MSSQL_MANAGED_INSTANCE_RESOURCE_WINDOW_SECONDS,

@@ -1,7 +1,15 @@
-use super::{
-    CollectionDescription, Observation, PageWaitObservation, Result, SnapshotDataset, WaitResourceKind, fixture,
-};
+use super::{WaitResourceKind, fixture};
 use crate::telemetry::MssqlDataset;
+use crate::telemetry::{
+    ActivityFrameEvidence, ActivityObservation, ActivityPopulation, ActivitySessionContext,
+    ActivitySnapshotDescription, DiagnosticAnalysisIssue, DiagnosticFocus, DiagnosticFocusPlan, ExportedRecord,
+    SessionLifecycle, SourceObservation, StateSnapshotDescription, TelemetryRecord, digest,
+    plan_page_task_holder_focus,
+};
+use crate::telemetry::{CollectionDescription, PageWaitObservation, SnapshotDataset};
+use crate::{Observation, Result};
+use culprit_model::{CaptureIdentity, CaptureRevision, NativeIdentity, SourceContinuity, StateSourceCoverage};
+use culprit_protocol::{CollectionTarget, DiagnosticEvidenceRef, SourcePartition};
 mod incidents;
 
 struct Scenario {

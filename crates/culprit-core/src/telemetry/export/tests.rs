@@ -1,10 +1,13 @@
 use super::{
-    CollectionDescription, DIAGNOSTIC_CONTROLLER_VERSION, DatabaseIdentity, DerivedChange, DerivedFinding,
-    DerivedGuidance, DiagnosticCheckpointPart, PagedSnapshotDescription, SnapshotDataset, SourceContinuity,
-    SourceObservation, SourcePartition, TelemetryRecord, activity,
+    CollectionDescription, DiagnosticCheckpointPart, PagedSnapshotDescription, SnapshotDataset, SourceObservation,
+    TelemetryRecord,
 };
 use crate::events::{EventKind, EventSource};
+use crate::telemetry::{DIAGNOSTIC_CONTROLLER_VERSION, activity};
 use crate::{Actionability, Category, Confidence, Finding, Severity, Subject, SubjectKind};
+use crate::{DatabaseIdentity, DerivedChange, DerivedFinding, DerivedGuidance};
+use culprit_model::SourceContinuity;
+use culprit_protocol::SourcePartition;
 
 #[test]
 fn normalization_defenses_require_the_source_for_activity_checkpoint_and_derived_rows() {

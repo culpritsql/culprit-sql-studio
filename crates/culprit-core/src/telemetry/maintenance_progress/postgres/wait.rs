@@ -1,5 +1,6 @@
 //! Native concurrent-index waiting phases establish the maintenance request as the waiter.
 use super::PostgresMaintenanceProgressObservation;
+use crate::telemetry::{ActivityRequestFocus, PostgresSessionContext};
 
 pub use culprit_postgres_knowledge::maintenance_progress::{PostgresIndexBuildWait, PostgresIndexWaitPhase};
 

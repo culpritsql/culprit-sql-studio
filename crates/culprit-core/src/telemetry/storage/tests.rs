@@ -1,10 +1,14 @@
 use super::{
-    CaptureIdentity, CollectionDescription, CollectionTarget, DatabaseIdentity, ErrorCode, ExportedRecord, FileKind,
-    MssqlDatabaseFile, NativeIdentity, Observation, ObservationBody, ObservationReadContext, PagedSnapshotDescription,
-    SharedResourceIdentity, SharedResourceKind, SnapshotDataset, SourceCompletion, SourceContinuity, SourceObservation,
-    SourcePartition, SpaceAllocation, SpaceAllocationKind, StateSnapshotDescription, StateSourceCoverage,
-    StorageFileSizeBasis, StoragePopulation, StorageRead, TelemetryRecord,
+    CollectionDescription, CollectionTarget, FileKind, Observation, ObservationBody, ObservationReadContext,
+    SnapshotDataset, SourceObservation, SpaceAllocationKind, StateSourceCoverage, StoragePopulation, StorageRead,
 };
+use crate::telemetry::{
+    ExportedRecord, MssqlDatabaseFile, PagedSnapshotDescription, SourceCompletion, SpaceAllocation,
+    StateSnapshotDescription, StorageFileSizeBasis, TelemetryRecord,
+};
+use crate::{DatabaseIdentity, ErrorCode};
+use culprit_model::{CaptureIdentity, NativeIdentity, SharedResourceIdentity, SharedResourceKind, SourceContinuity};
+use culprit_protocol::SourcePartition;
 mod shared_tempdb_log;
 fn rows() -> Vec<crate::Observation> {
     let fixture: serde_json::Value =

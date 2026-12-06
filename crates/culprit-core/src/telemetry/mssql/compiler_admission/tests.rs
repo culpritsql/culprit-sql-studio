@@ -1,8 +1,8 @@
 use super::{
-    CompilerAdmissionSnapshot, CounterNature, CounterUnit, GATEWAY_OBJECT, NativeCounterSample, NativeCounterSet,
-    NativeIdentity, Observation, ObservationBody, compiler_gateway_facts,
+    CompilerAdmissionSnapshot, GATEWAY_OBJECT, NativeIdentity, Observation, ObservationBody, compiler_gateway_facts,
 };
 use crate::MeasurementScope;
+use crate::telemetry::{CounterNature, CounterUnit, NativeCounterSample, NativeCounterSet};
 
 pub(in crate::telemetry) fn gateway(pool: &str, waiting: u64) -> crate::Observation {
     let counters = NativeCounterSet {

@@ -4,6 +4,9 @@ use super::{
     SnapshotDataset, SourceContinuity, SourceObservation, StateSnapshotDescription, StateSourceCoverage,
     reopen_mysql_events,
 };
+use crate::telemetry::{ExportedRecord, MYSQL_SCHEDULED_EVENTS_SOURCE, TelemetryRecord};
+use culprit_model::{CaptureIdentity, NativeIdentity, SharedResourceIdentity, SharedResourceKind};
+use culprit_protocol::{CollectionTarget, SourcePartition};
 fn read() -> MysqlEventsSnapshot {
     let point = MysqlScheduledEvent {
         observed_at: culprit_model::UtcInstant::parse("2026-11-20T12:00:01Z").unwrap(),

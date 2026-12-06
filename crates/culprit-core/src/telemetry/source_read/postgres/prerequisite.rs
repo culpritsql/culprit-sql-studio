@@ -2,6 +2,10 @@ use super::{
     CollectionDescription, DiagnosticEpisode, DiagnosticEvidenceRef, DiagnosticSignal, PostgresQuestion, Result,
     SourceReadFocus, SourceReadQuestion, TransactionMetadataContinuation,
 };
+use crate::telemetry::source_read::{basis_is_activity, invalid};
+use crate::telemetry::{ActivityRequestFocus, TelemetryRecord, TransactionMetadataWait};
+use culprit_model::{ActivityKey, ActivityScopeBasis, NativeIdentity};
+use culprit_protocol::CollectionTarget;
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 #[ts(export)]

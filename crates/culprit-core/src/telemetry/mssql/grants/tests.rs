@@ -1,11 +1,15 @@
 use super::{
-    CachedStatementContext, CachedStatementIdentity, CaptureIdentity, CollectionBudget, CollectionDescription,
-    DefinitionPayload, NativeIdentity, PayloadUnavailable, SharedResourceIdentity, SharedResourceKind, SnapshotDataset,
-    SourceContinuity, SourceObservation, SourcePartition, StateSnapshotDescription, StateSourceCoverage,
-    StatementGrantSnapshot, StatementGrantStatistics, StatementOrigin,
+    CaptureIdentity, CollectionBudget, CollectionDescription, SnapshotDataset, SourceObservation, SourcePartition,
+    StateSnapshotDescription, StatementGrantSnapshot, StatementGrantStatistics,
 };
 use crate::telemetry::MssqlDataset;
+use crate::telemetry::{
+    CachedStatementContext, CachedStatementIdentity, DefinitionPayload, PayloadUnavailable, StatementOrigin,
+};
 use crate::{DatabaseIdentity, ResetMarker};
+use culprit_model::{
+    NativeIdentity, SharedResourceIdentity, SharedResourceKind, SourceContinuity, StateSourceCoverage,
+};
 
 fn row(generation: &str) -> StatementGrantStatistics {
     let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();

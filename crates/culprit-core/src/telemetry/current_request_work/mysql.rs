@@ -1,8 +1,10 @@
 //! Native MySQL Performance Schema statement and stage events retain parentage without implying completion.
 use super::{
-    CollectionDescription, CollectionStop, CurrentRequestWorkProfile, EngineId, FocusedRequestResult,
-    NativeReadContext, Observation, Result, SourceId, request_work_fits_source, request_work_matches_result,
+    CollectionDescription, CurrentRequestWorkProfile, EngineId, FocusedRequestResult, NativeReadContext, Observation,
+    request_work_fits_source, request_work_matches_result,
 };
+use crate::{Result, SourceId};
+use culprit_protocol::CollectionStop;
 
 pub(super) const ENGINE: EngineId = crate::engine_ids::MYSQL;
 

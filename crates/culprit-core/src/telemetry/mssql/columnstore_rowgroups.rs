@@ -1,9 +1,10 @@
 //! Selected current catalog rows. Rowgroup numbers and HoBTs establish neither continuity nor reclaimable bytes.
-use super::{
-    CollectionDescription, CollectionStop, Error, NativeReadContext, Result, SnapshotDataset, SourceContinuity,
-    SourceObservation, StateSnapshotDescription, StateSourceCoverage,
-};
+use super::{CollectionDescription, NativeReadContext, Result, SnapshotDataset};
+use crate::Error;
 use crate::telemetry::MssqlDataset;
+use crate::telemetry::{SourceObservation, StateSnapshotDescription};
+use culprit_model::{SourceContinuity, StateSourceCoverage};
+use culprit_protocol::CollectionStop;
 
 pub use culprit_mssql::columnstore_rowgroups::{
     MAX_ROWS as MAX_COLUMNSTORE_ROWGROUPS, MssqlColumnstoreRowgroup, MssqlColumnstoreTarget,

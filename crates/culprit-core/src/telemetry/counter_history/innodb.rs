@@ -4,6 +4,7 @@ use super::{
     InnodbWaitReading, ProviderIncidentSource, Result, TelemetryRecord, diagnostic_original_source_kind,
     innodb_metric::InnodbMetric,
 };
+use crate::telemetry::{CounterNature, MeasurementValue, exact_counter};
 use culprit_mysql_knowledge::innodb_waits::{InnodbWaitEpoch, InnodbWaitReadings};
 
 pub(super) fn matches_after(

@@ -3,9 +3,10 @@
 use super::{
     CollectionBudget, DiagnosticAnalysisIssue, DiagnosticAnalysisStatus, DiagnosticEpisode, DiagnosticFocus,
     DiagnosticFocusPlan, DiagnosticInvestigationIntent, DiagnosticLifecycle, DiagnosticRecoveryProof,
-    DiagnosticRevision, MAX_DIAGNOSTIC_INPUTS, Original, SourceReadFocus, SourceReadQuestion, SourceReadStage,
-    SourceReadStageState, SourceReadStages, TelemetryRecord, digest, log_rates, original, recipe, result_capture,
+    DiagnosticRevision, Original, SourceReadFocus, SourceReadQuestion, SourceReadStage, SourceReadStageState,
+    SourceReadStages, TelemetryRecord, digest, log_rates, original, recipe, result_capture,
 };
+use crate::telemetry::MAX_DIAGNOSTIC_INPUTS;
 use crate::telemetry::{MssqlQuestion, MysqlQuestion, PostgresQuestion};
 
 fn pending(focus: &SourceReadFocus) -> SourceReadStage {

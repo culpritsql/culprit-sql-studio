@@ -2,7 +2,9 @@ use super::{
     CleanupHorizon, RetentionCoverage, RetentionHorizon, RetentionObservation, RetentionQueryContext,
     RetentionQueryRelationship, RetentionSnapshot, RetentionSourceCoverage,
 };
+use crate::telemetry::{ActivityClient, PayloadUnavailable};
 use crate::{CleanupHolder, MeasurementScope, SourceState, TransactionActivity};
+use culprit_model::{NativeActivityIdentity, NativeIdentity, NativeQueryIdentity};
 
 fn slot(name: &str, data: Option<u64>, catalog: Option<u64>) -> RetentionObservation {
     RetentionObservation {

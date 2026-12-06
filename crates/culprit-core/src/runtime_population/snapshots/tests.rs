@@ -1,7 +1,8 @@
 use super::{
-    NativeIdentity, PopulationSnapshots, RuntimePopulation, RuntimePopulationCatalog, RuntimePopulationMembership,
-    SnapshotOptions,
+    NativeIdentity, PopulationSnapshots, RuntimePopulationCatalog, RuntimePopulationMembership, SnapshotOptions,
 };
+use crate::RuntimePopulation;
+use crate::SnapshotDraft as Snapshot;
 use crate::{DatabaseIdentity, WorkloadKind, i18n::Message};
 
 fn batch() -> PopulationSnapshots {

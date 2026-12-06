@@ -1,12 +1,14 @@
 use super::{
-    CollectionBudget, CollectionDescription, CollectionRequest, CollectionSelection, CollectionSubject,
-    CollectionTarget, NativeIdentity, NativeReadContext, NativeSettingsContext, NativeSettingsFormat,
-    PagedCaptureHeader, PagedSnapshotDescription, SettingDefaultSource, SettingNature, SettingObservation,
-    SharedResourceIdentity, SharedResourceKind, SnapshotCompletionHeader, SnapshotDataset, SourceCompletion,
-    SourceContinuity, SourceObservation, SourcePartition, StateSnapshotDescription, StateSourceCoverage,
-    TelemetryRecord, TelemetryStream, digest,
+    CollectionDescription, NativeReadContext, NativeSettingsContext, PagedCaptureHeader, SharedResourceKind,
+    SnapshotDataset, SourceObservation, SourcePartition, StateSnapshotDescription,
+};
+use crate::telemetry::{
+    CollectionRequest, CollectionSelection, NativeSettingsFormat, PagedSnapshotDescription, SettingDefaultSource,
+    SettingNature, SettingObservation, SnapshotCompletionHeader, SourceCompletion, TelemetryRecord, digest,
 };
 use crate::{DatabaseIdentity, MeasurementScope};
+use culprit_model::{NativeIdentity, SharedResourceIdentity, SourceContinuity, StateSourceCoverage};
+use culprit_protocol::{CollectionBudget, CollectionSubject, CollectionTarget, TelemetryStream};
 
 fn execution(writable: bool) -> NativeReadContext {
     NativeReadContext {

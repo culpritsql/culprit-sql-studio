@@ -1,5 +1,6 @@
 //! Bind the owner-defined holder observations to the original host focus and receipt.
 
+use crate::telemetry::ActivityObservation;
 mod focus;
 pub use culprit_mssql::request_work::page_waits::holders::{
     MAX_PAGE_TASK_HOLDER_ROWS, MssqlPageTaskIdentity, PageTaskHolderRelation, PageTaskHolderTargetCheck,

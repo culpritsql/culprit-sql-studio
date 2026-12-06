@@ -5,6 +5,7 @@ use super::{
     SharedResourceIdentity, SharedResourceKind, SourceCompletion, SourceContinuity, SourceObservation, SourcePartition,
     StoragePopulation, TS, TelemetryStream, WaitMechanism, canonical_time, digest, valid_counter, valid_reset,
 };
+use crate::telemetry::valid_key;
 mod mssql;
 mod postgres;
 use crate::{FileKind, FileScope, SourceState};
@@ -203,9 +204,9 @@ mod paging_tests {
         Result, RetainedPointFamily, Serialize, SharedResourceIdentity, SharedResourceKind, SnapshotDataset,
         SourceCompletion, SourceContinuity, SourceObservation, SourcePartition, SourceState, SpaceAllocation,
         SpaceAllocationKind, StateSnapshotDescription, StateSourceCoverage, StoragePopulation, TS, TelemetryStream,
-        WaitCounterObservation, WaitMechanism, canonical_time, digest, mssql, postgres, protocol, valid_counter,
-        valid_reset,
+        WaitCounterObservation, WaitMechanism, canonical_time, digest, mssql, postgres, valid_counter, valid_reset,
     };
+    use culprit_protocol as protocol;
     fn source() -> CollectionDescription {
         CollectionDescription {
             partition: crate::telemetry::SourcePartition::Target,
@@ -412,9 +413,9 @@ mod coverage_tests {
         Result, RetainedPointFamily, Serialize, SharedResourceIdentity, SharedResourceKind, SnapshotDataset,
         SourceCompletion, SourceContinuity, SourceObservation, SourcePartition, SourceState, SpaceAllocation,
         SpaceAllocationKind, StateSnapshotDescription, StateSourceCoverage, StoragePopulation, TS, TelemetryStream,
-        WaitCounterObservation, WaitMechanism, canonical_time, digest, mssql, postgres, protocol, valid_counter,
-        valid_reset,
+        WaitCounterObservation, WaitMechanism, canonical_time, digest, mssql, postgres, valid_counter, valid_reset,
     };
+    use culprit_protocol as protocol;
 
     fn description(coverage: StateSourceCoverage) -> StateSnapshotDescription {
         StateSnapshotDescription {

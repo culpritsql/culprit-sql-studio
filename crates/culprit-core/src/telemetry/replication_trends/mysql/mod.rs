@@ -1,5 +1,6 @@
 //! Compose native replication measurements with the verified host row and capture context.
-use super::{CounterNature, CounterUnit, NativeCounterSet, NativeIdentity, ReplicationGauge, ReplicationGaugeSample};
+use super::{NativeIdentity, ReplicationGauge, ReplicationGaugeSample};
+use crate::telemetry::{CounterNature, CounterUnit, NativeCounterSet};
 use culprit_mysql_knowledge::replication_trends as native;
 pub(super) use native::Gauge;
 

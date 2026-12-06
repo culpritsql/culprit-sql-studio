@@ -1,6 +1,11 @@
 //! Bind the native worker point to its original read and the host activity index.
 use super::{CollectionDescription, NativeReadContext, Observation, QueueKind, Result, SnapshotDataset};
+use crate::telemetry::{
+    ActivityEvidence, ActivityObservation, ActivityWaitClass, ActivityWaitOwner, DiagnosticOriginalCondition,
+    SnapshotCaptureHeader, SourceObservation, SourceReadQuestion, TelemetryRecord,
+};
 use crate::telemetry::{MssqlDataset, MssqlQuestion};
+use culprit_model::{ActivityScopeBasis, NativeActivityIdentity, SharedResourceIdentity};
 
 pub use culprit_mssql::request_work::workers::{
     MAX_WORKER_REQUESTS, MAX_WORKER_TASKS, MAX_WORKER_WAITERS, MssqlWorkerBinding, MssqlWorkerTask, MssqlWorkerWait,

@@ -1,9 +1,11 @@
 use super::{
     CACHED_RUNTIME_READ_SOURCE, CachedRuntimeMetric, CachedRuntimeRead, CachedRuntimeReadOrigin, CaptureIdentity,
-    CaptureRevision, CapturedSnapshotPosition, CollectionTarget, DiagnosticCaptureRef, ExportedRecord, ObservationBody,
-    SourceObservation, SourcePartition, StateSourceCoverage, TelemetryRecord, cached_statement_read_id, digest, read,
-    snapshot,
+    CollectionTarget, ObservationBody, SourceObservation, SourcePartition, StateSourceCoverage,
+    cached_statement_read_id, digest, read, snapshot,
 };
+use crate::telemetry::{CapturedSnapshotPosition, ExportedRecord, TelemetryRecord};
+use culprit_model::CaptureRevision;
+use culprit_protocol::DiagnosticCaptureRef;
 
 fn captured() -> CachedRuntimeRead {
     let roster = culprit_portable_roster::builtin_roster();

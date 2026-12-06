@@ -4,6 +4,12 @@ use super::{
     NativeSessionReadSummary, NativeSessionReadWork, SessionReadSource,
 };
 use crate::telemetry::MssqlDataset;
+use crate::telemetry::{
+    CollectionDescription, DefinitionPayload, REDACTION_VERSION, ReadQueryMetrics, ReadWorkMetrics, SnapshotDataset,
+    SourceObservation, StateSnapshotDescription, digest,
+};
+use culprit_model::{NativeActivityIdentity, SourceContinuity, StateSourceCoverage};
+use culprit_protocol::{CollectionTarget, SourcePartition};
 
 pub(super) fn work() -> NativeSessionReadWork {
     let mut context = crate::telemetry::native_read_context::tests::read_context();

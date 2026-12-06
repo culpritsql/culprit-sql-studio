@@ -1,9 +1,12 @@
 //! One selected original resource-history read; native history never becomes an Operational snapshot.
 use super::{
-    CapturedSnapshotOrigin, CapturedSnapshotPosition, CollectionDescription, CollectionStop, Deserialize,
-    DiagnosticCaptureRef, Error, MssqlManagedInstanceResourceHistory, MssqlManagedInstanceResourceSample, Result,
-    SampleHistoryHeader, Serialize, SourceObservation, TS, TelemetryRecord,
+    CollectionDescription, MssqlManagedInstanceResourceHistory, MssqlManagedInstanceResourceSample, SourceObservation,
 };
+use crate::telemetry::{CapturedSnapshotOrigin, CapturedSnapshotPosition, SampleHistoryHeader, TelemetryRecord};
+use crate::{Error, Result};
+use culprit_protocol::{CollectionStop, DiagnosticCaptureRef};
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
 
 pub(crate) fn managed_instance_history(source: &CollectionDescription) -> Result<&MssqlManagedInstanceResourceHistory> {
     let SourceObservation::SampleHistory {

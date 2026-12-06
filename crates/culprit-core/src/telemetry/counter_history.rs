@@ -2,8 +2,8 @@
 use super::{
     CollectionDescription, CollectionStop, DiagnosticEvidenceRef, DiagnosticOriginalEvidence, DiagnosticOriginalRow,
     DiagnosticSourceKind, PostgresErrorFrame, PostgresErrorInterval, ProviderIncident, ProviderIncidentSource,
-    ReplicationMemberInterval, ReplicationMemberReceipt, Result, SnapshotCaptureHeader, SnapshotDataset,
-    SourceObservation, TelemetryRecord, diagnostic_original_source_kind, digest,
+    ReplicationMemberInterval, Result, SnapshotCaptureHeader, SnapshotDataset, SourceObservation, TelemetryRecord,
+    diagnostic_original_source_kind, digest,
 };
 use crate::telemetry::replication_trends::ReplicationMemberReceipt;
 mod history;

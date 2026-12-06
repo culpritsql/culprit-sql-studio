@@ -1,5 +1,12 @@
 //! CPU/SQLOS nodes and physical NUMA memory nodes are independent native populations.
+use crate::Error;
 use crate::telemetry::MssqlDataset;
+use crate::telemetry::{
+    CollectionDescription, CounterNature, CounterUnit, MssqlNativeField, MssqlNativeFieldKind, MssqlNativeFieldRoster,
+    MssqlNativeFieldValue, NativeCounterSet, SnapshotDataset, SourceObservation,
+};
+use culprit_model::SharedResourceKind;
+use culprit_protocol::{CollectionStop, CollectionTarget, NativeReadContext, SourcePartition};
 pub const MSSQL_NUMA_NODES_SOURCE: &str = "mssql-numa-node-state";
 pub const MSSQL_CPU_NODES_SOURCE: &str = "cpu-node-state";
 pub const MSSQL_MEMORY_NODES_SOURCE: &str = "memory-node-state";
@@ -44,8 +51,9 @@ impl MssqlNumaNodeKind {
             .ok_or_else(|| crate::locate_error!(invalid()))
     }
 }
-use CounterUnit::{Count, Kibibytes};
+use CounterUnit::Kibibytes;
 use MssqlNativeFieldKind::{BooleanProperty, Identity, IntegerProperty, TextProperty};
+use culprit_model::measurement::CounterUnit::Count;
 const fn property(name: &'static str, kind: MssqlNativeFieldKind, required_column: bool) -> MssqlNativeField {
     MssqlNativeField { name, kind, required_column, introduced_in: None }
 }

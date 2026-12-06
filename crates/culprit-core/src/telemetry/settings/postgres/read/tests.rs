@@ -2,6 +2,7 @@ use super::{
     PostgresSettingsAcquisition, PostgresSettingsAcquisitionGap, PostgresSettingsAdviceLimit, PostgresSettingsContext,
     PostgresSettingsRead,
 };
+use crate::SnapshotDraft as Snapshot;
 use crate::{DatabaseIdentity, MeasurementScope, Setting, telemetry::*};
 
 fn database() -> DatabaseIdentity {

@@ -5,7 +5,9 @@ use super::{
     StorageRead, TelemetryRecord, TransactionActivity, WaitClass, WaitCounterSnapshot, WaitStat, invalid,
     record_posture_collected, set_source_state, source_id,
 };
+use crate::SnapshotDraft as Snapshot;
 use crate::evidence::NativeProjection;
+use crate::telemetry::MSSQL_BACKUP_HISTORY_SOURCE;
 use culprit_model::locate_error;
 
 pub(super) fn populate_backup_history(

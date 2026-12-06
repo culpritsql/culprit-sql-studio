@@ -1,7 +1,10 @@
 use super::{
-    MssqlPageTaskWait, ObservedWaitResource, PageWaitObservation, PageWaitRelation, PageWaitResolution,
-    WaitResourceKind, observation, snapshot,
+    ObservedWaitResource, PageWaitObservation, PageWaitRelation, PageWaitResolution, WaitResourceKind, observation,
+    snapshot,
 };
+use crate::telemetry::ActivityWait;
+use crate::telemetry::MssqlPageTaskWait;
+use culprit_model::{ActivityScopeBasis, NativeIdentity};
 
 fn task_observation() -> PageWaitObservation {
     let mut row = observation();

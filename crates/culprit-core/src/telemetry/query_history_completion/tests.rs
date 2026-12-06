@@ -1,13 +1,20 @@
 use super::{
-    CaptureIdentity, CollectionDescription, CollectionTarget, DefinitionPayload, ExportedRecord,
-    NativeDefinitionReference, NativeIdentity, NativeMeasurementKey, NativeQueryIdentity, NativeQueryIdentityExt,
-    NativeReadContext, NativeSourceReadScope, NativeWaitMeaning, QueryDefinition, QueryHistoryDescription,
-    QueryHistoryPopulationBinding, QueryHistoryPopulationBindingEntry, QueryWaitSemantics, Result, RuntimeMeasurement,
-    RuntimeMetric, RuntimeMetricKey, RuntimeMetricUnit, SharedResourceIdentity, SharedResourceKind, SourceCompletion,
-    SourceContinuity, SourceObservation, SourcePartition, StatementOrigin, StatementReferences, TelemetryInterval,
+    NativeQueryIdentityExt, QueryHistoryDescription, QueryHistoryPopulationBindingEntry, RuntimeMetricKey,
+    RuntimeMetricUnit,
+};
+use crate::Result;
+use crate::telemetry::{
+    CollectionDescription, DefinitionPayload, ExportedRecord, NativeDefinitionReference, NativeMeasurementKey,
+    NativeSourceReadScope, NativeWaitMeaning, QueryDefinition, QueryHistoryPopulationBinding, QueryWaitSemantics,
+    RuntimeMeasurement, RuntimeMetric, SourceCompletion, SourceObservation, StatementOrigin, StatementReferences,
     TelemetryRecord, WaitCaptureCoverage, WaitCaptureState, WaitDisposition,
 };
 use crate::{DatabaseIdentity, RuntimePopulationMembership};
+use culprit_model::{
+    CaptureIdentity, NativeIdentity, NativeQueryIdentity, SharedResourceIdentity, SharedResourceKind, SourceContinuity,
+    TelemetryInterval,
+};
+use culprit_protocol::{CollectionTarget, NativeReadContext, SourcePartition};
 
 fn source() -> CollectionDescription {
     let target: CollectionTarget =

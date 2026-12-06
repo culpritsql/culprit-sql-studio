@@ -1,8 +1,10 @@
 //! Numeric projection does not establish a definition, application origin, observation window or denominator.
 use super::{
-    CollectionStop, Error, MAX_STATEMENT_METRICS, MeasurementValue, ParallelWorkerCounts, Result, RuntimeMetric,
-    RuntimeMetricKey, RuntimeMetricUnit, StatementCounter, StatementCounterSample,
+    CollectionStop, MAX_STATEMENT_METRICS, MeasurementValue, Result, RuntimeMetric, RuntimeMetricKey,
+    RuntimeMetricUnit, StatementCounter, StatementCounterSample,
 };
+use crate::Error;
+use crate::telemetry::ParallelWorkerCounts;
 use crate::{QueryStat, Spread};
 use std::collections::BTreeSet;
 

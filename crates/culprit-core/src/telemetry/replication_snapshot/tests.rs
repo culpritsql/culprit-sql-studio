@@ -1,10 +1,15 @@
 use super::{
-    BTreeMap, CollectionDescription, CounterUnit, DatabaseIdentity, ErrorCode, MeasurementValue, NativeCounterSample,
-    NativeCounterSet, NativeIdentity, NativeReplicationSample, ObservationReadContext, ReplicationFact,
-    ReplicationObservation, ReplicationSnapshot, SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition,
-    StateSnapshotDescription, StateSourceCoverage,
+    BTreeMap, CollectionDescription, ObservationReadContext, ReplicationObservation, ReplicationSnapshot,
+    SnapshotDataset, SourceObservation, StateSourceCoverage,
 };
+use crate::telemetry::{
+    CounterUnit, MeasurementValue, NativeCounterSample, NativeCounterSet, NativeReplicationSample, ReplicationFact,
+    StateSnapshotDescription,
+};
+use crate::{DatabaseIdentity, ErrorCode};
 use crate::{MeasurementScope, SourceState};
+use culprit_model::{NativeIdentity, SourceContinuity};
+use culprit_protocol::SourcePartition;
 use std::time::Duration;
 use std::time::SystemTime;
 

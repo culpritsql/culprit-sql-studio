@@ -1,8 +1,7 @@
 use super::{
-    EngineFact, TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE, TIMESCALE_JOB_RUNS_SOURCE, TIMESCALE_JOBS_SOURCE,
-    explain_snapshot, input, t,
+    EngineFact, TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE, TIMESCALE_JOB_RUNS_SOURCE, TIMESCALE_JOBS_SOURCE, input, t,
 };
-use crate::analysis::views::jobs::explain;
+use crate::analysis::views::jobs::{explain, explain_snapshot};
 use crate::{ComparisonReason, SourceState};
 use culprit_model::DatabaseIdentity;
 use culprit_model::coverage::SourceOutcome;

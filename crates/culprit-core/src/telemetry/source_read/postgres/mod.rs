@@ -1,7 +1,8 @@
 use super::{
-    CollectionDescription, DiagnosticEpisode, DiagnosticEvidenceRef, DiagnosticSignal, ExportedRecord, Result,
-    SourceReadFocus, SourceReadOriginals, SourceReadPrerequisite, SourceReadQuestion,
+    CollectionDescription, DiagnosticEvidenceRef, ExportedRecord, Result, SourceReadFocus, SourceReadOriginals,
+    SourceReadPrerequisite, SourceReadQuestion,
 };
+use crate::telemetry::{DiagnosticEpisode, DiagnosticSignal};
 pub use culprit_postgres_knowledge::source_question::PostgresQuestion;
 
 mod transaction_metadata;

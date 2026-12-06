@@ -1,10 +1,12 @@
 //! An authenticated complete replication capture can open, sustain, or positively clear a subject's incident.
-use super::{
-    CollectionDescription, DiagnosticCaptureRef, DiagnosticEvidenceRef, DiagnosticOriginalRow, ProviderIncident,
-    ReplicationGaugeReading, ReplicationHistory, ReplicationMemberCondition, ReplicationMemberInterval,
-    ReplicationMemberReading, ReplicationPressurePoint, ReplicationPressureTrigger, ReplicationReadings, Result,
-    invalid, member_reading_in_capture, replication_scope_complete, replication_trend_context,
+use super::{CollectionDescription, DiagnosticCaptureRef, DiagnosticOriginalRow, Result, invalid};
+use crate::telemetry::replication_trends::member_reading_in_capture;
+use crate::telemetry::{
+    ProviderIncident, ReplicationGaugeReading, ReplicationHistory, ReplicationMemberCondition,
+    ReplicationMemberInterval, ReplicationMemberReading, ReplicationPressurePoint, ReplicationPressureTrigger,
+    ReplicationReadings, replication_scope_complete, replication_trend_context,
 };
+use culprit_protocol::DiagnosticEvidenceRef;
 
 #[derive(Clone, Debug)]
 pub struct ReplicationHistoryFrame {

@@ -1,4 +1,7 @@
-use super::{MssqlCleanupTransaction, NativeQueryIdentity, Observation, ObservationBody, TelemetryRecord};
+use super::{ObservationBody, TelemetryRecord};
+use crate::Observation;
+use crate::telemetry::MssqlCleanupTransaction;
+use culprit_model::NativeQueryIdentity;
 pub use culprit_mssql::source_read::{MssqlQuestion, SharedResourceReadScope};
 
 mod execution_profile;

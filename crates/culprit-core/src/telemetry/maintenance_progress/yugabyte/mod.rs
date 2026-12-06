@@ -1,7 +1,7 @@
 //! Native YugabyteDB YSQL index-backfill progress counters.
-use super::{
-    CollectionStop, FocusedRequestResult, NativeReadContext, Observation, Result, SourceId, maintenance_matches_result,
-};
+use super::{FocusedRequestResult, NativeReadContext, Observation, maintenance_matches_result};
+use crate::{Result, SourceId};
+use culprit_protocol::CollectionStop;
 
 pub(super) const ENGINE: crate::EngineId = crate::engine_ids::YUGABYTE;
 

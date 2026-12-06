@@ -4,6 +4,15 @@ use super::{
     SourceReadFocus, SourceReadQuestion,
 };
 use crate::telemetry::PostgresQuestion;
+use crate::telemetry::source_read::invalid;
+use crate::telemetry::{
+    BlockingRequestState, DiagnosticFocus, DiagnosticInvestigationIntent, LocalResourceReadScope,
+    MAX_TRANSACTION_METADATA_BACKENDS, SnapshotCaptureHeader, SourceObservation, SourceReadAnswer,
+    SourceReadExecutionScope, SourceReadHeader, SourceReadStageState, TelemetryRecord, TransactionMetadataWait,
+    transaction_metadata_fits_source,
+};
+use culprit_model::{NativeActivityIdentity, ObservationBounds};
+use culprit_protocol::{DiagnosticCaptureRef, NativeReadContext, TelemetryStream};
 use std::collections::BTreeSet;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]

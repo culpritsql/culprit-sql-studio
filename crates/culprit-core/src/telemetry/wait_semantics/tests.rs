@@ -1,9 +1,10 @@
 use super::{
     BTreeMap, LogRateGovernanceReason, MAX_NATIVE_WAIT_CATEGORIES, MAX_NATIVE_WAIT_CATEGORY_BYTES,
-    MAX_NATIVE_WAIT_NAME_BYTES, NativeWaitMeaning, QueryHistoryDescription, QueryHistoryPopulationBinding,
-    QueryWaitSemantics, TelemetryInterval, WaitCaptureCoverage, WaitCaptureState, WaitClass, WaitCounterObservation,
-    WaitDisposition, WaitMechanism,
+    MAX_NATIVE_WAIT_NAME_BYTES, NativeWaitMeaning, QueryWaitSemantics, WaitCaptureCoverage, WaitCaptureState,
+    WaitClass, WaitDisposition, WaitMechanism,
 };
+use crate::telemetry::{QueryHistoryDescription, QueryHistoryPopulationBinding, WaitCounterObservation};
+use culprit_model::TelemetryInterval;
 use std::collections::BTreeSet;
 
 fn semantics() -> QueryWaitSemantics {

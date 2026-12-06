@@ -1,9 +1,9 @@
 //! SQL Server native counter-set sample payload and source qualification.
 use super::{
-    MSSQL_CPU_HISTORY_SOURCE, MSSQL_CPU_POOLS_SOURCE, MSSQL_PROCESS_CPU_KIND, MssqlCpuHistoryPoint, MssqlCpuPoolPoint,
-    MssqlNumaNodePoint, MssqlProcessCpuPoint, NativeCounterSet, cpu_history_candidate, cpu_pool_candidate,
-    numa_node_candidate, resource_governor_candidate,
+    MSSQL_PROCESS_CPU_KIND, MssqlNumaNodePoint, MssqlProcessCpuPoint, NativeCounterSet, cpu_history_candidate,
+    cpu_pool_candidate, numa_node_candidate, resource_governor_candidate,
 };
+use crate::telemetry::{MSSQL_CPU_HISTORY_SOURCE, MSSQL_CPU_POOLS_SOURCE, MssqlCpuHistoryPoint, MssqlCpuPoolPoint};
 
 pub(crate) fn counter_set_has_valid_payload(sample: &NativeCounterSet) -> bool {
     sample.is_valid()

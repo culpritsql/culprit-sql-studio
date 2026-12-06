@@ -1,8 +1,10 @@
 use super::{
-    MeasurementValue, NativeQueryIdentity, RuntimeMetric, RuntimeMetricKey, RuntimeMetricUnit, StatementCounter,
-    StatementCounterSample, StatementDistribution, StatementQueryMetrics,
+    MeasurementValue, RuntimeMetric, RuntimeMetricKey, RuntimeMetricUnit, StatementCounter, StatementCounterSample,
+    StatementQueryMetrics,
 };
+use crate::telemetry::StatementDistribution;
 use crate::{MeasurementScope, ResetMarker};
+use culprit_model::NativeQueryIdentity;
 
 fn counter(key: RuntimeMetricKey, unit: RuntimeMetricUnit, total: MeasurementValue) -> StatementCounter {
     StatementCounter { key, unit, total }

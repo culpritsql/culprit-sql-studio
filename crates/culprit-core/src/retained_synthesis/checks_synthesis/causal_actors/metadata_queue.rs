@@ -1,10 +1,11 @@
 //! Consume the one typed native proof. A holder's current SQL is never relabeled as acquiring SQL.
 use super::{
-    ActivityKey, ActivityWaitOwner, Actors, BlockingReport, DefinitionPayload, DerivedCaller, DerivedCausalRole,
+    ActivityWaitOwner, Actors, BlockingReport, DefinitionPayload, DerivedCaller, DerivedCausalRole,
     DerivedCausalRoleKind, DerivedQueryIdentity, OriginalProjection, PayloadUnavailable, Result, TelemetryRecord,
     actor, incidents, invalid, queries,
 };
 use crate::evidence::NativeProjection;
+use culprit_model::ActivityKey;
 use culprit_model::locate_error;
 
 pub(super) fn blocking(original: &dyn OriginalProjection<NativeProjection>, report: &BlockingReport) -> Result<Actors> {

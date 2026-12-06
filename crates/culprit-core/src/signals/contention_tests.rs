@@ -1,4 +1,5 @@
 use super::{ContentionBaseline, EscalationBaseline, IndexContention};
+use crate::SnapshotDraft as Snapshot;
 use crate::SnapshotDraft;
 use crate::{
     ResetMarker,

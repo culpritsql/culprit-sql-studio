@@ -1,6 +1,13 @@
 //! Explicit admission of one authenticated native task point. Repeated task addresses do not join incidents.
 use super::SourceObservation;
 use crate::telemetry::MssqlDiagnosticFocus;
+use crate::telemetry::diagnostic_observation::{invalid, record_transition};
+use crate::telemetry::{
+    ActivityFrameEvidence, CollectionDescription, DIAGNOSTIC_CONTROLLER_VERSION, DiagnosticCheckpoint,
+    DiagnosticEpisode, DiagnosticFocus, DiagnosticFocusPlan, DiagnosticObservationUpdate, DiagnosticScope,
+    DiagnosticSignal, PageTaskHolderFocus, PageWaitObservation, plan_page_task_holder_focus, valid_utc_instant,
+};
+use culprit_protocol::{CollectionStop, DiagnosticEvidenceRef, MAX_DIAGNOSTIC_EPISODES};
 
 /// The storage owner authenticates both original captures before calling this pure, receipt-checking boundary.
 /// A missing/partial original cannot be repaired from a newer current frame, and absence never resolves this point.

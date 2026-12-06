@@ -1,9 +1,11 @@
 use super::{
     CatalogContext, ObjectDefinitionFact, ObjectDefinitionRecord, Observation, ObservationBody, OriginalProjection,
     Result, SnapshotDataset, SourceState, SqlServerRelations, StateSnapshotDescription, TelemetryRecord, complete,
-    invalid, native_operations, non_mssql, record_provenance, relational, settings, source_id,
+    non_mssql, relational, settings,
 };
 use crate::evidence::NativeProjection;
+use crate::retained_synthesis::collected_evidence::{invalid, native_operations, record_provenance};
+use crate::source_id;
 use crate::{DerivedContextIssue as Issue, EngineId, locate_error};
 
 /// Native joins are scoped to one admitted catalog selection. The completed
@@ -247,12 +249,14 @@ impl CatalogContext {
 #[cfg(test)]
 mod tests {
     use super::{
-        CatalogContext, CatalogProjection, DerivedContextIssue, EngineId, Issue, NativeProjection,
-        ObjectDefinitionFact, ObjectDefinitionRecord, Observation, ObservationBody, OriginalProjection,
-        PgDatasetProjector, PgFamilyCatalog, Result, SettingsOnly, SnapshotDataset, SourceState, SqlServerRelations,
-        StateSnapshotDescription, TelemetryRecord, catalogs, complete, invalid, locate_error, native_operations,
-        non_mssql, record_provenance, relational, settings, source_id,
+        CatalogContext, CatalogProjection, EngineId, Issue, NativeProjection, ObjectDefinitionFact,
+        ObjectDefinitionRecord, Observation, ObservationBody, OriginalProjection, PgDatasetProjector, PgFamilyCatalog,
+        Result, SettingsOnly, SnapshotDataset, SourceState, SqlServerRelations, StateSnapshotDescription,
+        TelemetryRecord, complete, invalid, locate_error, native_operations, non_mssql, record_provenance, relational,
+        settings, source_id,
     };
+    use crate::DerivedContextIssue;
+    use crate::retained_synthesis::collected_evidence::catalogs;
 
     #[test]
     fn only_a_registered_constraint_interpreter_can_publish_complete_issue_coverage() {

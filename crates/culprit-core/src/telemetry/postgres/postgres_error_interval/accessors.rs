@@ -1,5 +1,8 @@
 //! Typed access to PostgreSQL interval evidence for callers inspecting its native counters.
 use super::{PostgresErrorFrame, PostgresErrorInterval};
+use crate::telemetry::{
+    CounterIncidentFrame, DiagnosticOriginalCondition, DiagnosticOriginalEvidence, DiagnosticSignal, ProviderIncident,
+};
 
 impl DiagnosticOriginalEvidence {
     pub fn with_postgres_error_history(mut self, before: Option<&PostgresErrorFrame>) -> Result<Self> {

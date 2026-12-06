@@ -1,5 +1,10 @@
-use super::{CollectionDescription, Observation, SnapshotDataset, WaitResourceKind, fixture, same_sql_server_page};
+use super::{WaitResourceKind, fixture};
+use crate::Observation;
 use crate::telemetry::MssqlDataset;
+use crate::telemetry::{CollectionDescription, SnapshotDataset, same_sql_server_page};
+use crate::telemetry::{ExportedRecord, SourceObservation, StateSnapshotDescription, TelemetryRecord};
+use culprit_model::{SourceContinuity, StateSourceCoverage};
+use culprit_protocol::{DiagnosticEvidenceRef, SourcePartition};
 
 const FIRST: &str = "5:1:42 (LATCH 0x0000000000000044: Class: BUFFER KP: 0 SH: 0 UP: 0 EX: 1 DT: 0 Sublatch: 0 HasWaiters: 1 Task: 0x0000000000000098 AnyReleasor: 0)";
 const LAST: &str = "5:1:42 (LATCH 0x0000000000000044: Class: BUFFER KP: 0 SH: 0 UP: 0 EX: 1 DT: 0 Sublatch: 0 HasWaiters: 0 Task: 0x0000000000000099 AnyReleasor: 1)";

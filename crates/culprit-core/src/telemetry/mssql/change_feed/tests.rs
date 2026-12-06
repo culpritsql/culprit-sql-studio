@@ -1,10 +1,14 @@
 use super::{
-    CaptureIdentity, CollectionDescription, CollectionTarget, ExportedRecord, MssqlChangeCaptureFamily,
-    MssqlChangeFeedAvailability, MssqlChangeFeedData, MssqlChangeFeedError, MssqlChangeFeedObservation, Observation,
-    ObservationBody, SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition, StateSnapshotDescription,
-    StateSourceCoverage, TelemetryRecord, native_read_context,
+    CollectionDescription, MssqlChangeCaptureFamily, MssqlChangeFeedAvailability, MssqlChangeFeedData,
+    MssqlChangeFeedError, MssqlChangeFeedObservation, ObservationBody, SourceContinuity,
 };
+use crate::Observation;
 use crate::telemetry::MssqlDataset;
+use crate::telemetry::{
+    ExportedRecord, SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord, native_read_context,
+};
+use culprit_model::{CaptureIdentity, StateSourceCoverage};
+use culprit_protocol::{CollectionTarget, SourcePartition};
 fn point() -> MssqlChangeFeedObservation {
     MssqlChangeFeedObservation {
         context: crate::telemetry::native_read_context::tests::read_context(),

@@ -1,13 +1,13 @@
 use super::{
-    ActivityPolicy, ActivityWaitClass, CaptureIdentity, CollectionBudget, DiagnosticActivityRow,
-    DiagnosticAnalysisIssue, DiagnosticEpisode, DiagnosticEvidenceRef, DiagnosticFocusPlan,
-    DiagnosticInvestigationIntent, DiagnosticLifecycle, DiagnosticRecoveryProof, DiagnosticScope, DiagnosticSignal,
-    ExportedRecord, MssqlPrerequisite, Original, RecipeAdmission, SnapshotCaptureHeader, SnapshotDataset,
-    SourceObservation, SourceReadPrerequisite, SourceReadQuestion, SourceReadStageState, TelemetryRecord, description,
-    digest, observe_diagnostic_activity, original, recipe, result_capture,
+    ActivityWaitClass, CaptureIdentity, CollectionBudget, DiagnosticAnalysisIssue, DiagnosticEpisode,
+    DiagnosticEvidenceRef, DiagnosticFocusPlan, DiagnosticInvestigationIntent, DiagnosticLifecycle,
+    DiagnosticRecoveryProof, DiagnosticScope, DiagnosticSignal, ExportedRecord, MssqlPrerequisite, Original,
+    RecipeAdmission, SnapshotCaptureHeader, SnapshotDataset, SourceObservation, SourceReadPrerequisite,
+    SourceReadQuestion, SourceReadStageState, TelemetryRecord, description, digest, original, recipe, result_capture,
 };
 use crate::telemetry::MssqlDataset;
 use crate::telemetry::MssqlQuestion;
+use crate::telemetry::{ActivityPolicy, DiagnosticActivityRow, observe_diagnostic_activity};
 
 pub(super) fn original_log_wait() -> Original {
     let roster = culprit_portable_roster::builtin_roster();

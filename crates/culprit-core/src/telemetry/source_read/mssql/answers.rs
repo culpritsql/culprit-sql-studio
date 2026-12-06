@@ -1,8 +1,11 @@
 use super::{
-    CurrentExecutionProfileAnswer, DiagnosticEpisode, MssqlPrerequisite, MssqlQuestion, OutputGrantRetentionAnswer,
-    QueryCompilationAnswer, RelationalInputAnswer, Result, SourceReadFocus, SourceReadOriginals,
-    SourceReadPrerequisite, TemporaryResourceAnswer, WorkerStarvationAnswer, invalid, source_read,
+    CurrentExecutionProfileAnswer, MssqlPrerequisite, MssqlQuestion, OutputGrantRetentionAnswer,
+    QueryCompilationAnswer, RelationalInputAnswer, TemporaryResourceAnswer, WorkerStarvationAnswer,
 };
+use crate::Result;
+use crate::telemetry::source_read::answer::SourceReadOriginals;
+use crate::telemetry::source_read::invalid;
+use crate::telemetry::{DiagnosticEpisode, SourceReadFocus, SourceReadPrerequisite, source_read};
 
 native_answers!(MssqlAnswer, MssqlQuestion,
     TemporaryResources(TemporaryResourceAnswer) => TemporarySpaceContributors,

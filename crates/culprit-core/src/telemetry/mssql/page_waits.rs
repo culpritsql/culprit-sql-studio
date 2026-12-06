@@ -2,7 +2,10 @@
 use super::{CollectionDescription, SnapshotDataset};
 #[cfg(test)]
 use crate::WaitResourceKind;
+use crate::telemetry::ActivityObservation;
 use crate::{ObservedWaitResource, telemetry::MssqlDataset};
+use culprit_model::ObservationBounds;
+use culprit_protocol::CollectionTarget;
 
 mod holders;
 mod writers;

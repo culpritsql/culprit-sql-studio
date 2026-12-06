@@ -2,6 +2,16 @@
 use super::{MssqlAnswer, MssqlPrerequisite, Observation, ObservationBody, TelemetryRecord};
 use crate::telemetry::MssqlDataset;
 use crate::telemetry::MssqlQuestion;
+use crate::telemetry::source_read::invalid;
+use crate::telemetry::{
+    ActivityRequestFocus, CollectionDescription, DiagnosticEpisode, DiagnosticFocus, DiagnosticInvestigationIntent,
+    DiagnosticSignal, ExecutionGrantObservation, ExportedRecord, LocalResourceReadScope,
+    MAX_REQUEST_MEMORY_OBSERVATIONS, SnapshotCaptureHeader, SnapshotDataset, SourceObservation, SourceReadAnswer,
+    SourceReadExecutionScope, SourceReadFocus, SourceReadPrerequisite, SourceReadQuestion, SourceReadStageState,
+    WaitMechanism,
+};
+use culprit_model::ObservationBounds;
+use culprit_protocol::{DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeReadContext, TelemetryStream};
 use std::collections::BTreeSet;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]

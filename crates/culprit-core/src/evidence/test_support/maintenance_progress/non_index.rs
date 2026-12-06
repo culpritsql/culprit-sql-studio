@@ -1,14 +1,20 @@
 //! Real native field layouts with controlled exact integer boundary values; no live database or inferred owner.
 use super::{
-    ActivityCounters, ActivityKey, ActivityRequestFocus, ActivityScopeBasis, CollectionBudget, CollectionDescription,
-    CollectionRequest, CollectionSelection, CollectionStop, CollectionSubject, CollectionTarget, DefinitionPayload,
-    DiagnosticEvidenceRef, ExportedRecord, FocusedRequestBinding, FocusedRequestMembership, FocusedRequestResult,
-    FocusedSnapshotHeader, MaintenanceCommand, NativeActivityIdentity, NativeIdentity, ObservationBody,
-    PostgresAnalyzeProgress, PostgresClusterProgress, PostgresMaintenanceProgressObservation, PostgresMaintenanceWork,
-    PostgresVacuumProgress, Recovery, SnapshotCaptureHeader, SnapshotDataset, SourceContinuity, SourceObservation,
-    SourcePartition, StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, activity_observation,
-    bind_postgres_maintenance, digest, fixture, original_source,
+    ActivityRequestFocus, ActivityScopeBasis, CollectionBudget, CollectionDescription, CollectionRequest,
+    CollectionSelection, CollectionSubject, DefinitionPayload, DiagnosticEvidenceRef, ExportedRecord,
+    FocusedRequestBinding, FocusedRequestMembership, FocusedRequestResult, MaintenanceCommand, NativeIdentity,
+    PostgresMaintenanceProgressObservation, PostgresMaintenanceWork, SnapshotDataset, SourceContinuity,
+    SourceObservation, SourcePartition, StateSnapshotDescription, StateSourceCoverage, TelemetryRecord,
+    activity_observation, bind_postgres_maintenance, digest, fixture, original_source,
 };
+use crate::ObservationBody;
+use crate::evidence::test_support::Recovery;
+use crate::telemetry::{
+    ActivityCounters, FocusedSnapshotHeader, PostgresAnalyzeProgress, PostgresClusterProgress, PostgresVacuumProgress,
+    SnapshotCaptureHeader,
+};
+use culprit_model::{ActivityKey, NativeActivityIdentity};
+use culprit_protocol::{CollectionStop, CollectionTarget};
 
 const ORIGINAL_AT: &str = "2020-01-01T12:00:00Z";
 const POINT_AT: &str = "2020-01-01T12:00:01Z";
@@ -233,9 +239,10 @@ mod tests {
         PostgresClusterProgress, PostgresMaintenanceProgressObservation, PostgresMaintenanceWork,
         PostgresVacuumProgress, Recovery, SnapshotCaptureHeader, SnapshotDataset, SourceContinuity, SourceObservation,
         SourcePartition, StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, activity_observation, analyze,
-        bind_postgres_maintenance, cluster, digest, evidence, evidence_cases, fixture, maintenance_progress,
-        original_focus, original_source, vacuum,
+        bind_postgres_maintenance, cluster, digest, evidence, evidence_cases, fixture, original_focus, original_source,
+        vacuum,
     };
+    use crate::evidence::test_support::maintenance_progress;
 
     #[test]
     fn original_scope_header_and_command_work_contradictions_cannot_be_exported_as_valid_points() {

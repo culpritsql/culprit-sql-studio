@@ -1,6 +1,5 @@
-use super::{
-    MaintenanceCommand, PostgresIndexBuildWait, PostgresIndexWaitPhase, PostgresMaintenanceWork, base_pg_point,
-};
+use super::{MaintenanceCommand, PostgresMaintenanceWork, base_pg_point};
+use crate::telemetry::{PostgresIndexBuildWait, PostgresIndexWaitPhase};
 
 #[test]
 fn documented_concurrent_phases_classify_the_original_maintenance_waiter_only() {

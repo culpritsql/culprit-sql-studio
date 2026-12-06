@@ -1,7 +1,9 @@
 use super::{
-    CollectionDescription, DiagnosticLifecycle, ProviderIncident, ReplicationIncident, TelemetryRecord,
-    TerminationReason, YsqlStorageWaitEvidence, t,
+    CollectionDescription, ProviderIncident, ReplicationIncident, TelemetryRecord, TerminationReason,
+    YsqlStorageWaitEvidence,
 };
+use crate::t;
+use crate::telemetry::DiagnosticLifecycle;
 use culprit_mysql_knowledge::{
     incidents::{self as mysql_incidents, GaleraFailure, GroupMemberFailure},
     thread_pool,

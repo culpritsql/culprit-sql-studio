@@ -1,12 +1,15 @@
 //! Native stage words and selected producer candidates reuse the one pure view; no source acquisition/detector.
 use super::{
-    ActivityWaitClass, DefinitionPayload, DerivedCaller, DerivedIncidentQuery, DerivedQueryIdentity,
-    DiagnosticCaptureRef, DiagnosticEpisode, EngineAccess, Explanation, OriginalProjection, PayloadUnavailable,
-    ResolvedEngine, Result, TelemetryRecord, TelemetryStream, invalid, queries, resolve,
+    DefinitionPayload, DerivedCaller, DerivedIncidentQuery, DiagnosticEpisode, Explanation, OriginalProjection,
+    ResolvedEngine, Result, TelemetryRecord, invalid, resolve,
 };
 use crate::analysis::commit_pipeline::{Original, OriginalRow};
 use crate::evidence::NativeProjection;
+use crate::retained_synthesis::checks_synthesis::queries;
+use crate::telemetry::{ActivityWaitClass, PayloadUnavailable};
+use crate::{DerivedQueryIdentity, EngineAccess};
 use culprit_model::locate_error;
+use culprit_protocol::{DiagnosticCaptureRef, TelemetryStream};
 
 pub fn append_in(
     originals: &[&dyn OriginalProjection<NativeProjection>],

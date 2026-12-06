@@ -1,7 +1,8 @@
 use super::{
     ActivityKey, ActivitySessionContext, MssqlIdleSessionConnection, MssqlSessionContext, MssqlSessionTimeTokens,
-    NativeActivityIdentity, SessionLifecycle, SessionNativeContext,
+    SessionLifecycle, SessionNativeContext,
 };
+use culprit_model::NativeActivityIdentity;
 
 fn session_context_fixture(request: bool) -> (ActivityKey, ActivitySessionContext) {
     let key = ActivityKey {

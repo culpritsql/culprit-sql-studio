@@ -7,9 +7,10 @@ mod workers;
 
 use super::super::mssql::{task_space_report, task_space_request};
 use super::{
-    Explanation, MssqlAnswer, OriginalProjection, Result, RetainedAccess, Roster, SourceState, TelemetryRecord,
-    TemporaryResourceAnswer, invalid, resolve,
+    Explanation, MssqlAnswer, OriginalProjection, Result, Roster, SourceState, TelemetryRecord, invalid, resolve,
 };
+use crate::retained_synthesis::retained_access::RetainedAccess;
+use crate::telemetry::TemporaryResourceAnswer;
 use culprit_model::locate_error;
 
 fn temporary(

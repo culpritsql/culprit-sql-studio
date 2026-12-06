@@ -1,12 +1,17 @@
 use super::{
-    ActivityObservation, ActivityPopulation, ActivitySnapshotDescription, CaptureIdentity, CaptureRevision,
-    CollectionDescription, DatabaseIdentity, DiagnosticScope, ExportedRecord, MssqlDataset, NativeIdentity,
-    NativePlanIdentity, NativePlanIdentityExt, NativeQueryIdentity, NativeQueryIdentityExt, QueryHistoryDescription,
-    QueryHistoryPopulationBinding, SharedResourceIdentity, SharedResourceKind, SnapshotDataset, SourceContinuity,
-    SourceObservation, SourcePartition, StateSnapshotDescription, StateSourceCoverage, TelemetryInterval,
-    TelemetryRecord,
+    ActivityPopulation, CollectionDescription, NativePlanIdentityExt, NativeQueryIdentityExt, SharedResourceKind,
+    SnapshotDataset, SourceObservation, SourcePartition, StateSourceCoverage,
+};
+use crate::DatabaseIdentity;
+use crate::telemetry::{
+    ActivityObservation, ActivitySnapshotDescription, DiagnosticScope, ExportedRecord, MssqlDataset,
+    QueryHistoryDescription, QueryHistoryPopulationBinding, StateSnapshotDescription, TelemetryRecord,
 };
 use crate::{MeasurementScope, SourceState};
+use culprit_model::{
+    CaptureIdentity, CaptureRevision, NativeIdentity, NativePlanIdentity, NativeQueryIdentity, SharedResourceIdentity,
+    SourceContinuity, TelemetryInterval,
+};
 use serde_json::json;
 
 fn member(name: &str) -> SharedResourceIdentity {

@@ -1,10 +1,12 @@
 //! Exact native recovery blocking identifies a session role; the observed SQL remains a separate candidate.
-use super::{
-    ActivityWaitOwner, DefinitionPayload, DerivedCausalRole, DerivedCausalRoleKind, DerivedIncidentQuery,
-    DerivedQueryIdentity, Explanation, FocusedRequestMembership, OriginalProjection, PayloadUnavailable,
-    ReadableSecondaryRecoveryAnswer, RecoveryReaderRole, Result, TelemetryRecord, invalid, queries, resolve,
-};
+use super::{DerivedCausalRoleKind, Explanation, OriginalProjection, Result, TelemetryRecord, invalid, resolve};
 use crate::evidence::NativeProjection;
+use crate::retained_synthesis::checks_synthesis::queries;
+use crate::telemetry::{
+    ActivityWaitOwner, DefinitionPayload, FocusedRequestMembership, PayloadUnavailable,
+    ReadableSecondaryRecoveryAnswer, RecoveryReaderRole,
+};
+use crate::{DerivedCausalRole, DerivedIncidentQuery, DerivedQueryIdentity};
 use culprit_model::locate_error;
 pub fn append(
     originals: &[&dyn OriginalProjection<NativeProjection>],

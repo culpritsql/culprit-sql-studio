@@ -1,9 +1,10 @@
 //! One immutable question focus owns its finite state transitions.
-use super::{
-    ActivityCondition, Deserialize, DiagnosticAnalysisIssue, DiagnosticCaptureRef, DiagnosticEpisode,
-    DiagnosticLifecycle, DiagnosticSignal, QuestionStage, Result, Serialize, SourceReadAnswer, SourceReadFocus,
-    SourceReadPrerequisite, TS, invalid, investigations, question_stage_key,
+use super::{Deserialize, Result, Serialize, SourceReadAnswer, SourceReadFocus, SourceReadPrerequisite, TS, invalid};
+use crate::telemetry::{
+    ActivityCondition, DiagnosticAnalysisIssue, DiagnosticEpisode, DiagnosticLifecycle, DiagnosticSignal,
+    investigations,
 };
+use culprit_protocol::DiagnosticCaptureRef;
 
 /// Only the implemented transaction metadata question can own one later observation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]

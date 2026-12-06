@@ -3,6 +3,7 @@ use super::{
     CachedStatementContext, CollectionTarget, Deserialize, Error, NativePlanIdentity, NativeQueryIdentity,
     NativeReadContext, Result, Serialize, SourcePartition, TS, t,
 };
+use crate::telemetry::valid_key;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]

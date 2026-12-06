@@ -1,13 +1,17 @@
 //! Closed positive source conditions feed the existing journal. They never authorize a new native question.
 use super::{
-    BTreeMap, BTreeSet, CollectionDescription, CounterIncidentFrame, DIAGNOSTIC_CONTROLLER_VERSION, DeliveryProblem,
-    DiagnosticAnalysisStatus, DiagnosticCaptureRef, DiagnosticCheckpoint, DiagnosticEpisode, DiagnosticEvidenceRef,
-    DiagnosticLifecycle, DiagnosticObservationUpdate, DiagnosticOriginalCondition, DiagnosticRecoveryProof,
-    DiagnosticReport, DiagnosticScope, DiagnosticSignal, DiagnosticSourceKind, MAX_DIAGNOSTIC_EPISODES,
-    MAX_DIAGNOSTIC_INPUTS, NativeRecordIdentity, ObservationBounds, OriginalCaptureClassifier,
-    OriginalObservationVerdict, ProviderIncident, ReplicationPressureFrame, Result, TelemetryRecord,
-    diagnostic_original_observed_until, diagnostic_original_source_kind, invalid, record_transition,
+    BTreeMap, BTreeSet, CollectionDescription, DIAGNOSTIC_CONTROLLER_VERSION, DiagnosticAnalysisStatus,
+    DiagnosticCaptureRef, DiagnosticCheckpoint, DiagnosticEpisode, DiagnosticLifecycle, DiagnosticObservationUpdate,
+    DiagnosticRecoveryProof, DiagnosticScope, DiagnosticSignal, ObservationBounds, ReplicationPressureFrame, Result,
+    TelemetryRecord, invalid, record_transition,
 };
+use crate::telemetry::diagnostics::OriginalCaptureClassifier;
+use crate::telemetry::{
+    CounterIncidentFrame, DeliveryProblem, DiagnosticOriginalCondition, DiagnosticReport, DiagnosticSourceKind,
+    MAX_DIAGNOSTIC_INPUTS, OriginalObservationVerdict, ProviderIncident, diagnostic_original_observed_until,
+    diagnostic_original_source_kind,
+};
+use culprit_protocol::{DiagnosticEvidenceRef, MAX_DIAGNOSTIC_EPISODES, NativeRecordIdentity};
 
 pub struct DiagnosticOriginalRow<'a> {
     pub reference: &'a DiagnosticEvidenceRef,

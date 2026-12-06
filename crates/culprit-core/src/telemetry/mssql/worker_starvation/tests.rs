@@ -1,10 +1,19 @@
 use super::{
-    CollectionDescription, CollectionSubject, MssqlWorkerBinding, MssqlWorkerRequest, MssqlWorkerStarvationPoint,
-    MssqlWorkerTask, MssqlWorkerWait, Observation, QueueKind, QueueSample, SnapshotDataset, WorkerContributionKind,
-    WorkerStarvationEvidence, positive_worker_queue, worker_point_fits_source, worker_starvation_evidence,
+    CollectionDescription, MssqlWorkerBinding, MssqlWorkerRequest, MssqlWorkerStarvationPoint, MssqlWorkerTask,
+    MssqlWorkerWait, Observation, QueueKind, SnapshotDataset, WorkerContributionKind, WorkerStarvationEvidence,
+    positive_worker_queue, worker_point_fits_source, worker_starvation_evidence,
 };
 use crate::telemetry::MssqlDataset;
 use crate::telemetry::MssqlQuestion;
+use crate::telemetry::QueueSample;
+use crate::telemetry::{
+    ExportedRecord, SharedResourceReadScope, SnapshotCaptureHeader, SourceObservation, SourceReadExecutionScope,
+    SourceReadHeader, SourceReadQuestion, StateSnapshotDescription, TaskRequestCheck, TaskRequestState,
+    TelemetryRecord, digest,
+};
+use culprit_model::{CaptureIdentity, NativeActivityIdentity, NativeIdentity, SourceContinuity, StateSourceCoverage};
+use culprit_protocol::CollectionSubject;
+use culprit_protocol::{CollectionTarget, SourcePartition};
 fn point() -> MssqlWorkerStarvationPoint {
     let context = crate::telemetry::native_read_context::tests::read_context();
     let worker_scope = match &context.partition {

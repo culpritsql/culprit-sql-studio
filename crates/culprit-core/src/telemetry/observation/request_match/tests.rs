@@ -1,14 +1,17 @@
 use super::{
-    ActivityPopulation, ActivitySnapshotDescription, CaptureIdentity, CaptureRevision, CollectionDescription,
-    CollectionRequest, CollectionSelection, CollectionStop, CollectionSubject, CollectionTarget,
-    CollectorConnectionDescription, DIAGNOSTIC_CONTROLLER_VERSION, DIAGNOSTICS_SOURCE, DiagnosticCaptureDescription,
-    DiagnosticCaptureRef, EventHistoryDescription, FocusedSnapshotHeader, MysqlQuestion, PagedSnapshotDescription,
-    QueryHistoryDescription, QueryHistoryPopulationBinding, Result, SampleHistoryDescription, SnapshotCaptureHeader,
-    SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition, SourceReadExecutionScope,
-    SourceReadQuestion, StateSnapshotDescription, StateSourceCoverage, TelemetryInterval, blocking,
-    current_request_work, digest, source_read,
+    ActivitySnapshotDescription, CaptureIdentity, CollectionDescription, CollectionRequest, CollectionSelection,
+    CollectionStop, CollectionSubject, CollectorConnectionDescription, DiagnosticCaptureDescription,
+    DiagnosticCaptureRef, FocusedSnapshotHeader, PagedSnapshotDescription, Result, SnapshotCaptureHeader,
+    SnapshotDataset, SourceObservation, SourcePartition, SourceReadExecutionScope, SourceReadQuestion,
+    StateSnapshotDescription,
 };
 use crate::DatabaseIdentity;
+use crate::telemetry::{
+    ActivityPopulation, DIAGNOSTIC_CONTROLLER_VERSION, DIAGNOSTICS_SOURCE, EventHistoryDescription, MysqlQuestion,
+    QueryHistoryDescription, QueryHistoryPopulationBinding, blocking, current_request_work, digest, source_read,
+};
+use culprit_model::{CaptureRevision, SourceContinuity, StateSourceCoverage, TelemetryInterval};
+use culprit_protocol::{CollectionTarget, SampleHistoryDescription};
 use std::collections::BTreeSet;
 
 const FROM: &str = "2020-01-01T00:00:00Z";

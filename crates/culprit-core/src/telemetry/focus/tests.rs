@@ -1,15 +1,21 @@
 use super::{
     ActivityCompilationAdmissionFocusResult, ActivityRequestFocus, ActivityRequestSelector, ActivityScopeBasis,
-    ActivityWait, ActivityWaitClass, ActivityWaitFocus, ActivityWaitFocusResult, CaptureIdentity, CaptureRevision,
-    CollectionBudget, CollectionDescription, CollectionRequest, CollectionSelection, CollectionSubject,
-    CollectionTarget, CompilationAdmissionMembership, DIAGNOSTIC_CONTROLLER_VERSION, DatabaseIdentity,
-    DefinitionPayload, DiagnosticEvidenceRef, FocusSourceState, MssqlPageTaskWait, NativeIdentity,
+    ActivityWaitClass, ActivityWaitFocus, ActivityWaitFocusResult, CollectionDescription, CollectionSubject,
+    CollectionTarget, CompilationAdmissionMembership, DiagnosticEvidenceRef, FocusSourceState, NativeIdentity,
     NativeRecordIdentity, ObservedWaitResource, PageWaitObservation, PageWaitRelation, PageWaitRequestState,
-    PageWaitResolution, REPRESENTATION_VERSION, SessionLifecycle, SharedResourceIdentity, SharedResourceKind,
-    SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition, StateSnapshotDescription,
-    StateSourceCoverage, TelemetryStream, WaitResourceKind, activity, batch_id, digest, native_read_context,
+    SourcePartition, TelemetryStream, WaitResourceKind, digest,
 };
+use crate::DatabaseIdentity;
 use crate::telemetry::MssqlDataset;
+use crate::telemetry::{
+    ActivityWait, CollectionRequest, CollectionSelection, DIAGNOSTIC_CONTROLLER_VERSION, DefinitionPayload,
+    MssqlPageTaskWait, PageWaitResolution, SessionLifecycle, SnapshotDataset, SourceObservation,
+    StateSnapshotDescription, activity, native_read_context,
+};
+use culprit_model::{
+    CaptureIdentity, CaptureRevision, SharedResourceIdentity, SharedResourceKind, SourceContinuity, StateSourceCoverage,
+};
+use culprit_protocol::{CollectionBudget, REPRESENTATION_VERSION, batch_id};
 
 fn focus() -> ActivityWaitFocus {
     let mut original = super::super::activity::tests::request("42");

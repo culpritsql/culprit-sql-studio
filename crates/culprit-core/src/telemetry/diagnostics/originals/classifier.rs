@@ -1,9 +1,10 @@
 //! Some native conditions need the rest of their capture to qualify an individual row.
 use super::{
-    ActivityEvidence, BTreeSet, ClickHouseInsertFailures, CollectionDescription, DiagnosticOriginalCondition,
-    DiagnosticOriginalRow, DiagnosticSourceKind, NativeActivityIdentity, PostgresCleanupRoster, ProviderIncidentSource,
-    Result, TelemetryRecord,
+    CollectionDescription, DiagnosticOriginalCondition, DiagnosticSourceKind, NativeActivityIdentity,
+    PostgresCleanupRoster, ProviderIncidentSource, Result, TelemetryRecord,
 };
+use crate::telemetry::{ActivityEvidence, ClickHouseInsertFailures, DiagnosticOriginalRow};
+use std::collections::BTreeSet;
 
 pub(in crate::telemetry) struct OriginalCaptureClassifier<'a> {
     kind: DiagnosticSourceKind,

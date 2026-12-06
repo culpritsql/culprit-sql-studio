@@ -1,11 +1,15 @@
 use super::{
-    CaptureIdentity, CollectionDescription, ExportedRecord, MeasurementValue, NativeIdentity, NativeQueryIdentity,
-    NativeReadContext, Observation, ObservationBody, PagedSnapshotDescription, RuntimeMetricKey, RuntimeMetricUnit,
-    SharedResourceIdentity, SharedResourceKind, SnapshotCaptureHeader, SnapshotDataset, SourceCompletion,
-    SourceContinuity, SourceObservation, SourcePartition, StateSnapshotDescription, StateSourceCoverage,
-    StatementCounter, StatementCounterSample, StatementCounterSnapshot, TelemetryRecord,
+    CollectionDescription, MeasurementValue, NativeQueryIdentity, NativeReadContext, Observation, ObservationBody,
+    RuntimeMetricKey, RuntimeMetricUnit, SharedResourceIdentity, SharedResourceKind, SnapshotDataset,
+    SourceObservation, SourcePartition, StateSourceCoverage, StatementCounter, StatementCounterSample,
+    StatementCounterSnapshot,
+};
+use crate::telemetry::{
+    ExportedRecord, PagedSnapshotDescription, SnapshotCaptureHeader, SourceCompletion, StateSnapshotDescription,
+    TelemetryRecord,
 };
 use crate::{DatabaseIdentity, MeasurementScope, ResetMarker, SourceState};
+use culprit_model::{CaptureIdentity, NativeIdentity, SourceContinuity};
 
 fn sample(errors: Option<&str>, warnings: Option<&str>) -> StatementCounterSample {
     let mut totals = vec![StatementCounter {

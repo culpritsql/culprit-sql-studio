@@ -1,9 +1,10 @@
 use super::{
     CollectionDescription, OriginalProjection, Result, RetainedAccess, SnapshotCaptureHeader, SnapshotDataset,
-    SourceObservation, SourcePartition, invalid, validation,
+    SourceObservation, SourcePartition,
 };
 use crate::DerivedContextIssue as Issue;
 use crate::evidence::NativeProjection;
+use crate::retained_synthesis::collected_evidence::{invalid, validation};
 use culprit_model::locate_error;
 use culprit_protocol::{CatalogCandidate, CatalogHeads};
 

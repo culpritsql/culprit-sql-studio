@@ -1,8 +1,10 @@
 //! Closed native log-capture families share scope and retained-row admission, never their native data.
 use super::{
-    CollectionDescription, MssqlCdcObservation, MssqlChangeFeedObservation, NativeReadContext, Observation,
-    ObservationBody, SnapshotDataset, StateSnapshotDescription, cdc_point_fits_source, change_feed_point_fits_source,
+    CollectionDescription, MssqlCdcObservation, MssqlChangeFeedObservation, NativeReadContext, ObservationBody,
+    SnapshotDataset, cdc_point_fits_source, change_feed_point_fits_source,
 };
+use crate::Observation;
+use crate::telemetry::StateSnapshotDescription;
 mod history;
 pub use history::RecordedChangeCaptureHistories;
 

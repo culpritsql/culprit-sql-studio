@@ -1,4 +1,6 @@
 use super::{SessionMemoryContext, SessionMemoryObservation, SessionMemorySnapshot};
+use crate::telemetry::TelemetryRecord;
+use culprit_model::{NativeActivityIdentity, NativeIdentity, SharedResourceIdentity, SharedResourceKind};
 
 const SOURCE: &str = crate::source_id::SESSION_MEMORY;
 const INSTANCE_UUID: &str = "b4571c74-3001-4000-8000-000000000001";

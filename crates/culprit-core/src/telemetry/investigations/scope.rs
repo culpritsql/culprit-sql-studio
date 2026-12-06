@@ -1,9 +1,12 @@
 //! Native execution cost has a resource scope; a shared snapshot never invents an activity population.
 use super::{
-    CollectionDescription, CollectionSubject, CollectionTarget, Deserialize, DiagnosticScope, Result, Serialize,
-    SharedResourceIdentity, SnapshotDataset, SourceObservation, SourcePartition, SourceReadExecutionScope, TS, hash,
+    CollectionDescription, CollectionTarget, Deserialize, Result, Serialize, SourceReadExecutionScope, TS, hash,
     invalid,
 };
+use crate::telemetry::valid_key;
+use crate::telemetry::{DiagnosticScope, SnapshotDataset, SourceObservation};
+use culprit_model::SharedResourceIdentity;
+use culprit_protocol::{CollectionSubject, SourcePartition};
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", content = "data", rename_all = "kebab-case", deny_unknown_fields)]

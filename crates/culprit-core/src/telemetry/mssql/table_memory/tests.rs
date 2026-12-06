@@ -1,9 +1,21 @@
 use super::{
-    CollectionDescription, CollectionSelection, CollectionSubject, DiagnosticCaptureRef, MSSQL_TABLE_MEMORY_SOURCE,
-    MssqlTableMemory, MssqlTableMemoryMetadata, Observation, SharedResourceKind, SnapshotDataset, table_memory_context,
-    table_memory_point_fits_source,
+    CollectionDescription, MSSQL_TABLE_MEMORY_SOURCE, MssqlTableMemory, MssqlTableMemoryMetadata, SnapshotDataset,
+    table_memory_context, table_memory_point_fits_source,
 };
+use crate::Observation;
+use crate::telemetry::CollectionSelection;
 use crate::telemetry::MssqlDataset;
+use crate::telemetry::{
+    CapturedOperationalRead, CapturedSnapshotPosition, CollectionRequest, DeliveryProblem, ExportedRecord,
+    FocusedRecipeKind, MAX_RECORDED_OPERATIONAL_READS, MssqlObjectIdentity, RecipeSelector, RecordedOperationalRead,
+    SourceObservation, StateSnapshotDescription, TelemetryRecord, append_recorded_operational_read, digest,
+};
+use culprit_model::SharedResourceKind;
+use culprit_model::{
+    CaptureIdentity, CaptureRevision, NativeIdentity, SharedResourceIdentity, SourceContinuity, StateSourceCoverage,
+};
+use culprit_protocol::{CollectionBudget, CollectionStop, CollectionTarget, SourcePartition};
+use culprit_protocol::{CollectionSubject, DiagnosticCaptureRef};
 fn target() -> MssqlObjectIdentity {
     MssqlObjectIdentity { database_id: 7, object_id: 100, created_without_offset: "2019-01-01T00:00:00.0000000".into() }
 }

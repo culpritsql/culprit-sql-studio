@@ -1,7 +1,8 @@
 use super::{
-    CollectionStop, DefinitionPayload, PayloadUnavailable, ReadMetricsRecorder, ReadProgress, ReadQueryMetrics,
-    ReadStopCount, ReadTaskOutcome, ReadWorkMetrics, ReadWorkSummary,
+    CollectionStop, DefinitionPayload, PayloadUnavailable, ReadQueryMetrics, ReadStopCount, ReadWorkMetrics,
+    ReadWorkSummary,
 };
+use crate::telemetry::{ReadMetricsRecorder, ReadProgress, ReadTaskOutcome};
 use std::time::Duration;
 
 fn recorded(outcomes: &[ReadTaskOutcome]) -> ReadWorkMetrics {

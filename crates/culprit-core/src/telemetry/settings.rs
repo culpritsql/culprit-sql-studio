@@ -1,5 +1,6 @@
 //! Native configuration observations keep scope, pending values and default provenance separate from display.
-use super::{Deserialize, NativeSettingsContext, Serialize, TS};
+use super::{Deserialize, Serialize, TS};
+use crate::telemetry::valid_key;
 const MAX_SETTING_VALUE_BYTES: usize = 16 * 1024;
 mod context;
 mod mssql;

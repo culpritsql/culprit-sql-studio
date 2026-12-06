@@ -1,11 +1,13 @@
 use super::{
-    CollectionDescription, CollectionTarget, DATABASE_PROPERTIES_SOURCE, DatabaseIdentity,
-    DatabasePropertiesObservation, DatabasePropertiesRead, DatabasePropertyCode, DatabasePropertyCodeKind,
-    DatabasePropertyState, MssqlDatabaseReplicaRole, MssqlDatabaseReplicaRoleSource,
-    MssqlDatabaseReplicaRoleUnavailable, Observation, ObservationBody, ObservationReadContext, SnapshotDataset,
-    SourceContinuity, SourceObservation, SourcePartition, StateSnapshotDescription, StateSourceCoverage,
-    database_properties_point_fits_source, database_properties_read,
+    CollectionDescription, DATABASE_PROPERTIES_SOURCE, DatabasePropertiesObservation, DatabasePropertiesRead,
+    DatabasePropertyCode, DatabasePropertyCodeKind, DatabasePropertyState, MssqlDatabaseReplicaRole,
+    MssqlDatabaseReplicaRoleSource, MssqlDatabaseReplicaRoleUnavailable, Observation, ObservationBody,
+    ObservationReadContext, SnapshotDataset, database_properties_point_fits_source, database_properties_read,
 };
+use crate::DatabaseIdentity;
+use crate::telemetry::{SourceObservation, StateSnapshotDescription};
+use culprit_model::{SourceContinuity, StateSourceCoverage};
+use culprit_protocol::{CollectionTarget, SourcePartition};
 
 fn point() -> DatabasePropertiesObservation {
     serde_json::from_str(include_str!(concat!(

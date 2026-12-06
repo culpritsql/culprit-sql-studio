@@ -1,13 +1,22 @@
 use super::{
-    CollectionDescription, DatabaseIdentity, NativeIdentity, ObjectDefinitionFact, ObjectDefinitionRecord,
-    PlanParameterContext, SharedResourceIdentity, SharedResourceKind, SnapshotDataset, SourceContinuity,
-    SourceObservation, SourcePartition, StateSnapshotDescription, StateSourceCoverage, bind_retained_parameter_context,
-    cached_definitions, digest, parameter_context_matches_source, plan_in, retained_tests,
+    CollectionDescription, PlanParameterContext, SnapshotDataset, bind_retained_parameter_context,
+    parameter_context_matches_source,
 };
+use crate::DatabaseIdentity;
 use crate::plan_facts::PlanParameterIssue;
 use crate::plan_facts::{
     PlanParameter, PlanParameterComparison, PlanParameterUse, PlanParameterUseKind, PlanParameterValueState,
 };
+use crate::telemetry::MssqlParameterContextProof;
+use crate::telemetry::mssql::cached_definitions;
+use crate::telemetry::mssql::cached_definitions::retained_tests;
+use crate::telemetry::{
+    ObjectDefinitionFact, ObjectDefinitionRecord, SourceObservation, StateSnapshotDescription, digest, plan_in,
+};
+use culprit_model::{
+    NativeIdentity, SharedResourceIdentity, SharedResourceKind, SourceContinuity, StateSourceCoverage,
+};
+use culprit_protocol::SourcePartition;
 
 fn source() -> CollectionDescription {
     CollectionDescription {

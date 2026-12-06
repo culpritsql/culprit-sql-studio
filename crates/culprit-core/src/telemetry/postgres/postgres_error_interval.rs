@@ -1,4 +1,7 @@
 //! A PostgreSQL error interval records how many native events occurred between two source reads.
+use crate::telemetry::{PostgresRecoveryConflictKind, exact_counter, valid_key};
+use culprit_model::{ObservationBounds, valid_digest};
+use culprit_protocol::DiagnosticEvidenceRef;
 use std::collections::BTreeMap;
 mod accessors;
 mod conflicts;

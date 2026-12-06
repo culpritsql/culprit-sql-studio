@@ -1,4 +1,5 @@
 //! Database-scoped Operational, Cleanup, PlanCacheSummary, WaitCounters, and DeadlockHistory captures feed pure checks without a connection.
+use crate::SnapshotDraft as Snapshot;
 use crate::evidence::NativeProjection;
 mod mssql;
 use super::{

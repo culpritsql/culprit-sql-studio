@@ -1,11 +1,14 @@
 //! A shared owner is independently authenticated; it never replaces the database participant's original scope.
 use super::{
-    ActivityCaptureHeader, CollectionDescription, CollectionRequest, CollectionSelection, CollectionSubject,
-    Deserialize, DiagnosticEpisode, DiagnosticEvidenceRef, DiagnosticFocus, DiagnosticInvestigationIntent,
-    DiagnosticSignal, ExportedRecord, NativeRecordIdentity, RecipeCostScope, RecordedExecutionFocus, Result, Serialize,
-    SourceObservation, SourcePartition, SourceReadExecutionScope, TS, TelemetryCollection, TelemetryRecord,
-    TelemetryStream, diagnostics, invalid, positive,
+    CollectionDescription, CollectionRequest, Deserialize, DiagnosticEpisode, DiagnosticEvidenceRef, DiagnosticFocus,
+    DiagnosticInvestigationIntent, RecipeCostScope, Result, Serialize, SourceReadExecutionScope, TS, diagnostics,
+    invalid, positive,
 };
+use crate::telemetry::{
+    ActivityCaptureHeader, CollectionSelection, DiagnosticSignal, ExportedRecord, RecordedExecutionFocus,
+    SourceObservation, TelemetryCollection, TelemetryRecord,
+};
+use culprit_protocol::{CollectionSubject, NativeRecordIdentity, SourcePartition, TelemetryStream};
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]

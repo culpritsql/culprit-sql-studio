@@ -1,7 +1,5 @@
-use super::{
-    ActivityCensusRead, ActivityObservation, MssqlSessionContext, SessionCensusCase, SessionNativeContext,
-    current_request,
-};
+use super::{ActivityCensusRead, ActivityObservation, SessionCensusCase, SessionNativeContext, current_request};
+use crate::telemetry::MssqlSessionContext;
 
 pub(super) fn apply(read: &mut ActivityCensusRead, case: SessionCensusCase) {
     let mut first = current_request(read.observations.remove(0), "0", "11111111-1111-1111-1111-111111111111");

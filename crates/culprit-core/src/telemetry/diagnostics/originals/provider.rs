@@ -1,19 +1,26 @@
 //! Positive provider verdicts from a sealed source. Classification never opens a connection.
+use crate::telemetry::{
+    MARIADB_GALERA_SOURCE, MSSQL_AGENT_HISTORY_SOURCE, MYSQL_DIGEST_SOURCE, MYSQL_GROUP_MEMBERS_SOURCE, valid_key,
+};
 mod mssql;
 mod postgres;
 mod recovery;
 mod replication;
 mod sequences;
 use super::{
-    CollectionDescription, CounterIncidentInterval, CounterNature, CounterUnit, Deserialize,
-    MARIADB_THREAD_POOL_GROUPS, MysqlConnectionRefusalInterval, MysqlDigestRegression, NativeRecordIdentity,
-    ObservationBody, ObservationBounds, PostgresErrorInterval, ReplicationMemberInterval, ReplicationMemberReceipt,
-    ReplicationPressureTrigger, Serialize, TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE, TIMESCALE_JOB_RUNS_SOURCE, TS,
-    TelemetryRecord, TimescaleRelationLabel, YB_SERVERS_METRICS_SOURCE, YB_TERMINATED_QUERIES_SOURCE, YSQL_ASH_SOURCE,
-    YsqlStorageRequest, YsqlStorageWaitEvidence, canonical_time, native_guid, positive, replication, valid_digest,
+    CollectionDescription, CounterIncidentInterval, Deserialize, NativeRecordIdentity, ObservationBody,
+    ObservationBounds, ReplicationPressureTrigger, Serialize, TS, TelemetryRecord,
 };
+use crate::telemetry::diagnostics::positive;
 use crate::telemetry::replication_trends::ReplicationMemberReceipt;
+use crate::telemetry::{
+    CounterNature, CounterUnit, MARIADB_THREAD_POOL_GROUPS, MysqlConnectionRefusalInterval, MysqlDigestRegression,
+    PostgresErrorInterval, ReplicationMemberInterval, TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE,
+    TIMESCALE_JOB_RUNS_SOURCE, TimescaleRelationLabel, YB_SERVERS_METRICS_SOURCE, YB_TERMINATED_QUERIES_SOURCE,
+    YSQL_ASH_SOURCE, YsqlStorageRequest, YsqlStorageWaitEvidence, replication,
+};
 use crate::{EngineId, MeasurementScope, TerminationReason};
+use culprit_model::valid_digest;
 use culprit_mysql_knowledge::{
     innodb_purge::InnodbPurgeBacklog, innodb_waits::InnodbWaitInterval, operations::INNODB_METRICS,
 };
@@ -21,6 +28,7 @@ use culprit_postgres_knowledge::{
     incident_history::counter_events::{CounterFailure, FailurePopulation, OriginalCounters, qualified_sequence},
     timescale::jobs::evidence::SchedulerIncident,
 };
+use culprit_protocol::canonical_time;
 use culprit_yugabyte_knowledge::evidence::incidents::TrackedMemoryOriginal;
 pub use postgres::PostgresCleanupPin;
 pub(in crate::telemetry) use postgres::PostgresCleanupRoster;

@@ -1,14 +1,18 @@
 use super::{
-    ActivityFrameEvidence, ActivityFrameRow, ActivityObservation, ActivityRequestSelector, CollectionBudget,
-    CollectionDescription, CollectionRequest, CollectionSelection, ComponentVersion, DIAGNOSTIC_CONTROLLER_VERSION,
-    DefinitionPayload, DiagnosticAnalysisIssue, DiagnosticAnalysisStatus, DiagnosticCaptureRef, DiagnosticCheckpoint,
-    DiagnosticEpisode, DiagnosticEvidenceRef, DiagnosticFocus, DiagnosticFocusPlan, DiagnosticInvestigationIntent,
-    DiagnosticInvestigationLineage, ExportedRecord, FocusedRecipeKind, MssqlDiagnosticFocus, MssqlFocusedRecipeKind,
-    NativeIdentity, RecipeAdmission, RecipeDescriptor, RecipeSelector, SnapshotDataset, SourceContinuity,
-    SourceObservation, SourcePartition, StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, actor, digest,
-    frame, mssql_request_statement_identity, native_read_context, observe, owner_manifest, scenario,
+    CollectionBudget, CollectionDescription, CollectionRequest, CollectionSelection, ComponentVersion,
+    DefinitionPayload, DiagnosticAnalysisIssue, DiagnosticAnalysisStatus, DiagnosticEpisode, DiagnosticEvidenceRef,
+    DiagnosticFocusPlan, DiagnosticInvestigationIntent, DiagnosticInvestigationLineage, ExportedRecord,
+    FocusedRecipeKind, MssqlFocusedRecipeKind, NativeIdentity, RecipeAdmission, RecipeDescriptor, RecipeSelector,
+    SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition, StateSnapshotDescription,
+    StateSourceCoverage, TelemetryRecord, actor, digest, frame, observe, owner_manifest, scenario,
 };
 use crate::telemetry::MssqlDataset;
+use crate::telemetry::{
+    ActivityFrameEvidence, ActivityFrameRow, ActivityObservation, ActivityRequestSelector,
+    DIAGNOSTIC_CONTROLLER_VERSION, DiagnosticCheckpoint, DiagnosticFocus, MssqlDiagnosticFocus,
+    mssql_request_statement_identity, native_read_context,
+};
+use culprit_protocol::DiagnosticCaptureRef;
 
 struct PopulationCase {
     source: CollectionDescription,

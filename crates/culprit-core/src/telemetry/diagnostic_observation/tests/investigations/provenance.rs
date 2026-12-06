@@ -1,10 +1,13 @@
 use super::{
-    ActivityPopulation, CaptureIdentity, CaptureRevision, CollectionBudget, CollectionStop,
-    DIAGNOSTIC_CONTROLLER_VERSION, DiagnosticAnalysisIssue, DiagnosticAnalysisStatus, DiagnosticAttemptReceipt,
-    DiagnosticCaptureRef, DiagnosticCheckpoint, DiagnosticInvestigationEvent, DiagnosticInvestigationOutcome,
-    DiagnosticLifecycle, DiagnosticPopulation, DiagnosticRevision, MeasurementScope, NativeIdentity, Scenario,
-    SourceWorkState, activity_scope, actor, completed_result, digest, frame, observe, result_source, scenario,
+    ActivityPopulation, CaptureIdentity, CaptureRevision, CollectionBudget, CollectionStop, DiagnosticAnalysisIssue,
+    DiagnosticAnalysisStatus, DiagnosticLifecycle, DiagnosticPopulation, MeasurementScope, NativeIdentity, Scenario,
+    activity_scope, actor, completed_result, digest, frame, observe, result_source, scenario,
 };
+use crate::telemetry::{
+    DIAGNOSTIC_CONTROLLER_VERSION, DiagnosticAttemptReceipt, DiagnosticCheckpoint, DiagnosticInvestigationEvent,
+    DiagnosticInvestigationOutcome, DiagnosticRevision,
+};
+use culprit_protocol::{DiagnosticCaptureRef, SourceWorkState};
 
 const ANALYZED_AT: &str = "2026-11-14T12:00:01Z";
 

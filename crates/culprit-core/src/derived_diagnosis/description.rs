@@ -3,6 +3,7 @@ use super::{
     DerivedFindingEvaluations, DerivedInputReference, DerivedOutputCoverage, DerivedOutputCoverageSet, Deserialize,
     DiagnosticEvidenceRef, MAX_DERIVED_ROWS, ObservationBounds, Result, Serialize, TS, digest, invalid, label, utc,
 };
+use crate::MAX_DERIVED_CAPTURES;
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]

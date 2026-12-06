@@ -1,9 +1,24 @@
 use super::{
-    MssqlPrerequisite, NativeQueryIdentity, Observation, ObservationBody, QueryCompilationAnswer, QueryCompilationGap,
+    MssqlPrerequisite, NativeQueryIdentity, ObservationBody, QueryCompilationAnswer, QueryCompilationGap,
     QueryCompilationSelection, TelemetryRecord,
 };
+use crate::Observation;
 use crate::telemetry::MssqlDataset;
 use crate::telemetry::MssqlQuestion;
+use crate::telemetry::{
+    CollectionDescription, DefinitionPayload, DiagnosticOriginalCondition, DiagnosticOriginalRow, ExportedRecord,
+    MAX_QUERY_COMPILATION_OBSERVATIONS, MssqlCompilationTimings, MssqlQueryCompilation, NativeDefinitionReference,
+    NativeMeasurementKey, PayloadUnavailable, QueryHistoryDescription, QueryHistoryPopulationBinding,
+    RuntimeMeasurement, SnapshotCaptureHeader, SnapshotDataset, SourceObservation, SourceReadExecutionScope,
+    SourceReadFocus, SourceReadHeader, SourceReadPrerequisite, SourceReadQuestion, SourceReadStage,
+    SourceReadStageState, StateSnapshotDescription, StatementOrigin, StatementReferences, digest,
+    observe_diagnostic_original,
+};
+use culprit_model::{
+    CaptureIdentity, CaptureRevision, NativeIdentity, NativePlanIdentity, SourceContinuity, StateSourceCoverage,
+    TelemetryInterval,
+};
+use culprit_protocol::{CollectionTarget, DiagnosticCaptureRef, DiagnosticEvidenceRef, SourcePartition};
 
 struct Originals {
     original_source: CollectionDescription,

@@ -1,6 +1,9 @@
 //! Positive request-level evidence from YugabyteDB's local active-session-history samples.
 use super::ysql_operational_node;
 use crate::MeasurementScope;
+use crate::telemetry::{CollectionDescription, NativeCounterSet, SnapshotDataset};
+use culprit_model::{NativeIdentity, ObservationBounds};
+use culprit_protocol::{SourcePartition, TelemetryStream};
 use std::collections::BTreeMap;
 
 pub const YSQL_ASH_SOURCE: &str = "yb_active_session_history";

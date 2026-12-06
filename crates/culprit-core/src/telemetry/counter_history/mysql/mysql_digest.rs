@@ -1,5 +1,8 @@
 //! Compare work per execution within one native digest lifetime across two adjacent windows.
 use super::{CollectionDescription, DiagnosticOriginalRow, ProviderIncident, Result};
+use crate::telemetry::{MeasurementValue, RuntimeMetricKey, RuntimeMetricUnit};
+use culprit_model::{NativeQueryIdentity, ObservationBounds};
+use culprit_protocol::CollectionStop;
 
 pub use culprit_mysql_knowledge::digest_history::{MYSQL_DIGEST_SOURCE, MysqlDigestReading, MysqlDigestRegression};
 

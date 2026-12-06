@@ -178,6 +178,7 @@ mod tests {
         Serialize, SessionProgressContext, TS, TriggerTiming, WorkerSkew, actual_summary_in, own_times, self_times,
         self_times_from_progress, trigger_timings_in, worker_skew,
     };
+    use crate::Plan;
     use crate::model::Properties;
     use crate::plan::NodeKind;
 

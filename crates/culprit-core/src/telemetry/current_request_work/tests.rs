@@ -1,14 +1,18 @@
 use super::{
-    ActivityKey, ActivityPopulation, ActivityRequestFocus, ActivityScopeBasis, ActivitySnapshotDescription,
-    CaptureIdentity, CaptureRevision, CollectionBudget, CollectionDescription, CollectionRequest, CollectionSelection,
-    CollectionSubject, CounterUnit, CurrentRequestWorkProfile, CurrentRequestWorkSnapshot, DatabaseIdentity,
-    DefinitionPayload, DiagnosticEvidenceRef, ExportedRecord, FocusedRequestBinding, FocusedRequestMembership,
-    FocusedRequestResult, MysqlCurrentRequestWork, MysqlCurrentRequestWorkObservation, MysqlStageEvent,
-    MysqlStageObservation, MysqlStageUnavailable, NativeActivityIdentity, NativeCounterSample, NativeIdentity,
-    Observation, ObservationBody, REDACTION_VERSION, SnapshotDataset, SnapshotSelectionFocus, SourceContinuity,
-    SourceObservation, SourcePartition, StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, activity,
-    bind_mysql_request_work, digest, mysql_request_work_fits_source, native_read_context,
+    ActivityKey, ActivityScopeBasis, CollectionDescription, CurrentRequestWorkProfile, CurrentRequestWorkSnapshot,
+    DefinitionPayload, FocusedRequestResult, MysqlCurrentRequestWork, MysqlCurrentRequestWorkObservation,
+    MysqlStageEvent, MysqlStageObservation, MysqlStageUnavailable, NativeIdentity, ObservationBody, SnapshotDataset,
+    StateSnapshotDescription, StateSourceCoverage, bind_mysql_request_work, mysql_request_work_fits_source,
 };
+use crate::telemetry::{
+    ActivityPopulation, ActivityRequestFocus, ActivitySnapshotDescription, CollectionRequest, CollectionSelection,
+    CounterUnit, ExportedRecord, FocusedRequestBinding, FocusedRequestMembership, NativeCounterSample,
+    REDACTION_VERSION, SnapshotSelectionFocus, SourceObservation, TelemetryRecord, activity, digest,
+    native_read_context,
+};
+use crate::{DatabaseIdentity, Observation};
+use culprit_model::{CaptureIdentity, CaptureRevision, NativeActivityIdentity, SourceContinuity};
+use culprit_protocol::{CollectionBudget, CollectionSubject, DiagnosticEvidenceRef, SourcePartition};
 pub(in crate::telemetry) mod mssql;
 
 #[test]

@@ -3,6 +3,19 @@
 use super::{MssqlAnswer, MssqlPrerequisite, NativeQueryIdentity, ObservationBody, TelemetryRecord};
 use crate::telemetry::MssqlDataset;
 use crate::telemetry::MssqlQuestion;
+use crate::telemetry::source_read::invalid;
+use crate::telemetry::{
+    CollectionDescription, CompilationCounterPoint, DiagnosticEpisode, DiagnosticFocus, DiagnosticInvestigationIntent,
+    DiagnosticOriginalCondition, ExportedRecord, MAX_QUERY_COMPILATION_OBSERVATIONS, MssqlQueryCompilation,
+    NativeSourceReadScope, SnapshotCaptureHeader, SnapshotDataset, SourceObservation, SourceReadAnswer,
+    SourceReadExecutionScope, SourceReadFocus, SourceReadHeader, SourceReadPrerequisite, SourceReadQuestion,
+    SourceReadStageState, StatementReferences, query_store_database_namespace, query_store_query_identity_is_complete,
+    valid_key,
+};
+use culprit_model::{NativeIdentity, NativePlanIdentity, ObservationBounds, TelemetryInterval};
+use culprit_protocol::{
+    DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeReadContext, NativeRecordIdentity, TelemetryStream,
+};
 use std::collections::BTreeSet;
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]

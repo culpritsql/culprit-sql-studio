@@ -1,8 +1,10 @@
-use super::{
-    CleanupHorizon, PostgresTransactionMetadata, RetentionCoverage, RetentionHorizon, RetentionObservation,
-    RetentionSnapshot, RetentionSourceCoverage, tests,
+use super::{PostgresTransactionMetadata, RetentionObservation, tests};
+use crate::telemetry::{BlockingRequestState, PayloadUnavailable};
+use crate::telemetry::{
+    CleanupHorizon, RetentionCoverage, RetentionHorizon, RetentionSnapshot, RetentionSourceCoverage,
 };
 use crate::{CleanupHolder, MeasurementScope, SourceState, TransactionActivity};
+use culprit_model::{NativeActivityIdentity, NativeIdentity};
 
 fn holder() -> RetentionObservation {
     RetentionObservation {

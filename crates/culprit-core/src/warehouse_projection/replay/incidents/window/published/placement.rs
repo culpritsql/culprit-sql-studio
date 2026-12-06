@@ -1,8 +1,9 @@
 //! Row placement uses exact authenticated header membership, never arrival time, native labels or current identity.
 use super::{
-    BTreeMap, BTreeSet, DerivedChange, DerivedFinding, DiagnosticCaptureRef, PublishedResourceWindow, Result,
-    WindowNativeClock, WindowOriginalTime, WindowRowPlacement, WindowRowTime, invalid,
+    BTreeMap, BTreeSet, PublishedResourceWindow, Result, WindowNativeClock, WindowRowPlacement, WindowRowTime, invalid,
 };
+use crate::{DerivedChange, DerivedFinding, WindowOriginalTime};
+use culprit_protocol::DiagnosticCaptureRef;
 
 #[derive(Default)]
 pub(super) struct ObservationTimes {
@@ -107,8 +108,9 @@ mod tests {
     use super::{
         BTreeMap, BTreeSet, DerivedChange, DerivedFinding, DiagnosticCaptureRef, ObservationTimes,
         PublishedResourceWindow, Result, WindowNativeClock, WindowOriginalTime, WindowRowPlacement, WindowRowTime,
-        invalid, optional_utc, published, utc,
+        invalid, optional_utc, utc,
     };
+    use crate::warehouse_projection::replay::incidents::window::published;
     #[test]
     fn offset_free_and_non_utc_event_labels_do_not_become_utc_window_placement() {
         assert!(utc("2020-01-01T07:30:00").is_none());

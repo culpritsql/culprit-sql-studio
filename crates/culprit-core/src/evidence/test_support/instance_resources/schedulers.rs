@@ -1,9 +1,10 @@
 //! Synthetic original scheduler rows exercise the existing source/receipt path, never native cost qualification.
 use super::{
-    CollectionDescription, InstanceResourceCase, MSSQL_SCHEDULER_FIELDS, MSSQL_SCHEDULER_OBJECT, MeasurementValue,
-    MssqlNativeFieldKind, MssqlSchedulerPoint, NativeCounterSample, NativeCounterSet, NativeIdentity, Observation,
+    CollectionDescription, InstanceResourceCase, MeasurementValue, NativeCounterSample, NativeCounterSet, Observation,
     SourceObservation, SourcePartition, StateSourceCoverage, TelemetryRecord, instance_resource_evidence,
 };
+use crate::telemetry::{MSSQL_SCHEDULER_FIELDS, MSSQL_SCHEDULER_OBJECT, MssqlNativeFieldKind, MssqlSchedulerPoint};
+use culprit_model::NativeIdentity;
 use culprit_model::{ErrorCode, MeasurementScope, ResetMarker};
 use std::collections::BTreeMap;
 

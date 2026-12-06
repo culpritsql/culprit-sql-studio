@@ -1,4 +1,7 @@
-use super::{CounterNature, CounterUnit, Observation, ObservationBody, StateSourceCoverage, source_id};
+use super::{ObservationBody, source_id};
+use crate::Observation;
+use crate::telemetry::{CounterNature, CounterUnit};
+use culprit_model::StateSourceCoverage;
 
 pub(super) trait RetainedCleanupCoverage {
     fn accepts_retained_cleanup(&self, rows: &[&crate::Observation]) -> bool;

@@ -6,6 +6,7 @@ use super::{
     SourcePartition, StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, group_replication_context,
 };
 use crate::telemetry::MysqlDataset;
+use crate::telemetry::{MYSQL_GROUP_MEMBERS_SOURCE, MYSQL_GROUP_REPLICATION_SOURCE, MYSQL_GROUP_STATISTICS_SOURCE};
 use culprit_model::{ErrorCode, SourceState};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GroupReplicationCase {

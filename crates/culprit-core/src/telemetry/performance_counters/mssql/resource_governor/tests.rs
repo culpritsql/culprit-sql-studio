@@ -1,5 +1,16 @@
 use super::resource_governor_fits_source;
 use crate::telemetry::MssqlDataset;
+use crate::telemetry::{
+    CollectionDescription, CounterNature, CounterUnit, MSSQL_RESOURCE_GOVERNOR_COUNTER_KIND,
+    MSSQL_RESOURCE_GOVERNOR_COUNTER_PROFILE, MeasurementValue, MssqlResourceGovernorCounterSet, NativeCounterSample,
+    NativeCounterSet, PERFORMANCE_COUNTER_CLOCK_PROPERTY, PERFORMANCE_COUNTER_PROFILE_PROPERTY,
+    PERFORMANCE_COUNTER_ROWS_PROPERTY, PERFORMANCE_COUNTER_WITHHELD_PROPERTY, SnapshotDataset, SourceObservation,
+    StateSnapshotDescription, digest,
+};
+use culprit_model::{
+    NativeIdentity, SharedResourceIdentity, SharedResourceKind, SourceContinuity, StateSourceCoverage,
+};
+use culprit_protocol::{CollectionTarget, SourcePartition};
 
 fn original() -> (CollectionDescription, NativeCounterSet) {
     let owner = SharedResourceIdentity {

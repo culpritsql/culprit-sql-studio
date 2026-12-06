@@ -219,9 +219,11 @@ mod tests {
         ARCHIVE_PLACEHOLDERS, Dialect, EditorCatalogQueries, ExistingIndexAdvice, ExistingIndexChange,
         MissingWaitEvidence, NativeEngineSpec, OperationalDashboard, Profile, ResolvedSnapshot, SettingChange,
         Yugabyte, catalogs, key, node_member, portable, postgres, qualified_query_retries, retry_diagnosis,
-        session_target, t, ysql_native_keys, ysql_node_member, ysql_session_target,
+        session_target, t, ysql_native_keys,
     };
     use crate::NewIndex;
+    use crate::engines::ysql_node_member;
+    use crate::ysql_session_target;
     #[test]
     fn session_identity_validation_keeps_native_scope_and_rejects_malformed_targets() {
         let roster = culprit_portable_roster::builtin_roster();

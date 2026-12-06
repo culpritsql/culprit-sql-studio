@@ -1,4 +1,4 @@
-use super::{Finding, PlanWarning, PlanWarningsCheck, tests};
+use super::{Finding, PlanWarning, PlanWarningsCheck};
 use crate::SnapshotDraft as Snapshot;
 use crate::{NodeKind, PlanKind, actual::NodeRuntime, plan_facts::*};
 use culprit_model::t;

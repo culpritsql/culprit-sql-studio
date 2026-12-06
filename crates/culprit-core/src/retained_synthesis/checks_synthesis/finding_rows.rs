@@ -3,6 +3,7 @@ use super::{
     DefinitionPayload, DerivedFinding, Finding, OutputBudget, ResolvedSnapshot, Result, RetainedAccess, SubjectKind,
     invalid,
 };
+use crate::SnapshotDraft as Snapshot;
 #[cfg(test)]
 use crate::{CatalogObjectRef, Subject};
 use culprit_model::locate_error;
@@ -71,6 +72,7 @@ mod tests {
         BTreeMap, CatalogObjectRef, DefinitionPayload, DerivedFinding, Finding, FindingRows, OutputBudget,
         ResolvedSnapshot, Result, RetainedAccess, Subject, SubjectKind, invalid, locate_error, redact_links,
     };
+    use crate::SnapshotDraft as Snapshot;
     use crate::evidence::test_support::derived_diagnosis_output;
     use serde_json::json;
 

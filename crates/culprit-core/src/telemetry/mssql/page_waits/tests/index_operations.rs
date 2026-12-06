@@ -1,7 +1,8 @@
-use super::{
+use super::{PageWaitObservation, PageWaitRelation, PageWaitRequestState, PageWaitResolution, observation, snapshot};
+use crate::telemetry::{
     MssqlIndexCounter, MssqlIndexIdentity, MssqlIndexOperations, PageIndexOperationRelation, PageIndexOperations,
-    PageWaitObservation, PageWaitRelation, PageWaitRequestState, PageWaitResolution, observation, snapshot,
 };
+use culprit_model::ActivityScopeBasis;
 
 fn with_point() -> PageWaitObservation {
     let mut row = observation();

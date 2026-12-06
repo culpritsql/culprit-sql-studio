@@ -1,8 +1,6 @@
-use super::{
-    CollectionDescription, DiagnosticEpisode, Explanation, NativeReadContext, OriginalProjection, PostgresAnswer,
-    Result,
-};
+use super::{CollectionDescription, DiagnosticEpisode, Explanation, OriginalProjection, PostgresAnswer, Result};
 use crate::evidence::NativeProjection;
+use culprit_protocol::NativeReadContext;
 mod transaction_metadata;
 
 impl PostgresAnswer {

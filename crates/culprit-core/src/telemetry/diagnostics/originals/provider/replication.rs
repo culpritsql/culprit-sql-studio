@@ -1,12 +1,20 @@
 //! A current failure requires the native verdict and the identity of the resource that reported it.
 use super::{
-    AvailabilityReplicaSample, CollectionDescription, DatabaseIdentity, Deserialize, DiagnosticOriginalCondition,
-    EngineId, MSSQL_REPLICATION_STATE_SOURCE, MeasurementScope, MssqlReplicaDatabaseProgress, NativeIdentity,
-    ObservationBounds, ProviderIncident, ProviderIncidentSource, ReplicationFact, ReplicationObservation, Serialize,
-    SharedResourceIdentity, SharedResourceKind, SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition,
-    StateSnapshotDescription, StateSourceCoverage, TS, TelemetryRecord, TelemetryStream, native_guid, t,
+    CollectionDescription, Deserialize, EngineId, MeasurementScope, ObservationBounds, ProviderIncident,
+    ProviderIncidentSource, Serialize, TS, TelemetryRecord,
+};
+use crate::telemetry::valid_key;
+use crate::telemetry::{
+    AvailabilityReplicaSample, DiagnosticOriginalCondition, MSSQL_REPLICATION_STATE_SOURCE,
+    MssqlReplicaDatabaseProgress, ReplicationFact, ReplicationObservation, SnapshotDataset, SourceObservation,
+    StateSnapshotDescription,
+};
+use crate::{DatabaseIdentity, t};
+use culprit_model::{
+    NativeIdentity, SharedResourceIdentity, SharedResourceKind, SourceContinuity, StateSourceCoverage,
 };
 use culprit_mssql::replication::samples::{AVAILABILITY_STATE_SOURCE, AvailabilityMovement};
+use culprit_protocol::{SourcePartition, TelemetryStream};
 mod gtids;
 pub use culprit_mysql_knowledge::incidents::MysqlPurgedGtids;
 pub use gtids::mysql_purged_gtids_from_observation;
@@ -144,8 +152,10 @@ mod tests {
         ProviderIncident, ProviderIncidentSource, ReplicationFact, ReplicationIncident, ReplicationObservation,
         Serialize, SharedResourceIdentity, SharedResourceKind, SnapshotDataset, SourceContinuity, SourceObservation,
         SourcePartition, StateSnapshotDescription, StateSourceCoverage, TS, TelemetryRecord, TelemetryStream, gtids,
-        mysql_purged_gtids_from_observation, native_guid, provider, replication, t,
+        mysql_purged_gtids_from_observation, t,
     };
+    use crate::telemetry::diagnostics::originals::provider;
+    use crate::telemetry::diagnostics::originals::provider::replication;
 
     #[test]
     fn availability_incidents_and_recovery_use_the_same_local_movement_verdict() {

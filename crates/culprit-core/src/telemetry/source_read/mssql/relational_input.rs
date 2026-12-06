@@ -2,6 +2,19 @@
 //! never becomes that request's execution, runtime values or a harmful-reuse verdict.
 use super::{MssqlAnswer, MssqlPrerequisite, Observation, ObservationBody, TelemetryRecord};
 use crate::telemetry::MssqlQuestion;
+use crate::telemetry::source_read::invalid;
+use crate::telemetry::{
+    ActivityCondition, ActivityRequestFocus, CachedStatementContext, CollectionDescription, CurrentRequestWorkProfile,
+    DiagnosticEpisode, DiagnosticFocus, DiagnosticInvestigationIntent, DiagnosticReport, DiagnosticSignal,
+    ExportedRecord, FocusedRequestBinding, FocusedRequestMembership, MssqlCurrentRequestPlan,
+    MssqlRelationalInputProof, ObjectDefinitionFact, SnapshotCaptureHeader, SnapshotDataset, SourceObservation,
+    SourceReadAnswer, SourceReadExecutionScope, SourceReadFocus, SourceReadHeader, SourceReadPrerequisite,
+    SourceReadQuestion, SourceReadStageState, StatementOrigin, retained_plan_proofs_match,
+};
+use culprit_model::ObservationBounds;
+use culprit_protocol::{
+    DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeReadContext, NativeRecordIdentity, TelemetryStream,
+};
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]

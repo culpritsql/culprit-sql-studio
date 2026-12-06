@@ -1,7 +1,8 @@
-use super::{
-    CollectionTarget, DatabaseIdentity, MssqlCompilationStage, MssqlCompilationTimings, NativeReadContext,
-    SourcePartition, compilation, compilation_namespace, query_store_database_namespace,
-};
+use super::compilation_namespace;
+use crate::DatabaseIdentity;
+use crate::telemetry::mssql::compilation;
+use crate::telemetry::{MssqlCompilationStage, MssqlCompilationTimings, query_store_database_namespace};
+use culprit_protocol::{CollectionTarget, NativeReadContext, SourcePartition};
 
 #[test]
 fn native_last_values_are_exact_and_averages_remain_independent_approximate_measurements() {

@@ -2,7 +2,7 @@
 //! replica role and observation clocks never supply member identity or a native process/counter generation.
 use super::{
     ActivityCaptureHeader, ActivityPopulation, COLLECTOR_CONNECTION_SOURCE, CollectionDescription, CollectionTarget,
-    DERIVED_DIAGNOSIS_SOURCE, FocusedSnapshotHeader, LocalResourceRead, MSSQL_MANAGED_INSTANCE_RESOURCES_SOURCE,
+    DERIVED_DIAGNOSIS_SOURCE, FocusedSnapshotHeader, MSSQL_MANAGED_INSTANCE_RESOURCES_SOURCE,
     MSSQL_READABLE_RESOURCE_HISTORY_SOURCE, PagedCaptureHeader, SampleHistoryHeader, SharedResourceKind,
     SnapshotCaptureHeader, SnapshotDataset, SourceObservation, SourcePartition, SourceReadExecutionScope,
     StateSourceCoverage, TelemetryCollection, mssql_pool_operational_candidate, permits_unidentified_member, same_time,

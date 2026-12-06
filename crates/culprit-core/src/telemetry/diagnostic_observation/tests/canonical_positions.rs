@@ -1,7 +1,7 @@
 use super::{
-    ActivityFrameEvidence, ActivityFrameRow, ActivityPolicy, DiagnosticActivityRow, TelemetryRecord, actor, frame,
-    observe, observe_diagnostic_activity,
+    ActivityPolicy, DiagnosticActivityRow, TelemetryRecord, actor, frame, observe, observe_diagnostic_activity,
 };
+use crate::telemetry::{ActivityFrameEvidence, ActivityFrameRow};
 
 #[test]
 fn a_real_activity_row_cannot_claim_a_position_outside_its_original_native_count() {

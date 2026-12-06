@@ -1,6 +1,10 @@
 //! Each native cleanup source retains its own acquisition bounds; separate reads are never an atomic owner join.
-use super::{Deserialize, Observation, ObservationBody, ObservationBounds, Serialize, TS};
+use super::{ObservationBody, ObservationBounds};
+use crate::Observation;
+use crate::telemetry::valid_key;
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
+use ts_rs::TS;
 
 pub const MAX_CLEANUP_OBSERVATIONS: usize = 10_000;
 

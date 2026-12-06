@@ -5,6 +5,7 @@ use super::{
     Error, NativeReadContext, Observation, Result, Serialize, StateSourceCoverage, TS, TelemetryRecord,
     TelemetryStream, mssql_pool_current_rejects_operational,
 };
+use crate::telemetry::valid_key;
 use std::collections::{BTreeMap, BTreeSet, btree_map::Entry};
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]

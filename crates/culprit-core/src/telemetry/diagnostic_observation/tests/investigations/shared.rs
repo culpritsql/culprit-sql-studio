@@ -1,18 +1,23 @@
 //! Synthetic sealed-row consistency tests do not establish native cost qualification or storage authenticity.
 use super::{
-    ActivityObservation, CaptureIdentity, CaptureRevision, CollectionBudget, CollectionDescription, CollectionRequest,
-    CollectionSelection, CollectionSubject, CollectionTarget, CounterUnit, DiagnosticAnalysisIssue,
-    DiagnosticAnalysisStatus, DiagnosticCaptureRef, DiagnosticCheckpoint, DiagnosticEvidenceRef,
-    DiagnosticExecutionBinding, DiagnosticInvestigationEvent, DiagnosticInvestigationIntent,
-    DiagnosticInvestigationLineage, DiagnosticInvestigationOutcome, DiagnosticLifecycle, DiagnosticRecoveryProof,
-    DiagnosticRevision, DiagnosticSharedOwner, ErrorCode, ExportedRecord, MeasurementScope, NativeCounterSample,
-    NativeCounterSet, NativeIdentity, Observation, ObservationBody, PageWaitFocusPlan, PageWaitRelation,
-    PageWaitRequestState, RecipeAdmission, RecipeCostScope, RecipeSubject, Scenario, SharedResourceIdentity,
-    SharedResourceKind, SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition, SourceWorkState,
-    StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, actor, analyze_diagnostic_focus,
-    analyze_diagnostic_focus_with_intent, digest, focus_frame, frame, observe, scenario,
+    CaptureIdentity, CaptureRevision, CollectionBudget, CollectionDescription, CollectionRequest, CollectionSelection,
+    CollectionSubject, CounterUnit, DiagnosticAnalysisIssue, DiagnosticAnalysisStatus, DiagnosticEvidenceRef,
+    DiagnosticInvestigationIntent, DiagnosticInvestigationLineage, DiagnosticLifecycle, ExportedRecord,
+    MeasurementScope, NativeCounterSample, NativeCounterSet, NativeIdentity, Observation, ObservationBody,
+    PageWaitRelation, PageWaitRequestState, RecipeAdmission, RecipeCostScope, RecipeSubject, Scenario,
+    SharedResourceIdentity, SharedResourceKind, SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition,
+    StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, actor, analyze_diagnostic_focus_with_intent,
+    digest, frame, observe, scenario,
 };
+use crate::ErrorCode;
 use crate::telemetry::MssqlDataset;
+use crate::telemetry::diagnostic_observation::tests::focus_frame;
+use crate::telemetry::{
+    ActivityObservation, DiagnosticCheckpoint, DiagnosticExecutionBinding, DiagnosticInvestigationEvent,
+    DiagnosticInvestigationOutcome, DiagnosticRecoveryProof, DiagnosticRevision, DiagnosticSharedOwner,
+    PageWaitFocusPlan, analyze_diagnostic_focus,
+};
+use culprit_protocol::{CollectionTarget, DiagnosticCaptureRef, SourceWorkState};
 
 struct SharedScenario {
     scenario: Scenario,

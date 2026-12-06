@@ -1,15 +1,19 @@
 //! The original database generation and the shared execution generation deliberately differ.
 use super::{
-    ActivityPolicy, CaptureIdentity, CaptureRevision, CollectionBudget, CollectionDescription, CollectionTarget,
-    CounterUnit, DIAGNOSTIC_CONTROLLER_VERSION, DIAGNOSTICS_SOURCE, DiagnosticActivityRow, DiagnosticAnalysisStatus,
-    DiagnosticCaptureDescription, DiagnosticCheckpointPart, DiagnosticEvidenceRef, DiagnosticInvestigationEvent,
-    DiagnosticInvestigationIntent, DiagnosticInvestigationOutcome, DiagnosticRevision, DiagnosticSharedOwner,
-    ExportedRecord, InvestigationFixture, MeasurementScope, NativeCounterSample, NativeCounterSet, NativeIdentity,
-    Observation, ObservationBody, RecipeAdmission, RecipeCostScope, RecipeSubject, SharedResourceIdentity,
-    SharedResourceKind, SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition, SourceWorkState,
-    StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, digest, investigation_fixture,
+    ActivityPolicy, CaptureIdentity, CaptureRevision, CollectionBudget, CollectionDescription, CounterUnit,
+    DiagnosticActivityRow, DiagnosticEvidenceRef, DiagnosticInvestigationIntent, ExportedRecord, InvestigationFixture,
+    MeasurementScope, NativeCounterSample, NativeCounterSet, NativeIdentity, Observation, ObservationBody,
+    RecipeAdmission, RecipeCostScope, RecipeSubject, SnapshotDataset, SourceContinuity, SourceObservation,
+    SourcePartition, StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, digest, investigation_fixture,
     observe_diagnostic_activity,
 };
+use crate::telemetry::{
+    DIAGNOSTIC_CONTROLLER_VERSION, DIAGNOSTICS_SOURCE, DiagnosticAnalysisStatus, DiagnosticCaptureDescription,
+    DiagnosticCheckpointPart, DiagnosticInvestigationEvent, DiagnosticInvestigationOutcome, DiagnosticRevision,
+    DiagnosticSharedOwner,
+};
+use culprit_model::{SharedResourceIdentity, SharedResourceKind};
+use culprit_protocol::{CollectionTarget, SourceWorkState};
 
 pub struct SharedInvestigationFixture {
     pub investigation: InvestigationFixture,

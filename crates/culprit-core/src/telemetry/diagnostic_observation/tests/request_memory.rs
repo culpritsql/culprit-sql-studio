@@ -1,16 +1,19 @@
 use super::{
-    ActivityBlockingStatus, ActivityObservation, ActivityRequestFocus, ActivityRequestMemoryFocusResult,
-    ActivityWaitClass, CaptureIdentity, CaptureRevision, CollectionDescription, DiagnosticAnalysisIssue,
-    DiagnosticAnalysisStatus, DiagnosticCaptureRef, DiagnosticCheckpoint, DiagnosticEpisode, DiagnosticEvidenceRef,
-    DiagnosticFocus, DiagnosticFocusPlan, DiagnosticLifecycle, DiagnosticMemoryRow, DiagnosticObservationUpdate,
-    DiagnosticReport, DiagnosticSignal, ExecutionGrantObservation, ExecutionGrantQueue, ExecutionGrantState,
-    ExportedRecord, FocusSourceState, GrantStatementRelationship, MAX_DIAGNOSTIC_INPUTS, MeasurementScope,
-    MssqlDiagnosticFocus, NativeIdentity, Observation, RequestGrantAssociation, RequestMemoryMembership,
-    SharedResourceIdentity, SharedResourceKind, SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition,
-    StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, actor, analyze_diagnostic_memory, digest, frame,
-    observe,
+    ActivityBlockingStatus, ActivityObservation, CaptureIdentity, CaptureRevision, CollectionDescription,
+    DiagnosticAnalysisIssue, DiagnosticAnalysisStatus, DiagnosticCaptureRef, DiagnosticCheckpoint, DiagnosticEpisode,
+    DiagnosticEvidenceRef, DiagnosticFocusPlan, DiagnosticLifecycle, DiagnosticObservationUpdate, DiagnosticSignal,
+    ExportedRecord, FocusSourceState, MeasurementScope, NativeIdentity, Observation, SnapshotDataset, SourceContinuity,
+    SourceObservation, SourcePartition, StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, actor, digest,
+    frame, observe,
 };
 use crate::telemetry::MssqlDataset;
+use crate::telemetry::{
+    ActivityRequestFocus, ActivityRequestMemoryFocusResult, ActivityWaitClass, DiagnosticFocus, DiagnosticMemoryRow,
+    DiagnosticReport, ExecutionGrantObservation, ExecutionGrantQueue, ExecutionGrantState, GrantStatementRelationship,
+    MAX_DIAGNOSTIC_INPUTS, MssqlDiagnosticFocus, RequestGrantAssociation, RequestMemoryMembership,
+    analyze_diagnostic_memory,
+};
+use culprit_model::{SharedResourceIdentity, SharedResourceKind};
 
 fn memory_actor() -> ActivityObservation {
     let mut row = actor();

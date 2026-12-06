@@ -1,15 +1,18 @@
 use super::{
-    ActivityCondition, ActivityObservation, ActivityRequestFocus, CaptureIdentity, CaptureRevision,
-    CollectionDescription, CurrentRequestWorkProfile, DatabaseIdentity, DefinitionPayload, DiagnosticAnalysisIssue,
-    DiagnosticAnalysisStatus, DiagnosticCaptureRef, DiagnosticCheckpoint, DiagnosticCurrentRequestWorkRow,
-    DiagnosticEpisode, DiagnosticEvidenceRef, DiagnosticFocus, DiagnosticFocusPlan, DiagnosticFocusUpdate,
-    DiagnosticLifecycle, DiagnosticObservationUpdate, DiagnosticRecoveryProof, DiagnosticSignal, ExportedRecord,
-    FocusedRecipeKind, FocusedRequestBinding, FocusedRequestMembership, FocusedRequestResult, MysqlCurrentRequestWork,
-    MysqlCurrentRequestWorkObservation, MysqlStageObservation, NativeActivityIdentity, NativeIdentity, Observation,
-    ObservationBody, PayloadUnavailable, RecipeSelector, SharedResourceIdentity, SharedResourceKind, SnapshotDataset,
-    SourceContinuity, SourceObservation, SourcePartition, StateSnapshotDescription, StateSourceCoverage,
-    TelemetryRecord, actor, analyze_diagnostic_current_request_work, bind_mysql_request_work, digest, frame, observe,
+    ActivityCondition, ActivityObservation, CaptureIdentity, CaptureRevision, CollectionDescription, DatabaseIdentity,
+    DefinitionPayload, DiagnosticAnalysisIssue, DiagnosticAnalysisStatus, DiagnosticCaptureRef, DiagnosticCheckpoint,
+    DiagnosticEpisode, DiagnosticEvidenceRef, DiagnosticFocusPlan, DiagnosticFocusUpdate, DiagnosticLifecycle,
+    DiagnosticObservationUpdate, DiagnosticRecoveryProof, DiagnosticSignal, ExportedRecord,
+    MysqlCurrentRequestWorkObservation, NativeActivityIdentity, NativeIdentity, Observation, ObservationBody,
+    PayloadUnavailable, SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition,
+    StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, actor, digest, frame, observe,
 };
+use crate::telemetry::{
+    ActivityRequestFocus, CurrentRequestWorkProfile, DiagnosticCurrentRequestWorkRow, DiagnosticFocus,
+    FocusedRecipeKind, FocusedRequestBinding, FocusedRequestMembership, FocusedRequestResult, MysqlCurrentRequestWork,
+    MysqlStageObservation, RecipeSelector, analyze_diagnostic_current_request_work, bind_mysql_request_work,
+};
+use culprit_model::{SharedResourceIdentity, SharedResourceKind};
 
 fn current_actor() -> ActivityObservation {
     let mut row = actor();

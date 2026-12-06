@@ -1,5 +1,8 @@
 //! Tempdb XTP consumers are original shared-instance gauges, never application database or query allocations.
 use super::{NativeCounterSet, NativeReadContext, Result, SharedResourceKind};
+use crate::telemetry::{CounterNature, CounterUnit, MeasurementValue, valid_utc_instant};
+use culprit_model::{ObservationBounds, StateSourceCoverage};
+use culprit_protocol::{CollectionStop, CollectionTarget, SourcePartition};
 use std::collections::BTreeMap;
 
 pub const MSSQL_TEMPDB_METADATA_CONSUMERS: &str = "tempdb.sys.dm_db_xtp_memory_consumers";

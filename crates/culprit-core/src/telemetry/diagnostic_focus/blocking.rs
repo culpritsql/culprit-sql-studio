@@ -1,11 +1,12 @@
 //! A current lock closure may explain its exact original request; it never proves historical recovery.
-use super::{
+use super::{DiagnosticCheckpoint, DiagnosticFocusUpdate, DiagnosticRevision, invalid};
+use crate::Result;
+use crate::telemetry::{
     ActivityFrameEvidence, ActivityFrameRow, ActivityObservation, CollectionDescription, DIAGNOSTIC_CONTROLLER_VERSION,
-    DiagnosticActivityRow, DiagnosticAnalysisIssue, DiagnosticAnalysisStatus, DiagnosticCaptureRef,
-    DiagnosticCheckpoint, DiagnosticEpisode, DiagnosticEvidenceRef, DiagnosticFocusUpdate,
-    DiagnosticInvestigationIntent, DiagnosticReport, DiagnosticRevision, FocusedRequestBinding,
-    FocusedRequestMembership, Result, invalid,
+    DiagnosticActivityRow, DiagnosticAnalysisIssue, DiagnosticAnalysisStatus, DiagnosticEpisode,
+    DiagnosticInvestigationIntent, DiagnosticReport, FocusedRequestBinding, FocusedRequestMembership,
 };
+use culprit_protocol::{DiagnosticCaptureRef, DiagnosticEvidenceRef};
 use std::collections::BTreeSet;
 
 pub fn analyze_diagnostic_blocking(

@@ -4,6 +4,14 @@ use super::{
     MssqlCpuPoolPoint, ResetMarker, cpu_profile_header_is_valid, cpu_profile_observation_fits, source_id,
 };
 use crate::telemetry::MssqlDataset;
+use crate::telemetry::{
+    CollectionDescription, CounterNature, CounterUnit, MeasurementValue, NativeCounterSample, NativeCounterSet,
+    SnapshotDataset, SourceObservation, StateSnapshotDescription, digest,
+};
+use culprit_model::{
+    NativeIdentity, SharedResourceIdentity, SharedResourceKind, SourceContinuity, StateSourceCoverage,
+};
+use culprit_protocol::{CollectionTarget, NativeReadContext, SourcePartition, canonical_time};
 fn context() -> NativeReadContext {
     let member = SharedResourceIdentity {
         engine: crate::engine_ids::MSSQL,

@@ -1,9 +1,11 @@
-use super::{
-    CollectionDescription, CounterUnit, DatabaseIdentity, DiagnosticOriginalCondition, EngineId, MeasurementScope,
-    NativeCatalogCounters, NativeCatalogDefinition, NativeCounterSample, NativeCounterSet, NativeIdentity, Observation,
-    ObservationBody, ProviderIncident, SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition,
-    StateSnapshotDescription, StateSourceCoverage, TelemetryRecord,
+use super::{MeasurementScope, NativeCatalogCounters, ObservationBody};
+use crate::telemetry::{
+    CollectionDescription, CounterUnit, DiagnosticOriginalCondition, NativeCatalogDefinition, NativeCounterSample,
+    NativeCounterSet, ProviderIncident, SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord,
 };
+use crate::{DatabaseIdentity, EngineId, Observation};
+use culprit_model::{NativeIdentity, SourceContinuity, StateSourceCoverage};
+use culprit_protocol::SourcePartition;
 use std::collections::BTreeMap;
 
 fn capture(

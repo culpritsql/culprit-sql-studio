@@ -5,6 +5,7 @@ use super::{
     SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition, StateSnapshotDescription,
     StateSourceCoverage, TelemetryRecord,
 };
+use crate::telemetry::MSSQL_COLUMNSTORE_ROWGROUPS_SOURCE;
 use crate::telemetry::MssqlDataset;
 use culprit_model::{DatabaseIdentity, ErrorCode};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

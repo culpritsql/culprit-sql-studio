@@ -2,6 +2,18 @@ use super::{
     CurrentExecutionPrerequisite, MssqlQuestion, NativeQueryIdentity, Observation, TelemetryRecord, cleanup_attention,
     retains_query_compilation_record,
 };
+use crate::telemetry::mssql::worker_starvation;
+use crate::telemetry::source_read::{basis_is_activity, basis_is_operational};
+use crate::telemetry::{
+    ActivityCondition, ActivityRequestFocus, ActivityWaitClass, CachedStatementContext, CollectionDescription,
+    CompilationAdmissionReport, DiagnosticEpisode, DiagnosticOriginalCondition, DiagnosticReport, DiagnosticSignal,
+    ExportedRecord, SourceReadExecutionScope, SourceReadFocus, SourceReadPrerequisite, SourceReadQuestion,
+    StatementOrigin, query_store_query_identity_is_complete, query_store_query_incarnation_key,
+};
+use culprit_model::{ActivityScopeBasis, NativeActivityIdentity, ObservationBounds};
+use culprit_protocol::{
+    CollectionTarget, DiagnosticEvidenceRef, NativeReadContext, NativeRecordIdentity, TelemetryStream,
+};
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 #[ts(export)]

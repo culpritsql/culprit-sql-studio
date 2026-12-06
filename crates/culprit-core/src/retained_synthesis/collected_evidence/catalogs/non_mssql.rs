@@ -2,9 +2,10 @@
 use super::{
     CatalogContext, CatalogExpression, ConstraintIssue, DefinitionPayload, MeasurementValue, NativeCatalogCounters,
     NativeCatalogDefinition, ObjectDefinitionFact, ObjectDefinitionRecord, Observation, ObservationBody,
-    OriginalProjection, Result, SnapshotDataset, SourceOutcome, SourceState, TelemetryRecord, record_provenance,
+    OriginalProjection, Result, SnapshotDataset, SourceOutcome, SourceState, TelemetryRecord,
 };
 use crate::evidence::NativeProjection;
+use crate::retained_synthesis::collected_evidence::record_provenance;
 use crate::{
     CatalogObjectRef, ColumnInfo, ConstraintKind, DerivedContextIssue as Issue, ForeignKey, IndexStat, LocalizedText,
     StatisticsInfo, TableStat, TableStorage,

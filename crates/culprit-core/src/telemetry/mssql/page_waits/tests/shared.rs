@@ -1,9 +1,18 @@
 use super::{
-    CollectionDescription, MSSQL_SHARED_TEMPDB_DATABASE_KIND, MSSQL_TEMPDB_PRIMARY_FILE_KIND, MappedPageTarget,
-    NativeReadContext, Observation, PageTargetIdentityBasis, PageTargetScope, PageWaitObservation, PageWaitResolution,
-    PageWaitTargetKind, SOURCE, SharedResourceKind, SnapshotDataset, observation, snapshot,
+    MappedPageTarget, Observation, PageTargetIdentityBasis, PageTargetScope, PageWaitObservation, PageWaitResolution,
+    PageWaitTargetKind, SOURCE, observation, snapshot,
 };
 use crate::telemetry::MssqlDataset;
+use crate::telemetry::{
+    ActivityWaitOwner, ExportedRecord, SourceObservation, StateSnapshotDescription, TelemetryRecord,
+};
+use crate::telemetry::{
+    CollectionDescription, MSSQL_SHARED_TEMPDB_DATABASE_KIND, MSSQL_TEMPDB_PRIMARY_FILE_KIND, SnapshotDataset,
+};
+use culprit_model::SharedResourceKind;
+use culprit_model::{CaptureIdentity, NativeIdentity, SharedResourceIdentity, SourceContinuity, StateSourceCoverage};
+use culprit_protocol::NativeReadContext;
+use culprit_protocol::{CollectionTarget, SourcePartition};
 
 fn shared_observation() -> PageWaitObservation {
     let mut row = observation();

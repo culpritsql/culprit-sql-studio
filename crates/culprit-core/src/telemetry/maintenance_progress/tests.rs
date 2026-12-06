@@ -1,14 +1,20 @@
 use super::{
-    ActivityKey, ActivityPopulation, ActivityRequestFocus, ActivityScopeBasis, ActivitySnapshotDescription,
-    CaptureIdentity, CaptureRevision, CollectionDescription, CollectionTarget, DatabaseIdentity, DefinitionPayload,
-    DiagnosticEvidenceRef, ErrorCode, ExportedRecord, FocusedRequestBinding, FocusedRequestMembership,
-    FocusedRequestResult, MaintenanceCommand, MaintenanceProgressSnapshot, NativeActivityIdentity, NativeIdentity,
-    ObservationBody, PostgresAnalyzeProgress, PostgresClusterProgress, PostgresIndexBuildProgress,
-    PostgresMaintenanceProgressObservation, PostgresMaintenanceWork, PostgresVacuumProgress, REDACTION_VERSION,
-    SharedResourceKind, SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition,
+    ActivityKey, CollectionDescription, FocusedRequestResult, MaintenanceCommand, MaintenanceProgressSnapshot,
+    NativeIdentity, PostgresAnalyzeProgress, PostgresClusterProgress, PostgresIndexBuildProgress,
+    PostgresMaintenanceProgressObservation, PostgresMaintenanceWork, PostgresVacuumProgress, SnapshotDataset,
     StateSnapshotDescription, StateSourceCoverage, YsqlIndexBuildProgress, YsqlMaintenanceProgressObservation,
-    activity, bind_postgres_maintenance, bind_yugabyte_maintenance, digest, native_read_context,
+    bind_postgres_maintenance, bind_yugabyte_maintenance,
 };
+use crate::telemetry::{
+    ActivityPopulation, ActivityRequestFocus, ActivitySnapshotDescription, DefinitionPayload, ExportedRecord,
+    FocusedRequestBinding, FocusedRequestMembership, REDACTION_VERSION, SourceObservation, activity, digest,
+    native_read_context,
+};
+use crate::{DatabaseIdentity, ErrorCode, ObservationBody};
+use culprit_model::{
+    ActivityScopeBasis, CaptureIdentity, CaptureRevision, NativeActivityIdentity, SharedResourceKind, SourceContinuity,
+};
+use culprit_protocol::{CollectionTarget, DiagnosticEvidenceRef, SourcePartition};
 
 mod waits;
 

@@ -1,5 +1,6 @@
 //! Session metadata is context. Its lifetimes, client claims and connection tokens do not identify a request owner.
 use super::{ActivityKey, Deserialize, Serialize, TS, counter};
+use culprit_model::identity::valid_activity_label as identifier;
 
 const MAX_NATIVE_DATABASE_NAME_BYTES: usize = 512;
 mod idle_connection;
