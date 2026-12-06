@@ -203,7 +203,7 @@ impl<R: NativeRead, S: ResourceScope> ResourceSource<R, S> {
             coverage_stop: None,
             inventory: None,
             pager: ResourcePager::default(),
-            progress: super::progress::PagedProgress::new(request.collection()),
+            progress: super::progress::PagedProgress::new(request.collection().source_streams()),
         })
     }
     fn window(&self) -> Result<Window> {

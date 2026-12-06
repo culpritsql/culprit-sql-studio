@@ -113,7 +113,7 @@ pub(crate) struct ReadSession {
     active: Option<JoinHandle<Reply>>,
     streaming: Option<StreamingCursor<Rec>>,
     accounting: Accounting,
-    observation: Option<culprit_core::ProviderReaderObservation>,
+    observation: Option<culprit_read::StatementSettlement>,
     closed: bool,
 }
 impl ReadSession {
@@ -126,13 +126,12 @@ impl ReadSession {
         Self::new(connector, culprit_read::application_budget(window), scope)
     }
     pub(crate) fn new(connector: Arc<Connector>, budget: CollectionBudget, scope: Scope) -> Self {
-        let observation =
-            connector.observation.is_observed().then(|| connector.observation.reader(culprit_core::engine_ids::MYSQL));
-        if let Some(observer) = &observation {
-            observer.setup_included();
-        }
         let mut accounting = Accounting::new(budget);
-        accounting.observation = observation.as_ref().map(|owner| owner.observer());
+        let observation = connector.observation.as_ref().map(|observer| {
+            let receipt = observer.reader_started(connector.owner);
+            accounting.observation = Some(receipt.checkpoint);
+            receipt.settle
+        });
         accounting.connection_work = Some(Default::default());
         Self { connector, scope, peer: None, active: None, streaming: None, closed: false, accounting, observation }
     }
@@ -218,7 +217,7 @@ impl ReadSession {
         let shutdown = self.connector.source_shutdown();
         self.accounting.publish();
         if let Some(observer) = self.observation.take() {
-            observer.finish(shutdown);
+            observer(shutdown);
         }
         shutdown
     }

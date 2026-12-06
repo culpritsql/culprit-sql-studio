@@ -127,7 +127,19 @@ impl Recipe {
         }
     }
 }
-pub(crate) fn source(connector: Arc<Connector>, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
+pub type FrozenReader = Box<
+    dyn culprit_read::NativeFrozenCapture<
+            Frame = culprit_mysql_knowledge::frozen_capture::FrozenCapture,
+            Work = ReadWorkMetrics,
+        >,
+>;
+
+pub enum MysqlSource {
+    Frozen { request: Box<CollectionRequest>, reader: FrozenReader },
+    Framed(Box<dyn TelemetrySource>),
+}
+
+pub(crate) fn source(connector: Arc<Connector>, request: &CollectionRequest) -> Result<MysqlSource> {
     recipes::open(connector, request)
 }
 
@@ -487,12 +499,4 @@ impl<R: snapshot_io::SnapshotIo> SnapshotReader for MysqlSnapshotReader<R> {
     async fn close(&mut self) -> SourceShutdown {
         self.io.close().await
     }
-}
-
-pub(crate) fn require_group_instance(request: &CollectionRequest) -> Result<&SharedResourceIdentity> {
-    shared_instance(request, SnapshotDataset::Mysql(MysqlDataset::GroupReplication))
-}
-
-pub(crate) fn require_galera_instance(request: &CollectionRequest) -> Result<&SharedResourceIdentity> {
-    shared_instance(request, SnapshotDataset::Mysql(MysqlDataset::Galera))
 }

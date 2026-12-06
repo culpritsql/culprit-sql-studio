@@ -122,10 +122,11 @@ FINAL_SERVICES = {"culprit-collector", "culprit-evidence", "culprit-checks", "cu
 FINAL_LOWER = {"culprit-read", "culprit-admission", "culprit-auth", "culprit-check-kit", "culprit-protocol"} | AUTHENTICATION
 FINAL_ROOTS = FINAL_SERVICES | FINAL_LOWER
 ISOLATED_PROVIDERS = {
-    "culprit-clickhouse-provider": {
-        "culprit-clickhouse-knowledge", "culprit-clickhouse-portable",
+    f"culprit-{engine}-provider": {
+        f"culprit-{engine}-knowledge", f"culprit-{engine}-portable",
         "culprit-check-kit", "culprit-model", "culprit-protocol", "culprit-read",
-    },
+    }
+    for engine in ("clickhouse", "sqlite")
 }
 FINAL_SELECTIONS = ((None, None), ("", None), (ALL_FEATURES, None), (ALL_FEATURES, "all"))
 WAREHOUSE_TARGETS = ("aarch64-apple-darwin", "x86_64-pc-windows-msvc", "x86_64-unknown-linux-gnu")

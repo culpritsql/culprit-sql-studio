@@ -16,6 +16,23 @@ pub trait StatementObserver: Send + Sync {
 /// Liveness of a previously admitted read. The caller still owns grant and request validation.
 pub type ReadApproval = Arc<dyn Fn() -> bool + Send + Sync>;
 
+/// Absolute work recorded by one owned native reader. Clones report on the same acquisition.
+pub type ReaderCheckpoint<M> = Arc<dyn Fn(u32, Option<M>) + Send + Sync>;
+
+pub struct ReaderObservation<M> {
+    pub checkpoint: ReaderCheckpoint<M>,
+    /// A dropped callback leaves the host observation unsettled.
+    pub settle: StatementSettlement,
+}
+
+pub trait ReaderObserver<M>: Send + Sync {
+    /// The work includes establishing and configuring this reader's own session.
+    fn reader_started(&self, owner: ResolvedEngine) -> ReaderObservation<M>;
+
+    /// Some interactive enrichment still runs outside an observed reader.
+    fn untracked_enrichment(&self);
+}
+
 /// Provisional progress published by the original native reader.
 #[derive(Default)]
 pub struct ReadProgress {

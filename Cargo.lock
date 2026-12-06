@@ -1700,6 +1700,7 @@ dependencies = [
  "culprit-model",
  "culprit-protocol",
  "futures-util",
+ "serde",
  "serde_json",
  "tokio",
 ]

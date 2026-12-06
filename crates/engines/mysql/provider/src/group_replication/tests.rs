@@ -5,7 +5,8 @@ use crate::{
 };
 use culprit_core::TelemetryProvider;
 use culprit_core::engine_ids;
-use culprit_core::telemetry::MysqlDataset;
+use culprit_core::read_adapter::{BoundFrozenReader, FrozenSource, bind_mysql_frozen};
+use culprit_core::telemetry::*;
 use culprit_core::{ConnectionSpec, SourceState};
 fn request() -> CollectionRequest {
     CollectionRequest {
@@ -17,7 +18,14 @@ fn request() -> CollectionRequest {
 fn source_reader() -> Reader<Read> {
     let mut replies = rows::frame();
     replies.extend(rows::context_rows("2026-11-13T10:00:00.123459Z"));
-    Reader { io: Read::with(replies), context: None }
+    Reader { io: Read::with(replies), context: None, until: None, expected: instances::resource(), limit: 0 }
+}
+fn bound(mut reader: Reader<Read>, request: &CollectionRequest) -> impl TelemetrySource {
+    let CollectionSubject::Shared { resource } = &request.subject else { panic!("expected shared scope") };
+    reader.expected = resource.clone();
+    reader.limit = MYSQL_GROUP_MAX_MEMBERS.min(request.budget.max_snapshot_rows as usize / 2);
+    FrozenSource::new(BoundFrozenReader::new(Box::new(reader), bind_mysql_frozen, std::convert::identity), request)
+        .unwrap()
 }
 async fn pages(source: &mut dyn TelemetrySource) -> Vec<TelemetryRecord> {
     let count = source.query_count();
@@ -63,7 +71,7 @@ async fn real_factory_construction_discovery_and_recipe_are_explicit_and_cost_un
 #[tokio::test]
 async fn original_frozen_group_read_uses_one_native_decoder_and_no_page_requery() {
     let roster = culprit_portable_roster::builtin_subset(&[engine_ids::MYSQL]).unwrap();
-    let mut source = FrozenSource::new(source_reader(), &request()).unwrap();
+    let mut source = bound(source_reader(), &request());
     let description = source.describe().await.unwrap();
     assert!(description.matches_request(&request()).is_ok());
     assert!(group_replication_context(&description).unwrap().has_qualified_local_owner());
@@ -92,7 +100,7 @@ async fn prepared_data_reads_and_existing_native_setup_consume_the_same_aggregat
         request.budget.max_queries = max;
         let mut reader = source_reader();
         reader.io = reader.io.with_query_budget(max, 7).with_native_phases();
-        let mut source = FrozenSource::new(reader, &request).unwrap();
+        let mut source = bound(reader, &request);
         source.describe().await.unwrap();
         assert_eq!(source.query_count(), 19);
         pages(&mut source).await;
@@ -123,7 +131,7 @@ async fn changed_member_process_group_or_layout_at_the_original_final_check_refu
                 reader.io.replies[11] = Ok(vec![row]);
             }
         }
-        let mut source = FrozenSource::new(reader, &request()).unwrap();
+        let mut source = bound(reader, &request());
         source.describe().await.unwrap();
         pages(&mut source).await;
         assert_eq!(source.finish().await.unwrap(), SourceCompletion::Changed, "{change}");
@@ -139,8 +147,9 @@ async fn final_native_clock_accepts_later_or_equal_points_and_refuses_a_same_pro
     ] {
         let mut replies = rows::frame();
         replies.extend(rows::context_rows(at));
-        let reader = Reader { io: Read::with(replies), context: None };
-        let mut source = FrozenSource::new(reader, &request()).unwrap();
+        let reader =
+            Reader { io: Read::with(replies), context: None, until: None, expected: instances::resource(), limit: 0 };
+        let mut source = bound(reader, &request());
         source.describe().await.unwrap();
         assert_eq!(source.query_count(), 10);
         assert_eq!(pages(&mut source).await.len(), 2);
@@ -155,7 +164,7 @@ async fn optional_denial_and_original_partial_counts_remain_independent_while_ca
 {
     let mut reader = source_reader();
     reader.io.replies[5] = Err(culprit_core::Error::new(culprit_core::ErrorCode::PermissionDenied, "denied"));
-    let mut source = FrozenSource::new(reader, &request()).unwrap();
+    let mut source = bound(reader, &request());
     let description = source.describe().await.unwrap();
     let snapshot = description.observation.snapshot().unwrap();
     assert_eq!(snapshot.sources[0].state, SourceState::Collected);
@@ -166,7 +175,7 @@ async fn optional_denial_and_original_partial_counts_remain_independent_while_ca
     let mut reader = source_reader();
     reader.io.replies[5] = Err(CollectionStop::CancellationUnconfirmed.error());
     reader.io.shutdown = Some(SourceShutdown::Unconfirmed);
-    let mut source = FrozenSource::new(reader, &request()).unwrap();
+    let mut source = bound(reader, &request());
     assert!(source.describe().await.is_err());
     assert!(source.finish().await.is_err());
     assert_eq!(source.query_count(), 6);
@@ -177,7 +186,7 @@ async fn optional_denial_and_original_partial_counts_remain_independent_while_ca
 async fn an_insufficient_total_row_allowance_refuses_before_either_native_group_table() {
     let mut request = request();
     request.budget.max_snapshot_rows = 1;
-    let mut source = FrozenSource::new(source_reader(), &request).unwrap();
+    let mut source = bound(source_reader(), &request);
     assert_eq!(CollectionStop::from_error(&source.describe().await.unwrap_err()), CollectionStop::RowLimit);
     assert_eq!(source.query_count(), 4);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
@@ -188,7 +197,7 @@ async fn a_route_label_or_foreign_requested_instance_never_admits_native_group_t
     let mut request = request();
     let CollectionSubject::Shared { resource } = &mut request.subject else { panic!() };
     resource.native.id = "cccccccc-0000-4000-8000-000000000003".into();
-    let mut source = FrozenSource::new(source_reader(), &request).unwrap();
+    let mut source = bound(source_reader(), &request);
     assert_eq!(CollectionStop::from_error(&source.describe().await.unwrap_err()), CollectionStop::SourceChanged);
     assert_eq!(source.query_count(), 4);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);

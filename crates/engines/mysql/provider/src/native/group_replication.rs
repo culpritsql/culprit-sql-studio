@@ -5,12 +5,16 @@
 //! https://dev.mysql.com/doc/refman/8.4/en/performance-schema-replication-group-member-stats-table.html
 use super::{instance, invalid, one, text};
 use crate::{connect::Flavor, read::QueryRead, rows::Rec};
-use culprit_core::{Error, ErrorCode, Result, telemetry::*};
+use culprit_model::{Error, ErrorCode, Result, SourceState, StateSourceCoverage};
 use culprit_mysql_knowledge::{
-    group_replication::GroupRow,
+    group_replication::{
+        GroupRow, MYSQL_GROUP_MAX_MEMBERS, MysqlGroupMember, MysqlGroupReplicationMetadata, MysqlGroupReplicationPoint,
+        MysqlGroupStatistics,
+    },
     operations::{GROUP_LAYOUT, GroupCounter, GroupKind, GroupLayout},
     reads::{Availability, AvailabilityRule, ServerFeatures},
 };
+use culprit_protocol::CollectionStop;
 use mysql_async::Value;
 use std::collections::BTreeSet;
 
@@ -102,7 +106,7 @@ pub(crate) fn supported(flavor: Flavor, version: &str, performance_schema: bool)
     }) == Availability::Available
 }
 pub(crate) fn unsupported() -> Error {
-    Error::new(ErrorCode::Unsupported, culprit_core::message!("provider.mysql.group_replication.unsupported"))
+    Error::new(ErrorCode::Unsupported, culprit_model::message!("provider.mysql.group_replication.unsupported"))
 }
 
 fn decode(kind: GroupKind, row: &Rec, context: &Context) -> Result<MysqlGroupReplicationPoint> {
@@ -150,7 +154,7 @@ fn uuid(value: &str) -> Result<String> {
 }
 
 pub(crate) struct Observations {
-    pub rows: Vec<culprit_core::Observation>,
+    pub rows: Vec<MysqlGroupReplicationPoint>,
     pub coverage: Vec<StateSourceCoverage>,
 }
 pub(crate) async fn read(reader: &mut impl QueryRead, context: &Context, limit: usize) -> Result<Observations> {
@@ -178,17 +182,10 @@ pub(crate) async fn read(reader: &mut impl QueryRead, context: &Context, limit: 
         let mut decoded = Vec::new();
         for row in rows {
             let point = decode(kind, &row, context)?;
-            let key = point.key()?;
-            if !keys.insert(key.clone()) {
+            if point.source() != kind.source() || !keys.insert(point.key()?) {
                 return Err(invalid());
             }
-            decoded.push(culprit_core::Observation::sample(
-                kind.source(),
-                key,
-                culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mysql(
-                    culprit_core::facts::MysqlFact::MysqlGroupReplication(Box::new(point)),
-                )),
-            ));
+            decoded.push(point);
         }
         let mut coverage = StateSourceCoverage::observed(kind.source().into(), decoded.len() as u32, complete);
         if !complete {
@@ -202,7 +199,7 @@ pub(crate) async fn read(reader: &mut impl QueryRead, context: &Context, limit: 
 fn unavailable(kind: GroupKind, error: ErrorCode) -> StateSourceCoverage {
     StateSourceCoverage {
         source: kind.source().into(),
-        state: culprit_core::SourceState::Unavailable,
+        state: SourceState::Unavailable,
         records: 0,
         complete_scope: false,
         error_code: Some(error),

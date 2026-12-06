@@ -10,13 +10,14 @@ publish.workspace = true
 doctest = false
 
 [dependencies]
+async-trait.workspace = true
 chrono.workspace = true
 culprit-model = { path = "../culprit-model", default-features = false, features = ["locales"] }
 culprit-protocol = { path = "../culprit-protocol", default-features = false }
+serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
 
 [dev-dependencies]
-async-trait.workspace = true
 futures-util.workspace = true
 tokio = { workspace = true, features = ["test-util"] }

@@ -66,22 +66,76 @@ impl Acquisition {
             Self::Snapshot(_) => budget,
         }
     }
-    fn open(self, connector: Arc<Connector>, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
-        match self {
+    fn frozen(
+        connector: Arc<Connector>,
+        request: &CollectionRequest,
+        dataset: SnapshotDataset,
+        open: fn(Arc<Connector>, SharedResourceIdentity, &CollectionBudget) -> FrozenReader,
+    ) -> Result<MysqlSource> {
+        let expected = shared_instance(request, dataset)?.clone();
+        Ok(MysqlSource::Frozen {
+            request: Box::new(request.clone()),
+            reader: open(connector, expected, &request.budget),
+        })
+    }
+
+    fn open(self, connector: Arc<Connector>, request: &CollectionRequest) -> Result<MysqlSource> {
+        let source = match self {
             Self::Activity => activity::source(connector, request),
             Self::Blocking => blocking::source(connector, request),
             Self::MetadataLocks => blocking::metadata_source(connector, request),
             Self::Deadlocks => events::source(connector, request),
-            Self::RuntimeDistributions => runtime_distributions::source(connector, request),
-            Self::NativeFailures => native_failures::source(connector, request),
+            Self::RuntimeDistributions => {
+                request.subject.require_database()?;
+                if request.selection
+                    != CollectionSelection::plain_snapshot(SnapshotDataset::Mysql(MysqlDataset::RuntimeDistributions))
+                {
+                    return Err(native::invalid());
+                }
+                return Ok(MysqlSource::Frozen {
+                    request: Box::new(request.clone()),
+                    reader: runtime_distributions::source(connector, &request.budget),
+                });
+            }
+            Self::NativeFailures => {
+                return Self::frozen(connector, request, SnapshotDataset::NativeFailures, native_failures::source);
+            }
             Self::Jobs => crate::jobs::source(connector, request),
-            Self::SessionMemory => session_memory::source(connector, request),
-            Self::GroupReplication => crate::group_replication::source(connector, request),
-            Self::ThreadPool => thread_pool::source(connector, request),
-            Self::Galera => crate::galera::source(connector, request),
+            Self::SessionMemory => {
+                return Self::frozen(
+                    connector,
+                    request,
+                    SnapshotDataset::Mysql(MysqlDataset::SessionMemory),
+                    session_memory::source,
+                );
+            }
+            Self::GroupReplication => {
+                return Self::frozen(
+                    connector,
+                    request,
+                    SnapshotDataset::Mysql(MysqlDataset::GroupReplication),
+                    crate::group_replication::source,
+                );
+            }
+            Self::ThreadPool => {
+                let expected = shared_instance(request, SnapshotDataset::Operational)?.clone();
+                return Ok(MysqlSource::Frozen {
+                    request: Box::new(request.clone()),
+                    reader: thread_pool::source(connector, expected, &request.budget)?,
+                });
+            }
+            Self::Galera => {
+                return Self::frozen(
+                    connector,
+                    request,
+                    SnapshotDataset::Mysql(MysqlDataset::Galera),
+                    crate::galera::source,
+                );
+            }
             Self::CurrentRequestWork => crate::progress::source(connector, request),
             Self::Snapshot(recipe) => snapshot_source(connector, request, recipe),
-        }
+        }?;
+        Ok(MysqlSource::Framed(source))
     }
     fn available_on_instance(self, platform: &native::instance::Platform) -> bool {
         match self {
@@ -248,7 +302,7 @@ pub(super) fn profile_selectors() -> Vec<RecipeSelector> {
 pub(super) fn declarations() -> Vec<RecipeDescriptor> {
     REGISTRATIONS.iter().map(Registration::descriptor).collect()
 }
-pub(super) fn open(connector: Arc<Connector>, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
+pub(super) fn open(connector: Arc<Connector>, request: &CollectionRequest) -> Result<MysqlSource> {
     request.validate()?;
     let registration = REGISTRATIONS
         .iter()

@@ -5,9 +5,9 @@ use crate::{
 };
 use clap::{Args, Subcommand, ValueEnum};
 #[cfg(test)]
-use culprit_core::telemetry::SourceObservation;
+use culprit_core::NativeRuntimePopulationCatalog;
 #[cfg(test)]
-use culprit_core::{NativeRuntimePopulationCatalog, format};
+use culprit_core::telemetry::SourceObservation;
 use culprit_core::{
     Result, t,
     telemetry::{DeliveryProblem, NativeIdentity, valid_digest},
@@ -15,13 +15,13 @@ use culprit_core::{
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::EvidenceReadBudget;
 use culprit_evidence::analytical::evidence::RecoveryPayloadBudget;
+use culprit_model::format;
 use culprit_read::cancellation::CollectionCancellation;
 use culprit_warehouse::evidence::Analysis;
 use culprit_workspace::evidence::EvidenceConfig;
 use culprit_workspace::evidence::EvidenceRequest;
 #[cfg(test)]
 use culprit_workspace::evidence::EvidenceRuntime;
-#[cfg(test)]
 use culprit_workspace::evidence::RetainedDefinition;
 use culprit_workspace::evidence::{
     EvidenceService,

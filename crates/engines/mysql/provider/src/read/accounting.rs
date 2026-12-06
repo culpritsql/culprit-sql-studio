@@ -5,7 +5,7 @@ pub(crate) struct Accounting {
     pub(super) deadline: Instant,
     pub(super) queries: Arc<AtomicU32>,
     pub(super) metrics: ReadMetricsRecorder,
-    pub(super) observation: Option<culprit_core::ProviderReaderObserver>,
+    pub(super) observation: Option<culprit_read::ReaderCheckpoint<ReadWorkMetrics>>,
     pub(super) connection_work: Option<ReadConnectionRecorder>,
     connection_generation: Arc<std::sync::atomic::AtomicU64>,
 }
@@ -52,7 +52,7 @@ impl Accounting {
     }
     pub(super) fn publish(&self) {
         if let Some(observer) = &self.observation {
-            observer.checkpoint(self.queries.load(Ordering::Acquire), self.snapshot());
+            observer(self.queries.load(Ordering::Acquire), self.snapshot());
         }
     }
     pub(super) fn acquired(&self, attempt: Option<&ReadConnectionAttemptRecorder>) {

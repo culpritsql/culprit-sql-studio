@@ -341,7 +341,7 @@ impl<R: crate::read::NativeRead> Source<R> {
             session,
             description: None,
             definitions: definitions::Definitions::default(),
-            progress: progress::PagedProgress::new(request.collection()),
+            progress: progress::PagedProgress::new(request.collection().source_streams()),
             observed_runtime_groups: BTreeSet::new(),
             observed_wait_groups: BTreeSet::new(),
         })

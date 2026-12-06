@@ -132,11 +132,12 @@ pub struct Connector {
     pub port: u16,
     pub database: Option<String>,
     pub(crate) fence: culprit_read::ReadFence,
-    pub(crate) observation: culprit_core::ProviderReadContext,
+    pub(crate) observation: Option<Arc<dyn culprit_read::ReaderObserver<culprit_core::telemetry::ReadWorkMetrics>>>,
     profile: Option<culprit_core::read_adapter::SourceProfileGuard>,
 }
 
 impl Connector {
+    #[cfg(any(test, feature = "native-test-support"))]
     pub fn new(spec: &ConnectionSpec) -> Result<Connector> {
         Self::new_in(spec, crate::native_owner())
     }
@@ -219,7 +220,7 @@ impl Connector {
             port,
             database: spec.database.clone().filter(|d| !d.is_empty()),
             fence: culprit_read::ReadFence::default(),
-            observation: culprit_core::ProviderReadContext::unobserved(),
+            observation: None,
             profile: None,
         })
     }
@@ -266,7 +267,9 @@ impl Connector {
     /// Open a session in `scope`, prepared with the read-only settings. The session is set up before it enters the
     /// application's database, so the setup statements are never counted as the application's workload.
     pub async fn connect(&self, scope: Scope) -> Result<Conn> {
-        self.observation.partial_reader_coverage(culprit_core::ProviderReadGap::UnhookedEnrichment);
+        if let Some(observer) = &self.observation {
+            observer.untracked_enrichment();
+        }
         self.fence.ensure_available()?;
         let mut conn = self.open_connection(Bootstrap::DriverManaged, self.profile()).await?;
         let flavor = match self.flavor.get() {

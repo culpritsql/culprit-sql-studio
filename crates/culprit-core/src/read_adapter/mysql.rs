@@ -1,0 +1,204 @@
+//! Host wire bindings for settled MySQL captures.
+
+use super::FrozenObservation;
+use crate::{
+    Observation, Result,
+    facts::{EngineFact, MysqlFact},
+    telemetry::{
+        CollectionDescription, CollectionStop, CollectionTarget, MARIADB_GALERA_SOURCE, MARIADB_THREAD_POOL_GROUPS,
+        MYSQL_GROUP_REPLICATION_SOURCE, MysqlDataset, SnapshotDataset, SourceContinuity, SourceObservation,
+        SourcePartition, StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, bind_mariadb_thread_group,
+        galera_context, galera_point_fits_source, group_replication_context,
+    },
+};
+use culprit_mysql_knowledge::{
+    frozen_capture::{FrozenCapture, InstanceCapture},
+    reads::sources,
+};
+
+pub fn bind_mysql_frozen(capture: FrozenCapture) -> Result<FrozenObservation> {
+    match capture {
+        FrozenCapture::ErrorLog { snapshot, complete_scope } => {
+            let records = snapshot.observations.len() as u32;
+            let resource = snapshot.resource.ok_or_else(super::invalid_source)?;
+            let source = sources::NATIVE_FAILURES.name;
+            let description = CollectionDescription {
+                target: CollectionTarget::Shared(resource),
+                partition: SourcePartition::Target,
+                source: "mysql-error-log".into(),
+                continuity: SourceContinuity::Unverified,
+                observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
+                    dataset: SnapshotDataset::NativeFailures,
+                    observed_from: snapshot.observed_from,
+                    observed_until: snapshot.observed_until,
+                    records,
+                    sources: vec![StateSourceCoverage::observed(source.into(), records, complete_scope)],
+                }),
+            };
+            let records = snapshot
+                .observations
+                .into_iter()
+                .map(|row| {
+                    Ok(TelemetryRecord::Operational(Observation::engine_sample(
+                        source,
+                        row.key()?,
+                        EngineFact::Mysql(MysqlFact::MysqlErrorLog(Box::new(row))),
+                    )))
+                })
+                .collect::<Result<_>>()?;
+            Ok(FrozenObservation { description, records })
+        }
+        FrozenCapture::SessionMemory { snapshot, coverage } => {
+            let description = CollectionDescription {
+                target: CollectionTarget::Shared(snapshot.resource),
+                partition: SourcePartition::Target,
+                source: "mysql-session-memory".into(),
+                continuity: SourceContinuity::Unverified,
+                observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
+                    dataset: SnapshotDataset::Mysql(MysqlDataset::SessionMemory),
+                    observed_from: snapshot.observed_from,
+                    observed_until: snapshot.observed_until,
+                    records: snapshot.observations.len() as u32,
+                    sources: vec![coverage],
+                }),
+            };
+            let records = snapshot
+                .observations
+                .into_iter()
+                .map(|row| {
+                    Ok(TelemetryRecord::Operational(Observation::engine_sample(
+                        sources::SESSION_MEMORY.name,
+                        row.key()?,
+                        EngineFact::Mysql(MysqlFact::SessionMemory(Box::new(row))),
+                    )))
+                })
+                .collect::<Result<_>>()?;
+            Ok(FrozenObservation { description, records })
+        }
+        FrozenCapture::Galera { owner, metadata, point, coverage } => {
+            let description = instance_snapshot(
+                owner,
+                MARIADB_GALERA_SOURCE,
+                MysqlDataset::Galera,
+                u32::from(point.is_some()),
+                vec![coverage],
+                MysqlFact::GaleraScope { metadata: Box::new(metadata) },
+            );
+            galera_context(&description)?;
+            let records = if let Some(point) = point {
+                let key = point.key()?;
+                if !galera_point_fits_source(&point, &description) {
+                    return Err(CollectionStop::InvalidPage.error());
+                }
+                vec![TelemetryRecord::Operational(Observation::engine_sample(
+                    MARIADB_GALERA_SOURCE,
+                    key,
+                    MysqlFact::MariadbGalera(point).into(),
+                ))]
+            } else {
+                vec![]
+            };
+            Ok(FrozenObservation { description, records })
+        }
+        FrozenCapture::GroupReplication { owner, metadata, points, coverage } => {
+            let description = instance_snapshot(
+                owner,
+                MYSQL_GROUP_REPLICATION_SOURCE,
+                MysqlDataset::GroupReplication,
+                points.len() as u32,
+                coverage,
+                MysqlFact::GroupReplicationScope { metadata: Box::new(metadata.clone()) },
+            );
+            let bounds = group_replication_context(&description)?;
+            let records = points
+                .into_iter()
+                .map(|point| {
+                    if !point.fits_capture(&metadata, &bounds.observed_from, &bounds.observed_until) {
+                        return Err(CollectionStop::InvalidPage.error());
+                    }
+                    Ok(TelemetryRecord::Operational(Observation::engine_sample(
+                        point.source(),
+                        point.key()?,
+                        MysqlFact::MysqlGroupReplication(Box::new(point)).into(),
+                    )))
+                })
+                .collect::<Result<_>>()?;
+            Ok(FrozenObservation { description, records })
+        }
+        FrozenCapture::ThreadPool { owner, groups, coverage } => {
+            let records = groups.into_iter().map(bind_mariadb_thread_group).collect::<Result<Vec<_>>>()?;
+            let description = CollectionDescription {
+                target: CollectionTarget::Shared(owner.member.clone()),
+                partition: SourcePartition::InstanceLocal {
+                    member: Some(owner.member),
+                    epoch: Some(owner.process_epoch),
+                },
+                source: MARIADB_THREAD_POOL_GROUPS.into(),
+                continuity: SourceContinuity::Unverified,
+                observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
+                    dataset: SnapshotDataset::Operational,
+                    observed_from: owner.observed_from,
+                    observed_until: owner.observed_until,
+                    records: records.len() as u32,
+                    sources: vec![coverage],
+                }),
+            };
+            Ok(FrozenObservation { description, records })
+        }
+        FrozenCapture::RuntimeDistributions { database, observed_from, observed_until, points, coverage } => {
+            let records = points
+                .into_iter()
+                .map(|point| {
+                    Ok(TelemetryRecord::Operational(Observation::sample(
+                        point.distribution.source.clone(),
+                        point.key()?,
+                        crate::ObservationBody::RuntimeDistribution(Box::new(point)),
+                    )))
+                })
+                .collect::<Result<Vec<_>>>()?;
+            let description = CollectionDescription {
+                target: database.into(),
+                partition: SourcePartition::Target,
+                source: "mysql-runtime-distributions".into(),
+                continuity: SourceContinuity::Unverified,
+                observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
+                    dataset: SnapshotDataset::Mysql(MysqlDataset::RuntimeDistributions),
+                    observed_from,
+                    observed_until,
+                    records: records.len() as u32,
+                    sources: coverage,
+                }),
+            };
+            Ok(FrozenObservation { description, records })
+        }
+    }
+}
+
+fn instance_snapshot(
+    owner: InstanceCapture,
+    source: &'static str,
+    dataset: MysqlDataset,
+    records: u32,
+    sources: Vec<StateSourceCoverage>,
+    scope: MysqlFact,
+) -> CollectionDescription {
+    CollectionDescription {
+        partition: SourcePartition::InstanceLocal {
+            member: Some(owner.member.clone()),
+            epoch: Some(owner.process_epoch),
+        },
+        target: CollectionTarget::Shared(owner.member),
+        source: source.into(),
+        continuity: SourceContinuity::Unverified,
+        observation: SourceObservation::engine_snapshot(
+            StateSnapshotDescription {
+                dataset: SnapshotDataset::Mysql(dataset),
+                observed_from: owner.observed_from,
+                observed_until: owner.observed_until,
+                records,
+                sources,
+            },
+            scope,
+        ),
+    }
+}

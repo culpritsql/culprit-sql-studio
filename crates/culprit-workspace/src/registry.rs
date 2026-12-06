@@ -156,10 +156,7 @@ fn clickhouse_registration() -> Result<ProviderRegistration> {
 #[cfg(feature = "mysql")]
 fn mysql_registration() -> Result<ProviderRegistration> {
     let registration = ProviderRegistration::new(
-        Arc::new(|spec, context| {
-            let driver = culprit_mysql_provider::MysqlProvider::new_with_read_context(spec, context)?;
-            Ok(Box::new(mysql::MysqlBinding(driver)))
-        }),
+        Arc::new(|spec, context| Ok(Box::new(mysql::MysqlBinding::new(spec, context)?))),
         crate::ProviderConstructionPolicy::DeferredNativeWork,
         culprit_mysql_provider::telemetry_recipes(),
     )?

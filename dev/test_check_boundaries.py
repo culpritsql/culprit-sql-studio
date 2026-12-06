@@ -882,10 +882,12 @@ class DependencyBoundaryTests(unittest.TestCase):
 
 class FinalArchitectureTests(unittest.TestCase):
     def test_isolated_provider_rejects_core_and_a_foreign_policy_behind_a_feature(self):
-        for provider in BOUNDARIES.ISOLATED_PROVIDERS:
-            for forbidden in ("culprit-core", "culprit-sqlite-knowledge"):
+        for provider, allowed in BOUNDARIES.ISOLATED_PROVIDERS.items():
+            foreign_knowledge = {"culprit-clickhouse-knowledge", "culprit-sqlite-knowledge"} - allowed
+            for forbidden in ["culprit-core", *sorted(foreign_knowledge)]:
                 with self.subTest(provider=provider, forbidden=forbidden):
                     workspace = self.fixture()
+                    workspace.packages.update({name: {} for name in BOUNDARIES.ISOLATED_PROVIDERS})
                     workspace.packages[provider] = {
                         "dependencies": {"culprit-read": {}},
                         "features": {"probe": ["culprit-read/probe"]},

@@ -8,8 +8,14 @@ use crate::{
     },
     read::{OwnedRead, ReadSession},
 };
-use culprit_core::read_adapter::{FrozenObservation, FrozenSource, ObservationReader};
-use culprit_core::{ErrorCode, MeasurementScope, ResetMarker, Result, telemetry::*};
+use culprit_core::telemetry::ReadWorkMetrics;
+use culprit_model::{
+    Error, ErrorCode, MeasurementScope, NativeIdentity, ObservationBounds, ResetMarker, Result, StateSourceCoverage,
+    workload::StatementRuntimeDistribution,
+};
+use culprit_mysql_knowledge::frozen_capture::FrozenCapture;
+use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown};
+use culprit_read::NativeFrozenCapture;
 use std::{collections::BTreeSet, sync::Arc};
 
 // Seven setup phases + three parameterized identity reads (six phases) + two column reads + parameterized summary
@@ -31,24 +37,14 @@ pub(super) fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
     }
 }
 
-pub(super) fn source(connector: Arc<Connector>, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
-    request.validate()?;
-    request.subject.require_database()?;
-    if request.selection
-        != CollectionSelection::plain_snapshot(SnapshotDataset::Mysql(MysqlDataset::RuntimeDistributions))
-    {
-        return Err(native::invalid());
-    }
-    let budget = bounded_budget(&request.budget);
-    Ok(Box::new(FrozenSource::new(
-        Reader {
-            io: ReadSession::new(connector.clone(), budget.clone(), Scope::Server),
-            connector,
-            budget,
-            context: None,
-        },
-        request,
-    )?))
+pub(super) fn source(connector: Arc<Connector>, requested: &CollectionBudget) -> super::FrozenReader {
+    let budget = bounded_budget(requested);
+    Box::new(Reader {
+        io: ReadSession::new(connector.clone(), budget.clone(), Scope::Server),
+        connector,
+        budget,
+        context: None,
+    })
 }
 
 struct Reader<R: OwnedRead> {
@@ -59,14 +55,14 @@ struct Reader<R: OwnedRead> {
 }
 
 #[async_trait::async_trait]
-impl<R: OwnedRead> ObservationReader for Reader<R> {
-    async fn observe(&mut self, _: &CollectionRequest) -> Result<FrozenObservation> {
+impl<R: OwnedRead> NativeFrozenCapture for Reader<R> {
+    type Frame = FrozenCapture;
+    type Work = ReadWorkMetrics;
+
+    async fn observe(&mut self) -> Result<FrozenCapture> {
         let before = metadata::connection_context(&mut self.io, &self.connector).await?;
         if !before.performance_schema {
-            return Err(culprit_core::Error::new(
-                ErrorCode::Unsupported,
-                culprit_core::message!("collection.unsupported"),
-            ));
+            return Err(Error::new(ErrorCode::Unsupported, culprit_model::message!("collection.unsupported")));
         }
         let columns = statements::columns(&mut self.io).await?;
         if !["SCHEMA_NAME", "DIGEST"].iter().all(|column| columns.contains(*column)) {
@@ -161,34 +157,19 @@ impl<R: OwnedRead> ObservationReader for Reader<R> {
                 coverage
             });
         }
-        let records = points
-            .into_iter()
-            .map(|point| {
-                Ok(TelemetryRecord::Operational(culprit_core::Observation::sample(
-                    point.distribution.source.clone(),
-                    point.key()?,
-                    culprit_core::ObservationBody::RuntimeDistribution(Box::new(point)),
-                )))
-            })
-            .collect::<Result<Vec<_>>>()?;
-        let description = CollectionDescription {
-            partition: culprit_core::telemetry::SourcePartition::Target,
-            target: before.database.clone().into(),
-            source: "mysql-runtime-distributions".into(),
-            continuity: SourceContinuity::Unverified,
-            observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
-                dataset: SnapshotDataset::Mysql(MysqlDataset::RuntimeDistributions),
-                observed_from: before.at.clone(),
-                observed_until: after.at,
-                records: records.len() as u32,
-                sources,
-            }),
-        };
+        let database = before.database.clone();
+        let observed_from = before.at.clone();
         self.context = Some((before, columns));
-        Ok(FrozenObservation { description, records })
+        Ok(FrozenCapture::RuntimeDistributions {
+            database,
+            observed_from,
+            observed_until: after.at,
+            points,
+            coverage: sources,
+        })
     }
 
-    async fn verify(&mut self, _: &CollectionDescription) -> Result<bool> {
+    async fn verify(&mut self) -> Result<bool> {
         let (before, columns) = self.context.as_ref().ok_or_else(native::invalid)?;
         let after = metadata::connection_context(&mut self.io, &self.connector).await?;
         let after_columns = statements::columns(&mut self.io).await?;

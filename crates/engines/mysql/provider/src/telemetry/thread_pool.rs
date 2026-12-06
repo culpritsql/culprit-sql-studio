@@ -1,15 +1,25 @@
 //! Instance-scoped MariaDB worker admission. Only read the fixed-size group summary.
-use super::{native, shared_instance};
+use super::native;
 use crate::{
     connect::{Connector, Flavor, Scope},
     native::{instance, local_context},
     read::{OwnedRead, QueryRead, ReadSession},
 };
-use culprit_core::read_adapter::{FrozenObservation, FrozenSource, ObservationReader};
-use culprit_core::{ErrorCode, Result, telemetry::*};
+use culprit_core::telemetry::ReadWorkMetrics;
+use culprit_model::{
+    Error, ErrorCode, NativeIdentity, ObservationBounds, Result, SharedResourceIdentity, StateSourceCoverage,
+};
+use culprit_mysql_knowledge::{
+    frozen_capture::{FrozenCapture, InstanceCapture},
+    galera::MARIADB_SERVER_UID_NAMESPACE,
+};
+use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown};
+use culprit_read::NativeFrozenCapture;
 use std::{collections::BTreeMap, sync::Arc};
 
-use culprit_mysql_knowledge::thread_pool::{CONFIGURATION_QUERY, MAX_GROUPS, groups_query};
+use culprit_mysql_knowledge::thread_pool::{
+    CONFIGURATION_QUERY, MARIADB_THREAD_POOL_GROUPS, MAX_GROUPS, MariadbThreadGroup, groups_query,
+};
 
 pub(super) fn supported(platform: &instance::Platform) -> bool {
     platform.flavor == Flavor::Mariadb && local_context::has_mariadb_uid(&platform.version)
@@ -29,14 +39,20 @@ pub(super) fn budget() -> CollectionBudget {
     }
 }
 
-pub(super) fn source(connector: Arc<Connector>, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
-    let expected = shared_instance(request, SnapshotDataset::Operational)?;
+pub(super) fn source(
+    connector: Arc<Connector>,
+    expected: SharedResourceIdentity,
+    requested: &CollectionBudget,
+) -> Result<super::FrozenReader> {
     if expected.namespace != NativeIdentity::new(MARIADB_SERVER_UID_NAMESPACE) {
-        return Err(culprit_core::Error::new(ErrorCode::Unsupported, culprit_core::message!("collection.unsupported")));
+        return Err(Error::new(ErrorCode::Unsupported, culprit_model::message!("collection.unsupported")));
     }
-    let reader =
-        Reader { io: ReadSession::new(connector, request.budget.intersection(&budget()), Scope::Server), owner: None };
-    Ok(Box::new(FrozenSource::new(reader, request)?))
+    Ok(Box::new(Reader {
+        io: ReadSession::new(connector, requested.intersection(&budget()), Scope::Server),
+        owner: None,
+        expected,
+        limit: requested.max_snapshot_rows,
+    }))
 }
 
 #[derive(PartialEq, Eq)]
@@ -51,10 +67,7 @@ impl Pool {
     async fn identify(io: &mut impl QueryRead) -> Result<(Self, String)> {
         let platform = instance::platform(io).await?;
         if !supported(&platform) {
-            return Err(culprit_core::Error::new(
-                ErrorCode::Unsupported,
-                culprit_core::message!("collection.unsupported"),
-            ));
+            return Err(Error::new(ErrorCode::Unsupported, culprit_model::message!("collection.unsupported")));
         }
         let row = native::one(io, CONFIGURATION_QUERY, vec![]).await?;
         let handling = native::text(&row, "handling")?;
@@ -71,7 +84,7 @@ impl Pool {
         &self,
         io: &mut impl QueryRead,
         limit: u32,
-    ) -> Result<(Vec<TelemetryRecord>, StateSourceCoverage)> {
+    ) -> Result<(Vec<MariadbThreadGroup>, StateSourceCoverage)> {
         let source = MARIADB_THREAD_POOL_GROUPS.to_owned();
         if self.handling != "pool-of-threads" {
             return Ok((vec![], StateSourceCoverage::not_applicable(source)));
@@ -94,7 +107,7 @@ impl Pool {
         let mut records = BTreeMap::new();
         for row in rows {
             let point = MariadbThreadGroup::from_native(&row, count)?;
-            if records.insert(point.group, bind_mariadb_thread_group(point)?).is_some() {
+            if !point.is_valid() || records.insert(point.group, point).is_some() {
                 return Err(native::invalid());
             }
         }
@@ -105,46 +118,42 @@ impl Pool {
 
 struct Reader<R> {
     io: R,
-    owner: Option<Pool>,
+    owner: Option<(Pool, String)>,
+    expected: SharedResourceIdentity,
+    limit: u32,
 }
 
 #[async_trait::async_trait]
-impl<R: OwnedRead> ObservationReader for Reader<R> {
-    async fn observe(&mut self, request: &CollectionRequest) -> Result<FrozenObservation> {
-        let expected = shared_instance(request, SnapshotDataset::Operational)?;
+impl<R: OwnedRead> NativeFrozenCapture for Reader<R> {
+    type Frame = FrozenCapture;
+    type Work = ReadWorkMetrics;
+
+    async fn observe(&mut self) -> Result<FrozenCapture> {
         let (before, from) = Pool::identify(&mut self.io).await?;
-        if &before.member.resource != expected {
+        if before.member.resource != self.expected {
             return Err(CollectionStop::SourceChanged.error());
         }
-        let (records, coverage) = before.capture(&mut self.io, request.budget.max_snapshot_rows).await?;
+        let (groups, coverage) = before.capture(&mut self.io, self.limit).await?;
         let (after, until) = Pool::identify(&mut self.io).await?;
         if before != after || ObservationBounds::new(&from, &until).is_none() {
             return Err(CollectionStop::SourceChanged.error());
         }
-        let description = CollectionDescription {
-            target: CollectionTarget::Shared(expected.clone()),
-            partition: SourcePartition::InstanceLocal {
-                member: Some(expected.clone()),
-                epoch: Some(local_context::process_epoch(before.member.started_second)),
-            },
-            source: MARIADB_THREAD_POOL_GROUPS.into(),
-            continuity: SourceContinuity::Unverified,
-            observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
-                dataset: SnapshotDataset::Operational,
-                observed_from: from,
-                observed_until: until,
-                records: records.len() as u32,
-                sources: vec![coverage],
-            }),
+        let owner = InstanceCapture {
+            member: self.expected.clone(),
+            process_epoch: local_context::process_epoch(before.member.started_second),
+            observed_from: from,
+            observed_until: until.clone(),
         };
-        self.owner = Some(before);
-        Ok(FrozenObservation { description, records })
+        self.owner = Some((before, until));
+        Ok(FrozenCapture::ThreadPool { owner, groups, coverage })
     }
 
-    async fn verify(&mut self, source: &CollectionDescription) -> Result<bool> {
+    async fn verify(&mut self) -> Result<bool> {
         let (after, at) = Pool::identify(&mut self.io).await?;
-        Ok(self.owner.as_ref() == Some(&after)
-            && source.observation.snapshot().is_some_and(|s| ObservationBounds::new(&s.observed_until, &at).is_some()))
+        Ok(self
+            .owner
+            .as_ref()
+            .is_some_and(|(before, until)| before == &after && ObservationBounds::new(until, &at).is_some()))
     }
     fn query_count(&self) -> u32 {
         self.io.query_count()

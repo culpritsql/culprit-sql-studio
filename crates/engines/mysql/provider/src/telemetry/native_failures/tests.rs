@@ -1,11 +1,15 @@
 use super::*;
+use crate::sources;
+use culprit_core::read_adapter::{BoundFrozenReader, FrozenSource, bind_mysql_frozen};
+use culprit_core::telemetry::*;
+
 use crate::native::error_log::{
     context::tests as context_rows,
     tests::{AT, row},
 };
 use crate::read::test_support::Read;
 use culprit_core::engine_ids;
-use culprit_core::{SourceState, telemetry::CollectionRead};
+use culprit_model::SourceState;
 use mysql_async::Value;
 
 fn request() -> CollectionRequest {
@@ -23,12 +27,23 @@ fn rows(count: usize) -> Vec<crate::rows::Rec> {
 fn reader(count: usize) -> Reader<Read> {
     let mut replies = native_failures::tests::frame(rows(count));
     replies.extend(context_rows::rows());
-    Reader { io: Read::with(replies), context: None }
+    Reader { io: Read::with(replies), context: None, expected: requested_owner(&request()), limit: 0 }
 }
 
-#[tokio::test]
-async fn constructing_a_native_failure_capture_does_not_connect_or_run_setup() {
-    let connector = Arc::new(
+fn requested_owner(request: &CollectionRequest) -> SharedResourceIdentity {
+    let CollectionSubject::Shared { resource } = &request.subject else { panic!("expected shared scope") };
+    resource.clone()
+}
+
+fn bound(mut reader: Reader<Read>, request: &CollectionRequest) -> impl TelemetrySource {
+    reader.expected = requested_owner(request);
+    reader.limit = request.budget.max_snapshot_rows as usize;
+    FrozenSource::new(BoundFrozenReader::new(Box::new(reader), bind_mysql_frozen, std::convert::identity), request)
+        .unwrap()
+}
+
+fn connector() -> Arc<Connector> {
+    Arc::new(
         Connector::new(&culprit_core::ConnectionSpec {
             engine: Some(engine_ids::MYSQL),
             host: "127.0.0.1".into(),
@@ -38,8 +53,13 @@ async fn constructing_a_native_failure_capture_does_not_connect_or_run_setup() {
             ..Default::default()
         })
         .unwrap(),
-    );
-    let mut source = super::source(connector, &request()).unwrap();
+    )
+}
+
+#[tokio::test]
+async fn constructing_a_native_failure_capture_does_not_connect_or_run_setup() {
+    let request = request();
+    let mut source = super::source(connector(), requested_owner(&request), &request.budget);
     assert_eq!(source.query_count(), 0);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
     assert_eq!(source.query_count(), 0);
@@ -54,7 +74,7 @@ async fn final_verification_cannot_bypass_the_caller_budget_after_owned_setup() 
         let limits = native_failures::bounded_budget(&requested.budget);
         let mut reader = reader(1);
         reader.io = reader.io.with_query_budget(limits.max_queries, SETUP_QUERIES).with_native_phases();
-        let mut source = FrozenSource::new(reader, &requested).unwrap();
+        let mut source = bound(reader, &requested);
         source.describe().await.unwrap();
         assert_eq!(source.query_count(), 15);
         let _ = source.read_page(TelemetryStream::OperationalSamples, None).await.unwrap();
@@ -72,7 +92,7 @@ async fn final_verification_cannot_bypass_the_caller_budget_after_owned_setup() 
 #[tokio::test]
 async fn frozen_native_rows_share_scan_decoder_and_never_requery_or_attach_current_threads_while_paging() {
     let request = request();
-    let mut source = FrozenSource::new(reader(2), &request).unwrap();
+    let mut source = bound(reader(2), &request);
     let description = source.describe().await.unwrap();
     assert_eq!(description.target, CollectionTarget::Shared(context_rows::resource()));
     assert!(description.matches_request(&request).is_ok());
@@ -114,7 +134,7 @@ async fn frozen_native_rows_share_scan_decoder_and_never_requery_or_attach_curre
 async fn a_known_limit_is_partial_and_changed_native_context_cannot_complete_the_capture() {
     let mut request = request();
     request.budget.max_snapshot_rows = 2;
-    let mut source = FrozenSource::new(reader(3), &request).unwrap();
+    let mut source = bound(reader(3), &request);
     let description = source.describe().await.unwrap();
     let SourceObservation::Snapshot { snapshot, .. } = description.observation else { panic!("snapshot") };
     assert_eq!(snapshot.records, 2);
@@ -125,7 +145,7 @@ async fn a_known_limit_is_partial_and_changed_native_context_cannot_complete_the
     let mut reader = reader(1);
     reader.io.replies.pop_back();
     reader.io.replies.push_back(Ok(vec![context_rows::process(10_000, 99)]));
-    let mut source = FrozenSource::new(reader, &request).unwrap();
+    let mut source = bound(reader, &request);
     source.describe().await.unwrap();
     source.read_page(TelemetryStream::OperationalSamples, None).await.unwrap();
     assert_eq!(source.finish().await.unwrap(), SourceCompletion::Changed);
@@ -146,23 +166,25 @@ async fn unknown_subjects_and_mismatched_native_owners_fail_before_the_error_log
         },
     ] {
         requested.subject = subject;
-        let mut reader = Reader { io: Read::default(), context: None };
-        assert!(reader.observe(&requested).await.is_err());
-        assert_eq!(reader.query_count(), 0);
+        assert!(super::super::recipes::open(connector(), &requested).is_err());
     }
     let mut requested = request();
     let CollectionSubject::Shared { resource } = &mut requested.subject else { panic!() };
     resource.native.id = "f54a461c-0001-4000-8000-000000000002".into();
-    let mut reader = Reader { io: Read::with(context_rows::rows()), context: None };
-    assert_eq!(reader.observe(&requested).await.err().unwrap().detail, CollectionStop::SourceChanged.error().detail);
-    assert_eq!(reader.query_count(), 3);
+    let mut reader = reader(0);
+    reader.io = Read::with(context_rows::rows());
+    let mut source = bound(reader, &requested);
+    assert_eq!(source.describe().await.unwrap_err().detail, CollectionStop::SourceChanged.error().detail);
+    assert_eq!(source.query_count(), 3);
 }
 
 #[tokio::test]
 async fn a_terminal_native_failure_cannot_run_final_metadata_rechecks_or_a_source_fallback() {
     let mut replies = context_rows::rows();
     replies.push(Err(CollectionStop::CancellationUnconfirmed.error()));
-    let mut source = FrozenSource::new(Reader { io: Read::with(replies), context: None }, &request()).unwrap();
+    let mut reader = reader(0);
+    reader.io = Read::with(replies);
+    let mut source = bound(reader, &request());
     assert!(source.describe().await.is_err());
     assert!(source.finish().await.is_err());
     assert_eq!(source.query_count(), 4);
