@@ -23,13 +23,13 @@ fn database_context() -> subject::Identity {
     database.incarnation = Some("logical-guid".into());
     subject::Identity::Database { database, physical: "physical-guid".into() }
 }
-pub(super) fn clock(metadata: bool, at: &str) -> Rec {
+pub(in crate::telemetry) fn clock(metadata: bool, at: &str) -> Rec {
     Rec::of(&[("observed_at", Val::Text(at.into())), ("metadata_visibility", Val::Int(i64::from(metadata)))])
 }
 pub(super) fn property_clock(metadata: bool, at: &str) -> Rec {
     replace(&crate::database_properties::tests::row(at), &[("metadata_visibility", Val::Int(i64::from(metadata)))])
 }
-pub(super) fn pressure(high: bool) -> Rec {
+pub(in crate::telemetry) fn pressure(high: bool) -> Rec {
     replace(
         &latest_row("2020-01-01T06:01:30Z"),
         &[
@@ -319,7 +319,7 @@ async fn a_read_only_replica_is_rejected_before_operational_reads_and_at_final_v
     assert_eq!(changed.finish().await.unwrap_err().code, ErrorCode::Unsupported);
 }
 
-fn point_source(dataset: SnapshotDataset, reply: crate::read::ReadResult<Vec<Rec>>) -> StateSource<FakeRead> {
+fn point_reader(reply: crate::read::ReadResult<Vec<Rec>>) -> FakeRead {
     let replies = vec![
         Ok(vec![Rec::of(&[("edition", Val::Int(5))])]),
         Ok(vec![identity()]),
@@ -329,9 +329,12 @@ fn point_source(dataset: SnapshotDataset, reply: crate::read::ReadResult<Vec<Rec
         Ok(vec![clock(false, "2020-01-01T06:02:01Z")]),
         Ok(vec![identity()]),
     ];
+    FakeRead::new(replies)
+}
+fn point_source(dataset: SnapshotDataset, reply: crate::read::ReadResult<Vec<Rec>>) -> StateSource<FakeRead> {
     let mut request = request();
     request.selection = CollectionSelection::plain_snapshot(dataset);
-    StateSource::with_io(FakeRead::new(replies), &request, "fixture.invalid".into(), 1433).unwrap()
+    StateSource::with_io(point_reader(reply), &request, "fixture.invalid".into(), 1433).unwrap()
 }
 
 #[tokio::test]
@@ -574,10 +577,13 @@ async fn settings_flattened_from_one_native_row_cannot_overrun_the_total_snapsho
 #[tokio::test]
 async fn slow_cache_profile_owns_its_counts_and_bytes_without_joining_fast_operational_reads() {
     let roster = crate::native_roster();
-    let mut source = point_source(
-        SnapshotDataset::Mssql(MssqlDataset::PlanCacheSummary),
-        Ok(vec![crate::cache_summary::tests::row()]),
-    );
+    let request = CollectionRequest {
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::PlanCacheSummary)),
+        ..request()
+    };
+    let mut source =
+        super::super::query_plan::fixture(point_reader(Ok(vec![crate::cache_summary::tests::row()])), &request)
+            .unwrap();
     let description = source.describe().await.unwrap();
     let snapshot = description.observation.snapshot().unwrap();
     assert_eq!(snapshot.sources.len(), 1);
@@ -614,7 +620,7 @@ async fn slow_cache_profile_owns_its_counts_and_bytes_without_joining_fast_opera
         !point::families(SnapshotDataset::Operational)
             .unwrap()
             .iter()
-            .any(|family| matches!(family, point::Family::PlanCacheSummary))
+            .any(|family| family.source().name == crate::sources::PLAN_CACHE_USE.name)
     );
 }
 
@@ -641,7 +647,7 @@ async fn a_failed_tuning_source_preserves_successful_siblings_and_their_individu
         Ok(vec![clock(true, "2020-01-01T06:02:01Z")]),
         Ok(vec![identity()]),
     ];
-    let mut source = StateSource::with_io(FakeRead::new(replies), &request, "fixture.invalid".into(), 1433).unwrap();
+    let mut source = super::super::query_plan::fixture(FakeRead::new(replies), &request).unwrap();
     let description = source.describe().await.unwrap();
     let snapshot = description.observation.snapshot().unwrap();
     assert_eq!(snapshot.records, 2);
@@ -681,18 +687,18 @@ async fn failed_tuning_layout_never_retries_metadata_or_runs_unusable_source_or_
         Ok(vec![clock(true, "2020-01-01T06:02:01Z")]),
         Ok(vec![identity()]),
     ];
-    let mut source = StateSource::with_io(FakeRead::new(replies), &request, "fixture.invalid".into(), 1433).unwrap();
+    let mut source = super::super::query_plan::fixture(FakeRead::new(replies), &request).unwrap();
     let description = source.describe().await.unwrap();
     let snapshot = description.observation.snapshot().unwrap();
     assert_eq!(snapshot.records, 0);
     assert_eq!(snapshot.sources.len(), 4);
     assert!(snapshot.sources.iter().all(|source| source.state == SourceState::Unavailable && !source.complete_scope));
-    assert_eq!(source.io.calls.len(), 6);
+    assert_eq!(source.query_count(), 6);
     assert!(
         matches!(source.read_page(TelemetryStream::TuningObservations,None).await.unwrap(),CollectionRead::Page{records,next_cursor:None} if records.is_empty())
     );
     assert_eq!(source.finish().await.unwrap(), culprit_core::telemetry::SourceCompletion::Verified);
-    assert_eq!(source.io.calls.len(), 7);
+    assert_eq!(source.query_count(), 7);
 }
 
 fn terminal_failures() -> Vec<culprit_core::Error> {
@@ -766,7 +772,7 @@ async fn terminal_tuning_layout_reads_stop_before_follow_up_sources_or_verificat
         ..request()
     };
     for error in terminal_failures() {
-        let mut source = StateSource::with_io(
+        let mut source = super::super::query_plan::fixture(
             FakeRead::new(vec![
                 Ok(vec![Rec::of(&[("edition", Val::Int(5))])]),
                 Ok(vec![identity()]),
@@ -775,14 +781,11 @@ async fn terminal_tuning_layout_reads_stop_before_follow_up_sources_or_verificat
                 Err(ReadError::Source(error.clone())),
             ]),
             &request,
-            "fixture.invalid".into(),
-            1433,
         )
         .unwrap();
         let actual = source.describe().await.unwrap_err();
         assert_eq!(actual.code, error.code);
         assert_eq!(actual.detail, error.detail);
-        assert!(source.description.is_none());
         assert!(source.finish().await.is_err());
         assert_eq!(source.query_count(), 5);
         assert_eq!(source.close().await, SourceShutdown::Quiescent);

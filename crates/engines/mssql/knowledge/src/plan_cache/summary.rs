@@ -5,6 +5,8 @@ use culprit_model::{
     native_counters::{CounterUnit, NativeCounterSample},
 };
 
+pub const COUNTERS: usize = 6;
+
 pub struct PlanCacheSummary {
     pub total_plans: u64,
     pub total_bytes: u64,
@@ -23,7 +25,7 @@ impl PlanCacheSummary {
             single_use_bytes: self.adhoc_lookup_one_bytes as f64,
         }
     }
-    pub fn counters(&self) -> [NativeCounterSample; 6] {
+    pub fn counters(&self) -> [NativeCounterSample; COUNTERS] {
         [
             ("plan-cache-total-entries", "total_plans", self.total_plans, CounterUnit::Count),
             ("plan-cache-total-bytes", "total_bytes", self.total_bytes, CounterUnit::Bytes),

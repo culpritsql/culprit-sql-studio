@@ -159,8 +159,7 @@ impl DatabaseAuthority {
         }
         if !matches!(
             dataset,
-            SnapshotDataset::Mssql(MssqlDataset::Tuning)
-                | SnapshotDataset::Settings
+            SnapshotDataset::Settings
                 | SnapshotDataset::Mssql(MssqlDataset::DatabasePerformanceCounters)
                 | SnapshotDataset::Mssql(MssqlDataset::SuspectPages)
         ) {
@@ -174,7 +173,7 @@ impl DatabaseAuthority {
         subject.require_database()?;
         Ok(Self::LocalDatabase)
     }
-    async fn read<R: NativeRead>(
+    pub(super) async fn read<R: NativeRead>(
         self,
         reader: &mut R,
         host: &str,

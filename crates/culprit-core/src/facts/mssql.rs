@@ -49,6 +49,8 @@ pub use reader_work::{admit_qualification_phase, bind_reader_work};
 mod query_store_source;
 pub use query_store_source::QueryStoreSource;
 mod query_store_definitions;
+mod query_plan_capture;
+pub use query_plan_capture::bind_query_plan_capture;
 mod tuning_capture;
 pub use tuning_capture::bind_tuning_row;
 mod cache_capture;

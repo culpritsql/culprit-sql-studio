@@ -26,9 +26,7 @@ pub(super) enum Family {
     Schedulers,
     NumaNodes(MssqlNumaNodeKind),
     MemoryFailures,
-    PlanCacheSummary,
     MissingIndexes,
-    Tuning(crate::query_store::tuning::Kind),
     WaitCounters,
     Settings(crate::settings::Kind),
     PoolSettings,
@@ -65,11 +63,7 @@ pub(super) fn families(dataset: SnapshotDataset) -> Result<Vec<Family>> {
             .collect(),
         SnapshotDataset::Mssql(MssqlDataset::DatabasePerformanceCounters) => vec![Family::DatabasePerformanceCounters],
         SnapshotDataset::Mssql(MssqlDataset::SuspectPages) => vec![Family::SuspectPages],
-        SnapshotDataset::Mssql(MssqlDataset::PlanCacheSummary) => vec![Family::PlanCacheSummary],
         SnapshotDataset::Mssql(MssqlDataset::MissingIndexes) => vec![Family::MissingIndexes],
-        SnapshotDataset::Mssql(MssqlDataset::Tuning) => {
-            crate::query_store::tuning::Kind::ALL.into_iter().map(Family::Tuning).collect()
-        }
         SnapshotDataset::Mssql(MssqlDataset::WaitCounters) => vec![Family::WaitCounters],
         SnapshotDataset::Settings => crate::settings::Kind::ALL.into_iter().map(Family::Settings).collect(),
         SnapshotDataset::Mssql(MssqlDataset::ProcessCpu)
@@ -80,6 +74,8 @@ pub(super) fn families(dataset: SnapshotDataset) -> Result<Vec<Family>> {
         | SnapshotDataset::StatementDefinitions
         | SnapshotDataset::Sequences
         | SnapshotDataset::Cleanup
+        | SnapshotDataset::Mssql(MssqlDataset::Tuning)
+        | SnapshotDataset::Mssql(MssqlDataset::PlanCacheSummary)
         | SnapshotDataset::Mssql(MssqlDataset::StatementGrants)
         | SnapshotDataset::Mssql(MssqlDataset::CacheEntryMemory)
         | SnapshotDataset::Mssql(MssqlDataset::IndexOperations)
@@ -172,9 +168,7 @@ impl Family {
             Self::NumaNodes(MssqlNumaNodeKind::Cpu) => &sources::CPU_NODES,
             Self::NumaNodes(MssqlNumaNodeKind::Memory) => &sources::MEMORY_NODES,
             Self::MemoryFailures => &sources::MEMORY_FAILURES,
-            Self::PlanCacheSummary => &sources::PLAN_CACHE_USE,
             Self::MissingIndexes => &sources::MISSING_INDEXES,
-            Self::Tuning(kind) => kind.source(),
             Self::WaitCounters => &sources::WAITS,
             Self::Settings(kind) => kind.source(),
             Self::PoolSettings => &sources::POOL_GOVERNANCE_SETTINGS,
@@ -186,15 +180,10 @@ impl Family {
     pub fn availability(
         self,
         metadata_visible: bool,
-        tuning_layout: Option<&Result<crate::query_store::tuning::Layout>>,
         owner: Option<&super::subject::Identity>,
     ) -> Result<Availability> {
         if self.requires_metadata() && !metadata_visible {
             return Ok(Availability::MissingMetadata);
-        }
-        if let Self::Tuning(kind) = self {
-            let layout = tuning_layout.ok_or_else(crate::read::invalid_data)?.as_ref().map_err(Clone::clone)?;
-            return Ok(if layout.available(kind)? { Availability::Available } else { Availability::NotApplicable });
         }
         if matches!(self, Self::WaitCounters)
             && let Some(super::subject::Identity::PoolCurrent(context)) = owner
@@ -230,7 +219,6 @@ impl Family {
         self,
         reader: &mut R,
         limit: usize,
-        tuning_layout: Option<&Result<crate::query_store::tuning::Layout>>,
         owner: Option<&super::subject::Identity>,
     ) -> Result<ReadOutcome> {
         let records = match self {
@@ -293,20 +281,6 @@ impl Family {
             Self::NumaNodes(kind) => {
                 counter_sets(self.source().name, crate::numa_nodes::read(reader, kind, limit).await?)?
             }
-            Self::Tuning(kind) => {
-                let layout = tuning_layout.ok_or_else(crate::read::invalid_data)?.as_ref().map_err(Clone::clone)?;
-                let Some(facts) = crate::query_store::tuning::read_kind(reader, kind, layout, limit).await? else {
-                    return Ok(ReadOutcome::NotApplicable);
-                };
-                let complete_scope = kind.has_complete_attribution(&layout.plan_scope(), &facts);
-                let values = facts.into_iter().map(culprit_core::facts::mssql::bind_tuning_row).collect();
-                return Ok(ReadOutcome::Observed(Records {
-                    values,
-                    complete_scope,
-                    error_code: None,
-                    pool_settings_point: None,
-                }));
-            }
             Self::MissingIndexes => {
                 let database_id = match owner {
                     Some(super::subject::Identity::CatalogDatabase(owner)) => Some(owner.database_id()),
@@ -334,12 +308,6 @@ impl Family {
                     error_code,
                     pool_settings_point: None,
                 }));
-            }
-            Self::PlanCacheSummary => {
-                if limit < 6 {
-                    return Err(CollectionStop::RowLimit.error());
-                }
-                culprit_core::facts::mssql::bind_cache_summary(&crate::cache_summary::read(reader).await?)
             }
             Self::CpuPools | Self::CpuHistory => {
                 let Some(super::subject::Identity::Instance(owner)) = owner else {
@@ -495,6 +463,3 @@ fn counter_sets(source: &str, counters: Vec<NativeCounterSet>) -> Result<Vec<Tel
         .map(|counters| culprit_core::Observation::from_counters(source, counters).map(TelemetryRecord::Operational))
         .collect()
 }
-
-#[cfg(test)]
-mod tests;

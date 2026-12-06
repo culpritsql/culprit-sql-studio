@@ -1,31 +1,38 @@
-use super::super::*;
+use super::bounded_budget as tuning_budget;
+use crate::telemetry::state::tests::{clock, pressure};
 use crate::{
     instance::test_support::{epoch, metadata},
     query_store::tuning::native::tests::{forced_row, layout_row, option_row},
-    read::{Parameter, ReadResult},
+    read::{NativeRead, Parameter, ReadError, ReadResult},
     resources::test_support::{FakeRead, instance_pressure_row, replace},
     value::{Rec, Val},
 };
-use culprit_core::telemetry::MssqlDataset;
+use culprit_core::telemetry::*;
 use culprit_core::{Error, ErrorCode, QueryStoreScope, SourceState, source_id};
 
+#[derive(Default)]
+struct Trace {
+    sql: std::sync::Mutex<Vec<String>>,
+    closed: std::sync::atomic::AtomicU32,
+}
 struct Reader {
     inner: FakeRead,
-    generation: Option<u64>,
-    change_at: Option<u32>,
+    trace: std::sync::Arc<Trace>,
 }
 #[async_trait::async_trait]
 impl NativeRead for Reader {
     async fn query(&mut self, sql: &str, parameters: Vec<Parameter>, limit: usize) -> ReadResult<Vec<Rec>> {
+        self.trace.sql.lock().unwrap().push(sql.to_owned());
         self.inner.query(sql, parameters, limit).await
     }
     fn queries(&self) -> u32 {
         self.inner.queries()
     }
     fn connection_generation(&self) -> Option<u64> {
-        self.generation.map(|generation| generation + u64::from(self.change_at.is_some_and(|at| self.queries() >= at)))
+        self.inner.connection_generation()
     }
     async fn close(&mut self) -> SourceShutdown {
+        self.trace.closed.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         self.inner.close().await
     }
 }
@@ -48,7 +55,7 @@ fn replies() -> Vec<ReadResult<Vec<Rec>>> {
         Ok(vec![metadata()]),
         Ok(vec![epoch(100)]),
         Ok(vec![authority("2020-01-01T06:00:00Z")]),
-        Ok(vec![super::super::tests::clock(true, "2020-01-01T06:00:00Z")]),
+        Ok(vec![clock(true, "2020-01-01T06:00:00Z")]),
         Ok(vec![instance_pressure_row()]),
         Ok(vec![layout]),
         Ok(vec![instance_pressure_row()]),
@@ -59,26 +66,25 @@ fn replies() -> Vec<ReadResult<Vec<Rec>>> {
         Ok(vec![forced]),
         Ok(vec![instance_pressure_row()]),
         Ok(vec![]),
-        Ok(vec![super::super::tests::clock(true, "2020-01-01T06:00:01Z")]),
+        Ok(vec![clock(true, "2020-01-01T06:00:01Z")]),
         Ok(vec![metadata()]),
         Ok(vec![epoch(100)]),
         Ok(vec![authority("2020-01-01T06:00:02Z")]),
     ]
 }
-fn source_with_replies(rows: Vec<ReadResult<Vec<Rec>>>, requested: &CollectionRequest) -> StateSource<Reader> {
-    StateSource::with_io(
-        Reader {
-            inner: FakeRead::new(rows).with_query_limit(tuning_budget(&requested.budget).max_queries),
-            generation: Some(1),
-            change_at: None,
-        },
-        requested,
-        "fixture.invalid".into(),
-        1433,
-    )
-    .unwrap()
+fn reader(rows: Vec<ReadResult<Vec<Rec>>>, requested: &CollectionRequest) -> FakeRead {
+    FakeRead::new(rows).with_generation(1).with_query_limit(tuning_budget(&requested.budget).max_queries)
 }
-async fn drain(source: &mut StateSource<Reader>) -> Vec<TelemetryRecord> {
+use crate::telemetry::query_plan::fixture;
+fn trace_source(io: FakeRead, request: &CollectionRequest) -> (Box<dyn TelemetrySource>, std::sync::Arc<Trace>) {
+    let trace = std::sync::Arc::new(Trace::default());
+    let source = fixture(Reader { inner: io, trace: trace.clone() }, request).unwrap();
+    (source, trace)
+}
+fn source_with_replies(rows: Vec<ReadResult<Vec<Rec>>>, requested: &CollectionRequest) -> Box<dyn TelemetrySource> {
+    fixture(reader(rows, requested), requested).unwrap()
+}
+async fn drain(source: &mut Box<dyn TelemetrySource>) -> Vec<TelemetryRecord> {
     let mut records = Vec::new();
     let mut cursor = None;
     loop {
@@ -97,7 +103,7 @@ async fn drain(source: &mut StateSource<Reader>) -> Vec<TelemetryRecord> {
 
 #[tokio::test]
 async fn boxed_tuning_retains_local_database_authority_and_uses_the_existing_native_fact_decoder() {
-    let mut source = source_with_replies(replies(), &request());
+    let (mut source, trace) = trace_source(reader(replies(), &request()), &request());
     let description = source.describe().await.unwrap();
     let owner = description.snapshot_read_context().unwrap();
     assert!(owner.has_qualified_local_owner());
@@ -127,9 +133,9 @@ async fn boxed_tuning_retains_local_database_authority_and_uses_the_existing_nat
     assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
     assert_eq!(source.query_count(), super::MAX_READER_QUERIES);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
-    assert_eq!(source.io.inner.closed, 1);
-    assert_eq!(source.io.inner.calls.iter().filter(|call| call.sql.contains("force_failure_count")).count(), 1);
-    assert!(source.io.inner.calls.iter().all(|call| !call.sql.contains("dm_user_db_resource_governance")));
+    assert_eq!(trace.closed.load(std::sync::atomic::Ordering::SeqCst), 1);
+    assert_eq!(trace.sql.lock().unwrap().iter().filter(|call| call.contains("force_failure_count")).count(), 1);
+    assert!(trace.sql.lock().unwrap().iter().all(|call| !call.contains("dm_user_db_resource_governance")));
 }
 
 #[tokio::test]
@@ -159,11 +165,11 @@ async fn completed_permission_failures_preserve_independent_tuning_facts() {
 async fn azure_tuning_keeps_its_existing_guid_physical_primary_and_pressure_authority() {
     let identity = crate::query_store::window_sql::tests::azure_row();
     let layout = replace(&layout_row(), &[("runtime_replica", Val::Int(0))]);
-    let pressure = super::super::tests::pressure(false);
+    let pressure = pressure(false);
     let rows = vec![
         Ok(vec![Rec::of(&[("edition", Val::Int(5))])]),
         Ok(vec![identity.clone()]),
-        Ok(vec![super::super::tests::clock(true, "2020-01-01T06:00:00Z")]),
+        Ok(vec![clock(true, "2020-01-01T06:00:00Z")]),
         Ok(vec![pressure.clone()]),
         Ok(vec![layout]),
         Ok(vec![pressure.clone()]),
@@ -174,10 +180,10 @@ async fn azure_tuning_keeps_its_existing_guid_physical_primary_and_pressure_auth
         Ok(vec![forced_row()]),
         Ok(vec![pressure]),
         Ok(vec![]),
-        Ok(vec![super::super::tests::clock(true, "2020-01-01T06:00:01Z")]),
+        Ok(vec![clock(true, "2020-01-01T06:00:01Z")]),
         Ok(vec![identity.clone()]),
     ];
-    let mut original = source_with_replies(rows, &request());
+    let (mut original, trace) = trace_source(reader(rows, &request()), &request());
     let description = original.describe().await.unwrap();
     assert_eq!(description.partition, SourcePartition::Target);
     assert_eq!(description.target.database().unwrap().incarnation, identity.str("incarnation"));
@@ -185,8 +191,8 @@ async fn azure_tuning_keeps_its_existing_guid_physical_primary_and_pressure_auth
     assert_eq!(original.finish().await.unwrap(), SourceCompletion::Verified);
     assert_eq!(original.query_count(), 15);
     assert_eq!(original.close().await, SourceShutdown::Quiescent);
-    assert!(original.io.inner.calls.iter().any(|call| call.sql.contains("sys.dm_user_db_resource_governance")));
-    assert!(original.io.inner.calls.iter().all(|call| !call.sql.contains("sys.database_recovery_status")));
+    assert!(trace.sql.lock().unwrap().iter().any(|call| call.contains("sys.dm_user_db_resource_governance")));
+    assert!(trace.sql.lock().unwrap().iter().all(|call| !call.contains("sys.database_recovery_status")));
     for (field, value) in [
         ("incarnation", Val::Null),
         ("physical_incarnation", Val::Null),
@@ -212,17 +218,18 @@ async fn cancellation_or_unconfirmed_native_work_stops_siblings_and_preserves_or
     ] {
         let mut rows = replies();
         rows[10] = Err(ReadError::Stopped(stop));
-        let mut source = source_with_replies(rows, &request());
+        let mut io = reader(rows, &request());
         let shutdown = if stop == CollectionStop::CancellationUnconfirmed {
             SourceShutdown::Unconfirmed
         } else {
             SourceShutdown::Quiescent
         };
-        source.io.inner.shutdown = shutdown;
+        io.shutdown = shutdown;
+        let (mut source, trace) = trace_source(io, &request());
         assert_eq!(CollectionStop::from_error(&source.describe().await.unwrap_err()), stop);
         assert_eq!(source.query_count(), 11);
         assert_eq!(source.close().await, shutdown);
-        assert_eq!(source.io.inner.closed, 1);
+        assert_eq!(trace.closed.load(std::sync::atomic::Ordering::SeqCst), 1);
     }
 }
 
@@ -241,8 +248,7 @@ async fn missing_or_readonly_local_authority_never_dispatches_tuning_inventory()
         assert_eq!(source.query_count(), 4);
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
     }
-    let mut source = source_with_replies(replies(), &request());
-    source.io.generation = None;
+    let mut source = fixture(FakeRead::new(replies()), &request()).unwrap();
     assert!(source.describe().await.is_err());
     assert_eq!(source.query_count(), 4);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
@@ -252,11 +258,6 @@ async fn missing_or_readonly_local_authority_never_dispatches_tuning_inventory()
 async fn selected_boxed_tuning_does_not_admit_azure_only_plan_cache_or_shared_tuning() {
     let mut wrong = request();
     wrong.selection = CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::PlanCacheSummary));
-    assert!(matches!(
-        subject::DatabaseAuthority::for_source(SnapshotDataset::Mssql(MssqlDataset::PlanCacheSummary), &wrong.subject)
-            .unwrap(),
-        subject::DatabaseAuthority::AzureOnly
-    ));
     let mut source = source_with_replies(vec![Ok(vec![Rec::of(&[("edition", Val::Int(3))])])], &wrong);
     assert_eq!(source.describe().await.unwrap_err().code, ErrorCode::Unsupported);
     assert_eq!(source.query_count(), 1);
@@ -270,7 +271,7 @@ async fn selected_boxed_tuning_does_not_admit_azure_only_plan_cache_or_shared_tu
             native: NativeIdentity::new("native-process"),
         },
     };
-    assert!(StateSource::with_io(FakeRead::new(vec![]), &shared, "fixture.invalid".into(), 1433).is_err());
+    assert!(fixture(FakeRead::new(vec![]), &shared).is_err());
 }
 
 #[tokio::test]
@@ -292,7 +293,7 @@ async fn final_database_process_role_clock_or_socket_changes_withhold_source_com
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
     }
     let mut backwards = replies();
-    backwards[4] = Ok(vec![super::super::tests::clock(true, "2019-12-31T23:59:59Z")]);
+    backwards[4] = Ok(vec![clock(true, "2019-12-31T23:59:59Z")]);
     let mut backwards = source_with_replies(backwards, &request());
     assert_eq!(CollectionStop::from_error(&backwards.describe().await.unwrap_err()), CollectionStop::SourceChanged);
     assert_eq!(backwards.close().await, SourceShutdown::Quiescent);
@@ -303,8 +304,7 @@ async fn final_database_process_role_clock_or_socket_changes_withhold_source_com
     drain(&mut source).await;
     assert!(!matches!(source.finish().await, Ok(SourceCompletion::Verified)));
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
-    let mut source = source_with_replies(replies(), &request());
-    source.io.change_at = Some(17);
+    let mut source = fixture(reader(replies(), &request()).change_generation_at(17), &request()).unwrap();
     source.describe().await.unwrap();
     drain(&mut source).await;
     assert!(!matches!(source.finish().await, Ok(SourceCompletion::Verified)));

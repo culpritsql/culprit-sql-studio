@@ -14,7 +14,7 @@ pub use activity::{
     ActivitySnapshotDescription, ActivityWaitClass, ActivityWaitOwner, BlockingObservation, TransactionWaitOwner,
     UnknownWaitOwner,
 };
-pub use local_resource_scope::LocalResourceReadScope;
+pub use local_resource_scope::{LocalResourceReadScope, NativeSourceReadScope};
 mod admission;
 mod archive_metrics;
 mod archive_outbox;

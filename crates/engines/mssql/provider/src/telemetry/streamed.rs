@@ -128,7 +128,13 @@ impl<D: SnapshotRecipe> StreamedSnapshot<D> {
         recipe: D,
     ) -> Result<StreamedSnapshot<D, crate::read::qualification::QualificationRead>> {
         StreamedSnapshot::with_purpose(
-            crate::read::qualification::QualificationRead::new(pool, request.budget.clone(), host.clone(), port)?,
+            crate::read::qualification::QualificationRead::new(
+                pool,
+                request.budget.clone(),
+                host.clone(),
+                port,
+                culprit_core::facts::mssql::admit_qualification_phase,
+            )?,
             request,
             host,
             port,

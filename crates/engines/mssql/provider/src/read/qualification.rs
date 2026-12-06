@@ -3,8 +3,17 @@ use super::{
     observed_session::{self, PreparedSession, Sample},
     *,
 };
-use culprit_core::telemetry::*;
+use culprit_model::{NativeActivityIdentity, ObservationBounds};
+use culprit_mssql_knowledge::resources::session_read::{
+    MssqlSessionReadPoint, MssqlSessionReadWork, NativeReadSettlement, NativeReadWorkIssue,
+    qualification::{Phase, Qualification},
+};
+use culprit_protocol::{NativeSourceReadScope, SourceShutdown};
+use culprit_read::ClientReadMetrics;
 use std::sync::Mutex;
+
+type QualificationPhase = Phase<ClientReadMetrics>;
+type AdmitPhase = fn(QualificationPhase) -> Option<QualificationPhase>;
 
 /// Shared by both native connections, including their actual session-setup batches.
 pub(crate) struct Admission {
@@ -145,7 +154,7 @@ impl SetupTask<'_> {
             self.template.as_deref(),
             self.started.elapsed(),
             &crate::read_metrics::Progress::default(),
-            &culprit_core::telemetry::ReadTaskOutcome { failed: !success, unconfirmed: !success, ..Default::default() },
+            &culprit_read::ReadTaskOutcome { failed: !success, unconfirmed: !success, ..Default::default() },
         );
         if !success && let Some(admission) = &self.work.admission {
             admission.stop(CollectionStop::CancellationUnconfirmed);
@@ -162,8 +171,8 @@ impl Drop for SetupTask<'_> {
 }
 
 pub(crate) trait QualificationSession: NativeStreamRead + Sized {
-    fn accounting(&self) -> Option<ReadPhaseAccounting>;
-    fn ready_for_transfer(&self) -> Result<()>;
+    fn accounting(&self) -> Option<QualificationPhase>;
+    fn ready_for_transfer(&self, accounting: &QualificationPhase) -> Result<()>;
     fn into_source_phase(self) -> Self;
     fn session_work(&mut self) -> &mut session_work::SessionWork;
 }
@@ -178,28 +187,31 @@ impl ReadSession {
     }
 }
 impl QualificationSession for ReadSession {
-    fn accounting(&self) -> Option<ReadPhaseAccounting> {
-        Some(ReadPhaseAccounting {
+    fn accounting(&self) -> Option<QualificationPhase> {
+        Some(Phase {
             queries: self.queries(),
-            metrics: Box::new(auxiliary_metrics(self.read_metrics()?)?),
-            session_setup: Box::new(auxiliary_metrics(match &self.session_setup {
-                Some(setup) => setup.metrics.snapshot()?.into(),
-                None => empty_metrics(),
-            })?),
+            client: self.client_metrics()?,
+            session: self.native_work.snapshot(),
+            session_setup: match &self.session_setup {
+                Some(setup) => setup.metrics.snapshot()?,
+                None => empty_client_metrics(),
+            },
         })
     }
-    fn ready_for_transfer(&self) -> Result<()> {
-        let accounting = self.accounting().ok_or_else(invalid_data)?;
+    fn ready_for_transfer(&self, accounting: &QualificationPhase) -> Result<()> {
         if self.client.is_none()
             || self.active.is_some()
             || self.streaming.is_some()
             || self.acquiring
             || !self.cancellation_confirmed
-            || accounting.metrics.active_tasks != 0
-            || accounting.metrics.untracked_tasks != 0
-            || accounting.metrics.has_unconfirmed_work()
-            || matches!(accounting.metrics.native_session_work.as_deref(), Some(culprit_core::telemetry::NativeSessionReadWork::Engine(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::MssqlSessionReadWork(work)))) if work.issue.is_some())
-            || accounting.metrics.templates.iter().any(|template| template.failures > 0)
+            || accounting.client.active_tasks != 0
+            || accounting.client.untracked_tasks != 0
+            || accounting.client.has_unconfirmed_work()
+            || accounting
+                .session
+                .as_ref()
+                .is_some_and(|work| work.issue.is_some() || work.settlement == NativeReadSettlement::Unconfirmed)
+            || accounting.client.templates.iter().any(|template| template.failures > 0)
             || accounting.session_setup.has_unconfirmed_work()
             || accounting.session_setup.templates.iter().any(|template| template.failures > 0)
         {
@@ -238,20 +250,34 @@ pub(crate) struct QualificationRead<R: QualificationSession = ReadSession> {
     host: String,
     port: u16,
     prepared: Option<PreparedSession>,
-    preparation: Option<ReadPhaseAccounting>,
+    preparation: Option<QualificationPhase>,
+    admit_phase: AdmitPhase,
     stage: Stage,
     shutdown: Option<SourceShutdown>,
 }
 impl QualificationRead {
-    pub(crate) fn new(pool: Arc<Pool>, budget: CollectionBudget, host: String, port: u16) -> Result<Self> {
+    pub(crate) fn new(
+        pool: Arc<Pool>,
+        budget: CollectionBudget,
+        host: String,
+        port: u16,
+        admit_phase: AdmitPhase,
+    ) -> Result<Self> {
         let admission = Arc::new(Admission::new(budget)?);
         let source = ReadSession::qualification(pool.clone(), admission.clone());
         let observer = ReadSession::qualification(pool, admission.clone());
-        Ok(Self::with_sessions(source, observer, admission, host, port))
+        Ok(Self::with_sessions(source, observer, admission, host, port, admit_phase))
     }
 }
 impl<R: QualificationSession> QualificationRead<R> {
-    fn with_sessions(owner: R, observer: R, admission: Arc<Admission>, host: String, port: u16) -> Self {
+    fn with_sessions(
+        owner: R,
+        observer: R,
+        admission: Arc<Admission>,
+        host: String,
+        port: u16,
+        admit_phase: AdmitPhase,
+    ) -> Self {
         Self {
             owner: Some(owner),
             observer,
@@ -260,6 +286,7 @@ impl<R: QualificationSession> QualificationRead<R> {
             port,
             prepared: None,
             preparation: None,
+            admit_phase,
             stage: Stage::Unprepared,
             shutdown: None,
         }
@@ -291,15 +318,15 @@ impl<R: QualificationSession> QualificationRead<R> {
         }
         require_primary(prepared.context.database_writable)?;
         NativeSourceReadScope::from_context(&prepared.context)?;
-        source.ready_for_transfer()?;
+        source.ready_for_transfer(&source.accounting().and_then(self.admit_phase).ok_or_else(invalid_data)?)?;
         observed_session::observer_scope(&mut self.observer, &prepared.context, &self.host, self.port).await?;
         let before =
             observed_session::sample(&mut self.observer, &prepared.identity).await?.ok_or_else(invalid_data)?;
         if before.active {
             return Err(CollectionStop::SourceChanged.error());
         }
-        source.ready_for_transfer()?;
-        let accounting = source.accounting().ok_or_else(invalid_data)?;
+        let accounting = source.accounting().and_then(self.admit_phase).ok_or_else(invalid_data)?;
+        source.ready_for_transfer(&accounting)?;
         let source = self.owner.take().ok_or_else(invalid_data)?;
         self.owner = Some(source.into_source_phase());
         self.preparation = Some(accounting);
@@ -334,13 +361,7 @@ impl<R: QualificationSession> QualificationRead<R> {
             },
             generation,
         );
-        let metrics = source.read_metrics().ok_or_else(invalid_data)?;
-        let Some(culprit_core::telemetry::NativeSessionReadWork::Engine(culprit_core::facts::EngineFact::Mssql(
-            culprit_core::facts::MssqlFact::MssqlSessionReadWork(work),
-        ))) = metrics.native_session_work.as_deref()
-        else {
-            return Err(invalid_data());
-        };
+        let work = source.source_metrics().and_then(|metrics| metrics.session).ok_or_else(invalid_data)?;
         if work.issue.is_some() {
             return Err(invalid_data());
         }
@@ -362,20 +383,8 @@ impl<R: QualificationSession> QualificationRead<R> {
         self.boundary(&after, self.queries())
     }
 }
-// Reuse the existing SQL-preview allowlist without changing any original accounting or native proof.
-// Repeated catalog SQL is identified by its exact template hash; debug SQL/parameter traces stay test-only.
-fn auxiliary_metrics(mut metrics: ReadWorkMetrics) -> Option<ReadWorkMetrics> {
-    metrics.templates = metrics.summary(None).ok()?.templates;
-    metrics.is_valid().then_some(metrics)
-}
-fn empty_metrics() -> ReadWorkMetrics {
-    ReadWorkMetrics {
-        connection_work: None,
-        active_tasks: 0,
-        untracked_tasks: 0,
-        templates: vec![],
-        native_session_work: None,
-    }
+fn empty_client_metrics() -> ClientReadMetrics {
+    ClientReadMetrics { connection_work: None, active_tasks: 0, untracked_tasks: 0, templates: vec![] }
 }
 #[async_trait::async_trait]
 impl<R: QualificationSession> NativeRead for QualificationRead<R> {
@@ -401,34 +410,29 @@ impl<R: QualificationSession> NativeRead for QualificationRead<R> {
             owner.observe_session_work(observation);
         }
     }
-    fn read_metrics(&self) -> Option<ReadWorkMetrics> {
+    fn source_metrics(&self) -> Option<crate::SourceReadMetrics> {
         let preparation = match &self.preparation {
             Some(preparation) => preparation.clone(),
-            None => self.owner.as_ref()?.accounting()?,
+            None => self.owner.as_ref()?.accounting().and_then(self.admit_phase)?,
         };
-        let mut metrics =
-            if self.preparation.is_some() { self.owner.as_ref()?.read_metrics()? } else { empty_metrics() };
-        let native = metrics.native_session_work.get_or_insert_with(|| {
-            Box::new(culprit_core::telemetry::NativeSessionReadWork::mssql(MssqlSessionReadWork {
-                qualification_work: None,
-                settlement: NativeReadSettlement::Pending,
-                issue: Some(NativeReadWorkIssue::MissingSession),
-                interval: None,
-            }))
+        let mut metrics = if self.preparation.is_some() {
+            self.owner.as_ref()?.source_metrics()?
+        } else {
+            crate::SourceReadMetrics::unqualified(empty_client_metrics(), None)
+        };
+        let work = metrics.session.get_or_insert_with(|| MssqlSessionReadWork {
+            qualification_work: None,
+            settlement: NativeReadSettlement::Pending,
+            issue: Some(NativeReadWorkIssue::MissingSession),
+            interval: None,
         });
-        let culprit_core::telemetry::NativeSessionReadWork::Engine(culprit_core::facts::EngineFact::Mssql(
-            culprit_core::facts::MssqlFact::MssqlSessionReadWork(work),
-        )) = native.as_mut()
-        else {
-            return None;
-        };
         if self.shutdown == Some(SourceShutdown::Unconfirmed) {
             work.settlement = NativeReadSettlement::Unconfirmed;
         }
-        work.qualification_work = Some(Box::new(MssqlQualificationReadWork {
+        work.qualification_work = Some(Box::new(Qualification {
             aggregate_budget: self.admission.budget.clone(),
             preparation,
-            observer: self.observer.accounting()?,
+            observer: self.observer.accounting().and_then(self.admit_phase)?,
         }));
         Some(metrics)
     }

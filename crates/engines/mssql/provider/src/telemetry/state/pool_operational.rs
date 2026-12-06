@@ -146,9 +146,7 @@ async fn read_family(
         }
         point::Family::MemoryClerks
         | point::Family::Schedulers
-        | point::Family::Operation(crate::operations::native::Kind::Temp) => {
-            family.read(reader, limit, None, None).await
-        }
+        | point::Family::Operation(crate::operations::native::Kind::Temp) => family.read(reader, limit, None).await,
         _ => Err(invalid_data()),
     }
 }

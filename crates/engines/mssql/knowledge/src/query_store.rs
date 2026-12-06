@@ -15,6 +15,7 @@ pub mod periods;
 pub mod population;
 pub mod replicas;
 pub mod runtime_fields;
+pub mod snapshot;
 pub mod sql;
 pub mod timeline;
 pub mod variants;
