@@ -1,34 +1,248 @@
-//! Rules over every check's findings: the pipeline's refine stage (see [`crate::pipeline`]). Each rule fixes, once for
-//! every check and engine, what no single check can see on its own: two checks describing one cause, or a finding that
-//! rests on statements whose cost is behind them. A new rule declares its decision in the appropriate submodule and
-//! adds a line in [`rules`].
+//! Core adapter binding `SnapshotDraft` and native proofs to `culprit_checks::refine`.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use crate::{Finding, QueryStat, SnapshotDraft as Snapshot};
-use culprit_model::finding::{FindingCause, FindingRole, SubjectKind, WorkloadDependency};
-use culprit_model::{Severity, format, key, t};
+use crate::{CleanupHolder, Finding, FindingFacts, QueryStat, SnapshotDraft as Snapshot};
+#[cfg(test)]
+use culprit_checks::refine::longest_return;
+use culprit_checks::refine::{
+    BUILTIN_POLICIES, PortableFacts, RefinableFinding, RefineContext, RefineHost, RefinePlanVariant, RefinePolicy,
+    RefineQueryCosts, RefineSnapshot, RefineTable, RefinementInputs, RetentionSlotProof,
+};
+#[cfg(test)]
+use culprit_model::finding::{FindingCause, SubjectKind};
+use culprit_model::resources::CleanupHorizon;
 
 use crate::analysis::pipeline::Refine;
 use crate::analysis::{signals, support};
 
+#[cfg(test)]
+use culprit_model::Severity;
+#[cfg(test)]
+use std::collections::BTreeMap;
+
+#[cfg(test)]
 mod coverage;
+#[cfg(test)]
 mod indexes;
+#[cfg(test)]
 mod lifecycle;
+#[cfg(test)]
 mod maintenance;
-mod merge;
+#[cfg(test)]
 mod presentation;
+#[cfg(test)]
 mod queries;
 #[cfg(test)]
 mod review_tests;
-mod writes;
+
+// bridge(core-cut): removed by the Core re-export sweep
+pub(crate) use culprit_check_kit::evidence::ran_once;
+pub(crate) use culprit_checks::refine::{
+    creates_something_for, last_ran_by_first_scan, missing_index_serves_scan, without_database,
+};
+
 #[cfg(test)]
 use coverage::explained_heavy_query;
 #[cfg(test)]
 use lifecycle::stopped_running;
 #[cfg(test)]
 use presentation::caveats_repeat_nothing;
+
+impl PortableFacts for FindingFacts {
+    fn portable(&self) -> &culprit_model::finding::FindingFacts {
+        &self.base
+    }
+
+    fn portable_mut(&mut self) -> &mut culprit_model::finding::FindingFacts {
+        &mut self.base
+    }
+}
+
+impl RefinableFinding for Finding {
+    type Facts = FindingFacts;
+
+    fn finding(&self) -> &culprit_model::finding::Finding<Self::Facts> {
+        &self.base
+    }
+
+    fn finding_mut(&mut self) -> &mut culprit_model::finding::Finding<Self::Facts> {
+        &mut self.base
+    }
+}
+
+impl RefineQueryCosts for crate::signals::QueryCosts {
+    fn log_bytes(&self) -> Option<f64> {
+        self.log_bytes
+    }
+}
+
+impl RefinePlanVariant for crate::PlanVariant {
+    fn logical_reads(&self) -> Option<f64> {
+        self.logical_reads
+    }
+}
+
+impl RefineTable for crate::TableStat {
+    fn schema(&self) -> &str {
+        &self.schema
+    }
+
+    fn name(&self) -> &str {
+        &self.name
+    }
+
+    fn rows(&self) -> Option<f64> {
+        self.rows
+    }
+
+    fn dead_rows(&self) -> Option<f64> {
+        self.dead_rows
+    }
+
+    fn updates(&self) -> Option<f64> {
+        self.updates
+    }
+
+    fn hot_updates(&self) -> Option<f64> {
+        self.storage.as_ref().and_then(|storage| storage.hot_updates)
+    }
+}
+
+pub(super) type CoreRefineSnapshot<'a> = RefineSnapshot<
+    'a,
+    crate::Plan,
+    crate::signals::QueryCosts,
+    crate::PlanVariant,
+    crate::WaitStat,
+    crate::StatementTemporaryWork,
+    crate::TableStat,
+>;
+
+fn portable_sizes_before(snapshot: &Snapshot) -> Option<culprit_model::resources::SizeBaseline> {
+    snapshot.sizes_before.as_ref().map(|baseline| culprit_model::resources::SizeBaseline {
+        taken_at: baseline.taken_at.clone(),
+        tables: baseline.tables.clone(),
+        reference: baseline.reference.clone(),
+    })
+}
+
+pub(super) fn core_snapshot<'a>(
+    snapshot: &'a Snapshot,
+    sizes_before: Option<&'a culprit_model::resources::SizeBaseline>,
+) -> CoreRefineSnapshot<'a> {
+    RefineSnapshot {
+        server: &snapshot.server,
+        tables: &snapshot.tables,
+        columns: &snapshot.columns,
+        sizes_before,
+        taken_at: snapshot.taken_at.as_str(),
+        workload: snapshot.workload.as_ref(),
+        workload_absence_problem: snapshot.workload_absence_problem().is_some(),
+    }
+}
+
+pub(super) fn retention_slot_proofs(snapshot: &Snapshot) -> Vec<RetentionSlotProof> {
+    let Some(retention) = snapshot.pressure.as_ref().and_then(|p| p.native.retention.as_ref()).filter(|r| r.is_valid())
+    else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for horizon in [CleanupHorizon::Data, CleanupHorizon::Catalog, CleanupHorizon::SharedCatalog] {
+        if !retention.is_horizon_complete(horizon) || retention.oldest_observed(horizon).len() != 1 {
+            continue;
+        }
+        let mut seen_keys = BTreeSet::new();
+        for holder in &retention.holders {
+            if holder.holder != CleanupHolder::ReplicationSlot {
+                continue;
+            }
+            let Ok(key) = holder.key() else { continue };
+            if !seen_keys.insert(key.clone()) {
+                continue;
+            }
+            let Some(age) = holder.transactions_behind(horizon).filter(|age| *age > 0) else {
+                continue;
+            };
+            out.push(RetentionSlotProof { key, horizon, name: holder.name.clone(), transactions: age as f64 });
+        }
+    }
+    out
+}
+
+pub(super) fn core_inputs(snapshot: &Snapshot) -> RefinementInputs {
+    RefinementInputs {
+        retention_slots: retention_slot_proofs(snapshot),
+        cold_updates: RefinementInputs::cold_updates_from_tables(&snapshot.tables),
+        matched_tuning_population: crate::analysis::tuning::plan_workload(snapshot).is_some(),
+    }
+}
+
+pub(super) fn with_context<R>(
+    snapshot: &Snapshot,
+    profile: &'static crate::Profile,
+    engine: Option<crate::EngineAccess>,
+    plans: Option<crate::CheckPlans<'_>>,
+    f: impl FnOnce(
+        &RefineContext<
+            '_,
+            Finding,
+            crate::Plan,
+            crate::signals::QueryCosts,
+            crate::PlanVariant,
+            crate::WaitStat,
+            crate::StatementTemporaryWork,
+            crate::TableStat,
+        >,
+    ) -> R,
+) -> R {
+    let inputs = core_inputs(snapshot);
+    let sizes_before = portable_sizes_before(snapshot);
+    let rebuild = |remaining_ids: &[String], finding_id: &culprit_model::FindingId| -> Option<Finding> {
+        let w = snapshot.workload.as_ref()?;
+        let remaining = remaining_ids.iter().filter_map(|id| w.query(id));
+        crate::analysis::queries::plan_insights_for_queries(snapshot, remaining, engine, plans)
+            .into_iter()
+            .find(|g| &g.id == finding_id)
+    };
+    let title_with_cost = |query_id: &str, share: f64, cost: &str| -> Option<String> {
+        let q = snapshot.workload.as_ref()?.query(query_id)?;
+        crate::analysis::queries::title_with_cost(snapshot, q, share, cost, engine, plans)
+    };
+    let cx = RefineContext {
+        snapshot: core_snapshot(snapshot, sizes_before.as_ref()),
+        profile,
+        plans,
+        inputs: &inputs,
+        host: RefineHost {
+            dead_explains_bloat: signals::DEAD_EXPLAINS_BLOAT,
+            is_monitoring_text: support::is_monitoring_text,
+            statement_handle: support::statement_handle_of,
+            rebuild_plan_insights: Some(&rebuild),
+            title_with_cost: Some(&title_with_cost),
+        },
+    };
+    f(&cx)
+}
+
+pub(super) struct PolicyRule(pub(super) RefinePolicy);
+
+impl Refine for PolicyRule {
+    fn name(&self) -> &str {
+        self.0.label()
+    }
+
+    fn refine_traced_in(
+        &self,
+        s: &Snapshot,
+        findings: &mut Vec<Finding>,
+        engine: crate::EngineAccess,
+        engines: crate::CheckEngines<'_>,
+    ) -> Vec<crate::RefinementDecision> {
+        with_context(s, engine.profile(), Some(engine), Some(engines.plans()), |cx| self.0.apply(cx, findings))
+    }
+}
 
 #[cfg(test)]
 trait RefineFixture: Refine {
@@ -57,252 +271,83 @@ impl<T: Refine + ?Sized> RefineFixture for T {}
 
 /// The built-in rules, in the order they run.
 pub(crate) fn rules() -> Vec<Arc<dyn Refine>> {
-    vec![
-        // One cause, one finding.
-        Arc::new(indexes::Rule(indexes::Policy::MissingScan)),
-        Arc::new(indexes::Rule(indexes::Policy::PlanRequest)),
-        Arc::new(coverage::Rule(coverage::Policy::Rewrite)),
-        Arc::new(coverage::Rule(coverage::Policy::SpillSort)),
-        Arc::new(coverage::Rule(coverage::Policy::ForeignKey)),
-        Arc::new(indexes::Rule(indexes::Policy::AutomaticForeignKey)),
-        Arc::new(indexes::Rule(indexes::Policy::Histogram)),
-        Arc::new(coverage::Rule(coverage::Policy::Regression)),
-        Arc::new(queries::Rule(queries::Policy::PlanStory)),
-        Arc::new(queries::Rule(queries::Policy::ScanRegression)),
-        Arc::new(writes::Rule(writes::Policy::DeadRows)),
-        Arc::new(writes::Rule(writes::Policy::ColdUpdates)),
-        Arc::new(writes::Rule(writes::Policy::LargeValues)),
-        Arc::new(maintenance::Rule(maintenance::Policy::Compiles)),
-        Arc::new(maintenance::Rule(maintenance::Policy::Statistics)),
-        Arc::new(maintenance::Rule(maintenance::Policy::Slot)),
-        Arc::new(coverage::Rule(coverage::Policy::Heavy)),
-        // Statements whose cost is behind them.
-        Arc::new(lifecycle::Rule(lifecycle::Policy::Stopped)),
-        Arc::new(lifecycle::Rule(lifecycle::Policy::Creation)),
-        Arc::new(lifecycle::Rule(lifecycle::Policy::Once)),
-        Arc::new(lifecycle::Rule(lifecycle::Policy::Gone)),
-        Arc::new(lifecycle::Rule(lifecycle::Policy::Verification)),
-        Arc::new(lifecycle::Rule(lifecycle::Policy::IndexWork)),
-        Arc::new(presentation::Rule(presentation::Policy::AbsoluteCost)),
-        // Wording.
-        Arc::new(presentation::Rule(presentation::Policy::Names)),
-        Arc::new(presentation::Rule(presentation::Policy::Caveats)),
-    ]
+    BUILTIN_POLICIES.iter().map(|&policy| Arc::new(PolicyRule(policy)) as Arc<dyn Refine>).collect()
 }
 
-/// Findings that do not explain elapsed time: observed runtime differences measure statement populations without
-/// establishing their cause, and native spill warnings establish resource work without measuring its delay. An
-/// optimizer guess, estimated index benefit or forced-plan inventory also cannot explain a heavy query away.
-/// Native plan recommendations retain their independently evidenced regression or forced-plan scan.
-fn does_not_explain_elapsed_time(matched_tuning_population: bool, f: &Finding) -> bool {
-    f.facts.runtime_variation.is_some()
-        || f.facts.cause == Some(FindingCause::Spill)
-        || matches!(f.facts.refine_role, Some(crate::FindingRole::MissingHistogram | crate::FindingRole::StaleStats))
-        || (f.facts.refine_role == Some(crate::FindingRole::TuningAdvice)
-            && (!matched_tuning_population
-                || (f.facts.recommended_plan.is_none() && f.facts.cause != Some(FindingCause::ForcedPlanScan))))
-}
-
-/// SQL Server writes names in plans and DMVs with the database in front (`[shop_db].[dbo].[orders].[email]`). In
-/// sentences that's noise, and in a shared report it names the database: prose keeps `[dbo].[orders].[email]`. Fix
-/// scripts are left as they are.
-pub(crate) fn without_database(text: &str, database: &str) -> String {
-    if database.is_empty() {
-        return text.to_string();
-    }
-    let prefix = format!("[{}].[", database.replace(']', "]]"));
-    text.replace(&prefix, "[")
-}
-
-fn table_leaf(name: &str) -> String {
-    name.rsplit('.').next().unwrap_or(name).trim_matches(['[', ']', '"', '`']).to_ascii_lowercase()
-}
-
-/// A query that stopped running long before the window ended was most likely changed or fixed by a deploy. Its history still
-/// dominates a multi-day window, so without this the top of the list would be yesterday's problem. "Long" is relative to how
-/// often the query ran ([`query_quiet`]: silence of 20 typical intervals, so a daily job is not mistaken for a fixed one),
-/// and "stopped" is said only once that silence meets the shared [silence threshold](culprit_check_kit::evidence::silent_long_enough): a request every two hours, or a batch that
-/// ran an hour ago, comes back. Returns how long it has been quiet (seconds) and when it last ran.
 pub(crate) fn query_stopped(snapshot: &Snapshot, q: &QueryStat) -> Option<(f64, String)> {
-    let workload = snapshot.workload.as_ref()?;
-    culprit_check_kit::evidence::query_stopped(workload, q, snapshot.workload_absence_problem().is_none())
-        .map(|(silence, last)| (silence, last.to_owned()))
+    culprit_checks::refine::query_stopped(snapshot.workload.as_ref(), snapshot.workload_absence_problem().is_some(), q)
 }
 
-/// Whether a finding on `queries` is told in the past: every one stopped running ([`query_stopped`]), the test
-/// [`stopped_running`] marks the finding inactive by. Checks pick their title's verb by it ("spent", "was read").
 pub(crate) fn all_stopped(snapshot: &Snapshot, queries: &[&QueryStat]) -> bool {
-    !queries.is_empty() && queries.iter().all(|q| query_stopped(snapshot, q).is_some())
+    culprit_checks::refine::all_stopped(
+        snapshot.workload.as_ref(),
+        snapshot.workload_absence_problem().is_some(),
+        queries,
+    )
 }
 
-/// Silence of 20 typical intervals (at least an hour) before the window ends, out of the query's own rhythm (a burst
-/// that began inside the window, a gap it already came back from); how long ([`query_stopped`]) decides what it means.
-/// Below the shared [silence threshold](culprit_check_kit::evidence::silent_long_enough), a finding stays active and says how long it has been quiet ([`stopped_running`]).
+#[cfg(test)]
 fn query_quiet(snapshot: &Snapshot, q: &QueryStat) -> Option<(f64, String)> {
-    const QUIET_INTERVALS: f64 = 20.0;
-    const MIN_QUIET_SECONDS: f64 = 3600.0;
-    // A day and a bit: long enough that a nightly job would have come back.
-    const DAILY_SECONDS: f64 = 26.0 * 3600.0;
-    // One run has no rhythm to stop: that's `ran_once`, not a deploy. The slow query log keeps only slow runs: one
-    // not logged since may still run, faster than long_query_time.
-    if ran_once(q) || crate::analysis::queries::slow_log_only(snapshot) || snapshot.workload_absence_problem().is_some()
-    {
-        return None;
-    }
-    let workload = snapshot.workload.as_ref()?;
-    let end = workload.window_end.as_deref().and_then(support::parse_epoch_seconds)?;
-    let span = workload.measurement_hours()? * 3600.0;
-    let window_start = end - span;
-    let last_text = q.last_seen.clone()?;
-    let last = support::parse_epoch_seconds(&last_text)?;
-    let first = q.first_seen.as_deref().and_then(support::parse_epoch_seconds).unwrap_or(window_start);
-    let interval = (last - first).max(1.0) / q.executions.max(1.0);
-    let silence = end - last;
-    if silence < (interval * QUIET_INTERVALS).max(MIN_QUIET_SECONDS) {
-        return None;
-    }
-    // Runs that came in one burst inside the window (a nightly job, a batch: they began after it started and covered
-    // a small part of it) have no rhythm the window shows: quiet since is how such a job looks, until a day has passed
-    // without it coming back. A query running from the window's start (within a bucket of it) ran before it too.
-    let bucket = workload
-        .timeline
-        .as_ref()
-        .and_then(|t| {
-            Some(support::parse_epoch_seconds(t.starts.get(1)?)? - support::parse_epoch_seconds(t.starts.first()?)?)
-        })
-        .unwrap_or(900.0);
-    let began_inside = first - window_start > bucket.max(900.0);
-    if began_inside && (last - first) < span * 0.5 && silence < DAILY_SECONDS {
-        return None;
-    }
-    // A query that runs in bursts (an eval run, a batch) is quiet between them: being silent no longer than a gap it
-    // already came back from is its rhythm, not a deploy.
-    if let Some(gap) = longest_return(q, workload)
-        && silence <= gap
-    {
-        return None;
-    }
-    Some((silence, last_text))
+    culprit_checks::refine::query_quiet(snapshot.workload.as_ref(), snapshot.workload_absence_problem().is_some(), q)
 }
 
-/// Once `q` stopped (see `query_stopped`), the statement that may have replaced it: one still running that writes the
-/// same table the same way (an insert into it, for an insert), and wasn't already running before `q` began; the one
-/// that runs most. Only for writes: many statements read a table, and none of them says it took a read's place.
 pub(crate) fn query_successor_in<'a>(
     snapshot: &'a Snapshot,
     q: &QueryStat,
     profile: &crate::Profile,
     plans: Option<crate::CheckPlans<'_>>,
 ) -> Option<&'a QueryStat> {
-    let grammar = profile.grammar();
-    let plan = support::check_query_plan(q, plans).map(|p| p.wire());
-    let table = support::write_targets_with(q, plan, || grammar)
-        .into_iter()
-        .find_map(|o| snapshot.tables.iter().find(|t| support::names_table(&o, &t.schema, &t.name)))?;
-    let verb = support::first_verb(support::main_statement(&q.text)).map(|(_, v)| v)?;
-    support::app_queries_with_profile(snapshot, profile)
-        .filter(|o| o.id != q.id && o.executions > 0.0 && !query_is_history(snapshot, o))
-        .filter(|o| support::first_verb(support::main_statement(&o.text)).is_some_and(|(_, v)| v == verb))
-        .filter(|o| support::writes_table_in(o, plans, grammar, &table.schema, &table.name))
-        // One that was already running before this one began didn't replace it.
-        .filter(|o| match (o.first_seen.as_deref(), q.first_seen.as_deref()) {
-            (Some(theirs), Some(ours)) => {
-                support::parse_epoch_seconds(theirs).zip(support::parse_epoch_seconds(ours)).is_none_or(|(a, b)| a >= b)
-            }
-            _ => true,
-        })
-        .max_by(|a, b| a.executions.total_cmp(&b.executions))
+    culprit_checks::refine::query_successor_in(
+        &core_snapshot(snapshot, None),
+        q,
+        profile,
+        plans,
+        support::is_monitoring_text,
+    )
 }
 
-/// A statement seen once in the window: an export, a backfill, a migration or a query someone ran by hand looks like
-/// this. One run shows what it cost, not that it will run again, so it isn't a pattern to fix.
-pub(crate) use culprit_check_kit::evidence::ran_once;
-
-/// Whether a statement's cost is behind it: it stopped running, or it ran once. Advice (an index to add, a plan to
-/// look at) is for statements that keep running.
 pub(crate) fn query_is_history(snapshot: &Snapshot, q: &QueryStat) -> bool {
-    ran_once(q) || query_stopped(snapshot, q).is_some()
+    culprit_checks::refine::query_is_history(
+        snapshot.workload.as_ref(),
+        snapshot.workload_absence_problem().is_some(),
+        q,
+    )
 }
 
-/// The longest stretch of empty timeline buckets the query came back after, widened by the two partial buckets around
-/// it (when in them it ran isn't known). None when it never paused for a whole bucket.
-fn longest_return(q: &QueryStat, workload: &crate::Workload) -> Option<f64> {
-    let trend = q.trend.as_ref()?;
-    let timeline = workload.timeline.as_ref()?;
-    let at = |i: usize| timeline.starts.get(i).and_then(|s| support::parse_epoch_seconds(s));
-    let width = at(1)? - at(0)?;
-    let mut last_active = None;
-    let mut longest_empty = 0;
-    for (i, sample) in trend.executions.iter().enumerate() {
-        match sample {
-            Some(runs) if *runs > 0.0 => {
-                if let Some(last) = last_active {
-                    longest_empty = longest_empty.max(i - last - 1);
-                }
-                last_active = Some(i);
-            }
-            None => last_active = None,
-            _ => {}
+#[cfg(test)]
+mod merge {
+    use super::{Finding, Snapshot, core_snapshot};
+
+    pub(super) struct Absorption(culprit_checks::refine::merge::Absorption<Finding>);
+
+    impl Absorption {
+        pub(super) fn decide(s: &Snapshot, findings: &[Finding], into: usize, from: usize) -> Self {
+            Self(culprit_checks::refine::merge::Absorption::decide(&core_snapshot(s, None), findings, into, from))
+        }
+
+        pub(super) fn apply_state(&self, findings: &mut [Finding]) {
+            self.0.apply_state(findings);
+        }
+
+        pub(super) fn render(&self, findings: &mut [Finding], note: Option<String>) {
+            self.0.render(findings, note);
+        }
+
+        pub(super) fn finish(self, findings: &mut Vec<Finding>) -> usize {
+            self.0.finish(findings)
         }
     }
-    (longest_empty > 0).then(|| (longest_empty + 2) as f64 * width)
 }
 
-/// A finding is about queries when its subject is one (lock time, tuning advice, parameter sensitivity…) or its check
-/// reads plans: what it says rests on how those statements ran.
-fn about_queries(f: &Finding) -> bool {
-    !f.queries.is_empty()
-        && match f.facts.workload_dependency {
-            Some(WorkloadDependency::CurrentStatements) => true,
-            Some(WorkloadDependency::Independent) => false,
-            None => f.subject.kind == SubjectKind::Query,
-        }
-}
+#[cfg(test)]
+mod writes {
+    use super::{PolicyRule, RefinePolicy};
+    pub(super) use culprit_checks::refine::writes::Policy;
 
-/// Whether fix SQL creates something in the database: an index or statistics (`CREATE …`, `ALTER TABLE … ADD`, an
-/// index rebuilt with more columns). An event session (`CREATE EVENT SESSION`) only watches, and a setting or a plan
-/// forced creates no object. Comments don't count.
-pub(crate) fn creates_something_for(f: &Finding) -> bool {
-    if let Some(kind) = f.facts.fix_kind {
-        return matches!(kind, crate::FixActionKind::CreateIndex | crate::FixActionKind::AlterIndex);
+    #[allow(non_snake_case)]
+    pub(super) fn Rule(policy: Policy) -> PolicyRule {
+        PolicyRule(RefinePolicy::Writes(policy))
     }
-    f.fix.as_ref().and_then(|fix| fix.sql.as_deref()).is_some_and(creates_something)
-}
-
-pub(crate) fn creates_something(sql: &str) -> bool {
-    let text: Vec<&str> = sql.lines().map(|line| line.split("--").next().unwrap_or("")).collect();
-    let words: Vec<String> = text.join(" ").split_whitespace().map(|w| w.to_ascii_lowercase()).collect();
-    words.windows(2).any(|w| match (w[0].as_str(), w[1].as_str()) {
-        ("create", next) => next != "event",
-        ("alter", "table") | ("alter", "index") => {
-            words.iter().any(|w| w == "add" || w == "rebuild" || w.starts_with("include"))
-        }
-        _ => false,
-    })
-}
-
-/// Whether a statement's last run is only the oldest of Culprit's scans that tracked it. A source that keeps no last
-/// run (pg_stat_statements) is dated by the scans: one whose count hasn't grown since the first of them last ran by
-/// then at the latest, and may have stopped long before (see `culprit_workspace::trends::last_seen_from_scans`).
-pub(crate) fn last_ran_by_first_scan(workload: &crate::Workload, last: &str) -> bool {
-    let first = workload.timeline.as_ref().and_then(|t| t.starts.first()).and_then(|s| support::parse_epoch_seconds(s));
-    !workload.is_windowed()
-        && first.zip(support::parse_epoch_seconds(last)).is_some_and(|(first, last)| (first - last).abs() < 1.0)
-}
-
-// ── indexes ──
-
-/// Whether the index a missing-index request creates (`missing_keys`, in its DDL's order) serves the scan a plan shows
-/// filtering on `scan_keys`: the index leads with a column the scan filters on, so the scan's rows can be sought by it.
-/// An index that holds the scan's column only further along (`(customer_id, status)` for a scan on `status`) could at
-/// best be scanned, so that scan keeps its own finding and its own index.
-pub(crate) fn missing_index_serves_scan(missing_keys: &[String], scan_keys: &[String]) -> bool {
-    missing_keys.first().is_some_and(|lead| scan_keys.iter().any(|k| k.eq_ignore_ascii_case(lead)))
-}
-
-/// A finding's affected table, even when its displayed subject is a particular index.
-fn finding_table(f: &Finding) -> String {
-    f.facts.table.as_deref().unwrap_or(&f.subject.name).to_ascii_lowercase()
 }
 
 #[cfg(test)]
@@ -312,28 +357,6 @@ fn absorb(snapshot: &Snapshot, findings: &mut Vec<Finding>, into: usize, from: u
     decision.render(findings, note);
     decision.finish(findings);
 }
-
-/// A finding's share of database time when it is the share of the statements it lists, as the check gave it (its
-/// statements' own `query_impact`): `None` for a share of something else (a scan's part of a plan, a capped or
-/// recomputed figure) or a finding without one.
-fn share_of_listed(snapshot: &Snapshot, f: &Finding) -> Option<f64> {
-    let workload = snapshot.workload.as_ref()?;
-    let share = f.impact.db_time_share?;
-    let listed: Vec<&QueryStat> = f.queries.iter().map(|r| workload.query(&r.id)).collect::<Option<Vec<_>>>()?;
-    let theirs = support::query_impact(snapshot, &listed)?.share;
-    ((theirs - share).abs() <= 0.0005).then_some(share)
-}
-
-/// The position of the finding that establishes `cause` on `table` (`schema.table`, lowercased).
-fn position_on(findings: &[Finding], cause: FindingCause, table: &str) -> Option<usize> {
-    findings.iter().position(|f| f.facts.cause == Some(cause) && finding_table(f) == table)
-}
-
-fn leaf(table: &str) -> &str {
-    table.rsplit('.').next().unwrap_or(table)
-}
-
-// ── pressure, config, maintenance ──────────────────────────────────────────────────────────────────
 
 #[cfg(test)]
 mod tests {

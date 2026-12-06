@@ -33,14 +33,15 @@ pub(crate) use crate::analysis::checks::postgres::parallel_worker_shortfall::Par
 pub(crate) use chatty_query::ChattyQueryCheck;
 #[cfg(test)]
 pub(crate) use heavy_query::heavy_query;
+#[cfg(test)]
+pub(crate) use heavy_query::slow_log_only;
 pub(crate) use heavy_query::{
-    HeavyQueryCheck, IdleKind, StatementKind, idle_kind_in, kind_of_with_plan, late_filter_rewrite_in, slow_log_only,
-    title_with_cost,
+    HeavyQueryCheck, IdleKind, StatementKind, idle_kind_in, kind_of_with_plan, late_filter_rewrite_in, title_with_cost,
 };
 pub(crate) use parameter_sensitive::ParameterSensitiveCheck;
 pub(crate) use plan_insights::{MIN_SHARE, PlanInsightsCheck, automatic_index_finding_id, plan_insights_for_queries};
 pub(crate) use plan_warnings::PlanWarningsCheck;
-pub(crate) use regression::{RegressionCheck, regression_timeline_in, short_when};
+pub(crate) use regression::RegressionCheck;
 pub(crate) use temp_spill::TempSpillCheck;
 pub(crate) use unstable_query::UnstableQueryCheck;
 
@@ -139,6 +140,7 @@ pub(crate) use culprit_checks::heavy_query::squeeze;
 
 /// What a workload's times add up to, in sentences: "database time", or "logged slow-run time" when the slow query log
 /// keeps only runs over long_query_time.
+#[cfg(test)]
 pub(crate) fn time_noun(snapshot: &Snapshot) -> String {
     t!("queries.time_noun", of = if slow_log_only(snapshot) { "slow_log" } else { "database" })
 }

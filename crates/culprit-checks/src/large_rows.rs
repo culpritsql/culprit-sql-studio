@@ -7,6 +7,7 @@ use culprit_check_kit::{
     table_advice::{NativeTableAdvice, TableAdvice},
     workload_finding::{number, query_impact, runs_of_all, share_words},
 };
+use culprit_model::waits::WaitStat;
 use culprit_model::{
     CheckId, EngineOwners, EngineRefusal, Fix, Profile, Result, ServerInfo, Severity, Unit, UtcInstant,
     catalog::{ColumnInfo, TableStat},
@@ -17,7 +18,7 @@ use culprit_model::{
     format, key,
     resources::SizeBaseline,
     t,
-    workload::{QueryStat, Workload},
+    workload::{PlanVariant, QueryCosts, QueryStat, StatementTemporaryWork, Workload},
 };
 use std::collections::BTreeMap;
 
@@ -32,18 +33,32 @@ pub struct StatementLink {
 }
 
 #[derive(Clone, Copy)]
-pub struct StatementUse<'s> {
-    pub query: &'s QueryStat,
+pub struct StatementUse<
+    's,
+    P = culprit_model::plan::PortablePlan,
+    C = QueryCosts,
+    V = PlanVariant,
+    W = WaitStat,
+    T = StatementTemporaryWork,
+> {
+    pub query: &'s QueryStat<P, C, V, W, T>,
     pub writes: bool,
 }
 
-pub struct TableContext<'s> {
+pub struct TableContext<
+    's,
+    P = culprit_model::plan::PortablePlan,
+    C = QueryCosts,
+    V = PlanVariant,
+    W = WaitStat,
+    T = StatementTemporaryWork,
+> {
     pub profile: &'static Profile,
     pub server: &'s ServerInfo,
     pub columns: &'s [ColumnInfo],
     pub earlier: Option<&'s SizeBaseline>,
     pub taken_at: &'s str,
-    pub workload: Option<&'s Workload>,
+    pub workload: Option<&'s Workload<P, C, V, W, T>>,
 }
 
 pub struct LargeRowsDiagnosis {
@@ -189,7 +204,11 @@ fn linked_statements<'s>(
     Ok(found)
 }
 
-fn runs_at_least(context: &TableContext<'_>, statements: &[StatementUse<'_>], per_day: f64) -> bool {
+fn runs_at_least<P, C, V, W, T>(
+    context: &TableContext<'_, P, C, V, W, T>,
+    statements: &[StatementUse<'_, P, C, V, W, T>],
+    per_day: f64,
+) -> bool {
     let Some(w) = context.workload else {
         return false;
     };
@@ -207,7 +226,7 @@ fn runs_at_least(context: &TableContext<'_>, statements: &[StatementUse<'_>], pe
         || (w.measurement_hours().is_some_and(|hours| hours > 0.0 && hours <= 24.0) && runs >= per_day)
 }
 
-fn metrics(case: &LargeTable<'_>) -> Vec<MetricEvidence> {
+fn metrics<P, C, V, W, T>(case: &LargeTable<'_, P, C, V, W, T>) -> Vec<MetricEvidence> {
     let mut metrics = vec![
         number(key!("check.large_rows.metric.table_data"), case.size, Unit::Bytes),
         number(key!("common.metric.rows"), case.rows, Unit::Rows),
@@ -265,11 +284,11 @@ fn decision(case: LargeTable<'_>) -> Decision<Case<'_>> {
 }
 
 /// Restate the same evidence with the qualified list retained after refinement.
-pub fn restate<'s>(
-    context: &TableContext<'s>,
+pub fn restate<'s, P, C, V, W, T>(
+    context: &TableContext<'s, P, C, V, W, T>,
     table: &'s TableStat,
     facts: FindingLargeRows,
-    statements: Vec<StatementUse<'s>>,
+    statements: Vec<StatementUse<'s, P, C, V, W, T>>,
 ) -> String {
     words(&large_table(context, table, facts, statements)).summary
 }
@@ -327,7 +346,10 @@ struct StatementsBelow {
 }
 
 /// [`StatementsBelow`] for `statements`, `None` without one. Refine says it again once a writer joins them.
-fn statements_below(workload: Option<&Workload>, statements: &[StatementUse<'_>]) -> Option<StatementsBelow> {
+fn statements_below<P, C, V, W, T>(
+    workload: Option<&Workload<P, C, V, W, T>>,
+    statements: &[StatementUse<'_, P, C, V, W, T>],
+) -> Option<StatementsBelow> {
     if statements.is_empty() {
         return None;
     }
@@ -351,7 +373,14 @@ fn statements_below(workload: Option<&Workload>, statements: &[StatementUse<'_>]
 }
 
 /// A table whose rows average many kilobytes, most of it in large values.
-pub struct LargeTable<'s> {
+pub struct LargeTable<
+    's,
+    P = culprit_model::plan::PortablePlan,
+    C = QueryCosts,
+    V = PlanVariant,
+    W = WaitStat,
+    T = StatementTemporaryWork,
+> {
     profile: &'static Profile,
     table: &'s TableStat,
     rows: f64,
@@ -361,8 +390,8 @@ pub struct LargeTable<'s> {
     columns: Vec<String>,
     /// The share of its row versions that are dead, when a fifth or more.
     dead: Option<f64>,
-    statements: Vec<StatementUse<'s>>,
-    workload: Option<&'s Workload>,
+    statements: Vec<StatementUse<'s, P, C, V, W, T>>,
+    workload: Option<&'s Workload<P, C, V, W, T>>,
     engine_name: String,
     /// Whole-row statements a day, where every one's runs came a day at a time.
     runs_a_day: Option<f64>,
@@ -378,12 +407,12 @@ pub struct Growth {
 }
 
 /// What a table of large rows establishes, with the statements listed as whole-row readers.
-fn large_table<'s>(
-    admission: &TableContext<'s>,
+fn large_table<'s, P, C, V, W, T>(
+    admission: &TableContext<'s, P, C, V, W, T>,
     t: &'s TableStat,
     facts: FindingLargeRows,
-    statements: Vec<StatementUse<'s>>,
-) -> LargeTable<'s> {
+    statements: Vec<StatementUse<'s, P, C, V, W, T>>,
+) -> LargeTable<'s, P, C, V, W, T> {
     // The columns that can hold them, from the catalog: nothing is sampled. Which of them hold the bytes isn't known
     // without reading the data: these are the columns that can.
     let FindingLargeRows { rows, size, large } = facts;
@@ -442,7 +471,7 @@ fn large_table<'s>(
     }
 }
 
-fn words(large: &LargeTable<'_>) -> Words {
+fn words<P, C, V, W, T>(large: &LargeTable<'_, P, C, V, W, T>) -> Words {
     let (t, rows, size, large_bytes) = (large.table, large.rows, large.size, large.large);
     let average = size / rows;
     let share = large_bytes / size;

@@ -249,6 +249,7 @@ pub(crate) fn late_filter_rewrite_in(
     portable::late_filter_rewrite(&catalog, q.rows_handled_per_execution(), input.portable(), kind)
 }
 
+#[cfg(test)]
 pub(crate) fn slow_log_only(snapshot: &Snapshot) -> bool {
     snapshot.workload.as_ref().is_some_and(|w| w.kind() == Some(crate::WorkloadKind::SlowLog))
 }

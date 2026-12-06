@@ -1,18 +1,15 @@
 //! Bind the portable timeline-regression diagnosis to Core's registered check slot.
 
 use crate::analysis::evidence::{QueryMeasure, Requirement as Evidence};
-use crate::analysis::queries::time_noun;
-use crate::analysis::support::{app_queries_in, query_handle_of};
-use crate::{Finding, PlanVariant, SnapshotDraft as Snapshot};
+use crate::analysis::support::query_handle_of;
+use crate::{Finding, PlanVariant};
 use culprit_check_kit::Scan;
-use culprit_checks::regression::{self as portable, PlanVariantTiming, RegressionDiagnosis};
+use culprit_checks::regression::{PlanVariantTiming, RegressionDiagnosis};
 use culprit_model::finding::{Category, CheckInfo};
 use culprit_model::{Result, t};
 
-// bridge(core-cut): removed by the Core re-export sweep
-pub(crate) use culprit_checks::regression::short_when;
 #[cfg(test)]
-pub(crate) use culprit_checks::regression::when_phrase;
+pub(crate) use culprit_checks::regression::{short_when, when_phrase};
 
 impl PlanVariantTiming for PlanVariant {
     fn executions(&self) -> f64 {
@@ -60,16 +57,4 @@ pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>, base: &crate::SnapshotBa
 fn run(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> Result<Vec<Finding>> {
     let diagnosis = bind(source, scan.base());
     culprit_check_kit::run_diagnosis(&diagnosis, scan).map(|findings| findings.into_iter().map(Finding::from).collect())
-}
-
-/// The step in `query`'s runs as a finding that takes its regression in says it, where this scan shows one.
-pub(crate) fn regression_timeline_in(snapshot: &Snapshot, query: &str, access: crate::EngineAccess) -> Option<String> {
-    let workload = snapshot.workload.as_ref()?;
-    portable::regression_timeline_with(
-        workload,
-        snapshot.server.started_at.as_deref(),
-        query,
-        app_queries_in(snapshot, access),
-        time_noun(snapshot),
-    )
 }
