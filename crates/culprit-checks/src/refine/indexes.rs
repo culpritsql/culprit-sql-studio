@@ -7,6 +7,7 @@ use culprit_model::refinement::{RefinementDecision, RefinementOutcome};
 use culprit_model::{format, t};
 
 use crate::indexes::filtered_scan::relation_target_in;
+use crate::sql_lint::unquote_ident_for_grammar;
 
 use super::{
     RefinableFinding, RefineContext, RefinePlan, RefineTable, admitted_query_plan, lifecycle, merge,
@@ -52,8 +53,8 @@ pub struct Decision<F> {
     pub action: Action<F>,
 }
 
-fn normal(name: &str) -> String {
-    name.replace(['[', ']', '"', '`'], "").to_ascii_lowercase()
+fn normal(name: &str, grammar: &culprit_model::dialect::GrammarProfile) -> String {
+    unquote_ident_for_grammar(name, grammar).to_ascii_lowercase()
 }
 
 pub fn same_table<Tb: RefineTable>(tables: &[Tb], a: &str, b: &str) -> bool {
@@ -109,7 +110,7 @@ pub fn decide<F: RefinableFinding, P: RefinePlan, C, V, W, T, Tb: RefineTable>(
                                 },
                             )
                         })?;
-                        hint.equality.iter().chain(&hint.inequality).next().map(|k| normal(k.as_str()))
+                        hint.equality.iter().chain(&hint.inequality).next().map(|k| normal(k.as_str(), grammar))
                     })
                     .collect();
                 leads
@@ -118,9 +119,9 @@ pub fn decide<F: RefinableFinding, P: RefinePlan, C, V, W, T, Tb: RefineTable>(
                         findings.iter().position(|g| {
                             matches!(g.facts().refine_role, Some(FindingRole::MissingIndex | FindingRole::FilteredScan))
                                 && same_table(tables, &g.finding().subject.name, &f.subject.name)
-                                && leads
-                                    .iter()
-                                    .all(|lead| g.facts().index_keys.first().is_some_and(|key| normal(key) == *lead))
+                                && leads.iter().all(|lead| {
+                                    g.facts().index_keys.first().is_some_and(|key| normal(key, grammar) == *lead)
+                                })
                         })
                     })
                     .map(|into| Action::Move { into, missing_plan_node: false })

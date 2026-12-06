@@ -9,6 +9,11 @@ pub trait NativeEngineSpec: Send + Sync {
         &culprit_checks::sql_lint::SqlLintContribution::EMPTY
     }
 
+    /// Engine-declared predicate recognizing engine-native maintenance fixes that already refresh statistics.
+    fn fix_refreshes_statistics(&self) -> Option<fn(&str, &culprit_model::dialect::GrammarProfile) -> bool> {
+        None
+    }
+
     /// Engine-declared pressure signal normalization rules.
     fn signal_rules(&self) -> &'static [culprit_model::resources::SignalRule] {
         &[]

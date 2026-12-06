@@ -291,4 +291,34 @@ mod tests {
         Rule(Policy::Creation).refine_fixture(&s, &mut findings);
         assert!(findings[0].fix.as_ref().unwrap().sql.is_some());
     }
+
+    #[test]
+    fn oversized_statements_and_fixes_fail_cautiously_without_downgrading_or_clearing() {
+        let (mut s, mut f) = scenario();
+        let pad = " ".repeat(culprit_checks::refine::MAX_REFINE_SQL_BYTES + 16);
+        let q = &mut s.workload.as_mut().unwrap().queries[0];
+        q.text = format!("UPDATE shop.gone_table SET x = 1;{pad}");
+        q.plan = None;
+        q.executions = 1.0;
+
+        let mut gone_findings = vec![f.clone()];
+        let trace = Rule(Policy::Gone).refine_fixture_traced(&s, &mut gone_findings);
+        assert!(trace.is_empty(), "oversized statement must not mark finding gone");
+        assert_eq!(gone_findings[0].severity, Severity::High);
+        assert!(gone_findings[0].fix.as_ref().unwrap().sql.is_some());
+
+        f.inactive = true;
+        f.fix.as_mut().unwrap().sql = Some(format!("CREATE INDEX ix_items_state ON shop.items (state);{pad}"));
+        let mut creation_findings = vec![f.clone()];
+        let trace = Rule(Policy::Creation).refine_fixture_traced(&s, &mut creation_findings);
+        assert!(trace.is_empty(), "oversized fix SQL must not be cleared blindly");
+        assert!(creation_findings[0].fix.as_ref().unwrap().sql.is_some());
+
+        f.inactive = false;
+        let mut work_findings = vec![f];
+        let trace = Rule(Policy::IndexWork).refine_fixture_traced(&s, &mut work_findings);
+        assert!(trace.is_empty(), "oversized fix SQL must not downgrade index work");
+        assert_eq!(work_findings[0].severity, Severity::High);
+        assert!(work_findings[0].fix.as_ref().unwrap().sql.is_some());
+    }
 }

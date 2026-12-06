@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use culprit_check_kit::statement_handle::{first_verb, names_table};
+use culprit_check_kit::statement_handle::first_verb;
 use culprit_check_kit::table_advice::dead_share;
 use culprit_model::catalog::TableStat;
 use culprit_model::dialect::GrammarProfile;
@@ -15,8 +15,9 @@ use culprit_model::{CheckPlans, Metric, Profile, Severity, Unit, format, key, t,
 use crate::large_rows::{StatementUse, TableContext, restate as restate_large_rows};
 
 use super::{
-    RefinableFinding, RefineContext, RefinePlan, RefineQueryCosts, RefineSnapshot, RefineTable, admitted_query_plan,
-    finding_table, leaf, merge, position_on, ran_once, write_targets_portable,
+    MAX_REFINE_SQL_BYTES, RefinableFinding, RefineContext, RefinePlan, RefineQueryCosts, RefineSnapshot, RefineTable,
+    admitted_query_plan, finding_table, leaf, merge, names_table_for_grammar, position_on, ran_once,
+    write_targets_portable,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -64,14 +65,20 @@ fn written_table<P: RefinePlan, C, V, W, T, Tb: RefineTable>(
     grammar: &GrammarProfile,
     plans: Option<CheckPlans<'_>>,
 ) -> Option<(&'static str, String)> {
+    if q.text.len() > MAX_REFINE_SQL_BYTES {
+        return None;
+    }
     let (_, verb) = first_verb(main_statement(&q.text))?;
     if !matches!(verb, "insert" | "update" | "merge") {
         return None;
     }
     let plan = admitted_query_plan(q, plans);
     let targets = write_targets_portable(q, plan, || grammar);
-    let tables: Vec<_> =
-        s.tables.iter().filter(|t| targets.iter().any(|target| names_table(target, t.schema(), t.name()))).collect();
+    let tables: Vec<_> = s
+        .tables
+        .iter()
+        .filter(|t| targets.iter().any(|target| names_table_for_grammar(target, t.schema(), t.name(), grammar)))
+        .collect();
     match tables.as_slice() {
         [t] => Some((verb, t.qualified().to_ascii_lowercase())),
         _ => None,
@@ -166,7 +173,7 @@ fn decide<F: RefinableFinding, P: RefinePlan, C, V, W, T, Tb: RefineTable>(
 }
 
 fn writes_rows(text: &str) -> bool {
-    first_verb(text).is_some_and(|(_, word)| word != "select")
+    text.len() <= MAX_REFINE_SQL_BYTES && first_verb(text).is_some_and(|(_, word)| word != "select")
 }
 
 pub fn apply<F: RefinableFinding, P: RefinePlan, C: RefineQueryCosts, V, W, T, Tb: RefineTable>(

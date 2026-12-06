@@ -3,15 +3,19 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use culprit_check_kit::index_findings::qualified_in;
-use culprit_model::dialect::Dialect;
-use culprit_model::finding::{CatalogObjectRef, FindingCause, FindingRole, SubjectKind};
+use culprit_model::dialect::{Dialect, GrammarProfile, MaintenanceKind};
+use culprit_model::finding::{CatalogObjectRef, FindingCause, FindingRole, FixActionKind, SubjectKind};
 use culprit_model::refinement::{RefinementDecision, RefinementOutcome};
 use culprit_model::resources::CleanupHorizon;
+use culprit_model::sql::maintenance_statement_for_grammar;
 use culprit_model::{format, key, t};
 
+use crate::sql_lint::split_statements;
 use crate::stale_statistics::CHANGES_SINCE_UPDATE;
 
-use super::{PortableFacts, RefinableFinding, RefineContext, RefinePlan, RefineTable, RetentionSlotProof};
+use super::{
+    MAX_REFINE_SQL_BYTES, PortableFacts, RefinableFinding, RefineContext, RefinePlan, RefineTable, RetentionSlotProof,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Policy {
@@ -226,8 +230,12 @@ pub fn apply<F: RefinableFinding, P: RefinePlan, C, V, W, T, Tb: RefineTable>(
                 .metrics
                 .extend(source.metrics.iter().filter(|m| m.is(key!("check.held_cleanup.metric.behind"))).cloned()),
             Evidence::Statistics { ref target, .. } => {
-                if let Some(sql) = f.fix.as_mut().and_then(|fix| fix.sql.as_mut())
-                    && !sql.contains("ANALYZE")
+                let already_refreshes = f.facts.portable().fix_kind == Some(FixActionKind::RefreshStatistics)
+                    || f.fix.as_ref().and_then(|fix| fix.sql.as_deref()).is_some_and(|sql| {
+                        fix_sql_refreshes_statistics(sql, cx.profile.grammar(), cx.host.fix_refreshes_statistics)
+                    });
+                if !already_refreshes
+                    && let Some(sql) = f.fix.as_mut().and_then(|fix| fix.sql.as_mut())
                     && let Some(refresh) = dialect.refresh_statistics(target)
                 {
                     sql.push('\n');
@@ -269,4 +277,20 @@ pub fn apply<F: RefinableFinding, P: RefinePlan, C, V, W, T, Tb: RefineTable>(
         keep
     });
     trace
+}
+
+fn fix_sql_refreshes_statistics(
+    sql: &str,
+    grammar: &GrammarProfile,
+    engine_check: Option<fn(&str, &GrammarProfile) -> bool>,
+) -> bool {
+    if sql.len() > MAX_REFINE_SQL_BYTES {
+        return true;
+    }
+    if engine_check.is_some_and(|pred| pred(sql, grammar)) {
+        return true;
+    }
+    split_statements(sql, grammar)
+        .iter()
+        .any(|stmt| matches!(maintenance_statement_for_grammar(stmt, grammar), Ok(Some(MaintenanceKind::Statistics))))
 }

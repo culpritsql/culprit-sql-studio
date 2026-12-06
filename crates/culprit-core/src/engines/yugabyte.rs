@@ -36,6 +36,10 @@ impl NativeEngineSpec for Yugabyte {
         &super::postgres::sql_lint::CONTRIBUTION
     }
 
+    fn fix_refreshes_statistics(&self) -> Option<fn(&str, &culprit_model::dialect::GrammarProfile) -> bool> {
+        Some(super::postgres::sql_lint::vacuum_refreshes_statistics)
+    }
+
     fn brief_rules(&self) -> &'static culprit_model::finding::BriefRules {
         &portable::BRIEF_RULES
     }

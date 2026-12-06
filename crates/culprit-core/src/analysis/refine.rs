@@ -221,6 +221,9 @@ pub(super) fn with_context<R>(
             statement_handle: support::statement_handle_of,
             rebuild_plan_insights: Some(&rebuild),
             title_with_cost: Some(&title_with_cost),
+            fix_refreshes_statistics: engine
+                .map(|access| crate::engines::native_spec(access.resolved()).fix_refreshes_statistics())
+                .unwrap_or_else(|| crate::engines::native_spec_for_id(profile.id).fix_refreshes_statistics()),
         },
     };
     f(&cx)
@@ -651,11 +654,16 @@ mod prose_tests {
 
     #[test]
     fn prose_names_lose_the_database() {
+        let grammar = culprit_mssql_portable::PROFILE.grammar();
         assert_eq!(
-            without_database("CONVERT_IMPLICIT(nvarchar(200),[shop_db].[dbo].[customers].[email],0)", "shop_db"),
+            without_database(
+                "CONVERT_IMPLICIT(nvarchar(200),[shop_db].[dbo].[customers].[email],0)",
+                "shop_db",
+                grammar
+            ),
             "CONVERT_IMPLICIT(nvarchar(200),[dbo].[customers].[email],0)"
         );
-        assert_eq!(without_database("[other].[dbo].[t]", "shop_db"), "[other].[dbo].[t]");
+        assert_eq!(without_database("[other].[dbo].[t]", "shop_db", grammar), "[other].[dbo].[t]");
     }
 }
 

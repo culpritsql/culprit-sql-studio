@@ -5,9 +5,10 @@ use culprit_check_kit::severity_score as base_score;
 use culprit_checks::sql_lint::{
     AlterTableRuleContext, GB, HIGH_TABLE_ROWS, LintStatementContext, LintSubject, LintTable, SqlLintContribution,
     SqlLintOutcome, compact_sql, established_index, established_table, find_table, is_large_table, lint_finding,
-    push_table_metrics, split_top_level_commas, table_bytes, table_matches, table_rows, table_size_label, tokenize,
-    unquote_ident_for_grammar,
+    push_table_metrics, split_statements, split_top_level_commas, table_bytes, table_matches, table_rows,
+    table_size_label, tokenize, unquote_ident_for_grammar,
 };
+use culprit_model::dialect::GrammarProfile;
 use culprit_model::finding::{Actionability, Category, Confidence, FindingCause, SubjectKind};
 use culprit_model::{Fix, Profile, Severity, t};
 
@@ -778,4 +779,46 @@ fn collect_validated_constraint_tables(
         }
     }
     tables
+}
+
+/// Whether a PostgreSQL-family maintenance fix already includes a `VACUUM ... ANALYZE` option (never matching
+/// quoted table names or comments).
+pub(crate) fn vacuum_refreshes_statistics(sql: &str, grammar: &GrammarProfile) -> bool {
+    split_statements(sql, grammar).iter().any(|stmt| {
+        let Some(tokens) = tokenize(stmt, grammar) else { return false };
+        let upper: Vec<String> = tokens.iter().map(|t| t.to_ascii_uppercase()).collect();
+        if upper.first().map(String::as_str) != Some("VACUUM") {
+            return false;
+        }
+        if upper.get(1).map(String::as_str) == Some("(") {
+            let mut depth = 0usize;
+            for tok in upper.iter().skip(1) {
+                match tok.as_str() {
+                    "(" => depth += 1,
+                    ")" => {
+                        depth = depth.saturating_sub(1);
+                        if depth == 0 {
+                            break;
+                        }
+                    }
+                    "ANALYZE" | "ANALYSE" if depth == 1 => return true,
+                    _ => {}
+                }
+            }
+            false
+        } else {
+            let mut pos = 1;
+            while let Some(tok) = upper.get(pos).map(String::as_str) {
+                if matches!(tok, "ANALYZE" | "ANALYSE") {
+                    return true;
+                }
+                if matches!(tok, "FULL" | "FREEZE" | "VERBOSE") {
+                    pos += 1;
+                } else {
+                    break;
+                }
+            }
+            false
+        }
+    })
 }
