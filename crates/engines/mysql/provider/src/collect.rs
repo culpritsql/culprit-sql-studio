@@ -32,7 +32,7 @@ pub async fn acquire(
     acquire_with_event_validation(connector, environment, connection, options, reader, validate_event_wire).await
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "native-test-support"))]
 pub(crate) async fn acquire_with_reader(
     connector: &std::sync::Arc<Connector>,
     environment: Environment,
@@ -40,14 +40,9 @@ pub(crate) async fn acquire_with_reader(
     options: &SnapshotOptions,
     reader: impl OwnedRead,
 ) -> Result<MysqlAcquisition> {
-    acquire_with_event_validation(
-        connector,
-        environment,
-        connection,
-        options,
-        reader,
-        culprit_core::telemetry::check_mysql_event_wire_size,
-    )
+    acquire_with_event_validation(connector, environment, connection, options, reader, |_, _| {
+        unreachable!("these scripted scans have no scheduled-event capture")
+    })
     .await
 }
 
@@ -89,7 +84,7 @@ async fn acquire_with_event_validation(
     let (pressure, pressure_coverage) = crate::pressure::collect(&mut reader).await;
 
     let mut server = probe.server_info(connector.owner.spec());
-    // What the sources could read, starting from what the probe found (`culprit_core::Coverage`).
+    // What the sources could read, starting from what the probe found (`Coverage`).
     let mut coverage = Coverage::with(std::mem::take(&mut server.capabilities), std::mem::take(&mut server.missing));
     if options.collect_shared_resources {
         coverage.shared_resource_details_unavailable_in(connector.owner.label());
@@ -298,108 +293,22 @@ fn statement_error(error: Error, performance_schema: bool, grant_target: &str) -
     error.with_hint(format!("{grant} {grant_target};"))
 }
 
+#[cfg(any(test, feature = "native-test-support"))]
+pub(crate) mod scan_fixture;
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    struct ScanReader {
-        shutdown: SourceShutdown,
-        deny_waits: bool,
-        closes: std::sync::Arc<std::sync::atomic::AtomicUsize>,
-    }
-
-    #[async_trait::async_trait]
-    impl crate::read::QueryRead for ScanReader {
-        async fn read(&mut self, sql: &str, _: Vec<mysql_async::Value>, _: usize) -> Result<Vec<crate::rows::Rec>> {
-            use crate::rows::Rec;
-            use mysql_async::Value;
-            if sql.contains("@@version_comment AS comment") {
-                return Ok(vec![Rec::from_values(vec![
-                    ("database_name", Value::from("shop")),
-                    ("version", Value::from("8.4.11")),
-                    ("now", Value::from("2026-03-04T12:00:00Z")),
-                    ("log_output", Value::from("FILE")),
-                    ("user_name", Value::from("observer@localhost")),
-                ])]);
-            }
-            if sql.contains("SHOW REPLICA STATUS") {
-                return Ok(vec![Rec::from_values(vec![
-                    ("Channel_Name", Value::from("orders")),
-                    ("Source_Host", Value::from("upstream.example.invalid")),
-                    ("Replica_IO_Running", Value::from("Yes")),
-                    ("Replica_SQL_Running", Value::from("Yes")),
-                    ("Seconds_Behind_Source", Value::UInt(3_630)),
-                    ("SQL_Delay", Value::UInt(3_600)),
-                    ("Read_Source_Log_Pos", Value::UInt(9_007_199_254_740_993)),
-                ])]);
-            }
-            if sql.contains("SHOW GLOBAL STATUS") && sql.contains("Aborted_connects") {
-                return Ok(vec![Rec::from_values(vec![
-                    ("variable_name", Value::from("Aborted_connects")),
-                    ("value", Value::UInt(0)),
-                ])]);
-            }
-            if sql.contains("events_waits_summary_global_by_event_name") {
-                if self.deny_waits {
-                    return Err(Error::new(ErrorCode::PermissionDenied, "fixture waits denied"));
-                }
-                return Ok(vec![Rec::from_values(vec![
-                    ("event", Value::from("wait/io/table/fixture")),
-                    ("wait_ps", Value::UInt(10_000_000_000)),
-                    ("tasks", Value::UInt(2)),
-                ])]);
-            }
-            Ok(Vec::new())
-        }
-
-        async fn explain(&mut self, _: &str) -> Result<Option<crate::rows::Rec>> {
-            panic!("the fixture has no recorded statements")
-        }
-    }
-
-    #[async_trait::async_trait]
-    impl OwnedRead for ScanReader {
-        fn query_count(&self) -> u32 {
-            0
-        }
-
-        fn read_metrics(&self) -> Option<culprit_read::ClientReadMetrics> {
-            None
-        }
-
-        async fn close(&mut self) -> SourceShutdown {
-            self.closes.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            self.shutdown
-        }
-    }
-
-    fn fixture_route() -> std::sync::Arc<Connector> {
-        std::sync::Arc::new(
-            Connector::new(&culprit_protocol::connection::ConnectionSpec {
-                engine: Some(culprit_mysql_knowledge::ID),
-                host: "db.example.invalid".into(),
-                port: Some(1),
-                database: Some("shop".into()),
-                user: Some("observer".into()),
-                password: Some("unused".into()),
-                ..Default::default()
-            })
-            .unwrap(),
-        )
-    }
+    use super::scan_fixture::{ScanReader, fixture_route};
 
     #[tokio::test]
-    async fn live_acquisition_composes_exact_native_points_and_fences_uncertain_shutdown() {
-        use culprit_core::telemetry::ReplicationFact;
+    async fn live_acquisition_keeps_exact_native_points_and_fences_uncertain_shutdown() {
         use std::sync::{
             Arc,
             atomic::{AtomicUsize, Ordering},
         };
         let route = fixture_route();
-        static OTHER_ID: culprit_model::EngineId = culprit_model::EngineId::from_static("external-fixture");
-        static OTHER: culprit_model::Profile =
-            culprit_model::Profile { id: &OTHER_ID, ..culprit_mysql_portable::PROFILE };
-        let roster = culprit_model::Roster::new([&culprit_mysql_portable::PROFILE, &OTHER], &[]).unwrap();
         for shutdown in [SourceShutdown::Quiescent, SourceShutdown::Unconfirmed] {
             let confirmed = shutdown == SourceShutdown::Quiescent;
             let options = SnapshotOptions {
@@ -409,37 +318,28 @@ mod tests {
                 ..Default::default()
             };
             let closes = Arc::new(AtomicUsize::new(0));
-            let acquire = || {
-                acquire_with_reader(
-                    &route,
-                    Environment::Local,
-                    "example",
-                    &options,
-                    ScanReader { shutdown, deny_waits: true, closes: closes.clone() },
-                )
-            };
-            let sealed = culprit_core::SnapshotAcquisition::from_mysql(acquire().await.unwrap());
+            let (base, originals, recorded_shutdown) = acquire_with_reader(
+                &route,
+                Environment::Local,
+                "example",
+                &options,
+                ScanReader { shutdown, deny_waits: true, closes: closes.clone() },
+            )
+            .await
+            .unwrap()
+            .into_parts();
             assert_eq!(closes.load(Ordering::SeqCst), 1);
-            let owner = roster.require(&culprit_mysql_knowledge::ID).unwrap();
-            let foreign = roster.require(&OTHER_ID).unwrap();
-            assert!(sealed.compose(foreign, &roster).is_err());
-            let snapshot = culprit_core::SnapshotAcquisition::from_mysql(acquire().await.unwrap())
-                .compose(owner, &roster)
-                .unwrap();
-            assert_eq!(closes.load(Ordering::SeqCst), 2);
-            assert_eq!(snapshot.taken_at, "2026-03-04T12:00:00Z");
-            assert_eq!(snapshot.database_identity().database, "shop");
-            assert_eq!(snapshot.source_outcome(sources::WAITS.name).unwrap().state, SourceState::Unavailable);
-            let pressure = snapshot.pressure.as_ref().unwrap();
-            let channels = pressure.native.replication.as_ref().unwrap();
-            let connections = pressure.native.connection_outcomes.as_ref().unwrap();
+            assert_eq!(recorded_shutdown, shutdown);
+            assert_eq!(base.fields().taken_at.as_str(), "2026-03-04T12:00:00Z");
+            assert_eq!(base.fields().identity.as_ref().unwrap().database, "shop");
+            assert_eq!(base.source_outcome(sources::WAITS.name).unwrap().state, SourceState::Unavailable);
+            let channels = originals.channels.unwrap();
+            let connections = originals.connections.unwrap();
             assert!(channels.is_valid() && connections.is_valid());
             if confirmed {
-                assert_eq!(pressure.replicas[0].lag_seconds, Some(30.0));
-                let ReplicationFact::Native(channel) = &channels.observations[0].fact else { panic!("native channel") };
+                assert_eq!(channels.replicas()[0].lag_seconds, Some(30.0));
                 assert_eq!(
-                    channel
-                        .measurements
+                    channels.channels[0]
                         .counters
                         .iter()
                         .find(|counter| counter.key == "received-source-log-position")
@@ -448,32 +348,25 @@ mod tests {
                         .integer(),
                     Some(9_007_199_254_740_993)
                 );
-                assert_eq!(connections.observations[0].counters.counters[0].value.integer(), Some(0));
-                assert_eq!(connections.sources[0].state, SourceState::Partial);
-                let view = culprit_core::ResolvedSnapshot::open(&snapshot, &roster, owner).unwrap();
-                let shared = culprit_core::redact::redact_snapshot_in(&view).unwrap();
-                let published = serde_json::to_string(&shared.pressure).unwrap();
-                assert!(!published.contains("upstream.example.invalid"));
-                assert!(published.contains("9007199254740993"));
+                assert_eq!(connections.counters[0].counters[0].value.integer(), Some(0));
+                assert_eq!(connections.source.state, SourceState::Partial);
             } else {
                 assert!(
-                    pressure.replicas.is_empty()
-                        && channels.observations.is_empty()
-                        && connections.observations.is_empty()
+                    channels.replicas().is_empty() && channels.channels.is_empty() && connections.counters.is_empty()
                 );
-                assert_eq!(channels.sources[0].stopped, Some(CollectionStop::CancellationUnconfirmed));
-                assert_eq!(connections.sources[0].stopped, Some(CollectionStop::CancellationUnconfirmed));
+                assert_eq!(channels.source.stopped, Some(CollectionStop::CancellationUnconfirmed));
+                assert_eq!(connections.source.stopped, Some(CollectionStop::CancellationUnconfirmed));
                 for source in [&sources::NATIVE_FAILURES, &sources::SCHEDULED_EVENTS, &sources::SESSION_MEMORY] {
-                    assert_eq!(snapshot.source_outcome(source.name).unwrap().state, SourceState::Unavailable);
+                    assert_eq!(base.source_outcome(source.name).unwrap().state, SourceState::Unavailable);
                 }
             }
         }
     }
 
     #[tokio::test]
-    async fn portable_scan_preserves_the_native_table_wait_label_at_host_binding() {
+    async fn portable_scan_preserves_the_native_table_wait_label_for_host_binding() {
         let options = SnapshotOptions { plans: 0, top_queries: 7, ..Default::default() };
-        let input = acquire_with_reader(
+        let (base, originals, shutdown) = acquire_with_reader(
             &fixture_route(),
             Environment::Local,
             "example",
@@ -481,16 +374,15 @@ mod tests {
             ScanReader { shutdown: SourceShutdown::Quiescent, deny_waits: false, closes: Default::default() },
         )
         .await
-        .unwrap();
-        assert_eq!(input.base().fields().scan_request.as_ref().unwrap().top_queries, 7);
-        assert_eq!(input.base().fields().waits[0].category, None);
-        let roster = crate::native_roster();
-        let draft = culprit_core::SnapshotAcquisition::from_mysql(input)
-            .compose(roster.require(&culprit_mysql_knowledge::ID).unwrap(), &roster)
-            .unwrap();
-        assert_eq!(draft.waits[0].category, "Table IO");
-        assert_eq!(draft.waits[0].wait_ms, Some(10.0));
-        assert_eq!(draft.waits[0].tasks, Some(2.0));
+        .unwrap()
+        .into_parts();
+        assert_eq!(shutdown, SourceShutdown::Quiescent);
+        assert_eq!(base.fields().scan_request.as_ref().unwrap().top_queries, 7);
+        let wait = &base.fields().waits[0];
+        assert_eq!(wait.category, None);
+        assert_eq!(originals.wait_categories.get(&0).map(String::as_str), Some("Table IO"));
+        assert_eq!(wait.wait_ms, Some(10.0));
+        assert_eq!(wait.tasks, Some(2.0));
     }
 
     #[test]

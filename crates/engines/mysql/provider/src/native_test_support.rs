@@ -4,6 +4,7 @@ mod actor;
 mod metadata_context;
 mod replication;
 pub mod scheduled_events;
+pub use crate::collect::scan_fixture::acquire_scan_fixture;
 use crate::connect::Connector;
 #[cfg(debug_assertions)]
 pub use crate::connect::{parsed_tls_mode, parsed_tls_uses_configured_ca, parsed_tls_verification};

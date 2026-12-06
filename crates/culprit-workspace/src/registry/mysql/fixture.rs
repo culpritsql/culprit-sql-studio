@@ -55,3 +55,5 @@ mod channel_replication;
 mod replication_movement;
 mod retained;
 mod scheduled_events;
+
+mod scan;

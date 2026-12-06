@@ -1,7 +1,6 @@
 //! These tests run only inside dev/smoke-providers.py's owned loopback fixture.
 use super::*;
-use culprit_core::telemetry::*;
-use culprit_core::{SnapshotDraft, SnapshotOptions};
+use culprit_model::{SnapshotBaseFields, snapshot_options::SnapshotOptions};
 use culprit_protocol::connection::ConnectionSpec;
 
 fn connector() -> Arc<Connector> {
@@ -39,7 +38,7 @@ async fn owned_reads_share_bound_values_exact_counters_and_completed_setup_accou
     assert_eq!(rows[0].native_text("unknown").unwrap(), None);
     let again = reader.read("SELECT 42 AS answer", vec![], 1).await.unwrap();
     assert_eq!(again[0].unsigned("answer").unwrap(), Some(42));
-    let metrics = ReadWorkMetrics::from(reader.read_metrics().unwrap());
+    let metrics = reader.read_metrics().unwrap();
     assert!(metrics.is_valid());
     assert!(!metrics.has_unconfirmed_work());
     assert!(reader.query_count() >= 8);
@@ -88,7 +87,7 @@ async fn a_client_parameter_mismatch_dispatches_no_execution_and_keeps_the_proto
     let mut reader = ReadSession::new(connector.clone(), CollectionBudget::default(), Scope::Server);
     assert!(reader.read("SELECT ? AS answer", vec![], 1).await.is_err());
     assert_eq!(reader.read("SELECT 42 AS answer", vec![], 1).await.unwrap()[0].unsigned("answer").unwrap(), Some(42));
-    assert!(!ReadWorkMetrics::from(reader.read_metrics().unwrap()).has_unconfirmed_work());
+    assert!(!reader.read_metrics().unwrap().has_unconfirmed_work());
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     assert_eq!(connector.source_shutdown(), SourceShutdown::Quiescent);
 }
@@ -180,18 +179,17 @@ async fn table_name_mode(connection: &mut impl QueryRead) -> u64 {
         .unwrap()
 }
 
-async fn catalog_scan(spec: &ConnectionSpec) -> SnapshotDraft {
+async fn catalog_scan(spec: &ConnectionSpec) -> SnapshotBaseFields {
     let provider = crate::MysqlProvider::new(spec).unwrap();
     provider
-        .acquire(
-            "native-catalog",
-            &SnapshotOptions { plans: 0, ..Default::default() },
-            culprit_core::telemetry::check_mysql_event_wire_size,
-        )
+        .acquire("native-catalog", &SnapshotOptions { plans: 0, ..Default::default() }, |_, _| {
+            unreachable!("this catalog fixture does not select native failures")
+        })
         .await
-        .map(culprit_core::SnapshotAcquisition::from_mysql)
-        .and_then(|input| input.compose(provider.engine(), &crate::native_roster()))
         .unwrap()
+        .into_parts()
+        .0
+        .into_fields()
 }
 
 async fn exact_index_bytes(connection: &mut impl QueryRead, schema: &str, key: &str, index: &str) -> u64 {
@@ -310,9 +308,10 @@ async fn catalog_scan_keeps_definitions_and_usage_when_topology_is_denied_or_bou
         };
         let limited = crate::collect::acquire_with_reader(&route, spec.environment, "native-catalog", &options, reader)
             .await
-            .map(culprit_core::SnapshotAcquisition::from_mysql)
-            .and_then(|input| input.compose(route.owner, &crate::native_roster()))
-            .unwrap();
+            .unwrap()
+            .into_parts()
+            .0
+            .into_fields();
         assert!(attempted);
         assert!(limited.sources.iter().any(|source| source.source == crate::sources::INDEXES.name
             && source.state == culprit_model::SourceState::Collected));
@@ -362,9 +361,10 @@ async fn catalog_scan_withholds_only_unproven_statistics_when_dictionary_is_deni
         let options = SnapshotOptions { plans: 0, ..Default::default() };
         let limited = crate::collect::acquire_with_reader(&route, spec.environment, "native-catalog", &options, reader)
             .await
-            .map(culprit_core::SnapshotAcquisition::from_mysql)
-            .and_then(|input| input.compose(route.owner, &crate::native_roster()))
-            .unwrap();
+            .unwrap()
+            .into_parts()
+            .0
+            .into_fields();
         assert!(attempted);
         assert!(limited.sources.iter().any(|source| source.source == crate::sources::INDEXES.name
             && source.state == culprit_model::SourceState::Collected));
