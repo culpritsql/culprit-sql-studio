@@ -587,5 +587,6 @@ async fn decoded_output_wait_and_shared_request_reference_keep_the_same_native_g
     let mut unresourced = grant.clone();
     unresourced.resource = None;
     assert!(unresourced.is_valid());
-    assert!(!unresourced.is_admission_participant("shop"));
+    assert!(unresourced.is_admission_participant("shop"));
+    assert!(!unresourced.shares_admission_resource(grant, "shop"));
 }

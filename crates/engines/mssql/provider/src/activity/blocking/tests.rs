@@ -293,13 +293,16 @@ async fn the_final_request_guard_preserves_changed_missing_and_unknown_as_distin
 }
 
 #[tokio::test]
-async fn a_prelogin_sentinel_in_the_live_frame_withdraws_generation_authority_before_enrichment() {
+async fn a_prelogin_sentinel_in_the_live_frame_does_not_match_the_original_session_or_enrich() {
     let lookup = native_lookup().await;
     let prelogin = replace(&waiter(), &[("session_generation", Val::Text("1900-01-01T00:00:00".into()))]);
     let mut current = reader(replies(vec![prelogin], false, false), CollectionBudget::default());
-    let error = current.capture_focused_blocking_with_profile(&lookup, None).await.err().unwrap();
-    assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceUnavailable);
-    assert_eq!(current.query_count(), 4);
+    let observed = current.capture_focused_blocking_with_profile(&lookup, None).await.unwrap();
+    assert_eq!(observed.outcome.binding, FocusedRequestBinding::ParticipantChanged);
+    assert_eq!(observed.outcome.membership, FocusedRequestMembership::NotObserved);
+    assert_eq!(observed.request_end, BlockingRequestState::NotRead);
+    assert!(observed.frame.rows.is_empty());
+    assert_eq!(current.query_count(), 7);
     assert_eq!(current.close().await, SourceShutdown::Quiescent);
 }
 
