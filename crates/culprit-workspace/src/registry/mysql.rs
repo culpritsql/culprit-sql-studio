@@ -88,7 +88,10 @@ impl Provider for MysqlBinding {
     }
 
     async fn acquire(&self, connection: &str, options: &SnapshotOptions) -> Result<SnapshotAcquisition> {
-        self.0.acquire(connection, options).await.map(SnapshotAcquisition::from_mysql)
+        self.0
+            .acquire(connection, options, culprit_core::telemetry::check_mysql_event_wire_size)
+            .await
+            .map(SnapshotAcquisition::from_mysql)
     }
 
     async fn explain_recorded(&self, statement: RecordedStatement<'_>) -> Result<Plan> {
@@ -120,7 +123,7 @@ impl Provider for MysqlBinding {
     }
 
     async fn wait_sample(&self, seconds: u32) -> Result<WaitSample> {
-        self.0.wait_sample(seconds).await
+        self.0.wait_sample(seconds).await.map(Into::into)
     }
 
     async fn period_stats(

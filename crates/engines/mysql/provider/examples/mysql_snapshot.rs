@@ -24,7 +24,7 @@ async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
     };
     let provider = MysqlProvider::new(&spec)?;
     let snapshot = provider
-        .acquire("mysql-demo", &SnapshotOptions::default())
+        .acquire("mysql-demo", &SnapshotOptions::default(), culprit_core::telemetry::check_mysql_event_wire_size)
         .await
         .map(culprit_core::SnapshotAcquisition::from_mysql)
         .and_then(|input| input.compose(provider.engine(), &culprit_portable_roster::builtin_roster()))?;

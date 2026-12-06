@@ -7,6 +7,7 @@ pub use crate::dialect::lexical::{clean_identifier, identifier_parts};
 mod statement;
 pub use statement::{main_statement, statement_body, without_parameter_list};
 
+pub mod fingerprint;
 mod inspect;
 pub mod lexer;
 mod pagination;

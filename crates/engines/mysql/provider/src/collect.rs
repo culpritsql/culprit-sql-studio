@@ -26,17 +26,38 @@ pub async fn acquire(
     environment: Environment,
     connection: &str,
     options: &SnapshotOptions,
+    validate_event_wire: crate::ScanEventWireValidation,
 ) -> Result<MysqlAcquisition> {
     let reader = ReadSession::application(connector.clone(), Scope::Server);
-    acquire_with_reader(connector, environment, connection, options, reader).await
+    acquire_with_event_validation(connector, environment, connection, options, reader, validate_event_wire).await
 }
 
+#[cfg(test)]
 pub(crate) async fn acquire_with_reader(
     connector: &std::sync::Arc<Connector>,
     environment: Environment,
     connection: &str,
     options: &SnapshotOptions,
+    reader: impl OwnedRead,
+) -> Result<MysqlAcquisition> {
+    acquire_with_event_validation(
+        connector,
+        environment,
+        connection,
+        options,
+        reader,
+        culprit_core::telemetry::check_mysql_event_wire_size,
+    )
+    .await
+}
+
+async fn acquire_with_event_validation(
+    connector: &std::sync::Arc<Connector>,
+    environment: Environment,
+    connection: &str,
+    options: &SnapshotOptions,
     mut reader: impl OwnedRead,
+    validate_event_wire: crate::ScanEventWireValidation,
 ) -> Result<MysqlAcquisition> {
     options.require_default_workload_population()?;
     let started = Instant::now();
@@ -156,17 +177,12 @@ pub(crate) async fn acquire_with_reader(
             .into_iter()
             .enumerate()
             .map(|(index, wait)| {
-                let category = culprit_model::waits::WaitClass::from_recorded_category(&wait.category);
-                if category.is_none_or(|class| class.category() != wait.category) {
-                    wait_categories.insert(index, wait.category);
+                let label = wait.category;
+                let portable = wait.into_portable();
+                if portable.category.is_none_or(|class| class.category() != label) {
+                    wait_categories.insert(index, label.into());
                 }
-                culprit_model::waits::WaitStat {
-                    category,
-                    mechanism: wait.mechanism,
-                    wait_type: wait.wait_type,
-                    wait_ms: wait.wait_ms,
-                    tasks: wait.tasks,
-                }
+                portable
             })
             .collect()
     };
@@ -225,7 +241,7 @@ pub(crate) async fn acquire_with_reader(
         originals.error_log = failures;
         record_coverage(&mut base, coverage);
         if options.collect_native_failures {
-            let (events, coverage) = crate::jobs::collect(connector.clone()).await;
+            let (events, coverage) = crate::jobs::collect(connector.clone(), validate_event_wire).await;
             originals.events = events;
             record_coverage(&mut base, coverage);
         }
