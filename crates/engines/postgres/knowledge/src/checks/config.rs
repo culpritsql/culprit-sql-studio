@@ -803,7 +803,7 @@ mod tests {
                 schema: "public".into(),
                 name: "events".into(),
                 rows: None,
-                total_bytes: None,
+                total_bytes: Some(4.0 * 1024.0 * 1024.0 * 1024.0),
                 data_bytes: Some(4.0 * 1024.0 * 1024.0 * 1024.0),
                 index_bytes: None,
                 has_primary_key: true,
