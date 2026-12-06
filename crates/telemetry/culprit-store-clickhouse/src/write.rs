@@ -10,7 +10,7 @@ use crate::{
 };
 use culprit_auth::CredentialResolver;
 
-use culprit_evidence::analytical::write_store::OpenedStore;
+use culprit_evidence::analytical::write_store::{OpenedStore, StoreDeployment, StoreWriteProvider};
 use culprit_evidence::{
     analytical::indexes::ProjectionIndexWriter, delivery::object_store::transport::ObjectTransport,
 };
@@ -21,11 +21,18 @@ pub const WRITE: WriteRegistration = WriteRegistration;
 
 pub struct WriteRegistration;
 
-impl WriteRegistration {
-    pub fn name(&self) -> &'static str {
+impl StoreWriteProvider for WriteRegistration {
+    fn name(&self) -> &'static str {
         READ.name()
     }
+    fn deployment_assets(&self, replicated: bool) -> Result<StoreDeployment> {
+        let layout = if replicated { TableLayout::Replicated } else { TableLayout::SingleNode };
+        let assets = self.deployment(layout)?;
+        StoreDeployment::from_assets(&assets, assets.script())
+    }
+}
 
+impl WriteRegistration {
     pub fn configure(
         &self,
         query: &ClickHouseConfig,

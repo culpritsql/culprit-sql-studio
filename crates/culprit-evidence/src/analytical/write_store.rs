@@ -6,6 +6,25 @@ use culprit_model::{Result, error_detail::DeliveryProblem, locate_error};
 use serde::{Deserialize, Serialize};
 use std::{path::Path, sync::Arc};
 
+/// A store's write registration shares its kind with the corresponding read registration.
+pub trait StoreWriteProvider: Send + Sync {
+    fn name(&self) -> &'static str;
+    fn deployment_assets(&self, replicated: bool) -> Result<StoreDeployment>;
+}
+
+pub struct StoreDeployment {
+    pub document: serde_json::Value,
+    pub script: String,
+}
+
+impl StoreDeployment {
+    pub fn from_assets(assets: &impl Serialize, script: String) -> Result<Self> {
+        let document = serde_json::to_value(assets)
+            .map_err(|_| culprit_model::Error::internal(culprit_model::t!("collection.manifest_failed")))?;
+        Ok(Self { document, script })
+    }
+}
+
 /// A configured write target can be inspected before any delivery session is opened.
 pub trait StoreWriteDestination: Send + Sync {
     fn destination(&self) -> &str;

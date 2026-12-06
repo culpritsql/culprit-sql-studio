@@ -11,7 +11,7 @@ use culprit_evidence::delivery::contract::Contract;
 use culprit_evidence::delivery::object_store::transport::ObjectTransport;
 use std::{path::Path, sync::Arc};
 
-use culprit_evidence::analytical::write_store::StoreWriteDestination;
+use culprit_evidence::analytical::write_store::{StoreWriteDestination, StoreWriteProvider};
 
 pub(super) fn delivery_policy(destination: &dyn StoreWriteDestination) -> DeliveryPolicy {
     DeliveryPolicy { visibility_timeout_ms: destination.visibility_timeout_ms(), ..DeliveryPolicy::default() }
@@ -67,33 +67,21 @@ pub(super) fn configure(
     }
 }
 
-/// Deployment assets come from the writer registration, without opening a store or resolving credentials.
-pub fn deployment_assets(kind: &culprit_model::StoreKind, replicated: bool) -> Result<(serde_json::Value, String)> {
-    match kind.as_str() {
-        #[cfg(feature = "store-adx")]
-        "adx" if replicated => {
-            Err(culprit_core::Error::invalid(culprit_core::t!("delivery.cli.replicated_requires_clickhouse")))
-        }
-        #[cfg(feature = "store-adx")]
-        "adx" => {
-            let assets = culprit_store_adx::WRITE.deployment()?;
-            Ok((serialize_assets(&assets)?, assets.script()))
-        }
-        #[cfg(feature = "store-clickhouse")]
-        "clickhouse" => {
-            use culprit_store_clickhouse::deployment::TableLayout;
-            let layout = if replicated { TableLayout::Replicated } else { TableLayout::SingleNode };
-            let assets = culprit_store_clickhouse::WRITE.deployment(layout)?;
-            Ok((serialize_assets(&assets)?, assets.script()))
-        }
-        _ => Err(culprit_core::telemetry::DeliveryProblem::UnsupportedSchema.error()),
-    }
-}
+const WRITERS: &[&dyn StoreWriteProvider] = &[
+    #[cfg(feature = "store-adx")]
+    &culprit_store_adx::WRITE,
+    #[cfg(feature = "store-clickhouse")]
+    &culprit_store_clickhouse::WRITE,
+];
 
-#[cfg(any(feature = "store-adx", feature = "store-clickhouse"))]
-fn serialize_assets(assets: &impl serde::Serialize) -> Result<serde_json::Value> {
-    serde_json::to_value(assets)
-        .map_err(|_| culprit_core::Error::internal(culprit_core::t!("collection.manifest_failed")))
+/// Resolve deployment assets without opening a store or resolving credentials.
+pub fn deployment_assets(kind: &culprit_model::StoreKind, replicated: bool) -> Result<(serde_json::Value, String)> {
+    let provider = WRITERS
+        .iter()
+        .find(|provider| provider.name() == kind.as_str())
+        .ok_or_else(|| culprit_core::telemetry::DeliveryProblem::UnsupportedSchema.error())?;
+    let assets = provider.deployment_assets(replicated)?;
+    Ok((assets.document, assets.script))
 }
 
 #[cfg(all(test, feature = "store-adx", feature = "store-clickhouse"))]

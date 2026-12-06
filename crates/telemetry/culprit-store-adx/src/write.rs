@@ -12,7 +12,7 @@ use crate::{
 };
 use culprit_auth::BearerTokenProvider;
 
-use culprit_evidence::analytical::write_store::OpenedStore;
+use culprit_evidence::analytical::write_store::{OpenedStore, StoreDeployment, StoreWriteProvider};
 use culprit_evidence::{
     analytical::indexes::ProjectionIndexWriter, delivery::object_store::transport::ObjectTransport,
 };
@@ -31,11 +31,22 @@ pub enum Staging<'a> {
     EventGrid { ready: Arc<dyn ObjectTransport>, access_scope: String },
 }
 
-impl WriteRegistration {
-    pub fn name(&self) -> &'static str {
+impl StoreWriteProvider for WriteRegistration {
+    fn name(&self) -> &'static str {
         READ.name()
     }
+    fn deployment_assets(&self, replicated: bool) -> Result<StoreDeployment> {
+        if replicated {
+            return Err(culprit_model::Error::invalid(culprit_model::t!(
+                "delivery.cli.replicated_requires_clickhouse"
+            )));
+        }
+        let assets = self.deployment()?;
+        StoreDeployment::from_assets(&assets, assets.script())
+    }
+}
 
+impl WriteRegistration {
     pub fn configure(
         &self,
         query: &AdxConfig,
