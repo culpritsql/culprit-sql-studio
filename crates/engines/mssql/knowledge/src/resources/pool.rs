@@ -8,6 +8,7 @@ use culprit_protocol::{CollectionTarget, NativeReadContext, SourcePartition};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+pub mod history;
 mod observation;
 mod queries;
 pub mod settings;

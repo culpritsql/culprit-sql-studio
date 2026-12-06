@@ -1,10 +1,10 @@
 //! Native elastic-pool identity and retained history. The member database is a route and a consistency anchor;
 //! it is never substituted for the pool. No undocumented incarnation or sampling period is invented.
-pub(super) mod sample;
+mod sample;
 
 use super::*;
 use crate::read::one;
-use culprit_mssql_knowledge::resources::pool::pool_identity_query;
+use culprit_mssql_knowledge::resources::pool::{history::PoolPricing, pool_identity_query};
 
 mod current;
 pub(crate) mod native;
@@ -12,18 +12,11 @@ pub(crate) use current::CurrentContext;
 mod settings;
 pub(crate) use settings::{Context as SettingsContext, read as read_settings};
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Pricing {
-    Vcore,
-    Dtu,
-    Unknown,
-}
-
 #[derive(Clone)]
 pub(crate) struct Context {
     pub identity: SharedResourceIdentity,
     member: NativeIdentity,
-    pricing: Pricing,
+    pricing: PoolPricing,
 }
 // Membership equality excludes the separately checked observation clock.
 impl PartialEq for Context {
@@ -73,11 +66,7 @@ fn decode_known_membership(row: &Rec) -> Result<(Membership, String)> {
             native: NativeIdentity::new(pool_name),
         },
         member: route.clone(),
-        pricing: match (super::sample::number(row, "cpu_limit")?, super::sample::number(row, "dtu_limit")?) {
-            (Some(_), None) => Pricing::Vcore,
-            (None, Some(_)) => Pricing::Dtu,
-            _ => Pricing::Unknown,
-        },
+        pricing: PoolPricing::from_membership(row)?,
     };
     if !context.identity.is_valid() {
         return Err(invalid_data());
@@ -99,7 +88,7 @@ pub(crate) async fn windowed<R: NativeRead>(
     super::windowed_rows(io, window, after, limit, &super::sql::POOL.windowed())
         .await?
         .iter()
-        .map(|row| sample::decode(row, context.pricing))
+        .map(|row| sample::project(row, context.pricing))
         .collect::<Result<Vec<_>>>()
         .map_err(ReadError::from)
 }
