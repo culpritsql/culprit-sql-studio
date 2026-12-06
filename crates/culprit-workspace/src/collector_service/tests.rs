@@ -98,7 +98,7 @@ fn offline_validation_configures_all_adapters_without_tokens_connections_or_runt
         &CollectorRuntime::new(std::sync::Arc::new(culprit_portable_roster::builtin_roster())),
     )
     .unwrap();
-    let policy = adapters.destination.delivery_policy();
+    let policy = destination::delivery_policy(adapters.destination.as_ref());
     assert_eq!(policy.visibility_delay_ms, 60_000);
     assert_eq!(policy.visibility_timeout_ms, Some(360_000));
     assert!(!config.state.exists());

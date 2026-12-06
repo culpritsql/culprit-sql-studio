@@ -6,6 +6,24 @@ use culprit_model::{Result, error_detail::DeliveryProblem, locate_error};
 use serde::{Deserialize, Serialize};
 use std::{path::Path, sync::Arc};
 
+/// A configured write target can be inspected before any delivery session is opened.
+pub trait StoreWriteDestination: Send + Sync {
+    fn destination(&self) -> &str;
+    fn schema_digest(&self) -> &str;
+    fn visibility_timeout_ms(&self) -> Option<u32> {
+        None
+    }
+    fn staging_scope(&self) -> Option<&str> {
+        None
+    }
+    fn open(self: Box<Self>) -> Result<OpenedStore>;
+}
+
+pub struct OpenedStore {
+    pub store: Arc<dyn AnalyticalStore>,
+    pub indexes: super::indexes::ProjectionIndexWriter,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct DeliveryAttempt {

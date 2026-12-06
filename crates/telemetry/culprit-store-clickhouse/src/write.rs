@@ -10,6 +10,7 @@ use crate::{
 };
 use culprit_auth::CredentialResolver;
 
+use culprit_evidence::analytical::write_store::OpenedStore;
 use culprit_evidence::{
     analytical::indexes::ProjectionIndexWriter, delivery::object_store::transport::ObjectTransport,
 };
@@ -61,16 +62,16 @@ pub struct WriteDestination {
     policy: WritePolicy,
 }
 
-impl WriteDestination {
-    pub fn destination(&self) -> &str {
+impl culprit_evidence::analytical::write_store::StoreWriteDestination for WriteDestination {
+    fn destination(&self) -> &str {
         &self.id
     }
 
-    pub fn schema_digest(&self) -> &str {
+    fn schema_digest(&self) -> &str {
         self.catalog.digest()
     }
 
-    pub fn open(self) -> Result<(ClickHouseStore, ProjectionIndexWriter)> {
+    fn open(self: Box<Self>) -> Result<OpenedStore> {
         let credential = self.credentials.password(&self.profile)?;
         let ingestion = Arc::new(ClickHouseIngestor::new(
             self.query,
@@ -78,6 +79,9 @@ impl WriteDestination {
             self.policy,
         )?);
         let query = ingestion.query_transport();
-        Ok((ClickHouseStore::new(query, ingestion)?, ProjectionIndexWriter::new(self.validation)))
+        Ok(OpenedStore {
+            store: Arc::new(ClickHouseStore::new(query, ingestion)?),
+            indexes: ProjectionIndexWriter::new(self.validation),
+        })
     }
 }

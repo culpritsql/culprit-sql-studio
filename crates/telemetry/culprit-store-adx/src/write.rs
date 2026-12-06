@@ -12,6 +12,7 @@ use crate::{
 };
 use culprit_auth::BearerTokenProvider;
 
+use culprit_evidence::analytical::write_store::OpenedStore;
 use culprit_evidence::{
     analytical::indexes::ProjectionIndexWriter, delivery::object_store::transport::ObjectTransport,
 };
@@ -70,24 +71,27 @@ pub struct WriteDestination {
     staging_scope: Option<String>,
 }
 
-impl WriteDestination {
-    pub fn destination(&self) -> &str {
+impl culprit_evidence::analytical::write_store::StoreWriteDestination for WriteDestination {
+    fn destination(&self) -> &str {
         self.query.destination()
     }
 
-    pub fn schema_digest(&self) -> &str {
+    fn schema_digest(&self) -> &str {
         self.catalog.digest()
     }
 
-    pub fn visibility_timeout_ms(&self) -> u32 {
-        VISIBILITY_TIMEOUT_MS
+    fn visibility_timeout_ms(&self) -> Option<u32> {
+        Some(VISIBILITY_TIMEOUT_MS)
     }
 
-    pub fn staging_scope(&self) -> Option<&str> {
+    fn staging_scope(&self) -> Option<&str> {
         self.staging_scope.as_deref()
     }
 
-    pub fn open(self) -> Result<(AdxStore, ProjectionIndexWriter)> {
-        Ok((AdxStore::new(self.query, self.ingestion)?, ProjectionIndexWriter::new(self.validation)))
+    fn open(self: Box<Self>) -> Result<OpenedStore> {
+        Ok(OpenedStore {
+            store: Arc::new(AdxStore::new(self.query, self.ingestion)?),
+            indexes: ProjectionIndexWriter::new(self.validation),
+        })
     }
 }

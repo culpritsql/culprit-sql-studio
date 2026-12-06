@@ -11,28 +11,36 @@ use culprit_evidence::delivery::contract::Contract;
 use culprit_evidence::delivery::object_store::transport::ObjectTransport;
 use std::{path::Path, sync::Arc};
 
-pub(super) trait SinkFactory: Send + Sync {
-    fn destination(&self) -> &str;
-    fn schema_digest(&self) -> &str;
-    fn delivery_policy(&self) -> DeliveryPolicy {
-        DeliveryPolicy::default()
-    }
-    fn staging_scope(&self) -> Option<&str> {
-        None
-    }
-    fn open(
-        self: Box<Self>,
-        contract: Contract,
-        recovery: Arc<dyn RecoveryStore<NativeRange>>,
-        scratch: &Path,
-        publication: Arc<NativePublicationDomain>,
-    ) -> Result<AnalyticalSink<NativeRange>>;
+use culprit_evidence::analytical::write_store::StoreWriteDestination;
+
+pub(super) fn delivery_policy(destination: &dyn StoreWriteDestination) -> DeliveryPolicy {
+    DeliveryPolicy { visibility_timeout_ms: destination.visibility_timeout_ms(), ..DeliveryPolicy::default() }
 }
+
+pub(super) fn open(
+    destination: Box<dyn StoreWriteDestination>,
+    contract: Contract,
+    recovery: Arc<dyn RecoveryStore<NativeRange>>,
+    scratch: &Path,
+    publication: Arc<NativePublicationDomain>,
+) -> Result<AnalyticalSink<NativeRange>> {
+    let opened = destination.open()?;
+    AnalyticalSink::new(
+        contract,
+        recovery,
+        Arc::new(opened.indexes),
+        opened.store,
+        scratch,
+        publication,
+        culprit_core::evidence::publication_input,
+    )
+}
+
 pub(super) fn configure(
     target: &TargetConfig,
     credentials: Arc<dyn CredentialResolver>,
     validation: Arc<dyn ObjectTransport>,
-) -> Result<Box<dyn SinkFactory>> {
+) -> Result<Box<dyn StoreWriteDestination>> {
     match target {
         #[cfg(feature = "store-adx")]
         TargetConfig::Adx { query, credential, delivery } => {
@@ -56,68 +64,6 @@ pub(super) fn configure(
         TargetConfig::ClickHouse { query, credential, write } => Ok(Box::new(
             culprit_store_clickhouse::WRITE.configure(query, credential, *write, credentials, validation)?,
         )),
-    }
-}
-
-#[cfg(feature = "store-adx")]
-impl SinkFactory for culprit_store_adx::write::WriteDestination {
-    fn destination(&self) -> &str {
-        Self::destination(self)
-    }
-    fn schema_digest(&self) -> &str {
-        Self::schema_digest(self)
-    }
-    fn delivery_policy(&self) -> DeliveryPolicy {
-        DeliveryPolicy { visibility_timeout_ms: Some(Self::visibility_timeout_ms(self)), ..DeliveryPolicy::default() }
-    }
-    fn staging_scope(&self) -> Option<&str> {
-        Self::staging_scope(self)
-    }
-    fn open(
-        self: Box<Self>,
-        contract: Contract,
-        recovery: Arc<dyn RecoveryStore<NativeRange>>,
-        scratch: &Path,
-        publication: Arc<NativePublicationDomain>,
-    ) -> Result<AnalyticalSink<NativeRange>> {
-        let (store, indexes) = (*self).open()?;
-        AnalyticalSink::new(
-            contract,
-            recovery,
-            Arc::new(indexes),
-            Arc::new(store),
-            scratch,
-            publication,
-            culprit_core::evidence::publication_input,
-        )
-    }
-}
-
-#[cfg(feature = "store-clickhouse")]
-impl SinkFactory for culprit_store_clickhouse::write::WriteDestination {
-    fn destination(&self) -> &str {
-        Self::destination(self)
-    }
-    fn schema_digest(&self) -> &str {
-        Self::schema_digest(self)
-    }
-    fn open(
-        self: Box<Self>,
-        contract: Contract,
-        recovery: Arc<dyn RecoveryStore<NativeRange>>,
-        scratch: &Path,
-        publication: Arc<NativePublicationDomain>,
-    ) -> Result<AnalyticalSink<NativeRange>> {
-        let (store, indexes) = (*self).open()?;
-        AnalyticalSink::new(
-            contract,
-            recovery,
-            Arc::new(indexes),
-            Arc::new(store),
-            scratch,
-            publication,
-            culprit_core::evidence::publication_input,
-        )
     }
 }
 
