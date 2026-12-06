@@ -1898,7 +1898,6 @@ dependencies = [
  "sha2 0.11.1",
  "tempfile",
  "tokio",
- "tokio-postgres",
  "toml",
  "ts-rs",
  "ureq",
