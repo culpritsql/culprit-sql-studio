@@ -91,6 +91,14 @@ pub(crate) fn stops_remaining_reads(error: &Error) -> bool {
         )
 }
 
+pub(crate) fn source_failure(source: String, error: Error) -> Result<culprit_model::StateSourceCoverage> {
+    let stopped = CollectionStop::from_error(&error);
+    if stops_remaining_reads(&error) {
+        return Err(error);
+    }
+    Ok(culprit_model::StateSourceCoverage::unavailable(source, error.code, Some(stopped)))
+}
+
 // These observational handles follow one dispatched read; their existing finish/drop owners stay unchanged.
 struct ReadObservations {
     metrics: crate::read_metrics::Metrics,
@@ -146,6 +154,9 @@ pub(crate) trait NativeRead: Send {
     /// after retirement/return, or when ownership is uncertain. An unsettled original task retains its owner;
     /// callers must still await that task and source completion. This is no native server/counter identity.
     fn connection_generation(&self) -> Option<u64> {
+        None
+    }
+    fn source_metrics(&self) -> Option<crate::SourceReadMetrics> {
         None
     }
     fn read_metrics(&self) -> Option<culprit_core::telemetry::ReadWorkMetrics> {
@@ -582,6 +593,9 @@ impl NativeRead for ReadSession {
     }
     fn observe_session_work(&mut self, observation: session_work::Observation) {
         self.native_work.observe(observation);
+    }
+    fn source_metrics(&self) -> Option<crate::SourceReadMetrics> {
+        ReadSession::source_metrics(self)
     }
     fn read_metrics(&self) -> Option<culprit_core::telemetry::ReadWorkMetrics> {
         self.read_metrics()
