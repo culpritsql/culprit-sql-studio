@@ -212,7 +212,6 @@ mod telemetry_reexports {
     pub use crate::refinement::{
         FixWithholdingBasis, HistoryBasis, PresentationAspect, RefinementDecision, RefinementOutcome,
     };
-    pub use crate::reports::backup_history_report::{BackupHistoryEntry, BackupHistoryReport};
     pub use crate::reports::blocking_report::{
         BlockingReport, MetadataQueueExplanation, MetadataQueueReport, OutputBlockingExplanation, OutputBlockingReport,
     };
@@ -229,7 +228,6 @@ mod telemetry_reexports {
         ChangeCaptureEntry, ChangeCaptureEntryKind, ChangeCaptureField, ChangeCaptureReports,
     };
     pub use crate::reports::change_feed_report::ChangeFeedReport;
-    pub use crate::reports::columnstore_rowgroup_report::{ColumnstoreRowgroupEntry, ColumnstoreRowgroupReport};
     pub use crate::reports::compilation_report::{
         CompilationChange, CompilationComparisonIssue, CompilationComparisonReport, CompilationExplanation,
         CompilationReport,
@@ -241,7 +239,6 @@ mod telemetry_reexports {
         CompletedSpillEntry, CompletedSpillReference, CompletedSpillReport, CompletedSpillState,
         CompletedSpillStatementBinding,
     };
-    pub use crate::reports::configured_log_rate_report::*;
     pub use crate::reports::connection_outcome_report::*;
     pub use crate::reports::counter_ratio_report::{CounterRatioEntry, CounterRatioReport};
     pub use crate::reports::current_request_work_report::{CurrentRequestWorkEntry, CurrentRequestWorkReport};
@@ -251,7 +248,6 @@ mod telemetry_reexports {
     };
     pub use crate::reports::galera_report::{GaleraOrigin, GaleraReport};
     pub use crate::reports::group_replication_report::{GroupReplicationOrigin, GroupReplicationReport};
-    pub use crate::reports::hyperscale_log_component_report::*;
     pub use crate::reports::incident_history_report::*;
     pub use crate::reports::index_configuration_report::{
         IndexConfigurationEntry, IndexConfigurationField, IndexConfigurationReport, PartitionConfigurationEntry,
@@ -330,6 +326,14 @@ mod telemetry_reexports {
         CleanupBoundary, CleanupExplanation, CleanupMechanism, CleanupReference, CleanupReport,
     };
     pub use culprit_model::{GenericSection, JobEntryRow, JobsSection, SectionCell, SectionStatus};
+    pub use culprit_mssql::backup_history::{BackupHistoryEntry, BackupHistoryReport};
+    pub use culprit_mssql::columnstore_rowgroups::{ColumnstoreRowgroupEntry, ColumnstoreRowgroupReport};
+    pub use culprit_mssql::configured_log_rates::{
+        ConfiguredLogRateEntry, ConfiguredLogRateReport, ConfiguredLogRateScope,
+    };
+    pub use culprit_mssql::resources::hyperscale_log_components::{
+        HyperscaleLogComponentEntry, HyperscaleLogComponentReport,
+    };
     pub use culprit_mssql::resources::managed_instance::report::{
         ManagedInstanceResourceField, ManagedInstanceResourceInterval, ManagedInstanceResourceReport,
     };

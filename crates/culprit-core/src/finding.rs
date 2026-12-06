@@ -336,7 +336,7 @@ mod telemetry_finding {
                 self.snapshot_identities_match()
                     && self.operational.sections.iter().flatten().all(|section| {
                         matches_scan(&section.header.provenance)
-                            && (section.header.id != crate::reports::suspect_pages::SECTION_ID
+                            && (section.header.id != culprit_mssql::suspect_pages::SOURCE
                                 || self.snapshot.server.engine == crate::engine_ids::MSSQL)
                     })
                     && self

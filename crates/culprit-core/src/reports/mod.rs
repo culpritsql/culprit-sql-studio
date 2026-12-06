@@ -1,16 +1,13 @@
 //! Typed operational, diagnostic, and archive report DTOs exported across CLI, MCP, and React UI.
-pub mod backup_history_report;
 pub mod blocking_report;
 pub mod cache_entry_memory_report;
 pub mod cached_plan_report;
 pub mod cdc_report;
 pub mod change_capture_report;
 pub mod change_feed_report;
-pub mod columnstore_rowgroup_report;
 pub mod compilation_report;
 pub mod compiler_admission_report;
 pub mod completed_spill_report;
-pub mod configured_log_rate_report;
 pub mod connection_outcome_report;
 pub mod counter_ratio_report;
 pub mod current_request_work_report;
@@ -18,7 +15,6 @@ pub mod database_properties_report;
 pub mod full_text_population_report;
 pub mod galera_report;
 pub mod group_replication_report;
-pub mod hyperscale_log_component_report;
 pub mod incident_history_report;
 pub mod index_configuration_report;
 pub mod indexed_views_report;
@@ -44,8 +40,6 @@ pub mod source_overhead_report;
 pub mod statement_grant_report;
 pub mod statement_work_report;
 pub mod storage_report;
-#[path = "mssql/suspect_pages.rs"]
-pub mod suspect_pages;
 pub mod table_full_text_report;
 pub mod table_memory_report;
 pub mod table_temporal_report;

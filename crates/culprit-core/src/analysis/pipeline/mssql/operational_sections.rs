@@ -8,7 +8,7 @@ impl culprit_mssql::operational_sections::OperationalSections for ReportPreparat
             let result = crate::analysis::suspect_pages::explain_snapshot(self.snapshot);
             self.reports.sections = super::super::admit_explanation(
                 self.snapshot,
-                crate::reports::suspect_pages::SECTION_ID.into(),
+                culprit_mssql::suspect_pages::SOURCE.into(),
                 crate::message!("view.suspect_pages.invalid"),
                 result,
             )

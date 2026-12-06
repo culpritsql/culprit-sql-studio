@@ -42,7 +42,7 @@ fn explain(read: &SuspectPagesRead) -> Result<GenericSection> {
     snapshot.identity = None;
     snapshot.server.database = "sample".into();
     snapshot.taken_at = "2020-01-01T00:00:01Z".into();
-    suspect_pages::from_scan(&snapshot, read)
+    suspect_pages::from_scan(scan_provenance(&snapshot)?, &snapshot.server.database, read)
 }
 
 fn text(report: &GenericSection, key: &str) -> Option<String> {
@@ -144,7 +144,7 @@ fn coverage_only_suspect_pages_belong_to_sql_server() {
     let report = crate::analysis::Pipeline::builtin().run_admitted(postgres, &roster, postgres_owner).unwrap();
     assert!(report.snapshot.sources.iter().any(|source| source.source == crate::source_id::SUSPECT_PAGES));
     assert!(
-        report.section(suspect_pages::SECTION_ID).is_none(),
+        report.section(suspect_pages::SOURCE).is_none(),
         "foreign suspect-page section: {}",
         serde_json::to_string(&report.sections).unwrap()
     );
