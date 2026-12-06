@@ -163,6 +163,25 @@ pub struct NativeCounterSet {
     pub properties: std::collections::BTreeMap<String, String>,
 }
 impl NativeCounterSet {
+    /// Find a measurement with this set's scope and the requested native identity and units.
+    pub fn sample(
+        &self,
+        key: &str,
+        object: &str,
+        name: &str,
+        unit: CounterUnit,
+        nature: CounterNature,
+    ) -> Option<&NativeCounterSample> {
+        self.counters.iter().find(|sample| {
+            sample.key == key
+                && sample.native_object == object
+                && sample.native_name == name
+                && sample.scope == self.scope
+                && sample.unit == unit
+                && sample.nature == nature
+        })
+    }
+
     pub fn key(&self) -> Result<String> {
         self.identity.key()
     }

@@ -14,8 +14,8 @@ use super::{
 use crate::telemetry::diagnostics::positive;
 use crate::telemetry::replication_trends::ReplicationMemberReceipt;
 use crate::telemetry::{
-    CounterNature, CounterUnit, MARIADB_THREAD_POOL_GROUPS, MysqlConnectionRefusalInterval, MysqlDigestRegression,
-    PostgresErrorInterval, ReplicationMemberInterval, StorageWaitObservation, TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE,
+    MARIADB_THREAD_POOL_GROUPS, MysqlConnectionRefusalInterval, MysqlDigestRegression, PostgresErrorInterval,
+    ReplicationMemberInterval, StorageWaitObservation, TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE,
     TIMESCALE_JOB_RUNS_SOURCE, TimescaleRelationLabel, YB_SERVERS_METRICS_SOURCE, YB_TERMINATED_QUERIES_SOURCE,
     YSQL_ASH_SOURCE, YsqlStorageRequest, YsqlStorageWaitEvidence,
 };
@@ -25,11 +25,11 @@ use culprit_mysql_knowledge::{
     innodb_purge::InnodbPurgeBacklog, innodb_waits::InnodbWaitInterval, operations::INNODB_METRICS,
 };
 use culprit_postgres_knowledge::{
-    incident_history::counter_events::{CounterFailure, FailurePopulation, OriginalCounters, qualified_sequence},
+    incident_history::counter_events::{CounterFailure, FailurePopulation, qualified_sequence, recorded_failure},
     timescale::jobs::evidence::SchedulerIncident,
 };
 use culprit_protocol::canonical_time;
-use culprit_yugabyte_knowledge::evidence::incidents::TrackedMemoryOriginal;
+use culprit_yugabyte_knowledge::evidence::incidents::node_at_hard_limit;
 pub use postgres::PostgresCleanupPin;
 pub(in crate::telemetry) use postgres::PostgresCleanupRoster;
 pub use replication::{MysqlPurgedGtids, ReplicationIncident, mysql_purged_gtids_from_observation};
@@ -349,24 +349,7 @@ impl ProviderIncident {
                     }
                     _ => FailurePopulation::Archiver,
                 };
-                let original = OriginalCounters {
-                    source: &row.source,
-                    identity: &point.identity,
-                    scope: point.scope,
-                    properties: &point.properties,
-                    observed_until: &snapshot.observed_until,
-                };
-                let failure = original.failure(population, |key| {
-                    let counter = point.counters.iter().find(|counter| {
-                        counter.key == key
-                            && counter.native_name == key
-                            && counter.native_object == row.source
-                            && counter.scope == point.scope
-                            && counter.unit == CounterUnit::Count
-                            && counter.nature == CounterNature::Cumulative
-                    })?;
-                    Some((counter.value.integer()?, &counter.reset))
-                })?;
+                let failure = recorded_failure(population, &row.source, point, &snapshot.observed_until)?;
                 match failure {
                     CounterFailure::Checksum { at } => Self::ChecksumFailure { at },
                     CounterFailure::Archive { at, wal } => Self::ArchiveFailure { at, wal },
@@ -378,28 +361,7 @@ impl ProviderIncident {
             (ProviderIncidentSource::YsqlOperational, crate::ObservationBody::CounterSet(point))
                 if row.source == YB_SERVERS_METRICS_SOURCE && point.key().ok()? == row.key =>
             {
-                let original = TrackedMemoryOriginal {
-                    identity: &point.identity,
-                    scope: point.scope,
-                    properties: &point.properties,
-                    captured_from: &snapshot.observed_from,
-                    captured_until: &snapshot.observed_until,
-                };
-                let node = original.node_at_hard_limit(|key, name, source, scope| {
-                    point
-                        .counters
-                        .iter()
-                        .find(|counter| {
-                            counter.key == key
-                                && counter.native_name == name
-                                && counter.native_object == source
-                                && counter.nature == CounterNature::Gauge
-                                && counter.unit == CounterUnit::Bytes
-                                && counter.scope == scope
-                        })?
-                        .value
-                        .integer()
-                })?;
+                let node = node_at_hard_limit(point, &snapshot.observed_from, &snapshot.observed_until)?;
                 Self::TserverMemoryLimit { node: node.into() }
             }
             (ProviderIncidentSource::YsqlOperational, body) if row.source == YB_TERMINATED_QUERIES_SOURCE => {
@@ -428,25 +390,7 @@ impl ProviderIncident {
                 let sequence = culprit_mysql_knowledge::incidents::recorded_allocator(
                     &header.target.database()?.database,
                     &row.source,
-                    &point.catalog.object_type,
-                    &point.catalog.identity,
-                    &point.catalog.properties,
-                    |field, source| {
-                        point
-                            .counters
-                            .counters
-                            .iter()
-                            .find(|value| {
-                                value.key == field
-                                    && value.native_name == field
-                                    && value.native_object == source
-                                    && value.scope == point.counters.scope
-                                    && value.nature == CounterNature::Gauge
-                                    && value.unit == CounterUnit::Count
-                            })?
-                            .value
-                            .integer()
-                    },
+                    point,
                 )?;
                 let steps = sequences::capacity_steps(row, point, &sequence)?;
                 Self::AutoIncrementBoundary { column: sequence.name, remaining_steps: std::num::NonZeroU16::new(steps) }

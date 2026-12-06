@@ -1,6 +1,7 @@
-use std::collections::BTreeMap;
-
-use culprit_model::{MeasurementScope, NativeIdentity, ObservationBounds};
+use culprit_model::{
+    MeasurementScope, NativeIdentity, ObservationBounds,
+    native_counters::{CounterNature, CounterUnit, NativeCounterSet},
+};
 use culprit_protocol::{CollectionTarget, SourcePartition};
 
 use super::YB_SERVERS_METRICS_SOURCE;
@@ -11,41 +12,34 @@ pub fn owns_operational_source(target: &CollectionTarget, partition: &SourcePart
         && super::ysql_operational_node(source).is_some()
 }
 
-pub struct TrackedMemoryOriginal<'a> {
-    pub identity: &'a NativeIdentity,
-    pub scope: MeasurementScope,
-    pub properties: &'a BTreeMap<String, String>,
-    pub captured_from: &'a str,
-    pub captured_until: &'a str,
-}
-
-impl<'a> TrackedMemoryOriginal<'a> {
-    /// A peer returned by the YSQL connection has its own node and read clocks.
-    pub fn node_at_hard_limit(
-        &self,
-        gauge_bytes: impl Fn(&str, &str, &str, MeasurementScope) -> Option<u64>,
-    ) -> Option<&'a str> {
-        let node = self.identity.id.as_str();
-        crate::statements::node_member(node)?;
-        let bounds = ObservationBounds::new(self.captured_from, self.captured_until)?;
-        let from = self.properties.get("observed-from")?;
-        let until = self.properties.get("observed-until")?;
-        ObservationBounds::new(from, until)?;
-        if self.scope != MeasurementScope::Node
-            || *self.identity != NativeIdentity::new(node).qualified("node", node)
-            || self.properties.get("available")? != "true"
-            || self.properties.get("shared-host")? != "true"
-            || !bounds.contains(from)
-            || !bounds.contains(until)
-            || self.properties.contains_key("tserver-root-hard-limit")
-        {
-            return None;
-        }
-        let gauge = |key, name| gauge_bytes(key, name, YB_SERVERS_METRICS_SOURCE, self.scope);
-        let used = gauge("tserver-root-tracked-bytes", "tracked")?;
-        let limit = gauge("tserver-root-hard-limit", "hard_limit")?;
-        (limit > 0 && used >= limit).then_some(node)
+/// A peer returned by the YSQL connection has its own node and read clocks.
+pub fn node_at_hard_limit<'a>(
+    counters: &'a NativeCounterSet,
+    captured_from: &str,
+    captured_until: &str,
+) -> Option<&'a str> {
+    let node = counters.identity.id.as_str();
+    crate::statements::node_member(node)?;
+    let bounds = ObservationBounds::new(captured_from, captured_until)?;
+    let from = counters.properties.get("observed-from")?;
+    let until = counters.properties.get("observed-until")?;
+    ObservationBounds::new(from, until)?;
+    if counters.scope != MeasurementScope::Node
+        || counters.identity != NativeIdentity::new(node).qualified("node", node)
+        || counters.properties.get("available")? != "true"
+        || counters.properties.get("shared-host")? != "true"
+        || !bounds.contains(from)
+        || !bounds.contains(until)
+        || counters.properties.contains_key("tserver-root-hard-limit")
+    {
+        return None;
     }
+    let gauge = |key, name| {
+        counters.sample(key, YB_SERVERS_METRICS_SOURCE, name, CounterUnit::Bytes, CounterNature::Gauge)?.value.integer()
+    };
+    let used = gauge("tserver-root-tracked-bytes", "tracked")?;
+    let limit = gauge("tserver-root-hard-limit", "hard_limit")?;
+    (limit > 0 && used >= limit).then_some(node)
 }
 
 #[cfg(test)]
@@ -57,37 +51,45 @@ mod tests {
         const NODE: &str = "aaaaaaaa111122223333bbbbbbbbbbbb";
         const FROM: &str = "2026-01-03T00:00:00Z";
         const UNTIL: &str = "2026-01-03T00:00:01Z";
-        let identity = NativeIdentity::new(NODE).qualified("node", NODE);
-        let properties = BTreeMap::from([
-            ("observed-from".into(), FROM.into()),
-            ("observed-until".into(), UNTIL.into()),
-            ("available".into(), "true".into()),
-            ("shared-host".into(), "true".into()),
-        ]);
-        let original = TrackedMemoryOriginal {
-            identity: &identity,
-            properties: &properties,
+        let mut sample = NativeCounterSet {
+            identity: NativeIdentity::new(NODE).qualified("node", NODE),
             scope: MeasurementScope::Node,
-            captured_from: FROM,
-            captured_until: UNTIL,
+            properties: std::collections::BTreeMap::from([
+                ("observed-from".into(), FROM.into()),
+                ("observed-until".into(), UNTIL.into()),
+                ("available".into(), "true".into()),
+                ("shared-host".into(), "true".into()),
+            ]),
+            counters: vec![],
+            ratios: vec![],
+            ratio_gaps: vec![],
         };
-        let gauges = |used, limit| {
-            move |key: &str, native: &str, source: &str, scope| {
-                assert_eq!(source, YB_SERVERS_METRICS_SOURCE);
-                assert_eq!(scope, MeasurementScope::Node);
-                match (key, native) {
-                    ("tserver-root-tracked-bytes", "tracked") => used,
-                    ("tserver-root-hard-limit", "hard_limit") => limit,
-                    _ => panic!("unexpected gauge: {key} {native}"),
-                }
-            }
-        };
-        assert_eq!(original.node_at_hard_limit(gauges(Some(u64::MAX), Some(u64::MAX))), Some(NODE));
-        assert_eq!(original.node_at_hard_limit(gauges(Some(0), Some(1))), None);
-        assert_eq!(original.node_at_hard_limit(gauges(Some(1), Some(0))), None);
-        assert_eq!(original.node_at_hard_limit(gauges(Some(1), None)), None);
-        assert_eq!(original.node_at_hard_limit(gauges(None, Some(1))), None);
-        let late = TrackedMemoryOriginal { captured_until: FROM, ..original };
-        assert_eq!(late.node_at_hard_limit(gauges(Some(1), Some(1))), None);
+        for (used, limit, expected) in [
+            (Some(u64::MAX), Some(u64::MAX), Some(NODE)),
+            (Some(0), Some(1), None),
+            (Some(1), Some(0), None),
+            (Some(1), None, None),
+            (None, Some(1), None),
+            (Some(1), Some(1), Some(NODE)),
+        ] {
+            sample.counters =
+                [("tserver-root-tracked-bytes", "tracked", used), ("tserver-root-hard-limit", "hard_limit", limit)]
+                    .into_iter()
+                    .filter_map(|(key, name, value)| {
+                        Some(culprit_model::native_counters::NativeCounterSample::gauge(
+                            key,
+                            value?,
+                            CounterUnit::Bytes,
+                            MeasurementScope::Node,
+                            YB_SERVERS_METRICS_SOURCE,
+                            name,
+                        ))
+                    })
+                    .collect();
+            assert_eq!(node_at_hard_limit(&sample, FROM, UNTIL), expected);
+        }
+        assert_eq!(node_at_hard_limit(&sample, FROM, FROM), None);
+        sample.counters[0].unit = CounterUnit::Count;
+        assert_eq!(node_at_hard_limit(&sample, FROM, UNTIL), None);
     }
 }
