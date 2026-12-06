@@ -28,11 +28,54 @@ impl ActivityRequestSelector {
     }
 }
 
+pub enum PagePopulationSelection<'a> {
+    None,
+    Paired { original: &'a NativeReadContext, requests: &'a [ActivityRequestSelector] },
+    Focused { valid_for_subject: bool },
+}
+
 pub enum PagePopulation {
     Database,
     SharedTempdb(SharedResourceIdentity),
     Paired { original: Box<NativeReadContext>, requests: Vec<ActivityRequestSelector> },
     Focused { lookup: Box<PageWaitLookup>, shared: Option<(SharedResourceIdentity, SourcePartition)> },
+}
+
+impl PagePopulation {
+    /// Admit a SQL Server page-wait target population from the caller's subject, partition and selection.
+    pub fn admit(
+        subject: &culprit_protocol::CollectionSubject,
+        partition: Option<&SourcePartition>,
+        selection: PagePopulationSelection<'_>,
+        resolve_lookup: impl FnOnce() -> culprit_model::Result<PageWaitLookup>,
+    ) -> culprit_model::Result<Self> {
+        use culprit_model::SharedResourceKind;
+        use culprit_protocol::CollectionSubject;
+        match (subject, selection, partition) {
+            (CollectionSubject::Database, PagePopulationSelection::None, None) => Ok(Self::Database),
+            (CollectionSubject::Shared { resource }, PagePopulationSelection::None, None)
+                if resource.kind == SharedResourceKind::Instance =>
+            {
+                Ok(Self::SharedTempdb(resource.clone()))
+            }
+            (CollectionSubject::Database, PagePopulationSelection::Paired { original, requests }, None) => {
+                Ok(Self::Paired { original: Box::new(original.clone()), requests: requests.to_vec() })
+            }
+            (subject, PagePopulationSelection::Focused { valid_for_subject: true }, partition) => {
+                let shared = match (subject, partition) {
+                    (CollectionSubject::Database, None) => None,
+                    (CollectionSubject::Shared { resource }, Some(partition))
+                        if resource.kind == SharedResourceKind::Instance =>
+                    {
+                        Some((resource.clone(), partition.clone()))
+                    }
+                    _ => return Err(crate::row::invalid_data()),
+                };
+                Ok(Self::Focused { lookup: Box::new(resolve_lookup()?), shared })
+            }
+            _ => Err(crate::row::invalid_data()),
+        }
+    }
 }
 
 pub struct PagePopulationRead {
@@ -113,5 +156,188 @@ mod tests {
         assert_eq!(population_read(true, true).stopped(), Some(CollectionStop::RowLimit));
         assert_eq!(population_read(false, true).stopped(), Some(CollectionStop::SourceUnavailable));
         assert_eq!(population_read(false, false).stopped(), None);
+    }
+
+    #[test]
+    fn page_population_admission_enforces_subject_selection_and_partition_rules() {
+        use culprit_model::{
+            NativeActivityIdentity, SharedResourceKind,
+            wait_resources::{ObservedWaitResource, WaitResourceKind},
+        };
+        use culprit_protocol::CollectionSubject;
+
+        let instance = SharedResourceIdentity {
+            engine: crate::ID,
+            kind: SharedResourceKind::Instance,
+            namespace: NativeIdentity::new("ns"),
+            native: NativeIdentity::new("inst"),
+        };
+        let pool = SharedResourceIdentity { kind: SharedResourceKind::Pool, ..instance.clone() };
+        let context = population_read(false, false).context;
+        let selector = ActivityRequestSelector {
+            key: ActivityKey {
+                session: NativeActivityIdentity { id: "51".into(), generation: "1".into() },
+                request: Some(NativeActivityIdentity { id: "0".into(), generation: "1".into() }),
+                transaction: None,
+            },
+            statement_identity: NativeIdentity::new("stmt-1"),
+        };
+        let lookup = || PageWaitLookup {
+            origin: culprit_protocol::request_work::RequestOrigin {
+                target: &context.target,
+                partition: &context.partition,
+                database_writable: context.database_writable,
+                observed_at: "2026-01-01T00:00:00Z",
+                actor: &selector.key,
+                statement_identity: &selector.statement_identity,
+            }
+            .into_owned(),
+            epoch: "2026-01-01T00:00:00Z".into(),
+            query_hash: Some("0x01".into()),
+            wait_type: "PAGELATCH_EX".into(),
+            resource: ObservedWaitResource { kind: WaitResourceKind::MemoryPage, native: NativeIdentity::new("2:1:1") },
+        };
+        let never_lookup = || -> culprit_model::Result<PageWaitLookup> {
+            panic!("lookup must not run when subject/selection/partition validation rejects the request")
+        };
+
+        assert!(matches!(
+            PagePopulation::admit(&CollectionSubject::Database, None, PagePopulationSelection::None, never_lookup)
+                .unwrap(),
+            PagePopulation::Database
+        ));
+        assert!(
+            PagePopulation::admit(
+                &CollectionSubject::Database,
+                Some(&SourcePartition::Target),
+                PagePopulationSelection::None,
+                never_lookup,
+            )
+            .is_err()
+        );
+        assert!(matches!(
+            PagePopulation::admit(
+                &CollectionSubject::Shared { resource: instance.clone() },
+                None,
+                PagePopulationSelection::None,
+                never_lookup,
+            )
+            .unwrap(),
+            PagePopulation::SharedTempdb(ref resource) if resource == &instance
+        ));
+        assert!(
+            PagePopulation::admit(
+                &CollectionSubject::Shared { resource: pool.clone() },
+                None,
+                PagePopulationSelection::None,
+                never_lookup,
+            )
+            .is_err()
+        );
+        assert!(
+            PagePopulation::admit(
+                &CollectionSubject::Shared { resource: instance.clone() },
+                Some(&SourcePartition::Target),
+                PagePopulationSelection::None,
+                never_lookup,
+            )
+            .is_err()
+        );
+
+        let paired = PagePopulationSelection::Paired { original: &context, requests: std::slice::from_ref(&selector) };
+        assert!(matches!(
+            PagePopulation::admit(&CollectionSubject::Database, None, paired, never_lookup).unwrap(),
+            PagePopulation::Paired { ref original, ref requests }
+                if original.as_ref() == &context && requests == &vec![selector.clone()]
+        ));
+        assert!(
+            PagePopulation::admit(
+                &CollectionSubject::Shared { resource: instance.clone() },
+                None,
+                PagePopulationSelection::Paired { original: &context, requests: std::slice::from_ref(&selector) },
+                never_lookup,
+            )
+            .is_err()
+        );
+        assert!(
+            PagePopulation::admit(
+                &CollectionSubject::Database,
+                Some(&SourcePartition::Target),
+                PagePopulationSelection::Paired { original: &context, requests: std::slice::from_ref(&selector) },
+                never_lookup,
+            )
+            .is_err()
+        );
+
+        let focused_db = PagePopulation::admit(
+            &CollectionSubject::Database,
+            None,
+            PagePopulationSelection::Focused { valid_for_subject: true },
+            || Ok(lookup()),
+        )
+        .unwrap();
+        assert!(matches!(
+            focused_db,
+            PagePopulation::Focused { ref lookup, shared: None } if lookup.wait_type == "PAGELATCH_EX"
+        ));
+        let shared_partition =
+            SourcePartition::InstanceLocal { member: Some(instance.clone()), epoch: Some("1".into()) };
+        let focused_shared = PagePopulation::admit(
+            &CollectionSubject::Shared { resource: instance.clone() },
+            Some(&shared_partition),
+            PagePopulationSelection::Focused { valid_for_subject: true },
+            || Ok(lookup()),
+        )
+        .unwrap();
+        assert!(matches!(
+            focused_shared,
+            PagePopulation::Focused { ref lookup, shared: Some((ref resource, ref partition)) }
+                if lookup.wait_type == "PAGELATCH_EX" && resource == &instance && partition == &shared_partition
+        ));
+        assert!(
+            PagePopulation::admit(
+                &CollectionSubject::Database,
+                Some(&SourcePartition::Target),
+                PagePopulationSelection::Focused { valid_for_subject: true },
+                never_lookup,
+            )
+            .is_err()
+        );
+        assert!(
+            PagePopulation::admit(
+                &CollectionSubject::Shared { resource: instance.clone() },
+                None,
+                PagePopulationSelection::Focused { valid_for_subject: true },
+                never_lookup,
+            )
+            .is_err()
+        );
+        assert!(
+            PagePopulation::admit(
+                &CollectionSubject::Shared { resource: pool },
+                Some(&shared_partition),
+                PagePopulationSelection::Focused { valid_for_subject: true },
+                never_lookup,
+            )
+            .is_err()
+        );
+        assert!(
+            PagePopulation::admit(
+                &CollectionSubject::Database,
+                None,
+                PagePopulationSelection::Focused { valid_for_subject: false },
+                never_lookup,
+            )
+            .is_err()
+        );
+        assert!(
+            PagePopulation::admit(
+                &CollectionSubject::Database,
+                None,
+                PagePopulationSelection::Focused { valid_for_subject: true },
+                || Err(crate::row::invalid_data()),
+            )
+            .is_err()
+        );
     }
 }
