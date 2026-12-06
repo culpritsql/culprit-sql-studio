@@ -1,6 +1,8 @@
 //! SQL Server native facts (`MssqlFact`).
 
 mod agent_incident;
+mod backup_history;
+pub use backup_history::bind_backup_history;
 mod investigations;
 mod replication;
 pub use investigations::PageWaitTargetCapture;

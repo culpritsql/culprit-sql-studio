@@ -4,10 +4,12 @@ use crate::{
     read::{NativeRead, Parameter, ReadError, boolean, database_writable, integer, invalid_data, text},
     value::Rec,
 };
-use culprit_core::{Result, facts::mssql::read_contract, telemetry::*};
-use culprit_model::UtcInstant;
+use culprit_model::{Result, UtcInstant, time::canonical_time};
+use culprit_mssql_knowledge::backup_history::{MAX_ROWS, MssqlBackupHistoryProfile, MssqlBackupHistoryScope};
 use culprit_mssql_knowledge::{AzureDatabaseAuthority, SqlServerVersion, backup_history as contract};
+use culprit_protocol::{CollectionStop, NativeReadContext};
 mod authority;
+pub(crate) mod capture;
 pub(crate) use authority::Authority;
 
 #[derive(Clone, PartialEq, Eq)]
@@ -69,7 +71,7 @@ impl Metadata {
                 hyperscale: self.scope.hyperscale,
             },
             _ => contract::BackupAuthority::Msdb {
-                database: read_contract::local_database(&self.scope.native_database)?,
+                database: culprit_mssql_knowledge::LocalDatabaseAuthority::from_identity(&self.scope.native_database)?,
             },
         };
         contract::BackupWitness::bind(
@@ -96,7 +98,7 @@ pub(crate) async fn read(
     metadata: &Metadata,
     limit: u32,
 ) -> Result<Vec<contract::BackupRow>> {
-    if limit == 0 || limit > MAX_MSSQL_BACKUP_HISTORY_ROWS {
+    if limit == 0 || limit > MAX_ROWS {
         return Err(invalid_data());
     }
     metadata.witness(authority, authority.at(), &metadata.observed_at)?.require_layout()?;

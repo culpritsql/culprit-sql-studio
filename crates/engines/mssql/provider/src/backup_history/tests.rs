@@ -5,6 +5,8 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::Val,
 };
+use culprit_mssql_knowledge::backup_history::{MssqlBackupHistoryObservation, MssqlBackupRecord, MssqlBackupType};
+use culprit_protocol::SourceShutdown;
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicU32, Ordering},
