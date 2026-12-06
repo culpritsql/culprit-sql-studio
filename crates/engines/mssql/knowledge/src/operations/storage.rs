@@ -4,7 +4,7 @@ use crate::{
     row::{NativeRow, integer, invalid_data},
     suspect_pages::SuspectPageSample,
 };
-use culprit_model::{Result, resources::SequenceCapacity};
+use culprit_model::{Coverage, Result, Source, resources::SequenceCapacity};
 #[derive(Clone)]
 pub struct SequenceReading {
     pub key: String,
@@ -62,4 +62,30 @@ impl SequenceReading {
             },
         })
     }
+}
+
+pub const LOG_CAPACITY: Source = Source {
+    name: crate::pressure_checks::allocation::LOG_CAPACITY_SOURCE,
+    reads: culprit_model::key!("provider.mssql.source.log_capacity"),
+    delivers: &[],
+};
+pub const FILE_CAPACITY: Source = Source {
+    name: crate::pressure_checks::allocation::FILE_CAPACITY_SOURCE,
+    reads: culprit_model::key!("provider.mssql.source.file_capacity"),
+    delivers: &[],
+};
+
+/// One query family after its connection has settled. Failures still own their source coverage.
+pub struct SettledOperation {
+    pub source: &'static Source,
+    pub result: Result<OperationalRows>,
+}
+
+pub struct OperationalScan {
+    pub target: culprit_protocol::CollectionTarget,
+    pub context: Result<culprit_protocol::ObservationReadContext>,
+    pub read_complete: bool,
+    pub reads: Vec<SettledOperation>,
+    pub suspect_pages: Option<crate::suspect_pages::SuspectPagesRead>,
+    pub coverage: Coverage,
 }
