@@ -1,11 +1,8 @@
 //! Portable signal counter points and file-log merge helpers.
 
-use serde::{Deserialize, Serialize};
-use ts_rs::TS;
-
 use crate::error_detail::CollectionStop;
 use crate::resources::{FileIo, FileReference};
-use crate::{FileKind, ResetMarker, Result, SharedResourceIdentity};
+use crate::{FileKind, Result};
 
 /// Stable within the source namespace only when workspace ingress bound the file label.
 pub fn file_reference_key(file: &FileReference) -> Result<String> {
@@ -14,6 +11,11 @@ pub fn file_reference_key(file: &FileReference) -> Result<String> {
 
 /// Comparable pieces of the same log share counters and accounting. Keep individual file identities separately.
 pub fn merge_logs(files: &[FileIo]) -> Vec<FileIo> {
+    merge_logs_with(files, |_| None)
+}
+
+/// Merge comparable log files, optionally applying an engine-supplied aggregate label when multiple files combine.
+pub fn merge_logs_with(files: &[FileIo], merged_label: impl Fn(&str) -> Option<&'static str>) -> Vec<FileIo> {
     let mut out: Vec<FileIo> = Vec::new();
     for file in files {
         if file.kind != FileKind::Log {
@@ -22,8 +24,8 @@ pub fn merge_logs(files: &[FileIo]) -> Vec<FileIo> {
         }
         if let Some(log) = out.iter_mut().find(|log| log.same_log(file)) {
             log.merge_log(file);
-            if log.name.contains("ib_redo") || log.name.contains("ib_logfile") {
-                log.name = "redo log".into();
+            if let Some(label) = merged_label(&log.name) {
+                log.name = label.into();
                 log.name_token = None;
             }
         } else {
@@ -33,28 +35,9 @@ pub fn merge_logs(files: &[FileIo]) -> Vec<FileIo> {
     out
 }
 
-/// Timed row and page lock waits kept by one index.
-#[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq, crate::EngineOwners)]
-#[engine_owners(api = crate)]
-pub struct IndexLockCounts {
-    pub source_owner: Option<SharedResourceIdentity>,
-    pub reset: ResetMarker,
-    pub waits: f64,
-    pub wait_ms: f64,
-}
-
-/// One index's escalation counter and the native ownership and reset proof retained with its point.
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
-#[engine_owners(api = crate)]
-pub struct IndexEscalationCounts {
-    pub source_owner: SharedResourceIdentity,
-    pub reset: ResetMarker,
-    pub count: f64,
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{file_reference_key, merge_logs};
+    use super::{file_reference_key, merge_logs, merge_logs_with};
     use crate::resources::{
         FileIo, FileIoContext, FileScope, FileSize as PortableFileSize, FileSizeLimit as PortableFileSizeLimit,
         FileWriteOperation, IoAccounting, merged_from,
@@ -85,15 +68,15 @@ mod tests {
     }
 
     #[test]
-    fn redo_files_add_up_to_one_log() {
+    fn comparable_log_files_add_up_to_one_log_and_apply_caller_label() {
         let files = vec![
-            file("#ib_redo10", FileKind::Log, 600.0, 3.0),
-            file("#ib_redo11", FileKind::Log, 900.0, 6.0),
-            file("shop/orders.ibd", FileKind::Data, 10.0, 1.0),
+            file("log-segment-10", FileKind::Log, 600.0, 3.0),
+            file("log-segment-11", FileKind::Log, 900.0, 6.0),
+            file("shop/orders.dat", FileKind::Data, 10.0, 1.0),
         ];
-        let merged = merge_logs(&files);
+        let merged = merge_logs_with(&files, |name| name.starts_with("log-segment-").then_some("transaction log"));
         let log = merged.iter().find(|f| f.kind == FileKind::Log).unwrap();
-        assert_eq!((log.name.as_str(), log.writes, log.write_ms), ("redo log", 1_500.0, Some(9.0)));
+        assert_eq!((log.name.as_str(), log.writes, log.write_ms), ("transaction log", 1_500.0, Some(9.0)));
         assert_eq!(merged.len(), 2);
         // What it was made of, by the names the snapshot gives them.
         assert_eq!(merged_from(log, &files), [files[0].reference(), files[1].reference()]);
@@ -103,8 +86,8 @@ mod tests {
 
     #[test]
     fn merging_an_untimed_log_file_cannot_dilute_the_known_latency() {
-        let timed = file("#ib_redo10", FileKind::Log, 1000.0, 50_000.0);
-        let untimed = FileIo { write_ms: None, ..file("#ib_redo11", FileKind::Log, 9000.0, 0.0) };
+        let timed = file("log-a", FileKind::Log, 1000.0, 50_000.0);
+        let untimed = FileIo { write_ms: None, ..file("log-b", FileKind::Log, 9000.0, 0.0) };
         let merged = merge_logs(&[timed, untimed]);
         assert_eq!(merged[0].writes, 10_000.0);
         assert_eq!(merged[0].avg_write_ms(), None, "the missing timings are unknown, not zero");
