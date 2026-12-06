@@ -1,9 +1,9 @@
 use crate::{Decision, Evidence, ScoreBasis, Tense, Words, severity_score};
 use culprit_model::{
-    Fix, Profile, ServerInfo, SettingChange, Severity,
+    Fix, Profile, ServerInfo, SettingChange, Severity, WorkloadKind,
     finding::{Subject, SubjectKind},
     format, t,
-    workload::{Workload, WorkloadKind},
+    workload::Workload,
 };
 
 pub fn setting_change(server: &ServerInfo, name: &str, value: &str, profile: &Profile) -> SettingChange {
