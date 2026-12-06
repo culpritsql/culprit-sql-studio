@@ -14,6 +14,7 @@ pub mod objects;
 pub mod partitions;
 pub mod projection;
 pub mod relational_projection;
+pub mod settings;
 pub mod statistics;
 pub mod tables;
 pub mod triggers;

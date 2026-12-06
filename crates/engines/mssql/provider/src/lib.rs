@@ -46,7 +46,8 @@ pub use jobs::AgentJobsCapture;
 pub use telemetry::collections_for as shared_resource_collections;
 pub use telemetry::{
     CacheEntryCapture, CleanupCapture, CurrentWorkCapture, ExecutionProfileCapture, MissingIndexCapture,
-    PageHolderCapture, PagePopulationCapture, PageWriterCapture, QueryPlanCapture, RecoveryCapture,
+    PageHolderCapture, PagePopulationCapture, PageWriterCapture, PoolSettingsCapture, QueryPlanCapture,
+    RecoveryCapture,
 };
 mod live;
 mod local_source;
@@ -512,6 +513,19 @@ impl MssqlProvider {
         budget: &culprit_protocol::CollectionBudget,
     ) -> Result<telemetry::TableMemoryCapture> {
         telemetry::open_table_memory(self.pool.clone(), target, budget, self.endpoint_host.clone(), self.endpoint_port)
+    }
+    pub fn open_pool_settings(
+        &self,
+        subject: &culprit_protocol::CollectionSubject,
+        budget: &culprit_protocol::CollectionBudget,
+    ) -> Result<PoolSettingsCapture> {
+        telemetry::open_pool_settings(
+            self.pool.clone(),
+            subject,
+            budget,
+            self.endpoint_host.clone(),
+            self.endpoint_port,
+        )
     }
     pub fn open_missing_indexes(&self, budget: &culprit_protocol::CollectionBudget) -> Result<MissingIndexCapture> {
         telemetry::open_missing_indexes(self.pool.clone(), budget, self.endpoint_host.clone(), self.endpoint_port)

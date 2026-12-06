@@ -67,9 +67,15 @@ pub(crate) fn original(
     origin: Option<PlanInputOrigin<'_>>,
     engine: culprit_model::ResolvedEngine,
 ) -> Result<DefinitionRead<MssqlRetainedPlanDefinition>> {
+    #[cfg(test)]
+    let source_qualified = match &origin {
+        Some(PlanInputOrigin::OriginalCapture { partition, .. }) => Some(partition.is_qualified()),
+        Some(PlanInputOrigin::OriginalNative { read: Some(read) }) => Some(read.partition.is_qualified()),
+        _ => None,
+    };
     let native = retained::decode(row, layout.maximum_bytes, layout.maximum_statement_bytes).inspect_err(|_error| {
         #[cfg(test)]
-        diagnostics::report("native", row, None, None, _error);
+        diagnostics::report("native", row, source_qualified, _error);
     })?;
     let evidence = origin.and_then(|origin| {
         native.payload.text().and_then(|xml| {
@@ -98,7 +104,7 @@ pub(crate) fn original(
         )
         .inspect_err(|_error| {
             #[cfg(test)]
-            diagnostics::report("statement-payload", row, None, None, _error);
+            diagnostics::report("statement-payload", row, source_qualified, _error);
         })?,
         module_parameters: native.module_parameters,
         current_type_schema: native.current_type_schema,
@@ -109,7 +115,7 @@ pub(crate) fn original(
         })
         .inspect_err(|_error| {
             #[cfg(test)]
-            diagnostics::report("plan-payload", row, None, None, _error);
+            diagnostics::report("plan-payload", row, source_qualified, _error);
         })?,
     };
     if !definition.is_valid() {

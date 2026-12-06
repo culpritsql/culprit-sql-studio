@@ -531,8 +531,8 @@ async fn settings_use_one_point_profile_with_source_coverage_and_stable_capture_
         .iter()
         .filter_map(|record| match record {
             TelemetryRecord::Setting(value) if value.source == Kind::QueryStore.source().name => {
-                assert_eq!(value.namespace, Kind::QueryStore.namespace());
-                assert_eq!(value.scope, Kind::QueryStore.scope());
+                assert_eq!(value.namespace, Kind::QueryStore.catalog().namespace());
+                assert_eq!(value.scope, Kind::QueryStore.catalog().scope());
                 Some((value.name.as_str(), value.nature))
             }
             _ => None,

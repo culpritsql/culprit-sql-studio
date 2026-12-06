@@ -48,6 +48,8 @@ mod reader_work;
 pub use reader_work::{admit_qualification_phase, bind_reader_work};
 mod query_store_source;
 pub use query_store_source::QueryStoreSource;
+mod pool_settings_capture;
+pub use pool_settings_capture::bind_pool_settings_capture;
 mod missing_index_capture;
 pub use missing_index_capture::bind_missing_index_capture;
 mod query_plan_capture;
@@ -85,8 +87,8 @@ mod resource_history;
 pub use resource_history::{bind_resource_discovery, bind_resource_header, bind_resource_page, bind_resource_sample};
 mod scan;
 pub use scan::{
-    bind_compiler_gateway, bind_execution_grant, bind_performance_counters, bind_pressure, bind_statement_grants,
-    bind_wait_counters, database_resource_measurement,
+    bind_compiler_gateway, bind_database_property, bind_execution_grant, bind_performance_counters, bind_pressure,
+    bind_statement_grants, bind_wait_counters, database_resource_measurement,
 };
 mod snapshot;
 mod storage;

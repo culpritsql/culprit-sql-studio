@@ -1,28 +1,13 @@
 //! Error-only diagnostics for owned native fixtures. Raw SQL/XML, handles, hashes and error prose stay private.
 use super::*;
-use culprit_core::{engine_ids, telemetry::*};
 use culprit_model::Error;
+use culprit_protocol::CollectionStop;
 use serde_json::{Value, json};
 
-pub(crate) fn report(
-    stage: &str,
-    row: &Rec,
-    source: Option<&CollectionDescription>,
-    definition: Option<&MssqlRetainedPlanDefinition>,
-    error: &Error,
-) {
-    eprintln!("owned retained decoder failure: {}", summary(stage, row, source, definition, error));
+pub(super) fn report(stage: &str, row: &Rec, source_qualified: Option<bool>, error: &Error) {
+    eprintln!("owned retained decoder failure: {}", summary(stage, row, source_qualified, error));
 }
-
-fn summary(
-    stage: &str,
-    row: &Rec,
-    source: Option<&CollectionDescription>,
-    definition: Option<&MssqlRetainedPlanDefinition>,
-    error: &Error,
-) -> Value {
-    let roster = crate::native_roster();
-    let owner = roster.require(&engine_ids::MSSQL).unwrap();
+fn summary(stage: &str, row: &Rec, source_qualified: Option<bool>, error: &Error) -> Value {
     let context = cached_statements::context(row).ok();
     let raw_text = crate::read::optional_text(row, "text_prefix").ok().flatten();
     let statement = context.as_ref().and_then(|context| {
@@ -52,9 +37,8 @@ fn summary(
         "error_code": error.code,
         "stop": CollectionStop::from_error(error),
         "context_valid": context.is_some(),
-        "source_present": source.is_some(),
-        "source_qualified": source.is_some_and(CollectionDescription::is_partition_qualified),
-        "source_supports_parameter_proof": source.is_some_and(culprit_core::telemetry::source_supports_parameter_context),
+        "source_present": source_qualified.is_some(),
+        "source_qualified": source_qualified.unwrap_or(false),
         "source_statement_utf16_bytes": context.as_ref().and_then(|value| value.source_text_bytes.as_deref()),
         "source_statement_complete": context.as_ref().map(|value| value.source_text_complete),
         "statement_start_utf16_bytes": context.as_ref().map(|value| value.identity.statement_start_bytes),
@@ -63,28 +47,7 @@ fn summary(
         "raw_plan_utf16_bytes": raw_plan.as_ref().map(|value| value.encode_utf16().count() * 2),
         "native_plan_utf16_bytes": crate::read::optional_counter(row, "plan_bytes").ok().flatten(),
         "xml": xml,
-        "retained": definition.map(|value| json!({
-            "valid": value.is_valid(),
-            "context_valid": value.context.is_valid(),
-            "statement_valid": value.statement.is_valid(),
-            "plan_valid": value.batch_plan.is_valid(),
-            "has_module_parameters": value.module_parameters.is_some(),
-            "module_parameters_valid": value.module_parameters.as_ref().is_none_or(|parameters| parameters.is_valid_for(&value.context)),
-            "has_relational_proof": value.relational_input_proof.is_some(),
-            "has_parameter_proof": value.parameter_context_proof.is_some(),
-            "statement_available": value.statement.payload.is_available(),
-            "plan_available": value.batch_plan.payload.is_available(),
-            "statement_redaction_stable": payload_stable(&value.statement.payload, |text| DefinitionPayload::sql_with_grammar(text, owner.grammar())),
-            "plan_redaction_stable": payload_stable(&value.batch_plan.payload, |text| culprit_core::telemetry::plan_in(text, owner.plan_policy())),
-        })),
     })
-}
-
-fn payload_stable(payload: &DefinitionPayload, redact: impl FnOnce(&str) -> DefinitionPayload) -> Option<bool> {
-    match payload {
-        DefinitionPayload::Available { text, .. } => Some(&redact(text) == payload),
-        DefinitionPayload::Unavailable { .. } => None,
-    }
 }
 
 #[cfg(test)]
