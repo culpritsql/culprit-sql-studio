@@ -568,7 +568,7 @@ async fn profiled_azure_sql_settings_and_waits_bind_the_same_database_and_verify
     let waits_req = CollectionRequest {
         subject: CollectionSubject::Database,
         selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::WaitCounters)),
-        budget: wait_counter_budget(&CollectionBudget::default()),
+        budget: culprit_mssql_knowledge::resources::counter_capture::wait_budget(&CollectionBudget::default()),
     };
     let approval =
         crate::telemetry::scripted_profile::builtin(desc.target.clone(), desc.partition.clone(), Some(true), || true);
