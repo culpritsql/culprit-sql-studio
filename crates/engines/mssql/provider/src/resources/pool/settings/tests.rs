@@ -26,9 +26,10 @@ async fn selected_native_singleton_keeps_pool_units_nullable_zero_and_configurat
     assert_eq!(read.point.observed_at, "2020-01-01T06:00:02.000000000Z");
     assert_eq!(read.values[0].value.as_deref(), Some("0"));
     assert_eq!(read.values[3].value, None);
-    assert_eq!(read.values[5].unit.as_deref(), Some("io-operations-per-second"));
-    assert!(read.values.iter().all(|row| row.scope == MeasurementScope::Pool
-        && row.nature == SettingNature::Configuration
+    let exported: Vec<_> = read.values.into_iter().map(culprit_core::telemetry::SettingObservation::from).collect();
+    assert_eq!(exported[5].unit.as_deref(), Some("io-operations-per-second"));
+    assert!(exported.iter().all(|row| row.scope == culprit_model::MeasurementScope::Pool
+        && row.nature == culprit_core::telemetry::SettingNature::Configuration
         && row.value_in_use.is_none()
         && row.pending_restart.is_none()));
     assert_eq!(reader.queries(), 2);

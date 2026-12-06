@@ -1,12 +1,41 @@
 use super::*;
 use crate::row::{NativeRow, integer, invalid_data, optional_integer, text};
 use culprit_model::{ErrorCode, Result};
+use culprit_protocol::CollectionBudget;
 use std::collections::BTreeSet;
 
 pub const MSSQL_POOL_SETTINGS_SOURCE: &str = "pool-resource-governance-settings";
 pub const MSSQL_POOL_SETTINGS_NAMESPACE: &str = "sys.dm_user_db_resource_governance";
 pub const MSSQL_POOL_SETTING_NAMES: [&str; 6] =
     ["min_cpu", "max_cpu", "cap_cpu", "min_memory", "max_memory", "pool_max_io"];
+
+/// A settled native pool-settings point retains its membership even when the values were unavailable.
+pub struct PoolSettingsFrame {
+    pub target: CollectionTarget,
+    pub window: culprit_model::time::ObservationWindow,
+    pub membership: MssqlPoolSettingsMembership,
+    pub coverage: StateSourceCoverage,
+    pub values: Vec<crate::catalog::settings::SettingRow>,
+}
+
+const MAX_TOTAL_QUERIES: u32 = 9;
+const PAGE_BYTES: u32 = 16 * 1024;
+const TOTAL_BYTES: u32 = 32 * 1024;
+
+pub fn bounded_budget(caller: &CollectionBudget) -> CollectionBudget {
+    // SET1 + Azure profile1 + initial member1 + clocks2 + pressure1 + layout1 + point1 + final member1.
+    caller.intersection(&CollectionBudget {
+        max_queries: MAX_TOTAL_QUERIES,
+        max_snapshot_rows: MSSQL_POOL_SETTING_NAMES.len() as u32,
+        page_rows: MSSQL_POOL_SETTING_NAMES.len() as u32,
+        page_bytes: PAGE_BYTES,
+        total_bytes: TOTAL_BYTES,
+        max_pages: MSSQL_POOL_SETTING_NAMES.len() as u32,
+        statement_timeout_ms: 1_000,
+        total_timeout_ms: 15_000,
+        ..CollectionBudget::upper_limits()
+    })
+}
 
 /// Pool configuration can be read through the selected database or its original SQL Server pool.
 pub fn permits_settings_subject(subject: &culprit_protocol::CollectionSubject) -> bool {
@@ -180,6 +209,7 @@ pub fn supports_pool_settings_layout<'a>(rows: impl ExactSizeIterator<Item = &'a
 mod tests {
     use super::*;
     use crate::row::Val;
+    use culprit_protocol::CollectionBudget;
 
     #[test]
     fn pool_configuration_distinguishes_native_null_zero_and_out_of_range_values() {

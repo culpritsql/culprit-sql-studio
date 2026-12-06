@@ -3,7 +3,8 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::Val,
 };
-use culprit_core::ErrorDetail;
+use culprit_model::ErrorDetail;
+use culprit_mssql_knowledge::catalog::database_properties::{DatabasePropertyCodeKind, DatabasePropertyState};
 
 pub(crate) fn row(at: &str) -> Rec {
     Rec::of(&[

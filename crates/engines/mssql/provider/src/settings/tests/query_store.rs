@@ -85,7 +85,7 @@ async fn scan_reuses_the_probe_read_and_matches_the_single_dispatch_retained_dec
         let mut retained_reader = FakeRead::new(vec![Ok(vec![native])]);
         let retained = read(&mut retained_reader, Kind::QueryStore, 512).await.unwrap();
         assert_eq!(retained_reader.queries(), 1);
-        let projected = retained.iter().filter_map(application).collect::<Vec<_>>();
+        let projected = retained.iter().filter_map(SettingRow::application).collect::<Vec<_>>();
         let from_scan = scan
             .settings
             .into_iter()
@@ -127,7 +127,8 @@ async fn framed_options_preserve_the_same_decoder_and_canonical_local_owner_with
         assert_eq!(reader.queries(), 7, "one selected catalog read between original and final source context");
         assert_eq!(reader.calls[3].parameters.len(), 0, "the fixed batch binds native frame variables internally");
         assert!(reader.calls[3].sql.contains(frame::EXECUTION_PARAMETERS));
-        assert_row_contract(&context, &values, "query-store-settings-options");
+        let exported = values.into_iter().map(SettingObservation::from).collect::<Vec<_>>();
+        assert_row_contract(&context, &exported, "query-store-settings-options");
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     }
 }

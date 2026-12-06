@@ -527,10 +527,27 @@ impl TelemetryProvider for MssqlBinding {
             }
             MssqlCollectionPlan::Cache(read, request) => self.cache_source(read, &request, None),
             MssqlCollectionPlan::Catalog(read, request) => self.catalog_source(read, &request),
+            MssqlCollectionPlan::Frozen(MssqlFrozenKind::PoolSettings, request) => {
+                let reader = self.0.open_pool_settings(&request.subject, &request.budget)?;
+                Ok(Box::new(culprit_core::facts::mssql::bind_pool_settings_capture(
+                    reader,
+                    &request,
+                    bind_source_metrics,
+                )?))
+            }
             MssqlCollectionPlan::Frozen(MssqlFrozenKind::MissingIndexes, request) => {
                 let reader = self.0.open_missing_indexes(&request.budget)?;
                 Ok(Box::new(culprit_core::facts::mssql::bind_missing_index_capture(
                     reader,
+                    &request,
+                    bind_source_metrics,
+                )?))
+            }
+            MssqlCollectionPlan::Frozen(MssqlFrozenKind::TableMemory, request) => {
+                let target = culprit_core::facts::mssql::table_memory_target(&request)?.clone();
+                let native = self.0.open_table_memory(target, &request.budget)?;
+                Ok(Box::new(culprit_core::facts::mssql::bind_table_memory_capture(
+                    native,
                     &request,
                     bind_source_metrics,
                 )?))
@@ -778,6 +795,8 @@ mod tests {
     }
 }
 
+#[cfg(all(test, feature = "mssql-native-tests"))]
+mod native_captures;
 #[cfg(all(test, feature = "mssql-native-tests"))]
 mod refused_connection;
 #[cfg(test)]

@@ -352,8 +352,8 @@ async fn native_query_store_fragments_definitions_and_interactive_projections_ag
     for kind in crate::settings::Kind::ALL {
         let values = crate::settings::read(&mut operations, kind, 4096).await.unwrap();
         assert!(!values.is_empty(), "the owned native settings source must be visible: {kind:?}");
-        assert!(values.iter().all(culprit_core::telemetry::SettingObservation::is_valid));
-        assert!(values.iter().all(|value| value.source == kind.source().name));
+        assert!(values.iter().all(culprit_mssql_knowledge::catalog::settings::SettingRow::is_valid));
+        assert!(values.iter().all(|value| value.catalog.source() == kind.source().name));
         if kind == crate::settings::Kind::Scoped {
             assert!(values.iter().any(|value| value.name == "MAXDOP" && value.value.is_some()));
         }

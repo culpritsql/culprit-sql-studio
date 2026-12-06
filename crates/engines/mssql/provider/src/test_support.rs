@@ -28,7 +28,7 @@ pub(crate) mod owned_captures;
 pub use cost_receipts::receipt_directory;
 pub use cost_receipts::save_cost_receipt;
 #[cfg(any(test, feature = "native-test-support"))]
-pub(crate) use owned_source::OwnedSourceFixture;
+pub use owned_source::OwnedSourceFixture;
 pub(crate) use owned_source::verify_owned_source;
 
 #[cfg(test)]

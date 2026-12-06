@@ -1,5 +1,5 @@
 //! One public option roster supplies both the native projection and each setting's meaning.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OptionNature {
     Configuration,
     State,

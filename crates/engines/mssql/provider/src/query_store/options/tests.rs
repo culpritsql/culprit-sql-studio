@@ -5,8 +5,8 @@ use crate::{
     value::{Rec, Val},
 };
 use culprit_core::engine_ids;
-use culprit_core::telemetry::SettingNature;
 use culprit_model::workload::StatementOrigin;
+use culprit_mssql_knowledge::query_store::options::OptionNature;
 
 pub(crate) fn row(wait_capture: bool, capture_policy: bool) -> Rec {
     let layout = crate::telemetry::history_tests::options(3, false);
@@ -82,22 +82,21 @@ fn all_native_layouts_keep_exact_values_distinct_from_absent_settings_and_layout
         let settings = values.iter().filter(|value| fields().any(|(field, _)| field == value.name)).collect::<Vec<_>>();
         assert_eq!(settings.len(), 21);
         assert_eq!(settings.iter().filter(|value| value.value.is_some()).count(), available);
-        assert!(settings.iter().all(|value| value.default_value.is_none() && value.native_is_default.is_none()));
+        assert!(settings.iter().all(|value| value.default_value().is_none() && value.native_is_default.is_none()));
         let get = |name| values.iter().find(|value| value.name == name).unwrap();
         assert_eq!(get("current_storage_size_mb").value.as_deref(), Some("9007199254740993"));
-        assert_eq!(get("current_storage_size_mb").nature, SettingNature::Measurement);
+        assert_eq!(get("current_storage_size_mb").nature, OptionNature::Measurement);
         assert_eq!(get("readonly_reason").value.as_deref(), Some("65544"));
-        assert_eq!(get("readonly_reason").nature, SettingNature::State);
+        assert_eq!(get("readonly_reason").nature, OptionNature::State);
         assert_eq!(get("max_plans_per_query").value.as_deref(), Some("0"));
-        assert_eq!(get("max_plans_per_query").nature, SettingNature::Configuration);
+        assert_eq!(get("max_plans_per_query").nature, OptionNature::Configuration);
         assert_eq!(values.len(), fields().count());
-        assert!(values.iter().all(|value| value.nature != SettingNature::Unknown));
         assert!(values.iter().all(|value| !matches!(value.name.as_str(), "engine_edition" | "metadata_visibility")));
         assert_eq!(get("wait_stats_capture_mode").value.is_none(), !waits);
         assert_eq!(get("capture_policy_execution_count").value.is_none(), !policy);
         assert_eq!(integer(&row, "actual_state").unwrap(), 1);
         if !waits {
-            assert!(crate::settings::application(get("wait_stats_capture_mode")).is_none());
+            assert!(get("wait_stats_capture_mode").application().is_none());
         }
     }
 }
@@ -126,7 +125,7 @@ fn secondary_capture_and_native_nulls_remain_original_values_without_state_or_de
     for name in ["readonly_reason", "max_storage_size_mb"] {
         let value = values.iter().find(|value| value.name == name).unwrap();
         assert_eq!(value.value, None);
-        assert_eq!(value.default_value, None);
-        assert!(crate::settings::application(value).is_none());
+        assert_eq!(value.default_value(), None);
+        assert!(value.application().is_none());
     }
 }

@@ -145,7 +145,11 @@ async fn boxed_settings_reuse_four_native_families_with_local_authority_and_exac
     let mut expected = Vec::new();
     for kind in crate::settings::Kind::ALL {
         expected.extend(
-            crate::settings::read(&mut baseline, kind, 512).await.unwrap().into_iter().map(TelemetryRecord::Setting),
+            crate::settings::read(&mut baseline, kind, 512)
+                .await
+                .unwrap()
+                .into_iter()
+                .map(|value| TelemetryRecord::Setting(value.into())),
         );
     }
     assert_eq!(rows, expected, "local qualification must not alter the canonical native decoder values");

@@ -45,7 +45,8 @@ pub use culprit_mssql_knowledge::query_store::snapshot::QueryPlanPoint;
 pub use jobs::AgentJobsCapture;
 pub use telemetry::{
     CacheEntryCapture, CleanupCapture, CurrentWorkCapture, ExecutionProfileCapture, MissingIndexCapture,
-    PageHolderCapture, PagePopulationCapture, PageWriterCapture, QueryPlanCapture, RecoveryCapture,
+    PageHolderCapture, PagePopulationCapture, PageWriterCapture, PoolSettingsCapture, QueryPlanCapture,
+    RecoveryCapture,
 };
 pub use telemetry::{
     DeadlockCapture, DeadlockSelection, collections_for as shared_resource_collections, deadlock_selection,
@@ -522,6 +523,26 @@ impl MssqlProvider {
             self.endpoint_host.clone(),
             self.endpoint_port,
             guard,
+        )
+    }
+    pub fn open_table_memory(
+        &self,
+        target: culprit_mssql_portable::plan::MssqlObjectIdentity,
+        budget: &culprit_protocol::CollectionBudget,
+    ) -> Result<telemetry::TableMemoryCapture> {
+        telemetry::open_table_memory(self.pool.clone(), target, budget, self.endpoint_host.clone(), self.endpoint_port)
+    }
+    pub fn open_pool_settings(
+        &self,
+        subject: &culprit_protocol::CollectionSubject,
+        budget: &culprit_protocol::CollectionBudget,
+    ) -> Result<PoolSettingsCapture> {
+        telemetry::open_pool_settings(
+            self.pool.clone(),
+            subject,
+            budget,
+            self.endpoint_host.clone(),
+            self.endpoint_port,
         )
     }
     pub fn open_missing_indexes(&self, budget: &culprit_protocol::CollectionBudget) -> Result<MissingIndexCapture> {

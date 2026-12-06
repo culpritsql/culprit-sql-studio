@@ -33,6 +33,8 @@ pub enum MssqlCollectionPlan {
 
 #[derive(Clone, Copy)]
 pub enum MssqlFrozenKind {
+    TableMemory,
+    PoolSettings,
     MissingIndexes,
     CacheEntryMemory,
     QueryPlan(crate::QueryPlanPoint),
@@ -449,10 +451,10 @@ const REGISTRATIONS: &[Registration] = &[
     .on_editions(&[2, 3, 4, 5, 8])
     .baseline()
     .version(5),
-    Registration::database(
+    Registration::new(
         "mssql.table-memory",
         RecipeSelector::Focused(FocusedRecipeKind::Mssql(MssqlFocusedRecipeKind::TableMemory)),
-        |pool, request, host, port| Ok(Box::new(table_memory::TableMemorySource::new(pool, request, host, port)?)),
+        Constructor::Frozen(MssqlFrozenKind::TableMemory),
     )
     .bounded(table_memory::bounded_budget)
     .version(2),
@@ -583,14 +585,14 @@ const REGISTRATIONS: &[Registration] = &[
     .baseline()
     .version(read_sources::replication::REPLICATION_RECIPE.version),
     state!("mssql.settings", SnapshotDataset::Settings).bounded(state::settings_budget).baseline().version(8),
-    Registration::database(
+    Registration::new(
         "mssql.resource-pool-settings",
         culprit_core::facts::mssql::resource_pool_settings_selector(),
-        |pool, request, host, port| Ok(Box::new(state::StateSource::new(pool, request, host, port)?)),
+        Constructor::Frozen(MssqlFrozenKind::PoolSettings),
     )
     .shared(&[RecipeSubject::Database, RecipeSubject::Shared(SharedResourceKind::Pool)])
     .on_editions(&[5])
-    .bounded(state::pool_settings_budget),
+    .bounded(culprit_mssql_knowledge::resources::pool::settings::bounded_budget),
     Registration::cache(read_sources::activity::STATEMENT_GRANTS_RECIPE.id, CacheRead::StatementGrants)
         .version(read_sources::activity::STATEMENT_GRANTS_RECIPE.version),
     Registration::catalog("mssql.index-operations", CatalogRead::IndexOperations)
@@ -790,9 +792,26 @@ pub(super) fn open(
                 culprit_core::facts::mssql::bind_reader_work,
             )?))
         }
+        MssqlCollectionPlan::Frozen(MssqlFrozenKind::PoolSettings, request) => {
+            let native = pool_settings::open(pool, &request.subject, &request.budget, host, port)?;
+            Ok(Box::new(culprit_core::facts::mssql::bind_pool_settings_capture(
+                native,
+                &request,
+                culprit_core::facts::mssql::bind_reader_work,
+            )?))
+        }
         MssqlCollectionPlan::Frozen(MssqlFrozenKind::MissingIndexes, request) => {
             let native = missing_indexes::open(pool, &request.budget, host, port)?;
             Ok(Box::new(culprit_core::facts::mssql::bind_missing_index_capture(
+                native,
+                &request,
+                culprit_core::facts::mssql::bind_reader_work,
+            )?))
+        }
+        MssqlCollectionPlan::Frozen(MssqlFrozenKind::TableMemory, request) => {
+            let target = culprit_core::facts::mssql::table_memory_target(&request)?.clone();
+            let native = table_memory::open(pool, target, &request.budget, host, port)?;
+            Ok(Box::new(culprit_core::facts::mssql::bind_table_memory_capture(
                 native,
                 &request,
                 culprit_core::facts::mssql::bind_reader_work,

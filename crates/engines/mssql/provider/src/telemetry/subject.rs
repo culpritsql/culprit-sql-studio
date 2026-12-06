@@ -18,7 +18,6 @@ pub(super) enum Identity {
     Pool(pool::Context),
     PoolCurrent(Box<pool::CurrentContext>),
     PoolNative(Box<pool::native::Context>),
-    ResourcePoolSettings(Box<pool::SettingsContext>),
 }
 impl Identity {
     pub fn target(&self) -> CollectionTarget {
@@ -30,7 +29,6 @@ impl Identity {
             Self::Pool(context) => CollectionTarget::Shared(context.identity.clone()),
             Self::PoolCurrent(context) => CollectionTarget::Shared(context.point.pool.clone()),
             Self::PoolNative(context) => CollectionTarget::Shared(context.current.point.pool.clone()),
-            Self::ResourcePoolSettings(context) => context.target.clone(),
         }
     }
     pub fn partition(&self) -> Result<SourcePartition> {
@@ -41,18 +39,16 @@ impl Identity {
                 member: Some(context.identity.clone()),
                 epoch: Some(context.capture_epoch()?),
             },
-            Self::Database { .. }
-            | Self::Pool(_)
-            | Self::PoolCurrent(_)
-            | Self::PoolNative(_)
-            | Self::ResourcePoolSettings(_) => SourcePartition::Target,
+            Self::Database { .. } | Self::Pool(_) | Self::PoolCurrent(_) | Self::PoolNative(_) => {
+                SourcePartition::Target
+            }
         })
     }
     pub async fn admit<R: NativeRead>(&self, reader: &mut R) -> Result<()> {
         match self {
             Self::CatalogDatabase(owner) => return owner.admit(reader).await,
             Self::LocalDatabase(_) => crate::resources::admit_instance_resources(reader).await,
-            Self::Database { .. } | Self::Pool(_) | Self::PoolCurrent(_) | Self::ResourcePoolSettings(_) => {
+            Self::Database { .. } | Self::Pool(_) | Self::PoolCurrent(_) => {
                 crate::resources::admit_resources(reader).await
             }
             Self::PoolNative(_) => crate::resources::admit_pool_resources(reader).await,
@@ -91,9 +87,6 @@ impl Identity {
                 })
             }
             (Self::PoolCurrent(before), Self::PoolCurrent(after)) => before.confirms(after, observed_until),
-            (Self::ResourcePoolSettings(original), Self::ResourcePoolSettings(after)) => {
-                original.confirmed_by(after, observed_until)
-            }
             (Self::LocalDatabase(original), Self::LocalDatabase(after)) => {
                 require_local_database(after).is_ok()
                     && original.same_source(after)
@@ -123,9 +116,6 @@ impl Identity {
             }
             Self::PoolCurrent(original) => Ok(Self::PoolCurrent(Box::new(original.recheck(reader).await?))),
             Self::PoolNative(original) => Ok(Self::PoolNative(Box::new(original.recheck(reader).await?))),
-            Self::ResourcePoolSettings(original) => {
-                Ok(Self::ResourcePoolSettings(Box::new(original.recheck(reader).await?)))
-            }
             Self::Database { .. } => {
                 let (database, physical) = description::identity(reader, host, port).await?;
                 Ok(Self::Database { database, physical })

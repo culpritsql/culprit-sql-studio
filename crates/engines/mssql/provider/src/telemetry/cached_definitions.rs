@@ -73,7 +73,6 @@ mod tests {
         resources::test_support::{FakeRead, replace},
         value::Val,
     };
-    use culprit_core::facts::mssql::{cache_dataset, cache_input_origin};
 
     #[tokio::test]
     async fn records_beyond_the_native_proof_budget_keep_their_statement_and_explicit_incomplete_plan_scope() {
@@ -89,8 +88,8 @@ mod tests {
             })
             .collect::<Vec<_>>();
         recipe.observe_batch(&rows, &mut layout).unwrap();
-        let source = crate::plan_fixture::test_source(cache_dataset(CachedDefinitions::READ));
-        let origin = || cache_input_origin(&source).unwrap();
+        let context = crate::plan_fixture::test_read_context("app");
+        let origin = || PlanInputOrigin::OriginalCapture { target: &context.target, partition: &context.partition };
         let CacheRow::Definition(first) = recipe.decode(&rows[0], &layout, origin()).unwrap() else {
             panic!("definition")
         };

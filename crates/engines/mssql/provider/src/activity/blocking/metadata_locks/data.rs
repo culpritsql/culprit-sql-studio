@@ -5,6 +5,7 @@ use crate::{
     read::{boolean, optional_counter, optional_text, signed_integer, text},
     value::Rec,
 };
+use culprit_model::time::canonical_time;
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

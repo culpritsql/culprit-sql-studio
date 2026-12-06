@@ -9,6 +9,16 @@ use crate::{
 use culprit_model::{Coverage, MeasurementScope, SnapshotBaseFields};
 use culprit_mssql::scan::MssqlScanOriginals;
 
+pub fn bind_database_property(
+    point: culprit_mssql::catalog::database_properties::DatabasePropertiesObservation,
+) -> crate::Result<Observation> {
+    Ok(Observation::sample(
+        DATABASE_PROPERTIES_SOURCE,
+        point.key()?,
+        ObservationBody::Engine(MssqlFact::DatabaseProperties(Box::new(point)).into()),
+    ))
+}
+
 impl From<culprit_mssql::query_store::compilation::capture::CompilationRead> for CompilationSnapshot {
     fn from(read: culprit_mssql::query_store::compilation::capture::CompilationRead) -> Self {
         Self {

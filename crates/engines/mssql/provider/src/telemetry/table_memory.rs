@@ -1,17 +1,16 @@
 //! The explicitly selected local-memory profile delegates lifecycle and paging to FrozenSource.
-use super::state;
+use super::native_clock;
 use crate::{
     conn::Pool,
     local_source::Context,
     read::{NativeRead, ReadError, ReadSession, invalid_data},
     table_memory as native,
 };
-use culprit_core::{
-    Error, ErrorCode, Result, SourceState,
-    serialization::{JsonSizeError, json_size},
-    telemetry::*,
-};
-use culprit_mssql_knowledge::dataset::MssqlDataset;
+use culprit_model::{Error, ErrorCode, ObservationBounds, Result};
+use culprit_mssql_knowledge::operations::table_memory::{TableMemoryFrame, TableMemoryOrigin};
+use culprit_mssql_portable::plan::MssqlObjectIdentity;
+use culprit_protocol::{CollectionBudget, CollectionStop, NativeReadContext, SourceShutdown};
+use culprit_read::NativeFrozenCapture;
 use std::sync::Arc;
 
 // Context3 + target1 + pressure1 + DMV/frame1 + clock1 + final target1/Context3 = 11 reads.
@@ -35,46 +34,34 @@ pub(super) fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
 fn reader_budget(requested: &CollectionBudget) -> Result<CollectionBudget> {
     ReadSession::budget_after_setup(bounded_budget(requested))
 }
-pub(super) struct TableMemorySource<R: NativeRead = ReadSession> {
-    inner: culprit_core::read_adapter::FrozenSource<TableMemoryReader<R>>,
-}
-struct TableMemoryReader<R: NativeRead> {
+pub type TableMemoryCapture = Box<dyn NativeFrozenCapture<Frame = TableMemoryFrame, Work = crate::SourceReadMetrics>>;
+
+struct TableMemoryReader<R> {
     io: R,
     host: String,
     port: u16,
     target: MssqlObjectIdentity,
-    original: Option<(Context, native::TargetPoint)>,
+    original: Option<(Context, native::TargetPoint, String)>,
 }
-impl TableMemorySource {
-    pub(super) fn new(pool: Arc<Pool>, request: &CollectionRequest, host: String, port: u16) -> Result<Self> {
-        Self::from_reader(ReadSession::collection(pool, bounded_budget(&request.budget))?, request, host, port)
-    }
+
+pub(crate) fn open(
+    pool: Arc<Pool>,
+    target: MssqlObjectIdentity,
+    budget: &CollectionBudget,
+    host: String,
+    port: u16,
+) -> Result<TableMemoryCapture> {
+    let io = ReadSession::collection(pool, bounded_budget(budget))?;
+    Ok(from_reader(io, target, host, port))
 }
-impl<R: NativeRead> TableMemorySource<R> {
-    fn from_reader(io: R, request: &CollectionRequest, host: String, port: u16) -> Result<Self> {
-        request.validate()?;
-        request.subject.require_database()?;
-        let CollectionSelection::Snapshot {
-            dataset: SnapshotDataset::Mssql(MssqlDataset::TableMemory),
-            source: None,
-            focus: None,
-            target: Some(target),
-            partition: None,
-        } = &request.selection
-        else {
-            return Err(invalid_data());
-        };
-        let culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::TableMemorySelection(target)) =
-            target.as_ref()
-        else {
-            return Err(invalid_data());
-        };
-        let mut bounded = request.clone();
-        bounded.budget = bounded_budget(&request.budget);
-        bounded.budget.validate()?;
-        let reader = TableMemoryReader { io, host, port, target: target.as_ref().clone(), original: None };
-        Ok(Self { inner: culprit_core::read_adapter::FrozenSource::new(reader, &bounded)? })
-    }
+
+fn from_reader<R: NativeRead + 'static>(
+    io: R,
+    target: MssqlObjectIdentity,
+    host: String,
+    port: u16,
+) -> TableMemoryCapture {
+    Box::new(TableMemoryReader { io, host, port, target, original: None })
 }
 fn require_owner(owner: &Context, target: &MssqlObjectIdentity) -> Result<()> {
     if !matches!((owner.activity.edition, owner.activity.major), (5 | 8, _) | (2..=4, 16..)) {
@@ -91,25 +78,11 @@ fn require_owner(owner: &Context, target: &MssqlObjectIdentity) -> Result<()> {
     }
     Ok(())
 }
-fn coverage(metadata: &MssqlTableMemoryMetadata, records: u32) -> StateSourceCoverage {
-    if metadata.available() {
-        return StateSourceCoverage::collected(MSSQL_TABLE_MEMORY_SOURCE.into(), records);
-    }
-    if metadata.memory_optimized == Some(false) {
-        return StateSourceCoverage::not_applicable(MSSQL_TABLE_MEMORY_SOURCE.into());
-    }
-    let code = if metadata.dmv_permission == Some(false) || metadata.metadata_visible == Some(false) {
-        ErrorCode::PermissionDenied
-    } else if metadata.xtp_supported == Some(false) || !metadata.layout_available {
-        ErrorCode::Unsupported
-    } else {
-        ErrorCode::QueryFailed
-    };
-    StateSourceCoverage::unavailable(MSSQL_TABLE_MEMORY_SOURCE.into(), code, None)
-}
 #[async_trait::async_trait]
-impl<R: NativeRead> culprit_core::read_adapter::ObservationReader for TableMemoryReader<R> {
-    async fn observe(&mut self, request: &CollectionRequest) -> Result<culprit_core::read_adapter::FrozenObservation> {
+impl<R: NativeRead> NativeFrozenCapture for TableMemoryReader<R> {
+    type Frame = TableMemoryFrame;
+    type Work = crate::SourceReadMetrics;
+    async fn observe(&mut self) -> Result<TableMemoryFrame> {
         let before = Context::read(&mut self.io, &self.host, self.port).await?;
         require_owner(&before, &self.target)?;
         let permission = native::permission(before.activity.major);
@@ -132,7 +105,7 @@ impl<R: NativeRead> culprit_core::read_adapter::ObservationReader for TableMemor
         } else {
             None
         };
-        let (until, _) = state::clock(&mut self.io).await?;
+        let (until, _) = native_clock::clock(&mut self.io).await?;
         if ObservationBounds::new(&selected.metadata.observed_at, &until).is_none()
             || before.connection_generation() != self.io.connection_generation()
         {
@@ -145,54 +118,14 @@ impl<R: NativeRead> culprit_core::read_adapter::ObservationReader for TableMemor
             observed_until: until,
             database_writable: before.activity.writable,
         };
-        let records = point
-            .into_iter()
-            .map(|point| {
-                Ok(TelemetryRecord::Operational(culprit_core::Observation::sample(
-                    MSSQL_TABLE_MEMORY_SOURCE,
-                    point.key()?,
-                    culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                        culprit_core::facts::MssqlFact::MssqlTableMemory(Box::new(point)),
-                    )),
-                )))
-            })
-            .collect::<Result<Vec<_>>>()?;
-        let mut outcome = coverage(&selected.metadata, records.len() as u32);
-        if selected.metadata.available() && records.is_empty() {
-            outcome.state = SourceState::Empty;
-        }
-        let description = CollectionDescription {
-            target: context.target,
-            partition: context.partition,
-            source: MSSQL_TABLE_MEMORY_SOURCE.into(),
-            continuity: SourceContinuity::Unverified,
-            observation: SourceObservation::engine_snapshot(
-                StateSnapshotDescription {
-                    dataset: SnapshotDataset::Mssql(MssqlDataset::TableMemory),
-                    observed_from: context.observed_from,
-                    observed_until: context.observed_until,
-                    records: records.len() as u32,
-                    sources: vec![outcome],
-                },
-                culprit_core::facts::MssqlFact::TableMemoryScope {
-                    target: Box::new(self.target.clone()),
-                    metadata: Box::new(selected.metadata.clone()),
-                    database_writable: context.database_writable.ok_or_else(invalid_data)?,
-                },
-            ),
-        };
-        json_size(&(&description, &records), request.budget.total_bytes as usize).map_err(|error| match error {
-            JsonSizeError::LimitExceeded => CollectionStop::ByteLimit.error(),
-            JsonSizeError::Serialization => invalid_data(),
-        })?;
-        self.original = Some((before, selected));
-        Ok(culprit_core::read_adapter::FrozenObservation { description, records })
+        let origin = TableMemoryOrigin { context, target: self.target.clone(), metadata: selected.metadata.clone() };
+        self.original = Some((before, selected, origin.context.observed_until.clone()));
+        Ok(TableMemoryFrame { origin, point })
     }
-    async fn verify(&mut self, description: &CollectionDescription) -> Result<bool> {
-        let (before, selected) = self.original.as_ref().ok_or_else(invalid_data)?;
+    async fn verify(&mut self) -> Result<bool> {
+        let (before, selected, until) = self.original.as_ref().ok_or_else(invalid_data)?;
         let after_target =
             native::target(&mut self.io, &self.target, native::permission(before.activity.major)).await?;
-        let until = &description.observation.snapshot().ok_or_else(invalid_data)?.observed_until;
         if !selected.same_object_state(&after_target)
             || ObservationBounds::new(until, &after_target.metadata.observed_at).is_none()
         {
@@ -207,32 +140,11 @@ impl<R: NativeRead> culprit_core::read_adapter::ObservationReader for TableMemor
     fn query_count(&self) -> u32 {
         self.io.queries()
     }
-    fn read_metrics(&self) -> Option<ReadWorkMetrics> {
-        self.io.source_metrics().map(culprit_core::facts::mssql::bind_reader_work)
+    fn read_metrics(&self) -> Option<crate::SourceReadMetrics> {
+        self.io.source_metrics()
     }
     async fn close(&mut self) -> SourceShutdown {
         self.io.close().await
-    }
-}
-#[async_trait::async_trait]
-impl<R: NativeRead> TelemetrySource for TableMemorySource<R> {
-    async fn describe(&mut self) -> Result<CollectionDescription> {
-        self.inner.describe().await
-    }
-    fn query_count(&self) -> u32 {
-        self.inner.query_count()
-    }
-    fn read_metrics(&self) -> Option<ReadWorkMetrics> {
-        self.inner.read_metrics()
-    }
-    async fn read_page(&mut self, stream: TelemetryStream, cursor: Option<&str>) -> Result<CollectionRead> {
-        self.inner.read_page(stream, cursor).await
-    }
-    async fn finish(&mut self) -> Result<SourceCompletion> {
-        self.inner.finish().await
-    }
-    async fn close(&mut self) -> SourceShutdown {
-        self.inner.close().await
     }
 }
 #[cfg(test)]

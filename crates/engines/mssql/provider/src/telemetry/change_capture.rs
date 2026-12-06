@@ -368,6 +368,3 @@ impl<R: NativeRead> TelemetrySource for ChangeCaptureSource<R> {
 }
 #[cfg(test)]
 mod tests;
-
-#[cfg(test)]
-mod native_tests;

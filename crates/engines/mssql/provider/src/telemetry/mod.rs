@@ -1,6 +1,5 @@
 //! Native collection adapters over bounded statistics readers and stable parameterized queries.
 use culprit_mssql_knowledge::dataset::MssqlDataset;
-use culprit_mssql_knowledge::focused_recipe::MssqlFocusedRecipeKind;
 mod backup_history;
 mod blocking;
 mod cache_entry_memory;
@@ -12,6 +11,9 @@ mod change_capture;
 mod check_constraints;
 mod cleanup;
 mod database_observation;
+mod pool_settings;
+pub use pool_settings::PoolSettingsCapture;
+pub(crate) use pool_settings::open as open_pool_settings;
 mod missing_indexes;
 mod native_clock;
 pub use missing_indexes::MissingIndexCapture;
@@ -75,6 +77,8 @@ pub(crate) use streamed::cache::open as open_cache;
 pub use streamed::catalog::CatalogCapture;
 pub(crate) use streamed::catalog::open as open_catalog;
 mod table_memory;
+pub use table_memory::TableMemoryCapture;
+pub(crate) use table_memory::open as open_table_memory;
 mod task_space;
 pub use task_space::TaskSpaceCapture;
 pub(crate) use task_space::open as open_task_space;

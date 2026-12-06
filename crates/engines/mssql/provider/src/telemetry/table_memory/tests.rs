@@ -5,6 +5,7 @@ use crate::{
     table_memory::tests as rows,
     value::{Rec, Val},
 };
+use culprit_core::{SourceState, telemetry::*};
 use std::sync::atomic::{AtomicU32, Ordering};
 struct Reader {
     io: FakeRead,
@@ -62,16 +63,26 @@ fn memory_source(
     data: Vec<ReadResult<Vec<Rec>>>,
     request: &CollectionRequest,
     generation: Option<u64>,
-) -> (TableMemorySource<Reader>, Arc<AtomicU32>) {
+) -> (Box<dyn TelemetrySource>, Arc<AtomicU32>) {
     let closed = Arc::new(AtomicU32::new(0));
     let reader = Reader {
         io: FakeRead::new(data).with_query_limit(reader_budget(&request.budget).unwrap().max_queries),
         closed: closed.clone(),
         generation,
     };
-    (TableMemorySource::from_reader(reader, request, "original.invalid".into(), 1433).unwrap(), closed)
+    let mut bounded = request.clone();
+    bounded.budget = bounded_budget(&request.budget);
+    let target = culprit_core::facts::mssql::table_memory_target(&bounded).unwrap().clone();
+    let native = from_reader(reader, target, "original.invalid".into(), 1433);
+    let source = culprit_core::facts::mssql::bind_table_memory_capture(
+        native,
+        &bounded,
+        culprit_core::facts::mssql::bind_reader_work,
+    )
+    .unwrap();
+    (Box::new(source), closed)
 }
-async fn drain(source: &mut TableMemorySource<Reader>) -> Vec<TelemetryRecord> {
+async fn drain(source: &mut dyn TelemetrySource) -> Vec<TelemetryRecord> {
     let CollectionRead::Page { records, next_cursor } =
         source.read_page(TelemetryStream::OperationalSamples, None).await.unwrap()
     else {
@@ -92,7 +103,7 @@ async fn original_local_factory_profile_retains_exact_kibibytes_known_role_and_e
         }
         let (mut source, closed) = memory_source(data, &request(), Some(1));
         let description = source.describe().await.unwrap();
-        let records = drain(&mut source).await;
+        let records = drain(source.as_mut()).await;
         let [TelemetryRecord::Operational(row)] = records.as_slice() else { panic!() };
         let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
             culprit_core::facts::MssqlFact::MssqlTableMemory(point),
@@ -124,7 +135,7 @@ async fn missing_dmv_row_preserves_original_selected_header_without_synthetic_me
     )]);
     let (mut source, _) = memory_source(data, &request(), Some(1));
     let description = source.describe().await.unwrap();
-    assert!(drain(&mut source).await.is_empty());
+    assert!(drain(source.as_mut()).await.is_empty());
     let SourceObservation::Snapshot {
         snapshot,
         scope:
@@ -163,7 +174,7 @@ async fn unavailable_native_feature_permission_layout_or_disk_table_preserves_sc
         data.drain(4..6);
         let (mut source, _) = memory_source(data, &request(), Some(1));
         let description = source.describe().await.unwrap();
-        assert!(drain(&mut source).await.is_empty());
+        assert!(drain(source.as_mut()).await.is_empty());
         assert_eq!(description.observation.snapshot().unwrap().sources[0].state, state, "{name}");
         assert!(table_memory_context(&description).is_ok());
         assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
@@ -212,7 +223,7 @@ async fn final_native_member_process_database_object_or_role_change_withdraws_or
         data[index] = Ok(vec![replace(&row, &[(name, value)])]);
         let (mut source, _) = memory_source(data, &request(), Some(1));
         source.describe().await.unwrap();
-        drain(&mut source).await;
+        drain(source.as_mut()).await;
         assert!(!matches!(source.finish().await, Ok(SourceCompletion::Verified)), "{change}");
         let _ = source.close().await;
     }

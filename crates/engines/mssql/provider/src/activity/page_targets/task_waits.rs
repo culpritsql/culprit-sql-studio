@@ -6,6 +6,7 @@ use crate::{
     read::{optional_counter, optional_signed_integer, optional_text},
     value::{Rec, Val},
 };
+use culprit_model::ActivityKey;
 
 const FIELDS: &[(&str, &str, &str)] = &[
     ("task_address", "varchar(16)", "CONVERT(varchar(16),w.waiting_task_address,2)"),
