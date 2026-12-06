@@ -340,7 +340,7 @@ fn on_system_objects(cx: &Cx, d: &Draft) -> bool {
         } else {
             involved.push(n);
         }
-        objects.extend(involved.into_iter().filter_map(actionable_object));
+        objects.extend(involved.into_iter().filter_map(|node| actionable_object(cx.input.policy().plan, node)));
     }
     let catalog_plan = reads_only_the_catalog(cx.input);
     !objects.is_empty()
