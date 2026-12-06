@@ -1,7 +1,9 @@
 //! A metadata baseline is verified and frozen before optional native investigations are scheduled.
 use super::*;
 use crate::read::QueryRead;
-use culprit_core::read_adapter::{FrozenObservation, FrozenSource, ObservationReader};
+use culprit_mysql_knowledge::frozen_capture::FrozenCapture;
+use culprit_protocol::activity::ActivityFrame;
+use culprit_read::{ClientReadMetrics, NativeFrozenCapture};
 #[cfg(test)]
 pub(super) mod tests;
 const MAX_BASELINE_ROWS: u32 = 500;
@@ -25,17 +27,18 @@ fn bounded_request(request: &CollectionRequest) -> CollectionRequest {
 struct ActivityReader<R = ReadSession> {
     io: R,
     connector: Arc<Connector>,
-    verified: Option<CollectionDescription>,
+    verified: Option<NativeReadContext>,
+    budget: CollectionBudget,
     generation: Option<u64>,
 }
-pub(super) fn source(connector: Arc<Connector>, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
+pub(super) fn source(connector: Arc<Connector>, request: &CollectionRequest) -> Result<MysqlSource> {
     open(connector, request, None)
 }
 pub(super) fn profile_source(
     connector: Arc<Connector>,
     request: &CollectionRequest,
     profile: &SourceProfileAdmission,
-) -> Result<Box<dyn TelemetrySource>> {
+) -> Result<MysqlSource> {
     if bounded_budget(&request.budget) != request.budget {
         return Err(native::invalid());
     }
@@ -45,7 +48,7 @@ fn open(
     connector: Arc<Connector>,
     request: &CollectionRequest,
     profile: Option<culprit_core::read_adapter::SourceProfileGuard>,
-) -> Result<Box<dyn TelemetrySource>> {
+) -> Result<MysqlSource> {
     request.validate()?;
     request.subject.require_database()?;
     if request.selection != CollectionSelection::plain_activity() {
@@ -57,37 +60,40 @@ fn open(
         || connector.clone(),
         |profile| Arc::new(connector.with_profile(crate::builtin_safety::native_profile(profile))),
     );
-    Ok(Box::new(FrozenSource::new(
-        ActivityReader {
-            io: ReadSession::new(connector.clone(), request.budget.clone(), Scope::Server),
-            connector,
-            verified: None,
-            generation: None,
-        },
-        &request,
-    )?))
+    let reader = ActivityReader {
+        io: ReadSession::new(connector.clone(), request.budget.clone(), Scope::Server),
+        connector,
+        verified: None,
+        budget: request.budget.clone(),
+        generation: None,
+    };
+    Ok(MysqlSource::Frozen { request: Box::new(request), reader: Box::new(reader) })
 }
+
 #[async_trait::async_trait]
-impl<R: crate::read::OwnedRead> ObservationReader for ActivityReader<R> {
-    async fn observe(&mut self, request: &CollectionRequest) -> Result<FrozenObservation> {
-        let capture = capture(&mut self.io, &self.connector, request).await?;
+impl<R: crate::read::OwnedRead> NativeFrozenCapture for ActivityReader<R> {
+    type Frame = FrozenCapture;
+    type Work = ClientReadMetrics;
+
+    async fn observe(&mut self) -> Result<FrozenCapture> {
+        let captured = capture(&mut self.io, &self.connector, &self.budget).await?;
         self.generation = self.io.connection_generation();
-        self.verified = Some(capture.description.clone());
-        Ok(capture)
+        self.verified = Some(captured.context.clone());
+        Ok(FrozenCapture::Activity(Box::new(captured)))
     }
-    async fn verify(&mut self, description: &CollectionDescription) -> Result<bool> {
+
+    async fn verify(&mut self) -> Result<bool> {
+        let Some(context) = &self.verified else { return Ok(false) };
         if let Some(profile) = self.connector.profile() {
-            profile.guard.verify_final(&description.activity_read_context()?, self.io.connection_generation())?;
+            profile.guard.verify_final(context, self.io.connection_generation())?;
         }
-        Ok(self.verified.as_ref() == Some(description)
-            && self.generation.is_some()
-            && self.generation == self.io.connection_generation())
+        Ok(self.generation.is_some() && self.generation == self.io.connection_generation())
     }
     fn query_count(&self) -> u32 {
         self.io.query_count()
     }
-    fn read_metrics(&self) -> Option<ReadWorkMetrics> {
-        self.io.read_metrics().map(Into::into)
+    fn read_metrics(&self) -> Option<ClientReadMetrics> {
+        self.io.read_metrics()
     }
     async fn close(&mut self) -> SourceShutdown {
         self.io.close().await
@@ -97,8 +103,8 @@ impl<R: crate::read::OwnedRead> ObservationReader for ActivityReader<R> {
 async fn capture<R: crate::read::QueryRead>(
     reader: &mut R,
     connector: &Connector,
-    request: &CollectionRequest,
-) -> Result<FrozenObservation> {
+    budget: &CollectionBudget,
+) -> Result<ActivityFrame<native::activity::MysqlActivityPoint>> {
     connector.check_profile()?;
     let opening = reader.connection_generation();
     let before = metadata::activity(reader, connector).await?;
@@ -116,7 +122,7 @@ async fn capture<R: crate::read::QueryRead>(
         }
         profile.guard.bind_native(&before.activity_context(&before)?, reader.connection_generation())?;
     }
-    let frame = native::activity::observe(reader, &before, &request.budget).await?;
+    let frame = native::activity::observe(reader, &before, budget).await?;
     let after = metadata::activity(reader, connector).await?;
     let context = before.activity_context(&after)?;
     if let Some(profile) = connector.profile() {
@@ -135,26 +141,20 @@ async fn capture<R: crate::read::QueryRead>(
         coverage.complete_scope = false;
         coverage.stopped.get_or_insert(CollectionStop::SourceUnavailable);
     }
-    let description = CollectionDescription {
-        partition: context.partition,
-        target: context.target,
-        source: native::activity::SOURCE.into(),
-        continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::plain_activity(ActivitySnapshotDescription {
-            database_writable: context.database_writable,
-            epoch: Some(epoch),
-            observed_from: context.observed_from,
-            observed_until: context.observed_until,
-            at: frame.at,
-            scope: MeasurementScope::Database,
-            population: ActivityPopulation::DefaultDatabaseConnections,
-            native_rows: frame.native_rows,
-            observations: frame.observations.len() as u32,
-            coverage,
-        }),
+    let snapshot = ActivitySnapshotDescription {
+        database_writable: context.database_writable,
+        epoch: Some(epoch),
+        observed_from: context.observed_from.clone(),
+        observed_until: context.observed_until.clone(),
+        at: frame.at,
+        scope: MeasurementScope::Database,
+        population: ActivityPopulation::DefaultDatabaseConnections,
+        native_rows: frame.native_rows,
+        observations: frame.observations.len() as u32,
+        coverage,
     };
-    if !description.observation.activity().is_some_and(ActivitySnapshotDescription::is_valid) {
+    if !snapshot.is_valid() {
         return Err(CollectionStop::SourceChanged.error());
     }
-    Ok(FrozenObservation { description, records: frame.observations.into_iter().map(TelemetryRecord::from).collect() })
+    Ok(ActivityFrame { context, snapshot, rows: frame.observations })
 }

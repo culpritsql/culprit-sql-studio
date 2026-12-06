@@ -100,9 +100,9 @@ fn output_misestimates(cx: &Cx) -> Vec<Draft> {
                 detail.push(t!("insight.misestimate.detail.expression"));
             }
             d.detail = detail.join(" ");
-            let target = cx.input.policy().plan.advice_relation(n).or_else(|| {
+            let target = n.advice_relation(cx.input.policy().plan).or_else(|| {
                 (n.op == "Filter")
-                    .then(|| first_object_node(n).and_then(|node| cx.input.policy().plan.advice_relation(node)))
+                    .then(|| first_object_node(n).and_then(|node| node.advice_relation(cx.input.policy().plan)))
                     .flatten()
             });
             let (fix, sql) = match (input, target) {

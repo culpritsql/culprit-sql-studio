@@ -79,7 +79,7 @@ fn reader() -> Reader<Read> {
 }
 
 fn bound(reader: Reader<Read>, request: &CollectionRequest) -> impl TelemetrySource + use<> {
-    FrozenSource::new(BoundFrozenReader::new(Box::new(reader), bind_mysql_frozen), request).unwrap()
+    FrozenSource::new(BoundFrozenReader::new(Box::new(reader), bind_mysql_frozen, Into::into), request).unwrap()
 }
 
 #[tokio::test]

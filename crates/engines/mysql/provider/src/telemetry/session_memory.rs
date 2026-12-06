@@ -20,7 +20,7 @@ pub(super) fn source(
         io: ReadSession::new(connector, session_memory::bounded_budget(budget), Scope::Server),
         context: None,
         expected,
-        limit: native_memory::MAX_ROWS.min(budget.max_snapshot_rows as usize),
+        limit: budget.max_snapshot_rows as usize,
     })
 }
 
@@ -34,9 +34,11 @@ struct Reader<R: OwnedRead> {
 #[async_trait::async_trait]
 impl<R: OwnedRead> NativeFrozenCapture for Reader<R> {
     type Frame = FrozenCapture;
+    type Work = ClientReadMetrics;
 
     async fn observe(&mut self) -> Result<FrozenCapture> {
-        let captured = session_memory::capture(&mut self.io, self.limit, Some(&self.expected)).await?;
+        let limit = native_memory::MAX_ROWS.min(self.limit);
+        let captured = session_memory::capture(&mut self.io, limit, Some(&self.expected)).await?;
         let coverage = captured.source_coverage();
         self.context = Some(captured.context);
         Ok(FrozenCapture::SessionMemory { snapshot: captured.snapshot, coverage })

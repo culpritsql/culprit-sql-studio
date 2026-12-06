@@ -1,6 +1,9 @@
 //! Native SHOW GLOBAL VARIABLES metadata and projection for live and retained reads.
 
-use culprit_model::{MeasurementScope, Result, catalog::Setting};
+use culprit_model::{
+    MeasurementScope, Result,
+    catalog::{MAX_NATIVE_SETTING_VALUE_BYTES, Setting},
+};
 
 use crate::{
     invalid,
@@ -20,12 +23,19 @@ pub struct GlobalVariableReading {
 impl GlobalVariableReading {
     pub fn new(flavor: Flavor, name: &str, effective: Option<String>) -> Option<Self> {
         let field = global_variables(flavor).find(|field| field.name == name)?;
-        Some(Self { field, effective })
+        effective
+            .as_ref()
+            .is_none_or(|value| value.len() <= MAX_NATIVE_SETTING_VALUE_BYTES)
+            .then_some(Self { field, effective })
     }
 
     pub fn decode(flavor: Flavor, row: &impl NativeEvidenceRow) -> Result<Self> {
         let name = row.native_text("variable_name")?.filter(|value| !value.is_empty()).ok_or_else(invalid)?;
         Self::new(flavor, &name.to_ascii_lowercase(), row.native_text("value")?).ok_or_else(invalid)
+    }
+
+    pub fn project(&self) -> Option<Setting> {
+        project_effective_value(&self.field, self.effective.as_deref())
     }
 
     pub fn into_parts(self) -> (GlobalVariable, Option<String>) {
@@ -73,10 +83,14 @@ pub fn project(flavor: Flavor, row: GlobalVariableFields<'_>) -> Option<Setting>
     {
         return None;
     }
+    project_effective_value(&field, row.effective)
+}
+
+fn project_effective_value(field: &GlobalVariable, effective: Option<&str>) -> Option<Setting> {
     Some(Setting {
-        name: row.name.to_owned(),
-        value: row.effective?.to_owned(),
-        default_value: row.default_value.map(str::to_owned),
+        name: field.name.into(),
+        value: effective?.into(),
+        default_value: field.compiled_default.map(str::to_owned),
         scope: "server".into(),
     })
 }

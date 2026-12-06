@@ -130,12 +130,21 @@ impl Recipe {
                     grammar,
                 )?)),
             )?)),
-            Self::Settings => native::settings::decode(row, meta.connection.flavor).map(TelemetryRecord::Setting),
+            Self::Settings => {
+                let reading = native::settings::decode(row, meta.connection.flavor)?;
+                SettingObservation::from_mysql_global_variable(reading)
+                    .map(TelemetryRecord::Setting)
+                    .ok_or_else(native::invalid)
+            }
         }
     }
 }
-pub type FrozenReader =
-    Box<dyn culprit_read::NativeFrozenCapture<Frame = culprit_mysql_knowledge::frozen_capture::FrozenCapture>>;
+pub type FrozenReader = Box<
+    dyn culprit_read::NativeFrozenCapture<
+            Frame = culprit_mysql_knowledge::frozen_capture::FrozenCapture,
+            Work = culprit_read::ClientReadMetrics,
+        >,
+>;
 
 pub enum MysqlSource {
     Frozen { request: Box<CollectionRequest>, reader: FrozenReader },
@@ -153,7 +162,7 @@ pub(crate) fn safety_source(
 ) -> Result<MysqlSource> {
     let source = match profile.selector() {
         RecipeSelector::Collection(TelemetryCollection::Activity) => {
-            activity::profile_source(connector, request, profile)
+            return activity::profile_source(connector, request, profile);
         }
         RecipeSelector::Collection(TelemetryCollection::DeadlockHistory) => {
             return events::profile_source(connector, request, profile);

@@ -1,7 +1,7 @@
 //! Native configuration observations keep scope, pending values and default provenance separate from display.
 use super::{Deserialize, Serialize, TS};
 use crate::telemetry::valid_key;
-const MAX_SETTING_VALUE_BYTES: usize = 16 * 1024;
+use culprit_model::catalog::MAX_NATIVE_SETTING_VALUE_BYTES;
 mod context;
 mod mssql;
 mod mysql;
@@ -74,7 +74,7 @@ impl SettingObservation {
             ]
             .into_iter()
             .flatten()
-            .all(|value| value.len() <= MAX_SETTING_VALUE_BYTES)
+            .all(|value| value.len() <= MAX_NATIVE_SETTING_VALUE_BYTES)
             && match self.default_source {
                 SettingDefaultSource::Unknown => self.default_value.is_none(),
                 SettingDefaultSource::NativeFlag => {
@@ -96,7 +96,7 @@ pub(super) fn required_context<'de, D: serde::Deserializer<'de>>(
 
 #[cfg(test)]
 mod tests {
-    use super::{MAX_SETTING_VALUE_BYTES, SettingDefaultSource, SettingNature, SettingObservation};
+    use super::{MAX_NATIVE_SETTING_VALUE_BYTES, SettingDefaultSource, SettingNature, SettingObservation};
 
     fn observation() -> SettingObservation {
         SettingObservation {
@@ -146,7 +146,7 @@ mod tests {
             assert!(!value.is_valid());
         }
         let mut value = observation();
-        value.value_for_secondary = Some("x".repeat(MAX_SETTING_VALUE_BYTES));
+        value.value_for_secondary = Some("x".repeat(MAX_NATIVE_SETTING_VALUE_BYTES));
         assert!(value.is_valid());
         value.value_for_secondary.as_mut().unwrap().push('x');
         assert!(!value.is_valid());

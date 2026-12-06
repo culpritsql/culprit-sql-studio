@@ -10,6 +10,6 @@ mod snapshot;
 use culprit_read::invalid_source;
 pub use culprit_read::{PagedProgress, SourceProgress};
 pub use frozen::{BoundFrozenReader, FrozenObservation, FrozenSource, ObservationReader};
-pub use mysql::bind_mysql_frozen;
+pub use mysql::{bind_mysql_activity_point, bind_mysql_frozen};
 pub use profile::{GuardedTelemetrySource, SourceProfileGuard};
 pub use snapshot::{SnapshotBuffer, SnapshotReader, SnapshotRecheck, SnapshotRecord, SnapshotScope, SnapshotSource};

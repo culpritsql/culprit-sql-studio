@@ -1,8 +1,8 @@
 use super::{
     ActivityEvidence, ActivityPolicy, ActivityPopulation, ActivitySnapshotDescription, CollectionStop, NativeIdentity,
-    StateSourceCoverage,
 };
 use crate::telemetry::activity::tests;
+use culprit_model::StateSourceCoverage;
 
 fn description(records: u32, complete: bool) -> ActivitySnapshotDescription {
     ActivitySnapshotDescription {

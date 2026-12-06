@@ -1,0 +1,226 @@
+//! Portable activity evidence owned by the originating read.
+
+use culprit_model::{
+    ActivityKey, ErrorCode, MeasurementScope, NativeActivityIdentity, ObservationBounds, StateSourceCoverage,
+    identity::valid_activity_label as identifier,
+};
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
+mod index;
+pub use index::{ActivityFrameParticipant, ActivityIndex};
+mod point;
+pub use point::{ActivityIdentity, ActivityPoint, ActivitySession, ActivityWaitPoint, valid_activity_counter};
+
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[serde(rename_all = "kebab-case")]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
+pub enum TransactionWaitOwner {
+    Active,
+    Prepared,
+    Orphaned,
+    Recovery,
+}
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[serde(rename_all = "kebab-case")]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
+pub enum UnknownWaitOwner {
+    LatchTransition,
+    UntrackedLatch,
+    Other,
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
+pub enum ActivityWaitOwner {
+    Session { id: String, generation: Option<String> },
+    Transaction { native_id: String, owner: TransactionWaitOwner },
+    Unknown { native_id: String, reason: UnknownWaitOwner },
+}
+impl ActivityWaitOwner {
+    pub fn is_valid(&self) -> bool {
+        match self {
+            Self::Session { id, generation } => identifier(id) && generation.as_deref().is_none_or(identifier),
+            Self::Transaction { native_id, .. } | Self::Unknown { native_id, .. } => identifier(native_id),
+        }
+    }
+    pub fn is_blocker(&self) -> bool {
+        !matches!(self, Self::Unknown { .. })
+    }
+    pub fn session(&self) -> Option<NativeActivityIdentity> {
+        match self {
+            Self::Session { id, generation: Some(generation) } => {
+                Some(NativeActivityIdentity { id: id.clone(), generation: generation.clone() })
+            }
+            _ => None,
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
+pub enum ActivityWaitClass {
+    LogRateGovernance,
+    /// A native execution-memory grant wait, distinct from compilation admission and allocator contention.
+    ExecutionGrant,
+    /// A native optimizer admission wait. It identifies an affected request, not a memory holder.
+    CompilationAdmission,
+    /// A source-native Subtrans cache/buffer wait, not proof of a SAVEPOINT workload.
+    SubtransactionMetadata,
+    /// A source-native MultiXact cache/generation/truncation wait, without an attributed row locker.
+    MultiTransactionMetadata,
+    /// Native THREADPOOL wait: affected work waiting to acquire a worker.
+    WorkerQueue,
+}
+
+/// Unknown blocking evidence cannot clear an incident previously established for the same request.
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
+pub enum ActivityBlockingStatus {
+    Known,
+    Unknown,
+}
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(rename_all = "kebab-case")]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
+pub enum ActivityCondition {
+    LongRunning,
+    Blocked,
+    IdleBlocker,
+}
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum ActivityProgress {
+    FirstObservation,
+    ChangedCounters,
+    NoObservedCounterChange,
+    Unknown,
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
+pub struct BlockingObservation {
+    pub waiter: ActivityKey,
+    pub owner: ActivityWaitOwner,
+    pub owner_observed: bool,
+}
+impl BlockingObservation {
+    /// Equality of reported session tokens cannot establish which request owns a lock, even when both session
+    /// generations agree. Keep the native relationship without manufacturing a cross-request owner.
+    pub fn reports_waiter_session_id(&self) -> bool {
+        matches!(&self.owner, ActivityWaitOwner::Session { id, .. } if *id == self.waiter.session.id)
+    }
+    pub fn is_valid(&self) -> bool {
+        self.waiter.is_valid()
+            && self.waiter.request.is_some()
+            && self.owner.is_valid()
+            && self.owner.is_blocker()
+            && (!self.owner_observed || self.owner.session().is_some())
+    }
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[serde(tag = "state", rename_all = "kebab-case")]
+pub enum ActivityDetailStatus {
+    NotNeeded,
+    Collected,
+    Unavailable { code: ErrorCode },
+}
+/// The native root predicate defines what a complete point observation can establish. It is not a claim about
+/// every session, parallel task or distributed component associated with the database.
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
+pub enum ActivityPopulation {
+    InitialQueriesInCurrentDatabase,
+    ClientBackends,
+    ActiveRequestsOpenTransactionsAndBlockers,
+    UserSessionsCurrentRequestsAndBlockers,
+    DefaultDatabaseConnections,
+    NodeClientBackendsAndConnectionWorkers,
+}
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
+pub struct ActivitySnapshotDescription {
+    pub epoch: Option<String>,
+    /// Observed connected database updateability, not login/session permissions or requested routing intent.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub database_writable: Option<bool>,
+    pub observed_from: String,
+    pub observed_until: String,
+    pub at: String,
+    pub scope: MeasurementScope,
+    pub population: ActivityPopulation,
+    pub native_rows: u32,
+    pub observations: u32,
+    pub coverage: StateSourceCoverage,
+}
+impl ActivitySnapshotDescription {
+    pub fn is_valid(&self) -> bool {
+        self.epoch.as_deref().is_none_or(identifier)
+            && (self.epoch.is_some() || !self.coverage.complete_scope)
+            && ObservationBounds::new(&self.observed_from, &self.observed_until)
+                .is_some_and(|bounds| bounds.contains(&self.at))
+            && self.coverage.is_valid()
+            && self.coverage.records == self.observations
+            && (!self.coverage.complete_scope || self.observations == self.native_rows)
+            && (!self.coverage.complete_scope
+                || matches!(
+                    self.scope,
+                    MeasurementScope::Database
+                        | MeasurementScope::Server
+                        | MeasurementScope::Node
+                        | MeasurementScope::Cluster
+                ))
+            && self.observations <= self.native_rows
+            && self.native_rows <= 100_001
+    }
+}
+
+/// One source observation between two native clocks, before constructing the host's record envelope.
+pub struct ActivityFrame<Row> {
+    pub context: crate::NativeReadContext,
+    pub snapshot: ActivitySnapshotDescription,
+    pub rows: Vec<Row>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn activity_frame_requires_a_current_clock_and_complete_native_population() {
+        let mut frame = ActivitySnapshotDescription {
+            epoch: Some("generation".into()),
+            database_writable: Some(true),
+            observed_from: "2026-03-04T12:00:00Z".into(),
+            observed_until: "2026-03-04T12:01:00Z".into(),
+            at: "2026-03-04T12:00:15Z".into(),
+            scope: MeasurementScope::Database,
+            population: ActivityPopulation::DefaultDatabaseConnections,
+            native_rows: 2,
+            observations: 1,
+            coverage: StateSourceCoverage::observed("activity".into(), 1, false),
+        };
+        assert!(frame.is_valid());
+        frame.coverage = StateSourceCoverage::observed("activity".into(), 1, true);
+        assert!(!frame.is_valid());
+        frame.native_rows = 1;
+        assert!(frame.is_valid());
+        frame.at = "2026-03-04T12:01:01Z".into();
+        assert!(!frame.is_valid());
+    }
+}

@@ -221,7 +221,7 @@ fn is_stopped(cx: &Context<'_>, query: &QueryStat) -> bool {
 }
 
 fn plan_target(database: &str, policy: &culprit_model::PlanProfile, node: &PlanNode) -> Option<(String, String)> {
-    let name = policy.advice_relation(node)?;
+    let name = node.advice_relation(policy)?;
     if name.catalog.as_ref().is_some_and(|catalog| catalog.as_str() != database) {
         return None;
     }
