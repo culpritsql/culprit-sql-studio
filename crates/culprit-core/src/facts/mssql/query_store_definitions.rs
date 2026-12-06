@@ -5,7 +5,7 @@ use culprit_mssql::query_store::{
     history::{HistoryPage, HistoryRow},
 };
 
-pub fn bind_query_store_page(page: HistoryPage, source: &CollectionDescription) -> Result<CollectionRead> {
+pub(super) fn bind_query_store_page(page: HistoryPage, source: &CollectionDescription) -> Result<CollectionRead> {
     let (records, next_cursor) = match page {
         HistoryPage::Stopped(reason) => return Ok(CollectionRead::Stopped(reason)),
         HistoryPage::Page { records, next_cursor } => (records, next_cursor),

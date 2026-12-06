@@ -1,6 +1,7 @@
 //! Scripted boxed/Managed Instance replies exercise the same source, decoder, cursor and completion owner.
 //! These are adapter controls, not native Managed Instance compatibility or cost acceptance.
 use super::*;
+use crate::query_store::catalog_sql as sql;
 use crate::{
     read::{ReadError, ReadResult},
     resources::test_support::instance_pressure_row,
@@ -70,7 +71,7 @@ fn complete_replies(edition: i64, partitioned: bool, runtime: Vec<Rec>, waits: V
     rows.extend(closing(edition, partitioned));
     rows
 }
-async fn drain(source: &mut Source<FakeRead>) -> Vec<TelemetryRecord> {
+async fn drain(source: &mut HistorySource<FakeRead>) -> Vec<TelemetryRecord> {
     let mut all = vec![];
     for stream in [
         TelemetryStream::QueryRuntime,
@@ -98,7 +99,7 @@ async fn boxed_history_keeps_original_data_ids_and_exact_native_rows_when_unknow
             native_runtime.to_vec(),
             [7, 9].map(|group| identified_wait(group, group)).to_vec(),
         );
-        let mut source = Source::with_io(FakeRead::new(replies), &request(), "fixture.invalid".into(), 1433).unwrap();
+        let mut source = history_source(FakeRead::new(replies), &request(), "fixture.invalid".into(), 1433).unwrap();
         let original = source.describe().await.unwrap();
         let history = original.query_history().unwrap();
         assert_eq!(source.query_count(), 8);
@@ -155,15 +156,15 @@ async fn boxed_history_keeps_original_data_ids_and_exact_native_rows_when_unknow
         }
         let TelemetryRecord::QueryRuntime(runtime) = &exported[0].record else { panic!() };
         assert_eq!(runtime.executions, "9007199254740993");
-        assert_eq!(source.session.closed, 1);
-        assert_eq!(source.session.calls.iter().filter(|call| call.sql == sql::REPLICAS).count(), 2);
+        assert_eq!(source.native().session.closed, 1);
+        assert_eq!(source.native().session.calls.iter().filter(|call| call.sql == sql::REPLICAS).count(), 2);
     }
 }
 #[tokio::test]
 async fn empty_catalog_and_empty_runtime_remain_unknown_while_positive_column_absence_is_unpartitioned() {
     for edition in [3, 8] {
         for partitioned in [true, false] {
-            let mut source = Source::with_io(
+            let mut source = history_source(
                 FakeRead::new(complete_replies(edition, partitioned, vec![], vec![])),
                 &request(),
                 "fixture.invalid".into(),
@@ -181,8 +182,8 @@ async fn empty_catalog_and_empty_runtime_remain_unknown_while_positive_column_ab
             } else {
                 assert_eq!(history.population_binding, QueryHistoryPopulationBinding::Unpartitioned);
                 assert!(history.population_catalog.as_ref().unwrap().has_complete_membership());
-                assert!(source.session.calls.iter().all(|call| call.sql != sql::REPLICAS));
-                let raw = &source.session.calls[8].sql;
+                assert!(source.native().session.calls.iter().all(|call| call.sql != sql::REPLICAS));
+                let raw = &source.native().session.calls[8].sql;
                 assert!(raw.contains("CAST(NULL AS bigint) AS replica_group_id"));
                 assert!(!raw.contains("r.replica_group_id"));
             }
@@ -202,11 +203,11 @@ async fn missing_native_dimension_or_invalid_original_body_cannot_add_membership
                 Ok(vec![instance_pressure_row()]),
                 Ok(vec![replace(&identified_runtime(7, 1_000), &changes)]),
             ]);
-            let mut source = Source::with_io(FakeRead::new(rows), &request(), "fixture.invalid".into(), 1433).unwrap();
+            let mut source = history_source(FakeRead::new(rows), &request(), "fixture.invalid".into(), 1433).unwrap();
             let original = source.describe().await.unwrap();
             let result = source.read_page(TelemetryStream::QueryRuntime, None).await;
             assert!(result.is_err() || matches!(result, Ok(CollectionRead::Stopped(_))));
-            assert!(source.observed_runtime_groups.is_empty());
+            assert!(source.native().observed_runtime_groups.is_empty());
             assert!(source.finish().await.is_err());
             assert!(original.query_history().unwrap().population_catalog.is_none());
             assert_eq!(source.query_count(), 10);
@@ -217,7 +218,7 @@ async fn missing_native_dimension_or_invalid_original_body_cannot_add_membership
 #[tokio::test]
 async fn waits_cannot_invent_a_group_not_observed_in_the_complete_runtime_body() {
     for edition in [3, 8] {
-        let mut source = Source::with_io(
+        let mut source = history_source(
             FakeRead::new(complete_replies(
                 edition,
                 true,
@@ -248,7 +249,7 @@ async fn overflow_pages_do_not_turn_a_truncated_all_group_prefix_into_membership
         ]);
         let mut request = request();
         request.budget.page_rows = 1;
-        let mut source = Source::with_io(FakeRead::new(rows), &request, "fixture.invalid".into(), 1433).unwrap();
+        let mut source = history_source(FakeRead::new(rows), &request, "fixture.invalid".into(), 1433).unwrap();
         let original = source.describe().await.unwrap();
         let CollectionRead::Page { records, next_cursor: Some(cursor) } =
             source.read_page(TelemetryStream::QueryRuntime, None).await.unwrap()
@@ -256,14 +257,14 @@ async fn overflow_pages_do_not_turn_a_truncated_all_group_prefix_into_membership
             panic!("bounded plan-range continuation")
         };
         assert!(records.is_empty());
-        assert!(source.observed_runtime_groups.is_empty());
+        assert!(source.native().observed_runtime_groups.is_empty());
         assert!(matches!(
             source.read_page(TelemetryStream::QueryRuntime, Some(&cursor)).await.unwrap(),
             CollectionRead::Stopped(CollectionStop::TimedOut)
         ));
-        assert!(!source.session.calls[11].sql.contains("r.replica_group_id=@P3"));
+        assert!(!source.native().session.calls[11].sql.contains("r.replica_group_id=@P3"));
         assert_eq!(
-            source.session.calls[11].parameters.len(),
+            source.native().session.calls[11].parameters.len(),
             4,
             "all-group cursor binds only its plan range, never a synthetic group"
         );
@@ -298,7 +299,7 @@ async fn final_native_owner_or_schema_change_withholds_the_same_original_capture
                 _ => unreachable!(),
             }
             let mut source =
-                Source::with_io(FakeRead::new(replies), &request(), "fixture.invalid".into(), 1433).unwrap();
+                history_source(FakeRead::new(replies), &request(), "fixture.invalid".into(), 1433).unwrap();
             let original = source.describe().await.unwrap();
             drain(&mut source).await;
             let result = source.finish().await;
@@ -319,7 +320,7 @@ async fn a_native_group_roster_larger_than_the_existing_header_bound_withholds_c
                 .map(|group| identified_runtime(group, 1000 + group))
                 .collect()),
         ]);
-        let mut source = Source::with_io(FakeRead::new(rows), &request(), "fixture.invalid".into(), 1433).unwrap();
+        let mut source = history_source(FakeRead::new(rows), &request(), "fixture.invalid".into(), 1433).unwrap();
         let original = source.describe().await.unwrap();
         assert!(matches!(
             source.read_page(TelemetryStream::QueryRuntime, None).await.unwrap(),
@@ -338,7 +339,7 @@ async fn positive_native_unpartitioned_rows_keep_no_synthetic_group_and_own_the_
     for edition in [3, 8] {
         let runtime = replace(&identified_runtime(7, 1000), &[("replica_group_id", Val::Null)]);
         let wait = replace(&identified_wait(7, 37), &[("replica_group_id", Val::Null)]);
-        let mut source = Source::with_io(
+        let mut source = history_source(
             FakeRead::new(complete_replies(edition, false, vec![runtime], vec![wait])),
             &request(),
             "fixture.invalid".into(),
@@ -396,11 +397,12 @@ async fn denied_metadata_or_unknown_required_native_layout_stops_before_interval
             let Ok(rows) = &mut replies[4] else { panic!() };
             rows[0] = replace(&rows[0], &changes);
             let mut source =
-                Source::with_io(FakeRead::new(replies), &request(), "fixture.invalid".into(), 1433).unwrap();
+                history_source(FakeRead::new(replies), &request(), "fixture.invalid".into(), 1433).unwrap();
             assert!(source.describe().await.is_err());
             assert_eq!(source.query_count(), 5);
             assert!(
                 source
+                    .native()
                     .session
                     .calls
                     .iter()
@@ -437,7 +439,7 @@ async fn readonly_local_profiles_preserve_historical_populations_without_claimin
                 mode,
             );
             let mut source =
-                Source::with_io(FakeRead::new(replies), &request(), "fixture.invalid".into(), 1433).unwrap();
+                history_source(FakeRead::new(replies), &request(), "fixture.invalid".into(), 1433).unwrap();
             let original = source.describe().await.unwrap();
             let history = original.query_history().unwrap();
             assert_eq!(history.native_properties["actual_state"], mode);
@@ -475,7 +477,7 @@ async fn readonly_local_profiles_preserve_historical_populations_without_claimin
             }
             assert_eq!(source.query_count(), 26);
             assert_eq!(source.close().await, SourceShutdown::Quiescent);
-            assert_eq!(source.session.closed, 1);
+            assert_eq!(source.native().session.closed, 1);
         }
     }
 }
@@ -484,10 +486,10 @@ async fn readonly_local_profiles_preserve_historical_populations_without_claimin
 async fn a_secondary_capture_mode_without_the_native_population_column_is_refused_before_body_reads() {
     for edition in [3, 8] {
         let replies = with_read_mode(description(edition, false), "READ_CAPTURE_SECONDARY");
-        let mut source = Source::with_io(FakeRead::new(replies), &request(), "fixture.invalid".into(), 1433).unwrap();
+        let mut source = history_source(FakeRead::new(replies), &request(), "fixture.invalid".into(), 1433).unwrap();
         assert_eq!(source.describe().await.err().unwrap().code, culprit_core::ErrorCode::Unsupported);
         assert_eq!(source.query_count(), 6);
-        assert!(source.session.calls.iter().all(|call| !call.sql.contains("FROM culprit_runtime")));
+        assert!(source.native().session.calls.iter().all(|call| !call.sql.contains("FROM culprit_runtime")));
         assert!(source.describe().await.is_err());
         assert_eq!(source.query_count(), 6, "refused description cannot restart acquisition");
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
@@ -500,7 +502,7 @@ async fn missing_native_wait_catalog_remains_an_explicit_gap_without_a_wait_or_r
         let mut replies = complete_replies(edition, false, vec![], vec![]);
         let Ok(settings) = &mut replies[4] else { panic!() };
         settings[0] = replace(&settings[0], &[("waits", Val::Int(0))]);
-        let mut source = Source::with_io(FakeRead::new(replies), &request(), "fixture.invalid".into(), 1433).unwrap();
+        let mut source = history_source(FakeRead::new(replies), &request(), "fixture.invalid".into(), 1433).unwrap();
         let original = source.describe().await.unwrap();
         assert_eq!(original.query_history().unwrap().waits.as_ref().unwrap().capture, WaitCaptureState::Unavailable);
         assert!(
@@ -534,7 +536,7 @@ async fn the_same_total_caller_budget_reserves_setup_and_cannot_erase_the_requir
             let wait = replace(&identified_wait(7, 37), &[("replica_group_id", Val::Null)]);
             let replies = complete_replies(edition, false, vec![runtime], vec![wait]);
             let reader = FakeRead::new(replies).with_query_limit(reader_budget.max_queries);
-            let mut source = Source::with_io(reader, &request, "fixture.invalid".into(), 1433).unwrap();
+            let mut source = history_source(reader, &request, "fixture.invalid".into(), 1433).unwrap();
             let original = source.describe().await.unwrap();
             drain(&mut source).await;
             let completion = source.finish().await;
@@ -552,7 +554,7 @@ async fn the_same_total_caller_budget_reserves_setup_and_cannot_erase_the_requir
                 );
             }
             assert_eq!(source.close().await, SourceShutdown::Quiescent);
-            assert_eq!(source.session.closed, 1);
+            assert_eq!(source.native().session.closed, 1);
         }
     }
 }

@@ -358,6 +358,10 @@ impl TelemetryProvider for MssqlBinding {
     ) -> Result<Box<dyn culprit_core::telemetry::TelemetrySource>> {
         use culprit_mssql_provider::{MssqlCollectionPlan, MssqlFrozenKind};
         match culprit_mssql_provider::plan_collection(request)? {
+            MssqlCollectionPlan::QueryHistory(selection) => {
+                let reader = self.0.open_query_history(selection)?;
+                Ok(Box::new(culprit_core::facts::mssql::QueryStoreSource::new(reader, bind_source_metrics)))
+            }
             MssqlCollectionPlan::Cache(read, request) => self.cache_source(read, &request, None),
             MssqlCollectionPlan::Catalog(read, request) => self.catalog_source(read, &request),
             MssqlCollectionPlan::Frozen(MssqlFrozenKind::BackupHistory, request) => {

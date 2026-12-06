@@ -5,7 +5,7 @@ use culprit_mssql::query_store::{
     waits,
 };
 
-pub fn bind_query_store_source(metadata: &HistoryMetadata) -> CollectionDescription {
+pub(super) fn bind_query_store_source(metadata: &HistoryMetadata) -> CollectionDescription {
     CollectionDescription {
         target: metadata.owner.target.clone(),
         partition: SourcePartition::Target,
@@ -15,7 +15,7 @@ pub fn bind_query_store_source(metadata: &HistoryMetadata) -> CollectionDescript
     }
 }
 
-pub fn bind_query_store_history(metadata: &HistoryMetadata) -> QueryHistoryDescription {
+fn bind_query_store_history(metadata: &HistoryMetadata) -> QueryHistoryDescription {
     let population_binding = match &metadata.population_catalog {
         Some(catalog) if !catalog.partitioned => QueryHistoryPopulationBinding::Unpartitioned,
         Some(catalog) => QueryHistoryPopulationBinding::Dimensions {
@@ -45,7 +45,7 @@ pub fn bind_query_store_history(metadata: &HistoryMetadata) -> QueryHistoryDescr
     }
 }
 
-pub fn bind_query_store_completion(
+pub(super) fn bind_query_store_completion(
     source: &CollectionDescription,
     recheck: HistoryRecheck,
 ) -> crate::Result<SourceCompletion> {

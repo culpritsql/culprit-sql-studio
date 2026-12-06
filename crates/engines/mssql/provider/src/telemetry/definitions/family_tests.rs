@@ -4,10 +4,7 @@ use crate::{
     query_store::tests::{definition_row, runtime_row, summary_row, variant_definition_row},
     read::ReadResult,
     resources::test_support::{FakeRead, replace},
-    telemetry::{
-        Source,
-        history_tests::{description_rows, pressure, request},
-    },
+    telemetry::history_tests::{HistorySource, description_rows, history_source, pressure, request},
     value::Val,
 };
 use culprit_core::telemetry::{
@@ -72,9 +69,9 @@ fn replies(query: Rec, availability: i64) -> Vec<ReadResult<Vec<Rec>>> {
     replies
 }
 
-async fn referenced_source(query: Rec, availability: i64) -> (Source<FakeRead>, CollectionDescription) {
+async fn referenced_source(query: Rec, availability: i64) -> (HistorySource<FakeRead>, CollectionDescription) {
     let mut source =
-        Source::with_io(FakeRead::new(replies(query, availability)), &request(), "fixture.invalid".into(), 1433)
+        history_source(FakeRead::new(replies(query, availability)), &request(), "fixture.invalid".into(), 1433)
             .unwrap();
     let description = source.describe().await.unwrap();
     let runtime = source.read_page(TelemetryStream::QueryRuntime, None).await.unwrap();
@@ -103,7 +100,7 @@ async fn family_is_exported_with_the_original_child_definition_without_parent_ru
     let DefinitionPayload::Available { text, .. } = &definition.sql else { panic!("bounded redacted SQL") };
     assert!(!text.contains("private-value"));
     assert_eq!(source.query_count(), 14, "existing pressure, length and payload reads contain all family metadata");
-    let payload = &source.session.calls[13];
+    let payload = &source.native().session.calls[13];
     assert!(payload.sql.contains("v.query_variant_query_id=ids.id"));
     assert!(!payload.sql.contains("query_store_runtime_stats"));
     assert!(matches!(&payload.parameters[0],Parameter::Text(ids) if ids=="<ids><id id=\"3\"/></ids>"));
@@ -121,7 +118,7 @@ async fn unsupported_and_unverified_visibility_remain_distinct_and_do_not_query_
             panic!("dictionary without unavailable optional metadata")
         };
         assert!(matches!(&records[0],TelemetryRecord::QueryDefinition(query) if query.variant_family.is_none()));
-        assert!(!source.session.calls[13].sql.contains("sys.query_store_query_variant"));
+        assert!(!source.native().session.calls[13].sql.contains("sys.query_store_query_variant"));
         assert_eq!(source.query_count(), 14);
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
     }
