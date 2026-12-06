@@ -71,7 +71,7 @@ impl SnapshotAcquisition {
             Acquisition::Postgres(input) => input.compose()?,
             Acquisition::Yugabyte(input) => input.compose()?,
             Acquisition::ClickHouse(input) => Snapshot::try_from(*input)?,
-            Acquisition::Mysql(input) => mysql::compose(*input)?,
+            Acquisition::Mysql(input) => Snapshot::try_from(*input)?,
             Acquisition::Sqlite(input) => Snapshot::try_from(*input)?,
         };
         let draft = snapshot.into_draft()?;
