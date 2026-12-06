@@ -82,7 +82,9 @@ async fn scripted_readers_require_their_registered_policy_and_original_approval(
         if recipe.purpose == RecipePurpose::Investigation {
             let context = investigation_context(&request);
             let approval = crate::registry::mssql::builtin_guard(&request, Some(&profile)).unwrap().unwrap();
-            approval.bind_native(&context, Some(1)).unwrap();
+            approval
+                .bind_native(&context, Some(1))
+                .unwrap_or_else(|error| panic!("{id} could not bind its original context {context:?}: {error}"));
             approval.verify_final(&context, Some(1)).unwrap();
             assert!(approval.verify_final(&context, Some(2)).is_err(), "{id}");
         }

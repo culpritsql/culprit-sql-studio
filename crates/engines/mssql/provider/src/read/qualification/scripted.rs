@@ -66,7 +66,7 @@ impl ScriptedSession {
                 id.as_deref(),
                 Duration::ZERO,
                 &progress,
-                &ReadTaskOutcome { failed, unconfirmed, ..Default::default() },
+                &culprit_read::ReadTaskOutcome { failed, unconfirmed, ..Default::default() },
             );
         }
     }
