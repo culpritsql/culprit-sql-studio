@@ -6,6 +6,7 @@ use super::{
 };
 use crate::SnapshotDraft;
 
+mod adversarial;
 mod jobs;
 mod native_context;
 mod parameter_context;
