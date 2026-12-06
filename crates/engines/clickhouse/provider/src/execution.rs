@@ -1,12 +1,11 @@
 use crate::client::{Client, QueryOutput, invalid_response};
 use culprit_clickhouse_knowledge::reads::{SERVER_VERSION_SQL, ServerVersionRow, explain_statement};
 use culprit_clickhouse_portable::plan::{self, ClickHousePlanFacts};
-use culprit_core::sql;
 use culprit_model::plan::ParsedPlan;
 use culprit_model::{
     Error, ErrorCode, ResolvedEngine, Result,
     interactive::{ExplainMode, ResultSet},
-    limits, message, version_at_least,
+    limits, message, sql, version_at_least,
 };
 use serde::Deserialize;
 use serde_json::Value;

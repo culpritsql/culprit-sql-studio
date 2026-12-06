@@ -18,6 +18,7 @@ use crate::{
 
 pub fn write_typescript(directory: &Path) -> Result<(), ExportError> {
     let config = Config::from_env().with_out_dir(directory);
+    crate::sql::StatementCheck::export(&config)?;
     crate::interactive::ExplainMode::export(&config)?;
     crate::interactive::ResultSet::export(&config)?;
     crate::snapshot_options::SnapshotOptions::export(&config)?;
