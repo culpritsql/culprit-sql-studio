@@ -11,7 +11,10 @@ use crate::{
         TelemetryRecord,
     },
 };
-use culprit_model::{Error, Metric, Result, format, key, locate_error, t};
+use culprit_model::{Result, format, locate_error, t};
+use culprit_mssql::query_store::page_server_reads::report::{
+    self as owner, availability_qualification, common_limitations, invalid,
+};
 use std::collections::BTreeSet;
 mod definitions;
 mod snapshot;
@@ -264,79 +267,16 @@ pub(crate) fn explain_statistics(
     statistics: &PageServerReadStatistics,
     derived: Option<(&str, bool)>,
 ) -> Result<PageServerReadExplanation> {
-    if !statistics.is_valid() {
-        return Err(locate_error!(invalid()));
-    }
-    let mut limitations = common_limitations();
-    let mut metrics = Vec::new();
-    if statistics.availability == PageServerReadAvailability::Available {
-        for (label, value) in [
-            (
-                if derived.is_some() {
-                    key!("view.page_server_reads.metric.derived_average")
-                } else {
-                    key!("view.page_server_reads.metric.average")
-                },
-                statistics.average_pages.map(|value| value.to_string()),
-            ),
-            (key!("view.page_server_reads.metric.last"), statistics.last_pages.clone()),
-            (key!("view.page_server_reads.metric.minimum"), statistics.minimum_pages.clone()),
-            (key!("view.page_server_reads.metric.maximum"), statistics.maximum_pages.clone()),
-            (
-                key!("view.page_server_reads.metric.deviation"),
-                statistics.standard_deviation_pages.map(|value| value.to_string()),
-            ),
-        ] {
-            metrics.push(Metric::said_text(
-                label,
-                value.map(format::digits).unwrap_or_else(|| t!("view.page_server_reads.unknown")),
-            ));
-        }
-    }
-    if let Some((fragments, one_outcome)) = derived {
-        limitations.push(t!("view.page_server_reads.limit.derived", fragments = format::digits(fragments.into())));
-        if !one_outcome {
-            limitations.push(t!("view.page_server_reads.limit.outcomes"));
-        }
-    }
+    let presentation = owner::explain_statistics(statistics, derived)?;
     Ok(PageServerReadExplanation {
-        availability: statistics.availability,
-        title: t!("view.page_server_reads.title"),
-        summary: match statistics.availability {
-            PageServerReadAvailability::Available if statistics.has_values() => t!("view.page_server_reads.observed"),
-            PageServerReadAvailability::Available => t!("view.page_server_reads.native_null"),
-            PageServerReadAvailability::NotApplicable => t!("view.page_server_reads.not_applicable"),
-            PageServerReadAvailability::Unavailable => t!("view.page_server_reads.unavailable"),
-            PageServerReadAvailability::Unknown => t!("view.page_server_reads.profile_unknown"),
-        },
-        metrics,
-        limitations,
-        investigate: t!("view.page_server_reads.investigate"),
-        verify: t!("view.page_server_reads.verify"),
+        availability: presentation.availability,
+        title: presentation.title,
+        summary: presentation.summary,
+        metrics: presentation.metrics,
+        limitations: presentation.limitations,
+        investigate: presentation.investigate,
+        verify: presentation.verify,
     })
-}
-
-fn common_limitations() -> Vec<String> {
-    vec![
-        t!("view.page_server_reads.limit.lifetime"),
-        t!("view.page_server_reads.limit.storage"),
-        t!("view.page_server_reads.limit.population"),
-        t!("view.page_server_reads.limit.precision"),
-        t!("view.page_server_reads.limit.origin"),
-    ]
-}
-
-fn availability_qualification(availability: Option<PageServerReadAvailability>) -> Option<String> {
-    match availability {
-        Some(PageServerReadAvailability::Available) => None,
-        Some(PageServerReadAvailability::NotApplicable) => Some(t!("view.page_server_reads.not_applicable")),
-        Some(PageServerReadAvailability::Unavailable) => Some(t!("view.page_server_reads.unavailable")),
-        Some(PageServerReadAvailability::Unknown) | None => Some(t!("view.page_server_reads.profile_unknown")),
-    }
-}
-
-fn invalid() -> Error {
-    Error::invalid(t!("view.page_server_reads.invalid"))
 }
 
 #[cfg(test)]

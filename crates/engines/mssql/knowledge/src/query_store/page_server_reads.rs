@@ -1,5 +1,6 @@
 //! Native remote-page statistics never become local-cache misses, elapsed time or physical-member demand.
 mod decode;
+pub mod report;
 use culprit_model::NativeIdentity;
 pub use decode::{decode, decode_availability, decode_summary};
 use serde::{Deserialize, Serialize};
