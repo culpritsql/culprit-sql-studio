@@ -13,3 +13,8 @@ pub use identifiers::{
 };
 pub use lexical::{clean_identifier, identifier_parts, quoted_end, skip_quoted_bytes, unquote_identifier};
 pub use maintenance_kind::MaintenanceKind;
+
+#[cfg(not(culprit_browser_catalog))]
+mod snapshot_ddl;
+#[cfg(not(culprit_browser_catalog))]
+pub use snapshot_ddl::{TableDdlHooks, TableDdlIndex, TableDdlTarget, table_ddl_for};
