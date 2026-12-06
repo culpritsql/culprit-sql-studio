@@ -1,5 +1,5 @@
 use super::super::*;
-use crate::telemetry::counter_capture::fixtures::{Bound, capture};
+use crate::telemetry::counter_capture::fixtures::{NativeCounter, capture};
 use crate::telemetry::state::tests::{clock, pressure};
 use crate::{
     read::{Parameter, ReadResult},
@@ -9,14 +9,16 @@ use crate::{
     },
     value::{Rec, Val},
 };
-use culprit_core::SourceState;
-use culprit_core::telemetry::MssqlDataset;
-use culprit_mssql_knowledge::resources::counter_capture::{CounterRead::Waits, wait_budget as bounded_budget};
+use culprit_mssql_knowledge::resources::counter_capture::{
+    CounterRead::Waits, CounterRows, wait_budget as bounded_budget,
+};
 use std::sync::atomic::Ordering;
+
 const BEFORE: &str = "2020-01-01T06:00:00Z";
 const FROM: &str = "2020-01-01T06:00:01Z";
 const UNTIL: &str = "2020-01-01T06:00:02Z";
 const FINAL: &str = "2020-01-01T06:00:03Z";
+
 fn member(at: &str) -> Rec {
     let row = settings_member(at);
     let extra = [
@@ -43,19 +45,18 @@ fn wait() -> Rec {
         ("max_wait_time_ms", Val::Int(3)),
     ])
 }
-fn request(total: u32) -> CollectionRequest {
-    CollectionRequest {
-        subject: CollectionSubject::Shared {
-            resource: SharedResourceIdentity {
-                engine: culprit_core::engine_ids::MSSQL,
-                kind: SharedResourceKind::Pool,
-                namespace: NativeIdentity::new("fixture-server").qualified("kind", "azure-sql-logical-server"),
-                native: NativeIdentity::new("fixture-pool"),
-            },
+fn subject() -> CollectionSubject {
+    CollectionSubject::Shared {
+        resource: SharedResourceIdentity {
+            engine: culprit_mssql_knowledge::ID,
+            kind: SharedResourceKind::Pool,
+            namespace: NativeIdentity::new("fixture-server").qualified("kind", "azure-sql-logical-server"),
+            native: NativeIdentity::new("fixture-pool"),
         },
-        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::WaitCounters)),
-        budget: CollectionBudget { max_queries: total, ..Default::default() },
     }
+}
+fn budget(total: u32) -> CollectionBudget {
+    CollectionBudget { max_queries: total, ..Default::default() }
 }
 fn replies() -> Vec<ReadResult<Vec<Rec>>> {
     vec![
@@ -68,43 +69,22 @@ fn replies() -> Vec<ReadResult<Vec<Rec>>> {
         Ok(vec![member(FINAL)]),
     ]
 }
-fn source(rows: Vec<ReadResult<Vec<Rec>>>, total: u32) -> Bound {
-    capture(FakeRead::new(rows).with_generation(1), Waits, &request(total), None).unwrap()
-}
-async fn drain(source: &mut Bound) -> Vec<TelemetryRecord> {
-    let mut rows = vec![];
-    let mut cursor = None;
-    loop {
-        let CollectionRead::Page { records, next_cursor } =
-            source.read_page(TelemetryStream::WaitCounterSamples, cursor.as_deref()).await.unwrap()
-        else {
-            panic!()
-        };
-        rows.extend(records);
-        cursor = next_cursor;
-        if cursor.is_none() {
-            break;
-        }
-    }
-    rows
+fn source(rows: Vec<ReadResult<Vec<Rec>>>, total: u32) -> NativeCounter {
+    capture(FakeRead::new(rows).with_generation(1), Waits, &subject(), &budget(total), None).unwrap()
 }
 #[tokio::test]
 async fn original_pool_waits_reuse_native_membership_and_state_owner_in_seven_reads_plus_one_set() {
     let mut source = source(replies(), 8);
-    let original = source.describe().await.unwrap();
-    let authority = mssql_pool_current_authority(&original).unwrap().unwrap();
+    let frame = source.observe().await.unwrap();
+    let authority = frame.pool.as_ref().unwrap();
     assert_eq!(authority.before.database_id, 7);
     assert_eq!(authority.before.observed_at, "2020-01-01T06:00:00.000000000Z");
-    let context = original.snapshot_read_context().unwrap();
-    assert_eq!(context.observed_from, "2020-01-01T06:00:01.000000000Z");
-    assert_eq!(context.observed_until, "2020-01-01T06:00:02.000000000Z");
-    assert_eq!(context.database_writable, Some(true));
-    let rows = drain(&mut source).await;
-    let TelemetryRecord::WaitCounter(row) = &rows[0] else { panic!() };
-    assert_eq!(row.scope, culprit_core::MeasurementScope::Pool);
-    assert_eq!(row.reset, culprit_core::ResetMarker::Unknown);
-    assert!(row.fits_source(&original));
-    assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
+    assert_eq!(frame.context.observed_from, "2020-01-01T06:00:01.000000000Z");
+    assert_eq!(frame.context.observed_until, "2020-01-01T06:00:02.000000000Z");
+    assert_eq!(frame.context.database_writable, Some(true));
+    let Some(CounterRows::Waits(rows)) = frame.rows else { panic!() };
+    assert_eq!(rows[0].scope, MeasurementScope::Pool);
+    assert!(source.verify().await.unwrap());
     assert_eq!(source.query_count(), 7);
     for index in [1, 5, 6] {
         let calls = source.trace.calls.lock().unwrap();
@@ -132,9 +112,8 @@ async fn original_pool_waits_reuse_native_membership_and_state_owner_in_seven_re
 #[tokio::test]
 async fn total_seven_cannot_spend_the_set_reservation_or_omit_final_membership() {
     let mut source = source(replies(), 7);
-    source.describe().await.unwrap();
-    drain(&mut source).await;
-    assert_eq!(CollectionStop::from_error(&source.finish().await.err().unwrap()), CollectionStop::QueryLimit);
+    source.observe().await.unwrap();
+    assert_eq!(CollectionStop::from_error(&source.verify().await.err().unwrap()), CollectionStop::QueryLimit);
     assert_eq!(source.query_count(), 6);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
     let caller = CollectionBudget {
@@ -172,13 +151,12 @@ async fn hyperscale_unknown_tier_or_permission_never_reads_or_publishes_pool_wai
             data[0] = replace(&data[0], &[(name, value.clone())]);
         }
         let mut source = source(rows, 8);
-        let original = source.describe().await.unwrap();
-        let coverage = &original.observation.snapshot().unwrap().sources[0];
-        assert_eq!(coverage.state, SourceState::Unavailable);
-        assert!(!coverage.complete_scope);
-        assert_eq!(coverage.records, 0);
-        assert!(drain(&mut source).await.is_empty());
-        assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
+        let frame = source.observe().await.unwrap();
+        assert_eq!(frame.coverage.state, SourceState::Unavailable);
+        assert!(!frame.coverage.complete_scope);
+        assert_eq!(frame.coverage.records, 0);
+        assert!(frame.rows.is_none());
+        assert!(source.verify().await.unwrap());
         assert_eq!(source.query_count(), 5);
         assert!(!source.trace.calls.lock().unwrap().iter().any(|call| call.sql.contains("sys.dm_os_wait_stats")));
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
@@ -199,25 +177,22 @@ async fn changed_native_membership_role_visibility_and_backward_final_clock_refu
         let mut rows = replies();
         rows[6] = Ok(vec![replace(&member(FINAL), &[(name, value)])]);
         let mut source = source(rows, 8);
-        source.describe().await.unwrap();
-        drain(&mut source).await;
-        assert!(!matches!(source.finish().await, Ok(SourceCompletion::Verified)), "{name}");
+        source.observe().await.unwrap();
+        assert!(!matches!(source.verify().await, Ok(true)), "{name}");
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
     }
     for at in [UNTIL, FINAL] {
         let mut rows = replies();
         rows[6] = Ok(vec![member(at)]);
         let mut source = source(rows, 8);
-        source.describe().await.unwrap();
-        drain(&mut source).await;
-        assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
+        source.observe().await.unwrap();
+        assert!(source.verify().await.unwrap());
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
     }
     let mut source = source(replies(), 8);
-    source.describe().await.unwrap();
-    drain(&mut source).await;
+    source.observe().await.unwrap();
     source.trace.retired.store(true, Ordering::SeqCst);
-    assert!(source.finish().await.is_err());
+    assert!(source.verify().await.is_err());
     assert_eq!(source.query_count(), 6);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
 }
@@ -226,23 +201,25 @@ async fn changed_closing_membership_prevents_publication_and_permission_failure_
     let mut rows = replies();
     rows[5] = Ok(vec![replace(&member(UNTIL), &[("pool_name", Val::Text("foreign".into()))])]);
     let mut stopped = source(rows, 8);
-    assert!(stopped.describe().await.is_err());
+    assert!(stopped.observe().await.is_err());
     assert_eq!(stopped.close().await, SourceShutdown::Quiescent);
     for denied in [false, true] {
         let mut rows = replies();
         rows[4] = if denied {
-            Err(ReadError::Source(culprit_core::Error::new(culprit_core::ErrorCode::PermissionDenied, "owned denial")))
+            Err(ReadError::Source(Error::new(ErrorCode::PermissionDenied, "owned denial")))
         } else {
             Ok(vec![])
         };
         let mut source = source(rows, 8);
-        let original = source.describe().await.unwrap();
-        assert_eq!(
-            original.observation.snapshot().unwrap().sources[0].state,
-            if denied { SourceState::Unavailable } else { SourceState::Empty }
-        );
-        assert!(drain(&mut source).await.is_empty());
-        assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
+        let frame = source.observe().await.unwrap();
+        assert_eq!(frame.coverage.state, if denied { SourceState::Unavailable } else { SourceState::Empty });
+        if denied {
+            assert!(frame.rows.is_none());
+        } else {
+            let Some(CounterRows::Waits(rows)) = frame.rows else { panic!() };
+            assert!(rows.is_empty());
+        }
+        assert!(source.verify().await.unwrap());
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
     }
 }
@@ -252,13 +229,13 @@ async fn cancellation_debt_never_triggers_membership_followup_or_verified_finish
     rows[4] = Err(ReadError::Stopped(CollectionStop::CancellationUnconfirmed));
     let mut io = FakeRead::new(rows).with_generation(1);
     io.shutdown = SourceShutdown::Unconfirmed;
-    let mut source = capture(io, Waits, &request(8), None).unwrap();
+    let mut source = capture(io, Waits, &subject(), &budget(8), None).unwrap();
     assert_eq!(
-        CollectionStop::from_error(&source.describe().await.err().unwrap()),
+        CollectionStop::from_error(&source.observe().await.err().unwrap()),
         CollectionStop::CancellationUnconfirmed
     );
     assert_eq!(source.query_count(), 5);
-    assert!(source.finish().await.is_err());
+    assert!(source.verify().await.is_err());
     assert_eq!(source.query_count(), 5);
     assert_eq!(source.close().await, SourceShutdown::Unconfirmed);
 }
@@ -276,14 +253,14 @@ async fn foreign_requested_pool_unknown_native_member_and_secondary_stop_before_
         let mut rows = replies();
         rows[1] = Ok(vec![replace(&member(BEFORE), &[(name, value)])]);
         let mut source = source(rows, 8);
-        assert!(source.describe().await.is_err(), "{name}");
+        assert!(source.observe().await.is_err(), "{name}");
         assert_eq!(source.query_count(), 2);
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
     }
     let mut rows = replies();
     rows[0] = Ok(vec![Rec::of(&[("edition", Val::Int(3))])]);
     let mut source = source(rows, 8);
-    assert!(source.describe().await.is_err());
+    assert!(source.observe().await.is_err());
     assert_eq!(source.query_count(), 1);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
 }
@@ -291,14 +268,8 @@ async fn foreign_requested_pool_unknown_native_member_and_secondary_stop_before_
 #[tokio::test]
 async fn failed_effective_server_permission_witness_never_falls_back_to_database_visibility() {
     for (error, shutdown) in [
-        (
-            ReadError::Source(culprit_core::Error::new(culprit_core::ErrorCode::PermissionDenied, "fixture denial")),
-            SourceShutdown::Quiescent,
-        ),
-        (
-            ReadError::Source(culprit_core::Error::new(culprit_core::ErrorCode::QueryFailed, "fixture query failure")),
-            SourceShutdown::Quiescent,
-        ),
+        (ReadError::Source(Error::new(ErrorCode::PermissionDenied, "fixture denial")), SourceShutdown::Quiescent),
+        (ReadError::Source(Error::new(ErrorCode::QueryFailed, "fixture query failure")), SourceShutdown::Quiescent),
         (ReadError::Stopped(CollectionStop::TimedOut), SourceShutdown::Quiescent),
         (ReadError::Stopped(CollectionStop::CancellationUnconfirmed), SourceShutdown::Unconfirmed),
     ] {
@@ -310,10 +281,10 @@ async fn failed_effective_server_permission_witness_never_falls_back_to_database
         rows[1] = Err(error);
         let mut io = FakeRead::new(rows).with_generation(1);
         io.shutdown = shutdown;
-        let mut source = capture(io, Waits, &request(8), None).unwrap();
-        assert_eq!(source.describe().await.err().unwrap().code, expected);
+        let mut source = capture(io, Waits, &subject(), &budget(8), None).unwrap();
+        assert_eq!(source.observe().await.err().unwrap().code, expected);
         assert_eq!(source.query_count(), 2);
-        assert!(source.finish().await.is_err());
+        assert!(source.verify().await.is_err());
         assert_eq!(source.query_count(), 2, "failed authority cannot start a final-membership query");
         assert!(!source.trace.calls.lock().unwrap().iter().any(|call| call.sql.contains("sys.dm_os_wait_stats")));
         assert_eq!(source.close().await, shutdown);

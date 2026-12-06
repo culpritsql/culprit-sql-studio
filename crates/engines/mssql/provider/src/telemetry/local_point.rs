@@ -152,20 +152,13 @@ impl<R: NativeRead> NativeFrozenCapture for LocalPointReader<R> {
 pub(super) mod fixtures {
     use super::*;
     use crate::resources::test_support::{FakeRead, traced::ReadTrace};
-    use culprit_core::{
-        facts::mssql::{bind_local_point, bind_reader_work},
-        read_adapter::{BoundFrozenReader, FrozenSource},
-        telemetry::CollectionRequest,
-    };
 
-    pub(in crate::telemetry) type Bound = FrozenSource<BoundFrozenReader<LocalPointFrame, SourceReadMetrics>>;
     pub(in crate::telemetry) fn capture(
         io: FakeRead,
         point: LocalPoint,
-        request: &CollectionRequest,
-    ) -> (Bound, Arc<ReadTrace>) {
-        let (io, trace) = io.with_query_limit(point.budget(&request.budget).max_queries).traced();
-        let reader = from_reader(io, point, "fixture.invalid".into(), 1433);
-        (bind_local_point(reader, point, request, bind_reader_work).unwrap(), trace)
+        budget: &CollectionBudget,
+    ) -> (LocalPointCapture, Arc<ReadTrace>) {
+        let (io, trace) = io.with_query_limit(point.budget(budget).max_queries).traced();
+        (from_reader(io, point, "fixture.invalid".into(), 1433), trace)
     }
 }

@@ -64,9 +64,14 @@ mod fixtures;
 #[cfg(test)]
 use crate::read::ReadError;
 #[cfg(test)]
-use culprit_core::telemetry::*;
+use culprit_model::{
+    DatabaseIdentity, EngineId, FileKind, MeasurementScope, NativeIdentity, ResetMarker, SharedResourceIdentity,
+    SharedResourceKind, SourceState, resources::FileScope, wire_leaves::valid_digest,
+};
 #[cfg(test)]
-use fixtures::{BoundOperational, native_budget};
+use culprit_protocol::{CollectionTarget, SourcePartition};
+#[cfg(test)]
+use fixtures::{NativeOperational, native_budget};
 pub type OperationalCapture = Box<dyn NativeFrozenCapture<Frame = OperationalFrame, Work = SourceReadMetrics>>;
 
 pub(crate) fn open(

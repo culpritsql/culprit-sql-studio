@@ -1,19 +1,15 @@
 use super::super::*;
-use crate::telemetry::processor_capture::fixtures::{Bound, capture};
+use crate::telemetry::processor_capture::{ProcessorCapture, fixtures::capture};
 use crate::{
     instance::test_support::{epoch, metadata},
     resources::test_support::{FakeRead, replace},
     value::Val,
 };
-use culprit_core::SourceState;
-use culprit_core::telemetry::MssqlDataset;
-use culprit_mssql_knowledge::resources::processor_capture::ProcessorRead::ProcessCpu;
+use culprit_mssql_knowledge::resources::processor_capture::{ProcessorPopulation, ProcessorRead::ProcessCpu};
 use std::sync::atomic::Ordering;
-fn request(total: u32) -> CollectionRequest {
-    let mut request = super::super::shared_tests::request();
-    request.selection = CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::ProcessCpu));
-    request.budget.max_queries = total;
-    request
+
+fn budget(total: u32) -> CollectionBudget {
+    CollectionBudget { max_queries: total, ..super::super::shared_tests::budget() }
 }
 fn replies() -> Vec<crate::read::ReadResult<Vec<crate::value::Rec>>> {
     vec![
@@ -28,47 +24,33 @@ fn replies() -> Vec<crate::read::ReadResult<Vec<crate::value::Rec>>> {
         Ok(vec![epoch(100)]),
     ]
 }
-fn source(total: u32, replies: Vec<crate::read::ReadResult<Vec<crate::value::Rec>>>) -> Bound {
-    capture(FakeRead::new(replies).with_generation(1), ProcessCpu, &request(total)).unwrap().0
-}
-async fn drain(source: &mut Bound) -> Vec<TelemetryRecord> {
-    let mut rows = vec![];
-    let mut cursor = None;
-    loop {
-        let CollectionRead::Page { records, next_cursor } =
-            source.read_page(TelemetryStream::OperationalSamples, cursor.as_deref()).await.unwrap()
-        else {
-            panic!()
-        };
-        rows.extend(records);
-        cursor = next_cursor;
-        if cursor.is_none() {
-            break;
-        }
-    }
-    rows
+fn source(total: u32, replies: Vec<crate::read::ReadResult<Vec<crate::value::Rec>>>) -> ProcessorCapture {
+    capture(
+        FakeRead::new(replies).with_generation(1),
+        ProcessCpu,
+        &super::super::shared_tests::subject(),
+        &budget(total),
+    )
+    .unwrap()
+    .0
 }
 #[tokio::test]
 async fn explicit_cpu_profile_pays_nine_original_queries_plus_setup_and_keeps_independent_native_populations() {
     let mut source = source(10, replies());
-    let description = source.describe().await.unwrap();
-    assert!(cpu_profile_header_is_valid(&description));
-    let rows = drain(&mut source).await;
-    assert_eq!(rows.len(), 7);
-    for row in &rows {
-        let TelemetryRecord::Operational(point) = row else { panic!("CPU profile operational rows") };
-        assert!(cpu_profile_observation_fits(point, &description));
-    }
-    assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
+    let frame = source.observe().await.unwrap();
+    assert!(frame.context.is_valid());
+    assert_eq!(frame.sources.len(), 3);
+    assert!(frame.sources.iter().all(|source| source.state == SourceState::Collected));
+    assert_eq!(frame.populations.iter().map(ProcessorPopulation::record_count).sum::<usize>(), 7);
+    assert!(source.verify().await.unwrap());
     assert_eq!(source.query_count() + ReadSession::SESSION_SETUP_QUERIES, 10);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
 }
 #[tokio::test]
 async fn tighter_caller_cannot_spend_setup_or_omit_the_final_native_identity() {
     let mut source = source(9, replies());
-    source.describe().await.unwrap();
-    drain(&mut source).await;
-    assert_eq!(CollectionStop::from_error(&source.finish().await.unwrap_err()), CollectionStop::QueryLimit);
+    source.observe().await.unwrap();
+    assert_eq!(CollectionStop::from_error(&source.verify().await.unwrap_err()), CollectionStop::QueryLimit);
     assert_eq!(source.query_count(), 8);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
     let caller = CollectionBudget {
@@ -88,18 +70,13 @@ async fn tighter_caller_cannot_spend_setup_or_omit_the_final_native_identity() {
 async fn denied_cpu_family_preserves_original_totals_and_other_population_without_healthy_zero() {
     for index in [4, 5] {
         let mut rows = replies();
-        rows[index] = Err(ReadError::Source(culprit_core::Error::new(
-            culprit_core::ErrorCode::PermissionDenied,
-            "fixture denial",
-        )));
+        rows[index] = Err(ReadError::Source(Error::new(ErrorCode::PermissionDenied, "fixture denial")));
         let mut source = source(10, rows);
-        let description = source.describe().await.unwrap();
-        let retained = drain(&mut source).await;
-        let header = description.observation.snapshot().unwrap();
-        assert_eq!(header.sources[index - 3].state, SourceState::Unavailable);
-        assert_eq!(header.sources[0].state, SourceState::Collected);
-        assert!(!retained.is_empty());
-        assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
+        let frame = source.observe().await.unwrap();
+        assert_eq!(frame.sources[index - 3].state, SourceState::Unavailable);
+        assert_eq!(frame.sources[0].state, SourceState::Collected);
+        assert!(frame.populations.iter().map(ProcessorPopulation::record_count).sum::<usize>() > 0);
+        assert!(source.verify().await.unwrap());
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
     }
 }
@@ -109,19 +86,24 @@ async fn socket_process_or_backward_final_clock_refuses_and_unknown_socket_stops
         let mut rows = replies();
         rows[7] = Ok(vec![replace(&metadata(), &[(field, value)])]);
         let mut source = source(10, rows);
-        source.describe().await.unwrap();
-        drain(&mut source).await;
-        assert_eq!(source.finish().await.unwrap(), SourceCompletion::Changed);
+        source.observe().await.unwrap();
+        assert!(!source.verify().await.unwrap());
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
     }
-    let (mut changed, trace) = capture(FakeRead::new(replies()).with_generation(1), ProcessCpu, &request(10)).unwrap();
-    changed.describe().await.unwrap();
-    drain(&mut changed).await;
+    let (mut changed, trace) = capture(
+        FakeRead::new(replies()).with_generation(1),
+        ProcessCpu,
+        &super::super::shared_tests::subject(),
+        &budget(10),
+    )
+    .unwrap();
+    changed.observe().await.unwrap();
     trace.retired.store(true, Ordering::SeqCst);
-    assert_eq!(changed.finish().await.unwrap(), SourceCompletion::Changed);
+    assert!(!changed.verify().await.unwrap());
     assert_eq!(changed.close().await, SourceShutdown::Quiescent);
-    let mut unknown = capture(FakeRead::new(replies()), ProcessCpu, &request(10)).unwrap().0;
-    assert!(unknown.describe().await.is_err());
+    let mut unknown =
+        capture(FakeRead::new(replies()), ProcessCpu, &super::super::shared_tests::subject(), &budget(10)).unwrap().0;
+    assert!(unknown.observe().await.is_err());
     assert_eq!(unknown.query_count(), 2);
     assert_eq!(unknown.close().await, SourceShutdown::Quiescent);
 }
@@ -131,13 +113,13 @@ async fn cancelled_native_family_stops_followup_and_preserves_original_shutdown_
     rows[4] = Err(ReadError::Stopped(CollectionStop::CancellationUnconfirmed));
     let mut io = FakeRead::new(rows).with_generation(1);
     io.shutdown = SourceShutdown::Unconfirmed;
-    let mut source = capture(io, ProcessCpu, &request(10)).unwrap().0;
+    let mut source = capture(io, ProcessCpu, &super::super::shared_tests::subject(), &budget(10)).unwrap().0;
     assert_eq!(
-        CollectionStop::from_error(&source.describe().await.unwrap_err()),
+        CollectionStop::from_error(&source.observe().await.err().unwrap()),
         CollectionStop::CancellationUnconfirmed
     );
     assert_eq!(source.query_count(), 5);
-    assert!(source.finish().await.is_err());
+    assert!(source.verify().await.is_err());
     assert_eq!(source.query_count(), 5);
     assert_eq!(source.close().await, SourceShutdown::Unconfirmed);
 }
@@ -147,16 +129,14 @@ fn only_boxed_mssql_instance_can_select_the_cpu_profile_without_default_or_pool_
         CollectionSubject::Database,
         CollectionSubject::Shared {
             resource: SharedResourceIdentity {
-                engine: culprit_core::engine_ids::MSSQL,
+                engine: culprit_mssql_knowledge::ID,
                 kind: SharedResourceKind::Pool,
                 namespace: NativeIdentity::new("server"),
                 native: NativeIdentity::new("pool"),
             },
         },
     ] {
-        let mut request = request(10);
-        request.subject = subject;
-        assert!(request.validate().is_err());
+        assert!(capture(FakeRead::new(vec![]), ProcessCpu, &subject, &budget(10)).is_err());
     }
     let budget = ProcessCpu.budget(&CollectionBudget::upper_limits());
     assert_eq!(budget.max_queries, 10);

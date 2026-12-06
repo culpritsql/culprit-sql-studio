@@ -1,5 +1,5 @@
 use super::*;
-use culprit_core::telemetry::MssqlDataset;
+use crate::telemetry::missing_indexes::MissingIndexCapture;
 
 const FROM: &str = "2020-01-01T06:02:00Z";
 const UNTIL: &str = "2020-01-01T06:02:01Z";
@@ -43,7 +43,7 @@ fn script(edition: i64, visible: bool, links: bool, empty: bool, after: Rec) -> 
             replies.push(if links {
                 Ok(vec![])
             } else {
-                Err(ReadError::Source(culprit_core::Error::new(
+                Err(ReadError::Source(Error::new(
                     ErrorCode::PermissionDenied,
                     "controlled native associations unavailable",
                 )))
@@ -54,23 +54,12 @@ fn script(edition: i64, visible: bool, links: bool, empty: bool, after: Rec) -> 
     replies.extend(native_owner(edition, after));
     replies
 }
-fn request() -> CollectionRequest {
-    CollectionRequest {
-        subject: CollectionSubject::Database,
-        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::MissingIndexes)),
-        budget: crate::telemetry::streamed::catalog_budget(&CollectionBudget::default()),
-    }
+fn catalog_budget() -> CollectionBudget {
+    crate::telemetry::streamed::catalog_budget(&CollectionBudget::default())
 }
-fn capture(native: impl NativeRead + 'static, request: &CollectionRequest) -> Box<dyn TelemetrySource> {
-    crate::telemetry::missing_indexes::fixture(native, request).unwrap()
-}
-async fn drain(source: &mut Box<dyn TelemetrySource>) -> Vec<TelemetryRecord> {
-    let CollectionRead::Page { records, next_cursor: None } =
-        source.read_page(TelemetryStream::OperationalSamples, None).await.unwrap()
-    else {
-        panic!("bounded hints EOF")
-    };
-    records
+fn capture(native: impl NativeRead + 'static, budget: &CollectionBudget) -> MissingIndexCapture {
+    let budget = crate::telemetry::streamed::catalog_budget(budget);
+    crate::telemetry::missing_indexes::from_reader(native, &budget, "fixture.invalid".into(), 1433)
 }
 
 #[tokio::test]
@@ -79,31 +68,24 @@ async fn native_missing_index_hints_use_the_existing_decoder_and_known_read_writ
         let native =
             FakeRead::new(script(edition, true, true, false, authority(edition, Some(true), FINAL))).with_generation(1);
         let (native, trace) = native.traced();
-        let mut source = capture(native, &request());
-        let description = source.describe().await.unwrap();
-        assert!(matches!(
-            description.observation,
-            SourceObservation::Snapshot {
-                header: Some(SnapshotCaptureHeader::LocalResource { database_writable: true }),
-                scope: None,
-                ..
-            }
-        ));
-        assert!(description.target.database().unwrap().incarnation.is_none());
-        assert!(description.snapshot_read_context().unwrap().has_qualified_local_owner());
-        let rows = drain(&mut source).await;
-        assert_eq!(rows.len(), 1);
-        let TelemetryRecord::Operational(row) = &rows[0] else { panic!() };
-        let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-            culprit_core::facts::MssqlFact::MssqlMissingIndex(hint),
-        )) = &row.body
-        else {
-            panic!()
+        let mut source = capture(native, &catalog_budget());
+        let frame = source.observe().await.unwrap();
+        assert!(frame.local);
+        assert!(frame.target.database().unwrap().incarnation.is_none());
+        let context = NativeReadContext {
+            target: frame.target.clone(),
+            partition: frame.partition.clone(),
+            observed_from: frame.window.observed_from.clone(),
+            observed_until: frame.window.observed_until.clone(),
+            database_writable: Some(true),
         };
+        assert!(context.has_qualified_local_owner());
+        assert_eq!(frame.indexes.len(), 1);
+        let hint = &frame.indexes[0];
         assert_eq!(hint.table.database_id, 5);
         assert_eq!(hint.equality, ["tenant]id", "owner, name"]);
         assert_eq!(hint.query_hashes, Some(vec![]));
-        assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
+        assert!(source.verify().await.unwrap());
         assert_eq!(source.query_count(), 12, "plus the real source SET1 fits the shared13 ceiling");
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
         assert_eq!(trace.closed.load(std::sync::atomic::Ordering::SeqCst), 1);
@@ -119,14 +101,12 @@ async fn native_catalog_hints_keep_empty_partial_and_invisible_metadata_distinct
     ] {
         let native =
             FakeRead::new(script(8, visible, links, empty, authority(8, Some(true), FINAL))).with_generation(1);
-        let mut source = capture(native, &request());
-        let description = source.describe().await.unwrap();
-        let coverage = &description.observation.snapshot().unwrap().sources[0];
-        assert_eq!(coverage.state, expected);
-        assert_eq!(coverage.complete_scope, expected == SourceState::Empty);
-        let rows = drain(&mut source).await;
-        assert_eq!(rows.is_empty(), empty);
-        assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
+        let mut source = capture(native, &catalog_budget());
+        let frame = source.observe().await.unwrap();
+        assert_eq!(frame.coverage.state, expected);
+        assert_eq!(frame.coverage.complete_scope, expected == SourceState::Empty);
+        assert_eq!(frame.indexes.is_empty(), empty);
+        assert!(source.verify().await.unwrap());
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
     }
 }
@@ -136,15 +116,15 @@ async fn native_hints_refuse_read_only_unknown_role_and_foreign_rows_before_opti
     for writable in [Some(false), None] {
         let mut replies = script(8, true, true, false, authority(8, Some(true), FINAL));
         replies[3] = Ok(vec![authority(8, writable, FROM)]);
-        let mut source = capture(FakeRead::new(replies).with_generation(1), &request());
-        assert!(source.describe().await.is_err());
+        let mut source = capture(FakeRead::new(replies).with_generation(1), &catalog_budget());
+        assert!(source.observe().await.is_err());
         assert_eq!(source.query_count(), 4);
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
     }
     let mut replies = script(8, true, true, false, authority(8, Some(true), FINAL));
     replies[6] = Ok(vec![replace(&crate::missing_indexes::tests::row(), &[("database_id", Val::Int(6))])]);
-    let mut source = capture(FakeRead::new(replies).with_generation(1), &request());
-    assert_eq!(CollectionStop::from_error(&source.describe().await.unwrap_err()), CollectionStop::SourceChanged);
+    let mut source = capture(FakeRead::new(replies).with_generation(1), &catalog_budget());
+    assert_eq!(CollectionStop::from_error(&source.observe().await.err().unwrap()), CollectionStop::SourceChanged);
     assert_eq!(source.query_count(), 7, "no association SQL after contradictory native DB identity");
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
 }
@@ -170,27 +150,25 @@ async fn catalog_hint_final_owner_caller_and_failed_shutdown_cannot_be_replaced_
         if case == "unconfirmed" {
             native.shutdown = SourceShutdown::Unconfirmed;
         }
-        let mut request = request();
+        let mut budget = catalog_budget();
         if case == "caller-12" {
-            request.budget.max_queries = 12;
+            budget.max_queries = 12;
         }
-        let mut source = capture(native, &request);
+        let mut source = capture(native, &budget);
         if case == "unconfirmed" {
             assert_eq!(
-                CollectionStop::from_error(&source.describe().await.unwrap_err()),
+                CollectionStop::from_error(&source.observe().await.err().unwrap()),
                 CollectionStop::CancellationUnconfirmed
             );
         } else {
-            source.describe().await.unwrap();
-            drain(&mut source).await;
-            assert!(source.finish().await.is_err(), "{case}");
+            source.observe().await.unwrap();
+            assert!(!matches!(source.verify().await, Ok(true)), "{case}");
         }
         let count = source.query_count();
-        assert!(source.finish().await.is_err());
-        assert_eq!(source.query_count(), count);
         assert_eq!(
             source.close().await,
             if case == "unconfirmed" { SourceShutdown::Unconfirmed } else { SourceShutdown::Quiescent }
         );
+        assert_eq!(source.query_count(), count);
     }
 }

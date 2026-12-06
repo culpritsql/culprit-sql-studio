@@ -7,7 +7,7 @@ use crate::{
     resources::test_support::{FakeRead, instance_pressure_row, replace},
     value::{Rec, Val},
 };
-use culprit_core::{Error, SourceState};
+use culprit_mssql_knowledge::{operations::storage::OperationalRows, resources::files::StorageFileSizeBasis};
 use std::future::Future;
 
 const FROM: &str = "2020-01-01T06:02:00Z";
@@ -22,12 +22,8 @@ const FINAL_AUTHORITY: usize = 18;
 const READER_QUERIES: u32 = 19;
 mod families;
 
-fn request() -> CollectionRequest {
-    CollectionRequest {
-        subject: CollectionSubject::Database,
-        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Operational),
-        budget: CollectionBudget { page_rows: 2, ..Default::default() },
-    }
+fn budget() -> CollectionBudget {
+    CollectionBudget { page_rows: 2, ..Default::default() }
 }
 fn authority(edition: i64, at: &str, writable: bool) -> Rec {
     replace(
@@ -85,112 +81,55 @@ fn replies(edition: i64, writable: bool) -> Vec<ReadResult<Vec<Rec>>> {
 fn unsupported_family() -> ReadResult<Vec<Rec>> {
     Err(ReadError::Source(Error::new(ErrorCode::Unsupported, "controlled independent family unavailable")))
 }
-fn file_source(rows: Vec<ReadResult<Vec<Rec>>>, request: &CollectionRequest) -> BoundOperational {
-    BoundOperational::with_io(
-        FakeRead::new(rows).with_generation(1).with_query_limit(request.budget.max_queries.saturating_sub(1)),
-        request,
+fn file_source(rows: Vec<ReadResult<Vec<Rec>>>, budget: &CollectionBudget) -> NativeOperational {
+    NativeOperational::with_io(
+        FakeRead::new(rows).with_generation(1).with_query_limit(budget.max_queries.saturating_sub(1)),
+        &CollectionSubject::Database,
+        budget,
         "fixture.invalid".into(),
         1433,
     )
     .unwrap()
 }
-async fn drain(source: &mut BoundOperational) -> Vec<TelemetryRecord> {
-    let mut rows = vec![];
-    let mut cursor = None;
-    loop {
-        let CollectionRead::Page { records, next_cursor } =
-            source.read_page(TelemetryStream::OperationalSamples, cursor.as_deref()).await.unwrap()
-        else {
-            panic!("the complete original census must have complete delivery pages")
-        };
-        rows.extend(records);
-        cursor = next_cursor;
-        if cursor.is_none() {
-            return rows;
-        }
-    }
+fn coverage(frame: &OperationalFrame) -> &StateSourceCoverage {
+    frame.sources.iter().find(|source| source.source == crate::sources::FILE_CAPACITY.name).unwrap()
 }
-fn coverage(source: &CollectionDescription) -> &StateSourceCoverage {
-    source
-        .observation
-        .snapshot()
-        .unwrap()
-        .sources
-        .iter()
-        .find(|source| source.source == crate::sources::FILE_CAPACITY.name)
-        .unwrap()
-}
-fn storage(source: &CollectionDescription, rows: &[TelemetryRecord]) -> StorageRead {
-    StorageRead::from_source(
-        source,
-        rows.iter()
-            .map(|row| {
-                let TelemetryRecord::Operational(row) = row else { panic!("native file observation") };
-                row.clone()
-            })
-            .collect(),
-        true,
-    )
-    .unwrap()
+fn record_count(frame: &OperationalFrame) -> usize {
+    frame.batches.iter().map(|batch| batch.population.record_count()).sum()
 }
 
 #[tokio::test]
 async fn boxed_and_managed_instance_files_keep_local_only_owner_and_one_existing_decoder() {
-    let roster = crate::native_roster();
     for (edition, writable) in [(2, true), (3, true), (4, true), (8, true), (3, false), (8, false)] {
-        let mut source = file_source(replies(edition, writable), &request());
-        let description = source.describe().await.unwrap();
-        let context = description.snapshot_read_context().unwrap();
-        assert!(context.has_qualified_local_owner(), "edition {edition}, writable {writable}");
-        assert!(description.target.database().unwrap().incarnation.is_none());
-        assert_eq!(context.database_writable, None, "ordinary Snapshot does not borrow acquisition role");
-        let header = description.observation.snapshot().unwrap();
-        assert_eq!(header.records, 3);
-        assert_eq!(
-            (coverage(&description).state, coverage(&description).complete_scope),
-            (SourceState::Collected, true)
-        );
-        assert!(header.sources.iter().filter(|source| source.source != crate::sources::FILE_CAPACITY.name).all(
+        let mut source = file_source(replies(edition, writable), &budget());
+        let frame = source.observe().await.unwrap();
+        assert!(frame.context.has_qualified_local_owner(), "edition {edition}, writable {writable}");
+        assert!(frame.context.target.database().unwrap().incarnation.is_none());
+        assert_eq!(frame.context.database_writable, Some(writable));
+        assert_eq!(record_count(&frame), 3);
+        assert_eq!((coverage(&frame).state, coverage(&frame).complete_scope), (SourceState::Collected, true));
+        assert!(frame.sources.iter().filter(|source| source.source != crate::sources::FILE_CAPACITY.name).all(
             |source| source.state == SourceState::Unavailable && source.error_code == Some(ErrorCode::Unsupported)
         ));
-        let rows = drain(&mut source).await;
         let mut baseline = FakeRead::new(vec![Ok(file_rows())]);
-        let expected = culprit_core::facts::mssql::bind_operational_rows(
-            crate::operations::native::Kind::Filegroups.source().name,
+        let OperationalRows::Files { spaces: expected_spaces, files: expected_files } =
             crate::operations::native::read(&mut baseline, crate::operations::native::Kind::Filegroups, 500)
                 .await
-                .unwrap(),
-        )
-        .unwrap()
-        .into_iter()
-        .map(TelemetryRecord::Operational)
-        .collect::<Vec<_>>();
-        assert_eq!(rows, expected, "qualification must not replace the normal file decoder");
-        let capture = CaptureIdentity { observation_id: format!("local-file-{edition}-{writable}"), revision: None };
-        for row in &rows {
-            let exported = ExportedRecord::new_in(
-                &description,
-                &capture,
-                row.clone(),
-                roster.require(&description.target.engine()).unwrap(),
-            )
-            .unwrap();
-            assert_eq!(
-                serde_json::from_slice::<ExportedRecord>(&serde_json::to_vec(&exported).unwrap()).unwrap(),
-                exported
-            );
+                .unwrap()
+        else {
+            panic!()
+        };
+        assert_eq!(frame.batches.len(), 1);
+        let OperationalPopulation::Storage(actual_rows) = &frame.batches[0].population else { panic!() };
+        let OperationalRows::Files { spaces: actual_spaces, files: actual_files } = actual_rows.as_ref() else {
+            panic!()
+        };
+        assert_eq!(actual_files, &expected_files, "qualification must not replace the normal file decoder");
+        assert_eq!(actual_spaces.len(), expected_spaces.len());
+        for (actual, expected) in actual_spaces.iter().zip(&expected_spaces) {
+            assert_eq!((&actual.key, &actual.space), (&expected.key, &expected.space));
         }
-        let report = culprit_core::analysis::storage::explain(&storage(&description, &rows)).unwrap();
-        let summary = report.file_summary.as_ref().unwrap();
-        assert_eq!(
-            (summary.data_file_count, summary.log_file_count, summary.other_file_count),
-            (Some(1), Some(1), Some(0))
-        );
-        assert_eq!(summary.data_allocated_bytes.as_deref(), Some("1048576"));
-        assert_eq!(summary.data_used_bytes.as_deref(), Some("524288"));
-        assert_eq!(summary.log_catalog_allocated_bytes.as_deref(), Some("262144"));
-        assert_eq!(report.source_state, SourceState::Partial, "the independent DMV log source remains unavailable");
-        assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
+        assert!(source.verify().await.unwrap());
         assert_eq!(source.query_count(), READER_QUERIES);
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
         assert_eq!(source.trace.close_count(), 1);
@@ -226,8 +165,8 @@ async fn absent_role_native_generation_or_unsupported_platform_never_reads_files
     ] {
         let mut rows = replies(3, true);
         rows[3] = Ok(vec![replace(&authority(3, FROM, true), &changes)]);
-        let mut source = file_source(rows, &request());
-        let error = source.describe().await.err().unwrap();
+        let mut source = file_source(rows, &budget());
+        let error = source.observe().await.err().unwrap();
         assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceUnavailable);
         assert_eq!(source.query_count(), 4);
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
@@ -235,8 +174,8 @@ async fn absent_role_native_generation_or_unsupported_platform_never_reads_files
     for (edition, major) in [(6, "16"), (3, "10")] {
         let mut rows = replies(edition, true);
         rows[1] = Ok(vec![replace(&platform(edition), &[("major", Val::Text(major.into()))])]);
-        let mut source = file_source(rows, &request());
-        assert_eq!(source.describe().await.err().unwrap().code, ErrorCode::Unsupported);
+        let mut source = file_source(rows, &budget());
+        assert_eq!(source.observe().await.err().unwrap().code, ErrorCode::Unsupported);
         assert_eq!(source.query_count(), 2);
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
     }
@@ -254,16 +193,16 @@ async fn foreign_database_file_or_group_never_survives_the_original_source_guard
         native[index] = replace(&native[index], &[change]);
         let mut rows = replies(3, true);
         rows[FILE_READ] = Ok(native);
-        let mut source = file_source(rows, &request());
-        let result = source.describe().await;
+        let mut source = file_source(rows, &budget());
+        let result = source.observe().await;
         if expected == CollectionStop::SourceChanged {
             assert_eq!(CollectionStop::from_error(&result.err().unwrap()), expected);
             assert_eq!(source.query_count(), FILE_READ as u32 + 1);
         } else {
-            let description = result.unwrap();
-            assert_eq!(coverage(&description).state, SourceState::Unavailable);
-            assert!(drain(&mut source).await.is_empty());
-            assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
+            let frame = result.unwrap();
+            assert_eq!(coverage(&frame).state, SourceState::Unavailable);
+            assert!(frame.batches.is_empty());
+            assert!(source.verify().await.unwrap());
         }
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
     }
@@ -286,13 +225,11 @@ async fn changed_database_recovery_member_process_role_or_final_clock_refuses_co
         let mut rows = replies(3, true);
         let current = rows[ordinal].as_ref().unwrap()[0].clone();
         rows[ordinal] = Ok(vec![replace(&current, &[change])]);
-        let mut source = file_source(rows, &request());
-        let description = source.describe().await.unwrap();
-        let rows = drain(&mut source).await;
-        assert_eq!(rows.len(), 3, "refusal must not erase the original collected facts");
-        assert!(storage(&description, &rows).is_valid());
-        match source.finish().await {
-            Ok(completion) => assert_ne!(completion, SourceCompletion::Verified),
+        let mut source = file_source(rows, &budget());
+        let frame = source.observe().await.unwrap();
+        assert_eq!(record_count(&frame), 3, "refusal must not erase the original collected facts");
+        match source.verify().await {
+            Ok(confirmed) => assert!(!confirmed),
             Err(error) => assert!(matches!(
                 CollectionStop::from_error(&error),
                 CollectionStop::SourceChanged | CollectionStop::InvalidPage
@@ -306,66 +243,53 @@ async fn changed_database_recovery_member_process_role_or_final_clock_refuses_co
 async fn native_permission_gap_and_null_quantities_do_not_become_complete_zero_capacity() {
     let mut rows = replies(3, true);
     rows[FILE_READ] = Err(ReadError::Source(Error::new(ErrorCode::PermissionDenied, "fixture file permission denied")));
-    let mut source = file_source(rows, &request());
-    let description = source.describe().await.unwrap();
+    let mut source = file_source(rows, &budget());
+    let frame = source.observe().await.unwrap();
     assert_eq!(
-        (coverage(&description).state, coverage(&description).error_code),
+        (coverage(&frame).state, coverage(&frame).error_code),
         (SourceState::Unavailable, Some(ErrorCode::PermissionDenied))
     );
-    let rows = drain(&mut source).await;
-    assert!(rows.is_empty());
-    let report = culprit_core::analysis::storage::explain(&storage(&description, &rows)).unwrap();
-    assert_eq!(report.file_summary.unwrap().data_file_count, None);
-    assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified, "held permission gap is not transport loss");
+    assert!(frame.batches.is_empty());
+    assert!(source.verify().await.unwrap(), "held permission gap is not transport loss");
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
 
     let mut rows = replies(3, true);
     let mut files = file_rows();
     files[1] = replace(&files[1], &[("used_pages", Val::Null), ("database_is_snapshot", Val::Null)]);
     rows[FILE_READ] = Ok(files);
-    let mut source = file_source(rows, &request());
-    let description = source.describe().await.unwrap();
-    let rows = drain(&mut source).await;
-    let report = culprit_core::analysis::storage::explain(&storage(&description, &rows)).unwrap();
-    let summary = report.file_summary.unwrap();
-    assert_eq!(summary.data_file_count, Some(1));
-    assert_eq!(summary.data_allocated_bytes, None, "unknown snapshot basis cannot establish allocated bytes");
-    assert_eq!(summary.data_used_bytes, None, "native FILEPROPERTY NULL stays unknown");
-    assert_eq!(summary.log_catalog_allocated_bytes.as_deref(), Some("262144"));
-    assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
+    let mut source = file_source(rows, &budget());
+    let frame = source.observe().await.unwrap();
+    let OperationalPopulation::Storage(actual_rows) = &frame.batches[0].population else { panic!() };
+    let OperationalRows::Files { files, .. } = actual_rows.as_ref() else { panic!() };
+    assert_eq!(files.len(), 2);
+    assert_eq!(files[0].kind, FileKind::Data);
+    assert_eq!(files[0].size_basis, StorageFileSizeBasis::Unknown, "unknown snapshot basis stays unknown");
+    assert_eq!(files[0].used_pages, None, "native FILEPROPERTY NULL stays unknown");
+    assert_eq!(files[1].kind, FileKind::Log);
+    assert_eq!(files[1].size_pages, "32");
+    assert!(source.verify().await.unwrap());
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
 }
 
 #[tokio::test]
-async fn caller_row_byte_and_query_limits_preserve_no_complete_census_claim() {
-    let mut request = request();
-    request.budget.max_snapshot_rows = 2;
-    let mut source = file_source(replies(3, true), &request);
-    let description = source.describe().await.unwrap();
-    assert_eq!(coverage(&description).state, SourceState::Unavailable);
-    assert_eq!(coverage(&description).stopped, Some(CollectionStop::RowLimit));
-    assert!(drain(&mut source).await.is_empty());
+async fn caller_row_and_query_limits_preserve_no_complete_census_claim() {
+    let mut budget = budget();
+    budget.max_snapshot_rows = 2;
+    let mut source = file_source(replies(3, true), &budget);
+    let frame = source.observe().await.unwrap();
+    assert_eq!(coverage(&frame).state, SourceState::Unavailable);
+    assert_eq!(coverage(&frame).stopped, Some(CollectionStop::RowLimit));
+    assert!(frame.batches.is_empty());
     assert_eq!(source.trace.calls()[FILE_READ].limit, 3);
-    assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
+    assert!(source.verify().await.unwrap());
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
 
-    let mut request = self::request();
-    request.budget.page_bytes = 1024;
-    let mut source = file_source(replies(3, true), &request);
-    source.describe().await.unwrap();
-    assert!(matches!(
-        source.read_page(TelemetryStream::OperationalSamples, None).await.unwrap(),
-        CollectionRead::Stopped(CollectionStop::ByteLimit)
-    ));
-    assert!(source.finish().await.is_err());
-    assert_eq!(source.close().await, SourceShutdown::Quiescent);
-
-    let mut request = self::request();
-    request.budget.max_queries = READER_QUERIES;
-    let mut source = file_source(replies(3, true), &request);
-    source.describe().await.unwrap();
-    assert_eq!(drain(&mut source).await.len(), 3);
-    assert_eq!(CollectionStop::from_error(&source.finish().await.err().unwrap()), CollectionStop::QueryLimit);
+    let mut budget = self::budget();
+    budget.max_queries = READER_QUERIES;
+    let mut source = file_source(replies(3, true), &budget);
+    let frame = source.observe().await.unwrap();
+    assert_eq!(record_count(&frame), 3);
+    assert_eq!(CollectionStop::from_error(&source.verify().await.err().unwrap()), CollectionStop::QueryLimit);
     assert_eq!(source.query_count(), READER_QUERIES - 1);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
 }
@@ -383,17 +307,17 @@ async fn native_failure_and_transport_change_stop_before_any_later_dispatch() {
         let original =
             if changed { Error::new(ErrorCode::PermissionDenied, "original failed file read") } else { stop.error() };
         rows[ordinal] = Err(ReadError::Source(original.clone()));
-        let mut source = file_source(rows, &request());
+        let mut source = file_source(rows, &budget());
         if changed {
             source.trace.change_generation_at(ordinal as u32 + 1);
         }
         if stop == CollectionStop::CancellationUnconfirmed {
             source.trace.unconfirmed_shutdown();
         }
-        let actual = source.describe().await.err().unwrap();
+        let actual = source.observe().await.err().unwrap();
         assert_eq!((actual.code, actual.detail, actual.message), (original.code, original.detail, original.message));
         assert_eq!(source.query_count(), ordinal as u32 + 1);
-        assert!(source.finish().await.is_err());
+        assert!(source.verify().await.is_err());
         assert_eq!(
             source.close().await,
             if stop == CollectionStop::CancellationUnconfirmed {
@@ -404,26 +328,26 @@ async fn native_failure_and_transport_change_stop_before_any_later_dispatch() {
         );
         assert_eq!(source.trace.close_count(), 1);
     }
-    let mut source = file_source(replies(3, true), &request());
+    let mut source = file_source(replies(3, true), &budget());
     source.trace.change_generation_at(FILE_READ as u32 + 1);
-    assert_eq!(CollectionStop::from_error(&source.describe().await.err().unwrap()), CollectionStop::SourceChanged);
+    assert_eq!(CollectionStop::from_error(&source.observe().await.err().unwrap()), CollectionStop::SourceChanged);
     assert_eq!(source.query_count(), FILE_READ as u32 + 1);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
 }
 
 #[tokio::test]
 async fn cancellation_during_file_read_keeps_original_close_ownership() {
-    let mut source = file_source(replies(3, true), &request());
+    let mut source = file_source(replies(3, true), &budget());
     source.trace.pause_on_query(FILE_READ + 1);
-    let mut description = Box::pin(source.describe());
-    std::future::poll_fn(|context| match description.as_mut().poll(context) {
+    let mut observation = Box::pin(source.observe());
+    std::future::poll_fn(|context| match observation.as_mut().poll(context) {
         std::task::Poll::Pending => std::task::Poll::Ready(()),
         std::task::Poll::Ready(_) => panic!("fixture file read must remain pending until its caller retires"),
     })
     .await;
-    drop(description);
+    drop(observation);
     assert_eq!(source.query_count(), FILE_READ as u32 + 1);
-    assert!(source.finish().await.is_err());
+    assert!(source.verify().await.is_err());
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
     assert_eq!(source.trace.close_count(), 1);
 }
@@ -433,35 +357,34 @@ async fn public_file_metadata_does_not_borrow_view_definition_or_foreign_engine_
     let mut rows = replies(3, true);
     rows[4] = Ok(vec![super::super::tests::clock(false, FROM)]);
     rows[CLOSING_CLOCK] = Ok(vec![super::super::tests::clock(false, UNTIL)]);
-    let mut source = file_source(rows, &request());
-    let description = source.describe().await.unwrap();
-    assert_eq!((coverage(&description).state, coverage(&description).complete_scope), (SourceState::Collected, true));
-    assert_eq!(drain(&mut source).await.len(), 3);
-    assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
+    let mut source = file_source(rows, &budget());
+    let frame = source.observe().await.unwrap();
+    assert_eq!((coverage(&frame).state, coverage(&frame).complete_scope), (SourceState::Collected, true));
+    assert_eq!(record_count(&frame), 3);
+    assert!(source.verify().await.unwrap());
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
 
-    let mut request = request();
-    request.subject = CollectionSubject::Shared {
+    let foreign = CollectionSubject::Shared {
         resource: SharedResourceIdentity {
-            engine: culprit_core::engine_ids::POSTGRES,
+            engine: EngineId::from_static("postgres"),
             kind: SharedResourceKind::Instance,
             namespace: NativeIdentity::new("foreign-machine"),
             native: NativeIdentity::new("foreign-instance"),
         },
     };
-    let result = BoundOperational::with_io(FakeRead::new(vec![]), &request, "fixture.invalid".into(), 1433);
+    let result = NativeOperational::with_io(FakeRead::new(vec![]), &foreign, &budget(), "fixture.invalid".into(), 1433);
     assert!(result.is_err(), "foreign-engine ownership is refused before any native dispatch");
 }
 
 #[test]
 fn the_existing_caller_budget_still_pays_setup_before_file_acquisition() {
-    let mut caller = request();
-    caller.budget.max_queries = 10;
-    let native = native_budget(&caller);
-    assert_eq!(native, caller.budget, "Operational keeps its existing caller ceilings");
+    let mut caller = budget();
+    caller.max_queries = 10;
+    let native = native_budget(&CollectionSubject::Database, &caller);
+    assert_eq!(native, caller, "Operational keeps its existing caller ceilings");
     let reader = ReadSession::budget_after_setup(native).unwrap();
     assert_eq!(reader.max_queries, 9);
-    let mut one = caller.budget;
+    let mut one = caller;
     one.max_queries = 1;
     assert_eq!(
         CollectionStop::from_error(&ReadSession::budget_after_setup(one).err().unwrap()),
