@@ -1,5 +1,6 @@
 //! Existing selected-database Operational readers share the actual local authority and canonical EOF owner.
 use super::*;
+use crate::read::integer;
 use crate::test_support::{owned_captures::OwnedCaptures, receipt_directory, save_cost_receipt};
 
 const FILE_ORACLE: &str = r#"SELECT /* culprit fixture */ DB_ID() AS database_id,

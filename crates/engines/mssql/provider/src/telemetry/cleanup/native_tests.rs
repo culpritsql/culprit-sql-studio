@@ -11,6 +11,7 @@ use crate::{
         receipt_directory, save_cost_receipt, verify_owned_source,
     },
 };
+use culprit_core::telemetry::*;
 use culprit_core::{CleanupReport, SourceOutcome, source_id};
 use culprit_read::cancellation::CollectionCancellation;
 use futures_util::FutureExt;

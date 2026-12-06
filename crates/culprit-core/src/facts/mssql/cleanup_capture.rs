@@ -31,3 +31,64 @@ pub(super) fn bind_sample<T>(sample: CleanupSample<T>, bind: fn(T) -> Observatio
         observations: vec![observation],
     }
 }
+
+pub fn bind_cleanup_row(row: culprit_mssql::cleanup::capture::CleanupRow) -> Observation {
+    use culprit_mssql::cleanup::capture::CleanupRow;
+    match row {
+        CleanupRow::Horizon(sample) => bind_cleanup_horizon(sample),
+        CleanupRow::Tempdb(sample) => bind_version_store(sample),
+        CleanupRow::Persistent(sample) => bind_persistent_versions(*sample),
+    }
+}
+
+use crate::{
+    Result,
+    read_adapter::{BoundFrozenReader, FrozenObservation, FrozenSource},
+    telemetry::{CollectionRequest, CollectionSelection, ReadWorkMetrics, SnapshotDataset},
+};
+use culprit_mssql::cleanup::capture::CleanupRead;
+
+pub fn require_cleanup_selection(request: &CollectionRequest) -> Result<()> {
+    request.validate()?;
+    request.subject.require_database()?;
+    if request.selection != CollectionSelection::plain_snapshot(SnapshotDataset::Cleanup) {
+        return Err(culprit_mssql::row::invalid_data());
+    }
+    Ok(())
+}
+pub fn bind_cleanup_capture<W: Send + 'static>(
+    reader: Box<dyn culprit_read::NativeFrozenCapture<Frame = CleanupRead, Work = W>>,
+    request: &CollectionRequest,
+    work: fn(W) -> ReadWorkMetrics,
+) -> Result<FrozenSource<BoundFrozenReader<CleanupRead, W>>> {
+    require_cleanup_selection(request)?;
+    FrozenSource::new(BoundFrozenReader::new(reader, |read, _| bind_cleanup(read), work), request)
+}
+fn bind_cleanup(read: CleanupRead) -> Result<FrozenObservation> {
+    use crate::telemetry::*;
+    let context = read.context;
+    let snapshot = StateSnapshotDescription {
+        dataset: SnapshotDataset::Cleanup,
+        observed_from: context.observed_from,
+        observed_until: context.observed_until,
+        records: read.observations.len().try_into().map_err(|_| culprit_mssql::row::invalid_data())?,
+        sources: read.sources,
+    };
+    let observation = if context.partition == SourcePartition::Target {
+        SourceObservation::plain_snapshot(snapshot)
+    } else {
+        SourceObservation::local_resource(
+            snapshot,
+            context.database_writable.ok_or_else(culprit_mssql::row::invalid_data)?,
+        )
+    };
+    let description = CollectionDescription {
+        target: context.target,
+        partition: context.partition,
+        source: "mssql-cleanup".into(),
+        continuity: SourceContinuity::Unverified,
+        observation,
+    };
+    let records = read.observations.into_iter().map(bind_cleanup_row).map(TelemetryRecord::Operational).collect();
+    Ok(FrozenObservation { description, records })
+}

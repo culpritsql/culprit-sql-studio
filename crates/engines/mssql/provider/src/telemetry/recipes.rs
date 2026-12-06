@@ -23,6 +23,7 @@ pub enum MssqlCollectionPlan {
 
 #[derive(Clone, Copy)]
 pub enum MssqlFrozenKind {
+    Cleanup,
     BackupHistory,
     AgentJobs,
     RequestMemory,
@@ -414,10 +415,10 @@ const REGISTRATIONS: &[Registration] = &[
     )
     .bounded(task_space::bounded_budget)
     .version(6),
-    Registration::database(
+    Registration::new(
         "mssql.cleanup",
         RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Cleanup)),
-        |pool, request, host, port| Ok(Box::new(cleanup::CleanupSource::new(pool, request, host, port)?)),
+        Constructor::Frozen(MssqlFrozenKind::Cleanup),
     )
     .bounded(cleanup::bounded_budget)
     .on_editions(&[2, 3, 4, 5, 8])
@@ -725,6 +726,13 @@ pub(super) fn open(
             let population = culprit_core::facts::mssql::page_population_request(&request)?;
             let native = page_population::open(pool, population, &request.budget, host, port, None)?;
             Ok(Box::new(culprit_core::facts::mssql::bind_page_population_capture(native, &request, |work| {
+                ReadWorkMetrics::from_mssql_session(work.client, work.session)
+            })?))
+        }
+        MssqlCollectionPlan::Frozen(MssqlFrozenKind::Cleanup, request) => {
+            culprit_core::facts::mssql::require_cleanup_selection(&request)?;
+            let reader = cleanup::open(pool, &request.budget, host, port, None)?;
+            Ok(Box::new(culprit_core::facts::mssql::bind_cleanup_capture(reader, &request, |work| {
                 ReadWorkMetrics::from_mssql_session(work.client, work.session)
             })?))
         }

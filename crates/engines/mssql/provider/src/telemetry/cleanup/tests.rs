@@ -5,6 +5,7 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::{Rec, Val},
 };
+use culprit_core::telemetry::*;
 use culprit_core::{Error, ErrorCode, SourceState, source_id};
 use std::sync::{
     Mutex,
@@ -73,7 +74,19 @@ impl NativeRead for Reader {
         self.inner.close().await
     }
 }
-fn source(replies: Vec<ReadResult<Vec<Rec>>>, request: &CollectionRequest) -> (CleanupSource<Reader>, Arc<Trace>) {
+type TestSource = culprit_core::read_adapter::FrozenSource<
+    culprit_core::read_adapter::BoundFrozenReader<CleanupRead, SourceReadMetrics>,
+>;
+fn bound_source(io: Reader, request: &CollectionRequest, approval: Option<ActivityApproval>) -> Result<TestSource> {
+    let mut request = request.clone();
+    request.budget = bounded_budget(&request.budget);
+    let native = from_reader(io, "fixture.invalid".into(), 1433, request.budget.max_snapshot_rows, approval);
+    culprit_core::facts::mssql::bind_cleanup_capture(native, &request, |work| {
+        ReadWorkMetrics::from_mssql_session(work.client, work.session)
+    })
+}
+
+fn source(replies: Vec<ReadResult<Vec<Rec>>>, request: &CollectionRequest) -> (TestSource, Arc<Trace>) {
     source_with_owner(replies, request, Some(1), None)
 }
 fn source_with_owner(
@@ -81,7 +94,7 @@ fn source_with_owner(
     request: &CollectionRequest,
     generation: Option<u64>,
     change_at: Option<u32>,
-) -> (CleanupSource<Reader>, Arc<Trace>) {
+) -> (TestSource, Arc<Trace>) {
     source_from_io(FakeRead::new(replies), request, generation, change_at)
 }
 fn source_from_io(
@@ -89,7 +102,7 @@ fn source_from_io(
     request: &CollectionRequest,
     generation: Option<u64>,
     change_at: Option<u32>,
-) -> (CleanupSource<Reader>, Arc<Trace>) {
+) -> (TestSource, Arc<Trace>) {
     let trace = Arc::new(Trace::default());
     let io = Reader {
         inner: inner.with_query_limit(request.budget.max_queries),
@@ -97,9 +110,9 @@ fn source_from_io(
         generation,
         change_at,
     };
-    (CleanupSource::with_io(io, request, "fixture.invalid".into(), 1433).unwrap(), trace)
+    (bound_source(io, request, None).unwrap(), trace)
 }
-async fn drain(source: &mut CleanupSource<Reader>) -> Vec<TelemetryRecord> {
+async fn drain(source: &mut TestSource) -> Vec<TelemetryRecord> {
     let mut rows = Vec::new();
     let mut cursor = None;
     loop {
@@ -349,22 +362,16 @@ async fn azure_database_cleanup_supports_hyperscale_and_primary_database_under_b
             ])]),
             Ok(vec![azure_final]),
         ];
-        let guard = culprit_core::read_adapter::SourceProfileGuard::new(&bounded, &admission).unwrap();
+        let approval =
+            culprit_core::facts::mssql::activity_read_approval(&bounded, &admission, crate::verify_builtin_safety)
+                .unwrap();
         let io = Reader {
             inner: FakeRead::new(rows).with_query_limit(bounded.budget.max_queries),
             trace: Arc::new(Trace::default()),
             generation: Some(1),
             change_at: None,
         };
-        let mut src = CleanupSource::with_io_and_policy(
-            io,
-            &bounded,
-            "fixture.invalid".into(),
-            1433,
-            Some(guard.clone()),
-            guard.builtin_policy().cloned(),
-        )
-        .unwrap();
+        let mut src = bound_source(io, &bounded, Some(approval)).unwrap();
         let description = src.describe().await.unwrap();
         assert_eq!(description.partition == SourcePartition::Target, !hyperscale);
         assert!(description.partition_is_consistent());

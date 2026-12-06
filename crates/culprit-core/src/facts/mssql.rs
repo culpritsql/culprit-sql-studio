@@ -6,7 +6,10 @@ pub use backup_history::{bind_backup_history, bind_backup_history_capture};
 mod blocking;
 pub use blocking::{bind_blocking, bind_blocking_capture, blocking_lookup, blocking_request};
 mod cleanup_capture;
-pub use cleanup_capture::{bind_cleanup_horizon, bind_persistent_versions, bind_version_store};
+pub use cleanup_capture::{
+    bind_cleanup_capture, bind_cleanup_horizon, bind_cleanup_row, bind_persistent_versions, bind_version_store,
+    require_cleanup_selection,
+};
 mod agent_capture;
 pub use agent_capture::{bind_agent_capture, bind_agent_inventory, require_agent_selection};
 mod page_capture;

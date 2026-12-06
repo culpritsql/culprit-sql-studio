@@ -1,4 +1,5 @@
 //! Current-state export projections over shared native readers. Admission and framing belong to StateSource.
+use super::cleanup::CleanupFamily;
 use crate::{
     operations::native,
     read::{NativeRead, ReadError},
@@ -14,9 +15,7 @@ pub(super) enum Family {
     DatabasePerformanceCounters,
     SuspectPages,
     Queue(QueueKind),
-    VersionStore,
-    CleanupHorizon,
-    PersistentVersions,
+    Cleanup(CleanupFamily),
     ProcessorTopology,
     CpuPools,
     CpuHistory,
@@ -62,7 +61,7 @@ pub(super) fn families(dataset: SnapshotDataset) -> Result<Vec<Family>> {
             .map(Family::Operation)
             .chain([Family::FileIo])
             .chain(crate::queues::KINDS.into_iter().map(Family::Queue))
-            .chain([Family::VersionStore, Family::CleanupHorizon, Family::PersistentVersions])
+            .chain([CleanupFamily::Tempdb, CleanupFamily::Horizon, CleanupFamily::Persistent].map(Family::Cleanup))
             .collect(),
         SnapshotDataset::Mssql(MssqlDataset::DatabasePerformanceCounters) => vec![Family::DatabasePerformanceCounters],
         SnapshotDataset::Mssql(MssqlDataset::SuspectPages) => vec![Family::SuspectPages],
@@ -161,9 +160,7 @@ impl Family {
             Self::SuspectPages => &sources::SUSPECT_PAGES,
             Self::PerformanceCounters | Self::DatabasePerformanceCounters => &sources::PERFORMANCE_COUNTERS,
             Self::Queue(kind) => crate::queues::source(kind),
-            Self::VersionStore => &sources::VERSION_STORE,
-            Self::CleanupHorizon => &sources::OPEN_TRANSACTIONS,
-            Self::PersistentVersions => &sources::PERSISTENT_VERSION_STORE,
+            Self::Cleanup(family) => family.source(),
             Self::ProcessorTopology => &sources::PROCESSOR_TOPOLOGY,
             Self::CpuPools => &sources::CPU_POOLS,
             Self::CpuHistory => &sources::CPU_HISTORY,
@@ -381,11 +378,16 @@ impl Family {
                 .iter()
                 .map(|sample| crate::compiler_gateways::gateway_observation(sample).map(TelemetryRecord::Operational))
                 .collect::<Result<Vec<_>>>()?,
-            Self::PersistentVersions => {
-                let Some(sample) = crate::version_store::persistent::read(reader).await? else {
+            Self::Cleanup(family) => {
+                let Some(row) = family.read(reader).await? else {
                     return Ok(ReadOutcome::NotApplicable);
                 };
-                vec![TelemetryRecord::Operational(culprit_core::facts::mssql::bind_persistent_versions(sample))]
+                return Ok(ReadOutcome::Observed(Records {
+                    complete_scope: row.complete_scope(true),
+                    values: vec![TelemetryRecord::Operational(culprit_core::facts::mssql::bind_cleanup_row(row))],
+                    error_code: None,
+                    pool_settings_point: None,
+                }));
             }
             Self::PoolSettings => {
                 let Some(super::subject::Identity::ResourcePoolSettings(owner)) = owner else {
@@ -465,22 +467,6 @@ impl Family {
                     pool_settings_point: None,
                 }));
             }
-            Self::CleanupHorizon => {
-                let horizon =
-                    crate::open_transactions::read(reader, crate::open_transactions::Selection::AllOtherUserSessions)
-                        .await?;
-                return Ok(ReadOutcome::Observed(Records {
-                    complete_scope: horizon.oldest_unattributed_versioning.is_none(),
-                    error_code: None,
-                    values: vec![TelemetryRecord::Operational(culprit_core::facts::mssql::bind_cleanup_horizon(
-                        horizon,
-                    ))],
-                    pool_settings_point: None,
-                }));
-            }
-            Self::VersionStore => vec![TelemetryRecord::Operational(culprit_core::facts::mssql::bind_version_store(
-                crate::version_store::read(reader).await?,
-            ))],
             Self::WaitCounters => crate::waits::read(
                 reader,
                 if matches!(owner, Some(super::subject::Identity::PoolCurrent(_))) {
