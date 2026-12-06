@@ -1,21 +1,20 @@
 //! Native lock-resource points. Mode interpretation stays with the native type, not engine-name branches in views.
 use crate::telemetry::*;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
 use ts_rs::TS;
 
 mod mysql;
-mod postgres;
 
 pub use culprit_mssql::activity::locks::{
     MssqlBlockingSessionPoint, MssqlLockTransaction, MssqlObjectLockAvailability, MssqlObjectLockBlocker,
     MssqlObjectLockMode, MssqlObjectLockPoint, MssqlObjectLockResource, MssqlObjectLockWaitEdge,
 };
+pub use culprit_postgres_knowledge::relation_locks::{PostgresLockBlocker, PostgresLockPoint};
+pub use culprit_postgres_knowledge::secondary_recovery::{PostgresRelationLockMode, PostgresRelationLockTag};
 pub use mysql::{
     MysqlMetadataLockAvailability, MysqlMetadataLockOrigin, MysqlMetadataLockPoint, MysqlMetadataLockResource,
     MysqlMetadataLockTicket, MysqlMetadataTransactionEvent,
 };
-pub use postgres::{PostgresLockBlocker, PostgresLockPoint, PostgresRelationLockMode, PostgresRelationLockTag};
 
 pub use culprit_protocol::MAX_FOCUSED_LOCK_SNAPSHOT_ROWS;
 pub use culprit_protocol::MAX_NATIVE_RELATION_LOCK_MODES;
@@ -51,12 +50,9 @@ impl NativeLockEvidence {
     pub fn is_valid_for_lock(&self, key: &ActivityKey, lock: &super::LockWait) -> bool {
         match self {
             Self::MssqlBlockingSession(point) => point.matches_lock(key, lock),
-            Self::MysqlMetadata(point) => point.matches_lock_resource(key, lock.resource.as_deref()),
             Self::MssqlObject(point) => point.matches_lock(key, lock),
-            _ if !self.is_valid_for(key) => false,
-            Self::Postgres(point) => point.requested_mode.as_ref().is_none_or(|mode| {
-                lock.resource.as_deref() == Some("relation") && lock.mode.as_deref() == Some(mode.native())
-            }),
+            Self::MysqlMetadata(point) => point.matches_lock_resource(key, lock.resource.as_deref()),
+            Self::Postgres(point) => point.matches_lock_resource(key, lock.resource.as_deref(), lock.mode.as_deref()),
         }
     }
     pub fn accepts_source(&self, source: &CollectionDescription) -> bool {
@@ -77,7 +73,14 @@ impl NativeLockEvidence {
             Self::MssqlBlockingSession(point) => {
                 mssql_focus(source).is_some_and(|(_, bounds)| point.observed_within(&bounds))
             }
-            Self::Postgres(point) => point.accepts_source(source),
+            Self::Postgres(point) => {
+                source.target.engine() == crate::engine_ids::POSTGRES
+                    && source.observation.focused_blocking_result().is_some()
+                    && source.observation.activity().is_some_and(|snapshot| {
+                        ObservationBounds::new(&snapshot.observed_from, &snapshot.observed_until)
+                            .is_some_and(|bounds| bounds.contains(&point.observed_at))
+                    })
+            }
         }
     }
 }

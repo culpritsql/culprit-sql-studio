@@ -93,3 +93,24 @@ impl ActivityRow {
         point.is_valid().then_some(point).ok_or_else(|| CollectionStop::InvalidPage.error())
     }
 }
+
+pub struct BackendBatch<R> {
+    pub observed_at: String,
+    pub native_rows: u32,
+    pub limited: bool,
+    pub records: Vec<(R, Option<BackendPoint>)>,
+}
+pub async fn acquire<R: culprit_protocol::NativeRow, F: std::future::Future<Output = Result<Vec<R>>>>(
+    database_oid: &str,
+    limit: usize,
+    query: impl FnOnce(usize) -> F,
+) -> Result<BackendBatch<R>> {
+    let read = crate::activity::acquire(database_oid, limit, query).await?;
+    let records = read
+        .rows
+        .into_iter()
+        .map(|(row, actor)| Ok((row, actor.map(crate::activity::ActivityRow::into_point).transpose()?)))
+        .collect::<Result<Vec<_>>>()?;
+    culprit_protocol::activity::ActivityIndex::new(records.iter().filter_map(|(_, point)| point.as_ref()))?;
+    Ok(BackendBatch { observed_at: read.observed_at, native_rows: read.native_rows, limited: read.limited, records })
+}

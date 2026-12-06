@@ -114,7 +114,7 @@ pub static GRAMMAR: GrammarProfile = GrammarProfile {
     counter_update_last_insert_id: false,
     implicit_statement_boundary: Some(ImplicitStatementBoundary {
         second_statement: mssql_second_statement,
-        error_hint: |word| culprit_model::message!("core.sql.mssql_second_statement_hint", word = word),
+        error_hint: second_statement_hint,
     }),
     #[cfg(feature = "native-profile")]
     maintenance: Some(&MaintenanceGrammar {
@@ -235,6 +235,10 @@ const MSSQL_STATEMENTS: &[&str] = &[
 
 pub fn mssql_statement_keywords() -> &'static [&'static str] {
     MSSQL_STATEMENTS
+}
+
+fn second_statement_hint(word: &str) -> culprit_model::i18n::Message {
+    culprit_model::message!("core.sql.mssql_second_statement_hint", word = word)
 }
 
 /// The keyword that starts a second statement in one T-SQL text, if any. Conservative: a word SQL Server might read

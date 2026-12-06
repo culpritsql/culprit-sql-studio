@@ -56,7 +56,7 @@ CommitPipelineIntervalMechanism.ts CommitPipelineIntervalScope.ts CommitPipeline
 CommitPipelineOriginal.ts CommitPipelineProducerActor.ts CommitPipelineReport.ts CommitPipelineStage.ts
 CompilationAdmissionMembership.ts CompilationAdmissionReport.ts CompilationChange.ts
 CompilationComparisonIssue.ts CompilationComparisonReport.ts
-CompilationExplanation.ts CompilationReport.ts CompilationSnapshot.ts CompileHistory.ts
+CompilationExplanation.ts CompilationReport.ts CompilationSnapshot.ts
 CompilerAdmissionReport.ts CompilerAdmissionSnapshot.ts CompilerGatewayExplanation.ts
 CompilerWaiterExplanation.ts CompletedSpillEntry.ts CompletedSpillReference.ts
 CompletedSpillReport.ts CompletedSpillState.ts CompletedSpillStatementBinding.ts Confidence.ts
@@ -171,7 +171,6 @@ PoolSettingField.ts PoolSettingsReport.ts PopulationSnapshots.ts PostgresAnswer.
 PostgresCleanupPin.ts
 PostgresCopyWorkObservation.ts PostgresErrorInterval.ts
 PostgresErrorReading.ts
-PostgresLockBlocker.ts PostgresLockPoint.ts
 PostgresPrerequisite.ts
 PostgresReplicationError.ts PostgresSessionContext.ts
 PostgresSlruChange.ts

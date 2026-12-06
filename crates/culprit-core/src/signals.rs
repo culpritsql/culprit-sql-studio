@@ -26,23 +26,7 @@ pub use culprit_model::FileKind;
 mod telemetry_signals {
     use super::{BTreeMap, Deserialize, DocdbTable, FileKind, QueryStat, Serialize, Snapshot, TS, plan_row_bytes};
 
-    /// Exact compile totals for one retained Query Store entry. Query Store does not timestamp every compilation, so
-    /// totals can be compared with windowed runs only when the entry's first compile falls inside that window and the
-    /// native compilation population matches those runs. `within_window` records time qualification, not that scope proof.
-    #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq)]
-    #[ts(export)]
-    #[derive(crate::EngineOwners)]
-    pub struct CompileHistory {
-        pub count: f64,
-        pub total_ms: f64,
-        pub first_at: Option<String>,
-        pub last_at: Option<String>,
-        pub within_window: bool,
-        /// Retained per-compilation working memory, over this entry's own lifetime. Never a total or current allocation.
-        #[serde(skip_serializing_if = "Option::is_none")]
-        #[ts(optional)]
-        pub memory: Option<crate::CompilationMemory>,
-    }
+    pub use culprit_mssql::query_store::compilation::CompileHistory;
 
     /// Previous adjacent interval for the same native statement generation, with two measured endpoints.
     #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]

@@ -155,3 +155,5 @@ pub fn details(progress: &PostgresCopyProgress) -> RequestWorkDetails {
         verify: t!("view.current_request_work.copy.verify"),
     }
 }
+
+pub mod acquisition;

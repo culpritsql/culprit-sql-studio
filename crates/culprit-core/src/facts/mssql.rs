@@ -3,6 +3,8 @@
 mod agent_incident;
 mod backup_history;
 pub use backup_history::bind_backup_history;
+mod blocking;
+pub use blocking::{bind_blocking, blocking_lookup};
 mod census;
 mod investigations;
 pub use census::{bind_census, bind_census_description};
@@ -646,6 +648,16 @@ pub fn bind_progress(
         progress.percent_basis = Some(CommandCompletion::basis(&completion.command));
     }
     Ok(progress)
+}
+
+pub fn bind_query_compilation(
+    point: culprit_mssql::query_store::compilation::MssqlQueryCompilation,
+) -> crate::Result<crate::Observation> {
+    Ok(crate::Observation::sample(
+        culprit_mssql::read_sources::query_store::QUERY_COMPILATION.id,
+        point.key()?,
+        crate::ObservationBody::Engine(MssqlFact::MssqlQueryCompilation(Box::new(point)).into()),
+    ))
 }
 
 pub fn bind_activity_point(point: culprit_mssql::activity::MssqlActivityPoint) -> ActivityObservation {

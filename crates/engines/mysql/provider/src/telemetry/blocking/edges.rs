@@ -1,6 +1,8 @@
 //! Pair exact native edges with both selected native session points; current SQL is not acquiring SQL.
 use super::*;
 use crate::native::locks::selected::{self, Edge, Family};
+use culprit_model::plan::{DefinitionPayload, PayloadUnavailable};
+use culprit_protocol::activity::ActivityWaitOwner;
 use culprit_protocol::activity::{ActivityWait, LockWait, bounded_context_for};
 
 pub(super) struct Roster {

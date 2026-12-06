@@ -1,6 +1,11 @@
 //! Bind the owner-decoded table counters to the archive and scan carrier.
 use super::*;
-use culprit_core::{MeasurementScope, ResetMarker, catalog_projection::counter_number, telemetry::*};
+use culprit_model::{
+    MeasurementScope, ResetMarker,
+    native_counters::{
+        CounterNature, CounterUnit, MeasurementValue, NativeCounterSample, NativeCounterSet, counter_number,
+    },
+};
 use culprit_postgres_knowledge::catalog_scan::{RelationUnit, RelationValue, decode_table};
 
 pub(crate) fn table(row: &Row, database_oid: &str) -> Result<NativeCounterSet> {

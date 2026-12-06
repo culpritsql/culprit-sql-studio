@@ -186,6 +186,7 @@ fn export_engine_declarations() {
     crate::agent_jobs::MssqlAgentVisibility::export(&config).unwrap();
     crate::agent_jobs::MssqlAgentMetadataRecheck::export(&config).unwrap();
     crate::agent_jobs::MssqlAgentJobsMetadata::export(&config).unwrap();
+    crate::query_store::compilation::CompileHistory::export(&config).unwrap();
     crate::query_store::compilation::MssqlCompilationStage::export(&config).unwrap();
     crate::query_store::compilation::MssqlCompilationTimings::export(&config).unwrap();
     crate::query_store::compilation::MssqlQueryCompilation::export(&config).unwrap();

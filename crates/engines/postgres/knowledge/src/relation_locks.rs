@@ -1,17 +1,18 @@
 //! PostgreSQL relation lock tags, modes, and point-in-time blocker snapshots.
-use super::{
-    ActivityKey, ActivityWaitOwner, BTreeSet, CollectionDescription, Deserialize, MAX_BLOCKING_LOOKUPS,
-    MAX_BLOCKING_PARTICIPANTS, MAX_FOCUSED_LOCK_SNAPSHOT_ROWS, MAX_NATIVE_RELATION_LOCK_MODES, NativeRelationLockEdge,
-    ObservationBounds, Serialize, TS, TransactionWaitOwner, canonical_time,
+use crate::secondary_recovery::{PostgresRelationLockMode, PostgresRelationLockTag};
+use culprit_model::{ActivityKey, time::canonical_time};
+use culprit_protocol::{
+    MAX_BLOCKING_LOOKUPS, MAX_BLOCKING_PARTICIPANTS, MAX_FOCUSED_LOCK_SNAPSHOT_ROWS, MAX_NATIVE_RELATION_LOCK_MODES,
+    activity::{ActivityWaitOwner, NativeBlockingOwnerContext, NativeRelationLockEdge, TransactionWaitOwner},
 };
-use crate::blocking::NativeBlockingOwnerContext;
-
-pub use culprit_postgres_knowledge::secondary_recovery::{PostgresRelationLockMode, PostgresRelationLockTag};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
+use ts_rs::TS;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
 pub struct PostgresLockBlocker {
     /// The original pg_blocking_pids result. Zero is an unresolved prepared-transaction owner.
     pub native_pid: String,
@@ -27,7 +28,7 @@ pub struct PostgresLockBlocker {
 }
 impl PostgresLockBlocker {
     fn is_valid(&self) -> bool {
-        oid(&self.native_pid, false)
+        family_knowledge::maintenance_progress::oid(&self.native_pid)
             && self.actor.as_ref().is_none_or(|actor| {
                 postgres_actor(actor) && actor.session.id == self.native_pid && self.native_pid != "0"
             })
@@ -53,8 +54,8 @@ impl PostgresLockBlocker {
 }
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
 pub struct PostgresLockPoint {
     pub observed_at: String,
     /// Expected original selector; waiter_matches separately records the native generation guard.
@@ -92,14 +93,14 @@ impl PostgresLockPoint {
             && self.blockers.iter().all(PostgresLockBlocker::is_valid)
             && self.blockers.iter().map(|owner| &owner.native_pid).collect::<BTreeSet<_>>().len() == self.blockers.len()
     }
-    pub fn accepts_source(&self, source: &CollectionDescription) -> bool {
-        source.target.engine() == crate::engine_ids::POSTGRES
-            && source.observation.focused_blocking_result().is_some()
-            && source.observation.activity().is_some_and(|snapshot| {
-                ObservationBounds::new(&snapshot.observed_from, &snapshot.observed_until)
-                    .is_some_and(|bounds| bounds.contains(&self.observed_at))
-            })
+    pub fn matches_lock_resource(&self, key: &ActivityKey, resource: Option<&str>, mode: Option<&str>) -> bool {
+        self.is_valid_for(key)
+            && self
+                .requested_mode
+                .as_ref()
+                .is_none_or(|requested| resource == Some("relation") && mode == Some(requested.native()))
     }
+
     pub fn edge(&self, owner: &PostgresLockBlocker) -> NativeRelationLockEdge {
         if !self.waiter_matches
             || !self.single_backend
@@ -131,10 +132,6 @@ impl PostgresLockPoint {
         }
     }
 }
-fn oid(value: &str, positive: bool) -> bool {
-    value.parse::<u32>().is_ok_and(|parsed| (!positive || parsed > 0) && parsed.to_string() == value)
-}
-
 fn postgres_actor(key: &ActivityKey) -> bool {
     let pid = key.session.id.parse::<i32>().ok();
     key.is_valid()

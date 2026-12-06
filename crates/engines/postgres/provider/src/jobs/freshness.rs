@@ -1,5 +1,10 @@
 //! Explicit materialization objectives belong to this PostgreSQL connection.
-use culprit_core::{ConnectionSpec, Error, Result, telemetry::*};
+use culprit_model::{Error, Result};
+use culprit_postgres_knowledge::timescale::jobs::evidence::{
+    MAX_TIMESCALE_CONTINUOUS_AGGREGATE_ROWS, TimescaleRelationLabel,
+};
+use culprit_postgres_portable::TIMESCALE_FRESHNESS_OPTION;
+use culprit_protocol::connection::ConnectionSpec;
 use serde::Deserialize;
 use std::collections::BTreeMap;
 
@@ -16,7 +21,7 @@ struct ConfiguredView {
 impl FreshnessObjectives {
     pub fn from_connection(spec: &ConnectionSpec) -> Result<Self> {
         let Some(raw) = spec.options.get(TIMESCALE_FRESHNESS_OPTION) else { return Ok(Self::default()) };
-        let invalid = || Error::invalid(culprit_core::t!("provider.postgres.jobs.freshness_configuration"));
+        let invalid = || Error::invalid(culprit_model::t!("provider.postgres.jobs.freshness_configuration"));
         // Two PostgreSQL identifiers per entry plus the JSON syntax, with room for escaping.
         if raw.len() > 64 * 1024 {
             return Err(invalid());

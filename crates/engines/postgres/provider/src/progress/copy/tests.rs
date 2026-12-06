@@ -1,9 +1,16 @@
 use super::*;
 use crate::progress::{self, source, test_support::*};
-use culprit_core::{Error, SourceState};
+use culprit_core::{
+    Error, SourceState,
+    telemetry::{
+        ActivityRequestFocus, CollectionBudget, CollectionRead, CollectionRequest, CollectionSelection,
+        CollectionSubject, CurrentRequestWorkSnapshot, FocusedRequestBinding, FocusedRequestMembership,
+        SnapshotDataset, SourceCompletion, SourceObservation, SourceShutdown, TelemetryRecord, TelemetryStream,
+    },
+};
 
 async fn capture(io: &mut Reader, focus: &ActivityRequestFocus) -> Result<CurrentRequestWorkSnapshot> {
-    match progress::reader::capture(
+    match progress::capture(
         io,
         ("fixture.invalid", 9),
         42,
@@ -15,7 +22,7 @@ async fn capture(io: &mut Reader, focus: &ActivityRequestFocus) -> Result<Curren
     .await?
     .progress
     {
-        progress::reader::CapturedProgress::CurrentWork(snapshot) => Ok(snapshot),
+        progress::CapturedProgress::CurrentWork(snapshot) => Ok(snapshot),
         _ => panic!("a selected current-work read cannot return maintenance"),
     }
 }
@@ -238,7 +245,7 @@ async fn stricter_limits_and_close_ownership_are_preserved_through_the_existing_
 #[tokio::test]
 async fn live_copy_uses_the_same_typed_point_without_a_fake_phase_or_completion_bar() {
     let mut io = progress_reader(180_000, 4, Some(copy_progress(&[])));
-    let captured = progress::reader::capture(
+    let captured = progress::capture(
         &mut io,
         ("fixture.invalid", 9),
         42,

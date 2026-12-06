@@ -1,7 +1,6 @@
 use super::*;
 use crate::test_support::{owned_captures::OwnedCaptures, receipt_directory, save_cost_receipt};
 use culprit_collector_host::capture::SourceFactory;
-use culprit_core::TelemetryProvider;
 use culprit_core::telemetry::MssqlDataset;
 use culprit_read::cancellation::CollectionCancellation;
 struct Factory<'a>(&'a MssqlProvider);

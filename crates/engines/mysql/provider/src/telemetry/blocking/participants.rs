@@ -1,5 +1,6 @@
 //! Selected native request/session points through Activity's one projection and decoder.
 use super::*;
+use culprit_model::time::canonical_time;
 use culprit_protocol::activity::{ActivityFrameParticipant, ActivityIndex};
 #[derive(Clone)]
 pub(super) struct Frame {

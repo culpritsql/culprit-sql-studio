@@ -1,7 +1,14 @@
 //! The selected COPY view is read once on the same actor/context owner as Live and retained work.
 use super::{reader, selected};
 use crate::{native, read::QueryRead, rows::Row};
-use culprit_core::{ErrorCode, Result, dialect::GrammarProfile, telemetry::*};
+use culprit_model::{
+    ActivityScopeBasis, ErrorCode, GrammarProfile, Result, plan::DefinitionPayload, time::canonical_time,
+};
+use culprit_postgres_knowledge::{
+    family::activity_point::BackendPoint,
+    request_work::{PostgresCopyProgress, copy::PostgresCopyWorkObservation},
+};
+use culprit_protocol::CollectionStop;
 
 use culprit_postgres_knowledge::request_work::copy::COPY_COLUMNS;
 pub(super) use culprit_postgres_knowledge::request_work::copy::{COPY_MINIMUM_VERSION, COPY_SOURCE};
@@ -15,7 +22,7 @@ pub(super) async fn read<R: QueryRead>(
     reader: &mut R,
     database_oid: &str,
     database: &str,
-    actor: &ActivityObservation,
+    actor: &BackendPoint,
     version: u32,
     sql: Option<&str>,
     grammar: &GrammarProfile,
@@ -42,7 +49,7 @@ fn decode(
     row: &Row,
     database_oid: &str,
     database: &str,
-    actor: &ActivityObservation,
+    actor: &BackendPoint,
     sql: Option<&str>,
     grammar: &GrammarProfile,
 ) -> Result<PostgresCopyWorkObservation> {

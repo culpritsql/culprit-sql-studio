@@ -52,7 +52,7 @@ pub mod source_id {
     pub const PLAN_CACHE: &str = "plan_cache";
     pub const QUERY_LOG: &str = culprit_model::Source::QUERY_LOG.name;
     pub const QUERY_COSTS: &str = "query costs";
-    pub const QUERY_COMPILATION: &str = "query compilation";
+    pub const QUERY_COMPILATION: &str = culprit_mssql::read_sources::query_store::QUERY_COMPILATION.id;
     pub const QUERY_ERRORS: &str = "query errors";
     pub const QUERY_FAMILIES: &str = "query_families";
     pub const PLAN_CACHE_USE: &str = "plan cache use";

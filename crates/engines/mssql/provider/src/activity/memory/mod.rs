@@ -105,7 +105,7 @@ impl<R: NativeRead> ActivityReader<R> {
             crate::read::require_primary(initial.activity.writable)?;
         }
         if let Some(focus) = focus {
-            super::participants::matches_owner(focus, &initial)?;
+            super::participants::matches_owner(focus.request_origin(), &focus.epoch, &initial)?;
         }
         if let Some(expected) = expected
             && !expected.matches_context(&initial.completed(&initial)?)

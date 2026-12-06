@@ -105,7 +105,6 @@ mod waits;
 mod words;
 mod workload;
 
-use async_trait::async_trait;
 use culprit_core::SnapshotAcquisition;
 use culprit_model::{
     Environment, Result, ServerInfo, SessionAction,
@@ -195,21 +194,20 @@ pub fn telemetry_profile_selectors() -> Vec<culprit_core::telemetry::RecipeSelec
     telemetry::profile_selectors()
 }
 
-#[async_trait]
-impl culprit_core::TelemetryProvider for MssqlProvider {
-    async fn telemetry_resources(
+impl MssqlProvider {
+    pub async fn telemetry_resources(
         &self,
         request: &culprit_core::telemetry::ResourceDiscoveryRequest,
     ) -> Result<Vec<culprit_core::telemetry::CollectionResource>> {
         telemetry::discover_resources(self.pool.clone(), request).await
     }
-    fn telemetry_source(
+    pub fn telemetry_source(
         &self,
         request: &culprit_core::telemetry::CollectionRequest,
     ) -> Result<Box<dyn culprit_core::telemetry::TelemetrySource>> {
         telemetry::source(self.pool.clone(), request, self.endpoint_host.clone(), self.endpoint_port)
     }
-    fn telemetry_source_for_safety(
+    pub fn telemetry_source_for_safety(
         &self,
         request: &culprit_core::telemetry::CollectionRequest,
         profile: &culprit_core::telemetry::SourceProfileAdmission,
@@ -220,17 +218,17 @@ impl culprit_core::TelemetryProvider for MssqlProvider {
         }
         telemetry::safety_source(self.pool.clone(), request, self.endpoint_host.clone(), self.endpoint_port, profile)
     }
-    fn telemetry_source_for_profile(
+    pub fn telemetry_source_for_profile(
         &self,
         request: &culprit_core::telemetry::CollectionRequest,
         profile: &culprit_core::telemetry::SourceProfileAdmission,
     ) -> Result<Box<dyn culprit_core::telemetry::TelemetrySource>> {
         telemetry::profile_source(self.pool.clone(), request, self.endpoint_host.clone(), self.endpoint_port, profile)
     }
-    async fn telemetry_intervals(
+    pub async fn telemetry_intervals(
         &self,
-        request: &culprit_core::telemetry::IntervalDiscoveryRequest,
-    ) -> Result<culprit_core::telemetry::IntervalDiscoveryPage> {
+        request: &culprit_protocol::collector_fleet::IntervalDiscoveryRequest,
+    ) -> Result<culprit_protocol::collector_fleet::IntervalDiscoveryPage> {
         telemetry::discover(self.pool.clone(), &self.endpoint_host, self.endpoint_port, request).await
     }
 }

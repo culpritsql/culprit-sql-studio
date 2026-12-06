@@ -4,7 +4,6 @@ use super::{
     request_work_fits_source, request_work_matches_result,
 };
 use crate::Result;
-use culprit_protocol::CollectionStop;
 
 pub use culprit_postgres_knowledge::request_work::{
     PostgresCopyCommand, PostgresCopyIo, PostgresCopyProgress, copy::PostgresCopyWorkObservation,
@@ -38,14 +37,5 @@ pub fn bind_postgres_copy(
     point: PostgresCopyWorkObservation,
     source: impl Into<crate::SourceId>,
 ) -> Result<crate::Observation> {
-    let key = point.key()?;
-    let obs = crate::Observation::engine_sample(
-        source,
-        key,
-        crate::facts::EngineFact::Postgres(crate::facts::PostgresFact::CurrentRequestWork(Box::new(point))),
-    );
-    if !obs.is_valid() {
-        return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
-    }
-    Ok(obs)
+    crate::Observation::checked_engine_sample(source, point.key()?, point)
 }

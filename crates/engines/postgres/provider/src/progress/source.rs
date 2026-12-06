@@ -61,7 +61,7 @@ fn open(
 impl<R: NativeRead> ObservationReader for Reader<R> {
     async fn observe(&mut self, request: &CollectionRequest) -> Result<FrozenObservation> {
         let (mode, focus) = selection(request)?;
-        let captured = reader::capture(
+        let captured = super::capture(
             &mut self.io,
             (&self.host, self.port),
             pid(&focus.original.key.session.id)?,
@@ -116,9 +116,9 @@ fn selection(request: &CollectionRequest) -> Result<(reader::Mode, &ActivityRequ
     Ok((mode, focus))
 }
 
-fn export(captured: reader::CapturedProgress) -> Result<FrozenObservation> {
+fn export(captured: super::CapturedProgress) -> Result<FrozenObservation> {
     let (context, coverage, result, logical_source, dataset, observations) = match captured {
-        reader::CapturedProgress::Maintenance(snapshot) => (
+        super::CapturedProgress::Maintenance(snapshot) => (
             snapshot.context,
             snapshot.coverage,
             snapshot.result,
@@ -126,7 +126,7 @@ fn export(captured: reader::CapturedProgress) -> Result<FrozenObservation> {
             SnapshotDataset::MaintenanceProgress,
             snapshot.observations,
         ),
-        reader::CapturedProgress::CurrentWork(snapshot) => (
+        super::CapturedProgress::CurrentWork(snapshot) => (
             snapshot.context,
             snapshot.coverage,
             snapshot.result,

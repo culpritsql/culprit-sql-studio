@@ -43,6 +43,34 @@ pub enum StatementTemporaryWork {
     SpaceUsage { source: String, bytes_per_page: u32, usage_pages_total: f64 },
 }
 
+impl From<culprit_model::workload::StatementTemporaryWork> for StatementTemporaryWork {
+    fn from(value: culprit_model::workload::StatementTemporaryWork) -> Self {
+        use crate::StatementTemporaryWork as To;
+        use culprit_model::workload::StatementTemporaryWork as From;
+        match value {
+            From::BlockIo { source, bytes_per_block, read_blocks, written_blocks, read_time_ms, write_time_ms } => {
+                To::BlockIo {
+                    source,
+                    bytes_per_block,
+                    read_blocks: read_blocks.map(String::from),
+                    written_blocks: written_blocks.map(String::from),
+                    read_time_ms,
+                    write_time_ms,
+                }
+            }
+            From::TableCreation { source, created_tables, disk_tables, sort_merge_passes } => To::TableCreation {
+                source,
+                created_tables: created_tables.map(String::from),
+                disk_tables: disk_tables.map(String::from),
+                sort_merge_passes: sort_merge_passes.map(String::from),
+            },
+            From::SpaceUsage { source, bytes_per_page, usage_pages_total } => {
+                To::SpaceUsage { source, bytes_per_page, usage_pages_total }
+            }
+        }
+    }
+}
+
 impl StatementTemporaryWork {
     /// Native zeros are measurements; source names and unit metadata alone are not.
     pub fn has_measurements(&self) -> bool {
