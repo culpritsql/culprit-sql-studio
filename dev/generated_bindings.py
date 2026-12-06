@@ -83,6 +83,7 @@ MODEL = PLAN_MODEL | frozenset(name + ".ts" for name in """
 """.split())
 
 PROTOCOL = frozenset(name + ".ts" for name in """
+    NativeWaitMeaning QueryWaitSemantics WaitCaptureCoverage WaitCaptureState WaitDisposition
     StatementDistribution StatementCounterSample
     ActivityBlockingStatus ActivityCondition ActivityDetailStatus ActivityPopulation ActivityProgress ActivitySnapshotDescription
     ActivityWaitClass ActivityWaitOwner BlockingObservation TransactionWaitOwner UnknownWaitOwner

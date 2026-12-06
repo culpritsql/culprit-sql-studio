@@ -141,7 +141,7 @@ NativeLogArtifact.ts NativeLogFormat.ts
 NativeRecordIdentity.ts NativeReplicationSample.ts NativeResourceReplicaRole.ts
 NativeRetainedPlan.ts NativeRuntimePopulation.ts NativeRuntimePopulationCatalog.ts
 NativeSessionReadWork.ts NativeSettingsContext.ts
-NativeSettingsFormat.ts NativeSourceReadScope.ts NativeWaitMeaning.ts
+NativeSettingsFormat.ts NativeSourceReadScope.ts
 NothingToCheck.ts NumaNodeEntry.ts NumaNodeField.ts
 NumaNodeFieldAvailability.ts NumaNodePopulationReport.ts NumaNodeReport.ts ObjectDefinitionFact.ts
 ObjectDefinitionRecord.ts Observation.ts ObservationBody.ts ObservedProbeAttempt.ts
@@ -188,7 +188,7 @@ QueryHistoryPopulationBindingEntry.ts QueryProgress.ts QueryRef.ts QueryRuntimeF
 QueryRuntimeFragmentMetric.ts QueryRuntimeFragmentReport.ts QueryStat.ts QueryStoreDefinitionNamespace.ts
 QueryStoreDefinitionRead.ts QueryStoreScope.ts QueryStoreStatementBinding.ts QueryStoreStatementExplanation.ts
 QueryVariantFamily.ts QueryWaitCoverage.ts QueryWaitFragmentEntry.ts
-QueryWaitFragmentReport.ts QueryWaitSemantics.ts
+QueryWaitFragmentReport.ts
 ReadPhaseAccounting.ts ReadWorkExplanation.ts
 ReadWorkMetrics.ts ReadWorkSummary.ts ReadableSecondaryRecoveryAnswer.ts ReadableSecondaryRecoveryReport.ts
 RecentClientPopulationCoverage.ts RecipeAdmission.ts RecipeCostReceipt.ts RecipeCostScope.ts RecipeDescriptor.ts
@@ -254,9 +254,9 @@ TimescaleReportedJobState.ts TransactionActivity.ts TransactionMetadataAnswer.ts
 TransactionMetadataContinuation.ts TransactionMetadataReport.ts TransactionMetadataWait.ts
 TuningAdvice.ts TuningExplanation.ts TuningFact.ts TuningObservation.ts
 TuningRecommendation.ts TuningReport.ts Verification.ts
-VerificationBasis.ts VerifiedFinding.ts VerifyStatus.ts WaitCaptureCoverage.ts WaitCaptureState.ts WaitClass.ts
+VerificationBasis.ts VerifiedFinding.ts VerifyStatus.ts WaitClass.ts
 WaitCounterEntry.ts WaitCounterIssue.ts WaitCounterObservation.ts WaitCounterReport.ts WaitCounterSnapshot.ts
-WaitDisposition.ts WaitMechanism.ts WaitSample.ts WaitStat.ts
+WaitMechanism.ts WaitSample.ts WaitStat.ts
 WarehouseAnalysisLimitations.ts WarehouseAwsProfile.ts WarehouseAzureProfile.ts WarehouseConnectionInfo.ts
 WarehouseConnectionRef.ts WarehouseConnectionSettings.ts WarehouseEndpoint.ts WarehouseIncidentView.ts
 WarehouseRecovery.ts WindowActivityPoint.ts WindowJobsPoint.ts
