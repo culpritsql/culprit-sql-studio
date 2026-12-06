@@ -1,6 +1,7 @@
 //! Pair exact native edges with both selected native session points; current SQL is not acquiring SQL.
 use super::*;
 use crate::native::locks::selected::{self, Edge, Family};
+use culprit_protocol::activity::{LockWait, bounded_context_for};
 
 pub(super) struct Roster {
     edges: Vec<Edge>,
@@ -96,7 +97,7 @@ pub(super) fn correlate(
             owners.push(owner);
         }
         let crate::LiveLockWait { session, mode, resource, object, index } = edge.pair.lock_wait();
-        let resource = culprit_core::LockWait { session, mode, resource, object, index, native: None };
+        let resource = LockWait { session, mode, resource, object, index, native: None };
         if !resources.contains(&resource) {
             resources.push(resource);
         }
@@ -108,17 +109,17 @@ pub(super) fn correlate(
         if !after.edges.iter().any(|next| edge.same_point(next)) {
             continue;
         }
-        let matches = |row: &&ActivityObservation| {
-            row.key.session.id == edge.pair.blocking.to_string()
-                && row.key.session.generation == edge.owner_thread.to_string()
+        let matches = |row: &&BlockingParticipant| {
+            row.point.key.session.id == edge.pair.blocking.to_string()
+                && row.point.key.session.generation == edge.owner_thread.to_string()
         };
         if let (Some(row), Some(_)) = (first.rows.iter().find(matches), end.rows.iter().find(matches)) {
             let mut row = row.clone();
-            row.statement = DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected };
-            if row.waiting_on_lock == Some(true) && status == BlockingClosureStatus::Observed {
+            row.point.statement = DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected };
+            if row.point.waiting_on_lock == Some(true) && status == BlockingClosureStatus::Observed {
                 status = BlockingClosureStatus::DepthLimit;
             }
-            if !observed.iter().any(|known: &ActivityObservation| known.key == row.key) {
+            if !observed.iter().any(|known: &BlockingParticipant| known.point.key == row.point.key) {
                 observed.push(row);
             }
         } else if status == BlockingClosureStatus::Observed {
@@ -129,29 +130,18 @@ pub(super) fn correlate(
     // native request point, while the independent final request guard keeps closure completeness honest.
     let mut waiter =
         first.rows.iter().find(|row| participants::same_request(row, focus)).cloned().unwrap_or(original.clone());
-    waiter.statement = original.statement;
-    let state = waiter.state.clone();
-    let wait = waiter.wait.get_or_insert_with(|| ActivityWait {
-        class: None,
-        native_type: Some(state),
-        elapsed_ms: None,
-        owners: vec![],
-        resources: None,
-        identified_resources: vec![],
-    });
-    wait.owners = owners;
-    wait.resources = Some(resources);
-    wait.identified_resources = identified;
-    if !wait.owners.is_empty() {
-        waiter.waiting_on_lock = Some(true);
+    waiter.point.statement = original.point.statement;
+    if !owners.is_empty() {
+        waiter.point.waiting_on_lock = Some(true);
     }
+    waiter.lock = Some(BlockingLocks { owners, resources, identified });
     let mut rows = vec![waiter];
     rows.extend(observed);
-    let selection = ActivityEvidence::bounded_context_for(&rows, &BTreeSet::from([focus.original.key.clone()]), cap)?;
+    let selection = bounded_context_for(&rows, &BTreeSet::from([focus.original.key.clone()]), cap)?;
     if selection.closure.status.is_limited() {
         status = selection.closure.status;
     }
-    rows.retain(|row| selection.keys.contains(&row.key));
+    rows.retain(|row| selection.keys.contains(&row.point.key));
     first.rows = rows;
     Ok((first, status))
 }

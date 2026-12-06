@@ -280,6 +280,8 @@ fn export_protocol_declarations() {
     activity::ActivitySessionContext::<()>::export(&config).unwrap();
     RetainedActualPlanRequest::export(&config).unwrap();
     activity::SessionProgressContext::export(&config).unwrap();
+    activity::BlockingClosureDescription::export(&config).unwrap();
+    activity::BlockingClosureStatus::export(&config).unwrap();
     ReadConnectionAttempt::export(&config).unwrap();
     ReadConnectionOutcome::export(&config).unwrap();
     ReadConnectionPhase::export(&config).unwrap();

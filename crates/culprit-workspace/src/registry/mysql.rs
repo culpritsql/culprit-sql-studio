@@ -173,7 +173,6 @@ fn bind_source(source: MysqlSource) -> Result<Box<dyn culprit_core::telemetry::T
         MysqlSource::Paged { request, reader } => {
             Ok(Box::new(SnapshotSource::new(BoundPagedReader::new(reader, MysqlPageBinding), &request)?))
         }
-        MysqlSource::Framed(source) => Ok(source),
     }
 }
 
