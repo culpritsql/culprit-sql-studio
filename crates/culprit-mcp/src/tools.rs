@@ -88,7 +88,7 @@ pub struct ConnectionArgs {
 pub struct DashboardArgs {
     /// A connection name from list_connections.
     pub connection: String,
-    /// Read the latest scan with this window (SQL Server Query Store days). Default: the latest scan of any window.
+    /// Read the latest scan with this history window in days. Omit it for the most recent scan of any window.
     pub window_days: Option<u32>,
     /// Read the latest scan with this window in days, hours or minutes: "6h", "90m", "2d", "1d12h". Instead of
     /// window_days.
@@ -115,7 +115,7 @@ pub struct WhatChangedArgs {
     pub workload_population: Option<String>,
     /// Compare everything since this moment (RFC 3339, e.g. a deploy time) with the same length of time before it.
     pub since: Option<String>,
-    /// The recent period as the last N hours (default 1; PostgreSQL and MySQL default to the time since the previous scan).
+    /// Recent period in hours. Native interval history defaults to one hour. Saved scan comparisons default to the time since the previous scan.
     pub recent_hours: Option<f64>,
     /// Runs a query needs in each period before its averages are compared (default 10).
     pub min_runs: Option<f64>,
@@ -175,7 +175,7 @@ pub struct ExportFindingArgs {
 pub struct ScanArgs {
     /// A connection name from list_connections.
     pub connection: String,
-    /// Days of history to read where the engine keeps it (SQL Server Query Store). 1 to 90, default 7.
+    /// Days of history to read when the engine retains intervals. Accepts 1 to 90 and defaults to 7.
     pub window_days: Option<u32>,
     /// The same window in days, hours or minutes: "6h", "90m", "2d", "1d12h" (up to 90 days). Instead of window_days.
     /// Query Store keeps history in intervals (often an hour), so the window starts at the interval its edge falls in.
@@ -315,7 +315,7 @@ pub struct QueryPlanArgs {
     pub connection: String,
     /// The query id from top_queries or a finding.
     pub query_id: String,
-    /// A specific stored plan from the query's `plans` list (SQL Server Query Store). Defaults to the plan that used the most time.
+    /// A stored plan from the query's `plans` list. Defaults to the plan that used the most time.
     pub plan_id: Option<String>,
 }
 
@@ -354,7 +354,7 @@ pub struct ExplainArgs {
     pub connection: String,
     /// One SQL statement.
     pub sql: String,
-    /// Optional `CREATE INDEX ...` statements to test as virtual indexes in planner memory without building them (PostgreSQL `hypopg`).
+    /// Optional `CREATE INDEX ...` statements to test in planner memory when the connection supports hypothetical indexes.
     pub with_indexes: Option<Vec<String>>,
 }
 
@@ -547,7 +547,7 @@ fn native_definitions() -> Vec<Tool> {
             "Query plan",
             format!(
                 "A query's execution plan as an indented operator tree with each operator's share of the cost, row \
-                 estimates, predicates and warnings. Uses the plan the engine stored (SQL Server Query Store) or an \
+                 estimates, predicates and warnings. Uses the plan the engine stored or an \
                  estimated plan; never executes the query.{DATA_NOTE}"
             ),
         ),
@@ -562,21 +562,17 @@ fn native_definitions() -> Vec<Tool> {
             ToolId::LastActualPlan,
             "Last actual plan",
             format!(
-                "The actual plan of a query's most recent run as SQL Server kept it (2019+ with \
-                 LAST_QUERY_PLAN_STATS): actual rows per operator next to the estimates, so you can see which estimate \
-                 was wrong. Reads the plan cache; never runs the query. PostgreSQL and MySQL don't keep these and say so.\
-                 {DATA_NOTE}"
+                "Read the cached actual plan of a query's most recent run. Compare actual rows per operator with \
+                 the estimates. The query stays unexecuted. If the connection does not retain actual plans, the tool reports that limitation.{DATA_NOTE}"
             ),
         ),
         tool(
             ToolId::WhatChanged,
             "What changed",
             format!(
-                "What changed between two periods: queries that got slower, new ones, ones that got faster or stopped, \
-                 each with runs and time per run before and after and the plan change behind it. SQL Server answers \
-                 from Query Store's intervals; PostgreSQL and MySQL from Culprit's saved scans (at least 3). A query with \
-                 no data in one period is `not-comparable`, never treated as zero. Pass `since` (a deploy, a plan \
-                 change) to compare what ran after it with the same length of time before.{DATA_NOTE}"
+                "Compare runs and time per run across two periods, including new, slower or faster queries and \
+                 plan changes. Uses retained native intervals where available, or at least three saved scans. \
+                 A missing period is `not-comparable`. Pass `since` to compare equal periods around a deployment.{DATA_NOTE}"
             ),
         ),
         tool(
@@ -597,7 +593,7 @@ fn native_definitions() -> Vec<Tool> {
                 "What the cloud measured for the connection's server, read-only through the person's own `aws` or `az` \
                  sign-in: CPU, CPU credits, IOPS against the provisioned limit, storage burst balance, disk latency, \
                  DB load (Amazon RDS, CloudWatch); CPU, data IO, log write and worker percentages of the tier's limit \
-                 (Azure SQL Database, Azure Database for PostgreSQL/MySQL, Azure Monitor). Returns each metric's \
+                 (managed databases in Azure Monitor). Returns each metric's \
                  average, worst value and limit, and the episodes where the cloud held the server back. Use it when \
                  queries got slower with the same plan.{DATA_NOTE}"
             ),
@@ -618,9 +614,8 @@ fn native_definitions() -> Vec<Tool> {
             ToolId::Explain,
             "Explain",
             format!(
-                "Estimated execution plan for one SQL statement you provide. The database plans it without running \
-                 it. Use it to check whether a rewrite or a new index changes the plan (pass `with_indexes` on \
-                 PostgreSQL with `hypopg` to test virtual `CREATE INDEX` statements in planner memory).{DATA_NOTE}"
+                "Get the estimated execution plan for one SQL statement without running it. Compare rewrites \
+                 or pass `with_indexes` to test virtual indexes when the connection supports them.{DATA_NOTE}"
             ),
         ),
         tool(
@@ -641,9 +636,9 @@ fn native_definitions() -> Vec<Tool> {
             ToolId::Deadlocks,
             "Deadlocks",
             format!(
-                "Recent deadlocks, explained: the pattern (key lookup, opposite access order, read-then-update, lock \
-                 escalation, parallelism), both statements, which one was rolled back, and the fixes. SQL Server reads \
-                 system_health, MySQL the latest InnoDB report, PostgreSQL only counts them.{DATA_NOTE}"
+                "Show available deadlock evidence from this connection. A captured graph identifies both statements, \
+                 the victim and the lock cycle. A last-event report covers only the most recent event. \
+                 A counter alone supplies no graph or statement.{DATA_NOTE}"
             ),
         ),
         tool(
@@ -664,10 +659,9 @@ fn native_definitions() -> Vec<Tool> {
             ToolId::QueryProgress,
             "Query progress",
             format!(
-                "How far along a running statement is, for a session id from `live`: elapsed time, CPU, the busiest \
-                 operator and rows per operator against the estimates (SQL Server), or the plan, elapsed time and \
-                 command progress (PostgreSQL CREATE INDEX/VACUUM/COPY…, MySQL stages). Call it again to watch it move.\
-                 {DATA_NOTE}"
+                "Show progress for a session id from `live`. Depending on the native source, the response includes \
+                 elapsed time, CPU, actual and estimated operator rows, command progress, or execution stages. \
+                 Call it again to see what changed.{DATA_NOTE}"
             ),
         ),
         tool(

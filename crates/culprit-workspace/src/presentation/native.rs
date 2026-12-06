@@ -587,6 +587,15 @@ fn cached_plan_observations(entry: &CachedPlanEntry) -> String {
     if titles.is_empty() { t!("evidence.cli.cached_plan_unremarkable") } else { format::list(&titles) }
 }
 
+/// Render the report's qualifications and the events placed on the artifact's own timeline.
+pub fn log_lines(analysis: &culprit_core::NativeLogAnalysis) -> impl Iterator<Item = String> + '_ {
+    let report = &analysis.report;
+    let mut text = retained(report);
+    append_remaining_limitations(&mut text, &report.limitations);
+    let events = analysis.native_events.iter().flat_map(|events| &events.timeline);
+    std::iter::once(text).chain(events.map(|event| format!("{}: {}", event.when(), event.title.text())))
+}
+
 pub fn retained(report: &RetainedFailureReport) -> String {
     let mut text = render(
         Summary {
