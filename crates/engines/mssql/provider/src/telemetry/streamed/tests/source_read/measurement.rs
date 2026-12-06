@@ -52,8 +52,8 @@ impl NativeStreamRead for RecordedStream {
         self.native.next_batch().await
     }
 }
-type MeasurementSource = StreamedSnapshot<QueryCompilation, RecordedStream>;
-struct OwnedSource<R: NativeStreamRead>(Mutex<Option<StreamedSnapshot<QueryCompilation, R>>>);
+type MeasurementSource = BoundLogical<RecordedStream>;
+struct OwnedSource<R: NativeStreamRead>(Mutex<Option<BoundLogical<R>>>);
 #[async_trait::async_trait]
 impl<R: NativeStreamRead + 'static> SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for OwnedSource<R> {
     fn capture_admission(
@@ -98,7 +98,7 @@ fn measured(before: Rec, after: Rec, shutdown: SourceShutdown) -> MeasurementSou
 }
 fn measurement(native: StreamingRead, request: &CollectionRequest) -> MeasurementSource {
     let io = RecordedStream { native, work: SessionWork::default() };
-    StreamedSnapshot::with_purpose(
+    logical_source_with_purpose(
         io,
         request,
         "fixture.invalid".into(),
@@ -159,7 +159,7 @@ async fn capture_measurement(source: MeasurementSource) -> CollectionManifest {
     capture_source(source, measurement_request()).await
 }
 async fn capture_source<R: NativeStreamRead + 'static>(
-    source: StreamedSnapshot<QueryCompilation, R>,
+    source: BoundLogical<R>,
     request: CollectionRequest,
 ) -> CollectionManifest {
     let factory = OwnedSource(Mutex::new(Some(source)));
@@ -394,7 +394,7 @@ async fn unsupported_native_profile_and_stricter_query_budget_dispatch_no_body_o
     let mut boxed = measurement(io, &measurement_request());
     assert_eq!(boxed.describe().await.unwrap_err().code, culprit_core::ErrorCode::Unsupported);
     assert_eq!(boxed.query_count(), 1);
-    assert_eq!(boxed.inner.reader().io.native.starts, 0);
+    assert_eq!(boxed.reader().native().io.native.starts, 0);
     assert_eq!(boxed.close().await, SourceShutdown::Quiescent);
 
     let mut io = native(measured_authority(FIRST, 10), measured_authority(LAST, 17), SourceShutdown::Quiescent);
@@ -406,17 +406,14 @@ async fn unsupported_native_profile_and_stricter_query_budget_dispatch_no_body_o
     bounded.read_page(TelemetryStream::OperationalSamples, None).await.unwrap();
     assert_eq!(CollectionStop::from_error(&bounded.finish().await.unwrap_err()), CollectionStop::QueryLimit);
     assert_eq!(bounded.query_count(), 7);
-    assert_eq!(bounded.inner.reader().io.native.starts, 1);
+    assert_eq!(bounded.reader().native().io.native.starts, 1);
     assert_eq!(bounded.close().await, SourceShutdown::Quiescent);
 }
 
 fn independently_observed_source(
     after: Rec,
     budget: CollectionBudget,
-) -> StreamedSnapshot<
-    QueryCompilation,
-    crate::read::qualification::QualificationRead<crate::read::qualification::ScriptedSession>,
-> {
+) -> BoundLogical<crate::read::qualification::QualificationRead<crate::read::qualification::ScriptedSession>> {
     let native = crate::read::qualification::scripted_reader(
         vec![
             Ok(vec![Rec::of(&[("edition", Val::Int(5))])]),
@@ -432,7 +429,7 @@ fn independently_observed_source(
     );
     let mut request = measurement_request();
     request.budget = budget;
-    StreamedSnapshot::with_purpose(
+    logical_source_with_purpose(
         native,
         &request,
         "fixture.invalid".into(),

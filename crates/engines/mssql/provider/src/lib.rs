@@ -61,8 +61,10 @@ mod memory_failures;
 mod missing_indexes;
 mod native_counter_fields;
 mod native_failures;
+pub use culprit_mssql_knowledge::source_read::logical::{LogicalFocus, LogicalRead};
 pub use native_failures::ExtendedEventsCapture;
-pub use telemetry::{ChangeCapture, ReplicationCapture};
+pub use read::qualification::AdmitQualificationPhase;
+pub use telemetry::{ChangeCapture, LogicalCapture, ReplicationCapture};
 mod numa_nodes;
 mod oom_events;
 mod open_transactions;
@@ -189,12 +191,37 @@ impl MssqlProvider {
         })
     }
 
-    /// Explicit cost measurement reuses the same native snapshot reader with its recorded execution context.
-    pub fn qualification_source(
+    pub fn open_logical(
         &self,
-        request: &culprit_core::telemetry::CollectionRequest,
-    ) -> Result<Box<dyn culprit_core::telemetry::TelemetrySource>> {
-        telemetry::qualification_source(self.pool.clone(), request, self.endpoint_host.clone(), self.endpoint_port)
+        read: LogicalRead,
+        budget: &culprit_protocol::CollectionBudget,
+        focus: Option<LogicalFocus>,
+        guard: Option<culprit_read::NativeProfileGuard>,
+    ) -> Result<LogicalCapture> {
+        telemetry::open_logical(
+            self.pool.clone(),
+            read,
+            budget,
+            focus,
+            guard,
+            self.endpoint_host.clone(),
+            self.endpoint_port,
+        )
+    }
+    pub fn measure_compilation(
+        &self,
+        budget: &culprit_protocol::CollectionBudget,
+        focus: Option<LogicalFocus>,
+        admit: AdmitQualificationPhase,
+    ) -> Result<LogicalCapture> {
+        telemetry::measure_compilation(
+            self.pool.clone(),
+            budget,
+            focus,
+            self.endpoint_host.clone(),
+            self.endpoint_port,
+            admit,
+        )
     }
 
     async fn user_session(&self) -> Result<MsClient> {

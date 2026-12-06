@@ -1,6 +1,7 @@
 //! Bind the SQL Server driver's settled results at native provider registration.
 mod cache;
 mod catalog;
+mod logical;
 pub(crate) mod recipes;
 use culprit_core::facts::mssql::bind_reader_work as bind_source_metrics;
 use culprit_core::{
@@ -534,6 +535,7 @@ impl TelemetryProvider for MssqlBinding {
                 let reader = self.0.open_query_history(selection)?;
                 Ok(Box::new(culprit_core::facts::mssql::QueryStoreSource::new(reader, bind_source_metrics)))
             }
+            MssqlCollectionPlan::Logical(read, request) => self.logical_source(read, &request, None),
             MssqlCollectionPlan::Cache(read, request) => self.cache_source(read, &request, None),
             MssqlCollectionPlan::Catalog(read, request) => self.catalog_source(read, &request),
             MssqlCollectionPlan::Frozen(MssqlFrozenKind::Settings, request) => self.settings_source(&request, None),
@@ -667,6 +669,20 @@ impl TelemetryProvider for MssqlBinding {
     ) -> Result<Box<dyn culprit_core::telemetry::TelemetrySource>> {
         profile.builtin_policy().ok_or_else(|| culprit_protocol::CollectionStop::SourceChanged.error())?;
         match profile.selector() {
+            RecipeSelector::Collection(TelemetryCollection::Snapshot(
+                culprit_core::telemetry::SnapshotDataset::Mssql(
+                    culprit_core::telemetry::MssqlDataset::QueryCompilation,
+                ),
+            )) => self.logical_source(culprit_mssql_provider::LogicalRead::QueryCompilation, request, Some(profile)),
+            RecipeSelector::Collection(TelemetryCollection::Snapshot(
+                culprit_core::telemetry::SnapshotDataset::Mssql(
+                    culprit_core::telemetry::MssqlDataset::HyperscaleLogComponents,
+                ),
+            )) => self.logical_source(
+                culprit_mssql_provider::LogicalRead::HyperscaleLogComponents,
+                request,
+                Some(profile),
+            ),
             RecipeSelector::Collection(TelemetryCollection::Snapshot(
                 culprit_core::telemetry::SnapshotDataset::Settings,
             )) => self.settings_source(request, Some(profile)),

@@ -237,7 +237,9 @@ fn mssql_registration() -> Result<ProviderRegistration> {
     )?;
     #[cfg(feature = "collector")]
     let registration = registration.with_native_qualification_issuer(
-        Arc::new(|spec, request| culprit_mssql_provider::MssqlProvider::new(spec)?.qualification_source(request)),
+        Arc::new(|spec, request| {
+            mssql::MssqlBinding(culprit_mssql_provider::MssqlProvider::new(spec)?).qualification_source(request)
+        }),
         Arc::new(|evidence| {
             culprit_mssql_provider::assess_recipe_qualification(evidence.manifest, evidence.captured.source())
         }),
