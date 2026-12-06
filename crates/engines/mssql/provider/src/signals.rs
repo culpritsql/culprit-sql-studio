@@ -2,12 +2,11 @@
 //! storage latency per file, logins, availability replicas; lock and latch waits per index; constraints SQL Server
 //! doesn't trust. Reads use owned native sessions; a source failure becomes a note.
 
-use culprit_core::coverage::CoverageExt as _;
 use std::collections::HashMap;
 
 use culprit_core::telemetry::NativeQueryIdentity;
 use culprit_core::{
-    Coverage, Pressure, QueryStat, QueryStoreScope, Signal, SignalScope, SignalUnit, SnapshotDraft as Snapshot,
+    Coverage, IndexStat, Pressure, QueryStat, QueryStoreScope, Setting, Signal, SignalScope, SignalUnit, TableStat,
     WorkloadKind,
 };
 
@@ -31,40 +30,53 @@ pub(crate) struct QueryParticipant<'a> {
     pub runtime_scope: QueryStoreScope,
 }
 
-/// Collect every signal into `snapshot`, each source read through `sources::read`: these add detail and lock nothing,
-/// so a failure is a note.
+pub(crate) struct SignalInputs<'a> {
+    pub tables: &'a mut [TableStat],
+    pub indexes: &'a mut [IndexStat],
+    pub settings: &'a mut Vec<Setting>,
+    pub pressure: &'a mut Option<Pressure>,
+}
+
+pub(crate) struct SignalReads {
+    pub compilation: Option<culprit_core::telemetry::CompilationSnapshot>,
+    pub coverage: [Coverage; 3],
+}
+
 pub(crate) async fn collect(
     client: &mut impl NativeRead,
     provider: &crate::MssqlProvider,
     probe: &Probe,
     participants: &mut [QueryParticipant<'_>],
     compilation: CompilationRead,
-    snapshot: &mut Snapshot,
-) {
+    inputs: SignalInputs<'_>,
+) -> SignalReads {
+    let SignalInputs { tables, indexes, settings, pressure } = inputs;
     let pool = provider.pool.clone();
     let mut coverage = Coverage::default();
-    culprit_core::facts::mssql::set_query_compilation(snapshot, None);
-    if participants.iter().any(|participant| participant.kind == Some(WorkloadKind::QueryStore)) {
-        compilation.apply(snapshot, &mut coverage);
+    let compilation = if participants.iter().any(|participant| participant.kind == Some(WorkloadKind::QueryStore)) {
+        let captured = compilation.attach(pressure, &mut coverage);
         for participant in
             participants.iter_mut().filter(|participant| participant.kind == Some(WorkloadKind::QueryStore))
         {
             culprit_core::signals::fill_row_bytes(std::slice::from_mut(participant.query));
         }
-    }
-    if probe.can_read_dmvs() {
-        let outcome =
-            crate::index_operations::collect(pool.clone(), probe, &mut snapshot.tables, &mut snapshot.indexes).await;
-        outcome.append_to(snapshot);
-    }
-    attach_table_metadata(client, snapshot, &mut coverage).await;
-    let pressure = snapshot.pressure.get_or_insert_with(Pressure::default);
+        captured
+    } else {
+        None
+    };
+    let index_coverage = if probe.can_read_dmvs() {
+        crate::index_operations::collect(pool.clone(), probe, tables, indexes).await
+    } else {
+        Coverage::default()
+    };
+    attach_table_metadata(client, tables, &mut coverage).await;
+    let counters = pressure.get_or_insert_with(Pressure::default);
     if probe.can_read_dmvs() {
         // These native hash selectors collect shared cache candidates once. They do not assign grants or requests
         // to a Query Store population, even when that population contains the same statement hash.
         let hashes = participant_hashes(participants);
         if let Some(grants) = crate::grants::collect_application(provider, probe, &mut coverage, &hashes).await {
-            pressure.native.grants.push(grants);
+            counters.native.grants.push(grants);
         }
         let azure = probe.is_azure_sql_database();
         let files = files(pool.clone(), azure).await.map_err(|error| {
@@ -75,12 +87,11 @@ pub(crate) async fn collect(
             }
         });
         if let Some(files) = coverage.read_rows(&sources::FILE_LATENCY, files) {
-            pressure.files = files;
+            counters.files = files;
         }
     }
-    let replication = crate::replication::collect(pool, probe, &mut snapshot.settings, &mut snapshot.pressure).await;
-    replication.append_to(snapshot);
-    coverage.append_to(snapshot);
+    let replication = crate::replication::collect(pool, probe, settings, pressure).await;
+    SignalReads { compilation, coverage: [index_coverage, replication, coverage] }
 }
 
 fn participant_hashes(participants: &[QueryParticipant<'_>]) -> Vec<String> {
@@ -138,10 +149,14 @@ pub(crate) struct CompilationRead {
 }
 
 impl CompilationRead {
-    pub(crate) fn apply(self, snapshot: &mut Snapshot, coverage: &mut Coverage) {
-        culprit_core::facts::mssql::set_query_compilation(snapshot, self.snapshot);
-        snapshot.pressure.get_or_insert_with(Pressure::default).signals.extend(self.signals);
+    pub(crate) fn attach(
+        self,
+        pressure: &mut Option<Pressure>,
+        coverage: &mut Coverage,
+    ) -> Option<culprit_core::telemetry::CompilationSnapshot> {
+        pressure.get_or_insert_with(Pressure::default).signals.extend(self.signals);
         coverage.merge(self.coverage);
+        self.snapshot
     }
 
     pub(crate) fn failed(error: &culprit_core::Error) -> Self {
@@ -310,16 +325,12 @@ fn attach_compilations(
 /// Foreign keys and check constraints loaded or re-enabled WITH NOCHECK, or switched off. NOT FOR REPLICATION foreign
 /// keys are always untrusted and checking them can't change that, so they're left out.
 /// Active user triggers and partition range bounds per table (best-effort catalog reads).
-async fn attach_table_metadata(client: &mut impl NativeRead, snapshot: &mut Snapshot, coverage: &mut Coverage) {
-    if snapshot.tables.is_empty() {
+async fn attach_table_metadata(client: &mut impl NativeRead, tables: &mut [TableStat], coverage: &mut Coverage) {
+    if tables.is_empty() {
         return;
     }
-    let positions: HashMap<_, _> = snapshot
-        .tables
-        .iter()
-        .enumerate()
-        .map(|(index, table)| ((table.schema.clone(), table.name.clone()), index))
-        .collect();
+    let positions: HashMap<_, _> =
+        tables.iter().enumerate().map(|(index, table)| ((table.schema.clone(), table.name.clone()), index)).collect();
     let result = crate::triggers::application(client).await;
     if let Err(error) = &result {
         coverage.partial(&sources::TABLES, error.message_source());
@@ -333,11 +344,7 @@ async fn attach_table_metadata(client: &mut impl NativeRead, snapshot: &mut Snap
             continue;
         };
         if let Some(index) = positions.get(&(trigger.parent_schema, trigger.parent_name)) {
-            snapshot.tables[*index]
-                .storage
-                .get_or_insert_with(culprit_core::TableStorage::default)
-                .options
-                .push(option);
+            tables[*index].storage.get_or_insert_with(culprit_core::TableStorage::default).options.push(option);
         } else {
             incomplete = true;
         }
@@ -357,11 +364,7 @@ async fn attach_table_metadata(client: &mut impl NativeRead, snapshot: &mut Snap
         let Some(option) = boundary.application_bound() else { continue };
         let table = &boundary.definition;
         if let Some(index) = positions.get(&(table.schema.clone(), table.table_name.clone())) {
-            snapshot.tables[*index]
-                .storage
-                .get_or_insert_with(culprit_core::TableStorage::default)
-                .options
-                .push(option);
+            tables[*index].storage.get_or_insert_with(culprit_core::TableStorage::default).options.push(option);
         } else {
             incomplete = true;
         }
@@ -426,6 +429,7 @@ pub(crate) mod tests {
         resources::test_support::{FakeRead, replace},
         value::{Rec, Val},
     };
+    use culprit_core::SnapshotDraft as Snapshot;
 
     pub(super) fn query_without_costs() -> culprit_core::QueryStat {
         let snapshot: Snapshot = serde_json::from_str(include_str!("../../../../../fixtures/mssql-demo.json")).unwrap();
@@ -559,7 +563,7 @@ pub(crate) mod tests {
             let mut reader = FakeRead::new(replies);
             let mut coverage = Coverage::default();
             coverage.completed(&sources::TABLES, table_count);
-            attach_table_metadata(&mut reader, &mut snapshot, &mut coverage).await;
+            attach_table_metadata(&mut reader, &mut snapshot.tables, &mut coverage).await;
             assert_eq!(snapshot.tables.len(), table_count);
             assert_eq!(reader.calls.len(), failed_read);
             let outcomes = coverage.outcomes();
@@ -583,7 +587,7 @@ pub(crate) mod tests {
         let mut reader = FakeRead::new(vec![Ok(vec![crate::triggers::tests::row()]), Ok(vec![])]);
         let mut coverage = Coverage::default();
         coverage.completed(&sources::TABLES, 2);
-        attach_table_metadata(&mut reader, &mut snapshot, &mut coverage).await;
+        attach_table_metadata(&mut reader, &mut snapshot.tables, &mut coverage).await;
         assert!(snapshot.tables[0].storage.is_none());
         assert_eq!(snapshot.tables[1].storage.as_ref().unwrap().triggers(), [("tenant:audit", "IU")]);
         assert_eq!(reader.calls.len(), 2);

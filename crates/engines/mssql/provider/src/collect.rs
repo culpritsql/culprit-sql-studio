@@ -675,7 +675,24 @@ async fn acquire(
     let mut client = ReadSession::application(provider.pool.clone());
     let compilation = workloads.take_compilation();
     let mut participants = workloads.participants();
-    signals::collect(&mut client, provider, &probe, &mut participants, compilation, &mut snapshot).await;
+    let signals = signals::collect(
+        &mut client,
+        provider,
+        &probe,
+        &mut participants,
+        compilation,
+        signals::SignalInputs {
+            tables: &mut snapshot.tables,
+            indexes: &mut snapshot.indexes,
+            settings: &mut snapshot.settings,
+            pressure: &mut snapshot.pressure,
+        },
+    )
+    .await;
+    culprit_core::facts::mssql::set_query_compilation(&mut snapshot, signals.compilation);
+    for coverage in signals.coverage {
+        coverage.append_to(&mut snapshot);
+    }
     drop(participants);
     collect_posture(&mut client, &probe, &mut snapshot).await;
     if client.close().await == culprit_core::telemetry::SourceShutdown::Unconfirmed {
