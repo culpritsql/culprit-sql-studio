@@ -7,6 +7,8 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::{Rec, Val},
 };
+use culprit_mssql_knowledge::request_work::page_waits::{PageIndexOperations, PageTargetScope, PageWaitTargetKind};
+use culprit_protocol::{CollectionBudget, SourceShutdown};
 
 const AT: &str = "2020-01-01T06:00:00Z";
 

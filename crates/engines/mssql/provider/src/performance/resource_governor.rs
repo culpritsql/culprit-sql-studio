@@ -5,7 +5,13 @@ use crate::{
     read::{optional_counter, optional_text},
     value::Rec,
 };
-use culprit_core::telemetry::*;
+use culprit_model::{NativeIdentity, ObservationBounds, native_counters::NativeCounterSet, time::canonical_time};
+use culprit_mssql_knowledge::resources::performance::{
+    MSSQL_RESOURCE_GOVERNOR_COUNTER_KIND, MSSQL_RESOURCE_GOVERNOR_COUNTER_PROFILE,
+    MSSQL_RESOURCE_GOVERNOR_REQUEST_PROPERTY, MssqlResourceGovernorCounterKind, MssqlResourceGovernorCounterSet,
+    PERFORMANCE_COUNTER_CLOCK_PROPERTY, PERFORMANCE_COUNTER_PROFILE_PROPERTY, PERFORMANCE_COUNTER_ROWS_PROPERTY,
+    PerformanceCounterFamily, PerformanceCounterProfile,
+};
 use std::collections::BTreeMap;
 
 pub(crate) async fn read<R: NativeRead>(

@@ -1,20 +1,12 @@
 //! Exact same-read cache inputs stay separate from pressure grades and selected-database measurements.
 use super::*;
 use crate::value::Rec;
-use culprit_core::telemetry::{
-    CounterRatioGap, CounterRatioKind, CounterRatioSupport, NativeCounterRatio, NativeCounterSet, NativeIdentity,
-    ObservationBounds,
+use culprit_model::{
+    NativeIdentity, ObservationBounds,
+    native_counters::{CounterRatioGap, CounterRatioKind, CounterRatioSupport, NativeCounterRatio, NativeCounterSet},
 };
 use culprit_mssql_knowledge::platform::NativeDeployment;
 use std::collections::BTreeMap;
-
-#[derive(Clone, Debug)]
-pub(crate) struct PerformanceRead {
-    pub(crate) sample: NativeCounterSet,
-    pub(crate) native_rows: usize,
-    pub(crate) resource_governor: Vec<NativeCounterSet>,
-    pub(crate) resource_governor_complete: bool,
-}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct ReadMetadata {
@@ -127,13 +119,19 @@ pub(super) fn captured(
         ratio_gaps,
         properties: {
             let mut properties = BTreeMap::from([
-                (culprit_core::telemetry::PERFORMANCE_COUNTER_PROFILE_PROPERTY.into(), population.selection().into()),
-                (culprit_core::telemetry::PERFORMANCE_COUNTER_ROWS_PROPERTY.into(), rows.len().to_string()),
+                (
+                    culprit_mssql_knowledge::resources::performance::PERFORMANCE_COUNTER_PROFILE_PROPERTY.into(),
+                    population.selection().into(),
+                ),
+                (
+                    culprit_mssql_knowledge::resources::performance::PERFORMANCE_COUNTER_ROWS_PROPERTY.into(),
+                    rows.len().to_string(),
+                ),
             ]);
             if let Some(at) = &metadata.at {
                 properties.insert(
-                    culprit_core::telemetry::PERFORMANCE_COUNTER_CLOCK_PROPERTY.into(),
-                    culprit_core::telemetry::canonical_time(at)?,
+                    culprit_mssql_knowledge::resources::performance::PERFORMANCE_COUNTER_CLOCK_PROPERTY.into(),
+                    culprit_model::time::canonical_time(at)?,
                 );
             }
             properties

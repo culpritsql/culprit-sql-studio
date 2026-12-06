@@ -1,28 +1,26 @@
 //! Reuse the original native owner, request decoder and SQL guard before reading independent gateway context.
-use super::participants::{Check, RequestState};
-use super::*;
-
-pub(crate) struct CompilerAdmissionCapture {
-    pub owner: crate::local_source::Context,
-    pub context: NativeReadContext,
-    pub observations: Vec<culprit_core::Observation>,
-    pub result: ActivityCompilationAdmissionFocusResult,
-    pub gateway_failure: Option<Error>,
-}
+use super::{
+    ActivityReader, RequestLocator, database_context, invalid_data,
+    participants::{Check, RequestState},
+};
+use crate::read::{NativeRead, Parameter, stops_remaining_reads};
+use culprit_model::{Error, ErrorCode, Result, SharedResourceIdentity, identity::FocusedRequestMembership};
+use culprit_mssql_knowledge::request_work::compiler::{
+    CompilerLookup, CompilerRead, CompilerWaiterObservation, Gateway, MAX_FOCUSED_COMPILER_GATEWAYS,
+};
+use culprit_protocol::{CollectionStop, CollectionTarget, SourcePartition, activity::ActivityWaitClass};
+use std::collections::BTreeSet;
 
 impl<R: NativeRead> ActivityReader<R> {
     pub(crate) async fn capture_focused_compiler_admission(
         &mut self,
-        focus: &ActivityRequestFocus,
-        shared: Option<(&SharedResourceIdentity, &SourcePartition)>,
-    ) -> Result<CompilerAdmissionCapture> {
-        if !focus.is_compilation_admission_focus()
-            || focus.source != culprit_core::source_id::SESSIONS
-            || RequestLocator::from_identity(&focus.statement_identity).is_none()
-        {
+        lookup: &CompilerLookup,
+    ) -> Result<(crate::local_source::Context, CompilerRead)> {
+        let origin = lookup.origin.as_origin();
+        if RequestLocator::from_identity(origin.statement_identity).is_none() {
             return Err(invalid_data());
         }
-        if focus.database_writable.is_none() {
+        if origin.database_writable.is_none() {
             return Err(CollectionStop::SourceUnavailable.error());
         }
         let owner = database_context::initial(self).await?;
@@ -38,13 +36,14 @@ impl<R: NativeRead> ActivityReader<R> {
                 culprit_model::t!("provider.mssql.compiler_gateways.unavailable_version"),
             ));
         }
-        super::participants::matches_owner(focus.request_origin(), &focus.epoch, &owner)?;
+        super::participants::matches_owner(origin, &lookup.epoch, &owner)?;
+        let shared = lookup.shared.as_ref().map(|(resource, partition)| (resource, partition));
         let target = shared_target(&owner, shared)?;
-        let mut observations = Vec::new();
+        let mut waiter = None;
         let membership;
         {
-            let session = native_id(&focus.original.key.session.id)?;
-            let request = native_id(&focus.original.key.request.as_ref().ok_or_else(invalid_data)?.id)?;
+            let session = native_id(&origin.actor.session.id)?;
+            let request = native_id(&origin.actor.request.as_ref().ok_or_else(invalid_data)?.id)?;
             let mut frame = self
                 .read_frame(
                     &super::page_targets::focused_observation(
@@ -58,7 +57,9 @@ impl<R: NativeRead> ActivityReader<R> {
                 return Err(CollectionStop::SourceChanged.error());
             }
             let current = frame.records.first().map(|record| Check::from_record(record, &frame.context.at));
-            membership = match current.as_ref().map(|check| check.observation_state(&focus.original)) {
+            membership = match current.as_ref().map(|check| {
+                check.verified_state(origin.actor, Some(origin.statement_identity), lookup.query_hash.as_deref())
+            }) {
                 Some(RequestState::SameStatement)
                     if frame.records[0]
                         .facts
@@ -66,40 +67,34 @@ impl<R: NativeRead> ActivityReader<R> {
                         .as_ref()
                         .is_some_and(|wait| wait.class == Some(ActivityWaitClass::CompilationAdmission)) =>
                 {
-                    CompilationAdmissionMembership::Observed
+                    FocusedRequestMembership::Observed
                 }
-                Some(RequestState::Unverified | RequestState::Changed) => CompilationAdmissionMembership::Unverified,
-                _ => CompilationAdmissionMembership::NotObserved,
+                Some(RequestState::Unverified | RequestState::Changed) => FocusedRequestMembership::Unavailable,
+                _ => FocusedRequestMembership::NotObserved,
             };
-            if membership == CompilationAdmissionMembership::Observed {
+            if membership == FocusedRequestMembership::Observed {
                 self.enrich(
                     &mut frame,
-                    &BTreeSet::from([focus.original.key.clone()]),
+                    &BTreeSet::from([origin.actor.clone()]),
                     false,
                     self.options.budget.max_sql_bytes,
                 )
                 .await?;
                 let at = frame.context.at.clone();
                 let record = frame.records.into_iter().next().ok_or_else(invalid_data)?;
-                let waiter = CompilerWaiterObservation { observed_at: at, request: record.into_redacted_observation() };
-                observations.push(culprit_core::Observation::sample(
-                    crate::sources::COMPILATION_GATEWAYS.name,
-                    waiter.key()?,
-                    culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                        culprit_core::facts::MssqlFact::CompilerWaiter(Box::new(waiter)),
-                    )),
-                ));
+                let observed = CompilerWaiterObservation { observed_at: at, request: record.into_redacted_point() };
+                observed.key()?;
+                waiter = Some(observed);
             }
         }
         let mut gateway_failure = None;
-        if membership == CompilationAdmissionMembership::Observed {
+        let mut gateways = Vec::new();
+        if membership == FocusedRequestMembership::Observed {
             let limit = (self.options.budget.max_snapshot_rows as usize)
-                .saturating_sub(observations.len())
+                .saturating_sub(usize::from(waiter.is_some()))
                 .min(MAX_FOCUSED_COMPILER_GATEWAYS);
             match crate::compiler_gateways::read(&mut self.io, limit).await {
-                Ok(gateways) => observations.extend(
-                    gateways.iter().map(crate::compiler_gateways::gateway_observation).collect::<Result<Vec<_>>>()?,
-                ),
+                Ok(rows) => gateways = rows.iter().map(Gateway::sample).collect::<Result<Vec<_>>>()?,
                 Err(error) if stops_remaining_reads(&error) => return Err(error),
                 Err(error) => gateway_failure = Some(error),
             }
@@ -108,30 +103,13 @@ impl<R: NativeRead> ActivityReader<R> {
         if !owner.same_source(&after) {
             return Err(CollectionStop::SourceChanged.error());
         }
-        super::participants::matches_owner(focus.request_origin(), &focus.epoch, &after)?;
+        super::participants::matches_owner(origin, &lookup.epoch, &after)?;
         let mut context = owner.completed(&after)?;
         context.target = target;
         if let Some((_, partition)) = shared {
             context.partition = partition.clone();
         }
-        let result = ActivityCompilationAdmissionFocusResult {
-            focus: focus.clone(),
-            observed_from: context.observed_from.clone(),
-            observed_until: context.observed_until.clone(),
-            source: FocusSourceState::Matched,
-            membership,
-            gateways: observations
-                .iter()
-                .filter_map(|row| match &row.body {
-                    culprit_core::ObservationBody::CounterSet(counters) => Some(counters.identity.clone()),
-                    _ => None,
-                })
-                .collect(),
-        };
-        if !result.matches_observations(&observations) {
-            return Err(invalid_data());
-        }
-        Ok(CompilerAdmissionCapture { owner, context, observations, result, gateway_failure })
+        Ok((owner, CompilerRead { context, membership, waiter, gateways, gateway_failure }))
     }
 
     pub(crate) async fn verify_compiler_admission(&mut self, owner: &crate::local_source::Context) -> Result<bool> {

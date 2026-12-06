@@ -5,9 +5,10 @@ use crate::{
 };
 
 use crate::read::{ReadBatch, ReadResult};
-use culprit_core::ErrorCode;
-use culprit_core::telemetry::SourceShutdown;
+use culprit_model::ErrorCode;
+use culprit_mssql_knowledge::catalog::MssqlCatalogAvailability;
 use culprit_mssql_knowledge::row::text;
+use culprit_protocol::SourceShutdown;
 use std::collections::VecDeque;
 pub(crate) struct StreamRead {
     pub buffered: BufferedRead,

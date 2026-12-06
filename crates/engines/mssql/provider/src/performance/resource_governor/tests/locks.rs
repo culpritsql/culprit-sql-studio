@@ -1,4 +1,5 @@
 use super::*;
+use culprit_model::native_counters::{CounterRatioIssue, CounterRatioKind, NativeCounterRatio};
 fn native(name: &str, code: i64, value: i64) -> Rec {
     replace(
         &base(),

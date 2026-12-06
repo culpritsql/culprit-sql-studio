@@ -17,6 +17,8 @@ mod columns;
 mod columnstore_rowgroups;
 mod compilation;
 mod compiler_admission;
+pub use compiler_admission::CompilerCapture;
+pub(crate) use compiler_admission::open as open_compiler;
 mod current_execution_profile;
 mod current_request_work;
 mod full_text_populations;
@@ -158,16 +160,6 @@ pub(crate) fn safety_source(
             let guard = SourceProfileGuard::new(request, profile)?;
             let io = Session::collection(pool, request.budget.clone())?.with_profile(guard.native_guard());
             let inner = worker_starvation::WorkerStarvationSource::with_io(io, request, host, port)?;
-            Ok(Box::new(GuardedTelemetrySource::new(inner, guard)))
-        }
-        RecipeSelector::Focused(FocusedRecipeKind::Mssql(MssqlFocusedRecipeKind::CompilationAdmission)) => {
-            if compiler_admission::focused_budget(&request.budget) != request.budget {
-                return Err(crate::read::invalid_data());
-            }
-            let guard = SourceProfileGuard::new(request, profile)?;
-            let options = ReadOptions { budget: request.budget.clone(), identity: IdentityDetail::Endpoint };
-            let reader = ActivityReader::open_profiled_collection(pool, options, host, port, guard.native_guard())?;
-            let inner = compiler_admission::CompilerAdmissionSource::from_reader(reader, request)?;
             Ok(Box::new(GuardedTelemetrySource::new(inner, guard)))
         }
         RecipeSelector::Focused(FocusedRecipeKind::Mssql(MssqlFocusedRecipeKind::RequestMemory))

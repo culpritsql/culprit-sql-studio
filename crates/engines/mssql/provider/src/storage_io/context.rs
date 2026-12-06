@@ -2,7 +2,7 @@
 //! stays unknown; neither a file name nor a missing Hyperscale property establishes conventional storage.
 use super::*;
 use crate::read::boolean;
-use culprit_core::{FileIoContext, IoAccounting};
+use culprit_model::resources::{FileIoContext, IoAccounting};
 use culprit_mssql_knowledge::platform::NativeDeployment;
 
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -116,8 +116,10 @@ async fn read_family(
         point::Family::PerformanceCounters => {
             let read = crate::performance::read_for_pool(reader, limit, owner).await?;
             let complete_scope = read.resource_governor_complete;
-            let values =
-                crate::performance::observations(read)?.into_iter().map(TelemetryRecord::Operational).collect();
+            let values = culprit_core::facts::mssql::bind_performance_counters(read)?
+                .into_iter()
+                .map(TelemetryRecord::Operational)
+                .collect();
             Ok(point::ReadOutcome::Observed(point::Records {
                 values,
                 complete_scope,

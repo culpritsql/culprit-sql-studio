@@ -1,11 +1,14 @@
-//! Focused compiler admission uses the shared frozen-source owner and the existing native request/gateway readers.
+//! Focused compiler admission retains one native reader through final authority verification.
 use crate::{
+    SourceReadMetrics,
     activity::{ActivityReader, IdentityDetail, ReadOptions},
     conn::Pool,
     read::{NativeRead, ReadSession, invalid_data},
 };
-use culprit_core::{Result, telemetry::*};
-use culprit_mssql_knowledge::dataset::MssqlDataset;
+use culprit_model::Result;
+use culprit_mssql_knowledge::request_work::compiler::{CompilerLookup, CompilerRead, MAX_FOCUSED_COMPILER_GATEWAYS};
+use culprit_protocol::{CollectionBudget, SourceShutdown};
+use culprit_read::{NativeFrozenCapture, NativeProfileGuard};
 use std::sync::Arc;
 
 pub(super) fn focused_budget(caller: &CollectionBudget) -> CollectionBudget {
@@ -23,119 +26,53 @@ pub(super) fn focused_budget(caller: &CollectionBudget) -> CollectionBudget {
     })
 }
 
-pub(super) struct CompilerAdmissionSource<R: NativeRead = ReadSession> {
-    inner: culprit_core::read_adapter::FrozenSource<CompilerObservationReader<R>>,
-}
-struct CompilerObservationReader<R: NativeRead> {
-    reader: ActivityReader<R>,
-    owner: Option<crate::local_source::Context>,
-}
-impl CompilerAdmissionSource {
-    pub fn new(pool: Arc<Pool>, request: &CollectionRequest, host: String, port: u16) -> Result<Self> {
-        let options = ReadOptions { budget: focused_budget(&request.budget), identity: IdentityDetail::Endpoint };
-        Self::from_reader(ActivityReader::open_collection(pool, options, host, port)?, request)
-    }
-}
-impl<R: NativeRead> CompilerAdmissionSource<R> {
-    pub(super) fn from_reader(reader: ActivityReader<R>, request: &CollectionRequest) -> Result<Self> {
-        request.validate()?;
-        if !matches!(
-            request.selection,
-            CollectionSelection::Snapshot {
-                dataset: SnapshotDataset::Mssql(MssqlDataset::CompilerAdmission),
-                source: None,
-                focus: Some(SnapshotSelectionFocus::Request(_)),
-                target: None,
-                ..
-            }
-        ) {
+pub type CompilerCapture = Box<dyn NativeFrozenCapture<Frame = CompilerRead, Work = SourceReadMetrics>>;
+
+pub(crate) fn open(
+    pool: Arc<Pool>,
+    lookup: CompilerLookup,
+    requested: &CollectionBudget,
+    host: String,
+    port: u16,
+    profile: Option<NativeProfileGuard>,
+) -> Result<CompilerCapture> {
+    let options = ReadOptions { budget: focused_budget(requested), identity: IdentityDetail::Endpoint };
+    let reader = if let Some(guard) = profile {
+        if options.budget != *requested {
             return Err(invalid_data());
         }
-        Ok(Self {
-            inner: culprit_core::read_adapter::FrozenSource::new(
-                CompilerObservationReader { reader, owner: None },
-                request,
-            )?,
-        })
-    }
+        ActivityReader::open_profiled_collection(pool, options, host, port, guard)?
+    } else {
+        ActivityReader::open_collection(pool, options, host, port)?
+    };
+    Ok(Box::new(CompilerReader { reader, lookup, owner: None }))
+}
+
+struct CompilerReader<R> {
+    reader: ActivityReader<R>,
+    lookup: CompilerLookup,
+    owner: Option<crate::local_source::Context>,
 }
 #[async_trait::async_trait]
-impl<R: NativeRead> culprit_core::read_adapter::ObservationReader for CompilerObservationReader<R> {
-    async fn observe(&mut self, request: &CollectionRequest) -> Result<culprit_core::read_adapter::FrozenObservation> {
-        let focus = request.focus().ok_or_else(invalid_data)?;
-        let shared = match &request.subject {
-            CollectionSubject::Database => None,
-            CollectionSubject::ConfiguredConnection { .. } => return Err(invalid_data()),
-            CollectionSubject::Shared { resource } => {
-                Some((resource, request.selection.shared_partition().ok_or_else(invalid_data)?))
-            }
-        };
-        let captured = self.reader.capture_focused_compiler_admission(focus, shared).await?;
-        let count = captured.observations.len() as u32;
-        let mut coverage = StateSourceCoverage::observed(
-            crate::sources::COMPILATION_GATEWAYS.name.into(),
-            count,
-            captured.result.membership == CompilationAdmissionMembership::Observed
-                && captured.gateway_failure.is_none(),
-        );
-        if let Some(error) = captured.gateway_failure {
-            coverage.error_code = Some(error.code);
-            coverage.stopped = Some(CollectionStop::from_error(&error));
-        }
-        let description = CollectionDescription {
-            target: captured.context.target.clone(),
-            partition: captured.context.partition.clone(),
-            source: crate::sources::COMPILATION_GATEWAYS.name.into(),
-            continuity: SourceContinuity::Unverified,
-            observation: SourceObservation::engine_snapshot(
-                StateSnapshotDescription {
-                    dataset: SnapshotDataset::Mssql(MssqlDataset::CompilerAdmission),
-                    observed_from: captured.context.observed_from,
-                    observed_until: captured.context.observed_until,
-                    records: count,
-                    sources: vec![coverage],
-                },
-                culprit_core::facts::MssqlFact::FocusedCompilationAdmissionScope { result: Box::new(captured.result) },
-            ),
-        };
-        self.owner = Some(captured.owner);
-        Ok(culprit_core::read_adapter::FrozenObservation {
-            description,
-            records: captured.observations.into_iter().map(TelemetryRecord::Operational).collect(),
-        })
+impl<R: NativeRead> NativeFrozenCapture for CompilerReader<R> {
+    type Frame = CompilerRead;
+    type Work = SourceReadMetrics;
+    async fn observe(&mut self) -> Result<CompilerRead> {
+        let (owner, read) = self.reader.capture_focused_compiler_admission(&self.lookup).await?;
+        self.owner = Some(owner);
+        Ok(read)
     }
-    async fn verify(&mut self, _: &CollectionDescription) -> Result<bool> {
+    async fn verify(&mut self) -> Result<bool> {
         self.reader.verify_compiler_admission(self.owner.as_ref().ok_or_else(invalid_data)?).await
     }
     fn query_count(&self) -> u32 {
         self.reader.query_count()
     }
-    fn read_metrics(&self) -> Option<ReadWorkMetrics> {
-        self.reader.read_metrics()
+    fn read_metrics(&self) -> Option<SourceReadMetrics> {
+        self.reader.source_metrics()
     }
     async fn close(&mut self) -> SourceShutdown {
         self.reader.close().await
-    }
-}
-#[async_trait::async_trait]
-impl<R: NativeRead> TelemetrySource for CompilerAdmissionSource<R> {
-    async fn describe(&mut self) -> Result<CollectionDescription> {
-        self.inner.describe().await
-    }
-    fn query_count(&self) -> u32 {
-        self.inner.query_count()
-    }
-    fn read_metrics(&self) -> Option<ReadWorkMetrics> {
-        self.inner.read_metrics()
-    }
-    async fn read_page(&mut self, stream: TelemetryStream, cursor: Option<&str>) -> Result<CollectionRead> {
-        self.inner.read_page(stream, cursor).await
-    }
-    async fn finish(&mut self) -> Result<SourceCompletion> {
-        self.inner.finish().await
-    }
-    async fn close(&mut self) -> SourceShutdown {
-        self.inner.close().await
     }
 }
 

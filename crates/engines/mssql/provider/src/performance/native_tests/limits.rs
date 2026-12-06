@@ -107,7 +107,8 @@ async fn bounded(
     );
     if let Ok(read) = &result {
         receipt["native_input_rows"] = json!(read.native_rows);
-        receipt["aggregate_observations"] = json!(observations(read.clone())?.len());
+        receipt["aggregate_observations"] =
+            json!(culprit_core::facts::mssql::bind_performance_counters(read.clone())?.len());
     }
     save_cost_receipt(directory, &format!("performance-{}", case.name()), &receipt)?;
     settlement.confirm_quiet()?;

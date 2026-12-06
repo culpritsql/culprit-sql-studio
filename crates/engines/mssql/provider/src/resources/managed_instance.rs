@@ -3,9 +3,13 @@ use crate::{
     instance,
     read::{NativeRead, NativeStreamRead, Parameter, ReadError, invalid_data},
 };
-use culprit_core::{Result, telemetry::*};
+use culprit_model::{Result, time::canonical_time};
+use culprit_mssql_knowledge::resources::managed_instance::{
+    MAX_MSSQL_MANAGED_INSTANCE_RESOURCE_ROWS, MssqlManagedInstanceResourceSample,
+};
 use culprit_mssql_knowledge::resources::managed_instance::{decode_frame_sample, layout, sql};
 use culprit_mssql_knowledge::resources::{InstancePointClock, instance_point_columns};
+use culprit_protocol::CollectionStop;
 pub(crate) use layout::Layout;
 
 pub(crate) async fn layout<R: NativeRead>(reader: &mut R, major: u32) -> Result<Layout> {

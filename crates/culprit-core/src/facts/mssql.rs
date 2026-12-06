@@ -19,6 +19,8 @@ pub use page_capture::{
 };
 mod task_capture;
 pub use task_capture::{bind_task_space_capture, bind_task_space_snapshot, task_space_request};
+mod compiler_capture;
+pub use compiler_capture::{bind_compiler_capture, compiler_lookup, compiler_request};
 mod grant_capture;
 pub use grant_capture::{bind_grant_capture, bind_grant_participants, grant_lookup, grant_request};
 mod query_store_definitions;
@@ -41,8 +43,8 @@ pub use investigations::PageWaitTargetCapture;
 mod populations;
 mod scan;
 pub use scan::{
-    bind_compiler_gateway, bind_execution_grant, bind_pressure, bind_statement_grants, bind_wait_counters,
-    database_resource_measurement,
+    bind_compiler_gateway, bind_execution_grant, bind_performance_counters, bind_pressure, bind_statement_grants,
+    bind_wait_counters, database_resource_measurement,
 };
 mod snapshot;
 mod storage;

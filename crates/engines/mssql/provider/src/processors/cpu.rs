@@ -4,7 +4,14 @@ use crate::{
     read::{integer, invalid_data, optional_counter, optional_text, text},
     value::Rec,
 };
-use culprit_core::{MeasurementScope, ResetMarker, Result, telemetry::*};
+use culprit_model::{
+    MeasurementScope, NativeIdentity, ResetMarker, Result,
+    native_counters::{CounterNature, CounterUnit, MeasurementValue, NativeCounterSample, NativeCounterSet},
+    time::canonical_time,
+};
+use culprit_mssql_knowledge::resources::processor::{
+    MSSQL_PROCESS_CPU_COUNTERS, MSSQL_PROCESS_CPU_KIND, MSSQL_PROCESS_CPU_OBJECT, MssqlProcessCpuPoint,
+};
 use culprit_mssql_knowledge::resources::{InstancePointClock, instance_point_columns};
 
 pub(super) fn columns() -> String {

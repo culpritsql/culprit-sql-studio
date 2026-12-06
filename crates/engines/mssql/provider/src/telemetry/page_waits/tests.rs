@@ -341,7 +341,7 @@ async fn scans_and_frozen_collection_export_the_same_exact_index_point_and_quali
     else {
         panic!()
     };
-    assert_eq!(*point, scan.observations[0]);
+    assert_eq!(*point, culprit_core::facts::mssql::bind_page_wait(scan.observations.into_iter().next().unwrap()));
     assert!(matches!(
         point.index_operations,
         Some(PageIndexOperations::Observed { relation: PageIndexOperationRelation::CheckedTarget, .. })

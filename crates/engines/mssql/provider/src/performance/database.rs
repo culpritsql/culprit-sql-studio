@@ -6,8 +6,12 @@ use crate::{
     sql_time::native_time,
     value::Rec,
 };
-use culprit_core::telemetry::*;
+use culprit_model::{ObservationBounds, native_counters::NativeCounterSet, time::canonical_time};
 use culprit_mssql_knowledge::resources::COUNTER_COLUMNS;
+use culprit_mssql_knowledge::resources::performance::{
+    DATABASE_PERFORMANCE_COUNTER_PROFILE, DATABASE_PERFORMANCE_NAME_PROPERTY, PERFORMANCE_COUNTER_CLOCK_PROPERTY,
+    PERFORMANCE_COUNTER_PROFILE_PROPERTY, PERFORMANCE_COUNTER_ROWS_PROPERTY, database_performance_name_is_admissible,
+};
 use std::collections::BTreeMap;
 
 fn query(limit: usize) -> Result<String> {
