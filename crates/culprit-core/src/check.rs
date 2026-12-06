@@ -1,51 +1,10 @@
 use crate::finding::{CheckInfo, Finding};
-use crate::{
-    EngineAccess, EngineId, Plan, Roster,
-    engines::{CheckSupport, PlanView},
-    model::SnapshotDraft as Snapshot,
-};
-use serde::{Deserialize, Serialize};
-use ts_rs::TS;
+use crate::{EngineAccess, EngineId, Roster, engines::CheckSupport, model::SnapshotDraft as Snapshot};
 
-/// Whether the inputs let a check assess its subject. Missing evidence is never a clean bill of health.
-#[derive(Clone, Debug)]
-pub enum CheckEvidence {
-    Available,
-    Unavailable(String),
-    Insufficient(String),
-    /// These statements were assessed, while other statements lack the required measurements.
-    Queries {
-        assessed: Vec<String>,
-        reason: Option<String>,
-    },
-    NotApplicable(String),
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub enum CheckStatus {
-    Findings,
-    Assessed,
-    Unavailable,
-    InsufficientEvidence,
-    NotApplicable,
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Debug)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub struct CheckAssessment {
-    pub check: String,
-    pub title: String,
-    pub status: CheckStatus,
-    pub reason: Option<String>,
-    // Statements with complete evidence when the check's overall coverage is incomplete.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    #[ts(as = "Option<Vec<String>>", optional)]
-    pub assessed_queries: Vec<String>,
-}
+// bridge(core-cut): removed by the Core re-export sweep
+pub use culprit_model::check_evidence::{CheckAssessment, CheckEvidence, CheckStatus};
+// bridge(core-cut): removed by the Core re-export sweep
+pub use culprit_model::engine_access::CheckPlans;
 
 /// The check catalog for the caller's admitted engines.
 #[derive(Clone, Copy)]
@@ -61,7 +20,7 @@ impl<'a> CheckEngines<'a> {
 
     pub fn plans(self) -> CheckPlans<'a> {
         let Self::Admitted(roster) = self;
-        CheckPlans(roster)
+        CheckPlans::new(roster)
     }
 
     pub fn where_supported(self, predicate: impl Fn(CheckSupport) -> bool) -> Vec<EngineId> {
@@ -73,22 +32,6 @@ impl<'a> CheckEngines<'a> {
         let Self::Admitted(roster) = self;
         info.engines.retain(|id| roster.resolve(id).is_ok());
         info
-    }
-}
-
-/// Bind a check's plan to the admitted plan policy without exposing the roster.
-#[derive(Clone, Copy)]
-pub struct CheckPlans<'a>(&'a Roster);
-
-impl CheckPlans<'_> {
-    pub fn plan_view<'p>(self, plan: &'p Plan) -> crate::Result<Option<PlanView<'p>>> {
-        PlanView::resolve(plan, self.0).map(Some).map_err(Into::into)
-    }
-}
-
-impl<'a> CheckPlans<'a> {
-    pub(crate) fn roster(self) -> &'a Roster {
-        self.0
     }
 }
 

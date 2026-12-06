@@ -314,6 +314,15 @@ pub fn write_typescript(directory: &Path) -> Result<(), ExportError> {
     crate::sql::SortDirection::export(&config)?;
     crate::sql::TablePreview::export(&config)?;
     crate::sql::TablePreviewOptions::export(&config)?;
+    crate::check_evidence::CheckAssessment::export(&config)?;
+    crate::check_evidence::CheckStatus::export(&config)?;
+    crate::posture::PostureSnapshot::export(&config)?;
+    crate::analysis_provenance::AnalysisStage::export(&config)?;
+    crate::analysis_provenance::AnalysisExtension::export(&config)?;
+    crate::analysis_provenance::PipelineProvenance::export(&config)?;
+    crate::analysis_provenance::AnalysisOrigin::export(&config)?;
+    crate::analysis_provenance::CollectionProvenance::export(&config)?;
+    crate::analysis_provenance::AnalysisProvenance::export(&config)?;
     Ok(())
 }
 

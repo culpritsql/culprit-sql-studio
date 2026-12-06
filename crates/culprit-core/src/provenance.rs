@@ -1,61 +1,14 @@
 //! The collected evidence and component identities behind a report. Missing historical metadata stays unknown.
 
 use serde::{Deserialize, Serialize};
-use ts_rs::TS;
 
 use crate::{ChangeEvent, SnapshotDraft as Snapshot};
 
+// bridge(core-cut): removed by the Core re-export sweep
 pub use culprit_model::ComponentVersion;
-
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub enum AnalysisStage {
-    Prepare,
-    Check,
-    Refine,
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub struct AnalysisExtension {
-    pub stage: AnalysisStage,
-    pub id: String,
-    pub version: Option<String>,
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub struct PipelineProvenance {
-    pub prepare: Vec<String>,
-    pub checks: Vec<String>,
-    pub refine: Vec<String>,
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub enum AnalysisOrigin {
-    Snapshot,
-    Collected,
-    RetainedInput,
-    PreparedReport,
-    /// An explicit authenticated telemetry capture projected offline, without a newly collected server snapshot.
-    ArchivedTelemetry,
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub struct CollectionProvenance {
-    pub collector: ComponentVersion,
-    pub started_at: String,
-    pub completed_at: Option<String>,
-}
+pub use culprit_model::analysis_provenance::{
+    AnalysisExtension, AnalysisOrigin, AnalysisProvenance, AnalysisStage, CollectionProvenance, PipelineProvenance,
+};
 
 pub use culprit_model::identity::{BaselinePurpose, BaselineReference, ScanReference};
 
@@ -113,19 +66,6 @@ impl Snapshot {
         }
         references
     }
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Debug)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub struct AnalysisProvenance {
-    pub analyzer: ComponentVersion,
-    pub pipeline: PipelineProvenance,
-    pub extensions: Vec<AnalysisExtension>,
-    pub origin: AnalysisOrigin,
-    pub collection: Option<CollectionProvenance>,
-    pub previous_analyzer: Option<ComponentVersion>,
-    pub baselines: Vec<BaselineReference>,
 }
 
 /// Replay inputs are distinct from the prepared snapshot used by views. A collection is retained only when the

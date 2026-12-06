@@ -70,7 +70,8 @@ pub struct PlanBaseline {
     pub observed_until: String,
 }
 
-pub const PLAN_VARIANT_MIN_RUNS: f64 = 5.0;
+// bridge(core-cut): removed by the Core re-export sweep
+pub use culprit_model::check_evidence::PLAN_VARIANT_MIN_RUNS;
 
 impl PlanBaseline {
     pub(crate) fn recovery_problem(&self, snapshot: &crate::SnapshotDraft) -> Option<String> {

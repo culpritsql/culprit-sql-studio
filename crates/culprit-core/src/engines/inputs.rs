@@ -2,52 +2,14 @@
 use culprit_model::roster::{admit_claims, collect_claims};
 use std::borrow::Borrow;
 
-use crate::{
-    ConnectionSpec, EngineId, Error, Plan, PlanPolicy, ResolveResult, ResolvedEngine, Result, Roster,
-    dialect::GrammarProfile, t,
-};
+use crate::{ConnectionSpec, EngineId, Error, ResolveResult, ResolvedEngine, Result, Roster, t};
 use crate::{Report, ResolvedServer, SnapshotDraft as Snapshot};
 
-/// The admitted engine policy for a check and its helpers.
-#[derive(Clone, Copy)]
-pub struct EngineAccess {
-    engine: ResolvedEngine,
-}
+// bridge(core-cut): removed by the Core re-export sweep
+pub use culprit_model::engine_access::EngineAccess;
 
-impl EngineAccess {
-    pub fn admitted(engine: ResolvedEngine) -> Self {
-        Self { engine }
-    }
-
-    pub fn resolved(self) -> ResolvedEngine {
-        self.engine
-    }
-
-    pub fn id(self) -> EngineId {
-        self.engine.id()
-    }
-
-    pub fn profile(self) -> &'static super::Profile {
-        self.engine.spec()
-    }
-
-    pub fn grammar(self) -> &'static GrammarProfile {
-        self.engine.grammar()
-    }
-
-    pub fn require_owner(self, id: impl Borrow<EngineId>) -> Result<()> {
-        require_owner(id, self.engine)
-    }
-
-    /// Preparation must preserve the admitted snapshot owner.
-    pub fn after_prepare(&mut self, id: impl Borrow<EngineId>) -> Result<()> {
-        self.require_owner(id)
-    }
-
-    pub fn refused(self, ability: crate::Ability) -> Error {
-        self.engine.refused(ability)
-    }
-}
+// bridge(core-cut): removed by the Core re-export sweep
+pub type PlanView<'a> = culprit_model::engine_access::PlanView<'a, crate::AnyNativePlan>;
 
 pub struct ResolvedConnection<'a> {
     wire: &'a ConnectionSpec,
@@ -177,70 +139,6 @@ fn admit_children(
     roster: &Roster,
 ) -> ResolveResult<()> {
     admit_claims(claims, |id| if *id == root { Ok(()) } else { roster.resolve(id).map(|_| ()) }).map_err(Into::into)
-}
-
-#[derive(Clone, Copy)]
-pub struct PlanView<'a> {
-    wire: &'a Plan,
-    policy: PlanPolicy,
-    native_owners: [Option<ResolvedEngine>; 6],
-}
-
-impl<'a> PlanView<'a> {
-    pub fn resolve(wire: &'a Plan, roster: &Roster) -> ResolveResult<Self> {
-        let claims = Self::collect_plan_claims(wire)?;
-        let engine = roster.resolve(&wire.engine)?;
-        let mut native_owners = [None; 6];
-        let mut count = 0;
-        admit_claims(claims, |id| {
-            if *id != engine.id() {
-                let owner = roster.resolve(id)?;
-                if !native_owners[..count].contains(&Some(owner)) {
-                    let Some(slot) = native_owners.get_mut(count) else {
-                        return Err(crate::EngineRefusal::InvalidSource);
-                    };
-                    *slot = Some(owner);
-                    count += 1;
-                }
-            }
-            Ok(())
-        })?;
-        Ok(Self { wire, policy: engine.plan_policy(), native_owners })
-    }
-
-    /// Reopen structurally valid evidence under its root policy. Use resolve to admit nested owners.
-    pub fn open(wire: &'a Plan, policy: PlanPolicy) -> Result<Self> {
-        Self::collect_plan_claims(wire)?;
-        if wire.engine != policy.id() {
-            return Err(Error::invalid(t!("engine.plans.source_engine_mismatch")));
-        }
-        Ok(Self { wire, policy, native_owners: [None; 6] })
-    }
-
-    /// Only native owners attested by this view can supply a second plan policy.
-    pub fn admitted_policy(&self, id: EngineId) -> Option<PlanPolicy> {
-        if self.policy.id() == id {
-            Some(self.policy)
-        } else {
-            self.native_owners.iter().flatten().find(|owner| owner.id() == id).map(|owner| owner.plan_policy())
-        }
-    }
-
-    fn collect_plan_claims(wire: &Plan) -> ResolveResult<culprit_model::engine_owners::OwnerClaims<EngineId>> {
-        collect_claims(wire).map_err(Into::into)
-    }
-
-    pub fn wire(&self) -> &'a Plan {
-        self.wire
-    }
-
-    pub fn id(&self) -> EngineId {
-        self.policy.id()
-    }
-
-    pub fn policy(&self) -> PlanPolicy {
-        self.policy
-    }
 }
 
 fn require_owner(id: impl Borrow<EngineId>, engine: ResolvedEngine) -> Result<()> {

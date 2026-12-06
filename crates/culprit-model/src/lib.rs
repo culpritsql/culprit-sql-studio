@@ -1,10 +1,14 @@
 //! Portable models and shared primitives for Culprit. The ownership derive is compiled on the host.
 
 pub mod actual;
+#[cfg(not(culprit_browser_catalog))]
+pub mod analysis_provenance;
 mod auth_kind;
 pub mod authentication_endpoint;
 pub mod capability;
 pub mod catalog;
+#[cfg(not(culprit_browser_catalog))]
+pub mod check_evidence;
 pub mod cleanup_report;
 #[cfg(not(culprit_browser_catalog))]
 pub mod cloud;
@@ -19,6 +23,8 @@ pub mod deadlock;
 pub mod dialect;
 pub mod disclosure;
 pub mod engine;
+#[cfg(not(culprit_browser_catalog))]
+pub mod engine_access;
 mod engine_facts;
 pub mod engine_owners;
 pub mod error;
@@ -45,6 +51,8 @@ pub mod plan_names;
 pub mod plan_policy;
 pub mod platform;
 pub mod policy_values;
+#[cfg(not(culprit_browser_catalog))]
+pub mod posture;
 pub mod presentation;
 pub mod products;
 pub mod profile;
@@ -83,14 +91,22 @@ pub mod wire_leaves;
 #[cfg(not(culprit_browser_catalog))]
 pub mod workload;
 
+#[cfg(not(culprit_browser_catalog))]
+pub use analysis_provenance::{
+    AnalysisExtension, AnalysisOrigin, AnalysisProvenance, AnalysisStage, CollectionProvenance, PipelineProvenance,
+};
 pub use auth_kind::AuthKind;
 pub use capability::*;
+#[cfg(not(culprit_browser_catalog))]
+pub use check_evidence::{CheckAssessment, CheckEvidence, CheckStatus, PLAN_VARIANT_MIN_RUNS};
 pub use cloud_provider::CloudProvider;
 pub use connection_security::{ConnectionSecurityMode, ConnectionSecuritySpec};
 #[cfg(not(culprit_browser_catalog))]
 pub use coverage::{CollectorNote, Coverage, Source, SourceOutcome, SourceState, StateSourceCoverage};
 pub use dialect::*;
 pub use engine::{Engine, EngineId, ResolvedEngine};
+#[cfg(not(culprit_browser_catalog))]
+pub use engine_access::{CheckPlans, EngineAccess};
 pub use engine_facts::EngineFacts;
 pub use engine_owners::{EngineOwners, OwnerVisitor, OwnerWalkError, OwnerWalkResult};
 pub use error::{Error, ErrorCode, ErrorDetail, Result};
@@ -120,6 +136,8 @@ pub use plan_names::*;
 pub use plan_policy::PlanPolicy;
 pub use platform::{PLATFORMS, Platform};
 pub use policy_values::*;
+#[cfg(not(culprit_browser_catalog))]
+pub use posture::{POSTURE_SOURCE, PostureSnapshot};
 pub use presentation::*;
 pub use products::*;
 pub use profile::*;
