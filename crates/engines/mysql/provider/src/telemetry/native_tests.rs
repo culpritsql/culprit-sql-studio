@@ -1,9 +1,23 @@
 use super::*;
-use culprit_core::TelemetryProvider;
-use culprit_core::engine_ids;
-use culprit_core::telemetry::{MssqlDataset, MysqlDataset};
-use culprit_model::MeasurementScope;
-use culprit_protocol::connection::ConnectionSpec;
+use culprit_model::SharedResourceKind;
+use culprit_model::{
+    MeasurementScope, ObservationBounds, ResetMarker, SourceState,
+    plan::{DefinitionPayload, PayloadUnavailable},
+    runtime_measurement::{MeasurementValue, RuntimeMetricKey, RuntimeMetricUnit},
+    snapshot_options::SnapshotOptions,
+    time::canonical_time,
+    workload::{RuntimeDuration, RuntimeQuantile},
+};
+use culprit_mysql_knowledge::{
+    ID, activity::MysqlActivityPoint, catalog::Kind, frozen_capture::FrozenCapture, read_request::CaptureSelection,
+    resource_discovery::InstanceRead,
+};
+use culprit_protocol::{
+    CollectionReadFields, TelemetryStream,
+    activity::{ActivityBlockingStatus, ActivityFrame, ActivityPopulation},
+    connection::ConnectionSpec,
+};
+use culprit_read::FrozenStream;
 
 mod innodb_waits;
 
@@ -13,7 +27,7 @@ pub(in crate::telemetry) fn fixture() -> crate::MysqlProvider {
 
 fn fixture_spec() -> ConnectionSpec {
     ConnectionSpec {
-        engine: Some(engine_ids::MYSQL),
+        engine: Some(ID),
         host: "127.0.0.1".into(),
         port: Some(std::env::var("CULPRIT_MYSQL_TEST_PORT").expect("use the owned MySQL fixture").parse().unwrap()),
         user: Some(std::env::var("CULPRIT_MYSQL_TEST_USER").unwrap_or("root".into())),
@@ -89,21 +103,23 @@ async fn runtime_distribution_source_preserves_real_native_populations_without_b
     assert_eq!(native_bins.iter().map(|(_, _, count)| count).sum::<u64>(), CALLS);
     let before_observer_elapsed = observer_started.elapsed();
 
-    let request = CollectionRequest {
-        subject: CollectionSubject::Database,
-        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mysql(MysqlDataset::RuntimeDistributions)),
-        budget: CollectionBudget { page_rows: 1, ..Default::default() },
-    };
-    let mut source = provider.telemetry_source(&request).unwrap();
+    let budget =
+        CollectionBudget { page_rows: 1, ..runtime_distributions::bounded_budget(&CollectionBudget::default()) };
+    let mut source = frozen_reader(&provider, CaptureSelection::RuntimeDistributions, &budget);
     assert_eq!(source.query_count(), 0, "construction performs no native work");
     let source_started = Instant::now();
-    let description = source.describe().await.unwrap();
+    let FrozenCapture::RuntimeDistributions { observed_from, observed_until, points, coverage, .. } =
+        source.observe().await.unwrap()
+    else {
+        panic!("typed runtime distribution")
+    };
     let initial_queries = source.query_count();
+    let mut buffer = FrozenStream::new(TelemetryStream::OperationalSamples, points);
     let mut cursor = None;
     let mut records = Vec::new();
     loop {
-        let CollectionRead::Page { records: page, next_cursor } =
-            source.read_page(TelemetryStream::OperationalSamples, cursor.as_deref()).await.unwrap()
+        let CollectionReadFields::Page { records: page, next_cursor } =
+            buffer.page(cursor.as_deref(), &budget).unwrap()
         else {
             panic!("frozen native populations")
         };
@@ -115,9 +131,10 @@ async fn runtime_distribution_source_preserves_real_native_populations_without_b
             break;
         }
     }
-    assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
+    assert!(source.verify().await.unwrap());
     let observer_queries = source.query_count();
-    let metrics = source.read_metrics();
+    let metrics = source.read_metrics().unwrap();
+    assert!(metrics.is_valid() && !metrics.has_unconfirmed_work());
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
     assert_eq!(provider.source_shutdown(), SourceShutdown::Quiescent);
     let source_elapsed = source_started.elapsed();
@@ -137,22 +154,9 @@ async fn runtime_distribution_source_preserves_real_native_populations_without_b
     admin.disconnect().await.unwrap();
     assert_eq!(native_bins, after_bins, "only this owned statement is quiescent during the comparison");
     assert_eq!(after_summary, Some((*calls, *p95, *p99)));
-    let native = description.observation.snapshot().unwrap();
-    let bounds = ObservationBounds::new(&native.observed_from, &native.observed_until).unwrap();
-    assert!(native.sources.iter().all(|coverage| !coverage.complete_scope));
-    let points = records
-        .iter()
-        .filter_map(|record| {
-            let TelemetryRecord::Operational(culprit_core::Observation {
-                body: culprit_core::ObservationBody::RuntimeDistribution(point),
-                ..
-            }) = record
-            else {
-                panic!("typed native population")
-            };
-            (point.identity.id == *digest).then_some(point.as_ref())
-        })
-        .collect::<Vec<_>>();
+    let bounds = ObservationBounds::new(&observed_from, &observed_until).unwrap();
+    assert!(coverage.iter().all(|source| !source.complete_scope));
+    let points = records.iter().filter(|point| point.identity.id == *digest).collect::<Vec<_>>();
     assert_eq!(points.len(), 2, "summary and histogram remain independent native points");
     for point in &points {
         assert_eq!(point.scope, MeasurementScope::Database);
@@ -172,9 +176,9 @@ async fn runtime_distribution_source_preserves_real_native_populations_without_b
     ] {
         assert_eq!(
             observed,
-            &culprit_core::RuntimeQuantile::HistogramUpperBound {
+            &RuntimeQuantile::HistogramUpperBound {
                 lower: None,
-                upper: culprit_core::RuntimeDuration::Picoseconds { value: culprit_core::Counter::new(value) },
+                upper: RuntimeDuration::Picoseconds { value: culprit_model::Counter::new(value) },
             }
         );
     }
@@ -183,10 +187,8 @@ async fn runtime_distribution_source_preserves_real_native_populations_without_b
         .histogram
         .iter()
         .map(|bin| {
-            let (
-                culprit_core::RuntimeDuration::Picoseconds { value: low },
-                culprit_core::RuntimeDuration::Picoseconds { value: high },
-            ) = (&bin.lower, &bin.upper)
+            let (RuntimeDuration::Picoseconds { value: low }, RuntimeDuration::Picoseconds { value: high }) =
+                (&bin.lower, &bin.upper)
             else {
                 panic!("exact native picoseconds")
             };
@@ -196,14 +198,14 @@ async fn runtime_distribution_source_preserves_real_native_populations_without_b
     assert_eq!(captured_bins, native_bins);
     assert_eq!(histogram.distribution.population.sample_count(), Some(CALLS));
     eprintln!(
-        "runtime-distribution proof fixture_rows=64 fixture_calls={CALLS} setup_ms={:.3} workload_ms={:.3} independent_before_ms={:.3} independent_after_ms={:.3} source_ms={:.3} source_queries={observer_queries} native_bins={} metrics={}; bounded local evidence is not production work-cost qualification",
+        "runtime-distribution proof fixture_rows=64 fixture_calls={CALLS} setup_ms={:.3} workload_ms={:.3} independent_before_ms={:.3} independent_after_ms={:.3} source_ms={:.3} source_queries={observer_queries} native_bins={} owned_templates={}; bounded local evidence is not production work-cost qualification",
         setup_elapsed.as_secs_f64() * 1000.0,
         workload_elapsed.as_secs_f64() * 1000.0,
         before_observer_elapsed.as_secs_f64() * 1000.0,
         after_observer_elapsed.as_secs_f64() * 1000.0,
         source_elapsed.as_secs_f64() * 1000.0,
         native_bins.len(),
-        serde_json::to_string(&metrics).unwrap()
+        metrics.templates.len()
     );
 }
 
@@ -219,15 +221,14 @@ async fn routine_namespaces_and_index_visibility_are_shared_with_scans() {
         .query_drop("/* culprit */ CREATE FUNCTION culprit_namespace_probe() RETURNS INT DETERMINISTIC NO SQL RETURN 1")
         .await
         .unwrap();
-    let (_, records) = capture(&provider, SnapshotDataset::Objects).await;
+    let (_, _, records) = capture(&provider, MysqlSnapshotKind::Catalog(Kind::Objects)).await;
     let identities: std::collections::BTreeSet<_> = records
         .iter()
-        .filter_map(|record| match record {
-            TelemetryRecord::ObjectDefinition(ObjectDefinitionRecord {
-                fact: ObjectDefinitionFact::NativeCatalog(catalog),
-                ..
-            }) if catalog.properties.get("name").is_some_and(|name| name == "culprit_namespace_probe") => {
-                Some(catalog.identity.id.clone())
+        .filter_map(|record| match &record.record {
+            MysqlSnapshotRow::Catalog(row)
+                if row.properties.get("name").is_some_and(|name| name == "culprit_namespace_probe") =>
+            {
+                Some(row.identity.id.clone())
             }
             _ => None,
         })
@@ -247,124 +248,122 @@ async fn routine_namespaces_and_index_visibility_are_shared_with_scans() {
             .query_drop(format!("/* culprit */ CREATE INDEX culprit_visibility_probe ON smoke_rows(value) {hidden}"))
             .await
             .unwrap();
-        let (_, records) = capture(&provider, SnapshotDataset::Indexes).await;
+        let (_, _, records) = capture(&provider, MysqlSnapshotKind::Catalog(Kind::Indexes)).await;
         let exported = records.iter().any(|record| {
-            matches!(record,
-            TelemetryRecord::Operational(culprit_core::Observation { body: culprit_core::ObservationBody::CatalogCounters(row), .. })
-            if row.catalog.properties.get("index_name").is_some_and(|name|name=="culprit_visibility_probe")
-                && row.catalog.properties.get("visible").is_some_and(|visible|visible=="NO"))
+            matches!(&record.record, MysqlSnapshotRow::Catalog(row)
+                if row.properties.get("index_name").is_some_and(|name| name == "culprit_visibility_probe")
+                    && row.properties.get("visible").is_some_and(|visible| visible == "NO"))
         });
         let snapshot = provider
-            .acquire(
-                "visibility",
-                &culprit_core::SnapshotOptions { plans: 0, ..Default::default() },
-                culprit_core::telemetry::check_mysql_event_wire_size,
-            )
+            .acquire("visibility", &SnapshotOptions { plans: 0, ..Default::default() }, |_, _| {
+                unreachable!("this visibility fixture does not select native failures")
+            })
             .await
-            .map(culprit_core::SnapshotAcquisition::from_mysql)
-            .and_then(|input| input.compose(provider.engine(), &crate::native_roster()))
             .unwrap();
         admin.query_drop("/* culprit */ DROP INDEX culprit_visibility_probe ON smoke_rows").await.unwrap();
         assert!(exported, "the native collector must preserve hidden/ignored state");
-        assert!(snapshot.indexes.iter().any(|index| index.name == "culprit_visibility_probe" && index.is_disabled));
+        assert!(
+            snapshot
+                .base()
+                .fields()
+                .indexes
+                .iter()
+                .any(|index| index.name == "culprit_visibility_probe" && index.is_disabled)
+        );
     }
     admin.disconnect().await.unwrap();
 }
 
-async fn capture(
+fn frozen_reader(
     provider: &crate::MysqlProvider,
-    dataset: SnapshotDataset,
-) -> (CollectionDescription, Vec<TelemetryRecord>) {
-    let request = CollectionRequest {
-        subject: culprit_core::telemetry::CollectionSubject::Database,
-        selection: CollectionSelection::plain_snapshot(dataset),
-        budget: CollectionBudget { page_rows: 2, ..Default::default() },
+    selection: CaptureSelection,
+    budget: &CollectionBudget,
+) -> FrozenReader {
+    let MysqlNativeSource::Frozen(reader) = provider.open_capture(selection, budget).unwrap() else {
+        panic!("native frozen reader")
     };
-    let (description, records, _) = capture_requested(provider, &request).await;
-    (description, records)
+    reader
 }
 
-async fn capture_requested(
+async fn read_frozen(reader: &mut FrozenReader) -> FrozenCapture {
+    let frame = reader.observe().await.unwrap();
+    assert!(reader.verify().await.unwrap());
+    assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+    frame
+}
+
+async fn capture(
     provider: &crate::MysqlProvider,
-    request: &CollectionRequest,
-) -> (CollectionDescription, Vec<TelemetryRecord>, u32) {
-    let TelemetryCollection::Snapshot(dataset) = request.collection() else { panic!("native snapshot request") };
-    let mut source = provider.telemetry_source(request).unwrap();
-    let initial = source.describe().await.unwrap();
-    let mut cursor = None;
-    let mut all = vec![];
+    dataset: MysqlSnapshotKind,
+) -> (MysqlPagedHeader, SnapshotRecheck<MysqlSettingsFrame>, Vec<SnapshotRecord<MysqlSnapshotRow>>) {
+    let budget = CollectionBudget { page_rows: 2, ..Default::default() };
+    let MysqlNativeSource::Paged(mut reader) =
+        provider.open_capture(CaptureSelection::Paged(dataset), &budget).unwrap()
+    else {
+        panic!("native snapshot reader")
+    };
+    let initial = reader.describe().await.unwrap();
+    reader.begin().await.unwrap();
+    let mut records = vec![];
     loop {
-        let CollectionRead::Page { records, next_cursor } =
-            source.read_page(dataset.stream(), cursor.as_deref()).await.unwrap()
-        else {
-            panic!()
-        };
-        assert!(records.len() <= request.budget.page_rows as usize);
-        assert!(records.iter().all(TelemetryRecord::is_valid));
-        all.extend(records);
-        cursor = next_cursor;
-        if cursor.is_none() {
+        let batch = reader.next_batch().await.unwrap();
+        assert!(batch.rows.len() <= budget.page_rows as usize);
+        records.extend(batch.rows);
+        if batch.complete {
             break;
         }
     }
-    let completion = initial.completed(source.finish().await.unwrap()).unwrap().unwrap();
-    let queries = source.query_count();
-    assert_eq!(source.close().await, SourceShutdown::Quiescent);
+    let complete = reader.recheck().await.unwrap();
+    assert!(complete.unchanged);
+    assert!(ObservationBounds::new(&initial.observed_from, &complete.observed_until).is_some());
+    assert_eq!(
+        initial.sources.iter().copied().collect::<std::collections::BTreeSet<_>>(),
+        complete.scopes.iter().map(SnapshotScope::source).collect()
+    );
+    assert_eq!(initial.database.engine, ID);
+    assert!(records.iter().all(|row| {
+        complete
+            .scopes
+            .iter()
+            .any(|scope| matches!(scope, SnapshotScope::Available { source, .. } if source == &row.source))
+    }));
+    assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     assert_eq!(provider.source_shutdown(), SourceShutdown::Quiescent);
-    (completion, all, queries)
+    (initial, complete, records)
 }
-
 #[tokio::test]
 #[ignore = "requires the owned MySQL/MariaDB fixture"]
 async fn every_native_snapshot_preserves_membership_counts_scope_and_native_units() {
     let provider = fixture();
-    for dataset in [
-        SnapshotDataset::Settings,
-        SnapshotDataset::StatementCounters,
-        SnapshotDataset::StatementDefinitions,
-        SnapshotDataset::Operational,
-        SnapshotDataset::Cleanup,
-        SnapshotDataset::Replication,
-        SnapshotDataset::Tables,
-        SnapshotDataset::Indexes,
-        SnapshotDataset::Columns,
-        SnapshotDataset::ForeignKeys,
-        SnapshotDataset::CheckConstraints,
-        SnapshotDataset::Objects,
-        SnapshotDataset::Triggers,
-        SnapshotDataset::Partitions,
-        SnapshotDataset::Statistics,
-        SnapshotDataset::Sequences,
+    use MysqlSnapshotKind::{
+        Catalog, Cleanup, Operational, Replication, Settings, StatementCounters, StatementDefinitions,
+    };
+    for (dataset, rows_required) in [
+        (Settings, true),
+        (StatementCounters, true),
+        (StatementDefinitions, true),
+        (Operational, true),
+        (Cleanup, false),
+        (Replication, false),
+        (Catalog(Kind::Tables), true),
+        (Catalog(Kind::Indexes), true),
+        (Catalog(Kind::Columns), true),
+        (Catalog(Kind::ForeignKeys), false),
+        (Catalog(Kind::Checks), false),
+        (Catalog(Kind::Objects), false),
+        (Catalog(Kind::Triggers), false),
+        (Catalog(Kind::Partitions), false),
+        (Catalog(Kind::Statistics), false),
+        (Catalog(Kind::Sequences), false),
     ] {
-        let (description, records) = capture(&provider, dataset).await;
-        let state = description.observation.snapshot().unwrap_or_else(|| panic!("expected a snapshot for {dataset:?}"));
-        assert_eq!(state.dataset, dataset);
-        assert_eq!(state.records as usize, records.len(), "{dataset:?}");
-        assert!(
-            state.sources.iter().all(|source| source.complete_scope
-                || (source.state == culprit_model::SourceState::NotApplicable && source.records == 0)),
-            "{dataset:?}: {:?}",
-            state.sources
-        );
-        if matches!(
-            dataset,
-            SnapshotDataset::Settings
-                | SnapshotDataset::StatementCounters
-                | SnapshotDataset::StatementDefinitions
-                | SnapshotDataset::Operational
-                | SnapshotDataset::Tables
-                | SnapshotDataset::Indexes
-                | SnapshotDataset::Columns
-        ) {
-            assert!(!records.is_empty(), "{dataset:?}");
-        }
+        let (_, description, records) = capture(&provider, dataset).await;
+        assert!(description.scopes.iter().all(|scope| {
+            matches!(scope, SnapshotScope::Available { complete: true, .. } | SnapshotScope::NotApplicable { .. })
+        }));
+        assert!(records.iter().all(|row| row.complete_scope));
+        assert!(!rows_required || !records.is_empty());
         for record in records {
-            if let TelemetryRecord::Operational(culprit_core::Observation {
-                body: culprit_core::ObservationBody::StatementCounters(sample),
-                ..
-            }) = record
-            {
-                assert_eq!(sample.reset, culprit_model::ResetMarker::Unknown);
+            if let MysqlSnapshotRow::StatementCounters(sample) = record.record {
                 assert!(sample.totals.iter().all(|metric| matches!(metric.total, MeasurementValue::Integer(_))));
                 assert!(
                     sample.totals.iter().any(|metric| metric.key == RuntimeMetricKey::Duration
@@ -375,52 +374,20 @@ async fn every_native_snapshot_preserves_membership_counts_scope_and_native_unit
     }
 }
 
-fn request() -> CollectionRequest {
-    CollectionRequest {
-        subject: culprit_core::telemetry::CollectionSubject::Database,
-        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Settings),
-        budget: CollectionBudget { page_rows: 2, ..Default::default() },
-    }
-}
-
-async fn activity(provider: &crate::MysqlProvider) -> (CollectionDescription, Vec<TelemetryRecord>, ReadWorkMetrics) {
-    let request = CollectionRequest {
-        subject: culprit_core::telemetry::CollectionSubject::Database,
-        selection: CollectionSelection::plain_activity(),
-        budget: CollectionBudget::default(),
-    };
-    let mut source = provider.telemetry_source(&request).unwrap();
-    let description = source.describe().await.unwrap();
-    let mut all = vec![];
-    for &stream in request.collection().source_streams() {
-        let mut cursor = None;
-        loop {
-            let CollectionRead::Page { records, next_cursor } =
-                source.read_page(stream, cursor.as_deref()).await.unwrap()
-            else {
-                panic!()
-            };
-            assert!(records.iter().all(TelemetryRecord::is_valid));
-            all.extend(records);
-            cursor = next_cursor;
-            if cursor.is_none() {
-                break;
-            }
-        }
-    }
-    assert!(description.completed(source.finish().await.unwrap()).unwrap().is_some());
-    let metrics = source.read_metrics().unwrap();
-    assert_eq!(source.close().await, SourceShutdown::Quiescent);
-    (description, all, metrics)
+async fn activity(provider: &crate::MysqlProvider) -> (Box<ActivityFrame<MysqlActivityPoint>>, ClientReadMetrics) {
+    let budget = activity::bounded_budget(&CollectionBudget::default());
+    let mut reader = frozen_reader(provider, CaptureSelection::Activity, &budget);
+    let FrozenCapture::Activity(frame) = read_frozen(&mut reader).await else { panic!("native activity") };
+    (frame, reader.read_metrics().unwrap())
 }
 
 #[tokio::test]
 #[ignore = "requires the owned MySQL/MariaDB fixture"]
 async fn healthy_activity_skips_lock_detail_and_sql_and_process_epoch_survives_second_boundaries() {
     let provider = fixture();
-    let (first, rows, metrics) = activity(&provider).await;
-    assert!(rows.is_empty());
-    let SourceObservation::Activity { snapshot: frame, .. } = &first.observation else { panic!() };
+    let (first, metrics) = activity(&provider).await;
+    assert!(first.rows.is_empty());
+    let frame = &first.snapshot;
     assert_eq!(frame.population, ActivityPopulation::DefaultDatabaseConnections);
     assert!(frame.coverage.complete_scope);
     for metric in metrics.templates {
@@ -430,8 +397,8 @@ async fn healthy_activity_skips_lock_detail_and_sql_and_process_epoch_survives_s
         }
     }
     tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
-    let (second, _, _) = activity(&provider).await;
-    assert_eq!(first.observation.activity().unwrap().epoch, second.observation.activity().unwrap().epoch);
+    let (second, _) = activity(&provider).await;
+    assert_eq!(first.snapshot.epoch, second.snapshot.epoch);
 }
 
 #[tokio::test]
@@ -454,19 +421,14 @@ async fn metadata_baseline_retains_waiter_generation_and_idle_context_without_a_
         result
     });
     tokio::time::sleep(std::time::Duration::from_millis(1200)).await;
-    let (description, rows, _) = activity(&provider).await;
+    let (frame, _) = activity(&provider).await;
     let live = provider.live().await.unwrap();
     owner.query_drop("ROLLBACK").await.unwrap();
     let _ = owner.disconnect().await;
     blocked.await.unwrap().unwrap();
-    assert!(description.observation.activity().unwrap().coverage.complete_scope);
-    let waiter = rows
-        .iter()
-        .find_map(|record| match record {
-            TelemetryRecord::Activity(row) if row.key.session.id == waiter_id => Some(row),
-            _ => None,
-        })
-        .expect("the blocked request was not selected");
+    assert!(frame.snapshot.coverage.complete_scope);
+    let waiter =
+        frame.rows.iter().find(|row| row.key.session.id == waiter_id).expect("the blocked request was not selected");
     assert!(waiter.key.request.is_some());
     assert!(waiter.statement_identity.is_some());
     assert_eq!(waiter.blocking_status, ActivityBlockingStatus::Unknown);
@@ -477,26 +439,19 @@ async fn metadata_baseline_retains_waiter_generation_and_idle_context_without_a_
         live_waiter.wait_resources.as_ref().is_some_and(|resources| !resources.is_empty()),
         "the existing separate Live path still collects native row-lock evidence"
     );
-    let owner = rows
+    let owner = frame
+        .rows
         .iter()
-        .find_map(|record| match record {
-            TelemetryRecord::Activity(row) if row.idle && row.key.session.id == owner_id => Some(row),
-            _ => None,
-        })
-        .expect("the idle connection is retained without pretending its transaction count was queried");
+        .find(|row| row.idle && row.key.session.id == owner_id)
+        .expect("retain the idle connection without pretending its transaction count was queried");
     assert!(owner.open_transactions.is_none());
     for original in [owner, waiter] {
-        let Some(SessionNativeContext::Mysql(native)) = original.session_context.as_deref().unwrap().native.as_deref()
-        else {
-            panic!("original native thread context")
-        };
+        let native = &original.session;
         assert_eq!(native.default_database.as_deref(), Some("culprit_smoke"));
         assert_eq!(native.thread_type.as_deref(), Some("FOREGROUND"));
         assert!(native.is_client_thread(original.command.as_deref()));
-        assert!(original.session_context.as_deref().unwrap().login_age_ms.is_none());
     }
     assert!(matches!(waiter.statement, DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected }));
-    assert!(rows.iter().all(|record| matches!(record, TelemetryRecord::Activity(_))));
 }
 
 #[tokio::test]
@@ -536,34 +491,24 @@ async fn latest_deadlock_buffer_keeps_stable_native_evidence_without_claiming_fu
         )
         .await
         .unwrap();
-    let request = CollectionRequest {
-        subject: culprit_core::telemetry::CollectionSubject::Database,
-        selection: CollectionSelection::DeadlockHistory {
-            from: native::text(&bounds[0], "from_time").unwrap(),
-            until: native::text(&bounds[0], "until_time").unwrap(),
-        },
-        budget: Default::default(),
-    };
+    let from = native::text(&bounds[0], "from_time").unwrap();
+    let until = native::text(&bounds[0], "until_time").unwrap();
     assert_eq!(clock.close().await, SourceShutdown::Quiescent);
     let mut positions = vec![];
     for _ in 0..2 {
-        let mut source = provider.telemetry_source(&request).unwrap();
-        let description = source.describe().await.unwrap();
-        let SourceObservation::EventHistory { history, .. } = &description.observation else { panic!() };
-        assert!(!history.history_complete && history.retained_from.is_none());
-        let CollectionRead::Page { records, next_cursor } =
-            source.read_page(TelemetryStream::DeadlockEvents, None).await.unwrap()
-        else {
-            panic!()
+        let mut reader = frozen_reader(
+            &provider,
+            CaptureSelection::DeadlockHistory { from: from.clone(), until: until.clone() },
+            &events::bounded_budget(&CollectionBudget::default()),
+        );
+        let FrozenCapture::Deadlocks { history, events, .. } = read_frozen(&mut reader).await else {
+            panic!("native deadlock history")
         };
-        assert!(next_cursor.is_none());
-        assert_eq!(records.len(), 1);
-        let TelemetryRecord::Deadlock(event) = &records[0] else { panic!() };
+        assert!(!history.history_complete && history.retained_from.is_none());
+        let [event] = events.as_slice() else { panic!("one native deadlock") };
         assert!(event.is_valid());
         assert!(event.processes.len() >= 2);
         positions.push(event.position.clone());
-        assert!(description.completed(source.finish().await.unwrap()).unwrap().is_some());
-        assert_eq!(source.close().await, SourceShutdown::Quiescent);
     }
     assert_eq!(positions[0], positions[1], "a repeated read of one native retained report became a new event");
 }
@@ -572,123 +517,56 @@ async fn latest_deadlock_buffer_keeps_stable_native_evidence_without_claiming_fu
 #[ignore = "requires the owned MySQL/MariaDB fixture"]
 async fn scans_and_live_share_the_owned_reader_and_native_catalog_queries() {
     let provider = fixture();
-    let snapshot = provider
+    let scan = provider
         .acquire(
             "owned-native-fixture",
-            &culprit_core::SnapshotOptions {
+            &SnapshotOptions {
                 plans: 2,
                 collect_shared_resources: true,
                 collect_request_memory: true,
                 ..Default::default()
             },
-            culprit_core::telemetry::check_mysql_event_wire_size,
+            |_, _| unreachable!("this scan does not select native failures"),
         )
         .await
-        .map(culprit_core::SnapshotAcquisition::from_mysql)
-        .and_then(|input| input.compose(provider.engine(), &crate::native_roster()))
         .unwrap();
+    let snapshot = scan.base().fields();
     assert!(snapshot.tables.iter().any(|table| table.name == "smoke_rows"));
     assert!(snapshot.columns.iter().any(|column| column.table == "smoke_rows"));
     assert!(snapshot.indexes.iter().any(|index| index.table == "smoke_rows"));
     assert!(snapshot.workload.is_some());
-    let unsupported = snapshot
-        .sources
-        .iter()
-        .find(|source| source.source == culprit_core::source_id::SHARED_RESOURCE_DETAILS)
-        .unwrap();
-    assert_eq!(unsupported.state, culprit_model::SourceState::Unavailable);
-    assert!(unsupported.reason.as_ref().and_then(culprit_model::LocalizedText::source).is_some());
-    let unsupported = snapshot
-        .sources
-        .iter()
-        .find(|source| source.source == culprit_core::source_id::CURRENT_REQUEST_MEMORY)
-        .unwrap();
-    assert_eq!(unsupported.state, culprit_model::SourceState::Unavailable);
-    assert!(unsupported.reason.as_ref().and_then(culprit_model::LocalizedText::source).is_some());
-    assert!(snapshot.pressure.as_ref().is_none_or(|pressure| pressure.native.resource_counters.is_none()));
+    for name in
+        [culprit_model::Source::SHARED_RESOURCE_DETAILS.name, culprit_model::Source::CURRENT_REQUEST_MEMORY.name]
+    {
+        let unsupported = scan.base().source_outcome(name).unwrap();
+        assert_eq!(unsupported.state, SourceState::Unavailable);
+        assert!(unsupported.reason.as_ref().and_then(culprit_model::LocalizedText::source).is_some());
+    }
     let live = provider.live().await.unwrap();
     assert!(!live.taken_at.is_empty());
     assert_eq!(provider.source_shutdown(), SourceShutdown::Quiescent);
 }
-#[test]
-fn construction_declares_only_real_support_without_a_runtime_or_database_probe() {
-    let provider = crate::MysqlProvider::new(&ConnectionSpec {
-        engine: Some(engine_ids::MYSQL),
-        host: "fixture.invalid".into(),
-        port: Some(9),
-        database: Some("fixture".into()),
-        user: Some("monitor".into()),
-        ..Default::default()
-    })
-    .unwrap();
-    let source = provider.telemetry_source(&request()).unwrap();
-    assert_eq!(source.query_count(), 0);
-    assert_eq!(provider.source_shutdown(), SourceShutdown::Quiescent);
-    for dataset in
-        [SnapshotDataset::Mssql(MssqlDataset::PlanCacheSummary), SnapshotDataset::Mssql(MssqlDataset::TaskSpace)]
-    {
-        let unsupported = CollectionRequest {
-            subject: culprit_core::telemetry::CollectionSubject::Database,
-            selection: CollectionSelection::plain_snapshot(dataset),
-            ..request()
-        };
-        assert_eq!(provider.telemetry_source(&unsupported).err().unwrap().code, ErrorCode::Unsupported);
-    }
-}
-
 #[tokio::test]
 #[ignore = "requires the owned MySQL/MariaDB fixture"]
 async fn native_settings_use_shared_pages_and_preserve_global_scope_after_session_overrides() {
-    let provider = crate::MysqlProvider::new(&ConnectionSpec {
-        engine: Some(engine_ids::MYSQL),
-        host: "127.0.0.1".into(),
-        port: Some(std::env::var("CULPRIT_MYSQL_TEST_PORT").expect("use the owned MySQL fixture").parse().unwrap()),
-        user: Some(std::env::var("CULPRIT_MYSQL_TEST_USER").unwrap_or("root".into())),
-        password: Some(std::env::var("CULPRIT_MYSQL_TEST_PASSWORD").expect("use the owned MySQL fixture").into()),
-        database: Some("culprit_smoke".into()),
-        ..Default::default()
-    })
-    .unwrap();
-    let request = request();
-    let mut source = provider.telemetry_source(&request).unwrap();
-    let before = source.describe().await.unwrap();
-    let mut cursor = None;
-    let mut observations = Vec::new();
-    loop {
-        let CollectionRead::Page { records, next_cursor } =
-            source.read_page(SnapshotDataset::Settings.stream(), cursor.as_deref()).await.unwrap()
-        else {
-            panic!()
-        };
-        assert!(records.len() <= 2);
-        for record in records {
-            assert!(record.is_valid());
-            let TelemetryRecord::Setting(row) = record else { panic!() };
-            assert_eq!(row.scope, MeasurementScope::Server);
-            assert!(
-                row.value.is_none(),
-                "SHOW exposes the global effective value, not independently saved configuration"
-            );
-            observations.push(row);
-        }
-        cursor = next_cursor;
-        if cursor.is_none() {
-            break;
-        }
-    }
+    let provider = fixture();
+    let (_, complete, observations) = capture(&provider, MysqlSnapshotKind::Settings).await;
+    assert!(complete.scopes.iter().all(|scope| matches!(scope, SnapshotScope::Available { complete: true, .. })));
     assert!(observations.len() > 2);
     let timeout = observations
         .iter()
-        .find(|setting| setting.name == "max_execution_time" || setting.name == "max_statement_time")
+        .find_map(|setting| {
+            let MysqlSnapshotRow::Setting(row) = &setting.record else { panic!("native global variable") };
+            let (policy, value) = row.clone().into_parts();
+            matches!(policy.name, "max_execution_time" | "max_statement_time").then_some(value)
+        })
+        .unwrap()
         .unwrap();
     assert_eq!(
-        timeout.value_in_use.as_deref().unwrap().parse::<f64>().unwrap(),
+        timeout.parse::<f64>().unwrap(),
         0.0,
         "the collector's own session timeout must not become a global configuration observation"
     );
-    let completed = before.completed(source.finish().await.unwrap()).unwrap().unwrap();
-    assert!(completed.observation.covers_request());
-    assert_eq!(source.close().await, SourceShutdown::Quiescent);
     assert_eq!(provider.source_shutdown(), SourceShutdown::Quiescent);
 }
 
@@ -702,13 +580,9 @@ async fn disabled_activity_instrumentation_is_unknown_and_never_a_complete_empty
         .query_drop("UPDATE performance_schema.setup_consumers SET ENABLED='NO' WHERE NAME='events_statements_current'")
         .await
         .unwrap();
-    let request = CollectionRequest {
-        subject: culprit_core::telemetry::CollectionSubject::Database,
-        selection: CollectionSelection::plain_activity(),
-        budget: Default::default(),
-    };
-    let mut source = provider.telemetry_source(&request).unwrap();
-    let result = source.describe().await;
+    let budget = activity::bounded_budget(&CollectionBudget::default());
+    let mut source = frozen_reader(&provider, CaptureSelection::Activity, &budget);
+    let result = source.observe().await;
     admin
         .query_drop(
             "UPDATE performance_schema.setup_consumers SET ENABLED='YES' WHERE NAME='events_statements_current'",
@@ -716,12 +590,11 @@ async fn disabled_activity_instrumentation_is_unknown_and_never_a_complete_empty
         .await
         .unwrap();
     admin.disconnect().await.unwrap();
-    let description = result.unwrap();
-    let frame = description.observation.activity().unwrap();
-    assert_eq!(frame.coverage.state, culprit_model::SourceState::Partial);
-    assert!(!frame.coverage.complete_scope);
+    let FrozenCapture::Activity(frame) = result.unwrap() else { panic!("native activity") };
+    assert_eq!(frame.snapshot.coverage.state, SourceState::Partial);
+    assert!(!frame.snapshot.coverage.complete_scope);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
-    assert!(activity(&provider).await.0.observation.covers_request());
+    assert!(activity(&provider).await.0.snapshot.coverage.complete_scope);
 }
 #[tokio::test]
 #[ignore = "requires the owned MySQL/MariaDB fixture"]
@@ -746,20 +619,25 @@ async fn a_populated_replication_channel_and_open_transaction_preserve_scope_wit
         ),
     };
     admin.query_drop(setup).await.unwrap();
-    let (description, records) = capture(&provider, SnapshotDataset::Replication).await;
+    let (_, _, records) = capture(&provider, MysqlSnapshotKind::Replication).await;
     admin.query_drop(cleanup).await.unwrap();
-    assert!(description.observation.covers_request());
     assert!(!records.is_empty());
-    assert!(!serde_json::to_string(&records).unwrap().contains("private-replication-fixture"));
+    assert!(records.iter().all(|row| {
+        let MysqlSnapshotRow::Replication(point) = &row.record else { return false };
+        point.is_valid() && !serde_json::to_string(point).unwrap().contains("private-replication-fixture")
+    }));
     admin.query_drop("USE culprit_smoke").await.unwrap();
     admin.query_drop("START TRANSACTION").await.unwrap();
     admin.query_drop("UPDATE smoke_rows SET value=value WHERE id=1").await.unwrap();
-    let (description, records) = capture(&provider, SnapshotDataset::Cleanup).await;
+    let (_, _, records) = capture(&provider, MysqlSnapshotKind::Cleanup).await;
     admin.query_drop("ROLLBACK").await.unwrap();
     admin.disconnect().await.unwrap();
-    assert!(description.observation.covers_request());
     assert!(!records.is_empty());
-    assert!(records.iter().all(|row|matches!(row,TelemetryRecord::Operational(culprit_core::Observation { body:culprit_core::ObservationBody::CounterSet(set), .. }) if set.scope==MeasurementScope::Server)));
+    assert!(
+        records.iter().all(
+            |row| matches!(&row.record, MysqlSnapshotRow::Operational(set) if set.scope == MeasurementScope::Server)
+        )
+    );
 }
 
 #[tokio::test]
@@ -776,28 +654,11 @@ async fn retained_error_log_metadata_is_shared_bounded_and_message_free() {
             assert_eq!(reader.query_count(), 8, "seven owned setup statements plus one platform guard");
             assert_eq!(reader.close().await, SourceShutdown::Quiescent);
             assert_eq!(error.code, ErrorCode::Unsupported);
-            let request = ResourceDiscoveryRequest { kind: SharedResourceKind::Instance, budget: Default::default() };
-            match provider.telemetry_resources(&request).await {
-                Ok(resources) => {
-                    request.validate_result(&resources).unwrap();
-                    assert_eq!(resources.len(), 1, "one actual hosting instance");
-                    let recipes = crate::telemetry_recipes();
-                    for resource in resources {
-                        assert!(
-                            !resource
-                                .collections
-                                .contains(&TelemetryCollection::Snapshot(SnapshotDataset::NativeFailures))
-                        );
-                        let subject = CollectionSubject::Shared { resource: resource.identity };
-                        assert!(
-                            resource.collections.iter().all(|collection| recipes.iter().any(|recipe| {
-                                recipe.is_valid()
-                                    && recipe.selector == RecipeSelector::Collection(*collection)
-                                    && recipe.subjects.iter().any(|declared| declared.accepts(&subject))
-                            })),
-                            "independent profiles retain their actual declared shared routes"
-                        );
-                    }
+            match provider.discover_instance(&CollectionBudget::default(), Ok).await {
+                Ok(instance) => {
+                    assert!(instance.identity.is_valid());
+                    assert!(!instance.reads.contains(&InstanceRead::NativeFailures));
+                    assert!(!instance.reads.is_empty());
                 }
                 Err(error) => assert_eq!(error.code, ErrorCode::Unsupported),
             }
@@ -838,76 +699,45 @@ async fn retained_error_log_metadata_is_shared_bounded_and_message_free() {
     .unwrap();
     assert_eq!(first.logged_at, native::text(&expected_clock, "native_utc").unwrap());
     assert!(first.message.is_none());
-    assert!(!ReadWorkMetrics::from(reader.read_metrics().unwrap()).has_unconfirmed_work());
+    assert!(!reader.read_metrics().unwrap().has_unconfirmed_work());
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
 
-    let discovered = provider
-        .telemetry_resources(&ResourceDiscoveryRequest {
-            kind: SharedResourceKind::Instance,
-            budget: Default::default(),
-        })
-        .await
-        .unwrap();
-    assert_eq!(discovered.len(), 1);
-    assert_eq!(discovered[0].identity, context.instance.resource);
-    assert!(discovered[0].collections.contains(&TelemetryCollection::Snapshot(SnapshotDataset::NativeFailures)));
+    let discovered = provider.discover_instance(&CollectionBudget::default(), Ok).await.unwrap();
+    assert_eq!(discovered.identity, context.instance.resource);
+    assert!(discovered.reads.contains(&InstanceRead::NativeFailures));
     assert_eq!(
-        discovered[0]
-            .collections
-            .contains(&TelemetryCollection::Snapshot(SnapshotDataset::Mysql(MysqlDataset::SessionMemory))),
+        discovered.reads.contains(&InstanceRead::SessionMemory),
         culprit_model::version_at_least(provider.connector.version().expect("qualified native version"), [8, 0, 31]),
     );
-    let request = CollectionRequest {
-        subject: CollectionSubject::Shared { resource: context.instance.resource },
-        selection: CollectionSelection::plain_snapshot(SnapshotDataset::NativeFailures),
-        budget: CollectionBudget { page_rows: error_log::MAX_ROWS as u32, ..Default::default() },
+    let budget = CollectionBudget { page_rows: error_log::MAX_ROWS as u32, ..Default::default() };
+    let selection = || CaptureSelection::Instance {
+        identity: context.instance.resource.clone(),
+        read: InstanceRead::NativeFailures,
     };
-    let (description, records, queries) = capture_requested(&provider, &request).await;
-    assert!(queries <= crate::native_failures::budget().max_queries);
-    let SourceObservation::Snapshot { snapshot: native, .. } = description.observation else {
-        panic!("native snapshot")
+    let mut reader = frozen_reader(&provider, selection(), &budget);
+    let FrozenCapture::ErrorLog { snapshot, complete_scope: _ } = read_frozen(&mut reader).await else {
+        panic!("native error-log capture")
     };
-    assert!(!records.is_empty());
-    assert!(records.len() <= error_log::MAX_ROWS);
-    assert_eq!(
-        native.sources[0].state,
-        if native.sources[0].complete_scope {
-            culprit_model::SourceState::Collected
-        } else {
-            culprit_model::SourceState::Partial
-        }
-    );
-    for record in records {
-        let TelemetryRecord::Operational(culprit_core::Observation {
-            body:
-                culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mysql(
-                    culprit_core::facts::MysqlFact::MysqlErrorLog(row),
-                )),
-            ..
-        }) = record
-        else {
-            panic!("native error-log fact")
-        };
-        assert!(row.is_valid() && row.message.is_none());
-    }
-    let limited_request = CollectionRequest {
-        budget: CollectionBudget { max_snapshot_rows: 1, ..request.budget.clone() },
-        ..request.clone()
-    };
-    let (description, records, _) = capture_requested(&provider, &limited_request).await;
-    let SourceObservation::Snapshot { snapshot: native, .. } = description.observation else {
-        panic!("bounded snapshot")
-    };
-    assert_eq!(native.sources[0].state, culprit_model::SourceState::Partial);
-    assert_eq!(records.len(), 1);
+    assert!(reader.query_count() <= crate::native_failures::budget().max_queries);
+    assert_eq!(snapshot.resource.as_ref(), Some(&context.instance.resource));
+    assert!(!snapshot.observations.is_empty());
+    assert!(snapshot.observations.len() <= error_log::MAX_ROWS);
+    assert!(snapshot.observations.iter().all(|row| row.is_valid() && row.message.is_none()));
 
+    let limited_budget = CollectionBudget { page_rows: 1, max_snapshot_rows: 1, ..budget.clone() };
+    let mut reader = frozen_reader(&provider, selection(), &limited_budget);
+    let FrozenCapture::ErrorLog { snapshot, complete_scope } = read_frozen(&mut reader).await else {
+        panic!("bounded error-log capture")
+    };
+    assert!(!complete_scope);
+    assert_eq!(snapshot.observations.len(), 1);
     let mut limited = fixture_spec();
     limited.user = Some(std::env::var("CULPRIT_SMOKE_LIMITED_USER").expect("owned limited monitoring fixture"));
     limited.password =
         Some(std::env::var("CULPRIT_SMOKE_LIMITED_PASSWORD").expect("owned limited monitoring fixture").into());
     let limited = crate::MysqlProvider::new(&limited).unwrap();
-    let mut source = limited.telemetry_source(&request).unwrap();
-    let error = source.describe().await.expect_err("unreadable source cannot become an empty native buffer");
+    let mut source = frozen_reader(&limited, selection(), &budget);
+    let error = source.observe().await.err().expect("unreadable source cannot become an empty native buffer");
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
     assert_eq!(error.code, ErrorCode::PermissionDenied);
 }
@@ -938,7 +768,7 @@ async fn session_allocations_are_shared_bounded_and_context_only() {
     };
     assert_eq!(context.instance.resource.kind, SharedResourceKind::Instance);
     let observed = memory::read(&mut reader, &context, memory::MAX_ROWS).await;
-    let metrics = reader.read_metrics().map(ReadWorkMetrics::from);
+    let metrics = reader.read_metrics();
     let shutdown = reader.close().await;
     let observed = observed.unwrap();
     assert_eq!(shutdown, SourceShutdown::Quiescent);
@@ -1000,7 +830,7 @@ async fn session_allocations_are_shared_bounded_and_context_only() {
     .await;
     drop(capture_work);
     let queries = capture_reader.query_count();
-    let capture_metrics = capture_reader.read_metrics().map(ReadWorkMetrics::from);
+    let capture_metrics = capture_reader.read_metrics();
     let readiness_shutdown = ready_reader.close().await;
     let capture_shutdown = capture_reader.close().await;
     // Cleanup precedes every assertion, source error and resumed panic. Disconnecting the holder releases the
@@ -1041,22 +871,19 @@ async fn session_allocations_are_shared_bounded_and_context_only() {
     assert!(!event.request.generation.is_empty());
     assert!(canonical_time(&event.observed_at).is_ok());
 
-    let request = CollectionRequest {
-        subject: CollectionSubject::Shared { resource: captured.snapshot.resource },
-        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mysql(MysqlDataset::SessionMemory)),
-        budget: crate::session_memory::budget(),
+    let budget = crate::session_memory::budget();
+    let mut reader = frozen_reader(
+        &provider,
+        CaptureSelection::Instance { identity: captured.snapshot.resource.clone(), read: InstanceRead::SessionMemory },
+        &budget,
+    );
+    let FrozenCapture::SessionMemory { snapshot, coverage } = read_frozen(&mut reader).await else {
+        panic!("native session allocations")
     };
-    let (description, records, queries) = capture_requested(&provider, &request).await;
-    assert!(description.matches_request(&request).is_ok());
-    assert!(queries <= request.budget.max_queries);
-    assert!(records.iter().all(|record| matches!(record,
-        TelemetryRecord::Operational(culprit_core::Observation {
-            body: culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mysql(
-                culprit_core::facts::MysqlFact::SessionMemory(row)
-            )),
-            ..
-        })
-        if row.is_valid() && row.source == crate::sources::SESSION_MEMORY.name)));
+    assert_eq!(snapshot.resource, captured.snapshot.resource);
+    assert!(reader.query_count() <= budget.max_queries);
+    assert_eq!(coverage.source, crate::sources::SESSION_MEMORY.name);
+    assert!(snapshot.is_valid());
     assert_eq!(provider.connector.source_shutdown(), SourceShutdown::Quiescent);
 }
 
@@ -1087,21 +914,8 @@ async fn session_memory_actor_ready(reader: &mut ReadSession, actor_id: &str, no
 }
 
 #[test]
-fn digest_definition_without_text_has_unknown_origin_and_no_template() {
+fn digest_decoder_preserves_missing_and_oversized_text_without_a_replacement() {
     use mysql_async::Value;
-
-    let source = CollectionDescription {
-        target: culprit_model::DatabaseIdentity::server(engine_ids::MYSQL, "shop", "fixture.invalid", 3306, None)
-            .into(),
-        partition: SourcePartition::Target,
-        source: native::statements::SOURCE.into(),
-        continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::paged(PagedSnapshotDescription {
-            dataset: SnapshotDataset::StatementDefinitions,
-            observed_from: "2020-01-01T00:00:00Z".into(),
-            sources: vec![native::statements::SOURCE.into()],
-        }),
-    };
     for (bytes, reason) in
         [(Value::NULL, PayloadUnavailable::Missing), (Value::UInt(1025), PayloadUnavailable::Oversized)]
     {
@@ -1109,13 +923,10 @@ fn digest_definition_without_text_has_unknown_origin_and_no_template() {
             ("schema_name", "shop".into()),
             ("digest", "0123456789abcdef0123456789abcdef".into()),
             ("sql_text", Value::NULL),
-            ("source_text_bytes", bytes),
+            ("source_text_bytes", bytes.clone()),
         ]);
         let native = native::statements::definition(&row, "shop", 1024, crate::fixture_owner().grammar()).unwrap();
-        let decoded = culprit_core::read_adapter::bind_mysql_digest_definition(native, &source).unwrap();
-        assert!(decoded.is_valid());
-        assert_eq!(decoded.sql, DefinitionPayload::Unavailable { reason });
-        assert_eq!(decoded.origin, StatementOrigin::Unknown);
-        assert_eq!(decoded.monitoring_template_id, None);
+        assert_eq!(native.sql, DefinitionPayload::Unavailable { reason });
+        assert_eq!(native.source_text_bytes.as_deref(), (bytes != Value::NULL).then_some("1025"));
     }
 }

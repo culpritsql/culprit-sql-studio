@@ -24,10 +24,6 @@ use crate::{
     rows::Rec,
     vars::VariableSet,
 };
-#[cfg(test)]
-use culprit_core::telemetry::CollectionRequest;
-#[cfg(test)]
-use culprit_core::telemetry::*;
 use culprit_model::{Error, ErrorCode, Result};
 use culprit_mysql_knowledge::paged_capture::{
     MysqlPagedHeader, MysqlSettingsFrame, MysqlSnapshotKind, MysqlSnapshotRow,
@@ -146,12 +142,6 @@ pub type PagedReader = Box<
         >,
 >;
 
-#[cfg(test)]
-pub enum MysqlSource {
-    Frozen { request: Box<CollectionRequest>, reader: FrozenReader },
-    Paged { request: Box<CollectionRequest>, reader: PagedReader },
-}
-
 pub enum MysqlNativeSource {
     Frozen(FrozenReader),
     Paged(PagedReader),
@@ -185,13 +175,6 @@ pub(crate) fn open_capture(
     Ok(MysqlNativeSource::Frozen(reader))
 }
 
-#[cfg(test)]
-pub(crate) fn source(connector: Arc<Connector>, request: &CollectionRequest) -> Result<MysqlSource> {
-    let (selected, request) = culprit_core::read_adapter::prepare_mysql_capture(request, &recipes(), || {
-        crate::probe::database_of(&connector).map(drop)
-    })?;
-    Ok(MysqlSource::bind(open_capture(connector, selected, &request.budget)?, request))
-}
 pub(crate) fn recipes() -> Vec<culprit_mysql_knowledge::read_request::ReadDeclaration> {
     recipes::read_declarations()
 }

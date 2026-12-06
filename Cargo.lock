@@ -1424,7 +1424,6 @@ version = "0.6.5"
 dependencies = [
  "async-trait",
  "culprit-admission",
- "culprit-core",
  "culprit-model",
  "culprit-mysql-knowledge",
  "culprit-mysql-portable",
