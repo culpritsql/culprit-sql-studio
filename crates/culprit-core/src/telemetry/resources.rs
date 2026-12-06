@@ -9,7 +9,7 @@ pub use mssql::{
     MssqlReadableResourceHistory, MssqlReadableResourceLimitation, RecordedManagedInstanceResourceRead,
     managed_instance_observation, readable_resource_observation,
 };
-pub(crate) use mssql::{managed_instance_history, managed_instance_history_matches, readable_resource_accepts};
+pub(crate) use mssql::{managed_instance_history_matches, readable_resource_accepts};
 
 pub use culprit_model::resources::{
     DataIoAccounting, ResourceLimitBasis, ResourceMetricSample, ResourceStatistic, ResourceUnit,
@@ -107,7 +107,8 @@ impl ResourceSampleRecord {
                     .map_err(|error| crate::locate_error!(error, "telemetry.export.resource_sample_time_valid"))?;
                 validate_resource_sample(measurement, source)
             }
-            Self::ManagedInstance(sample) => managed_instance_history(source)?
+            Self::ManagedInstance(sample) => source
+                .managed_instance_history()?
                 .accepts(sample)
                 .then_some(())
                 .ok_or_else(|| crate::locate_error!(CollectionStop::InvalidPage.error())),

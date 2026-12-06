@@ -10,7 +10,7 @@ pub struct ManagedInstanceResourceEvidence<'a> {
 }
 
 pub fn explain(evidence: ManagedInstanceResourceEvidence<'_>) -> Result<ManagedInstanceResourceReport> {
-    let history = managed_instance_history(evidence.source)?;
+    let history = evidence.source.managed_instance_history()?;
     report::explain(history, evidence.observations, evidence.read_complete)
 }
 
@@ -18,5 +18,5 @@ pub fn explain_captured(read: &CapturedManagedInstanceResourceRead) -> Result<Ma
     if !read.is_valid() {
         return Err(locate_error!(CollectionStop::InvalidPage.error()));
     }
-    report::explain(managed_instance_history(&read.description)?, &read.observations, read.read_complete)
+    report::explain(read.description.managed_instance_history()?, &read.observations, read.read_complete)
 }

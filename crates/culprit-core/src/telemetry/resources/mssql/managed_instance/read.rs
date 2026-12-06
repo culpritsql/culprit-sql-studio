@@ -1,16 +1,18 @@
 //! One selected original resource-history read; native history never becomes an Operational snapshot.
 use super::*;
 
-pub(crate) fn managed_instance_history(source: &CollectionDescription) -> Result<&MssqlManagedInstanceResourceHistory> {
-    let SourceObservation::SampleHistory {
-        header: SampleHistoryHeader::BoundedSource { .. },
-        scope:
-            Some(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlManagedInstanceResourcesScope(history))),
-    } = &source.observation
-    else {
-        return Err(crate::locate_error!(invalid()));
-    };
-    source.partition_is_consistent().then_some(history.as_ref()).ok_or_else(|| crate::locate_error!(invalid()))
+impl CollectionDescription {
+    pub(crate) fn managed_instance_history(&self) -> Result<&MssqlManagedInstanceResourceHistory> {
+        let SourceObservation::SampleHistory {
+            header: SampleHistoryHeader::BoundedSource { .. },
+            scope:
+                Some(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlManagedInstanceResourcesScope(history))),
+        } = &self.observation
+        else {
+            return Err(crate::locate_error!(invalid()));
+        };
+        self.partition_is_consistent().then_some(history.as_ref()).ok_or_else(|| crate::locate_error!(invalid()))
+    }
 }
 
 fn validate_managed_instance_resource_rows<'a>(
@@ -18,7 +20,7 @@ fn validate_managed_instance_resource_rows<'a>(
     rows: &[MssqlManagedInstanceResourceSample],
     read_complete: bool,
 ) -> Result<&'a MssqlManagedInstanceResourceHistory> {
-    let history = managed_instance_history(source)?;
+    let history = source.managed_instance_history()?;
     history.validate_rows(rows, read_complete)?;
     Ok(history)
 }

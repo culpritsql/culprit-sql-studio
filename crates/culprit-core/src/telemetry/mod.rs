@@ -113,8 +113,8 @@ mod investigations;
 mod io;
 mod jobs;
 mod maintenance_progress;
-mod memory_clerks;
-pub use memory_clerks::{MEMORY_CLERK_NATIVE_OBJECT, memory_clerk_candidate, memory_clerk_source_is_valid};
+pub use culprit_mssql::resources::MSSQL_MEMORY_CLERK_OBJECT as MEMORY_CLERK_NATIVE_OBJECT;
+pub use culprit_mssql::resources::memory_clerks::{memory_clerk_candidate, memory_clerk_source_is_valid};
 mod monitor;
 mod monitoring;
 mod mssql;
@@ -595,7 +595,7 @@ pub use resources::{
     RecordedManagedInstanceResourceRead, ResourceLimitBasis, ResourceMeasurement, ResourceMetricSample,
     ResourceSampleRecord, ResourceStatistic, ResourceUnit, managed_instance_observation, readable_resource_observation,
 };
-pub(crate) use resources::{managed_instance_history, managed_instance_history_matches, readable_resource_accepts};
+pub(crate) use resources::{managed_instance_history_matches, readable_resource_accepts};
 pub use retained_actual::{RetainedActualPlan, RetainedActualPlanRequest, RetainedPlanProvenance};
 pub use retained_plans::NativeRetainedPlan;
 pub use runtime::{
