@@ -1,4 +1,6 @@
-use super::*;
+use super::{
+    HistoricalSourceOverhead, MAX_RECORDED_SOURCE_ACQUISITIONS, RecordedSourceAcquisition, Snapshot, explain, message,
+};
 use crate::{CapturedSourceAcquisition, SourceAcquisitionSeal, SourceOverheadCaptureSummary, telemetry::*};
 fn snapshot() -> Snapshot {
     serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.json"))).unwrap()

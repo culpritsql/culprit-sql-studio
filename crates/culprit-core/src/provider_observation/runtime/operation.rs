@@ -1,5 +1,9 @@
 //! Engine-only capability for the existing gate/factory boundary; provider factories receive only its context.
-use super::*;
+use super::{
+    CollectionStop, EngineId, Instant, ProviderAcquisitionSummary, ProviderFactoryOutcome, ProviderFactorySpan,
+    ProviderReadContext, ProviderReadDisposition, ProviderReadFailure, ProviderReadGap, ProviderReadKind, Result,
+    SourceAdmissionRoute, freeze, invalid, locked, now,
+};
 pub struct ProviderOperationObservation {
     pub(super) context: ProviderReadContext,
 }

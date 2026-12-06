@@ -1,5 +1,12 @@
 //! Controlled native-shaped Agent facts exercise transport, not native cost or production availability.
-use super::*;
+use super::{
+    CollectionDescription, CollectionTarget, MssqlAgentAccess, MssqlAgentAvailability, MssqlAgentCapability,
+    MssqlAgentContext, MssqlAgentContextBound, MssqlAgentHistory, MssqlAgentJob, MssqlAgentJobActivity,
+    MssqlAgentJobsMetadata, MssqlAgentMetadataRecheck, MssqlAgentObject, MssqlAgentService, MssqlAgentSession,
+    MssqlAgentStep, MssqlAgentVisibility, NativeIdentity, Observation, ObservationBody, SharedResourceIdentity,
+    SharedResourceKind, SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition,
+    StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, digest,
+};
 use culprit_model::{DatabaseIdentity, ErrorCode};
 #[derive(Clone, Copy, Debug)]
 pub enum MssqlAgentJobsCase {

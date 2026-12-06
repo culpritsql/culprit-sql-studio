@@ -1,5 +1,5 @@
 //! Counter fractions reuse original authenticated sets and source clocks, without source access or hydration.
-use super::*;
+use super::{CapturedState, DeliveryProblem, EvidenceCapture, ObservationBody, Result, SnapshotDataset, invalid};
 use crate::collected_resource_analysis::CollectedCounterRatioAnalysis;
 use crate::retained_synthesis::remap_integrity;
 use culprit_model::locate_error;

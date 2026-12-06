@@ -1,5 +1,5 @@
 //! Execution-population membership comes only from the authenticated source's native bindings.
-use super::*;
+use super::{CollectedQueryPopulation, Result, invalid};
 use crate::evidence::NativeProjection;
 use crate::telemetry::{
     ExportedRecord, NativeIdentity, QueryExecutionPopulation, QueryHistoryPopulationBinding, RuntimeMeasurement,

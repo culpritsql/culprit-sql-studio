@@ -1,5 +1,8 @@
 use super::super::super::activity::tests::native_session_context;
-use super::*;
+use super::{
+    ActivityBlockingStatus, ActivityFrameEvidence, ActivityFrameRow, ActivityScopeBasis, ActivitySessionContext,
+    ActivityWaitOwner, DiagnosticLifecycle, SessionLifecycle, TelemetryRecord, actor, frame, lock_wait_actor, observe,
+};
 
 const LOGIN: &str = "2020-01-01T07:00:00.1533333";
 

@@ -1,5 +1,9 @@
 //! Bind the owner-defined operator and thread point to its authenticated host activity capture.
-use super::*;
+use super::{
+    ActivityKey, ActivityRequestFocus, CollectionDescription, CurrentRequestWorkProfile, Deserialize,
+    DiagnosticEvidenceRef, NativeIdentity, NativeReadContext, Serialize, SnapshotCaptureHeader, SnapshotDataset,
+    SourceObservation, SourceReadQuestion, TS, focused_request_original_scope_matches,
+};
 use crate::telemetry::{MssqlDataset, MssqlQuestion};
 
 pub use culprit_mssql::request_work::execution_profile::{

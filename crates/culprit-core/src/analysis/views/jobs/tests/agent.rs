@@ -1,4 +1,10 @@
-use super::*;
+use super::{
+    CollectionTarget, EngineFact, JobsReport, MAX_JOB_EXECUTION_ENTRIES, MssqlAgentAccess, MssqlAgentAvailability,
+    MssqlAgentCapability, MssqlAgentHistory, MssqlAgentJobsMetadata, MssqlAgentJobsSnapshot, MssqlAgentMetadataRecheck,
+    MssqlAgentObject, MssqlAgentVisibility, NativeIdentity, NativeReadContext, Observation, ObservationBody, Result,
+    SharedResourceIdentity, SharedResourceKind, SourcePartition, SourceState, StateSourceCoverage, digest, executions,
+    explain, explain_bounded, t,
+};
 fn native(status: i32) -> MssqlAgentJobsSnapshot {
     let member = SharedResourceIdentity {
         engine: crate::engine_ids::MSSQL,

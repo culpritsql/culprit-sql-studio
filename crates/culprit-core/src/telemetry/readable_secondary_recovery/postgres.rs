@@ -1,5 +1,11 @@
 //! Bind the native recovery point to the host's original activity and authenticated source.
-use super::*;
+use super::{
+    ActivityRequestFocus, CollectionDescription, CounterNature, CounterUnit, MeasurementValue, NativeActivityIdentity,
+    NativeCounterSet, NativeIdentity, NativeReadContext, NativeReplicationSample, ObservationBounds,
+    ReadableSecondaryRecoveryAnswer, RecoveryReaderEvidence, RecoveryReaderRole, Result, SourceReadFocus,
+    TelemetryRecord, dedup_readers, into_recovery_source_read, recovery_envelope_bounds, recovery_fits_source,
+    recovery_point_key,
+};
 
 use culprit_postgres_knowledge::secondary_recovery::{
     self as native, RecoveryFocus, RecoveryPointScope, RecoveryReplay, ReplayFacts,

@@ -1,6 +1,17 @@
 //! One shared current-execution acquisition can answer parallel-worker questions and later TVP interpretation.
 //! It never turns a newly observed cache into the historical victim's plan or claims complete profiling.
-use super::*;
+use super::{
+    ActivityCondition, ActivityRequestFocus, CollectionDescription, CurrentExecutionProfileEvidence,
+    CurrentRequestWorkProfile, Deserialize, DiagnosticCaptureRef, DiagnosticEpisode, DiagnosticEvidenceRef,
+    DiagnosticFocus, DiagnosticInvestigationIntent, DiagnosticLifecycle, DiagnosticReport, DiagnosticSignal,
+    ExecutionProfileAvailability, ExportedRecord, FocusedRequestBinding, FocusedRequestMembership,
+    MAX_EXECUTION_PROFILE_ROWS, MAX_PRESENTED_EXECUTION_NODES, MssqlAnswer, MssqlParallelExchangeWait,
+    MssqlPrerequisite, NativeReadContext, NativeRecordIdentity, Observation, ObservationBody, ObservationBounds,
+    Result, Serialize, SnapshotCaptureHeader, SourceObservation, SourceReadAnswer, SourceReadExecutionScope,
+    SourceReadFocus, SourceReadHeader, SourceReadPrerequisite, SourceReadQuestion, SourceReadStageState,
+    StatementOrigin, TS, TelemetryRecord, TelemetryStream, current_plan_point, execution_profile_fits_source, invalid,
+    relational_input, source_read,
+};
 use crate::telemetry::MssqlQuestion;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]

@@ -1,5 +1,14 @@
 //! Controlled originals reuse the existing TVP native corpus; only ordinary canonical writers create proof handles.
-use super::*;
+use super::{
+    ActivityCondition, ActivityPolicy, ActivityPopulation, ActivitySnapshotDescription, CaptureIdentity,
+    CaptureRevision, CollectionDescription, DefinitionPayload, DiagnosticAnalysisStatus, DiagnosticEpisode,
+    DiagnosticEvidenceRef, DiagnosticReport, DiagnosticScope, DiagnosticSignal, ExportedRecord, FocusedSnapshotHeader,
+    MssqlCurrentRequestPlan, MssqlWorkCase, NativeIdentity, NativeReadContext, ObjectDefinitionFact,
+    ObjectDefinitionRecord, ObservationBody, PayloadUnavailable, SnapshotCaptureHeader, SnapshotDataset,
+    SourceContinuity, SourceObservation, SourcePartition, SourceReadFocus, SourceReadQuestion,
+    StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, TvpLoopCase, bind_retained_relational_inputs,
+    digest, mssql_current_work_evidence, mssql_request_statement_identity, tvp_loop_evidence,
+};
 use crate::telemetry::MssqlQuestion;
 
 pub struct RelationalInputQuestionFixture {

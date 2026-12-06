@@ -1,4 +1,7 @@
-use super::*;
+use super::{
+    DIAGNOSTIC_CONTROLLER_VERSION, DiagnosticEpisode, DiagnosticExecutionBinding, DiagnosticInvestigationEvent,
+    DiagnosticRecoveryProof, DiagnosticRevision, Result, SourceReadStageState, invalid, positive,
+};
 
 impl DiagnosticRevision {
     /// Native state transitions preserve the compact owner-event reference. Only with_investigation can change it.

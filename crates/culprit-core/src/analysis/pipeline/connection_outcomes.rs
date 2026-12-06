@@ -1,4 +1,4 @@
-use super::*;
+use super::{admit_explanation, t};
 
 pub(super) fn explain(snapshot: &mut Snapshot) -> Option<Box<crate::ConnectionOutcomeReport>> {
     snapshot.pressure.as_ref()?.native.connection_outcomes.as_ref()?;

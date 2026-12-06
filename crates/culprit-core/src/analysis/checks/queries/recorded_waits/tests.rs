@@ -1,4 +1,4 @@
-use super::*;
+use super::{LockTotal, WaitSource, read_locks, wait_source};
 use crate::{QueryWaitCoverage, WaitStat};
 use culprit_model::{WorkloadKind, waits::WaitClass};
 

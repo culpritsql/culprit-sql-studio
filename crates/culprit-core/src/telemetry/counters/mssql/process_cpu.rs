@@ -1,5 +1,5 @@
 //! One native process CPU point. Process lifetime, acquisition clock and CPU capacity are separate facts.
-use super::*;
+
 mod native;
 pub use native::{
     MAX_MSSQL_CPU_OBSERVATIONS, MAX_MSSQL_CPU_POOLS, MSSQL_CPU_HISTORY_KIND, MSSQL_CPU_HISTORY_OBJECT,

@@ -1,5 +1,5 @@
 //! Optional SQL explains this historical query incarnation, never an operator or current owner.
-use super::*;
+use super::t;
 use crate::analysis::views::query_store_definitions::{QueryStoreDefinitionBinding, StatementEvidence};
 use crate::query_store_statement_report::*;
 

@@ -1,5 +1,5 @@
 //! Wording is a final presentation operation with access only to display fields, never policy state or executable SQL.
-use super::*;
+use super::{BTreeSet, Finding, FindingRole, Refine, RefineFixture, SubjectKind, support, t, without_database};
 use crate::{PresentationAspect, RefinementDecision, RefinementOutcome};
 
 #[derive(Clone, Copy)]
@@ -238,7 +238,10 @@ pub(super) fn caveats_repeat_nothing(s: &Snapshot, findings: &mut Vec<Finding>) 
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{
+        BTreeSet, Change, Decision, Finding, FindingRole, Policy, PresentationAspect, Prose, Refine, RefineFixture,
+        RefinementDecision, RefinementOutcome, Rule, SubjectKind, decide, support, t, without_database,
+    };
     fn policy_fields(f: &Finding) -> serde_json::Value {
         let mut value = serde_json::to_value(f).unwrap();
         for key in ["title", "summary", "caveats", "verify"] {

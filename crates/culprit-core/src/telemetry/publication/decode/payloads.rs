@@ -1,5 +1,5 @@
 //! Restore only the proven payload inventory; native model validation and the exact native receipt still follow.
-use super::*;
+use super::{DefinitionPayload, EvidenceGapReason, Map, Result, TelemetryRecord, Value, invalid};
 use culprit_model::locate_error;
 use std::collections::{BTreeMap, BTreeSet};
 

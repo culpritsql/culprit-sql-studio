@@ -1,5 +1,10 @@
 //! Synthetic source declarations exercise archive membership without claiming a shipped PostgreSQL history reader.
-use super::*;
+use super::{
+    CollectionDescription, MeasurementValue, NativeIdentity, NativeMeasurementKey, QueryHistoryPopulationBinding,
+    QueryHistoryPopulationBindingEntry, RuntimeMeasurement, RuntimeMetric, RuntimeMetricKey, RuntimeMetricUnit,
+    SourceObservation, TelemetryRecord, WaitCaptureState, WaitMeasurement, assert_query_cohort_capture, queries,
+    query_evidence, wait_semantics,
+};
 use crate::evidence::EvidenceCapture;
 
 const POPULATION_DIMENSION: &str = "native-routing-class";

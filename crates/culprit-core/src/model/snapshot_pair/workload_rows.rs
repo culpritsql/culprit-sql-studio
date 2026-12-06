@@ -1,4 +1,4 @@
-use super::*;
+use super::{Result, WorkloadNative, WorkloadPlanSlot, join_waits, split_waits};
 use crate::{PlanAttachment, QueryCosts, QueryCostsNative, QueryNative, QueryStat, Workload};
 use culprit_model::Counter;
 

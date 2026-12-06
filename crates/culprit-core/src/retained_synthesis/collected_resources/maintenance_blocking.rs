@@ -1,5 +1,5 @@
 //! Two authenticated captures keep independent contexts and canonical explanations, without native work.
-use super::*;
+use super::{EvidenceCapture, Result, Roster, activity, admit_selected, invalid, maintenance_progress};
 use crate::collected_resource_analysis::CollectedMaintenanceBlockingAnalysis;
 use crate::retained_synthesis::remap_integrity;
 use culprit_model::locate_error;

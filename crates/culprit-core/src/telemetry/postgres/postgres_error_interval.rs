@@ -1,5 +1,4 @@
 //! A PostgreSQL error interval records how many native events occurred between two source reads.
-use super::*;
 use std::collections::BTreeMap;
 mod accessors;
 mod conflicts;

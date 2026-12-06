@@ -1,4 +1,8 @@
-use super::*;
+use super::{
+    ActivityObservation, ActivityPopulation, ActivityScopeBasis, CollectionDescription, CollectionTarget,
+    ExportedRecord, MeasurementScope, NativeIdentity, SharedResourceIdentity, SharedResourceKind, SourceObservation,
+    SourcePartition, TelemetryRecord, activity_original, diagnostic_evidence_cases, fixture,
+};
 
 fn instance() -> SharedResourceIdentity {
     SharedResourceIdentity {

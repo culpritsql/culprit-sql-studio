@@ -1,5 +1,12 @@
 //! A native recovery question preserves the affected original and a separately acquired local-secondary point.
-use super::*;
+use super::{
+    ActivityCondition, ActivityRequestFocus, CollectionDescription, Deserialize, DiagnosticCaptureRef,
+    DiagnosticEpisode, DiagnosticEvidenceRef, DiagnosticFocus, DiagnosticInvestigationIntent, DiagnosticLifecycle,
+    DiagnosticSignal, ExportedRecord, LocalResourceReadScope, NativeReadContext, NativeRecordIdentity, Observation,
+    ObservationBody, ObservationBounds, Result, Serialize, SnapshotCaptureHeader, SourceObservation, SourcePartition,
+    SourceReadAnswer, SourceReadExecutionScope, SourceReadFocus, SourceReadPrerequisite, SourceReadQuestion,
+    SourceReadStageState, TS, TelemetryRecord, TelemetryStream, invalid, supports_readable_secondary_recovery,
+};
 
 impl ActivityRequestFocus {
     pub fn is_readable_secondary_recovery_focus(&self) -> bool {

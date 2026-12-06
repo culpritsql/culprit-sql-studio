@@ -1,5 +1,9 @@
 //! An ordinary snapshot's actual read owner is separate from its native data population and reset evidence.
-use super::*;
+use super::{
+    CollectionDescription, CollectionStop, NativeReadContext, NativeSettingsContext, PagedCaptureHeader, Result,
+    SharedResourceKind, SnapshotCaptureHeader, SnapshotDataset, SourceObservation, SourcePartition,
+    StateSnapshotDescription, same_time,
+};
 
 impl SourceObservation {
     /// Completed original acquisition facts only. The caller still authenticates this source and its rows;

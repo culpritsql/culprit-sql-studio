@@ -1,5 +1,11 @@
 //! Native-shaped fixed counters use the existing authentic Operational capture and shared Details codec.
-use super::*;
+use super::{
+    BTreeMap, CollectionDescription, CollectionTarget, CounterRatioKind, CounterRatioSupport, CounterUnit,
+    MeasurementValue, NativeCounterRatio, NativeCounterSample, NativeCounterSet, NativeIdentity, Observation,
+    PERFORMANCE_COUNTER_CLOCK_PROPERTY, PERFORMANCE_COUNTER_PROFILE, PERFORMANCE_COUNTER_PROFILE_PROPERTY,
+    PERFORMANCE_COUNTER_ROWS_PROPERTY, SharedResourceIdentity, SharedResourceKind, SnapshotDataset, SourceContinuity,
+    SourceObservation, SourcePartition, StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, digest,
+};
 use culprit_model::{MeasurementScope, ResetMarker};
 mod common;
 mod database;

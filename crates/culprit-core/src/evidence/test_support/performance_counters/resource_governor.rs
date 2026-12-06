@@ -1,5 +1,12 @@
 //! Manufactured original counter evidence; no native instrumentation, workload, ownership or cost claim.
-use super::*;
+use super::{
+    BTreeMap, CollectionDescription, CollectionTarget, CounterNature, MSSQL_RESOURCE_GOVERNOR_COUNTER_KIND,
+    MSSQL_RESOURCE_GOVERNOR_COUNTER_PROFILE, MSSQL_RESOURCE_GOVERNOR_REQUEST_PROPERTY, MeasurementScope,
+    MeasurementValue, MssqlResourceGovernorCounterKind, NativeCounterSample, NativeCounterSet, NativeIdentity,
+    Observation, ObservationBody, PERFORMANCE_COUNTER_CLOCK_PROPERTY, PERFORMANCE_COUNTER_PROFILE_PROPERTY,
+    PERFORMANCE_COUNTER_ROWS_PROPERTY, PerformanceCounterCase, PerformanceCounterFamily, ResetMarker,
+    SourceObservation, SourcePartition, StateSourceCoverage, TelemetryRecord, digest, performance_counter_evidence,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ResourceGovernorCounterCase {

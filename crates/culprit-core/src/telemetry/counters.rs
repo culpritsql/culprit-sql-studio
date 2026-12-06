@@ -1,5 +1,5 @@
 //! A native scalar counter carries its meaning separately from its name and current value.
-use super::*;
+
 mod mssql;
 #[cfg(test)]
 mod ratios;

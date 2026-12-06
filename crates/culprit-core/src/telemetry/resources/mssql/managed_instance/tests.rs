@@ -1,4 +1,12 @@
-use super::*;
+use super::{
+    CaptureIdentity, CaptureRevision, CapturedManagedInstanceResourceRead, CapturedSnapshotPosition,
+    CollectionDescription, CollectionStop, CollectionTarget, DiagnosticCaptureRef, DiagnosticEvidenceRef,
+    ExportedRecord, MSSQL_MANAGED_INSTANCE_RESOURCES_SOURCE, MssqlCatalogAvailability,
+    MssqlManagedInstanceResourceHistory, MssqlManagedInstanceResourceLayout, MssqlManagedInstanceResourceSample,
+    NativeIdentity, NativeReadContext, ResourceLimitBasis, ResourceSampleRecord, ResourceStatistic,
+    SampleHistoryDescription, SampleHistoryHeader, SharedResourceIdentity, SharedResourceKind, SourceContinuity,
+    SourceObservation, SourcePartition, StateSourceCoverage, TelemetryRecord, digest, managed_instance_observation,
+};
 use crate::{MeasurementScope, SourceState};
 
 fn layout() -> MssqlManagedInstanceResourceLayout {

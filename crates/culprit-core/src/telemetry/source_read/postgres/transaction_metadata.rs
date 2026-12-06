@@ -1,5 +1,8 @@
 //! A finite source answer carries exact receipts, not a copied native roster or a causal assertion.
-use super::*;
+use super::{
+    CollectionDescription, DiagnosticEpisode, DiagnosticEvidenceRef, ExportedRecord, PostgresAnswer, Result,
+    SourceReadFocus, SourceReadQuestion,
+};
 use crate::telemetry::PostgresQuestion;
 use std::collections::BTreeSet;
 

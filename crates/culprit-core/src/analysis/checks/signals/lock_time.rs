@@ -1,6 +1,6 @@
 //! Bind admitted statement and plan context to the lock-wait diagnosis.
 
-use super::*;
+use super::{Category, CheckInfo, EngineAccess, Finding, QueryStat, log_lock_waits, query_handle_of, t};
 use crate::analysis::evidence::{QueryMeasure, Requirement as Evidence};
 use culprit_check_kit::{Contributed, Scan};
 use culprit_checks::lock_time::{LockReading, LockTimeDiagnosis};

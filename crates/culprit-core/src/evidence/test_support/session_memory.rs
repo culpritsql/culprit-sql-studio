@@ -1,4 +1,8 @@
-use super::*;
+use super::{
+    CollectionDescription, CollectionTarget, NativeActivityIdentity, NativeIdentity, Observation, SessionMemoryContext,
+    SessionMemoryObservation, SharedResourceIdentity, SharedResourceKind, SnapshotDataset, SourceObservation,
+    StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, fixture,
+};
 use crate::telemetry::MysqlDataset;
 
 /// Instrumented session bytes are scoped to an instance. A separately observed event is context only; its database

@@ -1,5 +1,13 @@
 //! Closed positive source conditions feed the existing journal. They never authorize a new native question.
-use super::*;
+use super::{
+    BTreeMap, BTreeSet, CollectionDescription, CounterIncidentFrame, DIAGNOSTIC_CONTROLLER_VERSION, DeliveryProblem,
+    DiagnosticAnalysisStatus, DiagnosticCaptureRef, DiagnosticCheckpoint, DiagnosticEpisode, DiagnosticEvidenceRef,
+    DiagnosticLifecycle, DiagnosticObservationUpdate, DiagnosticOriginalCondition, DiagnosticRecoveryProof,
+    DiagnosticReport, DiagnosticScope, DiagnosticSignal, DiagnosticSourceKind, MAX_DIAGNOSTIC_EPISODES,
+    MAX_DIAGNOSTIC_INPUTS, NativeRecordIdentity, ObservationBounds, OriginalCaptureClassifier,
+    OriginalObservationVerdict, ProviderIncident, ReplicationPressureFrame, Result, TelemetryRecord,
+    diagnostic_original_observed_until, diagnostic_original_source_kind, invalid, record_transition,
+};
 
 pub struct DiagnosticOriginalRow<'a> {
     pub reference: &'a DiagnosticEvidenceRef,

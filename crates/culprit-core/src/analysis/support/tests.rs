@@ -1,5 +1,13 @@
 use super::predicates::is_value;
-use super::*;
+use super::{
+    Handle, PredicateColumns, QueryStat, Severity, Snapshot, amount_severity_of, app_queries_in,
+    check_monitoring_query, check_query_plan, counter_days, counter_days_for_rate, counter_rate_per_day,
+    counter_rate_per_day_since, counters_may_be_reset, days_between, find_lock_holder_in, format, how_many_in,
+    is_monitoring_query_in, is_monitoring_text, key, log_next_waits, mentions_word, parse_epoch_seconds,
+    predicate_columns, query_cost_context, query_handle, query_handle_of, runs_of, runs_of_all, runs_phrase,
+    scans_sentence, setting_change, severity_for_statement_share, severity_for_time_of, since_phrase_in,
+    statement_handle, statement_handle_of, statement_runs, statistics_maintenance_table, t, watched_days,
+};
 use culprit_model::Capability;
 
 #[test]

@@ -1,6 +1,10 @@
 //! Controlled source facts exercise real capture, sealed Outbox restore and committed archive preparation.
 //! No SQL is executed and no native support/cost qualification is claimed.
-use super::*;
+use super::{
+    CollectionDescription, DataIoAccounting, MssqlResourceReplicaRole, NativeResourceReplicaRole, ResourceLimitBasis,
+    ResourceMetricSample, ResourceSampleRecord, ResourceStatistic, ResourceUnit, SnapshotDataset, SourceObservation,
+    StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, WaitCounterObservation, fixture,
+};
 use crate::telemetry::MssqlDataset;
 pub fn resource_io_evidence(accounting: DataIoAccounting) -> (CollectionDescription, Vec<TelemetryRecord>) {
     let (manifest, row) = fixture();

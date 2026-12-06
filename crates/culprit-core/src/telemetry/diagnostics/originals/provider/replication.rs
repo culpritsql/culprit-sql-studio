@@ -1,5 +1,11 @@
 //! A current failure requires the native verdict and the identity of the resource that reported it.
-use super::*;
+use super::{
+    AvailabilityReplicaSample, CollectionDescription, DatabaseIdentity, Deserialize, DiagnosticOriginalCondition,
+    EngineId, MSSQL_REPLICATION_STATE_SOURCE, MeasurementScope, MssqlReplicaDatabaseProgress, NativeIdentity,
+    ObservationBounds, ProviderIncident, ProviderIncidentSource, ReplicationFact, ReplicationObservation, Serialize,
+    SharedResourceIdentity, SharedResourceKind, SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition,
+    StateSnapshotDescription, StateSourceCoverage, TS, TelemetryRecord, TelemetryStream, native_guid, t,
+};
 use culprit_mssql::replication::samples::{AVAILABILITY_STATE_SOURCE, AvailabilityMovement};
 mod gtids;
 pub use culprit_mysql_knowledge::incidents::MysqlPurgedGtids;
@@ -131,7 +137,15 @@ impl ReplicationIncident {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{
+        AVAILABILITY_STATE_SOURCE, AvailabilityMovement, AvailabilityReplicaSample, CollectionDescription,
+        DatabaseIdentity, Deserialize, DiagnosticOriginalCondition, EngineId, MSSQL_REPLICATION_STATE_SOURCE,
+        MeasurementScope, MssqlReplicaDatabaseProgress, MysqlPurgedGtids, NativeIdentity, ObservationBounds,
+        ProviderIncident, ProviderIncidentSource, ReplicationFact, ReplicationIncident, ReplicationObservation,
+        Serialize, SharedResourceIdentity, SharedResourceKind, SnapshotDataset, SourceContinuity, SourceObservation,
+        SourcePartition, StateSnapshotDescription, StateSourceCoverage, TS, TelemetryRecord, TelemetryStream, gtids,
+        mysql_purged_gtids_from_observation, native_guid, provider, replication, t,
+    };
 
     #[test]
     fn availability_incidents_and_recovery_use_the_same_local_movement_verdict() {

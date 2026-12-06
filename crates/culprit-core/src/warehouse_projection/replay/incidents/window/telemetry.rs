@@ -1,6 +1,10 @@
 //! Pure projection of non-query window telemetry captures (resources, waits, activity, deadlocks, replication,
 //! storage, memory clerks, memory grants, spills, scheduled jobs, and schema catalogs).
-use super::*;
+use super::{
+    DiagnosticCaptureRef, EvidenceCapture, EvidenceFamily, NativeEngineSpec, ResolvedEngine, ResourceSampleRecord,
+    Result, Roster, TelemetryRecord, TelemetryStream, WarehouseProjection, WindowNativeClock, admit_capture, deadlock,
+    native_spec, operational, reference,
+};
 use crate::retained_synthesis::collected_evidence::native_operations::{NativeMeaning, QualifiedWindowProjection};
 use crate::warehouse_projection::BuiltinWarehouseProjection;
 

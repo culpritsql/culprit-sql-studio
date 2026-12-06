@@ -1,5 +1,5 @@
 //! Independent original replay through the existing full-population identity/conflict policy.
-use super::*;
+use super::recorded_operational;
 pub(crate) fn explain(snapshot: &Snapshot) -> Option<Vec<crate::InstanceResourceReport>> {
     super::recorded_operational::explain(
         &crate::facts::mssql::numa_nodes(snapshot),

@@ -1,5 +1,11 @@
 //! Current native work explains the original request without resolving its symptom or assigning its cause.
-use super::*;
+use super::{
+    CollectionDescription, DIAGNOSTIC_CONTROLLER_VERSION, DiagnosticAnalysisIssue, DiagnosticAnalysisStatus,
+    DiagnosticCaptureRef, DiagnosticCheckpoint, DiagnosticEpisode, DiagnosticFocusUpdate,
+    DiagnosticInvestigationIntent, DiagnosticReport, DiagnosticRevision, FocusedRequestBinding,
+    FocusedRequestMembership, FocusedRequestResult, MAX_FOCUSED_REQUEST_OBSERVATIONS, Observation, ObservationBody,
+    ReferencedObservation, Result, StateSnapshotDescription, TelemetryRecord, invalid,
+};
 
 pub type DiagnosticCurrentRequestWorkRow<'a> = ReferencedObservation<'a, crate::Observation>;
 

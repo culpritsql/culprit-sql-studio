@@ -19,7 +19,11 @@ fn counter_generation(value: &impl Serialize) -> Option<String> {
 }
 
 mod telemetry_measurement {
-    use super::*;
+    use super::{
+        Comparison, ComparisonReason, CounterTransition, DatabaseIdentity, DatabaseLocation, MeasurementContext,
+        MeasurementPeriod, MeasurementScope, MeasurementSource, Period, ResetMarker, Serialize, Snapshot, Workload,
+        WorkloadKind, counter_generation,
+    };
 
     /// Construct a measurement from Core's workload and capture options.
     pub trait MeasurementContextExt: Sized {
@@ -219,7 +223,11 @@ mod telemetry_measurement {
 
     #[cfg(test)]
     mod tests {
-        use super::*;
+        use super::{
+            Comparison, ComparisonReason, CounterTransition, DatabaseIdentity, DatabaseLocation, MeasurementContext,
+            MeasurementContextExt, MeasurementPeriod, MeasurementScope, MeasurementSource, Period, ResetMarker,
+            Serialize, Snapshot, Workload, WorkloadKind, counter_generation,
+        };
         #[test]
         fn distributed_counter_sets_survive_identity_binding_and_compare_each_native_epoch() {
             let mut before: Snapshot =

@@ -1,4 +1,4 @@
-use super::*;
+use super::{MSSQL_PROCESS_CPU_COUNTERS, MSSQL_PROCESS_CPU_KIND, MSSQL_PROCESS_CPU_OBJECT, MssqlProcessCpuPoint};
 
 fn original() -> (NativeReadContext, NativeCounterSet) {
     let owner = SharedResourceIdentity {

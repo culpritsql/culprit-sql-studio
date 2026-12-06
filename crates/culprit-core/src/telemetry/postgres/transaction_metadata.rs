@@ -1,5 +1,5 @@
 //! Original native transaction metadata keeps cache state, shared counters and retention sources independent.
-use super::*;
+use super::RetentionObservation;
 use crate::telemetry::PostgresQuestion;
 use culprit_postgres_knowledge::transaction_metadata::{ActorWitness, TransactionActor};
 

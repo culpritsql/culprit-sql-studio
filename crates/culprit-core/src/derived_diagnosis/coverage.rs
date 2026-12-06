@@ -1,5 +1,5 @@
 //! Evaluation describes only the selected original inputs. Even an evaluated empty output is not native health.
-use super::*;
+use super::{DerivedDiagnosisCounts, Deserialize, Serialize, TS};
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]

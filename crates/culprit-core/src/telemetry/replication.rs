@@ -1,5 +1,7 @@
 //! Native replication observations retain direction, identity and unknown values before any UI projection.
-use super::*;
+use super::{
+    CollectionDescription, CollectionStop, Deserialize, NativeActivityIdentity, NativeCounterSet, Result, Serialize, TS,
+};
 
 pub use culprit_mssql::replication::samples::{
     AvailabilityGroupContext, AvailabilityReplicaContext, AvailabilityReplicaSample, GeoReplicationSample,

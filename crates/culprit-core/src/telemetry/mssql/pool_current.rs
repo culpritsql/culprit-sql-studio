@@ -1,5 +1,9 @@
 //! Current pool-native visibility and anchor membership. Neither a pool incarnation nor historical membership.
-use super::*;
+use super::{
+    CollectionDescription, MSSQL_POOL_CURRENT_SOURCE, MSSQL_POOL_OPERATIONAL_SOURCE, MssqlPoolCurrentAuthority,
+    MssqlPoolScopeQualification, Observation, Result, SharedResourceKind, SnapshotDataset,
+    mssql_pool_operational_candidate, pool_accepts_operational,
+};
 use crate::telemetry::MssqlDataset;
 use culprit_mssql::resources::pool::{is_mssql_pool_shared_target, requires_pool_wait_authority};
 mod native;

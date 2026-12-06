@@ -1,5 +1,12 @@
 //! Controlled Query Store fragments exercise the production codecs; they are not native cost qualification.
-use super::*;
+use super::{
+    CollectionDescription, CollectionTarget, DefinitionPayload, NativeDefinitionReference, NativeIdentity,
+    NativeMeasurementKey, NativePlanIdentity, NativePlanIdentityExt, NativeQueryIdentity, NativeQueryIdentityExt,
+    PageServerReadAvailability, PageServerReadStatistics, PayloadUnavailable, PlanDefinition, QueryDefinition,
+    QueryHistoryPopulationBinding, QueryHistoryPopulationBindingEntry, RuntimeMeasurement, RuntimeMetric,
+    RuntimeMetricKey, RuntimeMetricUnit, SourceObservation, StatementOrigin, StatementReferences, TelemetryRecord,
+    TelemetryStream, assert_query_cohort_capture, queries,
+};
 use crate::evidence::EvidenceCapture;
 
 pub struct PageServerReadCase {

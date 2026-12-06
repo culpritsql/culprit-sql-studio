@@ -1,5 +1,9 @@
 //! One native request's work retains event identity, scope and stage parentage, not spill time or a root cause.
-use super::*;
+use super::{
+    ActivityKey, ActivityScopeBasis, CollectionDescription, DefinitionPayload, Deserialize, FocusedRequestResult,
+    MAX_FOCUSED_REQUEST_OBSERVATIONS, NativeIdentity, NativeReadContext, Observation, Serialize, SnapshotDataset,
+    StateSnapshotDescription, StateSourceCoverage, TS, focused_request_coverage_fits_context,
+};
 use crate::EngineId;
 
 mod mssql;

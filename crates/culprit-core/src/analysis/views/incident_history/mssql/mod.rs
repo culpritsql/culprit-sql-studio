@@ -1,4 +1,4 @@
-use super::*;
+use super::MssqlAnswer;
 mod compilation;
 mod relational_inputs;
 mod temporary_resources;

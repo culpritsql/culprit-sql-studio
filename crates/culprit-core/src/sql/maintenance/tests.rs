@@ -1,4 +1,4 @@
-use super::*;
+use super::{MaintenanceKind, maintenance_statement_for_grammar};
 use crate::EngineId;
 
 #[test]

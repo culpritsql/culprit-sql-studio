@@ -1,5 +1,8 @@
 //! Interval aggregates carry their actual units. Missing measurements remain absent.
-use super::*;
+use super::{
+    CollectionDescription, Deserialize, NativeIdentity, Result, Serialize, StatementReferences, TS, canonical_time,
+    identity, valid_counter, valid_utc_instant,
+};
 mod page_server_reads;
 pub use page_server_reads::{PageServerReadAvailability, PageServerReadStatistics, PageServerReadSummary};
 #[cfg(test)]

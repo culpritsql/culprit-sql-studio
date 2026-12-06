@@ -1,4 +1,4 @@
-use super::*;
+use super::{ConnectionOutcomeAvailability, ConnectionOutcomeMetricKind, MeasurementScope, NativeCounterSet};
 use crate::{ConnectionOutcomeObservation, ConnectionOutcomeSnapshot, DatabaseIdentity, ResetMarker, telemetry::*};
 use std::time::{Duration, SystemTime};
 

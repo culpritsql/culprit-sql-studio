@@ -1,5 +1,8 @@
 //! Controlled mutations of the existing canonical job corpora, never native execution/clock qualification.
-use super::*;
+use super::{
+    CollectionDescription, JobsCase, MssqlAgentJobsCase, MysqlEventsCase, Observation, ObservationBody,
+    SourceObservation, TelemetryRecord, jobs_evidence, mssql_agent_jobs_evidence, mysql_events_evidence,
+};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum JobExecutionCase {
     AgentSummaryAndRetries,

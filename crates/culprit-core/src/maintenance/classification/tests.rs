@@ -1,4 +1,7 @@
-use super::*;
+use super::{
+    ActivityObservation, DefinitionPayload, MAX_MAINTENANCE_STATEMENT_BYTES, MaintenanceClassification,
+    MaintenanceClassificationIssue, classify_maintenance_for_grammar,
+};
 use crate::{maintenance::MaintenanceKind, telemetry::*};
 
 fn current(sql: &str) -> ActivityObservation {

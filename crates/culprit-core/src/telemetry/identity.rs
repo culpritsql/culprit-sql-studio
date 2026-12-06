@@ -364,7 +364,11 @@ pub use culprit_postgres_knowledge::secondary_recovery::postgres_activity_epoch;
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{
+        CaptureIdentity, CollectionDescription, EXPORT_FORMAT_VERSION, ExportedRecord, REPRESENTATION_VERSION, Result,
+        ScopedRecord, Serialize, SourceObservation, SourcePartition, TelemetryRecord, activity_identity, batch_id,
+        canonical_time, digest, parse_utc_instant, postgres_activity_epoch, source_scoped_id, valid_utc_instant,
+    };
     use crate::telemetry::ObservationBounds;
     use crate::telemetry::definitions::NativePlanIdentityExt;
     use crate::telemetry::definitions::NativeQueryIdentityExt;

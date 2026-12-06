@@ -1,5 +1,10 @@
 //! A bounded historical lookup derives its identity from one authenticated terminal record.
-use super::*;
+use super::{
+    ClickHouseInvestigation, ClickHouseInvestigationSelection, CollectionDescription, CollectionSelection, Deserialize,
+    DiagnosticEvidenceRef, DiagnosticOriginalCondition, DiagnosticPopulation, DiagnosticScope, DiagnosticSignal,
+    DiagnosticSourceKind, ExportedRecord, FocusedRecipeKind, RecipeSelector, Serialize, SourcePartition, TS,
+    TelemetryStream,
+};
 use culprit_clickhouse_knowledge::health::original::recorded_execution_target;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]

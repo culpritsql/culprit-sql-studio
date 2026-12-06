@@ -1,4 +1,7 @@
-use super::*;
+use super::{
+    MssqlAnswer, MssqlPrerequisite, RelationalInputAnswer, RelationalInputGap, RelationalInputSelection,
+    TelemetryRecord,
+};
 use crate::telemetry::MssqlQuestion;
 use crate::{DatabaseIdentity, MeasurementScope, SourceState};
 

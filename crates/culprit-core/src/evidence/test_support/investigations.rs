@@ -1,5 +1,14 @@
 //! Structural admission fixture only. Its synthetic cost artifact does not qualify any production recipe.
-use super::*;
+use super::{
+    ActivityPolicy, ActivityWait, CaptureIdentity, CaptureRevision, CollectionBudget, CollectionDescription,
+    CounterUnit, DefinitionPayload, DiagnosticActivityRow, DiagnosticEpisode, DiagnosticEvidenceRef,
+    DiagnosticInvestigationIntent, ExportedRecord, FocusedRecipeKind, MssqlFocusedRecipeKind, NativeCounterSample,
+    NativeCounterSet, NativeIdentity, Observation, ObservationBody, PayloadUnavailable, ReadQueryMetrics,
+    ReadWorkMetrics, RecipeAdmission, RecipeCostReceipt, RecipeCostScope, RecipeDescriptor, RecipePurpose,
+    RecipeSelector, RecipeSubject, SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition,
+    StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, activity_evidence_cases, digest, fixture,
+    observe_diagnostic_activity,
+};
 use crate::{ObservedWaitResource, WaitResourceKind};
 use culprit_model::ComponentVersion;
 use culprit_model::MeasurementScope;

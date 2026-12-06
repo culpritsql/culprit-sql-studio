@@ -1,4 +1,7 @@
-use super::*;
+use super::{
+    CollectionTarget, DatabaseIdentity, MssqlCompilationStage, MssqlCompilationTimings, NativeReadContext,
+    SourcePartition, compilation, compilation_namespace, query_store_database_namespace,
+};
 
 #[test]
 fn native_last_values_are_exact_and_averages_remain_independent_approximate_measurements() {

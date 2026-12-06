@@ -1,5 +1,9 @@
 //! Reconstruct one bounded question from retained native evidence, independently of episode lifecycle.
-use super::*;
+use super::{
+    ActivityObservation, ActivityRequestFocus, ActivityScopeBasis, ActivityWaitFocus, CollectionDescription,
+    CollectionStop, DiagnosticActivityRow, DiagnosticAnalysisIssue, DiagnosticEpisode, DiagnosticEvidenceRef,
+    DiagnosticFocus, DiagnosticScope, DiagnosticSignal, Error, ObservationBounds, Result,
+};
 mod mssql;
 pub use mssql::{plan_page_task_holder_focus, plan_page_wait_writer_focus, supports_page_wait_writers};
 

@@ -1,4 +1,7 @@
-use super::*;
+use super::{
+    MSSQL_POOL_SETTING_NAMES, MSSQL_POOL_SETTINGS_NAMESPACE, MSSQL_POOL_SETTINGS_SOURCE, MssqlPoolSettingsMembership,
+    MssqlPoolSettingsPoint, mssql_pool_setting_unit, mssql_pool_settings_membership,
+};
 use crate::{MeasurementScope, SourceState};
 
 fn source() -> CollectionDescription {

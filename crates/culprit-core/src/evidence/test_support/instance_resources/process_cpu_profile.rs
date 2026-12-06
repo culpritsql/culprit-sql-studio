@@ -1,5 +1,13 @@
 //! Controlled typed originals for conformance; never native acquisition, CPU load or cost evidence.
-use super::*;
+use super::{
+    CaptureIdentity, CaptureRevision, CapturedOperationalRead, CapturedSnapshotPosition, CollectionDescription,
+    CollectionTarget, CounterNature, CounterUnit, DiagnosticCaptureRef, ExportedRecord, InstanceResourceCase,
+    MSSQL_CPU_HISTORY_KIND, MSSQL_CPU_HISTORY_OBJECT, MSSQL_CPU_HISTORY_SOURCE, MSSQL_CPU_POOL_KIND,
+    MSSQL_CPU_POOL_OBJECT, MSSQL_CPU_POOLS_SOURCE, MSSQL_CPU_PROFILE_SOURCE, MeasurementValue, MssqlCpuHistoryPoint,
+    NativeCounterSample, NativeCounterSet, NativeIdentity, Observation, ObservationBody, SnapshotDataset,
+    SourceObservation, SourcePartition, StateSourceCoverage, TelemetryRecord, cpu_profile_observation_fits, digest,
+    instance_resource_evidence,
+};
 use crate::telemetry::MssqlDataset;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ProcessCpuIntervalCase {

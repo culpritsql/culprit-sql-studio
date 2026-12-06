@@ -1,5 +1,8 @@
 //! A retained plan's current statement relation and read provenance do not establish a historical execution group.
-use super::*;
+use super::{
+    CachedStatementContext, CollectionTarget, Deserialize, Error, NativePlanIdentity, NativeQueryIdentity,
+    NativeReadContext, Result, Serialize, SourcePartition, TS, t,
+};
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]

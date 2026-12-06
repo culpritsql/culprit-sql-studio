@@ -53,7 +53,10 @@ pub struct ChangeCaptureReports {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{
+        ChangeCaptureBounds, ChangeCaptureEntryKind, ChangeCaptureField, ChangeCaptureHistory, ChangeCaptureReports,
+        Deserialize, PresentedChangeCaptureEntry, Serialize, TS, presentation,
+    };
     #[test]
     fn absent_child_and_explicit_empty_child_remain_distinct_without_a_combined_health_state() {
         let absent = ChangeCaptureReports::default();

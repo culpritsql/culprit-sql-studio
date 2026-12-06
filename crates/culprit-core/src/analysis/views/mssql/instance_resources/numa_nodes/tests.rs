@@ -1,4 +1,4 @@
-use super::*;
+use super::{SourceState, unavailable, unavailable_numa_nodes};
 #[test]
 fn unavailable_original_never_acquires_clock_population_or_aggregate_memory_proof() {
     let report = unavailable(&crate::message!("view.numa_nodes.sharing_withheld"));

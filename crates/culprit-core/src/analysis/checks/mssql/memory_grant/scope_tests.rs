@@ -1,4 +1,4 @@
-use super::*;
+use super::{EngineAccess, MemoryGrantCheck, Severity, Snapshot, memory_grant, source_id, statement_grants};
 use crate::analysis::checks::KitCheck;
 use crate::analysis::statement_grant_fixture;
 use crate::{

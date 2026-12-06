@@ -1,6 +1,9 @@
 //! Qualify write targets, application statements, and native unused-index proof for the portable log check.
 
-use super::*;
+use super::{
+    Category, CheckInfo, EngineAccess, Finding, QueryStat, first_verb, is_write, main_statement, names_table,
+    query_handle_of, t, write_targets_with,
+};
 use crate::analysis::evidence::{QueryMeasure, Requirement as Evidence};
 use culprit_check_kit::{Contributed, Scan};
 use culprit_checks::log_volume::{LogTarget, LogVolumeDiagnosis, LogWriteInput};

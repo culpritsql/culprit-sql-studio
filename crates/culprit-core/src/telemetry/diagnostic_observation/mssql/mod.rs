@@ -1,5 +1,5 @@
 //! SQL Server diagnostic observation admission and cleanup-horizon recovery checks.
-use super::*;
+use super::{RetainedDiagnosticRoute, SourceObservation};
 
 mod tasks;
 pub use tasks::observe_diagnostic_page_task;

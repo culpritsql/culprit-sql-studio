@@ -1,5 +1,9 @@
 //! Existing long-running activity can ask about its exact current native event, without inventing a new symptom.
-use super::*;
+use super::{
+    ActivityCondition, ActivityObservation, ActivityRequestFocus, CollectionDescription, CollectionStop,
+    CurrentRequestWorkProfile, DiagnosticAnalysisIssue, DiagnosticEpisode, DiagnosticEvidenceRef, DiagnosticFocus,
+    DiagnosticFocusPlan, DiagnosticSignal, Result,
+};
 
 impl ActivityRequestFocus {
     pub fn is_current_request_work_focus(&self) -> bool {

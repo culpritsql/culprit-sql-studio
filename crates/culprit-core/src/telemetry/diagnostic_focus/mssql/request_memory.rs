@@ -1,5 +1,9 @@
 //! Generation-bound grant follow-ups retain a later native point without rewriting the original symptom.
-use super::*;
+use super::{
+    CollectionDescription, DIAGNOSTIC_CONTROLLER_VERSION, DiagnosticAnalysisIssue, DiagnosticAnalysisStatus,
+    DiagnosticCaptureRef, DiagnosticCheckpoint, DiagnosticFocusUpdate, DiagnosticInvestigationIntent, DiagnosticReport,
+    DiagnosticRevision, FocusSourceState, Observation, ReferencedObservation, Result, TelemetryRecord, invalid,
+};
 
 pub type DiagnosticMemoryRow<'a> = ReferencedObservation<'a, ExecutionGrantObservation>;
 

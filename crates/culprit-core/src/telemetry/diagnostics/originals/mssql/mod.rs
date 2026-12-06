@@ -1,5 +1,8 @@
 //! SQL Server original diagnostic conditions, classifiers, and input qualification.
-use super::*;
+use super::{
+    CollectionDescription, DiagnosticOriginalCondition, DiagnosticSourceKind, Observation, ObservationBody,
+    TelemetryRecord, positive_worker_queue, worker_starvation,
+};
 
 pub(super) fn condition_from_record(
     source_kind: DiagnosticSourceKind,

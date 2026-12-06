@@ -1,4 +1,9 @@
-use super::*;
+use super::{
+    ChangeCaptureEntryKind, ChangeFeedEvidence, ChangeFeedReport, CollectionDescription, CollectionTarget, ErrorCode,
+    MssqlChangeCaptureFamily, MssqlChangeFeedData, MssqlChangeFeedObservation, Observation, ObservationBody, Result,
+    SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition, SourceState, StateSnapshotDescription,
+    StateSourceCoverage, explain, t,
+};
 use crate::telemetry::MssqlDataset;
 fn original() -> (CollectionDescription, Vec<crate::Observation>) {
     let context = super::super::change_capture::test_context();

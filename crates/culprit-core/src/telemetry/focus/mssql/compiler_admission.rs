@@ -1,5 +1,9 @@
 //! Compiler admission follow-ups name one affected native request, never a pool member or memory owner.
-use super::*;
+use super::{
+    ActivityRequestFocus, ActivityScopeBasis, ActivityWaitClass, Deserialize, FocusSourceState,
+    MAX_FOCUSED_COMPILER_GATEWAYS, NativeIdentity, Observation, ObservationBody, ObservationBounds, Serialize, TS,
+    compiler_gateway_facts,
+};
 use std::collections::BTreeSet;
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]

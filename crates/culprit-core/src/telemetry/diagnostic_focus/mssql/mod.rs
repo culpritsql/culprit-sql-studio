@@ -1,5 +1,12 @@
 //! SQL Server focused diagnostic follow-up transitions (page waits, compiler admission, page writers, task holders).
-use super::*;
+use super::{
+    ActivityWaitFocusResult, CollectionDescription, DIAGNOSTIC_CONTROLLER_VERSION, DiagnosticAnalysisIssue,
+    DiagnosticAnalysisStatus, DiagnosticCaptureRef, DiagnosticCheckpoint, DiagnosticEpisode,
+    DiagnosticExecutionBinding, DiagnosticFocusUpdate, DiagnosticInvestigationIntent, DiagnosticLifecycle,
+    DiagnosticRecoveryProof, DiagnosticReport, DiagnosticRevision, FocusSourceState, Observation, ObservationBody,
+    ObservationBounds, PageWaitObservation, PageWaitRequestState, PageWaitResolution, ReferencedObservation, Result,
+    SourceObservation, TelemetryRecord, invalid, supports_page_wait_writers,
+};
 
 pub(super) mod analysis;
 pub(crate) use analysis::MssqlFocusFact;

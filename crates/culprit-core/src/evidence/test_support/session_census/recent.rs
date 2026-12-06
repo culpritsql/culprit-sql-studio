@@ -1,5 +1,10 @@
 //! Shared controlled original corpus; every consumer still commits/reads canonical receipts and EOF itself.
-use super::*;
+use super::{
+    ActivityCensusRead, ActivityObservation, ActivityPopulation, CollectionDescription, CollectionStop,
+    MssqlIdleSessionConnection, MssqlSessionContext, NativeIdentity, SessionCensusCase, SessionNativeContext,
+    SharedResourceIdentity, SharedResourceKind, SourceObservation, SourcePartition, StateSourceCoverage,
+    TelemetryRecord, current_request, digest, session_census_evidence,
+};
 
 #[derive(Clone, Copy, Debug)]
 pub enum RecentClientCase {

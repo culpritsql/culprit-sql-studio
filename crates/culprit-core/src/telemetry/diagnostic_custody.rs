@@ -1,5 +1,10 @@
 //! Native diagnostic eligibility and focus are decided against the authenticated original.
-use super::*;
+use super::{
+    BuiltinCaptureFiles, CollectionDescription, CollectionTarget, DIAGNOSTIC_CONTROLLER_VERSION, DIAGNOSTICS_SOURCE,
+    DiagnosticFocus, DiagnosticInvestigationIntent, DiagnosticInvestigationLineage, DiagnosticSourceKind, Error,
+    OutboxProblem, ReferenceCoverage, Result, SnapshotDataset, SourceObservation, SourcePartition, SourceReadFocus,
+    StateSnapshotDescription, TelemetryRecord, diagnostic_original_source_kind,
+};
 use crate::locate_error;
 use culprit_protocol::DiagnosticCapturePolicy;
 

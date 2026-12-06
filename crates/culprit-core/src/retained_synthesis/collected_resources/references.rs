@@ -1,5 +1,9 @@
 //! Original archive receipts share one validation path across native point and Activity explanations.
-use super::*;
+use super::{
+    CapturedOperationalRead, CapturedReadBinding, CapturedReadRef, CapturedRecordReference, CapturedSnapshotPosition,
+    CapturedState, CapturedStreamRows, DiagnosticCaptureRef, DiagnosticEvidenceRef, EvidenceCapture, ObservationBounds,
+    Result, SnapshotDataset, TelemetryRecord, invalid, valid_digest,
+};
 use crate::evidence::VerifiedEvidenceRecord;
 use culprit_model::locate_error;
 

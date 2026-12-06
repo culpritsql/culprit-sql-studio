@@ -1,5 +1,5 @@
 //! Native remote-page statistics never become local-cache misses, elapsed time or physical-member demand.
-use super::*;
+use super::{Deserialize, NativeIdentity, Serialize, TS};
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]

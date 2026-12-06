@@ -1,4 +1,11 @@
-use super::*;
+use super::{
+    ActivityClient, CleanupHorizon, CollectionDescription, CollectionTarget, DefinitionPayload,
+    ExecutionGrantObservation, ExecutionGrantQueue, ExecutionGrantState, GrantStatementRelationship,
+    MemoryFailureJsonDocument, MssqlOutOfMemoryObservation, NativeIdentity, Observation, ObservationBody,
+    PayloadUnavailable, RequestGrantAssociation, RetentionCoverage, RetentionHorizon, RetentionObservation,
+    SharedResourceIdentity, SharedResourceKind, SnapshotDataset, SourceObservation, SourcePartition,
+    StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, activity_sample, fixture,
+};
 use crate::telemetry::MssqlDataset;
 
 /// Native retained rows deliberately carry no occurrence, database, session or query identity.

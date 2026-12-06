@@ -1,6 +1,9 @@
 //! Standalone database catalog, index, constraint, sequence, and statistics captures feed pure schema/maintenance
 //! checks without requiring a QueryHistory or StatementCounters capture.
-use super::*;
+use super::{
+    AnalysisOrigin, AnalysisPolicy, CollectedAnalysisLimit, CollectedAnalysisLimitation, OriginalProjection, Result,
+    RetainedAccess, Roster, catalogs, finish_retained_report, invalid, limit, snapshot,
+};
 use crate::evidence::NativeProjection;
 use crate::{Capability, CatalogObjectRef, DerivedContextIssue, Report, locate_error, telemetry::*};
 use std::collections::BTreeMap;

@@ -1,5 +1,8 @@
 //! Native plan-cache evidence has an independent lifetime from a statement's running totals.
-use super::*;
+use super::{
+    DateTime, DefinitionPayload, Deserialize, NativeCounterSet, PlanDefinition, Serialize, TS, canonical_time,
+    plan_for_profile,
+};
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
 #[derive(crate::EngineOwners)]

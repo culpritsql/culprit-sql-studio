@@ -1,5 +1,14 @@
 //! Controlled native maintenance points exercise archive semantics, never production work authority.
-use super::*;
+use super::{
+    ActivityPopulation, ActivityRequestFocus, ActivityScopeBasis, ActivitySnapshotDescription, CollectionBudget,
+    CollectionDescription, CollectionRequest, CollectionSelection, CollectionSubject, DefinitionPayload,
+    DiagnosticEvidenceRef, ExportedRecord, FocusedRequestBinding, FocusedRequestMembership, FocusedRequestResult,
+    MaintenanceCommand, NativeIdentity, PostgresIndexBuildProgress, PostgresMaintenanceProgressObservation,
+    PostgresMaintenanceWork, SharedResourceIdentity, SharedResourceKind, SnapshotDataset, SourceContinuity,
+    SourceObservation, SourcePartition, StateSnapshotDescription, StateSourceCoverage, TelemetryRecord,
+    YsqlIndexBuildProgress, YsqlMaintenanceProgressObservation, activity_observation, bind_postgres_maintenance,
+    bind_yugabyte_maintenance, digest, fixture,
+};
 use culprit_model::{EngineId, MeasurementScope};
 mod non_index;
 

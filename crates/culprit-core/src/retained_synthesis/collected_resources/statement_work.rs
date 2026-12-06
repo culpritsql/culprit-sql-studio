@@ -1,5 +1,5 @@
 //! Inspect admitted native statement counter points, without synthesizing query history or a Snapshot.
-use super::*;
+use super::{CapturedState, EvidenceCapture, Result, Roster, SnapshotDataset, StatementCounterSnapshot};
 use crate::collected_resource_analysis::CollectedStatementWorkAnalysis;
 use crate::retained_synthesis::remap_integrity;
 use culprit_model::locate_error;

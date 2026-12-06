@@ -1,4 +1,7 @@
-use super::*;
+use super::{
+    CompilationBaseline, CompilationComparisonReport, CompilationEvidence, MAX_QUERY_COMPILATION_OBSERVATIONS, Result,
+    SourceOutcome, SourceState, compare, t,
+};
 use crate::analysis::views::compilation::tests::{native, observation};
 use crate::telemetry::*;
 use culprit_model::DatabaseIdentity;

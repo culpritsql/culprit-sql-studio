@@ -1,4 +1,13 @@
-use super::*;
+use super::{
+    CaptureIdentity, CollectionBudget, CollectionDescription, CollectionRequest, CollectionSelection,
+    CollectionSubject, CollectionTarget, CounterNature, CounterRatioKind, CounterRatioSupport,
+    DATABASE_PERFORMANCE_COUNTER_PROFILE, DATABASE_PERFORMANCE_NAME_PROPERTY, ErrorCode, ExportedRecord,
+    MeasurementValue, NativeCounterRatio, NativeCounterSample, NativeCounterSet, NativeIdentity, Observation,
+    PERFORMANCE_COUNTER_CLOCK_PROPERTY, PERFORMANCE_COUNTER_PROFILE_PROPERTY, PERFORMANCE_COUNTER_ROWS_PROPERTY,
+    PROFILE, Result, SharedResourceIdentity, SharedResourceKind, SnapshotDataset, SourceContinuity, SourceObservation,
+    SourcePartition, StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, TelemetryStream,
+    database_performance_name_is_admissible, digest,
+};
 use crate::telemetry::MssqlDataset;
 use crate::{DatabaseIdentity, MeasurementScope, ResetMarker};
 

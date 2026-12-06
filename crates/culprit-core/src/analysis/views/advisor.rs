@@ -1214,7 +1214,21 @@ mod tests {
         assert!(!uses("SELECT count(*) FROM order_items i WHERE i.quantity = (SELECT max(o.total) FROM orders o)"));
     }
 
-    use super::*;
+    use super::{
+        AdviceQuery, AdvisorScope, CandidateSource, Capability, CleanupKind, EngineAccess, EngineBuiltGroup, FindingId,
+        HashSet, IndexAdvice, IndexCandidate, IndexCatalogRows, IndexCleanup, MAX_INCLUDE, MISSING_INDEX_DECLARATION,
+        MergedRequest, Profile, QueryStat, Report, Snapshot, SubjectKind, TableAdvice, TableAdviceKind, advice_query,
+        app_queries_with_profile, automatic_index_finding_id, backs_foreign_key, check_query_plan,
+        collect_advisor_notes, collect_cleanups, collect_engine_built_candidates, collect_foreign_key_candidates,
+        collect_optimizer_candidates, collect_plan_scan_candidates, collect_table_advice, counter_days,
+        counter_rate_per_day, counters_may_be_reset_in, drop_index_for_snapshot_in, drop_large_includes_in,
+        duplicate_index_finding_id, engine_built, filtered_scan_finding_id, format, has_word, how_many_in,
+        index_advice_in, index_advice_with, index_work_is_material, invalid_index_finding_id, is_unused_in, lower_set,
+        main_statement, overlapping_index_finding_id, per_day_is_measured, prune_and_rank_candidates, query_impact,
+        same_keys, same_table, severity_for_statement_share, since_phrase_in, supports_online_index_in, t,
+        unindexed_fk_finding_id, unused_index_finding_id, uses_foreign_key, uses_foreign_key_in, watched_days_in,
+        writes_per_day,
+    };
 
     fn report(name: &str) -> Report {
         let text =

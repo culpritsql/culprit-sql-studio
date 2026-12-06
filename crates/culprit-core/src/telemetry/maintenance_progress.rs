@@ -1,5 +1,8 @@
 //! Native maintenance progress is a bounded point, not completion history, lock acquisition or resource ownership.
-use super::*;
+use super::{
+    ActivityKey, CollectionDescription, FocusedRequestResult, NativeIdentity, NativeReadContext, Observation,
+    SnapshotDataset, StateSnapshotDescription, StateSourceCoverage,
+};
 
 mod postgres;
 pub use culprit_postgres_knowledge::family::{

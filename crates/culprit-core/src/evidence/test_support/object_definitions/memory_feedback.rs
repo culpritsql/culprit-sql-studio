@@ -1,5 +1,9 @@
 //! Controlled native-style retained plans. This fixture declares original evidence and never interprets feedback.
-use super::*;
+use super::{
+    CollectionDescription, MssqlRetainedPlanDefinition, ObjectDefinitionFact, ObjectDefinitionRecord,
+    PayloadUnavailable, SnapshotDataset, SourceState, TelemetryRecord, cached_definition, cached_payload_plan,
+    cached_payload_sql, missing_payload, qualified_source,
+};
 
 const STATEMENT: &str = "SELECT order_id FROM dbo.orders WHERE customer_id = 9264 ORDER BY order_id";
 const QUERY_HASH: &str = "0x0123456789ABCDEF";

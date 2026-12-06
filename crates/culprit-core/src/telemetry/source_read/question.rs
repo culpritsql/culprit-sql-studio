@@ -1,6 +1,10 @@
 //! A source question is an admitted read, not evidence that the read took place.
 //! Native catalogs own the selector, execution authority and prompt for each question.
-use super::*;
+use super::{
+    CollectionDescription, Deserialize, MssqlQuestion, MysqlQuestion, NativeReadContext, Observation, PostgresQuestion,
+    RecipeSelector, Result, Serialize, SnapshotDataset, SourceReadPrerequisite, TS, TelemetryCollection, t,
+    unscoped_operational_row_fits,
+};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum ReadAuthority {

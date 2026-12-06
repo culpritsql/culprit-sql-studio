@@ -1,5 +1,7 @@
 //! Native adapters declare population membership; common readers never interpret dimension names or role labels.
-use super::*;
+use super::{
+    CollectionStop, Deserialize, MAX_NATIVE_QUALIFIERS, NativeIdentity, QueryHistoryDescription, Result, Serialize, TS,
+};
 use crate::NativeRuntimePopulationCatalog;
 use std::collections::{BTreeMap, BTreeSet};
 

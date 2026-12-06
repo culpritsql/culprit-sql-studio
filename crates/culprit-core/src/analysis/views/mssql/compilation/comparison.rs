@@ -1,5 +1,8 @@
 //! Compare authenticated native compiler counters, independently of runtimes, pools and retained memory peaks.
-use super::*;
+use super::{
+    BTreeSet, CompilationEvidence, QueryCompilation, Result, SourceState, bind_cases, definitions, format, invalid,
+    policy, t, validate_context,
+};
 use crate::telemetry::{CompilationBaseline, compilation_namespace};
 use crate::{CompilationChange, CompilationComparisonIssue as Issue, CompilationComparisonReport};
 use culprit_model::locate_error;

@@ -1,5 +1,8 @@
 //! Bind a native COPY observation to its checked request and source.
-use super::*;
+use super::{
+    CollectionDescription, CollectionStop, CurrentRequestWorkProfile, EngineId, FocusedRequestResult,
+    NativeReadContext, Observation, Result, SourceId, request_work_fits_source, request_work_matches_result,
+};
 
 pub use culprit_postgres_knowledge::request_work::{
     PostgresCopyCommand, PostgresCopyIo, PostgresCopyProgress, copy::PostgresCopyWorkObservation,

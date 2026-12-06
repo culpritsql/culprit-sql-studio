@@ -1,4 +1,12 @@
-use super::*;
+use super::{
+    CaptureIdentity, CollectionBudget, CollectionDescription, CollectionRequest, CollectionSelection,
+    CollectionSubject, ExportedRecord, MSSQL_FULL_TEXT_POPULATIONS_SOURCE, MssqlFullTextPopulation,
+    MssqlFullTextPopulationMetadata, MssqlFullTextPopulationTarget, MssqlObjectIdentity, NativeIdentity,
+    NativeReadContext, Observation, ObservationBody, RecipeSelector, SharedResourceIdentity, SharedResourceKind,
+    SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition, StateSnapshotDescription,
+    StateSourceCoverage, TelemetryCollection, TelemetryRecord, full_text_point_fits_source,
+    full_text_population_context,
+};
 use crate::telemetry::MssqlDataset;
 use crate::{DatabaseIdentity, ErrorCode};
 

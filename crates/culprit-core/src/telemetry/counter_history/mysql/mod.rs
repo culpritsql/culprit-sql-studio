@@ -1,5 +1,8 @@
 //! Independent measurements in the same operational capture retain their own continuity requirements.
-use super::*;
+use super::{
+    CollectionDescription, CounterIncidentInterval, DiagnosticOriginalRow, InnodbPurgeBacklog, InnodbPurgeReading,
+    ProviderIncident, Result, counter_history_predecessor, innodb, innodb_purge,
+};
 use culprit_mysql_knowledge::innodb_waits::InnodbWaitReadings;
 
 mod mysql_admission;

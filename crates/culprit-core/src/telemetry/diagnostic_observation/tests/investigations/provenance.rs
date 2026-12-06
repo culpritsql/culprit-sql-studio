@@ -1,4 +1,10 @@
-use super::*;
+use super::{
+    ActivityPopulation, CaptureIdentity, CaptureRevision, CollectionBudget, CollectionStop,
+    DIAGNOSTIC_CONTROLLER_VERSION, DiagnosticAnalysisIssue, DiagnosticAnalysisStatus, DiagnosticAttemptReceipt,
+    DiagnosticCaptureRef, DiagnosticCheckpoint, DiagnosticInvestigationEvent, DiagnosticInvestigationOutcome,
+    DiagnosticLifecycle, DiagnosticPopulation, DiagnosticRevision, MeasurementScope, NativeIdentity, Scenario,
+    SourceWorkState, activity_scope, actor, completed_result, digest, frame, observe, result_source, scenario,
+};
 
 const ANALYZED_AT: &str = "2026-11-14T12:00:01Z";
 

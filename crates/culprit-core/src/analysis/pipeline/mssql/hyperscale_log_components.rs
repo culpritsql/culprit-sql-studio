@@ -1,4 +1,4 @@
-use super::*;
+use super::admit_explanation;
 pub(crate) fn explain(snapshot: &mut Snapshot) -> Option<Box<crate::HyperscaleLogComponentReport>> {
     match crate::analysis::hyperscale_log_components::explain_snapshot(snapshot) {
         Ok(report) => report.map(Box::new),

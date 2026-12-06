@@ -1,5 +1,15 @@
 //! One canonical retained lock closure for warehouse, offline-consumer and privacy conformance.
-use super::*;
+use super::{
+    ActivityBlockingFocusResult, ActivityCounters, ActivityFrameEvidence, ActivityFrameRow, ActivityKey,
+    ActivityObservation, ActivityPopulation, ActivityRequestFocus, ActivityScopeBasis, ActivitySessionContext,
+    ActivitySnapshotDescription, ActivityWait, ActivityWaitOwner, BlockingClosureDescription, BlockingClosureStatus,
+    BlockingRequestState, CollectionDescription, CollectionStop, DefinitionPayload, DiagnosticEvidenceRef,
+    ExportedRecord, FocusedRequestBinding, FocusedRequestMembership, MAX_BLOCKING_DEPTH, MAX_BLOCKING_LOOKUPS,
+    MAX_BLOCKING_PARTICIPANTS, NativeActivityIdentity, NativeIdentity, PayloadUnavailable, PostgresSessionContext,
+    Recovery, SessionNativeContext, SharedResourceIdentity, SharedResourceKind, SourceContinuity, SourceObservation,
+    SourcePartition, StateSourceCoverage, TelemetryRecord, TransactionWaitOwner, activity_observation,
+    assert_activity_capture, digest, metadata_queue_evidence_cases, mssql_metadata_queue_evidence_cases,
+};
 use culprit_model::MeasurementScope;
 
 const SOURCE: &str = "postgres-blocking";

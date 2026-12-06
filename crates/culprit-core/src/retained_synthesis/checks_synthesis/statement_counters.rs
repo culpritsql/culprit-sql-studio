@@ -1,7 +1,11 @@
 //! Counter-only originals retain an explicit application-analysis limitation instead of a healthy empty result.
 //! When qualified same-owner SQL definitions accompany a guarded PostgreSQL counter roster, the shared pipeline
 //! evaluates ordinary performance checks without inventing intervals, origins or executable schema SQL.
-use super::*;
+use super::{
+    DerivedDiagnosisDescription, DerivedFinding, DerivedFindingEvaluations, DerivedGuidance, DerivedQuery,
+    DiagnosticEvidenceRef, Finding, IncidentDatabaseSelector, MAX_DERIVED_REFERENCES, OriginalProjection, OutputBudget,
+    Result, RetainedAccess, SnapshotDataset, capacity, evaluation, finding_rows,
+};
 use crate::evidence::NativeProjection;
 use crate::retained_synthesis::collected_evidence::{
     catalogs::CatalogContext,

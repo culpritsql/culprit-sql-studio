@@ -1,4 +1,4 @@
-use super::*;
+use super::{CollectionDescription, Observation, SnapshotDataset, WaitResourceKind, fixture, same_sql_server_page};
 use crate::telemetry::MssqlDataset;
 
 const FIRST: &str = "5:1:42 (LATCH 0x0000000000000044: Class: BUFFER KP: 0 SH: 0 UP: 0 EX: 1 DT: 0 Sublatch: 0 HasWaiters: 1 Task: 0x0000000000000098 AnyReleasor: 0)";

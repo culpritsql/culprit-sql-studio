@@ -1,5 +1,5 @@
 //! One saved-original replay policy, preserving distinct CDC and change-feed pure reports.
-use super::*;
+use super::recorded_operational;
 pub(crate) fn explain(snapshot: &Snapshot) -> crate::ChangeCaptureReports {
     crate::ChangeCaptureReports { cdc: cdc(snapshot), change_feed: change_feed(snapshot) }
 }

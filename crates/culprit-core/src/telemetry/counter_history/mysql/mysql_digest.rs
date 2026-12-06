@@ -1,5 +1,5 @@
 //! Compare work per execution within one native digest lifetime across two adjacent windows.
-use super::*;
+use super::{CollectionDescription, DiagnosticOriginalRow, ProviderIncident, Result};
 
 pub use culprit_mysql_knowledge::digest_history::{MYSQL_DIGEST_SOURCE, MysqlDigestReading, MysqlDigestRegression};
 

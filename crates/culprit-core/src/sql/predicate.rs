@@ -194,7 +194,10 @@ fn strip_outer_pairs(tokens: &mut Vec<Token<'_>>) -> Option<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{
+        GrammarProfile, RawSpan, ScanOptions, Token, has_apparent_inner_block_opener, predicate_keyword,
+        same_predicate, same_token, scan_spans, strip_outer_pairs, tokens,
+    };
 
     #[test]
     fn identifier_case_follows_syntax_and_keywords_still_fold() {

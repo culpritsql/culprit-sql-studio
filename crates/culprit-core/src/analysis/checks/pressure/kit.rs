@@ -74,7 +74,10 @@ pub(crate) fn app_queries(
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{
+        EngineRefusal, MetricEvidence, MetricKey, MetricValue, Result, Scan, ScanEvidence, SectionProvenance, Unit,
+        Workload, assesses_all, parse_utc_instant, verify_origin,
+    };
     use culprit_model::{DatabaseIdentity, EngineId, UtcInstant};
 
     #[test]

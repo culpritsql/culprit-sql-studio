@@ -1,4 +1,10 @@
-use super::*;
+use super::{
+    ActivityFrameEvidence, ActivityKey, CollectionDescription, CollectionTarget, DatabaseIdentity,
+    LocalResourceReadScope, NativeActivityIdentity, NativeIdentity, NativeReadContext, NativeSourceReadScope,
+    QueryHistoryPopulationBinding, QueryHistoryPopulationBindingEntry, SharedResourceIdentity, SharedResourceKind,
+    SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition, StateSnapshotDescription,
+    StateSourceCoverage, activity_frame,
+};
 use crate::SourceState;
 use crate::telemetry::MssqlDataset;
 

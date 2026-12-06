@@ -1,7 +1,10 @@
 //! SQLite: a file the application opens itself, which Culprit opens read-only. No server to hold sessions, waits or
 //! deadlocks; EXPLAIN QUERY PLAN has the access path only; a query log is one period, with none to compare.
 
-use super::*;
+use super::{
+    EditorCatalogQueries, EngineAccess, ExistingIndexAdvice, ExistingIndexChange, MissingWaitEvidence,
+    NativeEngineSpec, OperationalDashboard, Profile, SupplementalCatalogQueries,
+};
 
 use crate::analysis::DeclaredScanCheck;
 use crate::facts::sqlite::selected;

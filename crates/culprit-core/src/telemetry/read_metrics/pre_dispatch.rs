@@ -1,5 +1,8 @@
 //! Positive original acquisition proof only; neither admission charges nor unavailable costs imply dispatch.
-use super::*;
+use super::{
+    ReadConnectionAttempt, ReadConnectionOutcome, ReadConnectionStage, ReadConnectionUse, ReadWorkMetrics,
+    SourceWorkState,
+};
 
 impl ReadWorkMetrics {
     /// A complete original roster proves that every fresh acquisition failed before an authenticated

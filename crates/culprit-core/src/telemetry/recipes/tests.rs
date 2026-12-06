@@ -1,4 +1,9 @@
-use super::*;
+use super::{
+    CollectionBudget, CollectionRequest, CollectionSelection, CollectionSubject, FocusedRecipeKind,
+    MAX_TELEMETRY_RECIPES, MssqlFocusedRecipeKind, NativeIdentity, RecipeAdmission, RecipeDescriptor, RecipePurpose,
+    RecipeSelector, RecipeSubject, SharedResourceIdentity, SharedResourceKind, SnapshotDataset, TelemetryCollection,
+    recipe_catalog_is_valid,
+};
 use crate::telemetry::MssqlDataset;
 
 fn descriptor() -> RecipeDescriptor {

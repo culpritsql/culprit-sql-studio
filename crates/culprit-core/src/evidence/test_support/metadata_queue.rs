@@ -1,5 +1,9 @@
 //! Manufactured original native points for canonical replay; these are not native runtime or cost qualification.
-use super::*;
+use super::{
+    ActivityCaptureHeader, ActivityClient, ActivityFrameEvidence, ActivityFrameRow, ActivityKey, ActivityObservation,
+    ActivityWait, ActivityWaitOwner, BlockingCase, BlockingRequestState, CollectionDescription, DefinitionPayload,
+    NativeIdentity, PayloadUnavailable, SourceObservation, TelemetryRecord, blocking_evidence,
+};
 use crate::{LockWait, blocking::*};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

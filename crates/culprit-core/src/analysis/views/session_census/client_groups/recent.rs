@@ -1,5 +1,8 @@
 //! A named filter of one original census; the window selects sessions, never one hour of query work.
-use super::*;
+use super::{
+    ActivityFrameEvidence, ActivityPopulation, ClientSession, GroupDetails, MAX_PRESENTED_CLIENT_GROUPS,
+    SessionCensusClientGroups, SessionClientDatabase, entry, format, groups, t,
+};
 use crate::{RecentClientPopulationCoverage, SessionCensusRecentClients};
 mod context;
 pub(super) use context::SessionContext;

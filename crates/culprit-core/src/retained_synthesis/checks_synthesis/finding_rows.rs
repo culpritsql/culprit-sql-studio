@@ -1,5 +1,8 @@
 //! One output budget and strict original/projected duplicate policy serves every retained finding input.
-use super::*;
+use super::{
+    DefinitionPayload, DerivedFinding, Finding, OutputBudget, ResolvedSnapshot, Result, RetainedAccess, SubjectKind,
+    invalid,
+};
 #[cfg(test)]
 use crate::{CatalogObjectRef, Subject};
 use culprit_model::locate_error;
@@ -64,7 +67,10 @@ pub(super) fn redact_links(projected: &mut DerivedFinding, grammar: &crate::dial
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{
+        BTreeMap, CatalogObjectRef, DefinitionPayload, DerivedFinding, Finding, FindingRows, OutputBudget,
+        ResolvedSnapshot, Result, RetainedAccess, Subject, SubjectKind, invalid, locate_error, redact_links,
+    };
     use crate::evidence::test_support::derived_diagnosis_output;
     use serde_json::json;
 

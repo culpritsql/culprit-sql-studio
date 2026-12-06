@@ -1,4 +1,4 @@
-use super::*;
+use super::{CollectionDescription, NativeReadContext, Result, SnapshotDataset};
 use crate::telemetry::MssqlDataset;
 pub use culprit_mssql::operations::table_memory::{
     MSSQL_TABLE_MEMORY_SOURCE, MssqlTableMemory, MssqlTableMemoryMetadata,

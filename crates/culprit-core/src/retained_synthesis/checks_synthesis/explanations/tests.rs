@@ -1,4 +1,8 @@
-use super::*;
+use super::{
+    ActivityCondition, ActivityPolicy, DiagnosticEpisode, DiagnosticScope, DiagnosticSignal, Error,
+    IncidentExplanations, MysqlSessionContext, NativeActivityIdentity, NativeProjection, OriginalProjection,
+    SessionNativeContext, SourceObservation, TelemetryRecord,
+};
 use crate::evidence::test_support::{self, ReadOnlyFixture};
 use crate::retained_synthesis::collected_evidence::window_fixture::{capture_selected, read_selected_fixture};
 use culprit_evidence::analytical::evidence::{EvidenceFamily, EvidenceReadBudget};

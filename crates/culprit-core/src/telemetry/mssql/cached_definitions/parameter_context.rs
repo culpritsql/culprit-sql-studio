@@ -1,6 +1,9 @@
 //! Authenticate the native parameter context against its original capture.
 use super::binding::{definition_dataset, definition_scope};
-use super::*;
+use super::{
+    CollectionDescription, CollectionStop, MssqlParameterContextProof, MssqlRetainedPlanDefinition, Result,
+    SnapshotDataset,
+};
 use crate::plan_facts::PlanParameterContext;
 use culprit_mssql::plan_cache::definitions::MSSQL_PARAMETER_CONTEXT_SCOPE_DOMAIN as SCOPE_DOMAIN;
 

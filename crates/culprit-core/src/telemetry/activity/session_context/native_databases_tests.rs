@@ -1,4 +1,7 @@
-use super::*;
+use super::{
+    ActivityKey, ActivitySessionContext, MysqlSessionContext, NativeActivityIdentity, PostgresSessionContext,
+    SessionLifecycle, SessionNativeContext,
+};
 
 fn fixture_context(native: SessionNativeContext, idle: bool) -> (ActivityKey, ActivitySessionContext) {
     let postgres = matches!(native, SessionNativeContext::Postgres(_));

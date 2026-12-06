@@ -1,4 +1,8 @@
-use super::*;
+use super::{
+    CounterNature, CounterUnit, NativeActivityIdentity, NativeCounterSample, NativeCounterSet, NativeIdentity,
+    NativeReplicationSample, ReplicationCondition, ReplicationEntry, ReplicationFact, ReplicationObservation, channel,
+    mysql_purged_gtids_from_observation, native_entry, with_sample,
+};
 
 const SOURCE: &str = "replication-channels";
 use culprit_model::MeasurementScope;

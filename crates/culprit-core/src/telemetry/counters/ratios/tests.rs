@@ -1,4 +1,7 @@
-use super::*;
+use super::{
+    CounterNature, CounterRatioGap, CounterRatioIssue, CounterRatioKind, CounterRatioSupport, CounterUnit,
+    MeasurementValue, NativeCounterRatio, NativeCounterSample, NativeCounterSet, NativeIdentity,
+};
 
 fn sample() -> NativeCounterSet {
     let mut numerator = NativeCounterSample::gauge(

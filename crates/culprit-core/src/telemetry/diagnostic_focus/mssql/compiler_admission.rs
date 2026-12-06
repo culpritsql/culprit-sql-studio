@@ -1,5 +1,11 @@
 //! A later compiler-admission read explains the retained affected request without asserting recovery or ownership.
-use super::*;
+use super::{
+    CollectionDescription, CollectionTarget, CompilationAdmissionReport, DIAGNOSTIC_CONTROLLER_VERSION,
+    DiagnosticAnalysisIssue, DiagnosticAnalysisStatus, DiagnosticCaptureRef, DiagnosticCheckpoint,
+    DiagnosticExecutionBinding, DiagnosticFocusUpdate, DiagnosticInvestigationIntent, DiagnosticReport,
+    DiagnosticRevision, FocusSourceState, Observation, ObservationBody, ReferencedObservation, Result,
+    SourceObservation, TelemetryRecord, invalid,
+};
 
 pub type DiagnosticCompilerRow<'a> = ReferencedObservation<'a, crate::Observation>;
 

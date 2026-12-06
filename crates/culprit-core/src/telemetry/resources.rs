@@ -1,5 +1,10 @@
 //! Provider-neutral resource samples. Native adapters supply explicit units, scope and aggregation.
-use super::*;
+use super::{
+    CaptureIdentity, CaptureRevision, CollectionDescription, CollectionStop, CollectionTarget, DatabaseIdentity,
+    DateTime, Deserialize, DiagnosticEvidenceRef, ExportedRecord, MssqlManagedInstanceResourceSample, NativeIdentity,
+    SampleHistoryDescription, SampleHistoryHeader, Serialize, SharedResourceIdentity, SharedResourceKind,
+    SourceContinuity, SourceObservation, SourcePartition, TS, TelemetryRecord, digest,
+};
 pub(in crate::telemetry) mod mssql;
 pub use mssql::{
     CapturedManagedInstanceResourceRead, MAX_MSSQL_MANAGED_INSTANCE_RESOURCE_ROWS,
@@ -121,7 +126,14 @@ impl ResourceSampleRecord {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{
+        CaptureIdentity, CaptureRevision, CollectionDescription, CollectionStop, CollectionTarget, DataIoAccounting,
+        DatabaseIdentity, DateTime, Deserialize, DiagnosticEvidenceRef, ExportedRecord,
+        MssqlManagedInstanceResourceSample, MssqlResourceReplicaRole, NativeIdentity, NativeResourceReplicaRole,
+        ResourceLimitBasis, ResourceMeasurement, ResourceMetricSample, ResourceSampleRecord, ResourceStatistic,
+        ResourceUnit, SampleHistoryDescription, SampleHistoryHeader, Serialize, SharedResourceIdentity,
+        SharedResourceKind, SourceContinuity, SourceObservation, SourcePartition, TS, TelemetryRecord, digest, mssql,
+    };
     fn sample() -> ResourceMeasurement {
         ResourceMeasurement {
             replica_role: None,

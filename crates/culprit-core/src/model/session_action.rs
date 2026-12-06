@@ -1,6 +1,6 @@
 //! Administrative signals retain their observed source and native generations. Native PID/SPID signalling is
 //! still a precheck followed by a signal, not an atomic compare-and-signal operation or proof of completion.
-use super::*;
+use super::{Deserialize, EngineId, LiveState, Serialize, SessionAction, TS};
 use crate::telemetry::{ActivityKey, NativeIdentity, NativeReadContext};
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]

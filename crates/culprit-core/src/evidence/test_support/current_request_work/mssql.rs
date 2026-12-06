@@ -1,5 +1,14 @@
 //! Same canonical current-request family, native SQL Server counters and independent cache context.
-use super::*;
+use super::{
+    ActivityScopeBasis, CachedStatementContext, CachedStatementIdentity, CaptureIdentity, CollectionBudget,
+    CollectionDescription, CollectionRequest, CollectionSelection, CollectionSubject, CurrentRequestWorkProfile,
+    DefinitionPayload, DiagnosticEvidenceRef, ExportedRecord, FROM, FocusedRequestBinding, FocusedRequestMembership,
+    FocusedRequestResult, MssqlCurrentPlanUnavailable, MssqlCurrentRequestPlan, MssqlCurrentRequestWork,
+    MssqlCurrentRequestWorkObservation, NativeActivityIdentity, NativeIdentity, Observation, PARENT_AT,
+    SnapshotDataset, SourceContinuity, SourceObservation, StateSnapshotDescription, StateSourceCoverage,
+    StatementOrigin, TelemetryRecord, UNTIL, compiler_admission_investigation_fixture, digest,
+    mssql_request_statement_identity, plan_in,
+};
 #[derive(Clone, Copy)]
 pub enum MssqlWorkCase {
     Observed,

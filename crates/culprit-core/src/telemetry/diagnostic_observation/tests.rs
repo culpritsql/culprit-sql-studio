@@ -1,4 +1,17 @@
-use super::*;
+use super::{
+    ActivityBlockingStatus, ActivityCondition, ActivityCounters, ActivityKey, ActivityObservation, ActivityPolicy,
+    ActivityPopulation, ActivityScopeBasis, ActivitySnapshotDescription, ActivityWait, ActivityWaitFocus,
+    ActivityWaitFocusResult, ActivityWaitOwner, BTreeSet, CaptureIdentity, CaptureRevision, CollectionDescription,
+    DIAGNOSTICS_SOURCE, DefinitionPayload, DiagnosticActivityRow, DiagnosticAnalysisIssue, DiagnosticAnalysisStatus,
+    DiagnosticCaptureDescription, DiagnosticCaptureRef, DiagnosticCheckpoint, DiagnosticCheckpointPart,
+    DiagnosticEpisode, DiagnosticEvidenceRef, DiagnosticFocus, DiagnosticFocusRow, DiagnosticLifecycle,
+    DiagnosticObservationUpdate, DiagnosticPopulation, DiagnosticRecoveryProof, DiagnosticSignal, DiagnosticSourceKind,
+    ExportedRecord, FocusSourceState, NativeActivityIdentity, NativeIdentity, Observation, ObservationBody,
+    PageWaitObservation, PageWaitRelation, PageWaitRequestState, PageWaitResolution, PayloadUnavailable,
+    SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition, StateSnapshotDescription,
+    StateSourceCoverage, TelemetryRange, TelemetryRecord, WaitResourceKind, activity_receipt_scope_id,
+    analyze_diagnostic_focus, digest, identity, observe_diagnostic_activity,
+};
 use crate::telemetry::MssqlDataset;
 use crate::{DatabaseIdentity, EngineId, MeasurementScope, ObservedWaitResource};
 

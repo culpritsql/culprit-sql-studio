@@ -1,5 +1,4 @@
 //! Words one already authenticated answer; native facts and request ownership are established once in Core.
-use super::*;
 
 pub(super) fn explain(answer: &TemporaryResourceAnswer) -> Vec<String> {
     let mut reasons = vec![

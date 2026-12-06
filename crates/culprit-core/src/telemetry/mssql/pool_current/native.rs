@@ -1,6 +1,9 @@
 //! A current pool anchor proves a bounded native population, never a portable compute/pool incarnation.
 //! Native counter scope is retained: an engine-instance clerk/scheduler is not a selected database allocation.
-use super::*;
+use super::{
+    CollectionDescription, MssqlPoolCurrentAuthority, Observation, SharedResourceKind, SnapshotDataset,
+    mssql_pool_current_authority, pool_authority_matches_snapshot,
+};
 use std::collections::BTreeSet;
 
 pub(crate) fn pool_accepts_operational(

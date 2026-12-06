@@ -4,7 +4,7 @@ pub use culprit_model::dialect::{
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{CatalogIdentifier, catalog_identifier_parts_for_grammar, statement_identifier_prefix_for_grammar};
 
     #[test]
     fn statement_identifier_prefix_matches_legacy_entry() {

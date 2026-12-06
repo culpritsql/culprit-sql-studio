@@ -1,5 +1,5 @@
 //! Native PostgreSQL configuration values share one checked scan/retained projection.
-use super::*;
+use super::{CollectionStop, Result, SettingDefaultSource, SettingNature, SettingObservation};
 use crate::{MeasurementScope, Setting};
 
 mod read;
@@ -95,7 +95,10 @@ impl SettingObservation {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{
+        CollectionStop, MeasurementScope, Result, Setting, SettingDefaultSource, SettingNature, SettingObservation,
+        applies_to_role, read, settings,
+    };
     fn native(value: Option<&str>, unit: Option<&str>) -> SettingObservation {
         SettingObservation {
             source: "pg_settings".into(),

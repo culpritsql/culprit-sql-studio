@@ -1,5 +1,8 @@
 //! Supply the bounds of the retained reply to the shared output accounting.
-use super::*;
+use super::{
+    DerivedDiagnosis, DerivedDiagnosisDescription, MAX_DERIVED_OUTPUT_BYTES, MAX_DERIVED_RECORD_BYTES,
+    MAX_DERIVED_ROWS, Result,
+};
 use serde::Serialize;
 
 pub(super) struct OutputBudget(crate::retained_synthesis::output_budget::OutputBudget);

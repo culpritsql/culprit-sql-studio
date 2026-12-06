@@ -1,5 +1,10 @@
 //! Retained points supply cluster-shared counters only. Actor and xmin context stays in the exact answer.
-use super::*;
+use super::{
+    CollectionDescription, DiagnosticEvidenceRef, NativeIdentity, NativeReadContext, Observation, ObservationBody,
+    ObservationBounds, PostgresSlruChange, PostgresSlruChangeGap, PostgresSlruCounterChange, PostgresSlruCounters,
+    PostgresSlruKind, PostgresTransactionMetadata, Result, SourceReadExecutionScope, SourceState, TelemetryRecord,
+    TransactionMetadataAnswer, canonical_time, invalid, transaction_metadata_fits_source,
+};
 use crate::{
     CounterTransition, MAX_DERIVED_CAPTURES, MeasurementContext, MeasurementPeriod, MeasurementSource, ResetMarker,
 };

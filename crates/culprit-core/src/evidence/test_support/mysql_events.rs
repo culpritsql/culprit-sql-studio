@@ -1,5 +1,10 @@
 //! One native event corpus drives the SDK and both offline stores, without a second decoder.
-use super::*;
+use super::{
+    CollectionDescription, CollectionStop, MysqlEventCatalogLayout, MysqlEventSchedulerSetting, MysqlEventStatus,
+    MysqlEventType, MysqlEventsMetadata, MysqlScheduledEvent, NativeIdentity, Observation, ObservationBody,
+    SharedResourceIdentity, SharedResourceKind, SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition,
+    StateSnapshotDescription, StateSourceCoverage, TelemetryRecord,
+};
 
 #[derive(Clone, Copy)]
 pub enum MysqlEventsCase {

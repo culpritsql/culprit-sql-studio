@@ -1,5 +1,4 @@
 //! PostgreSQL and TimescaleDB telemetry observations, error intervals, and transaction metadata.
-use super::*;
 
 mod postgres_error_interval;
 #[cfg(test)]

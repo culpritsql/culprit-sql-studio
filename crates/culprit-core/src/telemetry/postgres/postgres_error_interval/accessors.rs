@@ -1,5 +1,5 @@
 //! Typed access to PostgreSQL interval evidence for callers inspecting its native counters.
-use super::*;
+use super::{PostgresErrorFrame, PostgresErrorInterval};
 
 impl DiagnosticOriginalEvidence {
     pub fn with_postgres_error_history(mut self, before: Option<&PostgresErrorFrame>) -> Result<Self> {

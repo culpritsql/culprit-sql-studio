@@ -1,5 +1,8 @@
 //! Closed native log-capture families share scope and retained-row admission, never their native data.
-use super::*;
+use super::{
+    CollectionDescription, MssqlCdcObservation, MssqlChangeFeedObservation, NativeReadContext, Observation,
+    ObservationBody, SnapshotDataset, StateSnapshotDescription, cdc_point_fits_source, change_feed_point_fits_source,
+};
 mod history;
 pub use history::RecordedChangeCaptureHistories;
 

@@ -5,7 +5,11 @@
 use crate::{ForeignKeyIndex, IndexNote};
 use culprit_model::{FindingId, IndexState, t};
 
-use super::*;
+use super::{
+    Finding, IndexStat, Severity, backs_foreign_key, duplicate_index_finding_id, fk_is_indexed, format,
+    index_usage_covers_all_read_members, is_partition_copy, redundant_indexes_in, same_keys, since_phrase_in, too_new,
+    unused_index, unused_index_finding_id, unused_indexes_in, watched_days_in, watched_long_enough_in,
+};
 
 /// The notes for every index the scan read, in catalog order.
 pub(crate) fn index_notes(snapshot: &Snapshot, findings: &[Finding], engine: crate::EngineAccess) -> Vec<IndexNote> {
@@ -162,7 +166,13 @@ pub(crate) fn foreign_key_indexes(snapshot: &Snapshot, engine: crate::EngineAcce
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{
+        Finding, FindingId, ForeignKeyIndex, IndexNote, IndexStat, IndexState, Severity, backs_foreign_key, disabled,
+        duplicate_index_finding_id, fk_is_indexed, foreign_key_indexes, format, index_notes,
+        index_usage_covers_all_read_members, is_partition_copy, redundant_indexes_in, same_keys, since_phrase_in, t,
+        too_new, unread, unused_index, unused_index_finding_id, unused_indexes_in, watched_days_in,
+        watched_long_enough_in,
+    };
 
     fn access(snapshot: &Snapshot) -> crate::EngineAccess {
         let engine = culprit_portable_roster::builtin_roster().resolve(&snapshot.server.engine).unwrap();

@@ -2,7 +2,10 @@
 //! ([`gone_after_rescan`]): classifies a finding's fix SQL (`FixSql`), settings scope, migration requirements, and
 //! non-work waits (`Waited`).
 
-use super::*;
+use super::{
+    Category, CheckPlans, Finding, IdleKind, Profile, QueryStat, Report, ResolvedReport, SubjectKind, Workload,
+    agent_brief_in, check_query_plan, first_verb, format, main_statement, names_table, write_targets_with,
+};
 use crate::{AdviceDisposition, ApplicationAdvice};
 use culprit_model::finding::{FindingRole, FixActionKind, StatementQuote};
 
@@ -884,7 +887,14 @@ fn named_tables(tables: &[String]) -> String {
 
 #[cfg(test)]
 mod fallback_tests {
-    use super::*;
+    use super::{
+        AdviceDisposition, ApplicationAdvice, Category, CheckPlans, CodebaseInputs, Finding, FindingRole,
+        FixActionKind, FixSql, IdleKind, Profile, QueryStat, Report, Scope, StatementQuote, SubjectKind, Waited,
+        Workload, advises_no_change, agent_brief_in, check_query_plan, compared, finding_tables, first_verb, format,
+        guarded, main_statement, named_tables, names_table, quotes_its_statement, referenced_tables,
+        says_running_totals, schema_shipping, verify_line, wait_investigation, where_the_change_is, word_codebase,
+        write_targets_with, written_tables,
+    };
     use crate::ResolvedReport;
     use culprit_model::Fix;
 
@@ -921,7 +931,14 @@ mod fallback_tests {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{
+        AdviceDisposition, ApplicationAdvice, CheckPlans, CodebaseInputs, Finding, FindingRole, FixActionKind, FixSql,
+        IdleKind, Profile, QueryStat, Report, ResolvedReport, Scope, StatementQuote, Waited, Workload,
+        advises_no_change, agent_brief_in, check_query_plan, compared, finding_tables, first_verb, format, guarded,
+        main_statement, named_tables, names_table, quotes_its_statement, referenced_tables, says_running_totals,
+        schema_shipping, verify_line, wait_investigation, where_the_change_is, word_codebase, write_targets_with,
+        written_tables,
+    };
     use culprit_model::finding::{Category, Subject, SubjectKind};
 
     #[test]

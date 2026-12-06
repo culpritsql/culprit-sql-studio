@@ -1,5 +1,5 @@
 //! Final history metadata can confirm its original owner and add only bounded observed membership.
-use super::*;
+use super::{QueryHistoryDescription, QueryHistoryPopulationBinding};
 use crate::RuntimePopulationMembership;
 use std::collections::{BTreeMap, BTreeSet};
 

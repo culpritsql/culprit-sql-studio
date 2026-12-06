@@ -1,5 +1,8 @@
 //! Original persisted storage settings travel through the existing bounded table-evidence family.
-use super::*;
+use super::{
+    CollectionDescription, MssqlTableStorageConfiguration, ObservationBody, TableFullTextCase, TelemetryRecord,
+    table_full_text_evidence,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TableStorageCase {

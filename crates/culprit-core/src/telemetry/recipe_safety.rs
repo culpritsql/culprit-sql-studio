@@ -1,5 +1,10 @@
 //! Source-owned safety admission is not a claim of measured database work or portable cost.
-use super::*;
+use super::{
+    CollectionBudget, CollectionDescription, CollectionStop, CollectionTarget, Deserialize, DiagnosticEvidenceRef,
+    DiagnosticScope, FocusedRecipeKind, RecipeAdmission, RecipeCostReceipt, RecipeCostScope, RecipeDescriptor,
+    RecipePurpose, RecipeSelector, Result, Serialize, SourceReadExecutionScope, SourceReadQuestion, TS, digest,
+    valid_digest,
+};
 
 /// Bind the compiled statements, resolved drivers and fixed server settings to a recipe. Group lengths and field lengths
 /// are encoded independently, so changing a boundary between two inputs changes the fingerprint.
@@ -114,7 +119,13 @@ impl BuiltinRecipeSafety {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{
+        BuiltinRecipeSafety, CollectionBudget, CollectionDescription, CollectionStop, CollectionTarget, Deserialize,
+        DiagnosticEvidenceRef, DiagnosticScope, FocusedRecipeKind, RecipeAdmission, RecipeCostReceipt, RecipeCostScope,
+        RecipeDescriptor, RecipeExecutionAdmission, RecipePurpose, RecipeSelector, Result, Serialize,
+        SourceReadExecutionScope, SourceReadQuestion, TS, append_fingerprint_field, declared_read_fingerprint, digest,
+        valid_digest,
+    };
 
     #[test]
     fn declared_fingerprint_binds_driver_versions_settings_and_statement_boundaries() {

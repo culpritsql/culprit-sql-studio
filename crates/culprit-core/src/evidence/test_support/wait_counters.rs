@@ -1,5 +1,10 @@
 //! One controlled wait corpus exercises original capture/projection and the same scan/archive explanation.
-use super::*;
+use super::{
+    CollectionDescription, CollectionTarget, MSSQL_POOL_CURRENT_SOURCE, MssqlPoolCurrentAuthority,
+    MssqlPoolCurrentPoint, MssqlPoolScopeQualification, PoolSettingsCase, SourceContinuity, SourceObservation,
+    SourcePartition, StateSourceCoverage, TelemetryRecord, WaitCounterObservation, mssql_pool_settings_membership,
+    pool_settings_evidence, rbio_wait_evidence,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WaitCounterCase {

@@ -1,6 +1,6 @@
 //! Supply the admitted transaction and original retention evidence to the portable check.
 
-use super::*;
+use super::{Category, CheckInfo, Finding, t};
 use crate::{SnapshotBase, analysis::evidence::Requirement as Evidence};
 use culprit_check_kit::{Contributed, Scan};
 use std::sync::LazyLock;

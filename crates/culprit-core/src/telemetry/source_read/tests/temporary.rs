@@ -1,4 +1,18 @@
-use super::*;
+use super::{
+    ActivitySessionContext, CaptureIdentity, CaptureRevision, CollectionBudget, CollectionDescription,
+    CollectionRequest, CollectionSelection, CollectionSubject, DatabaseIdentity, DefinitionPayload,
+    DiagnosticAnalysisIssue, DiagnosticAnalysisStatus, DiagnosticCaptureRef, DiagnosticCheckpoint, DiagnosticEpisode,
+    DiagnosticEvidenceRef, DiagnosticFocus, DiagnosticFocusPlan, DiagnosticLifecycle, DiagnosticObservationUpdate,
+    DiagnosticOriginalCondition, DiagnosticOriginalRow, DiagnosticRecoveryProof, DiagnosticReport, DiagnosticRevision,
+    DiagnosticScope, DiagnosticSignal, ErrorCode, ExportedRecord, MssqlCleanupHorizon, MssqlCleanupTransaction,
+    MssqlPrerequisite, NativeActivityIdentity, NativeIdentity, NativeReadContext, NativeSourceReadScope, Observation,
+    ObservationBody, SessionLifecycle, SnapshotCaptureHeader, SnapshotDataset, SourceContinuity, SourceObservation,
+    SourcePartition, SourceReadExecutionScope, SourceReadFocus, SourceReadHeader, SourceReadPrerequisite,
+    SourceReadQuestion, SourceReadStageState, StateSnapshotDescription, StateSourceCoverage, TaskRequestCheck,
+    TaskRequestState, TaskSpaceIdentity, TaskSpaceObservation, TelemetryRecord, TemporaryResourceAnswer,
+    TemporaryResourceContribution, TemporaryResourceMechanism, activity, digest, native_read_context,
+    observe_diagnostic_original, source_read,
+};
 use crate::telemetry::MssqlDataset;
 use crate::telemetry::MssqlQuestion;
 

@@ -1,4 +1,11 @@
-use super::*;
+use super::{
+    ActivityPolicy, ActivityWaitClass, CaptureIdentity, CollectionBudget, DiagnosticActivityRow,
+    DiagnosticAnalysisIssue, DiagnosticEpisode, DiagnosticEvidenceRef, DiagnosticFocusPlan,
+    DiagnosticInvestigationIntent, DiagnosticLifecycle, DiagnosticRecoveryProof, DiagnosticScope, DiagnosticSignal,
+    ExportedRecord, MssqlPrerequisite, Original, RecipeAdmission, SnapshotCaptureHeader, SnapshotDataset,
+    SourceObservation, SourceReadPrerequisite, SourceReadQuestion, SourceReadStageState, TelemetryRecord, description,
+    digest, observe_diagnostic_activity, original, recipe, result_capture,
+};
 use crate::telemetry::MssqlDataset;
 use crate::telemetry::MssqlQuestion;
 

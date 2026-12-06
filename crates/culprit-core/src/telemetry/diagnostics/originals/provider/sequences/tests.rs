@@ -1,4 +1,9 @@
-use super::*;
+use super::{
+    CollectionDescription, CounterUnit, DatabaseIdentity, DiagnosticOriginalCondition, EngineId, MeasurementScope,
+    NativeCatalogCounters, NativeCatalogDefinition, NativeCounterSample, NativeCounterSet, NativeIdentity, Observation,
+    ObservationBody, ProviderIncident, SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition,
+    StateSnapshotDescription, StateSourceCoverage, TelemetryRecord,
+};
 use std::collections::BTreeMap;
 
 fn capture(

@@ -1,5 +1,8 @@
 //! Bind the qualified SQL Server request observation to its original typed read.
-use super::*;
+use super::{
+    CollectionDescription, CollectionStop, CurrentRequestWorkProfile, EngineId, FocusedRequestResult,
+    NativeReadContext, Observation, Result, SourceId, request_work_fits_source, request_work_matches_result,
+};
 
 pub(super) const ENGINE: EngineId = culprit_mssql::ID;
 pub use culprit_mssql::request_work::original::{

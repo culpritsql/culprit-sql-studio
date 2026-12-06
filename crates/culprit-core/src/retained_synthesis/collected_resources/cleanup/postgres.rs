@@ -1,4 +1,4 @@
-use super::*;
+use super::{Observation, ObservationBody, ObservationBounds, Result, invalid};
 use culprit_model::locate_error;
 
 pub(super) trait RetainedHolderBounds {

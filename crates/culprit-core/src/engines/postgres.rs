@@ -1,6 +1,9 @@
 //! PostgreSQL, including the managed services (RDS, Aurora, Azure, Cloud SQL).
 
-use super::*;
+use super::{
+    EditorCatalogQueries, EngineAccess, EngineRefusal, ExistingIndexAdvice, ExistingIndexChange, MissingWaitEvidence,
+    NativeEngineSpec, OperationalDashboard, Profile, ResolvedSnapshot, SettingChange, key, t,
+};
 use crate::retained_synthesis::collected_evidence::catalogs;
 
 use culprit_postgres_portable as portable;

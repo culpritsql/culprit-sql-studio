@@ -1,4 +1,4 @@
-use super::*;
+use super::{Finding, PlanWarning, PlanWarningsCheck, t, tests};
 use crate::{NodeKind, PlanKind, actual::NodeRuntime, plan_facts::*};
 
 fn snapshot(kind: NodeKind, op: &str) -> Snapshot {

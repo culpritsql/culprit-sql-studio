@@ -1,6 +1,6 @@
 //! Bind admitted plans and their native warning evidence to the portable warning diagnosis.
 
-use super::*;
+use super::{Capability, Category, CheckInfo, Finding, PlanWarning, check_query_plan, query_handle_of, t};
 use crate::analysis::evidence::{QueryMeasure, Requirement as Evidence};
 use culprit_check_kit::{Contributed, Scan, plan_warnings::NativeNotice};
 use culprit_checks::plan_warnings::{PlanWarningsDiagnosis, WarningEvidence, WarningRead};

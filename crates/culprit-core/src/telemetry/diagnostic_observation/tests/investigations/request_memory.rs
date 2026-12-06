@@ -1,5 +1,10 @@
 //! Synthetic structural receipts exercise binding only; no unit fixture qualifies native production work.
-use super::*;
+use super::{
+    ActivityWaitClass, CollectionBudget, CollectionManifest, CollectionRequest, ComponentVersion, DiagnosticEpisode,
+    DiagnosticFocusPlan, DiagnosticInvestigationIntent, DiagnosticInvestigationLineage, DiagnosticSignal,
+    FocusedRecipeKind, MssqlFocusedRecipeKind, RecipeAdmission, RecipeDescriptor, RecipeSelector, actor, observe,
+    owner_manifest, scenario,
+};
 
 fn memory_intent() -> (DiagnosticInvestigationIntent, DiagnosticEpisode, RecipeDescriptor, ComponentVersion) {
     let mut scenario = scenario();

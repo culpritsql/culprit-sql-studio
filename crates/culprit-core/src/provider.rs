@@ -394,7 +394,12 @@ pub trait Provider: Send + Sync {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{
+        Deserialize, Error, ErrorCode, ExplainMode, LiveState, PopulationAcquisition, Provider, QueryProgress,
+        RecordedStatement, Result, ResultSet, Serialize, ServerInfo, ServerStatement, SessionAction,
+        SessionActionOutcome, SessionActionTarget, SnapshotAcquisition, SnapshotOptIn, SnapshotOptions, TS,
+        TelemetryProvider, async_trait, recorded_statement, snapshot_opt_in,
+    };
 
     #[test]
     fn a_window_is_kept_in_minutes_a_minute_at_least() {

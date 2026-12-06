@@ -1,4 +1,4 @@
-use super::*;
+use super::{OriginalProjection, Result};
 use crate::evidence::NativeProjection;
 use crate::telemetry::PostgresDataset;
 use culprit_model::locate_error;

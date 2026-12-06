@@ -1,5 +1,5 @@
 //! Editable native page history is a retained snapshot, never a current integrity assessment or event feed.
-use super::*;
+use super::{CollectionDescription, NativeReadContext, Result, SnapshotDataset};
 use crate::facts::mssql::read_contract;
 use crate::telemetry::MssqlDataset;
 use crate::{Observation, ObservationBody, SourceState, observation::DeclaredSample};

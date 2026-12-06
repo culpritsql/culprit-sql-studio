@@ -1,5 +1,4 @@
 //! Native resource-pool settings keep selected database ownership and optional elastic membership separate.
-use super::*;
 
 use culprit_mssql::resources::pool::settings::valid_pool_setting_value;
 pub use culprit_mssql::resources::pool::settings::{

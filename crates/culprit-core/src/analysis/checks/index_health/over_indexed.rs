@@ -1,5 +1,5 @@
 //! Bind the portable write-upkeep diagnosis to the registered check slot.
-use super::*;
+use super::{Capability, Category, CheckInfo, Finding, measured_writes};
 use crate::analysis::checks::indexes::diagnosis::catalog_check;
 use crate::analysis::evidence::Requirement as Evidence;
 use crate::engines::IndexWriteAccounting;

@@ -1,4 +1,4 @@
-use super::*;
+use super::{MeasurementValue, RuntimeMetric, RuntimeMetricKey, RuntimeMetricUnit};
 fn metric() -> RuntimeMetric {
     RuntimeMetric {
         key: RuntimeMetricKey::Duration,

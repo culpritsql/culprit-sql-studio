@@ -1,5 +1,5 @@
 //! Retained native events describe what was observable, independently from historical completeness.
-use super::*;
+use super::{DateTime, Deserialize, ErrorCode, Serialize, TS, digest, valid_digest};
 use crate::{DeadlockPattern, DeadlockProcess, DeadlockResource};
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
@@ -70,7 +70,10 @@ impl DeadlockEvent {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{
+        DateTime, DeadlockEvent, DeadlockPattern, DeadlockProcess, DeadlockResource, Deserialize, ErrorCode,
+        EventHistoryDescription, Serialize, TS, digest, valid_digest,
+    };
 
     #[test]
     fn scoped_deadlock_event_redaction_matches_saved_for_each_engine() {

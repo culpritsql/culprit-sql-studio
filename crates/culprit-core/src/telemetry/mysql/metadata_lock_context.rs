@@ -1,5 +1,8 @@
 //! A selected ticket cohort admits native candidates without inventing blocking reachability.
-use super::*;
+use super::{
+    ActivityBlockingFocusResult, ActivityEvidence, ActivityFrameEvidence, ActivityObservation,
+    ActivitySnapshotDescription, CollectionDescription, FocusedRequestMembership,
+};
 use crate::blocking::{MysqlMetadataLockPoint, NativeLockEvidence};
 use std::collections::BTreeSet;
 

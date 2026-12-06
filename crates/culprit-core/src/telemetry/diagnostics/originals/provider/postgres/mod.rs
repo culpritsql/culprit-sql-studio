@@ -1,5 +1,5 @@
 //! PostgreSQL and TimescaleDB provider incident classification and recovery checks.
-use super::*;
+use super::EngineId;
 
 mod cleanup;
 pub use cleanup::PostgresCleanupPin;

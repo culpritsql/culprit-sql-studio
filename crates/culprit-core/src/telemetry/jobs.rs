@@ -1,5 +1,5 @@
 //! Shared job validation helpers and engine-specific scheduler observations.
-use super::*;
+use super::{CollectionStop, Error};
 
 mod mssql;
 mod mysql;

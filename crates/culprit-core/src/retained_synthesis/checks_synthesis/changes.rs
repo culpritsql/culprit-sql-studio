@@ -1,5 +1,9 @@
 //! Compare qualified retained configuration reads through the existing history owner, never a timestamp detector.
-use super::*;
+use super::{
+    DerivedChange, DerivedChangeEvaluation, DerivedContextIssue, DerivedDiagnosisDescription, DiagnosticEvidenceRef,
+    EngineAccess, EngineId, IncidentDatabaseSelector, OutputBudget, Result, RetainedAccess, Setting, SettingNature,
+    SnapshotDataset, TelemetryRecord, canonical_time, capacity, invalid,
+};
 use crate::evidence::NativeProjection;
 use crate::retained_synthesis::collected_evidence::catalogs;
 use culprit_evidence::original_projection::OriginalProjection;

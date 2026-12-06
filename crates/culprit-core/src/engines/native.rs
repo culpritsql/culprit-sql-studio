@@ -384,7 +384,11 @@ impl NativeEngineSpec for UnregisteredNativeSpec {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{
+        EditorCatalogQueries, Engine, ExistingIndexAdvice, ExistingIndexChange, MissingWaitEvidence, NativeEngineSpec,
+        OperationalDashboard, SettingChange, UNREGISTERED_NATIVE_SPEC, UnregisteredNativeSpec, native_spec,
+        native_spec_for_id,
+    };
 
     #[test]
     fn a_custom_owner_has_no_native_catalog() {

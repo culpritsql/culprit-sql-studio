@@ -1,5 +1,5 @@
 //! SQL Server native catalog availability, datetime parsing, object definitions, and projections.
-use super::*;
+use super::{CollectionStop, Result};
 
 mod projection;
 pub use culprit_mssql::catalog::relational_projection::MssqlConstraintIssueFields;

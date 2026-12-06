@@ -1,4 +1,9 @@
-use super::*;
+use super::{
+    CaptureIdentity, CollectionDescription, CollectionTarget, ExportedRecord, MssqlChangeCaptureFamily,
+    MssqlChangeFeedAvailability, MssqlChangeFeedData, MssqlChangeFeedError, MssqlChangeFeedObservation, Observation,
+    ObservationBody, SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition, StateSnapshotDescription,
+    StateSourceCoverage, TelemetryRecord, native_read_context,
+};
 use crate::telemetry::MssqlDataset;
 fn point() -> MssqlChangeFeedObservation {
     MssqlChangeFeedObservation {

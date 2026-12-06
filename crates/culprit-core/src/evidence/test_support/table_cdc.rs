@@ -1,5 +1,5 @@
 //! Current table enrollment remains separate from processing progress and retained changes.
-use super::*;
+use super::{CollectionDescription, ObservationBody, TableFullTextCase, TelemetryRecord, table_full_text_evidence};
 
 #[derive(Clone, Copy, Debug)]
 pub enum TableCdcCase {

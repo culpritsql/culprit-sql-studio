@@ -1,5 +1,15 @@
 //! Source-owned selected writer facts built from canonical original Activity and mapped-page receipts.
-use super::*;
+use super::{
+    ActivityObservation, ActivityRequestFocus, ActivityWaitFocus, ActivityWaitOwner, CollectionDescription,
+    CollectionStop, DefinitionPayload, DiagnosticEvidenceRef, ExportedRecord, MappedPageTarget, MssqlPageWriteAccess,
+    MssqlPageWritePlanProof, NativeActivityIdentity, NativeIdentity, Observation, ObservationBody,
+    PageIndexOperationRelation, PageIndexOperations, PageWaitObservation, PageWaitRequestState,
+    PageWaitWriterCandidate, PageWaitWriterFocus, PageWaitWriterObservation, PageWaitWriterRequest, PageWriteOperation,
+    PageWriterRelation, PageWriterTargetState, PayloadUnavailable, Recovery, SharedResourceIdentity,
+    SharedResourceKind, SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition,
+    StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, activity_evidence_cases, activity_observation,
+    digest, page_wait_evidence_cases, page_waits, plan_in,
+};
 
 use crate::telemetry::MssqlDataset;
 

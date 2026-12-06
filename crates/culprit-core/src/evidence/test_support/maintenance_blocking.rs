@@ -1,5 +1,12 @@
 //! Controlled, independently sealed maintenance and blocking points share one exact original Activity focus.
-use super::*;
+use super::{
+    ActivityCaptureHeader, ActivityObservation, ActivityWait, ActivityWaitOwner, BlockingCase, CollectionDescription,
+    DefinitionPayload, ExportedRecord, FocusedRequestMembership, FocusedRequestResult, MaintenanceCommand,
+    NativeIdentity, PostgresIndexBuildProgress, PostgresMaintenanceProgressObservation, PostgresMaintenanceWork,
+    SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition, StateSnapshotDescription,
+    StateSourceCoverage, TelemetryRecord, activity_evidence_cases, activity_observation, bind_postgres_maintenance,
+    blocking_evidence, fixture,
+};
 use crate::MaintenanceDirection;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

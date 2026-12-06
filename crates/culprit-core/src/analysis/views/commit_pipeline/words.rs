@@ -1,5 +1,9 @@
 //! Render typed stages/observations once. Advice stays conditional; values do not drive logic through prose.
-use super::*;
+use super::{
+    CommitPipelineContextBinding, CommitPipelineFact, CommitPipelineIncrease, CommitPipelineReport,
+    CommitPipelineStage, CounterUnit, MAX_COMMIT_PIPELINE_FACTS, MeasurementValue, NativeCounterSample, SourceState,
+    culprit_core, format, i18n, intervals, key, t,
+};
 
 pub(super) fn render(report: &mut CommitPipelineReport, qualified: bool) {
     report.summary = if report.stage.is_some() {

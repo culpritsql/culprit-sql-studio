@@ -1,4 +1,18 @@
-use super::*;
+use super::{
+    ActivityClient, ActivityKey, ActivityWaitOwner, AnalysisOrigin, BTreeSet, CaptureIdentity, CaptureRevision,
+    ChangeEvent, CollectionDescription, ComponentVersion, DERIVED_DIAGNOSIS_SOURCE, DIAGNOSTICS_SOURCE,
+    DatabaseIdentityExt, DefinitionPayload, DerivedAttributionStatus, DerivedCaller, DerivedCatalogProvenance,
+    DerivedCausalRole, DerivedCausalRoleKind, DerivedChange, DerivedChangeEvaluation, DerivedCheckEvaluation,
+    DerivedContextIssue, DerivedDiagnosis, DerivedDiagnosisCounts, DerivedDiagnosisDescription, DerivedDisplayContext,
+    DerivedFindingAssessment, DerivedFindingEvaluations, DerivedFindingScope, DerivedIncident, DerivedIncidentQuery,
+    DerivedInputReference, DerivedInputRole, DerivedOutputCoverage, DerivedOutputCoverageSet, DerivedOutputGap,
+    DerivedQueryIdentity, DiagnosticAnalysisIssue, DiagnosticAnalysisStatus, DiagnosticCaptureRef,
+    DiagnosticEvidenceRef, DiagnosticLifecycle, ExportedRecord, IncidentDatabaseSelector, IncidentHistoryEntry,
+    NativeActivityIdentity, NativeIdentity, NativeRecordIdentity, PayloadUnavailable, REPRESENTATION_VERSION,
+    ReportedMssqlAgentStep, SharedResourceIdentity, SharedResourceKind, SourceContinuity, SourceObservation,
+    SourcePartition, TIMESCALE_JOB_RUNS_SOURCE, TelemetryCollection, TelemetryInterval, TelemetryRecord,
+    TelemetryStream, batch_id, digest, mssql_agent_tsql_step,
+};
 use crate::{
     DatabaseIdentity, MeasurementScope,
     events::{EventKind, EventSource},

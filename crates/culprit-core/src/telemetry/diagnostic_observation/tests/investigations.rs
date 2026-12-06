@@ -1,4 +1,18 @@
-use super::*;
+use super::{
+    ActivityPopulation, ActivityWaitFocus, ActivityWaitFocusResult, BuiltinRecipeSafety, CaptureIdentity,
+    CaptureRevision, CollectedFile, CollectionBudget, CollectionDescription, CollectionManifest, CollectionRequest,
+    CollectionSelection, CollectionStatus, CollectionStop, CollectionSubject, CounterUnit, DefinitionPayload,
+    DiagnosticAnalysisIssue, DiagnosticAnalysisStatus, DiagnosticEpisode, DiagnosticEvidenceRef, DiagnosticFocus,
+    DiagnosticInvestigationIntent, DiagnosticInvestigationLineage, DiagnosticLifecycle, DiagnosticPopulation,
+    DiagnosticScope, EXPORT_FORMAT_VERSION, ExportedRecord, FocusSourceState, FocusedRecipeKind, MeasurementScope,
+    MssqlFocusedRecipeKind, MssqlSessionReadWork, NativeCounterSample, NativeCounterSet, NativeIdentity,
+    NativeReadSettlement, NativeReadWorkIssue, NativeSessionReadWork, Observation, ObservationBody, PageWaitRelation,
+    PageWaitRequestState, PayloadUnavailable, ReadQueryMetrics, ReadWorkMetrics, RecipeAdmission, RecipeCostReceipt,
+    RecipeCostScope, RecipeDescriptor, RecipeExecutionAdmission, RecipePurpose, RecipeSelector, RecipeSubject,
+    ReferenceCoverage, SharedResourceIdentity, SharedResourceKind, SnapshotDataset, SnapshotSelectionFocus,
+    SourceContinuity, SourceObservation, SourcePartition, StateSnapshotDescription, StateSourceCoverage,
+    TelemetryRecord, TelemetryStream, actor, batch_id, digest, frame, observe, qualification_component_is_valid,
+};
 use crate::ComponentVersion;
 use crate::telemetry::MssqlDataset;
 

@@ -1,5 +1,10 @@
 //! Project existing native causal roles. A relationship proves neither exclusive cause nor acquiring SQL.
-use super::*;
+use super::{
+    ActivityObservation, ActivityWaitOwner, BlockingReport, DefinitionPayload, DerivedCaller, DerivedCausalRole,
+    DerivedCausalRoleKind, DerivedIncidentQuery, DerivedQueryIdentity, FocusedRequestBinding, FocusedRequestMembership,
+    MemoryParticipantExplanation, MemoryParticipantMechanism, OriginalProjection, PayloadUnavailable, Result,
+    TelemetryRecord, incidents, invalid, queries,
+};
 use crate::evidence::NativeProjection;
 use culprit_model::locate_error;
 mod metadata_queue;

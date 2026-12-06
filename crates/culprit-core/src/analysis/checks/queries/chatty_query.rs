@@ -1,6 +1,9 @@
 //! Supply admitted application statements and counter-update shapes to the round-trip diagnosis.
 
-use super::*;
+use super::{
+    Category, CheckInfo, Finding, QueryStat, first_verb, is_monitoring_query_for_check, main_statement,
+    query_handle_of, squeeze, write_target_in,
+};
 use crate::analysis::evidence::{QueryMeasure, Requirement as Evidence};
 use culprit_check_kit::{Contributed, Scan};
 use culprit_checks::chatty_query::{ChattyDiagnosis, WriteKind};

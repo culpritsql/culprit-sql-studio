@@ -1,4 +1,4 @@
-use super::*;
+use super::{CleanupExplanation, MssqlPersistentVersionStore, native_reference};
 use culprit_mssql::cleanup::{self, VersionStoreReading};
 
 pub(super) fn explain(row: &crate::Observation, store: &MssqlPersistentVersionStore) -> CleanupExplanation {

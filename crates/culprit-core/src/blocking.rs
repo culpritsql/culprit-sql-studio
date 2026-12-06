@@ -469,7 +469,12 @@ fn advice(profile: &crate::Profile, kind: HeadKind, head: &str, wait_type: Optio
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{
+        BTreeMap, BTreeSet, BlockNode, Blocking, BlockingChain, Deserialize, HashMap, HeadKind, LockWait,
+        NativeLockEvidence, Serialize, Session, TS, activity, advice, analyze_activity_in, analyze_in, chain_in,
+        collect, descendants, format, graph_in, head_kind, lock_kind, lock_phrase, metadata_queue, most_common,
+        native_lock, native_output, node, output_retention, qualified_contexts, statement_verb, t,
+    };
 
     fn session(id: &str, state: &str, blocked_by: Option<&str>) -> Session {
         Session {

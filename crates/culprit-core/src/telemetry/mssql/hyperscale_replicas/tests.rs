@@ -1,4 +1,10 @@
-use super::*;
+use super::{
+    CaptureIdentity, CollectionBudget, CollectionDescription, CollectionRequest, CollectionSelection,
+    CollectionSubject, CollectionTarget, ErrorCode, ExportedRecord, MSSQL_HYPERSCALE_REPLICAS_SOURCE,
+    MssqlHyperscaleReplica, MssqlReplicationScope, NativeIdentity, ReplicationFact, ReplicationObservation,
+    ReplicationSnapshot, SharedResourceIdentity, SharedResourceKind, SnapshotDataset, SourceContinuity,
+    SourceObservation, SourcePartition, StateSnapshotDescription, StateSourceCoverage, TelemetryRecord,
+};
 use crate::telemetry::MssqlDataset;
 use crate::{DatabaseIdentity, SourceState};
 const LOCAL: &str = "91487244-730d-4b83-8e49-d482241c7288";

@@ -1,5 +1,11 @@
 //! Manufactured typed original catalogs for canonical reader/projector controls; not native/provider qualification.
-use super::*;
+use super::{
+    CatalogExpression, CollectionDescription, DefinitionPayload, MAX_CATALOG_EXPRESSION_BYTES, MssqlCatalogObject,
+    MssqlCheckConstraint, MssqlDmlTrigger, MssqlForeignKey, MssqlForeignKeyAction, MssqlForeignKeyColumn,
+    MssqlObjectIdentity, MssqlPartitionBoundary, MssqlTableSnapshot, ObjectDefinitionFact, ObjectDefinitionRecord,
+    Observation, ObservationBody, PayloadUnavailable, SnapshotDataset, SourceObservation, StateSnapshotDescription,
+    StateSourceCoverage, TableFullTextCase, TelemetryRecord, digest, table_full_text_evidence,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MssqlSchemaCatalogCase {

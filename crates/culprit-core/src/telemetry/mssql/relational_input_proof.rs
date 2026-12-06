@@ -1,6 +1,9 @@
 //! Match native content bindings against the authenticated host collection.
 use super::cached_definitions::binding::{definition_dataset, definition_scope};
-use super::*;
+use super::{
+    CollectionDescription, MssqlCachedDefinition, MssqlCurrentTypeSchema, MssqlRetainedPlanDefinition, Result,
+    SnapshotDataset, parameter_context_matches_source,
+};
 use crate::telemetry::MssqlDataset;
 use culprit_mssql::plan_cache::definitions::MSSQL_RELATIONAL_INPUT_SCOPE_DOMAIN as SCOPE_DOMAIN;
 pub use culprit_mssql::plan_cache::definitions::{

@@ -1,5 +1,15 @@
 //! One source-owned definition population shared by warehouse and SDK tests, without native work.
-use super::*;
+use super::{
+    CachedStatementContext, CachedStatementIdentity, CatalogExpression, CollectionDescription, CollectionTarget,
+    CounterNature, CounterUnit, DefinitionPayload, MAX_CATALOG_EXPRESSION_BYTES, MssqlCachedDefinition,
+    MssqlCachedPayload, MssqlModuleParameters, MssqlRetainedPlanDefinition, NativeCatalogDefinition,
+    NativeCounterSample, NativeCounterSet, NativeIdentity, NativePlanIdentity, NativePlanIdentityExt,
+    NativeQueryIdentity, NativeQueryIdentityExt, NativeRetainedPlan, ObjectDefinitionFact, ObjectDefinitionRecord,
+    PayloadUnavailable, PlanDefinition, QueryDefinition, REDACTION_VERSION, SharedResourceIdentity, SharedResourceKind,
+    SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition, StateSnapshotDescription,
+    StateSourceCoverage, StatementOrigin, TelemetryRecord, assert_operational_capture,
+    assert_redacted_definition_payloads, digest, fixture, plan_in,
+};
 use crate::telemetry::MssqlDataset;
 use culprit_model::{EngineId, MeasurementScope, SourceState};
 
@@ -538,7 +548,24 @@ pub fn assert_object_definition_capture(
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{
+        CachedStatementContext, CachedStatementIdentity, CatalogExpression, CollectionDescription, CollectionTarget,
+        CounterNature, CounterUnit, DefinitionPayload, ESTIMATED_PLAN, EngineId, MAX_CATALOG_EXPRESSION_BYTES,
+        MeasurementScope, MemoryFeedbackCase, MssqlCachedDefinition, MssqlCachedPayload, MssqlDataset,
+        MssqlModuleParameters, MssqlRetainedPlanDefinition, NativeCatalogDefinition, NativeCounterSample,
+        NativeCounterSet, NativeIdentity, NativePlanIdentity, NativePlanIdentityExt, NativeQueryIdentity,
+        NativeQueryIdentityExt, NativeRetainedPlan, OBSERVED_FROM, OBSERVED_UNTIL, ObjectDefinitionFact,
+        ObjectDefinitionRecord, PageServerIoCase, ParameterEvidenceCase, PayloadUnavailable, PlanDefinition,
+        QueryDefinition, REDACTION_VERSION, RETAINED_PLAN, SQL, SharedResourceIdentity, SharedResourceKind,
+        SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition, SourceState, StateSnapshotDescription,
+        StateSourceCoverage, StatementOrigin, TelemetryRecord, TvpLoopCase, assert_operational_capture,
+        assert_redacted_definition_payloads, bound_joins, cached_definition, cached_payload, cached_payload_plan,
+        cached_payload_sql, case, digest, fixture, generic_case, hydration_native_inputs, memory_feedback,
+        memory_feedback_evidence, memory_feedback_evidence_cases, missing_payload,
+        object_definition_bound_join_evidence, page_server_io, page_server_io_evidence, parameter_evidence,
+        parameter_evidence_cases, parameters, plan_in, source, statement_definition_case, tvp_loop_evidence,
+        tvp_loop_evidence_cases, tvp_loops,
+    };
 
     #[test]
     fn opaque_native_digests_do_not_count_as_sensitive_definition_text() {

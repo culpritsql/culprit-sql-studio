@@ -1,5 +1,5 @@
 //! Bounded pages over an already completed native observation. Destination backpressure retains no native lock.
-use super::*;
+use super::{CollectionBudget, CollectionStop, ReadBatch, Result, SnapshotRecord, invalid_source};
 use std::collections::VecDeque;
 const ENVELOPE_ALLOWANCE: usize = 1024;
 pub struct SnapshotBuffer {

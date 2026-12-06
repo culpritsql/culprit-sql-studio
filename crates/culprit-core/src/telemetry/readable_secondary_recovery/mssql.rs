@@ -1,5 +1,12 @@
 //! Native boxed secondary redo request points, never an Azure/Hyperscale role inference.
-use super::*;
+use super::{
+    ActivityRequestFocus, AvailabilityReplicaSample, BTreeSet, BlockingRequestState, CollectionDescription,
+    Deserialize, FocusedRequestBinding, FocusedRequestMembership, MAX_BLOCKING_PARTICIPANTS, NativeActivityIdentity,
+    NativeReadContext, ObservationBounds, ReadableSecondaryRecoveryAnswer, RecoveryReaderEvidence, RecoveryReaderRole,
+    ReplicationFact, Result, Serialize, SourceReadFocus, TS, TelemetryRecord, bounded_name, canonical_time,
+    dedup_readers, into_recovery_source_read, native_number, recovery_envelope_bounds, recovery_fits_source,
+    recovery_point_key,
+};
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]

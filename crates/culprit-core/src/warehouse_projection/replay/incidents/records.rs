@@ -1,5 +1,9 @@
 //! Whole captures and exact selected rows retain their DISTINCT proof owners. Only immutable receipts add rows.
-use super::*;
+use super::{
+    Arc, Assembly, BTreeMap, CollectionDescription, DiagnosticEvidenceRef, EvidenceCapture, EvidenceCaptureMetadata,
+    EvidenceGap, IncidentEvidenceAvailability, IncidentReadGap, MAX_DIAGNOSTIC_ANCESTRY_LINKS, Result,
+    SelectedEvidenceRecords, VerifiedEvidenceRecord, ancestry, capacity, invalid, range_id_for, references,
+};
 
 type RecordKey = (String, String, u32);
 fn key(reference: &DiagnosticEvidenceRef) -> Result<RecordKey> {

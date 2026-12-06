@@ -1,4 +1,7 @@
-use super::*;
+use super::{
+    CompilerAdmissionSnapshot, CounterNature, CounterUnit, GATEWAY_OBJECT, NativeCounterSample, NativeCounterSet,
+    NativeIdentity, Observation, ObservationBody, compiler_gateway_facts,
+};
 use crate::MeasurementScope;
 
 pub(in crate::telemetry) fn gateway(pool: &str, waiting: u64) -> crate::Observation {

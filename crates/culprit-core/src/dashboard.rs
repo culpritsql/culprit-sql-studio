@@ -276,7 +276,10 @@ impl TileItem {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{
+        Dashboard, Deserialize, EngineId, Environment, ItemKind, Serialize, TS, Tile, TileAction, TileItem, TileKey,
+        TileMetric, TileStatus,
+    };
 
     // Each tile's title, word for word: it comes from locales/en.json.
     #[test]

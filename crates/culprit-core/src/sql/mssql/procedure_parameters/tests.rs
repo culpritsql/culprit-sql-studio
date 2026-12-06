@@ -1,4 +1,4 @@
-use super::*;
+use super::{BTreeMap, mssql_procedure_table_parameters};
 
 #[test]
 fn only_native_procedure_header_readonly_parameters_establish_table_parameters() {

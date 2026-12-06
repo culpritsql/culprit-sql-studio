@@ -1,4 +1,4 @@
-use super::*;
+use super::resource_governor_fits_source;
 use crate::telemetry::MssqlDataset;
 
 fn original() -> (CollectionDescription, NativeCounterSet) {

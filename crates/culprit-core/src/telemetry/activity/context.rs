@@ -1,5 +1,9 @@
 //! One activity-index traversal owns native generation matching for ordinary and bounded selections.
-use super::*;
+use super::{
+    ActivityEvidence, ActivityIndex, ActivityKey, ActivityObservation, ActivityWait, ActivityWaitOwner, BTreeSet,
+    BlockingClosureDescription, BlockingClosureStatus, BlockingContextSelection, MAX_BLOCKING_DEPTH,
+    MAX_BLOCKING_LOOKUPS, MAX_BLOCKING_PARTICIPANTS, tests,
+};
 use std::collections::VecDeque;
 
 #[derive(Clone, Copy)]
@@ -90,7 +94,11 @@ fn select(
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{
+        ActivityEvidence, ActivityIndex, ActivityKey, ActivityObservation, ActivityWait, ActivityWaitOwner, BTreeSet,
+        BlockingClosureDescription, BlockingClosureStatus, BlockingContextSelection, ContextPolicy, MAX_BLOCKING_DEPTH,
+        MAX_BLOCKING_LOOKUPS, MAX_BLOCKING_PARTICIPANTS, VecDeque, activity, select,
+    };
 
     fn chain(length: usize) -> Vec<ActivityObservation> {
         (0..length)

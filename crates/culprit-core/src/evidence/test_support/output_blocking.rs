@@ -1,5 +1,14 @@
 //! Canonical controlled originals shared across consumers; no native or cost qualification.
-use super::*;
+use super::{
+    ActivityBlockingFocusResult, ActivityBlockingStatus, ActivityClient, ActivityPolicy, ActivityPopulation,
+    ActivitySnapshotDescription, ActivityWait, ActivityWaitOwner, BlockingCase, BlockingClosureDescription,
+    BlockingClosureStatus, BlockingRequestState, CollectionDescription, DefinitionPayload, DiagnosticActivityRow,
+    DiagnosticEpisode, DiagnosticEvidenceRef, DiagnosticFocus, DiagnosticFocusPlan, DiagnosticSignal, ExportedRecord,
+    FocusedRequestBinding, FocusedRequestMembership, MAX_BLOCKING_DEPTH, MAX_BLOCKING_LOOKUPS,
+    MAX_BLOCKING_PARTICIPANTS, NativeIdentity, PayloadUnavailable, Recovery, SourceContinuity, SourceObservation,
+    StateSourceCoverage, TelemetryRecord, blocking_evidence, digest, observe_diagnostic_activity,
+    request_memory_investigation_fixture,
+};
 use crate::{LockWait, blocking::*};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OutputBlockingCaseFixture {

@@ -1,5 +1,9 @@
 //! An increase belongs to one selected native transaction lifetime, never to its current or previous SQL.
-use super::*;
+use super::{
+    ActivityFrameEvidence, ActivityFrameRow, CommitPipelineIncrease, CommitPipelineProducerActor, CommitPipelineReport,
+    DiagnosticEvidenceRef, MssqlCleanupTransaction, NativeReadContext, ObservationBounds, Original, Result,
+    SnapshotDataset, SourceState, TelemetryRecord, context, culprit_core, increase, instant, invalid, local_before,
+};
 use culprit_model::locate_error;
 struct Point<'a> {
     original: &'a Original<'a>,

@@ -1,5 +1,12 @@
 //! One synthetic original native-backup corpus for SDK and both offline destinations. No native cost proof.
-use super::*;
+use super::{
+    CollectionDescription, CollectionStop, MssqlAzureSqlBackup, MssqlBackupFlags, MssqlBackupHistoryObservation,
+    MssqlBackupHistoryProfile, MssqlBackupHistoryScope, MssqlBackupLsns, MssqlBackupRecord, MssqlBackupSoftware,
+    MssqlBackupType, MssqlMsdbBackup, NativeIdentity, NativeReadContext, Observation, ObservationBody,
+    SharedResourceIdentity, SharedResourceKind, SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition,
+    StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, assert_operational_capture, backup_history_context,
+    backup_history_point_fits_source, digest,
+};
 use crate::telemetry::MssqlDataset;
 use culprit_model::{DatabaseIdentity, ErrorCode};
 

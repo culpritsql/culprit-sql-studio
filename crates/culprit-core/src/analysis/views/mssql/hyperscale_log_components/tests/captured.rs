@@ -1,4 +1,8 @@
-use super::*;
+use super::{
+    CaptureIdentity, CaptureRevision, CapturedOperationalRead, CapturedSnapshotPosition, CollectionDescription,
+    DiagnosticCaptureRef, ExportedRecord, ObservationBody, SourceState, TelemetryRecord, digest, explain,
+    explain_captured, explain_snapshot, read,
+};
 
 fn captured() -> CapturedOperationalRead {
     let read = read();

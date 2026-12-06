@@ -1,4 +1,4 @@
-use super::*;
+use super::{CleanupExplanation, MssqlCleanupHorizon, native_reference};
 use culprit_mssql::cleanup::{self, TransactionReading};
 
 pub(super) fn explain(row: &crate::Observation, horizon: &MssqlCleanupHorizon) -> CleanupExplanation {

@@ -1,5 +1,4 @@
 //! Native named counter instances are current Resource Governor context, never database/query ownership.
-use super::*;
 
 pub fn resource_governor_fits_source(sample: &NativeCounterSet, source: &CollectionDescription) -> bool {
     if !source.observation.snapshot().is_some_and(|snapshot| snapshot.dataset == SnapshotDataset::Operational) {
