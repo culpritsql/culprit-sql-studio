@@ -5,32 +5,11 @@ use crate::{
 };
 use culprit_model::{plan::DefinitionPayload, workload::StatementOrigin};
 
-pub(crate) fn layout_row(visible: bool, available: &[&str]) -> Rec {
-    let mut fields = vec![("metadata_visibility", Val::Int(i64::from(visible)))];
-    fields.extend(COLUMNS.into_iter().map(|name| (name, Val::Int(i64::from(available.contains(&name))))));
-    Rec::of(&fields)
-}
+pub(crate) use super::fixture::authority;
+pub(crate) use super::fixture::layout;
+pub(crate) use super::fixture::layout_row;
+pub(crate) use super::fixture::platform;
 pub(crate) use super::fixture::row;
-pub(crate) fn platform() -> Rec {
-    replace(&crate::instance::test_support::metadata(), &[("edition", Val::Int(5))])
-}
-pub(crate) fn authority(at: &str) -> Rec {
-    replace(
-        &crate::activity::database_context::tests::row(5),
-        &[
-            ("observed_at", Val::Text(at.into())),
-            ("selected_database_id", Val::Int(5)),
-            ("catalog_database_id", Val::Int(5)),
-            ("database_name", Val::Text("sample".into())),
-            ("catalog_database_name", Val::Text("sample".into())),
-            ("incarnation", Val::Text("logical-guid".into())),
-            ("physical_incarnation", Val::Text("physical-guid".into())),
-        ],
-    )
-}
-pub(crate) fn layout() -> Layout {
-    Layout { columns: COLUMNS.iter().map(|name| name.to_string()).collect() }
-}
 fn fact(values: &[(&str, Val)]) -> StatementGrantStatistics {
     decode(&replace(&row(), values), &layout()).unwrap()
 }

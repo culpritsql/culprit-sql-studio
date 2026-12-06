@@ -1,5 +1,9 @@
 //! Native result rows shared by the decoder and scripted cache reader.
-use crate::value::{Rec, Val};
+use super::{COLUMNS, Layout};
+use crate::{
+    resources::test_support::replace,
+    value::{Rec, Val},
+};
 
 pub(crate) fn row() -> Rec {
     Rec::of(&[
@@ -27,4 +31,38 @@ pub(crate) fn row() -> Rec {
         ("engine_internal", Val::Int(0)),
         ("cloud_internal", Val::Int(0)),
     ])
+}
+
+pub(crate) fn layout_row(visible: bool, available: &[&str]) -> Rec {
+    let mut fields = vec![("metadata_visibility", Val::Int(i64::from(visible)))];
+    fields.extend(COLUMNS.into_iter().map(|name| (name, Val::Int(i64::from(available.contains(&name))))));
+    Rec::of(&fields)
+}
+
+pub(crate) fn platform() -> Rec {
+    replace(&crate::instance::test_support::metadata(), &[("edition", Val::Int(5))])
+}
+
+pub(crate) fn authority(at: &str) -> Rec {
+    replace(
+        &crate::activity::database_context::fixture::row(5),
+        &[
+            ("observed_at", Val::Text(at.into())),
+            ("selected_database_id", Val::Int(5)),
+            ("catalog_database_id", Val::Int(5)),
+            ("database_name", Val::Text("sample".into())),
+            ("catalog_database_name", Val::Text("sample".into())),
+            ("incarnation", Val::Text("logical-guid".into())),
+            ("physical_incarnation", Val::Text("physical-guid".into())),
+        ],
+    )
+}
+
+pub(crate) fn layout() -> Layout {
+    Layout { columns: COLUMNS.iter().map(|name| name.to_string()).collect() }
+}
+
+#[cfg(all(feature = "native-test-support", debug_assertions))]
+pub(crate) fn columns(available: bool) -> Rec {
+    layout_row(true, if available { &COLUMNS } else { &[] })
 }

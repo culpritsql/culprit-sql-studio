@@ -20,6 +20,18 @@ use culprit_read::ReadBatch;
 use std::sync::Arc;
 
 pub const DATABASE_PREDICATE: &str = crate::cached_statements::DATABASE_PREDICATE;
+pub fn grant_authority(at: &str) -> NativeRow {
+    crate::grants::fixture::authority(at).into_native()
+}
+pub fn grant_platform() -> NativeRow {
+    crate::grants::fixture::platform().into_native()
+}
+pub fn grant_columns(available: bool) -> NativeRow {
+    crate::grants::fixture::columns(available).into_native()
+}
+pub fn grant_statistics(row: NativeRow) -> culprit_mssql_knowledge::plan_cache::grants::StatementGrantStatistics {
+    crate::grants::decode(&Rec::from_native(row), &crate::grants::fixture::layout()).unwrap()
+}
 pub fn binding_sql() -> &'static str {
     crate::relational_inputs::binding_check_sql()
 }
@@ -39,7 +51,12 @@ pub fn frame(read: CacheRead, writable: Option<bool>) -> NativeRow {
         CacheRead::Definitions | CacheRead::RetainedPlans => crate::cached_definitions::fixture::row(),
     }
     .into_native();
-    let Some(writable) = writable else { return base };
+    match writable {
+        Some(writable) => with_role(&base, writable),
+        None => base,
+    }
+}
+pub fn with_role(base: &NativeRow, writable: bool) -> NativeRow {
     assert!(base.columns().all(|(name, _)| name != "updateability"));
     NativeRow::new(
         base.columns().map(|(name, value)| (name, value.clone())).chain(std::iter::once((
@@ -48,9 +65,14 @@ pub fn frame(read: CacheRead, writable: Option<bool>) -> NativeRow {
         ))),
     )
 }
+pub fn module_row(sql: &str, xml: &str) -> NativeRow {
+    crate::cached_definitions::fixture::module_row(sql, xml).into_native()
+}
+pub fn statement_context(row: NativeRow) -> culprit_mssql_knowledge::plan_cache::runtime::CachedStatementContext {
+    crate::cached_statements::context(&Rec::from_native(row)).unwrap()
+}
 pub fn binding_row(row: NativeRow) -> NativeRow {
-    let context = crate::cached_statements::context(&Rec::from_native(row)).unwrap();
-    crate::relational_inputs::fixture::binding_row(&context).into_native()
+    crate::relational_inputs::fixture::binding_row(&statement_context(row)).into_native()
 }
 pub async fn original_owner(metadata: NativeRow, epoch: NativeRow, authority: NativeRow) -> NativeReadContext {
     let replies = [metadata, epoch, authority].into_iter().map(|row| Ok(vec![Rec::from_native(row)])).collect();

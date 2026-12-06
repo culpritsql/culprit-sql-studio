@@ -251,3 +251,50 @@ fn undeclared_recipe_refuses_the_source_question_without_native_construction_wor
     );
     assert!(trace.calls().is_empty());
 }
+
+#[tokio::test]
+async fn compilation_capture_streams_retained_lifetime_totals_through_the_shared_decoder() {
+    let roster = culprit_portable_roster::builtin_roster();
+    let request = CollectionRequest {
+        subject: CollectionSubject::Database,
+        budget: CollectionBudget::default(),
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::QueryCompilation)),
+    };
+    let (mut source, trace) = bind(Script::default(), &request);
+    let initial = source.describe().await.unwrap();
+    let CollectionRead::Page { records, next_cursor } =
+        source.read_page(TelemetryStream::OperationalSamples, None).await.unwrap()
+    else {
+        panic!("compilation page")
+    };
+    assert!(next_cursor.is_none());
+    let TelemetryRecord::Operational(record) = &records[0] else { panic!("operational record") };
+    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::MssqlQueryCompilation(compilation),
+    )) = &record.body
+    else {
+        panic!("compilation")
+    };
+    assert_eq!(record.key, compilation.key().unwrap());
+    assert_eq!(
+        compilation.identity,
+        culprit_mssql::query_store::identity::query_identity(&compilation::row()).unwrap()
+    );
+    assert_eq!(compilation.compilations, "9007199254740993");
+    assert_eq!(compilation.memory.unwrap().maximum_kb, Some(16384.0));
+    let exported = ExportedRecord::new_in(
+        &initial,
+        &CaptureIdentity { observation_id: "fixture".into(), revision: None },
+        records[0].clone(),
+        roster.require(&initial.target.engine()).unwrap(),
+    )
+    .unwrap();
+    assert!(serde_json::to_string(&exported).unwrap().contains("9007199254740993"));
+    assert_eq!(trace.stream_count(), 1);
+    let completed = initial.completed(source.finish().await.unwrap()).unwrap().unwrap();
+    assert_eq!(
+        completed.observation.snapshot().unwrap().sources[0].source,
+        culprit_mssql::read_sources::query_store::QUERY_COMPILATION.id
+    );
+    assert_eq!(source.close().await, SourceShutdown::Quiescent);
+}
