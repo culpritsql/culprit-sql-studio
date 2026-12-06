@@ -10,7 +10,7 @@ pub(crate) fn scan_options(
 ) -> std::borrow::Cow<'_, culprit_core::SnapshotOptions> {
     let bounded = crate::window::WindowMinutes::clamped_minutes(options.window_in_minutes()).minutes();
     if bounded != options.window_in_minutes() {
-        std::borrow::Cow::Owned(options.clone().with_window_minutes(bounded))
+        std::borrow::Cow::Owned(options.clone().with_window_minutes(bounded).expect("WindowMinutes is bounded"))
     } else {
         std::borrow::Cow::Borrowed(options)
     }
@@ -23,7 +23,7 @@ fn shared_scan_boundary_clamps_only_oversized_windows() {
     let bounded = scan_options(&options);
     assert_eq!(bounded.window_in_minutes(), culprit_core::MAX_WINDOW_MINUTES);
     assert_eq!(bounded.top_queries, 13);
-    let at_limit = options.with_window_minutes(culprit_core::MAX_WINDOW_MINUTES);
+    let at_limit = options.with_window_minutes(culprit_core::MAX_WINDOW_MINUTES).unwrap();
     assert!(matches!(scan_options(&at_limit), std::borrow::Cow::Borrowed(_)));
     assert!(matches!(scan_options(&Default::default()), std::borrow::Cow::Borrowed(_)));
 }

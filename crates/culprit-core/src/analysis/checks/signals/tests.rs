@@ -744,7 +744,7 @@ fn a_count_that_fell_without_a_restart_is_not_new_escalations() {
 #[test]
 fn escalations_with_none_since_the_previous_scan_are_low_history() {
     let mut s = escalations_on("orders", escalating(2.0, 0.0, 0.0), IndexContention::default());
-    s.options = Some(crate::SnapshotOptions::default().with_window_minutes(6 * 60));
+    s.options = Some(crate::SnapshotOptions::default().with_window_minutes(6 * 60).unwrap());
     let q = first_query(&mut s);
     q.text = "UPDATE TOP (1000) dbo.orders SET archived = 1 WHERE archived = 0".into();
     q.plan = None;
@@ -787,7 +787,7 @@ fn all_timespan_windows_require_baseline_to_cover_the_window_before_silencing_es
         (30 * 1440, "2026-10-28T12:00:00Z", "2026-10-01T12:00:00Z"),
     ] {
         let mut s = with_earlier_scan(base.clone(), &[("pk_orders", 40.0)], None);
-        s.options = Some(crate::SnapshotOptions::default().with_window_minutes(window_minutes));
+        s.options = Some(crate::SnapshotOptions::default().with_window_minutes(window_minutes).unwrap());
 
         // A baseline covering only a fraction of the selected window must never silence escalations into History.
         s.escalations_before.as_mut().unwrap().taken_at = partial_at.into();

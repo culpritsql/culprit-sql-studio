@@ -315,6 +315,7 @@ impl ScanArgs {
             ..SnapshotOptions::default()
         }
         .with_window_minutes(window)
+        .expect("window_minutes is bounded to 1m..=90d")
     }
 }
 

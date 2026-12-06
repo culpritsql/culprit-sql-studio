@@ -262,7 +262,7 @@ mod tests {
             server.set_platform_in(Some(crate::Platform::AzureSqlDatabase), owner).unwrap()
         };
         s.taken_at = "2026-10-11T11:00:00Z".into();
-        s.options = Some(SnapshotOptions::default().with_window_minutes(60));
+        s.options = Some(SnapshotOptions::default().with_window_minutes(60).unwrap());
         s.pressure = Some(Pressure {
             base: culprit_model::resources::Pressure { uptime_hours: Some(256.0), ..Default::default() },
             ..Default::default()
@@ -386,7 +386,7 @@ mod tests {
             "saved resource samples and their findings must agree even without platform metadata"
         );
         let mut recent = s;
-        recent.options = Some(SnapshotOptions::default().with_window_minutes(15));
+        recent.options = Some(SnapshotOptions::default().with_window_minutes(15).unwrap());
         let recent = {
             let snapshot = recent;
             let roster =
@@ -439,7 +439,7 @@ mod tests {
     #[test]
     fn a_long_selection_does_not_relabel_one_hour_of_samples_as_a_week() {
         let mut s = azure(|_| 3.0);
-        s.options = Some(SnapshotOptions::default().with_window_minutes(7 * 1440));
+        s.options = Some(SnapshotOptions::default().with_window_minutes(7 * 1440).unwrap());
         grade_on_evidence(&mut s);
         let cpu = s.pressure.as_ref().unwrap().signal(&culprit_model::MetricKey::from_static("cpu-use")).unwrap();
         assert_eq!(cpu.scope, SignalScope::LastHour);
@@ -595,7 +595,7 @@ mod tests {
         grade_on_evidence(&mut s);
         out.push(format!("azure, no window:\n{}", told(&s)));
         let mut s = azure(|_| 3.0);
-        s.options = Some(SnapshotOptions::default().with_window_minutes(7 * 1440));
+        s.options = Some(SnapshotOptions::default().with_window_minutes(7 * 1440).unwrap());
         grade_on_evidence(&mut s);
         out.push(format!("azure, a week selected:\n{}", told(&s)));
         let actual = out.join("\n\n");

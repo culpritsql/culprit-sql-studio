@@ -797,7 +797,7 @@ impl CulpritMcp {
                 #[cfg(test)]
                 scan_route_tests::after_grant();
                 let defaults = SnapshotOptions::default();
-                let options = defaults.clone().with_window_minutes(window.unwrap_or(defaults.window_in_minutes()));
+                let options = defaults.clone().with_window_minutes(window.unwrap_or(defaults.window_in_minutes()))?;
                 let observation =
                     provider_observation.ok_or_else(|| culprit_core::telemetry::DeliveryProblem::Integrity.error())?;
                 let (call, successor) = match source.scan(&options, observation).await {
