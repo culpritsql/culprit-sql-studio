@@ -695,6 +695,7 @@ pub(super) async fn acquire(
         (None, None)
     };
     let originals = culprit_mssql_knowledge::scan::MssqlScanOriginals {
+        compilation: signals.compilation,
         task_space,
         pressure: misc_part.pressure,
         catalog: schema_part.rows,
@@ -711,7 +712,6 @@ pub(super) async fn acquire(
     let bindings = culprit_core::facts::mssql::MssqlScanBindings {
         cleanup: misc_part.cleanup,
         compiler_admission: misc_part.compiler_admission,
-        compilation: signals.compilation,
         page_waits,
         jobs,
     };

@@ -108,12 +108,7 @@ async fn original_agreeing_population_definitions_supply_policy_only_after_quiet
             continue;
         }
         let snapshot = read.snapshot.unwrap();
-        let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-            culprit_core::facts::MssqlFact::MssqlQueryCompilation(native),
-        )) = &snapshot.observations[0].body
-        else {
-            panic!()
-        };
+        let (_, native) = snapshot.observations.into_iter().next().unwrap().into_parts();
         assert_eq!(native.compilations, "9007199254740993");
         assert_eq!(native.statement.is_available(), outcome == "agree");
         if outcome == "missing" {
@@ -159,14 +154,9 @@ async fn matching_native_identity_retains_compile_history_without_borrowing_runt
     assert_eq!(queries[0].text, original_sql);
     assert_eq!(signals.signals.len(), 2);
     let captured = signals.snapshot.unwrap();
-    assert!(captured.is_valid());
-    let [row] = captured.observations.as_slice() else { panic!("one native compilation") };
-    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-        culprit_core::facts::MssqlFact::MssqlQueryCompilation(native),
-    )) = &row.body
-    else {
-        panic!()
-    };
+    assert_eq!(captured.observations.len(), 1);
+    let (key, native) = captured.observations.into_iter().next().unwrap().into_parts();
+    assert_eq!(native.key().unwrap(), key);
     assert_eq!(native.identity, compilation_identities()["3"]);
     assert_eq!(native.compilations, "5");
     assert_eq!(coverage.outcomes()[0].state, SourceState::Collected);

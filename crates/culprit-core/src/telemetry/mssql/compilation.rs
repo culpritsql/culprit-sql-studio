@@ -8,7 +8,6 @@ use crate::telemetry::valid_key;
 use crate::telemetry::{
     CounterUnit, DefinitionPayload, NativeCounterSample, PayloadUnavailable, StatementOrigin, TelemetryRecord, digest,
 };
-use culprit_model::ObservationBounds;
 #[cfg(test)]
 use culprit_model::{NativeIdentity, NativeQueryIdentity};
 use serde::{Deserialize, Serialize};
@@ -27,7 +26,7 @@ mod timings;
 pub use culprit_mssql::query_store::compilation::baseline::{
     CompilationBaseline, CompilationCounterPoint, MAX_COMPILATION_BASELINE_BYTES, MAX_QUERY_COMPILATION_OBSERVATIONS,
 };
-use culprit_mssql::query_store::compilation::baseline::{compilation_context_is_valid, native_context_fits_database};
+use culprit_mssql::query_store::compilation::{baseline::native_context_fits_database, capture::valid_read_bounds};
 
 /// A read of retained query compilation entries. Acquisition bounds do not replace the entries' native lifetimes.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
@@ -62,9 +61,12 @@ impl CompilationSnapshot {
     pub fn is_valid(&self) -> bool {
         let mut keys = BTreeSet::new();
         valid_key(&self.source)
-            && self.context.as_ref().is_none_or(compilation_context_is_valid)
-            && ObservationBounds::new(&self.observed_from, &self.observed_until).is_some()
-            && self.observations.len() <= MAX_QUERY_COMPILATION_OBSERVATIONS
+            && valid_read_bounds(
+                self.context.as_ref(),
+                &self.observed_from,
+                &self.observed_until,
+                self.observations.len(),
+            )
             && self.observations.iter().all(|row| {
                 matches!(
                     &row.body,
