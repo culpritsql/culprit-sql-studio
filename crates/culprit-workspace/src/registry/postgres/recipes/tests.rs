@@ -3,6 +3,7 @@ use culprit_core::ConnectionSpec;
 use culprit_core::engine_ids;
 use culprit_core::telemetry::MssqlDataset;
 use culprit_core::telemetry::MysqlDataset;
+use culprit_postgres_provider::native_test_support::inspection;
 
 fn driver() -> PostgresProvider {
     PostgresProvider::new(&ConnectionSpec {

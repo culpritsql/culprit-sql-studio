@@ -130,7 +130,7 @@ mod tests {
             subject: CollectionSubject::Database,
             selection: CollectionSelection::focused_request_snapshot(
                 SnapshotDataset::MaintenanceProgress,
-                test_support::original_focus(),
+                fixtures::original_focus(),
             ),
             budget: progress_budget(&CollectionBudget::default()),
         };
@@ -138,7 +138,7 @@ mod tests {
     }
     #[tokio::test]
     async fn native_owner_is_held_through_frozen_paging_and_closed_without_a_second_reader() {
-        let mut source = frozen(test_support::scripted_reader());
+        let mut source = frozen(fixtures::scripted_reader());
         let description = source.describe().await.unwrap();
         assert!(description.partition_is_consistent());
         let queries = source.query_count();
@@ -154,7 +154,7 @@ mod tests {
     }
     #[tokio::test]
     async fn cancellation_and_unconfirmed_close_are_explicit_and_never_retried() {
-        let mut io = test_support::scripted_reader();
+        let mut io = fixtures::scripted_reader();
         io.replies[3] = Err(CollectionStop::Cancelled.error());
         let mut source = frozen(io);
         assert_eq!(CollectionStop::from_error(&source.describe().await.unwrap_err()), CollectionStop::Cancelled);
@@ -162,7 +162,7 @@ mod tests {
         assert!(source.finish().await.is_err());
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
         assert_eq!(source.query_count(), queries);
-        let mut io = test_support::scripted_reader();
+        let mut io = fixtures::scripted_reader();
         io.unconfirmed = true;
         let mut source = frozen(io);
         source.describe().await.unwrap();
@@ -173,11 +173,11 @@ mod tests {
     async fn non_index_native_rows_keep_their_source_and_exact_identity_through_frozen_export() {
         let roster = culprit_postgres_provider::native_test_support::inspection::roster();
         for (empty, row, native_source) in [
-            (1, test_support::vacuum_progress(180_000, &[]), "pg_stat_progress_vacuum"),
-            (2, test_support::analyze_progress(&[]), "pg_stat_progress_analyze"),
-            (3, test_support::cluster_progress("VACUUM FULL", &[]), "pg_stat_progress_cluster"),
+            (1, fixtures::vacuum_progress(180_000, &[]), "pg_stat_progress_vacuum"),
+            (2, fixtures::analyze_progress(&[]), "pg_stat_progress_analyze"),
+            (3, fixtures::cluster_progress("VACUUM FULL", &[]), "pg_stat_progress_cluster"),
         ] {
-            let mut source = frozen(test_support::progress_reader(180_000, empty, Some(row)));
+            let mut source = frozen(fixtures::progress_reader(180_000, empty, Some(row)));
             assert_eq!(source.query_count(), 0);
             let description = source.describe().await.unwrap();
             let (snapshot, result) = description.observation.maintenance_progress_result().unwrap();
@@ -206,8 +206,8 @@ mod tests {
             else {
                 panic!()
             };
-            assert_eq!(point.actor, test_support::original_focus().original.key);
-            assert_eq!(point.statement.as_ref(), Some(&test_support::original_focus().statement_identity));
+            assert_eq!(point.actor, fixtures::original_focus().original.key);
+            assert_eq!(point.statement.as_ref(), Some(&fixtures::original_focus().statement_identity));
             let queries = source.query_count();
             assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
             assert_eq!(source.query_count(), queries);

@@ -1,6 +1,6 @@
 use crate::registry::postgres::fixtures as test_support;
 use culprit_core::{facts::postgres::project_postgres_progress as project, telemetry::*};
-use culprit_model::Result;
+use culprit_model::{Error, ErrorCode, Result};
 use culprit_pgwire_host::NativeRead;
 use culprit_postgres_knowledge::request_work::progress::phase_fraction;
 use culprit_postgres_provider::{
@@ -34,8 +34,6 @@ async fn capture<R: culprit_pgwire_host::QueryRead>(
     bind_postgres_progress(read, original)
 }
 
-mod non_index_tests;
-mod retained_tests;
 pub(crate) async fn capture_from<R: NativeRead>(
     reader: &mut R,
     host: &str,

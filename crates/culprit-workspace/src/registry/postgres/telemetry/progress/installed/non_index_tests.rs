@@ -116,7 +116,7 @@ async fn all_empty_views_are_nonexhaustive_and_optional_view_denial_is_not_compl
         assert!(captured.observations.is_empty());
         assert!(!captured.coverage.complete_scope);
         assert_eq!(captured.coverage.records, 0);
-        assert_eq!(captured.source, maintenance::SOURCE);
+        assert_eq!(captured.source, culprit_postgres_knowledge::request_work::acquisition::MAINTENANCE_SOURCE);
         assert_eq!(
             captured.result.membership,
             if denied { FocusedRequestMembership::Unavailable } else { FocusedRequestMembership::NotObserved }

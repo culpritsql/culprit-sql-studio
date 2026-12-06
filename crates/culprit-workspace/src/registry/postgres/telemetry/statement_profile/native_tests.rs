@@ -15,14 +15,15 @@ use std::{
 };
 
 fn request() -> CollectionRequest {
+    let native_entries = bounded_budget(&CollectionBudget::upper_limits()).max_snapshot_rows;
     CollectionRequest {
         subject: CollectionSubject::Database,
         selection: CollectionSelection::plain_snapshot(SnapshotDataset::StatementCounters),
         budget: bounded_budget(&CollectionBudget {
-            max_snapshot_rows: MAX_NATIVE_ENTRIES,
+            max_snapshot_rows: native_entries,
             page_rows: 20,
             page_bytes: 32 * 1024,
-            max_pages: MAX_NATIVE_ENTRIES,
+            max_pages: native_entries,
             ..Default::default()
         }),
     }

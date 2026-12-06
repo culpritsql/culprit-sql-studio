@@ -168,7 +168,7 @@ async fn conflict_database_oid_uses_exact_native_json_string_and_refuses_coercio
         json!(""),
     ] {
         let mut rows = endpoint_rows(&request, true);
-        let mut values: serde_json::Value = serde_json::from_str(&text(&rows[0], "native_values").unwrap()).unwrap();
+        let mut values: serde_json::Value = serde_json::from_str(&rows[0].text("native_values").unwrap()).unwrap();
         values["datid"] = oid.clone();
         rows[0] = fixture::row(&[
             ("native_source", Some("pg_stat_database_conflicts")),
