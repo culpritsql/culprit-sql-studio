@@ -125,6 +125,7 @@ struct Reader<R> {
 #[async_trait::async_trait]
 impl<R: OwnedRead> NativeFrozenCapture for Reader<R> {
     type Frame = FrozenCapture;
+    type Work = ClientReadMetrics;
 
     async fn observe(&mut self) -> Result<FrozenCapture> {
         let (before, from) = Pool::identify(&mut self.io).await?;
