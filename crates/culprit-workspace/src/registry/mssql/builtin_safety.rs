@@ -189,6 +189,7 @@ fn compute_template_fingerprint() -> String {
         include_str!("../../../../engines/mssql/provider/src/deadlocks/system_health.rs"),
         include_str!("../../../../engines/mssql/provider/src/telemetry/mod.rs"),
         include_str!("recipes.rs"),
+        include_str!("../../../../engines/mssql/provider/src/capture_recipes.rs"),
         include_str!("../../../../engines/mssql/provider/src/telemetry/activity/mod.rs"),
         include_str!("../../../../engines/mssql/provider/src/telemetry/cleanup.rs"),
         include_str!("../../../../engines/mssql/provider/src/telemetry/events.rs"),

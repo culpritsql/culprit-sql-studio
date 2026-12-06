@@ -80,6 +80,7 @@ mod queues;
 mod read;
 mod read_metrics;
 pub use read_metrics::{ReaderWork, SourceReadMetrics};
+pub mod capture_recipes;
 mod recorded;
 mod relational_inputs;
 mod replica;
