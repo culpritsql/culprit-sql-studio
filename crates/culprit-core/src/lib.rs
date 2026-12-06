@@ -91,7 +91,14 @@ pub use native_log_analysis::{
     NativeLogFormat, NativeLogIssue, NativeLogLimits, NativeLogProblem,
 };
 pub use native_log_analysis::{ImportedNativeEvents, NativeLogAnalysis};
-pub use plan::*;
+pub use plan::{
+    AnyNativePlan, BuiltinPlanExt, ClickHousePlanFacts, GUESSED_SELECTIVITY, Guess, INDEX_KEEPS_AT_MOST, INDEX_KIND,
+    InsightArea, MATERIAL_MS, MAX_PLAN_DEPTH, MEASURED_KEPT, MISESTIMATE_FACTOR, MISESTIMATE_MIN_ROWS, MssqlPlanFacts,
+    NOT_READ_IN_FULL, NodeKind, PARALLEL_THREADS, PLAN_WIRE_VERSION, Plan, PlanBitmapOperation, PlanIndexHint,
+    PlanInsight, PlanInsights, PlanJoinKind, PlanKind, PlanNode, PlanNodeNames, PlanRelationKind, PlanRelationName,
+    PlanRuleId, PlanSample, PlanWarning, PortablePlan, PortablePlanRule, SCAN_ROWS, SqlIdent, UDF_IN_SEEK_ONLY,
+    YugabytePlanFacts, condition_count, does_real_work_for, mysql_guessed_filtered, too_deep,
+};
 pub use plan_facts::{
     PlanAutomaticIndex, PlanChangedColumn, PlanConversion, PlanConversionIssue, PlanExecutionMode, PlanFacts,
     PlanIndexColumns, PlanMemoryGrantFeedback, PlanMemoryGrantFeedbackIssue, PlanMemoryGrantFeedbackState,
