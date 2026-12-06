@@ -1,20 +1,21 @@
 use super::test_support::*;
 use super::*;
 use crate::value::Val;
+use culprit_core::facts::mssql::database_resource_measurement;
+fn snapshot(sample: &Sample) -> culprit_core::ResourceSample {
+    culprit_core::ResourceSample::from_measurement(database_resource_measurement(sample))
+}
 
 #[tokio::test]
 async fn snapshot_and_export_keep_the_same_native_values_precision_and_scopes() {
     let raw = row("2020-01-01T06:00:15.1533333Z");
     let mut snapshot_reader = FakeRead::new(vec![Ok(vec![raw.clone()])]);
-    let snapshot = snapshot_from(&mut snapshot_reader).await.unwrap();
-    let displayed = snapshot[0].snapshot();
+    let samples = snapshot_from(&mut snapshot_reader).await.unwrap();
+    let displayed = snapshot(&samples[0]);
     let mut export_reader = FakeRead::new(vec![Ok(vec![raw])]);
-    let exported = windowed(&mut export_reader, &window(), None, 10)
-        .await
-        .map_err(ReadError::into_error)
-        .unwrap()
-        .remove(0)
-        .exported();
+    let exported = database_resource_measurement(
+        &windowed(&mut export_reader, &window(), None, 10).await.map_err(ReadError::into_error).unwrap().remove(0),
+    );
     use culprit_core::MeasurementScope::{Database, Server};
     let metric =
         |key: &str, scope| exported.metrics.iter().find(|metric| metric.key == key && metric.scope == scope).unwrap();
@@ -111,13 +112,13 @@ async fn malformed_pages_duplicates_and_out_of_window_rows_never_publish_a_parti
 async fn native_secondary_samples_keep_their_role_without_claiming_member_identity() {
     let mut io = FakeRead::new(vec![Ok(vec![replace(&row("2020-01-01T06:00:15Z"), &[("replica_role", Val::Int(2))])])]);
     let sample = retained(&mut io).await.map_err(ReadError::into_error).unwrap().remove(0);
-    assert_eq!(sample.exported().replica_id, None);
+    assert_eq!(database_resource_measurement(&sample).replica_id, None);
     assert_eq!(
-        sample.exported().replica_role,
+        database_resource_measurement(&sample).replica_role,
         Some(NativeResourceReplicaRole::MssqlDbResourceStats(MssqlResourceReplicaRole::GeoReplicationForwarder))
     );
-    assert_eq!(sample.snapshot().measurement.as_deref(), Some(&sample.exported()));
-    assert_eq!(sample.snapshot().cpu_pct, Some(0.0));
+    assert_eq!(snapshot(&sample).measurement.as_deref(), Some(&database_resource_measurement(&sample)));
+    assert_eq!(snapshot(&sample).cpu_pct, Some(0.0));
 }
 #[tokio::test]
 async fn failures_and_cancellation_close_the_snapshot_owner_before_returning() {
@@ -184,8 +185,8 @@ async fn native_deployment_basis_survives_scan_and_retained_projection_without_a
         );
         let mut io = FakeRead::new(vec![Ok(vec![raw])]);
         let sample = snapshot_from(&mut io).await.unwrap().remove(0);
-        assert_eq!(sample.snapshot().data_io_accounting, expected);
-        assert_eq!(sample.exported().data_io_accounting, expected);
+        assert_eq!(snapshot(&sample).data_io_accounting, expected);
+        assert_eq!(database_resource_measurement(&sample).data_io_accounting, expected);
         assert_eq!(sample.value(Metric::DataIo), Some(20.0));
         assert_eq!(io.calls.len(), 1);
         assert_eq!(io.closed, 1);
@@ -247,7 +248,7 @@ async fn historical_samples_never_borrow_the_current_profile_member_and_round_tr
         );
         let mut io = FakeRead::new(vec![Ok(vec![raw])]);
         let sample = retained(&mut io).await.unwrap().remove(0);
-        let exported = sample.exported();
+        let exported = database_resource_measurement(&sample);
         assert_eq!(exported.replica_id, None, "profile ReplicaID does not bind an earlier row");
         assert_eq!(
             exported.replica_role,
@@ -255,7 +256,7 @@ async fn historical_samples_never_borrow_the_current_profile_member_and_round_tr
                 MssqlResourceReplicaRole::from_native_code(role).unwrap()
             ))
         );
-        let scan = sample.snapshot();
+        let scan = snapshot(&sample);
         let encoded = serde_json::to_string(&scan).unwrap();
         assert!(!encoded.contains("f0c14b54-c8bc-4e56-af8c-cf991caa9401"));
         let decoded: culprit_core::ResourceSample = serde_json::from_str(&encoded).unwrap();
@@ -273,9 +274,9 @@ async fn unknown_native_role_is_distinct_from_primary_and_invalid_codes_never_be
     assert!(Sample::decode_utilization(&raw).is_err());
     let mut io = FakeRead::new(vec![Ok(vec![raw])]);
     let sample = retained(&mut io).await.unwrap().remove(0);
-    assert_eq!(sample.exported().replica_role, None);
-    assert_eq!(sample.exported().replica_id, None);
-    assert_eq!(sample.snapshot().measurement.as_deref(), Some(&sample.exported()));
+    assert_eq!(database_resource_measurement(&sample).replica_role, None);
+    assert_eq!(database_resource_measurement(&sample).replica_id, None);
+    assert_eq!(snapshot(&sample).measurement.as_deref(), Some(&database_resource_measurement(&sample)));
     for value in [Val::Int(-1), Val::Int(4), Val::Text("0".into())] {
         let raw = replace(&row("2020-01-01T06:00:15Z"), &[("replica_role", value)]);
         let mut io = FakeRead::new(vec![Ok(vec![raw])]);

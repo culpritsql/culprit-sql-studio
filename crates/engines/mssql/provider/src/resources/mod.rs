@@ -4,7 +4,7 @@ mod instance_admission;
 mod inventory;
 pub(crate) mod managed_instance;
 pub(crate) mod pool;
-mod sample;
+use culprit_mssql_knowledge::resources::database_history as sample;
 mod sql;
 
 use crate::{
@@ -17,9 +17,9 @@ use chrono::{DateTime, Utc};
 use culprit_core::{Result, telemetry::*};
 pub(crate) use instance_admission::{InstancePressurePoint, read_instance_pressure};
 pub(crate) use inventory::Inventory;
+pub(crate) use sample::SAMPLE_PERIOD_MS;
 pub(crate) use sample::{Metric, Sample};
 use std::sync::Arc;
-pub(crate) const SAMPLE_PERIOD_MS: u32 = 15_000;
 const MAX_RETAINED_SAMPLES: u32 = 10_000;
 const SNAPSHOT_RESOURCE_TIMEOUT_MS: u32 = 10_000;
 

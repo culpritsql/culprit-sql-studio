@@ -1,17 +1,22 @@
-//! Native units, scopes and aggregation are defined once, before either consumer renders or exports them.
+//! SQL Server database resource history. Field scope, aggregation and period come from the native DMV.
 use crate::{
-    read::{invalid_data, optional_integer},
-    value::Rec,
+    resources::readable_history::MssqlResourceReplicaRole,
+    row::{NativeRow, invalid_data, optional_integer, optional_nonnegative_number, text},
 };
 use ResourceLimitBasis::{Absolute, DatabaseLimit, InstanceLimit, PoolLimit};
 use ResourceStatistic::{Maximum, Mean, Point};
 use ResourceUnit::{Cores, DatabaseTransactionUnits, Percent};
-use culprit_core::{Result, telemetry::*};
+use culprit_model::{
+    Result,
+    resources::{DataIoAccounting, ResourceLimitBasis, ResourceMetricSample, ResourceStatistic, ResourceUnit},
+    time::canonical_time,
+};
+pub const SAMPLE_PERIOD_MS: u32 = 15_000;
 use culprit_model::MeasurementScope::{Database, Server};
 
 #[derive(Clone, Copy)]
 #[repr(usize)]
-pub(crate) enum Metric {
+pub enum Metric {
     Cpu,
     DataIo,
     LogWrite,
@@ -26,7 +31,7 @@ pub(crate) enum Metric {
 }
 
 impl Metric {
-    pub(super) fn native_column(self) -> &'static str {
+    pub fn native_column(self) -> &'static str {
         FIELDS[self as usize].column
     }
 }
@@ -51,7 +56,7 @@ const FIELDS: [ResourceField; METRIC_COUNT] = [
         scope: Database,
         unit: Percent,
         statistic: Mean,
-        period_ms: Some(super::SAMPLE_PERIOD_MS),
+        period_ms: Some(SAMPLE_PERIOD_MS),
         limit_basis: DatabaseLimit,
     },
     ResourceField {
@@ -61,7 +66,7 @@ const FIELDS: [ResourceField; METRIC_COUNT] = [
         scope: Database,
         unit: Percent,
         statistic: Mean,
-        period_ms: Some(super::SAMPLE_PERIOD_MS),
+        period_ms: Some(SAMPLE_PERIOD_MS),
         limit_basis: DatabaseLimit,
     },
     ResourceField {
@@ -71,7 +76,7 @@ const FIELDS: [ResourceField; METRIC_COUNT] = [
         scope: Database,
         unit: Percent,
         statistic: Mean,
-        period_ms: Some(super::SAMPLE_PERIOD_MS),
+        period_ms: Some(SAMPLE_PERIOD_MS),
         limit_basis: DatabaseLimit,
     },
     ResourceField {
@@ -81,7 +86,7 @@ const FIELDS: [ResourceField; METRIC_COUNT] = [
         scope: Database,
         unit: Percent,
         statistic: Mean,
-        period_ms: Some(super::SAMPLE_PERIOD_MS),
+        period_ms: Some(SAMPLE_PERIOD_MS),
         limit_basis: DatabaseLimit,
     },
     ResourceField {
@@ -91,7 +96,7 @@ const FIELDS: [ResourceField; METRIC_COUNT] = [
         scope: Database,
         unit: Percent,
         statistic: Maximum,
-        period_ms: Some(super::SAMPLE_PERIOD_MS),
+        period_ms: Some(SAMPLE_PERIOD_MS),
         limit_basis: DatabaseLimit,
     },
     ResourceField {
@@ -101,7 +106,7 @@ const FIELDS: [ResourceField; METRIC_COUNT] = [
         scope: Database,
         unit: Percent,
         statistic: Maximum,
-        period_ms: Some(super::SAMPLE_PERIOD_MS),
+        period_ms: Some(SAMPLE_PERIOD_MS),
         limit_basis: DatabaseLimit,
     },
     ResourceField {
@@ -157,32 +162,32 @@ const FIELDS: [ResourceField; METRIC_COUNT] = [
 ];
 
 #[derive(Clone)]
-pub(crate) struct Sample {
+pub struct Sample {
     pub at: String,
     pub replica_role: Option<MssqlResourceReplicaRole>,
     pub data_io_accounting: DataIoAccounting,
     values: [Option<f64>; METRIC_COUNT],
 }
 impl Sample {
-    pub(super) fn decode(row: &Rec) -> Result<Self> {
-        Self::decode_values(row, culprit_mssql_knowledge::platform::NativeDeployment::decode(row)?.data_io_accounting())
+    pub fn decode(row: &NativeRow) -> Result<Self> {
+        Self::decode_values(row, crate::platform::NativeDeployment::decode(row)?.data_io_accounting())
     }
     /// Admission intentionally acquires utilization only. A profile was not requested and remains unknown;
     /// malformed or absent profile fields in a profiled history read still fail in the native decoder.
-    pub(super) fn decode_utilization(row: &Rec) -> Result<Self> {
+    pub fn decode_utilization(row: &NativeRow) -> Result<Self> {
         let sample = Self::decode_values(row, DataIoAccounting::Unknown)?;
         // Preserve admission's existing required native role field. Interactive history can retain an unknown
         // role as a partial fact; that does not turn a malformed admission observation into available pressure.
         sample.replica_role.ok_or_else(invalid_data)?;
         Ok(sample)
     }
-    fn decode_values(row: &Rec, data_io_accounting: DataIoAccounting) -> Result<Self> {
+    fn decode_values(row: &NativeRow, data_io_accounting: DataIoAccounting) -> Result<Self> {
         let mut values = [None; METRIC_COUNT];
         for field in &FIELDS {
-            values[field.metric as usize] = number(row, field.column)?;
+            values[field.metric as usize] = optional_nonnegative_number(row, field.column)?;
         }
         Ok(Self {
-            at: canonical_time(&crate::read::text(row, "sample_at")?)?,
+            at: canonical_time(&text(row, "sample_at")?)?,
             replica_role: optional_integer(row, "replica_role")?
                 .map(|code| MssqlResourceReplicaRole::from_native_code(code).ok_or_else(invalid_data))
                 .transpose()?,
@@ -190,37 +195,25 @@ impl Sample {
             values,
         })
     }
-    pub(crate) fn value(&self, metric: Metric) -> Option<f64> {
+    pub fn value(&self, metric: Metric) -> Option<f64> {
         self.values[metric as usize]
     }
-    pub(crate) fn exported(&self) -> ResourceMeasurement {
-        ResourceMeasurement {
-            replica_role: self.replica_role.map(NativeResourceReplicaRole::MssqlDbResourceStats),
-            data_io_accounting: self.data_io_accounting,
-            at: self.at.clone(),
-            // The row reports a role, not a physical replica ID. PROFILE_COLUMNS describes the current reader
-            // and cannot bind an earlier history row to that current member.
-            replica_id: None,
-            metrics: FIELDS
-                .iter()
-                .map(|field| ResourceMetricSample {
-                    key: field.key.into(),
-                    scope: field.scope,
-                    unit: field.unit,
-                    statistic: field.statistic,
-                    period_ms: field.period_ms,
-                    limit_basis: field.limit_basis,
-                    value: self.value(field.metric),
-                })
-                .collect(),
-        }
-    }
-    pub(crate) fn snapshot(&self) -> culprit_core::ResourceSample {
-        culprit_core::ResourceSample::from_measurement(self.exported())
+    pub fn metrics(&self) -> Vec<ResourceMetricSample> {
+        FIELDS
+            .iter()
+            .map(|field| ResourceMetricSample {
+                key: field.key.into(),
+                scope: field.scope,
+                unit: field.unit,
+                statistic: field.statistic,
+                period_ms: field.period_ms,
+                limit_basis: field.limit_basis,
+                value: self.value(field.metric),
+            })
+            .collect()
     }
 }
-pub(super) fn columns() -> String {
+pub fn columns() -> String {
     std::iter::once("replica_role").chain(FIELDS.iter().map(|field| field.column)).collect::<Vec<_>>().join(",")
 }
-pub(super) const PROFILE_COLUMNS: &str = ",CAST(SERVERPROPERTY('EngineEdition') AS int) AS engine_edition,\n CAST(DATABASEPROPERTYEX(DB_NAME(),'Edition') AS nvarchar(128)) AS database_edition,\n CAST(DATABASEPROPERTYEX(DB_NAME(),'ReplicaID') AS nvarchar(128)) AS replica_id";
-pub(super) use culprit_mssql_knowledge::row::optional_nonnegative_number as number;
+pub const PROFILE_COLUMNS: &str = ",CAST(SERVERPROPERTY('EngineEdition') AS int) AS engine_edition,\n CAST(DATABASEPROPERTYEX(DB_NAME(),'Edition') AS nvarchar(128)) AS database_edition,\n CAST(DATABASEPROPERTYEX(DB_NAME(),'ReplicaID') AS nvarchar(128)) AS replica_id";
