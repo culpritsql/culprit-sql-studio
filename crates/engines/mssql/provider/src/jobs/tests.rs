@@ -5,6 +5,7 @@ use crate::{
     resources::test_support::{FakeRead, instance_pressure_row, replace},
     value::Val,
 };
+use culprit_core::telemetry::*;
 mod fixtures;
 mod permissions;
 use fixtures::*;
@@ -43,13 +44,18 @@ async fn scan_and_snapshot_share_one_bounded_native_reader_with_independent_inst
         && !call.sql.contains("owner_sid")
         && !call.sql.contains("sp_start_job")));
     let request = request();
-    let mut reader =
-        Reader { io: FakeRead::new(replies()), host: "fixture.invalid".into(), port: 1433, verified: None };
-    let observed = reader.observe(&request).await.unwrap();
+    let mut reader = Reader::new(
+        FakeRead::new(replies()),
+        request.subject.clone(),
+        request.budget.clone(),
+        "fixture.invalid".into(),
+        1433,
+    );
+    let observed = reader.observe().await.unwrap();
     assert_eq!(reader.io.queries(), 13);
-    assert!(reader.verify(&observed.description).await.unwrap());
+    assert!(reader.verify().await.unwrap());
     assert_eq!(reader.io.queries(), 13, "finish does not issue a rescue query");
-    assert_eq!(observed.records.len(), captured.observations.len());
+    assert_eq!(observed.observations.len(), captured.observations.len());
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     assert_eq!(reader.io.closed, 1);
 }
@@ -406,23 +412,24 @@ async fn collection_setup_keeps_all_thirteen_native_checks_and_refuses_the_stric
         let native = ReadSession::budget_after_setup(total.clone()).unwrap();
         let mut request = request();
         request.budget = total;
-        let mut reader = Reader {
-            io: FakeRead::new(replies()).with_query_limit(native.max_queries),
-            host: "fixture.invalid".into(),
-            port: 1433,
-            verified: None,
-        };
-        let result = reader.observe(&request).await;
+        let mut reader = Reader::new(
+            FakeRead::new(replies()).with_query_limit(native.max_queries),
+            request.subject.clone(),
+            request.budget.clone(),
+            "fixture.invalid".into(),
+            1433,
+        );
+        let result = reader.observe().await;
         if maximum == MAX_SOURCE_QUERIES {
             assert_eq!(
                 CollectionStop::from_error(&result.err().expect("the stricter caller cannot fund the final check")),
                 CollectionStop::QueryLimit
             );
             assert_eq!(reader.io.queries(), MAX_SOURCE_QUERIES - ReadSession::SESSION_SETUP_QUERIES);
-            assert!(reader.verified.is_none(), "the final native epoch check cannot be skipped");
+            assert!(!reader.verified, "the final native epoch check cannot be skipped");
         } else {
-            let observed = result.unwrap();
-            assert!(reader.verify(&observed.description).await.unwrap());
+            result.unwrap();
+            assert!(reader.verify().await.unwrap());
             assert_eq!(reader.io.queries(), MAX_SOURCE_QUERIES);
         }
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);

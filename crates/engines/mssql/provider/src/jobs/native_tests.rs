@@ -14,6 +14,7 @@ use culprit_collector_host::capture;
 use culprit_collector_host::capture::SourceFactory;
 use culprit_collector_host::outbox::CompletedCaptureBudget;
 use culprit_collector_host::outbox::Outbox;
+use culprit_core::telemetry::*;
 use culprit_read::cancellation::CollectionCancellation;
 use futures_util::FutureExt;
 use serde_json::json;
@@ -151,7 +152,7 @@ impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for Factory {
     }
 
     async fn open(&self, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
-        source(self.pool.clone(), request, "127.0.0.1".into(), self.port)
+        crate::telemetry::source(self.pool.clone(), request, "127.0.0.1".into(), self.port)
     }
 }
 async fn capture_original(

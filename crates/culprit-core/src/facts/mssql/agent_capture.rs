@@ -23,3 +23,53 @@ pub fn bind_agent_inventory(read: AgentInventory) -> MssqlAgentJobsSnapshot {
             .collect(),
     }
 }
+
+pub fn require_agent_selection(request: &crate::telemetry::CollectionRequest) -> crate::Result<()> {
+    use crate::telemetry::{CollectionSelection, SnapshotDataset};
+    request.validate()?;
+    if request.selection != CollectionSelection::plain_snapshot(SnapshotDataset::Jobs) {
+        return Err(culprit_mssql::row::invalid_data());
+    }
+    Ok(())
+}
+
+pub fn bind_agent_capture<W: Send + 'static>(
+    reader: Box<dyn culprit_read::NativeFrozenCapture<Frame = AgentInventory, Work = W>>,
+    request: &crate::telemetry::CollectionRequest,
+    work: fn(W) -> crate::telemetry::ReadWorkMetrics,
+) -> crate::Result<crate::read_adapter::FrozenSource<crate::read_adapter::BoundFrozenReader<AgentInventory, W>>> {
+    use crate::read_adapter::{BoundFrozenReader, FrozenSource};
+    require_agent_selection(request)?;
+    FrozenSource::new(BoundFrozenReader::new(reader, bind_agent_read, work), request)
+}
+
+fn bind_agent_read(
+    read: AgentInventory,
+    request: &crate::telemetry::CollectionRequest,
+) -> crate::Result<crate::read_adapter::FrozenObservation> {
+    use crate::telemetry::*;
+    let read = bind_agent_inventory(read);
+    let description = CollectionDescription {
+        target: read.context.target,
+        partition: read.context.partition,
+        source: culprit_mssql::agent_jobs::JOBS.into(),
+        continuity: SourceContinuity::Unverified,
+        observation: SourceObservation::engine_snapshot(
+            StateSnapshotDescription {
+                dataset: SnapshotDataset::Jobs,
+                observed_from: read.context.observed_from,
+                observed_until: read.context.observed_until,
+                records: read.observations.len() as u32,
+                sources: read.sources,
+            },
+            MssqlFact::MssqlAgentJobsScope { metadata: Box::new(read.metadata) },
+        ),
+    };
+    if let Err(mismatch) = description.matches_request(request) {
+        return Err(CollectionStop::SourceChanged.error().with_diagnostic_from(&mismatch));
+    }
+    Ok(crate::read_adapter::FrozenObservation {
+        description,
+        records: read.observations.into_iter().map(TelemetryRecord::Operational).collect(),
+    })
+}

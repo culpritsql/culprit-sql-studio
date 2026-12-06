@@ -1,5 +1,5 @@
 //! Fixed projections omit Agent commands, history messages, descriptions, credentials and output paths.
-use super::*;
+use culprit_mssql_knowledge::agent_jobs::{MssqlAgentJobsMetadata, MssqlAgentObject};
 pub(super) fn jobs(activity: bool) -> String {
     let columns = if activity {
         r#"a.session_id AS activity_session_id,

@@ -303,6 +303,11 @@ impl TelemetryProvider for MssqlBinding {
             }
             MssqlCollectionPlan::Frozen(MssqlFrozenKind::Census, request) => self.census_source(&request, None),
             MssqlCollectionPlan::Frozen(MssqlFrozenKind::Blocking, request) => self.blocking_source(&request, None),
+            MssqlCollectionPlan::Frozen(MssqlFrozenKind::AgentJobs, request) => {
+                culprit_core::facts::mssql::require_agent_selection(&request)?;
+                let reader = self.0.open_agent_jobs(&request.subject, &request.budget)?;
+                Ok(Box::new(culprit_core::facts::mssql::bind_agent_capture(reader, &request, bind_source_metrics)?))
+            }
             MssqlCollectionPlan::Frozen(MssqlFrozenKind::TaskSpace, request) => self.task_space_source(&request, None),
             MssqlCollectionPlan::Frozen(MssqlFrozenKind::RequestMemory, request) => {
                 self.request_memory_source(&request, None)
