@@ -100,16 +100,14 @@ pub(super) fn validate_inventory(context: &DatabaseContext, inventory: &Inventor
 pub(super) fn validate_page(
     context: &DatabaseContext,
     inventory: &Inventory,
-    rows: &[ResourceMeasurement],
+    rows: &[ResourceHistorySample],
 ) -> Result<()> {
     if matches!(context, DatabaseContext::Readable(_))
-        && rows.iter().any(|sample| {
-            sample.replica_role
-                != inventory
-                    .replica_role
-                    .and_then(MssqlResourceReplicaRole::from_native_code)
-                    .map(NativeResourceReplicaRole::MssqlDbResourceStats)
-                || sample.replica_id.is_some()
+        && rows.iter().any(|sample| match sample {
+            ResourceHistorySample::Database(sample) => {
+                sample.replica_role != inventory.replica_role.and_then(MssqlResourceReplicaRole::from_native_code)
+            }
+            ResourceHistorySample::Pool(_) => true,
         })
     {
         return Err(CollectionStop::SourceChanged.error());
@@ -124,7 +122,7 @@ pub(super) async fn page(
     window: &Window,
     cursor: Option<&str>,
     limit: u32,
-) -> ReadResult<Vec<ResourceMeasurement>> {
+) -> ReadResult<Vec<ResourceHistorySample>> {
     recheck(reader, context, host, port).await?;
     // An actual native error/cancel/budget stop returns immediately: no replacement SET or post-error read.
     let samples = resources::windowed_on_reader(reader, window, cursor, limit, context).await?;
@@ -135,7 +133,7 @@ pub(super) async fn page(
             if sample.replica_role.is_none_or(|role| role == MssqlResourceReplicaRole::Primary) {
                 return Err(CollectionStop::SourceChanged.error());
             }
-            Ok(culprit_core::facts::mssql::database_resource_measurement(&sample))
+            Ok(ResourceHistorySample::Database(sample))
         })
         .collect::<Result<Vec<_>>>()?;
     recheck(reader, context, host, port).await?;

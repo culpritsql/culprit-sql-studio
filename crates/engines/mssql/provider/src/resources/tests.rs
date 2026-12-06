@@ -2,6 +2,8 @@ use super::test_support::*;
 use super::*;
 use crate::value::Val;
 use culprit_core::facts::mssql::database_resource_measurement;
+use culprit_core::telemetry::{MssqlResourceReplicaRole, NativeResourceReplicaRole};
+use culprit_model::resources::{ResourceLimitBasis, ResourceStatistic, ResourceUnit};
 fn snapshot(sample: &Sample) -> culprit_core::ResourceSample {
     culprit_core::ResourceSample::from_measurement(database_resource_measurement(sample))
 }
