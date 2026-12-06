@@ -10,7 +10,6 @@ use crate::model::SnapshotDraft as Snapshot;
 use culprit_model::{REDACTED_PLACEHOLDER, RedactionStamps, RedactionToken, SensitiveKind, StampLookup};
 
 mod connection_outcomes;
-mod finding_names;
 mod instance_resources;
 pub(crate) mod mssql;
 pub(crate) mod mysql;
@@ -40,10 +39,6 @@ pub use visit::{visit_baseline_sensitive, visit_snapshot_sensitive};
 pub(crate) enum FactShareDisposition {
     Keep,
     DropAndRecordUnavailable { order: u8, source: &'static str, message: crate::i18n::Message },
-}
-
-fn stamped_name(token: Option<&RedactionToken>) -> String {
-    token.map_or_else(|| REDACTED_PLACEHOLDER.to_owned(), |token| token.as_str().to_owned())
 }
 
 #[cfg(test)]
@@ -923,61 +918,26 @@ fn redact_finding_with_grammars(
     display_grammars: &[&GrammarProfile],
     snapshot: Option<&Snapshot>,
 ) -> Finding {
-    let prose = |text: &str| mask_finding_text(text, grammars, redact_prose_for_grammar).unwrap_or_else(|| "…".into());
-    let sql = |text: &str| mask_finding_text(text, grammars, redact_sql_for_grammar);
-    let redact_label = |text: &mut String| {
-        if display_grammars.iter().any(|grammar| sql::redact_finding_label_for_grammar(text, grammar) != *text) {
-            *text = "…".into();
-        }
-    };
     let mut f = finding.clone();
-    // Original editor locations authorize edits only in the original private document.
-    f.facts.statement = None;
     // A standalone finding has no shared snapshot against which to rebuild its private read/row reference.
     f.facts.statement_grant = None;
-    for file in &mut f.facts.storage_files {
-        file.name = stamped_name(file.name_token.as_ref());
-    }
-    f.title = prose(&f.title);
-    f.summary = prose(&f.summary);
-    f.caveats = f.caveats.iter().map(|c| prose(c)).collect();
-    f.verify = f.verify.iter().map(|v| prose(v)).collect();
-    redact_label(&mut f.impact.label);
-    for m in &mut f.metrics {
-        redact_label(&mut m.label);
-        m.text = m.text.as_deref().map(prose);
-    }
-    for q in &mut f.queries {
-        q.note = q.note.as_deref().map(prose);
-    }
-    if let Some(fix) = &mut f.fix {
-        fix.summary = prose(&fix.summary);
-        fix.cost = fix.cost.as_deref().map(prose);
-        fix.sql = fix.sql.as_deref().and_then(sql);
-    }
-    finding_names::redact_display_names(&mut f, snapshot, display_grammars);
+    let evidence = snapshot.map(|snapshot| culprit_checks::finding_names::CatalogNameEvidence {
+        database: &snapshot.server.database,
+        query_ids: snapshot.queries().iter().map(|q| q.id.as_str()).collect(),
+        tables: snapshot.tables.iter().map(|t| (t.schema.as_str(), t.name.as_str())).collect(),
+        columns: snapshot.columns.iter().map(|c| (c.schema.as_str(), c.table.as_str(), c.name.as_str())).collect(),
+        indexes: snapshot.indexes.iter().map(|i| (i.schema.as_str(), i.table.as_str(), i.name.as_str())).collect(),
+        settings: snapshot.settings.iter().map(|s| s.name.as_str()).collect(),
+        sequences: snapshot.sequences().map(|s| s.name.as_str()).collect(),
+    });
+    culprit_checks::finding_names::redact_finding_fields(
+        &mut f.base,
+        |facts| &mut facts.base,
+        grammars,
+        display_grammars,
+        evidence.as_ref(),
+    );
     f
-}
-
-fn mask_finding_text(
-    text: &str,
-    grammars: &[&GrammarProfile],
-    redact: fn(&str, &GrammarProfile) -> String,
-) -> Option<String> {
-    let mut masked = None;
-    for grammar in grammars {
-        let candidate = redact(text, grammar);
-        if candidate == text {
-            continue;
-        }
-        // Every reader sees the original bytes. If two masks disagree, withhold the field
-        // so an earlier substitution cannot hide a literal from another reader.
-        if masked.as_ref().is_some_and(|previous| previous != &candidate) {
-            return None;
-        }
-        masked = Some(candidate);
-    }
-    Some(masked.unwrap_or_else(|| text.to_owned()))
 }
 
 #[cfg(test)]
