@@ -1,11 +1,10 @@
 //! Real shared-state capture uses the owned loopback fixture, never a production endpoint.
-use culprit_core::telemetry::MssqlDataset;
-mod suspect_rows;
 use super::*;
 use crate::{
     MssqlProvider,
     test_support::{OwnedSourceFixture, config},
 };
+use culprit_core::telemetry::MssqlDataset;
 use culprit_core::{Environment, MeasurementScope, SourceState};
 use std::collections::BTreeSet;
 
@@ -293,49 +292,4 @@ async fn shared_instance_capture_and_scan_use_the_same_native_memory_and_schedul
         );
     }
     assert_eq!(member.source_shutdown(), SourceShutdown::Quiescent);
-}
-
-struct Factory(MssqlProvider);
-#[async_trait::async_trait]
-impl culprit_collector_host::capture::SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for Factory {
-    fn capture_admission(
-        &self,
-    ) -> std::sync::Arc<
-        dyn culprit_collector_host::capture::CaptureAdmission<culprit_core::telemetry::BuiltinCaptureFiles>,
-    > {
-        culprit_collector_host::capture::test_capture_admission()
-    }
-
-    async fn open(&self, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
-        self.0.telemetry_source(request)
-    }
-}
-
-#[tokio::test]
-#[ignore = "requires the existing nonce-owned SQL Server16+ fixture; history source cost remains unqualified"]
-async fn owned_suspect_page_history_uses_the_existing_reader_and_sealed_original_without_integrity_work() {
-    use crate::test_support::{owned_captures::OwnedCaptures, owned_case::finish_case};
-    use culprit_read::cancellation::CollectionCancellation;
-    use std::time::Duration;
-    let cancellation = CollectionCancellation::default();
-    let (expired, fixture) = finish_case(
-        tokio::time::Instant::now() + Duration::from_secs(10),
-        &cancellation,
-        OwnedSourceFixture::open("culprit-suspect-pages"),
-    )
-    .await;
-    let fixture = fixture.expect("positively nonce-owned original fixture");
-    assert!(!expired);
-    let factory = Factory(provider(fixture.port, &fixture.database, fixture.password().expose_secret()));
-    let mut originals = OwnedCaptures::from_pool(fixture.pool.clone(), fixture.port).unwrap();
-    let (expired, outcome) = finish_case(
-        tokio::time::Instant::now() + Duration::from_secs(20),
-        &cancellation,
-        suspect_rows::run(&fixture, &cancellation, &factory, &mut originals),
-    )
-    .await;
-    outcome.expect(
-        "manufactured native history counts, excluded foreign/repair times, original proof and confirmed cleanup",
-    );
-    assert!(!expired);
 }

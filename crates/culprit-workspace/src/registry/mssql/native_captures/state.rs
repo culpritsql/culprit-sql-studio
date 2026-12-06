@@ -11,6 +11,7 @@ use std::time::Duration;
 mod files;
 mod numa_nodes;
 mod process_cpu;
+mod suspect_pages;
 
 #[tokio::test]
 #[ignore = "requires the existing nonce-owned boxed SQL Server fixture; source cost remains unqualified"]

@@ -1,20 +1,18 @@
-//! Explicit manufactured history on the existing nonce-owned disposable server, never real page corruption.
-use super::*;
-use crate::read::text;
+//! Manufacture and clean up suspect-page history on the same nonce-owned native session.
+use super::OwnedSourceFixture;
+use crate::SourceReadMetrics;
 use crate::{
-    read::{Parameter, ReadError},
-    test_support::{
-        owned_captures::{Captured, OwnedCaptures},
-        owned_case::{require_active, until_cancelled},
-    },
+    read::{Parameter, ReadError, ReadSession, invalid_data, text},
+    test_support::owned_case::{require_active, until_cancelled},
     value::Rec,
 };
-use culprit_core::telemetry::MssqlDataset;
+use culprit_model::Result;
+use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown};
 use culprit_read::cancellation::CollectionCancellation;
-use futures_util::{FutureExt, future::LocalBoxFuture};
-use std::{collections::BTreeMap, panic::AssertUnwindSafe};
+use futures_util::future::LocalBoxFuture;
+use std::collections::BTreeMap;
 
-const CONTROL_QUERIES: u32 = 2;
+pub const SUSPECT_HISTORY_CONTROL_QUERIES: u32 = 2;
 const CONTROL_ROWS: usize = 7;
 const CONTROL_BYTES: u32 = 8192;
 const CONTROL_STATEMENT_MS: u32 = 1000;
@@ -122,40 +120,6 @@ fn query<'a>(
     })
 }
 
-fn capture<'a>(
-    originals: &'a mut OwnedCaptures,
-    cancellation: &'a CollectionCancellation,
-    factory: &'a Factory,
-) -> LocalBoxFuture<'a, Result<Box<Captured>>> {
-    Box::pin(async move {
-        Box::pin(originals.capture_with_factory(
-            CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::SuspectPages)),
-            cancellation,
-            factory,
-        ))
-        .await
-        .map(Box::new)
-    })
-}
-
-fn work<'a>(
-    control: &'a mut ReadSession,
-    cancellation: &'a CollectionCancellation,
-    fixture: &'a OwnedSourceFixture,
-    factory: &'a Factory,
-    originals: &'a mut OwnedCaptures,
-    seed: &'a mut Option<Seeded>,
-) -> LocalBoxFuture<'a, Result<Box<Captured>>> {
-    Box::pin(async move {
-        let inserted = query(control, cancellation, SEED, vec![Parameter::Text(fixture.database.clone())]).await?;
-        *seed = Some(seeded(&inserted, control.connection_generation())?);
-        let captured = capture(originals, cancellation, factory).await?;
-        validate(&captured, fixture, seed.as_ref().ok_or_else(invalid_data)?)?;
-        Box::pin(originals.verify_retained(&captured)).await?;
-        Ok(captured)
-    })
-}
-
 async fn cleanup(
     reader: &mut ReadSession,
     cancellation: &CollectionCancellation,
@@ -183,50 +147,31 @@ async fn cleanup(
     }
     Ok(())
 }
-fn validate(captured: &Captured, fixture: &OwnedSourceFixture, seed: &Seeded) -> Result<()> {
-    let source = captured.source()?;
-    let context = suspect_page_context(source)?;
-    if context.target.database().is_none_or(|database| database.database != fixture.database)
-        || context.database_writable != Some(true)
-        || captured.manifest.source_queries != 11
-        || captured.records.len() != 1
-        || source.observation.snapshot().is_none_or(|header| header.sources[0].state != SourceState::Collected)
-    {
-        return Err(invalid_data());
-    }
-    let record = &captured.records[0].record;
-    captured.reference(0)?.validate_canonical_record(source, record)?;
-    let row = record.operational().ok_or_else(invalid_data)?;
-    let read = retained_suspect_pages(source, &[row], true)?;
-    let [point] = read.rows.as_slice() else { return Err(invalid_data()) };
-    if point.row.native_database_id != seed.database_id
-        || point.row.active_rows.get() != 3
-        || point.row.retained_rows.get() != 6
-        || point.row.last_reported_time_without_offset.as_deref() != Some(seed.active_max.as_str())
-        || !point.observed_at.as_str().ends_with('Z')
-        || point.observed_at.as_str() == seed.active_max
-    {
-        return Err(invalid_data());
-    }
-    Ok(())
+
+pub struct SuspectHistoryControl<'a> {
+    reader: Box<ReadSession>,
+    database: &'a str,
+    seed: Option<Seeded>,
 }
 
-pub(super) fn run<'a>(
-    fixture: &'a OwnedSourceFixture,
-    cancellation: &'a CollectionCancellation,
-    factory: &'a Factory,
-    originals: &'a mut OwnedCaptures,
-) -> LocalBoxFuture<'a, Result<()>> {
-    Box::pin(async move {
-        // Positive nonce admission already verified the actual server and baseline DB. The intervention is supported
-        // only by that disposable single-member fixture, never an AG member or production endpoint.
+pub struct SuspectHistorySettlement {
+    pub cleanup: Result<()>,
+    pub seeded: bool,
+    pub shutdown: SourceShutdown,
+    pub queries: u32,
+    pub metrics: Option<SourceReadMetrics>,
+}
+
+impl OwnedSourceFixture {
+    pub fn suspect_history_control(&self) -> Result<SuspectHistoryControl<'_>> {
+        // This intervention is supported only by the already admitted disposable single member fixture.
         if std::env::var_os("CULPRIT_MSSQL_REPLICATION_EXPECT_ROLE").is_some()
             || std::env::var_os("CULPRIT_MSSQL_REPLICATION_EXPECT_GROUP").is_some()
         {
             return Err(invalid_data());
         }
         let budget = CollectionBudget {
-            max_queries: CONTROL_QUERIES,
+            max_queries: SUSPECT_HISTORY_CONTROL_QUERIES,
             max_snapshot_rows: 14,
             page_rows: 7,
             max_pages: 2,
@@ -237,56 +182,69 @@ pub(super) fn run<'a>(
             ..Default::default()
         };
         budget.validate()?;
-        let mut control = Box::new(ReadSession::new(fixture.pool.clone(), budget));
-        let mut seed = None;
-        let work = AssertUnwindSafe(work(&mut control, cancellation, fixture, factory, originals, &mut seed))
-            .catch_unwind()
-            .await;
-        // No assertion or panic reporting precedes cleanup and closing the same retained control owner.
-        let cleanup = match seed.as_ref() {
-            Some(seed) => Box::pin(cleanup(&mut control, cancellation, seed, &fixture.database)).await,
-            None => Ok(()),
-        };
-        let shutdown = Box::pin(control.close()).await;
-        let metrics = crate::test_support::captured_read_metrics(control.source_metrics());
-        let saved = crate::test_support::save_cost_receipt(
-            &crate::test_support::receipt_directory(),
-            "suspect-page-manufactured-history-control",
-            &serde_json::json!({
-                "manufactured_history_rows":true,"actual_corruption_proven":false,"native_cost_approved":false,
-                "seed_completed":seed.is_some(),"cleanup_confirmed":seed.is_some()&&cleanup.is_ok(),
-                "cleanup_error_code":cleanup.as_ref().err().map(|error|error.code),
-                "shutdown":match shutdown {SourceShutdown::Quiescent=>"quiescent",SourceShutdown::Unconfirmed=>"unconfirmed"},
-                "control_queries":control.queries(),"control_metrics":metrics,
-                "supervisor_destruction_required":seed.is_none()||cleanup.is_err()||shutdown!=SourceShutdown::Quiescent,
-            }),
-        );
-        let captured = match work {
-            Ok(result) => result?,
-            Err(panic) => std::panic::resume_unwind(panic),
-        };
-        cleanup?;
-        if shutdown != SourceShutdown::Quiescent {
-            return Err(CollectionStop::CancellationUnconfirmed.error());
-        }
-        if control.queries() != CONTROL_QUERIES
-            || metrics.as_ref().is_none_or(|metrics| metrics.has_unconfirmed_work())
-            || factory.0.source_shutdown() != SourceShutdown::Quiescent
-        {
-            return Err(invalid_data());
-        }
-        saved?;
-        crate::test_support::save_cost_receipt(
-            &crate::test_support::receipt_directory(),
-            "suspect-page-history-original",
-            &serde_json::json!({
-                "manifest":captured.manifest,"original_records":captured.records,"capture_export_ms":captured.capture_export_ms,
-                "manufactured_history_rows":true,"selected_rows":6,"active_rows":3,"foreign_rows":1,
-                "actual_corruption_proven":false,"native_cost_approved":false,"historical_database_incarnation_proven":false,
-            }),
-        )?;
-        Ok(())
-    })
+        Ok(SuspectHistoryControl {
+            reader: Box::new(ReadSession::new(self.pool.clone(), budget)),
+            database: &self.database,
+            seed: None,
+        })
+    }
 }
 
-mod stack_tests;
+impl SuspectHistoryControl<'_> {
+    pub async fn prepare(&mut self, cancellation: &CollectionCancellation) -> Result<()> {
+        let inserted = query(&mut self.reader, cancellation, SEED, vec![Parameter::Text(self.database.into())]).await?;
+        self.seed = Some(seeded(&inserted, self.reader.connection_generation())?);
+        Ok(())
+    }
+
+    pub fn expected_active_point(&self) -> Result<(u32, &str)> {
+        let seed = self.seed.as_ref().ok_or_else(invalid_data)?;
+        Ok((seed.database_id, &seed.active_max))
+    }
+
+    pub async fn finish(mut self, cancellation: &CollectionCancellation) -> SuspectHistorySettlement {
+        let cleanup = match &self.seed {
+            Some(seed) => Box::pin(cleanup(&mut self.reader, cancellation, seed, self.database)).await,
+            None => Ok(()),
+        };
+        let shutdown = Box::pin(self.reader.close()).await;
+        SuspectHistorySettlement {
+            cleanup,
+            seeded: self.seed.is_some(),
+            shutdown,
+            queries: self.reader.queries(),
+            metrics: self.reader.source_metrics(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod stack_tests {
+    use super::*;
+    use std::{future::Future, mem::size_of};
+
+    fn assert_future<A, F: Future>(phase: &str, _create: impl FnOnce(A) -> F) {
+        let frame = size_of::<F>();
+        let output = size_of::<F::Output>();
+        eprintln!("suspect manufactured {phase}: future={frame},output={output}");
+        assert!(frame <= 4096 && output <= 4096, "{phase} must fit the native fixture's poll stack");
+    }
+
+    #[test]
+    fn actual_manufactured_history_native_query_and_cleanup_fit_the_poll_stack() {
+        assert_future(
+            "native query",
+            |(reader, cancellation): (&'static mut ReadSession, &'static CollectionCancellation)| {
+                query(reader, cancellation, SEED, vec![])
+            },
+        );
+        assert_future(
+            "exact native cleanup",
+            |(reader, cancellation, seed): (
+                &'static mut ReadSession,
+                &'static CollectionCancellation,
+                &'static Seeded,
+            )| { cleanup(reader, cancellation, seed, "unpolled-type-only") },
+        );
+    }
+}
