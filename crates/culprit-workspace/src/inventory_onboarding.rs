@@ -21,6 +21,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
+pub mod presets;
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 pub enum OnboardingTargetSpec {
@@ -48,29 +50,11 @@ pub enum OnboardingTargetSpec {
 
 impl OnboardingTargetSpec {
     pub fn default_azure(pipeline: impl Into<String>) -> Self {
-        Self::AzureAdx {
-            pipeline: pipeline.into(),
-            storage_account: "replacewithstorageacct".into(),
-            storage_container: "culprit-native".into(),
-            adx_endpoint: "https://replace-cluster.westeurope.kusto.windows.net".into(),
-            adx_database: "culprit".into(),
-            tenant_id: None,
-            client_id: None,
-        }
+        presets::azure_adx(pipeline.into(), presets::TargetOptions::default(), None)
     }
 
     pub fn default_aws(pipeline: impl Into<String>) -> Self {
-        Self::AwsClickHouse {
-            pipeline: pipeline.into(),
-            s3_bucket: "replace-culprit-archive".into(),
-            s3_region: "us-east-1".into(),
-            s3_expected_owner: "000000000000".into(),
-            clickhouse_endpoint: "https://clickhouse.internal:8443".into(),
-            clickhouse_database: "culprit".into(),
-            aws_profile: None,
-            clickhouse_user: "culprit_writer".into(),
-            clickhouse_password_env: "CULPRIT_CLICKHOUSE_PASSWORD".into(),
-        }
+        presets::aws_clickhouse(pipeline.into(), presets::TargetOptions::default(), None)
     }
 
     pub fn validate(&self) -> Result<()> {
