@@ -1,6 +1,6 @@
 use super::*;
 use crate::{read::test_support::Read, rows::Rec};
-use culprit_model::{Error, ErrorCode, SourceState};
+use culprit_model::{Error, ErrorCode, SourceState, plan::DefinitionPayload};
 use culprit_protocol::{CollectionReadFields, TelemetryStream};
 use culprit_read::FrozenStream;
 use mysql_async::Value;
