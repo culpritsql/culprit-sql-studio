@@ -237,11 +237,10 @@ pub use mssql::{
     worker_point_fits_source, worker_starvation_evidence,
 };
 pub(crate) use mssql::{
-    backup_history_point_fits_source, component_fits_source, component_read, counter_set_has_valid_payload,
-    counter_set_matches_source, database_file_fits_source, database_properties_point_fits_source,
-    instance_resource_point_fits_source, pool_accepts_operational, pool_authority_matches_snapshot,
-    qualified_backup_original, qualified_columnstore_original, request_grant_fits_source,
-    retained_suspect_pages_from_captured,
+    backup_history_point_fits_source, component_fits_source, component_read, database_file_fits_source,
+    database_properties_point_fits_source, instance_resource_point_fits_source, pool_accepts_operational,
+    pool_authority_matches_snapshot, qualified_backup_original, qualified_columnstore_original,
+    request_grant_fits_source, retained_suspect_pages_from_captured,
 };
 use mssql::{
     binding, counter_set_fits_source, is_valid_source_snapshot_selection, mssql_pool_current_rejects_operational,

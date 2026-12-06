@@ -1,9 +1,13 @@
 use super::*;
+use culprit_model::{
+    MeasurementScope, NativeIdentity, ResetMarker,
+    native_counters::{MeasurementValue, NativeCounterSample},
+};
 use std::collections::BTreeMap;
 fn sample(kind: MssqlNumaNodeKind) -> NativeCounterSet {
     let mut sample = NativeCounterSet {
         identity: NativeIdentity::new("0").qualified("native_object", kind.object()),
-        scope: crate::MeasurementScope::Server,
+        scope: MeasurementScope::Server,
         counters: vec![],
         properties: BTreeMap::new(),
         ratios: vec![],
@@ -30,7 +34,7 @@ fn sample(kind: MssqlNumaNodeKind) -> NativeCounterSet {
                 unit,
                 nature,
                 scope: sample.scope,
-                reset: crate::ResetMarker::Unknown,
+                reset: ResetMarker::Unknown,
                 native_object: kind.object().into(),
                 native_name: field.name.into(),
                 native_instance: None,
@@ -53,7 +57,7 @@ fn documented_populations_have_twenty_three_fields_and_preserve_signed_propertie
             sample
                 .counters
                 .iter()
-                .all(|value| value.nature == CounterNature::Gauge && value.reset == crate::ResetMarker::Unknown)
+                .all(|value| value.nature == CounterNature::Gauge && value.reset == ResetMarker::Unknown)
         );
         let restored: NativeCounterSet = serde_json::from_slice(&serde_json::to_vec(&sample).unwrap()).unwrap();
         assert!(MssqlNumaNodePoint::from_sample(&restored).is_ok());
@@ -98,13 +102,13 @@ fn names_do_not_override_units_owner_reset_integer_precision_or_complete_roster(
     ] {
         let mut sample = sample(MssqlNumaNodeKind::Memory);
         match change {
-            "scope" => sample.scope = crate::MeasurementScope::Database,
+            "scope" => sample.scope = MeasurementScope::Database,
             "object" => {
                 sample.identity.qualifiers.insert("native_object".into(), "sys.dm_os_nodes".into());
             }
             "unit" => sample.counters[0].unit = CounterUnit::Count,
             "nature" => sample.counters[0].nature = CounterNature::Cumulative,
-            "reset" => sample.counters[0].reset = crate::ResetMarker::Generation("unproved".into()),
+            "reset" => sample.counters[0].reset = ResetMarker::Generation("unproved".into()),
             "fraction" => sample.counters[0].value = MeasurementValue::Integer("1.00000000000000001".into()),
             "float" => sample.counters[0].value = MeasurementValue::Real(1.0),
             "negative" => sample.counters[0].value = MeasurementValue::Integer("-1".into()),
