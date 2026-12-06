@@ -24,6 +24,7 @@ async fn read_context<R: QueryRead>(
 ) -> Result<Metadata> {
     let sql = culprit_postgres_knowledge::instance::metadata_sql(catalogs);
     let row = one(reader, &sql).await?;
+    crate::probe::ensure_postgres(&text(&row, "build")?)?;
     culprit_postgres_knowledge::instance::decode_metadata(&row, host, port)
 }
 

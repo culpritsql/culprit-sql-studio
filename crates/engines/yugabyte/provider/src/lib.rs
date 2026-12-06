@@ -180,7 +180,7 @@ impl YugabyteProvider {
 
     pub async fn probe(&self) -> Result<ServerInfo> {
         let mut io = read::interactive_observe(self.connector.clone(), OBSERVE_TIMEOUT);
-        let result = probe::read_from(&mut io).await.map(|probe| probe.server());
+        let result = probe::read_from(&mut io).await.map(|probe| probe::server(&probe));
         io.finish(result).await
     }
 
