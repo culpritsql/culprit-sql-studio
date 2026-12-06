@@ -104,7 +104,7 @@ async fn capture(
         stages.push(json!({"stage":stage,"manifest":captured.manifest,"records":captured.records}));
         assert_eq!(captured.manifest.status, CollectionStatus::Complete);
         assert_eq!(captured.source()?.continuity, SourceContinuity::Unverified);
-        let recipe = culprit_mssql_provider::telemetry_recipes()
+        let recipe = crate::registry::mssql::recipes::declarations()
             .into_iter()
             .find(|recipe| recipe.id == "mssql.cdc")
             .expect("production CDC recipe");

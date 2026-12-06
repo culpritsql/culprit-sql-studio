@@ -5,7 +5,8 @@ use crate::{
     read::ReadSession,
     test_support::{batch, config},
 };
-use culprit_core::telemetry::{CollectionBudget, SourceShutdown};
+use culprit_protocol::CollectionBudget;
+use culprit_protocol::SourceShutdown;
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::Arc,

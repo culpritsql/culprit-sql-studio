@@ -1,441 +1,318 @@
-//! Owns one streamed snapshot lifecycle. Recipes supply only native layout, query and decoding.
+//! Stream one original SQL batch and recheck its database, native layout and visibility before publication.
 pub(in crate::telemetry) mod cache;
 pub(in crate::telemetry) mod catalog;
-use super::{description, state};
+use super::{compilation::CompilationLayout, description, hyperscale_log_components::read_layout, native_clock};
 use crate::{
     conn::Pool,
-    read::{NativeStreamRead, Parameter, ReadError, ReadSession, invalid_data},
+    local_source::Context,
+    read::{
+        NativeRead, NativeStreamRead, Parameter, ReadError, ReadSession, invalid_data, qualification::QualificationRead,
+    },
 };
-use crate::{read::NativeRead, value::Rec};
-pub(super) use catalog::bounded_budget as catalog_budget;
-use culprit_core::{Result, Source, telemetry::*};
+pub use catalog::bounded_budget as catalog_budget;
+use culprit_model::{DatabaseIdentity, ErrorCode, Result};
+use culprit_mssql_knowledge::{
+    resources::hyperscale_log_components::{COMPONENTS, Layout},
+    source_read::logical::{LogicalFocus, LogicalHeader, LogicalRead, LogicalRow},
+};
+use culprit_protocol::{CollectionBudget, CollectionStop, NativeSourceReadScope, SourcePartition, SourceShutdown};
+use culprit_read::{NativePagedCapture, NativeProfileGuard, ReadBatch, SnapshotRecheck, SnapshotScope};
+use std::{convert::Infallible, sync::Arc};
 
-/// A recipe chooses its acquisition policy explicitly. Local catalog/cache scope is never logical history.
-#[derive(Clone, Copy)]
-pub(super) enum SnapshotAcquisition {
-    AzureDatabase,
-    AzureDatabaseCache,
-}
-impl SnapshotAcquisition {
-    fn uses_cache_authority(self) -> bool {
-        matches!(self, Self::AzureDatabaseCache)
-    }
-
-    fn require_cache_owner(self, context: &crate::local_source::Context) -> Result<()> {
-        match self {
-            Self::AzureDatabase => Err(invalid_data()),
-            Self::AzureDatabaseCache => context.require_azure_primary(),
-        }
-    }
-}
-
-#[async_trait::async_trait]
-pub(super) trait SnapshotRecipe: Send + Sync {
-    type Layout: Send + Sync;
-    const DATASET: SnapshotDataset;
-    const NAME: &'static str;
-    const SOURCE: &'static Source;
-    const REQUIRES_FULL_METADATA: bool = false;
-    const ACQUISITION: SnapshotAcquisition;
-    const SOURCE_READ: Option<SourceReadQuestion> = None;
-    async fn layout<R: NativeRead>(&self, reader: &mut R, budget: &CollectionBudget) -> Result<Option<Self::Layout>>;
-    /// A recipe may narrow its existing query from a validated explicit request without acquiring native work.
-    fn select(&self, _layout: &mut Self::Layout, _request: &CollectionRequest) -> Result<()> {
-        Ok(())
-    }
-    fn query(&self, layout: &Self::Layout) -> String;
-    fn parameters(&self, _layout: &Self::Layout, limit: usize) -> Result<Vec<Parameter>> {
-        Ok(limit_parameter(limit))
-    }
-    fn decode(&self, row: &Rec, layout: &Self::Layout, source: &CollectionDescription) -> Result<TelemetryRecord>;
-    /// Retain bounded native witnesses while rows stream. The reader owns this state; decoders keep a read-only
-    /// layout view. No additional SQL may run while the native stream is active.
-    fn observe_batch(&self, _rows: &[Rec], _layout: &mut Self::Layout) -> Result<()> {
-        Ok(())
-    }
-    /// Independent post-EOF proof required by a recipe's native relationships. Publication still requires the
-    /// common target recheck and confirmed shutdown. A failure must stop before later source SQL.
-    async fn recheck<R: NativeRead>(&self, _reader: &mut R, _layout: &Self::Layout) -> Result<()> {
-        Ok(())
-    }
-    fn complete_record_scope(&self, _record: &TelemetryRecord) -> bool {
-        true
-    }
-}
-
-/// The existing native TOP parameter belongs to the common bounded reader, not a recipe-specific copy.
 pub(super) fn limit_parameter(limit: usize) -> Vec<Parameter> {
     vec![Parameter::Integer(limit as i64)]
 }
 
-use std::sync::Arc;
-
-pub(super) struct StreamedSnapshot<D: SnapshotRecipe, R: NativeStreamRead = ReadSession> {
-    inner: culprit_core::read_adapter::SnapshotSource<NativeSnapshotReader<D, R>>,
+enum Authority {
+    Azure { database: DatabaseIdentity, physical: String },
+    Local(Box<Context>),
+}
+impl Authority {
+    fn database(&self) -> &DatabaseIdentity {
+        match self {
+            Self::Azure { database, .. } => database,
+            Self::Local(context) => &context.activity.database,
+        }
+    }
+    async fn admit(&self, io: &mut impl NativeRead) -> Result<()> {
+        match self {
+            Self::Local(context) if context.activity.edition != crate::probe::ENGINE_EDITION_AZURE_SQL_DATABASE => {
+                crate::resources::admit_instance_resources(io).await
+            }
+            _ => crate::resources::admit_resources(io).await,
+        }
+        .map_err(ReadError::into_error)
+    }
+}
+enum NativeLayout {
+    Compilation(CompilationLayout),
+    LogComponents(Layout),
 }
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum SnapshotPurpose {
     Dataset,
     NativeCostMeasurement,
 }
-
-struct NativeSnapshotReader<D: SnapshotRecipe, R> {
-    recipe: D,
-    io: R,
-    budget: CollectionBudget,
+pub type LogicalCapture = Box<
+    dyn NativePagedCapture<
+            Header = LogicalHeader,
+            Row = LogicalRow,
+            Settings = Infallible,
+            Work = crate::SourceReadMetrics,
+        >,
+>;
+pub(crate) fn open(
+    pool: Arc<Pool>,
+    read: LogicalRead,
+    budget: &CollectionBudget,
+    focus: Option<LogicalFocus>,
+    profile: Option<NativeProfileGuard>,
     host: String,
     port: u16,
-    authority: SnapshotAuthority,
-    source_read: Option<SourceReadRequest>,
-    purpose: SnapshotPurpose,
-    layout: Option<D::Layout>,
+) -> Result<LogicalCapture> {
+    if profile.is_some() && bounded_budget(read, budget) != *budget {
+        return Err(invalid_data());
+    }
+    let mut io = ReadSession::collection(pool, budget.clone())?;
+    if let Some(guard) = profile {
+        io = io.with_profile(guard);
+    }
+    Ok(Box::new(LogicalReader::new(io, read, budget, focus, host, port, SnapshotPurpose::Dataset)))
 }
-enum SnapshotAuthority {
-    Unobserved,
-    AzureLogical { physical_incarnation: String },
-    Local(Box<crate::local_source::Context>),
-}
-impl SnapshotAuthority {
-    async fn admit<R: NativeRead>(&self, reader: &mut R) -> Result<()> {
-        match self {
-            Self::Unobserved => Err(invalid_data()),
-            Self::Local(context) if context.activity.edition != crate::probe::ENGINE_EDITION_AZURE_SQL_DATABASE => {
-                crate::resources::admit_instance_resources(reader).await.map_err(ReadError::into_error)
-            }
-            Self::AzureLogical { .. } | Self::Local(_) => {
-                crate::resources::admit_resources(reader).await.map_err(ReadError::into_error)
-            }
-        }
+fn bounded_budget(read: LogicalRead, budget: &CollectionBudget) -> CollectionBudget {
+    match read {
+        LogicalRead::QueryCompilation => super::compilation::bounded_budget(budget),
+        LogicalRead::HyperscaleLogComponents => super::hyperscale_log_components::bounded_budget(budget),
     }
 }
-struct SourceReadRequest {
-    question: SourceReadQuestion,
-    focus_key: String,
-    execution: SourceReadExecutionScope,
+pub(crate) fn measure(
+    pool: Arc<Pool>,
+    budget: &CollectionBudget,
+    focus: Option<LogicalFocus>,
+    host: String,
+    port: u16,
+    admit: crate::AdmitQualificationPhase,
+) -> Result<LogicalCapture> {
+    let io = QualificationRead::new(pool, budget.clone(), host.clone(), port, admit)?;
+    Ok(Box::new(LogicalReader::new(
+        io,
+        LogicalRead::QueryCompilation,
+        budget,
+        focus,
+        host,
+        port,
+        SnapshotPurpose::NativeCostMeasurement,
+    )))
 }
 
-impl<D: SnapshotRecipe> StreamedSnapshot<D> {
-    pub fn new(pool: Arc<Pool>, request: &CollectionRequest, host: String, port: u16, recipe: D) -> Result<Self> {
-        Self::with_io(ReadSession::collection(pool, request.budget.clone())?, request, host, port, recipe)
-    }
+struct LogicalReader<R> {
+    io: R,
+    read: LogicalRead,
+    limit: usize,
+    focus: Option<LogicalFocus>,
+    host: String,
+    port: u16,
+    purpose: SnapshotPurpose,
+    authority: Option<Authority>,
+    layout: Option<NativeLayout>,
 }
-impl<D: SnapshotRecipe> StreamedSnapshot<D> {
-    pub(super) fn for_native_measurement(
-        pool: Arc<Pool>,
-        request: &CollectionRequest,
-        host: String,
-        port: u16,
-        recipe: D,
-    ) -> Result<StreamedSnapshot<D, crate::read::qualification::QualificationRead>> {
-        StreamedSnapshot::with_purpose(
-            crate::read::qualification::QualificationRead::new(
-                pool,
-                request.budget.clone(),
-                host.clone(),
-                port,
-                culprit_core::facts::mssql::admit_qualification_phase,
-            )?,
-            request,
-            host,
-            port,
-            recipe,
-            SnapshotPurpose::NativeCostMeasurement,
-        )
-    }
-}
-impl<D: SnapshotRecipe, R: NativeStreamRead> StreamedSnapshot<D, R> {
-    pub(super) fn with_io(io: R, request: &CollectionRequest, host: String, port: u16, recipe: D) -> Result<Self> {
-        Self::with_purpose(io, request, host, port, recipe, SnapshotPurpose::Dataset)
-    }
-    fn with_purpose(
+impl<R: NativeRead> LogicalReader<R> {
+    fn new(
         io: R,
-        request: &CollectionRequest,
+        read: LogicalRead,
+        budget: &CollectionBudget,
+        focus: Option<LogicalFocus>,
         host: String,
         port: u16,
-        recipe: D,
         purpose: SnapshotPurpose,
-    ) -> Result<Self> {
-        request.validate()?;
-        if purpose == SnapshotPurpose::NativeCostMeasurement && D::SOURCE_READ.is_none() {
-            return Err(invalid_data());
-        }
-        let source_read = match &request.selection {
-            CollectionSelection::Snapshot { dataset, source: None, focus: None, target: None, partition: None }
-                if *dataset == D::DATASET =>
-            {
-                None
-            }
-            CollectionSelection::SourceRead { focus, execution }
-                if D::SOURCE_READ == Some(focus.question) && focus.question.dataset() == Some(D::DATASET) =>
-            {
-                Some(SourceReadRequest {
-                    question: focus.question,
-                    focus_key: focus.key()?,
-                    execution: execution.as_ref().clone(),
-                })
-            }
-            _ => return Err(invalid_data()),
-        };
-        let reader = NativeSnapshotReader {
-            recipe,
+    ) -> Self {
+        Self {
             io,
-            budget: request.budget.clone(),
+            read,
+            limit: budget.max_snapshot_rows as usize + 1,
+            focus,
             host,
             port,
-            authority: SnapshotAuthority::Unobserved,
-            source_read,
             purpose,
+            authority: None,
             layout: None,
-        };
-        Ok(Self { inner: culprit_core::read_adapter::SnapshotSource::new(reader, request)? })
+        }
     }
-}
-impl<D: SnapshotRecipe, R: NativeStreamRead> NativeSnapshotReader<D, R> {
-    async fn describe_azure_database(&mut self) -> Result<(CollectionTarget, SourcePartition, String, bool)> {
-        let (database, physical) = description::identity(&mut self.io, &self.host, self.port).await?;
-        let (at, visible) = state::clock(&mut self.io).await?;
-        self.authority = SnapshotAuthority::AzureLogical { physical_incarnation: physical };
-        Ok((database.into(), SourcePartition::Target, at, visible))
+    fn needs_logical_authority(&self) -> bool {
+        self.purpose == SnapshotPurpose::NativeCostMeasurement
+            || self.focus.is_some() && self.read == LogicalRead::QueryCompilation
     }
-}
-#[async_trait::async_trait]
-impl<D: SnapshotRecipe, R: NativeStreamRead> culprit_core::read_adapter::SnapshotReader for NativeSnapshotReader<D, R> {
-    type Row = Rec;
-    fn supports_source_read(&self, question: SourceReadQuestion) -> bool {
-        D::SOURCE_READ == Some(question)
-    }
-    async fn describe(&mut self, request: &CollectionRequest) -> Result<CollectionDescription> {
-        let (target, partition, observed_from, metadata_visible) = if self.source_read.is_some()
-            && !D::ACQUISITION.uses_cache_authority()
-            || self.purpose == SnapshotPurpose::NativeCostMeasurement
-        {
+    async fn original_authority(&mut self) -> Result<(Authority, LogicalHeader)> {
+        let logical = self.needs_logical_authority();
+        if !logical && self.read == LogicalRead::QueryCompilation {
             description::ensure_supported(&mut self.io).await?;
-            // Replace the existing Azure identity projection with the held reader's native authority projection.
-            // This does not add a query or turn updateability into Primary/Secondary identity.
-            let (context, _) = crate::local_source::read_initial(
+            let (database, physical) = description::identity(&mut self.io, &self.host, self.port).await?;
+            let (observed_from, visible) = native_clock::clock(&mut self.io).await?;
+            if !visible {
+                return Err(culprit_mssql_knowledge::catalog::visibility::unavailable());
+            }
+            let header = LogicalHeader {
+                read: self.read,
+                target: database.clone().into(),
+                partition: SourcePartition::Target,
+                observed_from,
+                execution: None,
+            };
+            return Ok((Authority::Azure { database, physical }, header));
+        }
+        let context = if logical {
+            description::ensure_supported(&mut self.io).await?;
+            crate::local_source::read_initial(
                 &mut self.io,
                 &self.host,
                 self.port,
                 crate::activity::IdentityDetail::AzureDatabase,
                 crate::local_source::Detail::Authority,
             )
-            .await?;
-            let actual = context.completed(&context)?;
-            if self.purpose == SnapshotPurpose::NativeCostMeasurement && self.source_read.is_none() {
-                NativeSourceReadScope::from_context(&actual)?;
-            }
-            if self.source_read.as_ref().is_some_and(|expected| !expected.execution.matches_context(&actual)) {
-                return Err(CollectionStop::SourceChanged.error());
-            }
-            let visible = state::clock(&mut self.io).await?.1;
-            let target = actual.target.clone();
-            let observed_from = actual.observed_from.clone();
-            self.authority = SnapshotAuthority::Local(Box::new(context));
-            (target, SourcePartition::Target, observed_from, visible)
-        } else if D::ACQUISITION.uses_cache_authority() {
-            let context = crate::local_source::Context::read(&mut self.io, &self.host, self.port).await?;
-            D::ACQUISITION.require_cache_owner(&context)?;
-            let actual = context.completed(&context)?;
-            if self.source_read.as_ref().is_some_and(|expected| !expected.execution.matches_context(&actual)) {
-                return Err(CollectionStop::SourceChanged.error());
-            }
-            let partition =
-                if self.source_read.is_some() { SourcePartition::Target } else { context.source_partition()? };
-            let observed_from = context.activity.at.clone();
-            let target = context.activity.database.clone().into();
-            let visible = if D::REQUIRES_FULL_METADATA { state::clock(&mut self.io).await?.1 } else { true };
-            self.authority = SnapshotAuthority::Local(Box::new(context));
-            (target, partition, observed_from, visible)
+            .await?
+            .0
         } else {
-            description::ensure_supported(&mut self.io).await?;
-            self.describe_azure_database().await?
+            let context = Context::read(&mut self.io, &self.host, self.port).await?;
+            context.require_azure_primary()?;
+            context
         };
-        if D::REQUIRES_FULL_METADATA && !metadata_visible {
+        let actual = context.completed(&context)?;
+        if let Some(focus) = &self.focus {
+            if !focus.owner.matches_context(&actual) {
+                return Err(CollectionStop::SourceChanged.error());
+            }
+        } else if logical {
+            NativeSourceReadScope::from_context(&actual)?;
+        }
+        if logical && !native_clock::clock(&mut self.io).await?.1 {
             return Err(culprit_mssql_knowledge::catalog::visibility::unavailable());
         }
-        self.authority.admit(&mut self.io).await?;
-        self.layout = self.recipe.layout(&mut self.io, &self.budget).await?;
-        if let Some(layout) = &mut self.layout {
-            self.recipe.select(layout, request)?;
-        }
-        let snapshot =
-            PagedSnapshotDescription { dataset: D::DATASET, observed_from, sources: vec![D::SOURCE.name.into()] };
-        let observation = match &self.source_read {
-            Some(expected) => {
-                let SnapshotAuthority::Local(context) = &self.authority else { return Err(invalid_data()) };
-                SourceObservation::paged_source_read(
-                    snapshot,
-                    expected.question,
-                    expected.focus_key.clone(),
-                    Box::new(context.completed(context)?),
-                )
-            }
-            None => SourceObservation::paged(snapshot),
-        };
-        Ok(CollectionDescription {
+        let partition =
+            if logical || self.focus.is_some() { SourcePartition::Target } else { actual.partition.clone() };
+        let header = LogicalHeader {
+            read: self.read,
+            target: actual.target.clone(),
             partition,
-            target,
-            source: D::NAME.into(),
-            continuity: SourceContinuity::Unverified,
-            observation,
-        })
+            observed_from: actual.observed_from.clone(),
+            execution: self.focus.as_ref().map(|_| actual),
+        };
+        Ok((Authority::Local(Box::new(context)), header))
     }
-    async fn begin(&mut self, request: &CollectionRequest) -> Result<()> {
-        let Some(layout) = &self.layout else { return Ok(()) };
-        self.authority.admit(&mut self.io).await?;
-        let limit = request.budget.max_snapshot_rows as usize + 1;
-        let parameters = self.recipe.parameters(layout, limit)?;
-        self.io.begin_stream(&self.recipe.query(layout), parameters, limit).await.map_err(ReadError::into_error)
+}
+#[async_trait::async_trait]
+impl<R: NativeStreamRead> NativePagedCapture for LogicalReader<R> {
+    type Header = LogicalHeader;
+    type Row = LogicalRow;
+    type Settings = Infallible;
+    type Work = crate::SourceReadMetrics;
+    async fn describe(&mut self) -> Result<LogicalHeader> {
+        let (authority, header) = self.original_authority().await?;
+        authority.admit(&mut self.io).await?;
+        self.authority = Some(authority);
+        self.layout = Some(match self.read {
+            LogicalRead::QueryCompilation => NativeLayout::Compilation(CompilationLayout::new(
+                self.focus.as_ref().and_then(|focus| focus.query_id.as_deref()),
+            )?),
+            LogicalRead::HyperscaleLogComponents => NativeLayout::LogComponents(read_layout(&mut self.io).await?),
+        });
+        Ok(header)
     }
-    async fn next_batch(&mut self) -> Result<culprit_read::ReadBatch<Rec>> {
-        if self.layout.is_none() {
-            return Ok(culprit_read::ReadBatch { rows: vec![], complete: true });
-        }
+    async fn begin(&mut self) -> Result<()> {
+        self.authority.as_ref().ok_or_else(invalid_data)?.admit(&mut self.io).await?;
+        let (sql, parameters) = match self.layout.as_ref().ok_or_else(invalid_data)? {
+            NativeLayout::Compilation(layout) => layout.statement(self.limit)?,
+            NativeLayout::LogComponents(_) => (COMPONENTS.into(), limit_parameter(self.limit)),
+        };
+        self.io.begin_stream(&sql, parameters, self.limit).await.map_err(ReadError::into_error)
+    }
+    async fn next_batch(&mut self) -> Result<ReadBatch<LogicalRow>> {
         let batch = self.io.next_batch().await.map_err(ReadError::into_error)?;
-        let layout = self.layout.as_mut().ok_or_else(invalid_data)?;
-        self.recipe.observe_batch(&batch.rows, layout)?;
-        Ok(batch)
-    }
-    fn decode(&self, row: &Rec, source: &CollectionDescription) -> Result<culprit_core::read_adapter::SnapshotRecord> {
+        let database = self.authority.as_ref().ok_or_else(invalid_data)?.database();
         let layout = self.layout.as_ref().ok_or_else(invalid_data)?;
-        let record = self.recipe.decode(row, layout, source)?;
-        Ok(culprit_core::read_adapter::SnapshotRecord {
-            source: D::SOURCE.name.into(),
-            complete_scope: self.recipe.complete_record_scope(&record),
-            record,
-        })
+        let rows = batch
+            .rows
+            .iter()
+            .map(|row| match layout {
+                NativeLayout::Compilation(layout) => Ok(LogicalRow::Compilation(Box::new(layout.decode(row)?))),
+                NativeLayout::LogComponents(layout) => {
+                    Ok(LogicalRow::LogComponent(Box::new(layout.component(row, database)?)))
+                }
+            })
+            .collect::<Result<_>>()?;
+        Ok(ReadBatch { rows, complete: batch.complete })
     }
-    async fn recheck(
-        &mut self,
-        initial: &CollectionDescription,
-    ) -> Result<culprit_core::read_adapter::SnapshotRecheck> {
-        if let Some(layout) = &self.layout {
-            self.recipe.recheck(&mut self.io, layout).await?;
+    async fn recheck(&mut self) -> Result<SnapshotRecheck<Infallible>> {
+        if let Some(NativeLayout::LogComponents(layout)) = &self.layout
+            && &read_layout(&mut self.io).await? != layout
+        {
+            return Err(CollectionStop::SourceChanged.error());
         }
-        if let SnapshotAuthority::Local(before) = &self.authority {
-            let source_visibility = if self.source_read.is_some() && !D::ACQUISITION.uses_cache_authority()
-                || self.purpose == SnapshotPurpose::NativeCostMeasurement
-            {
-                Some(state::clock(&mut self.io).await?.1)
-            } else {
-                None
-            };
-            let after = before.recheck(&mut self.io, &self.host, self.port).await?;
-            let context = match before.completed(&after) {
-                Ok(context) => context,
-                Err(error) if CollectionStop::from_error(&error) == CollectionStop::SourceChanged => {
-                    return Ok(culprit_core::read_adapter::SnapshotRecheck {
-                        settings_context: None,
-                        execution: None,
-                        unchanged: false,
-                        observed_until: String::new(),
-                        scopes: vec![],
-                    });
+        let logical = self.needs_logical_authority();
+        let (observed_until, visible, complete, execution) = match self.authority.as_ref().ok_or_else(invalid_data)? {
+            Authority::Azure { database, physical } => {
+                let current = description::identity(&mut self.io, &self.host, self.port).await?;
+                if database != &current.0 || physical != &current.1 {
+                    return Ok(changed());
                 }
-                Err(error) => return Err(error),
-            };
-            let scope_matches = match &self.source_read {
-                Some(expected) => {
-                    initial.partition == SourcePartition::Target
-                        && expected.execution.matches_target(&initial.target)
-                        && expected.execution.matches_context(&context)
-                }
-                None if self.purpose == SnapshotPurpose::NativeCostMeasurement => {
-                    initial.partition == SourcePartition::Target
-                        && NativeSourceReadScope::from_context(&context)?.matches_target(&initial.target)
-                }
-                None => initial.target == context.target && initial.partition == context.partition,
-            };
-            if !scope_matches {
-                return Err(CollectionStop::SourceChanged.error());
+                let (at, visible) = native_clock::clock(&mut self.io).await?;
+                (at, visible, visible, None)
             }
-            let visible = match source_visibility {
-                Some(visible) => visible,
-                None if D::REQUIRES_FULL_METADATA => state::clock(&mut self.io).await?.1,
-                None => true,
-            };
-            let scope = if self.layout.is_none() {
-                culprit_core::read_adapter::SnapshotScope::NotApplicable { source: D::SOURCE.name.into() }
-            } else {
-                culprit_core::read_adapter::SnapshotScope::Available {
-                    source: D::SOURCE.name.into(),
-                    complete: context.partition.is_qualified()
-                        && before.database_wide
-                        && after.database_wide
-                        && visible,
-                    error_code: (!visible).then_some(culprit_model::ErrorCode::PermissionDenied),
+            Authority::Local(before) => {
+                let visible = !logical || native_clock::clock(&mut self.io).await?.1;
+                let after = before.recheck(&mut self.io, &self.host, self.port).await?;
+                let context = match before.completed(&after) {
+                    Ok(context) => context,
+                    Err(error) if CollectionStop::from_error(&error) == CollectionStop::SourceChanged => {
+                        return Ok(changed());
+                    }
+                    Err(error) => return Err(error),
+                };
+                let original = before.completed(before)?;
+                let matches = match &self.focus {
+                    Some(focus) => {
+                        focus.owner.matches_target(&original.target) && focus.owner.matches_context(&context)
+                    }
+                    None if logical => NativeSourceReadScope::from_context(&context)?.matches_target(&original.target),
+                    None => original.target == context.target && original.partition == context.partition,
+                };
+                if !matches {
+                    return Err(CollectionStop::SourceChanged.error());
                 }
-            };
-            self.io.finish_measurement().await.map_err(ReadError::into_error)?;
-            return Ok(culprit_core::read_adapter::SnapshotRecheck {
-                settings_context: None,
-                unchanged: true,
-                observed_until: context.observed_until.clone(),
-                execution: self.source_read.as_ref().map(|_| Box::new(context)),
-                scopes: vec![scope],
-            });
-        }
-        let SnapshotAuthority::AzureLogical { physical_incarnation } = &self.authority else {
-            return Err(invalid_data());
-        };
-        let (database, physical) = description::identity(&mut self.io, &self.host, self.port).await?;
-        if initial.target.database() != Some(&database) || physical_incarnation != &physical {
-            return Ok(culprit_core::read_adapter::SnapshotRecheck {
-                settings_context: None,
-                execution: None,
-                unchanged: false,
-                observed_until: String::new(),
-                scopes: vec![],
-            });
-        }
-        let (observed_until, metadata_visible) = state::clock(&mut self.io).await?;
-        let scope = if self.layout.is_none() {
-            culprit_core::read_adapter::SnapshotScope::NotApplicable { source: D::SOURCE.name.into() }
-        } else {
-            let complete = !D::REQUIRES_FULL_METADATA || metadata_visible;
-            culprit_core::read_adapter::SnapshotScope::Available {
-                source: D::SOURCE.name.into(),
-                complete,
-                error_code: (!complete).then_some(culprit_model::ErrorCode::PermissionDenied),
+                let complete =
+                    context.partition.is_qualified() && before.database_wide && after.database_wide && visible;
+                self.io.finish_measurement().await.map_err(ReadError::into_error)?;
+                (context.observed_until.clone(), visible, complete, self.focus.as_ref().map(|_| Box::new(context)))
             }
         };
-        Ok(culprit_core::read_adapter::SnapshotRecheck {
-            settings_context: None,
+        Ok(SnapshotRecheck {
             unchanged: true,
             observed_until,
-            execution: None,
-            scopes: vec![scope],
+            execution,
+            settings_context: None,
+            scopes: vec![SnapshotScope::Available {
+                source: self.read.source().into(),
+                complete,
+                error_code: (!visible).then_some(ErrorCode::PermissionDenied),
+            }],
         })
     }
     fn query_count(&self) -> u32 {
         self.io.queries()
     }
-    fn read_metrics(&self) -> Option<ReadWorkMetrics> {
-        self.io.source_metrics().map(culprit_core::facts::mssql::bind_reader_work)
+    fn read_metrics(&self) -> Option<Self::Work> {
+        self.io.source_metrics()
     }
     async fn close(&mut self) -> SourceShutdown {
         self.io.close().await
     }
 }
-#[async_trait::async_trait]
-impl<D: SnapshotRecipe, R: NativeStreamRead> TelemetrySource for StreamedSnapshot<D, R> {
-    async fn describe(&mut self) -> Result<CollectionDescription> {
-        self.inner.describe().await
-    }
-    fn query_count(&self) -> u32 {
-        self.inner.query_count()
-    }
-    fn read_metrics(&self) -> Option<ReadWorkMetrics> {
-        self.inner.read_metrics()
-    }
-    async fn read_page(&mut self, stream: TelemetryStream, cursor: Option<&str>) -> Result<CollectionRead> {
-        self.inner.read_page(stream, cursor).await
-    }
-    async fn finish(&mut self) -> Result<SourceCompletion> {
-        self.inner.finish().await
-    }
-    async fn close(&mut self) -> SourceShutdown {
-        self.inner.close().await
+fn changed() -> SnapshotRecheck<Infallible> {
+    SnapshotRecheck {
+        unchanged: false,
+        observed_until: String::new(),
+        execution: None,
+        settings_context: None,
+        scopes: vec![],
     }
 }
 #[cfg(test)]

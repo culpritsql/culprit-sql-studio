@@ -6,7 +6,7 @@ const MAX_LOAD_BATCHES: usize = 512;
 const LOAD_SQL: &str =
     "SET NOCOUNT ON; INSERT dbo.cost_load DEFAULT VALUES; SELECT CONVERT(bigint,@@ROWCOUNT) AS inserted;";
 
-type LoadTask = tokio::task::JoinHandle<culprit_core::Result<(u64, Vec<f64>)>>;
+type LoadTask = tokio::task::JoinHandle<culprit_model::Result<(u64, Vec<f64>)>>;
 struct LoadWorkers {
     stop: Arc<AtomicBool>,
     tasks: Vec<LoadTask>,
@@ -30,14 +30,14 @@ impl Drop for LoadWorkers {
     }
 }
 
-pub(super) async fn abba(fixture: &CostFixture, load: bool) -> culprit_core::Result<Vec<Value>> {
+pub(super) async fn abba(fixture: &CostFixture, load: bool) -> culprit_model::Result<Vec<Value>> {
     let mut rounds = Vec::new();
     for source in [false, true, true, false] {
         rounds.push(round(fixture, load, source).await?);
     }
     Ok(rounds)
 }
-async fn round(fixture: &CostFixture, load: bool, source: bool) -> culprit_core::Result<Value> {
+async fn round(fixture: &CostFixture, load: bool, source: bool) -> culprit_model::Result<Value> {
     let stop = Arc::new(AtomicBool::new(false));
     let barrier = Arc::new(tokio::sync::Barrier::new(if load { LOAD_WRITERS + 1 } else { 1 }));
     let mut workers = LoadWorkers::new(stop.clone());
@@ -107,7 +107,7 @@ async fn worker(
     mut client: crate::conn::MsClient,
     stop: Arc<AtomicBool>,
     barrier: Arc<tokio::sync::Barrier>,
-) -> culprit_core::Result<(u64, Vec<f64>)> {
+) -> culprit_model::Result<(u64, Vec<f64>)> {
     let mut latencies = Vec::new();
     let mut completed = 0;
     barrier.wait().await;

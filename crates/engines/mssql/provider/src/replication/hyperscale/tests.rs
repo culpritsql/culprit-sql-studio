@@ -105,7 +105,7 @@ async fn native_nulls_are_unknown_and_one_qualified_placeholder_is_partial_not_h
     let selected = super::super::selection::SelectedRead { parts: vec![part] };
     let (rows, coverage) = selected.into_records(true, None);
     assert!(rows.is_empty());
-    assert_eq!(coverage[0].state, culprit_core::SourceState::Partial);
+    assert_eq!(coverage[0].state, culprit_model::SourceState::Partial);
     assert!(!coverage[0].complete_scope);
     let mut reader = FakeRead::new(replies(vec![replace(&empty, &[("local_database_id", Val::Int(7))])]));
     assert!(read(&mut reader, &owner, 64).await.is_err(), "a contradictory empty placeholder is malformed");

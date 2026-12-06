@@ -45,20 +45,6 @@ async fn holder_recipe_is_selector_required_investigation_only_lazy_and_respects
     )
     .unwrap();
     assert_eq!(source.query_count(), 0);
-    let recipe =
-        crate::telemetry_recipes().into_iter().find(|row| row.id == "mssql.focused-page-task-holders").unwrap();
-    assert_eq!(
-        recipe.selector,
-        RecipeSelector::Focused(FocusedRecipeKind::Mssql(
-            culprit_mssql_knowledge::focused_recipe::MssqlFocusedRecipeKind::PageTaskHolders
-        ))
-    );
-    assert_eq!(recipe.purpose, RecipePurpose::Investigation);
-    assert!(matches!(recipe.admission, RecipeAdmission::BuiltinSafety(_)));
-    assert_eq!(recipe.subjects, [RecipeSubject::Database]);
-    assert_eq!(recipe.budget.max_queries, 29, "twenty-eight reader queries and one possible session SET batch");
-    assert_eq!(recipe.budget.statement_timeout_ms, 1000);
-    assert_eq!(recipe.budget.total_timeout_ms, 5000);
     request.selection = CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::PageTaskHolders));
     assert!(request.validate().is_err());
     assert!(

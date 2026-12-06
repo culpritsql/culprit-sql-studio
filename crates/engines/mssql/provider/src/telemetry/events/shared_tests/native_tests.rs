@@ -6,7 +6,7 @@ use crate::{
     instance,
     test_support::{receipt_directory, save_cost_receipt},
 };
-use culprit_core::Environment;
+use culprit_model::Environment;
 use futures_util::FutureExt;
 use std::panic::AssertUnwindSafe;
 
@@ -162,7 +162,7 @@ async fn run(case: Case) {
         }
         Case::Relative => {
             assert_eq!(captured.queries, 3, "native owner plus configured metadata only; no file/target-data fallback");
-            assert_eq!(captured.observed.unwrap_err().code, culprit_core::ErrorCode::Unsupported);
+            assert_eq!(captured.observed.unwrap_err().code, culprit_model::ErrorCode::Unsupported);
         }
     }
 }

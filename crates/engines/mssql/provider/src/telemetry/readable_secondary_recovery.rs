@@ -18,7 +18,7 @@ const STATEMENT_TIMEOUT_MS: u32 = 1000;
 const TOTAL_TIMEOUT_MS: u32 = 5000;
 const MAX_TOTAL_BYTES: u32 = 256 * 1024;
 const MAX_PAGE_BYTES: u32 = 64 * 1024;
-pub(super) fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
+pub fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
     let mut value = requested.clone();
     value.max_queries = value.max_queries.min(MAX_QUERIES);
     value.max_snapshot_rows = value.max_snapshot_rows.min(MAX_BLOCKING_PARTICIPANTS);

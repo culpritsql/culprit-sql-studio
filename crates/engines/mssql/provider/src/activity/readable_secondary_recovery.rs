@@ -39,9 +39,6 @@ impl<R: NativeRead> ActivityReader<R> {
         }
         let before = Box::new(Box::pin(Context::read(&mut self.io, &self.host, self.port)).await?);
         validate_native(&before)?;
-        if profile.is_some() {
-            crate::builtin_safety::verify_readable_secondary_recovery(&before)?;
-        }
         let initial = before.completed(&before)?;
         if !execution.matches_context(&initial) || !original.matches_scope(&initial) {
             return Err(CollectionStop::SourceChanged.error());

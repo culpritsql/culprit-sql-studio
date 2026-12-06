@@ -1,7 +1,7 @@
 #[cfg(any(test, feature = "native-test-support"))]
 use super::fixture::invalid;
 use super::fixture::{Fixture, actors};
-use culprit_core::Result;
+use culprit_model::Result;
 #[cfg(any(test, feature = "native-test-support"))]
 use std::time::Instant;
 

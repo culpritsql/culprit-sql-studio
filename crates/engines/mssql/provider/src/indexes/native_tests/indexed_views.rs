@@ -122,7 +122,7 @@ async fn read_views(fixture: &mut Fixture<'_>, view: &str, stream: bool) -> Vec<
             read.indexed_views.into_iter().filter(|index| index.parent_name == view).collect()
         };
         assert_eq!(reader.queries(), 1, "the population uses one existing native dispatch");
-        Ok::<_, culprit_core::Error>(indexes)
+        Ok::<_, culprit_model::Error>(indexes)
     }))
     .catch_unwind()
     .await;

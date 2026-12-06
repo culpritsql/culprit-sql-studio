@@ -20,7 +20,7 @@ use std::sync::Arc;
 
 const MAX_READER_QUERIES: u32 = 11;
 const MAX_QUERIES: u32 = MAX_READER_QUERIES + crate::read::ReadSession::SESSION_SETUP_QUERIES;
-pub(super) fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
+pub fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
     CollectionBudget {
         max_queries: requested.max_queries.min(MAX_QUERIES),
         max_snapshot_rows: requested.max_snapshot_rows.min(MAX_COLUMNSTORE_ROWGROUPS),

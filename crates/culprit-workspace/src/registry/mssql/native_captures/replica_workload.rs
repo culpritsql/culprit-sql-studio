@@ -150,13 +150,16 @@ async fn owned_readable_ag_workload_uses_real_factory_and_isolates_original_memb
 }
 
 fn assert_recipe(capture: &Captured, builtin: bool) -> culprit_core::Result<()> {
-    let recipe = culprit_mssql_provider::telemetry_recipes()
+    let recipe = crate::registry::registration(culprit_core::engine_ids::MSSQL)
+        .unwrap()
+        .telemetry_recipes()
+        .to_vec()
         .into_iter()
         .find(|recipe| recipe.accepts(&capture.manifest.request))
         .expect("installed original recipe");
     match (builtin, recipe.admission) {
         (true, RecipeAdmission::BuiltinSafety(policy)) => {
-            assert!(culprit_mssql_provider::verify_builtin_safety(&policy)?);
+            assert!(crate::registry::mssql::builtin_safety::verify(&policy)?);
         }
         (false, RecipeAdmission::Unqualified) => (),
         (_, actual) => panic!("unexpected admission for {}: {actual:?}", recipe.id),

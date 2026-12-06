@@ -82,9 +82,9 @@ async fn access_foreign_object_instance_duplicate_owner_or_clock_refuses_the_sam
 
 #[tokio::test]
 async fn access_permission_or_cancellation_failure_is_preserved_without_followup_or_replacement() {
-    let denied = culprit_core::Error::new(
-        culprit_core::ErrorCode::PermissionDenied,
-        culprit_core::t!("view.performance_counters.summary.unavailable"),
+    let denied = culprit_model::Error::new(
+        culprit_model::ErrorCode::PermissionDenied,
+        culprit_model::t!("view.performance_counters.summary.unavailable"),
     );
     let mut reader = FakeRead::new(vec![Err(ReadError::Source(denied.clone()))]);
     let actual = read(&mut reader, MAX_COUNTERS, &expected()).await.unwrap_err();

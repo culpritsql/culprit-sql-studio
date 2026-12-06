@@ -1,5 +1,5 @@
 //! One closed Pool WaitCounters profile, sharing StateSource, membership, clocks and one SET reservation.
-pub(in crate::telemetry) use super::wait_counters::bounded_budget;
+pub use super::wait_counters::bounded_budget;
 use super::*;
 use culprit_mssql_knowledge::dataset::MssqlDataset;
 pub(super) fn selected(request: &CollectionRequest) -> bool {

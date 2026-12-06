@@ -12,7 +12,7 @@ use culprit_read::{NativePagedCapture, ReadBatch, SnapshotRecheck, SnapshotScope
 use std::{convert::Infallible, sync::Arc};
 
 const CATALOG_READER_QUERIES: u32 = 12;
-pub(in crate::telemetry) fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
+pub fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
     CollectionBudget {
         max_queries: requested.max_queries.min(CATALOG_READER_QUERIES + ReadSession::SESSION_SETUP_QUERIES),
         ..requested.clone()

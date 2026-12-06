@@ -786,12 +786,12 @@ fn standard_builtin_mssql_enrollment_needs_no_operator_receipt_and_never_constru
             panic!("metadata-only enrollment cannot open a provider")
         }),
         ProviderConstructionPolicy::DeferredNativeWork,
-        culprit_mssql_provider::telemetry_recipes(),
+        crate::registry::registration(culprit_core::engine_ids::MSSQL).unwrap().telemetry_recipes().to_vec(),
     )
     .unwrap()
     .with_builtin_safety(
         culprit_mssql_provider::component_version(),
-        Arc::new(culprit_mssql_provider::verify_builtin_safety),
+        Arc::new(crate::registry::mssql::builtin_safety::verify),
     )
     .unwrap()
     .with_profile_source(

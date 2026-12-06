@@ -7,8 +7,11 @@ use crate::{
 };
 #[cfg(test)]
 use culprit_core::read_adapter::{BoundFrozenReader, FrozenSource};
-use culprit_core::{Result, telemetry::*};
+#[cfg(test)]
+use culprit_core::telemetry::*;
+use culprit_model::Result;
 use culprit_mssql_knowledge::activity::blocking::{BlockingLookup, BlockingRead};
+use culprit_protocol::{CollectionBudget, NativeReadContext, SourceShutdown};
 use culprit_read::NativeFrozenCapture;
 use std::sync::Arc;
 
@@ -19,7 +22,7 @@ type BlockingSource = FrozenSource<BoundFrozenReader<BlockingRead, SourceReadMet
 // SQL enrichment + one exact original participant check. Only a selected schema-lock victim adds two
 // bounded native endpoint snapshots on this same held reader; ordinary blocking still uses at most ten.
 const MAX_BLOCKING_QUERIES: u32 = 12;
-pub(super) fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
+pub fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
     let mut budget = super::activity::bounded_budget(requested);
     budget.max_queries = requested.max_queries.min(MAX_BLOCKING_QUERIES);
     budget
@@ -46,22 +49,6 @@ pub(crate) fn open(
         None => ActivityReader::open_collection(pool, options, host, port)?,
     };
     Ok(Box::new(BlockingReader { reader, lookup, original: None, profile }))
-}
-pub(super) fn profile_source(
-    pool: Arc<Pool>,
-    request: &CollectionRequest,
-    host: String,
-    port: u16,
-    admission: &SourceProfileAdmission,
-) -> Result<Box<dyn TelemetrySource>> {
-    let lookup = culprit_core::facts::mssql::blocking_request(request)?;
-    let profile = culprit_core::facts::mssql::activity_read_approval(request, admission, crate::verify_builtin_safety)?;
-    let reader = open(pool, lookup, &request.budget, host, port, Some(profile))?;
-    Ok(Box::new(culprit_core::facts::mssql::bind_blocking_capture(
-        reader,
-        request,
-        culprit_core::facts::mssql::bind_reader_work,
-    )?))
 }
 #[cfg(test)]
 fn from_reader<R: NativeRead + 'static>(

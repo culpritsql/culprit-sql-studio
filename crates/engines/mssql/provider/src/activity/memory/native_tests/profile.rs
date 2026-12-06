@@ -5,7 +5,7 @@ use crate::{
     read::{boolean, integer, invalid_data, optional_counter, text},
     value::Rec,
 };
-use culprit_core::Result;
+use culprit_model::Result;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) struct PoolMemory {

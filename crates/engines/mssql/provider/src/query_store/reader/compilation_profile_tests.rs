@@ -15,7 +15,7 @@ async fn readable_but_unsupported_native_profiles_never_dispatch_compilation_sel
         let acquired = reader.queries();
         for ids in [vec!["3".into()], vec![]] {
             let error = reader.compilations(&ids).await.err().expect("unsupported compilation profile");
-            assert_eq!(error.code, culprit_core::ErrorCode::Unsupported);
+            assert_eq!(error.code, culprit_model::ErrorCode::Unsupported);
             assert_eq!(reader.queries(), acquired, "no selected compilation SQL or replacement discovery");
         }
         assert!(
@@ -32,7 +32,7 @@ async fn readable_but_unsupported_native_profiles_never_dispatch_compilation_sel
 async fn absent_native_layout_cannot_assume_sql_server_or_dispatch_discovery() {
     let mut reader = Reader::new(FakeRead::new(vec![]));
     for ids in [vec![], vec!["3".into()]] {
-        assert_eq!(reader.compilations(&ids).await.err().unwrap().code, culprit_core::ErrorCode::Unsupported);
+        assert_eq!(reader.compilations(&ids).await.err().unwrap().code, culprit_model::ErrorCode::Unsupported);
     }
     assert_eq!(reader.queries(), 0);
 }
@@ -72,7 +72,7 @@ async fn compilation_reads_do_not_require_or_invent_a_runtime_replica_population
         assert!(reader.selected_population().unwrap().is_none());
 
         let error = reader.population().await.expect_err("runtime still needs its actual native replica catalog");
-        assert_eq!(error.detail, Some(culprit_core::ErrorDetail::CollectionStopped(CollectionStop::SourceChanged)));
+        assert_eq!(error.detail, Some(culprit_model::ErrorDetail::CollectionStopped(CollectionStop::SourceChanged)));
         assert_eq!(reader.io.calls[2].sql, crate::query_store::catalog_sql::REPLICAS);
         assert_eq!(reader.queries(), 3);
         assert!(reader.population_catalog().is_none(), "an empty native catalog never becomes unpartitioned");

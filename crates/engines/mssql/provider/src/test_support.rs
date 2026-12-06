@@ -205,3 +205,10 @@ pub(crate) fn captured_read_metrics(
 ) -> Option<culprit_core::telemetry::ReadWorkMetrics> {
     work.map(culprit_core::facts::mssql::bind_reader_work)
 }
+
+pub fn shutdown_state(shutdown: culprit_protocol::SourceShutdown) -> &'static str {
+    match shutdown {
+        culprit_protocol::SourceShutdown::Quiescent => "quiescent",
+        culprit_protocol::SourceShutdown::Unconfirmed => "unconfirmed",
+    }
+}

@@ -655,4 +655,4 @@ fn retain_maximum(retained: &mut Option<u64>, observed: Option<u64>) {
 #[cfg(test)]
 mod tests;
 
-pub(crate) use crate::test_support::cost_receipts::shutdown_state;
+pub(crate) use crate::test_support::shutdown_state;

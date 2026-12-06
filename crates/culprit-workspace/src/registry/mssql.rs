@@ -1,6 +1,12 @@
 //! Bind the SQL Server driver's settled results at native provider registration.
+pub(crate) mod builtin_safety;
 mod cache;
 mod catalog;
+mod logical;
+#[cfg(test)]
+mod profile_tests;
+#[cfg(test)]
+mod recipe_contract_tests;
 pub(crate) mod recipes;
 use culprit_core::facts::mssql::bind_reader_work as bind_source_metrics;
 use culprit_core::{
@@ -32,7 +38,7 @@ fn builtin_guard(
         .map(|admission| {
             let policy =
                 admission.builtin_policy().ok_or_else(|| culprit_protocol::CollectionStop::SourceChanged.error())?;
-            if !culprit_mssql_provider::verify_builtin_safety(policy)? {
+            if !builtin_safety::verify(policy)? {
                 return Err(culprit_protocol::CollectionStop::SourceChanged.error());
             }
             SourceProfileGuard::new(request, admission)
@@ -343,13 +349,7 @@ fn activity_approval(
     admission: Option<&SourceProfileAdmission>,
 ) -> Result<Option<culprit_mssql_provider::ActivityApproval>> {
     admission
-        .map(|admission| {
-            culprit_core::facts::mssql::activity_read_approval(
-                request,
-                admission,
-                culprit_mssql_provider::verify_builtin_safety,
-            )
-        })
+        .map(|admission| culprit_core::facts::mssql::activity_read_approval(request, admission, builtin_safety::verify))
         .transpose()
 }
 
@@ -501,18 +501,14 @@ impl TelemetryProvider for MssqlBinding {
         request: &culprit_core::telemetry::ResourceDiscoveryRequest,
     ) -> Result<Vec<culprit_core::telemetry::CollectionResource>> {
         let resource = self.0.discover_resource(request.kind, &request.budget).await?;
-        culprit_core::facts::mssql::bind_resource_discovery(
-            request,
-            resource,
-            culprit_mssql_provider::shared_resource_collections,
-        )
+        culprit_core::facts::mssql::bind_resource_discovery(request, resource, recipes::collections_for)
     }
     fn telemetry_source(
         &self,
         request: &culprit_core::telemetry::CollectionRequest,
     ) -> Result<Box<dyn culprit_core::telemetry::TelemetrySource>> {
-        use culprit_mssql_provider::{MssqlCollectionPlan, MssqlFrozenKind};
-        match culprit_mssql_provider::plan_collection(request)? {
+        use recipes::{MssqlCollectionPlan, MssqlFrozenKind};
+        match recipes::plan_collection(request)? {
             MssqlCollectionPlan::Deadlocks(selection) => self.deadlock_source(request, selection, None),
             MssqlCollectionPlan::ManagedInstance(selection) => {
                 let reader = self.0.open_managed_instance(selection)?;
@@ -534,6 +530,7 @@ impl TelemetryProvider for MssqlBinding {
                 let reader = self.0.open_query_history(selection)?;
                 Ok(Box::new(culprit_core::facts::mssql::QueryStoreSource::new(reader, bind_source_metrics)))
             }
+            MssqlCollectionPlan::Logical(read, request) => self.logical_source(read, &request, None),
             MssqlCollectionPlan::Cache(read, request) => self.cache_source(read, &request, None),
             MssqlCollectionPlan::Catalog(read, request) => self.catalog_source(read, &request),
             MssqlCollectionPlan::Frozen(MssqlFrozenKind::Settings, request) => self.settings_source(&request, None),
@@ -657,7 +654,7 @@ impl TelemetryProvider for MssqlBinding {
             MssqlCollectionPlan::Frozen(MssqlFrozenKind::RequestMemory, request) => {
                 self.request_memory_source(&request, None)
             }
-            MssqlCollectionPlan::Registered(read) => self.0.open_registered_collection(read),
+            MssqlCollectionPlan::State(request) => self.0.open_state(&request),
         }
     }
     fn telemetry_source_for_safety(
@@ -667,6 +664,20 @@ impl TelemetryProvider for MssqlBinding {
     ) -> Result<Box<dyn culprit_core::telemetry::TelemetrySource>> {
         profile.builtin_policy().ok_or_else(|| culprit_protocol::CollectionStop::SourceChanged.error())?;
         match profile.selector() {
+            RecipeSelector::Collection(TelemetryCollection::Snapshot(
+                culprit_core::telemetry::SnapshotDataset::Mssql(
+                    culprit_core::telemetry::MssqlDataset::QueryCompilation,
+                ),
+            )) => self.logical_source(culprit_mssql_provider::LogicalRead::QueryCompilation, request, Some(profile)),
+            RecipeSelector::Collection(TelemetryCollection::Snapshot(
+                culprit_core::telemetry::SnapshotDataset::Mssql(
+                    culprit_core::telemetry::MssqlDataset::HyperscaleLogComponents,
+                ),
+            )) => self.logical_source(
+                culprit_mssql_provider::LogicalRead::HyperscaleLogComponents,
+                request,
+                Some(profile),
+            ),
             RecipeSelector::Collection(TelemetryCollection::Snapshot(
                 culprit_core::telemetry::SnapshotDataset::Settings,
             )) => self.settings_source(request, Some(profile)),
@@ -678,7 +689,7 @@ impl TelemetryProvider for MssqlBinding {
             )) => self.cache_source(culprit_mssql_provider::CacheRead::RetainedPlans, request, Some(profile)),
             RecipeSelector::Collection(TelemetryCollection::Activity) => self.census_source(request, Some(profile)),
             RecipeSelector::Collection(TelemetryCollection::DeadlockHistory) => {
-                self.deadlock_source(request, culprit_mssql_provider::deadlock_selection(request, true)?, Some(profile))
+                self.deadlock_source(request, recipes::deadlock_selection(request, true)?, Some(profile))
             }
             RecipeSelector::Focused(FocusedRecipeKind::Blocking) => self.blocking_source(request, Some(profile)),
             RecipeSelector::Collection(TelemetryCollection::Snapshot(
@@ -728,7 +739,23 @@ impl TelemetryProvider for MssqlBinding {
             RecipeSelector::Focused(FocusedRecipeKind::Mssql(
                 culprit_core::telemetry::MssqlFocusedRecipeKind::CacheEntryMemory,
             )) => self.cache_entry_source(request, Some(profile)),
-            _ => self.0.telemetry_source_for_safety(request, profile),
+            _ => {
+                let policy =
+                    profile.builtin_policy().ok_or_else(|| culprit_protocol::CollectionStop::SourceChanged.error())?;
+                if !builtin_safety::verify(policy)? {
+                    return Err(culprit_protocol::CollectionStop::SourceChanged.error());
+                }
+                match profile.selector() {
+                    RecipeSelector::Collection(TelemetryCollection::Snapshot(
+                        culprit_core::telemetry::SnapshotDataset::Operational
+                        | culprit_core::telemetry::SnapshotDataset::Mssql(
+                            culprit_core::telemetry::MssqlDataset::MemoryFailures
+                            | culprit_core::telemetry::MssqlDataset::WaitCounters,
+                        ),
+                    )) => recipes::profile_source(self, request, profile),
+                    _ => Err(culprit_protocol::CollectionStop::InvalidPage.error()),
+                }
+            }
         }
     }
     fn telemetry_source_for_profile(

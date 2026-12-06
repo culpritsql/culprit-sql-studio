@@ -250,10 +250,10 @@ async fn malformed_shape_types_clock_or_incoherent_native_counts_fail_closed() {
 #[tokio::test]
 async fn denied_missing_and_all_lifecycle_stops_remain_fail_closed_without_followup_or_close() {
     let denied =
-        culprit_core::Error::new(culprit_core::ErrorCode::PermissionDenied, "controlled native visibility denial");
+        culprit_model::Error::new(culprit_model::ErrorCode::PermissionDenied, "controlled native visibility denial");
     let mut reader = FakeRead::new(vec![Err(ReadError::Source(denied))]);
     assert!(
-        matches!(admit_instance_resources(&mut reader).await,Err(ReadError::Source(error)) if error.code==culprit_core::ErrorCode::PermissionDenied)
+        matches!(admit_instance_resources(&mut reader).await,Err(ReadError::Source(error)) if error.code==culprit_model::ErrorCode::PermissionDenied)
     );
     assert_eq!(reader.calls.len(), 1);
     for stop in [

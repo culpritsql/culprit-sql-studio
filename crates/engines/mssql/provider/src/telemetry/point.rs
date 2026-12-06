@@ -388,3 +388,14 @@ fn counter_sets(source: &str, counters: Vec<NativeCounterSet>) -> Result<Vec<Tel
         .map(|counters| culprit_core::Observation::from_counters(source, counters).map(TelemetryRecord::Operational))
         .collect()
 }
+
+#[cfg(test)]
+mod coverage_tests {
+    use super::*;
+    #[test]
+    fn suspect_page_history_is_one_local_family() {
+        let dataset = SnapshotDataset::Mssql(MssqlDataset::SuspectPages);
+        assert!(matches!(families(dataset).unwrap().as_slice(), [Family::SuspectPages]));
+        assert!(shared_families(dataset).is_err());
+    }
+}

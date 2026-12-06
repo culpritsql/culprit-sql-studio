@@ -20,20 +20,6 @@ fn the_selected_schema_lock_envelope_pays_twelve_total_and_preserves_every_tight
         ..Default::default()
     };
     assert_eq!(bounded_budget(&strict), strict);
-    let recipes = crate::telemetry::recipes();
-    let recipe = recipes.iter().find(|recipe| recipe.id == "mssql.blocking").unwrap();
-    assert_eq!(recipe.selector, RecipeSelector::Focused(FocusedRecipeKind::Blocking));
-    assert_eq!(
-        recipe.version, 3,
-        "Root-owned revision: two selected native endpoint reads invalidate revision2 receipts"
-    );
-    assert_eq!(recipe.purpose, RecipePurpose::Investigation);
-    assert_eq!(recipe.budget, bounded_budget(&CollectionBudget::upper_limits()));
-    assert!(
-        matches!(recipe.admission, RecipeAdmission::BuiltinSafety(_)),
-        "source-validated built-in safety is distinct from measured-cost authority"
-    );
-    assert!(recipes.iter().all(|recipe| !matches!(recipe.admission, RecipeAdmission::Measured(_))));
 }
 
 #[tokio::test]

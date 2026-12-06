@@ -6,7 +6,8 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::Val,
 };
-use culprit_core::telemetry::{LocalResourceReadScope, NativeSourceReadScope};
+use culprit_protocol::LocalResourceReadScope;
+use culprit_protocol::NativeSourceReadScope;
 use culprit_protocol::SourceShutdown;
 
 fn azure_platform() -> Rec {

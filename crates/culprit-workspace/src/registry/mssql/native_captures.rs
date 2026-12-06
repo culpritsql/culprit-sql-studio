@@ -6,8 +6,7 @@ use culprit_collector_host::{
     outbox::{CompletedCaptureBudget, CompletedCaptureLookup, CompletedSnapshot},
 };
 use culprit_core::{Result, TelemetryProvider, telemetry::*};
-use culprit_mssql_provider::MssqlProvider;
-use culprit_mssql_provider::native_test_support::shutdown_state;
+use culprit_mssql_provider::{MssqlProvider, native_test_support::shutdown_state};
 use culprit_read::cancellation::CollectionCancellation;
 use std::sync::Arc;
 
@@ -63,7 +62,10 @@ impl OwnedCaptures {
         cancellation: &CollectionCancellation,
     ) -> Result<Captured> {
         Box::pin(async {
-            let recipe = culprit_mssql_provider::telemetry_recipes()
+            let recipe = crate::registry::registration(culprit_core::engine_ids::MSSQL)
+                .unwrap()
+                .telemetry_recipes()
+                .to_vec()
                 .into_iter()
                 .find(|recipe| recipe.accepts(&provisional))
                 .ok_or_else(|| culprit_core::Error::invalid("native fixture recipe not declared"))?;

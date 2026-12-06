@@ -69,7 +69,7 @@ async fn owned_selected_table_memory_is_real_factory_data_and_old_object_identit
         assert_eq!(captured.manifest.status, CollectionStatus::Complete);
         assert_eq!(captured.manifest.request.budget.max_queries, 12);
         assert_eq!(
-            culprit_mssql_provider::telemetry_recipes()
+            crate::registry::mssql::recipes::declarations()
                 .into_iter()
                 .find(|recipe| recipe.id == "mssql.table-memory")
                 .unwrap()

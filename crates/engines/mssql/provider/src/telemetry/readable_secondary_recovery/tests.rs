@@ -68,12 +68,6 @@ async fn strict_caller_fourteen_cannot_skip_final_native_authority_and_the_recip
     assert_eq!(source.query_count(), 13);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
     assert_eq!(trace.closes.load(Ordering::SeqCst), 1);
-    let recipe = crate::telemetry::recipes()
-        .into_iter()
-        .find(|recipe| recipe.id == "mssql.readable-secondary-recovery")
-        .unwrap();
-    assert!(matches!(recipe.admission, RecipeAdmission::BuiltinSafety(_)));
-    assert_eq!(recipe.budget.max_queries, 15);
 }
 #[tokio::test]
 async fn unknown_role_member_or_foreign_execution_scope_is_refused_before_reader_work() {

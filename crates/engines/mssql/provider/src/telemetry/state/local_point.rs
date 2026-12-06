@@ -5,7 +5,7 @@ use culprit_mssql_knowledge::dataset::MssqlDataset;
 // Profile1 + original/final local authority3+3 + clocks2 + admission1 + point batch1 + owned setup1.
 const MAX_QUERIES: u32 = 12;
 const PAGE_BYTES: u32 = 64 * 1024;
-pub(in crate::telemetry) fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
+pub fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
     CollectionBudget {
         max_queries: requested.max_queries.min(MAX_QUERIES),
         max_snapshot_rows: requested.max_snapshot_rows.min(1),

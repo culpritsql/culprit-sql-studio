@@ -1,7 +1,7 @@
 use super::*;
 use crate::value::Rec;
 use crate::{resources::test_support::replace, value::Val};
-use culprit_core::telemetry::CollectionStop;
+use culprit_protocol::CollectionStop;
 use culprit_protocol::wait_semantics::WaitCaptureState;
 
 pub(crate) fn row() -> Rec {
@@ -69,7 +69,7 @@ fn compiler_native_context_uses_original_and_final_window_clocks_without_compute
     assert_eq!(context.observed_from, "2020-01-01T07:00:00Z");
     assert_eq!(context.observed_until, "2020-01-01T07:00:01.000000001Z");
     assert_eq!(context.target.database().unwrap().incarnation.as_deref(), Some("logical-database-guid"));
-    assert_eq!(context.partition, culprit_core::telemetry::SourcePartition::Target);
+    assert_eq!(context.partition, culprit_protocol::SourcePartition::Target);
     assert!(!context.has_qualified_local_owner(), "query-global counts never become current compiler ownership");
     window.invalidate_endpoint();
     assert!(window.compilation_context("native-reader-alias", 1433).is_none());

@@ -3,13 +3,6 @@ use std::path::{Path, PathBuf};
 
 const MAX_RECEIPT_BYTES: usize = 4 * 1024 * 1024;
 
-pub fn shutdown_state(shutdown: culprit_protocol::SourceShutdown) -> &'static str {
-    match shutdown {
-        culprit_protocol::SourceShutdown::Quiescent => "quiescent",
-        culprit_protocol::SourceShutdown::Unconfirmed => "unconfirmed",
-    }
-}
-
 pub fn receipt_directory() -> PathBuf {
     let path =
         PathBuf::from(std::env::var("CULPRIT_NATIVE_COST_RECEIPT_DIR").expect("explicit private receipt directory"));

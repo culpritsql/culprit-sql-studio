@@ -15,7 +15,7 @@ use culprit_protocol::{CollectionBudget, SourceShutdown};
 use culprit_read::{NativeFrozenCapture, NativeProfileGuard};
 use std::sync::Arc;
 
-pub(super) fn bounded_budget(caller: &CollectionBudget) -> CollectionBudget {
+pub fn bounded_budget(caller: &CollectionBudget) -> CollectionBudget {
     // Boxed/MI: initial3 +request2 +tasks2 +layout1 +cache2 +profiles1 +bindings1 +final3 =15 reader calls.
     // Azure: initial2 +the same selected9 +final1 =12. SET is separately reserved exactly once.
     caller.intersection(&CollectionBudget {

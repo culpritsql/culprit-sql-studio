@@ -4,7 +4,7 @@ use super::super::{
     workload::WRITERS_PER_PATTERN,
 };
 use crate::value::Rec;
-use culprit_core::Result;
+use culprit_model::Result;
 use std::{collections::BTreeMap, time::Instant};
 
 const ACTORS: usize = WRITERS_PER_PATTERN * 2;

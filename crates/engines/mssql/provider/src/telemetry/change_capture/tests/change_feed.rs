@@ -117,7 +117,7 @@ async fn source_caller_total_reserves_setup_and_cannot_fund_the_final_native_gua
     assert_eq!(budget.max_queries, 11);
     let trace = Arc::new(Trace::default());
     let native = FakeRead::new(native_replies()).with_query_limit(budget.max_queries);
-    let mut source = ChangeCaptureSource::with_io(
+    let mut source = bound_source(
         Reader { native, trace: trace.clone(), generation: Some(1) },
         &request,
         "fixture.invalid".into(),

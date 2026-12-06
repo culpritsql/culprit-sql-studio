@@ -11,7 +11,7 @@ const MAX_TOTAL_BYTES: u32 = 1024 * 1024;
 const STATEMENT_TIMEOUT_MS: u32 = 1000;
 const TOTAL_TIMEOUT_MS: u32 = 15_000;
 
-pub(in crate::telemetry) fn bounded_budget(caller: &CollectionBudget) -> CollectionBudget {
+pub fn bounded_budget(caller: &CollectionBudget) -> CollectionBudget {
     CollectionBudget {
         max_queries: caller.max_queries.min(MAX_TOTAL_QUERIES),
         max_snapshot_rows: caller.max_snapshot_rows.min(MAX_CURRENT_ROWS),

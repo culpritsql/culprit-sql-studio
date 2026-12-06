@@ -1,11 +1,9 @@
 use super::*;
-use crate::telemetry::hyperscale_log_components::{
-    HyperscaleLogComponents,
-    tests::{layout_row, native_row},
-};
+use crate::LogicalRead::HyperscaleLogComponents;
+use crate::telemetry::hyperscale_log_components::tests::{layout_row, native_row};
 use culprit_core::telemetry::MssqlQuestion;
-fn source(final_layout: Rec) -> StreamedSnapshot<HyperscaleLogComponents, StreamingRead> {
-    catalog_source_with_native(
+fn source(final_layout: Rec) -> BoundLogical<StreamingRead> {
+    logical_snapshot_with_native(
         HyperscaleLogComponents,
         native_row(),
         true,
@@ -14,7 +12,7 @@ fn source(final_layout: Rec) -> StreamedSnapshot<HyperscaleLogComponents, Stream
         CatalogReplies { layout: vec![Ok(vec![layout_row()])], final_proof: vec![Ok(vec![final_layout])] },
     )
 }
-async fn drain(source: &mut StreamedSnapshot<HyperscaleLogComponents, StreamingRead>) -> Vec<TelemetryRecord> {
+async fn drain(source: &mut BoundLogical<StreamingRead>) -> Vec<TelemetryRecord> {
     let mut rows = Vec::new();
     let mut cursor = None;
     loop {
@@ -66,7 +64,7 @@ async fn one_native_stream_preserves_exact_components_and_full_eight_query_roste
         )
         .is_ok()
     );
-    let calls = &source.inner.reader().io.native.calls;
+    let calls = &source.reader().native().io.native.calls;
     assert_eq!(calls.iter().filter(|call| call.sql.contains("supported_columns")).count(), 2);
     assert_eq!(calls.iter().filter(|call| call.sql.contains("FROM sys.dm_hs_database_log_rate(")).count(), 1);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
@@ -178,8 +176,7 @@ async fn source_read_uses_the_same_native_stream_with_separate_logical_and_execu
     .with_query_limit(8);
     native.shutdown = SourceShutdown::Quiescent;
     let io = StreamingRead { native, batches: vec![batch(component, true)].into(), starts: 0, pause_batches: false };
-    let mut source =
-        StreamedSnapshot::with_io(io, &request, "fixture.invalid".into(), 1433, HyperscaleLogComponents).unwrap();
+    let mut source = logical_source(io, &request, "fixture.invalid".into(), 1433, HyperscaleLogComponents).unwrap();
     let initial = source.describe().await.unwrap();
     assert_eq!(source.query_count(), 4);
     assert_eq!(initial.partition, SourcePartition::Target);
@@ -208,7 +205,7 @@ async fn source_read_uses_the_same_native_stream_with_separate_logical_and_execu
         panic!("native component")
     };
     assert_eq!(point.database_id, "7");
-    let calls = &source.inner.reader().io.native.calls;
+    let calls = &source.reader().native().io.native.calls;
     let expected_queries = [
         "SERVERPROPERTY('ProductMajorVersion')",
         "AS selected_database_id",
