@@ -500,6 +500,7 @@ mod fixtures {
             purpose: BaselinePurpose::WorkloadTrend,
             scan: ScanReference::from(&mysql),
             measurement: None,
+            redaction_stamps: None,
         };
         assert_eq!(roster.admit_value(&sqlite), Ok(()));
 

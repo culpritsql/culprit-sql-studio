@@ -1,7 +1,10 @@
 //! Sharing validates the original typed roster before any masking or replacement key can make it look admissible.
 use crate::SnapshotDraft;
 fn redact_jobs(read: Box<TimescaleJobsSnapshot>) -> crate::Result<Box<TimescaleJobsSnapshot>> {
-    crate::redact::postgres::jobs::redact_timescale(read, false)
+    let stamps = crate::redact::visit::test_stamps::stamps_for(|record| {
+        crate::redact::postgres::jobs::visit_timescale_jobs(&read, record);
+    });
+    crate::redact::postgres::jobs::redact_timescale(read, false, &stamps.lookup())
 }
 use crate::{DatabaseIdentity, ErrorDetail, MeasurementScope, SourceOutcome, SourceState, telemetry::*};
 

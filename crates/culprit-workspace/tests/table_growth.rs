@@ -67,9 +67,16 @@ impl Provider for Replay {
 #[tokio::test]
 async fn each_scan_keeps_the_sizes_a_scan_a_day_before_read() {
     let home = std::env::temp_dir().join(format!("culprit-table-growth-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&home);
     let size = Arc::new(AtomicU64::new(2_331));
     let replay = size.clone();
-    let ws = Workspace::open_in(&home, std::sync::Arc::new(culprit_portable_roster::builtin_roster())).with_provider(
+    let ws = Workspace::create_in(
+        &home,
+        std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
+        std::sync::Arc::new(culprit_workspace::secrets::Memory::default()),
+    )
+    .unwrap()
+    .with_provider(
         culprit_core::engine_ids::MSSQL,
         culprit_workspace::ProviderRegistration::new(
             Arc::new(move |_, _context| Ok(Box::new(Replay(replay.clone())) as Box<dyn Provider>)),

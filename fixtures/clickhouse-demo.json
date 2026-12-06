@@ -1,5 +1,8 @@
 {
-  "format": 70,
+  "format": 71,
+  "redaction_stamps": {
+    "already_shared": true
+  },
   "id": "20261127T232812.841310Z",
   "connection": "test",
   "environment": "development",

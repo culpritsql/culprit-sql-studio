@@ -151,7 +151,14 @@ fn workspace_for(
     engine: EngineId,
 ) -> Workspace {
     let state = state.clone();
-    Workspace::open_in(path, std::sync::Arc::new(culprit_portable_roster::builtin_roster())).with_provider(
+    let dir = path.join("workspace");
+    Workspace::create_in(
+        &dir,
+        std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
+        Arc::new(crate::secrets::Memory::default()),
+    )
+    .unwrap()
+    .with_provider(
         engine.clone(),
         ProviderRegistration::new(
             Arc::new(move |spec, context| {

@@ -209,8 +209,12 @@ async fn live_registered_provider_accounts_for_each_opt_in_from_collector_outcom
     let spec = connection();
     let engine = spec.engine.clone().unwrap();
     let root = tempfile::tempdir().unwrap();
-    let workspace = Workspace::open_in(root.path(), std::sync::Arc::new(culprit_portable_roster::builtin_roster()))
-        .with_secrets(std::sync::Arc::new(culprit_workspace::secrets::Memory::default()));
+    let workspace = Workspace::create_in(
+        root.path().join("workspace"),
+        std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
+        std::sync::Arc::new(culprit_workspace::secrets::Memory::default()),
+    )
+    .unwrap();
     let query = spec.options.iter().map(|(key, value)| format!("{key}={value}")).collect::<Vec<_>>().join("&");
     workspace
         .add_connection(NewConnection {
@@ -235,7 +239,12 @@ async fn sqlite_scans_account_for_each_opt_in_from_collector_outcomes() {
     let db = rusqlite::Connection::open(&path).unwrap();
     db.execute_batch("CREATE TABLE orders (id INTEGER PRIMARY KEY)").unwrap();
     drop(db);
-    let workspace = Workspace::open_in(root.path(), std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
+    let workspace = Workspace::create_in(
+        root.path().join("workspace"),
+        std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
+        std::sync::Arc::new(culprit_workspace::secrets::Memory::default()),
+    )
+    .unwrap();
     workspace
         .add_connection(NewConnection {
             name: "opt-ins".into(),
@@ -264,9 +273,15 @@ async fn sqlite_scan_and_replay_preserve_the_saved_report() {
     let roster = std::sync::Arc::new(culprit_portable_roster::builtin_roster());
     let live_witness = std::sync::Arc::new(AnalysisWitness { roster: roster.clone(), calls: Default::default() });
     let posture = std::sync::Arc::new(PostureWitness::default());
-    let workspace = Workspace::open_in(root.path(), roster.clone())
-        .with_check(live_witness.clone())
-        .with_posture_provider(posture.clone());
+    let ws_dir = root.path().join("workspace");
+    let workspace = Workspace::create_in(
+        &ws_dir,
+        roster.clone(),
+        std::sync::Arc::new(culprit_workspace::secrets::Memory::default()),
+    )
+    .unwrap()
+    .with_check(live_witness.clone())
+    .with_posture_provider(posture.clone());
     workspace
         .add_connection(NewConnection {
             name: "opt-ins".into(),
@@ -301,7 +316,7 @@ async fn sqlite_scan_and_replay_preserve_the_saved_report() {
     let bytes = std::fs::read(&file).unwrap();
     let stored = culprit_workspace::reports::load(&file).unwrap();
     assert_eq!(stored.snapshot.id, report.snapshot.id);
-    let replay = Workspace::open_in(root.path(), roster);
+    let replay = Workspace::open_in(&ws_dir, roster);
     let analyzed = replay.analyze_file(&file).unwrap();
     let selected = replay.report_at("opt-ins", &report.snapshot.id).unwrap();
     assert_eq!(analyzed.snapshot.id, report.snapshot.id);
@@ -311,7 +326,13 @@ async fn sqlite_scan_and_replay_preserve_the_saved_report() {
     let allowed = std::sync::Arc::new(culprit_portable_roster::builtin_subset(&[engine_ids::SQLITE]).unwrap());
     let witness = std::sync::Arc::new(AnalysisWitness { roster: allowed.clone(), calls: Default::default() });
     let sqlite_root = tempfile::tempdir().unwrap();
-    let sqlite_workspace = Workspace::open_in(sqlite_root.path(), allowed.clone()).with_check(witness.clone());
+    let sqlite_workspace = Workspace::create_in(
+        sqlite_root.path().join("workspace"),
+        allowed.clone(),
+        std::sync::Arc::new(culprit_workspace::secrets::Memory::default()),
+    )
+    .unwrap()
+    .with_check(witness.clone());
     sqlite_workspace
         .add_connection(NewConnection {
             name: "opt-ins".into(),
@@ -342,7 +363,7 @@ async fn sqlite_scan_and_replay_preserve_the_saved_report() {
         vec![],
     )
     .unwrap();
-    let scoped_replay = Workspace::open_in(root.path(), allowed)
+    let scoped_replay = Workspace::open_in(&ws_dir, allowed)
         .with_provider(engine_ids::SQLITE, never_open.clone())
         .with_check(witness.clone());
     assert_eq!(scoped_replay.analyze_file(&file).unwrap().snapshot.id, report.snapshot.id);
@@ -350,7 +371,7 @@ async fn sqlite_scan_and_replay_preserve_the_saved_report() {
     assert_eq!(witness.calls.load(std::sync::atomic::Ordering::Relaxed), 3);
 
     let excluded = std::sync::Arc::new(culprit_portable_roster::builtin_subset(&[engine_ids::POSTGRES]).unwrap());
-    let excluded_replay = Workspace::open_in(root.path(), excluded)
+    let excluded_replay = Workspace::open_in(&ws_dir, excluded)
         .with_provider(engine_ids::SQLITE, never_open)
         .with_posture_provider(posture.clone());
     let unknown = excluded_replay.roster().require(&engine_ids::SQLITE).unwrap_err();
@@ -567,10 +588,12 @@ async fn telemetry_roundtrip(spec: ConnectionSpec, activity: bool) {
         _ => format!("{}://reader@fixture.invalid/sample", serde_json::to_value(&engine).unwrap().as_str().unwrap()),
     };
     let root = tempfile::TempDir::with_prefix("culprit-native-pipeline-").unwrap();
-    let workspace = Workspace::open_in(
+    let workspace = Workspace::create_in(
         root.path().join("workspace"),
         std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
+        std::sync::Arc::new(culprit_workspace::secrets::Memory::default()),
     )
+    .unwrap()
     .with_provider(
         engine.clone(),
         culprit_workspace::ProviderRegistration::new(

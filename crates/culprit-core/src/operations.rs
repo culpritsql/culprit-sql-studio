@@ -49,6 +49,9 @@ pub struct SpaceUsage {
     pub origin: Option<crate::telemetry::StoragePointRef>,
     pub parts: Vec<SpacePart>,
     pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(skip)]
+    pub name_token: Option<culprit_model::RedactionToken>,
     pub kind: FileKind,
     pub scope: FileScope,
     pub total_bytes: f64,
@@ -63,6 +66,9 @@ pub struct SpaceUsage {
 #[derive(crate::EngineOwners)]
 pub struct SpacePart {
     pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(skip)]
+    pub name_token: Option<culprit_model::RedactionToken>,
     pub bytes: f64,
 }
 

@@ -146,7 +146,10 @@ pub use presentation::*;
 pub use products::*;
 pub use profile::*;
 pub use provenance::ComponentVersion;
-pub use redaction_token::{RedactionToken, SensitiveValue};
+pub use redaction_token::{
+    REDACTED_PLACEHOLDER, RedactionStamps, RedactionToken, SensitiveKind, SensitiveValue, StampLookup,
+    shareable_stamped_name, shared_sensitive_label,
+};
 pub use roster::{EngineRefusal, ResolveResult, Roster, RosterBuildError, ValueAdmissionError};
 pub use secret::Secret;
 pub use server::{ResolvedServer, ServerInfo, version_at_least};

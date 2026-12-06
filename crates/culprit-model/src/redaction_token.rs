@@ -1,5 +1,6 @@
 //! The saved operands for a sensitive display value. Authority to compare tokens comes from the caller.
 
+use std::collections::BTreeMap;
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
@@ -8,8 +9,144 @@ use ts_rs::TS;
 const TOKEN_PREFIX: &str = "redacted-";
 const SHA256_HEX_LENGTH: usize = 64;
 
+/// Non-identifying fallback rendered when a sensitive label was never stamped by workspace ingress.
+pub const REDACTED_PLACEHOLDER: &str = "[redacted]";
+
+/// Domain separation for workspace-keyed redaction tokens.
+/// Equal strings of different kinds produce distinct tokens under the same workspace key.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, TS, crate::EngineOwners)]
+#[serde(rename_all = "kebab-case")]
+#[engine_owners(api = crate)]
+pub enum SensitiveKind {
+    FilePath,
+    HostEndpoint,
+    SocketEndpoint,
+    Incarnation,
+    ConnectionName,
+    NativeIdentity,
+    NativeQualifierKey,
+    NativeQualifierValue,
+    Epoch,
+    Node,
+    ScanId,
+    ObservationId,
+    SourceName,
+    FilterFingerprint,
+    QueryId,
+    Replica,
+    AvailabilityGroup,
+    DatabaseName,
+    EndpointUrl,
+    LoginName,
+    SessionId,
+    SessionGeneration,
+    ReplicationSlot,
+    WaitType,
+    MetricName,
+    CounterKey,
+    CounterObject,
+    CounterName,
+    CounterInstance,
+    CounterType,
+    ResetGeneration,
+    PropertyKey,
+    PropertyValue,
+    NativeState,
+    DiskName,
+    PartName,
+    PartitionId,
+    MutationId,
+}
+
+impl SensitiveKind {
+    pub const ALL: &'static [Self] = &[
+        Self::FilePath,
+        Self::HostEndpoint,
+        Self::SocketEndpoint,
+        Self::Incarnation,
+        Self::ConnectionName,
+        Self::NativeIdentity,
+        Self::NativeQualifierKey,
+        Self::NativeQualifierValue,
+        Self::Epoch,
+        Self::Node,
+        Self::ScanId,
+        Self::ObservationId,
+        Self::SourceName,
+        Self::FilterFingerprint,
+        Self::QueryId,
+        Self::Replica,
+        Self::AvailabilityGroup,
+        Self::DatabaseName,
+        Self::EndpointUrl,
+        Self::LoginName,
+        Self::SessionId,
+        Self::SessionGeneration,
+        Self::ReplicationSlot,
+        Self::WaitType,
+        Self::MetricName,
+        Self::CounterKey,
+        Self::CounterObject,
+        Self::CounterName,
+        Self::CounterInstance,
+        Self::CounterType,
+        Self::ResetGeneration,
+        Self::PropertyKey,
+        Self::PropertyValue,
+        Self::NativeState,
+        Self::DiskName,
+        Self::PartName,
+        Self::PartitionId,
+        Self::MutationId,
+    ];
+
+    /// Stable ASCII kebab-case domain tag mixed into the workspace HMAC input.
+    pub const fn domain_tag(self) -> &'static str {
+        match self {
+            Self::FilePath => "file-path",
+            Self::HostEndpoint => "host-endpoint",
+            Self::SocketEndpoint => "socket-endpoint",
+            Self::Incarnation => "incarnation",
+            Self::ConnectionName => "connection-name",
+            Self::NativeIdentity => "native-identity",
+            Self::NativeQualifierKey => "native-qualifier-key",
+            Self::NativeQualifierValue => "native-qualifier-value",
+            Self::Epoch => "epoch",
+            Self::Node => "node",
+            Self::ScanId => "scan-id",
+            Self::ObservationId => "observation-id",
+            Self::SourceName => "source-name",
+            Self::FilterFingerprint => "filter-fingerprint",
+            Self::QueryId => "query-id",
+            Self::Replica => "replica",
+            Self::AvailabilityGroup => "availability-group",
+            Self::DatabaseName => "database-name",
+            Self::EndpointUrl => "endpoint-url",
+            Self::LoginName => "login-name",
+            Self::SessionId => "session-id",
+            Self::SessionGeneration => "session-generation",
+            Self::ReplicationSlot => "replication-slot",
+            Self::WaitType => "wait-type",
+            Self::MetricName => "metric-name",
+            Self::CounterKey => "counter-key",
+            Self::CounterObject => "counter-object",
+            Self::CounterName => "counter-name",
+            Self::CounterInstance => "counter-instance",
+            Self::CounterType => "counter-type",
+            Self::ResetGeneration => "reset-generation",
+            Self::PropertyKey => "property-key",
+            Self::PropertyValue => "property-value",
+            Self::NativeState => "native-state",
+            Self::DiskName => "disk-name",
+            Self::PartName => "part-name",
+            Self::PartitionId => "partition-id",
+            Self::MutationId => "mutation-id",
+        }
+    }
+}
+
 /// A canonical token spelling. Parsing a token establishes its shape only.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, TS, crate::EngineOwners)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, TS, crate::EngineOwners)]
 #[serde(try_from = "String")]
 #[ts(type = "string")]
 #[engine_owners(api = crate)]
@@ -52,6 +189,135 @@ impl fmt::Display for RedactionToken {
     }
 }
 
+/// Render a sensitive label in a shared artifact. For a typed field, use
+/// [`SensitiveValue::redact_for_share`] to preserve the equality operand in the wire value.
+pub fn shared_sensitive_label(value: &SensitiveValue) -> &str {
+    value.token.as_ref().map(RedactionToken::as_str).unwrap_or(REDACTED_PLACEHOLDER)
+}
+
+/// Physical paths are not public identifiers. Logical catalog names stay recognizable; path-shaped values
+/// use their workspace-stamped token or collapse to [`REDACTED_PLACEHOLDER`].
+pub fn shareable_stamped_name(raw: &str, token: Option<&RedactionToken>) -> String {
+    if raw.contains(['/', '\\']) {
+        token.map_or_else(|| REDACTED_PLACEHOLDER.to_owned(), |token| token.as_str().to_owned())
+    } else {
+        raw.to_owned()
+    }
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+
+/// One pre-stamped `(kind, raw) -> token` pair attached to a private copy by workspace ingress.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, crate::EngineOwners)]
+#[serde(deny_unknown_fields)]
+#[engine_owners(api = crate)]
+pub struct RedactionStampEntry {
+    pub kind: SensitiveKind,
+    pub raw: String,
+    pub token: RedactionToken,
+}
+
+impl fmt::Debug for RedactionStampEntry {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        out.debug_struct("RedactionStampEntry")
+            .field("kind", &self.kind)
+            .field("token", &self.token)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Pre-stamped redaction tokens computed at workspace ingress.
+/// Carries no key and performs no hashing; sharing drops every entry and marks [`Self::already_shared`].
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize, crate::EngineOwners)]
+#[serde(deny_unknown_fields)]
+#[engine_owners(api = crate)]
+pub struct RedactionStamps {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    entries: Vec<RedactionStampEntry>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    already_shared: bool,
+}
+
+impl RedactionStamps {
+    pub fn from_entries(entries: BTreeMap<(SensitiveKind, String), RedactionToken>) -> Self {
+        let entries =
+            entries.into_iter().map(|((kind, raw), token)| RedactionStampEntry { kind, raw, token }).collect();
+        Self { entries, already_shared: false }
+    }
+
+    pub fn shared() -> Self {
+        Self { entries: Vec::new(), already_shared: true }
+    }
+
+    pub fn is_already_shared(&self) -> bool {
+        self.already_shared
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty() && !self.already_shared
+    }
+
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    pub fn lookup(&self) -> StampLookup<'_> {
+        let tokens =
+            self.entries.iter().map(|entry| ((entry.kind, entry.raw.as_str()), entry.token.as_str())).collect();
+        StampLookup { tokens, already_shared: self.already_shared }
+    }
+}
+
+impl fmt::Debug for RedactionStamps {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        out.debug_struct("RedactionStamps")
+            .field("count", &self.entries.len())
+            .field("already_shared", &self.already_shared)
+            .finish()
+    }
+}
+
+/// Read-only token resolver used by keyless redaction walks below the workspace boundary.
+#[derive(Default)]
+pub struct StampLookup<'a> {
+    tokens: BTreeMap<(SensitiveKind, &'a str), &'a str>,
+    already_shared: bool,
+}
+
+impl<'a> StampLookup<'a> {
+    pub fn unstamped() -> Self {
+        Self::default()
+    }
+
+    pub fn shared() -> Self {
+        Self { tokens: BTreeMap::new(), already_shared: true }
+    }
+
+    pub fn is_already_shared(&self) -> bool {
+        self.already_shared
+    }
+
+    /// Resolve a sensitive raw string to its workspace-stamped token.
+    /// Never hashes, never returns cleartext, and only preserves token-shaped text when this copy
+    /// already carries explicit shared provenance.
+    pub fn mask(&self, kind: SensitiveKind, raw: &str) -> String {
+        if let Some(token) = self.tokens.get(&(kind, raw)) {
+            (*token).to_owned()
+        } else if self.already_shared && RedactionToken::parse(raw).is_ok() {
+            raw.to_owned()
+        } else {
+            REDACTED_PLACEHOLDER.to_owned()
+        }
+    }
+
+    /// Physical paths are masked under [`SensitiveKind::FilePath`]; logical catalog names stay readable.
+    pub fn mask_if_path(&self, raw: &str) -> String {
+        if raw.contains(['/', '\\']) { self.mask(SensitiveKind::FilePath, raw) } else { raw.to_owned() }
+    }
+}
+
 /// A private label and its optional equality operand. Plain text alone establishes no matching identity.
 #[derive(Clone, Serialize, Deserialize, TS, crate::EngineOwners)]
 #[serde(deny_unknown_fields)]
@@ -84,7 +350,7 @@ impl SensitiveValue {
 
 impl fmt::Display for SensitiveValue {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
-        out.write_str(self.display_value().unwrap_or("[redacted]"))
+        out.write_str(self.display_value().unwrap_or(REDACTED_PLACEHOLDER))
     }
 }
 
@@ -101,6 +367,7 @@ impl fmt::Debug for SensitiveValue {
 mod tests {
     use super::*;
     use crate::{EngineId, OwnerVisitor};
+    use std::collections::BTreeSet;
 
     #[test]
     fn token_has_one_wire_spelling_and_makes_no_owner_claim() {
@@ -136,5 +403,42 @@ mod tests {
         assert!(!detached.matches_token_in_same_workspace(&detached));
         assert!(!detached.matches_token_in_same_workspace(&shared));
         assert!(!format!("{private:?}").contains("private label"));
+        assert_eq!(shared_sensitive_label(&raw), REDACTED_PLACEHOLDER);
+        assert_eq!(shared_sensitive_label(&detached), REDACTED_PLACEHOLDER);
+    }
+
+    #[test]
+    fn sensitive_kinds_have_unique_ascii_domain_tags() {
+        let mut tags = BTreeSet::new();
+        for &kind in SensitiveKind::ALL {
+            let tag = kind.domain_tag();
+            assert!(!tag.is_empty());
+            assert!(tag.bytes().all(|b| b.is_ascii_lowercase() || b == b'-'), "{tag}");
+            assert!(tags.insert(tag), "duplicate domain tag {tag}");
+        }
+    }
+
+    #[test]
+    fn stamp_lookup_never_bypasses_token_shaped_raw_input_and_debug_omits_raw() {
+        let token_a = RedactionToken::parse(&format!("redacted-{}", "a".repeat(64))).unwrap();
+        let token_b = RedactionToken::parse(&format!("redacted-{}", "b".repeat(64))).unwrap();
+        let stamps = RedactionStamps::from_entries(BTreeMap::from([
+            ((SensitiveKind::HostEndpoint, "db.internal:5432".into()), token_a.clone()),
+            ((SensitiveKind::FilePath, token_a.as_str().into()), token_b.clone()),
+        ]));
+        assert!(!format!("{stamps:?}").contains("db.internal"));
+        let lookup = stamps.lookup();
+        assert_eq!(lookup.mask(SensitiveKind::HostEndpoint, "db.internal:5432"), token_a.as_str());
+        // Different kind for the same string does not match the wrong domain.
+        assert_eq!(lookup.mask(SensitiveKind::Node, "db.internal:5432"), REDACTED_PLACEHOLDER);
+        // Token-shaped raw input on a fresh copy resolves to its stamped token, never bypassing.
+        assert_eq!(lookup.mask(SensitiveKind::FilePath, token_a.as_str()), token_b.as_str());
+        assert_eq!(lookup.mask(SensitiveKind::Node, token_a.as_str()), REDACTED_PLACEHOLDER);
+
+        let shared = RedactionStamps::shared();
+        assert!(shared.is_already_shared());
+        let shared_lookup = shared.lookup();
+        assert_eq!(shared_lookup.mask(SensitiveKind::Node, token_a.as_str()), token_a.as_str());
+        assert_eq!(shared_lookup.mask(SensitiveKind::Node, "plain-node"), REDACTED_PLACEHOLDER);
     }
 }

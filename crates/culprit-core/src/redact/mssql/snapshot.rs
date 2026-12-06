@@ -116,15 +116,16 @@ pub(crate) fn redact_for_sharing(
     grammar: &GrammarProfile,
     obs_source: &mut SourceId,
     sources: &mut [SourceOutcome],
+    lookup: &culprit_model::StampLookup<'_>,
 ) -> FactShareDisposition {
     match fact {
         MssqlFact::MemoryFailures(evidence) => {
             if let Some(resource) = &mut evidence.resource {
-                redact_resource_identity(resource);
+                redact_resource_identity(resource, lookup);
             }
             FactShareDisposition::Keep
         }
-        MssqlFact::CachedRuntime(read) => match super::cached_runtime::redact(sources, read) {
+        MssqlFact::CachedRuntime(read) => match super::cached_runtime::redact(sources, read, lookup) {
             Ok(()) => {
                 *obs_source = CACHED_RUNTIME_READ_SOURCE.into();
                 FactShareDisposition::Keep
@@ -146,13 +147,13 @@ pub(crate) fn redact_for_sharing(
         MssqlFact::ExtendedEvents(evidence) => {
             evidence.redact_for_sharing();
             if let Some(resource) = &mut evidence.resource {
-                redact_resource_identity(resource);
+                redact_resource_identity(resource, lookup);
             }
             FactShareDisposition::Keep
         }
         MssqlFact::CompilerAdmission(evidence) => {
             if let Some(context) = &mut evidence.context {
-                redact_read_context(context);
+                redact_read_context(context, lookup);
             }
             for row in &mut evidence.observations {
                 if let ObservationBody::Engine(EngineFact::Mssql(MssqlFact::CompilerWaiter(waiter))) = &mut row.body {
@@ -164,7 +165,7 @@ pub(crate) fn redact_for_sharing(
         }
         MssqlFact::QueryCompilation(read) => {
             if let Some(context) = &mut read.context {
-                redact_read_context(context);
+                redact_read_context(context, lookup);
             }
             FactShareDisposition::Keep
         }
@@ -173,7 +174,7 @@ pub(crate) fn redact_for_sharing(
                 observation.request.redact_for_grammar(grammar);
                 redact_activity_context_for_sharing(&mut observation.request);
                 if let Some(target) = &mut observation.target
-                    && !redact_page_target(target)
+                    && !redact_page_target(target, lookup)
                 {
                     observation.target = None;
                     observation.resolution = PageWaitResolution::UnverifiedSource;
@@ -186,7 +187,7 @@ pub(crate) fn redact_for_sharing(
                 if let Some(PageIndexOperations::Observed { object: Some(object), .. }) =
                     &mut observation.index_operations
                 {
-                    redact_native_qualifiers(object);
+                    redact_native_qualifiers(object, lookup);
                 }
             }
             FactShareDisposition::Keep

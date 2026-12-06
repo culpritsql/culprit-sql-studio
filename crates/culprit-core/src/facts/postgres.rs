@@ -105,8 +105,11 @@ pub(super) trait PostgresRecords {
         &mut self,
         obs_source: &mut crate::SourceId,
         _sources: &mut [crate::SourceOutcome],
+        lookup: &culprit_model::StampLookup<'_>,
     ) -> crate::redact::FactShareDisposition;
-    fn redact_maintenance_statement(&mut self, redact_fn: fn(&mut NativeIdentity));
+    fn redact_maintenance_statement(&mut self, redact_fn: &dyn Fn(&mut NativeIdentity));
+    fn maintenance_statement(&self) -> Option<&NativeIdentity>;
+    fn visit_sensitive(&self, visit: &mut dyn FnMut(culprit_model::SensitiveKind, &str));
     fn redact_sample(&mut self, grammar: &crate::dialect::GrammarProfile);
     fn request_work_entry(&self) -> culprit_model::Result<crate::CurrentRequestWorkEntry>;
     fn scope_database_writable(&self) -> Option<bool>;
@@ -450,15 +453,37 @@ impl PostgresRecords for PostgresFact {
         &mut self,
         obs_source: &mut crate::SourceId,
         _sources: &mut [crate::SourceOutcome],
+        lookup: &culprit_model::StampLookup<'_>,
     ) -> crate::redact::FactShareDisposition {
-        crate::redact::postgres::redact_for_sharing(self, obs_source)
+        crate::redact::postgres::redact_for_sharing(self, obs_source, lookup)
     }
 
-    fn redact_maintenance_statement(&mut self, redact_fn: fn(&mut NativeIdentity)) {
+    fn redact_maintenance_statement(&mut self, redact_fn: &dyn Fn(&mut NativeIdentity)) {
         if let PostgresFact::MaintenanceProgress(point) = self
             && let Some(statement) = &mut point.statement
         {
             redact_fn(statement);
+        }
+    }
+
+    fn maintenance_statement(&self) -> Option<&NativeIdentity> {
+        match self {
+            PostgresFact::MaintenanceProgress(point) => point.statement.as_ref(),
+            _ => None,
+        }
+    }
+
+    fn visit_sensitive(&self, visit: &mut dyn FnMut(culprit_model::SensitiveKind, &str)) {
+        match self {
+            PostgresFact::TimescaleJobs { snapshot, .. } => {
+                crate::redact::postgres::jobs::visit_timescale_jobs(snapshot, visit);
+            }
+            PostgresFact::LogFailures(evidence) => {
+                if let Some(resource) = &evidence.resource {
+                    crate::redact::visit::visit_resource_identity(resource, visit);
+                }
+            }
+            _ => {}
         }
     }
 

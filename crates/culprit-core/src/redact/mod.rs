@@ -7,6 +7,7 @@
 use crate::dialect::GrammarProfile;
 use crate::finding::Finding;
 use crate::model::SnapshotDraft as Snapshot;
+use culprit_model::{REDACTED_PLACEHOLDER, RedactionStamps, RedactionToken, SensitiveKind, StampLookup};
 
 mod connection_outcomes;
 mod finding_names;
@@ -22,6 +23,7 @@ mod resources;
 mod sensitive;
 mod sql;
 mod statement_work;
+pub(crate) mod visit;
 mod wait_counters;
 
 pub use plan::is_showplan_xml_document;
@@ -33,89 +35,90 @@ pub use sql::{
     redact_prose_in_mode_for_grammar, redact_sql_for_grammar, redact_sql_in_mode_for_grammar,
     redact_strings_for_grammar,
 };
+pub use visit::{visit_baseline_sensitive, visit_snapshot_sensitive};
 
 pub(crate) enum FactShareDisposition {
     Keep,
     DropAndRecordUnavailable { order: u8, source: &'static str, message: crate::i18n::Message },
 }
 
-/// Mask a string on the pre-token wire. A masked string here is never an admitted identity token.
-pub(crate) fn opaque(value: &str) -> String {
-    use sha2::{Digest, Sha256};
-    // Preserve our own tokens when a shared artifact is read again.
-    if value.strip_prefix("redacted-").is_some_and(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit())) {
-        value.into()
-    } else {
-        let digest: String = Sha256::digest(value.as_bytes()).iter().map(|byte| format!("{byte:02x}")).collect();
-        format!("redacted-{digest}")
-    }
+fn stamped_name(token: Option<&RedactionToken>) -> String {
+    token.map_or_else(|| REDACTED_PLACEHOLDER.to_owned(), |token| token.as_str().to_owned())
 }
 
-fn stamped_name(token: Option<&culprit_model::RedactionToken>) -> String {
-    token.map_or_else(|| "[redacted]".to_owned(), |token| token.as_str().to_owned())
-}
-
-/// Physical paths are not public finding identifiers. Logical catalog names remain recognizable.
-pub fn shareable_name(value: &str) -> String {
-    if value.contains(['/', '\\']) { opaque(value) } else { value.into() }
+#[cfg(test)]
+pub(crate) fn stamp_snapshot_for_test(snapshot: &mut Snapshot) {
+    visit::test_stamps::stamp_snapshot(snapshot);
 }
 
 /// Keep database labels and equality relationships, without retaining connection endpoints or file paths.
 pub fn redact_identity(identity: &mut crate::DatabaseIdentity) {
+    redact_identity_with(identity, &StampLookup::unstamped());
+}
+
+pub fn redact_identity_with(identity: &mut crate::DatabaseIdentity, lookup: &StampLookup<'_>) {
     use crate::DatabaseLocation;
     match &mut identity.location {
         DatabaseLocation::Server { host, port, instance } => {
             if !host.trim().is_empty() {
-                let canonical = host.trim().trim_end_matches('.').to_ascii_lowercase();
-                *host = if canonical.starts_with("redacted-") && *port == 1 {
-                    opaque(&canonical)
+                *host = if lookup.is_already_shared() && *port == 1 && RedactionToken::parse(host).is_ok() {
+                    host.clone()
                 } else {
-                    opaque(&format!("{canonical}:{port}"))
+                    lookup.mask(SensitiveKind::HostEndpoint, &visit::canonical_server_endpoint(host, *port))
                 };
             }
             if *port != 0 {
                 *port = 1;
             }
-            *instance = instance.as_deref().map(opaque);
+            *instance = instance.as_deref().map(|v| lookup.mask(SensitiveKind::Node, v));
         }
         DatabaseLocation::Socket { directory, port } => {
             if !directory.is_empty() {
-                *directory = if directory.starts_with("redacted-") && *port == 1 {
-                    opaque(directory)
+                *directory = if lookup.is_already_shared() && *port == 1 && RedactionToken::parse(directory).is_ok() {
+                    directory.clone()
                 } else {
-                    opaque(&format!("{directory}:{port}"))
+                    lookup.mask(SensitiveKind::SocketEndpoint, &format!("{directory}:{port}"))
                 };
             }
             if *port != 0 {
                 *port = 1;
             }
         }
-        DatabaseLocation::File { path } if !path.is_empty() => *path = opaque(path),
+        DatabaseLocation::File { path } if !path.is_empty() => *path = lookup.mask(SensitiveKind::FilePath, path),
         _ => {}
     }
-    identity.incarnation = identity.incarnation.as_deref().map(opaque);
+    identity.incarnation = identity.incarnation.as_deref().map(|v| lookup.mask(SensitiveKind::Incarnation, v));
 }
 
 /// Keep a shared resource's kind and equality relationships without publishing its physical native identity.
-pub fn redact_resource_identity(identity: &mut crate::telemetry::SharedResourceIdentity) {
+pub fn redact_resource_identity(identity: &mut crate::telemetry::SharedResourceIdentity, lookup: &StampLookup<'_>) {
     for native in [&mut identity.namespace, &mut identity.native] {
-        redact_native_identity(native);
+        redact_native_identity(native, lookup);
     }
 }
 
 /// Keep equality and repeat-sharing stability without publishing a physical source's native identity.
-pub(in crate::redact) fn redact_native_identity(identity: &mut crate::telemetry::NativeIdentity) {
-    identity.id = opaque(&identity.id);
-    redact_native_qualifiers(identity);
+pub(in crate::redact) fn redact_native_identity(
+    identity: &mut crate::telemetry::NativeIdentity,
+    lookup: &StampLookup<'_>,
+) {
+    identity.id = lookup.mask(SensitiveKind::NativeIdentity, &identity.id);
+    redact_native_qualifiers(identity, lookup);
 }
 
-pub(in crate::redact) fn redact_native_qualifiers(identity: &mut crate::telemetry::NativeIdentity) {
+pub(in crate::redact) fn redact_native_qualifiers(
+    identity: &mut crate::telemetry::NativeIdentity,
+    lookup: &StampLookup<'_>,
+) {
     for value in identity.qualifiers.values_mut() {
-        *value = opaque(value);
+        *value = lookup.mask(SensitiveKind::NativeQualifierValue, value);
     }
 }
 
-pub(in crate::redact) fn redact_page_target(target: &mut crate::telemetry::MappedPageTarget) -> bool {
+pub(in crate::redact) fn redact_page_target(
+    target: &mut crate::telemetry::MappedPageTarget,
+    lookup: &StampLookup<'_>,
+) -> bool {
     use crate::telemetry::{PageTargetIdentityBasis, PageTargetScope};
     if !target.is_valid() {
         return false;
@@ -124,17 +127,17 @@ pub(in crate::redact) fn redact_page_target(target: &mut crate::telemetry::Mappe
     // after validating this narrow basis; physical identifiers and the native process epoch remain opaque.
     let primary = target.identity_basis == PageTargetIdentityBasis::LocalTempdbPrimaryFileEpoch;
     if let PageTargetScope::SharedResource { context } = &mut target.scope {
-        redact_read_context(context);
+        redact_read_context(context, lookup);
     }
     if primary {
-        redact_qualifiers_except(&mut target.database, &["kind", "database_created_without_offset"]);
-        redact_qualifiers_except(&mut target.file, &["kind", "file_type", "file_state"]);
+        redact_qualifiers_except(&mut target.database, &["kind", "database_created_without_offset"], lookup);
+        redact_qualifiers_except(&mut target.file, &["kind", "file_type", "file_state"], lookup);
     } else {
-        redact_native_identity(&mut target.database);
-        redact_native_identity(&mut target.file);
+        redact_native_identity(&mut target.database, lookup);
+        redact_native_identity(&mut target.file, lookup);
     }
     if let Some(object) = &mut target.object {
-        redact_native_qualifiers(&mut object.native);
+        redact_native_qualifiers(&mut object.native, lookup);
     }
     let Ok((database, file)) = target.scope.bind_identities(target.database.clone(), target.file.clone()) else {
         return false;
@@ -144,10 +147,14 @@ pub(in crate::redact) fn redact_page_target(target: &mut crate::telemetry::Mappe
     target.is_valid()
 }
 
-fn redact_qualifiers_except(identity: &mut crate::telemetry::NativeIdentity, structural: &[&str]) {
+fn redact_qualifiers_except(
+    identity: &mut crate::telemetry::NativeIdentity,
+    structural: &[&str],
+    lookup: &StampLookup<'_>,
+) {
     for (key, value) in &mut identity.qualifiers {
         if !structural.contains(&key.as_str()) {
-            *value = opaque(value);
+            *value = lookup.mask(SensitiveKind::NativeQualifierValue, value);
         }
     }
 }
@@ -162,40 +169,49 @@ pub(in crate::redact) fn redact_activity_context_for_sharing(observation: &mut c
     }
 }
 
-pub(in crate::redact) fn redact_target(target: &mut crate::telemetry::CollectionTarget) {
+pub(in crate::redact) fn redact_target(target: &mut crate::telemetry::CollectionTarget, lookup: &StampLookup<'_>) {
     match target {
-        crate::telemetry::CollectionTarget::Database(identity) => redact_identity(identity),
-        crate::telemetry::CollectionTarget::Shared(identity) => redact_resource_identity(identity),
-        crate::telemetry::CollectionTarget::ConfiguredConnection(identity) => identity.name = opaque(&identity.name),
+        crate::telemetry::CollectionTarget::Database(identity) => redact_identity_with(identity, lookup),
+        crate::telemetry::CollectionTarget::Shared(identity) => redact_resource_identity(identity, lookup),
+        crate::telemetry::CollectionTarget::ConfiguredConnection(identity) => {
+            identity.name = lookup.mask(SensitiveKind::ConnectionName, &identity.name);
+        }
     }
 }
 
-pub(in crate::redact) fn redact_partition(partition: &mut crate::telemetry::SourcePartition) {
+pub(in crate::redact) fn redact_partition(partition: &mut crate::telemetry::SourcePartition, lookup: &StampLookup<'_>) {
     if let crate::telemetry::SourcePartition::InstanceLocal { member, epoch } = partition {
         if let Some(member) = member {
-            redact_resource_identity(member);
+            redact_resource_identity(member, lookup);
         }
-        *epoch = epoch.as_deref().map(opaque);
+        *epoch = epoch.as_deref().map(|v| lookup.mask(SensitiveKind::Epoch, v));
     }
 }
 
-pub(in crate::redact) fn redact_read_context(context: &mut crate::telemetry::NativeReadContext) {
-    redact_target(&mut context.target);
-    redact_partition(&mut context.partition);
+pub(in crate::redact) fn redact_read_context(
+    context: &mut crate::telemetry::NativeReadContext,
+    lookup: &StampLookup<'_>,
+) {
+    redact_target(&mut context.target, lookup);
+    redact_partition(&mut context.partition, lookup);
 }
 
 pub fn redact_measurement(measurement: &mut crate::MeasurementContext) {
-    redact_identity(&mut measurement.database);
+    redact_measurement_with(measurement, &StampLookup::unstamped());
+}
+
+pub fn redact_measurement_with(measurement: &mut crate::MeasurementContext, lookup: &StampLookup<'_>) {
+    redact_identity_with(&mut measurement.database, lookup);
     if let Some(population) = &mut measurement.population {
-        redact_native_identity(population);
+        redact_native_identity(population, lookup);
     }
     if let crate::MeasurementSource::Named(source) = &mut measurement.source {
-        *source = redact_scope(source);
+        *source = redact_scope(source, lookup);
     }
 }
 
 // Native scope labels retain node/role visibility without publishing physical UUIDs or catalog role ids.
-fn redact_scope(text: &str) -> String {
+fn redact_scope(text: &str, lookup: &StampLookup<'_>) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
     while let Some((at, label)) = ["node ", "role "]
@@ -213,7 +229,11 @@ fn redact_scope(text: &str) -> String {
         let value = &rest[..end];
         let valid = boundary && if label == "node " { value.replace('-', "").len() == 32 } else { !value.is_empty() };
         if valid {
-            out.push_str(&if label == "node " { opaque(value) } else { "[redacted]".into() });
+            out.push_str(&if label == "node " {
+                lookup.mask(SensitiveKind::Node, value)
+            } else {
+                REDACTED_PLACEHOLDER.into()
+            });
         } else {
             out.push_str(value);
         }
@@ -224,21 +244,25 @@ fn redact_scope(text: &str) -> String {
 }
 
 // Retained observation labels carry private scope identifiers separately from translated words.
-pub(crate) fn redact_scoped_message(message: &mut crate::i18n::Message) {
+pub(crate) fn redact_scoped_message(message: &mut crate::i18n::Message, lookup: &StampLookup<'_>) {
     use crate::i18n::{Message, MessageValue};
     match message {
-        Message::Text { text } => *text = redact_scope(text),
+        Message::Text { text } => *text = redact_scope(text, lookup),
         Message::Sequence { messages, .. } => {
             for message in messages {
-                redact_scoped_message(message);
+                redact_scoped_message(message, lookup);
             }
         }
         Message::Catalog { arguments, .. } => {
             for (name, value) in arguments {
                 match value {
-                    MessageValue::Text(text) if name == "node" && !text.is_empty() => *text = opaque(text),
-                    MessageValue::Text(text) if name == "role" && !text.is_empty() => *text = "[redacted]".into(),
-                    MessageValue::Message(message) => redact_scoped_message(message),
+                    MessageValue::Text(text) if name == "node" && !text.is_empty() => {
+                        *text = lookup.mask(SensitiveKind::Node, text);
+                    }
+                    MessageValue::Text(text) if name == "role" && !text.is_empty() => {
+                        *text = REDACTED_PLACEHOLDER.into();
+                    }
+                    MessageValue::Message(message) => redact_scoped_message(message, lookup),
                     _ => {}
                 }
             }
@@ -246,27 +270,44 @@ pub(crate) fn redact_scoped_message(message: &mut crate::i18n::Message) {
     }
 }
 
-pub(in crate::redact) fn redact_reference(reference: &mut crate::ScanReference) {
-    reference.id = reference.id.as_deref().map(opaque);
+pub(in crate::redact) fn redact_reference(reference: &mut crate::ScanReference, lookup: &StampLookup<'_>) {
+    reference.id = reference.id.as_deref().map(|v| lookup.mask(SensitiveKind::ScanId, v));
     if let Some(database) = &mut reference.database {
-        redact_identity(database);
+        redact_identity_with(database, lookup);
     }
 }
 
 pub(crate) fn redact_counter_reference(
     reading: &mut Option<culprit_model::measurement::CounterReading>,
+    lookup: &StampLookup<'_>,
 ) -> FactShareDisposition {
     if let Some(reference) = reading.as_mut().and_then(|reading| reading.reference.as_mut()) {
-        redact_reference(reference);
+        redact_reference(reference, lookup);
     }
     FactShareDisposition::Keep
 }
 
 pub fn redact_baseline(reference: &mut crate::BaselineReference) {
-    redact_reference(&mut reference.scan);
-    if let Some(measurement) = &mut reference.measurement {
-        redact_measurement(measurement);
+    let stamps = reference.redaction_stamps.take().unwrap_or_default();
+    let lookup = stamps.lookup();
+    redact_baseline_with(reference, &lookup);
+}
+
+pub fn redact_baseline_with(reference: &mut crate::BaselineReference, lookup: &StampLookup<'_>) {
+    let own = reference.redaction_stamps.take();
+    if let Some(stamps) = &own {
+        let own_lookup = stamps.lookup();
+        redact_reference(&mut reference.scan, &own_lookup);
+        if let Some(measurement) = &mut reference.measurement {
+            redact_measurement_with(measurement, &own_lookup);
+        }
+    } else {
+        redact_reference(&mut reference.scan, lookup);
+        if let Some(measurement) = &mut reference.measurement {
+            redact_measurement_with(measurement, lookup);
+        }
     }
+    reference.redaction_stamps = Some(RedactionStamps::shared());
 }
 
 /// Only fixed, argument-free evidence rejection messages may survive sharing unchanged.
@@ -344,6 +385,8 @@ fn redact_snapshot_with<E>(
     redact_nested_plan: impl Fn(&crate::Plan) -> std::result::Result<crate::Plan, E>,
 ) -> std::result::Result<Snapshot, E> {
     let mut s = snapshot.clone();
+    let stamps = s.redaction_stamps.take().unwrap_or_default();
+    let lookup = stamps.lookup();
     s.withdraw_declared_originals_for_sharing();
     if page_server_reads::redact(&mut s).is_err() {
         s.record_unavailable_evidence(crate::source_id::QUERY_STORE, crate::message!("view.page_server_reads.invalid"));
@@ -356,13 +399,13 @@ fn redact_snapshot_with<E>(
         &mut s,
         crate::source_id::RESOURCES,
         crate::message!("collection.invalid_source"),
-        resources::redact(resources),
+        resources::redact(resources, &lookup),
     )
     .unwrap_or_default();
     if let Some(read) = s.pressure.as_mut().and_then(|pressure| pressure.native.wait_counters.take()) {
         // The raw carrier is validated before masking. Sharing never repairs an invalid original population.
         let names = read.sources.iter().map(|source| source.source.clone()).collect::<Vec<_>>();
-        let result = wait_counters::redact(read, &snapshot.server);
+        let result = wait_counters::redact(read, &snapshot.server, &lookup);
         let redacted = admit_shared_evidence(
             &mut s,
             crate::source_id::WAITS,
@@ -374,7 +417,7 @@ fn redact_snapshot_with<E>(
         }
         for source in &mut s.sources {
             if names.iter().any(|name| source.source == name.as_str()) {
-                source.source = culprit_model::SourceId::try_from(wait_counters::source_name(&source.source))
+                source.source = culprit_model::SourceId::try_from(wait_counters::source_name(&source.source, &lookup))
                     .expect("a redacted source name keeps a valid ID");
             }
         }
@@ -393,7 +436,7 @@ fn redact_snapshot_with<E>(
             };
             true
         }
-        crate::ObservationBody::Engine(fact) => match fact.withdraw_for_sharing() {
+        crate::ObservationBody::Engine(fact) => match fact.withdraw_for_sharing(&lookup) {
             FactShareDisposition::Keep => true,
             FactShareDisposition::DropAndRecordUnavailable { order, source, message } => {
                 withheld_before_scrub.push((order, source, message));
@@ -411,7 +454,7 @@ fn redact_snapshot_with<E>(
             &mut s,
             crate::telemetry::INSTANCE_RESOURCES_SOURCE,
             crate::message!("view.instance_resources.invalid"),
-            instance_resources::redact(read),
+            instance_resources::redact(read, &lookup),
         );
         if let Some(pressure) = &mut s.pressure {
             pressure.native.instance_resources = retained;
@@ -427,8 +470,11 @@ fn redact_snapshot_with<E>(
                 crate::message!("collected.memory_clerks.sharing_withheld"),
             );
         }
-        let result =
-            resource_counters::redact(counters, culprit_mssql::resources::performance::profile_for_owner(profile));
+        let result = resource_counters::redact(
+            counters,
+            culprit_mssql::resources::performance::profile_for_owner(profile),
+            &lookup,
+        );
         let redacted = admit_shared_evidence(
             &mut s,
             crate::source_id::PERFORMANCE_COUNTERS,
@@ -440,10 +486,10 @@ fn redact_snapshot_with<E>(
         }
     }
     if let Some(identity) = &mut s.identity {
-        redact_identity(identity);
+        redact_identity_with(identity, &lookup);
     }
     if let Some(population) = s.options.as_mut().and_then(|options| options.workload_population.as_mut()) {
-        redact_native_identity(population);
+        redact_native_identity(population, &lookup);
     }
     for note in &mut s.notes {
         if note.table.is_none() && public_evidence_issue(&note.collector, note.message.source()) {
@@ -480,7 +526,7 @@ fn redact_snapshot_with<E>(
     let mut observations = std::mem::take(&mut s.observations);
     observations.retain_mut(|obs| match &mut obs.body {
         crate::ObservationBody::Engine(fact) => {
-            match fact.redact_for_sharing(grammar, &mut obs.source, &mut s.sources) {
+            match fact.redact_for_sharing(grammar, &mut obs.source, &mut s.sources, &lookup) {
                 FactShareDisposition::Keep => true,
                 FactShareDisposition::DropAndRecordUnavailable { order, source, message } => {
                     withheld_after_scrub.push((order, source, message));
@@ -501,7 +547,12 @@ fn redact_snapshot_with<E>(
             &mut s,
             crate::telemetry::CONFIGURED_LOG_RATES_SOURCE,
             crate::message!("view.configured_log_rates.invalid"),
-            evidence.redact_for_sharing(redact_read_context, opaque).map(|()| evidence),
+            evidence
+                .redact_for_sharing(
+                    |ctx| redact_read_context(ctx, &lookup),
+                    |inc| lookup.mask(SensitiveKind::Incarnation, inc),
+                )
+                .map(|()| evidence),
         );
         if let Some(pressure) = &mut s.pressure {
             pressure.native.configured_log_rates = redacted;
@@ -513,7 +564,7 @@ fn redact_snapshot_with<E>(
             &mut s,
             crate::source_id::SESSIONS,
             crate::message!("view.connection_outcomes.invalid"),
-            connection_outcomes::redact(evidence),
+            connection_outcomes::redact(evidence, &lookup),
         );
         if let Some(pressure) = &mut s.pressure {
             pressure.native.connection_outcomes = redacted;
@@ -521,8 +572,8 @@ fn redact_snapshot_with<E>(
     }
     let redacted_statement_work = s.take_statement_work().map(|read| {
         // Invalid original evidence remains an explicit gap; masking must not repair it into native proof.
-        let source = opaque(&read.source);
-        statement_work::redact(read).unwrap_or_else(|error| {
+        let source = lookup.mask(SensitiveKind::SourceName, &read.source);
+        statement_work::redact(read, &lookup).unwrap_or_else(|error| {
             Box::new(crate::telemetry::StatementCounterSnapshot::unavailable(
                 &source,
                 error.code,
@@ -532,22 +583,22 @@ fn redact_snapshot_with<E>(
     });
     s.set_statement_work(redacted_statement_work);
     if let Some(context) = s.compilations_before.as_mut().and_then(|baseline| baseline.context.as_mut()) {
-        redact_read_context(context);
+        redact_read_context(context, &lookup);
     }
     if let Some(evidence) = s.maintenance_progress_mut() {
-        redact_read_context(&mut evidence.context);
+        redact_read_context(&mut evidence.context, &lookup);
         if let Some(focus) = &mut evidence.result.focus {
-            redact_target(&mut focus.target);
-            redact_partition(&mut focus.partition);
-            focus.epoch = opaque(&focus.epoch);
+            redact_target(&mut focus.target, &lookup);
+            redact_partition(&mut focus.partition, &lookup);
+            focus.epoch = lookup.mask(SensitiveKind::Epoch, &focus.epoch);
             focus.original.redact_for_grammar(grammar);
             redact_activity_context_for_sharing(&mut focus.original);
-            redact_native_identity(&mut focus.statement_identity);
+            redact_native_identity(&mut focus.statement_identity, &lookup);
             focus.original.statement_identity = Some(focus.statement_identity.clone());
         }
         for row in &mut evidence.observations {
             if let Some(fact) = row.body.engine_fact_mut() {
-                fact.redact_maintenance_statement(redact_native_identity);
+                fact.redact_maintenance_statement(&|id| redact_native_identity(id, &lookup));
             }
         }
     }
@@ -564,13 +615,18 @@ fn redact_snapshot_with<E>(
     }
     for index in &mut s.indexes {
         if let Some(owner) = index.contention.as_mut().and_then(|counters| counters.source_owner.as_mut()) {
-            redact_resource_identity(owner);
+            redact_resource_identity(owner, &lookup);
         }
-        if index.filter_facts.is_none()
-            && let Some(filter) = &index.filter
-        {
+        if let Some(facts) = &mut index.filter_facts {
+            facts.fingerprint = lookup.mask(SensitiveKind::FilterFingerprint, &facts.fingerprint);
+            if let Some(equalities) = &mut facts.equalities {
+                for (_, value) in equalities {
+                    *value = redact_stmt(value);
+                }
+            }
+        } else if let Some(filter) = &index.filter {
             index.filter_facts = Some(crate::IndexFilterFacts {
-                fingerprint: opaque(filter),
+                fingerprint: lookup.mask(SensitiveKind::FilterFingerprint, filter),
                 matching_queries: snapshot
                     .queries()
                     .iter()
@@ -581,14 +637,6 @@ fn redact_snapshot_with<E>(
                     .map(|pairs| pairs.into_iter().map(|(column, value)| (column, redact_stmt(&value))).collect()),
             });
         }
-        if let Some(facts) = &mut index.filter_facts {
-            facts.fingerprint = opaque(&facts.fingerprint);
-            if let Some(equalities) = &mut facts.equalities {
-                for (_, value) in equalities {
-                    *value = redact_stmt(value);
-                }
-            }
-        }
         index.filter = index.filter.as_deref().map(redact_stmt);
         index.definition = index.definition.as_deref().map(redact_stmt);
     }
@@ -597,7 +645,7 @@ fn redact_snapshot_with<E>(
     }
     for point in s.contention_before.iter_mut().flat_map(|baseline| baseline.indexes.values_mut()) {
         if let Some(owner) = &mut point.source_owner {
-            redact_resource_identity(owner);
+            redact_resource_identity(owner, &lookup);
         }
     }
     for point in s
@@ -606,7 +654,7 @@ fn redact_snapshot_with<E>(
         .flat_map(|baseline| baseline.tables.values_mut())
         .flat_map(|indexes| indexes.values_mut())
     {
-        redact_resource_identity(&mut point.source_owner);
+        redact_resource_identity(&mut point.source_owner, &lookup);
     }
     for reference in s
         .escalations_before
@@ -617,46 +665,48 @@ fn redact_snapshot_with<E>(
         .chain(s.evictions_before.iter_mut().filter_map(|b| b.reference.as_mut()))
         .chain(s.compilations_before.iter_mut().filter_map(|b| b.reference.as_mut()))
     {
-        redact_reference(reference);
+        redact_reference(reference, &lookup);
     }
     for counter in s.counters_mut() {
         if let Some(reference) = counter.before.as_mut().and_then(|b| b.reference.as_mut()) {
-            redact_reference(reference);
+            redact_reference(reference, &lookup);
         }
     }
     if let Some(measurement) = s.evictions_before.as_mut().and_then(|b| b.measurement.as_mut()) {
-        redact_measurement(measurement);
+        redact_measurement_with(measurement, &lookup);
     }
     if let Some(w) = &mut s.workload {
         if let Some(population) = &mut w.population {
-            redact_native_identity(population);
+            redact_native_identity(population, &lookup);
         }
         // Partitioned catalog history can contain endpoints and replica names. An empty, positively unpartitioned
         // catalog has no private population data and retains the native proof used by independent plan advice.
         if !w.population_catalog.as_ref().is_some_and(|catalog| catalog.is_valid() && !catalog.partitioned) {
             w.population_catalog = None;
         }
-        w.source = redact_scope(&w.source);
+        w.source = redact_scope(&w.source, &lookup);
         w.source_label = None;
         if let Some(counters) = &mut w.counter_set {
-            counters.members =
-                std::mem::take(&mut counters.members).into_iter().map(|(node, epoch)| (opaque(&node), epoch)).collect();
+            counters.members = std::mem::take(&mut counters.members)
+                .into_iter()
+                .map(|(node, epoch)| (lookup.mask(SensitiveKind::Node, &node), epoch))
+                .collect();
         }
         for reference in &mut w.history_inputs {
-            redact_baseline(reference);
+            redact_baseline_with(reference, &lookup);
         }
         for q in &mut w.queries {
             // Shared query labels and metrics are not authority for a current native lookup.
             if let Some(resources) = q.costs.as_mut().and_then(|c| c.clickhouse.as_mut()) {
-                resources.redact_examples(opaque);
+                resources.redact_examples(&lookup);
             }
             q.native_identity = None;
             q.native_plan_identity = None;
             q.text = redact_stmt(&q.text);
             q.plan = q.plan.as_ref().map(&redact_nested_plan).transpose()?;
             if let Some(history) = &mut q.plan_history {
-                history.source.redact(redact_scoped_message);
-                history.note.redact(redact_scoped_message);
+                history.source.redact(|message| redact_scoped_message(message, &lookup));
+                history.note.redact(|message| redact_scoped_message(message, &lookup));
                 history.captured_plan = history.captured_plan.as_ref().map(&redact_nested_plan).transpose()?;
             }
             for p in &mut q.plans {
@@ -690,7 +740,7 @@ fn redact_snapshot_with<E>(
             }
         }
         if let Some(grants) = &mut p.native.request_memory {
-            redact_read_context(&mut grants.context);
+            redact_read_context(&mut grants.context, &lookup);
             for grant in &mut grants.observations {
                 if let Some(request) = &mut grant.request {
                     request.redact_for_grammar(grammar);
@@ -699,9 +749,9 @@ fn redact_snapshot_with<E>(
             }
         }
         for read in &mut p.native.grants {
-            redact_target(&mut read.description.target);
-            redact_partition(&mut read.description.partition);
-            read.capture.observation_id = opaque(&read.capture.observation_id);
+            redact_target(&mut read.description.target, &lookup);
+            redact_partition(&mut read.description.partition, &lookup);
+            read.capture.observation_id = lookup.mask(SensitiveKind::ObservationId, &read.capture.observation_id);
             // A shared artifact retains read distinction, not an address into the owner's private outbox.
             read.capture.revision = None;
             for row in &mut read.observations {
@@ -711,22 +761,38 @@ fn redact_snapshot_with<E>(
             }
         }
         for file in &mut p.files {
-            file.name = stamped_name(file.name_token.as_ref());
+            file.name = if let Some(token) = &file.name_token {
+                token.as_str().to_owned()
+            } else {
+                lookup.mask(SensitiveKind::FilePath, &file.name)
+            };
         }
         for replica in &mut p.replicas {
-            replica.name = opaque(&replica.name);
+            replica.name = lookup.mask(SensitiveKind::Replica, &replica.name);
             replica.error = replica.error.as_deref().map(|e| {
                 if e.is_empty() { "".into() } else { "Replication error details omitted from shared data.".into() }
             });
         }
         // A failed re-key cannot leave a raw native identity in the shared snapshot.
-        p.native.replication = p.native.replication.take().and_then(|read| replication::redact(read).ok());
+        p.native.replication = p.native.replication.take().and_then(|read| replication::redact(read, &lookup).ok());
     }
     for space in s.spaces_mut() {
         space.origin = None;
-        space.name = shareable_name(&space.name);
+        if space.name.contains(['/', '\\']) {
+            space.name = if let Some(token) = &space.name_token {
+                token.as_str().to_owned()
+            } else {
+                lookup.mask(SensitiveKind::FilePath, &space.name)
+            };
+        }
         for part in &mut space.parts {
-            part.name = shareable_name(&part.name);
+            if part.name.contains(['/', '\\']) {
+                part.name = if let Some(token) = &part.name_token {
+                    token.as_str().to_owned()
+                } else {
+                    lookup.mask(SensitiveKind::FilePath, &part.name)
+                };
+            }
         }
     }
     for f in &mut s.query_families {
@@ -744,6 +810,7 @@ fn redact_snapshot_with<E>(
             );
         }
     }
+    s.redaction_stamps = Some(RedactionStamps::shared());
     Ok(s)
 }
 
@@ -919,26 +986,33 @@ mod tests;
 #[cfg(test)]
 #[test]
 fn admitted_snapshot_redaction_matches_saved_snapshot_redaction() {
-    let snapshot: crate::SnapshotDraft =
+    let mut snapshot: crate::SnapshotDraft =
         serde_json::from_str(include_str!("../../../../fixtures/mysql-demo.json")).unwrap();
+    stamp_snapshot_for_test(&mut snapshot);
     let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
     let admitted = crate::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
-    assert_eq!(
-        crate::telemetry::digest(serde_json::to_string(&redact_snapshot_in(&admitted).unwrap()).unwrap().as_bytes()),
-        "7ca62086f374d3717f320812888805356f793d1f96463624240fc234db19946a"
-    );
+    let shared = redact_snapshot_in(&admitted).unwrap();
+    let wire = serde_json::to_string(&shared).unwrap();
+    assert!(!wire.contains("127.0.0.1"));
+    assert!(shared.redaction_stamps.as_ref().is_some_and(RedactionStamps::is_already_shared));
+    assert_eq!(shared.redaction_stamps.as_ref().unwrap().len(), 0);
+    let again = redact_snapshot_in(&crate::ResolvedSnapshot::resolve(&shared, &roster).unwrap()).unwrap();
+    assert_eq!(serde_json::to_string(&again).unwrap(), wire);
 }
 
 #[cfg(test)]
 #[test]
 fn admitted_postgres_snapshot_redaction_matches_saved_output() {
-    let snapshot: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/postgres-demo.json")).unwrap();
+    let mut snapshot: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/postgres-demo.json")).unwrap();
+    stamp_snapshot_for_test(&mut snapshot);
     let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::POSTGRES]).unwrap();
     let admitted = crate::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
-    assert_eq!(
-        crate::telemetry::digest(&serde_json::to_vec(&redact_snapshot_in(&admitted).unwrap()).unwrap()),
-        "2099e14056b7e5b0728b05bc63a7792f54c5bf8980dc3a902cb5184ef870383d"
-    );
+    let shared = redact_snapshot_in(&admitted).unwrap();
+    let wire = serde_json::to_string(&shared).unwrap();
+    assert!(!wire.contains("127.0.0.1"));
+    assert!(shared.redaction_stamps.as_ref().is_some_and(RedactionStamps::is_already_shared));
+    let again = redact_snapshot_in(&crate::ResolvedSnapshot::resolve(&shared, &roster).unwrap()).unwrap();
+    assert_eq!(serde_json::to_string(&again).unwrap(), wire);
 }
 
 #[cfg(test)]

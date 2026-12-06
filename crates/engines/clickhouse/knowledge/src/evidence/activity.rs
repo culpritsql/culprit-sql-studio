@@ -276,10 +276,13 @@ impl CurrentRequestWork {
         }
     }
 
-    pub fn redact_for_sharing(&mut self, opaque: fn(&str) -> String) -> Result<()> {
+    pub fn redact_for_sharing(&mut self, lookup: &culprit_model::StampLookup<'_>) -> Result<()> {
         let request = self.actor.request.as_ref().ok_or_else(|| CollectionStop::InvalidPage.error())?;
-        let actor =
-            clickhouse_running_actor(&opaque(&self.actor.session.id), &opaque(&request.id), &request.generation)?;
+        let actor = clickhouse_running_actor(
+            &lookup.mask(culprit_model::SensitiveKind::SessionId, &self.actor.session.id),
+            &lookup.mask(culprit_model::SensitiveKind::QueryId, &request.id),
+            &request.generation,
+        )?;
         let statement_identity =
             clickhouse_running_statement(&actor).ok_or_else(|| CollectionStop::InvalidPage.error())?;
         self.actor = actor;

@@ -123,10 +123,12 @@ fn workspace_with_incarnation(
     pending: Option<Arc<PendingScan>>,
     incarnation: Option<&'static str>,
 ) -> Workspace {
-    let workspace = Workspace::open_in(
+    let workspace = Workspace::create_in(
         fixture.directory.parent().unwrap().join("workspace"),
         std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
+        std::sync::Arc::new(culprit_workspace::secrets::Memory::default()),
     )
+    .unwrap()
     .with_provider(
         culprit_core::engine_ids::MSSQL,
         ProviderRegistration::new(

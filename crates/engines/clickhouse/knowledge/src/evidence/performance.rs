@@ -40,11 +40,18 @@ impl ClickHouseQueryResources {
                     && e.memory_usage <= self.max_memory_bytes
             })
     }
-    pub fn redact_examples(&mut self, opaque: fn(&str) -> String) {
+    pub fn redact_examples(&mut self, lookup: &culprit_model::StampLookup<'_>) {
         for example in &mut self.examples {
             example.endpoint = None;
-            example.focus.node = opaque(&example.focus.node);
-            example.focus.query_id = opaque(&example.focus.query_id);
+            example.focus.node = lookup.mask(culprit_model::SensitiveKind::Node, &example.focus.node);
+            example.focus.query_id = lookup.mask(culprit_model::SensitiveKind::QueryId, &example.focus.query_id);
+        }
+    }
+
+    pub fn visit_sensitive(&self, visit: &mut dyn FnMut(culprit_model::SensitiveKind, &str)) {
+        for example in &self.examples {
+            visit(culprit_model::SensitiveKind::Node, &example.focus.node);
+            visit(culprit_model::SensitiveKind::QueryId, &example.focus.query_id);
         }
     }
 }

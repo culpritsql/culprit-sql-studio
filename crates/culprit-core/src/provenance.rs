@@ -36,6 +36,7 @@ impl Snapshot {
                 purpose,
                 scan: reference.clone().unwrap_or_else(|| ScanReference::dated(at)),
                 measurement,
+                redaction_stamps: None,
             };
             if !references.contains(&reference) {
                 references.push(reference);

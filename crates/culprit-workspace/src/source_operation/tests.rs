@@ -287,9 +287,28 @@ fn workspace(home: &std::path::Path, state: &Arc<State>) -> Workspace {
     workspace_with_roster(home, state, culprit_portable_roster::builtin_roster())
 }
 
+fn provisioned_workspace(home: &std::path::Path, roster: culprit_core::Roster) -> Workspace {
+    use std::{
+        collections::HashMap,
+        path::PathBuf,
+        sync::{LazyLock, Mutex},
+    };
+    static STORES: LazyLock<Mutex<HashMap<PathBuf, Arc<crate::secrets::Memory>>>> =
+        LazyLock::new(|| Mutex::new(HashMap::new()));
+    let dir = home.join("workspace");
+    let mut stores = STORES.lock().unwrap();
+    let store = stores.entry(dir.clone()).or_insert_with(|| Arc::new(crate::secrets::Memory::default())).clone();
+    drop(stores);
+    if dir.exists() {
+        Workspace::open_in(&dir, Arc::new(roster)).with_secrets(store)
+    } else {
+        Workspace::create_in(&dir, Arc::new(roster), store).unwrap()
+    }
+}
+
 fn workspace_with_roster(home: &std::path::Path, state: &Arc<State>, roster: culprit_core::Roster) -> Workspace {
     let state = state.clone();
-    Workspace::open_in(home, Arc::new(roster)).with_provider(
+    provisioned_workspace(home, roster).with_provider(
         state.engine.clone().unwrap_or(engine_ids::POSTGRES),
         crate::ProviderRegistration::new(
             Arc::new(move |_, _context| {
@@ -1364,7 +1383,7 @@ async fn linking_a_discovered_log_supplies_the_scan_successor_but_a_later_edit_r
 
     for concurrent_edit in [false, true] {
         let home = tempfile::tempdir().unwrap();
-        let ws = Workspace::open_in(home.path(), Arc::new(culprit_portable_roster::builtin_roster()));
+        let ws = provisioned_workspace(home.path(), culprit_portable_roster::builtin_roster());
         let file = home.path().join("orders.sqlite3");
         std::fs::write(&file, b"").unwrap();
         ws.add_connection_in(NewConnection {
@@ -1532,7 +1551,7 @@ async fn captured_tool_reads_refuse_changed_and_reassigned_rows() {
 async fn scan_and_verify_return_a_grant_for_the_exact_query_log_successor() {
     for verify in [false, true] {
         let home = tempfile::tempdir().unwrap();
-        let ws = Workspace::open_in(home.path(), Arc::new(culprit_portable_roster::builtin_roster()));
+        let ws = provisioned_workspace(home.path(), culprit_portable_roster::builtin_roster());
         let path = home.path().join("orders.sqlite3");
         std::fs::write(&path, b"").unwrap();
         ws.add_connection_in(NewConnection {

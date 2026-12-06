@@ -374,9 +374,10 @@ impl<Read> YugabyteFact<Read> {
     /// Mask node and display context without rewriting the native original.
     pub fn redact_presentation(
         &mut self,
-        redact_scoped_message: fn(&mut culprit_model::i18n::Message),
-        opaque: fn(&str) -> String,
+        redact_scoped_message: &dyn Fn(&mut culprit_model::i18n::Message),
+        lookup: &culprit_model::StampLookup<'_>,
     ) {
+        let mask_node = |node: &str| lookup.mask(culprit_model::SensitiveKind::Node, node);
         match self {
             Self::NodeResources(resources) => {
                 resources.source.redact(redact_scoped_message);
@@ -384,7 +385,7 @@ impl<Read> YugabyteFact<Read> {
                     note.redact(redact_scoped_message);
                 }
                 for node in &mut resources.nodes {
-                    node.node = opaque(&node.node);
+                    node.node = mask_node(&node.node);
                     if let Some(memory) = &mut node.process_memory {
                         memory.name.redact(redact_scoped_message);
                     }
@@ -396,10 +397,10 @@ impl<Read> YugabyteFact<Read> {
                     note.redact(redact_scoped_message);
                 }
                 for node in &mut history.period.nodes {
-                    *node = opaque(node);
+                    *node = mask_node(node);
                 }
                 for event in &mut history.events {
-                    event.node = event.node.as_deref().map(opaque);
+                    event.node = event.node.as_deref().map(mask_node);
                 }
             }
             Self::TerminationHistory(history) => {
@@ -409,10 +410,71 @@ impl<Read> YugabyteFact<Read> {
                     note.redact(redact_scoped_message);
                 }
                 for node in &mut history.nodes {
-                    *node = opaque(node);
+                    *node = mask_node(node);
                 }
                 for event in &mut history.events {
-                    event.node = event.node.as_deref().map(opaque);
+                    event.node = event.node.as_deref().map(mask_node);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Visit every sensitive node and message scope so workspace ingress stamps the exact set.
+    pub fn visit_sensitive(
+        &self,
+        visit_message: &dyn Fn(&culprit_model::i18n::Message, &mut dyn FnMut(culprit_model::SensitiveKind, &str)),
+        visit: &mut dyn FnMut(culprit_model::SensitiveKind, &str),
+    ) {
+        let visit_text = |text: &culprit_model::LocalizedText,
+                          visit: &mut dyn FnMut(culprit_model::SensitiveKind, &str)| {
+            if let Some(source) = text.source() {
+                visit_message(source, visit);
+            } else {
+                let raw = culprit_model::i18n::Message::Text { text: text.text().to_owned() };
+                visit_message(&raw, visit);
+            }
+        };
+        match self {
+            Self::NodeResources(resources) => {
+                visit_text(&resources.source, visit);
+                for note in &resources.notes {
+                    visit_text(note, visit);
+                }
+                for node in &resources.nodes {
+                    visit(culprit_model::SensitiveKind::Node, &node.node);
+                    if let Some(memory) = &node.process_memory {
+                        visit_text(&memory.name, visit);
+                    }
+                }
+            }
+            Self::ActivityHistory(history) => {
+                visit_text(&history.period.source, visit);
+                for note in &history.period.notes {
+                    visit_text(note, visit);
+                }
+                for node in &history.period.nodes {
+                    visit(culprit_model::SensitiveKind::Node, node);
+                }
+                for event in &history.events {
+                    if let Some(node) = &event.node {
+                        visit(culprit_model::SensitiveKind::Node, node);
+                    }
+                }
+            }
+            Self::TerminationHistory(history) => {
+                visit_text(&history.source, visit);
+                visit_text(&history.visibility, visit);
+                for note in &history.notes {
+                    visit_text(note, visit);
+                }
+                for node in &history.nodes {
+                    visit(culprit_model::SensitiveKind::Node, node);
+                }
+                for event in &history.events {
+                    if let Some(node) = &event.node {
+                        visit(culprit_model::SensitiveKind::Node, node);
+                    }
                 }
             }
             _ => {}

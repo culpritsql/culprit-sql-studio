@@ -93,7 +93,13 @@ impl Fixture {
         let snapshot = Arc::new(report.snapshot);
         let probe = Arc::new(ScanProbe::default());
         let factory_probe = probe.clone();
-        let workspace = Workspace::open_in(&dir, Arc::new(culprit_portable_roster::builtin_roster())).with_provider(
+        let workspace = Workspace::create_in(
+            dir.join("workspace"),
+            Arc::new(culprit_portable_roster::builtin_roster()),
+            Arc::new(culprit_workspace::secrets::Memory::default()),
+        )
+        .unwrap()
+        .with_provider(
             culprit_core::engine_ids::SQLITE,
             ProviderRegistration::new(
                 Arc::new(move |_, _| {

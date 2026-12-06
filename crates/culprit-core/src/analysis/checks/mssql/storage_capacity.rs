@@ -102,7 +102,7 @@ pub(crate) fn allocation_readings(
                     };
                     Some(AllocationReading {
                         name: space.name.clone(),
-                        subject_key: crate::redact::shareable_name(&space.name),
+                        subject_key: culprit_model::shareable_stamped_name(&space.name, space.name_token.as_ref()),
                         kind: space.kind,
                         scope: space.scope,
                         parts: space.parts.iter().map(|p| (p.name.clone(), p.bytes)).collect(),

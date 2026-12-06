@@ -126,11 +126,15 @@ impl Reports<'_> {
     }
 
     pub(crate) fn try_reports_dir(&self, name: &str) -> Result<std::path::PathBuf> {
+        self.try_reports_target(name).map(|(dir, _)| dir)
+    }
+
+    fn try_reports_target(&self, name: &str) -> Result<(std::path::PathBuf, Option<crate::store::StoredConnection>)> {
         let saved = self.store.list()?;
         if let Some((_, row)) = saved.iter().find(|(alias, _)| alias == name) {
-            return Ok(self.paths.reports_dir(&row.id));
+            return Ok((self.paths.reports_dir(&row.id), Some(row.clone())));
         }
-        self.unclaimed_reports_dir(name, &saved)
+        Ok((self.unclaimed_reports_dir(name, &saved)?, None))
     }
 
     pub(crate) fn standalone_reports_dir(&self, name: &str) -> Result<std::path::PathBuf> {
@@ -178,7 +182,17 @@ impl Reports<'_> {
     /// The newest saved report, or the newest one scanned with a window of `window_minutes` when given, read the way a
     /// scan taken now would read the same data ([`crate::Workspace::analyze_file`]).
     pub fn latest_report(&self, name: &str, window_minutes: Option<u32>) -> Result<Option<Report>> {
-        self.latest_population_report(name, window_minutes, None)
+        self.latest_report_with_secrets(name, window_minutes, None)
+    }
+
+    pub(crate) fn latest_report_with_secrets(
+        &self,
+        name: &str,
+        window_minutes: Option<u32>,
+        secrets: Option<&dyn crate::secrets::SecretStore>,
+    ) -> Result<Option<Report>> {
+        let (directory, row) = self.try_reports_target(name)?;
+        self.latest_saved_in(&directory, row.as_ref(), secrets, window_minutes, None)
     }
 
     pub(crate) fn latest_population_report(
@@ -187,19 +201,27 @@ impl Reports<'_> {
         window_minutes: Option<u32>,
         population: Option<&culprit_core::telemetry::NativeIdentity>,
     ) -> Result<Option<Report>> {
-        self.latest_in(&self.try_reports_dir(name)?, window_minutes, population)
+        let (directory, row) = self.try_reports_target(name)?;
+        self.latest_saved_in(&directory, row.as_ref(), None, window_minutes, population)
     }
 
-    pub(crate) fn latest_in(
+    fn latest_saved_in(
         &self,
         directory: &std::path::Path,
+        row: Option<&crate::store::StoredConnection>,
+        secrets: Option<&dyn crate::secrets::SecretStore>,
         window_minutes: Option<u32>,
         population: Option<&culprit_core::telemetry::NativeIdentity>,
     ) -> Result<Option<Report>> {
         let Some(summary) = reports::latest_selected_summary(directory, window_minutes, population)? else {
             return Ok(None);
         };
-        self.analyze_file(&directory.join(format!("{}.json", summary.id))).map(Some)
+        let path = directory.join(format!("{}.json", summary.id));
+        let retain_stamps = row.is_some()
+            && secrets.is_some_and(|store| {
+                crate::redaction_ingress::RedactionIngress::load(&self.paths.config, store).is_ok()
+            });
+        analyze_saved_file_in(&path, row.filter(|_| retain_stamps), self.roster, self.checks).map(Some)
     }
 
     pub(crate) fn report_on(
@@ -386,6 +408,7 @@ impl Reports<'_> {
     /// The digest of a scan: `report` (a report or snapshot file) or the connection's latest saved scan, compared with
     /// `since` (a file) or the saved scan before it. Both are re-checked with the current checks, so a finding means
     /// the same thing on each side. `top` caps each list; `top_queries` is how many of the heaviest queries it lists.
+    #[cfg(test)]
     pub(crate) fn digest(
         &self,
         name: Option<&str>,
@@ -393,6 +416,18 @@ impl Reports<'_> {
         since: Option<&std::path::Path>,
         top: usize,
         top_queries: usize,
+    ) -> Result<culprit_core::Digest> {
+        self.digest_with_secrets(name, report, since, top, top_queries, None)
+    }
+
+    pub(crate) fn digest_with_secrets(
+        &self,
+        name: Option<&str>,
+        report: Option<&std::path::Path>,
+        since: Option<&std::path::Path>,
+        top: usize,
+        top_queries: usize,
+        secrets: Option<&dyn crate::secrets::SecretStore>,
     ) -> Result<culprit_core::Digest> {
         // A digest is posted where the database's data must not go: every report it reads is checked again from its
         // redacted snapshot, so titles, headlines and details can only quote SQL the lexer has already redacted.
@@ -443,36 +478,61 @@ impl Reports<'_> {
         let unbased = current.snapshot.escalations_before.is_none();
         if let Some(previous) = previous_digest {
             self.roster.admit_value(&previous)?;
+            let ingress = secrets
+                .map(|store| crate::redaction_ingress::RedactionIngress::load(&self.paths.config, store))
+                .transpose()?;
+            if let Some(ingress) = &ingress {
+                stamp_digest_input(&mut current, report.is_some(), ingress);
+            }
             // A digest has no per-index native owner/reset proof and must not borrow a saved scan's baseline.
             current.snapshot.escalations_before = None;
             let current = recheck((current, current_engine))?;
             let digest = culprit_core::analysis::digest_since_in(&current, &previous, top, top_queries, engine, plans)?;
             return with_details_in(&current, digest, self.roster, current_engine);
         }
-        let previous = previous_file
+        let previous_rebased = previous_file
             .as_deref()
             .zip(previous_input)
-            .map(|(path, input)| recheck(rebase_digest_input(path, input, self.roster)?))
+            .map(|(path, input)| rebase_digest_input(path, input, self.roster))
+            .transpose()?;
+        let ingress = secrets
+            .map(|store| crate::redaction_ingress::RedactionIngress::load(&self.paths.config, store))
+            .transpose()?;
+        if let Some(ingress) = &ingress {
+            stamp_digest_input(&mut current, report.is_some(), ingress);
+        }
+        let previous = previous_rebased
+            .map(|(mut input, engine)| {
+                if let Some(ingress) = &ingress {
+                    stamp_digest_input(&mut input, since.is_some(), ingress);
+                }
+                recheck((input, engine))
+            })
             .transpose()?;
         if let Some(previous) = &previous {
             // `previous` has been through the redaction: its location only equals this scan's redacted one.
-            let snapshot = ResolvedSnapshot::open(&current.snapshot, self.roster, current_engine)?;
-            let redacted = culprit_core::redact::redact_snapshot_in(&snapshot)?;
+            current.validate_retained_baselines()?;
+            let snapshot =
+                ResolvedSnapshot::open_prioritizing_plan_owners(&current.snapshot, self.roster, current_engine)?;
+            let mut redacted = culprit_core::redact::redact_snapshot_in(&snapshot)?;
             if unbased || since.is_some() {
-                current.snapshot.escalations_before = previous
+                redacted.escalations_before = previous
                     .snapshot
                     .report_comparison(&redacted)
                     .allows_comparison()
                     .then(|| culprit_core::EscalationBaseline::from_scan(&previous.snapshot, &redacted))
                     .flatten();
             }
-            if current.snapshot.evictions_before.is_none() {
-                current.snapshot.evictions_before =
+            if redacted.evictions_before.is_none() {
+                redacted.evictions_before =
                     culprit_core::CountBaseline::from_setting(&previous.snapshot, &redacted, trends::EVICTIONS_SETTING);
             }
+            let current = analysis::admitted_shared(current, redacted, self.checks, self.roster, current_engine)?;
+            let digest = culprit_core::analysis::digest_in(&current, Some(previous), top, top_queries, engine, plans)?;
+            return with_details_in(&current, digest, self.roster, current_engine);
         }
         let current = recheck((current, current_engine))?;
-        let digest = culprit_core::analysis::digest_in(&current, previous.as_ref(), top, top_queries, engine, plans)?;
+        let digest = culprit_core::analysis::digest_in(&current, None, top, top_queries, engine, plans)?;
         with_details_in(&current, digest, self.roster, current_engine)
     }
 
@@ -503,11 +563,22 @@ impl Reports<'_> {
     }
 
     pub fn report_at(&self, name: &str, report_id: &str) -> Result<Report> {
-        self.report_at_in(&self.try_reports_dir(name)?, name, report_id)
+        self.report_at_with_secrets(name, report_id, None)
     }
 
-    pub(crate) fn report_at_in(&self, directory: &std::path::Path, name: &str, report_id: &str) -> Result<Report> {
-        self.analyze_file(&report_path_at(directory, name, report_id)?)
+    pub(crate) fn report_at_with_secrets(
+        &self,
+        name: &str,
+        report_id: &str,
+        secrets: Option<&dyn crate::secrets::SecretStore>,
+    ) -> Result<Report> {
+        let (directory, row) = self.try_reports_target(name)?;
+        let path = report_path_at(&directory, name, report_id)?;
+        let retain_stamps = row.is_some()
+            && secrets.is_some_and(|store| {
+                crate::redaction_ingress::RedactionIngress::load(&self.paths.config, store).is_ok()
+            });
+        analyze_saved_file_in(&path, row.as_ref().filter(|_| retain_stamps), self.roster, self.checks)
     }
 
     /// What differs between the latest scans of two connections: tables, columns, indexes, settings, version.
@@ -585,6 +656,34 @@ pub(crate) fn analyze_file_in(path: &std::path::Path, roster: &Roster, checks: &
     input.detach_redaction_tokens();
     let (input, engine) = rebase_input(path, input, roster)?;
     analysis::admitted(input, checks, roster, engine)
+}
+
+fn analyze_saved_file_in(
+    path: &std::path::Path,
+    row: Option<&crate::store::StoredConnection>,
+    roster: &Roster,
+    checks: &[Arc<dyn Check>],
+) -> Result<Report> {
+    let (mut input, owned) = reports::load_saved_input_in(path, row, Some(roster))?;
+    input.validate_retained_binding()?;
+    if !owned {
+        input.detach_redaction_tokens();
+    }
+    let (input, engine) = rebase_input(path, input, roster)?;
+    analysis::admitted(input, checks, roster, engine)
+}
+
+fn stamp_digest_input(
+    input: &mut analysis::Input,
+    external: bool,
+    ingress: &crate::redaction_ingress::RedactionIngress,
+) {
+    if external
+        && !input.snapshot.redaction_stamps.as_ref().is_some_and(culprit_model::RedactionStamps::is_already_shared)
+    {
+        input.detach_redaction_tokens();
+    }
+    input.stamp_redaction_tokens(ingress);
 }
 
 pub(crate) fn no_saved_report_id(name: &str, id: &str) -> Error {
