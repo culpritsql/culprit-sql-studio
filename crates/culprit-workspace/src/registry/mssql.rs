@@ -79,6 +79,23 @@ impl MssqlBinding {
         let reader = self.0.open_cleanup(&request.budget, activity_approval(request, admission)?)?;
         Ok(Box::new(culprit_core::facts::mssql::bind_cleanup_capture(reader, request, bind_source_metrics)?))
     }
+    fn cache_entry_source(
+        &self,
+        request: &CollectionRequest,
+        admission: Option<&SourceProfileAdmission>,
+    ) -> Result<Box<dyn TelemetrySource>> {
+        use culprit_core::read_adapter::{GuardedTelemetrySource, SourceProfileGuard};
+        let guard = builtin_guard(request, admission)?;
+        let focus = culprit_core::facts::mssql::cache_entry_focus(request)?.clone();
+        let reader =
+            self.0.open_cache_entry(focus, &request.budget, guard.as_ref().map(SourceProfileGuard::native_guard))?;
+        let source = culprit_core::facts::mssql::bind_cache_entry_capture(reader, request, bind_source_metrics)?;
+        match guard {
+            Some(guard) => Ok(Box::new(GuardedTelemetrySource::new(source, guard))),
+            None => Ok(Box::new(source)),
+        }
+    }
+
     fn page_writers_source(
         &self,
         request: &CollectionRequest,
@@ -406,6 +423,9 @@ impl TelemetryProvider for MssqlBinding {
             }
             MssqlCollectionPlan::Cache(read, request) => self.cache_source(read, &request, None),
             MssqlCollectionPlan::Catalog(read, request) => self.catalog_source(read, &request),
+            MssqlCollectionPlan::Frozen(MssqlFrozenKind::CacheEntryMemory, request) => {
+                self.cache_entry_source(&request, None)
+            }
             MssqlCollectionPlan::Frozen(MssqlFrozenKind::QueryPlan(point), request) => {
                 let reader = self.0.open_query_plan(point, &request.budget)?;
                 Ok(Box::new(culprit_core::facts::mssql::bind_query_plan_capture(
@@ -501,6 +521,9 @@ impl TelemetryProvider for MssqlBinding {
                 culprit_core::telemetry::MssqlFocusedRecipeKind::PageWaitTasks
                 | culprit_core::telemetry::MssqlFocusedRecipeKind::PageWait,
             )) => self.page_population_source(request, Some(profile)),
+            RecipeSelector::Focused(FocusedRecipeKind::Mssql(
+                culprit_core::telemetry::MssqlFocusedRecipeKind::CacheEntryMemory,
+            )) => self.cache_entry_source(request, Some(profile)),
             _ => self.0.telemetry_source_for_safety(request, profile),
         }
     }

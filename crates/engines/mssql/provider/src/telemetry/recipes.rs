@@ -27,6 +27,7 @@ pub enum MssqlCollectionPlan {
 
 #[derive(Clone, Copy)]
 pub enum MssqlFrozenKind {
+    CacheEntryMemory,
     QueryPlan(crate::QueryPlanPoint),
     Cleanup,
     BackupHistory,
@@ -416,12 +417,10 @@ const REGISTRATIONS: &[Registration] = &[
     )
     .bounded(request_memory::bounded_budget)
     .version(7),
-    Registration::database(
+    Registration::new(
         "mssql.cache-entry-memory",
         RecipeSelector::Focused(FocusedRecipeKind::Mssql(MssqlFocusedRecipeKind::CacheEntryMemory)),
-        |pool, request, host, port| {
-            Ok(Box::new(cache_entry_memory::CacheEntryMemorySource::new(pool, request, host, port)?))
-        },
+        Constructor::Frozen(MssqlFrozenKind::CacheEntryMemory),
     )
     .bounded(cache_entry_memory::bounded_budget)
     .version(3),
@@ -739,6 +738,13 @@ pub(super) fn open(
                 read,
                 culprit_core::facts::mssql::bind_reader_work,
             )?))
+        }
+        MssqlCollectionPlan::Frozen(MssqlFrozenKind::CacheEntryMemory, request) => {
+            let focus = culprit_core::facts::mssql::cache_entry_focus(&request)?.clone();
+            let native = cache_entry_memory::open(pool, focus, &request.budget, host, port, None)?;
+            Ok(Box::new(culprit_core::facts::mssql::bind_cache_entry_capture(native, &request, |work| {
+                ReadWorkMetrics::from_mssql_session(work.client, work.session)
+            })?))
         }
         MssqlCollectionPlan::Frozen(MssqlFrozenKind::QueryPlan(point), request) => {
             let native = query_plan::open(pool, point, &request.budget, host, port)?;

@@ -4,7 +4,37 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::{Rec, Val},
 };
-use culprit_core::telemetry::MssqlDataset;
+use culprit_core::{
+    read_adapter::{BoundFrozenReader, FrozenSource},
+    telemetry::*,
+};
+type TestSource = FrozenSource<BoundFrozenReader<CacheEntryFrame, SourceReadMetrics>>;
+
+fn with_io<R: NativeRead + 'static>(
+    reader: R,
+    request: &CollectionRequest,
+    host: String,
+    port: u16,
+) -> Result<TestSource> {
+    let focus = culprit_core::facts::mssql::cache_entry_focus(request)?.clone();
+    let mut request = request.clone();
+    request.budget = bounded_budget(&request.budget);
+    let native = from_reader(reader, focus, request.budget.clone(), host, port)?;
+    bind_fixture(native, &request)
+}
+
+fn pool_source(pool: Arc<Pool>, request: &CollectionRequest, host: String, port: u16) -> Result<TestSource> {
+    let focus = culprit_core::facts::mssql::cache_entry_focus(request)?.clone();
+    let mut request = request.clone();
+    request.budget = bounded_budget(&request.budget);
+    let native = open(pool, focus, &request.budget, host, port, None)?;
+    bind_fixture(native, &request)
+}
+fn bind_fixture(native: CacheEntryCapture, request: &CollectionRequest) -> Result<TestSource> {
+    culprit_core::facts::mssql::bind_cache_entry_capture(native, request, |work| {
+        ReadWorkMetrics::from_mssql_session(work.client, work.session)
+    })
+}
 
 fn request(focus: CacheEntryMemoryFocus) -> CollectionRequest {
     CollectionRequest {
@@ -29,7 +59,7 @@ fn replies(final_rows: Vec<Rec>, final_owner: Rec) -> Vec<crate::read::ReadResul
     ]
 }
 
-async fn pages<R: NativeRead>(source: &mut CacheEntryMemorySource<R>) -> Vec<TelemetryRecord> {
+async fn pages(source: &mut TestSource) -> Vec<TelemetryRecord> {
     let mut cursor = None;
     let mut rows = Vec::new();
     loop {
@@ -51,7 +81,7 @@ async fn pages<R: NativeRead>(source: &mut CacheEntryMemorySource<R>) -> Vec<Tel
 async fn explicit_valid_construction_is_lazy_and_absent_selectors_never_open_or_read() {
     let pool = Arc::new(Pool::new(crate::test_support::config(1, "never-opened", "unused", "culprit"), None));
     let mut requested = request(focus().await);
-    let mut source = CacheEntryMemorySource::new(pool.clone(), &requested, "unused.invalid".into(), 1).unwrap();
+    let mut source = pool_source(pool.clone(), &requested, "unused.invalid".into(), 1).unwrap();
     assert_eq!(source.query_count(), 0);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
     let CollectionSelection::Snapshot { target: Some(target), .. } = &mut requested.selection else { panic!() };
@@ -61,9 +91,9 @@ async fn explicit_valid_construction_is_lazy_and_absent_selectors_never_open_or_
         panic!()
     };
     focus.statements.clear();
-    assert!(CacheEntryMemorySource::new(pool.clone(), &requested, "unused.invalid".into(), 1).is_err());
+    assert!(pool_source(pool.clone(), &requested, "unused.invalid".into(), 1).is_err());
     requested.selection = CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::CacheEntryMemory));
-    assert!(CacheEntryMemorySource::new(pool, &requested, "unused.invalid".into(), 1).is_err());
+    assert!(pool_source(pool, &requested, "unused.invalid".into(), 1).is_err());
 }
 
 #[tokio::test]
@@ -73,7 +103,7 @@ async fn the_same_selected_source_freezes_one_whole_entry_and_checks_ownership_b
     changed_metrics[3] =
         replace(&changed_metrics[3], &[("usecounts", Val::Int(100)), ("size_in_bytes", Val::Int(65536))]);
     let reader = FakeRead::new(replies(changed_metrics, crate::grants::tests::authority(AT)));
-    let mut source = CacheEntryMemorySource::with_io(reader, &requested, "fixture.invalid".into(), 1433).unwrap();
+    let mut source = with_io(reader, &requested, "fixture.invalid".into(), 1433).unwrap();
     let description = source.describe().await.unwrap();
     assert_eq!(description.observation.snapshot().unwrap().sources[0].state, culprit_core::SourceState::Partial);
     assert_eq!(source.query_count(), 3);
@@ -107,8 +137,7 @@ async fn a_changed_member_epoch_role_or_native_clock_cannot_complete_the_point()
     ] {
         let reader =
             FakeRead::new(replies(native_rows(), replace(&crate::grants::tests::authority(AT), &[(field, value)])));
-        let mut source =
-            CacheEntryMemorySource::with_io(reader, &request(focus().await), "fixture.invalid".into(), 1433).unwrap();
+        let mut source = with_io(reader, &request(focus().await), "fixture.invalid".into(), 1433).unwrap();
         source.describe().await.unwrap();
         assert_eq!(pages(&mut source).await.len(), 1);
         let outcome = source.finish().await;
@@ -138,8 +167,7 @@ async fn an_original_known_role_or_future_point_is_checked_before_any_entry_look
             Ok(vec![crate::grants::tests::platform()]),
             Ok(vec![crate::grants::tests::authority(AT)]),
         ]);
-        let mut source =
-            CacheEntryMemorySource::with_io(reader, &request(original), "fixture.invalid".into(), 1433).unwrap();
+        let mut source = with_io(reader, &request(original), "fixture.invalid".into(), 1433).unwrap();
         assert_eq!(CollectionStop::from_error(&source.describe().await.unwrap_err()), CollectionStop::SourceChanged);
         assert_eq!(source.query_count(), 2);
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
@@ -151,8 +179,7 @@ async fn unknown_original_role_stays_unknown_and_does_not_block_a_new_qualified_
     let mut original = focus().await;
     original.context.database_writable = None;
     let reader = FakeRead::new(replies(native_rows(), crate::grants::tests::authority(AT)));
-    let mut source =
-        CacheEntryMemorySource::with_io(reader, &request(original.clone()), "fixture.invalid".into(), 1433).unwrap();
+    let mut source = with_io(reader, &request(original.clone()), "fixture.invalid".into(), 1433).unwrap();
     let description = source.describe().await.unwrap();
     let SourceObservation::Snapshot {
         header: None,
@@ -178,8 +205,7 @@ async fn altered_sql_handle_binding_or_cache_keys_stops_followup_reads_in_the_sa
     let mut changed = native_rows();
     changed[4] = replace(&changed[4], &[("attribute_value", Val::Text("252".into()))]);
     let reader = FakeRead::new(replies(changed, crate::grants::tests::authority(AT)));
-    let mut source =
-        CacheEntryMemorySource::with_io(reader, &request(original.clone()), "fixture.invalid".into(), 1433).unwrap();
+    let mut source = with_io(reader, &request(original.clone()), "fixture.invalid".into(), 1433).unwrap();
     source.describe().await.unwrap();
     pages(&mut source).await;
     assert_eq!(source.finish().await.unwrap(), SourceCompletion::Changed);
@@ -191,9 +217,7 @@ async fn altered_sql_handle_binding_or_cache_keys_stops_followup_reads_in_the_sa
         ("plan_handle", Val::Text(original.statements[0].identity.plan_handle.clone())),
         ("sql_handle", Val::Text("0x0304".into())),
     ])]);
-    let mut source =
-        CacheEntryMemorySource::with_io(FakeRead::new(data), &request(original), "fixture.invalid".into(), 1433)
-            .unwrap();
+    let mut source = with_io(FakeRead::new(data), &request(original), "fixture.invalid".into(), 1433).unwrap();
     source.describe().await.unwrap();
     pages(&mut source).await;
     assert_eq!(CollectionStop::from_error(&source.finish().await.unwrap_err()), CollectionStop::SourceChanged);
@@ -206,7 +230,7 @@ async fn caller_query_limits_survive_both_phases_and_uncertain_close_is_never_di
     let mut requested = request(focus().await);
     requested.budget.max_queries = 3;
     let reader = FakeRead::new(replies(native_rows(), crate::grants::tests::authority(AT))).with_query_limit(3);
-    let mut source = CacheEntryMemorySource::with_io(reader, &requested, "fixture.invalid".into(), 1433).unwrap();
+    let mut source = with_io(reader, &requested, "fixture.invalid".into(), 1433).unwrap();
     source.describe().await.unwrap();
     pages(&mut source).await;
     assert_eq!(CollectionStop::from_error(&source.finish().await.unwrap_err()), CollectionStop::QueryLimit);
@@ -215,8 +239,7 @@ async fn caller_query_limits_survive_both_phases_and_uncertain_close_is_never_di
 
     let mut reader = FakeRead::new(replies(native_rows(), crate::grants::tests::authority(AT))).pause_on_query(4);
     reader.shutdown = SourceShutdown::Unconfirmed;
-    let mut source =
-        CacheEntryMemorySource::with_io(reader, &request(focus().await), "fixture.invalid".into(), 1433).unwrap();
+    let mut source = with_io(reader, &request(focus().await), "fixture.invalid".into(), 1433).unwrap();
     source.describe().await.unwrap();
     pages(&mut source).await;
     let mut pending = Box::pin(source.finish());
@@ -234,14 +257,14 @@ async fn collection_cache_clamping_reserves_setup_once_and_keeps_the_real_final_
     for total in [6, 7, 9, 10, 11] {
         let mut requested = request(original.clone());
         requested.budget.max_queries = total;
-        let bounded = bounded_request(&requested).unwrap();
+        let bounded = CollectionRequest { budget: bounded_budget(&requested.budget), ..requested.clone() };
         assert_eq!(bounded.budget.max_queries, total.min(10));
-        assert_eq!(bounded_request(&bounded).unwrap().budget, bounded.budget);
+        assert_eq!(bounded_budget(&bounded.budget), bounded.budget);
         let native = ReadSession::budget_after_setup(bounded.budget.clone()).unwrap();
         assert_eq!(native.max_queries, total.min(10) - ReadSession::SESSION_SETUP_QUERIES);
         let reader = FakeRead::new(replies(native_rows(), crate::grants::tests::authority(AT)))
             .with_query_limit(native.max_queries);
-        let mut source = CacheEntryMemorySource::with_io(reader, &requested, "fixture.invalid".into(), 1433).unwrap();
+        let mut source = with_io(reader, &requested, "fixture.invalid".into(), 1433).unwrap();
         source.describe().await.unwrap();
         let recorded = pages(&mut source).await;
         assert_eq!(recorded.len(), 1);
@@ -303,7 +326,7 @@ async fn safety_profile_guard_binds_cache_entry_memory_owner_and_refuses_revoked
     .unwrap();
     let guard = culprit_core::read_adapter::SourceProfileGuard::new(&requested, &profile).unwrap();
     let reader = FakeRead::new(replies(native_rows(), crate::grants::tests::authority(AT))).with_generation(1);
-    let inner = CacheEntryMemorySource::with_io(reader, &requested, "fixture.invalid".into(), 1433).unwrap();
+    let inner = with_io(reader, &requested, "fixture.invalid".into(), 1433).unwrap();
     let mut source = culprit_core::read_adapter::GuardedTelemetrySource::new(inner, guard.clone());
     // Bind socket generation as ReadSession::with_profile does before native work.
     guard.check_connection(Some(1)).unwrap();
@@ -320,8 +343,7 @@ async fn safety_profile_guard_binds_cache_entry_memory_owner_and_refuses_revoked
     // Revoking admission blocks both in-flight guarded sources and subsequent guard construction.
     let revoked_guard = culprit_core::read_adapter::SourceProfileGuard::new(&requested, &profile).unwrap();
     active.store(false, Ordering::Release);
-    let inner =
-        CacheEntryMemorySource::with_io(FakeRead::new(vec![]), &requested, "fixture.invalid".into(), 1433).unwrap();
+    let inner = with_io(FakeRead::new(vec![]), &requested, "fixture.invalid".into(), 1433).unwrap();
     let mut revoked = culprit_core::read_adapter::GuardedTelemetrySource::new(inner, revoked_guard);
     assert_eq!(CollectionStop::from_error(&revoked.describe().await.unwrap_err()), CollectionStop::SourceChanged);
     assert_eq!(revoked.query_count(), 0);
