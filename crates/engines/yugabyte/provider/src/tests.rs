@@ -185,7 +185,8 @@ async fn live_copy_progress_keeps_native_counters_and_rejects_retained_results_a
     let mut observed = None;
     let mut last = None;
     for _ in 0..40 {
-        let progress = provider.query_progress(&id, true).await.unwrap();
+        let progress =
+            provider.query_progress(&id, true).await.map(culprit_core::facts::yugabyte::bind_progress).unwrap();
         if progress.phase.as_deref().is_some_and(|p| p.contains("COPY FROM PIPE: IN PROGRESS") && !p.contains("0 rows"))
         {
             observed = Some(progress);
@@ -209,6 +210,7 @@ async fn live_copy_progress_keeps_native_counters_and_rejects_retained_results_a
     let global = provider.connector.connect_observed(INTERACTIVE).await.unwrap();
     global.fixture_client().batch_execute(&tagged("SET yb_enable_global_views=on")).await.unwrap();
     let (cluster, _) = crate::progress::read_session(&global, &id, false).await.unwrap();
+    let cluster = culprit_core::facts::yugabyte::bind_progress(cluster);
     assert!(cluster.phase.as_deref().is_some_and(|p| p.starts_with("COPY FROM PIPE: IN PROGRESS")));
     assert!(cluster.percent.is_none());
     let mut spec = local_spec();
@@ -233,7 +235,7 @@ async fn live_copy_progress_keeps_native_counters_and_rejects_retained_results_a
     .unwrap();
     assert_eq!(retained.string("yb_status"), "SUCCESS");
     assert_eq!(retained.string("rows"), "16");
-    let idle = provider.query_progress(&id, false).await.unwrap();
+    let idle = provider.query_progress(&id, false).await.map(culprit_core::facts::yugabyte::bind_progress).unwrap();
     assert!(idle.running == Some(false) && idle.phase.is_none());
     // A failed COPY is retained too; it cannot become progress for a later statement on this backend.
     let copy = active.copy_in::<_, &'static [u8]>(&tagged(&format!("COPY {table} FROM STDIN"))).await.unwrap();
@@ -247,7 +249,8 @@ async fn live_copy_progress_keeps_native_counters_and_rejects_retained_results_a
     assert_eq!(retained.string("yb_status"), "ERROR");
     let sleeping = async {
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-        let progress = provider.query_progress(&id, false).await.unwrap();
+        let progress =
+            provider.query_progress(&id, false).await.map(culprit_core::facts::yugabyte::bind_progress).unwrap();
         assert!(progress.running == Some(true) && progress.statement.as_deref().unwrap().contains("pg_sleep"));
         assert!(progress.phase.is_none(), "retained COPY must not describe a later SELECT");
     };
@@ -284,7 +287,8 @@ async fn live_index_progress_reports_backfill_rows_without_a_guessed_percentage(
         let mut seen = Vec::new();
         let deadline = tokio::time::Instant::now() + OBSERVATION_BUDGET;
         while tokio::time::Instant::now() < deadline {
-            let progress = provider.query_progress(&id, false).await.unwrap();
+            let progress =
+                provider.query_progress(&id, false).await.map(culprit_core::facts::yugabyte::bind_progress).unwrap();
             let running = progress.running == Some(true);
             if progress.phase.is_some() {
                 assert!(progress.percent.is_none() && progress.phase_percent.is_none() && progress.nodes.is_empty());
@@ -925,7 +929,8 @@ async fn live_native_catalog_workload_sessions_and_stale_identity_guards() {
             s.application.as_deref() == Some("culprit_native_progress_test") && s.id.contains(&format!("/{pid}/"))
         })
         .unwrap();
-    let progress = provider.query_progress(&running.id, true).await.unwrap();
+    let progress =
+        provider.query_progress(&running.id, true).await.map(culprit_core::facts::yugabyte::bind_progress).unwrap();
     assert!(progress.running == Some(true) && progress.elapsed_ms.is_some());
     assert!(
         progress
@@ -1041,7 +1046,7 @@ async fn live_docdb_blocking_links_native_transaction_ids_to_scoped_sessions() {
     };
     holder.batch_execute(&tagged("ROLLBACK")).await.unwrap();
     blocked.await.unwrap().unwrap();
-    let live = live.unwrap();
+    let live = culprit_core::facts::yugabyte::bind_sessions(provider.engine(), live.unwrap());
     let holder = live.sessions.iter().find(|s| s.application.as_deref() == Some("culprit_native_lock_holder")).unwrap();
     let waiter = live.sessions.iter().find(|s| s.application.as_deref() == Some("culprit_native_lock_waiter")).unwrap();
     assert_eq!(

@@ -134,10 +134,8 @@ async fn read_history(
         last = Some(last.map_or_else(|| at.to_owned(), |previous| previous.max(at.to_owned())));
         let component = sample.component;
         let event = sample.event;
-        let category = culprit_core::waits::category_key(crate::waits::category(
-            sample.kind.as_deref().unwrap_or_default(),
-            &event,
-        ));
+        let category =
+            culprit_yugabyte_knowledge::activity::wait_class(sample.kind.as_deref().unwrap_or_default(), &event).key();
         let key = (category.to_string(), component.clone(), event.clone(), query.clone(), node.clone());
         let entry = events.entry(key).or_insert(ActivityEvent {
             category: category.into(),

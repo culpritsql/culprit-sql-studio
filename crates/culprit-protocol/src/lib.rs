@@ -53,6 +53,8 @@ pub use read_statements::{
     valid_read_templates,
 };
 mod read_fingerprint;
+mod recorded_statement;
+pub use recorded_statement::RecordedStatement;
 mod request;
 pub mod request_work;
 mod session;

@@ -242,3 +242,67 @@ pub fn bind_plan(
     let (portable, native) = plan.into_parts();
     crate::Plan::from_parts(portable, native.map(|facts| crate::AnyNativePlan::Yugabyte(Box::new(facts))))
 }
+
+pub fn bind_sessions(
+    owner: culprit_model::ResolvedEngine,
+    read: culprit_yugabyte_knowledge::interactive::YsqlSessions,
+) -> crate::LiveState {
+    let waits = read.locks.into_iter().map(|lock| lock.map_native(|never| match never {})).collect::<Vec<_>>();
+    let blocking = crate::blocking::analyze_in(owner.spec(), &read.sessions, &waits, &[]);
+    crate::LiveState {
+        taken_at: read.taken_at,
+        sessions: read.sessions,
+        blocking,
+        notes: read.notes,
+        session_actions: read.session_actions,
+        session_actions_note: read.session_actions_note,
+        waits: vec![],
+        activity_census: None,
+        session_census: None,
+        session_action_route: None,
+    }
+}
+pub fn bind_progress(read: culprit_yugabyte_knowledge::interactive::YsqlProgress) -> crate::QueryProgress {
+    let mut progress = crate::QueryProgress::unobserved(&read.session, crate::engine_ids::YUGABYTE, read.taken_at);
+    progress.running = read.running;
+    progress.state = read.state;
+    progress.wait = read.wait;
+    progress.elapsed_ms = read.elapsed_ms;
+    progress.statement = read.statement;
+    progress.phase = read.phase;
+    progress.note = read.note;
+    if let Some(plan) = read.plan {
+        match bind_plan(plan) {
+            Ok(plan) => progress.plan = Some(plan),
+            Err(_) => {
+                let unplanned = crate::t!("provider.yugabyte.progress.unplanned");
+                progress.note = Some(format!("{} {unplanned}", progress.note.as_deref().unwrap_or_default()));
+            }
+        }
+    }
+    progress
+}
+pub fn bind_wait_sample(read: culprit_model::waits::WaitSample) -> crate::WaitSample {
+    let categories = read
+        .categories
+        .into_iter()
+        .map(|row| crate::WaitStat {
+            mechanism: row.mechanism,
+            category: row.category.map(|class| class.category()).unwrap_or("Other").into(),
+            wait_type: row.wait_type,
+            wait_ms: row.wait_ms,
+            tasks: row.tasks,
+        })
+        .collect();
+    crate::WaitSample {
+        engine: read.engine,
+        taken_at: read.taken_at,
+        seconds: read.seconds,
+        method: read.method,
+        total_ms: read.total_ms,
+        categories,
+        signals: read.signals,
+        active_sessions: read.active_sessions,
+        notes: read.notes,
+    }
+}
