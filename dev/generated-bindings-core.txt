@@ -138,7 +138,7 @@ NamedRule.ts
 NativeLockEvidence.ts NativeLogAnalysis.ts
 NativeLogArtifact.ts NativeLogFormat.ts
 NativeRecordIdentity.ts NativeReplicationSample.ts NativeResourceReplicaRole.ts
-NativeRetainedPlan.ts NativeRuntimePopulation.ts NativeRuntimePopulationCatalog.ts
+NativeRetainedPlan.ts
 NativeSessionReadWork.ts NativeSettingsContext.ts
 NativeSettingsFormat.ts NativeSourceReadScope.ts
 NothingToCheck.ts NumaNodeEntry.ts NumaNodeField.ts
