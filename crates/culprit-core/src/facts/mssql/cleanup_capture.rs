@@ -1,21 +1,24 @@
 //! Bind the independent SQL Server cleanup sources to their retained record keys.
 use crate::{Observation, ObservationBody, source_id, telemetry::CleanupSnapshot};
 use culprit_mssql::{
-    cleanup::capture::CleanupSample,
+    cleanup::capture::{
+        CLEANUP_CAPTURE_SOURCE, CLEANUP_HORIZON_OBSERVATION_KEY, CleanupSample,
+        PERSISTENT_VERSION_STORE_OBSERVATION_KEY,
+    },
     operations::{persistent_versions::MssqlPersistentVersionStore, transactions::MssqlCleanupHorizon},
 };
 
 pub fn bind_cleanup_horizon(sample: MssqlCleanupHorizon) -> Observation {
     Observation::sample(
         source_id::OPEN_TRANSACTIONS,
-        "oldest-cleanup-transaction",
+        CLEANUP_HORIZON_OBSERVATION_KEY,
         ObservationBody::Engine(super::MssqlFact::MssqlCleanupHorizon(sample).into()),
     )
 }
 pub fn bind_persistent_versions(sample: MssqlPersistentVersionStore) -> Observation {
     Observation::sample(
         source_id::PERSISTENT_VERSION_STORE,
-        "persistent-version-store",
+        PERSISTENT_VERSION_STORE_OBSERVATION_KEY,
         ObservationBody::Engine(super::MssqlFact::MssqlPersistentVersionStore(Box::new(sample)).into()),
     )
 }
@@ -85,7 +88,7 @@ fn bind_cleanup(read: CleanupRead) -> Result<FrozenObservation> {
     let description = CollectionDescription {
         target: context.target,
         partition: context.partition,
-        source: "mssql-cleanup".into(),
+        source: CLEANUP_CAPTURE_SOURCE.into(),
         continuity: SourceContinuity::Unverified,
         observation,
     };

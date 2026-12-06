@@ -27,6 +27,12 @@ pub struct CompilerRead {
     pub gateway_failure: Option<Error>,
 }
 
+impl CompilerRead {
+    pub fn is_complete_scope(&self) -> bool {
+        self.membership == FocusedRequestMembership::Observed && self.gateway_failure.is_none()
+    }
+}
+
 impl CompilationWaitRequest for crate::activity::MssqlActivityPoint {
     fn waiting_for_compilation(&self) -> bool {
         use culprit_protocol::activity::ActivityWaitClass;

@@ -1,7 +1,9 @@
 //! Project a checked PostgreSQL maintenance or COPY frame into interactive progress.
+use crate::QueryProgress;
 use crate::read_adapter::{BoundPostgresProgress, PostgresProgressRead};
-use crate::{QueryProgress, t};
-use culprit_postgres_knowledge::request_work::progress::{copy_text, no_operator_progress, phase_fraction};
+use culprit_postgres_knowledge::request_work::progress::{
+    copy_text, no_operator_progress, phase_fraction, phase_label, phase_percent_basis,
+};
 pub fn project_postgres_progress(session: &str, captured: PostgresProgressRead) -> QueryProgress {
     let context = captured.progress.context();
     let request_key = captured.actor.as_ref().and_then(|actor| {
@@ -27,10 +29,9 @@ pub fn project_postgres_progress(session: &str, captured: PostgresProgressRead) 
             }) = snapshot.observations.first()
             {
                 let fraction = phase_fraction(point);
-                progress.phase = Some(format!("{}: {}", point.command.as_native(), point.phase));
+                progress.phase = Some(phase_label(point));
                 progress.phase_percent = fraction;
-                progress.phase_percent_basis =
-                    fraction.map(|_| t!("provider.postgres.progress.basis", view = &snapshot.source));
+                progress.phase_percent_basis = fraction.map(|_| phase_percent_basis(&snapshot.source));
             }
         }
         BoundPostgresProgress::CurrentWork(snapshot) => {

@@ -50,6 +50,7 @@ pub fn compiler_request(request: &CollectionRequest) -> Result<CompilerLookup> {
 
 fn bind_compiler_capture_read(read: CompilerRead, request: &CollectionRequest) -> Result<FrozenObservation> {
     let source = crate::source_id::COMPILATION_GATEWAYS;
+    let complete_scope = read.is_complete_scope();
     let CompilerRead { context, membership, waiter, gateways, gateway_failure } = read;
     let membership = match membership {
         FocusedRequestMembership::Observed => CompilationAdmissionMembership::Observed,
@@ -79,11 +80,7 @@ fn bind_compiler_capture_read(read: CompilerRead, request: &CollectionRequest) -
         return Err(invalid());
     }
     let count = u32::try_from(observations.len()).map_err(|_| invalid())?;
-    let mut coverage = StateSourceCoverage::observed(
-        source.into(),
-        count,
-        membership == CompilationAdmissionMembership::Observed && gateway_failure.is_none(),
-    );
+    let mut coverage = StateSourceCoverage::observed(source.into(), count, complete_scope);
     if let Some(error) = gateway_failure {
         coverage.error_code = Some(error.code);
         coverage.stopped = Some(CollectionStop::from_error(&error));

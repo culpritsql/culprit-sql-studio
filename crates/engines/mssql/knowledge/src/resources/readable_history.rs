@@ -105,6 +105,14 @@ impl MssqlReadableResourceHistory {
             && *continuity == SourceContinuity::Unverified
     }
 
+    pub fn coverage_state(&self) -> culprit_model::Result<culprit_model::SourceState> {
+        if !self.is_valid() {
+            return Err(culprit_protocol::CollectionStop::InvalidPage.error());
+        }
+        // EOF and retained timestamp bounds do not supply historical member/role continuity.
+        Ok(culprit_model::SourceState::Partial)
+    }
+
     pub fn limitations(&self) -> Vec<MssqlReadableResourceLimitation> {
         let mut limitations = vec![
             MssqlReadableResourceLimitation::HistoricalMemberUnknown,
@@ -115,5 +123,49 @@ impl MssqlReadableResourceHistory {
             limitations.push(MssqlReadableResourceLimitation::CurrentMemberUnknown);
         }
         limitations
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use culprit_model::{DatabaseIdentity, NativeIdentity, SharedResourceIdentity, SharedResourceKind, SourceState};
+
+    fn valid_history() -> MssqlReadableResourceHistory {
+        MssqlReadableResourceHistory {
+            history: SampleHistoryDescription {
+                from: "2026-01-01T00:00:00Z".into(),
+                until: "2026-01-01T01:00:00Z".into(),
+                observed_at: "2026-01-01T01:00:05Z".into(),
+                expected_samples: 1,
+                available_from: Some("2026-01-01T00:00:00Z".into()),
+                available_until: Some("2026-01-01T00:59:45Z".into()),
+                nominal_period_ms: Some(15_000),
+            },
+            current_reader: Box::new(NativeReadContext {
+                target: DatabaseIdentity::server(crate::ID, "shop", "sql.internal", 1433, Some("inc-1".into())).into(),
+                partition: SourcePartition::InstanceLocal {
+                    member: Some(SharedResourceIdentity {
+                        engine: crate::ID,
+                        kind: SharedResourceKind::Node,
+                        namespace: NativeIdentity::new("inc-1"),
+                        native: NativeIdentity::new("replica-1"),
+                    }),
+                    epoch: Some("a".repeat(64)),
+                },
+                database_writable: Some(false),
+                observed_from: "2026-01-01T01:00:00Z".into(),
+                observed_until: "2026-01-01T01:00:05Z".into(),
+            }),
+            observed_role: Some(MssqlResourceReplicaRole::HighAvailabilitySecondary),
+        }
+    }
+
+    #[test]
+    fn readable_resource_history_reports_partial_coverage_when_valid_and_rejects_invalid_history() {
+        let mut history = valid_history();
+        assert_eq!(history.coverage_state().unwrap(), SourceState::Partial);
+        history.observed_role = Some(MssqlResourceReplicaRole::Primary);
+        assert!(history.coverage_state().is_err());
     }
 }

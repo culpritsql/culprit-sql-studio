@@ -171,13 +171,7 @@ impl MssqlCaptureFact for MssqlFact {
         }
         match self {
             Self::MssqlManagedInstanceResourcesScope(history) => Ok(history.coverage.state),
-            Self::MssqlReadableResources(history) => {
-                if !history.is_valid() {
-                    return Err(CollectionStop::InvalidPage.error());
-                }
-                // EOF and retained timestamp bounds do not supply historical member/role continuity.
-                Ok(crate::SourceState::Partial)
-            }
+            Self::MssqlReadableResources(history) => history.coverage_state(),
             _ => Err(CollectionStop::InvalidPage.error()),
         }
     }
@@ -300,9 +294,7 @@ impl MssqlCaptureFact for MssqlFact {
             Self::PageTaskHoldersScope { focus, .. } => focus.key().map(Some),
             Self::FocusedCompilationAdmissionScope { result } => result.focus.key().map(Some),
             Self::PageWaitTargetsScope { original_activity: Some(activity), .. } => {
-                serde_json::to_vec(&("page-wait-task-population-v1", activity))
-                    .map(|bytes| Some(digest(&bytes)))
-                    .map_err(|_| CollectionStop::InvalidPage.error())
+                culprit_mssql::request_work::page_waits::task_population_focus_key(activity).map(Some)
             }
             _ => Ok(None),
         }
@@ -329,19 +321,15 @@ impl MssqlCaptureFact for MssqlFact {
             Self::MssqlReplicationScope { scope, .. } => {
                 snapshot.is_valid()
                     && snapshot.dataset == SnapshotDataset::Replication
-                    && scope.is_valid()
-                    && snapshot.sources.iter().all(|source| {
-                        !matches!(
-                            source.source.as_str(),
-                            MSSQL_HYPERSCALE_REPLICAS_SOURCE | MSSQL_AZURE_REPLICA_STATE_SOURCE
-                        ) || !source.complete_scope
-                    })
+                    && scope.validates_coverage(&snapshot.sources)
             }
             Self::TableMemoryScope { target, metadata, .. } => {
                 table_memory_header_is_valid(snapshot) && target.is_valid() && metadata.is_valid()
             }
             Self::ColumnstoreRowgroupsScope { target, index_type, .. } => {
-                columnstore_rowgroup_header_is_valid(snapshot) && target.is_valid() && matches!(*index_type, 5 | 6)
+                columnstore_rowgroup_header_is_valid(snapshot)
+                    && target.is_valid()
+                    && culprit_mssql::columnstore_rowgroups::is_columnstore_index_type(*index_type)
             }
             Self::FullTextPopulationsScope { target, metadata, .. } => {
                 full_text_population_header_is_valid(snapshot, metadata) && target.is_valid()
@@ -359,7 +347,7 @@ impl MssqlCaptureFact for MssqlFact {
                 original_activity.as_ref().is_none_or(DiagnosticCaptureRef::is_valid)
                     && snapshot.is_valid()
                     && snapshot.dataset == SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets)
-                    && snapshot.sources.iter().all(|source| !source.complete_scope)
+                    && culprit_mssql::request_work::page_waits::validates_target_coverage(&snapshot.sources)
             }
             Self::FocusedPageWaitScope { result } => snapshot.is_valid() && result.is_valid(),
             Self::PageTaskHoldersScope { focus, database_writable } => {
@@ -430,7 +418,7 @@ impl MssqlCaptureFact for MssqlFact {
                     Some(result.focus.database_writable)
                 }
             }
-            Self::CacheEntryMemoryScope { .. } => Some(Some(true)),
+            Self::CacheEntryMemoryScope { focus } => Some(focus.investigation_database_writable()),
             _ => None,
         }
     }
@@ -768,9 +756,7 @@ impl MssqlCaptureFact for MssqlFact {
             return false;
         }
         match self {
-            Self::TableMemorySelection(target) => {
-                target.is_valid() && target.database_id <= i32::MAX as u32 && target.object_id <= i32::MAX as u32
-            }
+            Self::TableMemorySelection(target) => culprit_mssql::operations::table_memory::is_valid_target(target),
             Self::ColumnstoreRowgroupsSelection(target) => target.is_valid(),
             Self::FullTextPopulationsSelection(target) => target.is_valid(),
             Self::CacheEntryMemorySelection(focus) => focus.is_valid(),

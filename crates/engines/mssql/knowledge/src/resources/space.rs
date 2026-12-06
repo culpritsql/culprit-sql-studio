@@ -172,3 +172,127 @@ impl SpaceAllocationKind {
         culprit_model::i18n::t(key, &[])
     }
 }
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ProjectedSpacePart {
+    pub name: String,
+    pub bytes: f64,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ProjectedSpace {
+    pub key: String,
+    pub name: String,
+    pub kind: FileKind,
+    pub scope: FileScope,
+    pub total_bytes: f64,
+    pub used_bytes: f64,
+    pub parts: Vec<ProjectedSpacePart>,
+    pub growth_enabled: Option<bool>,
+    pub limit_bytes: Option<f64>,
+    pub reuse_wait: Option<String>,
+}
+
+impl SpaceReading {
+    /// Project a SQL Server space reading into display-named byte totals, omitting rows without required byte totals
+    /// or a filegroup name.
+    pub fn project(self, database: &str) -> Option<ProjectedSpace> {
+        let fact = self.space;
+        let name = match fact.kind {
+            FileKind::Log => log_name(database),
+            FileKind::Temp => tempdb_name(),
+            _ => filegroup_name(database, fact.native_name.as_deref()?),
+        };
+        let total_bytes = fact.total_bytes.as_deref()?.parse::<u64>().ok()? as f64;
+        let used_bytes = fact.used_bytes.as_deref()?.parse::<u64>().ok()? as f64;
+        let limit_bytes =
+            fact.limit_bytes.as_deref().and_then(|value| value.parse::<u64>().ok()).map(|value| value as f64);
+        let parts = fact
+            .parts
+            .iter()
+            .filter_map(|part| {
+                part.bytes
+                    .as_deref()
+                    .and_then(|value| value.parse::<u64>().ok())
+                    .map(|bytes| ProjectedSpacePart { name: part.kind.label(), bytes: bytes as f64 })
+            })
+            .collect();
+        Some(ProjectedSpace {
+            key: self.key,
+            name,
+            kind: fact.kind,
+            scope: fact.scope,
+            total_bytes,
+            used_bytes,
+            parts,
+            growth_enabled: fact.growth_enabled,
+            limit_bytes,
+            reuse_wait: fact.reuse_wait,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn reading(
+        population: StoragePopulation,
+        native_name: Option<&str>,
+        total: Option<&str>,
+        used: Option<&str>,
+    ) -> SpaceReading {
+        let (kind, scope) = population.kind_and_scope();
+        SpaceReading {
+            key: "k".into(),
+            space: OperationalSpace {
+                kind,
+                population,
+                observed_at: "2026-01-01T00:00:00Z".into(),
+                database: Some("shop".into()),
+                scope,
+                native_name: native_name.map(str::to_owned),
+                total_bytes: total.map(str::to_owned),
+                used_bytes: used.map(str::to_owned),
+                limit_bytes: Some("4096".into()),
+                growth_enabled: Some(true),
+                reuse_wait: Some("NOTHING".into()),
+                parts: vec![
+                    SpaceAllocation { kind: SpaceAllocationKind::UserObjects, bytes: Some("512".into()) },
+                    SpaceAllocation { kind: SpaceAllocationKind::VersionStore, bytes: None },
+                ],
+            },
+        }
+    }
+
+    #[test]
+    fn space_projection_names_log_tempdb_and_filegroups_and_drops_incomplete_rows() {
+        let log = reading(StoragePopulation::DatabaseTransactionLog, None, Some("2048"), Some("1024"))
+            .project("shop")
+            .unwrap();
+        assert_eq!(log.name, log_name("shop"));
+        assert_eq!(log.total_bytes, 2048.0);
+        assert_eq!(log.used_bytes, 1024.0);
+        assert_eq!(log.limit_bytes, Some(4096.0));
+
+        let temp = reading(StoragePopulation::SharedTempdbDataFiles, None, Some("2048"), Some("1024"))
+            .project("shop")
+            .unwrap();
+        assert_eq!(temp.name, tempdb_name());
+        assert_eq!(temp.parts.len(), 1);
+        assert_eq!(temp.parts[0].bytes, 512.0);
+
+        let fg = reading(StoragePopulation::WritableOnlineDataFilegroups, Some("PRIMARY"), Some("2048"), Some("1024"))
+            .project("shop")
+            .unwrap();
+        assert_eq!(fg.name, filegroup_name("shop", "PRIMARY"));
+
+        assert!(
+            reading(StoragePopulation::WritableOnlineDataFilegroups, None, Some("2048"), Some("1024"))
+                .project("shop")
+                .is_none(),
+            "filegroup without native name is omitted"
+        );
+        assert!(reading(StoragePopulation::DatabaseTransactionLog, None, None, Some("1024")).project("shop").is_none());
+    }
+}

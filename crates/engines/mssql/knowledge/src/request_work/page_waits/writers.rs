@@ -33,6 +33,25 @@ pub struct WriterRead {
     pub observation: NativeWriterObservation,
 }
 
+impl NativeWriterObservation {
+    /// Any candidate plan or statement truncated by size limits marks the capture stopped at `ByteLimit`.
+    pub fn stopped(&self) -> Option<CollectionStop> {
+        use culprit_model::plan::PayloadUnavailable;
+        self.candidates
+            .iter()
+            .any(|candidate| {
+                matches!(candidate.plan, DefinitionPayload::Unavailable { reason: PayloadUnavailable::Oversized })
+                    || candidate.request.as_ref().is_some_and(|request| {
+                        matches!(
+                            request.statement,
+                            DefinitionPayload::Unavailable { reason: PayloadUnavailable::Oversized }
+                        )
+                    })
+            })
+            .then_some(CollectionStop::ByteLimit)
+    }
+}
+
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[derive(culprit_model::EngineOwners)]

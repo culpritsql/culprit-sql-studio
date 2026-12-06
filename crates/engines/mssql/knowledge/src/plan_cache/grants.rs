@@ -78,6 +78,10 @@ pub struct StatementGrantStatistics {
     pub reset: culprit_model::ResetMarker,
 }
 impl StatementGrantStatistics {
+    pub fn is_complete_scope(&self) -> bool {
+        self.context.identity.has_plan_handle()
+    }
+
     pub fn is_valid(&self) -> bool {
         let mut columns = std::collections::BTreeSet::new();
         let counters = [

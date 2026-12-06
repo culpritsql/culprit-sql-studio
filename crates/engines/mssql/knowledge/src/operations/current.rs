@@ -106,9 +106,24 @@ impl OperationalBatch {
         Self { source, population, complete_scope, error_code: None }
     }
 }
+pub const SHARED_OPERATIONAL_CAPTURE_SOURCE: &str = "shared-operational-state";
+pub const OPERATIONAL_CAPTURE_SOURCE: &str = "operational-state";
+
 pub struct OperationalFrame {
     pub context: NativeReadContext,
     pub pool: Option<MssqlPoolCurrentAuthority>,
     pub batches: Vec<OperationalBatch>,
     pub sources: Vec<StateSourceCoverage>,
+}
+
+impl OperationalFrame {
+    pub fn capture_source(&self) -> &'static str {
+        if self.pool.is_some() {
+            crate::resources::pool::MSSQL_POOL_OPERATIONAL_SOURCE
+        } else if matches!(self.context.target, culprit_protocol::CollectionTarget::Shared(_)) {
+            SHARED_OPERATIONAL_CAPTURE_SOURCE
+        } else {
+            OPERATIONAL_CAPTURE_SOURCE
+        }
+    }
 }

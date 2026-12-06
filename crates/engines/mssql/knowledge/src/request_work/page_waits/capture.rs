@@ -43,6 +43,17 @@ pub struct PagePopulationRead {
     pub focus: Option<PageWaitFocusCheck>,
 }
 
+impl PagePopulationRead {
+    /// Row caps take precedence over missing task visibility when recording why a page-wait read stopped.
+    pub fn stopped(&self) -> Option<culprit_protocol::CollectionStop> {
+        if self.limited {
+            Some(culprit_protocol::CollectionStop::RowLimit)
+        } else {
+            self.task_visibility_unavailable.then_some(culprit_protocol::CollectionStop::SourceUnavailable)
+        }
+    }
+}
+
 /// The host authenticates the parent receipt. The reader needs only these original native coordinates.
 pub struct PageWaitLookup {
     pub origin: NativeRequestOrigin,
@@ -67,5 +78,40 @@ impl PageWaitFocusCheck {
     }
     pub fn permits_page_lookup(&self, original_at: &str) -> bool {
         self.is_valid_after(original_at) && self.request.permits_page_lookup(self.wait)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use culprit_model::DatabaseIdentity;
+    use culprit_protocol::CollectionStop;
+
+    fn population_read(limited: bool, task_visibility_unavailable: bool) -> PagePopulationRead {
+        PagePopulationRead {
+            context: NativeReadContext {
+                target: DatabaseIdentity::server(crate::ID, "shop", "sql.internal", 1433, None).into(),
+                partition: SourcePartition::Target,
+                database_writable: Some(true),
+                observed_from: "2026-01-01T00:00:00Z".into(),
+                observed_until: "2026-01-01T00:00:01Z".into(),
+            },
+            snapshot: NativePageWaitSnapshot {
+                source: "page_wait_targets".into(),
+                observed_from: "2026-01-01T00:00:00Z".into(),
+                observed_until: "2026-01-01T00:00:01Z".into(),
+                observations: Vec::new(),
+            },
+            limited,
+            task_visibility_unavailable,
+            focus: None,
+        }
+    }
+
+    #[test]
+    fn page_population_stop_prefers_row_limit_over_task_visibility_unavailable() {
+        assert_eq!(population_read(true, true).stopped(), Some(CollectionStop::RowLimit));
+        assert_eq!(population_read(false, true).stopped(), Some(CollectionStop::SourceUnavailable));
+        assert_eq!(population_read(false, false).stopped(), None);
     }
 }

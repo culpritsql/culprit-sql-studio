@@ -116,6 +116,11 @@ impl MssqlDatabaseFile {
     }
 }
 
+/// Stable native observation key for `sys.dm_io_virtual_file_stats` counters.
+pub fn file_io_key(row: &culprit_model::resources::FileIoCounters) -> String {
+    format!("{}:{}", row.native_database_id, row.file_id)
+}
+
 /// tempdb's log is an instance measurement. A database label or a data-file breakdown would change the population.
 pub fn owns_shared_tempdb_log(context: &NativeReadContext, has_database: bool, has_parts: bool) -> bool {
     !has_database

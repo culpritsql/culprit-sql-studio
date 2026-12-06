@@ -5,10 +5,10 @@ use crate::{
     operations::{SpacePart, SpaceUsage},
     telemetry::{CollectionStop, StorageRead},
 };
-use culprit_model::{Coverage, FileKind, MeasurementScope, StateSourceCoverage};
+use culprit_model::{Coverage, MeasurementScope, StateSourceCoverage};
 use culprit_mssql::{
     operations::storage::{FILE_CAPACITY, OperationalRows, OperationalScan},
-    resources::space::{SpaceAllocation, SpaceReading, filegroup_name, log_name, tempdb_name},
+    resources::space::SpaceReading,
 };
 
 pub fn bind_operational_rows(source: &str, rows: OperationalRows) -> Result<Vec<Observation>> {
@@ -38,35 +38,19 @@ pub fn bind_operational_rows(source: &str, rows: OperationalRows) -> Result<Vec<
     })
 }
 
-fn tempdb_parts(parts: &[SpaceAllocation]) -> Vec<SpacePart> {
-    parts
-        .iter()
-        .filter_map(|part| {
-            part.bytes
-                .as_deref()
-                .and_then(|value| value.parse::<u64>().ok())
-                .map(|bytes| SpacePart { name: part.kind.label(), bytes: bytes as f64 })
-        })
-        .collect()
-}
 fn space(database: &str, reading: SpaceReading, source: &str) -> Option<SpaceUsage> {
-    let fact = reading.space;
-    let name = match fact.kind {
-        FileKind::Log => log_name(database),
-        FileKind::Temp => tempdb_name(),
-        _ => filegroup_name(database, fact.native_name.as_deref()?),
-    };
+    let projected = reading.project(database)?;
     Some(SpaceUsage {
-        origin: Some(crate::telemetry::StoragePointRef { source: source.into(), key: reading.key }),
-        name,
-        kind: fact.kind,
-        scope: fact.scope,
-        total_bytes: fact.total_bytes.as_deref()?.parse::<u64>().ok()? as f64,
-        used_bytes: fact.used_bytes.as_deref()?.parse::<u64>().ok()? as f64,
-        parts: tempdb_parts(&fact.parts),
-        growth_enabled: fact.growth_enabled,
-        limit_bytes: fact.limit_bytes.as_deref().and_then(|value| value.parse::<u64>().ok()).map(|value| value as f64),
-        reuse_wait: fact.reuse_wait,
+        origin: Some(crate::telemetry::StoragePointRef { source: source.into(), key: projected.key }),
+        name: projected.name,
+        kind: projected.kind,
+        scope: projected.scope,
+        total_bytes: projected.total_bytes,
+        used_bytes: projected.used_bytes,
+        parts: projected.parts.into_iter().map(|part| SpacePart { name: part.name, bytes: part.bytes }).collect(),
+        growth_enabled: projected.growth_enabled,
+        limit_bytes: projected.limit_bytes,
+        reuse_wait: projected.reuse_wait,
     })
 }
 fn append_observations(observations: &mut Vec<Observation>, database: &str, facts: OperationalRows, source: &str) {

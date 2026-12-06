@@ -44,6 +44,11 @@ pub struct CacheEntryMemoryFocus {
 }
 
 impl CacheEntryMemoryFocus {
+    /// Cache entry memory investigations always apply to a writable connected database.
+    pub const fn investigation_database_writable(&self) -> Option<bool> {
+        Some(true)
+    }
+
     pub fn is_valid(&self) -> bool {
         let mut statements = BTreeSet::new();
         let mut entries = BTreeMap::new();

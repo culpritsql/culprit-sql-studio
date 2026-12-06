@@ -5,10 +5,14 @@ use crate::{
     read_adapter::{BoundFrozenReader, FrozenObservation, FrozenSource},
     telemetry::*,
 };
-use culprit_mssql::{catalog::missing_indexes::MissingIndexFrame, read_sources::catalog::MISSING_INDEXES};
+use culprit_mssql::{
+    catalog::missing_indexes::{MISSING_INDEX_CAPTURE_SOURCE, MissingIndexFrame},
+    read_sources::catalog::MISSING_INDEXES,
+};
 
 fn bind_frame(frame: MissingIndexFrame) -> Result<FrozenObservation> {
     let source = MISSING_INDEXES.id;
+    let local_database_writable = frame.local_database_writable();
     let records = frame
         .indexes
         .into_iter()
@@ -27,17 +31,16 @@ fn bind_frame(frame: MissingIndexFrame) -> Result<FrozenObservation> {
         observed_until: frame.window.observed_until,
         sources: vec![frame.coverage],
     };
-    let observation = if frame.local {
-        SourceObservation::local_resource(snapshot, true)
-    } else {
-        SourceObservation::plain_snapshot(snapshot)
+    let observation = match local_database_writable {
+        Some(writable) => SourceObservation::local_resource(snapshot, writable),
+        None => SourceObservation::plain_snapshot(snapshot),
     };
     Ok(FrozenObservation {
         records,
         description: CollectionDescription {
             target: frame.target,
             partition: frame.partition,
-            source: "missing-index-state".into(),
+            source: MISSING_INDEX_CAPTURE_SOURCE.into(),
             continuity: SourceContinuity::Unverified,
             observation,
         },

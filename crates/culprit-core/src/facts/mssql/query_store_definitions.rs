@@ -62,14 +62,17 @@ fn bind_definition(original: StoredDefinition, source: &CollectionDescription) -
             source_text_bytes: query.source_text_bytes.map(|n| n.to_string()),
             sql: query.sql,
         }),
-        StoredDefinition::Plan(plan) => TelemetryRecord::PlanDefinition(PlanDefinition {
-            id: plan.identity.definition_id(source)?,
-            query_definition_id: Some(plan.identity.query.definition_id(source)?),
-            identity: plan.identity,
-            engine_version: Some(plan.engine_version),
-            native_properties: [("compatibility_level".into(), plan.compatibility_level.to_string())].into(),
-            source_text_bytes: plan.source_text_bytes.map(|n| n.to_string()),
-            plan: plan.plan,
-        }),
+        StoredDefinition::Plan(plan) => {
+            let native_properties = plan.native_properties();
+            TelemetryRecord::PlanDefinition(PlanDefinition {
+                id: plan.identity.definition_id(source)?,
+                query_definition_id: Some(plan.identity.query.definition_id(source)?),
+                identity: plan.identity,
+                engine_version: Some(plan.engine_version),
+                native_properties,
+                source_text_bytes: plan.source_text_bytes.map(|n| n.to_string()),
+                plan: plan.plan,
+            })
+        }
     })
 }

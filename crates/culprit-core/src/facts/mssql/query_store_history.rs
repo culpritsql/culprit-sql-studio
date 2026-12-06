@@ -23,8 +23,8 @@ fn bind_query_store_history(metadata: &HistoryMetadata) -> QueryHistoryDescripti
                 .populations
                 .iter()
                 .map(|population| QueryHistoryPopulationBindingEntry {
+                    qualifiers: HistoryMetadata::population_qualifiers(&population.identity),
                     population: population.identity.clone(),
-                    qualifiers: [("replica_group_id".into(), population.identity.id.clone())].into(),
                 })
                 .collect(),
         },
@@ -35,11 +35,7 @@ fn bind_query_store_history(metadata: &HistoryMetadata) -> QueryHistoryDescripti
         acquisition_owner: Some(Box::new(metadata.owner.clone())),
         population_catalog: metadata.population_catalog.clone(),
         population_binding,
-        dimensions: if metadata.replica_group_ids.is_empty() {
-            Default::default()
-        } else {
-            [("replica_group_id".into(), metadata.replica_group_ids.clone())].into()
-        },
+        dimensions: metadata.dimensions(),
         native_properties: metadata.settings.native_properties(),
         waits: Some(waits::semantics(metadata.settings.wait_capture)),
     }
