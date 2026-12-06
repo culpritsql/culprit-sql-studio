@@ -109,7 +109,7 @@ OPTIONAL_NATIVE_MODULES = {
         "local_native_writer_plans_keep_targeted_writes_separate_from_readers_and_other_resources",
         "exact_original_scalar_metadata_is_observed_without_memory_collection",
         "exact_original_scalar_metadata_is_observed_between_memory_source_phases",
-        AG_WORKLOAD_TEST, MSSQL_EMPTY_CATALOG_TEST, MSSQL_DATABASE_COUNTER_TEST, *MSSQL_FULL_TEXT_TESTS, MSSQL_SQL2016_TEST,
+        MSSQL_EMPTY_CATALOG_TEST, MSSQL_DATABASE_COUNTER_TEST, *MSSQL_FULL_TEXT_TESTS, MSSQL_SQL2016_TEST,
     ),
 }
 POSTGRES_OUTPUT_CONSUMER_TEST = ("checks_synthesis::explanations::context_tests::native_output_blocking::"
@@ -590,7 +590,7 @@ SELECT 1;"""
         optional = OPTIONAL_NATIVE_MODULES.get(crate, ())
         if self.fixture.engine == "mssql" and crate == "culprit-workspace":
             optional += (MSSQL_SCALAR_GRANT_TEST, MSSQL_REFUSED_CONNECTION, MSSQL_QUERY_HISTORY_TEST,
-                         MSSQL_AGENT_TESTS, MSSQL_INSTANCE_CENSUS)
+                         MSSQL_AGENT_TESTS, MSSQL_INSTANCE_CENSUS, AG_WORKLOAD_TEST)
         skips += [module for module in optional if module not in selection]
         run_tests(self.commands, crate, selection, self.test_environment() | (environment or {}),
                   library=library, skip=list(dict.fromkeys(skips)), test_features=test_features)

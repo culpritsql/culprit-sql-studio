@@ -953,7 +953,7 @@ class MssqlNativePrerequisites(unittest.TestCase):
         with patch.object(smoke, "run_tests") as tests:
             database.test("culprit-mssql-provider", "native_tests::")
         skips = tests.call_args.kwargs["skip"]
-        for name in [smoke.AG_WORKLOAD_TEST, smoke.MSSQL_EMPTY_CATALOG_TEST, smoke.MSSQL_DATABASE_COUNTER_TEST,
+        for name in [smoke.MSSQL_EMPTY_CATALOG_TEST, smoke.MSSQL_DATABASE_COUNTER_TEST,
                      *smoke.MSSQL_FULL_TEXT_TESTS, smoke.MSSQL_SQL2016_TEST]:
             self.assertTrue(any(skip in name for skip in skips))
         for name in [
@@ -975,12 +975,13 @@ class MssqlNativePrerequisites(unittest.TestCase):
         for role, database, rows in topology.members:
             self.assertEqual(database.test.call_count, 2)
             self.assertTrue(database.test.call_args_list[0].args[1].startswith("telemetry::replication::native_tests::"))
-            self.assertEqual(database.test.call_args_list[1].args, ("culprit-mssql-provider", smoke.AG_WORKLOAD_TEST))
+            self.assertEqual(database.test.call_args_list[1].args, ("culprit-workspace", smoke.AG_WORKLOAD_TEST))
+            self.assertEqual(database.test.call_args_list[1].kwargs["test_features"], ("mssql-native-tests",))
             environment = database.test.call_args_list[1].kwargs["environment"]
             self.assertEqual(environment["CULPRIT_MSSQL_REPLICATION_EXPECT_ROLE"], role)
             self.assertEqual(environment["CULPRIT_MSSQL_REPLICATION_EXPECT_ROWS"], str(rows))
             self.assertEqual(environment["CULPRIT_MSSQL_REPLICATION_EXPECT_GROUP"], topology.name)
-        topology.verify([("culprit-mssql-provider", smoke.AG_WORKLOAD_TEST)])
+        topology.verify([("culprit-workspace", smoke.AG_WORKLOAD_TEST)])
         self.assertTrue(all(database.test.call_count == 3 for _, database, _ in topology.members))
 
 
@@ -999,7 +1000,7 @@ class NativeSelection(unittest.TestCase):
         phase_control = "exact_original_scalar_metadata_is_observed_between_memory_source_phases"
         mars_control = "activity::native_tests::census::idle_connections::"
         schema_queue_control = "activity::page_targets::native_tests::schema_queue::"
-        dedicated = [smoke.AG_WORKLOAD_TEST, smoke.MSSQL_EMPTY_CATALOG_TEST, smoke.MSSQL_DATABASE_COUNTER_TEST,
+        dedicated = [smoke.MSSQL_EMPTY_CATALOG_TEST, smoke.MSSQL_DATABASE_COUNTER_TEST,
                      *smoke.MSSQL_FULL_TEXT_TESTS, smoke.MSSQL_SQL2016_TEST]
         for selection, expected in [
             ("native_tests::", [mars_control, schema_queue_control, "telemetry::replication::native_tests::", "jobs::", strict_holder, strict_writer, cache_control, phase_control]),

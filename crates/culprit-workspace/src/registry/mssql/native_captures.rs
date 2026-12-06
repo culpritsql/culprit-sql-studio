@@ -15,6 +15,7 @@ mod census;
 mod change_feed;
 mod history;
 mod jobs;
+mod replica_workload;
 use native_capture::Captured;
 
 const SAVED_ID: &str = "owned-native-capture-route";
@@ -114,7 +115,9 @@ impl SourceFactory<BuiltinCaptureFiles> for InstalledSource<'_> {
     }
 
     async fn open(&self, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
-        self.0.telemetry_source(request)
+        let source = self.0.telemetry_source(request)?;
+        assert_eq!(source.query_count(), 0, "native work starts only after the collector owns the source");
+        Ok(source)
     }
 }
 

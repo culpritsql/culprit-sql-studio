@@ -15,6 +15,8 @@ use std::{sync::Arc, time::Instant};
 pub mod agent;
 #[cfg(feature = "native-test-support")]
 mod backup;
+#[cfg(feature = "native-test-support")]
+pub mod replica_workload;
 
 const OWNER_BYTES: usize = 24;
 const SHORT_HOST_OWNER_BYTES: usize = 14;
