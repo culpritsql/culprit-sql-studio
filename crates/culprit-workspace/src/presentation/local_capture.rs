@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 
 use super::statement::public_json as statement;
 mod mssql;
+mod mysql;
 
 pub const ENTRY_LIMIT: usize = 5;
 
@@ -21,8 +22,23 @@ pub fn native_capture(report: MssqlCapturedAnalysis) -> Result<Value> {
 pub fn native_snapshot(analysis: &LocalSnapshotAnalysis) -> Result<Value> {
     match analysis.report() {
         LocalSnapshotReport::Mssql(report) => mssql::snapshot(analysis, report),
+        LocalSnapshotReport::Mysql(report) => Ok(mysql::snapshot(analysis, report)),
         _ => Err(DeliveryProblem::InvalidContract.error()),
     }
+}
+
+fn member_snapshot(
+    analysis: &LocalSnapshotAnalysis,
+    view: culprit_check_kit::replication::MemberReportView<'_>,
+) -> Value {
+    let original_entries = view.entries;
+    let mut value = super::waits::wire::member_replication::value(view);
+    if let Some(entries) = value["entries"].as_array_mut() {
+        for (entry, original) in entries.iter_mut().zip(original_entries) {
+            entry["reference"] = json!(entry_reference(analysis, &original.reference.observation_key));
+        }
+    }
+    value
 }
 
 /// This is one observed request's context, never an allocator, business service or source-code ownership claim.

@@ -38,7 +38,6 @@ pub(super) fn captured(analysis: &LocalSnapshotAnalysis) -> Result<Value> {
 
 fn report_value(analysis: &LocalSnapshotAnalysis) -> Result<Value> {
     Ok(match analysis.report() {
-        LocalSnapshotReport::Mysql(report) => mysql::report_value(analysis, report),
         LocalSnapshotReport::ConnectionOutcomes(report) => connection_outcomes(analysis, report),
         LocalSnapshotReport::Jobs { report, section } => jobs(analysis, report, section)?,
         LocalSnapshotReport::CurrentRequestWork(report) => current_request_work(analysis, report)?,
@@ -47,7 +46,7 @@ fn report_value(analysis: &LocalSnapshotAnalysis) -> Result<Value> {
         }
         LocalSnapshotReport::MaintenanceProgress(report) => maintenance_progress(analysis, report),
         LocalSnapshotReport::Storage(report) => storage(analysis, report),
-        LocalSnapshotReport::Mssql(_) => return native_snapshot(analysis),
+        _ => return native_snapshot(analysis),
     })
 }
 
@@ -184,5 +183,3 @@ fn storage(analysis: &LocalSnapshotAnalysis, report: &culprit_core::StorageRepor
 
     value
 }
-
-mod mysql;

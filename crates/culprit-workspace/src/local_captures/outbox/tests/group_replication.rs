@@ -60,6 +60,15 @@ async fn original_group_members_and_statistics_are_reanalysed_locally_without_na
             fixture.manifest.description.as_ref().unwrap().target
         );
         assert_eq!(report.sources.len(), 2);
+        use crate::presentation::local_capture::{ENTRY_LIMIT, entry_reference, native_snapshot};
+        let public = native_snapshot(&analysis).unwrap();
+        assert_eq!(public["entries_available"], report.entries.len());
+        let entries = public["entries"].as_array().unwrap();
+        assert_eq!(entries.len(), report.entries.len().min(ENTRY_LIMIT));
+        for (entry, original) in entries.iter().zip(&report.entries) {
+            assert_eq!(entry["reference"], entry_reference(&analysis, &original.reference.observation_key));
+            assert_ne!(entry["reference"], original.reference.observation_key);
+        }
     }
 }
 #[tokio::test]
