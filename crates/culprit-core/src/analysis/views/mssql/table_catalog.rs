@@ -1,4 +1,9 @@
 //! One admission owner for original table and index catalog interpretations; it never reads a connection.
+mod table_configuration;
+pub use table_configuration::{
+    full_text_for_tables, full_text_from_original, temporal_for_tables, temporal_from_original,
+};
+
 use crate::{SourceOutcome, source_id, telemetry::*};
 use culprit_model::{Result, locate_error};
 pub struct MssqlCatalogEvidence<'a> {

@@ -1,8 +1,15 @@
-use super::{
-    MssqlCatalogAvailability, MssqlTableTemporalConfiguration, SourceOutcome, SourceState, explain_snapshot,
-    explain_table, source_id, t,
+use super::temporal_for_tables;
+use crate::{SnapshotDraft as Snapshot, source_id, t};
+use culprit_model::{Result, SourceOutcome, SourceState};
+use culprit_mssql::catalog::{
+    MssqlCatalogAvailability,
+    tables::{MssqlTableTemporalConfiguration, TableTemporalReport},
 };
-use crate::SnapshotDraft as Snapshot;
+
+fn explain_snapshot(snapshot: &Snapshot) -> Result<Option<TableTemporalReport>> {
+    temporal_for_tables(snapshot, &snapshot.tables)
+}
+
 use serde_json::json;
 fn configuration() -> MssqlTableTemporalConfiguration {
     serde_json::from_value(json!({"temporal_type_availability":"available","temporal_type":2,"temporal_type_desc_availability":"available","temporal_type_desc":"SYSTEM_VERSIONED_TEMPORAL_TABLE","history_table_id_availability":"available","history_table_id":102,"history_retention_period_availability":"available","history_retention_period":6,"history_retention_period_unit_availability":"available","history_retention_period_unit":5,"history_retention_period_unit_desc_availability":"available","history_retention_period_unit_desc":"MONTH"})).unwrap()
@@ -105,11 +112,11 @@ fn selected_table_does_not_borrow_another_tables_settings_or_interpret_a_native_
     other.name = "Independent".into();
     other.mssql = None;
     input.tables.push(other);
-    assert!(explain_table(&input, &input.tables[1]).unwrap().is_none());
+    assert!(temporal_for_tables(&input, &input.tables[1..2]).unwrap().is_none());
     let native = input.tables[0].mssql_mut().temporal_configuration.as_mut().unwrap();
     native.temporal_type = Some(0);
     native.temporal_type_desc = Some("NON_TEMPORAL_TABLE".into());
-    let report = explain_table(&input, &input.tables[0]).unwrap().unwrap();
+    let report = temporal_for_tables(&input, std::slice::from_ref(&input.tables[0])).unwrap().unwrap();
     assert_eq!(report.entries[0].fields[0].text, "0");
     assert_eq!(report.entries[0].fields[2].text, "102");
     assert_eq!(report.entries.len(), 1);

@@ -1298,7 +1298,7 @@ pub fn explain_table_temporal(
     snapshot: &culprit_core::SnapshotDraft,
     table: &culprit_core::TableStat,
 ) -> culprit_core::Result<Option<culprit_core::TableTemporalReport>> {
-    culprit_core::analysis::table_temporal::explain_table(snapshot, table)
+    culprit_core::analysis::table_catalog::temporal_for_tables(snapshot, std::slice::from_ref(table))
 }
 
 /// One selected scan table's informational native full-text catalog details.
@@ -1306,7 +1306,7 @@ pub fn explain_table_full_text(
     snapshot: &culprit_core::SnapshotDraft,
     table: &culprit_core::TableStat,
 ) -> culprit_core::Result<Option<culprit_core::TableFullTextReport>> {
-    culprit_core::analysis::table_full_text::explain_table(snapshot, table)
+    culprit_core::analysis::table_catalog::full_text_for_tables(snapshot, std::slice::from_ref(table))
 }
 
 pub use local_captures::LocalManagedInstanceResources;

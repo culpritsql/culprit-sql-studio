@@ -1,12 +1,13 @@
 //! Native table metadata and approximate partition counters, without reading application rows.
-mod full_text_report;
+pub mod full_text_report;
 pub use full_text_report::{TableFullTextEntry, TableFullTextReport};
 
-mod temporal_report;
+pub mod temporal_report;
 pub use temporal_report::{TableTemporalEntry, TableTemporalField, TableTemporalReport};
 
 use super::{indexes::MssqlIndexConfiguration, valid_counter};
 use culprit_mssql_portable::plan::MssqlObjectIdentity;
+use culprit_protocol::NativeReadContext;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 mod full_text;
@@ -15,6 +16,13 @@ mod storage_configuration;
 pub use storage_configuration::*;
 mod temporal_configuration;
 pub use temporal_configuration::*;
+
+/// Receipt coordinates supplied by the host after verifying the original catalog read.
+pub struct TableCatalogOriginal<'a> {
+    pub context: &'a NativeReadContext,
+    pub native_rows: u32,
+    pub read_complete: bool,
+}
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]

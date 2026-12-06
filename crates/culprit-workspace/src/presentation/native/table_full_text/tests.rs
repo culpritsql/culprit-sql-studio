@@ -17,12 +17,14 @@ fn report(case: TableFullTextCase) -> culprit_core::TableFullTextReport {
             _ => panic!(),
         })
         .collect::<Vec<_>>();
-    culprit_core::analysis::table_full_text::explain(culprit_core::analysis::table_catalog::MssqlCatalogEvidence {
-        description: &description,
-        observations: &rows,
-        source: &source,
-        read_complete: true,
-    })
+    culprit_core::analysis::table_catalog::full_text_from_original(
+        culprit_core::analysis::table_catalog::MssqlCatalogEvidence {
+            description: &description,
+            observations: &rows,
+            source: &source,
+            read_complete: true,
+        },
+    )
     .unwrap()
 }
 

@@ -36,8 +36,6 @@ pub mod storage;
 pub(crate) mod storage_files;
 pub mod suspect_pages;
 pub mod table_catalog;
-pub mod table_full_text;
-pub mod table_temporal;
 pub mod task_space;
 pub mod tempdb_metadata_memory;
 pub mod tuning;
