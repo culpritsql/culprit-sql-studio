@@ -1,8 +1,6 @@
 //! MySQL and MariaDB checks over qualified catalog and measured evidence. Selection of plan and
 //! workload ownership happens at admission. Wording reads the selected case, not a Core snapshot.
 
-use std::collections::BTreeMap;
-
 use culprit_check_kit::{
     Applicability, CheckDecl, Contributed, Decision, Diagnosis, Evidence, Scan, Tense, Verdict, Wording, Words,
     evidence::{RateBasis, Requirement},
@@ -250,13 +248,13 @@ pub fn decide_row_lock_waits(input: &LockInput<'_>) -> Option<RowLockWaits> {
 
 pub struct RowLockWaitsDiagnosis {
     declaration: CheckDecl,
-    read_only: Contributed<BTreeMap<usize, bool>>,
+    application_queries: Contributed<Vec<usize>>,
     handle: fn(&culprit_model::workload::QueryStat) -> culprit_check_kit::statement_handle::Handle,
 }
 
 impl RowLockWaitsDiagnosis {
     pub fn bind(
-        read_only: Contributed<BTreeMap<usize, bool>>,
+        application_queries: Contributed<Vec<usize>>,
         handle: fn(&culprit_model::workload::QueryStat) -> culprit_check_kit::statement_handle::Handle,
     ) -> Self {
         use culprit_model::resources::signal_id;
@@ -266,7 +264,7 @@ impl RowLockWaitsDiagnosis {
         declaration.requires = &[Requirement::Observed(|scan| {
             scan.base().fields().pressure.as_ref().is_some_and(|p| p.signal(signal_id::ROW_LOCK_AVG).is_some())
         })];
-        Self { declaration, read_only, handle }
+        Self { declaration, application_queries, handle }
     }
 }
 
@@ -279,7 +277,7 @@ impl Diagnosis for RowLockWaitsDiagnosis {
 
     fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>> {
         use culprit_model::resources::signal_id;
-        let read_only = scan.contribution(&self.read_only)?;
+        let application_queries = scan.contribution(&self.application_queries)?;
         let fields = scan.base().fields();
         let Some(pressure) = &fields.pressure else { return Ok(Vec::new()) };
         let waits = pressure.signal(signal_id::ROW_LOCK_WAITS);
@@ -289,11 +287,12 @@ impl Diagnosis for RowLockWaitsDiagnosis {
         });
         let product = scan.engine().spec().product(&scan.server().product);
         let mut queries = Vec::new();
-        for (position, read_only) in read_only {
+        for position in application_queries {
             let query = workload
                 .and_then(|workload| workload.queries.get(*position))
                 .ok_or(culprit_model::EngineRefusal::InvalidSource)?;
-            if (*read_only && !serializable)
+            let read_only = culprit_model::sql::reads_only_for_grammar(&query.text, scan.engine());
+            if (read_only && !serializable)
                 || crate::lock_capture::lock_time_counts_the_run(&fields.settings, query, product)
             {
                 continue;
