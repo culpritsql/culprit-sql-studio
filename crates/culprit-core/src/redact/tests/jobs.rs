@@ -6,6 +6,9 @@ fn redact_jobs(read: Box<TimescaleJobsSnapshot>) -> crate::Result<Box<TimescaleJ
     });
     crate::redact::postgres::jobs::redact_timescale(read, false, &stamps.lookup())
 }
+fn redact_shared_jobs(read: Box<TimescaleJobsSnapshot>) -> crate::Result<Box<TimescaleJobsSnapshot>> {
+    crate::redact::postgres::jobs::redact_timescale(read, false, &culprit_model::StampLookup::shared())
+}
 use crate::{DatabaseIdentity, ErrorDetail, MeasurementScope, SourceOutcome, SourceState, telemetry::*};
 
 const PRIVATE: &str = "JOBS-REDACTION-PRIVATE";
@@ -281,7 +284,7 @@ fn valid_state_and_run_facts_stay_valid_exact_and_redaction_stable() {
     assert_eq!(run.succeeded, Some(false));
     assert_eq!(run.procedure.as_ref().unwrap().origin, TimescaleJobProcedureOrigin::StoredOrCurrent);
     assert_eq!(shared.observations[1].key, run.key().unwrap());
-    assert_eq!(redact_jobs(shared.clone()).unwrap(), shared);
+    assert_eq!(redact_shared_jobs(shared.clone()).unwrap(), shared);
 }
 
 #[test]
@@ -341,7 +344,7 @@ fn genuine_partial_state_and_run_rosters_keep_original_counts_without_becoming_c
     assert!(shared.is_valid_read(false) && !shared.is_valid());
     assert_eq!(shared.sources, original.sources);
     assert_eq!(shared.observations.len(), original.observations.len());
-    assert_eq!(redact_jobs(shared.clone()).unwrap(), shared);
+    assert_eq!(redact_shared_jobs(shared.clone()).unwrap(), shared);
 }
 
 #[test]
@@ -392,7 +395,7 @@ fn unknown_status_text_is_masked_without_changing_classification_counts_or_sourc
     for private in [PRIVATE, credential, path] {
         assert!(!text.contains(private), "{private}");
     }
-    assert_eq!(redact_jobs(shared.clone()).unwrap(), shared);
+    assert_eq!(redact_shared_jobs(shared.clone()).unwrap(), shared);
     assert_eq!(serde_json::to_value(&original).unwrap(), before, "sharing never rewrites native input");
 
     let shared_snapshot =

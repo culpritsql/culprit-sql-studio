@@ -324,7 +324,11 @@ pub(crate) fn visit_page_target(target: &MappedPageTarget, visit: &mut dyn FnMut
     if let PageTargetScope::SharedResource { context } = &target.scope {
         visit_read_context(context, visit);
     }
-    visit_native_identity(&target.database, visit);
+    visit(SensitiveKind::NativeIdentity, &target.database.id);
+    for (key, value) in &target.database.qualifiers {
+        let kind = if key == "instance_epoch" { SensitiveKind::Epoch } else { SensitiveKind::NativeQualifierValue };
+        visit(kind, value);
+    }
     visit_native_identity(&target.file, visit);
     if let Some(object) = &target.object {
         visit_native_qualifiers(&object.native, visit);
@@ -450,11 +454,15 @@ fn visit_replication(read: &ReplicationSnapshot, visit: &mut dyn FnMut(Sensitive
         match &row.fact {
             ReplicationFact::Engine(fact) => fact.visit_replication_sensitive(visit),
             ReplicationFact::Native(sample) => {
-                visit_native_identity(&sample.measurements.identity, visit);
+                let row_kind = sample.measurements.properties.get("kind").map(String::as_str);
+                visit(SensitiveKind::NativeIdentity, &sample.measurements.identity.id);
+                for (key, value) in &sample.measurements.identity.qualifiers {
+                    visit(super::replication::native_qualifier_kind(row_kind, key), value);
+                }
                 for (key, value) in &sample.measurements.properties {
                     visit(SensitiveKind::PropertyKey, key);
                     if !value.is_empty() {
-                        visit(SensitiveKind::PropertyValue, value);
+                        visit(super::replication::property_value_kind(row_kind, key), value);
                     }
                 }
                 for counter in &sample.measurements.counters {

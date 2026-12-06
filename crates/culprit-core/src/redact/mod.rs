@@ -128,7 +128,8 @@ pub(in crate::redact) fn redact_page_target(
         redact_qualifiers_except(&mut target.database, &["kind", "database_created_without_offset"], lookup);
         redact_qualifiers_except(&mut target.file, &["kind", "file_type", "file_state"], lookup);
     } else {
-        redact_native_identity(&mut target.database, lookup);
+        target.database.id = lookup.mask(SensitiveKind::NativeIdentity, &target.database.id);
+        redact_qualifiers_except(&mut target.database, &[], lookup);
         redact_native_identity(&mut target.file, lookup);
     }
     if let Some(object) = &mut target.object {
@@ -149,7 +150,8 @@ fn redact_qualifiers_except(
 ) {
     for (key, value) in &mut identity.qualifiers {
         if !structural.contains(&key.as_str()) {
-            *value = lookup.mask(SensitiveKind::NativeQualifierValue, value);
+            let kind = if key == "instance_epoch" { SensitiveKind::Epoch } else { SensitiveKind::NativeQualifierValue };
+            *value = lookup.mask(kind, value);
         }
     }
 }

@@ -1,8 +1,26 @@
 //! Sharing retains native measurements without publishing replication endpoints or current lookup identities.
-use super::{redact_native_identity, redact_read_context};
+use super::redact_read_context;
 use crate::{ResetMarker, Result, telemetry::*};
 use culprit_model::{SensitiveKind, StampLookup};
 use std::collections::BTreeMap;
+
+pub(super) fn native_qualifier_kind(row_kind: Option<&str>, key: &str) -> SensitiveKind {
+    match key {
+        "native_id" if row_kind == Some("sender") => SensitiveKind::SessionId,
+        "native_id" if row_kind == Some("slot") => SensitiveKind::ReplicationSlot,
+        "backend_start" => SensitiveKind::SessionGeneration,
+        _ => SensitiveKind::NativeQualifierValue,
+    }
+}
+
+pub(super) fn property_value_kind(row_kind: Option<&str>, name: &str) -> SensitiveKind {
+    match name {
+        "slot_name" => SensitiveKind::ReplicationSlot,
+        "name" if row_kind == Some("slot") => SensitiveKind::ReplicationSlot,
+        "active_pid" => SensitiveKind::SessionId,
+        _ => SensitiveKind::PropertyValue,
+    }
+}
 
 pub(super) fn redact(mut read: Box<ReplicationSnapshot>, lookup: &StampLookup<'_>) -> Result<Box<ReplicationSnapshot>> {
     if !read.is_valid_read(false) {
@@ -33,8 +51,12 @@ pub(super) fn redact(mut read: Box<ReplicationSnapshot>, lookup: &StampLookup<'_
 }
 
 fn native(sample: &mut NativeReplicationSample, lookup: &StampLookup<'_>) -> Result<()> {
-    redact_native_identity(&mut sample.measurements.identity, lookup);
-    properties(&mut sample.measurements.properties, lookup);
+    let row_kind = sample.measurements.properties.get("kind").cloned();
+    sample.measurements.identity.id = lookup.mask(SensitiveKind::NativeIdentity, &sample.measurements.identity.id);
+    for (key, value) in &mut sample.measurements.identity.qualifiers {
+        *value = lookup.mask(native_qualifier_kind(row_kind.as_deref(), key), value);
+    }
+    properties(&mut sample.measurements.properties, row_kind.as_deref(), lookup);
     for counter in &mut sample.measurements.counters {
         // Names identify native counter schemas; instances and reset generations can identify physical owners.
         if !schema_name(&counter.key) {
@@ -76,7 +98,7 @@ fn schema_name(value: &str) -> bool {
     value.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
 }
 
-fn properties(values: &mut BTreeMap<String, String>, lookup: &StampLookup<'_>) {
+fn properties(values: &mut BTreeMap<String, String>, row_kind: Option<&str>, lookup: &StampLookup<'_>) {
     *values = std::mem::take(values)
         .into_iter()
         .map(|(name, value)| {
@@ -85,7 +107,7 @@ fn properties(values: &mut BTreeMap<String, String>, lookup: &StampLookup<'_>) {
             let redacted = if value.is_empty() || public == Some(true) {
                 value
             } else {
-                lookup.mask(SensitiveKind::PropertyValue, &value)
+                lookup.mask(property_value_kind(row_kind, &name), &value)
             };
             (if known { name } else { lookup.mask(SensitiveKind::PropertyKey, &name) }, redacted)
         })
