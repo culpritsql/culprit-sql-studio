@@ -161,6 +161,8 @@ pub(crate) fn summary_sql() -> String {
     )
 }
 
+#[cfg(any(test, all(feature = "native-test-support", debug_assertions)))]
+pub(crate) mod fixture;
 #[cfg(test)]
 mod native_tests;
 #[cfg(test)]

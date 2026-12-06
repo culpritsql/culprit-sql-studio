@@ -37,12 +37,7 @@ fn header_row(header: &str) -> Rec {
         ("text_prefix", Val::Text(header.into())),
     ])
 }
-pub(crate) fn binding_row(context: &CachedStatementContext) -> Rec {
-    Rec::of(&[
-        ("plan_handle", Val::Text(context.identity.plan_handle.clone())),
-        ("sql_handle", Val::Text(context.identity.sql_handle.clone())),
-    ])
-}
+pub(crate) use super::fixture::binding_row;
 
 #[test]
 fn original_header_readonly_parameter_and_same_type_local_remain_distinct_without_serializing_defaults() {

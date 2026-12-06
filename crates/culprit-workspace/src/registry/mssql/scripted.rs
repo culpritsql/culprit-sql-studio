@@ -1,4 +1,5 @@
 //! Script the SQL reads beneath an installed provider, including its original settlement boundary.
+mod cache;
 mod columnstore;
 mod compilation;
 mod full_text;

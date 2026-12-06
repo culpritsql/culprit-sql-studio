@@ -1,6 +1,8 @@
 //! Original SQL-handle module declarations and an independent native plan-to-SQL-token check. Plan handles alone
 //! can be reused after ALTER/eviction; neither a plan handle nor identical statement text proves incarnation.
 
+#[cfg(any(test, all(feature = "native-test-support", debug_assertions)))]
+pub(crate) mod fixture;
 #[cfg(any(test, feature = "native-test-support"))]
 pub(crate) mod native_tests;
 mod sql;

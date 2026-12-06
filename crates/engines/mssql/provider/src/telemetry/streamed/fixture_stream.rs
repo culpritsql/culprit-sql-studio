@@ -35,6 +35,7 @@ impl NativeRead for StreamingRead {
 #[async_trait::async_trait]
 impl NativeStreamRead for StreamingRead {
     async fn begin_stream(&mut self, sql: &str, parameters: Vec<Parameter>, limit: usize) -> ReadResult<()> {
+        self.native.admit_dispatch()?;
         self.starts += 1;
         self.native.record_call(sql, parameters, limit);
         Ok(())
@@ -80,6 +81,7 @@ pub(super) mod observed {
             self.io.engine()
         }
         async fn query(&mut self, sql: &str, parameters: Vec<Parameter>, limit: usize) -> ReadResult<Vec<Rec>> {
+            self.io.native.admit_dispatch()?;
             self.trace.record(sql, &parameters, limit);
             self.io.query(sql, parameters, limit).await
         }
@@ -97,6 +99,7 @@ pub(super) mod observed {
     #[async_trait::async_trait]
     impl NativeStreamRead for ObservedStream {
         async fn begin_stream(&mut self, sql: &str, parameters: Vec<Parameter>, limit: usize) -> ReadResult<()> {
+            self.io.native.admit_dispatch()?;
             self.trace.begin_stream(sql, &parameters, limit);
             self.io.begin_stream(sql, parameters, limit).await
         }

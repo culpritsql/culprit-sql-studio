@@ -19,14 +19,7 @@ pub(crate) fn decode(
     )?;
     culprit_core::facts::mssql::bind_retained_definition(read, source)
 }
-pub(crate) fn feature(visible: i64, present: i64) -> Rec {
-    Rec::of(&[
-        ("metadata_visibility", Val::Int(visible)),
-        ("last_actual", Val::Int(present)),
-        ("live_xml", Val::Int(1)),
-        ("profiles", Val::Int(1)),
-    ])
-}
+pub(crate) use super::fixture::feature;
 
 #[test]
 fn oversized_optional_native_binding_rosters_keep_retained_sql_plan_and_statement_counters() {

@@ -315,6 +315,8 @@ fn changed() -> SnapshotRecheck<Infallible> {
         scopes: vec![],
     }
 }
+#[cfg(all(feature = "native-test-support", debug_assertions))]
+pub mod cache_script;
 #[cfg(any(test, feature = "native-test-support"))]
 mod compilation_fixture;
 #[cfg(all(feature = "native-test-support", debug_assertions))]

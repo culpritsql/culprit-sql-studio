@@ -8,6 +8,7 @@ pub mod scripted {
     pub use crate::full_text_populations::fixture as full_text;
     pub use crate::read::scripted_input::replace;
     pub use crate::table_memory::fixture as table_memory;
+    pub use crate::telemetry::cache_script as cache;
     pub use crate::telemetry::compilation_script as compilation;
     use culprit_mssql_knowledge::row::NativeRow;
     pub fn instance_metadata() -> NativeRow {
