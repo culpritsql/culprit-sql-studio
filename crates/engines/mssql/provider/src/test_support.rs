@@ -183,7 +183,7 @@ fn metadata_plan_presence_cannot_hide_a_positive_execution_grant() {
     ]);
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "native-test-support"))]
 pub(crate) fn captured_read_metrics(
     work: Option<crate::SourceReadMetrics>,
 ) -> Option<culprit_core::telemetry::ReadWorkMetrics> {
