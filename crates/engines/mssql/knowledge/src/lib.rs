@@ -65,7 +65,6 @@ pub mod optimizer_requests;
 
 pub mod plan_replacement;
 pub mod pressure_checks;
-#[cfg(feature = "plan-codecs")]
 pub mod scan_workload;
 pub mod workload_advice;
 
