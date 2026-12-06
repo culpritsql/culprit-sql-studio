@@ -5,6 +5,7 @@ use crate::{
     read::ReadSession,
     test_support::{OwnedSourceFixture, config, connect, verify_owned_source},
 };
+use culprit_core::telemetry::*;
 use futures_util::FutureExt;
 use std::{
     panic::{AssertUnwindSafe, resume_unwind},
@@ -211,13 +212,13 @@ async fn read(
             let indexes=read.table_indexes;
             let selected = indexes
                 .iter()
-                .filter(|index| index.schema == "dbo" && index.table == fixture.table && index.name == "cci_owned")
+                .filter(|index| index.row.schema == "dbo" && index.row.table == fixture.table && index.row.name == "cci_owned")
                 .collect::<Vec<_>>();
             match selected.as_slice() {
                 [] => None,
                 [index] => Some(
                     index
-                        .mssql
+                        .native
                         .as_ref()
                         .and_then(|m| m.columnstore.clone())
                         .expect("canonical scan metadata"),
@@ -285,6 +286,7 @@ fn validate_denied_visibility(row: &Rec, user: &str, original: &MssqlObjectIdent
 mod lifecycle_tests {
     use super::*;
     use crate::test_support::owned_control::BoundedControl;
+    use culprit_core::telemetry::*;
     use std::sync::atomic::{AtomicBool, Ordering};
 
     fn original_table() -> MssqlObjectIdentity {

@@ -3,6 +3,8 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::Val,
 };
+use culprit_model::catalog::MAX_CATALOG_EXPRESSION_BYTES;
+use culprit_mssql_knowledge::catalog::indexes::MssqlIndexUsage;
 use serde_json::json;
 fn partitions(index: u32, count: usize) -> String {
     let rows=(1..=count).map(|number| json!({
@@ -35,7 +37,7 @@ async fn one_existing_index_query_retains_native_options_and_each_exact_partitio
     let mut reader = FakeRead::new(vec![Ok(vec![row()])]);
     let indexes = crate::indexes::application(&mut reader, true).await.unwrap().table_indexes;
     assert_eq!(reader.calls.len(), 1);
-    assert_eq!(indexes[0].mssql.as_ref().and_then(|m| m.configuration.as_ref()), Some(configuration));
+    assert_eq!(indexes[0].native.as_ref().and_then(|m| m.configuration.as_ref()), Some(configuration));
     let query = &reader.calls[0].sql;
     assert_eq!(query.matches("EXEC /* culprit */ sys.sp_executesql").count(), 1);
     assert!(query.contains("SELECT TOP (@P1) DB_ID() AS database_id"));

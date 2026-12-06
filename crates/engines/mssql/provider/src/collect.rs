@@ -362,7 +362,7 @@ async fn collect_schema(client: &mut impl NativeRead, probe: &Probe) -> SchemaPa
     if let Some(read) = sources::read(out, &sources::TABLES, crate::tables::application(client, dmv).await, grant) {
         out.completed(&sources::TABLES, read.tables.len());
         catalog_complete &= read.complete_scope;
-        part.tables = read.tables;
+        part.tables = read.tables.into_iter().map(TableStat::from).collect();
         out.delivered(Capability::TableStats);
     }
     if let Some(read) = sources::read(out, &sources::INDEXES, crate::indexes::application(client, dmv).await, grant) {
@@ -373,7 +373,7 @@ async fn collect_schema(client: &mut impl NativeRead, probe: &Probe) -> SchemaPa
         retained_index_rows = Some(read.retained_index_rows as u32);
         parent_prefix_complete = read.parent_prefix_complete;
         indexed_views = read.indexed_views;
-        part.indexes = read.table_indexes;
+        part.indexes = read.table_indexes.into_iter().map(IndexStat::from).collect();
         if read.with_usage {
             collect_index_usage_lifetime(client, probe, &mut part.indexes, out).await;
             out.delivered(Capability::IndexUsage);

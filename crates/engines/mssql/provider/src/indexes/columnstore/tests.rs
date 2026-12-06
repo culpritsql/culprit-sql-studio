@@ -4,6 +4,8 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::Val,
 };
+use culprit_model::catalog::MAX_CATALOG_EXPRESSION_BYTES;
+use culprit_mssql_knowledge::catalog::MssqlCatalogAvailability;
 use serde_json::json;
 
 fn row() -> Rec {
@@ -25,12 +27,12 @@ async fn the_same_native_projection_reaches_scan_and_snapshot_with_exact_owner_a
     assert_eq!(expected.columns[0].column_store_order_ordinal, Some(1));
     assert_eq!(expected.columns[1].column_store_order_ordinal, Some(0));
     assert_eq!(expected.data_clustering_availability, MssqlCatalogAvailability::Unsupported);
-    assert_eq!(raw.project().unwrap().mssql.and_then(|m| m.columnstore), Some(expected.clone()));
+    assert_eq!(raw.project().unwrap().native.and_then(|m| m.columnstore), Some(expected.clone()));
     let mut reader = FakeRead::new(vec![Ok(vec![row()])]);
     let read = crate::indexes::application(&mut reader, false).await.unwrap();
     assert!(!read.with_usage);
     let indexes = read.table_indexes;
-    assert_eq!(indexes[0].mssql.as_ref().and_then(|m| m.columnstore.clone()), Some(expected));
+    assert_eq!(indexes[0].native.as_ref().and_then(|m| m.columnstore.clone()), Some(expected));
     assert_eq!(reader.calls.len(), 1, "optional layout and data use the same native dispatch");
 }
 
@@ -78,8 +80,8 @@ async fn optional_denied_or_unsupported_configuration_keeps_ordinary_indexes_wit
         let mut reader = FakeRead::new(vec![Ok(vec![row])]);
         let indexes = crate::indexes::application(&mut reader, false).await.unwrap().table_indexes;
         assert_eq!(indexes.len(), 1);
-        assert!(indexes[0].mssql.as_ref().and_then(|m| m.columnstore.as_ref()).is_none());
-        assert_eq!(indexes[0].columns, ["id", "owner\u{1f}name DESC"]);
+        assert!(indexes[0].native.as_ref().and_then(|m| m.columnstore.as_ref()).is_none());
+        assert_eq!(indexes[0].row.columns, ["id", "owner\u{1f}name DESC"]);
         assert_eq!(reader.calls.len(), 1);
     }
 }

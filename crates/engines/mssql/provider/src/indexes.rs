@@ -6,7 +6,15 @@ use crate::{
     },
     value::Rec,
 };
-use culprit_core::{IndexStat, Result, telemetry::*};
+use culprit_model::{ErrorCode, ResetMarker, Result, catalog::MAX_CATALOG_EXPRESSION_BYTES, dialect::GrammarProfile};
+use culprit_mssql_knowledge::catalog::{
+    indexes::{
+        MAX_CURRENT_MSSQL_INDEX_ROWS, MAX_MSSQL_INDEX_COLUMNS, MssqlIndexParentKind, MssqlIndexSnapshot,
+        MssqlIndexUsage, MssqlIndexUsageCounters, mssql_index_rows_are_consistent,
+    },
+    projection::{MssqlIndexPresentation, ProjectedIndex},
+};
+use culprit_protocol::CollectionStop;
 
 mod columnstore;
 pub(crate) mod configuration;
@@ -34,11 +42,7 @@ pub(crate) fn decode(row: &Rec, layout: &Layout) -> Result<NativeIndex> {
     decode_in(row, layout, crate::conn::standalone_owner().grammar())
 }
 
-pub(crate) fn decode_in(
-    row: &Rec,
-    layout: &Layout,
-    grammar: &culprit_core::dialect::GrammarProfile,
-) -> Result<NativeIndex> {
+pub(crate) fn decode_in(row: &Rec, layout: &Layout, grammar: &GrammarProfile) -> Result<NativeIndex> {
     let narrow = |field| integer(row, field)?.try_into().map_err(|_| invalid_data());
     let type_code = narrow("type")?;
     let parent_kind = match text(row, "parent_native_type")?.as_str() {
@@ -64,7 +68,7 @@ pub(crate) fn decode_in(
             last_user_scan_without_offset: optional_text(row, "last_user_scan")?,
             last_user_lookup_without_offset: optional_text(row, "last_user_lookup")?,
             last_user_update_without_offset: optional_text(row, "last_user_update")?,
-            reset: culprit_core::ResetMarker::Unknown,
+            reset: ResetMarker::Unknown,
         }))
     };
     let columns = columnstore::columns(&text(row, "index_columns")?)?;
@@ -107,7 +111,7 @@ pub(crate) fn decode_in(
     })
 }
 pub(crate) struct IndexRead {
-    pub table_indexes: Vec<IndexStat>,
+    pub table_indexes: Vec<ProjectedIndex>,
     pub indexed_views: Vec<MssqlIndexSnapshot>,
     pub retained_index_rows: usize,
     pub parent_prefix_complete: bool,
@@ -119,7 +123,7 @@ pub(crate) async fn application<R: NativeRead>(reader: &mut R, with_dmvs: bool) 
     let (sql, parameters) = read(&layout);
     let rows = match reader.query(&sql, parameters, APPLICATION_INDEXES + 1).await {
         Ok(rows) => rows,
-        Err(ReadError::Source(error)) if with_dmvs && error.code == culprit_core::ErrorCode::PermissionDenied => {
+        Err(ReadError::Source(error)) if with_dmvs && error.code == ErrorCode::PermissionDenied => {
             layout.with_dmvs = false;
             let (sql, parameters) = read(&layout);
             reader.query(&sql, parameters, APPLICATION_INDEXES + 1).await.map_err(ReadError::into_error)?
@@ -156,18 +160,20 @@ pub(crate) async fn application<R: NativeRead>(reader: &mut R, with_dmvs: bool) 
 }
 
 impl NativeIndex {
-    fn project(self) -> Result<IndexStat> {
+    fn project(self) -> Result<ProjectedIndex> {
         if self.snapshot.parent_kind != MssqlIndexParentKind::Table {
             return Err(invalid_data());
         }
         if let Some(filter) = &self.snapshot.filter {
             culprit_mssql_knowledge::catalog::expression::require_available(filter)?;
         }
-        IndexStat::from_mssql_catalog(
-            self.snapshot,
-            MssqlIndexPresentation { filter: self.raw_filter, filter_facts: None, last_read: self.display_last_read },
-        )
-        .ok_or_else(invalid_data)
+        self.snapshot
+            .into_index_stat(MssqlIndexPresentation {
+                filter: self.raw_filter,
+                filter_facts: None,
+                last_read: self.display_last_read,
+            })
+            .ok_or_else(invalid_data)
     }
 }
 
