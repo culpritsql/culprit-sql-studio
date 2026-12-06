@@ -1,7 +1,8 @@
 //! The same native statistics rows feed app maintenance checks and background observations.
 use crate::read::{NativeRead, Parameter, ReadError, optional_text};
-use culprit_core::{Result, StatisticsInfo, telemetry::CollectionStop};
+use culprit_model::{Result, catalog::StatisticsInfo};
 use culprit_mssql_knowledge::catalog::statistics::MssqlStatisticsSnapshot;
+use culprit_protocol::CollectionStop;
 
 const APPLICATION_STATISTICS: usize = 10_000;
 pub(crate) use culprit_mssql_knowledge::catalog::sql::CATALOG_CHANGED;

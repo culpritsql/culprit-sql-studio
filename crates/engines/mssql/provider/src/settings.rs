@@ -95,7 +95,7 @@ fn scalar(value: &Val) -> Result<Option<String>> {
         _ => return Err(invalid_data()),
     })
 }
-pub(crate) fn query_store_options(row: &Rec) -> Result<Vec<SettingObservation>> {
+pub(crate) fn query_store_options(row: &culprit_mssql_knowledge::row::NativeRow) -> Result<Vec<SettingObservation>> {
     let values = crate::query_store::options::fields()
         .map(|(name, nature)| {
             let mut columns = row.columns().filter(|(column, _)| *column == name);
