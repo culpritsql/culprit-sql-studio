@@ -4,8 +4,6 @@ use super::{
     ObservationReadContext, OperationalSpace, PagedCaptureHeader, Result, Serialize, SnapshotDataset,
     SourceObservation, StateSourceCoverage, TS, valid_counter,
 };
-#[cfg(test)]
-use super::{Observation, ObservationBody};
 use crate::{FileKind, FileScope};
 
 const MAX_STORAGE_SOURCES: usize = 3;

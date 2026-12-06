@@ -62,13 +62,14 @@ type CatalogProjection = fn(
 ) -> Result<bool>;
 
 type CatalogSection = fn(&CollectionDescription, &[&TelemetryRecord], bool) -> Result<Option<crate::GenericSection>>;
+type SettingProjection = fn(&SettingObservation, bool) -> Result<Option<crate::Setting>>;
 
 pub(crate) struct CaptureRegistration {
     pub(crate) claims: fn(&MeaningKey) -> Result<bool>,
     pub(crate) projection: Option<&'static dyn OperationalProjection>,
     pub(crate) catalog: Option<CatalogProjection>,
     pub(crate) catalog_section: Option<CatalogSection>,
-    pub(crate) setting: Option<fn(&SettingObservation, bool) -> Result<Option<crate::Setting>>>,
+    pub(crate) setting: Option<SettingProjection>,
     pub(crate) check_description: fn(&CollectionDescription) -> Result<()>,
     pub(crate) check_record: fn(&CollectionDescription, &TelemetryRecord) -> Result<()>,
     /// Portable record bodies need source-level admission. Tagged rows supply their own native validation.
