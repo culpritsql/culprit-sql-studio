@@ -104,7 +104,7 @@ ImportedNativeEvents.ts IncidentAnalysisContext.ts IncidentDatabaseSelector.ts I
 IncidentEvidenceRelationship.ts IncidentHistoryEntry.ts IncidentHistoryEvidence.ts IncidentHistoryProvenance.ts
 IncidentHistoryReport.ts IncidentReadGap.ts IncidentReadReport.ts IndexAdvice.ts IndexCandidate.ts
 IndexCleanup.ts IndexConfigurationEntry.ts IndexConfigurationField.ts IndexConfigurationReport.ts
-IndexContention.ts IndexEscalationCounts.ts IndexFilterFacts.ts IndexLockCounts.ts IndexNote.ts IndexStat.ts
+IndexEscalationCounts.ts IndexFilterFacts.ts IndexLockCounts.ts IndexNote.ts IndexStat.ts
 IndexUsageScope.ts IndexedViewIndexEntry.ts IndexedViewsReport.ts
 InstanceResourceField.ts InstanceResourceGroup.ts
 InstanceResourceReport.ts ItemKind.ts JobAcquisitionReference.ts JobEntry.ts

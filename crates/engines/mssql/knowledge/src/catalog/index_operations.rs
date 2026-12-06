@@ -1,4 +1,7 @@
 //! Native index counters are observations of metadata-cache lifetime, not a proven restart epoch.
+pub mod contention;
+pub mod summary;
+
 use super::valid_counter;
 use crate::row::{NativeRow, integer, invalid_data, optional_boolean, optional_integer, optional_text};
 use culprit_model::{Result, measurement::CounterUnit, plan::digest};
