@@ -33,7 +33,7 @@ struct NativeIds {
     modified_without_offset: String,
 }
 
-pub(super) struct Fixture<'a> {
+pub struct Fixture<'a> {
     owned: &'a OwnedSourceFixture,
     prefix: String,
     owns_objects: bool,
@@ -48,7 +48,7 @@ pub(super) struct Fixture<'a> {
     temporal: temporal::Objects,
 }
 impl<'a> Fixture<'a> {
-    pub(super) fn new(owned: &'a OwnedSourceFixture) -> Self {
+    pub fn new(owned: &'a OwnedSourceFixture) -> Self {
         let owner = std::env::var("CULPRIT_SMOKE_OWNER").unwrap();
         let prefix =
             format!("culprit_fts_{owner}_{}_{}", std::process::id(), chrono::Utc::now().timestamp_nanos_opt().unwrap());
@@ -81,7 +81,7 @@ impl<'a> Fixture<'a> {
     pub(super) fn config(&self) -> Config {
         config(self.owned.port, &self.owned.database, self.owned.password().expose_secret(), "culprit-full-text-source")
     }
-    pub(super) async fn initialize(&mut self, indexed: bool) -> Result<()> {
+    pub async fn initialize(&mut self, indexed: bool) -> Result<()> {
         let plain = self.name("plain");
         let table = self.indexed_table();
         let catalog = self.name("catalog");
@@ -134,7 +134,7 @@ impl<'a> Fixture<'a> {
             crate::read::optional_boolean(&native, "last_crawl_completed")?;
         Ok(())
     }
-    pub(super) async fn cleanup(&mut self) -> Result<()> {
+    pub async fn cleanup(&mut self) -> Result<()> {
         if self.source_capture_unsettled || !self.control_available {
             return Err(crate::read::invalid_data());
         }
@@ -158,17 +158,17 @@ impl<'a> Fixture<'a> {
         }).await;
         Ok(())
     }
-    pub(super) fn begin_population_capture(&mut self) {
+    pub fn begin_population_capture(&mut self) {
         assert_eq!(self.population_capture_attempts, 0, "one original source capture, never a retry");
         self.population_capture_attempts += 1;
         self.source_capture_unsettled = true;
     }
-    pub(super) fn population_capture_settled(&mut self) {
+    pub fn population_capture_settled(&mut self) {
         assert!(self.source_capture_unsettled);
         self.population_captures_completed += 1;
         self.source_capture_unsettled = false;
     }
-    pub(super) fn population_target(&self) -> MssqlFullTextPopulationTarget {
+    pub fn population_target(&self) -> MssqlFullTextPopulationTarget {
         let ids = self.ids.as_ref().unwrap();
         MssqlFullTextPopulationTarget {
             table: MssqlObjectIdentity {
@@ -181,11 +181,14 @@ impl<'a> Fixture<'a> {
             unique_index_id: ids.unique_index,
         }
     }
-    pub(super) fn population_captures(&self) -> Result<crate::test_support::owned_captures::OwnedCaptures> {
-        crate::test_support::owned_captures::OwnedCaptures::from_pool(
-            Arc::new(Pool::new(self.config(), None)),
-            self.owned.port,
-        )
+    #[cfg(feature = "native-test-support")]
+    pub fn population_provider(&self) -> crate::MssqlProvider {
+        crate::MssqlProvider {
+            endpoint_host: "127.0.0.1".into(),
+            endpoint_port: self.owned.port,
+            environment: culprit_model::Environment::Development,
+            pool: Arc::new(Pool::new(self.config(), None)),
+        }
     }
     pub(super) fn assert_identity(&self, table: &MssqlTableSnapshot) {
         if self.temporal_names().iter().any(|name| name == &table.name) {

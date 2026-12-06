@@ -1,11 +1,8 @@
 //! One native runtime-positive original; no retry, synthetic status or inference from a control command.
 use super::*;
-use crate::test_support::{
-    owned_captures::{Captured, OwnedCaptures},
-    receipt_directory, save_cost_receipt,
-};
 use culprit_core::SourceState;
-use culprit_mssql_knowledge::operations::full_text_populations::FullTextPopulationReport;
+use culprit_mssql::operations::full_text_populations::FullTextPopulationReport;
+use culprit_mssql_provider::native_test_support::{OwnedSourceFixture, receipt_directory, save_cost_receipt};
 
 struct Original {
     owner: OwnedCaptures,
@@ -13,7 +10,7 @@ struct Original {
     report: serde_json::Value,
 }
 
-pub(in crate::tables::native_tests) async fn run() {
+pub(super) async fn run() {
     let directory = receipt_directory().join("full-text-runtime-positive");
     let builder = std::fs::DirBuilder::new();
     #[cfg(unix)]
@@ -30,7 +27,7 @@ pub(in crate::tables::native_tests) async fn run() {
     let body = AssertUnwindSafe(async {
         fixture.initialize(true).await?;
         fixture.start_full_population().await?;
-        let (mut owner, original) = *capture(&mut fixture).boxed().await?;
+        let (mut owner, original) = *capture(&mut fixture).boxed_local().await?;
         // Preserve the sealed original before any positive-state assertion, stop control or later failure.
         save_cost_receipt(
             &directory,
@@ -42,7 +39,7 @@ pub(in crate::tables::native_tests) async fn run() {
         )?;
         let report = serde_json::to_value(report(&original)?).unwrap();
         fixture.stop_original_population().await;
-        owner.verify_retained(&original).boxed().await?;
+        owner.verify_retained(&original).boxed_local().await?;
         assert_eq!(serde_json::to_value(report_from_capture(&original)?).unwrap(), report);
         Ok::<_, culprit_core::Error>(Box::new(Original { owner, capture: original, report }))
     })
@@ -70,7 +67,7 @@ pub(in crate::tables::native_tests) async fn run() {
     };
     cleanup.expect("original cleanup owner returned").expect("unsafe fixture SQL remained withheld");
     saved.expect("write the private case receipt after original outcome and settlement");
-    original.owner.verify_retained(&original.capture).boxed().await.unwrap();
+    original.owner.verify_retained(&original.capture).boxed_local().await.unwrap();
     assert_eq!(serde_json::to_value(report_from_capture(&original.capture).unwrap()).unwrap(), original.report);
     assert_eq!(original.capture.manifest.source_queries, 10);
     save_cost_receipt(
@@ -94,7 +91,7 @@ fn report_from_capture(captured: &Captured) -> Result<FullTextPopulationReport> 
         .iter()
         .map(|record| {
             let TelemetryRecord::Operational(row) = &record.record else {
-                return Err(crate::read::invalid_data());
+                return Err(invalid_data());
             };
             Ok(row)
         })
@@ -120,7 +117,7 @@ fn require_positive(report: &FullTextPopulationReport, records: &[&TelemetryReco
             ..
         }) = record
         else {
-            return Err(crate::read::invalid_data());
+            return Err(invalid_data());
         };
         if point.population_type != Some(1) || !matches!(point.status, Some(3 | 5 | 7)) {
             return Err(CollectionStop::SourceUnavailable.error());

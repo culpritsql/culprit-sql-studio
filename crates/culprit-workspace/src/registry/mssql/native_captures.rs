@@ -19,6 +19,7 @@ mod change_feed;
 mod cleanup;
 mod compilation_cost;
 mod current_work;
+mod full_text;
 mod history;
 mod jobs;
 mod mars_census;

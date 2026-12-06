@@ -6,9 +6,11 @@ use futures_util::FutureExt;
 use std::{collections::BTreeMap, panic::AssertUnwindSafe, sync::Arc};
 
 mod fixture;
-mod populations;
+#[cfg(test)]
 mod temporal;
 use fixture::Fixture;
+#[cfg(feature = "native-test-support")]
+pub use fixture::Fixture as FullTextFixture;
 
 type Tables = BTreeMap<String, MssqlTableFullText>;
 
@@ -29,22 +31,13 @@ impl ReadMode {
 #[tokio::test]
 #[ignore = "requires the full nonce-owned loopback SQL fixture and CULPRIT_MSSQL_SOURCE_TEST_PORT/PASSWORD; no native FTS installation required"]
 async fn owned_full_text_catalog_keeps_no_index_and_denied_null_fields_without_losing_ordinary_tables() {
-    run(false).await;
+    run_full_text_catalog(false, |_| Box::pin(async { Ok(()) })).await;
 }
 
-#[tokio::test]
-#[ignore = "requires the full nonce-owned loopback SQL fixture with native IsFullTextInstalled=1; unsupported is a failure, never a skipped positive"]
-async fn owned_full_text_enabled_and_disabled_rows_match_scan_and_stream_without_starting_a_population() {
-    run(true).await;
-}
-
-#[tokio::test]
-#[ignore = "requires the exact nonce-owned FTS image, fresh receipt directory and supervisor; one finite synthetic full-population runtime capture, no status7/aborted/cost guarantee"]
-async fn owned_full_text_runtime_population_retains_original_after_stop_with_supervisor_owned_background() {
-    populations::run_runtime().boxed_local().await;
-}
-
-async fn run(indexed: bool) {
+pub async fn run_full_text_catalog(
+    indexed: bool,
+    verify_population: impl for<'a> FnOnce(&'a mut Fixture<'_>) -> futures_util::future::LocalBoxFuture<'a, Result<()>>,
+) {
     let owned = OwnedSourceFixture::open("culprit-full-text-fixture").await.unwrap();
     let mut fixture = Fixture::new(&owned);
     let body = AssertUnwindSafe(async {
@@ -52,7 +45,7 @@ async fn run(indexed: bool) {
         let enabled = compare_read_modes(&fixture, false).await;
         fixture.assert_available(&enabled, indexed.then_some(true));
         if indexed {
-            populations::verify(&mut fixture).await?;
+            verify_population(&mut fixture).await?;
         }
         let denied = compare_read_modes(&fixture, true).await;
         fixture.assert_denied(&denied);

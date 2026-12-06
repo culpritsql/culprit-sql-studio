@@ -957,7 +957,7 @@ class MssqlNativePrerequisites(unittest.TestCase):
             database.test("culprit-mssql-provider", "native_tests::")
         skips = tests.call_args.kwargs["skip"]
         for name in [smoke.MSSQL_EMPTY_CATALOG_TEST,
-                     *smoke.MSSQL_FULL_TEXT_TESTS, smoke.MSSQL_SQL2016_TEST]:
+                     smoke.MSSQL_SQL2016_TEST]:
             self.assertTrue(any(skip in name for skip in skips))
         for name in [
             "tables::native_tests::owned_full_text_catalog_keeps_no_index_and_denied_null_fields_without_losing_ordinary_tables",
@@ -1002,7 +1002,7 @@ class NativeSelection(unittest.TestCase):
         cache_control = "exact_original_scalar_metadata_is_observed_without_memory_collection"
         phase_control = "exact_original_scalar_metadata_is_observed_between_memory_source_phases"
         dedicated = [smoke.MSSQL_EMPTY_CATALOG_TEST,
-                     *smoke.MSSQL_FULL_TEXT_TESTS, smoke.MSSQL_SQL2016_TEST]
+                     smoke.MSSQL_SQL2016_TEST]
         for selection, expected in [
             ("native_tests::", ["telemetry::replication::native_tests::", strict_holder, strict_writer, cache_control, phase_control]),
             ("jobs::native_tests::", ["telemetry::replication::native_tests::", strict_holder, strict_writer, cache_control, phase_control]),
