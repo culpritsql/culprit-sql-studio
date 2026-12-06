@@ -24,6 +24,7 @@ const PROFILE_READS: &[(TelemetryCollection, ProfileRead)] = &[
     (TelemetryCollection::Snapshot(SnapshotDataset::Mssql(MssqlDataset::WaitCounters)), ProfileRead::State),
 ];
 
+#[cfg(any(feature = "collector", test))]
 pub(crate) fn profile_selectors() -> Vec<RecipeSelector> {
     PROFILE_READS.iter().map(|(collection, _)| RecipeSelector::Collection(*collection)).collect()
 }
