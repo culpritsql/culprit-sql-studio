@@ -7,7 +7,6 @@ pub mod completed_spill_report;
 pub mod connection_outcome_report;
 pub mod counter_ratio_report;
 pub mod current_request_work_report;
-pub mod full_text_population_report;
 pub mod incident_history_report;
 pub mod index_configuration_report;
 pub mod indexed_views_report;

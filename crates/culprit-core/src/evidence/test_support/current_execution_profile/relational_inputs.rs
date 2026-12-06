@@ -1,8 +1,16 @@
 //! Controlled source facts for canonical reader/controller tests; no native execution or qualification claim.
+#[cfg(test)]
+use super::CurrentExecutionProfileAnswer;
+#[cfg(test)]
+use super::DiagnosticEvidenceRef;
+#[cfg(test)]
+use super::ExportedRecord;
+#[cfg(test)]
+use super::current_execution_profile_fixture;
 use super::{
-    CollectionDescription, CurrentExecutionProfileAnswer, CurrentExecutionProfileEvidence, DefinitionPayload,
-    DiagnosticEvidenceRef, ExecutionProfileCase, ExportedRecord, MssqlCurrentRequestPlan, SourceReadExecutionScope,
-    SourceReadFocus, TelemetryRecord, current_execution_profile_fixture, current_execution_profile_result, digest,
+    CollectionDescription, CurrentExecutionProfileEvidence, DefinitionPayload, ExecutionProfileCase,
+    MssqlCurrentRequestPlan, SourceReadExecutionScope, SourceReadFocus, TelemetryRecord,
+    current_execution_profile_result, digest,
 };
 use crate::telemetry::MssqlExecutionRelationalInputs;
 

@@ -146,7 +146,7 @@ impl CapturedScanEvidence {
         Ok(Self::TableMemory(read))
     }
     pub(crate) fn full_text_populations(read: Box<CapturedOperationalRead>) -> Result<Self> {
-        culprit_core::analysis::full_text_populations::explain_captured(&read)?;
+        culprit_core::telemetry::full_text_populations_from_capture(&read)?;
         Ok(Self::FullTextPopulations(read))
     }
 

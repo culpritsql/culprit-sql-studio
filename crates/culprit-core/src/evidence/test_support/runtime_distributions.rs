@@ -1,7 +1,14 @@
+#[cfg(test)]
+use super::CollectionStop;
+#[cfg(test)]
+use super::CollectionTarget;
+#[cfg(test)]
+use super::Recovery;
+#[cfg(test)]
+use super::digest;
 use super::{
-    CollectionDescription, CollectionStop, CollectionTarget, NativeIdentity, Recovery, SnapshotDataset,
-    SourceContinuity, SourceObservation, StateSnapshotDescription, StateSourceCoverage, StatementRuntimeDistribution,
-    TelemetryRecord, digest,
+    CollectionDescription, NativeIdentity, SnapshotDataset, SourceContinuity, SourceObservation,
+    StateSnapshotDescription, StateSourceCoverage, StatementRuntimeDistribution, TelemetryRecord,
 };
 use crate::telemetry::MysqlDataset;
 use crate::{

@@ -1,13 +1,15 @@
 //! One source-owned definition population shared by warehouse and SDK tests, without native work.
+#[cfg(test)]
+use super::REDACTION_VERSION;
 use super::{
     CachedStatementContext, CachedStatementIdentity, CatalogExpression, CollectionDescription, CollectionTarget,
     CounterNature, CounterUnit, DefinitionPayload, MAX_CATALOG_EXPRESSION_BYTES, MssqlCachedDefinition,
     MssqlCachedPayload, MssqlModuleParameters, MssqlRetainedPlanDefinition, NativeCatalogDefinition,
     NativeCounterSample, NativeCounterSet, NativeIdentity, NativePlanIdentity, NativePlanIdentityExt,
     NativeQueryIdentity, NativeQueryIdentityExt, NativeRetainedPlan, ObjectDefinitionFact, ObjectDefinitionRecord,
-    PayloadUnavailable, PlanDefinition, QueryDefinition, REDACTION_VERSION, SharedResourceIdentity, SharedResourceKind,
-    SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition, StateSnapshotDescription,
-    StateSourceCoverage, StatementOrigin, TelemetryRecord, assert_operational_capture, digest, fixture,
+    PayloadUnavailable, PlanDefinition, QueryDefinition, SharedResourceIdentity, SharedResourceKind, SnapshotDataset,
+    SourceContinuity, SourceObservation, SourcePartition, StateSnapshotDescription, StateSourceCoverage,
+    StatementOrigin, TelemetryRecord, assert_operational_capture, digest, fixture,
 };
 use crate::telemetry::MssqlDataset;
 use culprit_model::{EngineId, MeasurementScope, SourceState};

@@ -5,6 +5,11 @@ use culprit_protocol::{CollectionStop, NativeReadContext};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+mod report;
+pub use report::{
+    FullTextPopulationEntry, FullTextPopulationOrigin, FullTextPopulationRead, FullTextPopulationReport, unavailable,
+};
+
 pub const MSSQL_FULL_TEXT_POPULATIONS_SOURCE: &str = crate::read_sources::resources::FULL_TEXT_POPULATIONS.id;
 pub const MAX_FULL_TEXT_POPULATIONS: u32 = 64;
 

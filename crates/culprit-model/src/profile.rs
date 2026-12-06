@@ -971,7 +971,7 @@ impl Profile {
         self.capabilities.preserves_generated_index_name_case
     }
 
-    pub fn requires_docdb_sharding_for_index_catalog(&self) -> bool {
+    pub fn requires_sharding_for_index_catalog(&self) -> bool {
         self.capabilities.requires_sharding_for_index_catalog
     }
 

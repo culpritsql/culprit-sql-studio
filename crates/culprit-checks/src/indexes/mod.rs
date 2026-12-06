@@ -227,7 +227,7 @@ fn source_established(scan: &Scan<'_>, source: &str) -> bool {
 fn has_index_catalog(scan: &Scan<'_>) -> bool {
     let relevant = ["tables", "indexes", "foreign_keys", "columns", "catalog"];
     let sources = &scan.base().fields().sources;
-    !scan.engine().spec().requires_docdb_sharding_for_index_catalog()
+    !scan.engine().spec().requires_sharding_for_index_catalog()
         && relevant.iter().all(|source| {
             source_outcome(sources, source)
                 .is_none_or(|outcome| !matches!(outcome.state, SourceState::Partial | SourceState::Unavailable))

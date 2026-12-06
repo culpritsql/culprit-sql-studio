@@ -15,7 +15,7 @@ pub use execution_pressure::{
     ClickHousePressureEvent, MIN_PRESSURE_EXECUTION_MS,
 };
 mod fact;
-pub use fact::ClickhouseFact;
+pub use fact::{CapturedFact, ClickhouseFact};
 mod acquisition;
 pub use acquisition::ClickHouseAcquisition;
 mod execution_context;

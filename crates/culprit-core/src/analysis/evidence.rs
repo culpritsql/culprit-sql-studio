@@ -141,7 +141,7 @@ pub fn index_catalog_for_table_in(
 }
 
 fn catalog_of(s: &Snapshot, engine: crate::EngineAccess, judged: impl Fn(&crate::IndexStat) -> bool) -> Option<String> {
-    if engine.profile().requires_docdb_sharding_for_index_catalog() {
+    if engine.profile().requires_sharding_for_index_catalog() {
         if let Some(reason) = source_failed(s, &[source_id::TABLE_STORAGE]) {
             return Some(reason);
         }

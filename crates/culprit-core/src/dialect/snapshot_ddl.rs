@@ -61,7 +61,7 @@ fn table_ddl_refs(
             None => single(TableDdlItem::note(crate::message!("ui.schema_model.virtual_missing"))),
         };
     }
-    if spec.requires_docdb_sharding_for_index_catalog()
+    if spec.requires_sharding_for_index_catalog()
         && table.storage.as_ref().and_then(|s| s.docdb.as_ref()).is_none()
     {
         return match original_sql {
@@ -81,7 +81,7 @@ fn table_ddl_refs(
     let qualified_table = format!("{}.{}", q(&table.schema), q(&table.name));
 
     let pk = indexes.iter().copied().find(|i| i.is_primary_key);
-    if spec.requires_docdb_sharding_for_index_catalog()
+    if spec.requires_sharding_for_index_catalog()
         && original_sql.is_none()
         && let Some(pk) = pk
         && pk.docdb.is_none()

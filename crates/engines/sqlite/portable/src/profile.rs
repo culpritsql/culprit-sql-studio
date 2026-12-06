@@ -406,7 +406,7 @@ pub static PLAN_POLICY: PlanPolicy = PlanPolicy {
     label: PRIMARY_PRODUCT.label,
     native_plan_extension: PLAN.native_plan_extension,
     preserves_generated_index_name_case: CAPABILITIES.preserves_generated_index_name_case,
-    requires_docdb_sharding_for_index_catalog: CAPABILITIES.requires_sharding_for_index_catalog,
+    requires_sharding_for_index_catalog: CAPABILITIES.requires_sharding_for_index_catalog,
     grammar: &GRAMMAR,
     system_databases: CONNECTION.system_databases,
     products: PRODUCTS,

@@ -8,7 +8,6 @@ use crate::retained_synthesis::collected_evidence::catalogs;
 
 #[cfg(test)]
 mod connection_outcome_tests;
-use culprit_mysql_portable as portable;
 
 pub(super) struct Mysql;
 

@@ -4,10 +4,10 @@
 use crate::analysis::evidence::Requirement as Evidence;
 pub(crate) use crate::analysis::support::{
     Handle, SettingChange, app_queries_in, check_query_plan, counter_rate_per_day, days_between, qualified_in,
-    query_handle, setting_change_in, severity_for_time, severity_for_time_of, statement_handle_of, subject,
+    query_handle, setting_change_in, severity_for_time, severity_for_time_of, statement_handle_of,
 };
 pub(crate) use crate::{EngineAccess, Finding, SnapshotDraft as Snapshot};
-pub(crate) use culprit_model::finding::{Category, CheckInfo, Confidence, SubjectKind};
+pub(crate) use culprit_model::finding::{Category, CheckInfo, Confidence};
 pub(crate) use culprit_model::{Fix, ServerInfo, Severity, Unit, format, t};
 
 pub(crate) mod kit;
@@ -64,8 +64,6 @@ pub(crate) fn number(snapshot: &Snapshot, name: &str) -> Option<f64> {
 pub(crate) fn is_on(v: &str) -> bool {
     matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "on" | "yes")
 }
-
-pub(crate) use culprit_check_kit::settings::settings_change as settings_change_in;
 
 /// A SQL Server server option through [`setting_change_in`]: `sp_configure` with advanced options shown (it refuses
 /// them otherwise) on a server you manage or a Managed Instance; the DB parameter group on RDS.

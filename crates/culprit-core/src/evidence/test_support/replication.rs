@@ -1,13 +1,23 @@
 //! Source-owned replication points for the common codec, warehouse and SDK paths. No provider or database I/O.
+#[cfg(test)]
+use super::Recovery;
+#[cfg(test)]
+use super::TelemetryStream;
+#[cfg(test)]
+use super::digest;
+#[cfg(test)]
+use super::fixture;
+#[cfg(test)]
+use super::object_definition_evidence_cases;
 use super::{
     AvailabilityGroupContext, AvailabilityReplicaContext, AvailabilityReplicaSample, CollectionDescription,
     CollectionStop, CounterNature, CounterUnit, GeoReplicationSample, MSSQL_AZURE_REPLICA_STATE_SOURCE,
     MSSQL_HYPERSCALE_REPLICAS_SOURCE, MeasurementValue, MssqlAzureReplicaState, MssqlHyperscaleReplica,
     MssqlReplicaDatabaseProgress, MssqlReplicationScope, MysqlPurgedGtids, NativeActivityIdentity, NativeCounterSample,
-    NativeCounterSet, NativeIdentity, NativeReadContext, NativeReplicationSample, Recovery, ReplicationFact,
+    NativeCounterSet, NativeIdentity, NativeReadContext, NativeReplicationSample, ReplicationFact,
     ReplicationObservation, ReplicationSnapshot, SharedResourceIdentity, SharedResourceKind, SnapshotDataset,
     SourceContinuity, SourceObservation, SourcePartition, StateSnapshotDescription, StateSourceCoverage,
-    TelemetryRecord, TelemetryStream, digest, fixture, object_definition_evidence_cases,
+    TelemetryRecord,
 };
 use culprit_model::{DatabaseIdentity, ErrorCode, MeasurementScope};
 

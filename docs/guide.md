@@ -357,6 +357,11 @@ For a standalone baseline, use `collect once CONNECTION --collection activity --
 ### Collect a static fleet
 
 `collect fleet` uses the same authenticated providers, native admission guard and durable outbox as one-off collection.
+When generating an inventory with `culprit collect sync-inventory`, use `--target-kind` to select a registered
+warehouse preset. The command's `--help` lists the installed choices. Set the warehouse address and database
+with `--target-endpoint` and `--target-database`. For a preset that uses password authentication, supply
+`--target-user` and the name of the password environment variable with `--target-password-env`.
+
 Each inventory target has a stable `id`, a connection, an explicit database or shared-resource `subject`, one static
 shard and a physical admission group. A database and its shared pool/instance can use the same connection with
 separate schedules and checkpoints. A shared native resource has one owner across the complete inventory, even

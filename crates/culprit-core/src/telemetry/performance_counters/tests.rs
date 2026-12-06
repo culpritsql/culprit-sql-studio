@@ -1,5 +1,3 @@
-
-
 #[test]
 fn only_the_sql_server_profile_applies_to_the_native_counter_inventory() {
     let roster = culprit_portable_roster::builtin_roster();

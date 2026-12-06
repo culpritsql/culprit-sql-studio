@@ -881,6 +881,28 @@ class DependencyBoundaryTests(unittest.TestCase):
 
 
 class FinalArchitectureTests(unittest.TestCase):
+    def test_isolated_provider_rejects_core_and_a_foreign_policy_behind_a_feature(self):
+        for provider in BOUNDARIES.ISOLATED_PROVIDERS:
+            for forbidden in ("culprit-core", "culprit-sqlite-knowledge"):
+                with self.subTest(provider=provider, forbidden=forbidden):
+                    workspace = self.fixture()
+                    workspace.packages[provider] = {
+                        "dependencies": {"culprit-read": {}},
+                        "features": {"probe": ["culprit-read/probe"]},
+                    }
+                    workspace.packages["culprit-read"] = {}
+                    BOUNDARIES.verify_isolated_provider_manifests(workspace)
+                    workspace.packages["culprit-read"] = {
+                        "features": {"probe": ["dep:extra"]},
+                        "target": {
+                            'cfg(windows)': {
+                                "build-dependencies": {"extra": {"package": forbidden, "optional": True}},
+                            },
+                        },
+                    }
+                    with self.assertRaisesRegex(RuntimeError, rf"{provider} .*forbidden manifest dependencies {forbidden}"):
+                        BOUNDARIES.verify_isolated_provider_manifests(workspace)
+
     def test_sqlite_knowledge_rejects_an_optional_target_build_driver(self):
         guard = runpy.run_path(str(BOUNDARIES.ROOT / "dev/warehouse-read-boundary.py"))
         with tempfile.TemporaryDirectory() as temporary:

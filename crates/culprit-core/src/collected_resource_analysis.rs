@@ -330,7 +330,7 @@ pub struct CollectedGaleraAnalysis {
 #[ts(export)]
 pub struct CollectedFullTextPopulationAnalysis {
     pub context: crate::collected_analysis::CollectedEvidenceContext,
-    pub report: Box<crate::FullTextPopulationReport>,
+    pub report: Box<culprit_mssql::operations::full_text_populations::FullTextPopulationReport>,
 }
 
 #[derive(Clone, Debug, serde::Serialize, ts_rs::TS)]

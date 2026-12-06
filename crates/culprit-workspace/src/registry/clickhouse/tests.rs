@@ -1,11 +1,11 @@
+use std::collections::BTreeSet;
+
 use super::*;
-use culprit_core::{
-    Capability, SnapshotAcquisition, SnapshotDraft as Snapshot, TelemetryProvider, WorkloadKind, engine_ids,
-};
+use culprit_core::{Capability, SnapshotDraft as Snapshot, WorkloadKind, engine_ids, telemetry::*};
+
 #[test]
 fn collector_declares_valid_database_recipes() {
-    assert!(recipe_catalog_is_valid(&telemetry_recipes()));
-    assert_eq!(crate::client::escaped("a\\b\nc\rd\t\0"), "a\\\\b\\nc\\rd\\t\\0");
+    assert!(recipe_catalog_is_valid(&recipes::telemetry_recipes()));
 }
 
 #[tokio::test]
@@ -26,11 +26,10 @@ async fn disposable_http_source() {
     };
     // Losing workload visibility still leaves independently authorized catalog evidence.
     let restricted_spec = ConnectionSpec { user: Some("catalog_reader".into()), ..spec.copy_with_credentials() };
-    let restricted = ClickHouseProvider::new(&restricted_spec, Default::default()).unwrap();
+    let restricted = ClickHouseBinding::open(&restricted_spec, ProviderReadContext::unobserved()).unwrap();
     let catalog_only = restricted
         .acquire("restricted", &SnapshotOptions::default())
         .await
-        .map(SnapshotAcquisition::from_clickhouse)
         .and_then(|input| input.compose(restricted.engine(), &culprit_portable_roster::builtin_roster()))
         .unwrap();
     assert!(catalog_only.tables.iter().any(|t| t.name == "events"), "{:?}", catalog_only.notes);
@@ -39,12 +38,11 @@ async fn disposable_http_source() {
     assert!(catalog_only.server.missing.iter().any(|entry| entry.capability == Capability::TerminalQueryLog));
     assert!(!catalog_only.server.missing.iter().any(|entry| entry.capability == Capability::QueryLog));
     assert_eq!(restricted.source_shutdown(), SourceShutdown::Quiescent);
-    let provider = ClickHouseProvider::new(&spec, Default::default()).unwrap();
+    let provider = ClickHouseBinding::open(&spec, ProviderReadContext::unobserved()).unwrap();
     assert_eq!(provider.probe().await.unwrap().database, "orders");
     let snapshot = provider
         .acquire("test", &SnapshotOptions::default())
         .await
-        .map(SnapshotAcquisition::from_clickhouse)
         .and_then(|input| input.compose(provider.engine(), &culprit_portable_roster::builtin_roster()))
         .unwrap();
     verify_sampled_plans(&provider, &restricted, &snapshot).await;
@@ -106,7 +104,7 @@ async fn disposable_http_source() {
         start: workload.window_start.clone().unwrap(),
         end: workload.window_end.clone().unwrap(),
     };
-    let comparison = provider.period_stats(&period, &period, None).await.unwrap();
+    let comparison = provider.period_stats(&period, &period, None).await.unwrap().unwrap();
     assert_eq!(comparison.baseline_total, comparison.recent_total);
     assert_eq!(comparison.baseline_total.executions, Some(workload.total_executions));
     assert!(snapshot.tables.iter().any(|t| t.name == "events" && t.rows == Some(3.0)));
@@ -118,21 +116,21 @@ async fn disposable_http_source() {
     verify_interrupted_read(&provider).await;
     let statement = "SELECT n FROM events ORDER BY n DESC";
     let unlimited = provider.explain(statement, ExplainMode::Estimated).await.unwrap();
-    assert_eq!(unlimited.parsed.plan.engine, engine_ids::CLICKHOUSE);
-    assert!(!unlimited.parsed.plan.nodes().iter().any(|node| node.op == "Limit"));
+    assert_eq!(unlimited.engine, engine_ids::CLICKHOUSE);
+    assert!(!unlimited.nodes().iter().any(|node| node.op == "Limit"));
     let pruning = provider.explain("SELECT sum(n) FROM events WHERE n < 2", ExplainMode::Estimated).await.unwrap();
-    assert!(pruning.parsed.plan.nodes().iter().any(|node| node.props.keys().any(|key| key.ends_with("Granules"))));
+    assert!(pruning.nodes().iter().any(|node| node.props.keys().any(|key| key.ends_with("Granules"))));
     let limited = provider.explain(&format!("{statement} LIMIT 1"), ExplainMode::Estimated).await.unwrap();
-    assert!(limited.parsed.plan.nodes().iter().any(|node| node.op == "Limit"));
-    assert!(provider.live().await.unwrap().processes.iter().all(|s| !s.id.starts_with("culprit-")));
+    assert!(limited.nodes().iter().any(|node| node.op == "Limit"));
+    assert!(provider.live().await.unwrap().sessions.iter().all(|s| !s.id.starts_with("culprit-")));
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
         selection: CollectionSelection::plain_snapshot(SnapshotDataset::Operational),
         budget: Default::default(),
     };
-    let baseline = telemetry_recipes().remove(0);
+    let baseline = recipes::telemetry_recipes().remove(0);
     let RecipeAdmission::BuiltinSafety(policy) = baseline.admission else { panic!() };
-    assert!(verify_builtin_safety(&policy).unwrap());
+    assert!(recipes::verify_builtin_safety(&policy).unwrap());
     let request = CollectionRequest { budget: baseline.budget.clone(), ..request };
     let active = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
     let flag = active.clone();
@@ -273,7 +271,7 @@ async fn disposable_http_source() {
         selection: culprit_core::facts::clickhouse::investigation_selection(Box::new(focus)),
         ..request
     };
-    let recipe = telemetry_recipes().remove(1);
+    let recipe = recipes::telemetry_recipes().remove(1);
     let request = CollectionRequest { budget: request.budget.intersection(&recipe.budget), ..request };
     let admission_scope = RecipeCostScope::RecordedExecution(DiagnosticScope::from_source(&description).unwrap());
     let RecipeAdmission::BuiltinSafety(policy) = recipe.admission else { panic!() };
@@ -319,7 +317,7 @@ async fn disposable_http_source() {
     assert_eq!(focused.close().await, SourceShutdown::Quiescent);
 }
 
-async fn verify_sampled_plans(provider: &ClickHouseProvider, restricted: &ClickHouseProvider, snapshot: &Snapshot) {
+async fn verify_sampled_plans(provider: &ClickHouseBinding, restricted: &ClickHouseBinding, snapshot: &Snapshot) {
     let expected = match std::env::var("CULPRIT_TEST_CLICKHOUSE_LOGGED_PLANS").as_deref() {
         Ok("0") => false,
         Ok("1") => true,
@@ -331,7 +329,7 @@ async fn verify_sampled_plans(provider: &ClickHouseProvider, restricted: &ClickH
         queries.iter().enumerate().find(|(_, q)| q.executions == 2.0 && q.text.contains("SELECT sum(n)")).unwrap();
     let checked = snapshot.checked_pair().unwrap();
     let resources = checked.native().workload.queries[&position].costs.as_ref().unwrap().clickhouse.as_ref().unwrap();
-    let plan = provider.sampled_execution_plan_with_resources(target, &query.id, resources).await.unwrap();
+    let plan = provider.sampled_execution_plan(target, query).await.unwrap();
     assert_eq!(plan.is_some(), expected);
     if let Some(plan) = plan {
         assert_eq!(plan.kind, culprit_core::PlanKind::Actual);
@@ -339,7 +337,11 @@ async fn verify_sampled_plans(provider: &ClickHouseProvider, restricted: &ClickH
         let period = plan.facts().recorded_execution.as_ref().unwrap();
         let examples = &resources.examples;
         assert!(examples.iter().any(|e| {
-            let at = |micros| crate::identity::instant(chrono::DateTime::from_timestamp_micros(micros).unwrap());
+            let at = |micros| {
+                chrono::DateTime::from_timestamp_micros(micros)
+                    .unwrap()
+                    .to_rfc3339_opts(chrono::SecondsFormat::Micros, true)
+            };
             period.start == at(e.focus.started_us) && period.end == at(e.focus.ended_us)
         }));
     }
@@ -348,21 +350,15 @@ async fn verify_sampled_plans(provider: &ClickHouseProvider, restricted: &ClickH
         .enumerate()
         .find(|(_, q)| q.text.contains("countIf") && q.text.contains("fixture-private-value"))
         .unwrap();
-    let unlogged_resources =
+    let _unlogged_resources =
         checked.native().workload.queries[&position].costs.as_ref().unwrap().clickhouse.as_ref().unwrap();
-    assert!(
-        provider
-            .sampled_execution_plan_with_resources(target, &unlogged.id, unlogged_resources)
-            .await
-            .unwrap()
-            .is_none()
-    );
-    assert!(restricted.sampled_execution_plan_with_resources(target, &query.id, resources).await.unwrap().is_none());
+    assert!(provider.sampled_execution_plan(target, unlogged).await.unwrap().is_none());
+    assert!(restricted.sampled_execution_plan(target, query).await.unwrap().is_none());
     assert_eq!(restricted.source_shutdown(), SourceShutdown::Quiescent);
 }
 
 /// Dropping the consumer cannot authorize the next read until the native request actually returns.
-async fn verify_interrupted_read(provider: &ClickHouseProvider) {
+async fn verify_interrupted_read(provider: &ClickHouseBinding) {
     use std::time::Duration;
     let request = provider.run("SELECT sleep(0.5)", 1);
     assert!(tokio::time::timeout(Duration::from_millis(50), request).await.is_err());
@@ -376,4 +372,67 @@ async fn verify_interrupted_read(provider: &ClickHouseProvider) {
     .await
     .expect("server confirms completion of the outstanding request");
     assert!(provider.probe().await.is_ok());
+}
+
+#[test]
+fn statement_observer_preserves_settlement_and_abandonment() {
+    use culprit_core::{ProviderReadKind, ProviderReadObservation, ProviderReaderDisposition, ProviderSetupAccounting};
+
+    let observation =
+        ProviderReadObservation::begin("0123456789abcdef0123456789abcdef".into(), ProviderReadKind::Probe).unwrap();
+    let observer = ReadObservation(observation.context());
+    let roster = culprit_portable_roster::builtin_subset(&[engine_ids::CLICKHOUSE]).unwrap();
+    let owner = roster.require(&engine_ids::CLICKHOUSE).unwrap();
+    observer.statement_started(owner)(SourceShutdown::Quiescent);
+    drop(observer.statement_started(owner));
+    let result = observation.finish(Ok(()));
+    let readers = &result.acquisition().unwrap().readers;
+    assert_eq!(readers.len(), 2);
+    for reader in readers {
+        assert_eq!(reader.engine, engine_ids::CLICKHOUSE);
+        assert_eq!(reader.queries, Some(1));
+        assert_eq!(reader.setup_accounting, ProviderSetupAccounting::NotApplicable);
+    }
+    assert_eq!(readers[0].disposition, ProviderReaderDisposition::Quiescent);
+    assert_eq!(readers[1].disposition, ProviderReaderDisposition::Abandoned);
+}
+
+#[test]
+fn native_plan_binding_requires_the_driver_owner() {
+    let samples: serde_json::Value =
+        serde_json::from_str(include_str!("../../../../../fixtures/plan-samples.json")).unwrap();
+    let sample = samples
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|group| group["plans"].as_array().unwrap())
+        .find(|plan| plan["engine"] == "clickhouse")
+        .unwrap();
+    let measured: Plan = serde_json::from_value(sample.clone()).unwrap();
+    let (portable, native) = measured.into_parts();
+    let native = native.map(|facts| match facts {
+        AnyNativePlan::ClickHouse(facts) => *facts,
+        _ => panic!("expected the ClickHouse plan companion"),
+    });
+    let roster = culprit_portable_roster::builtin_subset(&[engine_ids::CLICKHOUSE, engine_ids::SQLITE]).unwrap();
+    let foreign = roster.require(&engine_ids::SQLITE).unwrap();
+    assert!(bind_plan(foreign, portable.clone(), native.clone()).is_err());
+    let owner = roster.require(&engine_ids::CLICKHOUSE).unwrap();
+    let bound = bind_plan(owner, portable, native).unwrap();
+    assert_eq!(bound.engine_id(), &engine_ids::CLICKHOUSE);
+    assert!(bound.insights.is_some());
+    assert!(bound.view.is_some());
+}
+
+#[test]
+fn archive_sources_match_provider_coverage() {
+    let owner = culprit_portable_roster::builtin_roster().require(&engine_ids::CLICKHOUSE).unwrap();
+    let declared: BTreeSet<_> =
+        culprit_core::native_spec(owner).archive_placeholder_sources().iter().copied().collect();
+    let mut expected = BTreeSet::from(["tables", "columns", "workload"]);
+    assert!(
+        expected.iter().all(|name| culprit_clickhouse_provider::sources::ALL.iter().any(|entry| entry.name == *name))
+    );
+    expected.extend(culprit_core::source_id::ARCHIVE_FRAMEWORK_SOURCES);
+    assert_eq!(declared, expected);
 }

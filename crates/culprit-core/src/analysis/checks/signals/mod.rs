@@ -4,8 +4,8 @@
 //! table bloat. Pure functions of the snapshot; each says plainly what its engine measures.
 
 pub(crate) use crate::analysis::support::{
-    app_queries_in, check_monitoring_query, check_queries_touching, check_query_plan, first_verb, log_lock_waits,
-    main_statement, mentions_word, names_table, predicate_columns, query_handle_of, writes_table_in,
+    check_monitoring_query, check_queries_touching, first_verb, log_lock_waits, main_statement, mentions_word,
+    names_table, query_handle_of, writes_table_in,
 };
 pub(crate) use crate::{EngineAccess, Finding, QueryStat, SnapshotDraft as Snapshot};
 #[cfg(test)]

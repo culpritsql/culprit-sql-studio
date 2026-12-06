@@ -299,7 +299,7 @@ impl<'a> NewIndexAdvice<'a> {
             };
         }
         let mut cost = self.write_cost();
-        if self.profile.requires_docdb_sharding_for_index_catalog() {
+        if self.profile.requires_sharding_for_index_catalog() {
             let native = t!("common.new_index.ysql_cost");
             cost = Some(match cost {
                 Some(cost) => [cost, native].join(" "),

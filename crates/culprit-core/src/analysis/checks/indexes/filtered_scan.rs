@@ -471,7 +471,7 @@ impl<'a> portable::Measurements<'a> for PreparedFilter<'a> {
     fn engine_cost(&self) -> Option<culprit_model::i18n::Message> {
         self.access
             .profile()
-            .requires_docdb_sharding_for_index_catalog()
+            .requires_sharding_for_index_catalog()
             .then(|| crate::message!("common.new_index.ysql_cost"))
     }
 }

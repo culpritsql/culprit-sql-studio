@@ -9,28 +9,34 @@ mod identity;
 mod live;
 mod recorded_plans;
 mod safety;
-pub use safety::{telemetry_profile_selectors, verify_builtin_safety};
+pub use safety::{DeclaredRecipe, RecipeKind, SAFETY_POLICY_VERSION, declared_recipes};
 pub mod sources;
 mod telemetry;
 mod workload;
-use async_trait::async_trait;
+pub use culprit_clickhouse_knowledge::evidence::{
+    CURRENT_REQUEST_WORK, CapturedFact, ClickHouseInvestigation, CurrentRequestBinding, CurrentRequestWork,
+};
 use culprit_clickhouse_knowledge::{
     evidence::{ClickHouseAcquisition, ClickHouseQueryResources},
     reads::{ComparedPeriods, LiveProcessesRead},
 };
 use culprit_clickhouse_portable::plan::ClickHousePlanFacts;
-use culprit_core::{ProviderReadContext, telemetry::*};
 use culprit_model::{
-    ComponentVersion, DatabaseIdentity, Environment, Error, ErrorCode, NativeIdentity, ResolvedEngine, Result, Roster,
+    ComponentVersion, DatabaseIdentity, Environment, Error, ErrorCode, NativeIdentity, ResolvedEngine, Result,
     ServerInfo,
     interactive::{ExplainMode, ResultSet},
     limits, message,
     plan::PlanWire,
     snapshot_options::SnapshotOptions,
 };
-use culprit_protocol::connection::ConnectionSpec;
+use culprit_protocol::{CollectionStop, SourceShutdown, connection::ConnectionSpec};
+use culprit_read::StatementObserver;
 pub use execution::EstimatedPlan;
-pub use telemetry::telemetry_recipes;
+use std::sync::Arc;
+pub use telemetry::{
+    ActivityFocus, ActivityFrame, ActivitySamples, Capture, CaptureReader, CaptureSelection, FocusedSample,
+    OperationalCapture,
+};
 
 pub fn component_version() -> ComponentVersion {
     ComponentVersion::package(
@@ -40,16 +46,13 @@ pub fn component_version() -> ComponentVersion {
     )
 }
 
-fn native_roster() -> Roster {
-    Roster::new([&culprit_clickhouse_portable::PROFILE], &[&culprit_clickhouse_portable::ID])
+#[cfg(any(test, all(feature = "native-test-support", debug_assertions)))]
+fn test_owner() -> ResolvedEngine {
+    let owner = &culprit_clickhouse_portable::ID;
+    culprit_model::Roster::new([&culprit_clickhouse_portable::PROFILE], &[owner])
         .expect("one native profile has one engine id")
-}
-
-fn native_owner() -> ResolvedEngine {
-    static OWNER: std::sync::OnceLock<ResolvedEngine> = std::sync::OnceLock::new();
-    *OWNER.get_or_init(|| {
-        native_roster().require(&culprit_clickhouse_portable::ID).expect("the native profile admits its own id")
-    })
+        .require(owner)
+        .expect("the native profile admits its own id")
 }
 
 pub struct ClickHouseProvider {
@@ -59,8 +62,12 @@ pub struct ClickHouseProvider {
     environment: Environment,
 }
 impl ClickHouseProvider {
-    pub fn new(spec: &ConnectionSpec, context: ProviderReadContext) -> Result<Self> {
-        let client = client::Client::new(spec, context)?;
+    pub fn new(
+        spec: &ConnectionSpec,
+        engine: ResolvedEngine,
+        observer: Option<Arc<dyn StatementObserver>>,
+    ) -> Result<Self> {
+        let client = client::Client::new(spec, engine, observer)?;
         Ok(Self { host: spec.host.clone(), port: client.port(), client, environment: spec.environment })
     }
     /// The shared plan route supplies these examples from the admitted snapshot companion.
@@ -80,40 +87,6 @@ impl ClickHouseProvider {
         }
     }
 }
-#[async_trait]
-impl culprit_core::TelemetryProvider for ClickHouseProvider {
-    fn telemetry_source_for_safety(
-        &self,
-        request: &CollectionRequest,
-        profile: &SourceProfileAdmission,
-    ) -> Result<Box<dyn TelemetrySource>> {
-        if !profile.matches_request(request)
-            || !telemetry_recipes().iter().any(|recipe| recipe.accepts(request) && profile.matches_recipe(recipe))
-        {
-            return Err(CollectionStop::SourceChanged.error());
-        }
-        telemetry::source(self, request, Some(profile))
-    }
-    fn telemetry_source(&self, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
-        telemetry::source(self, request, None)
-    }
-    async fn telemetry_resources(&self, request: &ResourceDiscoveryRequest) -> Result<Vec<CollectionResource>> {
-        request.budget.validate()?;
-        if request.kind != SharedResourceKind::Node {
-            return Err(Error::new(ErrorCode::Unsupported, message!("collection.unsupported")));
-        }
-        let client = self.client.with_budget(&request.budget, None)?;
-        let owner = identity::read(&client).await?;
-        let resources = vec![CollectionResource {
-            identity: owner.node_identity().into(),
-            observed_at: identity::instant(owner.clock()?),
-            collections: vec![TelemetryCollection::Snapshot(SnapshotDataset::Operational)],
-        }];
-        request.validate_result(&resources)?;
-        Ok(resources)
-    }
-}
-
 impl ClickHouseProvider {
     pub fn engine(&self) -> ResolvedEngine {
         self.client.engine()
@@ -159,6 +132,3 @@ impl ClickHouseProvider {
         execution::run(&self.client.with_timeout(limits::PREVIEW_TIMEOUT), sql, limit).await
     }
 }
-
-#[cfg(test)]
-mod tests;
