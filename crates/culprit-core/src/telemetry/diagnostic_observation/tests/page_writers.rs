@@ -461,6 +461,14 @@ fn writer_results_retain_page_candidates_and_overlapping_blocker_receipts_once_w
     let restored: DiagnosticCheckpoint =
         serde_json::from_slice(&serde_json::to_vec(&update.checkpoint).unwrap()).unwrap();
     assert_eq!(restored, update.checkpoint);
+    let restored_report = restored.episodes[0].report.as_ref().unwrap();
+    assert!(restored_report.matches_writer_input(&source, [(&reference, &row)]));
+    assert!(!restored_report.matches_writer_input(&source, [(&reference, &row), (&reference, &row)]));
+    let mut incomplete = restored_report.clone();
+    let DiagnosticReport::PageWaitWriters { candidates, .. } = &mut incomplete else { panic!() };
+    assert!(candidates.pop().is_some());
+    assert!(incomplete.is_valid());
+    assert!(!incomplete.matches_writer_input(&source, [(&reference, &row)]));
 }
 
 #[test]

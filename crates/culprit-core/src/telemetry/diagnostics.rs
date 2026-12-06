@@ -937,9 +937,105 @@ impl DiagnosticReport {
                     && (episode.analysis != DiagnosticAnalysisStatus::Analyzed
                         || snapshot.coverage_state().is_ok_and(|state| state == crate::SourceState::Collected))
             }
-            _ => mssql::report_matches_mssql_observation(self, episode, source, row).unwrap_or(false),
+            (_, _, TelemetryRecord::Operational(point)) => self.matches_focused_observation(episode, source, point),
+            _ => false,
         }
     }
+
+    fn matches_focused_observation(
+        &self,
+        episode: &DiagnosticEpisode,
+        source: &CollectionDescription,
+        row: &crate::Observation,
+    ) -> bool {
+        match self {
+            Self::PageWaitWriters { .. } | Self::PageTaskHolders { .. } => {
+                self.matches_page_result(Some(episode), source, row)
+            }
+            Self::CompilationAdmission { .. } => {
+                source.observation.focused_compilation_admission().is_some_and(|result| {
+                    row.body.compiler_waiter().is_some()
+                        && episode.matches_compilation_admission_focus(&result.focus)
+                        && result.focus.matches_capture_scope(source)
+                        && result.accepts_observation(row)
+                })
+            }
+            Self::PageWait { .. } => source.observation.focused_page_wait().is_some_and(|result| {
+                let Some(page) = row.body.page_wait() else { return false };
+                episode.matches_page_wait_focus(&result.focus)
+                    && result.focus.matches_capture_scope(source)
+                    && result.accepts_observation(page)
+            }),
+            Self::RequestMemory { .. } => {
+                source.observation.focused_request_memory_result().is_some_and(|(_, result)| {
+                    let Some(grant) = row.body.execution_grant() else { return false };
+                    episode.matches_request_memory_focus(&result.focus)
+                        && result.focus.matches_capture_scope(source)
+                        && result.is_subject(grant)
+                })
+            }
+            _ => false,
+        }
+    }
+
+    fn matches_page_result(
+        &self,
+        episode: Option<&DiagnosticEpisode>,
+        source: &CollectionDescription,
+        row: &crate::Observation,
+    ) -> bool {
+        use culprit_mssql::page_wait_blocking::agrees_with_originals;
+
+        match self {
+            Self::PageWaitWriters { page, candidates, .. } => {
+                let (Some(focus), Some(point)) =
+                    (source.observation.page_wait_writer_focus(), row.body.page_wait_writers())
+                else {
+                    return false;
+                };
+                episode.is_none_or(|episode| episode.matches_page_wait_writer_focus(focus))
+                    && agrees_with_originals(
+                        page.as_ref(),
+                        candidates,
+                        &focus.page,
+                        focus.candidates.iter().map(|candidate| &candidate.parent),
+                    )
+                    && source.snapshot_read_context().is_ok_and(|context| focus.accepts_observation(&context, point))
+            }
+            Self::PageTaskHolders { page, parent, .. } => {
+                let (Some(focus), Some(point)) =
+                    (source.observation.page_task_holder_focus(), row.body.page_task_holders())
+                else {
+                    return false;
+                };
+                episode.is_none_or(|episode| episode.matches_page_task_holder_focus(focus))
+                    && agrees_with_originals(
+                        page.as_ref(),
+                        std::slice::from_ref(parent.as_ref()),
+                        &focus.page,
+                        std::iter::once(&focus.participant.parent),
+                    )
+                    && source.snapshot_read_context().is_ok_and(|context| focus.accepts_observation(&context, point))
+            }
+            _ => false,
+        }
+    }
+
+    fn selected_observation<'a>(
+        &self,
+        source: &CollectionDescription,
+        rows: impl IntoIterator<Item = (&'a DiagnosticEvidenceRef, &'a crate::Observation)>,
+    ) -> Option<&'a crate::Observation> {
+        let mut rows = rows.into_iter();
+        let (reference, row) = rows.next()?;
+        (self.is_valid()
+            && source.observation.covers_request()
+            && source.observation.snapshot().is_some_and(|snapshot| snapshot.records == 1)
+            && rows.next().is_none()
+            && reference == self.evidence())
+        .then_some(row)
+    }
+
     pub fn evidence(&self) -> &DiagnosticEvidenceRef {
         match self {
             Self::OriginalObservation { observation, .. }
@@ -1066,7 +1162,8 @@ impl DiagnosticReport {
         source: &CollectionDescription,
         rows: impl IntoIterator<Item = (&'a DiagnosticEvidenceRef, &'a crate::Observation)>,
     ) -> bool {
-        mssql::report_matches_writer_input(self, source, rows)
+        matches!(self, Self::PageWaitWriters { .. })
+            && self.selected_observation(source, rows).is_some_and(|row| self.matches_page_result(None, source, row))
     }
 
     pub fn matches_task_holder_input<'a>(
@@ -1074,7 +1171,8 @@ impl DiagnosticReport {
         source: &CollectionDescription,
         rows: impl IntoIterator<Item = (&'a DiagnosticEvidenceRef, &'a crate::Observation)>,
     ) -> bool {
-        mssql::report_matches_task_holder_input(self, source, rows)
+        matches!(self, Self::PageTaskHolders { .. })
+            && self.selected_observation(source, rows).is_some_and(|row| self.matches_page_result(None, source, row))
     }
 
     pub fn matches_compiler_admission_input<'a>(

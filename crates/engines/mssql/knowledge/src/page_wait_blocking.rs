@@ -51,6 +51,17 @@ impl PageWaitRequestState {
     }
 }
 
+/// Writer participants are the complete, ordered native candidate roster. A holder has just its waiting task's
+/// parent. Both need the original page receipt in addition to the current result.
+pub fn agrees_with_originals<'a, Receipt: Eq + 'a>(
+    page: &Receipt,
+    participants: &[Receipt],
+    original_page: &Receipt,
+    original_participants: impl Iterator<Item = &'a Receipt>,
+) -> bool {
+    page == original_page && participants.iter().eq(original_participants)
+}
+
 pub enum ReportedOwner {
     Session(NativeActivityIdentity),
     MissingGeneration,
