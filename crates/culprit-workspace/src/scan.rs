@@ -23,7 +23,7 @@ mod completed_capture;
 #[cfg(feature = "collector")]
 pub use completed_capture::{CompletedCaptureAnalysis, CompletedCaptureScanInput};
 
-mod captured;
+pub(crate) mod captured;
 pub(crate) use captured::CapturedScanEvidence;
 
 pub(crate) struct QueryLog<'a> {
