@@ -19,3 +19,21 @@ impl EngineFact {
         Some((scope, *database_writable))
     }
 }
+
+impl From<culprit_mssql::replication::samples::OwnedSample> for crate::telemetry::ReplicationFact {
+    fn from(sample: culprit_mssql::replication::samples::OwnedSample) -> Self {
+        use culprit_mssql::replication::samples::OwnedSample;
+        let fact = match sample {
+            OwnedSample::Availability(row) => MssqlFact::AvailabilityGroup(row),
+            OwnedSample::Geo(row) => MssqlFact::GeoLink(row),
+            OwnedSample::Hyperscale(row) => MssqlFact::HyperscaleReplica(row),
+            OwnedSample::AzureLocal(row) => MssqlFact::AzureReplicaState(row),
+        };
+        Self::Engine(fact.into())
+    }
+}
+impl From<culprit_mssql::replication::samples::ReplicationPoint> for crate::telemetry::ReplicationObservation {
+    fn from(row: culprit_mssql::replication::samples::ReplicationPoint) -> Self {
+        Self { source: row.source, fact: row.fact.into() }
+    }
+}

@@ -431,6 +431,31 @@ impl GeoReplicationSample {
     }
 }
 
+/// The owned native sample, shared by ordinary scans and the explicitly selected topology reader.
+#[derive(Clone, Debug, PartialEq)]
+pub enum OwnedSample {
+    Availability(Box<AvailabilityReplicaSample>),
+    Geo(Box<GeoReplicationSample>),
+    Hyperscale(Box<MssqlHyperscaleReplica>),
+    AzureLocal(Box<MssqlAzureReplicaState>),
+}
+impl OwnedSample {
+    pub fn as_sample(&self) -> Sample<'_> {
+        match self {
+            Self::Availability(row) => Sample::Availability(row),
+            Self::Geo(row) => Sample::Geo(row),
+            Self::Hyperscale(row) => Sample::Hyperscale(row),
+            Self::AzureLocal(row) => Sample::AzureLocal(row),
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct ReplicationPoint {
+    pub source: String,
+    pub fact: OwnedSample,
+}
+
 #[derive(Clone, Copy)]
 pub enum Sample<'a> {
     Availability(&'a AvailabilityReplicaSample),
@@ -502,6 +527,10 @@ impl<'a> Sample<'a> {
             false => AvailabilityMovement::Running,
         })
     }
+}
+
+pub fn topology_coverage_valid(source: &culprit_model::StateSourceCoverage, has_topology_scope: bool) -> bool {
+    !is_topology_source(&source.source) || (!source.complete_scope && (source.records == 0 || has_topology_scope))
 }
 
 pub fn is_topology_source(source: &str) -> bool {

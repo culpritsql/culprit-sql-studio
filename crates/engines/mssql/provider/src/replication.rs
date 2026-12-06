@@ -4,10 +4,11 @@ use crate::{
     read::{NativeRead, ReadError, integer, invalid_data, optional_integer, optional_text, text},
     value::Rec,
 };
-use culprit_core::{
-    Coverage, Replica, Result, Setting,
-    telemetry::{AvailabilityReplicaSample, CollectionStop, GeoReplicationSample, ReplicationFact, canonical_time},
+use culprit_model::{Coverage, Result, catalog::Setting, resources::Replica, time::canonical_time};
+use culprit_mssql_knowledge::replication::samples::{
+    AvailabilityReplicaSample, GeoReplicationSample, OwnedSample, ReplicationPoint,
 };
+use culprit_protocol::CollectionStop;
 use std::collections::BTreeSet;
 pub(crate) mod authority;
 pub(crate) mod azure_state;
@@ -45,7 +46,7 @@ async fn read_for_scope<R: NativeRead>(
     local_only: bool,
 ) -> Result<(selection::Part, Option<String>)> {
     let limit = limit.min(MAX_REPLICAS);
-    let (sql, decode): (String, fn(&Rec) -> Result<ReplicationFact>) = match selection {
+    let (sql, decode): (String, fn(&Rec) -> Result<OwnedSample>) = match selection {
         Selection::GeoLinks => (GEO.into(), geo_link),
         Selection::Hyperscale | Selection::AzureLocalState => return Err(invalid_data()), // Requires the independent held Context.
         Selection::AvailabilityGroup => {
@@ -101,7 +102,7 @@ async fn read_for_scope<R: NativeRead>(
         .iter()
         .map(|row| {
             let fact = decode(row)?;
-            if !fact.is_valid() || !keys.insert(fact.key()) {
+            if !fact.as_sample().is_valid() || !keys.insert(fact.as_sample().key()) {
                 return Err(invalid_data());
             }
             Ok(fact)
@@ -125,43 +126,21 @@ fn native_code(row: &Rec, name: &str) -> Result<Option<u8>> {
 fn counter(row: &Rec, name: &str) -> Result<Option<String>> {
     Ok(optional_integer(row, name)?.map(|value| value.to_string()))
 }
-pub(crate) fn application(fact: &ReplicationFact) -> Option<Replica> {
-    use culprit_core::facts::{EngineFact, MssqlFact};
-    match fact {
-        ReplicationFact::Engine(EngineFact::Mssql(MssqlFact::AvailabilityGroup(row))) => row.scan_summary(),
-        ReplicationFact::Engine(EngineFact::Mssql(MssqlFact::GeoLink(row))) => row.scan_summary(),
-        _ => None,
-    }
-}
-
-fn direction_known(fact: &ReplicationFact) -> bool {
-    use culprit_core::facts::{EngineFact, MssqlFact};
-    match fact {
-        ReplicationFact::Engine(EngineFact::Mssql(MssqlFact::AvailabilityGroup(row))) => row.direction_observed(),
-        ReplicationFact::Engine(EngineFact::Mssql(MssqlFact::GeoLink(row))) => row.direction_observed(),
-        _ => false,
-    }
-}
-fn record_application_result(coverage: &mut Coverage, result: Result<Vec<ReplicationFact>>) -> Vec<Replica> {
+fn record_application_result(coverage: &mut Coverage, result: Result<Vec<OwnedSample>>) -> Vec<Replica> {
     let Some(rows) = coverage.read_rows(&crate::sources::REPLICATION, result) else { return vec![] };
-    if rows.iter().any(|row| !direction_known(row)) {
+    if rows.iter().any(|row| !row.direction_observed()) {
         coverage.partial(
             &crate::sources::REPLICATION,
             culprit_model::message!("provider.mssql.replication.direction_unknown"),
         );
     }
-    rows.iter().filter_map(application).collect()
+    rows.iter().filter_map(OwnedSample::scan_summary).collect()
 }
-fn record_local_role(settings: &mut Vec<culprit_core::Setting>, facts: &[ReplicationFact]) {
-    use culprit_core::facts::{EngineFact, MssqlFact};
-    let secondary = facts.iter().any(|fact| match fact {
-        ReplicationFact::Engine(EngineFact::Mssql(MssqlFact::AvailabilityGroup(row))) => row.is_local_secondary(),
-        ReplicationFact::Engine(EngineFact::Mssql(MssqlFact::GeoLink(row))) => row.is_local_secondary(),
-        _ => false,
-    });
-    if secondary && !settings.iter().any(|value| value.name == culprit_core::REPLICA_SETTING) {
-        settings.push(culprit_core::Setting {
-            name: culprit_core::REPLICA_SETTING.into(),
+fn record_local_role(settings: &mut Vec<Setting>, facts: &[OwnedSample]) {
+    let secondary = facts.iter().any(OwnedSample::is_local_secondary);
+    if secondary && !settings.iter().any(|value| value.name == culprit_model::catalog::REPLICA_SETTING) {
+        settings.push(Setting {
+            name: culprit_model::catalog::REPLICA_SETTING.into(),
             value: "readable-secondary".into(),
             default_value: None,
             scope: "database".into(),
@@ -185,7 +164,8 @@ async fn collect_from<R: NativeRead>(
     settings: &mut Vec<Setting>,
     pressure: &mut Option<PressureReading>,
 ) -> Coverage {
-    use culprit_core::telemetry::{ObservationReadContext, ReplicationSnapshot, SourceShutdown};
+    use culprit_mssql_knowledge::replication::scan::ReplicationRead;
+    use culprit_protocol::{ObservationReadContext, SourceShutdown};
     let from = std::time::SystemTime::now();
     let result = read_selected(reader, edition, MAX_REPLICAS).await;
     let shutdown = reader.close().await;
@@ -206,7 +186,7 @@ async fn collect_from<R: NativeRead>(
     let completed = result.and_then(|read| {
         let context = ObservationReadContext::collector(from, until)?;
         let (observations, sources) = read.into_scan_observations();
-        let raw = ReplicationSnapshot { context: context.into(), sources, observations };
+        let raw = ReplicationRead { context, sources, observations };
         if !raw.is_valid() {
             return Err(invalid_data());
         }
@@ -238,7 +218,6 @@ async fn collect_from<R: NativeRead>(
                 }
                 pressure
                     .get_or_insert_with(PressureReading::default)
-                    .readings
                     .base
                     .replicas
                     .extend(record_application_result(&mut coverage, rows));
@@ -249,7 +228,7 @@ async fn collect_from<R: NativeRead>(
                     );
                 }
             }
-            pressure.get_or_insert_with(PressureReading::default).contexts.replication = Some(Box::new(raw));
+            pressure.get_or_insert_with(PressureReading::default).replication = Some(Box::new(raw));
         }
         Err(error) => coverage.source_failed(&crate::sources::REPLICATION, &error),
     }
@@ -275,9 +254,7 @@ pub(crate) async fn local_secondary<R: NativeRead>(
     let (part, at) = read_for_scope(reader, owner.activity.edition, Selection::AvailabilityGroup, 1, true).await?;
     let row = match part {
         selection::Part::Observed { mut facts, .. } if facts.len() == 1 => match facts.remove(0) {
-            ReplicationFact::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::AvailabilityGroup(row),
-            )) => row,
+            OwnedSample::Availability(row) => row,
             _ => return Err(invalid_data()),
         },
         selection::Part::Unavailable { error, .. } => return Err(error),

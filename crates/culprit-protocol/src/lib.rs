@@ -153,5 +153,7 @@ mod custody_tests;
 #[cfg(test)]
 mod tests;
 
+pub mod replication_membership;
+
 /// Upper bound for original replication observations in a single capture.
 pub const MAX_REPLICATION_OBSERVATIONS: usize = CollectionBudget::upper_limits().max_snapshot_rows as usize;

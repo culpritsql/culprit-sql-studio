@@ -1,7 +1,8 @@
 //! Native before/frame/final authority shared by the two explicitly selected Azure replica families.
 use super::*;
 use crate::local_source::Context;
-use culprit_core::{Error, telemetry::*};
+use culprit_model::{Error, time::ObservationBounds};
+use culprit_mssql_knowledge::replication::hyperscale::MssqlReplicationScope;
 const HS_COLUMNS: &[(&str, i64, i64)] = &[
     ("replica_id", 36, 16),
     ("parent_replica_id", 36, 16),

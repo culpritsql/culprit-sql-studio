@@ -1,15 +1,14 @@
 use super::*;
-use culprit_core::{SnapshotDraft as Snapshot, coverage::CoverageExt as _, telemetry::TelemetryRecord};
+use culprit_core::{SnapshotDraft as Snapshot, coverage::CoverageExt as _};
 
 async fn collect_into_fixture(reader: &mut FakeRead, edition: i64, grant_hint: &str, snapshot: &mut Snapshot) {
     let mut pressure = snapshot.pressure.take().map(|previous| {
         let mut capture = PressureReading::default();
-        capture.readings.base = previous.base;
+        capture.base = previous.base;
         capture
     });
     let coverage = collect_from(reader, edition, grant_hint, &mut snapshot.settings, &mut pressure).await;
-    snapshot.pressure =
-        pressure.map(|capture| culprit_core::facts::mssql::bind_pressure(capture.readings, capture.contexts));
+    snapshot.pressure = pressure.map(culprit_core::facts::mssql::bind_pressure);
     coverage.append_to(snapshot);
 }
 
@@ -17,12 +16,7 @@ async fn collect_into_fixture(reader: &mut FakeRead, edition: i64, grant_hint: &
 async fn database_group_and_replica_scopes_retain_exact_native_positions_clocks_and_connection_metadata() {
     let mut reader = FakeRead::new(vec![Ok(vec![layout(Val::Int(1), 1)]), Ok(vec![availability()])]);
     let rows = observed(read(&mut reader, 3, Selection::AvailabilityGroup, 100).await.unwrap());
-    let ReplicationFact::Engine(culprit_core::facts::EngineFact::Mssql(
-        culprit_core::facts::MssqlFact::AvailabilityGroup(row),
-    )) = &rows[0]
-    else {
-        panic!()
-    };
+    let OwnedSample::Availability(row) = &rows[0] else { panic!() };
     assert_eq!(row.database_id, Some(5));
     assert_eq!(row.database_name.as_deref(), Some("shop"));
     assert_eq!(row.progress.recovery_lsn.as_deref(), Some("9999999999999999999999999"));
@@ -54,8 +48,9 @@ async fn database_group_and_replica_scopes_retain_exact_native_positions_clocks_
     assert!(sql.contains("CONVERT(varchar(25),drs.recovery_lsn)"));
     assert!(!sql.contains("last_connect_error_description"));
     assert!(!sql.contains("quorum_commit") && !sql.contains("write_lease_remaining_ticks"));
+    let rows = rows.into_iter().map(culprit_core::telemetry::ReplicationFact::from).collect::<Vec<_>>();
     let serialized = serde_json::to_vec(&rows).unwrap();
-    assert_eq!(serde_json::from_slice::<Vec<ReplicationFact>>(&serialized).unwrap(), rows);
+    assert_eq!(serde_json::from_slice::<Vec<culprit_core::telemetry::ReplicationFact>>(&serialized).unwrap(), rows);
 }
 
 #[tokio::test]
@@ -107,12 +102,7 @@ async fn optional_versioned_columns_are_decided_before_the_native_read_without_s
     ] {
         assert!(!sql.contains(unsupported), "unsupported column {unsupported} must not be bound by SQL Server");
     }
-    let ReplicationFact::Engine(culprit_core::facts::EngineFact::Mssql(
-        culprit_core::facts::MssqlFact::AvailabilityGroup(row),
-    )) = &rows[0]
-    else {
-        panic!()
-    };
+    let OwnedSample::Availability(row) = &rows[0] else { panic!() };
     assert!(row.group.as_ref().unwrap().is_distributed.is_none());
     assert!(row.replica.as_ref().unwrap().seeding_mode.is_none());
     assert!(row.progress.last_sent_lsn.is_some(), "known older-layout fields remain available");
@@ -136,13 +126,8 @@ async fn hidden_group_and_replica_contexts_preserve_database_facts_without_compl
     let (records, sources) = read_selected(&mut reader, 3, 100).await.unwrap().into_records(true, None);
     assert_eq!(sources[0].state, culprit_core::SourceState::Partial);
     assert!(!sources[0].complete_scope);
-    let TelemetryRecord::Replication(row) = &records[0] else { panic!() };
-    let ReplicationFact::Engine(culprit_core::facts::EngineFact::Mssql(
-        culprit_core::facts::MssqlFact::AvailabilityGroup(row),
-    )) = &row.fact
-    else {
-        panic!()
-    };
+    let row = &records[0];
+    let OwnedSample::Availability(row) = &row.fact else { panic!() };
     assert!(row.group.is_none() && row.replica.is_none());
     assert_eq!(row.progress.last_commit_lsn.as_deref(), Some("41"));
     assert_eq!(reader.calls.len(), 2);
@@ -186,11 +171,7 @@ async fn geo_commit_and_read_access_are_available_on_secondary_without_primary_l
     );
     let mut reader = FakeRead::new(vec![Ok(vec![row])]);
     let rows = observed(read(&mut reader, 5, Selection::GeoLinks, 100).await.unwrap());
-    let ReplicationFact::Engine(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::GeoLink(row))) =
-        &rows[0]
-    else {
-        panic!()
-    };
+    let OwnedSample::Geo(row) = &rows[0] else { panic!() };
     assert_eq!(row.last_commit_at.as_deref(), Some("2020-01-01T00:00:00.123456700Z"));
     assert_eq!(row.secondary_allow_connections, Some(0));
     assert!(row.lag_seconds.is_none() && row.last_replication_at.is_none());
@@ -223,7 +204,7 @@ async fn scan_retains_the_same_raw_read_with_actual_family_visibility_but_no_bor
     assert_eq!(raw.sources[0].state, culprit_core::SourceState::Collected);
     assert!(raw.sources[0].complete_scope, "native query visibility is independent of process identity authority");
     assert_eq!(raw.observations.len(), 2);
-    let ReplicationFact::Engine(culprit_core::facts::EngineFact::Mssql(
+    let culprit_core::telemetry::ReplicationFact::Engine(culprit_core::facts::EngineFact::Mssql(
         culprit_core::facts::MssqlFact::AvailabilityGroup(remote),
     )) = &raw.observations[1].fact
     else {

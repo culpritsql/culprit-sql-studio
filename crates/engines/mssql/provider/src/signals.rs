@@ -60,7 +60,7 @@ pub(crate) async fn collect(
     let mut coverage = Coverage::default();
     let compilation = if participants.iter().any(|participant| participant.kind == Some(WorkloadKind::QueryStore)) {
         let captured =
-            compilation.attach(&mut pressure.get_or_insert_with(PressureReading::default).readings.base, &mut coverage);
+            compilation.attach(&mut pressure.get_or_insert_with(PressureReading::default).base, &mut coverage);
         for participant in
             participants.iter_mut().filter(|participant| participant.kind == Some(WorkloadKind::QueryStore))
         {
@@ -85,7 +85,7 @@ pub(crate) async fn collect(
         // to a Query Store population, even when that population contains the same statement hash.
         let hashes = participant_hashes(participants);
         if let Some(grants) = crate::grants::collect_application(provider, probe, &mut coverage, &hashes).await {
-            counters.readings.grants.push(grants);
+            counters.grants.push(grants);
         }
         let azure = probe.is_azure_sql_database();
         let files = files(pool.clone(), azure).await.map_err(|error| {
@@ -96,7 +96,7 @@ pub(crate) async fn collect(
             }
         });
         if let Some(files) = coverage.read_rows(&sources::FILE_LATENCY, files) {
-            counters.readings.base.files = files;
+            counters.base.files = files;
         }
     }
     let replication = crate::replication::collect(pool, probe, settings, pressure).await;

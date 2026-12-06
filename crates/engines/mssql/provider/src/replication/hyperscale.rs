@@ -1,7 +1,8 @@
 //! Explicit selected Hyperscale topology through the replication reader. No ordinary-scan acquisition.
 use super::{native, selection::Part, *};
 use crate::{local_source::Context, read::optional_boolean};
-use culprit_core::{Error, ErrorCode, telemetry::*};
+use culprit_model::{Error, ErrorCode};
+use culprit_mssql_knowledge::replication::hyperscale::MssqlHyperscaleReplica;
 
 pub(crate) const MAX_TOPOLOGY_ROWS: usize = 64;
 const NATIVE_COLUMNS: i64 = 8;
@@ -84,10 +85,8 @@ pub(crate) async fn read_with_authority(
                 .transpose()?,
             parent_replica_id: crate::replica::id(row, "parent_replica_id")?,
         };
-        let fact = ReplicationFact::Engine(culprit_core::facts::EngineFact::Mssql(
-            culprit_core::facts::MssqlFact::HyperscaleReplica(Box::new(point)),
-        ));
-        if !fact.is_valid() || !keys.insert(fact.key()) {
+        let fact = OwnedSample::Hyperscale(Box::new(point));
+        if !fact.as_sample().is_valid() || !keys.insert(fact.as_sample().key()) {
             return Err(invalid_data());
         }
         facts.push(fact);

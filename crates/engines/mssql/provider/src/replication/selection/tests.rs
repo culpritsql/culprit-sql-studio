@@ -5,7 +5,7 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::Val,
 };
-use culprit_core::{ReplicaRole, SourceState};
+use culprit_model::{SourceState, resources::ReplicaRole};
 
 #[tokio::test]
 async fn native_platform_selects_the_same_bounded_ag_and_geo_families_without_error_fallback() {
@@ -129,8 +129,8 @@ async fn missing_native_role_columns_and_secondary_visibility_keep_raw_facts_par
         assert!(!reader.calls[1].sql.contains("drs.is_primary_replica"));
         assert!(!reader.calls[1].sql.contains("drs.secondary_lag_seconds"));
         assert_eq!(coverage[0].state, SourceState::Partial);
-        let TelemetryRecord::Replication(row) = &records[0] else { panic!() };
-        assert!(application(&row.fact).is_none());
+        let row = &records[0];
+        assert!(row.fact.scan_summary().is_none());
         if edition == 8 {
             assert_eq!(coverage[1].state, SourceState::Collected, "AG column visibility does not erase Geo facts");
         }
@@ -141,8 +141,8 @@ async fn missing_native_role_columns_and_secondary_visibility_keep_raw_facts_par
     let (records, coverage) = read_selected(&mut reader, 3, 10).await.unwrap().into_records(true, None);
     assert_eq!(coverage[0].state, SourceState::Partial);
     assert!(!coverage[0].complete_scope);
-    let TelemetryRecord::Replication(row) = &records[0] else { panic!() };
-    assert_eq!(application(&row.fact).unwrap().role, ReplicaRole::ThisServer);
+    let row = &records[0];
+    assert_eq!(row.fact.scan_summary().unwrap().role, ReplicaRole::ThisServer);
 }
 
 #[tokio::test]

@@ -4,6 +4,7 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::Val,
 };
+use culprit_protocol::SourceShutdown;
 pub(crate) fn metadata(at: &str, local: bool) -> Rec {
     replace(
         &super::super::hyperscale::tests::metadata("Hyperscale", at),

@@ -470,12 +470,11 @@ async fn collect_misc(
         crate::resource_counters::collect(provider.pool.clone(), probe, options.collect_shared_resources).await;
     part.outcome.merge(shared.coverage);
     if let Some(read) = shared.instance_resources {
-        part.pressure.get_or_insert_with(Default::default).readings.instance_resources = Some(read);
+        part.pressure.get_or_insert_with(Default::default).instance_resources = Some(read);
     }
     if let Some(counters) = shared.counters {
         part.pressure
             .get_or_insert_with(Default::default)
-            .readings
             .resource_counters
             .get_or_insert_with(Vec::new)
             .extend(counters);
@@ -489,7 +488,7 @@ async fn collect_misc(
     .await;
     part.outcome.merge(request_coverage);
     if let Some(grants) = request_memory {
-        part.pressure.get_or_insert_with(Default::default).readings.request_memory = Some(grants);
+        part.pressure.get_or_insert_with(Default::default).request_memory = Some(grants);
     }
     if dmv {
         // The index advisor and tuning checks: each adds detail, and a failure is a note.
@@ -595,7 +594,7 @@ pub(super) async fn acquire(
         match workloads.take_configured_log_rates() {
             Some(Ok(read)) => {
                 outcome.completed(&sources::CONFIGURED_LOG_RATES, 1);
-                misc_part.pressure.get_or_insert_with(Default::default).readings.configured_log_rates = Some(read);
+                misc_part.pressure.get_or_insert_with(Default::default).configured_log_rates = Some(read);
             }
             Some(Err(error)) => outcome.source_failed(&sources::CONFIGURED_LOG_RATES, &error),
             None => outcome.recorded_message(
@@ -606,7 +605,7 @@ pub(super) async fn acquire(
         }
     }
     if !resource_part.signals.is_empty() {
-        misc_part.pressure.get_or_insert_with(Default::default).readings.base.signals.extend(resource_part.signals);
+        misc_part.pressure.get_or_insert_with(Default::default).base.signals.extend(resource_part.signals);
     }
     let sources = outcome.outcomes();
     let (have, missing, notes) = outcome.finish();
@@ -695,10 +694,8 @@ pub(super) async fn acquire(
     } else {
         (None, None)
     };
-    let (pressure, pressure_contexts) =
-        misc_part.pressure.map(|capture| (Some(capture.readings), capture.contexts)).unwrap_or_default();
     let originals = culprit_mssql_knowledge::scan::MssqlScanOriginals {
-        pressure,
+        pressure: misc_part.pressure,
         catalog: schema_part.rows,
         resources: resource_part.samples,
         posture,
@@ -714,7 +711,6 @@ pub(super) async fn acquire(
         cleanup: misc_part.cleanup,
         compiler_admission: misc_part.compiler_admission,
         compilation: signals.compilation,
-        pressure: pressure_contexts,
         page_waits,
         task_space,
         jobs,

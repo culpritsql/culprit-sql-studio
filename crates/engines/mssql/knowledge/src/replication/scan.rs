@@ -74,3 +74,58 @@ fn number(value: &Option<String>) -> Option<f64> {
 fn bytes(value: &Option<String>) -> Option<f64> {
     value.as_ref()?.parse::<u64>().ok()?.checked_mul(1024).map(|value| value as f64)
 }
+
+impl super::samples::OwnedSample {
+    pub fn scan_summary(&self) -> Option<Replica> {
+        match self {
+            Self::Availability(row) => row.scan_summary(),
+            Self::Geo(row) => row.scan_summary(),
+            Self::Hyperscale(_) | Self::AzureLocal(_) => None,
+        }
+    }
+    pub fn direction_observed(&self) -> bool {
+        match self {
+            Self::Availability(row) => row.direction_observed(),
+            Self::Geo(row) => row.direction_observed(),
+            Self::Hyperscale(_) | Self::AzureLocal(_) => false,
+        }
+    }
+    pub fn is_local_secondary(&self) -> bool {
+        match self {
+            Self::Availability(row) => row.is_local_secondary(),
+            Self::Geo(row) => row.is_local_secondary(),
+            Self::Hyperscale(_) | Self::AzureLocal(_) => false,
+        }
+    }
+}
+
+/// Ordinary scans capture AG and geo-link observations on the collector's clock.
+pub struct ReplicationRead {
+    pub context: culprit_protocol::ObservationReadContext,
+    pub sources: Vec<culprit_model::StateSourceCoverage>,
+    pub observations: Vec<super::samples::ReplicationPoint>,
+}
+
+impl ReplicationRead {
+    pub fn is_valid(&self) -> bool {
+        self.context.is_valid()
+            && culprit_protocol::replication_membership::valid_read(
+                &self.sources,
+                &self.observations,
+                true,
+                |source| {
+                    (!source.complete_scope
+                        || self.context.native().is_none_or(|context| context.partition.is_qualified()))
+                        && super::samples::topology_coverage_valid(source, false)
+                },
+                |row| {
+                    let sample = row.fact.as_sample();
+                    // Topology has its own selected reader and cannot be attached to a scan without its native scope.
+                    (sample.is_valid()
+                        && sample.topology_source().is_none()
+                        && !super::samples::is_topology_source(&row.source))
+                    .then(|| (row.source.as_str(), sample.key()))
+                },
+            )
+    }
+}

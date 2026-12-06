@@ -1,6 +1,9 @@
 //! Source families retain independent native availability on the same bounded owner.
 use super::*;
-use culprit_core::{Error, ErrorCode, telemetry::*};
+use culprit_model::{Error, ErrorCode, StateSourceCoverage};
+use culprit_mssql_knowledge::replication::{
+    hyperscale::MSSQL_HYPERSCALE_REPLICAS_SOURCE, samples::MSSQL_AZURE_REPLICA_STATE_SOURCE,
+};
 
 enum FamilySource {
     Scan(&'static culprit_model::Source),
@@ -12,13 +15,13 @@ pub(crate) struct SelectedRead {
 }
 
 pub(crate) enum Part {
-    Observed { selection: Selection, facts: Vec<ReplicationFact>, complete: bool, limited: bool },
+    Observed { selection: Selection, facts: Vec<OwnedSample>, complete: bool, limited: bool },
     Unavailable { selection: Selection, error: Error },
     NotApplicable { selection: Selection },
 }
 
 impl Part {
-    pub(super) fn observed(selection: Selection, facts: Vec<ReplicationFact>) -> Self {
+    pub(super) fn observed(selection: Selection, facts: Vec<OwnedSample>) -> Self {
         Self::Observed { selection, complete: scope_complete(selection, &facts), facts, limited: false }
     }
 
@@ -66,17 +69,16 @@ impl SelectedRead {
         self,
         qualified: bool,
         qualification_error: Option<ErrorCode>,
-    ) -> (Vec<TelemetryRecord>, Vec<StateSourceCoverage>) {
-        let (observations, sources) = self.into_observations(ReadAuthority::Native { qualified, qualification_error });
-        (observations.into_iter().map(TelemetryRecord::Replication).collect(), sources)
+    ) -> (Vec<ReplicationPoint>, Vec<StateSourceCoverage>) {
+        self.into_observations(ReadAuthority::Native { qualified, qualification_error })
     }
 
     /// A confirmed scan retains query visibility; its separate Collector context supplies no native member proof.
-    pub(super) fn into_scan_observations(self) -> (Vec<ReplicationObservation>, Vec<StateSourceCoverage>) {
+    pub(super) fn into_scan_observations(self) -> (Vec<ReplicationPoint>, Vec<StateSourceCoverage>) {
         self.into_observations(ReadAuthority::Collector)
     }
 
-    fn into_observations(self, authority: ReadAuthority) -> (Vec<ReplicationObservation>, Vec<StateSourceCoverage>) {
+    fn into_observations(self, authority: ReadAuthority) -> (Vec<ReplicationPoint>, Vec<StateSourceCoverage>) {
         let mut records = Vec::new();
         let mut sources = Vec::new();
         for part in self.parts {
@@ -96,8 +98,7 @@ impl SelectedRead {
                         coverage.error_code = qualification_error;
                     }
                     sources.push(coverage);
-                    records
-                        .extend(facts.into_iter().map(|fact| ReplicationObservation { source: source.into(), fact }));
+                    records.extend(facts.into_iter().map(|fact| ReplicationPoint { source: source.into(), fact }));
                 }
                 Part::NotApplicable { selection } => {
                     sources.push(StateSourceCoverage::not_applicable(selection.source().into()));
@@ -142,21 +143,21 @@ fn selections(edition: i64) -> Result<&'static [Selection]> {
     }
 }
 
-fn scope_complete(selection: Selection, facts: &[ReplicationFact]) -> bool {
+fn scope_complete(selection: Selection, facts: &[OwnedSample]) -> bool {
     if facts.is_empty() {
         return !matches!(selection, Selection::Hyperscale | Selection::AzureLocalState);
     }
     match selection {
         Selection::Hyperscale | Selection::AzureLocalState => false,
-        Selection::GeoLinks => facts.iter().all(direction_known),
+        Selection::GeoLinks => facts.iter().all(OwnedSample::direction_observed),
         Selection::AvailabilityGroup => {
             // Secondary-side visibility is local, not a complete partner inventory. Even a primary cannot
             // establish catalog completeness where replica names/modes or local role are unavailable.
             facts.iter().any(|fact| {
-                matches!(fact, ReplicationFact::Engine(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::AvailabilityGroup(row)))
+                matches!(fact, OwnedSample::Availability(row)
                     if row.is_local == Some(true) && row.progress.is_primary == Some(true))
             }) && facts.iter().all(|fact| {
-                matches!(fact, ReplicationFact::Engine(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::AvailabilityGroup(row)))
+                matches!(fact, OwnedSample::Availability(row)
                     if row.is_local.is_some() && row.progress.is_primary.is_some()
                         && row.native_name.is_some() && row.progress.mode.is_some() && row.progress.state.is_some()
                         && row.group.as_ref().is_some_and(|context| context.catalog_observed && context.state_observed)
