@@ -1,6 +1,7 @@
 import type { EngineFact } from "../../gen/EngineFact";
 import type { FreezeAge } from "../../gen/FreezeAge";
 import type { JobEntry } from "../../gen/JobEntry";
+import type { Observation } from "../../gen/Observation";
 import type { ObservationBody } from "../../gen/ObservationBody";
 import type { PostgresLogFailureObservation } from "../../gen/PostgresLogFailureObservation";
 import type { PostgresLogFailuresSnapshot } from "../../gen/PostgresLogFailuresSnapshot";
@@ -30,7 +31,7 @@ export function postgresMultixacts(snapshot: Pick<Snapshot, "observations">): Fr
   return out;
 }
 
-function timescaleJobsView(data: { snapshot: TimescaleJobsSnapshot; read_complete: boolean }): JobsViewEvidence {
+function timescaleJobsView(data: { snapshot: TimescaleJobsSnapshot<Observation>; read_complete: boolean }): JobsViewEvidence {
   return {
     context: data.snapshot.context,
     read_complete: data.read_complete,
