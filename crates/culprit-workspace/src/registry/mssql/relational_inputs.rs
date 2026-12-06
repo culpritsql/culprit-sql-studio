@@ -1,0 +1,148 @@
+//! A source-owned proof may honestly lack runtime values. Its canonical XML preserves attribute presence
+//! after value redaction; STATISTICS XML from another acquisition never fills those absent attributes.
+use culprit_core::{
+    evidence::test_support::{TvpLoopCase, tvp_loop_evidence},
+    plan_facts::{PlanParameterComparison, PlanParameterValueState},
+    telemetry::*,
+};
+
+#[derive(Clone, Copy)]
+enum NativeValues {
+    CompiledOnly,
+    Both,
+    RuntimeOnly,
+}
+
+fn original(values: NativeValues) -> (CollectionDescription, MssqlRetainedPlanDefinition) {
+    let sql = "SELECT id FROM dbo.rows WHERE id=@p";
+    let compiled = if matches!(values, NativeValues::RuntimeOnly) { "" } else { r#"ParameterCompiledValue="(1)""# };
+    let runtime = if matches!(values, NativeValues::CompiledOnly) { "" } else { r#"ParameterRuntimeValue="(2)""# };
+    let xml = format!(
+        r#"<ShowPlanXML><BatchSequence><Batch><Statements><StmtSimple StatementText="{sql}" QueryHash="0x0123456789ABCDEF" RetrievedFromCache="true" StatementSubTreeCost="1"><QueryPlan>
+<ParameterList><ColumnReference Column="@p" ParameterDataType="int" {compiled} {runtime}/></ParameterList>
+<RelOp NodeId="7" PhysicalOp="Index Seek" LogicalOp="Index Seek" Parallel="false" EstimateRows="100" EstimatedRowsRead="100" EstimatedTotalSubtreeCost="1"><RunTimeInformation><RunTimeCountersPerThread Thread="0" ActualRows="1000" ActualRowsRead="1000" ActualExecutions="1"/></RunTimeInformation><IndexScan><Object Database="[app]" Schema="[dbo]" Table="[rows]" Index="[ix_id]"/><SeekPredicates><SeekPredicateNew><SeekKeys><Prefix ScanType="EQ"><RangeColumns><ColumnReference Table="[rows]" Column="id"/></RangeColumns><RangeExpressions><ScalarOperator><Identifier><ColumnReference Column="@p"/></Identifier></ScalarOperator></RangeExpressions></Prefix></SeekKeys></SeekPredicateNew></SeekPredicates></IndexScan></RelOp>
+</QueryPlan></StmtSimple></Statements></Batch></BatchSequence></ShowPlanXML>"#
+    );
+    let (source, mut rows) = tvp_loop_evidence(TvpLoopCase::MissingBinding);
+    let TelemetryRecord::ObjectDefinition(record) = rows.remove(0) else { panic!("retained native fixture") };
+    let ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::MssqlRetainedPlan(definition),
+    )) = record.fact
+    else {
+        panic!("SQL Server native definition")
+    };
+    let mut definition = *definition;
+    definition.context.identity.statement_start_bytes = 0;
+    definition.context.identity.statement_end_bytes = -1;
+    definition.context.query_hash = Some("0x0123456789ABCDEF".into());
+    definition.context.source_text_bytes = Some((sql.encode_utf16().count() * 2).to_string());
+    definition.context.source_text_complete = true;
+    definition.module_parameters = None;
+    definition.current_type_schema = None;
+    definition.relational_input_proof = None;
+    definition.parameter_context_proof = None;
+    let original = culprit_mssql::plan_capture::original_statement_evidence(
+        &xml,
+        culprit_mssql::plan_capture::CachedInputContext {
+            statement: &definition.context,
+            module_parameters: None,
+            text: Some(sql),
+            origin: culprit_mssql::plan_capture::PlanInputOrigin::OriginalCapture {
+                target: &source.target,
+                partition: &source.partition,
+            },
+        },
+    )
+    .unwrap();
+    definition.statement = MssqlCachedPayload {
+        source_utf16_bytes: definition.context.source_text_bytes.clone(),
+        native_sha256: Some(digest(sql.as_bytes())),
+        payload: DefinitionPayload::sql_with_grammar(sql, culprit_mssql_portable::PROFILE.grammar()),
+    };
+    definition.batch_plan = MssqlCachedPayload {
+        source_utf16_bytes: Some((xml.encode_utf16().count() * 2).to_string()),
+        native_sha256: Some(digest(xml.as_bytes())),
+        payload: plan_in(&xml, culprit_mssql_portable::PLAN_POLICY),
+    };
+    definition.parameter_context_proof =
+        Some(bind_retained_parameter_context(&source, &definition, original.parameter_context.unwrap()).unwrap());
+    assert!(definition.is_valid());
+    (source, definition)
+}
+
+#[test]
+fn absent_retained_runtime_stays_unavailable_through_canonical_payload_and_safe_proof_restore() {
+    let (source, definition) = original(NativeValues::CompiledOnly);
+    let plan = culprit_core::analysis::mssql_plan_capture::parse_retained_definition(&definition, &source).unwrap();
+    let context = plan.facts().parameter_context.as_ref().unwrap();
+    assert_eq!(context, &definition.parameter_context_proof.as_ref().unwrap().context);
+    let [parameter] = context.parameters.as_slice() else { panic!("one checked statement parameter") };
+    assert_eq!(parameter.compiled, PlanParameterValueState::Recorded);
+    assert_eq!(parameter.runtime, PlanParameterValueState::NotRecorded);
+    assert_eq!(parameter.comparison, PlanParameterComparison::Unavailable);
+    assert_eq!(parameter.integer_values_equal, None);
+    let again = culprit_core::analysis::mssql_plan_capture::parse_retained_definition(&definition, &source).unwrap();
+    assert_eq!(plan.facts().parameter_context, again.facts().parameter_context);
+}
+#[test]
+fn retained_runtime_present_preserves_its_own_comparison_without_an_executed_companion() {
+    let (source, definition) = original(NativeValues::Both);
+    let plan = culprit_core::analysis::mssql_plan_capture::parse_retained_definition(&definition, &source).unwrap();
+    let context = plan.facts().parameter_context.as_ref().unwrap();
+    assert_eq!(context, &definition.parameter_context_proof.as_ref().unwrap().context);
+    let [parameter] = context.parameters.as_slice() else { panic!("one checked statement parameter") };
+    assert_eq!(parameter.runtime, PlanParameterValueState::Recorded);
+    assert_eq!(parameter.comparison, PlanParameterComparison::DifferentRepresentation);
+    assert_eq!(parameter.integer_values_equal, Some(false));
+}
+#[test]
+fn borrowed_runtime_claim_is_refused_even_if_a_structural_proof_digest_is_recomputed() {
+    let (source, mut definition) = original(NativeValues::CompiledOnly);
+    let mut context = definition.parameter_context_proof.take().unwrap().context;
+    context.parameters[0].runtime = PlanParameterValueState::Recorded;
+    context.parameters[0].comparison = PlanParameterComparison::DifferentRepresentation;
+    context.parameters[0].integer_values_equal = Some(false);
+    definition.parameter_context_proof =
+        Some(culprit_core::telemetry::bind_retained_parameter_context(&source, &definition, context).unwrap());
+    assert!(definition.is_valid(), "a content digest alone is not native attribute evidence");
+    let error =
+        culprit_core::analysis::mssql_plan_capture::parse_retained_definition(&definition, &source).unwrap_err();
+    assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+}
+
+#[test]
+fn borrowed_compiled_claim_is_rejected_by_the_production_parser_even_with_a_recomputed_digest() {
+    let (source, mut definition) = original(NativeValues::RuntimeOnly);
+    let mut context = definition.parameter_context_proof.take().unwrap().context;
+    assert_eq!(context.parameters[0].compiled, PlanParameterValueState::NotRecorded);
+    context.parameters[0].compiled = PlanParameterValueState::Recorded;
+    context.parameters[0].comparison = PlanParameterComparison::DifferentRepresentation;
+    context.parameters[0].integer_values_equal = Some(false);
+    definition.parameter_context_proof =
+        Some(culprit_core::telemetry::bind_retained_parameter_context(&source, &definition, context).unwrap());
+    assert!(definition.is_valid());
+    let error =
+        culprit_core::analysis::mssql_plan_capture::parse_retained_definition(&definition, &source).unwrap_err();
+    assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+}
+
+#[test]
+fn a_false_absence_claim_cannot_hide_either_present_native_value_attribute() {
+    for compiled in [true, false] {
+        let (source, mut definition) = original(NativeValues::Both);
+        let mut context = definition.parameter_context_proof.take().unwrap().context;
+        if compiled {
+            context.parameters[0].compiled = PlanParameterValueState::NotRecorded;
+        } else {
+            context.parameters[0].runtime = PlanParameterValueState::NotRecorded;
+        }
+        context.parameters[0].comparison = PlanParameterComparison::Unavailable;
+        context.parameters[0].integer_values_equal = None;
+        definition.parameter_context_proof =
+            Some(culprit_core::telemetry::bind_retained_parameter_context(&source, &definition, context).unwrap());
+        assert!(definition.is_valid());
+        let error =
+            culprit_core::analysis::mssql_plan_capture::parse_retained_definition(&definition, &source).unwrap_err();
+        assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+    }
+}

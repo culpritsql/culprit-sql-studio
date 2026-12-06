@@ -368,7 +368,7 @@ async fn actual_selected_reader_binds_native_index_keys_and_withholds_owner_sql_
     }
 }
 
-pub(in crate::telemetry) async fn metadata_request_on(version: &str) -> Fixture {
+pub(super) async fn metadata_request_on(version: &str) -> Fixture {
     let mut request = request_on(version).await;
     request.detail = Detail::MetadataLocks;
     request.budget = metadata_budget(&CollectionBudget::default());

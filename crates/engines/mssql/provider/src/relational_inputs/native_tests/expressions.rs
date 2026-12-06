@@ -2,7 +2,7 @@
 //! reader costs or establish harmful parameter reuse from the deliberately controlled input change.
 use super::*;
 use crate::test_support::{OwnedSourceFixture, actual_plans, verify_owned_source};
-use culprit_core::{NodeKind, PlanKind};
+use culprit_model::plan::{NodeKind, PlanKind};
 
 const LARGE_INPUT: usize = 20_000;
 const FILTERED_ROWS: f64 = 10_000.0;
@@ -138,8 +138,7 @@ pub(super) fn has_statement(xml: &str, hash: &str) -> bool {
     })
 }
 
-fn assert_native_evidence(case: Probe, plan: &Plan) {
-    let roster = culprit_portable_roster::builtin_roster();
+fn assert_native_evidence(case: Probe, plan: &MssqlPlan) {
     assert_eq!(plan.kind, PlanKind::Actual);
     assert_eq!(plan.root.act_rows, Some(1.0), "COUNT_BIG returns one result row, not the TVP population");
     let inputs = plan.nodes().into_iter().filter(|node| node.facts().relational_input.is_some()).collect::<Vec<_>>();
@@ -181,13 +180,7 @@ fn assert_native_evidence(case: Probe, plan: &Plan) {
     assert_eq!(access.actual_total, Some(LARGE_INPUT as f64));
     assert!(input.facts().scan_completion.as_ref().unwrap().is_single_completed_serial_scan());
     assert_eq!(input.facts().serial_execution_count.as_deref(), Some("1"));
-    let insights = culprit_core::analysis::plan_presentation::insights_in(
-        culprit_core::analysis::plan_presentation::PlanInput::from_view(
-            culprit_core::engines::PlanView::resolve(plan, &roster).unwrap(),
-        ),
-    )
-    .unwrap()
-    .items;
+    let insights = native_insights(plan).items;
     if case.is_healthy() {
         assert_eq!(
             access.estimated_per_execution,
@@ -230,13 +223,13 @@ fn assert_native_evidence(case: Probe, plan: &Plan) {
                 | Probe::ApplyCounted
         ) {
             assert_eq!(input.act_rows, Some(FILTERED_ROWS));
-            let counts = culprit_core::t!(
+            let counts = culprit_model::t!(
                 "insight.relational_input.completed_input_counts",
-                estimated = culprit_core::format::count(access.estimated_per_execution.unwrap()),
+                estimated = culprit_model::format::count(access.estimated_per_execution.unwrap()),
                 actual = "20K"
             );
             assert!(concern.detail.contains(&counts), "the serial native path must support the full-input distinction");
-            assert!(concern.detail.contains(&culprit_core::t!("insight.relational_input.root_output", actual = "1")));
+            assert!(concern.detail.contains(&culprit_model::t!("insight.relational_input.root_output", actual = "1")));
         }
     }
     assert!(insights.iter().all(|insight| insight.fix_sql.is_none()));
@@ -271,7 +264,7 @@ async fn capture_probe(application: &mut MsClient, pool: &Arc<Pool>, case: Probe
     assert!(detail.module_parameters.as_ref().unwrap().input(&detail.context, "@Rows").is_some());
     for schema in [&original.current_type_schema, &detail.current_type_schema] {
         let schema = schema.as_ref().expect("the owned declared TVP must retain its current heap type metadata");
-        assert_eq!(schema.status, culprit_core::telemetry::MssqlCurrentTypeSchemaStatus::Available);
+        assert_eq!(schema.status, MssqlCurrentTypeSchemaStatus::Available);
         let [data_type] = schema.types.as_slice() else { panic!("one owned current TVP type") };
         assert!(data_type.indexes.is_empty(), "a native heap has an explicit empty index array");
         let [column] = data_type.columns.as_slice() else { panic!("one native input column") };
@@ -286,13 +279,13 @@ async fn capture_probe(application: &mut MsClient, pool: &Arc<Pool>, case: Probe
     );
     let selected = plans.iter().filter(|xml| has_statement(xml, &hash)).collect::<Vec<_>>();
     let [xml] = selected.as_slice() else { panic!("one original statement actual plan for {case:?}") };
-    let plan = culprit_core::analysis::mssql_plan_capture::parse_cached_statement(
+    let plan = parse_cached_statement(
         xml,
-        culprit_core::analysis::mssql_plan_capture::CachedInputContext {
+        CachedInputContext {
             statement: &detail.context,
             module_parameters: detail.module_parameters.as_ref(),
             text: detail.statement.text(),
-            origin: culprit_core::analysis::mssql_plan_capture::PlanInputOrigin::OriginalNative { read: None },
+            origin: PlanInputOrigin::OriginalNative { read: None },
         },
     )
     .unwrap();
