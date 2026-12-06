@@ -5,7 +5,7 @@ use crate::{
     JobExecutionLabel, JobExecutionLabelOrigin, JobExecutionPlacement, JobExecutionProjection, JobExecutionStatus,
     JobExecutionTime, JobsReport, MAX_JOB_EXECUTION_ENTRIES, telemetry::*,
 };
-use culprit_model::{Error, Metric, Result, format, locate_error, t};
+use culprit_model::{Result, locate_error};
 use std::collections::BTreeMap;
 
 pub(crate) mod agent;

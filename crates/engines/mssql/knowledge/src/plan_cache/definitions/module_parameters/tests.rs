@@ -1,5 +1,6 @@
-use crate::telemetry::{CachedStatementContext, MssqlModuleParameters};
-use crate::telemetry::{CachedStatementIdentity, StatementOrigin};
+use super::MssqlModuleParameters;
+use crate::plan_cache::runtime::{CachedStatementContext, CachedStatementIdentity};
+use culprit_model::workload::StatementOrigin;
 use std::collections::BTreeMap;
 
 fn context() -> CachedStatementContext {

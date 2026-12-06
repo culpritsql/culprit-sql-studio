@@ -3,17 +3,20 @@ use super::{
     MAX_INSTANCE_RESOURCE_PENDING_IOS, MAX_INSTANCE_RESOURCE_SCHEDULERS, MAX_INSTANCE_RESOURCE_WAITING_TASKS,
     MssqlInstanceResourceObservation,
 };
-use culprit_model::{NativeIdentity, SharedResourceIdentity, SharedResourceKind, StateSourceCoverage};
-use culprit_protocol::ObservationReadContext;
-use culprit_protocol::{CollectionTarget, NativeReadContext, SourcePartition};
+use culprit_model::{
+    DatabaseIdentity, EngineId, ErrorCode, NativeIdentity, SharedResourceIdentity, SharedResourceKind,
+    StateSourceCoverage,
+};
+use culprit_protocol::{CollectionTarget, NativeReadContext, ObservationReadContext, SourcePartition};
 
 fn recorded_instance_point() -> MssqlInstanceResourceObservation {
     serde_json::from_str(include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../fixtures/instance-resources.native.json"
+        "/../../../../fixtures/instance-resources.native.json"
     )))
     .unwrap()
 }
+
 fn recorded_instance_read() -> InstanceResourceRead {
     InstanceResourceRead {
         context: ObservationReadContext::Collector {
@@ -112,7 +115,7 @@ fn malformed_or_contradictory_saved_native_values_are_rejected_without_repair() 
 fn original_native_member_and_bounds_are_required_for_shared_archive_scope() {
     let mut read = recorded_instance_read();
     let member = SharedResourceIdentity {
-        engine: crate::engine_ids::MSSQL,
+        engine: crate::ID,
         kind: SharedResourceKind::Instance,
         namespace: NativeIdentity::new("native-machine"),
         native: NativeIdentity::new("native-instance"),
@@ -135,20 +138,14 @@ fn original_native_member_and_bounds_are_required_for_shared_archive_scope() {
         let ObservationReadContext::Native { context } = &mut changed_read.context else { panic!() };
         match changed {
             "database" => {
-                context.target = crate::DatabaseIdentity::server(
-                    crate::engine_ids::MSSQL,
-                    "selected-db",
-                    "fixture.invalid",
-                    1433,
-                    None,
-                )
-                .into();
+                context.target =
+                    DatabaseIdentity::server(crate::ID, "selected-db", "fixture.invalid", 1433, None).into();
                 context.partition = SourcePartition::Target;
             }
             "bounds" => context.observed_from = "2020-01-01T12:00:00.1Z".into(),
             "engine" => {
                 let CollectionTarget::Shared(resource) = &mut context.target else { panic!() };
-                resource.engine = crate::engine_ids::MYSQL;
+                resource.engine = EngineId::from_static("other-engine");
             }
             _ => {
                 context.partition =
@@ -171,8 +168,7 @@ fn missing_body_and_unavailable_source_do_not_become_a_healthy_empty_point() {
     assert!(!read.is_valid());
     read.read_complete = false;
     assert!(read.is_valid());
-    read.source =
-        StateSourceCoverage::unavailable(INSTANCE_RESOURCES_SOURCE.into(), crate::ErrorCode::PermissionDenied, None);
+    read.source = StateSourceCoverage::unavailable(INSTANCE_RESOURCES_SOURCE.into(), ErrorCode::PermissionDenied, None);
     read.read_complete = true;
     assert!(read.is_valid());
     read.observation = Some(Box::new(recorded_instance_point()));

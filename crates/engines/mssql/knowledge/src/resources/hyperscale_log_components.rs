@@ -177,6 +177,10 @@ fn invalid() -> Error {
     CollectionStop::InvalidPage.error()
 }
 
+pub fn invalid_read() -> Error {
+    Error::invalid(t!("view.hyperscale_log_components.invalid"))
+}
+
 #[derive(Serialize, Deserialize, TS, Clone, Debug, culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, fixed = crate::ID)]
 pub struct HyperscaleLogComponentEntry {

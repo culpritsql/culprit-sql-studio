@@ -30,7 +30,7 @@ pub fn explain(read: &HyperscaleLogComponentRead) -> Result<HyperscaleLogCompone
 }
 
 fn invalid() -> crate::Error {
-    crate::Error::invalid(culprit_model::t!("view.hyperscale_log_components.invalid"))
+    culprit_mssql::resources::hyperscale_log_components::invalid_read()
 }
 
 #[cfg(test)]

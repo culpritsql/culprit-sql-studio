@@ -15,8 +15,6 @@ pub use parameter_context::{
     bind_retained_parameter_context, parameter_context_matches_source, source_supports_parameter_context,
 };
 #[cfg(test)]
-mod module_parameters;
-#[cfg(test)]
 mod retained_tests;
 #[cfg(test)]
 mod type_schema;

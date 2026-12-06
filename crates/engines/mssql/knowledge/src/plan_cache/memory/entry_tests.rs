@@ -1,10 +1,31 @@
 use super::{
     CacheEntryMemoryFocus, CacheEntryStatement, CacheKeyAttribute, MAX_CACHE_KEY_VALUE_BYTES, MssqlCacheEntryMemory,
 };
-use crate::telemetry::{
-    CachedStatementContext, CachedStatementIdentity, DefinitionPayload, PayloadUnavailable, StatementOrigin,
+use crate::plan_cache::runtime::{CachedStatementContext, CachedStatementIdentity};
+use culprit_model::{
+    DatabaseIdentity, NativeIdentity, SharedResourceIdentity, SharedResourceKind,
+    plan::{DefinitionPayload, PayloadUnavailable},
+    workload::StatementOrigin,
 };
 use culprit_protocol::{NativeReadContext, SourcePartition};
+
+fn read_context() -> NativeReadContext {
+    NativeReadContext {
+        target: DatabaseIdentity::server(crate::ID, "owned-db", "owned.invalid", 1433, None).into(),
+        partition: SourcePartition::InstanceLocal {
+            member: Some(SharedResourceIdentity {
+                engine: crate::ID,
+                kind: SharedResourceKind::Instance,
+                namespace: NativeIdentity::new("owned-machine"),
+                native: NativeIdentity::new("owned-instance"),
+            }),
+            epoch: Some("owned-process-epoch".into()),
+        },
+        observed_from: "2020-01-01T12:00:00.000000000Z".into(),
+        observed_until: "2020-01-01T12:00:01.000000000Z".into(),
+        database_writable: Some(true),
+    }
+}
 
 fn statement(start: u32) -> CacheEntryStatement {
     CacheEntryStatement {
@@ -48,7 +69,7 @@ fn entry() -> MssqlCacheEntryMemory {
 }
 
 fn focus() -> CacheEntryMemoryFocus {
-    let mut context = crate::telemetry::native_read_context::tests::read_context();
+    let mut context = read_context();
     context.observed_until = "2020-01-01T12:00:00Z".into();
     CacheEntryMemoryFocus {
         context,
@@ -148,12 +169,9 @@ fn native_key_unknown_values_remain_unknown_and_oversized_or_duplicate_attribute
 
 #[test]
 fn available_sql_requires_the_original_complete_nonzero_handle_context() {
-    let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
     let mut row = statement(0);
-    row.statement = crate::telemetry::DefinitionPayload::sql_with_grammar(
-        "SELECT id FROM dbo.orders",
-        crate::test_support::engine(&roster, &crate::engine_ids::MSSQL).grammar(),
-    );
+    row.statement =
+        DefinitionPayload::sql_with_grammar("SELECT id FROM dbo.orders", culprit_mssql_portable::PROFILE.grammar());
     assert!(!row.is_valid());
     row.context.source_text_complete = true;
     row.context.source_text_bytes = Some("52".into());
@@ -167,7 +185,6 @@ fn available_sql_requires_the_original_complete_nonzero_handle_context() {
 
 #[test]
 fn a_focus_admits_only_original_incarnations_while_new_text_availability_stays_independent() {
-    let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
     let focus = focus();
     let original = entry();
     assert!(focus.accepts_entry(&original));
@@ -188,10 +205,8 @@ fn a_focus_admits_only_original_incarnations_while_new_text_availability_stays_i
     let mut current = original.clone();
     current.statements[0].context.source_text_bytes = Some("52".into());
     current.statements[0].context.source_text_complete = true;
-    current.statements[0].statement = crate::telemetry::DefinitionPayload::sql_with_grammar(
-        "SELECT id FROM dbo.orders",
-        crate::test_support::engine(&roster, &crate::engine_ids::MSSQL).grammar(),
-    );
+    current.statements[0].statement =
+        DefinitionPayload::sql_with_grammar("SELECT id FROM dbo.orders", culprit_mssql_portable::PROFILE.grammar());
     assert!(focus.accepts_entry(&current));
     assert!(!focus.statements[0].source_text_complete, "new metadata never rewrites original provenance");
     let mut known = focus;

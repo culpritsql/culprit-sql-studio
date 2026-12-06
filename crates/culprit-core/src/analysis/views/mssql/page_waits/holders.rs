@@ -1,7 +1,7 @@
 //! Bind validated page-task-holder observations to the owner's pure holder report renderer.
 use crate::{SourceOutcome, SourceState, page_wait_report::PageTaskHolderReport, telemetry::*};
-use culprit_model::{Error, Result, locate_error, t};
-use culprit_mssql::request_work::page_waits::report::holders::render_report;
+use culprit_model::{Result, locate_error};
+use culprit_mssql::request_work::page_waits::report::holders::{invalid, render_report};
 
 pub fn explain_task_holders(
     focus: &PageTaskHolderFocus,
@@ -24,7 +24,7 @@ pub fn explain_task_holders(
                 matches!(source.state, SourceState::Empty | SourceState::Unavailable | SourceState::NotApplicable)
             })
     {
-        return Err(locate_error!(Error::invalid(t!("view.page_holders.invalid"))));
+        return Err(locate_error!(invalid()));
     }
     Ok(render_report(focus.page.clone(), focus.key()?, observation, source))
 }

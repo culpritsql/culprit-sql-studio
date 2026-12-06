@@ -1,6 +1,39 @@
-use crate::telemetry::compilation_namespace;
-use crate::telemetry::{MssqlCompilationStage, MssqlCompilationTimings, query_store_database_namespace};
+use super::{MssqlCompilationStage, MssqlCompilationTimings};
+use crate::query_store::{
+    compilation::{MssqlQueryCompilation, compilation_namespace},
+    identity::query_store_database_namespace,
+};
+use culprit_model::{
+    DatabaseIdentity, DatabaseLocation, NativeQueryIdentity, ResetMarker,
+    plan::{DefinitionPayload, PayloadUnavailable},
+    resources::CompilationMemory,
+    workload::StatementOrigin,
+};
 use culprit_protocol::{CollectionTarget, NativeReadContext, SourcePartition};
+
+fn observation() -> MssqlQueryCompilation {
+    MssqlQueryCompilation {
+        statement: DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
+        origin: StatementOrigin::Unknown,
+        identity: NativeQueryIdentity {
+            query_id: "3".into(),
+            qualifiers: [
+                ("context_settings_id".into(), "5".into()),
+                ("object_id".into(), "0".into()),
+                ("query_hash".into(), "0123456789ABCDEF".into()),
+                ("initial_compile_at".into(), "2020-01-01T06:00:00.1533333Z".into()),
+            ]
+            .into(),
+        },
+        last_compile_at: "2020-01-01T06:01:00Z".into(),
+        compilations: "9007199254740993".into(),
+        average_duration_us: 1500.5,
+        timings: MssqlCompilationTimings::default(),
+        memory: Some(CompilationMemory { average_kb: Some(4096.5), last_kb: Some(8192.0), maximum_kb: Some(16384.0) }),
+        seconds_since_first_compile: -1,
+        reset: ResetMarker::Unknown,
+    }
+}
 
 #[test]
 fn native_last_values_are_exact_and_averages_remain_independent_approximate_measurements() {
@@ -57,7 +90,7 @@ fn invalid_bigints_or_nonfinite_negative_averages_do_not_become_valid_zero_measu
 
 #[test]
 fn timing_values_never_change_the_query_incarnation_or_repair_a_foreign_namespace() {
-    let mut row = super::super::tests::observation();
+    let mut row = observation();
     let key = row.key().unwrap();
     row.timings.last_duration_us = Some("9007199254740993".into());
     row.timings.binding.average_cpu_us = Some(1.25);
@@ -82,9 +115,9 @@ fn timing_values_never_change_the_query_incarnation_or_repair_a_foreign_namespac
 
 #[test]
 fn logical_database_namespace_is_shared_without_inventing_acquisition_bounds() {
-    let target = CollectionTarget::from(crate::DatabaseIdentity {
-        engine: crate::engine_ids::MSSQL,
-        location: crate::DatabaseLocation::Server { host: "alias.invalid".into(), port: 1433, instance: None },
+    let target = CollectionTarget::from(DatabaseIdentity {
+        engine: crate::ID,
+        location: DatabaseLocation::Server { host: "alias.invalid".into(), port: 1433, instance: None },
         database: "app".into(),
         incarnation: Some("native-logical-db".into()),
     });

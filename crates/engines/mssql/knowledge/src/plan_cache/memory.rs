@@ -239,6 +239,9 @@ impl MssqlCacheEntryMemory {
 }
 
 #[cfg(test)]
+mod entry_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 

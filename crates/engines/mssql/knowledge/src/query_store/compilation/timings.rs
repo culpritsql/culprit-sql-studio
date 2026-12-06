@@ -40,3 +40,6 @@ fn exact(value: &Option<String>) -> bool {
         value.len() <= 19 && value.parse::<i64>().is_ok_and(|number| number >= 0 && number.to_string() == *value)
     })
 }
+
+#[cfg(test)]
+mod tests;
