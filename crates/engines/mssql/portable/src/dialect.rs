@@ -2,7 +2,6 @@
 
 #[cfg(feature = "native-profile")]
 use culprit_model::Result;
-use culprit_model::catalog_key;
 use culprit_model::dialect::{
     Backslash::Literal,
     DashCommentRule, Dialect,
@@ -115,7 +114,7 @@ pub static GRAMMAR: GrammarProfile = GrammarProfile {
     counter_update_last_insert_id: false,
     implicit_statement_boundary: Some(ImplicitStatementBoundary {
         second_statement: mssql_second_statement,
-        error_hint: catalog_key!("core.sql.mssql_second_statement_hint"),
+        error_hint: |word| culprit_model::message!("core.sql.mssql_second_statement_hint", word = word),
     }),
     #[cfg(feature = "native-profile")]
     maintenance: Some(&MaintenanceGrammar {

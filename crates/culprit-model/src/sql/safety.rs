@@ -65,9 +65,7 @@ pub fn single_statement_for_grammar<'a>(text: &'a str, grammar: &GrammarProfile)
     if let Some(boundary) = &grammar.implicit_statement_boundary
         && let Some(word) = readings.iter().find_map(|tokens| (boundary.second_statement)(tokens))
     {
-        return Err(
-            too_many().with_hint(crate::i18n::t(boundary.error_hint, &[("word", crate::i18n::Arg::from(word))]))
-        );
+        return Err(too_many().with_hint((boundary.error_hint)(word)));
     }
     Ok(statement)
 }

@@ -1078,16 +1078,57 @@ def native_dataset_bindings(host, provider):
     return variants
 
 
-def registered_paged_datasets(root, engine, provider_files, rust):
+def installed_dataset_routes(root, engine, provider, rust):
+    """Recognize the composition root's installed adapter and its handoff to a real native reader."""
+    registry = root / "crates/culprit-workspace/src/registry.rs"
+    binding = registry.with_suffix("") / f"{engine}.rs"
+    routes = binding.with_suffix("") / "recipes.rs"
+    if not all(path.is_file() for path in (registry, binding, routes)):
+        return []
+    install = mask_tokens(rust.read(registry).code, literals=True)
+    adapter = mask_tokens(rust.read(binding).code, literals=True)
+    if not re.search(rf"\b{re.escape(engine)}::declarations\s*\(", install):
+        return []
+    if not re.search(r"\brecipes::open\s*\(", adapter):
+        return []
+    code = rust.read(routes).code
+    syntax = mask_tokens(code, literals=True)
+    calls = re.findall(r"\bdriver\.(\w+)\s*\(\s*recipe\s*,", syntax)
+    if not any(re.search(rf"\bpub\s+fn\s+{name}\s*\(", provider) for name in calls):
+        return []
+    return [(code, syntax)]
+
+
+def installed_capture_datasets(syntax, provider):
+    registered = set(re.findall(r"\bRegistration\s*\{[^{}]*\broute\s*:\s*Route::(\w+)[^{}]*\}", syntax))
+    datasets = dict(re.findall(
+        r"\bSelf::(\w+)\s*=>\s*TelemetryCollection::Snapshot\(SnapshotDataset::(\w+)\)", syntax
+    ))
+    acquired = set()
+    for arm in re.finditer(r"\bSelf::(\w+)\s*=>\s*\{", syntax):
+        selector = arm[1]
+        if selector not in registered or selector not in datasets:
+            continue
+        end = after_balanced(syntax, arm.end(), BRACES, "{")
+        calls = re.findall(r"\bdriver\.(\w+)\s*\(", syntax[arm.end():end])
+        if any(re.search(rf"\bpub\s+fn\s+{name}\s*\(", provider) for name in calls):
+            acquired.add(datasets[selector])
+    return acquired
+
+
+def registered_capture_datasets(root, engine, provider_files, rust):
     """Follow a registered native selector through its production host dataset binding."""
     binding = root / "crates/culprit-core/src/read_adapter" / f"{engine}.rs"
     if not binding.is_file():
         return set()
     modules = [rust.read(path).code for path in provider_files]
     sources = [(code, mask_tokens(code, literals=True)) for code in modules]
+    provider = "\n".join(syntax for _, syntax in sources)
+    installed = installed_dataset_routes(root, engine, provider, rust)
+    sources.extend(installed)
     host = mask_tokens(rust.read(binding).code, literals=True)
     variants = native_dataset_bindings(host, "\n".join(syntax for _, syntax in sources))
-    declared = set()
+    declared = {dataset for _, syntax in installed for dataset in installed_capture_datasets(syntax, provider)}
     for code, syntax in sources:
         for call in NATIVE_REGISTRATION.finditer(code):
             if not syntax.startswith("Registration::", call.start()):
@@ -1122,7 +1163,7 @@ def verify_dataset_owners(root, rust=None):
     for provider in root.glob("crates/engines/*/provider"):
         engine = provider.parent.name
         provider_files = list(legacy_rust_files(provider / "src"))
-        for name in registered_paged_datasets(root, engine, provider_files, rust) & portable:
+        for name in registered_capture_datasets(root, engine, provider_files, rust) & portable:
             owners[name].add(engine)
         for path in provider_files:
             # This is a minimum. Giving a provider credit for a suffix discarded by the original

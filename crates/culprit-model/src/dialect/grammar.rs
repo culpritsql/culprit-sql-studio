@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::i18n::CatalogKey;
+use crate::i18n::Message;
 
 use super::maintenance_kind::MaintenanceKind;
 
@@ -266,7 +266,7 @@ pub struct SqlMode {
 
 pub struct ImplicitStatementBoundary {
     pub second_statement: for<'a> fn(&[SqlToken<'a>]) -> Option<&'a str>,
-    pub error_hint: CatalogKey<'static>,
+    pub error_hint: fn(&str) -> Message,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
