@@ -5,29 +5,27 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::{Rec, Val},
 };
-use culprit_core::telemetry::*;
-fn request() -> CollectionRequest {
-    CollectionRequest {
-        subject: CollectionSubject::Database,
-        selection: CollectionSelection::ResourceHistory {
-            from: "2020-01-01T06:00:00Z".into(),
-            until: "2020-01-01T06:01:00Z".into(),
-        },
-        budget: CollectionBudget::default(),
-    }
+use culprit_model::{
+    Error, ErrorCode, MeasurementScope,
+    resources::{DataIoAccounting, ResourceLimitBasis},
+};
+use culprit_mssql_knowledge::resources::readable_history::MssqlReadableResourceLimitation;
+use culprit_protocol::SourcePartition;
+
+fn scripted_reader(replies: Vec<ReadResult<Vec<Rec>>>) -> fixtures::Reader {
+    configured(replies, CollectionBudget::default(), |io| io)
 }
-fn scripted_source(replies: Vec<ReadResult<Vec<Rec>>>) -> fixtures::Source {
-    configured(replies, &request(), |io| io)
-}
+
 fn configured(
     replies: Vec<ReadResult<Vec<Rec>>>,
-    request: &CollectionRequest,
+    budget: CollectionBudget,
     configure: impl FnOnce(FakeRead) -> FakeRead,
-) -> fixtures::Source {
-    fixtures::database(configure(FakeRead::new(replies).with_generation(1)), request)
+) -> fixtures::Reader {
+    fixtures::database(configure(FakeRead::new(replies).with_generation(1)), budget)
 }
-async fn page(source: &mut fixtures::Source) -> Result<Vec<TelemetryRecord>> {
-    let CollectionRead::Page { records, next_cursor } =
+
+async fn page(source: &mut fixtures::Reader) -> Result<Vec<ResourceHistorySample>> {
+    let ResourceHistoryPage::Page { records, next_cursor } =
         source.read_page(TelemetryStream::ResourceSamples, None).await?
     else {
         return Err(decode::malformed());
@@ -35,66 +33,36 @@ async fn page(source: &mut fixtures::Source) -> Result<Vec<TelemetryRecord>> {
     assert!(next_cursor.is_none());
     Ok(records)
 }
+
 #[tokio::test]
 async fn each_native_readonly_role_retains_history_without_rebinding_its_samples_to_the_current_member() {
-    let roster = crate::native_roster();
     for role in [1, 2, 3] {
-        let mut source = scripted_source(replies(role));
-        let description = source.describe().await.unwrap();
-        assert_eq!(description.source, MSSQL_READABLE_RESOURCE_HISTORY_SOURCE);
-        assert_eq!(description.partition, SourcePartition::Target);
-        assert_eq!(description.continuity, SourceContinuity::Unverified);
-        let SourceObservation::SampleHistory {
-            scope:
-                Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::MssqlReadableResources(
-                    history,
-                ))),
-            ..
-        } = &description.observation
-        else {
-            panic!()
+        let mut source = scripted_reader(replies(role));
+        let header = source.observe().await.unwrap();
+        let ResourceHistoryInventory::Readable(history) = &header.inventory else {
+            panic!("expected readable resource history")
         };
         assert!(history.is_valid() && history.current_reader.has_qualified_local_owner());
         assert!(history.limitations().contains(&MssqlReadableResourceLimitation::HistoricalMemberUnknown));
-        let records = page(&mut source).await.unwrap();
-        for record in records {
-            let TelemetryRecord::ResourceSample(culprit_core::telemetry::ResourceSampleRecord::Portable(sample)) =
-                &record
-            else {
-                panic!()
-            };
-            assert!(sample.replica_id.is_none());
-            assert_eq!(
-                sample.replica_role,
-                Some(NativeResourceReplicaRole::MssqlDbResourceStats(
-                    MssqlResourceReplicaRole::from_native_code(role).unwrap()
-                ))
-            );
+        let rows = page(&mut source).await.unwrap();
+        for row in rows {
+            let ResourceHistorySample::Database(sample) = &row else { panic!("expected database resource sample") };
+            assert!(row.is_valid());
+            assert_eq!(sample.replica_role, Some(MssqlResourceReplicaRole::from_native_code(role).unwrap()));
             assert_eq!(sample.data_io_accounting, DataIoAccounting::ComputeLocalSsd);
-            let cpu = sample
-                .metrics
+            let metrics = sample.metrics();
+            let cpu = metrics
                 .iter()
-                .find(|metric| metric.key == "cpu" && metric.scope == culprit_core::MeasurementScope::Database)
+                .find(|metric| metric.key == "cpu" && metric.scope == MeasurementScope::Database)
                 .unwrap();
             assert_eq!(cpu.value, Some(0.0));
             assert_eq!(cpu.limit_basis, ResourceLimitBasis::DatabaseLimit);
-            ExportedRecord::new_in(
-                &description,
-                &CaptureIdentity { observation_id: "readable-history-scripted".into(), revision: None },
-                record,
-                roster.require(&description.target.engine()).unwrap(),
-            )
-            .unwrap();
         }
-        assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
+        assert!(source.recheck().await.unwrap());
         assert_eq!(source.query_count(), 9);
-        assert_eq!(
-            source.native().session.calls.iter().filter(|call| call.sql.contains("sys.dm_db_resource_stats")).count(),
-            3
-        );
+        assert_eq!(source.session.calls.iter().filter(|call| call.sql.contains("sys.dm_db_resource_stats")).count(), 3);
         assert!(
             !source
-                .native()
                 .session
                 .calls
                 .iter()
@@ -102,9 +70,10 @@ async fn each_native_readonly_role_retains_history_without_rebinding_its_samples
                     || call.sql.contains("sys.query_store_runtime_stats"))
         );
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
-        assert_eq!(source.native().session.closed, 1);
+        assert_eq!(source.session.closed, 1);
     }
 }
+
 #[tokio::test]
 async fn non_hyperscale_readers_keep_current_member_unknown_and_never_turn_pid_or_role_into_replica_identity() {
     let mut data = replies(1);
@@ -114,15 +83,10 @@ async fn non_hyperscale_readers_keep_current_member_unknown_and_never_turn_pid_o
     for row in data[5].as_mut().unwrap() {
         *row = replace(row, &[("database_edition", Val::Text("Business Critical".into())), ("replica_id", Val::Null)]);
     }
-    let mut source = scripted_source(data);
-    let description = source.describe().await.unwrap();
-    let SourceObservation::SampleHistory {
-        scope:
-            Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::MssqlReadableResources(history))),
-        ..
-    } = &description.observation
-    else {
-        panic!()
+    let mut source = scripted_reader(data);
+    let header = source.observe().await.unwrap();
+    let ResourceHistoryInventory::Readable(history) = &header.inventory else {
+        panic!("expected readable resource history")
     };
     assert!(history.limitations().contains(&MssqlReadableResourceLimitation::CurrentMemberUnknown));
     assert!(matches!(
@@ -130,10 +94,14 @@ async fn non_hyperscale_readers_keep_current_member_unknown_and_never_turn_pid_o
         SourcePartition::InstanceLocal { member: None, epoch: Some(_) }
     ));
     let rows = page(&mut source).await.unwrap();
-    assert!(rows.iter().all(|row| matches!(row, TelemetryRecord::ResourceSample(culprit_core::telemetry::ResourceSampleRecord::Portable(sample)) if sample.replica_id.is_none() && sample.data_io_accounting==DataIoAccounting::DataFiles)));
-    assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
+    assert!(rows.iter().all(|row| matches!(
+        row,
+        ResourceHistorySample::Database(sample) if sample.data_io_accounting == DataIoAccounting::DataFiles
+    )));
+    assert!(source.recheck().await.unwrap());
     let _ = source.close().await;
 }
+
 #[tokio::test]
 async fn initial_and_paired_native_role_process_member_and_database_changes_refuse_the_same_held_read() {
     for index in [2, 4, 6, 7] {
@@ -152,23 +120,23 @@ async fn initial_and_paired_native_role_process_member_and_database_changes_refu
             }
             let mut data = replies(1);
             data[index].as_mut().unwrap()[0] = replace(&data[index].as_ref().unwrap()[0], &[(name, value)]);
-            let mut source = scripted_source(data);
+            let mut source = scripted_reader(data);
             if index == 2 {
-                assert!(source.describe().await.is_err());
+                assert!(source.observe().await.is_err());
             } else {
-                source.describe().await.unwrap();
+                source.observe().await.unwrap();
                 if index == 7 {
                     page(&mut source).await.unwrap();
-                    assert!(source.finish().await.is_err());
+                    assert!(source.recheck().await.is_err());
                 } else {
                     assert!(page(&mut source).await.is_err());
-                    assert!(source.finish().await.is_err());
                 }
             }
             let _ = source.close().await;
         }
     }
 }
+
 #[tokio::test]
 async fn unknown_epoch_role_or_foreign_page_profile_does_not_gain_history_authority() {
     for changes in [
@@ -182,8 +150,8 @@ async fn unknown_epoch_role_or_foreign_page_profile_does_not_gain_history_author
     ] {
         let mut data = replies(1);
         data[2].as_mut().unwrap()[0] = replace(&data[2].as_ref().unwrap()[0], &changes);
-        let mut source = scripted_source(data);
-        assert!(source.describe().await.is_err());
+        let mut source = scripted_reader(data);
+        assert!(source.observe().await.is_err());
         assert_eq!(source.query_count(), 3);
         let _ = source.close().await;
     }
@@ -197,14 +165,14 @@ async fn unknown_epoch_role_or_foreign_page_profile_does_not_gain_history_author
         for row in data[5].as_mut().unwrap() {
             *row = replace(row, &[(field, value.clone())]);
         }
-        let mut source = scripted_source(data);
-        source.describe().await.unwrap();
+        let mut source = scripted_reader(data);
+        source.observe().await.unwrap();
         assert!(page(&mut source).await.is_err());
-        assert!(source.finish().await.is_err());
         assert_eq!(source.query_count(), 6);
         let _ = source.close().await;
     }
 }
+
 #[tokio::test]
 async fn role_changes_in_inventory_page_or_final_selection_and_transport_changes_never_publish_a_complete_read() {
     for index in [3, 5, 8] {
@@ -212,26 +180,27 @@ async fn role_changes_in_inventory_page_or_final_selection_and_transport_changes
         for row in data[index].as_mut().unwrap() {
             *row = replace(row, &[("replica_role", Val::Int(if index == 3 { 0 } else { 2 }))]);
         }
-        let mut source = scripted_source(data);
+        let mut source = scripted_reader(data);
         if index == 3 {
-            assert!(source.describe().await.is_err());
+            assert!(source.observe().await.is_err());
         } else {
-            source.describe().await.unwrap();
+            source.observe().await.unwrap();
             if index == 5 {
                 assert!(page(&mut source).await.is_err());
             } else {
                 page(&mut source).await.unwrap();
-                assert_eq!(source.finish().await.unwrap(), SourceCompletion::Changed);
+                assert!(!source.recheck().await.unwrap());
             }
         }
         let _ = source.close().await;
     }
-    let mut source = configured(replies(1), &request(), |io| io.change_generation_at(4));
-    source.describe().await.unwrap();
+    let mut source = configured(replies(1), CollectionBudget::default(), |io| io.change_generation_at(4));
+    source.observe().await.unwrap();
     assert!(page(&mut source).await.is_err());
     assert_eq!(source.query_count(), 4);
     let _ = source.close().await;
 }
+
 #[tokio::test]
 async fn empty_partial_and_missing_suffix_history_are_distinct_from_a_healthy_empty_or_completed_window() {
     let empty = replace(
@@ -250,24 +219,28 @@ async fn empty_partial_and_missing_suffix_history_are_distinct_from_a_healthy_em
     for (inventory, stop) in [(empty, CollectionStop::SourceNotReady), (partial, CollectionStop::RetentionGap)] {
         let mut data = replies(1);
         data[3] = Ok(vec![inventory]);
-        let mut source = scripted_source(data);
-        let description = source.describe().await.unwrap();
-        assert!(!description.observation.covers_request());
-        assert!(!description.observation.can_advance_history_window());
-        assert!(
-            matches!(source.read_page(TelemetryStream::ResourceSamples, None).await.unwrap(), CollectionRead::Stopped(actual) if actual == stop)
-        );
+        let mut source = scripted_reader(data);
+        let header = source.observe().await.unwrap();
+        let ResourceHistoryInventory::Readable(history) = &header.inventory else {
+            panic!("expected readable resource history")
+        };
+        assert!(!history.history.covers_request());
+        assert!(matches!(
+            source.read_page(TelemetryStream::ResourceSamples, None).await.unwrap(),
+            ResourceHistoryPage::Stopped(actual) if actual == stop
+        ));
         assert_eq!(source.query_count(), 4);
         let _ = source.close().await;
     }
     let mut data = replies(1);
     data[5] = Ok(vec![]);
-    let mut source = scripted_source(data);
-    source.describe().await.unwrap();
+    let mut source = scripted_reader(data);
+    source.observe().await.unwrap();
     assert!(page(&mut source).await.unwrap().is_empty());
-    assert_eq!(source.finish().await.unwrap(), SourceCompletion::Changed);
+    assert!(!source.recheck().await.unwrap());
     let _ = source.close().await;
 }
+
 #[tokio::test]
 async fn native_failures_cancellation_and_tighter_query_caps_stop_without_a_post_error_guard_or_reopen() {
     for stop in [
@@ -278,44 +251,35 @@ async fn native_failures_cancellation_and_tighter_query_caps_stop_without_a_post
     ] {
         let mut data = replies(1);
         data[5] = Err(ReadError::Stopped(stop));
-        let mut source = scripted_source(data);
-        source.describe().await.unwrap();
-        assert!(
-            matches!(source.read_page(TelemetryStream::ResourceSamples, None).await.unwrap(), CollectionRead::Stopped(actual) if actual == stop)
-        );
-        assert_eq!(source.query_count(), 6);
-        assert!(source.finish().await.is_err());
+        let mut source = scripted_reader(data);
+        source.observe().await.unwrap();
+        assert!(matches!(
+            source.read_page(TelemetryStream::ResourceSamples, None).await.unwrap(),
+            ResourceHistoryPage::Stopped(actual) if actual == stop
+        ));
         assert_eq!(source.query_count(), 6);
         let _ = source.close().await;
-        assert_eq!(source.native().session.closed, 1);
+        assert_eq!(source.session.closed, 1);
     }
     let mut data = replies(1);
-    data[5] = Err(culprit_core::Error::new(
-        culprit_core::ErrorCode::PermissionDenied,
-        "scripted resource permission failure",
-    )
-    .into());
-    let mut source = configured(data, &request(), |io| io.change_generation_at(6));
-    source.describe().await.unwrap();
-    assert_eq!(page(&mut source).await.unwrap_err().code, culprit_core::ErrorCode::PermissionDenied);
-    assert_eq!(source.query_count(), 6);
-    assert!(source.finish().await.is_err());
+    data[5] = Err(Error::new(ErrorCode::PermissionDenied, "scripted resource permission failure").into());
+    let mut source = configured(data, CollectionBudget::default(), |io| io.change_generation_at(6));
+    source.observe().await.unwrap();
+    assert_eq!(page(&mut source).await.err().unwrap().code, ErrorCode::PermissionDenied);
     assert_eq!(source.query_count(), 6);
     let _ = source.close().await;
-    let mut source = configured(replies(1), &request(), |io| io.with_query_limit(8));
-    source.describe().await.unwrap();
+    let mut source = configured(replies(1), CollectionBudget::default(), |io| io.with_query_limit(8));
+    source.observe().await.unwrap();
     page(&mut source).await.unwrap();
-    assert_eq!(CollectionStop::from_error(&source.finish().await.unwrap_err()), CollectionStop::QueryLimit);
+    assert_eq!(CollectionStop::from_error(&source.recheck().await.unwrap_err()), CollectionStop::QueryLimit);
     assert_eq!(source.query_count(), 8);
     let _ = source.close().await;
-    let mut source = configured(replies(1), &request(), |io| {
+    let mut source = configured(replies(1), CollectionBudget::default(), |io| {
         let mut io = io.pause_on_query(3);
         io.shutdown = SourceShutdown::Unconfirmed;
         io
     });
-    assert!(tokio::time::timeout(std::time::Duration::from_millis(2), source.describe()).await.is_err());
-    assert!(source.describe().await.is_err());
-    assert!(source.finish().await.is_err());
+    assert!(tokio::time::timeout(std::time::Duration::from_millis(2), source.observe()).await.is_err());
     assert_eq!(source.query_count(), 3);
     assert_eq!(source.close().await, SourceShutdown::Unconfirmed);
 }
@@ -331,24 +295,24 @@ async fn paged_readable_history_keeps_native_lookahead_and_one_cursor_owner_acro
             Ok(vec![authority("2020-01-01T06:02:03Z")]),
         ],
     );
-    let mut request = request();
-    request.budget.page_rows = 1;
-    let mut source = configured(data, &request, |io| io);
-    source.describe().await.unwrap();
-    let CollectionRead::Page { records: first, next_cursor: Some(cursor) } =
+    let mut budget = CollectionBudget::default();
+    budget.page_rows = 1;
+    let mut source = configured(data, budget, |io| io);
+    source.observe().await.unwrap();
+    let ResourceHistoryPage::Page { records: first, next_cursor: Some(cursor) } =
         source.read_page(TelemetryStream::ResourceSamples, None).await.unwrap()
     else {
-        panic!()
+        panic!("expected first page")
     };
     assert_eq!(first.len(), 1);
-    let CollectionRead::Page { records: last, next_cursor: None } =
+    let ResourceHistoryPage::Page { records: last, next_cursor: None } =
         source.read_page(TelemetryStream::ResourceSamples, Some(&cursor)).await.unwrap()
     else {
-        panic!()
+        panic!("expected final page")
     };
     assert_eq!(last.len(), 1);
-    assert_ne!(first[0].native_identity(), last[0].native_identity());
-    assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
+    assert_ne!(first[0].at(), last[0].at());
+    assert!(source.recheck().await.unwrap());
     assert_eq!(source.query_count(), 12);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
 }

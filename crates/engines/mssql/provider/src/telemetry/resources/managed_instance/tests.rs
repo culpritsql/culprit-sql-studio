@@ -7,10 +7,8 @@ use crate::{
     },
     value::{Rec, Val},
 };
-use culprit_core::{
-    read_adapter::{BoundFrozenReader, FrozenSource},
-    telemetry::*,
-};
+use chrono::{DateTime, Utc};
+use culprit_model::SourceState;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 #[derive(Default)]
@@ -66,17 +64,22 @@ impl NativeStreamRead for ObservedRead {
     }
 }
 
-fn request() -> CollectionRequest {
+fn subject() -> CollectionSubject {
     let owner = instance::observation(&metadata("2020-01-01T06:09:59Z")).unwrap().identity().unwrap().clone();
-    CollectionRequest {
-        subject: CollectionSubject::Shared { resource: owner },
-        selection: CollectionSelection::ResourceHistory {
-            from: "2020-01-01T06:00:00Z".into(),
-            until: "2020-01-01T06:01:00Z".into(),
-        },
-        budget: CollectionBudget::default(),
-    }
+    CollectionSubject::Shared { resource: owner }
 }
+
+fn bounds(from: &str, until: &str) -> (DateTime<Utc>, DateTime<Utc>) {
+    (
+        DateTime::parse_from_rfc3339(from).unwrap().with_timezone(&Utc),
+        DateTime::parse_from_rfc3339(until).unwrap().with_timezone(&Utc),
+    )
+}
+
+fn default_bounds() -> (DateTime<Utc>, DateTime<Utc>) {
+    bounds("2020-01-01T06:00:00Z", "2020-01-01T06:01:00Z")
+}
+
 fn replies(rows: Vec<Rec>) -> Vec<ReadResult<Vec<Rec>>> {
     vec![
         Ok(vec![metadata("2020-01-01T06:09:59Z")]),
@@ -87,105 +90,64 @@ fn replies(rows: Vec<Rec>) -> Vec<ReadResult<Vec<Rec>>> {
         Ok(vec![crate::instance::test_support::epoch(100)]),
     ]
 }
-fn history(description: &CollectionDescription) -> &MssqlManagedInstanceResourceHistory {
-    let SourceObservation::SampleHistory {
-        scope:
-            Some(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::MssqlManagedInstanceResourcesScope(history),
-            )),
-        ..
-    } = &description.observation
-    else {
-        panic!()
-    };
-    history
-}
-type Source = FrozenSource<BoundFrozenReader<ManagedInstanceHistoryFrame, crate::SourceReadMetrics>>;
-fn bound_source(io: ObservedRead, request: &CollectionRequest) -> Result<Source> {
-    request.validate()?;
-    let selection = ManagedInstanceSelection::new(&request.subject, request.bounds()?, &request.budget)?;
-    culprit_core::facts::mssql::bind_managed_instance_capture(
-        Box::new(Reader { io, selection, original: None }),
-        request,
-        culprit_core::facts::mssql::bind_reader_work,
-    )
+
+fn native_reader(
+    io: ObservedRead,
+    window: (DateTime<Utc>, DateTime<Utc>),
+    budget: &CollectionBudget,
+) -> Result<Reader<ObservedRead>> {
+    let selection = ManagedInstanceSelection::new(&subject(), window, budget)?;
+    Ok(Reader { io, selection, original: None })
 }
 
-async fn drain(source: &mut Source) -> Vec<TelemetryRecord> {
-    let mut cursor = None;
-    let mut all = Vec::new();
-    loop {
-        let CollectionRead::Page { records, next_cursor } =
-            source.read_page(TelemetryStream::ResourceSamples, cursor.as_deref()).await.unwrap()
-        else {
-            panic!()
-        };
-        all.extend(records);
-        cursor = next_cursor;
-        if cursor.is_none() {
-            return all;
-        }
-    }
-}
 #[tokio::test]
-async fn frozen_pages_keep_the_original_history_and_one_reader_until_exact_final_verification() {
-    let roster = crate::native_roster();
-    let mut request = request();
-    request.budget.page_rows = 1;
+async fn frozen_frame_keeps_the_original_history_and_one_reader_until_exact_final_verification() {
+    let mut budget = CollectionBudget::default();
+    budget.page_rows = 1;
     let reader = ObservedRead::new(replies(vec![first(), frame("2020-01-01T06:00:15Z", "2020-01-01T06:00:30Z")]));
     let calls = reader.calls.clone();
-    let mut source = bound_source(reader, &request).unwrap();
+    let mut source = native_reader(reader, default_bounds(), &budget).unwrap();
     assert_eq!(source.query_count(), 0);
-    let description = source.describe().await.unwrap();
-    assert!(description.matches_request(&request).is_ok());
-    assert_eq!(description.partition, SourcePartition::Target);
-    assert_eq!(description.continuity, SourceContinuity::Unverified);
-    assert_eq!(history(&description).coverage.records, 2);
-    assert_eq!(history(&description).observed_at, "2020-01-01T06:10:00.000000000Z");
+    let captured = source.observe().await.unwrap();
+    assert_eq!(captured.history.coverage.records, 2);
+    assert_eq!(captured.history.observed_at, "2020-01-01T06:10:00.000000000Z");
+    assert_eq!(captured.samples.len(), 2);
     assert_eq!(source.query_count(), 4);
-    let records = drain(&mut source).await;
-    assert_eq!(records.len(), 2);
-    assert_eq!(source.query_count(), 4, "frozen paging sends no more history queries");
-    let capture = CaptureIdentity { observation_id: "mi-native-source".into(), revision: None };
-    for record in records {
-        ExportedRecord::new_in(&description, &capture, record, roster.require(&description.target.engine()).unwrap())
-            .unwrap();
-    }
-    assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
+    assert!(source.verify().await.unwrap());
     assert_eq!(source.query_count(), 6);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
     assert_eq!(calls.closed.load(Ordering::SeqCst), 1);
-    assert!(source.describe().await.is_err());
-    assert!(source.finish().await.is_err());
-    assert_eq!(source.query_count(), 6);
 }
+
 #[tokio::test]
 async fn native_lookahead_yields_a_retained_partial_prefix_without_extra_population_reads() {
-    let mut request = request();
-    request.budget.max_snapshot_rows = 1;
+    let mut budget = CollectionBudget::default();
+    budget.max_snapshot_rows = 1;
     let reader = ObservedRead::new(replies(vec![first(), frame("2020-01-01T06:00:15Z", "2020-01-01T06:00:30Z")]));
-    let mut source = bound_source(reader, &request).unwrap();
-    let description = source.describe().await.unwrap();
-    let history = history(&description);
-    assert_eq!(history.coverage.state, culprit_core::SourceState::Partial);
-    assert!(!history.coverage.complete_scope);
-    assert_eq!(history.coverage.stopped, Some(CollectionStop::RowLimit));
-    assert_eq!(history.native_rows, 2);
-    assert_eq!(drain(&mut source).await.len(), 1);
+    let mut source = native_reader(reader, default_bounds(), &budget).unwrap();
+    let captured = source.observe().await.unwrap();
+    assert_eq!(captured.history.coverage.state, SourceState::Partial);
+    assert!(!captured.history.coverage.complete_scope);
+    assert_eq!(captured.history.coverage.stopped, Some(CollectionStop::RowLimit));
+    assert_eq!(captured.history.native_rows, 2);
+    assert_eq!(captured.samples.len(), 1);
     assert_eq!(source.query_count(), 4);
-    assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
+    assert!(source.verify().await.unwrap());
     assert_eq!(source.query_count(), 6);
     let _ = source.close().await;
 }
+
 #[tokio::test]
 async fn delayed_empty_and_native_permission_or_layout_gaps_are_not_a_healthy_zero() {
-    let mut source = bound_source(ObservedRead::new(replies(vec![empty_frame()])), &request()).unwrap();
-    let description = source.describe().await.unwrap();
-    assert_eq!(history(&description).coverage.state, culprit_core::SourceState::Partial);
-    assert_eq!(history(&description).coverage.records, 0);
-    assert!(!history(&description).coverage.complete_scope);
-    assert!(drain(&mut source).await.is_empty());
-    assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
+    let mut source =
+        native_reader(ObservedRead::new(replies(vec![empty_frame()])), default_bounds(), &CollectionBudget::default())
+            .unwrap();
+    let captured = source.observe().await.unwrap();
+    assert_eq!(captured.history.coverage.state, SourceState::Partial);
+    assert_eq!(captured.history.coverage.records, 0);
+    assert!(!captured.history.coverage.complete_scope);
+    assert!(captured.samples.is_empty());
+    assert!(source.verify().await.unwrap());
     let _ = source.close().await;
     for denied in [false, true] {
         let layout = if denied {
@@ -198,33 +160,41 @@ async fn delayed_empty_and_native_permission_or_layout_gaps_are_not_a_healthy_ze
         };
         let responses =
             vec![Ok(vec![metadata("2020-01-01T06:09:59Z")]), Ok(layout), Ok(vec![metadata("2020-01-01T06:10:01Z")])];
-        let mut source = bound_source(ObservedRead::new(responses), &request()).unwrap();
-        let description = source.describe().await.unwrap();
-        assert_eq!(history(&description).coverage.state, culprit_core::SourceState::Unavailable);
+        let mut source =
+            native_reader(ObservedRead::new(responses), default_bounds(), &CollectionBudget::default()).unwrap();
+        let captured = source.observe().await.unwrap();
+        assert_eq!(captured.history.coverage.state, SourceState::Unavailable);
         assert_eq!(
-            history(&description).coverage.error_code,
+            captured.history.coverage.error_code,
             Some(if denied { ErrorCode::PermissionDenied } else { ErrorCode::Unsupported })
         );
-        assert!(history(&description).current_reader.is_none());
-        assert!(drain(&mut source).await.is_empty());
-        assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
+        assert!(captured.history.current_reader.is_none());
+        assert!(captured.samples.is_empty());
+        assert!(source.verify().await.unwrap());
         assert_eq!(source.query_count(), 3, "no denied/unsupported history or epoch query");
         let _ = source.close().await;
     }
 }
+
 #[tokio::test]
 async fn boxed_instances_do_not_dispatch_managed_instance_layout_or_history_sql() {
     let before = replace(&metadata("2020-01-01T06:09:59Z"), &[("edition", Val::Int(3))]);
     let after = replace(&metadata("2020-01-01T06:10:01Z"), &[("edition", Val::Int(3))]);
-    let mut source = bound_source(ObservedRead::new(vec![Ok(vec![before]), Ok(vec![after])]), &request()).unwrap();
-    let description = source.describe().await.unwrap();
-    assert_eq!(history(&description).coverage.error_code, Some(ErrorCode::Unsupported));
-    assert_eq!(history(&description).native_engine_edition, 3);
-    assert!(drain(&mut source).await.is_empty());
-    assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
+    let mut source = native_reader(
+        ObservedRead::new(vec![Ok(vec![before]), Ok(vec![after])]),
+        default_bounds(),
+        &CollectionBudget::default(),
+    )
+    .unwrap();
+    let captured = source.observe().await.unwrap();
+    assert_eq!(captured.history.coverage.error_code, Some(ErrorCode::Unsupported));
+    assert_eq!(captured.history.native_engine_edition, 3);
+    assert!(captured.samples.is_empty());
+    assert!(source.verify().await.unwrap());
     assert_eq!(source.query_count(), 2);
     let _ = source.close().await;
 }
+
 #[tokio::test]
 async fn final_member_process_epoch_clock_and_connection_changes_withdraw_the_original_capture() {
     for label in ["member", "process", "epoch", "clock", "connection"] {
@@ -245,15 +215,15 @@ async fn final_member_process_epoch_clock_and_connection_changes_withdraw_the_or
         if label == "connection" {
             reader.changed_at = Some(5)
         }
-        let mut source = bound_source(reader, &request()).unwrap();
-        source.describe().await.unwrap();
-        drain(&mut source).await;
-        assert_eq!(source.finish().await.unwrap(), SourceCompletion::Changed, "{label}");
+        let mut source = native_reader(reader, default_bounds(), &CollectionBudget::default()).unwrap();
+        source.observe().await.unwrap();
+        assert!(!source.verify().await.unwrap(), "{label}");
         let _ = source.close().await;
     }
 }
+
 #[tokio::test]
-async fn unknown_or_changed_original_connection_and_cancelled_description_cannot_authorize_followup_sql() {
+async fn unknown_or_changed_original_connection_and_cancelled_description_stop_at_the_failing_step() {
     for label in ["unknown", "changed-layout", "changed-epoch", "changed"] {
         let mut reader = ObservedRead::new(replies(vec![first()]));
         reader.unknown = label == "unknown";
@@ -263,8 +233,8 @@ async fn unknown_or_changed_original_connection_and_cancelled_description_cannot
             "changed" => Some(4),
             _ => None,
         };
-        let mut source = bound_source(reader, &request()).unwrap();
-        assert!(source.describe().await.is_err(), "{label}");
+        let mut source = native_reader(reader, default_bounds(), &CollectionBudget::default()).unwrap();
+        assert!(source.observe().await.is_err(), "{label}");
         let queries = source.query_count();
         assert_eq!(
             queries,
@@ -276,8 +246,7 @@ async fn unknown_or_changed_original_connection_and_cancelled_description_cannot
             },
             "{label}"
         );
-        assert!(source.describe().await.is_err());
-        assert!(source.finish().await.is_err());
+        assert!(source.verify().await.is_err());
         assert_eq!(source.query_count(), queries);
         let _ = source.close().await;
     }
@@ -285,14 +254,13 @@ async fn unknown_or_changed_original_connection_and_cancelled_description_cannot
     reader.native = StreamRead::new(vec![]).pause_on_query(1);
     reader.native.buffered.shutdown = SourceShutdown::Unconfirmed;
     let calls = reader.calls.clone();
-    let mut source = bound_source(reader, &request()).unwrap();
-    assert!(tokio::time::timeout(std::time::Duration::from_millis(1), source.describe()).await.is_err());
-    assert!(source.describe().await.is_err());
-    assert!(source.finish().await.is_err());
+    let mut source = native_reader(reader, default_bounds(), &CollectionBudget::default()).unwrap();
+    assert!(tokio::time::timeout(std::time::Duration::from_millis(1), source.observe()).await.is_err());
     assert_eq!(source.query_count(), 1);
     assert_eq!(source.close().await, SourceShutdown::Unconfirmed);
     assert_eq!(calls.closed.load(Ordering::SeqCst), 1);
 }
+
 #[test]
 fn bounded_window_and_native_frame_reserve_lookahead_and_keep_the_total_including_setup() {
     let budget = bounded_budget(&CollectionBudget::upper_limits());
@@ -306,16 +274,18 @@ fn bounded_window_and_native_frame_reserve_lookahead_and_keep_the_total_includin
     assert_eq!(row_limit(&tiny), 512, "native total_bytes and delivery page_bytes have separate owners");
     tiny.max_pages = 1;
     assert_eq!(row_limit(&tiny), 64, "retain the caller's explicit total delivery-row ceiling");
-    let mut request = request();
-    request.selection = CollectionSelection::ResourceHistory {
-        from: "2020-01-01T06:00:00Z".into(),
-        until: "2020-01-01T09:00:00Z".into(),
-    };
-    assert!(bound_source(ObservedRead::new(vec![]), &request).is_err());
+    assert!(
+        native_reader(
+            ObservedRead::new(vec![]),
+            bounds("2020-01-01T06:00:00Z", "2020-01-01T09:00:00Z"),
+            &CollectionBudget::default(),
+        )
+        .is_err()
+    );
 }
 
 #[tokio::test]
-async fn two_hour_native_history_spans_delivery_pages_with_one_paid_native_query() {
+async fn two_hour_native_history_reads_all_samples_with_one_paid_native_query() {
     let start = chrono::DateTime::parse_from_rfc3339("2020-01-01T06:00:00Z").unwrap();
     let rows = (0..480)
         .map(|index| {
@@ -329,34 +299,32 @@ async fn two_hour_native_history_spans_delivery_pages_with_one_paid_native_query
     let mut responses = replies(rows);
     responses[0] = Ok(vec![metadata("2020-01-01T08:09:59Z")]);
     responses[4] = Ok(vec![metadata("2020-01-01T08:10:01Z")]);
-    let mut request = request();
-    request.selection = CollectionSelection::ResourceHistory {
-        from: "2020-01-01T06:00:00Z".into(),
-        until: "2020-01-01T08:00:00Z".into(),
-    };
-    let mut source = bound_source(ObservedRead::new(responses), &request).unwrap();
-    let description = source.describe().await.unwrap();
-    assert_eq!(history(&description).coverage.records, 480);
-    assert_eq!(history(&description).native_rows, 480);
-    assert_eq!(source.query_count(), 4);
-    let records = drain(&mut source).await;
-    assert_eq!(records.len(), 480);
+    let mut source = native_reader(
+        ObservedRead::new(responses),
+        bounds("2020-01-01T06:00:00Z", "2020-01-01T08:00:00Z"),
+        &CollectionBudget::default(),
+    )
+    .unwrap();
+    let captured = source.observe().await.unwrap();
+    assert_eq!(captured.history.coverage.records, 480);
+    assert_eq!(captured.history.native_rows, 480);
+    assert_eq!(captured.samples.len(), 480);
     assert_eq!(source.query_count(), 4, "all native batches belong to one selected query, not repeated reads");
-    assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
+    assert!(source.verify().await.unwrap());
     assert_eq!(source.query_count(), 6);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
 }
+
 #[tokio::test]
 async fn cancellation_with_a_started_stream_retires_the_same_owner_before_any_final_query() {
     let mut reader = ObservedRead::new(replies(vec![first()]));
     reader.native.pause_batches = true;
     reader.native.buffered.shutdown = SourceShutdown::Unconfirmed;
     let calls = reader.calls.clone();
-    let mut source = bound_source(reader, &request()).unwrap();
-    assert!(tokio::time::timeout(std::time::Duration::from_millis(1), source.describe()).await.is_err());
+    let mut source = native_reader(reader, default_bounds(), &CollectionBudget::default()).unwrap();
+    assert!(tokio::time::timeout(std::time::Duration::from_millis(1), source.observe()).await.is_err());
     assert_eq!(source.query_count(), 4);
-    assert!(source.describe().await.is_err());
-    assert!(source.finish().await.is_err());
+    assert!(source.verify().await.is_err());
     assert_eq!(source.query_count(), 4);
     assert_eq!(source.close().await, SourceShutdown::Unconfirmed);
     assert_eq!(calls.closed.load(Ordering::SeqCst), 1);
