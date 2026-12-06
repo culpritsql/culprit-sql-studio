@@ -1,16 +1,22 @@
 use super::*;
 use crate::native::jobs::{bounded_budget, test_support};
-fn frozen(io: crate::progress::test_support::Reader) -> FrozenSource<Reader<crate::progress::test_support::Reader>> {
+fn frozen(io: crate::progress::test_support::Reader) -> Box<dyn TelemetrySource> {
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
         selection: CollectionSelection::plain_snapshot(SnapshotDataset::Jobs),
         budget: bounded_budget(&CollectionBudget::default()),
     };
-    FrozenSource::new(
-        Reader { io, host: "fixture.invalid".into(), port: 9, verified: None, freshness: Default::default() },
-        &request,
+    let reader = Reader {
+        io,
+        host: "fixture.invalid".into(),
+        port: 9,
+        budget: request.budget.clone(),
+        observed: false,
+        freshness: Default::default(),
+    };
+    Box::new(
+        FrozenSource::new(BoundFrozenReader::new(Box::new(reader), bind_postgres_jobs, Into::into), &request).unwrap(),
     )
-    .unwrap()
 }
 #[tokio::test]
 async fn opt_in_spec_matches_native_failure_job_scan_coverage() {

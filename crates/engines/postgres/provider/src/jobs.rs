@@ -4,9 +4,10 @@ use crate::{
     native,
     read::{NativeRead, ReadSession},
 };
-use culprit_core::read_adapter::{FrozenObservation, FrozenSource, ObservationReader};
+use culprit_core::read_adapter::{BoundFrozenReader, FrozenSource, bind_postgres_jobs};
 use culprit_core::{Result, telemetry::*};
-use culprit_postgres_knowledge::timescale::jobs::acquisition::SettledJobs;
+use culprit_postgres_knowledge::timescale::jobs::acquisition::{JobRead, SettledJobs};
+use culprit_read::{ClientReadMetrics, NativeFrozenCapture};
 
 mod freshness;
 pub(crate) use freshness::FreshnessObjectives;
@@ -35,7 +36,8 @@ struct Reader<R = ReadSession> {
     io: R,
     host: String,
     port: u16,
-    verified: Option<CollectionDescription>,
+    budget: CollectionBudget,
+    observed: bool,
     freshness: FreshnessObjectives,
 }
 pub(crate) fn source(
@@ -54,57 +56,31 @@ pub(crate) fn source(
         host: connector.host.clone(),
         port: connector.port,
         io: ReadSession::new(connector, request.budget.clone()),
-        verified: None,
+        budget: request.budget.clone(),
+        observed: false,
         freshness,
     };
-    Ok(Box::new(FrozenSource::new(reader, &request)?))
+    Ok(Box::new(FrozenSource::new(BoundFrozenReader::new(Box::new(reader), bind_postgres_jobs, Into::into), &request)?))
 }
 #[async_trait::async_trait]
-impl<R: NativeRead> ObservationReader for Reader<R> {
-    async fn observe(&mut self, request: &CollectionRequest) -> Result<FrozenObservation> {
-        let captured = native::jobs::capture_with_objectives(
-            &mut self.io,
-            &self.host,
-            self.port,
-            &request.budget,
-            &self.freshness,
-        )
-        .await?;
+impl<R: NativeRead> NativeFrozenCapture for Reader<R> {
+    type Frame = JobRead;
+    type Work = ClientReadMetrics;
+    async fn observe(&mut self) -> Result<JobRead> {
         let captured =
-            culprit_core::facts::postgres::bind_timescale_job_read(captured, request.budget.total_bytes as usize)?;
-        let description = CollectionDescription {
-            target: captured.context.target,
-            partition: captured.context.partition,
-            source: TIMESCALE_JOBS_SOURCE.into(),
-            continuity: SourceContinuity::Unverified,
-            observation: SourceObservation::engine_snapshot(
-                StateSnapshotDescription {
-                    dataset: SnapshotDataset::Jobs,
-                    observed_from: captured.context.observed_from,
-                    observed_until: captured.context.observed_until,
-                    records: captured.observations.len() as u32,
-                    sources: captured.sources,
-                },
-                culprit_core::facts::PostgresFact::TimescaleJobsScope { metadata: Box::new(captured.metadata) },
-            ),
-        };
-        if let Err(mismatch) = description.matches_request(request) {
-            return Err(CollectionStop::SourceChanged.error().with_diagnostic_from(&mismatch));
-        }
-        self.verified = Some(description.clone());
-        Ok(FrozenObservation {
-            description,
-            records: captured.observations.into_iter().map(TelemetryRecord::Operational).collect(),
-        })
+            native::jobs::capture_with_objectives(&mut self.io, &self.host, self.port, &self.budget, &self.freshness)
+                .await?;
+        self.observed = true;
+        Ok(captured)
     }
-    async fn verify(&mut self, description: &CollectionDescription) -> Result<bool> {
-        Ok(self.verified.as_ref() == Some(description))
+    async fn verify(&mut self) -> Result<bool> {
+        Ok(self.observed)
     }
     fn query_count(&self) -> u32 {
         self.io.queries()
     }
-    fn read_metrics(&self) -> Option<ReadWorkMetrics> {
-        self.io.metrics().map(Into::into)
+    fn read_metrics(&self) -> Option<ClientReadMetrics> {
+        self.io.metrics()
     }
     async fn close(&mut self) -> SourceShutdown {
         self.io.close().await

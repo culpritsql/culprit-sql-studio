@@ -37,3 +37,6 @@ pub use postgres_progress::{
     BoundPostgresProgress, PostgresProgressRead, bind_postgres_focused_frame, bind_postgres_progress,
     postgres_progress_focus,
 };
+
+mod postgres_jobs;
+pub use postgres_jobs::bind_postgres_jobs;
