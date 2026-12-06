@@ -1,7 +1,7 @@
 //! Validated built-in safety for bounded SQL Server and Azure SQL metadata readers, not measured CPU or cost receipts.
-use culprit_core::telemetry::MssqlFocusedRecipeKind;
 use culprit_core::{Result, telemetry::*};
 use culprit_mssql_knowledge::dataset::MssqlDataset;
+use culprit_mssql_knowledge::focused_recipe::MssqlFocusedRecipeKind;
 use culprit_mssql_knowledge::source_read::MssqlQuestion;
 
 #[cfg(test)]
@@ -253,11 +253,7 @@ pub fn verify(policy: &BuiltinRecipeSafety) -> Result<bool> {
 }
 
 pub(crate) fn verify_activity(policy: &BuiltinRecipeSafety, edition: i64, major: u32) -> Result<()> {
-    let supported = (matches!(edition, 2..=4) && major == 16)
-        || (matches!(
-            edition,
-            crate::probe::ENGINE_EDITION_AZURE_SQL_DATABASE | crate::probe::ENGINE_EDITION_MANAGED_INSTANCE
-        ) && (12..=17).contains(&major));
+    let supported = culprit_mssql_knowledge::activity::profile::supports_builtin_census(edition, major);
     if !supported || !verify(policy)? {
         return Err(CollectionStop::SourceChanged.error());
     }
@@ -269,20 +265,6 @@ pub(crate) fn verify_settings(policy: &BuiltinRecipeSafety, owner: &crate::local
         || (owner.activity.edition == crate::probe::ENGINE_EDITION_MANAGED_INSTANCE
             && (12..=17).contains(&owner.activity.major));
     if !supported || !owner.is_qualified() || owner.activity.writable != Some(true) || !verify(policy)? {
-        return Err(CollectionStop::SourceChanged.error());
-    }
-    Ok(())
-}
-
-pub(crate) fn verify_blocking(policy: &BuiltinRecipeSafety, owner: &crate::local_source::Context) -> Result<()> {
-    if owner.activity.edition != 3
-        || owner.activity.major != 16
-        || owner.activity.writable != Some(true)
-        || owner.activity.replica_id.is_some()
-        || !owner.is_qualified()
-        || !owner.database_wide
-        || !verify(policy)?
-    {
         return Err(CollectionStop::SourceChanged.error());
     }
     Ok(())

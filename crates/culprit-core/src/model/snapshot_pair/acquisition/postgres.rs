@@ -10,32 +10,46 @@ use crate::{
     facts::{EngineFact, PostgresFact},
     operations::IndexUsageScope,
     source_id,
-    telemetry::{SettingObservation, TimescaleJobsSnapshot},
+    telemetry::TimescaleJobsSnapshot,
     waits::PressureNative,
 };
 
 /// The plan, generic counter and retained-receipt values composed by Core.
-pub struct PostgresScanBindings {
-    pub workload: Option<PostgresWorkload>,
-    pub pressure: Option<PressureNative>,
-    pub posture: Option<Box<PostureSnapshot>>,
-    pub jobs: Option<TimescaleJobsSnapshot>,
+struct PostgresScanBindings {
+    workload: Option<PostgresWorkload>,
+    pressure: Option<culprit_postgres_knowledge::scan::pressure::PressureReads>,
+    unencrypted_sessions: Option<u64>,
+    jobs: Option<TimescaleJobsSnapshot>,
 }
 
 impl SnapshotAcquisition {
     pub fn from_postgres(
-        input: PostgresAcquisition<SettingObservation>,
-        bindings: PostgresScanBindings,
+        read: culprit_postgres_knowledge::scan::PostgresScan,
         options: &SnapshotOptions,
     ) -> Result<Self> {
         options.require_default_workload_population()?;
+        let culprit_postgres_knowledge::scan::PostgresScan {
+            mut input,
+            workload,
+            pressure,
+            unencrypted_sessions,
+            jobs,
+        } = read;
+        let jobs = if let Some(settled) = jobs {
+            let (jobs, coverage) = settled.bind(crate::facts::postgres::bind_timescale_job_read);
+            input = input.with_coverage(coverage)?;
+            jobs
+        } else {
+            None
+        };
+        let bindings = PostgresScanBindings { workload, pressure, unencrypted_sessions, jobs };
         let scan_request = RecordedScanRequest::from_options(Some(options)).scan_request;
         Ok(Self(Acquisition::Postgres(Box::new(PostgresPending { input, bindings, scan_request }))))
     }
 }
 
 pub(super) struct PostgresPending {
-    input: PostgresAcquisition<SettingObservation>,
+    input: PostgresAcquisition<culprit_postgres_knowledge::family::settings::SettingRow>,
     bindings: PostgresScanBindings,
     scan_request: Option<culprit_model::resources::ScanRequestSummary>,
 }
@@ -49,7 +63,7 @@ impl PostgresPending {
         let Self { input, bindings, scan_request } = self;
         let PostgresScanParts { base, mut hypertables, settings, operations } = input.into_parts();
         let mut fields = base.into_fields();
-        let PostgresScanBindings { workload, pressure, posture, jobs } = bindings;
+        let PostgresScanBindings { workload, pressure, unencrypted_sessions, jobs } = bindings;
         let mut native = SnapshotNative::empty(engine_ids::POSTGRES);
         fields.workload = workload
             .map(|workload| {
@@ -79,7 +93,24 @@ impl PostgresPending {
             })
             .transpose()?;
         fields.scan_request = scan_request;
-        native.pressure = pressure;
+        native.pressure = pressure
+            .map(|reads| -> Result<_> {
+                Ok(PressureNative {
+                    replication: reads
+                        .replication
+                        .map(crate::facts::postgres::bind_replication_read)
+                        .transpose()?
+                        .map(Box::new),
+                    connection_outcomes: reads
+                        .connection_outcomes
+                        .map(crate::facts::postgres::bind_database_outcomes)
+                        .map(Box::new),
+                    retention: reads.retention,
+                    resource_counters: reads.resource_counters,
+                    ..Default::default()
+                })
+            })
+            .transpose()?;
         for (position, table) in fields.tables.iter().enumerate() {
             if let Some(hypertable) = hypertables.remove(&(table.schema.clone(), table.name.clone())) {
                 native.tables.insert(
@@ -95,9 +126,13 @@ impl PostgresPending {
             }
         }
         if let Some(settings) = settings {
-            native.observations.push(scan_fact(source_id::SETTINGS, PostgresFact::SettingsRead(settings)));
+            native.observations.push(scan_fact(
+                source_id::SETTINGS,
+                PostgresFact::SettingsRead(Box::new(crate::facts::postgres::bind_settings_read(*settings)?)),
+            ));
         }
-        if let Some(posture) = posture {
+        if let Some(count) = unencrypted_sessions {
+            let posture = Box::new(PostureSnapshot { unencrypted_sessions: Some(count), ..Default::default() });
             native.observations.push(Observation::database(crate::POSTURE_SOURCE, ObservationBody::Posture(posture)));
         }
         native.observations.push(Observation::database(

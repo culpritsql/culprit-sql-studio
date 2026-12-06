@@ -86,7 +86,7 @@ async fn same_held_counter_reader_uses_six_charges_exact_native_entries_and_no_t
     for writable in [true, false] {
         let request = counter_request();
         let (reader, _) = counter_reader(&request, writable).await;
-        let mut source = SnapshotSource::new(reader, &request).unwrap();
+        let mut source = bound_source(reader, &request).unwrap();
         let original = source.describe().await.unwrap();
         assert!(matches!(original.partition, SourcePartition::InstanceLocal { member: Some(_), epoch: Some(_) }));
         assert!(original.target.database().unwrap().incarnation.is_none());
@@ -96,14 +96,23 @@ async fn same_held_counter_reader_uses_six_charges_exact_native_entries_and_no_t
         let completed = original.completed(source.finish().await.unwrap()).unwrap().unwrap();
         assert_eq!(source.query_count(), 6);
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
-        assert_eq!(source.reader().io.original.calls.len(), 5);
+        assert_eq!(source.reader().native().io.original.calls.len(), 5);
         assert_eq!(
-            source.reader().io.original.calls.iter().filter(|sql| sql.contains("pg_stat_statements(false)")).count(),
+            source
+                .reader()
+                .native()
+                .io
+                .original
+                .calls
+                .iter()
+                .filter(|sql| sql.contains("pg_stat_statements(false)"))
+                .count(),
             1
         );
         assert!(
             source
                 .reader()
+                .native()
                 .io
                 .original
                 .calls
@@ -148,10 +157,12 @@ async fn native_entry_bound_not_a_small_database_limit_controls_admission_before
         request.budget.max_snapshot_rows = 1;
         let (mut reader, _) = counter_reader(&request, true).await;
         reader.io.original.replies[0] = Ok(vec![metadata_row(true, FROM, maximum)]);
-        let mut source = SnapshotSource::new(reader, &request).unwrap();
+        let mut source = bound_source(reader, &request).unwrap();
         assert_eq!(source.describe().await.unwrap_err().code, ErrorCode::Unsupported);
         assert_eq!(source.query_count(), 2, "setup and original metadata only");
-        assert!(source.reader().io.original.calls.iter().all(|sql| !sql.contains("pg_stat_statements(false)")));
+        assert!(
+            source.reader().native().io.original.calls.iter().all(|sql| !sql.contains("pg_stat_statements(false)"))
+        );
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
     }
 }
@@ -166,7 +177,7 @@ async fn missing_visibility_or_extension_catalog_never_admits_native_counter_wor
             // The actual missing-permission metadata row also has no extension catalog.
             reader.io.original.replies[0] = Ok(vec![test_support::metadata_at(180006, "f", START, false, FROM)]);
         }
-        let mut source = SnapshotSource::new(reader, &request).unwrap();
+        let mut source = bound_source(reader, &request).unwrap();
         assert_eq!(
             source.describe().await.unwrap_err().code,
             if case == "visibility" { ErrorCode::PermissionDenied } else { ErrorCode::Unsupported }
@@ -185,7 +196,7 @@ async fn caller_five_and_row_prefix_cannot_complete_the_new_counter_population_o
             request.budget.max_snapshot_rows = 1;
         }
         let (reader, _) = counter_reader(&request, true).await;
-        let mut source = SnapshotSource::new(reader, &request).unwrap();
+        let mut source = bound_source(reader, &request).unwrap();
         source.describe().await.unwrap();
         if case == "queries" {
             assert_eq!(read_stream(&mut source, TelemetryStream::OperationalSamples).await.unwrap().len(), 2);
@@ -218,7 +229,7 @@ async fn counter_context_changes_and_retirement_withdraw_the_same_held_populatio
             "late" => reader.io.late_failure = true,
             _ => unreachable!(),
         }
-        let mut source = SnapshotSource::new(reader, &request).unwrap();
+        let mut source = bound_source(reader, &request).unwrap();
         source.describe().await.unwrap();
         if matches!(case, "transport" | "retire" | "late") {
             assert!(read_stream(&mut source, TelemetryStream::OperationalSamples).await.is_err(), "{case}");
@@ -230,10 +241,10 @@ async fn counter_context_changes_and_retirement_withdraw_the_same_held_populatio
         assert!(source.finish().await.is_err());
         active.store(true, Ordering::Release);
         if matches!(case, "transport" | "retire") {
-            assert!(source.reader().profile.as_ref().unwrap().ensure_active().is_err());
+            assert!(source.reader().native().profile.as_ref().unwrap().ensure_active().is_err());
         }
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
-        assert!(source.reader().io.original.calls.len() <= 5);
+        assert!(source.reader().native().io.original.calls.len() <= 5);
     }
 }
 #[tokio::test]
@@ -241,7 +252,7 @@ async fn completed_empty_counter_capture_is_a_point_roster_not_a_healthy_workloa
     let request = counter_request();
     let (mut reader, _) = counter_reader(&request, true).await;
     reader.io.original.replies[2] = Ok(vec![]);
-    let mut source = SnapshotSource::new(reader, &request).unwrap();
+    let mut source = bound_source(reader, &request).unwrap();
     let original = source.describe().await.unwrap();
     assert!(read_stream(&mut source, TelemetryStream::OperationalSamples).await.unwrap().is_empty());
     let completed = original.completed(source.finish().await.unwrap()).unwrap().unwrap();
@@ -299,7 +310,7 @@ async fn expanded_counter_records_repage_through_the_shared_byte_owner_with_emit
     request.budget.page_bytes = 8192;
     let (mut reader, _) = counter_reader(&request, true).await;
     reader.io.original.replies[2] = Ok((10..30).map(|user| point(&user.to_string(), true)).collect());
-    let mut source = SnapshotSource::new(reader, &request).unwrap();
+    let mut source = bound_source(reader, &request).unwrap();
     let original = source.describe().await.unwrap();
     let capture = CaptureIdentity { observation_id: "expanded-native-counter-page".into(), revision: None };
     let mut cursor = None;
@@ -356,7 +367,7 @@ async fn retirement_between_buffered_record_pages_withholds_remaining_rows_and_f
     request.budget.page_bytes = 8192;
     let (mut reader, active) = counter_reader(&request, true).await;
     reader.io.original.replies[2] = Ok((10..30).map(|user| point(&user.to_string(), true)).collect());
-    let mut source = SnapshotSource::new(reader, &request).unwrap();
+    let mut source = bound_source(reader, &request).unwrap();
     source.describe().await.unwrap();
     let CollectionRead::Page { records, next_cursor: Some(cursor) } =
         source.read_page(TelemetryStream::OperationalSamples, None).await.unwrap()
@@ -375,9 +386,9 @@ async fn retirement_between_buffered_record_pages_withholds_remaining_rows_and_f
     active.store(true, Ordering::Release);
     assert!(source.finish().await.is_err());
     assert_eq!(source.query_count(), 4);
-    assert_eq!(source.reader().io.original.calls.len(), 3);
+    assert_eq!(source.reader().native().io.original.calls.len(), 3);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
-    assert!(source.reader().io.original.closed);
+    assert!(source.reader().native().io.original.closed);
 }
 
 #[tokio::test]
@@ -422,7 +433,7 @@ async fn explicit_definitions_reader_binds_the_same_held_owner_and_native_entry_
         Ok(vec![test_support::member_at("127.0.0.1", UNTIL)]),
     ]
     .into();
-    let mut source = SnapshotSource::new(reader, &request).unwrap();
+    let mut source = bound_source(reader, &request).unwrap();
     let original = source.describe().await.unwrap();
     assert!(matches!(original.partition, SourcePartition::InstanceLocal { member: Some(_), epoch: Some(_) }));
     let rows = read_stream(&mut source, TelemetryStream::ObjectDefinitions).await.unwrap();

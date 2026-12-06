@@ -4,7 +4,7 @@ use culprit_core::{Result, Source, telemetry::*};
 pub(super) struct Columns;
 #[async_trait::async_trait]
 impl SnapshotRecipe for Columns {
-    type Layout = (usize, culprit_core::ResolvedEngine);
+    type Layout = (usize, culprit_model::ResolvedEngine);
     const DATASET: SnapshotDataset = SnapshotDataset::Columns;
     const NAME: &'static str = "column-state";
     const SOURCE: &'static Source = &crate::sources::COLUMNS;

@@ -173,6 +173,7 @@ fn registered_freeze_checks_replay_and_preserve_unavailable_evidence() {
         state: crate::SourceState::Unavailable,
         reason: None,
     });
+    crate::facts::postgres::set_multixacts(&mut snapshot, vec![]);
     let denied = replay(snapshot);
     assert_eq!(findings(&denied).len(), 1);
     let status = denied.assessments.iter().find(|assessment| assessment.check == "multixact-age").unwrap().status;

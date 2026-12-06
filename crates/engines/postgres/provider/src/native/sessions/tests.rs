@@ -18,15 +18,15 @@ pub(crate) fn row(values: Value) -> Row {
         ("native_values".into(), Some(values.to_string())),
     ])
 }
-pub(crate) fn snapshot(values: Value) -> ConnectionOutcomeSnapshot {
-    ConnectionOutcomeSnapshot {
+pub(crate) fn snapshot(values: Value) -> DatabaseOutcomes {
+    DatabaseOutcomes {
         target: DatabaseIdentity::server(engine_ids::POSTGRES, "fixture", "fixture.invalid", 5432, None).into(),
         context: ObservationReadContext::Collector {
             observed_from: "2026-01-01T00:00:00Z".into(),
             observed_until: "2026-01-01T00:00:01Z".into(),
         },
-        sources: vec![StateSourceCoverage::observed(SOURCE.into(), 1, true)],
-        observations: vec![decode(&row(values), "fixture").unwrap()],
+        source: StateSourceCoverage::observed(SOURCE.into(), 1, true),
+        observation: Some(decode(&row(values), "fixture").unwrap()),
     }
 }
 
@@ -46,7 +46,7 @@ fn scan_and_collection_decode_the_same_native_row_without_losing_exact_counts_or
     )
     .unwrap();
     let collected = culprit_core::Observation::from_counters(SOURCE, collected).unwrap();
-    assert_eq!(scan, ConnectionOutcomeObservation::from_operational(&collected).unwrap());
+    assert_eq!(scan, ConnectionOutcomeObservation::try_from(&collected).unwrap());
     assert_eq!(scan.counters.scope, MeasurementScope::Database);
     let by_key = |key: &str| scan.counters.counters.iter().find(|counter| counter.key == key);
     assert_eq!(by_key("sessions").unwrap().value.integer(), Some(9007199254740993));
@@ -62,16 +62,19 @@ fn scan_and_collection_decode_the_same_native_row_without_losing_exact_counts_or
 #[test]
 fn the_counter_reset_not_the_new_process_or_collector_clock_controls_a_lifetime_rate() {
     let mut read = snapshot(values());
-    let rate = read.rate(ConnectionOutcomeMetricKind::SessionsEstablished).unwrap();
+    let rate =
+        read.originals().rates(database_profile).remove(&ConnectionOutcomeMetricKind::SessionsEstablished).unwrap();
     assert_eq!(rate.seconds, 86400.0);
     assert_eq!(rate.per_second, 9007199254740993u64 as f64 / 86400.0);
-    for counter in &mut read.observations[0].counters.counters {
+    for counter in &mut read.observation.as_mut().unwrap().counters.counters {
         counter.reset = ResetMarker::Unknown;
     }
-    assert!(read.rate(ConnectionOutcomeMetricKind::SessionsEstablished).is_none());
+    assert!(
+        read.originals().rates(database_profile).remove(&ConnectionOutcomeMetricKind::SessionsEstablished).is_none()
+    );
     assert_eq!(
-        read.observations[0].counters.counters[0].value,
-        snapshot(values()).observations[0].counters.counters[0].value
+        read.observation.as_mut().unwrap().counters.counters[0].value,
+        snapshot(values()).observation.unwrap().counters.counters[0].value
     );
 }
 
@@ -93,8 +96,7 @@ fn pre14_absent_fields_are_unsupported_and_foreign_or_malformed_native_rows_are_
     legacy["xact_commit"] = 1.into();
     let legacy = snapshot(legacy);
     assert!(
-        legacy
-            .profile(&legacy.observations[0])
+        database_profile(legacy.observation.as_ref().unwrap())
             .unwrap()
             .metrics
             .iter()
@@ -132,7 +134,7 @@ async fn acquisition_uses_one_held_reader_statement_and_terminal_failures_do_not
     let target = DatabaseIdentity::server(engine_ids::POSTGRES, "fixture", "fixture.invalid", 5432, None);
     let mut reader = Reader { calls: 0, reply: Some(Ok(vec![row(values())])) };
     let read = acquire(&mut reader, target.clone()).await.unwrap();
-    assert!(read.is_valid());
+    assert!(read.originals().is_valid(true, database_profile));
     assert_eq!(reader.calls, 1);
     for stop in [CollectionStop::Cancelled, CollectionStop::TimedOut, CollectionStop::SourceChanged] {
         let mut reader = Reader { calls: 0, reply: Some(Err(stop.error())) };

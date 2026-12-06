@@ -73,11 +73,11 @@ impl TraceStatus {
 
 #[derive(Serialize)]
 struct ComponentError {
-    code: culprit_core::ErrorCode,
-    detail: Option<culprit_core::ErrorDetail>,
+    code: culprit_model::ErrorCode,
+    detail: Option<culprit_model::ErrorDetail>,
 }
-impl From<culprit_core::Error> for ComponentError {
-    fn from(error: culprit_core::Error) -> Self {
+impl From<culprit_model::Error> for ComponentError {
+    fn from(error: culprit_model::Error) -> Self {
         Self { code: error.code, detail: error.detail }
     }
 }
@@ -94,7 +94,7 @@ pub(super) struct NativeProfilePoint {
     trace_error: Option<ComponentError>,
     catalog_rows: usize,
     catalog_limit_reached: bool,
-    catalog: Option<culprit_core::RuntimePopulationCatalog>,
+    catalog: Option<culprit_model::workload::RuntimePopulationCatalog>,
     catalog_error: Option<ComponentError>,
     #[serde(skip_serializing)]
     native_layout: Option<NativeLayout>,
@@ -141,7 +141,7 @@ impl NativeProfilePoint {
         });
         let trace_result = if trace.len() == 1 { Some(decode_trace(trace[0])) } else { None };
         let (trace_value, trace_error) = component(trace_result);
-        let catalog_result = if catalog.is_empty() { None } else { Some(replicas::Catalog::decode(&catalog)) };
+        let catalog_result = if catalog.is_empty() { None } else { Some(replicas::decode_catalog(&catalog)) };
         let (native_catalog, catalog_error) = component(catalog_result);
         let public_catalog = native_catalog.as_ref().map(replicas::Catalog::population_catalog).transpose()?;
         Ok(Self {

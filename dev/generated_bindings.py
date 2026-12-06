@@ -50,7 +50,7 @@ MODEL = PLAN_MODEL | frozenset(name + ".ts" for name in """
     ObservedWaitResource WaitResourceKind
     FileIoCounters FileSize FileSizeLimit
     StatementOrigin
-    MeasurementValue CounterNature NativeCounterSample NativeCounterSet CounterRatioGap CounterRatioIssue CounterRatioKind CounterRatioSupport NativeCounterRatio
+    ConnectionOutcomeObservation NativeReplicationSample MeasurementValue CounterNature NativeCounterSample NativeCounterSet CounterRatioGap CounterRatioIssue CounterRatioKind CounterRatioSupport NativeCounterRatio
     CounterUnit
     EngineFacts ProductFacts ServerInfo EngineAbilities Ability Capability MissingCapability
     CapabilityAction Platform CloudProvider ConnectionSecurityMode ConnectionSecuritySpec
@@ -83,6 +83,7 @@ MODEL = PLAN_MODEL | frozenset(name + ".ts" for name in """
 """.split())
 
 PROTOCOL = frozenset(name + ".ts" for name in """
+    NativeRuntimePopulation NativeRuntimePopulationCatalog
     NativeWaitMeaning QueryWaitSemantics WaitCaptureCoverage WaitCaptureState WaitDisposition
     StatementDistribution StatementCounterSample
     ActivityBlockingStatus ActivityCondition ActivityDetailStatus ActivityPopulation ActivityProgress ActivitySnapshotDescription
@@ -204,6 +205,7 @@ def binding_owners():
             PostgresSettingsAcquisition PostgresSettingsAcquisitionGap PostgresSettingsAdviceLimit
             PostgresSettingsContext PostgresSettingsFormat PostgresSettingsRead
             PostgresSubtransactionCache PostgresTransactionMetadata TimescaleJobsSnapshot
+            TransactionMetadataWait PostgresSlruChange PostgresSlruChangeGap PostgresSlruCounterChange PostgresSlruCounters PostgresSlruKind
             FreezeAge PostgresAnalyzeProgress PostgresClusterProgress PostgresCopyCommand
             PostgresCopyIo PostgresCopyProgress PostgresIndexBuildProgress PostgresIndexBuildWait
             PostgresIndexWaitPhase PostgresLogDeadlock PostgresLogDeadlockProcess
@@ -255,6 +257,7 @@ def binding_owners():
             MssqlPoolCurrentAuthority MssqlPoolCurrentPoint MssqlPoolNativeMember MssqlPoolNativeLimitation MssqlPoolNativeScope MssqlPoolNativeAuthority MssqlPoolSettingsMembership MssqlPoolSettingsPoint
             PerformanceCounterFamily MssqlResourceGovernorCounterContext MssqlResourceGovernorCounterKind
             MssqlDatabaseFile StorageFileSizeBasis
+            OperationalSpace SpaceAllocation SpaceAllocationKind StoragePopulation PlanCacheUse
             NativeTuningRecommendation NativeForcedPlan NativeQueryHint TuningPlanStatistics
             DatabasePropertiesObservation DatabasePropertiesRead DatabasePropertiesReport DatabasePropertyCode DatabasePropertyCodeKind DatabasePropertyField DatabasePropertyState MssqlDatabaseReplicaRole MssqlDatabaseReplicaRoleSource MssqlDatabaseReplicaRoleUnavailable
             MssqlInstanceResourceObservation MssqlInstanceSchedulerPoint MssqlInstanceMemoryPoint MssqlPendingIoPoint MssqlIoWaitPoint InstanceResourceRead
@@ -284,7 +287,7 @@ def binding_owners():
             MssqlBackupType MssqlMsdbBackup
             ColumnstoreRowgroupEntry ColumnstoreRowgroupReport MssqlColumnstoreRowgroup MssqlColumnstoreTarget
             MemoryFailureJsonDocument MemoryFailureJsonQualification MemoryFailureSnapshot MssqlOutOfMemoryObservation
-            MssqlDataset MssqlQuestion SharedResourceReadScope
+            MssqlDataset MssqlQuestion MssqlFocusedRecipeKind SharedResourceReadScope
             ConfiguredLogRateEntry ConfiguredLogRateLimits ConfiguredLogRateRead ConfiguredLogRateReport ConfiguredLogRateScope
             HyperscaleLogComponent HyperscaleLogComponentEntry HyperscaleLogComponentReport
             ManagedInstanceResourceField ManagedInstanceResourceInterval ManagedInstanceResourceReport

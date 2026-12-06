@@ -132,7 +132,10 @@ async fn project(io: &mut MeasuredRead, target: CollectionTarget) -> Result<Stor
     let mut sources = Vec::new();
     let mut observations = Vec::new();
     for kind in SOURCE_KINDS {
-        let rows = read(io, kind, MAX_OPERATION_ROWS).await?.observations(kind)?;
+        let rows = culprit_core::facts::mssql::bind_operational_rows(
+            kind.source().name,
+            read(io, kind, MAX_OPERATION_ROWS).await?,
+        )?;
         if rows.iter().any(|row| !row.is_valid()) {
             return Err(invalid_data());
         }

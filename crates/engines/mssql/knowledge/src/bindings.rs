@@ -195,6 +195,7 @@ fn export_engine_declarations() {
     crate::plan_cache::memory::CacheEntryMemoryFocus::export(&config).unwrap();
     crate::plan_cache::memory::CacheEntryStatement::export(&config).unwrap();
     crate::plan_cache::memory::CacheKeyAttribute::export(&config).unwrap();
+    crate::plan_cache::PlanCacheUse::export(&config).unwrap();
     crate::plan_cache::memory::MssqlCacheEntryMemory::export(&config).unwrap();
     crate::plan_cache::runtime::CachedStatementIdentity::export(&config).unwrap();
     crate::plan_cache::runtime::CachedStatementContext::export(&config).unwrap();
@@ -213,6 +214,10 @@ fn export_engine_declarations() {
     crate::resources::performance::MssqlResourceGovernorCounterContext::export(&config).unwrap();
     crate::resources::performance::MssqlResourceGovernorCounterKind::export(&config).unwrap();
     crate::resources::files::MssqlDatabaseFile::export(&config).unwrap();
+    crate::resources::space::OperationalSpace::export(&config).unwrap();
+    crate::resources::space::SpaceAllocation::export(&config).unwrap();
+    crate::resources::space::SpaceAllocationKind::export(&config).unwrap();
+    crate::resources::space::StoragePopulation::export(&config).unwrap();
     crate::resources::files::StorageFileSizeBasis::export(&config).unwrap();
     crate::workload_advice::originals::NativeTuningRecommendation::export(&config).unwrap();
     crate::workload_advice::originals::NativeForcedPlan::export(&config).unwrap();
@@ -348,6 +353,7 @@ fn export_engine_declarations() {
     MemoryFailureSnapshot::export(&config).unwrap();
     MssqlOutOfMemoryObservation::export(&config).unwrap();
     MssqlDataset::export(&config).unwrap();
+    crate::focused_recipe::MssqlFocusedRecipeKind::export(&config).unwrap();
     MssqlQuestion::export(&config).unwrap();
     SharedResourceReadScope::export(&config).unwrap();
     MssqlExtendedEventsSnapshot::export(&config).unwrap();

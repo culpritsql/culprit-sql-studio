@@ -1,7 +1,8 @@
 use super::*;
-use culprit_core::{PopulationSnapshots, SnapshotDraft as SavedSnapshot};
+use culprit_core::{PopulationAcquisition, PopulationSnapshots, Snapshot, SnapshotDraft as SavedSnapshot};
+use culprit_mssql_knowledge::scan::MAX_POPULATION_SNAPSHOT_BYTES;
 
-fn shared() -> ScanEvidence {
+fn shared() -> Snapshot {
     let mut snapshot: Box<SavedSnapshot> =
         serde_json::from_str(include_str!("../../../../../../../../fixtures/mssql-demo.json")).unwrap();
     snapshot.options = Some(SnapshotOptions::default());
@@ -14,8 +15,7 @@ fn shared() -> ScanEvidence {
         state: culprit_core::SourceState::Collected,
         reason: None,
     }];
-    let pair = snapshot.checked_pair().unwrap();
-    ScanEvidence { base: pair.base().fields().clone(), native: pair.native().clone() }
+    snapshot.checked_pair().unwrap()
 }
 
 fn compose(acquisition: PopulationAcquisition, options: &SnapshotOptions) -> PopulationSnapshots {
@@ -42,7 +42,7 @@ fn workloads(catalog: &RuntimePopulationCatalog) -> Workloads {
 }
 
 fn catalog() -> RuntimePopulationCatalog {
-    crate::query_store::replicas::Catalog::decode(&[
+    crate::query_store::replicas::decode_catalog(&[
         crate::query_store::replicas::tests::row(1, 1, None),
         crate::query_store::replicas::tests::row(7, 2, None),
     ])
@@ -54,13 +54,28 @@ fn catalog() -> RuntimePopulationCatalog {
 #[test]
 fn an_output_limit_preserves_every_selector_but_never_leaves_omitted_catalog_data_healthy_empty() {
     let catalog = catalog();
-    let mut shared = shared();
-    shared.base.runtime_populations = Some(catalog.clone());
-    let shared_name = shared.base.tables[0].name.clone();
+    let saved = shared();
+    let mut base = saved.base().fields().clone();
+    base.runtime_populations = Some(catalog.clone());
+    let shared_name = base.tables[0].name.clone();
+    let shared = Snapshot::from_parts(
+        culprit_model::SnapshotBase::assemble(base, Coverage::default()).unwrap(),
+        saved.native().clone(),
+    )
+    .unwrap();
     let options = SnapshotOptions::default();
-    let common = serialized_size(&shared.clone().finish(&options).unwrap(), MAX_POPULATION_SNAPSHOT_BYTES).unwrap();
+    let common = serialized_size(&shared, MAX_POPULATION_SNAPSHOT_BYTES).unwrap();
     let limit = common * 2;
-    let batch = compose(project_with_limit(shared, workloads(&catalog), &options, limit).unwrap(), &options);
+    let batch = compose(
+        PopulationAcquisition::from_mssql_fixture_workloads(
+            &shared,
+            workloads(&catalog).into_readings(),
+            &options,
+            limit,
+        )
+        .unwrap(),
+        &options,
+    );
     assert_eq!(batch.requested.tables[0].name, shared_name, "the requested native capture retains its shared facts");
     assert_eq!(batch.populations.len(), 2);
     assert!(serialized_size(&batch, limit).unwrap() <= limit);
@@ -98,7 +113,16 @@ fn a_missing_native_workload_still_retains_catalog_and_independent_default_cache
     cache.population = None;
     cache.population_catalog = None;
     workloads.requested.workload = Some(cache);
-    let batch = compose(project(shared, workloads, &options).unwrap(), &options);
+    let batch = compose(
+        PopulationAcquisition::from_mssql_fixture_workloads(
+            &shared,
+            workloads.into_readings(),
+            &options,
+            MAX_POPULATION_SNAPSHOT_BYTES,
+        )
+        .unwrap(),
+        &options,
+    );
     assert_eq!(batch.catalog.as_ref(), Some(&catalog));
     let cache = batch.requested.workload.as_ref().unwrap();
     assert_eq!(cache.kind, Some(WorkloadKind::PlanCache));
@@ -121,11 +145,16 @@ fn retained_workloads_share_one_budget_and_bounded_serialization_stops_without_b
     let expected = saved.workload.unwrap();
     let mut native = culprit_core::SnapshotNative::empty(culprit_mssql_knowledge::ID);
     let portable = native.record_mssql_workload(Some(workload.clone())).unwrap();
-    let mut snapshot = shared();
-    snapshot.base.workload = portable;
-    snapshot.native.workload = native.workload;
-    let bound = snapshot.finish(&SnapshotOptions::default()).unwrap().into_draft().unwrap().workload.unwrap();
-    assert_eq!(serde_json::to_value(&bound).unwrap(), serde_json::to_value(&expected).unwrap());
+    let saved = shared();
+    let mut base = saved.base().fields().clone();
+    base.workload = portable;
+    let mut bound_native = saved.native().clone();
+    bound_native.workload = native.workload;
+    let snapshot =
+        Snapshot::from_parts(culprit_model::SnapshotBase::assemble(base, Coverage::default()).unwrap(), bound_native)
+            .unwrap();
+    let round_trip = snapshot.into_draft().unwrap().workload.unwrap();
+    assert_eq!(serde_json::to_value(&round_trip).unwrap(), serde_json::to_value(&expected).unwrap());
     assert_eq!(bytes, serialized_size(&(&expected, &statements), MAX_RETAINED_WORKLOAD_BYTES).unwrap());
     let mut budget = WorkloadBudget { remaining: bytes, exhausted: false };
     budget.retain(&workload, &Default::default()).unwrap();

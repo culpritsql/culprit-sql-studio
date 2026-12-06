@@ -1,7 +1,7 @@
 //! Native capability, body and final checks share the caller's single ReadSession.
 use super::*;
-use culprit_core::facts::mssql::read_contract;
 use culprit_model::{Digest, UtcInstant};
+use culprit_mssql_knowledge::read_contract;
 use culprit_mssql_knowledge::{
     AzureDatabaseAuthority, SqlServerVersion,
     agent_jobs::{self, AgentAuthority},
@@ -136,8 +136,8 @@ pub(super) async fn capture<R: NativeRead>(
     sources.push(context_coverage(&metadata, &context_before, &context_after));
     if metadata.recheck != MssqlAgentMetadataRecheck::Unchanged {
         for source in &mut sources {
-            if matches!(source.state, culprit_core::SourceState::Collected | culprit_core::SourceState::Empty) {
-                source.state = culprit_core::SourceState::Partial;
+            if matches!(source.state, culprit_model::SourceState::Collected | culprit_model::SourceState::Empty) {
+                source.state = culprit_model::SourceState::Partial;
                 source.complete_scope = false;
             }
         }
@@ -161,7 +161,7 @@ fn instance_authority(owner: &crate::instance::Context) -> Result<AgentAuthority
     Ok(AgentAuthority::Instance { member: owner.identity.clone(), epoch: Digest::parse(&owner.capture_epoch()?)? })
 }
 
-fn azure_authority(database: &culprit_core::DatabaseIdentity, physical_guid: String) -> Result<AgentAuthority> {
+fn azure_authority(database: &culprit_model::DatabaseIdentity, physical_guid: String) -> Result<AgentAuthority> {
     Ok(AgentAuthority::AzureDatabase {
         database: AzureDatabaseAuthority {
             logical_guid: database.incarnation.clone().ok_or_else(invalid_data)?,

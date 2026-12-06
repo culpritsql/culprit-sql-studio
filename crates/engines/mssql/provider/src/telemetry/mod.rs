@@ -1,6 +1,6 @@
 //! Native collection adapters over bounded statistics readers and stable parameterized queries.
-use culprit_core::telemetry::MssqlFocusedRecipeKind;
 use culprit_mssql_knowledge::dataset::MssqlDataset;
+use culprit_mssql_knowledge::focused_recipe::MssqlFocusedRecipeKind;
 use culprit_mssql_knowledge::source_read::MssqlQuestion;
 mod backup_history;
 mod blocking;
@@ -26,6 +26,12 @@ mod page_waits;
 mod partitions;
 mod readable_secondary_recovery;
 mod recipes;
+pub use activity::ActivityCensusCapture;
+pub use backup_history::BackupHistoryCapture;
+pub(crate) use backup_history::open as open_backup_history;
+pub use blocking::BlockingCapture;
+pub(crate) use blocking::open as open_blocking;
+pub use recipes::{MssqlCollectionPlan, MssqlFrozenKind, RegisteredCollection, plan_collection};
 mod replication;
 mod request_memory;
 mod retained_definitions;
@@ -55,6 +61,7 @@ mod statistics;
 mod subject;
 mod tables;
 
+#[cfg(any(test, feature = "native-test-support"))]
 pub(crate) fn source(
     pool: Arc<Pool>,
     request: &CollectionRequest,
@@ -88,9 +95,9 @@ pub(crate) fn profile_source(
         RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Cleanup)) => {
             cleanup::profile_source(pool, request, host, port, profile)
         }
-        _ => Err(culprit_core::Error::new(
-            culprit_core::ErrorCode::Unsupported,
-            culprit_core::t!("collection.unsupported"),
+        _ => Err(culprit_model::Error::new(
+            culprit_model::ErrorCode::Unsupported,
+            culprit_model::t!("collection.unsupported"),
         )),
     }
 }
@@ -138,7 +145,7 @@ pub(crate) fn safety_source(
             }
             let guard = SourceProfileGuard::new(request, profile)?;
             let options = ReadOptions { budget: request.budget.clone(), identity: IdentityDetail::Endpoint };
-            let reader = ActivityReader::open_profiled_collection(pool, options, host, port, guard.clone())?;
+            let reader = ActivityReader::open_profiled_collection(pool, options, host, port, guard.native_guard())?;
             let inner = compiler_admission::CompilerAdmissionSource::from_reader(reader, request)?;
             Ok(Box::new(GuardedTelemetrySource::new(inner, guard)))
         }
@@ -151,7 +158,7 @@ pub(crate) fn safety_source(
             }
             let guard = SourceProfileGuard::new(request, profile)?;
             let options = ReadOptions { budget: request.budget.clone(), identity: IdentityDetail::Endpoint };
-            let reader = ActivityReader::open_profiled_collection(pool, options, host, port, guard.clone())?;
+            let reader = ActivityReader::open_profiled_collection(pool, options, host, port, guard.native_guard())?;
             let inner = request_memory::MemorySource::from_reader(reader, request)?;
             Ok(Box::new(GuardedTelemetrySource::new(inner, guard)))
         }
@@ -167,7 +174,7 @@ pub(crate) fn safety_source(
             }
             let guard = SourceProfileGuard::new(request, profile)?;
             let options = ReadOptions { budget: request.budget.clone(), identity: IdentityDetail::Endpoint };
-            let reader = ActivityReader::open_profiled_collection(pool, options, host, port, guard.clone())?;
+            let reader = ActivityReader::open_profiled_collection(pool, options, host, port, guard.native_guard())?;
             let inner = page_waits::PageWaitSource::from_reader(reader, request)?;
             Ok(Box::new(GuardedTelemetrySource::new(inner, guard)))
         }
@@ -557,7 +564,7 @@ impl<R: crate::read::NativeRead> TelemetrySource for Source<R> {
             Ok(page) => Ok(page),
             Err(ReadError::Stopped(reason)) => Ok(CollectionRead::Stopped(reason)),
             Err(ReadError::Source(error)) => {
-                if let Some(culprit_core::ErrorDetail::CollectionStopped(reason)) = error.detail {
+                if let Some(culprit_model::ErrorDetail::CollectionStopped(reason)) = error.detail {
                     Ok(CollectionRead::Stopped(reason))
                 } else {
                     Err(error)
@@ -617,7 +624,7 @@ impl<R: crate::read::NativeRead> TelemetrySource for Source<R> {
         self.progress.verified();
         Ok(culprit_core::telemetry::SourceCompletion::QueryHistory(Box::new(history.clone())))
     }
-    async fn close(&mut self) -> culprit_core::telemetry::SourceShutdown {
+    async fn close(&mut self) -> culprit_protocol::SourceShutdown {
         self.progress.close();
         self.session.close().await
     }

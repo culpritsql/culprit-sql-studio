@@ -29,8 +29,8 @@ pub(crate) struct Reader<R = ReadSession> {
     governance_detail: culprit_mssql_knowledge::database_identity::GovernanceProjection,
     window_verified: bool,
     governance_available: bool,
-    governance_error: Option<culprit_core::Error>,
-    stopped: Option<culprit_core::Error>,
+    governance_error: Option<culprit_model::Error>,
+    stopped: Option<culprit_model::Error>,
     requested_population: Option<NativeIdentity>,
     population_catalog: Option<RuntimePopulationCatalog>,
     native_layout: Option<NativeLayout>,
@@ -124,7 +124,7 @@ impl<R: NativeRead> Reader<R> {
         use culprit_mssql_knowledge::resources::log_rates::{CONFIGURED_LOG_RATES_SOURCE, ConfiguredLogRateRead};
         ConfiguredLogRateRead::from_original(
             context,
-            culprit_core::telemetry::StateSourceCoverage::observed(CONFIGURED_LOG_RATES_SOURCE.into(), 1, false),
+            culprit_model::StateSourceCoverage::observed(CONFIGURED_LOG_RATES_SOURCE.into(), 1, false),
             Some(point),
             true,
         )
@@ -137,7 +137,10 @@ impl<R: NativeRead> Reader<R> {
         if self.native_layout.is_some_and(|layout| COMPILATION_NATIVE_EDITIONS.contains(&layout.edition)) {
             return Ok(());
         }
-        Err(culprit_core::Error::new(culprit_core::ErrorCode::Unsupported, culprit_core::t!("collection.unsupported")))
+        Err(culprit_model::Error::new(
+            culprit_model::ErrorCode::Unsupported,
+            culprit_model::t!("collection.unsupported"),
+        ))
     }
     pub(crate) fn select_population(&mut self, requested: Option<&NativeIdentity>) -> Result<()> {
         self.admit()?;
@@ -165,15 +168,11 @@ impl<R: NativeRead> Reader<R> {
         self.batch.is_some()
     }
     /// Original native window metadata remains query-global; a selected runtime group supplies no compiler owner.
-    pub(crate) fn compilation_context(
-        &self,
-        host: &str,
-        port: u16,
-    ) -> Option<culprit_core::telemetry::NativeReadContext> {
+    pub(crate) fn compilation_context(&self, host: &str, port: u16) -> Option<culprit_protocol::NativeReadContext> {
         self.window.as_ref()?.compilation_context(host, port)
     }
     /// An owned whole-read stop is distinct from a source-local result cap such as one oversized dataset.
-    pub(crate) fn retirement_reason(&self) -> Option<&culprit_core::Error> {
+    pub(crate) fn retirement_reason(&self) -> Option<&culprit_model::Error> {
         self.stopped.as_ref()
     }
     pub(crate) async fn population(&mut self) -> Result<super::replicas::Population> {
@@ -188,7 +187,7 @@ impl<R: NativeRead> Reader<R> {
         }
         Ok(())
     }
-    fn observe_failure(&mut self, error: &culprit_core::Error) {
+    fn observe_failure(&mut self, error: &culprit_model::Error) {
         if crate::read::stops_remaining_reads(error) {
             self.stopped = Some(error.clone());
             // Cached rows are provisional until the one owning native window/catalog check succeeds.
@@ -199,7 +198,7 @@ impl<R: NativeRead> Reader<R> {
             }
         }
     }
-    pub(crate) fn source_changed(&mut self) -> culprit_core::Error {
+    pub(crate) fn source_changed(&mut self) -> culprit_model::Error {
         let error = CollectionStop::SourceChanged.error();
         self.observe_failure(&error);
         error
@@ -285,9 +284,9 @@ impl<R: NativeRead> Reader<R> {
                 if self.empty_replica_catalog {
                     self.select_observed_population()?
                 } else {
-                    let error = culprit_core::Error::new(
-                        culprit_core::ErrorCode::Unsupported,
-                        culprit_core::t!("provider.mssql.query_store.population_missing"),
+                    let error = culprit_model::Error::new(
+                        culprit_model::ErrorCode::Unsupported,
+                        culprit_model::t!("provider.mssql.query_store.population_missing"),
                     );
                     self.stopped = Some(error.clone());
                     return Err(error);
@@ -330,9 +329,9 @@ impl<R: NativeRead> Reader<R> {
         match layout.partitioned {
             false => {
                 if layout.mode == super::mode::ReadMode::ReadCaptureSecondary {
-                    let error = culprit_core::Error::new(
-                        culprit_core::ErrorCode::Unsupported,
-                        culprit_core::t!("provider.mssql.query_store.population_unavailable"),
+                    let error = culprit_model::Error::new(
+                        culprit_model::ErrorCode::Unsupported,
+                        culprit_model::t!("provider.mssql.query_store.population_unavailable"),
                     );
                     self.stopped = Some(error.clone());
                     return Err(error);
@@ -346,7 +345,7 @@ impl<R: NativeRead> Reader<R> {
                     self.empty_replica_catalog = true;
                     return Ok(());
                 }
-                let catalog = super::replicas::Catalog::decode(&rows).map_err(|_| self.source_changed())?;
+                let catalog = super::replicas::decode_catalog(&rows).map_err(|_| self.source_changed())?;
                 self.population_catalog = Some(catalog.population_catalog()?);
                 self.replica_catalog = Some(catalog);
             }
@@ -385,7 +384,7 @@ impl<R: NativeRead> Reader<R> {
     pub(crate) async fn verify_window(&mut self) -> Result<super::window_sql::WindowVerification> {
         self.window_verified = false;
         let mut window = self.window.as_ref().ok_or_else(invalid_data)?.clone();
-        let (sql, parameters) = window.verify_query();
+        let (sql, parameters) = super::window_sql::verify_query(&window);
         let result = self.read(&sql, parameters, 1).await.and_then(|rows| {
             let [row] = rows.as_slice() else { return Err(invalid_data()) };
             window.verify(row)
@@ -411,7 +410,7 @@ impl<R: NativeRead> Reader<R> {
         let layout = self.layout.ok_or_else(invalid_data)?;
         if let super::replicas::Population::ReplicaGroup(_) = layout.population {
             let rows = self.read(super::catalog_sql::REPLICAS, vec![], super::replicas::MAX_REPLICA_GROUP_ROWS).await?;
-            let current = super::replicas::Catalog::decode(&rows).map_err(|_| self.source_changed())?;
+            let current = super::replicas::decode_catalog(&rows).map_err(|_| self.source_changed())?;
             if current.select(layout.population.identity()?.as_ref()).ok() != Some(layout.population) {
                 return Err(self.source_changed());
             }
@@ -431,7 +430,7 @@ impl<R: NativeRead> Reader<R> {
             }
         } else if let Some(original) = self.replica_catalog.clone() {
             let rows = self.read(super::catalog_sql::REPLICAS, vec![], super::replicas::MAX_REPLICA_GROUP_ROWS).await?;
-            let current = super::replicas::Catalog::decode(&rows).map_err(|_| self.source_changed())?;
+            let current = super::replicas::decode_catalog(&rows).map_err(|_| self.source_changed())?;
             if current != original {
                 return Err(self.source_changed());
             }
@@ -477,9 +476,9 @@ impl<R: NativeRead> Reader<R> {
         }
         let window = self.window(window_minutes).await?;
         if window.capture == culprit_protocol::wait_semantics::WaitCaptureState::Unavailable {
-            return Err(culprit_core::Error::new(
-                culprit_core::ErrorCode::Unsupported,
-                culprit_core::t!("provider.mssql.query_waits.not_captured"),
+            return Err(culprit_model::Error::new(
+                culprit_model::ErrorCode::Unsupported,
+                culprit_model::t!("provider.mssql.query_waits.not_captured"),
             ));
         }
         let selected_plans = plan_ids.map(ids_parameter).transpose()?;
@@ -546,7 +545,7 @@ impl<R: NativeRead> Reader<R> {
 
 #[async_trait::async_trait]
 impl<R: NativeRead> NativeRead for Reader<R> {
-    fn engine(&self) -> culprit_core::ResolvedEngine {
+    fn engine(&self) -> culprit_model::ResolvedEngine {
         self.io.engine()
     }
 

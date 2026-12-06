@@ -11,11 +11,14 @@ pub mod options;
 pub mod page_server_reads;
 pub mod periods;
 pub mod population;
+pub mod replicas;
 pub mod runtime_fields;
 pub mod sql;
 pub mod timeline;
 pub mod variants;
 pub mod waits;
+#[cfg(feature = "plan-codecs")]
+pub mod window;
 pub use mode::QueryStoreReadMode;
 
 pub type RuntimeMeasurement =
@@ -73,3 +76,9 @@ mod tests {
         assert!(read("on").is_err());
     }
 }
+
+pub const QUERY_STORE: culprit_model::Source = culprit_model::Source {
+    name: crate::read_sources::query_store::QUERY_STORE.id,
+    reads: crate::read_sources::query_store::QUERY_STORE.reads,
+    delivers: &[culprit_model::Capability::QueryStore],
+};

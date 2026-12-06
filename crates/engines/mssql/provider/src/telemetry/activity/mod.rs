@@ -26,13 +26,29 @@ pub(crate) fn bounded_budget(budget: &CollectionBudget) -> CollectionBudget {
 
 type ActivitySource = FrozenSource<BoundFrozenReader<ActivityFrame<MssqlActivityPoint>, SourceReadMetrics>>;
 
-pub(super) fn open(pool: Arc<Pool>, request: &CollectionRequest, host: String, port: u16) -> Result<ActivitySource> {
-    let scope = crate::activity::census_scope::CensusScope::from_request(request)?;
-    let mut request = request.clone();
-    request.budget = bounded_budget(&request.budget);
-    let options = ReadOptions { budget: request.budget.clone(), identity: IdentityDetail::Endpoint };
-    let reader = ActivityReader::open_collection(pool, options, host, port)?.with_census_scope(scope);
-    bind(CensusReader::new(reader, None), &request)
+pub type ActivityCensusCapture =
+    Box<dyn culprit_read::NativeFrozenCapture<Frame = ActivityFrame<MssqlActivityPoint>, Work = SourceReadMetrics>>;
+
+pub(crate) fn open(
+    pool: Arc<Pool>,
+    subject: &culprit_protocol::CollectionSubject,
+    requested: &CollectionBudget,
+    host: String,
+    port: u16,
+    approval: Option<crate::activity::ActivityApproval>,
+) -> Result<ActivityCensusCapture> {
+    let scope = crate::activity::census_scope::CensusScope::from_subject(subject)?;
+    let budget = bounded_budget(requested);
+    if approval.is_some() && budget != *requested {
+        return Err(culprit_model::Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.unsupported")));
+    }
+    let options = ReadOptions { budget, identity: IdentityDetail::Endpoint };
+    let reader = match &approval {
+        Some(profile) => ActivityReader::open_profiled_collection(pool, options, host, port, profile.guard().clone())?,
+        None => ActivityReader::open_collection(pool, options, host, port)?,
+    }
+    .with_census_scope(scope);
+    Ok(Box::new(CensusReader::new(reader, approval)))
 }
 pub(super) fn for_profile(
     pool: Arc<Pool>,
@@ -41,29 +57,22 @@ pub(super) fn for_profile(
     port: u16,
     admission: &SourceProfileAdmission,
 ) -> Result<ActivitySource> {
-    let scope = crate::activity::census_scope::CensusScope::from_request(request)?;
-    if bounded_budget(&request.budget) != request.budget {
-        return Err(culprit_core::Error::new(ErrorCode::Unsupported, culprit_core::t!("collection.unsupported")));
-    }
-    let profile = culprit_core::read_adapter::SourceProfileGuard::new(request, admission)?;
-    let options = ReadOptions { budget: request.budget.clone(), identity: IdentityDetail::Endpoint };
-    let reader =
-        ActivityReader::open_profiled_collection(pool, options, host, port, profile.clone())?.with_census_scope(scope);
-    bind(CensusReader::new(reader, Some(profile)), request)
+    culprit_core::facts::mssql::require_census_selection(request)?;
+    let profile = culprit_core::facts::mssql::activity_read_approval(request, admission, crate::verify_builtin_safety)?;
+    let reader = open(pool, &request.subject, &request.budget, host, port, Some(profile))?;
+    culprit_core::facts::mssql::bind_census_capture(reader, request, |work| {
+        ReadWorkMetrics::from_mssql_session(work.client, work.session)
+    })
 }
 
+#[cfg(test)]
 fn bind<R: crate::read::NativeRead + 'static>(
     reader: CensusReader<R>,
     request: &CollectionRequest,
 ) -> Result<ActivitySource> {
-    FrozenSource::new(
-        BoundFrozenReader::new(
-            Box::new(reader),
-            |frame, _| culprit_core::facts::mssql::bind_census(frame),
-            |work| ReadWorkMetrics::from_mssql_session(work.client, work.session),
-        ),
-        request,
-    )
+    culprit_core::facts::mssql::bind_census_capture(Box::new(reader), request, |work| {
+        ReadWorkMetrics::from_mssql_session(work.client, work.session)
+    })
 }
 
 #[cfg(test)]

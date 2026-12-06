@@ -511,7 +511,7 @@ async fn paired_task_population_echoes_the_original_capture_in_the_same_reader_w
         .find(|recipe| {
             recipe.selector
                 == RecipeSelector::Focused(FocusedRecipeKind::Mssql(
-                    culprit_core::telemetry::MssqlFocusedRecipeKind::PageWaitTasks,
+                    culprit_mssql_knowledge::focused_recipe::MssqlFocusedRecipeKind::PageWaitTasks,
                 ))
         })
         .unwrap();

@@ -1,0 +1,84 @@
+//! Source-selected PostgreSQL page declarations and their original observations.
+use crate::{
+    family::{
+        catalog::{CatalogRow, DefinitionIdentity},
+        settings::SettingRow,
+        statements::StatementDefinition,
+    },
+    replication::ReplicationPoint,
+    retention::{RetentionCoverage, RetentionObservation},
+};
+use culprit_model::{
+    NativeQueryIdentity, ResolvedEngine, catalog::NativeCatalogCounters, native_counters::NativeCounterSet,
+};
+use culprit_protocol::{
+    CatalogDefinitionKind, CollectionTarget, NativeReadContext, SourcePartition, StatementCounterSample,
+};
+pub const POSTGRES_CLEANUP_SOURCE: &str = "postgres-cleanup";
+pub const POSTGRES_SEQUENCES_SOURCE: &str = "postgres-sequences";
+pub const POSTGRES_OPERATIONAL_STATE_SOURCE: &str = "postgres-operational-state";
+pub const POSTGRES_INSTANCE_STATE_SOURCE: &str = "postgres-instance-state";
+pub use crate::replication::SOURCE as POSTGRES_REPLICATION_SOURCE;
+pub const POSTGRES_STATEMENT_COUNTERS_SOURCE: &str = "postgres-statement-counters";
+pub const POSTGRES_STATEMENT_DEFINITIONS_SOURCE: &str = "postgres-statement-definitions";
+pub const POSTGRES_SETTINGS_SOURCE: &str = "postgres-settings";
+pub const POSTGRES_TABLES_SOURCE: &str = "postgres-tables";
+pub const POSTGRES_INDEXES_SOURCE: &str = "postgres-indexes";
+#[derive(Clone, Copy)]
+pub enum PageRead {
+    Statements,
+    Definitions,
+    Operational,
+    InstanceOperational,
+    Settings,
+    Tables,
+    Indexes,
+    Replication,
+    Sequences,
+    Cleanup,
+    Catalog(CatalogDefinitionKind),
+}
+impl PageRead {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Statements => POSTGRES_STATEMENT_COUNTERS_SOURCE,
+            Self::Definitions => POSTGRES_STATEMENT_DEFINITIONS_SOURCE,
+            Self::Operational => POSTGRES_OPERATIONAL_STATE_SOURCE,
+            Self::InstanceOperational => POSTGRES_INSTANCE_STATE_SOURCE,
+            Self::Settings => POSTGRES_SETTINGS_SOURCE,
+            Self::Tables => POSTGRES_TABLES_SOURCE,
+            Self::Indexes => POSTGRES_INDEXES_SOURCE,
+            Self::Replication => POSTGRES_REPLICATION_SOURCE,
+            Self::Sequences => POSTGRES_SEQUENCES_SOURCE,
+            Self::Cleanup => POSTGRES_CLEANUP_SOURCE,
+            Self::Catalog(kind) => kind.object_type(),
+        }
+    }
+}
+
+pub struct PageHeader {
+    pub read: PageRead,
+    pub target: CollectionTarget,
+    pub partition: SourcePartition,
+    pub execution: Option<NativeReadContext>,
+    pub database_oid: String,
+    pub version: u32,
+    pub standby: bool,
+    pub observed_from: String,
+    pub sources: Vec<String>,
+    pub owner: ResolvedEngine,
+    pub max_sql_bytes: usize,
+}
+
+pub enum PageRow {
+    StatementCounters(Box<StatementCounterSample>),
+    StatementDefinition(NativeQueryIdentity, StatementDefinition),
+    Catalog(CatalogDefinitionKind, CatalogRow),
+    Retention(Box<RetentionObservation>),
+    RetentionCoverage(RetentionCoverage),
+    CatalogCounters(&'static str, Box<NativeCatalogCounters>),
+    Replication(Box<ReplicationPoint>),
+    Table(NativeCounterSet),
+    Counters(String, NativeCounterSet),
+    Setting(SettingRow),
+}

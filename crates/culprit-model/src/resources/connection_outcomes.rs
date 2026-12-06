@@ -72,3 +72,42 @@ pub struct ConnectionOutcomeProfile {
     /// Optional native clock from the SAME counter statement. Client clocks and an earlier probe cannot fill it.
     pub observed_at: Option<String>,
 }
+
+use crate::ResetMarker;
+use crate::native_counters::NativeCounterSet;
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub struct ConnectionOutcomeObservation {
+    pub source: String,
+    pub counters: NativeCounterSet,
+}
+
+impl ConnectionOutcomeObservation {
+    pub fn key(&self) -> crate::Result<String> {
+        self.counters.key()
+    }
+}
+pub fn native_connection_rate(
+    profile: &ConnectionOutcomeProfile,
+    counters: &NativeCounterSet,
+    metric: &ConnectionOutcomeMetricSpec,
+) -> Option<super::ConnectionOutcomeRate> {
+    if metric.availability != ConnectionOutcomeAvailability::Supported {
+        return None;
+    }
+    let counter = counters.counters.iter().find(|counter| counter.key == metric.native_key)?;
+    if counter.nature != CounterNature::Cumulative || counter.unit != CounterUnit::Count {
+        return None;
+    }
+    let ResetMarker::At(reset_at) = &counter.reset else { return None };
+    let observed_at = profile.observed_at.as_ref()?;
+    let seconds = crate::counter_rates::counter_span_seconds(&counter.reset, observed_at)?;
+    let value = counter.value.integer()? as f64;
+    let rate = crate::counter_rates::AdmittedCounterRate::new(value, seconds)?;
+    Some(super::ConnectionOutcomeRate {
+        per_second: rate.per_second(),
+        seconds: rate.seconds(),
+        reset_at: reset_at.clone(),
+        observed_at: observed_at.clone(),
+    })
+}

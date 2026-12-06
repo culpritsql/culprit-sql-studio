@@ -1,5 +1,6 @@
 use super::*;
 use crate::progress::test_support::{self as fixture, AT, BACKEND, REQUEST};
+use culprit_core::telemetry::*;
 use serde_json::json;
 
 pub(crate) fn actor_row() -> Row {
@@ -51,7 +52,9 @@ pub(crate) async fn request_and_metadata() -> (ActivityRequestFocus, Metadata) {
             coverage: StateSourceCoverage::collected("pg_stat_activity".into(), 1),
         }),
     };
-    let actor = super::super::activity::decode_row(actor_row(), "16384").unwrap().facts.unwrap();
+    let actor = culprit_core::telemetry::family_activity::bind_locked_point(
+        super::super::activity::decode_row(actor_row(), "16384").unwrap().facts.unwrap(),
+    );
     (fixture::focus_from(&source, actor), metadata)
 }
 
@@ -105,7 +108,7 @@ pub(crate) fn endpoint_rows(request: &ActivityRequestFocus, startup: bool) -> Ve
 async fn same_native_decoder_retains_exact_conflicts_and_selected_relation_edges_in_one_dispatch() {
     let (request, meta) = request_and_metadata().await;
     let mut reader = fixture::Reader { replies: [Ok(endpoint_rows(&request, true))].into(), ..Default::default() };
-    let point = read(&mut reader, &meta, &request).await.unwrap();
+    let point = read(&mut reader, &meta, &request.original.key).await.unwrap();
     assert_eq!(reader.calls.len(), 1);
     assert_eq!(
         point.conflicts.counters.iter().find(|counter| counter.key == "confl_lock").unwrap().value.integer(),
@@ -127,7 +130,7 @@ async fn empty_startup_is_retained_context_and_duplicate_or_missing_native_field
     let (request, meta) = request_and_metadata().await;
     let rows = endpoint_rows(&request, false);
     let mut reader = fixture::Reader { replies: [Ok(rows.clone())].into(), ..Default::default() };
-    let point = read(&mut reader, &meta, &request).await.unwrap();
+    let point = read(&mut reader, &meta, &request.original.key).await.unwrap();
     assert!(point.processes.is_empty());
     for defect in ["duplicate", "missing", "foreign-database"] {
         let mut rows = rows.clone();
@@ -145,7 +148,7 @@ async fn empty_startup_is_retained_context_and_duplicate_or_missing_native_field
             }
         }
         let mut reader = fixture::Reader { replies: [Ok(rows)].into(), ..Default::default() };
-        assert!(read(&mut reader, &meta, &request).await.is_err(), "{defect}");
+        assert!(read(&mut reader, &meta, &request.original.key).await.is_err(), "{defect}");
         assert_eq!(reader.calls.len(), 1);
     }
 }
@@ -174,7 +177,7 @@ async fn conflict_database_oid_uses_exact_native_json_string_and_refuses_coercio
         ]);
         let mut reader = fixture::Reader { replies: [Ok(rows)].into(), ..Default::default() };
         assert_eq!(
-            CollectionStop::from_error(&read(&mut reader, &meta, &request).await.unwrap_err()),
+            CollectionStop::from_error(&read(&mut reader, &meta, &request.original.key).await.unwrap_err()),
             CollectionStop::InvalidPage,
             "{oid}"
         );

@@ -1,7 +1,11 @@
 //! Shared native acquisition precedes independent, exact-population snapshot projection.
 use super::*;
-use culprit_core::telemetry::{CollectionStop, NativeIdentity, SourceShutdown};
-use culprit_core::{QueryStoreScope, RuntimePopulationCatalog, Snapshot, WorkloadKind};
+use culprit_model::NativeIdentity;
+#[cfg(test)]
+use culprit_model::WorkloadKind;
+use culprit_model::workload::RuntimePopulationCatalog;
+use culprit_mssql_knowledge::workload_advice::QueryStoreScope;
+use culprit_protocol::{CollectionStop, SourceShutdown};
 
 mod retention;
 
@@ -43,7 +47,7 @@ impl Workloads {
         &mut self,
         minutes: u32,
         shutdown: SourceShutdown,
-        context: Option<culprit_core::telemetry::NativeReadContext>,
+        context: Option<culprit_protocol::NativeReadContext>,
     ) {
         if let Some(pending) = self.pending_compilation.take() {
             let compilation = pending.finish(minutes, &mut self.participants(), shutdown, context);
@@ -63,13 +67,13 @@ impl Workloads {
         database: &str,
         host: &str,
         port: u16,
-    ) -> Result<culprit_core::DatabaseIdentity> {
+    ) -> Result<culprit_model::DatabaseIdentity> {
         let mut contexts = std::iter::once(&self.requested)
             .chain(self.populations.iter().map(|(_, part)| part))
             .filter_map(|part| part.database.as_ref());
         let Some(context) = contexts.next() else {
-            return Ok(culprit_core::DatabaseIdentity::server(
-                culprit_core::engine_ids::MSSQL,
+            return Ok(culprit_model::DatabaseIdentity::server(
+                culprit_mssql_knowledge::ID,
                 database,
                 host,
                 port,
@@ -82,14 +86,12 @@ impl Workloads {
         Ok(context.identity(host, port))
     }
 
-    pub(super) fn project(self, shared: ScanEvidence, options: &SnapshotOptions) -> Result<PopulationAcquisition> {
-        retention::project(shared, self, options)
-    }
-
-    pub(super) fn project_requested(self, mut shared: ScanEvidence, options: &SnapshotOptions) -> Result<Snapshot> {
-        shared.base.runtime_populations = self.catalog;
-        self.requested.apply(&mut shared, options)?;
-        shared.finish(options)
+    pub(super) fn into_readings(self) -> culprit_mssql_knowledge::scan::PopulationWorkloads {
+        culprit_mssql_knowledge::scan::PopulationWorkloads {
+            requested: self.requested.into_read(),
+            populations: self.populations.into_iter().map(|(selector, part)| (selector, part.into_read())).collect(),
+            catalog: self.catalog,
+        }
     }
 
     fn allows_cache_fallback(&self) -> bool {
@@ -99,7 +101,7 @@ impl Workloads {
             && self.populations.iter().all(|(_, part)| part.workload.is_none())
     }
 
-    fn fail_provisional(&mut self, error: &culprit_core::Error) {
+    fn fail_provisional(&mut self, error: &culprit_model::Error) {
         self.pending_compilation = None;
         self.compilation = signals::CompilationRead::failed(error);
         self.stop_followup = true;
@@ -140,20 +142,13 @@ impl WorkloadPart {
             .collect()
     }
 
-    fn apply(self, scan: &mut ScanEvidence, options: &SnapshotOptions) -> Result<()> {
-        // Connected-member wait totals cannot stand in for a selected Query Store group's missing/empty waits.
-        if self.workload.as_ref().is_some_and(|workload| workload.kind == Some(WorkloadKind::QueryStore))
-            || options.workload_population.is_some()
-            || !self.waits.is_empty()
-        {
-            scan.native.wait_categories.clear();
-            scan.base.waits = self.waits;
+    fn into_read(self) -> culprit_mssql_knowledge::scan::WorkloadRead {
+        culprit_mssql_knowledge::scan::WorkloadRead {
+            workload: self.workload,
+            waits: self.waits,
+            coverage: self.outcome,
         }
-        scan.base.workload = scan.native.record_mssql_workload(self.workload)?;
-        scan.apply_coverage(self.outcome);
-        Ok(())
     }
-
     pub(super) fn finish_window(
         &mut self,
         window: &crate::query_store::window_sql::FrozenWindow,
@@ -242,7 +237,7 @@ async fn acquire<R: NativeRead>(reader: &mut crate::query_store::Reader<R>, opti
         vec![None]
     };
     let mut retained = retention::WorkloadBudget::default();
-    let mut terminal_error: Option<culprit_core::Error> = None;
+    let mut terminal_error: Option<culprit_model::Error> = None;
     for selector in selectors {
         let mut selected = options.clone();
         selected.workload_population = selector.clone();
@@ -303,9 +298,9 @@ async fn acquire<R: NativeRead>(reader: &mut crate::query_store::Reader<R>, opti
     if catalog.partitioned && !workloads.stop_followup {
         if catalog.requires_selection {
             workloads.requested = failed_part(
-                &culprit_core::Error::new(
-                    culprit_core::ErrorCode::Unsupported,
-                    culprit_core::t!("provider.mssql.query_store.population_required"),
+                &culprit_model::Error::new(
+                    culprit_model::ErrorCode::Unsupported,
+                    culprit_model::t!("provider.mssql.query_store.population_required"),
                 ),
                 Some(catalog),
             );
@@ -316,7 +311,7 @@ async fn acquire<R: NativeRead>(reader: &mut crate::query_store::Reader<R>, opti
     workloads
 }
 
-pub(super) fn failed_part(error: &culprit_core::Error, catalog: Option<RuntimePopulationCatalog>) -> WorkloadPart {
+pub(super) fn failed_part(error: &culprit_model::Error, catalog: Option<RuntimePopulationCatalog>) -> WorkloadPart {
     let mut part = WorkloadPart { catalog, ..Default::default() };
     part.outcome.source_failed(&sources::QUERY_STORE, error);
     part

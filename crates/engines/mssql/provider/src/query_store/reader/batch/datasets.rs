@@ -18,9 +18,9 @@ impl<R: NativeRead> Reader<R> {
         self.load_summaries(minutes).await?;
         let window = self.window(minutes).await?;
         if window.capture == culprit_protocol::wait_semantics::WaitCaptureState::Unavailable {
-            return Err(culprit_core::Error::new(
-                culprit_core::ErrorCode::Unsupported,
-                culprit_core::t!("provider.mssql.query_waits.not_captured"),
+            return Err(culprit_model::Error::new(
+                culprit_model::ErrorCode::Unsupported,
+                culprit_model::t!("provider.mssql.query_waits.not_captured"),
             ));
         }
         if self.batch.as_ref().and_then(|batch| batch.waits.as_ref()).is_none() {

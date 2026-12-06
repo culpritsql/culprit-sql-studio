@@ -246,7 +246,7 @@ fn probe() -> Probe {
     }
 }
 
-fn reasons(missing: &[culprit_core::MissingCapability]) -> String {
+fn reasons(missing: &[culprit_model::MissingCapability]) -> String {
     missing
         .iter()
         .map(|m| {
@@ -254,7 +254,7 @@ fn reasons(missing: &[culprit_core::MissingCapability]) -> String {
                 "{:?}: {} | {}",
                 m.capability,
                 m.reason,
-                m.fix.as_ref().map(culprit_core::LocalizedText::text).unwrap_or("-")
+                m.fix.as_ref().map(culprit_model::LocalizedText::text).unwrap_or("-")
             )
         })
         .collect::<Vec<_>>()
@@ -291,9 +291,9 @@ Showplan: This login cannot request estimated plans. | GRANT SHOWPLAN TO [reader
          ON (OPERATION_MODE = READ_WRITE);"
     );
     let unknown = Probe {
-        query_store: QueryStoreProbe::Failed(culprit_core::Error::new(
-            culprit_core::ErrorCode::QueryFailed,
-            culprit_core::message!("provider.mssql.capability.query_store_options"),
+        query_store: QueryStoreProbe::Failed(culprit_model::Error::new(
+            culprit_model::ErrorCode::QueryFailed,
+            culprit_model::message!("provider.mssql.capability.query_store_options"),
         )),
         can_view_database_state: Some(true),
         can_showplan: Some(true),
@@ -368,11 +368,11 @@ fn deadlock_sources() {
     );
     assert_eq!(system_health_files(), "system_health event files");
     assert_eq!(
-        culprit_core::t!("provider.mssql.deadlocks.configured_file_recent"),
+        culprit_model::t!("provider.mssql.deadlocks.configured_file_recent"),
         "Read from configured system_health event files; the retained history may be incomplete."
     );
     assert_eq!(
-        culprit_core::t!("provider.mssql.deadlocks.configured_file_unavailable"),
+        culprit_model::t!("provider.mssql.deadlocks.configured_file_unavailable"),
         "Shared deadlock collection needs one readable absolute native event-file configuration. The available metadata does not establish that path."
     );
     let unreadable = said(&parse_deadlock_xml("not xml", "pasted").unwrap_err());
@@ -419,17 +419,13 @@ Trigger audit on sales.orders was created
 Trigger sales.audit was altered
 Trigger audit on sales.orders was altered"
     );
-    use crate::operations::*;
+    use culprit_mssql_knowledge::resources::space::{SpaceAllocationKind, filegroup_name, log_name, tempdb_name};
     assert_eq!(log_name("shop"), "shop transaction log");
     assert_eq!(filegroup_name("shop", "PRIMARY"), "shop data filegroup PRIMARY");
     assert_eq!(tempdb_name(), "tempdb data files (whole instance)");
-    let parts = tempdb_parts(&[
-        native::SpacePart { kind: native::SpacePartKind::Users, bytes: Some("1".into()) },
-        native::SpacePart { kind: native::SpacePartKind::Internals, bytes: Some("2".into()) },
-        native::SpacePart { kind: native::SpacePartKind::Versions, bytes: Some("3".into()) },
-    ]);
     assert_eq!(
-        parts.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(),
+        [SpaceAllocationKind::UserObjects, SpaceAllocationKind::InternalObjects, SpaceAllocationKind::VersionStore]
+            .map(SpaceAllocationKind::label),
         ["User objects", "Internal objects", "Version store (tempdb)"]
     );
 }
@@ -552,7 +548,7 @@ fn no_readable_showplan_keeps_the_first_safe_failure_and_the_recovery_hint() {
     let bad = "<ShowPlanXML>\n<private-plan-sample></wrong>".to_owned();
     for candidates in [vec![bad.clone(), "<ShowPlanXML/>".into()], vec!["<ShowPlanXML/>".into(), bad.clone()]] {
         let error = crate::statement::best_plan(&candidates).unwrap_err();
-        assert_eq!(error.code, culprit_core::ErrorCode::Unsupported);
+        assert_eq!(error.code, culprit_model::ErrorCode::Unsupported);
         let hint = error.hint.as_deref().unwrap();
         assert_eq!(
             hint,

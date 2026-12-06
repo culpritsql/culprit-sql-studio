@@ -23,7 +23,7 @@ pub(super) fn require_profile(identity: &Identity) -> Result<()> {
         Identity::LocalDatabase(owner) if matches!(owner.activity.edition, 2..=4) && owner.activity.major >= 16 => {
             Ok(())
         }
-        _ => Err(Error::new(ErrorCode::Unsupported, culprit_core::t!("collection.unsupported"))),
+        _ => Err(Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.unsupported"))),
     }
 }
 

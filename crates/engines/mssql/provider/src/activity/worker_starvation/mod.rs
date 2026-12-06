@@ -38,9 +38,9 @@ impl<R: NativeRead> ActivityReader<R> {
             return Err(CollectionStop::SourceUnavailable.error());
         }
         if !matches!(owner.activity.edition, 2 | 3 | 4 | 5 | 8) || owner.activity.major < 13 {
-            return Err(culprit_core::Error::new(
-                culprit_core::ErrorCode::Unsupported,
-                culprit_core::t!("collection.unsupported"),
+            return Err(culprit_model::Error::new(
+                culprit_model::ErrorCode::Unsupported,
+                culprit_model::t!("collection.unsupported"),
             ));
         }
         let initial = execution_context(&owner, &owner, expected)?;

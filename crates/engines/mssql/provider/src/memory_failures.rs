@@ -98,21 +98,21 @@ async fn collect_from<R: NativeRead>(
     if !requested {
         coverage.not_applicable(
             &sources::MEMORY_FAILURES,
-            culprit_core::message!("provider.memory_failures.not_requested"),
+            culprit_model::message!("provider.memory_failures.not_requested"),
         );
         return (None, coverage);
     }
     if Availability::from_edition(edition) == Availability::Boxed {
         coverage.not_applicable(
             &sources::MEMORY_FAILURES,
-            culprit_core::message!("provider.mssql.memory_failures.boxed_unavailable"),
+            culprit_model::message!("provider.mssql.memory_failures.boxed_unavailable"),
         );
         return (None, coverage);
     }
     if Availability::from_edition(edition) == Availability::Unsupported {
         coverage.source_failed(
             &sources::MEMORY_FAILURES,
-            &culprit_core::Error::new(ErrorCode::Unsupported, culprit_core::t!("collection.unsupported")),
+            &culprit_model::Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.unsupported")),
         );
         return (None, coverage);
     }
@@ -130,7 +130,7 @@ async fn collect_from<R: NativeRead>(
         Ok(None) => {
             coverage.not_applicable(
                 &sources::MEMORY_FAILURES,
-                culprit_core::message!("provider.mssql.memory_failures.boxed_unavailable"),
+                culprit_model::message!("provider.mssql.memory_failures.boxed_unavailable"),
             );
             (None, coverage)
         }

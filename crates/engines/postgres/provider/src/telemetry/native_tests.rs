@@ -520,7 +520,7 @@ async fn native_activity_persists_waiting_and_idle_metadata_before_optional_live
         manifest.description.as_ref().unwrap().observation.activity().unwrap().population,
         ActivityPopulation::ClientBackends
     );
-    let live = provider.live().await.unwrap();
+    let live = culprit_core::facts::postgres::bind_sessions(provider.engine(), provider.live().await.unwrap());
     assert_eq!(
         live.sessions.iter().find(|row| row.id == waiter_pid).unwrap().blocked_by.as_deref(),
         Some(owner_pid.as_str())

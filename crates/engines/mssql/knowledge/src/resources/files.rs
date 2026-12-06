@@ -134,16 +134,60 @@ fn storage_native_code(value: &str) -> Option<u8> {
 fn storage_positive(value: &str) -> bool {
     value.parse::<u32>().is_ok_and(|v| v > 0 && v.to_string() == value)
 }
-fn storage_time(at: &str) -> bool {
+pub(super) fn storage_time(at: &str) -> bool {
     at.len() <= 64 && ObservationBounds::new(at, at).is_some()
 }
-fn storage_name(name: &str) -> bool {
+pub(super) fn storage_name(name: &str) -> bool {
     !name.trim().is_empty() && name.len() <= 512
 }
 fn storage_invalid() -> Error {
     CollectionStop::InvalidPage.error()
 }
 
-fn valid_counter(value: &str) -> bool {
+pub(super) fn valid_counter(value: &str) -> bool {
     Counter::from_native_decimal(value).is_some()
+}
+
+impl MssqlDatabaseFile {
+    pub fn decode(row: &crate::row::NativeRow) -> Result<Self> {
+        use crate::row::{
+            integer, invalid_data, optional_boolean, optional_counter, optional_text, signed_integer, text,
+        };
+        let required = |key| optional_counter(row, key)?.ok_or_else(invalid_data);
+        let native_type = u8::try_from(integer(row, "file_type")?).map_err(|_| invalid_data())?;
+        let native_state = u8::try_from(integer(row, "file_state")?).map_err(|_| invalid_data())?;
+        let snapshot = optional_boolean(row, "database_is_snapshot")?;
+        let profile = MssqlDatabaseFileProfile::from_native(native_type, native_state, snapshot);
+        let used_pages = optional_counter(row, "used_pages")?;
+        if used_pages.is_some() && !profile.used_pages_supported {
+            return Err(invalid_data());
+        }
+        let file = MssqlDatabaseFile {
+            native_object: "sys.database_files".into(),
+            kind: profile.kind,
+            size_basis: profile.size_basis,
+            page_size_bytes: Self::PAGE_SIZE_BYTES,
+            observed_at: text(row, "observed_at")?,
+            database: text(row, "database_name")?,
+            native_database_id: required("database_id")?,
+            file_id: required("native_id")?,
+            file_guid: optional_text(row, "file_guid")?,
+            native_type: native_type.to_string(),
+            type_description: optional_text(row, "file_type_desc")?,
+            native_state: native_state.to_string(),
+            state_description: optional_text(row, "file_state_desc")?,
+            data_space_id: required("data_space_id")?,
+            logical_name: text(row, "name")?,
+            size_pages: required("size_pages")?,
+            maximum_size_pages: signed_integer(row, "max_size_pages")?.to_string(),
+            growth: required("growth")?,
+            growth_is_percent: optional_boolean(row, "is_percent_growth")?,
+            is_read_only: optional_boolean(row, "is_read_only")?,
+            filegroup_read_only: optional_boolean(row, "filegroup_read_only")?,
+            is_sparse: optional_boolean(row, "is_sparse")?,
+            database_is_snapshot: snapshot,
+            used_pages,
+        };
+        file.is_valid().then_some(file).ok_or_else(invalid_data)
+    }
 }

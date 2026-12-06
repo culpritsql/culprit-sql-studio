@@ -164,7 +164,7 @@ impl StateSource {
             _ => return Err(invalid_data()),
         };
         if expected_budget != request.budget {
-            return Err(culprit_core::Error::new(ErrorCode::Unsupported, culprit_core::t!("collection.unsupported")));
+            return Err(culprit_model::Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.unsupported")));
         }
         let profile = culprit_core::read_adapter::SourceProfileGuard::new(request, admission)?;
         let builtin_policy = profile.builtin_policy().cloned();
@@ -522,9 +522,9 @@ impl<R: NativeRead> TelemetrySource for StateSource<R> {
                     }
                     subject::Identity::Database { .. } => {}
                     _ => {
-                        return Err(culprit_core::Error::new(
-                            culprit_core::ErrorCode::Unsupported,
-                            culprit_core::t!("collection.unsupported"),
+                        return Err(culprit_model::Error::new(
+                            culprit_model::ErrorCode::Unsupported,
+                            culprit_model::t!("collection.unsupported"),
                         ));
                     }
                 }
@@ -544,9 +544,9 @@ impl<R: NativeRead> TelemetrySource for StateSource<R> {
         if dataset == SnapshotDataset::Mssql(MssqlDataset::ProcessCpu)
             && !matches!(&read.identity,subject::Identity::Instance(owner) if [2,3,4].contains(&owner.engine_edition()))
         {
-            return Err(culprit_core::Error::new(
-                culprit_core::ErrorCode::Unsupported,
-                culprit_core::t!("collection.unsupported"),
+            return Err(culprit_model::Error::new(
+                culprit_model::ErrorCode::Unsupported,
+                culprit_model::t!("collection.unsupported"),
             ));
         }
         let target = read.identity.target();
@@ -635,9 +635,9 @@ impl<R: NativeRead> TelemetrySource for StateSource<R> {
         if !final_metadata_visible {
             for (source, family) in sources.iter_mut().zip(&families) {
                 if family.requires_metadata()
-                    && matches!(source.state, culprit_core::SourceState::Collected | culprit_core::SourceState::Empty)
+                    && matches!(source.state, culprit_model::SourceState::Collected | culprit_model::SourceState::Empty)
                 {
-                    source.state = culprit_core::SourceState::Partial;
+                    source.state = culprit_model::SourceState::Partial;
                     source.complete_scope = false;
                     source.error_code = Some(ErrorCode::PermissionDenied);
                 }

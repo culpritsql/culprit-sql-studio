@@ -2,6 +2,7 @@
 use super::*;
 use crate::{progress::test_support, read::QueryRead};
 use culprit_core::engine_ids;
+use culprit_model::time::canonical_time;
 use std::collections::VecDeque;
 
 const FROM: &str = "2026-11-23T10:00:00Z";
@@ -110,7 +111,7 @@ async fn scan_pays_four_paired_context_statements_and_preserves_primary_or_recov
         );
         assert_eq!(reader.original.calls[2], SCAN.sql(1_000));
         assert_eq!(collected.values.len(), 2);
-        assert_eq!(collected.read.observations[0].value_in_use.as_deref(), Some("off"));
+        assert_eq!(collected.read.observations[0].setting.as_deref(), Some("off"));
         let PostgresSettingsAcquisition::Completed { context } = &collected.read.acquisition else { panic!() };
         assert_eq!(context.database_writable, Some(writable));
         assert!(context.target.database().unwrap().incarnation.is_none());
@@ -130,7 +131,7 @@ async fn initial_member_denial_preserves_raw_settings_but_a_later_member_cannot_
     let collected = crate::catalog::settings(&mut reader, "fixture.invalid", 5432).await.unwrap();
     assert!(collected.failure.is_none(), "existing optional native-member permission policy remains unchanged");
     assert_eq!(reader.original.calls.len(), 6);
-    assert_eq!(collected.read.observations[0].value_in_use.as_deref(), Some("off"));
+    assert_eq!(collected.read.observations[0].setting.as_deref(), Some("off"));
     assert!(matches!(
         collected.read.acquisition,
         PostgresSettingsAcquisition::Unqualified { reason: PostgresSettingsAcquisitionGap::ContextUnavailable, .. }
@@ -177,7 +178,7 @@ async fn final_role_database_process_and_member_changes_preserve_rows_and_stop_b
     let collected = crate::catalog::settings(&mut reader, "fixture.invalid", 5432).await.unwrap();
     assert_eq!(reader.original.calls.len(), 5);
     assert!(collected.failure.is_some());
-    assert_eq!(collected.read.observations[0].value_in_use.as_deref(), Some("off"));
+    assert_eq!(collected.read.observations[0].setting.as_deref(), Some("off"));
 }
 
 #[tokio::test]
@@ -212,7 +213,7 @@ async fn final_cancel_or_unconfirmed_failure_retains_already_observed_rows_witho
             collected.failure.as_ref().unwrap().detail,
             Some(culprit_core::ErrorDetail::CollectionStopped(stop))
         );
-        assert_eq!(collected.read.observations[0].value_in_use.as_deref(), Some("off"));
+        assert_eq!(collected.read.observations[0].setting.as_deref(), Some("off"));
         assert!(
             collected
                 .read
@@ -234,7 +235,7 @@ async fn null_value_and_caller_query_exhaustion_preserve_raw_facts_without_defau
     let mut reader = scripted_reader(true);
     reader.original.replies[2] = Ok(vec![setting(None)]);
     let collected = crate::catalog::settings(&mut reader, "fixture.invalid", 5432).await.unwrap();
-    assert!(collected.read.observations[0].value_in_use.is_none());
+    assert!(collected.read.observations[0].setting.is_none());
     assert_eq!(collected.values.len(), 1, "only the independently read database-age value is displayable");
     let PostgresSettingsAcquisition::Completed { context } = &collected.read.acquisition else { panic!() };
     assert!(collected.read.configuration(context.target.database()).setting("autovacuum").is_none());

@@ -127,3 +127,24 @@ mod sql;
 pub use sql::recovery_query;
 
 mod delta;
+
+impl RecoveryReplay for culprit_model::replication::NativeReplicationSample {
+    fn facts(&self) -> Option<ReplayFacts<'_>> {
+        self.is_valid().then_some(ReplayFacts {
+            identity: &self.measurements.identity,
+            properties: &self.measurements.properties,
+            scope: self.measurements.scope,
+        })
+    }
+}
+
+/// Original endpoints before the host attaches the authenticated Activity receipt.
+pub type RecoveryEndpoint = PostgresRecoveryEndpoint<
+    culprit_model::native_counters::NativeCounterSet,
+    culprit_model::replication::NativeReplicationSample,
+>;
+pub type RecoveryRead = PostgresReadableSecondaryRecoveryPoint<
+    culprit_protocol::request_work::NativeRequestOrigin,
+    culprit_model::native_counters::NativeCounterSet,
+    culprit_model::replication::NativeReplicationSample,
+>;

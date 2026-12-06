@@ -146,7 +146,7 @@ fn record_application_result(coverage: &mut Coverage, result: Result<Vec<Replica
     if rows.iter().any(|row| !direction_known(row)) {
         coverage.partial(
             &crate::sources::REPLICATION,
-            culprit_core::message!("provider.mssql.replication.direction_unknown"),
+            culprit_model::message!("provider.mssql.replication.direction_unknown"),
         );
     }
     rows.iter().filter_map(application).collect()
@@ -173,7 +173,7 @@ pub(crate) async fn collect(
     settings: &mut Vec<Setting>,
     pressure: &mut Option<Pressure>,
 ) -> Coverage {
-    let mut reader = crate::read::ReadSession::new(pool, culprit_core::telemetry::CollectionBudget::default());
+    let mut reader = crate::read::ReadSession::new(pool, culprit_protocol::CollectionBudget::default());
     collect_from(&mut reader, probe.engine_edition, &probe.grant_hint(), settings, pressure).await
 }
 
@@ -214,12 +214,12 @@ async fn collect_from<R: NativeRead>(
     match completed {
         Ok(raw) => {
             for source in &raw.sources {
-                let rows = if source.state == culprit_core::SourceState::Unavailable {
-                    let error = culprit_core::Error::new(
-                        source.error_code.unwrap_or(culprit_core::ErrorCode::QueryFailed),
-                        culprit_core::t!("provider.mssql.replication.native_unavailable"),
+                let rows = if source.state == culprit_model::SourceState::Unavailable {
+                    let error = culprit_model::Error::new(
+                        source.error_code.unwrap_or(culprit_model::ErrorCode::QueryFailed),
+                        culprit_model::t!("provider.mssql.replication.native_unavailable"),
                     );
-                    Err(if error.code == culprit_core::ErrorCode::PermissionDenied {
+                    Err(if error.code == culprit_model::ErrorCode::PermissionDenied {
                         error.with_hint(grant_hint)
                     } else {
                         error
@@ -239,10 +239,10 @@ async fn collect_from<R: NativeRead>(
                     .get_or_insert_with(Pressure::default)
                     .replicas
                     .extend(record_application_result(&mut coverage, rows));
-                if !source.complete_scope && source.state != culprit_core::SourceState::Unavailable {
+                if !source.complete_scope && source.state != culprit_model::SourceState::Unavailable {
                     coverage.partial(
                         &crate::sources::REPLICATION,
-                        culprit_core::message!("provider.mssql.replication.visibility_partial"),
+                        culprit_model::message!("provider.mssql.replication.visibility_partial"),
                     );
                 }
             }

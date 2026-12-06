@@ -156,7 +156,7 @@ async fn collect_from<R: NativeRead>(
     }
     (read, coverage)
 }
-const SOURCES: [&culprit_core::Source; 4] = [
+const SOURCES: [&culprit_model::Source; 4] = [
     &crate::sources::AGENT_JOBS,
     &crate::sources::AGENT_STEPS,
     &crate::sources::AGENT_HISTORY,
@@ -177,13 +177,13 @@ fn source_coverage(read: &MssqlAgentJobsSnapshot) -> Result<Coverage> {
     let mut coverage = Coverage::default();
     for (source, outcome) in mapped {
         match outcome.state {
-            culprit_core::SourceState::Collected
-            | culprit_core::SourceState::Empty
-            | culprit_core::SourceState::NotApplicable => coverage.recorded(source, outcome.state, None),
+            culprit_model::SourceState::Collected
+            | culprit_model::SourceState::Empty
+            | culprit_model::SourceState::NotApplicable => coverage.recorded(source, outcome.state, None),
             _ => coverage.recorded_message(
                 source,
                 outcome.state,
-                culprit_core::message!("view.mssql_agent_jobs.source.gap"),
+                culprit_model::message!("view.mssql_agent_jobs.source.gap"),
             ),
         }
     }
@@ -191,7 +191,7 @@ fn source_coverage(read: &MssqlAgentJobsSnapshot) -> Result<Coverage> {
 }
 
 fn unsupported() -> Error {
-    Error::new(ErrorCode::Unsupported, culprit_core::t!("view.mssql_agent_jobs.unavailable"))
+    Error::new(ErrorCode::Unsupported, culprit_model::t!("view.mssql_agent_jobs.unavailable"))
 }
 
 #[cfg(test)]

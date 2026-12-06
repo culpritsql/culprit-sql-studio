@@ -8,8 +8,14 @@ use culprit_postgres_knowledge::maintenance::{ColumnLayout, bloat_bytes, bloat_s
 use std::collections::HashMap;
 
 use crate::read::QueryRead;
-use culprit_core::{ConstraintIssue, Coverage, FileIo, FileKind, Pressure, Setting, Signal, SignalScope, SignalUnit};
 use culprit_model::catalog::TableStorage;
+use culprit_model::{
+    Coverage, FileKind,
+    catalog::{ConstraintIssue, Setting},
+    resources::{FileIo, Signal, SignalUnit},
+    waits::SignalScope,
+};
+use culprit_postgres_knowledge::scan::pressure::ScanPressure as Pressure;
 use culprit_postgres_knowledge::scan::{PostgresStatement as QueryStat, PostgresWorkload as Workload, ScanCatalog};
 
 use crate::probe::{Probe, StatementsAccess};
@@ -34,7 +40,11 @@ pub async fn collect(
             &sources::QUERY_COSTS,
             attach_costs(client, relation, probe.version_num, &mut workload.queries).await,
         );
-        culprit_core::signals::fill_row_bytes(&mut workload.queries);
+        for query in &mut workload.queries {
+            if let Some(width) = query.plan.as_ref().and_then(|plan| plan.output_row_bytes()) {
+                query.costs.get_or_insert_with(Default::default).row_bytes = Some(width);
+            }
+        }
     }
     if let Some(by_table) = coverage
         .read(&culprit_postgres_knowledge::PostgresRead::HeapStorage.source(), storage(client, probe.version_num).await)
@@ -55,7 +65,7 @@ pub async fn collect(
     }
     let pressure = pressure.get_or_insert_with(Pressure::default);
     if let Some(files) = coverage.read(&sources::FILE_LATENCY, files(client, probe.version_num).await) {
-        pressure.files = files;
+        pressure.base.files = files;
     }
     let replication = culprit_postgres_knowledge::PostgresRead::Replication.source();
     if probe.version_num >= 100_000
@@ -65,15 +75,15 @@ pub async fn collect(
         if acquired.profile_unavailable {
             coverage.not_applicable(
                 &replication,
-                culprit_core::message!("provider.postgres.coverage.replication_profile_unavailable"),
+                culprit_model::message!("provider.postgres.coverage.replication_profile_unavailable"),
             );
         } else if !acquired.complete_visibility {
-            coverage.partial(&replication, culprit_core::message!("provider.postgres.coverage.replication_hidden"));
+            coverage.partial(&replication, culprit_model::message!("provider.postgres.coverage.replication_hidden"));
         } else {
             coverage.completed(&replication, acquired.snapshot.observations.len());
         }
-        pressure.replicas = acquired.replicas;
-        pressure.native.replication = Some(Box::new(acquired.snapshot));
+        pressure.base.replicas = acquired.replicas;
+        pressure.native.replication = Some(acquired.snapshot);
     }
     coverage
 }
@@ -110,7 +120,7 @@ async fn attach_costs(
     relation: &str,
     version_num: u32,
     queries: &mut [QueryStat],
-) -> culprit_core::Result<()> {
+) -> culprit_model::Result<()> {
     let columns = costs_columns(version_num);
     let ids: Vec<&str> = queries
         .iter()
@@ -153,12 +163,12 @@ async fn attach_costs(
 
 /// Optional cost enrichment cannot repair a changed or missing native entry. Different user/reset/process rows
 /// remain independent even when their numeric queryid or representative SQL text happens to match.
-fn attach_cost_rows(queries: &mut [QueryStat], rows: &[Row], total_wal: Option<&Row>) -> culprit_core::Result<()> {
+fn attach_cost_rows(queries: &mut [QueryStat], rows: &[Row], total_wal: Option<&Row>) -> culprit_model::Result<()> {
     let mut by_identity = HashMap::new();
     for row in rows {
         let identity = crate::native::statements::scan_identity(row)?;
         if by_identity.insert(identity.native().key()?, row).is_some() {
-            return Err(culprit_core::telemetry::CollectionStop::InvalidPage.error());
+            return Err(culprit_protocol::CollectionStop::InvalidPage.error());
         }
     }
     for query in queries {
@@ -166,8 +176,7 @@ fn attach_cost_rows(queries: &mut [QueryStat], rows: &[Row], total_wal: Option<&
         let Some(row) = by_identity.get(&identity.native().key()?) else { continue };
         let denominator = total_wal.and_then(|total| {
             let since = identity.qualifiers.get("stats_since")?;
-            let canonical =
-                |name| total.text(name).and_then(|value| culprit_core::telemetry::canonical_time(&value).ok());
+            let canonical = |name| total.text(name).and_then(|value| culprit_model::time::canonical_time(&value).ok());
             (total.number("unknown_reset") == Some(0.0)
                 && canonical("reset_from").as_ref() == Some(since)
                 && canonical("reset_until").as_ref() == Some(since))
@@ -211,7 +220,7 @@ fn statement_costs(
 async fn storage(
     client: &mut impl QueryRead,
     version_num: u32,
-) -> culprit_core::Result<HashMap<(String, String), TableStorage>> {
+) -> culprit_model::Result<HashMap<(String, String), TableStorage>> {
     let sql = culprit_postgres_knowledge::maintenance::heap_storage_sql(version_num);
     let mut out: HashMap<(String, String), TableStorage> = query(client, &sql)
         .await?
@@ -236,9 +245,9 @@ async fn storage(
                 },
             ))
         })
-        .collect::<culprit_core::Result<_>>()?;
+        .collect::<culprit_model::Result<_>>()?;
     // The estimate is a bonus: without it the update footprint still stands.
-    let limit = culprit_core::limits::MAX_RESULT_ROWS;
+    let limit = culprit_model::limits::MAX_RESULT_ROWS;
     let sql = bloat_sql(u32::try_from(limit + 1).unwrap_or(u32::MAX));
     if let Ok(rows) = query(client, &sql).await
         && rows.len() < limit
@@ -252,7 +261,7 @@ async fn storage(
     Ok(out)
 }
 
-fn heap_storage(row: &Row) -> culprit_core::Result<culprit_postgres_knowledge::maintenance::HeapStorage> {
+fn heap_storage(row: &Row) -> culprit_model::Result<culprit_postgres_knowledge::maintenance::HeapStorage> {
     use culprit_model::Counter;
     use culprit_pgwire_host::helpers::{integer, invalid, text};
     let optional = |alias| row.value(alias).ok_or_else(invalid);
@@ -329,7 +338,7 @@ fn bloat_estimates(rows: &[Row]) -> HashMap<(String, String), f64> {
 
 /// CHECK constraints added NOT VALID, and whether their table is a legacy inheritance child: the one place the
 /// planner reads CHECK constraints by default (constraint exclusion), and only validated ones.
-async fn constraints(client: &mut impl QueryRead) -> culprit_core::Result<Vec<ConstraintIssue>> {
+async fn constraints(client: &mut impl QueryRead) -> culprit_model::Result<Vec<ConstraintIssue>> {
     use culprit_postgres_knowledge::family::catalog::{DefinitionKind, DefinitionRead, DefinitionText};
 
     let rows = DefinitionRead::new(DefinitionKind::UnvalidatedChecks, 0, DefinitionText::Withheld, 100_001)
@@ -343,23 +352,20 @@ async fn constraints(client: &mut impl QueryRead) -> culprit_core::Result<Vec<Co
 
 /// Settings the signals' advice depends on, as pg_settings has them (absent on versions without them): whether WAL
 /// full-page images are already compressed, where the planner reads CHECK constraints, and what caps a slot's WAL.
-async fn advice_settings(client: &mut impl QueryRead) -> culprit_core::Result<Vec<Setting>> {
+async fn advice_settings(client: &mut impl QueryRead) -> culprit_model::Result<Vec<Setting>> {
     use crate::native::settings::parameter;
-    use culprit_core::telemetry::SettingObservation;
+    use culprit_postgres_knowledge::settings::cohort::{PostgresSettingRow, project};
     let rows = culprit_postgres_knowledge::settings::ADVICE
         .acquire(1_000, |sql, names, limit| async move { client.query_array_rows(&sql, parameter(names), limit).await })
         .await?;
-    rows.into_iter()
-        .map(|row| SettingObservation::from_family_setting(row, None))
-        .map(|result| result.and_then(|setting| setting.to_postgres_setting().ok_or_else(crate::native::invalid)))
-        .collect()
+    rows.into_iter().map(|row| project(row.postgres_setting_fields()).ok_or_else(crate::native::invalid)).collect()
 }
 
 // ── per server ─────────────────────────────────────────────────────────────────────────────────────
 
 /// Read and write latency since statistics were reset. PostgreSQL 16+ splits I/O by object (pg_stat_io); older
 /// servers have database-wide read time. Times exist only with track_io_timing (and track_wal_io_timing for WAL).
-async fn files(client: &mut impl QueryRead, version_num: u32) -> culprit_core::Result<Vec<FileIo>> {
+async fn files(client: &mut impl QueryRead, version_num: u32) -> culprit_model::Result<Vec<FileIo>> {
     let timing = query_one(client, "SELECT current_setting('track_io_timing') = 'on' AS io")
         .await?
         .is_some_and(|r| r.flag("io"));
@@ -388,7 +394,7 @@ async fn files(client: &mut impl QueryRead, version_num: u32) -> culprit_core::R
                 |ms: Option<f64>| if kind == FileKind::Log { ms.filter(|m| *m > 0.0) } else { ms.filter(|_| timing) };
             out.push(FileIo {
                 name_token: None,
-                context: culprit_core::FileIoContext::STORAGE,
+                context: culprit_model::resources::FileIoContext::STORAGE,
                 name: name.into(),
                 kind,
                 database: None,
@@ -398,13 +404,13 @@ async fn files(client: &mut impl QueryRead, version_num: u32) -> culprit_core::R
                 writes,
                 write_ms: timed(write_ms),
                 write_bytes: r.number("write_bytes"),
-                scope: Some(culprit_core::FileScope::Server),
+                scope: Some(culprit_model::resources::FileScope::Server),
                 stats_reset: r.text("stats_reset"),
                 queued_read_ms: None,
                 queued_write_ms: None,
                 logical_size: None,
                 maximum_size: None,
-                write_operation: (kind == FileKind::Log).then_some(culprit_core::FileWriteOperation::Flush),
+                write_operation: (kind == FileKind::Log).then_some(culprit_model::resources::FileWriteOperation::Flush),
             });
         }
     } else {
@@ -417,7 +423,7 @@ async fn files(client: &mut impl QueryRead, version_num: u32) -> culprit_core::R
             && let Some(reads) = r.number("blks_read").filter(|n| *n > 0.0)
         {
             out.push(FileIo {
-                context: culprit_core::FileIoContext::STORAGE,
+                context: culprit_model::resources::FileIoContext::STORAGE,
                 name: "Tables and indexes".into(),
                 name_token: None,
                 kind: FileKind::Data,
@@ -428,7 +434,7 @@ async fn files(client: &mut impl QueryRead, version_num: u32) -> culprit_core::R
                 writes: 0.0,
                 write_ms: None,
                 write_bytes: None,
-                scope: Some(culprit_core::FileScope::Database),
+                scope: Some(culprit_model::resources::FileScope::Database),
                 stats_reset: r.text("stats_reset"),
                 queued_read_ms: None,
                 queued_write_ms: None,
@@ -443,7 +449,7 @@ async fn files(client: &mut impl QueryRead, version_num: u32) -> culprit_core::R
         && let Some(syncs) = r.number("wal_sync").filter(|n| *n > 0.0)
     {
         out.push(FileIo {
-            context: culprit_core::FileIoContext::STORAGE,
+            context: culprit_model::resources::FileIoContext::STORAGE,
             name: "WAL".into(),
             name_token: None,
             kind: FileKind::Log,
@@ -454,31 +460,35 @@ async fn files(client: &mut impl QueryRead, version_num: u32) -> culprit_core::R
             writes: syncs,
             write_ms: r.number("wal_sync_time").filter(|ms| *ms > 0.0),
             write_bytes: r.number("wal_bytes"),
-            scope: Some(culprit_core::FileScope::Server),
+            scope: Some(culprit_model::resources::FileScope::Server),
             stats_reset: r.text("stats_reset"),
             queued_read_ms: None,
             queued_write_ms: None,
             logical_size: None,
             maximum_size: None,
-            write_operation: Some(culprit_core::FileWriteOperation::Flush),
+            write_operation: Some(culprit_model::resources::FileWriteOperation::Flush),
         });
     }
     Ok(out)
 }
 
 /// Only a same-read native reset and clock qualify the rate. Raw session time is not completed-session latency.
-pub(crate) fn session_signals(read: &culprit_core::ConnectionOutcomeSnapshot) -> Vec<Signal> {
+pub(crate) fn session_signals(read: &culprit_postgres_knowledge::connection_outcomes::DatabaseOutcomes) -> Vec<Signal> {
     let mut out = Vec::new();
-    if let Some(rate) = read.rate(culprit_core::ConnectionOutcomeMetricKind::SessionsEstablished) {
+    if let Some(rate) = read
+        .originals()
+        .rates(culprit_postgres_knowledge::connection_outcomes::database_profile)
+        .get(&culprit_model::resources::ConnectionOutcomeMetricKind::SessionsEstablished)
+    {
         out.push(Signal::new(
-            culprit_core::signal_id::NEW_CONNECTIONS,
-            culprit_core::message!("provider.postgres.signal.new_connections"),
+            culprit_model::resources::signal_id::NEW_CONNECTIONS,
+            culprit_model::message!("provider.postgres.signal.new_connections"),
             rate.per_second,
             SignalUnit::PerSecond,
             SignalScope::Cumulative,
         ));
     }
-    let Some(row) = read.observations.first() else { return out };
+    let Some(row) = read.observation.as_ref() else { return out };
     let integer = |key: &str| {
         row.counters.counters.iter().find(|counter| counter.key == key).and_then(|counter| counter.value.integer())
     };
@@ -486,8 +496,8 @@ pub(crate) fn session_signals(read: &culprit_core::ConnectionOutcomeSnapshot) ->
         (integer("sessions").filter(|value| *value > 0), integer("sessions_abandoned"))
     {
         out.push(Signal::new(
-            culprit_core::signal_id::SESSIONS_ABANDONED,
-            culprit_core::message!("view.connection_outcomes.metric.sessions_lost_client"),
+            culprit_model::resources::signal_id::SESSIONS_ABANDONED,
+            culprit_model::message!("view.connection_outcomes.metric.sessions_lost_client"),
             abandoned as f64 / sessions as f64 * 100.0,
             SignalUnit::Percent,
             SignalScope::Cumulative,

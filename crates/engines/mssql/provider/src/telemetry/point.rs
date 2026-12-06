@@ -46,7 +46,7 @@ pub(super) enum ReadOutcome {
 pub(super) struct Records {
     pub values: Vec<TelemetryRecord>,
     pub complete_scope: bool,
-    pub error_code: Option<culprit_core::ErrorCode>,
+    pub error_code: Option<culprit_model::ErrorCode>,
     pub pool_settings_point: Option<MssqlPoolSettingsPoint>,
 }
 impl Records {
@@ -205,15 +205,15 @@ impl Family {
             match context.point.scope_qualification() {
                 MssqlPoolScopeQualification::Qualified => {}
                 MssqlPoolScopeQualification::UnqualifiedTier => {
-                    return Err(culprit_core::Error::new(
-                        culprit_core::ErrorCode::Unsupported,
-                        culprit_core::t!("view.pool_waits.scope_unqualified"),
+                    return Err(culprit_model::Error::new(
+                        culprit_model::ErrorCode::Unsupported,
+                        culprit_model::t!("view.pool_waits.scope_unqualified"),
                     ));
                 }
                 MssqlPoolScopeQualification::VisibilityUnavailable => {
-                    return Err(culprit_core::Error::new(
-                        culprit_core::ErrorCode::PermissionDenied,
-                        culprit_core::t!("view.pool_waits.visibility_unavailable"),
+                    return Err(culprit_model::Error::new(
+                        culprit_model::ErrorCode::PermissionDenied,
+                        culprit_model::t!("view.pool_waits.visibility_unavailable"),
                     ));
                 }
             }
@@ -408,12 +408,13 @@ impl Family {
                 };
                 values.into_iter().map(TelemetryRecord::Setting).collect()
             }
-            Self::Operation(kind) => native::read(reader, kind, limit)
-                .await?
-                .observations(kind)?
-                .into_iter()
-                .map(TelemetryRecord::Operational)
-                .collect(),
+            Self::Operation(kind) => culprit_core::facts::mssql::bind_operational_rows(
+                kind.source().name,
+                native::read(reader, kind, limit).await?,
+            )?
+            .into_iter()
+            .map(TelemetryRecord::Operational)
+            .collect(),
             Self::FileIo => {
                 let facts = crate::storage_io::read(reader, crate::storage_io::Selection::Database, limit).await?;
                 crate::storage_io::observations(facts).into_iter().map(TelemetryRecord::Operational).collect()

@@ -1,35 +1,16 @@
 //! Exact storage points keep allocation populations separate from a visible database-file census.
 use super::{
-    CollectionDescription, CollectionStop, CollectionTarget, Deserialize, Error, NativeReadContext, ObservationBounds,
+    CollectionDescription, CollectionStop, CollectionTarget, Deserialize, Error, ObservationBounds,
     ObservationReadContext, OperationalSpace, PagedCaptureHeader, Result, Serialize, SnapshotDataset,
-    SourceObservation, StateSourceCoverage, TS, valid_counter,
+    SourceObservation, StateSourceCoverage, TS,
 };
-use crate::{FileKind, FileScope};
+#[cfg(test)]
+use crate::FileKind;
 
 const MAX_STORAGE_SOURCES: usize = 3;
 const MAX_STORAGE_RETAINED_ROWS: usize = 30_000;
 
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub enum StoragePopulation {
-    DatabaseTransactionLog,
-    WritableOnlineDataFilegroups,
-    SharedTempdbDataFiles,
-    SharedTempdbTransactionLog,
-}
-impl StoragePopulation {
-    pub fn matches(self, kind: FileKind, scope: FileScope) -> bool {
-        matches!(
-            (self, kind, scope),
-            (Self::DatabaseTransactionLog, FileKind::Log, FileScope::Database)
-                | (Self::WritableOnlineDataFilegroups, FileKind::Data, FileScope::Database)
-                | (Self::SharedTempdbDataFiles, FileKind::Temp, FileScope::Server)
-                | (Self::SharedTempdbTransactionLog, FileKind::Log, FileScope::Server)
-        )
-    }
-}
+pub use culprit_mssql::resources::space::StoragePopulation;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -143,61 +124,23 @@ impl StorageRead {
         Some(space)
     }
 }
-pub(crate) fn storage_time(at: &str) -> bool {
-    at.len() <= 64 && ObservationBounds::new(at, at).is_some()
-}
-pub(crate) fn storage_name(name: &str) -> bool {
-    !name.trim().is_empty() && name.len() <= 512
-}
 pub(in crate::telemetry) fn storage_invalid() -> Error {
     CollectionStop::InvalidPage.error()
 }
 
-impl OperationalSpace {
-    pub fn is_valid(&self) -> bool {
-        let name = |value: &str| value.len() <= 2048;
-        self.population.matches(self.kind, self.scope)
-            && storage_time(&self.observed_at)
-            && self.database.as_deref().is_none_or(storage_name)
-            && self.native_name.as_deref().is_none_or(name)
-            && self.reuse_wait.as_deref().is_none_or(name)
-            && [&self.total_bytes, &self.used_bytes, &self.limit_bytes]
-                .into_iter()
-                .all(|value| value.as_deref().is_none_or(valid_counter))
-            && self.parts.len() <= 16
-            && self.parts.iter().all(|part| part.bytes.as_deref().is_none_or(valid_counter))
-            && self
-                .parts
-                .iter()
-                .enumerate()
-                .all(|(index, part)| !self.parts[..index].iter().any(|previous| previous.kind == part.kind))
-    }
+/// Check the retained SQL Server space against its enclosing capture description.
+pub trait OperationalSpaceExt {
+    fn fits_source(&self, source: &CollectionDescription) -> bool;
+}
 
-    pub(crate) fn matches_sample_source(&self, source: &str) -> bool {
-        if self.population == StoragePopulation::SharedTempdbTransactionLog {
-            source == crate::source_id::LOG_CAPACITY
-        } else {
-            self.is_valid()
-        }
-    }
-
-    pub fn fits_source(&self, source: &CollectionDescription) -> bool {
+impl OperationalSpaceExt for OperationalSpace {
+    fn fits_source(&self, source: &CollectionDescription) -> bool {
         if self.population == StoragePopulation::SharedTempdbTransactionLog
             && !source.snapshot_read_context().is_ok_and(|context| self.has_shared_tempdb_log_owner(Some(&context)))
         {
             return false;
         }
         storage_scope_fits_source(source, &self.observed_at, self.database.as_deref())
-    }
-
-    fn has_shared_tempdb_log_owner(&self, context: Option<&NativeReadContext>) -> bool {
-        context.is_some_and(|context| {
-            culprit_mssql::resources::files::owns_shared_tempdb_log(
-                context,
-                self.database.is_some(),
-                !self.parts.is_empty(),
-            )
-        })
     }
 }
 

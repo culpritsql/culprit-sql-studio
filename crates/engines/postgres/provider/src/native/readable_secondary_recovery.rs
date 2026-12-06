@@ -1,14 +1,15 @@
 //! A selected readonly request sees local recovery facts through existing native statistics/projection owners.
 use super::metadata::Metadata;
 use super::*;
-use culprit_core::telemetry::*;
+use culprit_model::{ActivityKey, ObservationBounds, time::canonical_time};
+use culprit_postgres_knowledge::secondary_recovery::{MAX_RECOVERY_PROCESSES, RecoveryEndpoint};
 mod sql;
 
 pub(crate) async fn read<R: crate::read::QueryRead>(
     reader: &mut R,
     meta: &Metadata,
-    focus: &ActivityRequestFocus,
-) -> Result<Box<PostgresRecoveryEndpoint>> {
+    focus: &ActivityKey,
+) -> Result<Box<RecoveryEndpoint>> {
     let rows = reader.query(&sql::query(meta, focus)?, MAX_RECOVERY_PROCESSES + 3).await?;
     let mut counters = None;
     let mut replay = None;
@@ -49,9 +50,7 @@ pub(crate) async fn read<R: crate::read::QueryRead>(
                 if replay.is_some() {
                     return Err(invalid());
                 }
-                let observation = replication::decode(&row)?;
-                let ReplicationFact::Native(point) = observation.fact else { return Err(invalid()) };
-                replay = Some(point);
+                replay = Some(Box::new(replication::decode(&row)?.sample));
             }
             "pg_recovery_process" => {
                 if text(&row, "native_id")?
@@ -77,7 +76,7 @@ pub(crate) async fn read<R: crate::read::QueryRead>(
         return Err(invalid());
     }
     processes.truncate(MAX_RECOVERY_PROCESSES);
-    let point = Box::new(PostgresRecoveryEndpoint {
+    let point = Box::new(RecoveryEndpoint {
         observed_at: at.ok_or_else(invalid)?,
         database_oid: meta.database_oid.clone(),
         postmaster_started_at: started.ok_or_else(invalid)?,
@@ -97,3 +96,5 @@ pub(crate) async fn read<R: crate::read::QueryRead>(
 }
 #[cfg(test)]
 pub(crate) mod tests;
+
+pub(crate) mod acquire;

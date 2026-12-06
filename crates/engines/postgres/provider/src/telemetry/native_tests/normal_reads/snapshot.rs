@@ -23,8 +23,8 @@ pub(super) async fn run() {
             let provider = fixture.provider.as_ref().expect("prepared native snapshot source");
             let server = case::admitted(&cancellation, provider.probe()).await?;
             let options = SnapshotOptions { plans: 1, top_queries: 32, ..Default::default() };
-            let snapshot = case::admitted(&cancellation, provider.acquire("owned-normal-readers", &options))
-                .await?
+            let read = case::admitted(&cancellation, provider.acquire("owned-normal-readers", &options)).await?;
+            let snapshot = culprit_core::SnapshotAcquisition::from_postgres(read, &options)?
                 .compose(provider.engine(), &crate::native_roster())?;
             Ok::<_, culprit_core::Error>((server, Box::new(snapshot)))
         })

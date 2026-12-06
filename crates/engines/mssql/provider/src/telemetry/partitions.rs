@@ -4,7 +4,7 @@ use culprit_core::{Result, Source, telemetry::*};
 pub(super) struct Partitions;
 #[async_trait::async_trait]
 impl SnapshotRecipe for Partitions {
-    type Layout = (usize, culprit_core::ResolvedEngine);
+    type Layout = (usize, culprit_model::ResolvedEngine);
     const DATASET: SnapshotDataset = SnapshotDataset::Partitions;
     const NAME: &'static str = "partition-boundary-state";
     const SOURCE: &'static Source = &crate::sources::PARTITIONS;

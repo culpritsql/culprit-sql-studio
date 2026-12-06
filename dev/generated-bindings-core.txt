@@ -61,7 +61,6 @@ CompilerAdmissionReport.ts CompilerAdmissionSnapshot.ts CompilerGatewayExplanati
 CompilerWaiterExplanation.ts CompletedSpillEntry.ts CompletedSpillReference.ts
 CompletedSpillReport.ts CompletedSpillState.ts CompletedSpillStatementBinding.ts Confidence.ts
 ConnectionOutcomeEntry.ts ConnectionOutcomeMetric.ts
-ConnectionOutcomeObservation.ts
 ConnectionOutcomeReference.ts ConnectionOutcomeReport.ts ConnectionOutcomeSnapshot.ts ConnectionReview.ts
 ConnectionSecurity.ts ConnectionSecurityInfo.ts ContentionBaseline.ts CountBaseline.ts
 CounterRatioEntry.ts
@@ -128,7 +127,6 @@ MssqlAgentJobsSnapshot.ts
 MssqlAnswer.ts
 MssqlCaptureAnalysis.ts
 MssqlDiagnosticFocus.ts
-MssqlFocusedRecipeKind.ts
 MssqlPoolOperationalRead.ts
 MssqlPrerequisite.ts MssqlQualificationReadWork.ts
 MssqlReadableSecondaryRecoveryPoint.ts
@@ -137,15 +135,15 @@ MysqlCaptureAnalysis.ts
 NamedRule.ts
 NativeLockEvidence.ts NativeLogAnalysis.ts
 NativeLogArtifact.ts NativeLogFormat.ts
-NativeRecordIdentity.ts NativeReplicationSample.ts NativeResourceReplicaRole.ts
-NativeRetainedPlan.ts NativeRuntimePopulation.ts NativeRuntimePopulationCatalog.ts
+NativeRecordIdentity.ts NativeResourceReplicaRole.ts
+NativeRetainedPlan.ts
 NativeSessionReadWork.ts NativeSettingsContext.ts
 NativeSettingsFormat.ts NativeSourceReadScope.ts
 NothingToCheck.ts NumaNodeEntry.ts NumaNodeField.ts
 NumaNodeFieldAvailability.ts NumaNodePopulationReport.ts NumaNodeReport.ts ObjectDefinitionFact.ts
 ObjectDefinitionRecord.ts Observation.ts ObservationBody.ts ObservedProbeAttempt.ts
 ObservedScanAttempt.ts OpenTransaction.ts
-OperationalReports.ts OperationalSpace.ts OriginalObservationVerdict.ts
+OperationalReports.ts OriginalObservationVerdict.ts
 OriginalProbeResult.ts OutboxEntry.ts OutboxProblem.ts OutboxStatus.ts OutputBlockingCase.ts
 OutputBlockingDependency.ts OutputBlockingEvidence.ts OutputBlockingExplanation.ts OutputBlockingIssue.ts
 OutputBlockingReport.ts OutputBlockingStatus.ts OutputGrantRetentionAnswer.ts OutputGrantRetentionReport.ts
@@ -165,15 +163,14 @@ PagedCaptureHeader.ts PagedSnapshotDescription.ts
 ParallelWorkerCounts.ts PartitionConfigurationEntry.ts
 PerformanceCounterAvailability.ts PerformanceCounterEntry.ts
 PerformanceCounterPopulation.ts PerformanceCounterReport.ts PipelineProvenance.ts PlanBaseline.ts
-PlanCacheUse.ts PlanDefinition.ts PlanHistory.ts PlanIndexUse.ts PlanSwitch.ts PlanVariant.ts
+PlanDefinition.ts PlanHistory.ts PlanIndexUse.ts PlanSwitch.ts PlanVariant.ts
 PoolSettingField.ts PoolSettingsReport.ts PopulationSnapshots.ts PostgresAnswer.ts
 PostgresCleanupPin.ts
 PostgresCopyWorkObservation.ts PostgresErrorInterval.ts
 PostgresErrorReading.ts
 PostgresPrerequisite.ts
 PostgresSessionContext.ts
-PostgresSlruChange.ts
-PostgresSlruChangeGap.ts PostgresSlruCounterChange.ts PostgresSlruCounters.ts PostgresSlruKind.ts
+
 PostureSnapshot.ts PresentationAspect.ts Pressure.ts ProbeOutcome.ts
 ProcessCpuIntervalReport.ts ProcessCpuPopulationReport.ts ProcessCpuReport.ts
 ProviderAcquisitionReport.ts ProviderAcquisitionSummary.ts ProviderFactoryOutcome.ts ProviderFactorySpan.ts
@@ -225,14 +222,14 @@ SnapshotSelectionFocus.ts SortDirection.ts SourceAcquisitionSeal.ts SourceConnec
 SourceNativeIntervalExplanation.ts SourceObservation.ts SourceOverheadCaptureSummary.ts SourceOverheadReport.ts
 SourceReadAnswer.ts SourceReadExecutionScope.ts SourceReadFocus.ts SourceReadHeader.ts
 SourceReadPrerequisite.ts SourceReadQuestion.ts SourceReadStage.ts SourceReadStageState.ts SourceReadStages.ts
-SpaceAllocation.ts SpaceAllocationKind.ts SpacePart.ts SpaceUsage.ts
+SpacePart.ts SpaceUsage.ts
 StateSnapshotDescription.ts
 StatementCounterSnapshot.ts StatementEvidence.ts StatementGrantExplanation.ts
 StatementGrantRead.ts StatementGrantReference.ts StatementGrantReport.ts StatementGrantSnapshot.ts
 StatementOutcomeCounts.ts StatementProblem.ts StatementQuote.ts
 StatementRetryCounts.ts StatementRuntimeDistribution.ts StatementTemporaryWork.ts
 StatementWorkBaseline.ts StatementWorkEntry.ts StatementWorkReport.ts StorageEntry.ts
-StoragePointRef.ts StoragePopulation.ts StorageRead.ts
+StoragePointRef.ts StorageRead.ts
 StorageReport.ts Subject.ts SubjectKind.ts Summary.ts SuspectPageRow.ts SuspectPagesScope.ts
 TableAdvice.ts TableAdviceKind.ts TableDdl.ts TableDdlItem.ts
 TablePreview.ts TablePreviewOptions.ts TableStat.ts TableStorage.ts
@@ -249,7 +246,7 @@ TimescaleJobStatistics.ts TimescaleJobTimestamp.ts TimescaleJobViewCapability.ts
 TimescaleJobViewState.ts TimescaleJobsMetadata.ts TimescaleMaterialization.ts
 TimescaleMaterializationObjective.ts TimescaleRelationLabel.ts TimescaleReportedJobProcedure.ts
 TimescaleReportedJobState.ts TransactionActivity.ts TransactionMetadataAnswer.ts
-TransactionMetadataContinuation.ts TransactionMetadataReport.ts TransactionMetadataWait.ts
+TransactionMetadataContinuation.ts TransactionMetadataReport.ts
 TuningAdvice.ts TuningExplanation.ts TuningFact.ts TuningObservation.ts
 TuningRecommendation.ts TuningReport.ts Verification.ts
 VerificationBasis.ts VerifiedFinding.ts VerifyStatus.ts WaitClass.ts

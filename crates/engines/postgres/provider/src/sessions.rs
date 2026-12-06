@@ -8,8 +8,11 @@ use crate::{
     native,
     read::{NativeRead, QueryRead, ReadSession},
 };
-use culprit_core::telemetry::*;
-use culprit_core::{Error, Result, SessionAction, SessionActionOutcome, SessionActionTarget, session_number, t};
+use culprit_model::{ActivityScopeBasis, time::canonical_time};
+use culprit_model::{Error, Result, SessionAction, session_number, t};
+use culprit_protocol::{
+    CollectionBudget, CollectionStop, NativeReadContext, SessionActionOutcome, SessionActionTarget, SourceShutdown,
+};
 
 const ACTION_QUERIES: u32 = 7; // Owned setup, two metadata/member bounds, one backend point and one signal.
 
@@ -20,7 +23,7 @@ pub(crate) async fn interrupt(
 ) -> Result<SessionActionOutcome> {
     let budget = CollectionBudget {
         max_queries: ACTION_QUERIES,
-        total_timeout_ms: culprit_core::limits::OBSERVE_TIMEOUT.as_millis() as u32,
+        total_timeout_ms: culprit_model::limits::OBSERVE_TIMEOUT.as_millis() as u32,
         ..Default::default()
     };
     let mut reader = ReadSession::new(connector.clone(), budget.clone());
@@ -38,7 +41,7 @@ async fn interrupt_from<R: QueryRead>(
     action: SessionAction,
     budget: &CollectionBudget,
 ) -> Result<SessionActionOutcome> {
-    if !target.is_valid_for(action) || target.context.target.engine() != culprit_core::engine_ids::POSTGRES {
+    if !target.is_valid_for(action) || target.context.target.engine() != culprit_postgres_knowledge::ID {
         return Err(SessionActionTarget::unavailable());
     }
     canonical_time(&target.activity.session.generation).map_err(|_| SessionActionTarget::changed())?;
@@ -135,9 +138,9 @@ pub(crate) fn target(
 }
 
 pub(crate) fn offered_actions(
-    sessions: &[culprit_core::Session],
-    environment: culprit_core::Environment,
-    profile: &culprit_core::Profile,
+    sessions: &[culprit_protocol::Session],
+    environment: culprit_model::Environment,
+    profile: &culprit_model::Profile,
 ) -> Vec<SessionAction> {
     if environment.is_production() {
         return vec![];

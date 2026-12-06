@@ -317,7 +317,7 @@ impl ReadableSecondaryFixture {
             let point = Box::pin(native::readable_secondary_recovery::read(
                 &mut EndpointReceipt { reader: &mut held, receipt_case: self.receipt_case },
                 &meta,
-                original,
+                &original.original.key,
             ))
             .await?;
             let final_context = Box::pin(native::local_context::complete(

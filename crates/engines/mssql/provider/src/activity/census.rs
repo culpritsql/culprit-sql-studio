@@ -1,7 +1,7 @@
 //! A held SQL Server activity capture produces redacted native participants and retains its final profile witness.
+use super::ActivityApproval;
 use super::{ActivityReader, ActivityRecord, capture::PendingActivityFrame};
 use crate::{SourceReadMetrics, read::NativeRead};
-use culprit_core::read_adapter::SourceProfileGuard;
 use culprit_model::{Error, ErrorCode, Result};
 use culprit_mssql_knowledge::activity::MssqlActivityPoint;
 use culprit_protocol::{NativeReadContext, SourceShutdown, activity::ActivityFrame};
@@ -9,11 +9,11 @@ use culprit_read::NativeFrozenCapture;
 
 pub(crate) struct CensusReader<R> {
     reader: ActivityReader<R>,
-    profile: Option<SourceProfileGuard>,
+    profile: Option<ActivityApproval>,
     original: Option<NativeReadContext>,
 }
 impl<R: NativeRead> CensusReader<R> {
-    pub(crate) fn new(reader: ActivityReader<R>, profile: Option<SourceProfileGuard>) -> Self {
+    pub(crate) fn new(reader: ActivityReader<R>, profile: Option<ActivityApproval>) -> Self {
         Self { reader, profile, original: None }
     }
 }
@@ -31,7 +31,7 @@ impl<R: NativeRead> NativeFrozenCapture for CensusReader<R> {
     async fn verify(&mut self) -> Result<bool> {
         let original = self.original.as_ref().ok_or_else(crate::read::invalid_data)?;
         if let Some(profile) = &self.profile {
-            profile.verify_final(original, self.reader.connection_generation())?;
+            profile.guard().verify_final(original, self.reader.connection_generation())?;
         }
         Ok(true)
     }
@@ -48,7 +48,7 @@ impl<R: NativeRead> NativeFrozenCapture for CensusReader<R> {
 
 pub(crate) async fn capture<R: NativeRead>(
     reader: &mut ActivityReader<R>,
-    profile: Option<&SourceProfileGuard>,
+    profile: Option<&ActivityApproval>,
 ) -> Result<ActivityFrame<MssqlActivityPoint>> {
     let pending = match profile {
         Some(profile) => PendingActivityFrame::begin_profiled_census(reader, profile).await?,

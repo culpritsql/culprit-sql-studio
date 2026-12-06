@@ -17,6 +17,7 @@ pub mod configured_log_rates;
 pub mod database_identity;
 pub mod dataset;
 pub mod declared_read;
+pub mod focused_recipe;
 pub mod heap_table;
 pub mod included_columns;
 pub mod index_filter;
@@ -34,14 +35,17 @@ pub mod platform;
 pub mod probe;
 pub mod publication_references;
 pub mod query_store;
+pub mod read_contract;
 pub mod read_sources;
 pub mod replica;
 pub mod replication;
 pub mod request_work;
 pub mod resources;
 pub mod row;
+pub mod scan;
 pub mod secondary_recovery;
 pub mod source_read;
+pub mod sql_parameter;
 pub mod sql_time;
 pub mod stale_statistics;
 pub mod statement_family;
@@ -62,7 +66,6 @@ pub mod optimizer_requests;
 
 pub mod plan_replacement;
 pub mod pressure_checks;
-#[cfg(feature = "plan-codecs")]
 pub mod scan_workload;
 pub mod workload_advice;
 

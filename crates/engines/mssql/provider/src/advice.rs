@@ -2,7 +2,7 @@
 
 use std::collections::HashSet;
 
-use culprit_core::QueryFamily;
+use culprit_model::workload::QueryFamily;
 
 use crate::cached_statements::{bind_hashes, hash_placeholders, valid_hash};
 use crate::read::{
@@ -91,14 +91,14 @@ fn is_monitoring_text(text: &str) -> bool {
 
 pub(crate) struct QueryFamilies {
     pub families: Vec<QueryFamily>,
-    pub cache_failure: Option<culprit_core::Error>,
+    pub cache_failure: Option<culprit_model::Error>,
 }
 
 pub(crate) async fn query_families<R: NativeRead>(
     client: &mut impl NativeRead,
     window_minutes: u32,
     query_store: Option<&mut crate::query_store::Reader<R>>,
-) -> culprit_core::Result<QueryFamilies> {
+) -> culprit_model::Result<QueryFamilies> {
     let mut families: Vec<QueryFamily> = Vec::new();
     // Families whose heaviest member reads the catalog (a monitoring tool's): no application literals to fix.
     let mut monitoring: HashSet<String> = HashSet::new();
@@ -136,7 +136,7 @@ pub(crate) async fn query_families<R: NativeRead>(
     bind_hashes(&mut parameters, families.iter().map(|family| family.key.as_str()))?;
     let sql = cache_families_sql(parameters.len());
     let cached = client.query(&sql, parameters, 16).await.map_err(ReadError::into_error).and_then(|rows| {
-        rows.iter().map(|row| decode_family(row, FamilySource::PlanCache)).collect::<culprit_core::Result<Vec<_>>>()
+        rows.iter().map(|row| decode_family(row, FamilySource::PlanCache)).collect::<culprit_model::Result<Vec<_>>>()
     });
     let cached = match cached {
         Ok(rows) => rows,
@@ -163,7 +163,7 @@ enum FamilySource {
     QueryStore,
     PlanCache,
 }
-fn decode_family(row: &Rec, source: FamilySource) -> culprit_core::Result<QueryFamily> {
+fn decode_family(row: &Rec, source: FamilySource) -> culprit_model::Result<QueryFamily> {
     let key = text(row, "query_hash")?;
     if !valid_hash(&key) {
         return Err(invalid_data());
@@ -261,7 +261,7 @@ mod tests {
     #[tokio::test]
     async fn unreadable_cache_preserves_stored_families_with_explicit_partial_evidence() {
         use crate::{read::ReadError, resources::test_support::FakeRead};
-        use culprit_core::{Error, ErrorCode};
+        use culprit_model::{Error, ErrorCode};
         let error = Error::new(ErrorCode::PermissionDenied, "fixture refusal");
         let mut cache = FakeRead::new(vec![Err(ReadError::Source(error.clone()))]);
         let mut stored = crate::query_store::Reader::new(FakeRead::new(vec![Ok(vec![stored_family()])]));
@@ -280,8 +280,8 @@ mod tests {
     #[tokio::test]
     async fn terminal_cache_failures_are_never_a_successful_partial_read() {
         use crate::{read::ReadError, resources::test_support::FakeRead};
-        use culprit_core::telemetry::CollectionStop;
-        use culprit_core::{Error, ErrorCode};
+        use culprit_model::{Error, ErrorCode};
+        use culprit_protocol::CollectionStop;
         let failures = [
             CollectionStop::CancellationUnconfirmed,
             CollectionStop::Cancelled,

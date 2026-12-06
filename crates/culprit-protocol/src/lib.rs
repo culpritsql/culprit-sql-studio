@@ -7,6 +7,7 @@ pub use sample_history::SampleHistoryDescription;
 
 pub mod activity;
 mod local_resource_scope;
+pub mod runtime_population;
 pub mod wait_semantics;
 pub use activity::{
     ActivityBlockingStatus, ActivityCondition, ActivityDetailStatus, ActivityPopulation, ActivityProgress,
@@ -28,6 +29,7 @@ mod failure_capture;
 pub use failure_capture::NativeFailureWindow;
 pub mod collector_diagnostics;
 pub mod collector_outbox;
+pub mod connection_outcomes;
 mod counter_history;
 mod credentials;
 mod custody;
@@ -150,3 +152,6 @@ fn invalid_page() -> culprit_model::Error {
 mod custody_tests;
 #[cfg(test)]
 mod tests;
+
+/// Upper bound for original replication observations in a single capture.
+pub const MAX_REPLICATION_OBSERVATIONS: usize = CollectionBudget::upper_limits().max_snapshot_rows as usize;

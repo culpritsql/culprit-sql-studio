@@ -3,7 +3,7 @@ use super::*;
 use culprit_core::{Error, ErrorCode, telemetry::*};
 
 enum FamilySource {
-    Scan(&'static culprit_core::Source),
+    Scan(&'static culprit_model::Source),
     TelemetryOnly(&'static str),
 }
 
@@ -138,7 +138,7 @@ fn selections(edition: i64) -> Result<&'static [Selection]> {
         crate::probe::ENGINE_EDITION_AZURE_SQL_DATABASE => Ok(&[Selection::GeoLinks]),
         crate::probe::ENGINE_EDITION_MANAGED_INSTANCE => Ok(&[Selection::AvailabilityGroup, Selection::GeoLinks]),
         2..=4 => Ok(&[Selection::AvailabilityGroup]),
-        _ => Err(Error::new(ErrorCode::Unsupported, culprit_core::t!("collection.unsupported"))),
+        _ => Err(Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.unsupported"))),
     }
 }
 

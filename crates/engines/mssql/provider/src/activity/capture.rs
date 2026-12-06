@@ -10,7 +10,7 @@ pub(crate) struct PendingActivityFrame {
     before: AuthorityRead,
     authority: ActivityAuthorityPolicy,
     census_scope: super::census_scope::CensusScope,
-    profile: Option<culprit_core::read_adapter::SourceProfileGuard>,
+    profile: Option<super::ActivityApproval>,
 }
 pub(crate) struct CompletedActivityFrame {
     pub context: NativeReadContext,
@@ -53,7 +53,7 @@ impl PendingActivityFrame {
     pub(crate) async fn begin_profiled_blocking<R: crate::read::NativeRead>(
         reader: &mut ActivityReader<R>,
         focus: &culprit_mssql_knowledge::activity::blocking::BlockingLookup,
-        profile: &culprit_core::read_adapter::SourceProfileGuard,
+        profile: &super::ActivityApproval,
     ) -> Result<Self> {
         Self::begin_with_projection(
             reader,
@@ -74,7 +74,7 @@ impl PendingActivityFrame {
     }
     pub(crate) async fn begin_profiled_census<R: crate::read::NativeRead>(
         reader: &mut ActivityReader<R>,
-        profile: &culprit_core::read_adapter::SourceProfileGuard,
+        profile: &super::ActivityApproval,
     ) -> Result<Self> {
         Self::begin_with_projection(
             reader,
@@ -88,14 +88,14 @@ impl PendingActivityFrame {
         reader: &mut ActivityReader<R>,
         authority: ActivityAuthorityPolicy,
         projection: MetadataProjection<'_>,
-        profile: Option<culprit_core::read_adapter::SourceProfileGuard>,
+        profile: Option<super::ActivityApproval>,
     ) -> Result<Self> {
         let census_scope = reader.census_scope.clone();
         if !matches!(&projection, MetadataProjection::Census) && !census_scope.is_database() {
             return Err(crate::read::invalid_data());
         }
         if let Some(profile) = &profile {
-            profile.ensure_active()?;
+            profile.guard().ensure_active()?;
         }
         let before = if authority != ActivityAuthorityPolicy::MetadataOnly {
             AuthorityRead::admit(database_context::initial(reader).await, authority)?
@@ -105,18 +105,28 @@ impl PendingActivityFrame {
         census_scope.validate_authority(before.context.as_ref(), reader.io.connection_generation())?;
         if let Some(profile) = &profile {
             let context = before.context.as_ref().ok_or_else(|| CollectionStop::SourceChanged.error())?;
-            if let Some(policy) = profile.builtin_policy() {
-                match &projection {
-                    MetadataProjection::Census => crate::builtin_safety::verify_activity(
-                        policy,
+            if matches!(profile, super::ActivityApproval::Builtin(_)) {
+                use culprit_mssql_knowledge::activity::profile::{supports_builtin_blocking, supports_builtin_census};
+                let supported = match projection {
+                    MetadataProjection::Census => {
+                        supports_builtin_census(context.activity.edition, context.activity.major)
+                    }
+                    MetadataProjection::Blocking(_) => supports_builtin_blocking(
                         context.activity.edition,
                         context.activity.major,
-                    )?,
-                    MetadataProjection::Blocking(_) => crate::builtin_safety::verify_blocking(policy, context)?,
-                    MetadataProjection::Standard => return Err(CollectionStop::SourceChanged.error()),
+                        context.activity.writable,
+                        context.activity.replica_id.is_none(),
+                        context.is_qualified() && context.database_wide,
+                    ),
+                    MetadataProjection::Standard => false,
+                };
+                if !supported {
+                    return Err(CollectionStop::SourceChanged.error());
                 }
             }
-            profile.bind_native(&census_scope.native_context(context, context)?, reader.io.connection_generation())?;
+            profile
+                .guard()
+                .bind_native(&census_scope.native_context(context, context)?, reader.io.connection_generation())?;
         }
         let baseline = match projection {
             MetadataProjection::Standard => reader.observe_baseline().await?,
@@ -209,7 +219,7 @@ impl PendingActivityFrame {
         let database_wide =
             [&before.context, &after.context].into_iter().flatten().all(|context| context.database_wide);
         if !database_wide || !qualified {
-            baseline.coverage.state = culprit_core::SourceState::Partial;
+            baseline.coverage.state = culprit_model::SourceState::Partial;
             baseline.coverage.complete_scope = false;
             baseline.coverage.error_code = before.error_code.or(after.error_code).or(baseline.coverage.error_code);
             if !database_wide {
@@ -275,7 +285,7 @@ impl PendingActivityFrame {
             if !context.is_valid() {
                 return Err(CollectionStop::InvalidPage.error());
             }
-            profile.verify_final(&context, reader.io.connection_generation())?;
+            profile.guard().verify_final(&context, reader.io.connection_generation())?;
         }
         Ok(CompletedActivityFrame { context, snapshot: activity, frame: baseline.frame, action_context })
     }
@@ -300,7 +310,7 @@ impl AuthorityRead {
                     && !matches!(error.code, ErrorCode::PermissionDenied | ErrorCode::Unsupported)
                     && !matches!(
                         error.detail,
-                        Some(culprit_core::ErrorDetail::CollectionStopped(CollectionStop::SourceUnavailable))
+                        Some(culprit_model::ErrorDetail::CollectionStopped(CollectionStop::SourceUnavailable))
                     ) =>
             {
                 Err(error)
@@ -316,7 +326,7 @@ mod tests {
 
     #[test]
     fn completed_optional_authority_failure_retains_a_partial_baseline_but_not_an_administrative_identity() {
-        let denied = culprit_core::Error::new(ErrorCode::PermissionDenied, "fixture denied");
+        let denied = culprit_model::Error::new(ErrorCode::PermissionDenied, "fixture denied");
         for policy in
             [ActivityAuthorityPolicy::RetainPartialBaseline, ActivityAuthorityPolicy::AdministrativeCandidates]
         {
@@ -345,7 +355,7 @@ mod tests {
                 [ActivityAuthorityPolicy::RetainPartialBaseline, ActivityAuthorityPolicy::AdministrativeCandidates]
             {
                 let refused = AuthorityRead::admit(Err(stop.error()), policy).err().unwrap();
-                assert_eq!(refused.detail, Some(culprit_core::ErrorDetail::CollectionStopped(stop)));
+                assert_eq!(refused.detail, Some(culprit_model::ErrorDetail::CollectionStopped(stop)));
             }
         }
     }

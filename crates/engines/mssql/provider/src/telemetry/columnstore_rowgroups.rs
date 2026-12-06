@@ -6,13 +6,13 @@ use crate::{
     local_source::Context,
     read::{NativeRead, ReadError, ReadSession, invalid_data},
 };
-use culprit_core::facts::mssql::read_contract;
 use culprit_core::{
     Error, ErrorCode, Result,
     serialization::{JsonSizeError, json_size},
     telemetry::*,
 };
 use culprit_mssql_knowledge::dataset::MssqlDataset;
+use culprit_mssql_knowledge::read_contract;
 use culprit_mssql_knowledge::{
     SqlServerVersion,
     columnstore_rowgroups::{self, ColumnstoreTargetProbe, ColumnstoreWitness},
@@ -87,7 +87,7 @@ fn version(context: &Context) -> SqlServerVersion {
 
 fn require_owner(context: &Context, target: &MssqlColumnstoreTarget) -> Result<()> {
     if !columnstore_rowgroups::available(version(context), ReadRoute::Selected) {
-        return Err(Error::new(ErrorCode::Unsupported, culprit_core::t!("collection.unsupported")));
+        return Err(Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.unsupported")));
     }
     if !context.is_qualified()
         || !context.source_partition()?.is_qualified()

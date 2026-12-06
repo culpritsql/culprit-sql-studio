@@ -4,8 +4,11 @@ use crate::{
     probe::Probe,
     read::{query, query_one},
 };
-use culprit_core::{ColumnInfo, ForeignKey, Result, Setting};
 use culprit_model::catalog::{IndexStat, TableStat};
+use culprit_model::{
+    Result,
+    catalog::{ColumnInfo, ForeignKey, Setting},
+};
 
 use culprit_pgwire_host::helpers::invalid;
 use culprit_postgres_knowledge::family::catalog::{
@@ -16,7 +19,7 @@ pub(crate) async fn tables(client: &mut impl QueryRead, version_num: u32) -> Res
     use culprit_postgres_knowledge::catalog_scan::{SizeRead, table_query};
     let rows = match query(client, &table_query(version_num, SizeRead::Physical, None)).await {
         Ok(rows) => rows,
-        Err(error) if error.code == culprit_core::ErrorCode::Timeout => {
+        Err(error) if error.code == culprit_model::ErrorCode::Timeout => {
             query(client, &table_query(version_num, SizeRead::CatalogEstimate, None)).await?
         }
         Err(error) => return Err(error),
@@ -99,7 +102,7 @@ pub(crate) async fn settings(
 mod tests {
     use super::*;
     use crate::rows::Row;
-    use culprit_core::telemetry::CollectionStop;
+    use culprit_protocol::CollectionStop;
 
     struct CatalogSession(Result<Vec<Row>>);
 
@@ -108,7 +111,7 @@ mod tests {
         async fn query(&mut self, sql: &str, limit: usize) -> Result<Vec<Row>> {
             assert!(sql.contains("pg_catalog.pg_get_expr(d.adbin,d.adrelid)"));
             assert!(sql.ends_with("LIMIT 100000"));
-            assert_eq!(limit, culprit_core::limits::MAX_RESULT_ROWS);
+            assert_eq!(limit, culprit_model::limits::MAX_RESULT_ROWS);
             std::mem::replace(&mut self.0, Err(CollectionStop::InvalidPage.error()))
         }
     }

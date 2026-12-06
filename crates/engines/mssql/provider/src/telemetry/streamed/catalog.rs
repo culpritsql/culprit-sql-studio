@@ -57,7 +57,7 @@ impl<D: SnapshotRecipe, R: NativeStreamRead> NativeSnapshotReader<D, R> {
             culprit_core::read_adapter::SnapshotScope::Available {
                 source: D::SOURCE.name.into(),
                 complete: before.database_wide() && after.database_wide() && visible,
-                error_code: (!visible).then_some(culprit_core::ErrorCode::PermissionDenied),
+                error_code: (!visible).then_some(culprit_model::ErrorCode::PermissionDenied),
             }
         };
         Ok(culprit_core::read_adapter::SnapshotRecheck {

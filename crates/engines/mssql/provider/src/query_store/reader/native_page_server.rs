@@ -85,7 +85,7 @@ async fn projection(reader: &mut Reader<MeasuredRead>) -> Result<Value> {
     }
     let selected = reader.population().await?;
     let population = if reader.population_catalog().is_some_and(|catalog| {
-        matches!(catalog.membership, culprit_core::RuntimePopulationMembership::ObservedWindow { .. })
+        matches!(catalog.membership, culprit_model::workload::RuntimePopulationMembership::ObservedWindow { .. })
     }) {
         super::super::replicas::Population::AllGroups
     } else {

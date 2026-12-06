@@ -1,6 +1,10 @@
 //! A single database statistics row supplies session counters, its native reset and its own observation clock.
 use super::*;
-use culprit_core::{ConnectionOutcomeObservation, ConnectionOutcomeSnapshot, DatabaseIdentity, telemetry::*};
+use culprit_model::{
+    DatabaseIdentity, StateSourceCoverage, resources::ConnectionOutcomeObservation, time::canonical_time,
+};
+use culprit_postgres_knowledge::connection_outcomes::{DatabaseOutcomes, database_profile};
+use culprit_protocol::ObservationReadContext;
 use serde_json::Value;
 use std::time::SystemTime;
 
@@ -23,23 +27,20 @@ fn query() -> String {
 
 /// The caller retains the existing borrowed client/reader. This function drains one already-budgeted statement;
 /// it neither opens/closes another native owner nor uses an earlier probe's process age as the counter lifetime.
-pub(crate) async fn acquire<R: QueryRead>(
-    reader: &mut R,
-    target: DatabaseIdentity,
-) -> Result<ConnectionOutcomeSnapshot> {
+pub(crate) async fn acquire<R: QueryRead>(reader: &mut R, target: DatabaseIdentity) -> Result<DatabaseOutcomes> {
     let from = SystemTime::now();
     let rows = reader.query(&query(), 2).await?;
     if rows.len() != 1 {
         return Err(invalid());
     }
     let row = decode(&rows[0], &target.database)?;
-    let snapshot = ConnectionOutcomeSnapshot {
+    let snapshot = DatabaseOutcomes {
         target: target.into(),
         context: ObservationReadContext::collector(from, SystemTime::now())?,
-        sources: vec![StateSourceCoverage::observed(SOURCE.into(), 1, true)],
-        observations: vec![row],
+        source: StateSourceCoverage::observed(SOURCE.into(), 1, true),
+        observation: Some(row),
     };
-    snapshot.is_valid().then_some(snapshot).ok_or_else(invalid)
+    snapshot.originals().is_valid(true, database_profile).then_some(snapshot).ok_or_else(invalid)
 }
 
 pub(crate) fn decode(row: &Row, database: &str) -> Result<ConnectionOutcomeObservation> {

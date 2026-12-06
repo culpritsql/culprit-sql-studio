@@ -5,12 +5,14 @@ use crate::{
     conn::Pool,
     read::NativeRead,
 };
+#[cfg(test)]
 use culprit_core::read_adapter::{BoundFrozenReader, FrozenSource};
 use culprit_core::{Result, telemetry::*};
 use culprit_mssql_knowledge::activity::blocking::{BlockingLookup, BlockingRead};
 use culprit_read::NativeFrozenCapture;
 use std::sync::Arc;
 
+#[cfg(test)]
 type BlockingSource = FrozenSource<BoundFrozenReader<BlockingRead, SourceReadMetrics>>;
 
 // One SET + two three-query boxed authority bounds + one Activity frame + at most one batched current
@@ -22,19 +24,28 @@ pub(super) fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
     budget.max_queries = requested.max_queries.min(MAX_BLOCKING_QUERIES);
     budget
 }
-pub(super) fn source(
+pub type BlockingCapture = Box<dyn NativeFrozenCapture<Frame = BlockingRead, Work = SourceReadMetrics>>;
+
+pub(crate) fn open(
     pool: Arc<Pool>,
-    request: &CollectionRequest,
+    lookup: BlockingLookup,
+    requested: &CollectionBudget,
     host: String,
     port: u16,
-) -> Result<Box<dyn TelemetrySource>> {
-    request.validate()?;
-    request.subject.require_database()?;
-    let mut request = request.clone();
-    request.budget = bounded_budget(&request.budget);
-    let options = ReadOptions { budget: request.budget.clone(), identity: IdentityDetail::Endpoint };
-    let reader = ActivityReader::open_collection(pool, options, host, port)?;
-    Ok(Box::new(from_reader_with_profile(reader, &request, None)?))
+    profile: Option<crate::activity::ActivityApproval>,
+) -> Result<BlockingCapture> {
+    let budget = bounded_budget(requested);
+    if profile.is_some() && budget != *requested {
+        return Err(crate::read::invalid_data());
+    }
+    let options = ReadOptions { budget, identity: IdentityDetail::Endpoint };
+    let reader = match &profile {
+        Some(approval) => {
+            ActivityReader::open_profiled_collection(pool, options, host, port, approval.guard().clone())?
+        }
+        None => ActivityReader::open_collection(pool, options, host, port)?,
+    };
+    Ok(Box::new(BlockingReader { reader, lookup, original: None, profile }))
 }
 pub(super) fn profile_source(
     pool: Arc<Pool>,
@@ -43,15 +54,12 @@ pub(super) fn profile_source(
     port: u16,
     admission: &SourceProfileAdmission,
 ) -> Result<Box<dyn TelemetrySource>> {
-    request.validate()?;
-    request.subject.require_database()?;
-    if bounded_budget(&request.budget) != request.budget {
-        return Err(crate::read::invalid_data());
-    }
-    let profile = culprit_core::read_adapter::SourceProfileGuard::new(request, admission)?;
-    let options = ReadOptions { budget: request.budget.clone(), identity: IdentityDetail::Endpoint };
-    let reader = ActivityReader::open_profiled_collection(pool, options, host, port, profile.clone())?;
-    Ok(Box::new(from_reader_with_profile(reader, request, Some(profile))?))
+    let lookup = culprit_core::facts::mssql::blocking_request(request)?;
+    let profile = culprit_core::facts::mssql::activity_read_approval(request, admission, crate::verify_builtin_safety)?;
+    let reader = open(pool, lookup, &request.budget, host, port, Some(profile))?;
+    Ok(Box::new(culprit_core::facts::mssql::bind_blocking_capture(reader, request, |work| {
+        ReadWorkMetrics::from_mssql_session(work.client, work.session)
+    })?))
 }
 #[cfg(test)]
 fn from_reader<R: NativeRead + 'static>(
@@ -61,40 +69,24 @@ fn from_reader<R: NativeRead + 'static>(
     from_reader_with_profile(reader, request, None)
 }
 
+#[cfg(test)]
 fn from_reader_with_profile<R: NativeRead + 'static>(
     reader: ActivityReader<R>,
     request: &CollectionRequest,
-    profile: Option<culprit_core::read_adapter::SourceProfileGuard>,
+    profile: Option<crate::activity::ActivityApproval>,
 ) -> Result<BlockingSource> {
-    request.validate()?;
-    request.subject.require_database()?;
-    let CollectionSelection::Activity { focus: Some(focus) } = &request.selection else {
-        return Err(CollectionStop::InvalidPage.error());
-    };
-    let lookup = culprit_core::facts::mssql::blocking_lookup(focus)?;
+    let lookup = culprit_core::facts::mssql::blocking_request(request)?;
     let native = BlockingReader { reader, lookup, original: None, profile };
-    let bound = BoundFrozenReader::new(
-        Box::new(native),
-        |frame, request| {
-            let CollectionSelection::Activity { focus: Some(focus) } = &request.selection else {
-                return Err(CollectionStop::InvalidPage.error());
-            };
-            let observation = culprit_core::facts::mssql::bind_blocking(frame, focus)?;
-            if let Err(mismatch) = observation.description.matches_request(request) {
-                return Err(CollectionStop::SourceChanged.error().with_diagnostic_from(&mismatch));
-            }
-            Ok(observation)
-        },
-        |work| ReadWorkMetrics::from_mssql_session(work.client, work.session),
-    );
-    FrozenSource::new(bound, request)
+    culprit_core::facts::mssql::bind_blocking_capture(Box::new(native), request, |work| {
+        ReadWorkMetrics::from_mssql_session(work.client, work.session)
+    })
 }
 
 struct BlockingReader<R> {
     reader: ActivityReader<R>,
     lookup: BlockingLookup,
     original: Option<NativeReadContext>,
-    profile: Option<culprit_core::read_adapter::SourceProfileGuard>,
+    profile: Option<crate::activity::ActivityApproval>,
 }
 #[async_trait::async_trait]
 impl<R: NativeRead> NativeFrozenCapture for BlockingReader<R> {
@@ -109,7 +101,7 @@ impl<R: NativeRead> NativeFrozenCapture for BlockingReader<R> {
     async fn verify(&mut self) -> Result<bool> {
         let original = self.original.as_ref().ok_or_else(crate::read::invalid_data)?;
         if let Some(profile) = &self.profile {
-            profile.verify_final(original, self.reader.connection_generation())?;
+            profile.guard().verify_final(original, self.reader.connection_generation())?;
         }
         Ok(true)
     }

@@ -1,9 +1,10 @@
+//! SQL Server focused acquisition kinds and their execution requirements.
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
 pub enum MssqlFocusedRecipeKind {
     PageWait,
     PageWaitWriters,
@@ -18,7 +19,7 @@ pub enum MssqlFocusedRecipeKind {
 }
 
 impl MssqlFocusedRecipeKind {
-    pub(crate) const fn allows_cost_receipt(self) -> bool {
+    pub const fn allows_cost_receipt(self) -> bool {
         match self {
             Self::PageWait
             | Self::PageWaitWriters
@@ -32,11 +33,11 @@ impl MssqlFocusedRecipeKind {
         }
     }
 
-    pub(crate) fn permits_shared_execution(self) -> bool {
+    pub fn permits_shared_execution(self) -> bool {
         matches!(self, Self::PageWait | Self::CompilationAdmission)
     }
 
-    pub(crate) const fn requires_original_population(self) -> bool {
+    pub const fn requires_original_population(self) -> bool {
         matches!(self, Self::PageWaitTasks)
     }
 }

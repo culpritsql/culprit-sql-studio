@@ -1,9 +1,7 @@
 //! Statement evidence acquired from SQL Server Query Store or the plan cache.
-use crate::{
-    plan_capture::MssqlPlan,
-    query_store::{compilation::CompileHistory, page_server_reads::PageServerReadSummary},
-};
+use crate::query_store::{compilation::CompileHistory, page_server_reads::PageServerReadSummary};
 use culprit_model::workload;
+use culprit_mssql_portable::plan::MssqlPlan;
 use serde::{Deserialize, Serialize};
 
 pub type Workload = workload::Workload<MssqlPlan, QueryCosts, PlanVariant>;

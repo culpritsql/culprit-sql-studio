@@ -79,16 +79,12 @@ async fn one_focused_dispatch_retains_native_modes_and_edges_with_one_capped_loc
         assert!(sql.contains(guard), "{guard}");
     }
     assert!(!sql.contains("a.query,") && !sql.contains("SELECT a.* FROM targets"));
-    let NativeLockEvidence::Postgres(point) = frame.locks[0].native.as_deref().unwrap() else {
-        panic!("expected original PostgreSQL lock point")
-    };
+    let point = frame.locks[0].native.as_deref().unwrap();
     assert!(point.is_valid_for(&frame.records[0].facts.as_ref().unwrap().key));
     assert_eq!(point.resource.as_ref().unwrap().relation_oid, "12345");
-    assert_eq!(point.edge(&point.blockers[0]), culprit_core::blocking::NativeRelationLockEdge::PendingOnlyConflict);
-    let NativeLockEvidence::Postgres(gate) = frame.locks[1].native.as_deref().unwrap() else {
-        panic!("expected original PostgreSQL lock point")
-    };
-    assert_eq!(gate.edge(&gate.blockers[0]), culprit_core::blocking::NativeRelationLockEdge::GrantedConflict);
+    assert_eq!(point.edge(&point.blockers[0]), culprit_protocol::activity::NativeRelationLockEdge::PendingOnlyConflict);
+    let gate = frame.locks[1].native.as_deref().unwrap();
+    assert_eq!(gate.edge(&gate.blockers[0]), culprit_protocol::activity::NativeRelationLockEdge::GrantedConflict);
 }
 #[tokio::test]
 async fn truncated_lock_or_blocker_prefix_and_changed_waiter_retain_unknown_not_a_positive_queue() {
@@ -117,10 +113,8 @@ async fn truncated_lock_or_blocker_prefix_and_changed_waiter_retain_unknown_not_
             row(20, "AccessExclusiveLock", 30, None),
         ])]);
         assert_eq!(read(&mut reader, &mut frame, &by_pid, &visited).await.unwrap(), limited);
-        let NativeLockEvidence::Postgres(point) = frame.locks[0].native.as_deref().unwrap() else {
-            panic!("expected original PostgreSQL lock point")
-        };
-        assert_eq!(point.edge(&point.blockers[0]), culprit_core::blocking::NativeRelationLockEdge::Unknown);
+        let point = frame.locks[0].native.as_deref().unwrap();
+        assert_eq!(point.edge(&point.blockers[0]), culprit_protocol::activity::NativeRelationLockEdge::Unknown);
         assert_eq!(reader.calls.len(), 1);
     }
 }
@@ -184,7 +178,6 @@ async fn matched_actor_output_wait_is_from_the_existing_lock_point_not_an_earlie
         .native
         .as_deref()
         .unwrap();
-    let NativeLockEvidence::Postgres(point) = point else { panic!() };
     let context = point.blockers[0].output_context.as_ref().unwrap();
     assert_eq!(context.native_wait.as_deref(), Some("Client: ClientWrite"));
     assert_eq!(context.current_requests.as_deref(), Some("1"));

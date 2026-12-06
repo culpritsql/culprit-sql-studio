@@ -2,17 +2,24 @@
 
 mod agent_incident;
 mod backup_history;
-pub use backup_history::bind_backup_history;
+pub use backup_history::{bind_backup_history, bind_backup_history_capture};
 mod blocking;
-pub use blocking::{bind_blocking, blocking_lookup};
+pub use blocking::{bind_blocking, bind_blocking_capture, blocking_lookup, blocking_request};
 mod census;
 mod investigations;
-pub use census::{bind_census, bind_census_description};
+pub use census::{
+    activity_read_approval, bind_census, bind_census_capture, bind_census_description, require_census_selection,
+};
 mod live;
 pub use live::bind_live;
 mod replication;
 pub use investigations::PageWaitTargetCapture;
+mod populations;
+mod scan;
+pub use scan::MssqlScanBindings;
 mod snapshot;
+mod storage;
+pub use storage::{BoundOperationalScan, bind_operational_rows, bind_operational_scan};
 mod telemetry;
 pub use snapshot::{
     agent_jobs, append_change_capture, append_full_text_population, append_index_configuration,

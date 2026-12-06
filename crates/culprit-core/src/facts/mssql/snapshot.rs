@@ -779,5 +779,4 @@ pub fn set_query_wait_fragments(snapshot: &mut Snapshot, value: Option<Box<Recor
     );
 }
 
-#[path = "read_contract.rs"]
-pub mod read_contract;
+pub use culprit_mssql::read_contract;

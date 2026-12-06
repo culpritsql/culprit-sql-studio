@@ -585,26 +585,26 @@ reset none: Some("shop.orders had no writes in what its counters cover, which ma
 
 #[test]
 fn foreign_key_text_aliases_keep_their_engine_specific_compatibility() {
-    let mut snapshot = crate::analysis::waits::snapshot_with(crate::engine_ids::POSTGRES);
-    let fk = snapshot.foreign_keys[0].clone();
-    let child_column = snapshot
-        .columns
-        .iter_mut()
-        .find(|column| column.schema == fk.schema && column.table == fk.table && column.name == fk.columns[0])
-        .unwrap();
-    child_column.data_type = "citext".into();
-    let parent_column = snapshot
-        .columns
-        .iter_mut()
-        .find(|column| {
-            column.schema == fk.ref_schema && column.table == fk.ref_table && column.name == fk.ref_columns[0]
-        })
-        .unwrap();
-    parent_column.data_type = "varchar(80)".into();
+    let sample = crate::analysis::waits::snapshot_with(crate::engine_ids::POSTGRES);
+    let fk = sample.foreign_keys[0].clone();
+    let column = |schema: &str, table: &str, name: &str| {
+        sample
+            .columns
+            .iter()
+            .find(|column| column.schema == schema && column.table == table && column.name == name)
+            .unwrap()
+            .clone()
+    };
+    let mut child = column(&fk.schema, &fk.table, &fk.columns[0]);
+    child.data_type = "citext".into();
+    let mut parent = column(&fk.ref_schema, &fk.ref_table, &fk.ref_columns[0]);
+    parent.data_type = "varchar(80)".into();
     for (engine, mismatched) in
         [(crate::engine_ids::POSTGRES, false), (crate::engine_ids::YUGABYTE, false), (crate::engine_ids::MSSQL, true)]
     {
-        snapshot.server.engine = engine.clone();
+        let mut snapshot = crate::analysis::waits::snapshot_with(engine.clone());
+        snapshot.foreign_keys = vec![fk.clone()];
+        snapshot.columns = vec![child.clone(), parent.clone()];
         let finding = unindexed_fk(&snapshot)
             .into_iter()
             .find(|finding| finding.id.starts_with("unindexed-fk:type-mismatch:") && finding.title.contains("citext"));

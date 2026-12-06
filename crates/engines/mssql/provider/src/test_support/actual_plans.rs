@@ -94,7 +94,7 @@ async fn capture_response(
             started = true;
             let mut query = tiberius::Query::new(sql);
             for parameter in &parameters {
-                parameter.bind(&mut query);
+                crate::read::bind_parameter(&mut query, parameter);
             }
             if let Some(submitting) = submitting {
                 submitting.notify_one();

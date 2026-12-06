@@ -159,7 +159,7 @@ async fn run(fixture: &OwnedSourceFixture, directory: &Path, cancellation: &Coll
     }
 }
 
-fn receipt_failure(error: &culprit_core::Error) {
+fn receipt_failure(error: &culprit_model::Error) {
     eprintln!("population-profile receipt unavailable: code={:?},detail={:?}", error.code, error.detail);
 }
 

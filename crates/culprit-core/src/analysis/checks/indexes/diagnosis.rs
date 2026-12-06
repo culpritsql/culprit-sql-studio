@@ -236,7 +236,8 @@ mod tests {
     fn index_diagnoses_use_only_their_paired_scan_and_match_registered_checks() {
         let fixture = include_str!("../../../../../../fixtures/mssql-demo.json");
         let snapshot: Snapshot = serde_json::from_str(fixture).unwrap();
-        let other: Snapshot = serde_json::from_str(fixture).unwrap();
+        let mut other: Snapshot = serde_json::from_str(fixture).unwrap();
+        other.id = "independent-catalog-scan".into();
         let roster = culprit_portable_roster::builtin_roster();
         let resolved = crate::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
         let inputs = crate::analysis::portable::ScanInputs::new(resolved).unwrap();
@@ -256,7 +257,11 @@ mod tests {
         let catalog: [&dyn kit::Check; 8] =
             [&duplicate, &overlap, &over_indexed, &scans, &unused, &filtered, &foreign_key, &missing];
         for check in catalog {
-            assert!(check.run(&another).is_err(), "catalog facts belong to the exact scan");
+            if check.declaration().applies(resolved.engine()) {
+                assert!(check.run(&another).is_err(), "{} must reject a foreign scan", check.declaration().id);
+            } else {
+                assert!(check.run(&another).unwrap().is_empty(), "{} skips this engine", check.declaration().id);
+            }
             let expected = run_registered(check.declaration().id.as_str(), &snapshot, access, plans);
             assert_eq!(
                 serde_json::to_value(check.run(&scan).unwrap()).unwrap(),

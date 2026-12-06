@@ -1,4 +1,5 @@
 //! Portable scan fields and the PostgreSQL originals known before host plan composition.
+pub mod pressure;
 use std::collections::BTreeMap;
 
 use culprit_model::{
@@ -60,6 +61,10 @@ impl<Setting> PostgresAcquisition<Setting> {
         Ok(Self(PostgresScanParts { base, hypertables, settings, operations }))
     }
 
+    pub fn with_coverage(mut self, coverage: culprit_model::Coverage) -> Result<Self> {
+        self.0.base = SnapshotBase::assemble(self.0.base.into_fields(), coverage)?;
+        Ok(self)
+    }
     pub fn base(&self) -> &SnapshotBase {
         &self.0.base
     }
@@ -96,3 +101,17 @@ pub const SHARED_MEMORY_ALLOCATIONS: &str = "shared memory allocations";
 /// The provider retains both selected and historical plans in the PostgreSQL format through settlement.
 pub type PostgresWorkload = culprit_model::workload::Workload<crate::plan_capture::PostgresPlan>;
 pub type PostgresStatement = culprit_model::workload::QueryStat<crate::plan_capture::PostgresPlan>;
+
+/// PostgreSQL timestamps from the configuration reload and index commit records.
+pub enum CatalogChange {
+    ConfigurationReloaded { at: String },
+    IndexCreated { at: String, table: String, index: String },
+}
+
+pub struct PostgresScan {
+    pub input: PostgresAcquisition<crate::family::settings::SettingRow>,
+    pub workload: Option<PostgresWorkload>,
+    pub pressure: Option<pressure::PressureReads>,
+    pub unencrypted_sessions: Option<u64>,
+    pub jobs: Option<crate::timescale::jobs::acquisition::SettledJobs>,
+}

@@ -37,7 +37,7 @@ pub(super) struct Layout {
     native: retained_definitions::Layout,
     bindings: crate::relational_inputs::Bindings,
     selection: Option<CachedStatementContext>,
-    engine: culprit_core::ResolvedEngine,
+    engine: culprit_model::ResolvedEngine,
 }
 #[async_trait::async_trait]
 impl SnapshotRecipe for RetainedPlans {

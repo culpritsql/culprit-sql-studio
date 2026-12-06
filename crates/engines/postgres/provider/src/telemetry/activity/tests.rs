@@ -1,4 +1,29 @@
 use super::*;
+use crate::native::activity;
+use culprit_core::read_adapter::FrozenObservation;
+async fn capture<R: QueryRead>(
+    io: &mut R,
+    host: &str,
+    port: u16,
+    request: &CollectionRequest,
+) -> Result<FrozenObservation> {
+    capture_with_profile(io, host, port, request, None).await
+}
+async fn capture_with_profile<R: QueryRead>(
+    io: &mut R,
+    host: &str,
+    port: u16,
+    request: &CollectionRequest,
+    profile: Option<&SourceProfileGuard>,
+) -> Result<FrozenObservation> {
+    let required_major =
+        profile.and_then(SourceProfileGuard::builtin_policy).map(crate::builtin_safety::validated_major).transpose()?;
+    let guard = profile.map(SourceProfileGuard::native_guard);
+    bind_postgres_activity(
+        super::reader::capture(io, host, port, &request.budget, guard.as_ref(), required_major).await?,
+        request,
+    )
+}
 use crate::{read::QueryRead, rows::Row};
 use std::collections::VecDeque;
 
@@ -400,7 +425,9 @@ async fn acquired_backend_oid_type_and_utc_start_survive_the_existing_five_reads
 async fn native_parallel_internal_or_unknown_backend_types_remain_original_participants_without_client_authority() {
     for kind in [None, Some("parallel worker"), Some("autovacuum worker"), Some("yb-conn-mgr worker connection")] {
         let point = participant("11", "active", Some("2020-01-01T05:30:00Z"), None, "100", kind);
-        let native = activity::decode_row(point.clone(), "42").unwrap().facts.unwrap();
+        let native = culprit_core::telemetry::family_activity::bind_locked_point(
+            activity::decode_row(point.clone(), "42").unwrap().facts.unwrap(),
+        );
         let Some(SessionNativeContext::Postgres(context)) =
             native.session_context.as_deref().unwrap().native.as_deref()
         else {
@@ -431,7 +458,9 @@ async fn client_only_selected_database_frame_refuses_foreign_or_unknown_native_b
             ]
             .map(|(key, value)| (key.into(), value.map(str::to_owned))),
         );
-        let native = activity::decode_row(row.clone(), "42").unwrap().facts.unwrap();
+        let native = culprit_core::telemetry::family_activity::bind_locked_point(
+            activity::decode_row(row.clone(), "42").unwrap().facts.unwrap(),
+        );
         let Some(SessionNativeContext::Postgres(context)) =
             native.session_context.as_deref().unwrap().native.as_deref()
         else {

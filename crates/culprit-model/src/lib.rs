@@ -9,6 +9,7 @@ pub mod cleanup_report;
 pub mod cloud_provider;
 pub mod connection_security;
 // The standalone plan package omits native capture and report presentation.
+pub mod counter_rates;
 #[cfg(not(culprit_browser_catalog))]
 pub mod coverage;
 pub mod dialect;
@@ -46,6 +47,7 @@ pub mod profile;
 mod provenance;
 pub mod redaction_token;
 #[cfg(not(culprit_browser_catalog))]
+pub mod replication;
 pub mod resources;
 pub mod roster;
 pub mod runtime_measurement;

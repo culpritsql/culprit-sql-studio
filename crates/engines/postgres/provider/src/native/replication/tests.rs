@@ -1,5 +1,6 @@
 use super::project::{ReceiverPresence, Standby, standby_replica};
 use super::*;
+use culprit_model::identity::MAX_NATIVE_QUALIFIERS;
 
 pub(super) fn native_row(source: &str, id: &str, values: Value) -> Row {
     Row::from_fields([
@@ -51,10 +52,10 @@ fn standby_commit_age_remains_context_even_with_large_backlog_or_intentional_del
             }),
         ))
         .unwrap();
-        let replica = project(&observation.fact).unwrap();
+        let replica = project(&observation.sample).unwrap();
         assert_eq!(replica.lag_seconds, None, "commit age is not replay latency at any backlog");
         assert_eq!(replica.lag_bytes, Some(behind.parse().unwrap()));
-        let ReplicationFact::Native(sample) = observation.fact else { panic!() };
+        let sample = observation.sample;
         assert!(sample.measurements.counters.iter().any(|counter| counter.key == "since_replay"));
         assert_eq!(sample.measurements.properties["last_replay_commit_at"], "2026-11-12T06:00:00.123456Z");
     }
@@ -105,7 +106,7 @@ fn hidden_receiver_status_preserves_positive_pid_and_never_becomes_a_missing_rec
             }),
         ))
         .unwrap();
-        let replica = project(&row.fact).unwrap();
+        let replica = project(&row.sample).unwrap();
         assert_eq!(replica.condition, expected, "pid={pid:?}, full_visibility={visible}, status={status:?}");
         assert_eq!(
             replica.condition.is_stopped(),
@@ -113,7 +114,7 @@ fn hidden_receiver_status_preserves_positive_pid_and_never_becomes_a_missing_rec
         );
         assert_eq!(replica.lag_bytes, Some(8192.0));
         assert_eq!(replica.lag_seconds, None);
-        let ReplicationFact::Native(sample) = &row.fact else { panic!() };
+        let sample = &row.sample;
         assert!(sample.session.is_none());
         assert_eq!(sample.unresolved_session_id.as_deref(), pid);
         assert!(sample.measurements.counters.iter().any(|counter| counter.key == "since_replay"));
@@ -126,13 +127,13 @@ fn hidden_receiver_status_preserves_positive_pid_and_never_becomes_a_missing_rec
         }),
     ))
     .unwrap();
-    assert_eq!(project(&unknown.fact).unwrap().condition, ReplicaCondition::Reported);
+    assert_eq!(project(&unknown.sample).unwrap().condition, ReplicaCondition::Reported);
 }
 
 #[test]
 fn sender_transport_acknowledgements_keep_exact_positions_intervals_and_native_reply_clock() {
     let observation = decode(&native_row("pg_stat_replication", "42", sender())).unwrap();
-    let ReplicationFact::Native(sample) = &observation.fact else { panic!() };
+    let sample = &observation.sample;
     let set = &sample.measurements;
     for (key, value) in [
         ("current_lsn", "FFFFFFFF/FFFFFFFF"),
@@ -146,7 +147,7 @@ fn sender_transport_acknowledgements_keep_exact_positions_intervals_and_native_r
     }
     assert_eq!(set.scope, MeasurementScope::Server);
     assert_eq!(sample.session.as_ref().unwrap().generation, "2026-11-13T06:00:00.123456Z");
-    assert_eq!(project(&observation.fact).unwrap().lag_seconds, Some(2.123456));
+    assert_eq!(project(&observation.sample).unwrap().lag_seconds, Some(2.123456));
     assert!(set.counters.iter().all(|counter| counter.reset == culprit_core::ResetMarker::Unknown));
 }
 
@@ -154,7 +155,7 @@ fn sender_transport_acknowledgements_keep_exact_positions_intervals_and_native_r
 fn logical_slot_retention_is_exact_server_scoped_and_pid_only_links_stay_unresolved() {
     let mut values = slot();
     let observation = decode(&native_row("pg_replication_slots", "consumer", values.clone())).unwrap();
-    let ReplicationFact::Native(sample) = observation.fact else { panic!() };
+    let sample = observation.sample;
     assert_eq!(sample.measurements.scope, MeasurementScope::Server);
     assert!(sample.measurements.counters.iter().all(|counter| counter.scope == MeasurementScope::Server));
     assert!(sample.measurements.counters.iter().any(|counter| counter.value.integer() == Some(9_007_199_254_740_993)));
@@ -169,7 +170,7 @@ fn logical_slot_retention_is_exact_server_scoped_and_pid_only_links_stay_unresol
     values["backend_start"] = Value::Null;
     values["safe_wal_size"] = Value::Null;
     let observation = decode(&native_row("pg_replication_slots", "consumer", values)).unwrap();
-    let ReplicationFact::Native(sample) = observation.fact else { panic!() };
+    let sample = observation.sample;
     assert!(sample.session.is_none());
     assert_eq!(sample.unresolved_session_id.as_deref(), Some("42"));
     assert!(sample.measurements.counters.iter().all(|counter| counter.key != "safe_wal_size"));
@@ -192,7 +193,7 @@ fn receiver_positions_and_clocks_do_not_invent_backend_generation_or_confirm_a_p
         "observed_at":"2026-11-13T06:00:01.123456Z","full_visibility":true
     });
     let row = decode(&native_row("pg_recovery", "local", values)).unwrap();
-    let ReplicationFact::Native(sample) = &row.fact else { panic!() };
+    let sample = &row.sample;
     assert!(sample.session.is_none());
     assert_eq!(sample.unresolved_session_id.as_deref(), Some("73"));
     for (key, value) in [
@@ -205,7 +206,7 @@ fn receiver_positions_and_clocks_do_not_invent_backend_generation_or_confirm_a_p
     }
     assert!(!sample.measurements.properties.contains_key("replay_paused"));
     assert!(!sample.measurements.properties.contains_key("receiver_received_lsn"));
-    assert_eq!(project(&row.fact).unwrap().lag_seconds, None);
+    assert_eq!(project(&row.sample).unwrap().lag_seconds, None);
     assert!(sample.measurements.properties.len() <= MAX_NATIVE_QUALIFIERS);
 }
 
@@ -227,13 +228,13 @@ fn synchronized_slots_and_unknown_sync_status_do_not_become_abandoned_consumers(
         values["inactive_since"] = serde_json::json!("2026-11-12T06:00:00.123456Z");
         values["inactive_s"] = serde_json::json!("86400");
         let row = decode(&native_row("pg_replication_slots", "consumer", values)).unwrap();
-        let replica = project(&row.fact).unwrap();
+        let replica = project(&row.sample).unwrap();
         assert_eq!(
             replica.condition,
             if ordinary { ReplicaCondition::SlotInactive } else { ReplicaCondition::Reported }
         );
         assert_eq!(replica.inactive_seconds, ordinary.then_some(86400.0));
-        let ReplicationFact::Native(sample) = row.fact else { panic!() };
+        let sample = row.sample;
         assert_eq!(sample.measurements.properties["inactive_since"], "2026-11-12T06:00:00.123456Z");
         assert!(sample.measurements.counters.iter().any(|counter| counter.key == "inactive_s"));
     }
@@ -271,7 +272,7 @@ fn complete_native_slot_and_sender_layouts_fit_the_existing_property_envelope() 
             values["safe_wal_size"] = Value::Null;
         }
         let row = decode(&native_row("pg_replication_slots", "consumer", values)).unwrap();
-        let ReplicationFact::Native(sample) = row.fact else { panic!() };
+        let sample = row.sample;
         assert!(sample.measurements.properties.len() <= MAX_NATIVE_QUALIFIERS);
     }
     let mut values = sender();
@@ -286,13 +287,13 @@ fn unavailable_optional_slot_columns_differ_from_native_null_and_false_without_r
     values["column_availability"] = serde_json::json!({"failover":true,"synced":false});
     values["conninfo"] = serde_json::json!("password=private-replication-secret");
     let observation = decode(&native_row("pg_replication_slots", "consumer", values.clone())).unwrap();
-    let ReplicationFact::Native(sample) = observation.fact else { panic!() };
+    let sample = observation.sample;
     assert!(!sample.measurements.properties.contains_key("failover"));
     assert_eq!(sample.measurements.properties["column_availability"], "{\"failover\":true,\"synced\":false}");
     assert!(!serde_json::to_string(&sample).unwrap().contains("private-replication-secret"));
     values["failover"] = serde_json::json!(false);
     let observation = decode(&native_row("pg_replication_slots", "consumer", values)).unwrap();
-    let ReplicationFact::Native(sample) = observation.fact else { panic!() };
+    let sample = observation.sample;
     assert_eq!(sample.measurements.properties["failover"], "false");
 }
 
@@ -303,15 +304,18 @@ fn negative_distances_remain_context_and_unknown_active_or_logical_flags_are_not
     values["active"] = Value::Null;
     values["slot_type"] = Value::Null;
     let observation = decode(&native_row("pg_replication_slots", "consumer", values)).unwrap();
-    let ReplicationFact::Native(sample) = &observation.fact else { panic!() };
+    let sample = &observation.sample;
     assert_eq!(sample.measurements.properties["kept_native"], "-1");
     assert!(sample.measurements.counters.iter().all(|counter| counter.key != "kept"));
-    let replica = project(&observation.fact).unwrap();
+    let replica = project(&observation.sample).unwrap();
     assert_eq!(replica.condition, ReplicaCondition::Reported);
     assert_eq!(replica.logical, None);
     let mut values = sender();
     values["logical"] = Value::Null;
-    assert_eq!(project(&decode(&native_row("pg_stat_replication", "42", values)).unwrap().fact).unwrap().logical, None);
+    assert_eq!(
+        project(&decode(&native_row("pg_stat_replication", "42", values)).unwrap().sample).unwrap().logical,
+        None
+    );
 }
 
 #[test]

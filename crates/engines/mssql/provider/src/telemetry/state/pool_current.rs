@@ -4,7 +4,7 @@ use super::*;
 use culprit_mssql_knowledge::dataset::MssqlDataset;
 pub(super) fn selected(request: &CollectionRequest) -> bool {
     request.selection == CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::WaitCounters))
-        && matches!(&request.subject,CollectionSubject::Shared{resource} if resource.engine==culprit_core::engine_ids::MSSQL && resource.kind==SharedResourceKind::Pool)
+        && matches!(&request.subject,CollectionSubject::Shared{resource} if resource.engine==culprit_mssql_knowledge::ID && resource.kind==SharedResourceKind::Pool)
 }
 pub(super) async fn subject<R: NativeRead>(
     reader: &mut R,

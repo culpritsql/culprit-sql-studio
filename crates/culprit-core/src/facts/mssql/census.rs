@@ -1,5 +1,9 @@
 //! Bind the settled SQL Server census at the native host.
-use crate::{Result, read_adapter::FrozenObservation, telemetry::*};
+use crate::{
+    Result,
+    read_adapter::{BoundFrozenReader, FrozenObservation, FrozenSource},
+    telemetry::*,
+};
 use culprit_mssql::activity::MssqlActivityPoint;
 use culprit_protocol::activity::ActivityFrame;
 
@@ -23,4 +27,38 @@ pub fn bind_census(frame: ActivityFrame<MssqlActivityPoint>) -> Result<FrozenObs
     }
     let records = frame.rows.into_iter().map(super::bind_activity_point).map(TelemetryRecord::from).collect();
     Ok(FrozenObservation { description, records })
+}
+
+pub fn require_census_selection(request: &CollectionRequest) -> Result<()> {
+    request.validate()?;
+    if request.selection != CollectionSelection::plain_activity() {
+        return Err(culprit_mssql::row::invalid_data());
+    }
+    Ok(())
+}
+
+pub fn bind_census_capture<W: Send + 'static>(
+    reader: Box<dyn culprit_read::NativeFrozenCapture<Frame = ActivityFrame<MssqlActivityPoint>, Work = W>>,
+    request: &CollectionRequest,
+    work: fn(W) -> ReadWorkMetrics,
+) -> Result<FrozenSource<BoundFrozenReader<ActivityFrame<MssqlActivityPoint>, W>>> {
+    require_census_selection(request)?;
+    FrozenSource::new(BoundFrozenReader::new(reader, |frame, _| bind_census(frame), work), request)
+}
+
+pub fn activity_read_approval(
+    request: &CollectionRequest,
+    admission: &SourceProfileAdmission,
+    verify_builtin: impl FnOnce(&BuiltinRecipeSafety) -> Result<bool>,
+) -> Result<culprit_mssql::activity::profile::ActivityReadApproval<culprit_read::NativeProfileGuard>> {
+    use culprit_mssql::activity::profile::ActivityReadApproval;
+    let guard = crate::read_adapter::SourceProfileGuard::new(request, admission)?.native_guard();
+    if let Some(policy) = admission.builtin_policy() {
+        if !verify_builtin(policy)? {
+            return Err(CollectionStop::SourceChanged.error());
+        }
+        Ok(ActivityReadApproval::Builtin(guard))
+    } else {
+        Ok(ActivityReadApproval::Measured(guard))
+    }
 }

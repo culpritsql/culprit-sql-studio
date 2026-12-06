@@ -49,15 +49,15 @@ pub(crate) async fn read_payload<R: NativeRead>(
     let result =
         reader.query(&sql, vec![super::reader::ids_parameter(ids)?, Parameter::Integer(native_limit)], row_limit).await;
     let rows = match result {
-        Err(ReadError::Stopped(culprit_core::telemetry::CollectionStop::RowLimit)) => {
-            return Err(ReadError::Stopped(culprit_core::telemetry::CollectionStop::SourceChanged));
+        Err(ReadError::Stopped(culprit_protocol::CollectionStop::RowLimit)) => {
+            return Err(ReadError::Stopped(culprit_protocol::CollectionStop::SourceChanged));
         }
         result => result?,
     };
     if rows.len() != ids.len()
         || rows.iter().zip(ids).any(|(row, id)| integer(row, "id").ok().map(|id| id.to_string()).as_ref() != Some(id))
     {
-        return Err(ReadError::Stopped(culprit_core::telemetry::CollectionStop::SourceChanged));
+        return Err(ReadError::Stopped(culprit_protocol::CollectionStop::SourceChanged));
     }
     Ok(rows)
 }
@@ -107,7 +107,7 @@ pub(crate) async fn read<R: NativeRead>(
                 end += 1;
             }
             if end == start {
-                return Err(culprit_core::telemetry::CollectionStop::ByteLimit.error());
+                return Err(culprit_protocol::CollectionStop::ByteLimit.error());
             }
             let selected = batch[start..end].iter().map(i64::to_string).collect::<Vec<_>>();
             let layout = reader.definition_layout();
@@ -121,7 +121,7 @@ pub(crate) async fn read<R: NativeRead>(
                 let query = if row.str("query_id").is_some() {
                     Some(
                         decode::query_identity(row)
-                            .map_err(|_| culprit_core::telemetry::CollectionStop::SourceChanged.error())?,
+                            .map_err(|_| culprit_protocol::CollectionStop::SourceChanged.error())?,
                     )
                 } else {
                     None
@@ -137,7 +137,7 @@ pub(crate) async fn read<R: NativeRead>(
                     || matches!(kind, Kind::Plan) && plan.as_ref().is_some_and(|plan| plan.plan_id != id.to_string())
                     || query.is_none() && payload.text().is_some()
                 {
-                    return Err(culprit_core::telemetry::CollectionStop::SourceChanged.error());
+                    return Err(culprit_protocol::CollectionStop::SourceChanged.error());
                 }
                 decoded.insert(
                     id,

@@ -33,7 +33,7 @@ pub(crate) async fn collect(
         let mut coverage = Coverage::default();
         coverage.not_applicable(
             &sources::PAGE_WAIT_TARGETS,
-            culprit_core::message!("provider.page_wait_targets.not_requested"),
+            culprit_model::message!("provider.page_wait_targets.not_requested"),
         );
         return (None, coverage);
     }
@@ -66,18 +66,18 @@ pub(crate) async fn collect_from<R: NativeRead>(
             // A bounded point population cannot establish continuous coverage or transient latch ownership.
             coverage.partial(
                 &sources::PAGE_WAIT_TARGETS,
-                culprit_core::message!("provider.mssql.page_wait_targets.partial"),
+                culprit_model::message!("provider.mssql.page_wait_targets.partial"),
             );
             if captured.task_visibility_unavailable() {
                 coverage.partial(
                     &sources::PAGE_WAIT_TARGETS,
-                    culprit_core::message!("provider.mssql.page_wait_targets.task_visibility_unavailable"),
+                    culprit_model::message!("provider.mssql.page_wait_targets.task_visibility_unavailable"),
                 );
             }
             if captured.limited {
                 coverage.partial(
                     &sources::PAGE_WAIT_TARGETS,
-                    culprit_core::message!("provider.mssql.page_wait_targets.limited"),
+                    culprit_model::message!("provider.mssql.page_wait_targets.limited"),
                 );
             }
             Some(captured.snapshot)

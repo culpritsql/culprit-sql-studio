@@ -2,44 +2,20 @@
 use super::RetentionObservation;
 use crate::telemetry::PostgresQuestion;
 use crate::telemetry::{
-    ActivityObservation, ActivityWaitClass, CollectionDescription, PostgresDataset, SessionNativeContext,
-    SnapshotCaptureHeader, SnapshotDataset, SourceObservation, SourceReadQuestion,
+    ActivityObservation, CollectionDescription, PostgresDataset, SessionNativeContext, SnapshotCaptureHeader,
+    SnapshotDataset, SourceObservation, SourceReadQuestion,
 };
 use culprit_model::{ActivityScopeBasis, NativeActivityIdentity, ObservationBounds};
 use culprit_postgres_knowledge::transaction_metadata::{ActorWitness, TransactionActor};
-use culprit_protocol::{DiagnosticEvidenceRef, NativeReadContext, SourcePartition};
+use culprit_protocol::SourcePartition;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 pub use culprit_postgres_knowledge::retention::MAX_TRANSACTION_METADATA_RETAINERS;
 pub use culprit_postgres_knowledge::transaction_metadata::{
-    MAX_TRANSACTION_METADATA_BACKENDS, POSTGRES_TRANSACTION_METADATA_SOURCE, PostgresSlruCounters, PostgresSlruKind,
+    MAX_TRANSACTION_METADATA_BACKENDS, POSTGRES_TRANSACTION_METADATA_SOURCE, PostgresSlruChange, PostgresSlruChangeGap,
+    PostgresSlruCounterChange, PostgresSlruCounters, PostgresSlruKind, TransactionMetadataWait,
 };
-
-/// Native wait-family semantics supplied by the provider, never inferred from arbitrary lock counts or SQL.
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub enum TransactionMetadataWait {
-    Subtransaction,
-    MultiXact,
-}
-impl TransactionMetadataWait {
-    pub fn from_class(class: ActivityWaitClass) -> Option<Self> {
-        match class {
-            ActivityWaitClass::SubtransactionMetadata => Some(Self::Subtransaction),
-            ActivityWaitClass::MultiTransactionMetadata => Some(Self::MultiXact),
-            _ => None,
-        }
-    }
-    pub const fn class(self) -> ActivityWaitClass {
-        match self {
-            Self::Subtransaction => ActivityWaitClass::SubtransactionMetadata,
-            Self::MultiXact => ActivityWaitClass::MultiTransactionMetadata,
-        }
-    }
-}
 
 pub type PostgresSubtransactionCache =
     culprit_postgres_knowledge::transaction_metadata::PostgresSubtransactionCache<ActivityObservation>;
@@ -122,61 +98,6 @@ pub struct TransactionMetadataReport {
     pub slru_changes: Vec<PostgresSlruChange>,
     pub observed_xmin_sources: Vec<RetentionObservation>,
     pub limitations: Vec<String>,
-}
-
-/// One cluster-shared counter family, with the exact independent endpoint receipts and native clocks.
-/// It does not identify the request or transaction responsible for these operations.
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[serde(tag = "state", rename_all = "kebab-case", deny_unknown_fields)]
-#[ts(export)]
-pub enum PostgresSlruChange {
-    Observed {
-        kind: PostgresSlruKind,
-        native_name: String,
-        scope: crate::MeasurementScope,
-        before: Box<DiagnosticEvidenceRef>,
-        after: Box<DiagnosticEvidenceRef>,
-        before_context: Box<NativeReadContext>,
-        after_context: Box<NativeReadContext>,
-        observed_from: String,
-        observed_until: String,
-        stats_reset: String,
-        before_state: crate::SourceState,
-        after_state: crate::SourceState,
-        counters: Vec<PostgresSlruCounterChange>,
-    },
-    Unavailable {
-        kind: PostgresSlruKind,
-        reason: PostgresSlruChangeGap,
-    },
-}
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-#[ts(export)]
-pub struct PostgresSlruCounterChange {
-    /// Documented native pg_stat_slru field, never a query or SAVEPOINT count.
-    pub native_name: String,
-    #[serde(deserialize_with = "Option::deserialize")]
-    pub before: Option<String>,
-    #[serde(deserialize_with = "Option::deserialize")]
-    pub after: Option<String>,
-    /// None retains missing/decreased fields separately from observed zero changes.
-    #[serde(deserialize_with = "Option::deserialize")]
-    pub change: Option<String>,
-}
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-#[ts(export)]
-pub enum PostgresSlruChangeGap {
-    MissingPoint,
-    AmbiguousPoint,
-    UnreadBody,
-    IncompatibleOwner,
-    RoleChanged,
-    UnorderedClocks,
-    UnknownReset,
-    ResetChanged,
-    ResetClock,
 }
 
 #[cfg(test)]

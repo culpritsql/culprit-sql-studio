@@ -1,6 +1,7 @@
 //! One selected census population shares the native query, row decoder and before/final authority.
 use super::{ActivityFrame, ActivityRecord, database_context::Context};
-use culprit_core::{Error, ErrorCode, Result, telemetry::*};
+use culprit_model::{ActivityScopeBasis, Error, ErrorCode, Result, SharedResourceIdentity, SharedResourceKind};
+use culprit_protocol::{CollectionStop, CollectionSubject, CollectionTarget, NativeReadContext, SourcePartition};
 
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) enum CensusScope {
@@ -8,16 +9,12 @@ pub(crate) enum CensusScope {
     Instance(Box<SharedResourceIdentity>),
 }
 impl CensusScope {
-    pub(crate) fn from_request(request: &CollectionRequest) -> Result<Self> {
-        request.validate()?;
-        if request.selection != CollectionSelection::plain_activity() {
-            return Err(crate::read::invalid_data());
-        }
-        match &request.subject {
+    pub(crate) fn from_subject(subject: &CollectionSubject) -> Result<Self> {
+        subject.validate()?;
+        match subject {
             CollectionSubject::Database => Ok(Self::Database),
             CollectionSubject::Shared { resource }
-                if resource.engine == culprit_core::engine_ids::MSSQL
-                    && resource.kind == SharedResourceKind::Instance =>
+                if resource.engine == culprit_mssql_knowledge::ID && resource.kind == SharedResourceKind::Instance =>
             {
                 Ok(Self::Instance(Box::new(resource.clone())))
             }
@@ -86,5 +83,5 @@ impl CensusScope {
     }
 }
 fn unsupported() -> Error {
-    Error::new(ErrorCode::Unsupported, culprit_core::t!("collection.unsupported"))
+    Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.unsupported"))
 }

@@ -379,7 +379,7 @@ fn empty_metrics() -> ReadWorkMetrics {
 }
 #[async_trait::async_trait]
 impl<R: QualificationSession> NativeRead for QualificationRead<R> {
-    fn engine(&self) -> culprit_core::ResolvedEngine {
+    fn engine(&self) -> culprit_model::ResolvedEngine {
         self.observer.engine()
     }
 

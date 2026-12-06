@@ -282,27 +282,3 @@ pub fn bind_progress(read: culprit_yugabyte_knowledge::interactive::YsqlProgress
     }
     progress
 }
-pub fn bind_wait_sample(read: culprit_model::waits::WaitSample) -> crate::WaitSample {
-    let categories = read
-        .categories
-        .into_iter()
-        .map(|row| crate::WaitStat {
-            mechanism: row.mechanism,
-            category: row.category.map(|class| class.category()).unwrap_or("Other").into(),
-            wait_type: row.wait_type,
-            wait_ms: row.wait_ms,
-            tasks: row.tasks,
-        })
-        .collect();
-    crate::WaitSample {
-        engine: read.engine,
-        taken_at: read.taken_at,
-        seconds: read.seconds,
-        method: read.method,
-        total_ms: read.total_ms,
-        categories,
-        signals: read.signals,
-        active_sessions: read.active_sessions,
-        notes: read.notes,
-    }
-}

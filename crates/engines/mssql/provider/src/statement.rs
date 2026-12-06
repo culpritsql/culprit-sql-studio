@@ -302,7 +302,7 @@ mod tests {
     #[tokio::test]
     #[ignore = "requires a disposable SQL Server and CULPRIT_PREVIEW_MSSQL_PORT / PASSWORD"]
     async fn live_table_preview_cancels_timed_out_and_dropped_requests() {
-        use culprit_core::telemetry::CollectionStop;
+        use culprit_protocol::CollectionStop;
         let mut spec = culprit_core::ConnectionSpec {
             host: "127.0.0.1".into(),
             port: Some(std::env::var("CULPRIT_PREVIEW_MSSQL_PORT").unwrap().parse().unwrap()),

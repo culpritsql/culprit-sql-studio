@@ -1,4 +1,5 @@
 use super::*;
+use crate::native::{activity as native_activity, local_context::Context};
 use crate::progress::test_support::{self as fixture, AT, BACKEND, REQUEST, Reader as NativeReader};
 use crate::rows::Row;
 use culprit_core::TelemetryProvider;
@@ -88,7 +89,9 @@ fn request(focus: ActivityRequestFocus) -> CollectionRequest {
     }
 }
 fn focus() -> ActivityRequestFocus {
-    let original = native_activity::decode_row(waiter(), "16384").unwrap().facts.unwrap();
+    let original = culprit_core::telemetry::family_activity::bind_locked_point(
+        native_activity::decode_row(waiter(), "16384").unwrap().facts.unwrap(),
+    );
     fixture::focus_from(&fixture::original_source(), original)
 }
 async fn qualified_focus() -> ActivityRequestFocus {
@@ -107,7 +110,9 @@ async fn qualified_focus() -> ActivityRequestFocus {
     snapshot.observed_until = context.observed_until;
     snapshot.at = AT.into();
     snapshot.coverage = StateSourceCoverage::observed(source.source.clone(), 1, false);
-    let original = native_activity::decode_row(waiter(), "16384").unwrap().facts.unwrap();
+    let original = culprit_core::telemetry::family_activity::bind_locked_point(
+        native_activity::decode_row(waiter(), "16384").unwrap().facts.unwrap(),
+    );
     fixture::focus_from(&source, original)
 }
 fn scripted() -> NativeReader {

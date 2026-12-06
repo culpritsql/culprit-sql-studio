@@ -93,6 +93,11 @@ mod storage_io;
 mod tables;
 mod task_space;
 mod telemetry;
+pub use activity::ActivityApproval;
+pub use telemetry::{
+    ActivityCensusCapture, BackupHistoryCapture, BlockingCapture, MssqlCollectionPlan, MssqlFrozenKind,
+    RegisteredCollection, plan_collection,
+};
 mod tempdb_metadata_memory;
 #[cfg(any(test, feature = "native-test-support"))]
 mod test_support;
@@ -105,7 +110,6 @@ mod waits;
 mod words;
 mod workload;
 
-use culprit_core::SnapshotAcquisition;
 use culprit_model::{
     Environment, Result, ServerInfo, SessionAction,
     interactive::{ExplainMode, ResultSet},
@@ -201,6 +205,51 @@ impl MssqlProvider {
     ) -> Result<Vec<culprit_core::telemetry::CollectionResource>> {
         telemetry::discover_resources(self.pool.clone(), request).await
     }
+    /// Open an admitted reader that still binds its native pages at the acquisition site.
+    pub fn open_registered_collection(
+        &self,
+        read: RegisteredCollection,
+    ) -> Result<Box<dyn culprit_core::telemetry::TelemetrySource>> {
+        read.open(self.pool.clone(), self.endpoint_host.clone(), self.endpoint_port)
+    }
+
+    pub fn open_activity_census(
+        &self,
+        subject: &culprit_protocol::CollectionSubject,
+        budget: &culprit_protocol::CollectionBudget,
+        profile: Option<ActivityApproval>,
+    ) -> Result<ActivityCensusCapture> {
+        telemetry::activity::open(
+            self.pool.clone(),
+            subject,
+            budget,
+            self.endpoint_host.clone(),
+            self.endpoint_port,
+            profile,
+        )
+    }
+
+    pub fn open_blocking(
+        &self,
+        lookup: culprit_mssql_knowledge::activity::blocking::BlockingLookup,
+        budget: &culprit_protocol::CollectionBudget,
+        profile: Option<ActivityApproval>,
+    ) -> Result<BlockingCapture> {
+        telemetry::open_blocking(
+            self.pool.clone(),
+            lookup,
+            budget,
+            self.endpoint_host.clone(),
+            self.endpoint_port,
+            profile,
+        )
+    }
+
+    pub fn open_backup_history(&self, budget: &culprit_protocol::CollectionBudget) -> Result<BackupHistoryCapture> {
+        telemetry::open_backup_history(self.pool.clone(), budget, self.endpoint_host.clone(), self.endpoint_port)
+    }
+
+    #[cfg(any(test, feature = "native-test-support"))]
     pub fn telemetry_source(
         &self,
         request: &culprit_core::telemetry::CollectionRequest,
@@ -248,16 +297,30 @@ impl MssqlProvider {
         Ok(probe::server_info(&probe, have, missing, self.pool.engine()))
     }
 
-    pub async fn acquire(&self, connection: &str, options: &SnapshotOptions) -> Result<SnapshotAcquisition> {
-        collect::snapshot(self, connection, options).await
-    }
-
-    pub async fn acquire_populations(
+    pub async fn read_snapshot(
         &self,
         connection: &str,
         options: &SnapshotOptions,
-    ) -> Result<culprit_core::PopulationAcquisition> {
-        collect::snapshot_populations(self, connection, options).await
+    ) -> Result<(culprit_mssql_knowledge::scan::MssqlAcquisition, culprit_core::facts::mssql::MssqlScanBindings)> {
+        Box::pin(collect::acquire(self, connection, options, false)).await
+    }
+
+    pub async fn read_populations(
+        &self,
+        connection: &str,
+        options: &SnapshotOptions,
+    ) -> Result<(culprit_mssql_knowledge::scan::MssqlAcquisition, culprit_core::facts::mssql::MssqlScanBindings)> {
+        Box::pin(collect::acquire(self, connection, options, true)).await
+    }
+
+    #[cfg(any(test, feature = "native-test-support"))]
+    pub async fn acquire(
+        &self,
+        connection: &str,
+        options: &SnapshotOptions,
+    ) -> Result<culprit_core::SnapshotAcquisition> {
+        let (input, bindings) = self.read_snapshot(connection, options).await?;
+        culprit_core::SnapshotAcquisition::from_mssql_readings(input, bindings, options)
     }
 
     pub async fn explain(&self, sql: &str, mode: ExplainMode) -> Result<mssql::MssqlPlan> {
@@ -454,17 +517,17 @@ impl MssqlProvider {
 }
 
 /// Sampling waits without permission to read them; `grant` gives it.
-pub(crate) fn waits_unreadable(grant: String) -> culprit_core::Error {
-    culprit_core::Error::new(
-        culprit_core::ErrorCode::PermissionDenied,
-        culprit_core::t!("provider.mssql.waits.unreadable"),
+pub(crate) fn waits_unreadable(grant: String) -> culprit_model::Error {
+    culprit_model::Error::new(
+        culprit_model::ErrorCode::PermissionDenied,
+        culprit_model::t!("provider.mssql.waits.unreadable"),
     )
     .with_hint(grant)
 }
 
 /// The task running a table preview ended without an answer.
-pub(crate) fn preview_stopped() -> culprit_core::Error {
-    culprit_core::Error::internal(culprit_core::t!("provider.mssql.preview_stopped"))
+pub(crate) fn preview_stopped() -> culprit_model::Error {
+    culprit_model::Error::internal(culprit_model::t!("provider.mssql.preview_stopped"))
 }
 
 #[cfg(test)]

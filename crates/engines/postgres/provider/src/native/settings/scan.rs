@@ -4,7 +4,12 @@ use crate::native::{
     local_context::{self, Context, SameConnection},
     metadata,
 };
-use culprit_core::{Error, Setting};
+use culprit_model::{Error, catalog::Setting};
+use culprit_postgres_knowledge::settings::cohort::{
+    PostgresSettingsAcquisition, PostgresSettingsAcquisitionGap, PostgresSettingsContext,
+};
+use culprit_protocol::NativeReadContext;
+type PostgresSettingsRead = culprit_postgres_knowledge::settings::cohort::PostgresSettingsRead<SettingRow>;
 use culprit_postgres_knowledge::settings::SCAN;
 
 pub(crate) struct CollectedSettings {
@@ -14,7 +19,7 @@ pub(crate) struct CollectedSettings {
 }
 impl CollectedSettings {
     fn observed(
-        observations: Vec<SettingObservation>,
+        observations: Vec<SettingRow>,
         settings_context: PostgresSettingsContext,
         acquisition: PostgresSettingsAcquisition,
     ) -> Self {
@@ -24,7 +29,7 @@ impl CollectedSettings {
         Self { read, values, failure }
     }
     fn unqualified(
-        observations: Vec<SettingObservation>,
+        observations: Vec<SettingRow>,
         settings_context: PostgresSettingsContext,
         before: NativeReadContext,
         after: Option<NativeReadContext>,
@@ -60,13 +65,11 @@ pub(crate) async fn scan<R: QueryRead>(reader: &mut R, host: &str, port: u16) ->
         None => local_context::unknown(&before_metadata, &before_metadata.at)?,
     };
     let current = &mut held;
-    let rows = SCAN
+    let observations = SCAN
         .acquire(1_000, move |sql, names, limit| async move {
             current.query_array_rows(&sql, parameter(names), limit).await
         })
         .await?;
-    let observations =
-        rows.into_iter().map(|row| SettingObservation::from_family_setting(row, None)).collect::<Result<Vec<_>>>()?;
     let after_metadata = match metadata::activity(&mut held, host, port).await {
         Ok(metadata) => metadata,
         Err(error) => {

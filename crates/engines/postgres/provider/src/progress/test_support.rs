@@ -241,7 +241,9 @@ pub(crate) fn original_source() -> CollectionDescription {
     }
 }
 pub(crate) fn original_focus() -> ActivityRequestFocus {
-    let original = native::activity::decode_row(actor(BACKEND, REQUEST), "16384").unwrap().facts.unwrap();
+    let original = culprit_core::telemetry::family_activity::bind_locked_point(
+        native::activity::decode_row(actor(BACKEND, REQUEST), "16384").unwrap().facts.unwrap(),
+    );
     focus_from(&original_source(), original)
 }
 

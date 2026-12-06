@@ -76,6 +76,7 @@ fn invalid_original_instance_measurements_are_withheld_with_a_persistent_unavail
     let mut read = private_instance_read();
     read.observation.as_deref_mut().unwrap().memory.process_rows = 2;
     assert!(!read.is_valid(), "a non-singleton memory population cannot retain representative flags or values");
+    assert!(read.observation.as_deref().unwrap().key().is_err(), "an invalid point cannot establish a native record");
     let original = snapshot_with_instance_read(read);
     let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &original)).unwrap();
     assert!(shared.pressure.as_ref().unwrap().native.instance_resources.is_none());

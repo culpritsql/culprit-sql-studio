@@ -1,6 +1,8 @@
 use super::*;
+use crate::value::Rec;
 use crate::{resources::test_support::replace, value::Val};
 use culprit_core::telemetry::CollectionStop;
+use culprit_protocol::wait_semantics::WaitCaptureState;
 
 pub(crate) fn row() -> Rec {
     Rec::of(&[
@@ -100,7 +102,7 @@ fn native_population_is_frozen_while_capture_changes_only_withdraw_wait_qualific
     assert!(!window.retained && window.end.is_none() && window.hours == 0.0);
     let Parameter::Text(scope) = window.parameter() else { panic!("bound native scope") };
     assert!(scope.contains("id=\"1\""));
-    let (_, parameters) = window.verify_query();
+    let (_, parameters) = verify_query(&window);
     assert_eq!(parameters.len(), 1, "verification binds membership, not an earlier endpoint clock");
 }
 
@@ -149,14 +151,14 @@ fn partial_interval_endpoint_and_hours_retain_native_precision_without_rounding_
 fn final_native_endpoint_advances_without_changing_membership_or_extending_into_an_unselected_interval() {
     let first = open_row("2020-01-01T06:00:10Z", 10.0);
     let mut window = FrozenWindow::decode(&first, 60, true).unwrap();
-    let membership = window.native_xml.clone();
+    let membership = window.parameter();
     assert_eq!(window.verify(&open_row("2020-01-01T06:00:20Z", 20.0)).unwrap(), WindowVerification::Unchanged);
     assert_eq!(window.end.as_deref(), Some("2020-01-01T06:00:20Z"));
-    assert_eq!(window.native_xml, membership);
+    assert_eq!(window.parameter(), membership);
     let closed = replace(&row(), &[("window_clock", Val::Text("2020-01-01T07:01:00Z".into()))]);
     assert_eq!(window.verify(&closed).unwrap(), WindowVerification::Unchanged);
     assert_eq!(window.end.as_deref(), Some("2020-01-01T07:00:00Z"));
-    assert_eq!(window.native_xml, membership);
+    assert_eq!(window.parameter(), membership);
     let missing = replace(&closed, &[("intervals_retained", Val::Int(0))]);
     assert_eq!(window.verify(&missing).unwrap(), WindowVerification::RuntimePopulationChanged);
     assert!(!window.retained && window.end.is_none() && window.hours == 0.0);

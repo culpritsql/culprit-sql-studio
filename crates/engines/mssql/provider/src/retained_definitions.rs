@@ -68,7 +68,7 @@ pub(crate) fn decode_in(
     row: &Rec,
     layout: &Layout,
     source: Option<&CollectionDescription>,
-    engine: culprit_core::ResolvedEngine,
+    engine: culprit_model::ResolvedEngine,
 ) -> Result<MssqlRetainedPlanDefinition> {
     let native = retained::decode(row, layout.maximum_bytes, layout.maximum_statement_bytes).inspect_err(|_error| {
         #[cfg(test)]

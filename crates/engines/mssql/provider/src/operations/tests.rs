@@ -13,6 +13,7 @@ async fn collect_into_fixture(
     snapshot: &mut Snapshot,
 ) {
     let read = collect_with(io, probe, target, &snapshot.server, snapshot.identity.as_ref()).await;
+    let read = culprit_core::facts::mssql::bind_operational_scan(&snapshot.server.database, read);
     snapshot.observations.extend(read.observations);
     snapshot.suspect_pages = read.suspect_pages;
     read.coverage.append_to(snapshot);
