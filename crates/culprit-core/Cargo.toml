@@ -15,7 +15,7 @@ test-support = ["culprit-model/test-support", "culprit-evidence/test-support"]
 [dependencies]
 async-trait.workspace = true
 chrono.workspace = true
-culprit-model = { path = "../culprit-model", default-features = false }
+culprit-model = { path = "../culprit-model", default-features = false, features = ["native-profile"] }
 culprit-clickhouse-knowledge.workspace = true
 culprit-mssql.workspace = true
 culprit-mysql-knowledge.workspace = true
