@@ -1,5 +1,5 @@
 use super::super::*;
-use culprit_model::error::{DatabaseCode, DatabaseFailure, FailureClass, local_operation_error_detail};
+use culprit_model::error::{DatabaseCode, DatabaseFailure, FailureClass};
 use culprit_protocol::{CollectionStop, SourceShutdown};
 use tokio::net::TcpListener;
 
@@ -36,7 +36,7 @@ async fn firewall_rejections_preserve_the_server_error_and_admit_the_next_read()
         assert_eq!(error.code, ErrorCode::ConnectionFailed);
         assert_eq!(error.diagnostic().unwrap().native_code(), Some(DatabaseCode::Number(code)));
         assert!(!error.message.contains(REJECTION));
-        assert!(local_operation_error_detail(&error).unwrap().contains(REJECTION));
+        assert!(culprit_model::error::local_operation_error_detail(&error).unwrap().contains(REJECTION));
         assert_eq!(error.hint, Some(t!("provider.mssql.error.firewall.hint")));
         assert_eq!(pool.source_shutdown(), SourceShutdown::Quiescent);
     }

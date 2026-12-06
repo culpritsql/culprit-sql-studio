@@ -31,26 +31,6 @@ pub fn test_read_context(database: &str) -> culprit_protocol::NativeReadContext 
     }
 }
 
-pub fn test_source(
-    dataset: culprit_core::telemetry::SnapshotDataset,
-) -> culprit_core::telemetry::CollectionDescription {
-    use culprit_core::telemetry::*;
-    let read = test_read_context("app");
-    CollectionDescription {
-        target: read.target,
-        partition: read.partition,
-        source: "controlled-cache-source".into(),
-        continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
-            dataset,
-            observed_from: read.observed_from,
-            observed_until: read.observed_until,
-            records: 1,
-            sources: vec![StateSourceCoverage::observed("controlled-native".into(), 1, true)],
-        }),
-    }
-}
-
 pub mod deadlocks;
 
 mod hints;

@@ -37,23 +37,6 @@ impl Workloads {
         self.configured_log_rates.take()
     }
 
-    #[cfg(any(test, feature = "native-test-support"))]
-    pub(crate) fn fixture(
-        requested: WorkloadPart,
-        populations: Vec<(NativeIdentity, WorkloadPart)>,
-        catalog: Option<RuntimePopulationCatalog>,
-    ) -> Self {
-        Self {
-            requested,
-            populations,
-            catalog,
-            stop_followup: false,
-            pending_compilation: None,
-            compilation: Default::default(),
-            configured_log_rates: None,
-        }
-    }
-
     pub(crate) fn take_compilation(&mut self) -> signals::CompilationRead {
         std::mem::take(&mut self.compilation)
     }

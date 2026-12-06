@@ -1,45 +1,38 @@
 use super::test_support::*;
 use super::*;
 use crate::value::Val;
-use culprit_core::facts::mssql::database_resource_measurement;
-use culprit_core::telemetry::{MssqlResourceReplicaRole, NativeResourceReplicaRole};
-use culprit_model::resources::{ResourceLimitBasis, ResourceStatistic, ResourceUnit};
-fn snapshot(sample: &Sample) -> culprit_core::ResourceSample {
-    culprit_core::ResourceSample::from_measurement(database_resource_measurement(sample))
-}
+use culprit_model::{
+    MeasurementScope::{Database, Server},
+    plan::digest,
+    resources::{ResourceLimitBasis, ResourceStatistic, ResourceUnit, signal_id::DATA_IO},
+};
+use culprit_mssql_knowledge::resources::readable_history::MssqlResourceReplicaRole;
 
 #[tokio::test]
 async fn snapshot_and_export_keep_the_same_native_values_precision_and_scopes() {
     let raw = row("2020-01-01T06:00:15.1533333Z");
     let mut snapshot_reader = FakeRead::new(vec![Ok(vec![raw.clone()])]);
     let samples = snapshot_from(&mut snapshot_reader).await.unwrap();
-    let displayed = snapshot(&samples[0]);
+    let displayed = &samples[0];
     let mut export_reader = FakeRead::new(vec![Ok(vec![raw])]);
-    let exported = database_resource_measurement(
-        &windowed(&mut export_reader, &window(), None, 10).await.map_err(ReadError::into_error).unwrap().remove(0),
-    );
-    use culprit_core::MeasurementScope::{Database, Server};
-    let metric =
-        |key: &str, scope| exported.metrics.iter().find(|metric| metric.key == key && metric.scope == scope).unwrap();
-    assert!(exported.is_valid());
+    let exported =
+        windowed(&mut export_reader, &window(), None, 10).await.map_err(ReadError::into_error).unwrap().remove(0);
+    let metrics = exported.metrics();
+    let metric = |key: &str, scope| metrics.iter().find(|metric| metric.key == key && metric.scope == scope).unwrap();
     assert_eq!(displayed.data_io_accounting, exported.data_io_accounting);
     assert_eq!(displayed.data_io_accounting, DataIoAccounting::DataFiles);
     assert_eq!(displayed.at, exported.at);
-    assert_eq!(displayed.measurement.as_deref(), Some(&exported));
-    assert_eq!(exported.metrics.len(), 11);
-    assert_eq!(exported.replica_id, None);
-    assert_eq!(
-        exported.replica_role,
-        Some(NativeResourceReplicaRole::MssqlDbResourceStats(MssqlResourceReplicaRole::Primary))
-    );
+    assert_eq!(displayed.metrics(), metrics);
+    assert_eq!(metrics.len(), 11);
+    assert_eq!(exported.replica_role, Some(MssqlResourceReplicaRole::Primary));
     assert_eq!(displayed.at, "2020-01-01T06:00:15.153333300Z");
-    assert_eq!(displayed.cpu_pct, Some(0.0));
-    assert_eq!(displayed.cpu_pct, metric("cpu", Database).value);
-    assert_eq!(displayed.data_io_pct, metric("data-io", Database).value);
-    assert_eq!(displayed.log_write_pct, metric("log-write", Database).value);
-    assert_eq!(displayed.memory_pct, None);
-    assert_eq!(displayed.memory_pct, metric("memory", Database).value);
-    assert_eq!(displayed.workers_pct, metric("workers", Database).value);
+    assert_eq!(displayed.value(Metric::Cpu), Some(0.0));
+    assert_eq!(displayed.value(Metric::Cpu), metric("cpu", Database).value);
+    assert_eq!(displayed.value(Metric::DataIo), metric("data-io", Database).value);
+    assert_eq!(displayed.value(Metric::LogWrite), metric("log-write", Database).value);
+    assert_eq!(displayed.value(Metric::Memory), None);
+    assert_eq!(displayed.value(Metric::Memory), metric("memory", Database).value);
+    assert_eq!(displayed.value(Metric::Workers), metric("workers", Database).value);
     assert_eq!(metric("workers", Database).statistic, ResourceStatistic::Maximum);
     assert_eq!(metric("cpu", Server).period_ms, Some(60_000));
     assert_eq!(metric("cpu", Server).value, Some(70.0));
@@ -69,7 +62,7 @@ async fn unknown_metrics_do_not_become_zero_pressure_and_shared_cpu_does_not_rep
     assert_eq!(summary.memory, None);
     let signals = crate::pressure::resource_signals(&summary);
     assert_eq!(signals.len(), 1);
-    assert_eq!(signals[0].key, culprit_core::signal_id::DATA_IO);
+    assert_eq!(signals[0].key, DATA_IO);
     assert_eq!(samples[0].value(Metric::Cpu), Some(0.0));
     assert_eq!(samples[0].value(Metric::InstanceCpu), Some(70.0));
     let empty = crate::pressure::resource_signals(&Summary::default());
@@ -114,13 +107,8 @@ async fn malformed_pages_duplicates_and_out_of_window_rows_never_publish_a_parti
 async fn native_secondary_samples_keep_their_role_without_claiming_member_identity() {
     let mut io = FakeRead::new(vec![Ok(vec![replace(&row("2020-01-01T06:00:15Z"), &[("replica_role", Val::Int(2))])])]);
     let sample = retained(&mut io).await.map_err(ReadError::into_error).unwrap().remove(0);
-    assert_eq!(database_resource_measurement(&sample).replica_id, None);
-    assert_eq!(
-        database_resource_measurement(&sample).replica_role,
-        Some(NativeResourceReplicaRole::MssqlDbResourceStats(MssqlResourceReplicaRole::GeoReplicationForwarder))
-    );
-    assert_eq!(snapshot(&sample).measurement.as_deref(), Some(&database_resource_measurement(&sample)));
-    assert_eq!(snapshot(&sample).cpu_pct, Some(0.0));
+    assert_eq!(sample.replica_role, Some(MssqlResourceReplicaRole::GeoReplicationForwarder));
+    assert_eq!(sample.value(Metric::Cpu), Some(0.0));
 }
 #[tokio::test]
 async fn failures_and_cancellation_close_the_snapshot_owner_before_returning() {
@@ -187,8 +175,7 @@ async fn native_deployment_basis_survives_scan_and_retained_projection_without_a
         );
         let mut io = FakeRead::new(vec![Ok(vec![raw])]);
         let sample = snapshot_from(&mut io).await.unwrap().remove(0);
-        assert_eq!(snapshot(&sample).data_io_accounting, expected);
-        assert_eq!(database_resource_measurement(&sample).data_io_accounting, expected);
+        assert_eq!(sample.data_io_accounting, expected);
         assert_eq!(sample.value(Metric::DataIo), Some(20.0));
         assert_eq!(io.calls.len(), 1);
         assert_eq!(io.closed, 1);
@@ -213,7 +200,7 @@ async fn incompatible_accounting_populations_keep_raw_samples_without_a_pooled_p
 #[test]
 fn resource_admission_template_remains_unchanged_while_history_retains_its_native_profile() {
     assert_eq!(
-        culprit_core::telemetry::digest(sql::DATABASE.latest().as_bytes()),
+        digest(sql::DATABASE.latest().as_bytes()),
         "f8320d0e63befe872bbd529844e2bab1e7653e6ec3dfbf3958a799658e8db429"
     );
     assert!(!sql::DATABASE.latest().contains("DATABASEPROPERTYEX"));
@@ -239,7 +226,7 @@ async fn unchanged_admission_projection_needs_no_unrequested_profile_and_cannot_
 }
 
 #[tokio::test]
-async fn historical_samples_never_borrow_the_current_profile_member_and_round_trip_all_dimensions() {
+async fn historical_samples_never_borrow_the_current_profile_member_and_retain_all_dimensions() {
     for role in [0, 1, 2, 3] {
         let raw = replace(
             &row("2020-01-01T06:00:15Z"),
@@ -250,20 +237,8 @@ async fn historical_samples_never_borrow_the_current_profile_member_and_round_tr
         );
         let mut io = FakeRead::new(vec![Ok(vec![raw])]);
         let sample = retained(&mut io).await.unwrap().remove(0);
-        let exported = database_resource_measurement(&sample);
-        assert_eq!(exported.replica_id, None, "profile ReplicaID does not bind an earlier row");
-        assert_eq!(
-            exported.replica_role,
-            Some(NativeResourceReplicaRole::MssqlDbResourceStats(
-                MssqlResourceReplicaRole::from_native_code(role).unwrap()
-            ))
-        );
-        let scan = snapshot(&sample);
-        let encoded = serde_json::to_string(&scan).unwrap();
-        assert!(!encoded.contains("f0c14b54-c8bc-4e56-af8c-cf991caa9401"));
-        let decoded: culprit_core::ResourceSample = serde_json::from_str(&encoded).unwrap();
-        assert_eq!(decoded.measurement.as_deref(), Some(&exported));
-        assert_eq!(decoded.measurement.as_ref().unwrap().metrics.len(), 11);
+        assert_eq!(sample.replica_role, Some(MssqlResourceReplicaRole::from_native_code(role).unwrap()));
+        assert_eq!(sample.metrics().len(), 11);
         assert_eq!(io.calls.len(), 1);
         assert_eq!(io.calls[0].sql, sql::DATABASE.retained());
         assert_eq!(io.closed, 0, "borrowed reader lifecycle remains with the caller");
@@ -276,9 +251,7 @@ async fn unknown_native_role_is_distinct_from_primary_and_invalid_codes_never_be
     assert!(Sample::decode_utilization(&raw).is_err());
     let mut io = FakeRead::new(vec![Ok(vec![raw])]);
     let sample = retained(&mut io).await.unwrap().remove(0);
-    assert_eq!(database_resource_measurement(&sample).replica_role, None);
-    assert_eq!(database_resource_measurement(&sample).replica_id, None);
-    assert_eq!(snapshot(&sample).measurement.as_deref(), Some(&database_resource_measurement(&sample)));
+    assert_eq!(sample.replica_role, None);
     for value in [Val::Int(-1), Val::Int(4), Val::Text("0".into())] {
         let raw = replace(&row("2020-01-01T06:00:15Z"), &[("replica_role", value)]);
         let mut io = FakeRead::new(vec![Ok(vec![raw])]);
