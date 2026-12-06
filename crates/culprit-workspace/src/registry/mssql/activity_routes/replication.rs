@@ -305,9 +305,16 @@ fn pressure() -> NativeRow {
     replace(&cache_fixture::pressure(), &[("observed_at", Val::Text("2020-01-01T06:01:59Z".into()))])
 }
 
+fn open_traced(
+    replies: Vec<Reply>,
+    req: &CollectionRequest,
+) -> (Box<dyn TelemetrySource>, std::sync::Arc<scripted::ReadTrace>) {
+    let (provider, trace) = scripted::provider("fixture.invalid", 1433, Some(7), replies).unwrap();
+    (MssqlBinding(provider).telemetry_source(req).unwrap(), trace)
+}
+
 fn open(replies: Vec<Reply>, req: &CollectionRequest) -> Box<dyn TelemetrySource> {
-    let (provider, _) = scripted::provider("fixture.invalid", 1433, Some(7), replies).unwrap();
-    MssqlBinding(provider).telemetry_source(req).unwrap()
+    open_traced(replies, req).0
 }
 
 fn source(edition: i64, data: Vec<Reply>) -> Box<dyn TelemetrySource> {
@@ -477,11 +484,12 @@ async fn final_member_epoch_change_reports_changed_completion() {
     let mut final_context = recheck(3, FINAL);
     final_context[1] = Ok(vec![instance_epoch(101)]);
     replies.extend(final_context);
-    let mut source = open(replies, &request());
+    let (mut source, trace) = open_traced(replies, &request());
+    trace.unconfirmed_shutdown();
     source.describe().await.unwrap();
     drain(&mut *source).await;
     assert_eq!(source.finish().await.unwrap(), SourceCompletion::Changed);
-    assert_eq!(source.close().await, SourceShutdown::Quiescent);
+    assert_eq!(source.close().await, SourceShutdown::Unconfirmed);
 }
 
 #[tokio::test]
