@@ -8,6 +8,8 @@ use super::{
 use crate::evidence::NativeProjection;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 
+mod comparison;
+
 async fn capture(source: CollectionDescription, rows: Vec<TelemetryRecord>, sequence: u64) -> EvidenceCapture {
     capture_selected(
         source,
