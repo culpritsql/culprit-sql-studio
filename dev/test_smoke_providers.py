@@ -1136,6 +1136,15 @@ class NativeSelection(unittest.TestCase):
             database.verify([("culprit-workspace", selection)])
             run.assert_called_once_with("culprit-workspace", selection, test_features=("mssql-native-tests",))
 
+    def test_sql_worker_file_limit_is_inherited_and_restored_even_on_fixture_failure(self):
+        for hard, expected in [(smoke.resource.RLIM_INFINITY, 1024), (600, 600)]:
+            with self.subTest(hard=hard), patch.object(smoke.resource, "getrlimit", return_value=(256, hard)), \
+                    patch.object(smoke.resource, "setrlimit") as limits:
+                with self.assertRaises(RuntimeError), smoke.worker_fixture_file_limit():
+                    limits.assert_called_once_with(smoke.resource.RLIMIT_NOFILE, (expected, hard))
+                    raise RuntimeError("fixture failed")
+                self.assertEqual(limits.call_args.args, (smoke.resource.RLIMIT_NOFILE, (256, hard)))
+
     def test_selected_sql_worker_case_uses_the_installed_workspace_library(self):
         database = smoke.Database(next(fixture for fixture in smoke.FIXTURES if fixture.name == "mssql"))
         with patch.object(database, "test") as run:

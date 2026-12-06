@@ -1,0 +1,83 @@
+//! Exercise both pool temperatures through the installed Activity route.
+use super::*;
+#[derive(Debug, Clone)]
+pub(super) struct StarvationBurstStart {
+    pub instance: SharedResourceIdentity,
+    pub waiter_id: NativeActivityIdentity,
+    pub parallel_id: NativeActivityIdentity,
+    pub warm_open_queries: u32,
+    pub starved_probe_status: CollectionStatus,
+    pub starved_probe_shutdown: SourceShutdown,
+}
+
+pub(super) async fn start(
+    fixture: &mut WorkerStarvationFixture<'_>,
+    cancellation: &CollectionCancellation,
+) -> Result<StarvationBurstStart> {
+    native_test_support::require_active(cancellation)?;
+    let (main_endpoint, isolated_endpoint) = fixture.probe_endpoints()?;
+    let main = FixtureSource::new(&main_endpoint);
+    let isolated = FixtureSource::new(&isolated_endpoint);
+    let warm_req = CollectionRequest {
+        subject: CollectionSubject::Database,
+        selection: CollectionSelection::plain_activity(),
+        budget: CollectionBudget {
+            max_queries: 10,
+            statement_timeout_ms: 2_000,
+            total_timeout_ms: 4_000,
+            ..CollectionBudget::default()
+        },
+    };
+    let main_warm = main.open(&warm_req).inspect_err(|err| report_failure("open main warm reader", err))?;
+    let (warm_desc, _) = warm_activity(main_warm).await.inspect_err(|err| report_failure("warm main reader", err))?;
+    let SourcePartition::InstanceLocal { member: Some(instance), .. } = warm_desc.partition else {
+        return Err(CollectionStop::InvalidPage.error());
+    };
+
+    let warm_src = isolated.open(&warm_req).inspect_err(|err| report_failure("open isolated warm reader", err))?;
+    let (_, warm_open_queries) =
+        warm_activity(warm_src).await.inspect_err(|err| report_failure("warm isolated reader", err))?;
+
+    let (waiter_id, parallel_id) = fixture.start_actors(cancellation).await?;
+    native_test_support::require_active(cancellation)?;
+    let starved_req = CollectionRequest {
+        subject: CollectionSubject::Database,
+        selection: CollectionSelection::plain_activity(),
+        budget: CollectionBudget {
+            max_queries: 10,
+            statement_timeout_ms: 250,
+            total_timeout_ms: 380,
+            ..CollectionBudget::default()
+        },
+    };
+    let mut starved_src = isolated.open(&starved_req).inspect_err(|err| report_failure("open starved reader", err))?;
+    let starved_probe_status = match starved_src.describe().await {
+        Ok(_) => CollectionStatus::Complete,
+        Err(err) => CollectionStatus::Incomplete(CollectionStop::from_error(&err)),
+    };
+    let starved_probe_shutdown = starved_src.close().await;
+    Ok(StarvationBurstStart {
+        instance,
+        waiter_id,
+        parallel_id,
+        warm_open_queries,
+        starved_probe_status,
+        starved_probe_shutdown,
+    })
+}
+async fn warm_activity(mut source: Box<dyn TelemetrySource>) -> Result<(CollectionDescription, u32)> {
+    let result = async {
+        let description = source.describe().await?;
+        source.read_page(TelemetryStream::ActivityObservations, None).await?;
+        if source.finish().await? != SourceCompletion::Verified {
+            return Err(CollectionStop::InvalidPage.error());
+        }
+        Ok((description, source.query_count()))
+    }
+    .await;
+    let shutdown = source.close().await;
+    if shutdown != SourceShutdown::Quiescent {
+        return result.and(Err(CollectionStop::CancellationUnconfirmed.error()));
+    }
+    result
+}

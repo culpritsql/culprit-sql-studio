@@ -20,8 +20,8 @@ pub use crate::activity::page_targets::native_tests::serial_input_profile::{
     save_native_observation, save_native_receipt,
 };
 pub use crate::activity::page_targets::native_tests::worker_starvation_native::{
-    StarvationBurstStart, WORKER_LOCK_WAITER_APP, WORKER_PARALLEL_APP, WorkerStarvationFixture,
-    run_worker_starvation_case, save_worker_starvation_receipt,
+    WORKER_LOCK_WAITER_APP, WORKER_PARALLEL_APP, WorkerStarvationFixture, run_worker_starvation_case,
+    save_worker_starvation_receipt,
 };
 pub use crate::conn::{configured_ca_extends_system_roots, parsed_tls_mode, parsed_tls_verification};
 

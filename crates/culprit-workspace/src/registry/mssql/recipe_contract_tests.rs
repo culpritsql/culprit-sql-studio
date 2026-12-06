@@ -1,7 +1,21 @@
 //! Exercise static registration through the same SQL Server binding used for native collection.
 use super::{MssqlBinding, MssqlProvider};
+use culprit_core::Provider;
 use culprit_core::{TelemetryProvider, engine_ids, telemetry::*};
 use culprit_model::NativeIdentity;
+
+fn fixture_binding() -> MssqlBinding {
+    MssqlBinding(
+        MssqlProvider::new(&culprit_core::ConnectionSpec {
+            engine: Some(engine_ids::MSSQL),
+            host: "never-connect.fixture.invalid".into(),
+            database: Some("fixture".into()),
+            user: Some("reader".into()),
+            ..Default::default()
+        })
+        .unwrap(),
+    )
+}
 
 fn installed_recipe(id: &str) -> RecipeDescriptor {
     crate::registry::registration(engine_ids::MSSQL)
@@ -116,16 +130,7 @@ fn pool_history_request() -> CollectionRequest {
 
 #[tokio::test]
 async fn the_provider_admits_only_its_supported_shared_route_without_opening_a_connection() {
-    let provider = MssqlBinding(
-        MssqlProvider::new(&culprit_core::ConnectionSpec {
-            engine: Some(engine_ids::MSSQL),
-            host: "never-connect.fixture.invalid".into(),
-            database: Some("fixture".into()),
-            user: Some("reader".into()),
-            ..Default::default()
-        })
-        .unwrap(),
-    );
+    let provider = fixture_binding();
     let mut wanted = pool_history_request();
     let mut source = provider.telemetry_source(&wanted).unwrap();
     assert_eq!(source.query_count(), 0);
@@ -211,4 +216,52 @@ fn focused_blocking_publishes_the_native_budget_and_selected_revision() {
         "source-validated built-in safety is distinct from measured-cost authority"
     );
     assert!(recipes.iter().all(|recipe| !matches!(recipe.admission, RecipeAdmission::Measured(_))));
+}
+
+#[test]
+fn foreign_runtime_distributions_and_session_memory_are_rejected_before_native_work() {
+    let provider = fixture_binding();
+    for subject in [
+        CollectionSubject::Database,
+        CollectionSubject::Shared {
+            resource: SharedResourceIdentity {
+                engine: engine_ids::MSSQL,
+                kind: SharedResourceKind::Instance,
+                namespace: NativeIdentity::new("native-namespace"),
+                native: NativeIdentity::new("native-instance"),
+            },
+        },
+    ] {
+        for dataset in [MysqlDataset::RuntimeDistributions, MysqlDataset::SessionMemory] {
+            let request = CollectionRequest {
+                subject: subject.clone(),
+                selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mysql(dataset)),
+                budget: CollectionBudget::default(),
+            };
+            let error = provider.telemetry_source(&request).err().expect("no distribution source is implemented");
+            assert_eq!(error.code, culprit_core::ErrorCode::Unsupported);
+            assert_eq!(provider.source_shutdown(), SourceShutdown::Quiescent);
+        }
+    }
+}
+
+#[tokio::test]
+async fn constructing_the_profile_does_not_open_a_connection_or_query() {
+    let request = CollectionRequest {
+        subject: CollectionSubject::Database,
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::CurrentRequestMemory)),
+        budget: CollectionBudget { page_rows: 1, ..Default::default() },
+    };
+    let mut source = fixture_binding().telemetry_source(&request).unwrap();
+    assert_eq!(source.query_count(), 0);
+    assert_eq!(source.close().await, SourceShutdown::Quiescent);
+    assert_eq!(source.query_count(), 0);
+}
+
+#[test]
+fn output_grant_retention_matches_the_installed_memory_recipe() {
+    let recipe = installed_recipe("mssql.current-request-memory");
+    assert_eq!(recipe.version, 7);
+    assert!(matches!(recipe.admission, RecipeAdmission::BuiltinSafety(_)));
+    assert_eq!(recipe.selector, SourceReadQuestion::Mssql(MssqlQuestion::OutputGrantRetention).selector());
 }
