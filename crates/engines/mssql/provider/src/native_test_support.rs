@@ -40,6 +40,7 @@ pub use crate::relational_inputs::native_tests::scalar::grant_archive::{
     ScalarGrantArchive, ScalarGrantComparison, ScalarGrantPoint, ScalarGrantWait, scalar_grant_future_sizes,
 };
 
+pub use crate::telemetry::{CleanupActor, CleanupControlWork, CleanupFixture};
 pub use crate::telemetry::{
     CompilationCostFixture, compilation_cost_fixture, pool_operational_fixture, readonly_history_fixture,
 };

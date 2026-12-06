@@ -13,6 +13,8 @@ pub use change_capture::ChangeCapture;
 pub(crate) use change_capture::open as open_change_capture;
 mod check_constraints;
 mod cleanup;
+#[cfg(feature = "native-test-support")]
+pub use cleanup::control_fixture::{CleanupActor, CleanupControlWork, CleanupFixture};
 mod database_observation;
 mod settings;
 pub use settings::SettingsCapture;

@@ -16,6 +16,7 @@ mod catalog;
 mod cdc;
 mod census;
 mod change_feed;
+mod cleanup;
 mod compilation_cost;
 mod current_work;
 mod history;
