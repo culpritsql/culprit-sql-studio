@@ -122,6 +122,24 @@ use culprit_plans::insights::{
 };
 
 #[test]
+fn the_admitted_owner_decides_whether_advice_can_target_a_physical_partition() {
+    let roster = culprit_portable_roster::builtin_roster();
+    let mut scan = node(1, "Scan", NodeKind::Scan);
+    scan.facts_mut().table_kind = Some("timescale-chunk".into());
+    scan.names.relation = crate::plan_boundary::fixture::relation("archive.events_chunk");
+    scan.names.partition_parent = crate::plan_boundary::fixture::relation("public.events");
+
+    let postgres = roster.require(&ids::POSTGRES).unwrap().plan_policy();
+    let sqlite = roster.require(&ids::SQLITE).unwrap().plan_policy();
+    assert_eq!(postgres.plan.advice_relation(&scan), scan.names.partition_parent.as_ref());
+    assert_eq!(sqlite.plan.advice_relation(&scan), scan.names.relation.as_ref());
+
+    scan.names.partition_parent = None;
+    assert!(postgres.plan.advice_relation(&scan).is_none());
+    assert_eq!(sqlite.plan.advice_relation(&scan), scan.names.relation.as_ref());
+}
+
+#[test]
 fn trigram_advice_respects_managed_storage_and_native_engine_support() {
     let mut scan = node(1, "Seq Scan", NodeKind::Scan);
     scan.object = Some("public.events".into());
