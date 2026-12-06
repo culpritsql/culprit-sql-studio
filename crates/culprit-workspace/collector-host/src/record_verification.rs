@@ -31,7 +31,7 @@ pub(crate) fn create_bound(
     request: CollectionRequest,
     capture: CaptureIdentity,
     investigation: Option<DiagnosticInvestigationLineage>,
-    binding: Option<crate::outbox::saved_binding::SavedBindingSeal>,
+    binding: Option<culprit_collector::capture_binding::SavedBindingSeal>,
 ) -> Result<NativeObservationFiles> {
     CaptureFiles::create_in(admission, directory, request, capture, investigation, binding)
 }

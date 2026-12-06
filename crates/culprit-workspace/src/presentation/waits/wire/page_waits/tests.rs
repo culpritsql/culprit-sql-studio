@@ -105,13 +105,16 @@ fn zero_current_waits_retain_only_the_recorded_context_without_private_receipts_
     assert_eq!(recorded["observed_at"], original.observed_at);
     assert_eq!(recorded["request"], json!(original.request));
     assert_eq!(recorded["resource"], json!(original.resource));
-    assert_eq!(recorded["client"], json!(original.client));
+    assert!(recorded["client"].is_null());
     assert_eq!(recorded["statement"]["availability"], "available");
     assert!(recorded["statement"]["preview"].as_str().unwrap().contains("recorded_waiter_payload"));
     let encoded = serde_json::to_string(&value).unwrap();
     for private in [
         "private-literal-canary",
         "private-original-capture-canary",
+        "observed-app",
+        "observed-user",
+        "observed-host",
         original.original.manifest_sha256.as_str(),
         original.original.source_scope_id.as_str(),
         original.original.batch_id.as_str(),
@@ -202,7 +205,7 @@ fn task_request_context_has_an_earlier_clock_and_bounded_sql_without_receipts_or
     assert_eq!(context["observed_at"], original.observed_at);
     assert_eq!(context["qualification"], culprit_core::t!("view.page_waits.recorded_request.qualification"));
     assert_eq!(context["request"], json!(original.request));
-    assert_eq!(context["client"], json!(original.client));
+    assert!(context["client"].is_null());
     assert_eq!(context["statement"]["preview"].as_str().unwrap().chars().count(), 512);
     assert_eq!(context["statement"]["preview_truncated"], true);
     for field in ["resource", "original", "capture", "current_state", "owner", "target"] {
@@ -212,6 +215,9 @@ fn task_request_context_has_an_earlier_clock_and_bounded_sql_without_receipts_or
     for private in [
         "private_tail",
         "private-original-capture-canary",
+        "observed-app",
+        "observed-user",
+        "observed-host",
         original.original.manifest_sha256.as_str(),
         original.original.source_scope_id.as_str(),
         original.original.batch_id.as_str(),

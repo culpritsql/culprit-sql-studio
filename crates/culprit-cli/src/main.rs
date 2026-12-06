@@ -107,13 +107,34 @@ pub(crate) fn parse_window_arg(text: &str) -> Result<u32, String> {
     culprit_workspace::window::WindowMinutes::parse(text).map(culprit_workspace::window::WindowMinutes::minutes)
 }
 
-/// The window a command reads, in minutes: `--window`, else `--window-days` bounded to 1..=90 days, else none.
+/// `--window-days`: whole days (`1..=90`), rejecting zero, negative, non-numeric, or above 90 days.
+pub(crate) fn parse_window_days_arg(text: &str) -> Result<u32, String> {
+    let trimmed = text.trim();
+    let days = trimmed
+        .parse::<u32>()
+        .map_err(|_| culprit_workspace::window::WindowMinutes::parse(&format!("{trimmed}d")).unwrap_err())?;
+    culprit_workspace::window::WindowMinutes::from_days(days)?;
+    Ok(days)
+}
+
+/// The window a command reads, in minutes: `--window`, else `--window-days` (1..=90 days), else none.
+pub(crate) fn resolve_window_minutes(
+    window: Option<u32>,
+    window_days: Option<u32>,
+) -> culprit_core::Result<Option<u32>> {
+    let parsed = window
+        .map(culprit_workspace::window::WindowMinutes::from_minutes)
+        .transpose()
+        .map_err(culprit_core::Error::invalid)?;
+    culprit_workspace::window::resolve_parsed(parsed, window_days)
+        .map(|resolved| resolved.map(culprit_workspace::window::WindowMinutes::minutes))
+        .map_err(culprit_core::Error::invalid)
+}
+
+/// Resolve already-validated CLI `--window` / `--window-days` arguments into minutes.
+#[cfg(test)]
 pub(crate) fn window_minutes(window: Option<u32>, window_days: Option<u32>) -> Option<u32> {
-    culprit_workspace::window::resolve_parsed(
-        window.map(culprit_workspace::window::WindowMinutes::clamped_minutes),
-        window_days,
-    )
-    .map(culprit_workspace::window::WindowMinutes::minutes)
+    resolve_window_minutes(window, window_days).expect("CLI validated window")
 }
 
 fn parse_workload_population(value: &str) -> std::result::Result<culprit_core::telemetry::NativeIdentity, String> {
@@ -258,7 +279,7 @@ struct ScanArgs {
     #[command(flatten)]
     captured: scan_capture::CapturedScanArgs,
     /// Days of Query Store history to read.
-    #[arg(long, default_value_t = 7)]
+    #[arg(long, value_parser = parse_window_days_arg, default_value_t = 7)]
     window_days: u32,
     /// How far back to read history, in days, hours or minutes: 6h, 90m, 2d, 1d12h. Instead of --window-days. Query
     /// Store keeps history in intervals (often an hour), so the window starts at the interval its edge falls in.
@@ -299,9 +320,10 @@ struct ScanArgs {
     query_log: Option<std::path::PathBuf>,
 }
 impl ScanArgs {
-    fn snapshot_options(&self) -> SnapshotOptions {
-        let window = window_minutes(self.window, Some(self.window_days)).unwrap_or_default();
-        SnapshotOptions {
+    pub(crate) fn try_snapshot_options(&self) -> culprit_core::Result<SnapshotOptions> {
+        let window = resolve_window_minutes(self.window, Some(self.window_days))?
+            .unwrap_or_else(|| SnapshotOptions::default().window_in_minutes());
+        Ok(SnapshotOptions {
             workload_population: self.workload_population.clone(),
             top_queries: self.top,
             plans: self.plans,
@@ -314,7 +336,12 @@ impl ScanArgs {
             collect_task_space: self.collect_task_space,
             ..SnapshotOptions::default()
         }
-        .with_window_minutes(window)
+        .with_window_minutes(window))
+    }
+
+    #[cfg(test)]
+    fn snapshot_options(&self) -> SnapshotOptions {
+        self.try_snapshot_options().expect("CLI validated window")
     }
 }
 
@@ -1115,16 +1142,21 @@ mod tests {
 
     #[test]
     fn cli_windows_and_since_enforce_the_shared_ninety_day_ceiling_table() {
-        for (days, expected) in [
-            (0, culprit_core::MINUTES_PER_DAY),
-            (1, culprit_core::MINUTES_PER_DAY),
-            (90, culprit_core::MAX_WINDOW_MINUTES),
-            (91, culprit_core::MAX_WINDOW_MINUTES),
-            (u32::MAX, culprit_core::MAX_WINDOW_MINUTES),
-        ] {
+        for (days, expected) in [(1, culprit_core::MINUTES_PER_DAY), (90, culprit_core::MAX_WINDOW_MINUTES)] {
             let scan = scan_args(&["--window-days", &days.to_string()]).expect("days parse");
             assert_eq!(window_minutes(scan.window, Some(scan.window_days)), Some(expected), "days={days}");
             assert_eq!(scan.snapshot_options().window_in_minutes(), expected, "snapshot days={days}");
+        }
+        for rejected in ["0", "-1", "91", &u32::MAX.to_string()] {
+            assert!(scan_args(&["--window-days", rejected]).is_err(), "scan --window-days {rejected}");
+            assert!(
+                Cli::try_parse_from(["culprit", "dashboard", "shop", "--window-days", rejected]).is_err(),
+                "dashboard --window-days {rejected}"
+            );
+            assert!(
+                Cli::try_parse_from(["culprit", "waits", "shop", "--window-days", rejected]).is_err(),
+                "waits --window-days {rejected}"
+            );
         }
         assert_eq!(parse_window_arg("90d"), Ok(culprit_core::MAX_WINDOW_MINUTES));
         for rejected in ["0m", "90d1m", "999999d", "1e100d"] {

@@ -326,16 +326,72 @@ async fn write_response(stream: &mut TcpStream, method: &str, response: HttpResp
     Ok(())
 }
 
+#[cfg(feature = "auth-aws")]
+fn aws_search_dirs() -> Vec<std::path::PathBuf> {
+    let mut dirs = Vec::new();
+    #[cfg(not(windows))]
+    {
+        if let Some(bin) = std::env::var_os("XDG_BIN_HOME") {
+            dirs.push(bin.into());
+        }
+        if let Some(home) = std::env::var_os("HOME") {
+            let home = std::path::PathBuf::from(home);
+            dirs.extend([home.join(".local/bin"), home.join("bin")]);
+        }
+        #[cfg(target_os = "macos")]
+        dirs.push("/opt/homebrew/bin".into());
+        dirs.extend(["/usr/local/bin".into(), "/usr/bin".into(), "/bin".into(), "/usr/sbin".into(), "/sbin".into()]);
+        #[cfg(target_os = "linux")]
+        dirs.extend(["/snap/bin".into(), "/home/linuxbrew/.linuxbrew/bin".into()]);
+    }
+    #[cfg(windows)]
+    {
+        for variable in ["ProgramW6432", "ProgramFiles", "ProgramFiles(x86)"] {
+            if let Some(root) = std::env::var_os(variable) {
+                let root = std::path::PathBuf::from(root);
+                dirs.push(root.join("Amazon").join("AWSCLIV2"));
+            }
+        }
+        if let Some(root) = std::env::var_os("LOCALAPPDATA") {
+            let root = std::path::PathBuf::from(root);
+            dirs.push(root.join("Programs").join("Amazon").join("AWSCLIV2"));
+            dirs.extend([
+                root.join("Microsoft").join("WinGet").join("Links"),
+                root.join("Microsoft").join("WindowsApps"),
+            ]);
+        }
+    }
+    dirs.retain(|dir| dir.is_absolute());
+    dirs
+}
+
+#[cfg(feature = "auth-aws")]
+fn build_aws_command(
+    inherited_path: Option<&std::ffi::OsStr>,
+    extra_dirs: &[std::path::PathBuf],
+) -> culprit_core::Result<culprit_process::Command> {
+    let names: &[&str] = if cfg!(windows) { &["aws.exe", "aws.cmd", "aws.bat"] } else { &["aws"] };
+    let paths = culprit_process::absolute_search_paths(inherited_path, extra_dirs);
+    let binary = culprit_process::resolve_executable(names, inherited_path, extra_dirs).ok_or_else(|| {
+        culprit_core::Error::not_found(culprit_core::t!("engine.program.aws_missing"))
+            .with_hint(culprit_core::t!("engine.program.aws_install"))
+    })?;
+    let mut command =
+        culprit_process::command_with_env_sets(binary, &[culprit_process::BASE_ENV, culprit_process::AWS_CLI_ENV]);
+    culprit_process::forward_validated_proxy_env(&mut command)?;
+    if let Ok(path) = std::env::join_paths(&paths) {
+        command.env("PATH", path);
+    }
+    Ok(command)
+}
+
 fn configure_runtime(runtime: EvidenceRuntime) -> EvidenceRuntime {
     #[cfg(feature = "auth-aws")]
     let aws_runner: Option<Arc<dyn culprit_auth::CommandRunner>> =
         Some(Arc::new(culprit_process::ProgramRunner::with_builder(|| {
-            let mut command = culprit_process::command_with_env_sets(
-                if cfg!(windows) { "aws.exe" } else { "aws" },
-                &[culprit_process::BASE_ENV, culprit_process::AWS_CLI_ENV, &["PATH"]],
-            );
-            culprit_process::forward_validated_proxy_env(&mut command)?;
-            Ok(command)
+            let inherited = std::env::var_os("PATH");
+            let extra = aws_search_dirs();
+            build_aws_command(inherited.as_deref(), &extra)
         })));
     #[cfg(not(feature = "auth-aws"))]
     let aws_runner: Option<Arc<dyn culprit_auth::CommandRunner>> = None;
@@ -421,5 +477,32 @@ mod tests {
             assert!(error.message.contains("scheme://host[:port]"));
             assert!(!error.message.contains(value));
         }
+    }
+
+    #[cfg(feature = "auth-aws")]
+    #[test]
+    fn aws_command_resolves_absolute_executable_and_drops_relative_path_entries() {
+        let dir = std::env::temp_dir().join(format!(
+            "culprit-archive-web-aws-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let name = if cfg!(windows) { "aws.exe" } else { "aws" };
+        let binary = dir.join(name);
+        std::fs::write(&binary, b"#!/bin/sh\n").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let relative =
+            std::env::join_paths([std::path::PathBuf::from("."), std::path::PathBuf::from("rel-bin")]).unwrap();
+        assert!(build_aws_command(Some(&relative), &[]).is_err());
+        let command = build_aws_command(Some(&relative), std::slice::from_ref(&dir)).unwrap();
+        assert_eq!(command.get_program(), binary.as_os_str());
+        let child_path = command.get_envs().find(|(k, _)| *k == "PATH").unwrap().1.unwrap();
+        assert_eq!(std::env::split_paths(child_path).collect::<Vec<_>>(), vec![dir.clone()]);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

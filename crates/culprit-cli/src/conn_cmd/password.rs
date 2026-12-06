@@ -85,15 +85,35 @@ struct EchoGuard {
 }
 
 #[cfg(unix)]
+fn is_executable_file(path: &std::path::Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::metadata(path).is_ok_and(|metadata| metadata.is_file() && metadata.permissions().mode() & 0o111 != 0)
+}
+
+#[cfg(unix)]
+fn resolve_stty_in(inherited_path: Option<&std::ffi::OsStr>, fixed_dirs: &[std::path::PathBuf]) -> std::path::PathBuf {
+    let mut dirs: Vec<std::path::PathBuf> = fixed_dirs.iter().filter(|dir| dir.is_absolute()).cloned().collect();
+    for dir in inherited_path.into_iter().flat_map(std::env::split_paths).filter(|dir| dir.is_absolute()) {
+        if !dirs.contains(&dir) {
+            dirs.push(dir);
+        }
+    }
+    dirs.into_iter()
+        .map(|dir| dir.join("stty"))
+        .find(|candidate| is_executable_file(candidate))
+        .unwrap_or_else(|| std::path::PathBuf::from("/usr/bin/stty"))
+}
+
+#[cfg(unix)]
 impl EchoGuard {
     #[allow(clippy::disallowed_types, reason = "synchronous TTY echo toggle in Drop cannot run async culprit-process")]
     fn stty() -> std::process::Command {
         use std::process::{Command, Stdio};
-        let mut command = Command::new("stty");
+        let inherited = std::env::var_os("PATH");
+        let fixed = [std::path::PathBuf::from("/bin"), std::path::PathBuf::from("/usr/bin")];
+        let program = resolve_stty_in(inherited.as_deref(), &fixed);
+        let mut command = Command::new(program);
         command.env_clear();
-        if let Some(path) = std::env::var_os("PATH") {
-            command.env("PATH", path);
-        }
         command.stdin(Stdio::inherit()).stderr(Stdio::null());
         command
     }
@@ -181,5 +201,22 @@ mod tests {
         assert!(read_line(" demo password \r\nsecond line".as_bytes()).unwrap().expose_secret() == " demo password ");
         assert!(read_line(&b"no terminator"[..]).unwrap().expose_secret() == "no terminator");
         assert!(read_line(&b"\xff\n"[..]).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn stty_command_uses_absolute_path_and_does_not_forward_path() {
+        let command = EchoGuard::stty();
+        assert!(
+            std::path::Path::new(command.get_program()).is_absolute(),
+            "stty must resolve to an absolute path, got {:?}",
+            command.get_program()
+        );
+        assert!(command.get_envs().all(|(key, _)| key != "PATH"), "stty must not inherit PATH");
+
+        let relative =
+            std::env::join_paths([std::path::PathBuf::from("."), std::path::PathBuf::from("relative-bin")]).unwrap();
+        let resolved = resolve_stty_in(Some(&relative), &[]);
+        assert!(resolved.is_absolute(), "relative PATH entries must never yield a relative stty path");
     }
 }

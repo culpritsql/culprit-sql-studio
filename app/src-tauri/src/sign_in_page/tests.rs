@@ -127,3 +127,19 @@ fn nearby_desktop_errors_keep_existing_english_bytes_when_the_words_move_to_cata
         }
     });
 }
+
+#[test]
+fn browser_opener_resolution_and_path_forwarding_drop_relative_entries() {
+    let relative = std::env::join_paths([PathBuf::from("."), PathBuf::from("relative-bin")]).unwrap();
+    assert!(filter_absolute_path(Some(&relative)).is_none());
+
+    let abs_dir = std::env::current_exe().unwrap().parent().unwrap().to_path_buf();
+    let mixed = std::env::join_paths([PathBuf::from("."), abs_dir.clone(), PathBuf::from("rel")]).unwrap();
+    let filtered = filter_absolute_path(Some(&mixed)).unwrap();
+    assert_eq!(std::env::split_paths(&filtered).collect::<Vec<_>>(), vec![abs_dir]);
+
+    assert_eq!(resolve_executable_in(&["definitely-nonexistent-opener"], Some(&relative), &[]), None);
+    if let Some(opener) = resolve_browser_opener(Some(&relative), |name| std::env::var_os(name)) {
+        assert!(opener.is_absolute(), "resolved browser opener must be an absolute path: {opener:?}");
+    }
+}
