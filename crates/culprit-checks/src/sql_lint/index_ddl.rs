@@ -6,12 +6,12 @@ use culprit_model::finding::{Actionability, Category, Confidence, Finding, Subje
 use culprit_model::{Fix, OnlineIndexDdlKind, Severity, t};
 
 use super::lex::{compact_sql, parse_paren_list, tokenize};
-use super::lint_finding;
 use super::rewrite::{AcceptedStatement, Shape};
 use super::target::{established_index, established_table};
 use super::{
-    GB, HIGH_TABLE_ROWS, LintTable, ScriptContext, SqlLintCatalog, find_table, is_large_table, push_table_metrics,
-    supports_concurrent_index, table_bytes, table_rows, table_size_label, unquote_ident,
+    GB, HIGH_TABLE_ROWS, LintSubject, LintTable, ScriptContext, SqlLintCatalog, SqlLintOutcome, find_table,
+    is_large_table, lint_finding, push_table_metrics, supports_concurrent_index, table_bytes, table_rows,
+    table_size_label, unquote_ident,
 };
 
 pub(super) fn check_concurrent_in_tx(
@@ -20,7 +20,7 @@ pub(super) fn check_concurrent_in_tx(
     tokens: &[String],
     upper: &[String],
     in_transaction: bool,
-    findings: &mut Vec<Finding>,
+    outcome: &mut SqlLintOutcome,
 ) {
     if !in_transaction || ctx.profile.online_index_ddl() != OnlineIndexDdlKind::Concurrently {
         return;
@@ -53,13 +53,16 @@ pub(super) fn check_concurrent_in_tx(
     // The finding's id and subject name the statement's target; one without a name is "index" there.
     let target = named.clone().unwrap_or_else(|| "index".into());
     let kind_word = if head == "REINDEX" && upper[..conc_pos].iter().any(|t| t == "TABLE") { "TABLE" } else { "INDEX" };
-    let mut f = lint_finding(
+    let Some(mut f) = lint_finding(
         ctx.check_id,
         "concurrent-in-tx",
-        &target,
+        LintSubject::Single(&target),
         Category::Indexes,
         subject(SubjectKind::Index, &target),
-    );
+        &mut outcome.limitations,
+    ) else {
+        return;
+    };
     f.actionability = Actionability::NeedsAttention;
     f.confidence = Confidence::High;
     f.severity = Severity::High;
@@ -73,7 +76,7 @@ pub(super) fn check_concurrent_in_tx(
     f.summary = t!("view.sql_lint.concurrent_in_tx.summary", sql = compact_sql(stmt));
     f.fix = Some(Fix { summary: t!("view.sql_lint.concurrent_in_tx.fix"), sql: None, cost: None });
     f.verify = vec![t!("view.sql_lint.concurrent_in_tx.verify")];
-    findings.push(f);
+    outcome.findings.push(f);
 }
 
 pub(super) fn check_drop_or_truncate(
@@ -83,7 +86,7 @@ pub(super) fn check_drop_or_truncate(
     upper: &[String],
     edit: Option<&AcceptedStatement<'_>>,
     ctx: &ScriptContext<'_>,
-    findings: &mut Vec<Finding>,
+    outcome: &mut SqlLintOutcome,
 ) {
     match upper.first().map(String::as_str) {
         Some("DROP") if upper.get(1).map(String::as_str) == Some("INDEX") => {
@@ -122,13 +125,16 @@ pub(super) fn check_drop_or_truncate(
             let rows = table_rows(table);
             let bytes = table_bytes(table);
             let qual = table.qualified();
-            let mut f = lint_finding(
+            let Some(mut f) = lint_finding(
                 ctx.check_id,
                 "blocking-drop-index",
-                ix.name,
+                LintSubject::Single(ix.name),
                 Category::Indexes,
                 subject(SubjectKind::Index, format!("{qual}.{}", ix.name)),
-            );
+                &mut outcome.limitations,
+            ) else {
+                return;
+            };
             f.actionability = Actionability::NeedsAttention;
             f.confidence = Confidence::High;
             f.severity = if rows >= HIGH_TABLE_ROWS || bytes >= GB { Severity::High } else { Severity::Medium };
@@ -161,7 +167,7 @@ pub(super) fn check_drop_or_truncate(
             f.fix = words.fix;
             f.verify = words.verify;
             push_table_metrics(&mut f, rows, bytes);
-            findings.push(f);
+            outcome.findings.push(f);
         }
         Some("DROP") if upper.get(1).map(String::as_str) == Some("TABLE") => {
             let mut pos = 2;
@@ -173,7 +179,7 @@ pub(super) fn check_drop_or_truncate(
             if let Some(raw_table) = tokens.get(pos)
                 && let Some(table) = find_table(catalog, raw_table)
             {
-                check_workload_references(stmt, table, None, "DROP TABLE", ctx, findings);
+                check_workload_references(stmt, table, None, "DROP TABLE", ctx, outcome);
             }
         }
         Some("TRUNCATE") => {
@@ -191,13 +197,16 @@ pub(super) fn check_drop_or_truncate(
             let rows = table_rows(table);
             let bytes = table_bytes(table);
             let qual = table.qualified();
-            let mut f = lint_finding(
+            let Some(mut f) = lint_finding(
                 ctx.check_id,
                 "truncate",
-                &qual,
+                LintSubject::Single(&qual),
                 Category::Maintenance,
                 subject(SubjectKind::Table, &qual),
-            );
+                &mut outcome.limitations,
+            ) else {
+                return;
+            };
             f.actionability = Actionability::NeedsAttention;
             f.confidence = Confidence::High;
             f.severity = Severity::High;
@@ -208,7 +217,7 @@ pub(super) fn check_drop_or_truncate(
             f.summary = t!("view.sql_lint.truncate.summary", sql = compact_sql(stmt), table = &qual, size = size);
             push_table_metrics(&mut f, rows, bytes);
             f.verify = vec![t!("view.sql_lint.truncate.verify")];
-            findings.push(f);
+            outcome.findings.push(f);
         }
         _ => {}
     }
@@ -220,23 +229,31 @@ pub(super) fn check_workload_references(
     column: Option<&str>,
     action: &str,
     ctx: &ScriptContext<'_>,
-    findings: &mut Vec<Finding>,
+    outcome: &mut SqlLintOutcome,
 ) {
     let active = ctx.workload.active_queries_touching(table.schema, table.name, column);
     if active.is_empty() {
         return;
     }
     let qual = table.qualified();
-    let target = match column {
-        Some(col) => format!("{qual}.{col}"),
-        None => qual.clone(),
+    let subject_key = match column {
+        Some(col) => LintSubject::Qualified(&qual, col),
+        None => LintSubject::Single(&qual),
     };
     let target_short = match column {
         Some(col) => format!("{}.{col}", table.name),
         None => table.name.to_owned(),
     };
-    let mut f =
-        lint_finding(ctx.check_id, "workload-break", &target, Category::Queries, subject(SubjectKind::Table, &qual));
+    let Some(mut f) = lint_finding(
+        ctx.check_id,
+        "workload-break",
+        subject_key,
+        Category::Queries,
+        subject(SubjectKind::Table, &qual),
+        &mut outcome.limitations,
+    ) else {
+        return;
+    };
     f.actionability = Actionability::NeedsAttention;
     f.confidence = Confidence::High;
     f.severity = Severity::High;
@@ -260,7 +277,7 @@ pub(super) fn check_workload_references(
         cost: None,
     });
     f.verify = vec![t!("view.sql_lint.workload_break.verify", target = &target_short, action = action)];
-    findings.push(f);
+    outcome.findings.push(f);
 }
 
 pub(super) fn check_maintenance(
@@ -270,7 +287,7 @@ pub(super) fn check_maintenance(
     upper: &[String],
     edit: Option<&AcceptedStatement<'_>>,
     ctx: &ScriptContext<'_>,
-    findings: &mut Vec<Finding>,
+    outcome: &mut SqlLintOutcome,
 ) {
     if !ctx.profile.supports_vacuum_and_not_valid_constraints() {
         return;
@@ -319,13 +336,16 @@ pub(super) fn check_maintenance(
             let rows = table_rows(table);
             let bytes = table_bytes(table);
             let qual = table.qualified();
-            let mut f = lint_finding(
+            let Some(mut f) = lint_finding(
                 ctx.check_id,
                 "vacuum-full",
-                &qual,
+                LintSubject::Single(&qual),
                 Category::Maintenance,
                 subject(SubjectKind::Table, &qual),
-            );
+                &mut outcome.limitations,
+            ) else {
+                return;
+            };
             f.actionability = Actionability::NeedsAttention;
             f.confidence = Confidence::High;
             f.severity = Severity::High;
@@ -345,7 +365,7 @@ pub(super) fn check_maintenance(
             });
             push_table_metrics(&mut f, rows, bytes);
             f.verify = vec![t!("view.sql_lint.vacuum_full.verify")];
-            findings.push(f);
+            outcome.findings.push(f);
         }
         Some("CLUSTER") => {
             let mut pos = 1;
@@ -359,8 +379,16 @@ pub(super) fn check_maintenance(
             let rows = table_rows(table);
             let bytes = table_bytes(table);
             let qual = table.qualified();
-            let mut f =
-                lint_finding(ctx.check_id, "cluster", &qual, Category::Maintenance, subject(SubjectKind::Table, &qual));
+            let Some(mut f) = lint_finding(
+                ctx.check_id,
+                "cluster",
+                LintSubject::Single(&qual),
+                Category::Maintenance,
+                subject(SubjectKind::Table, &qual),
+                &mut outcome.limitations,
+            ) else {
+                return;
+            };
             f.actionability = Actionability::NeedsAttention;
             f.confidence = Confidence::High;
             f.severity = Severity::High;
@@ -372,7 +400,7 @@ pub(super) fn check_maintenance(
             f.fix = Some(Fix { summary: t!("view.sql_lint.cluster.fix"), sql: None, cost: None });
             push_table_metrics(&mut f, rows, bytes);
             f.verify = vec![t!("view.sql_lint.cluster.verify")];
-            findings.push(f);
+            outcome.findings.push(f);
         }
         Some("REINDEX") => {
             if upper.iter().any(|t| t == "CONCURRENTLY") {
@@ -408,13 +436,16 @@ pub(super) fn check_maintenance(
                     let rows = table_rows(table);
                     let bytes = table_bytes(table);
                     let qual = table.qualified();
-                    let mut f = lint_finding(
+                    let Some(mut f) = lint_finding(
                         ctx.check_id,
                         "blocking-reindex",
-                        &qual,
+                        LintSubject::Single(&qual),
                         Category::Indexes,
                         subject(SubjectKind::Table, &qual),
-                    );
+                        &mut outcome.limitations,
+                    ) else {
+                        return;
+                    };
                     f.actionability = Actionability::NeedsAttention;
                     f.confidence = Confidence::High;
                     f.severity = if rows >= HIGH_TABLE_ROWS || bytes >= GB { Severity::High } else { Severity::Medium };
@@ -435,7 +466,7 @@ pub(super) fn check_maintenance(
                     });
                     push_table_metrics(&mut f, rows, bytes);
                     f.verify = vec![t!("view.sql_lint.reindex_table.verify")];
-                    findings.push(f);
+                    outcome.findings.push(f);
                 }
                 "INDEX" => {
                     let idx_clean = unquote_ident(raw_target);
@@ -452,13 +483,16 @@ pub(super) fn check_maintenance(
                     let rows = table_rows(table);
                     let bytes = table_bytes(table);
                     let qual = table.qualified();
-                    let mut f = lint_finding(
+                    let Some(mut f) = lint_finding(
                         ctx.check_id,
                         "blocking-reindex",
-                        ix.name,
+                        LintSubject::Single(ix.name),
                         Category::Indexes,
                         subject(SubjectKind::Index, format!("{qual}.{}", ix.name)),
-                    );
+                        &mut outcome.limitations,
+                    ) else {
+                        return;
+                    };
                     f.actionability = Actionability::NeedsAttention;
                     f.confidence = Confidence::High;
                     f.severity = if rows >= HIGH_TABLE_ROWS || bytes >= GB { Severity::High } else { Severity::Medium };
@@ -485,7 +519,7 @@ pub(super) fn check_maintenance(
                     });
                     push_table_metrics(&mut f, rows, bytes);
                     f.verify = vec![t!("view.sql_lint.reindex_index.verify")];
-                    findings.push(f);
+                    outcome.findings.push(f);
                 }
                 _ => {}
             }
@@ -500,7 +534,7 @@ pub(super) fn check_create_index(
     tokens: &[String],
     edit: Option<&AcceptedStatement<'_>>,
     ctx: &ScriptContext<'_>,
-    findings: &mut Vec<Finding>,
+    outcome: &mut SqlLintOutcome,
 ) {
     let upper: Vec<String> = tokens.iter().map(|t| t.to_ascii_uppercase()).collect();
     if upper.first().map(String::as_str) != Some("CREATE") {
@@ -553,7 +587,9 @@ pub(super) fn check_create_index(
         OnlineIndexDdlKind::None => return,
     };
     let case = BlockingIndex { table, rows, bytes, statement: stmt, online_ddl, fix_sql };
-    findings.push(blocking_index_finding(ctx, &case));
+    if let Some(finding) = blocking_index_finding(ctx, &case, &mut outcome.limitations) {
+        outcome.findings.push(finding);
+    }
 }
 
 struct BlockingIndex<'a> {
@@ -582,12 +618,22 @@ impl BlockingIndex<'_> {
     }
 }
 
-fn blocking_index_finding(ctx: &ScriptContext<'_>, case: &BlockingIndex<'_>) -> Finding {
+fn blocking_index_finding(
+    ctx: &ScriptContext<'_>,
+    case: &BlockingIndex<'_>,
+    limitations: &mut Vec<super::SqlLintLimitation>,
+) -> Option<Finding> {
     let qual = case.table.qualified();
     let verdict = case.verdict();
     let words = case.word(ctx, &qual);
-    let mut finding =
-        lint_finding(ctx.check_id, "blocking-index", &qual, verdict.category, subject(SubjectKind::Table, &qual));
+    let mut finding = lint_finding(
+        ctx.check_id,
+        "blocking-index",
+        LintSubject::Single(&qual),
+        verdict.category,
+        subject(SubjectKind::Table, &qual),
+        limitations,
+    )?;
     finding.actionability = verdict.actionability;
     finding.confidence = verdict.confidence;
     finding.severity = verdict.severity;
@@ -598,7 +644,7 @@ fn blocking_index_finding(ctx: &ScriptContext<'_>, case: &BlockingIndex<'_>) -> 
     finding.fix = words.fix;
     finding.verify = words.verify;
     push_table_metrics(&mut finding, case.rows, case.bytes);
-    finding
+    Some(finding)
 }
 
 pub(super) fn collect_script_indexes(

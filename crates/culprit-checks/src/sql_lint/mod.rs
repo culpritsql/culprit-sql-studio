@@ -13,8 +13,8 @@ mod index_ddl;
 pub(crate) mod lex;
 mod rewrite;
 mod target;
-
-use std::fmt;
+#[cfg(test)]
+mod tests;
 
 use culprit_check_kit::{Applicability, Check, CheckDecl, Scan, Words};
 use culprit_model::catalog::ColumnInfo;
@@ -159,17 +159,89 @@ impl<W: SqlLintWorkload> Check for SqlLintCheck<'_, W> {
     }
 }
 
+/// Maximum wire byte length permitted for a finding subject key (`<rule>:<subject>`).
+pub const MAX_SUBJECT_KEY_BYTES: usize = 512;
+
+/// Why a DDL lint rule skipped emitting a finding rather than panicking or truncating an untrusted name.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SqlLintLimitation {
+    /// An identifier from the untrusted SQL statement was empty or whitespace-only after unquoting.
+    EmptySubject { rule: &'static str },
+    /// An identifier from the untrusted SQL statement contained a control character.
+    ControlCharacterSubject { rule: &'static str },
+    /// The formatted finding subject key exceeded [`MAX_SUBJECT_KEY_BYTES`].
+    OversizedSubject { rule: &'static str, bytes: usize, max_bytes: usize },
+    /// The formatted finding ID was rejected by the wire ID contract.
+    InvalidSubject { rule: &'static str },
+}
+
+/// Admitted DDL lint findings paired with typed limitations for any skipped findings.
+#[derive(Clone, Debug, Default)]
+pub struct SqlLintOutcome {
+    pub findings: Vec<Finding>,
+    pub limitations: Vec<SqlLintLimitation>,
+}
+
+pub(super) enum LintSubject<'a> {
+    Single(&'a str),
+    Qualified(&'a str, &'a str),
+    Named(&'a str, &'a str),
+}
+
+impl<'a> LintSubject<'a> {
+    fn validate(&self, rule: &'static str) -> std::result::Result<String, SqlLintLimitation> {
+        let parts: [&str; 2] = match *self {
+            Self::Single(a) => [a, "ok"],
+            Self::Qualified(a, b) | Self::Named(a, b) => [a, b],
+        };
+        let count = match *self {
+            Self::Single(_) => 1,
+            Self::Qualified(_, _) | Self::Named(_, _) => 2,
+        };
+        for part in &parts[..count] {
+            if part.trim().is_empty() {
+                return Err(SqlLintLimitation::EmptySubject { rule });
+            }
+            if part.chars().any(char::is_control) {
+                return Err(SqlLintLimitation::ControlCharacterSubject { rule });
+            }
+        }
+        let key = match *self {
+            Self::Single(a) => format!("{rule}:{a}"),
+            Self::Qualified(a, b) => format!("{rule}:{a}.{b}"),
+            Self::Named(a, b) => format!("{rule}:{a}:{b}"),
+        };
+        if key.len() > MAX_SUBJECT_KEY_BYTES {
+            return Err(SqlLintLimitation::OversizedSubject {
+                rule,
+                bytes: key.len(),
+                max_bytes: MAX_SUBJECT_KEY_BYTES,
+            });
+        }
+        Ok(key)
+    }
+}
+
 pub(super) fn lint_finding(
     check_id: &CheckId,
-    rule: &str,
-    subject_key: impl fmt::Display,
+    rule: &'static str,
+    subject_key: LintSubject<'_>,
     category: Category,
     subject: Subject,
-) -> Finding {
-    // The rule qualifies the subject within the linter's own check ID.
-    let key = format!("{rule}:{subject_key}");
-    let id = FindingId::new(check_id, &key).expect("bounded finding subject key");
-    Finding {
+    limitations: &mut Vec<SqlLintLimitation>,
+) -> Option<Finding> {
+    let key = match subject_key.validate(rule) {
+        Ok(key) => key,
+        Err(limitation) => {
+            limitations.push(limitation);
+            return None;
+        }
+    };
+    let Ok(id) = FindingId::new(check_id, &key) else {
+        limitations.push(SqlLintLimitation::InvalidSubject { rule });
+        return None;
+    };
+    Some(Finding {
         id,
         check: check_id.clone(),
         category,
@@ -189,7 +261,7 @@ pub(super) fn lint_finding(
         last_seen: None,
         inactive: false,
         facts: FindingFacts::default(),
-    }
+    })
 }
 
 pub(super) struct ScriptContext<'a> {
@@ -210,13 +282,24 @@ pub fn lint_sql_with(
     wording: SqlLintWording,
     workload: &dyn SqlLintWorkload,
 ) -> Vec<Finding> {
+    lint_sql_outcome_with(check_id, catalog, sql, profile, wording, workload).findings
+}
+
+pub fn lint_sql_outcome_with(
+    check_id: &CheckId,
+    catalog: &SqlLintCatalog<'_>,
+    sql: &str,
+    profile: &Profile,
+    wording: SqlLintWording,
+    workload: &dyn SqlLintWorkload,
+) -> SqlLintOutcome {
     let grammar = profile.grammar();
     let spans = split_statement_spans(sql, grammar);
     let confirmed_spans = confirmed_statement_spans(sql, grammar);
     let statements: Vec<String> = spans.iter().map(|span| span.statement.clone()).collect();
     let created_indexes = collect_script_indexes(&statements, grammar);
     let validated_tables = collect_validated_constraint_tables(&statements, grammar);
-    let mut findings = Vec::new();
+    let mut outcome = SqlLintOutcome::default();
     let mut in_transaction = false;
     let (mut previous, mut utf16, mut line) = (0, 0, 1);
     for span in &spans {
@@ -227,7 +310,7 @@ pub fn lint_sql_with(
         let source = &sql[span.start..span.end];
         let evidence =
             StatementEvidence { sql: source.into(), start: utf16, end: utf16 + source.encode_utf16().count(), line };
-        let first = findings.len();
+        let first = outcome.findings.len();
         let ctx = ScriptContext {
             check_id,
             created_indexes: &created_indexes,
@@ -238,12 +321,12 @@ pub fn lint_sql_with(
             workload,
         };
         let rewrite = RewriteInput::read_in(profile, sql, span, &confirmed_spans);
-        lint_single_statement(catalog, &span.statement, &rewrite, &ctx, &mut in_transaction, &mut findings);
-        for finding in &mut findings[first..] {
+        lint_single_statement(catalog, &span.statement, &rewrite, &ctx, &mut in_transaction, &mut outcome);
+        for finding in &mut outcome.findings[first..] {
             finding.facts.statement = Some(evidence.clone());
         }
     }
-    findings
+    outcome
 }
 
 pub fn apply_sql_fixes_with(
@@ -270,7 +353,7 @@ pub fn apply_sql_fixes_with(
     let mut in_transaction = false;
 
     for span in &spans {
-        let mut stmt_findings = Vec::new();
+        let mut stmt_outcome = SqlLintOutcome::default();
         {
             let ctx = ScriptContext {
                 check_id,
@@ -282,8 +365,9 @@ pub fn apply_sql_fixes_with(
                 workload,
             };
             let rewrite = RewriteInput::read_in(profile, sql, span, &confirmed_spans);
-            lint_single_statement(catalog, &span.statement, &rewrite, &ctx, &mut in_transaction, &mut stmt_findings);
+            lint_single_statement(catalog, &span.statement, &rewrite, &ctx, &mut in_transaction, &mut stmt_outcome);
         }
+        let stmt_findings = stmt_outcome.findings;
 
         out.push_str(&sql[last_pos..span.start]);
 
@@ -328,7 +412,7 @@ fn lint_single_statement(
     rewrite: &RewriteInput<'_>,
     ctx: &ScriptContext<'_>,
     in_transaction: &mut bool,
-    findings: &mut Vec<Finding>,
+    outcome: &mut SqlLintOutcome,
 ) {
     let Some(tokens) = tokenize(stmt, ctx.profile.grammar()) else { return };
     if tokens.is_empty() {
@@ -343,11 +427,11 @@ fn lint_single_statement(
         *in_transaction = false;
         return;
     }
-    check_concurrent_in_tx(ctx, stmt, &tokens, &upper, *in_transaction, findings);
-    check_create_index(catalog, stmt, &tokens, rewrite.accepted.as_ref(), ctx, findings);
-    check_drop_or_truncate(catalog, stmt, &tokens, &upper, rewrite.accepted.as_ref(), ctx, findings);
-    check_maintenance(catalog, stmt, &tokens, &upper, rewrite.accepted.as_ref(), ctx, findings);
-    check_alter_table(catalog, stmt, &tokens, rewrite, ctx, findings);
+    check_concurrent_in_tx(ctx, stmt, &tokens, &upper, *in_transaction, outcome);
+    check_create_index(catalog, stmt, &tokens, rewrite.accepted.as_ref(), ctx, outcome);
+    check_drop_or_truncate(catalog, stmt, &tokens, &upper, rewrite.accepted.as_ref(), ctx, outcome);
+    check_maintenance(catalog, stmt, &tokens, &upper, rewrite.accepted.as_ref(), ctx, outcome);
+    check_alter_table(catalog, stmt, &tokens, rewrite, ctx, outcome);
 }
 
 fn is_transaction_begin(upper: &[String]) -> bool {

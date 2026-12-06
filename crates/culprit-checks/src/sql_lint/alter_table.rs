@@ -3,17 +3,17 @@
 use culprit_check_kit::index_findings::{create_statement_index_sql_in, subject};
 use culprit_check_kit::severity_score as base_score;
 use culprit_model::dialect::strip_direction;
-use culprit_model::finding::{Actionability, Category, Confidence, Finding, FindingCause, SubjectKind};
+use culprit_model::finding::{Actionability, Category, Confidence, FindingCause, SubjectKind};
 use culprit_model::{Fix, OnlineIndexDdlKind, Profile, Severity, t};
 
 use super::index_ddl::check_workload_references;
 use super::lex::{compact_sql, parse_paren_list, split_top_level_commas, tokenize};
-use super::lint_finding;
 use super::rewrite::{AcceptedStatement, RewriteInput, Shape};
 use super::target::established_table;
 use super::{
-    GB, HIGH_TABLE_ROWS, LintTable, ScriptContext, SqlLintCatalog, find_table, is_large_table, push_table_metrics,
-    table_bytes, table_matches, table_rows, table_size_label, unquote_ident,
+    GB, HIGH_TABLE_ROWS, LintSubject, LintTable, ScriptContext, SqlLintCatalog, SqlLintOutcome, find_table,
+    is_large_table, lint_finding, push_table_metrics, table_bytes, table_matches, table_rows, table_size_label,
+    unquote_ident,
 };
 
 pub(super) fn collect_validated_constraint_tables(
@@ -69,7 +69,7 @@ pub(super) fn check_alter_table(
     tokens: &[String],
     rewrite: &RewriteInput<'_>,
     ctx: &ScriptContext<'_>,
-    findings: &mut Vec<Finding>,
+    outcome: &mut SqlLintOutcome,
 ) {
     let upper: Vec<String> = tokens.iter().map(|t| t.to_ascii_uppercase()).collect();
     if upper.first().map(String::as_str) != Some("ALTER") || upper.get(1).map(String::as_str) != Some("TABLE") {
@@ -90,7 +90,7 @@ pub(super) fn check_alter_table(
         return;
     }
 
-    let before_count = findings.len();
+    let before_count = outcome.findings.len();
     let scope = AlterTableScope {
         catalog,
         stmt,
@@ -101,14 +101,14 @@ pub(super) fn check_alter_table(
         before_count,
     };
     for (clause_tokens, clause_upper) in split_top_level_commas(&tokens[pos + 1..], &upper[pos + 1..]) {
-        check_alter_table_action(&scope, clause_tokens, clause_upper, findings);
+        check_alter_table_action(&scope, clause_tokens, clause_upper, outcome);
     }
     let adds_fk = upper.windows(2).any(|w| w == ["FOREIGN", "KEY"]);
     if ctx.profile.online_index_ddl() == OnlineIndexDdlKind::InplaceLockNone
         && is_large_table(table)
         && !(ctx.wording.uses_online_ddl)(&upper)
         && !adds_fk
-        && !findings[before_count..].iter().any(|f| {
+        && !outcome.findings[before_count..].iter().any(|f| {
             matches!(
                 f.facts.cause,
                 Some(FindingCause::TableRewrite | FindingCause::VolatileDefault | FindingCause::RequiredColumn)
@@ -118,13 +118,16 @@ pub(super) fn check_alter_table(
         let rows = table_rows(table);
         let bytes = table_bytes(table);
         let qual = table.qualified();
-        let mut f = lint_finding(
+        let Some(mut f) = lint_finding(
             ctx.check_id,
             ctx.wording.online_ddl_rule,
-            &qual,
+            LintSubject::Single(&qual),
             Category::Maintenance,
             subject(SubjectKind::Table, &qual),
-        );
+            &mut outcome.limitations,
+        ) else {
+            return;
+        };
         f.actionability = Actionability::NeedsAttention;
         f.confidence = Confidence::High;
         f.severity = if rows >= HIGH_TABLE_ROWS || bytes >= GB { Severity::High } else { Severity::Medium };
@@ -142,7 +145,7 @@ pub(super) fn check_alter_table(
         f.fix = words.fix;
         f.verify = words.verify;
         push_table_metrics(&mut f, rows, bytes);
-        findings.push(f);
+        outcome.findings.push(f);
     }
 }
 
@@ -160,26 +163,26 @@ fn check_alter_table_action(
     scope: &AlterTableScope<'_>,
     tokens: &[String],
     upper: &[String],
-    findings: &mut Vec<Finding>,
+    outcome: &mut SqlLintOutcome,
 ) {
-    check_foreign_key_clause(scope, tokens, upper, findings);
-    check_drop_or_rename_column(scope, tokens, upper, findings);
-    check_add_not_null_without_default(scope, tokens, upper, findings);
+    check_foreign_key_clause(scope, tokens, upper, outcome);
+    check_drop_or_rename_column(scope, tokens, upper, outcome);
+    check_add_not_null_without_default(scope, tokens, upper, outcome);
 
     if !is_large_table(scope.table) {
         return;
     }
 
-    check_constraint_additions(scope, tokens, upper, findings);
-    check_add_volatile_default(scope, tokens, upper, findings);
-    check_column_type_or_set_not_null(scope, tokens, upper, findings);
+    check_constraint_additions(scope, tokens, upper, outcome);
+    check_add_volatile_default(scope, tokens, upper, outcome);
+    check_column_type_or_set_not_null(scope, tokens, upper, outcome);
 }
 
 fn check_foreign_key_clause(
     scope: &AlterTableScope<'_>,
     tokens: &[String],
     upper: &[String],
-    findings: &mut Vec<Finding>,
+    outcome: &mut SqlLintOutcome,
 ) {
     if let Some(fk_pos) = upper.windows(2).position(|w| w == ["FOREIGN", "KEY"])
         && let Some((child_cols, rest_idx)) = parse_paren_list(tokens, fk_pos + 2)
@@ -188,7 +191,7 @@ fn check_foreign_key_clause(
         let ref_pos = rest_idx + ref_offset;
         if let Some(raw_parent) = tokens.get(ref_pos + 1) {
             let parent_cols = parse_paren_list(tokens, ref_pos + 2).map(|(cols, _)| cols).unwrap_or_default();
-            check_foreign_key_addition(scope, &child_cols, raw_parent, &parent_cols, findings);
+            check_foreign_key_addition(scope, &child_cols, raw_parent, &parent_cols, outcome);
         }
     }
 }
@@ -197,7 +200,7 @@ fn check_drop_or_rename_column(
     scope: &AlterTableScope<'_>,
     tokens: &[String],
     upper: &[String],
-    findings: &mut Vec<Finding>,
+    outcome: &mut SqlLintOutcome,
 ) {
     if upper.first().map(String::as_str) == Some("DROP") {
         let second = upper.get(1).map(String::as_str).unwrap_or("");
@@ -210,7 +213,7 @@ fn check_drop_or_rename_column(
             }
             if let Some(raw_col) = tokens.get(col_idx) {
                 let col_name = unquote_ident(raw_col);
-                check_workload_references(scope.stmt, scope.table, Some(&col_name), "DROP COLUMN", scope.ctx, findings);
+                check_workload_references(scope.stmt, scope.table, Some(&col_name), "DROP COLUMN", scope.ctx, outcome);
             }
         }
     } else if upper.first().map(String::as_str) == Some("RENAME") {
@@ -224,17 +227,17 @@ fn check_drop_or_rename_column(
                     Some(&col_name),
                     "RENAME COLUMN",
                     scope.ctx,
-                    findings,
+                    outcome,
                 );
             }
         } else if second == "TO" {
-            check_workload_references(scope.stmt, scope.table, None, "RENAME TABLE", scope.ctx, findings);
+            check_workload_references(scope.stmt, scope.table, None, "RENAME TABLE", scope.ctx, outcome);
         } else if !matches!(second, "CONSTRAINT" | "INDEX" | "KEY" | "")
             && upper.get(2).map(String::as_str) == Some("TO")
             && let Some(raw_col) = tokens.get(1)
         {
             let col_name = unquote_ident(raw_col);
-            check_workload_references(scope.stmt, scope.table, Some(&col_name), "RENAME COLUMN", scope.ctx, findings);
+            check_workload_references(scope.stmt, scope.table, Some(&col_name), "RENAME COLUMN", scope.ctx, outcome);
         }
     } else if upper.first().map(String::as_str) == Some("CHANGE") {
         let col_idx = if upper.get(1).map(String::as_str) == Some("COLUMN") { 2 } else { 1 };
@@ -242,14 +245,7 @@ fn check_drop_or_rename_column(
             let old_col = unquote_ident(raw_old);
             let new_col = unquote_ident(raw_new);
             if !old_col.eq_ignore_ascii_case(&new_col) {
-                check_workload_references(
-                    scope.stmt,
-                    scope.table,
-                    Some(&old_col),
-                    "RENAME COLUMN",
-                    scope.ctx,
-                    findings,
-                );
+                check_workload_references(scope.stmt, scope.table, Some(&old_col), "RENAME COLUMN", scope.ctx, outcome);
             }
         }
     }
@@ -259,7 +255,7 @@ fn check_add_not_null_without_default(
     scope: &AlterTableScope<'_>,
     tokens: &[String],
     upper: &[String],
-    findings: &mut Vec<Finding>,
+    outcome: &mut SqlLintOutcome,
 ) {
     let table = scope.table;
     if upper.first().map(String::as_str) != Some("ADD") || table_rows(table) < 1.0 {
@@ -313,13 +309,16 @@ fn check_add_not_null_without_default(
         let bytes = table_bytes(table);
         let qual = table.qualified();
         let col_name = unquote_ident(raw_col);
-        let mut f = lint_finding(
+        let Some(mut f) = lint_finding(
             scope.ctx.check_id,
             "not-null-without-default",
-            format_args!("{qual}.{col_name}"),
+            LintSubject::Qualified(&qual, &col_name),
             Category::Maintenance,
             subject(SubjectKind::Table, &qual),
-        );
+            &mut outcome.limitations,
+        ) else {
+            return;
+        };
         f.facts.cause = Some(FindingCause::RequiredColumn);
         f.actionability = Actionability::NeedsAttention;
         f.confidence = Confidence::High;
@@ -346,7 +345,7 @@ fn check_add_not_null_without_default(
         });
         push_table_metrics(&mut f, rows, bytes);
         f.verify = vec![t!("view.sql_lint.not_null_without_default.verify")];
-        findings.push(f);
+        outcome.findings.push(f);
     }
 }
 
@@ -354,7 +353,7 @@ fn check_constraint_additions(
     scope: &AlterTableScope<'_>,
     tokens: &[String],
     upper: &[String],
-    findings: &mut Vec<Finding>,
+    outcome: &mut SqlLintOutcome,
 ) {
     if !scope.ctx.profile.supports_vacuum_and_not_valid_constraints()
         || upper.first().map(String::as_str) != Some("ADD")
@@ -379,13 +378,16 @@ fn check_constraint_additions(
     if (is_fk || is_check) && !has_not_valid {
         let kind = if is_fk { "FOREIGN KEY" } else { "CHECK" };
         let cname = constraint_display(kind);
-        let mut f = lint_finding(
+        let Some(mut f) = lint_finding(
             scope.ctx.check_id,
             "unvalidated-constraint",
-            format_args!("{qual}:{cname}"),
+            LintSubject::Named(&qual, &cname),
             Category::Maintenance,
             subject(SubjectKind::Table, &qual),
-        );
+            &mut outcome.limitations,
+        ) else {
+            return;
+        };
         f.actionability = Actionability::NeedsAttention;
         f.confidence = Confidence::High;
         f.severity = if rows >= HIGH_TABLE_ROWS || bytes >= GB { Severity::High } else { Severity::Medium };
@@ -412,17 +414,20 @@ fn check_constraint_additions(
         });
         push_table_metrics(&mut f, rows, bytes);
         f.verify = vec![t!("view.sql_lint.unvalidated_constraint.verify")];
-        findings.push(f);
+        outcome.findings.push(f);
     } else if (is_unique || is_pk) && !has_using_index {
         let kind = if is_pk { "PRIMARY KEY" } else { "UNIQUE" };
         let cname = constraint_display(kind);
-        let mut f = lint_finding(
+        let Some(mut f) = lint_finding(
             scope.ctx.check_id,
             "blocking-unique-constraint",
-            format_args!("{qual}:{cname}"),
+            LintSubject::Named(&qual, &cname),
             Category::Indexes,
             subject(SubjectKind::Table, &qual),
-        );
+            &mut outcome.limitations,
+        ) else {
+            return;
+        };
         f.actionability = Actionability::NeedsAttention;
         f.confidence = Confidence::High;
         f.severity = if rows >= HIGH_TABLE_ROWS || bytes >= GB { Severity::High } else { Severity::Medium };
@@ -451,7 +456,7 @@ fn check_constraint_additions(
         });
         push_table_metrics(&mut f, rows, bytes);
         f.verify = vec![t!("view.sql_lint.blocking_unique.verify")];
-        findings.push(f);
+        outcome.findings.push(f);
     }
 }
 
@@ -459,7 +464,7 @@ fn check_add_volatile_default(
     scope: &AlterTableScope<'_>,
     tokens: &[String],
     upper: &[String],
-    findings: &mut Vec<Finding>,
+    outcome: &mut SqlLintOutcome,
 ) {
     if upper.first().map(String::as_str) != Some("ADD") {
         return;
@@ -491,13 +496,16 @@ fn check_add_volatile_default(
         let qual = table.qualified();
         let col_name = unquote_ident(raw_col);
         let fn_display = &tokens[fn_idx];
-        let mut f = lint_finding(
+        let Some(mut f) = lint_finding(
             scope.ctx.check_id,
             "volatile-default",
-            format_args!("{qual}.{col_name}"),
+            LintSubject::Qualified(&qual, &col_name),
             Category::Maintenance,
             subject(SubjectKind::Table, &qual),
-        );
+            &mut outcome.limitations,
+        ) else {
+            return;
+        };
         f.facts.cause = Some(FindingCause::VolatileDefault);
         f.actionability = Actionability::NeedsAttention;
         f.confidence = Confidence::High;
@@ -531,7 +539,7 @@ fn check_add_volatile_default(
         });
         push_table_metrics(&mut f, rows, bytes);
         f.verify = vec![t!("view.sql_lint.verify.lock_timeout")];
-        findings.push(f);
+        outcome.findings.push(f);
     }
 }
 
@@ -558,7 +566,7 @@ fn check_column_type_or_set_not_null(
     scope: &AlterTableScope<'_>,
     tokens: &[String],
     upper: &[String],
-    findings: &mut Vec<Finding>,
+    outcome: &mut SqlLintOutcome,
 ) {
     if !matches!(upper.first().map(String::as_str), Some("ALTER" | "MODIFY" | "CHANGE")) {
         return;
@@ -586,17 +594,20 @@ fn check_column_type_or_set_not_null(
         }
     });
     if is_rewrite
-        && !findings[scope.before_count..]
+        && !outcome.findings[scope.before_count..]
             .iter()
             .any(|f| f.facts.cause == Some(FindingCause::TableRewrite) && f.subject.name == qual)
     {
-        let mut f = lint_finding(
+        let Some(mut f) = lint_finding(
             scope.ctx.check_id,
             "table-rewrite",
-            &qual,
+            LintSubject::Single(&qual),
             Category::Maintenance,
             subject(SubjectKind::Table, &qual),
-        );
+            &mut outcome.limitations,
+        ) else {
+            return;
+        };
         f.facts.cause = Some(FindingCause::TableRewrite);
         f.actionability = Actionability::NeedsAttention;
         f.confidence = Confidence::High;
@@ -615,21 +626,24 @@ fn check_column_type_or_set_not_null(
         f.fix = Some(Fix { summary: t!("view.sql_lint.table_rewrite.fix"), sql: None, cost: None });
         push_table_metrics(&mut f, rows, bytes);
         f.verify = vec![t!("view.sql_lint.verify.lock_timeout")];
-        findings.push(f);
+        outcome.findings.push(f);
     } else if has_set_not_null
         && scope.ctx.profile.supports_vacuum_and_not_valid_constraints()
         && !table_validated
-        && !findings[scope.before_count..]
+        && !outcome.findings[scope.before_count..]
             .iter()
             .any(|f| f.facts.cause == Some(FindingCause::ConstraintValidation) && f.subject.name == qual)
     {
-        let mut f = lint_finding(
+        let Some(mut f) = lint_finding(
             scope.ctx.check_id,
             "set-not-null",
-            &qual,
+            LintSubject::Single(&qual),
             Category::Maintenance,
             subject(SubjectKind::Table, &qual),
-        );
+            &mut outcome.limitations,
+        ) else {
+            return;
+        };
         f.facts.cause = Some(FindingCause::ConstraintValidation);
         f.actionability = Actionability::NeedsAttention;
         f.confidence = Confidence::High;
@@ -642,7 +656,7 @@ fn check_column_type_or_set_not_null(
         f.fix = Some(Fix { summary: t!("view.sql_lint.set_not_null.fix"), sql: None, cost: None });
         push_table_metrics(&mut f, rows, bytes);
         f.verify = vec![t!("view.sql_lint.set_not_null.verify")];
-        findings.push(f);
+        outcome.findings.push(f);
     }
 }
 
@@ -669,7 +683,7 @@ fn check_foreign_key_addition(
     child_cols: &[String],
     raw_parent: &str,
     parent_cols: &[String],
-    findings: &mut Vec<Finding>,
+    outcome: &mut SqlLintOutcome,
 ) {
     let catalog = scope.catalog;
     let stmt = scope.stmt;
@@ -693,62 +707,65 @@ fn check_foreign_key_addition(
     let cols_label = child_cols.join(", ");
     if !covered_in_snapshot
         && !covered_in_script
-        && !findings[before_count..].iter().any(|f| {
+        && !outcome.findings[before_count..].iter().any(|f| {
             f.facts.cause == Some(FindingCause::ForeignKeyIndex)
                 && f.subject.name == child_qual
                 && f.facts.index_keys == child_cols
         })
     {
-        let mut f = lint_finding(
+        let subject_cols = if child_cols.iter().any(|c| c.trim().is_empty()) { "" } else { cols_label.as_str() };
+        if let Some(mut f) = lint_finding(
             ctx.check_id,
             "unindexed-fk",
-            format_args!("{child_qual}.{cols_label}"),
+            LintSubject::Qualified(&child_qual, subject_cols),
             Category::Indexes,
             subject(SubjectKind::Table, &child_qual),
-        );
-        f.facts.cause = Some(FindingCause::ForeignKeyIndex);
-        f.facts.index_keys = child_cols.to_vec();
-        f.actionability = Actionability::NeedsAttention;
-        f.confidence = Confidence::High;
-        f.severity = if is_large_table(child_table) { Severity::High } else { Severity::Medium };
-        f.impact.score = base_score(f.severity);
-        f.impact.set_label(t!("view.sql_lint.unindexed_fk.impact"));
-        f.title = t!("view.sql_lint.unindexed_fk.title", table = child_table.name, columns = &cols_label);
-        f.summary = t!(
-            "view.sql_lint.unindexed_fk.summary",
-            sql = compact_sql(stmt),
-            table = &child_qual,
-            columns = &cols_label,
-            parent = raw_parent,
-            name = child_table.name
-        );
-        let spec = scope.ctx.profile;
-        let concurrent_in_tx = ctx.in_transaction && spec.online_index_ddl() == OnlineIndexDdlKind::Concurrently;
-        f.fix = Some(Fix {
-            summary: t!("view.sql_lint.unindexed_fk.fix", table = &child_qual, columns = &cols_label),
-            sql: scope.edit.filter(|_| !concurrent_in_tx).and_then(|edit| {
-                let Shape::AddForeignKey { table: name, keys } = &edit.shape else { return None };
-                if !established_table(scope.ctx.profile.grammar(), catalog, *name, child_table)
-                    || !keys.iter().copied().map(unquote_ident).eq(child_cols.iter().map(String::as_str))
-                    || keys.iter().any(|key| spec.is_reserved_identifier(key))
-                {
-                    return None;
-                }
-                create_statement_index_sql_in(
-                    catalog.server,
-                    child_table.schema,
-                    child_table.name,
-                    child_table.kind,
-                    name.text,
-                    child_cols,
-                    keys,
-                    scope.ctx.profile,
-                )
-            }),
-            cost: None,
-        });
-        f.verify = vec![t!("view.sql_lint.unindexed_fk.verify")];
-        findings.push(f);
+            &mut outcome.limitations,
+        ) {
+            f.facts.cause = Some(FindingCause::ForeignKeyIndex);
+            f.facts.index_keys = child_cols.to_vec();
+            f.actionability = Actionability::NeedsAttention;
+            f.confidence = Confidence::High;
+            f.severity = if is_large_table(child_table) { Severity::High } else { Severity::Medium };
+            f.impact.score = base_score(f.severity);
+            f.impact.set_label(t!("view.sql_lint.unindexed_fk.impact"));
+            f.title = t!("view.sql_lint.unindexed_fk.title", table = child_table.name, columns = &cols_label);
+            f.summary = t!(
+                "view.sql_lint.unindexed_fk.summary",
+                sql = compact_sql(stmt),
+                table = &child_qual,
+                columns = &cols_label,
+                parent = raw_parent,
+                name = child_table.name
+            );
+            let spec = scope.ctx.profile;
+            let concurrent_in_tx = ctx.in_transaction && spec.online_index_ddl() == OnlineIndexDdlKind::Concurrently;
+            f.fix = Some(Fix {
+                summary: t!("view.sql_lint.unindexed_fk.fix", table = &child_qual, columns = &cols_label),
+                sql: scope.edit.filter(|_| !concurrent_in_tx).and_then(|edit| {
+                    let Shape::AddForeignKey { table: name, keys } = &edit.shape else { return None };
+                    if !established_table(scope.ctx.profile.grammar(), catalog, *name, child_table)
+                        || !keys.iter().copied().map(unquote_ident).eq(child_cols.iter().map(String::as_str))
+                        || keys.iter().any(|key| spec.is_reserved_identifier(key))
+                    {
+                        return None;
+                    }
+                    create_statement_index_sql_in(
+                        catalog.server,
+                        child_table.schema,
+                        child_table.name,
+                        child_table.kind,
+                        name.text,
+                        child_cols,
+                        keys,
+                        scope.ctx.profile,
+                    )
+                }),
+                cost: None,
+            });
+            f.verify = vec![t!("view.sql_lint.unindexed_fk.verify")];
+            outcome.findings.push(f);
+        }
     }
 
     if let Some(parent_table) = find_table(catalog, raw_parent) {
@@ -766,13 +783,16 @@ fn check_foreign_key_addition(
             if let (Some(c), Some(p)) = (c_info, p_info)
                 && normalized_base_type(&c.data_type) != normalized_base_type(&p.data_type)
             {
-                let mut f = lint_finding(
+                let Some(mut f) = lint_finding(
                     ctx.check_id,
                     "fk-type-mismatch",
-                    format_args!("{child_qual}.{}", c.name),
+                    LintSubject::Qualified(&child_qual, &c.name),
                     Category::Indexes,
                     subject(SubjectKind::Table, &child_qual),
-                );
+                    &mut outcome.limitations,
+                ) else {
+                    continue;
+                };
                 f.actionability = Actionability::NeedsAttention;
                 f.confidence = Confidence::High;
                 f.severity = Severity::Medium;
@@ -810,7 +830,7 @@ fn check_foreign_key_addition(
                     cost: None,
                 });
                 f.verify = vec![t!("view.sql_lint.fk_type_mismatch.verify")];
-                findings.push(f);
+                outcome.findings.push(f);
             }
         }
     }
