@@ -40,27 +40,4 @@ pub(crate) fn open(
 }
 
 #[cfg(test)]
-use culprit_core::telemetry::*;
-#[cfg(test)]
-type BackupHistorySource = culprit_core::read_adapter::FrozenSource<
-    culprit_core::read_adapter::BoundFrozenReader<BackupHistoryFrame, SourceReadMetrics>,
->;
-#[cfg(test)]
-fn with_io<R: crate::read::NativeRead + 'static>(
-    io: R,
-    request: &CollectionRequest,
-    host: String,
-    port: u16,
-) -> Result<BackupHistorySource> {
-    let mut request = request.clone();
-    request.budget = bounded_budget(&request.budget);
-    let native = Box::new(BackupHistoryReader::new(io, host, port, request.budget.max_snapshot_rows));
-    culprit_core::facts::mssql::bind_backup_history_capture(
-        native,
-        &request,
-        culprit_core::facts::mssql::bind_reader_work,
-    )
-}
-
-#[cfg(test)]
 mod tests;

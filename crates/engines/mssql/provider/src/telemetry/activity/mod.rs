@@ -5,9 +5,7 @@ use crate::{
     conn::Pool,
 };
 #[cfg(test)]
-use culprit_core::read_adapter::{BoundFrozenReader, FrozenSource};
-#[cfg(test)]
-use culprit_core::telemetry::*;
+use culprit_core::telemetry::{ActivityObservation, CollectionDescription};
 use culprit_model::{ErrorCode, Result};
 use culprit_mssql_knowledge::activity::MssqlActivityPoint;
 use culprit_protocol::CollectionBudget;
@@ -27,9 +25,6 @@ pub fn bounded_budget(budget: &CollectionBudget) -> CollectionBudget {
     bounded.total_timeout_ms = bounded.total_timeout_ms.min(15_000);
     bounded
 }
-
-#[cfg(test)]
-type ActivitySource = FrozenSource<BoundFrozenReader<ActivityFrame<MssqlActivityPoint>, SourceReadMetrics>>;
 
 pub type ActivityCensusCapture =
     Box<dyn culprit_read::NativeFrozenCapture<Frame = ActivityFrame<MssqlActivityPoint>, Work = SourceReadMetrics>>;
@@ -54,17 +49,6 @@ pub(crate) fn open(
     }
     .with_census_scope(scope);
     Ok(Box::new(CensusReader::new(reader, approval)))
-}
-#[cfg(test)]
-fn bind<R: crate::read::NativeRead + 'static>(
-    reader: CensusReader<R>,
-    request: &CollectionRequest,
-) -> Result<ActivitySource> {
-    culprit_core::facts::mssql::bind_census_capture(
-        Box::new(reader),
-        request,
-        culprit_core::facts::mssql::bind_reader_work,
-    )
 }
 
 #[cfg(test)]

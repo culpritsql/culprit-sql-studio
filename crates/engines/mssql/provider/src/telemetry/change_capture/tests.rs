@@ -1,39 +1,19 @@
 use super::*;
-use culprit_core::{
-    read_adapter::{BoundFrozenReader, FrozenSource},
-    telemetry::*,
-};
-use culprit_mssql_knowledge::dataset::MssqlDataset;
-type Source = FrozenSource<BoundFrozenReader<ChangeCaptureFrame, crate::SourceReadMetrics>>;
-fn bound_source(io: Reader, request: &CollectionRequest, host: String, port: u16) -> Result<Source> {
-    let family = match request.collection() {
-        TelemetryCollection::Snapshot(SnapshotDataset::Mssql(MssqlDataset::Cdc)) => MssqlChangeCaptureFamily::Cdc,
-        TelemetryCollection::Snapshot(SnapshotDataset::Mssql(MssqlDataset::ChangeFeed)) => {
-            MssqlChangeCaptureFamily::ChangeFeed
-        }
-        _ => return Err(invalid_data()),
-    };
-    let mut request = request.clone();
-    request.budget = bounded_budget(&request.budget);
-    let native =
-        ChangeCaptureReader { io, host, port, limit: request.budget.max_snapshot_rows as usize, context: None, family };
-    culprit_core::facts::mssql::bind_change_capture(
-        Box::new(native),
-        &request,
-        family,
-        culprit_core::facts::mssql::bind_reader_work,
-    )
-}
 use crate::{
-    read::{Parameter, ReadError, ReadResult},
+    read::{Parameter, ReadError, ReadResult, ReadSession},
     resources::test_support::{FakeRead, replace},
     value::{Rec, Val},
 };
-use culprit_core::{Error, SourceState};
+use culprit_model::{Error, ErrorCode, ResetMarker, SourceState};
+use culprit_mssql_knowledge::operations::cdc::{MAX_MSSQL_CDC_ERROR_ROWS, MssqlCdcData, MssqlCdcPermission};
+use culprit_mssql_knowledge::operations::change_capture::{ChangeCaptureRecord, MssqlChangeCaptureFamily};
+use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown};
+use culprit_read::NativeFrozenCapture;
 use std::sync::{
     Mutex,
     atomic::{AtomicU32, Ordering},
 };
+
 #[derive(Default)]
 struct Trace {
     closed: AtomicU32,
@@ -71,13 +51,7 @@ impl NativeRead for Reader {
         self.native.close().await
     }
 }
-fn request() -> CollectionRequest {
-    CollectionRequest {
-        subject: CollectionSubject::Database,
-        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::Cdc)),
-        budget: CollectionBudget::default(),
-    }
-}
+
 fn authority(at: &str) -> Rec {
     replace(
         &crate::activity::database_context::tests::row(3),
@@ -107,63 +81,51 @@ fn replies() -> Vec<ReadResult<Vec<Rec>>> {
         Ok(vec![authority("2020-01-01T06:00:02Z")]),
     ]
 }
-fn source_with_replies(
+
+fn reader_with_replies(
     rows: Vec<ReadResult<Vec<Rec>>>,
-    request: &CollectionRequest,
+    family: MssqlChangeCaptureFamily,
+    budget: &CollectionBudget,
     generation: Option<u64>,
-) -> (Source, Arc<Trace>) {
+) -> (ChangeCaptureReader<Reader>, Arc<Trace>) {
+    let bounded = bounded_budget(budget);
     let trace = Arc::new(Trace::default());
-    let native = FakeRead::new(rows).with_query_limit(request.budget.max_queries);
+    let native = FakeRead::new(rows).with_query_limit(bounded.max_queries);
+    let io = Reader { native, trace: trace.clone(), generation };
     (
-        bound_source(Reader { native, trace: trace.clone(), generation }, request, "fixture.invalid".into(), 1433)
-            .unwrap(),
+        ChangeCaptureReader {
+            io,
+            host: "fixture.invalid".into(),
+            port: 1433,
+            limit: bounded.max_snapshot_rows as usize,
+            context: None,
+            family,
+        },
         trace,
     )
 }
-async fn drain(source: &mut Source) -> Vec<TelemetryRecord> {
-    let mut rows = Vec::new();
-    let mut cursor = None;
-    loop {
-        let CollectionRead::Page { records, next_cursor } =
-            source.read_page(TelemetryStream::OperationalSamples, cursor.as_deref()).await.unwrap()
-        else {
-            panic!()
-        };
-        rows.extend(records);
-        cursor = next_cursor;
-        if cursor.is_none() {
-            return rows;
-        }
-    }
-}
+
 #[tokio::test]
 async fn original_owner_keeps_exact_twelve_dispatches_unknown_reset_and_three_independent_sources() {
-    let (mut source, trace) = source_with_replies(replies(), &request(), Some(1));
-    let description = source.describe().await.unwrap();
-    let rows = drain(&mut source).await;
-    assert_eq!(rows.len(), 3);
-    assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
-    assert_eq!(source.query_count(), 12);
-    assert_eq!(source.close().await, SourceShutdown::Quiescent);
+    let (mut reader, trace) =
+        reader_with_replies(replies(), MssqlChangeCaptureFamily::Cdc, &CollectionBudget::default(), Some(1));
+    let frame = reader.observe().await.unwrap();
+    assert_eq!(frame.records.len(), 3);
+    assert!(reader.verify().await.unwrap());
+    assert_eq!(reader.query_count(), 12);
+    assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     assert_eq!(trace.closed.load(Ordering::SeqCst), 1);
-    assert_eq!(description.continuity, SourceContinuity::Unverified);
-    assert_eq!(description.target.database().unwrap().incarnation, None);
-    for row in rows {
-        let TelemetryRecord::Operational(row) = row else { unreachable!() };
-        let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-            culprit_core::facts::MssqlFact::MssqlCdc(point),
-        )) = row.body
-        else {
-            unreachable!()
-        };
-        assert!(culprit_core::telemetry::cdc_point_fits_source(&point, &description));
-        assert_eq!(point.reset, culprit_core::ResetMarker::Unknown);
+    assert_eq!(frame.context.target.database().unwrap().incarnation, None);
+    for row in &frame.records {
+        let ChangeCaptureRecord::Cdc(point) = row else { unreachable!() };
+        assert_eq!(point.reset, ResetMarker::Unknown);
     }
     let calls = trace.calls.lock().unwrap();
     let status = calls.iter().find(|(sql, _)| sql.contains("AS scan_layout")).unwrap();
     assert_eq!(status.1, ["VIEW DATABASE PERFORMANCE STATE"]);
     assert!(calls.iter().all(|(sql, _)| !sql.contains("error_message")));
 }
+
 #[tokio::test]
 async fn disabled_null_permission_and_readonly_do_not_query_or_invent_empty_native_populations() {
     for change in ["disabled", "null", "denied", "readonly"] {
@@ -182,29 +144,29 @@ async fn disabled_null_permission_and_readonly_do_not_query_or_invent_empty_nati
             rows[3] = Ok(vec![replace(&crate::cdc::tests::status_row(), &[(key, value)])]);
         }
         rows.drain(4..8);
-        let (mut source, _) = source_with_replies(rows, &request(), Some(1));
-        let description = source.describe().await.unwrap();
-        assert_eq!(drain(&mut source).await.len(), 1);
-        assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
-        assert_eq!(source.query_count(), 8);
-        assert_eq!(source.close().await, SourceShutdown::Quiescent);
+        let (mut reader, _) =
+            reader_with_replies(rows, MssqlChangeCaptureFamily::Cdc, &CollectionBudget::default(), Some(1));
+        let frame = reader.observe().await.unwrap();
+        assert_eq!(frame.records.len(), 1);
+        assert!(reader.verify().await.unwrap());
+        assert_eq!(reader.query_count(), 8);
+        assert_eq!(reader.close().await, SourceShutdown::Quiescent);
         let expected = if change == "disabled" { SourceState::NotApplicable } else { SourceState::Unavailable };
-        assert!(
-            description.observation.snapshot().unwrap().sources.iter().skip(1).all(|source| source.state == expected),
-            "{change}"
-        );
+        assert!(frame.sources.iter().skip(1).all(|source| source.state == expected), "{change}");
     }
 }
+
 #[tokio::test]
 async fn one_denied_dmv_preserves_original_other_facts_but_fences_prevent_followup_sql() {
     let mut rows = replies();
     rows[5] = Err(ReadError::Source(Error::new(ErrorCode::PermissionDenied, "native denial")));
-    let (mut source, _) = source_with_replies(rows, &request(), Some(1));
-    let description = source.describe().await.unwrap();
-    assert_eq!(drain(&mut source).await.len(), 2);
-    assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
-    assert_eq!(description.observation.snapshot().unwrap().sources[1].error_code, Some(ErrorCode::PermissionDenied));
-    assert_eq!(source.close().await, SourceShutdown::Quiescent);
+    let (mut reader, _) =
+        reader_with_replies(rows, MssqlChangeCaptureFamily::Cdc, &CollectionBudget::default(), Some(1));
+    let frame = reader.observe().await.unwrap();
+    assert_eq!(frame.records.len(), 2);
+    assert!(reader.verify().await.unwrap());
+    assert_eq!(frame.sources[1].error_code, Some(ErrorCode::PermissionDenied));
+    assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     for stop in [
         CollectionStop::TimedOut,
         CollectionStop::Cancelled,
@@ -214,56 +176,57 @@ async fn one_denied_dmv_preserves_original_other_facts_but_fences_prevent_follow
     ] {
         let mut rows = replies();
         rows[5] = Err(ReadError::Stopped(stop));
-        let (mut source, trace) = source_with_replies(rows, &request(), Some(1));
-        assert_eq!(CollectionStop::from_error(&source.describe().await.unwrap_err()), stop);
-        assert_eq!(source.query_count(), 6);
-        let _ = source.close().await;
+        let (mut reader, trace) =
+            reader_with_replies(rows, MssqlChangeCaptureFamily::Cdc, &CollectionBudget::default(), Some(1));
+        assert_eq!(CollectionStop::from_error(&reader.observe().await.err().unwrap()), stop);
+        assert_eq!(reader.query_count(), 6);
+        let _ = reader.close().await;
         assert_eq!(trace.calls.lock().unwrap().len(), 6);
         assert_eq!(trace.closed.load(Ordering::SeqCst), 1);
     }
 }
+
 #[tokio::test]
 async fn error_lookahead_keeps_duplicate_original_positions_and_explicit_partial_coverage() {
     let mut rows = replies();
     rows[7] = Ok(vec![crate::cdc::tests::error_row(); MAX_MSSQL_CDC_ERROR_ROWS + 1]);
-    let (mut source, _) = source_with_replies(rows, &request(), Some(1));
-    let description = source.describe().await.unwrap();
-    let rows = drain(&mut source).await;
-    let coverage = &description.observation.snapshot().unwrap().sources[2];
+    let (mut reader, _) =
+        reader_with_replies(rows, MssqlChangeCaptureFamily::Cdc, &CollectionBudget::default(), Some(1));
+    let frame = reader.observe().await.unwrap();
+    let coverage = &frame.sources[2];
     assert_eq!(coverage.records, 64);
     assert_eq!(coverage.state, SourceState::Partial);
     assert!(!coverage.complete_scope);
     assert_eq!(coverage.stopped, Some(CollectionStop::RowLimit));
-    let errors = rows
+    let errors = frame
+        .records
         .iter()
         .filter_map(|row| match row {
-            TelemetryRecord::Operational(row) => match &row.body {
-                culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                    culprit_core::facts::MssqlFact::MssqlCdc(point),
-                )) if matches!(point.data, MssqlCdcData::Error(_)) => Some(point.position),
-                _ => None,
-            },
+            ChangeCaptureRecord::Cdc(point) if matches!(point.data, MssqlCdcData::Error(_)) => Some(point.position),
             _ => None,
         })
         .collect::<Vec<_>>();
     assert_eq!(errors, (1..=64).collect::<Vec<_>>());
-    assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
-    assert_eq!(source.close().await, SourceShutdown::Quiescent);
+    assert!(reader.verify().await.unwrap());
+    assert_eq!(reader.close().await, SourceShutdown::Quiescent);
 }
+
 #[tokio::test]
 async fn missing_layout_keeps_the_other_native_dmv_and_never_executes_a_fallback() {
     let mut rows = replies();
     rows[3] = Ok(vec![replace(&crate::cdc::tests::status_row(), &[("scan_layout", Val::Int(0))])]);
     rows.drain(4..6);
-    let (mut source, trace) = source_with_replies(rows, &request(), Some(1));
-    let description = source.describe().await.unwrap();
-    assert_eq!(drain(&mut source).await.len(), 2);
-    assert_eq!(description.observation.snapshot().unwrap().sources[1].state, SourceState::Unavailable);
-    assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
-    assert_eq!(source.query_count(), 10);
-    assert_eq!(source.close().await, SourceShutdown::Quiescent);
+    let (mut reader, trace) =
+        reader_with_replies(rows, MssqlChangeCaptureFamily::Cdc, &CollectionBudget::default(), Some(1));
+    let frame = reader.observe().await.unwrap();
+    assert_eq!(frame.records.len(), 2);
+    assert_eq!(frame.sources[1].state, SourceState::Unavailable);
+    assert!(reader.verify().await.unwrap());
+    assert_eq!(reader.query_count(), 10);
+    assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     assert!(!trace.calls.lock().unwrap().iter().any(|(sql, _)| sql.contains("FROM sys.dm_cdc_log_scan_sessions")));
 }
+
 #[tokio::test]
 async fn final_role_member_database_or_clock_changes_withhold_completion() {
     for change in ["role", "member", "database", "clock"] {
@@ -277,36 +240,39 @@ async fn final_role_member_database_or_clock_changes_withhold_completion() {
             _ => ("observed_at", Val::Text("2019-01-01T06:00:00Z".into())),
         };
         rows[index] = Ok(vec![replace(&original, &[(key, value)])]);
-        let (mut source, _) = source_with_replies(rows, &request(), Some(1));
-        source.describe().await.unwrap();
-        drain(&mut source).await;
-        assert!(!matches!(source.finish().await, Ok(SourceCompletion::Verified)), "{change}");
-        assert_eq!(source.close().await, SourceShutdown::Quiescent);
+        let (mut reader, _) =
+            reader_with_replies(rows, MssqlChangeCaptureFamily::Cdc, &CollectionBudget::default(), Some(1));
+        reader.observe().await.unwrap();
+        assert!(!matches!(reader.verify().await, Ok(true)), "{change}");
+        assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     }
 }
+
 #[tokio::test]
 async fn unknown_original_connection_and_foreign_native_dbid_refuse_without_followup() {
     for generation in [None, Some(0)] {
-        let (mut source, _) = source_with_replies(replies(), &request(), generation);
-        assert!(source.describe().await.is_err());
-        assert_eq!(source.query_count(), 3);
-        assert_eq!(source.close().await, SourceShutdown::Quiescent);
+        let (mut reader, _) =
+            reader_with_replies(replies(), MssqlChangeCaptureFamily::Cdc, &CollectionBudget::default(), generation);
+        assert!(reader.observe().await.is_err());
+        assert_eq!(reader.query_count(), 3);
+        assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     }
     let mut rows = replies();
     rows[5] = Ok(vec![replace(&crate::cdc::tests::scan_row(), &[("database_id", Val::Int(1))])]);
-    let (mut source, _) = source_with_replies(rows, &request(), Some(1));
-    assert_eq!(CollectionStop::from_error(&source.describe().await.unwrap_err()), CollectionStop::SourceChanged);
-    assert_eq!(source.query_count(), 6);
-    assert_eq!(source.close().await, SourceShutdown::Quiescent);
+    let (mut reader, _) =
+        reader_with_replies(rows, MssqlChangeCaptureFamily::Cdc, &CollectionBudget::default(), Some(1));
+    assert_eq!(CollectionStop::from_error(&reader.observe().await.err().unwrap()), CollectionStop::SourceChanged);
+    assert_eq!(reader.query_count(), 6);
+    assert_eq!(reader.close().await, SourceShutdown::Quiescent);
 }
+
 #[tokio::test]
 async fn stricter_caller_query_limit_does_not_turn_into_complete_empty_results() {
-    let mut limit = request();
-    limit.budget.max_queries = 5;
-    let (mut source, _) = source_with_replies(replies(), &limit, Some(1));
-    assert_eq!(CollectionStop::from_error(&source.describe().await.unwrap_err()), CollectionStop::QueryLimit);
-    assert_eq!(source.query_count(), 5);
-    assert_eq!(source.close().await, SourceShutdown::Quiescent);
+    let limit = CollectionBudget { max_queries: 5, ..Default::default() };
+    let (mut reader, _) = reader_with_replies(replies(), MssqlChangeCaptureFamily::Cdc, &limit, Some(1));
+    assert_eq!(CollectionStop::from_error(&reader.observe().await.err().unwrap()), CollectionStop::QueryLimit);
+    assert_eq!(reader.query_count(), 5);
+    assert_eq!(reader.close().await, SourceShutdown::Quiescent);
 }
 
 #[tokio::test]
@@ -320,44 +286,49 @@ async fn native_2019_status_requires_database_state_without_the_2022_permission_
         let original = rows[index].as_ref().unwrap()[0].clone();
         rows[index] = Ok(vec![replace(&original, &[("major", Val::Int(15))])]);
     }
-    let (mut source, trace) = source_with_replies(rows, &request(), Some(1));
-    source.describe().await.unwrap();
-    let rows = drain(&mut source).await;
-    assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
-    assert_eq!(source.close().await, SourceShutdown::Quiescent);
+    let (mut reader, trace) =
+        reader_with_replies(rows, MssqlChangeCaptureFamily::Cdc, &CollectionBudget::default(), Some(1));
+    let frame = reader.observe().await.unwrap();
+    assert!(reader.verify().await.unwrap());
+    assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     let calls = trace.calls.lock().unwrap();
     let status = calls.iter().find(|(sql, _)| sql.contains("AS scan_layout")).unwrap();
     assert_eq!(status.1, ["VIEW DATABASE STATE"]);
-    assert!(rows.iter().any(|row|matches!(row,TelemetryRecord::Operational(row) if matches!(&row.body,culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::MssqlCdc(point))) if matches!(&point.data,MssqlCdcData::Status(status) if status.native_major==15 && status.permission==MssqlCdcPermission::ViewDatabaseState)))));
+    assert!(frame.records.iter().any(|row| matches!(
+        row,
+        ChangeCaptureRecord::Cdc(point)
+            if matches!(&point.data, MssqlCdcData::Status(status) if status.native_major == 15 && status.permission == MssqlCdcPermission::ViewDatabaseState)
+    )));
 }
 
 #[tokio::test]
 async fn one_row_budget_preserves_original_status_and_records_each_unread_population_without_dispatch() {
     let mut rows = replies();
     rows.drain(4..8);
-    let mut request = request();
-    request.budget.max_snapshot_rows = 1;
-    let (mut source, trace) = source_with_replies(rows, &request, Some(1));
-    let description = source.describe().await.unwrap();
-    assert_eq!(source.query_count(), 5);
-    let records = drain(&mut source).await;
-    assert_eq!(records.len(), 1);
-    assert!(
-        matches!(&records[0],TelemetryRecord::Operational(row) if matches!(&row.body,culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::MssqlCdc(point))) if matches!(&point.data,MssqlCdcData::Status(status) if status.enabled==Some(true))))
-    );
-    let header = description.observation.snapshot().unwrap();
-    assert_eq!(header.records, 1);
-    assert_eq!(header.sources[0].state, SourceState::Collected);
-    for coverage in header.sources.iter().skip(1) {
+    let budget = CollectionBudget { max_snapshot_rows: 1, ..Default::default() };
+    let (mut reader, trace) = reader_with_replies(rows, MssqlChangeCaptureFamily::Cdc, &budget, Some(1));
+    let frame = reader.observe().await.unwrap();
+    assert_eq!(reader.query_count(), 5);
+    assert_eq!(frame.records.len(), 1);
+    assert!(matches!(
+        &frame.records[0],
+        ChangeCaptureRecord::Cdc(point) if matches!(&point.data, MssqlCdcData::Status(status) if status.enabled == Some(true))
+    ));
+    assert_eq!(frame.sources[0].state, SourceState::Collected);
+    for coverage in frame.sources.iter().skip(1) {
         assert_eq!(coverage.state, SourceState::Unavailable);
         assert_eq!(coverage.records, 0);
         assert_eq!(coverage.stopped, Some(CollectionStop::RowLimit));
     }
-    assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
-    assert_eq!(source.query_count(), 8);
-    assert_eq!(source.close().await, SourceShutdown::Quiescent);
+    assert!(reader.verify().await.unwrap());
+    assert_eq!(reader.query_count(), 8);
+    assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     let calls = trace.calls.lock().unwrap();
-    assert!(!calls.iter().any(|(sql,_)|sql.contains("FROM sys.dm_cdc_log_scan_sessions")||sql.contains("FROM sys.dm_cdc_errors")));
+    assert!(
+        !calls
+            .iter()
+            .any(|(sql, _)| sql.contains("FROM sys.dm_cdc_log_scan_sessions") || sql.contains("FROM sys.dm_cdc_errors"))
+    );
     assert_eq!(trace.closed.load(Ordering::SeqCst), 1);
 }
 

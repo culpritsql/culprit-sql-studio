@@ -1,7 +1,13 @@
 //! Composed telemetry-source and analysis tests driven through the installed SQL Server binding.
+mod activity;
+mod backup_history;
+mod blocking;
+mod change_capture;
 mod cleanup;
 mod events;
 mod page_waits;
+mod query_history;
+mod query_plan;
 mod request_memory;
 mod resources;
 mod state;
@@ -27,6 +33,10 @@ fn source(
 ) -> (Box<dyn TelemetrySource>, Arc<ReadTrace>) {
     let (driver, trace) = scripted::provider("fixture.invalid", 1433, generation, data).unwrap();
     (MssqlBinding(driver).telemetry_source(request).unwrap(), trace)
+}
+
+fn trace_sql(trace: &ReadTrace) -> Vec<String> {
+    trace.calls().into_iter().map(|call| call.sql).collect()
 }
 
 fn stream_source(script: StreamScript, request: &CollectionRequest) -> (Box<dyn TelemetrySource>, Arc<ReadTrace>) {
