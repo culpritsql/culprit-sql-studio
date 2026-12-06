@@ -57,6 +57,23 @@ fn local_file_replies(ed: i64, writable: bool) -> Replies {
     ]
 }
 
+fn full_local_replies(ed: i64, writable: bool) -> Replies {
+    let mut full = local_file_replies(ed, writable);
+    full[6] = Ok(vec![replace(&space_row(), &[("database_name", Val::Text("shop".into()))])]);
+    let io_data = replace(&storage_io_row(), &[("database_id", Val::Int(7)), ("engine_edition", Val::Int(ed))]);
+    let io_log = replace(&io_data, &[("file_id", Val::Int(2)), ("native_type", Val::Text("1".into()))]);
+    full[10] = Ok(vec![io_data, io_log]);
+    full[12] = Ok(vec![NativeRow::of(&[
+        ("native_rows", Val::Int(1)),
+        ("known_rows", Val::Int(1)),
+        ("reserved_space_kb", Val::Int(9_007_199_254_740_993)),
+    ])]);
+    full[14] = Ok(vec![pvs_layout(ed, if ed == 8 { 12 } else { 16 }, 1, 1)]);
+    full.insert(15, Ok(vec![NativeRow::of(&[("adr", Val::Int(1))])]));
+    full.insert(16, Ok(vec![pvs_row()]));
+    full
+}
+
 fn operational_rows(rows: &[TelemetryRecord]) -> Vec<Observation> {
     rows.iter()
         .map(|row| {
@@ -68,7 +85,7 @@ fn operational_rows(rows: &[TelemetryRecord]) -> Vec<Observation> {
 
 #[tokio::test]
 async fn local_operational_files_and_families_compose_storage_report_and_byte_limits() {
-    for (ed, writable) in [(2, true), (3, true), (8, true), (8, false)] {
+    for (ed, writable) in [(2, true), (3, true), (4, true), (8, true), (3, false), (8, false)] {
         let (mut source, _) = source(local_file_replies(ed, writable), &operational_request(), Some(1));
         let description = source.describe().await.unwrap();
         let context = description.snapshot_read_context().unwrap();
@@ -138,40 +155,113 @@ async fn local_operational_files_and_families_compose_storage_report_and_byte_li
     assert!(source.finish().await.is_err());
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
 
-    let mut full = local_file_replies(3, true);
-    full[6] = Ok(vec![replace(&space_row(), &[("database_name", Val::Text("shop".into()))])]);
-    let io_data = replace(&storage_io_row(), &[("database_id", Val::Int(7)), ("engine_edition", Val::Int(3))]);
-    let io_log = replace(&io_data, &[("file_id", Val::Int(2)), ("native_type", Val::Text("1".into()))]);
-    full[10] = Ok(vec![io_data, io_log]);
-    full[12] = Ok(vec![NativeRow::of(&[
-        ("native_rows", Val::Int(1)),
-        ("known_rows", Val::Int(1)),
-        ("reserved_space_kb", Val::Int(9_007_199_254_740_993)),
-    ])]);
-    full[14] = Ok(vec![pvs_layout(3, 16, 1, 1)]);
-    full.insert(15, Ok(vec![NativeRow::of(&[("adr", Val::Int(1))])]));
-    full.insert(16, Ok(vec![pvs_row()]));
     let mut full_req = operational_request();
     full_req.budget.max_queries = 22;
-    let (mut source, _) = super::super::source(full, &full_req, Some(1));
-    let description = source.describe().await.unwrap();
-    let rows = drain_stream(source.as_mut(), TelemetryStream::OperationalSamples).await;
-    assert_eq!(rows.len(), 8);
-    for row in &rows {
-        export_roundtrip(&description, "local-operational-full", row.clone());
+    for (ed, writable) in [(2, true), (3, true), (4, true), (8, true), (3, false), (8, false)] {
+        let (mut source, _) = super::super::source(full_local_replies(ed, writable), &full_req, Some(1));
+        let description = source.describe().await.unwrap();
+        let rows = drain_stream(source.as_mut(), TelemetryStream::OperationalSamples).await;
+        assert_eq!(rows.len(), 8);
+        for row in &rows {
+            export_roundtrip(&description, &format!("local-operational-{ed}-{writable}"), row.clone());
+        }
+        let obs = operational_rows(&rows);
+        for row in &obs {
+            if let ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::FileIo(file),
+            )) = &row.body
+            {
+                assert_eq!(file.scope, FileScope::Database);
+                assert_eq!(file.reset, ResetMarker::Unknown);
+            }
+        }
+        let report = culprit_core::analysis::storage::explain(
+            &StorageRead::from_source(&description, obs.clone(), true).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(report.source_state, SourceState::Collected);
+        let versions = obs.iter().find(|row| row.source == culprit_core::source_id::VERSION_STORE).unwrap();
+        let ObservationBody::CounterSample(version) = &versions.body else { panic!() };
+        assert_eq!(version.value.integer(), Some(9_007_199_254_740_993));
+        assert_eq!(
+            (version.scope, version.unit, &version.reset),
+            (MeasurementScope::Database, CounterUnit::Kibibytes, &ResetMarker::Unknown)
+        );
+        assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
+        assert_eq!(source.close().await, SourceShutdown::Quiescent);
     }
-    let obs = operational_rows(&rows);
-    let report =
-        culprit_core::analysis::storage::explain(&StorageRead::from_source(&description, obs.clone(), true).unwrap())
-            .unwrap();
-    assert_eq!(report.source_state, SourceState::Collected);
-    let versions = obs.iter().find(|row| row.source == culprit_core::source_id::VERSION_STORE).unwrap();
-    let ObservationBody::CounterSample(version) = &versions.body else { panic!() };
-    assert_eq!(version.value.integer(), Some(9_007_199_254_740_993));
-    assert_eq!(
-        (version.scope, version.unit, &version.reset),
-        (MeasurementScope::Database, CounterUnit::Kibibytes, &ResetMarker::Unknown)
-    );
+
+    // Version store and PVS edge cases: permission, null, disabled, missing-layout, pvs-null, known empty zero.
+    for case in ["permission", "null", "disabled", "missing-layout", "pvs-null"] {
+        let mut data = full_local_replies(3, true);
+        match case {
+            "permission" => {
+                data[12] = Err(ScriptError::Source(Error::new(ErrorCode::PermissionDenied, "version denied")))
+            }
+            "null" => {
+                data[12] = Ok(vec![NativeRow::of(&[
+                    ("native_rows", Val::Int(1)),
+                    ("known_rows", Val::Int(1)),
+                    ("reserved_space_kb", Val::Null),
+                ])])
+            }
+            "disabled" => {
+                data[15] = Ok(vec![NativeRow::of(&[("adr", Val::Int(0))])]);
+                let _ = data.remove(16);
+            }
+            "missing-layout" => {
+                data[14] = Ok(vec![pvs_layout(3, 16, 0, 1)]);
+                data.drain(15..=16);
+            }
+            "pvs-null" => data[16] = Ok(vec![replace(&pvs_row(), &[("persistent_version_store_size_kb", Val::Null)])]),
+            _ => unreachable!(),
+        }
+        let (mut source, _) = super::super::source(data, &full_req, Some(1));
+        let description = source.describe().await.unwrap();
+        let obs = operational_rows(&drain_stream(source.as_mut(), TelemetryStream::OperationalSamples).await);
+        let coverage =
+            |name: &str| description.observation.snapshot().unwrap().sources.iter().find(|s| s.source == name).unwrap();
+        if matches!(case, "permission" | "null") {
+            assert_eq!(coverage(culprit_core::source_id::VERSION_STORE).state, SourceState::Unavailable);
+            assert!(obs.iter().all(|row| row.source != culprit_core::source_id::VERSION_STORE));
+        }
+        if case == "disabled" {
+            assert_eq!(coverage(culprit_core::source_id::PERSISTENT_VERSION_STORE).state, SourceState::NotApplicable);
+        }
+        if case == "missing-layout" {
+            assert_eq!(coverage(culprit_core::source_id::PERSISTENT_VERSION_STORE).state, SourceState::Unavailable);
+            assert_eq!(
+                coverage(culprit_core::source_id::PERSISTENT_VERSION_STORE).stopped,
+                Some(CollectionStop::SourceUnavailable)
+            );
+        }
+        if case == "pvs-null" {
+            let row = obs.iter().find(|row| row.source == culprit_core::source_id::PERSISTENT_VERSION_STORE).unwrap();
+            let ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::MssqlPersistentVersionStore(sample),
+            )) = &row.body
+            else {
+                panic!()
+            };
+            assert_eq!(sample.off_row_kibibytes, None);
+            assert!(culprit_mssql::operations::persistent_versions::off_row_signal(sample).is_none());
+        }
+        assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified, "{case}");
+        assert_eq!(source.close().await, SourceShutdown::Quiescent);
+    }
+
+    let mut empty_zero = full_local_replies(8, false);
+    empty_zero[12] = Ok(vec![NativeRow::of(&[
+        ("native_rows", Val::Int(0)),
+        ("known_rows", Val::Int(0)),
+        ("reserved_space_kb", Val::Null),
+    ])]);
+    let (mut source, _) = super::super::source(empty_zero, &full_req, Some(1));
+    source.describe().await.unwrap();
+    let obs = operational_rows(&drain_stream(source.as_mut(), TelemetryStream::OperationalSamples).await);
+    let sample = obs.iter().find(|row| row.source == culprit_core::source_id::VERSION_STORE).unwrap();
+    let ObservationBody::CounterSample(counter) = &sample.body else { panic!() };
+    assert_eq!(counter.value.integer(), Some(0));
     assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
 }
@@ -232,6 +322,16 @@ async fn shared_instance_operational_exports_all_thirteen_records_and_refuses_cl
     assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
 
+    let (mut changed, _) = super::super::source(
+        replies(replace(&instance_metadata(), &[("process_id", Val::Int(43))])),
+        &request,
+        Some(1),
+    );
+    changed.describe().await.unwrap();
+    drain_stream(changed.as_mut(), TelemetryStream::OperationalSamples).await;
+    assert_eq!(changed.finish().await.unwrap(), SourceCompletion::Changed);
+    assert_eq!(changed.close().await, SourceShutdown::Quiescent);
+
     let (mut unconfirmed, trace) = super::super::source(replies(instance_metadata()), &request, Some(1));
     trace.unconfirmed_shutdown();
     unconfirmed.describe().await.unwrap();
@@ -284,6 +384,11 @@ async fn pool_operational_composes_pool_read_performance_and_resource_views() {
     assert!(resources.groups.is_empty());
 
     let tempdb = observations.iter().find(|row| row.source == culprit_core::source_id::TEMP_CAPACITY).unwrap();
+    let ObservationBody::OperationalSpace(space) = &tempdb.body else { panic!() };
+    assert_eq!(space.population, StoragePopulation::SharedTempdbDataFiles);
+    assert_eq!(space.scope, FileScope::Server);
+    assert_eq!(space.total_bytes.as_deref(), Some("1048576"));
+    assert_eq!(space.used_bytes.as_deref(), Some("327680"));
     let read = StorageRead::from_source(&original, vec![tempdb.clone()], true).unwrap();
     assert!(read.is_valid());
     assert_eq!(read.target, original.target);
