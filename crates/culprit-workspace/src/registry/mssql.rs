@@ -1,4 +1,5 @@
 //! Bind the SQL Server driver's settled results at native provider registration.
+mod cache;
 mod catalog;
 use culprit_core::{
     ChangeEvent, DeadlockReport, EngineAccess, ExplainMode, LiveState, LockWait, Plan, PopulationAcquisition, Provider,
@@ -323,6 +324,7 @@ impl TelemetryProvider for MssqlBinding {
     ) -> Result<Box<dyn culprit_core::telemetry::TelemetrySource>> {
         use culprit_mssql_provider::{MssqlCollectionPlan, MssqlFrozenKind};
         match culprit_mssql_provider::plan_collection(request)? {
+            MssqlCollectionPlan::Cache(read, request) => self.cache_source(read, &request, None),
             MssqlCollectionPlan::Catalog(read, request) => self.catalog_source(read, &request),
             MssqlCollectionPlan::Frozen(MssqlFrozenKind::BackupHistory, request) => {
                 let reader = self.0.open_backup_history(&request.budget)?;
@@ -360,6 +362,9 @@ impl TelemetryProvider for MssqlBinding {
             RecipeSelector::Collection(TelemetryCollection::Snapshot(
                 culprit_core::telemetry::SnapshotDataset::Cleanup,
             )) => self.cleanup_source(request, Some(profile)),
+            RecipeSelector::Collection(TelemetryCollection::Snapshot(
+                culprit_core::telemetry::SnapshotDataset::RetainedPlans,
+            )) => self.cache_source(culprit_mssql_provider::CacheRead::RetainedPlans, request, Some(profile)),
             RecipeSelector::Collection(TelemetryCollection::Activity) => self.census_source(request, Some(profile)),
             RecipeSelector::Focused(FocusedRecipeKind::Blocking) => self.blocking_source(request, Some(profile)),
             RecipeSelector::Focused(FocusedRecipeKind::Mssql(

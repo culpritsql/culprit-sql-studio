@@ -1,10 +1,14 @@
 //! Cache SQL and statement estimates share native identity, statement slicing and bounded payload decoding.
-use crate::{
-    cached_payload, cached_statements,
-    read::{invalid_data, optional_text},
-    value::Rec,
+use crate::{cached_payload, cached_statements, read::optional_text, value::Rec};
+#[cfg(test)]
+use culprit_core::telemetry::*;
+use culprit_model::{Result, plan::DefinitionPayload};
+use culprit_mssql_knowledge::{
+    plan_cache::definitions::*,
+    plan_capture::{DefinitionRead, PlanInputOrigin},
 };
-use culprit_core::{Result, telemetry::*};
+use culprit_protocol::{CollectionBudget, CollectionStop};
+
 const RECORD_METADATA_BYTES: usize =
     16 * 1024 + MAX_MSSQL_RELATIONAL_INPUT_PROOF_BYTES + MAX_MSSQL_CURRENT_TYPE_SCHEMA_BYTES;
 const JSON_BYTES_PER_UTF16_BYTE: usize = 3;
@@ -57,67 +61,59 @@ OPTION(MAXDOP 1)"#
 pub(crate) fn decode(
     row: &Rec,
     limits: &Limits,
-    source: Option<&CollectionDescription>,
+    source: Option<&culprit_core::telemetry::CollectionDescription>,
 ) -> Result<MssqlCachedDefinition> {
     decode_in(row, limits, source, crate::conn::standalone_owner())
 }
 
+#[cfg(any(test, feature = "native-test-support"))]
 pub(crate) fn decode_in(
     row: &Rec,
     limits: &Limits,
-    source: Option<&CollectionDescription>,
+    source: Option<&culprit_core::telemetry::CollectionDescription>,
     engine: culprit_model::ResolvedEngine,
 ) -> Result<MssqlCachedDefinition> {
+    let read = original(row, limits, source.and_then(culprit_core::facts::mssql::cache_input_origin), engine)?;
+    culprit_core::facts::mssql::bind_cached_definition(read, source)
+}
+pub(crate) fn original(
+    row: &Rec,
+    limits: &Limits,
+    origin: Option<PlanInputOrigin<'_>>,
+    engine: culprit_model::ResolvedEngine,
+) -> Result<DefinitionRead<MssqlCachedDefinition>> {
     let context = cached_statements::context_in(row, engine.grammar())?;
     let module_parameters = crate::relational_inputs::parameters(row, &context)?;
     let current_type_schema = crate::relational_inputs::type_schema::decode(row, &context, module_parameters.as_ref())?;
     let (statement, statement_bytes) = cached_payload::read(row, "statement_bytes", "statement_text", limits.sql)?;
     let (plan, plan_bytes) = cached_payload::read(row, "plan_bytes", "query_plan", limits.plan)?;
-    let bindings =
-        source.filter(|source| culprit_core::telemetry::source_supports_relational_inputs(source)).and_then(|source| {
-            plan.text().and_then(|xml| {
-                culprit_mssql_knowledge::plan_capture::original_statement_evidence(
-                    xml,
-                    culprit_mssql_knowledge::plan_capture::CachedInputContext {
-                        statement: &context,
-                        module_parameters: module_parameters.as_ref(),
-                        text: statement.text(),
-                        origin: culprit_mssql_knowledge::plan_capture::PlanInputOrigin::OriginalCapture {
-                            target: &source.target,
-                            partition: &source.partition,
-                        },
-                    },
-                )
-                .and_then(|evidence| evidence.relational_inputs)
-            })
-        });
-    let mut value = MssqlCachedDefinition {
+    let evidence = origin.and_then(|origin| {
+        plan.text().and_then(|xml| {
+            culprit_mssql_knowledge::plan_capture::original_statement_evidence(
+                xml,
+                culprit_mssql_knowledge::plan_capture::CachedInputContext {
+                    statement: &context,
+                    module_parameters: module_parameters.as_ref(),
+                    text: statement.text(),
+                    origin,
+                },
+            )
+        })
+    });
+    let definition = MssqlCachedDefinition {
         context,
         query_plan_hash: optional_text(row, "query_plan_hash")?,
         statement: cached_payload::from_raw(statement, statement_bytes, limits.sql, |raw| {
             DefinitionPayload::sql_with_grammar(raw, engine.grammar())
         })?,
         estimated_plan: cached_payload::from_raw(plan, plan_bytes, limits.plan, |raw| {
-            culprit_core::telemetry::plan_in(raw, engine.plan_policy())
+            culprit_mssql_knowledge::request_work::original::redact_showplan_payload_in(raw, engine.grammar())
         })?,
         module_parameters,
         current_type_schema,
         relational_input_proof: None,
     };
-    if let Some((source, bindings)) = source.zip(bindings)
-        && value.estimated_plan.payload.is_available()
-        && (value.statement.payload.is_available()
-            || bindings.iter().all(|binding| {
-                binding.input.kind != culprit_core::plan_facts::RelationalInputKind::TableValuedParameter
-            }))
-    {
-        value.relational_input_proof =
-            Some(culprit_core::telemetry::bind_cached_relational_inputs(source, &value, bindings)?);
-    }
-    if !value.is_valid() {
-        return Err(invalid_data());
-    }
-    Ok(value)
+    Ok(DefinitionRead { definition, evidence })
 }
 
 #[cfg(test)]

@@ -1,7 +1,17 @@
-use super::streamed::{SnapshotAcquisition, SnapshotRecipe};
+use super::streamed::cache::CacheRecipe;
 use crate::{cached_definitions, read::NativeRead, value::Rec};
-use culprit_core::{Result, Source, telemetry::*};
-use culprit_mssql_knowledge::dataset::MssqlDataset;
+use culprit_model::{
+    Result,
+    plan::{DefinitionPayload, PayloadUnavailable},
+};
+use culprit_mssql_knowledge::{
+    plan_cache::runtime::CachedStatementContext,
+    plan_capture::{
+        PlanInputOrigin,
+        cache::{CacheRead, CacheRow},
+    },
+};
+use culprit_protocol::CollectionBudget;
 pub(super) struct CachedDefinitions;
 pub(super) struct Layout {
     limits: cached_definitions::Limits,
@@ -10,12 +20,9 @@ pub(super) struct Layout {
 }
 
 #[async_trait::async_trait]
-impl SnapshotRecipe for CachedDefinitions {
+impl CacheRecipe for CachedDefinitions {
     type Layout = Layout;
-    const ACQUISITION: SnapshotAcquisition = SnapshotAcquisition::KnownReadableDatabaseCache;
-    const DATASET: SnapshotDataset = SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions);
-    const NAME: &'static str = "cached-definitions-state";
-    const SOURCE: &'static Source = &crate::sources::PLAN_CACHE;
+    const READ: CacheRead = CacheRead::Definitions;
     fn require_platform(&self, context: &crate::local_source::Context) -> Result<()> {
         if !crate::probe::supports_current_type_schema(context.activity.edition, context.activity.major) {
             return Err(culprit_model::Error::new(
@@ -25,7 +32,12 @@ impl SnapshotRecipe for CachedDefinitions {
         }
         Ok(())
     }
-    async fn layout<R: NativeRead>(&self, reader: &mut R, budget: &CollectionBudget) -> Result<Option<Self::Layout>> {
+    async fn layout<R: NativeRead>(
+        &self,
+        reader: &mut R,
+        budget: &CollectionBudget,
+        _selected: Option<&CachedStatementContext>,
+    ) -> Result<Option<Self::Layout>> {
         Ok(Some(Layout {
             limits: cached_definitions::Limits::from_budget(budget)?,
             bindings: Default::default(),
@@ -35,26 +47,19 @@ impl SnapshotRecipe for CachedDefinitions {
     fn query(&self, layout: &Self::Layout) -> String {
         cached_definitions::acquisition_sql(&layout.limits)
     }
-    fn decode(&self, row: &Rec, layout: &Self::Layout, source: &CollectionDescription) -> Result<TelemetryRecord> {
+    fn decode(&self, row: &Rec, layout: &Self::Layout, origin: PlanInputOrigin<'_>) -> Result<CacheRow> {
         let admitted = layout.bindings.contains(&crate::cached_statements::context_in(row, layout.engine.grammar())?);
-        let mut definition =
-            cached_definitions::decode_in(row, &layout.limits, admitted.then_some(source), layout.engine)?;
+        let mut read = cached_definitions::original(row, &layout.limits, admitted.then_some(origin), layout.engine)?;
         if !admitted {
-            definition.estimated_plan.payload =
+            if !read.definition.is_valid() {
+                return Err(crate::read::invalid_data());
+            }
+            read.definition.estimated_plan.payload =
                 DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected };
-            definition.module_parameters = None;
-            definition.current_type_schema = None;
-            definition.relational_input_proof = None;
+            read.definition.module_parameters = None;
+            read.definition.current_type_schema = None;
         }
-        Ok(TelemetryRecord::ObjectDefinition(ObjectDefinitionRecord::new(
-            Self::SOURCE.name.into(),
-            ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::MssqlCachedDefinition(Box::new(definition)),
-            )),
-        )?))
-    }
-    fn complete_record_scope(&self, record: &TelemetryRecord) -> bool {
-        matches!(record,TelemetryRecord::ObjectDefinition(ObjectDefinitionRecord {fact:ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::MssqlCachedDefinition(definition))),..}) if definition.context.identity.has_plan_handle() && !matches!(definition.estimated_plan.payload,DefinitionPayload::Unavailable{reason:PayloadUnavailable::NotCollected}))
+        Ok(CacheRow::Definition(Box::new(read)))
     }
     fn observe_batch(&self, rows: &[Rec], layout: &mut Self::Layout) -> Result<()> {
         layout.bindings.observe(rows)
@@ -71,12 +76,13 @@ mod tests {
         resources::test_support::{FakeRead, replace},
         value::Val,
     };
+    use culprit_core::facts::mssql::{cache_dataset, cache_input_origin};
 
     #[tokio::test]
     async fn records_beyond_the_native_proof_budget_keep_their_statement_and_explicit_incomplete_plan_scope() {
         let recipe = CachedDefinitions;
         let mut reader = FakeRead::new(vec![]);
-        let mut layout = recipe.layout(&mut reader, &CollectionBudget::default()).await.unwrap().unwrap();
+        let mut layout = recipe.layout(&mut reader, &CollectionBudget::default(), None).await.unwrap().unwrap();
         let rows = (0..=crate::relational_inputs::MAX_BINDINGS)
             .map(|index| {
                 replace(
@@ -86,18 +92,19 @@ mod tests {
             })
             .collect::<Vec<_>>();
         recipe.observe_batch(&rows, &mut layout).unwrap();
-        let source = crate::plan_fixture::test_source(SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions));
-        let first = recipe.decode(&rows[0], &layout, &source).unwrap();
-        assert!(recipe.complete_record_scope(&first));
-        let overflow = recipe.decode(rows.last().unwrap(), &layout, &source).unwrap();
-        assert!(!recipe.complete_record_scope(&overflow));
-        let TelemetryRecord::ObjectDefinition(record) = overflow else { panic!("definition") };
-        let ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
-            culprit_core::facts::MssqlFact::MssqlCachedDefinition(definition),
-        )) = record.fact
-        else {
-            panic!("cache definition")
+        let source = crate::plan_fixture::test_source(cache_dataset(CachedDefinitions::READ));
+        let origin = || cache_input_origin(&source).unwrap();
+        let CacheRow::Definition(first) = recipe.decode(&rows[0], &layout, origin()).unwrap() else {
+            panic!("definition")
         };
+        assert!(!matches!(
+            first.definition.estimated_plan.payload,
+            DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected }
+        ));
+        let CacheRow::Definition(overflow) = recipe.decode(rows.last().unwrap(), &layout, origin()).unwrap() else {
+            panic!("definition")
+        };
+        let definition = overflow.definition;
         assert!(definition.statement.payload.is_available());
         assert!(matches!(
             definition.estimated_plan.payload,

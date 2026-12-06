@@ -108,6 +108,7 @@ pub fn parse_cached_statement(xml: &str, context: CachedInputContext<'_>) -> Res
 
 /// Optional classification of already-retained native bodies. No source I/O, counters or plan display tree are
 /// acquired here; unsupported/ambiguous native scope keeps the payload but supplies no positive proof.
+#[derive(Clone)]
 pub struct OriginalStatementEvidence {
     pub relational_inputs: Option<Vec<MssqlRelationalInputBinding>>,
     pub parameter_context: Option<PlanParameterContext>,

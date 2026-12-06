@@ -20,12 +20,14 @@ fn authority(at: &str, writable: bool) -> Rec {
 enum Failure {
     None,
     ForeignPlan,
+    InitialRoleChanged,
+    FinalRoleChanged,
     Cancelled,
 }
 async fn fixture(
     total: u32,
     failure: Failure,
-) -> (StreamedSnapshot<RetainedPlans, StreamingRead>, CollectionRequest, CachedStatementContext) {
+) -> (BoundCache<RetainedPlans>, CollectionRequest, CachedStatementContext) {
     let before = authority("2020-01-01T12:00:03Z", true);
     let metadata = crate::instance::test_support::metadata();
     let epoch = crate::instance::test_support::epoch(100);
@@ -70,7 +72,11 @@ async fn fixture(
     let replies = vec![
         Ok(vec![metadata.clone()]),
         Ok(vec![epoch.clone()]),
-        Ok(vec![before]),
+        Ok(vec![if matches!(failure, Failure::InitialRoleChanged) {
+            authority("2020-01-01T12:00:03Z", false)
+        } else {
+            before
+        }]),
         Ok(vec![crate::resources::test_support::instance_pressure_row()]),
         Ok(vec![crate::retained_definitions::tests::feature(1, 1)]),
         Ok(vec![Rec::of(&[("value", Val::Int(1))])]),
@@ -78,7 +84,7 @@ async fn fixture(
         Ok(vec![crate::relational_inputs::tests::binding_row(&expected)]),
         Ok(vec![metadata]),
         Ok(vec![epoch]),
-        Ok(vec![authority("2020-01-01T12:00:04Z", true)]),
+        Ok(vec![authority("2020-01-01T12:00:04Z", !matches!(failure, Failure::FinalRoleChanged))]),
     ];
     let reader_queries = crate::read::ReadSession::budget_after_setup(request.budget.clone()).unwrap().max_queries;
     if matches!(failure, Failure::ForeignPlan) {
@@ -94,9 +100,9 @@ async fn fixture(
         starts: 0,
         pause_batches: matches!(failure, Failure::Cancelled),
     };
-    (StreamedSnapshot::with_io(io, &request, "fixture.invalid".into(), 1433, RetainedPlans).unwrap(), request, selected)
+    (cache_with_io(io, &request, RetainedPlans).unwrap(), request, selected)
 }
-async fn consume(source: &mut StreamedSnapshot<RetainedPlans, StreamingRead>) -> Result<Vec<TelemetryRecord>> {
+async fn consume(source: &mut BoundCache<RetainedPlans>) -> Result<Vec<TelemetryRecord>> {
     let CollectionRead::Page { records, next_cursor } =
         source.read_page(TelemetryStream::ObjectDefinitions, None).await?
     else {
@@ -119,8 +125,8 @@ async fn selected_original_uses_one_native_payload_and_binding_reader_with_exact
         SourceObservation::Snapshot { header: Some(SnapshotCaptureHeader::SourceRead(_)), scope: Some(_), .. }
     ));
     assert_eq!(source.query_count(), 12);
-    assert_eq!(source.inner.reader().io.starts, 1);
-    let calls = &source.inner.reader().io.native.calls;
+    assert_eq!(source.reader().native().io.starts, 1);
+    let calls = &source.reader().native().io.native.calls;
     let payloads = calls.iter().filter(|call| call.sql.contains("SELECT TOP (@P1) qs.plan_handle")).collect::<Vec<_>>();
     let [payload] = payloads.as_slice() else { panic!() };
     assert!(matches!(&payload.parameters[1],Parameter::Text(value) if value == &selected.identity.plan_handle));
@@ -173,4 +179,28 @@ async fn foreign_native_locator_or_cancelled_stream_never_retries_or_lends_final
     assert_eq!(source.close().await, SourceShutdown::Unconfirmed);
     assert!(source.finish().await.is_err());
     assert_eq!(source.query_count(), calls);
+}
+
+#[tokio::test]
+async fn retained_question_rejects_foreign_questions_and_lost_execution_authority() {
+    use culprit_core::read_adapter::SnapshotReader;
+    let (mut source, mut request, _) = fixture(13, Failure::InitialRoleChanged).await;
+    let wrong = SourceReadQuestion::Mssql(MssqlQuestion::CompilationHistory);
+    assert!(!source.reader().supports_source_read(wrong));
+    let CollectionSelection::SourceRead { focus, .. } = &mut request.selection else { panic!("selected read") };
+    focus.question = wrong;
+    assert!(
+        culprit_core::facts::mssql::CacheBinding::admit(&request, RetainedPlans::READ, |work: ReadWorkMetrics| work)
+            .is_err()
+    );
+    let error = source.describe().await.unwrap_err();
+    assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged);
+    assert_eq!(source.reader().native().io.starts, 0);
+    assert_eq!(source.close().await, SourceShutdown::Quiescent);
+
+    let (mut source, _, _) = fixture(13, Failure::FinalRoleChanged).await;
+    source.describe().await.unwrap();
+    consume(&mut source).await.unwrap();
+    assert!(matches!(source.finish().await.unwrap(), SourceCompletion::Changed));
+    assert_eq!(source.close().await, SourceShutdown::Quiescent);
 }

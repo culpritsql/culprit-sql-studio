@@ -44,6 +44,9 @@ pub use request_memory::GrantCapture;
 pub(crate) use request_memory::open as open_request_memory;
 mod retained_definitions;
 mod streamed;
+pub use retained_definitions::bounded_budget as retained_cache_budget;
+pub use streamed::cache::CacheCapture;
+pub(crate) use streamed::cache::open as open_cache;
 pub use streamed::catalog::CatalogCapture;
 pub(crate) use streamed::catalog::open as open_catalog;
 mod table_memory;
@@ -248,16 +251,6 @@ pub(crate) fn safety_source(
             let inner = culprit_core::facts::mssql::bind_task_space_capture(native, request, |work| {
                 ReadWorkMetrics::from_mssql_session(work.client, work.session)
             })?;
-            Ok(Box::new(GuardedTelemetrySource::new(inner, guard)))
-        }
-        RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::RetainedPlans)) => {
-            if retained_definitions::bounded_budget(&request.budget) != request.budget {
-                return Err(crate::read::invalid_data());
-            }
-            let guard = SourceProfileGuard::new(request, profile)?;
-            let io = Session::collection(pool, request.budget.clone())?.with_profile(guard.native_guard());
-            let inner =
-                streamed::StreamedSnapshot::with_io(io, request, host, port, retained_definitions::RetainedPlans)?;
             Ok(Box::new(GuardedTelemetrySource::new(inner, guard)))
         }
         RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Mssql(

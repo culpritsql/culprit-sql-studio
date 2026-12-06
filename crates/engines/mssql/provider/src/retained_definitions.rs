@@ -2,10 +2,18 @@
 use crate::{
     actual::{self, Availability, retained},
     cached_payload, cached_statements,
-    read::{NativeRead, invalid_data},
+    read::NativeRead,
     value::Rec,
 };
-use culprit_core::{Result, telemetry::*};
+#[cfg(test)]
+use culprit_core::telemetry::*;
+use culprit_model::{Result, plan::DefinitionPayload};
+use culprit_mssql_knowledge::{
+    plan_cache::definitions::*,
+    plan_capture::{DefinitionRead, PlanInputOrigin},
+};
+use culprit_protocol::{CollectionBudget, CollectionStop};
+
 const RECORD_METADATA_BYTES: usize = 16 * 1024
     + MAX_MSSQL_RELATIONAL_INPUT_PROOF_BYTES
     + MAX_MSSQL_PARAMETER_CONTEXT_BYTES
@@ -64,37 +72,41 @@ pub(crate) fn decode(
     decode_in(row, layout, source, crate::conn::standalone_owner())
 }
 
+#[cfg(test)]
 pub(crate) fn decode_in(
     row: &Rec,
     layout: &Layout,
     source: Option<&CollectionDescription>,
     engine: culprit_model::ResolvedEngine,
 ) -> Result<MssqlRetainedPlanDefinition> {
+    let read = original(row, layout, source.and_then(culprit_core::facts::mssql::cache_input_origin), engine)?;
+    culprit_core::facts::mssql::bind_retained_definition(read, source)
+}
+pub(crate) fn original(
+    row: &Rec,
+    layout: &Layout,
+    origin: Option<PlanInputOrigin<'_>>,
+    engine: culprit_model::ResolvedEngine,
+) -> Result<DefinitionRead<MssqlRetainedPlanDefinition>> {
     let native = retained::decode(row, layout.maximum_bytes, layout.maximum_statement_bytes).inspect_err(|_error| {
         #[cfg(test)]
-        diagnostics::report("native", row, source, None, _error);
+        diagnostics::report("native", row, None, None, _error);
     })?;
-    let evidence =
-        source.filter(|source| culprit_core::telemetry::source_supports_relational_inputs(source)).and_then(|source| {
-            native.payload.text().and_then(|xml| {
-                culprit_mssql_knowledge::plan_capture::original_statement_evidence(
-                    xml,
-                    culprit_mssql_knowledge::plan_capture::CachedInputContext {
-                        statement: &native.context,
-                        module_parameters: native.module_parameters.as_ref(),
-                        text: native.statement.text(),
-                        origin: culprit_mssql_knowledge::plan_capture::PlanInputOrigin::OriginalCapture {
-                            target: &source.target,
-                            partition: &source.partition,
-                        },
-                    },
-                )
-            })
-        });
-    let (bindings, parameter_context) =
-        evidence.map(|evidence| (evidence.relational_inputs, evidence.parameter_context)).unwrap_or_default();
+    let evidence = origin.and_then(|origin| {
+        native.payload.text().and_then(|xml| {
+            culprit_mssql_knowledge::plan_capture::original_statement_evidence(
+                xml,
+                culprit_mssql_knowledge::plan_capture::CachedInputContext {
+                    statement: &native.context,
+                    module_parameters: native.module_parameters.as_ref(),
+                    text: native.statement.text(),
+                    origin,
+                },
+            )
+        })
+    });
     let measured = native.context.identity.has_plan_handle();
-    let mut value = MssqlRetainedPlanDefinition {
+    let definition = MssqlRetainedPlanDefinition {
         context: native.context,
         statement_executions: measured.then_some(native.executions),
         last_start_without_offset: native.last_start_without_offset,
@@ -107,54 +119,21 @@ pub(crate) fn decode_in(
         )
         .inspect_err(|_error| {
             #[cfg(test)]
-            diagnostics::report("statement-payload", row, source, None, _error);
+            diagnostics::report("statement-payload", row, None, None, _error);
         })?,
         module_parameters: native.module_parameters,
         current_type_schema: native.current_type_schema,
         relational_input_proof: None,
         parameter_context_proof: None,
         batch_plan: cached_payload::from_raw(native.payload, native.source_utf16_bytes, layout.maximum_bytes, |raw| {
-            culprit_core::telemetry::plan_in(raw, engine.plan_policy())
+            culprit_mssql_knowledge::request_work::original::redact_showplan_payload_in(raw, engine.grammar())
         })
         .inspect_err(|_error| {
             #[cfg(test)]
-            diagnostics::report("plan-payload", row, source, None, _error);
+            diagnostics::report("plan-payload", row, None, None, _error);
         })?,
     };
-    if let Some((source, bindings)) = source.zip(bindings)
-        && value.batch_plan.payload.is_available()
-        && (value.statement.payload.is_available()
-            || bindings.iter().all(|binding| {
-                binding.input.kind != culprit_core::plan_facts::RelationalInputKind::TableValuedParameter
-            }))
-    {
-        value.relational_input_proof =
-            Some(culprit_core::telemetry::bind_retained_relational_inputs(source, &value, bindings).inspect_err(
-                |_error| {
-                    #[cfg(test)]
-                    diagnostics::report("relational-proof", row, Some(source), Some(&value), _error);
-                },
-            )?);
-    }
-    if let Some((source, context)) = source.zip(parameter_context)
-        && value.batch_plan.payload.is_available()
-        && culprit_core::telemetry::source_supports_parameter_context(source)
-    {
-        value.parameter_context_proof =
-            Some(culprit_core::telemetry::bind_retained_parameter_context(source, &value, context).inspect_err(
-                |_error| {
-                    #[cfg(test)]
-                    diagnostics::report("parameter-proof", row, Some(source), Some(&value), _error);
-                },
-            )?);
-    }
-    if !value.is_valid() {
-        let error = invalid_data();
-        #[cfg(test)]
-        diagnostics::report("retained-model", row, source, Some(&value), &error);
-        return Err(error);
-    }
-    Ok(value)
+    Ok(DefinitionRead { definition, evidence })
 }
 
 #[cfg(test)]

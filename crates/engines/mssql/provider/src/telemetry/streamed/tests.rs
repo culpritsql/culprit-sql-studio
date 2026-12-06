@@ -165,23 +165,13 @@ fn catalog_source<D: SnapshotRecipe>(
     final_visible: bool,
     budget: CollectionBudget,
 ) -> StreamedSnapshot<D, StreamingRead> {
-    catalog_source_with_layout(recipe, row, visible, final_visible, budget, vec![])
-}
-fn catalog_source_with_layout<D: SnapshotRecipe>(
-    recipe: D,
-    row: Rec,
-    visible: bool,
-    final_visible: bool,
-    budget: CollectionBudget,
-    layout: Vec<ReadResult<Vec<Rec>>>,
-) -> StreamedSnapshot<D, StreamingRead> {
     catalog_source_with_native(
         recipe,
         row,
         visible,
         final_visible,
         budget,
-        CatalogReplies { layout, final_proof: vec![] },
+        CatalogReplies { layout: vec![], final_proof: vec![] },
     )
 }
 struct CatalogReplies {
@@ -196,51 +186,12 @@ fn catalog_source_with_native<D: SnapshotRecipe>(
     budget: CollectionBudget,
     native_reads: CatalogReplies,
 ) -> StreamedSnapshot<D, StreamingRead> {
-    let CatalogReplies { layout, final_proof } = native_reads;
-    let row = if matches!(D::ACQUISITION, SnapshotAcquisition::KnownReadableDatabaseCache) {
-        // This common synthetic fixture explicitly observes READ_WRITE at initial/frame/final points.
-        assert!(row.columns().all(|(name, _)| name != "updateability"));
-        let mut columns = row.columns().map(|(name, value)| (name, value.clone())).collect::<Vec<_>>();
-        columns.push(("updateability", Val::Text("READ_WRITE".into())));
-        Rec::of(&columns)
-    } else {
-        row
-    };
-    let mut replies = if D::ACQUISITION.uses_cache_authority() {
-        vec![
-            Ok(vec![crate::grants::tests::platform()]),
-            Ok(vec![crate::grants::tests::authority("2020-01-01T06:02:00Z")]),
-        ]
-    } else {
-        vec![Ok(vec![Rec::of(&[("edition", Val::Int(5))])]), Ok(vec![identity()])]
-    };
-    if !D::ACQUISITION.uses_cache_authority() || D::REQUIRES_FULL_METADATA {
-        replies.push(Ok(vec![replace(
-            &clock("2020-01-01T06:02:00Z"),
-            &[("metadata_visibility", Val::Int(i64::from(visible)))],
-        )]));
-    }
-    replies.push(Ok(vec![pressure()]));
-    replies.extend(layout);
-    replies.push(Ok(vec![pressure()]));
-    replies.extend(final_proof);
-    if D::ACQUISITION.uses_cache_authority() {
-        replies.push(Ok(vec![crate::grants::tests::authority("2020-01-01T06:02:01Z")]));
-    } else {
-        replies.push(Ok(vec![identity()]));
-    }
-    if !D::ACQUISITION.uses_cache_authority() || D::REQUIRES_FULL_METADATA {
-        replies.push(Ok(vec![replace(
-            &clock("2020-01-01T06:02:01Z"),
-            &[("metadata_visibility", Val::Int(i64::from(final_visible)))],
-        )]));
-    }
-    let io = StreamingRead {
-        native: FakeRead::new(replies),
-        batches: vec![batch(row, true)].into(),
-        starts: 0,
-        pause_batches: false,
-    };
+    let io = fixture_io(
+        row,
+        D::ACQUISITION.uses_cache_authority(),
+        (!D::ACQUISITION.uses_cache_authority() || D::REQUIRES_FULL_METADATA).then_some((visible, final_visible)),
+        native_reads,
+    );
     StreamedSnapshot::with_io(
         io,
         &CollectionRequest {
@@ -253,6 +204,81 @@ fn catalog_source_with_native<D: SnapshotRecipe>(
         recipe,
     )
     .unwrap()
+}
+use cache::{CacheReader, CacheRecipe};
+use culprit_core::{
+    facts::mssql::{CacheBinding, cache_dataset},
+    read_adapter::{BoundPagedReader, SnapshotSource},
+};
+type BoundCache<D> =
+    SnapshotSource<BoundPagedReader<CacheReader<D, StreamingRead>, CacheBinding<crate::SourceReadMetrics>>>;
+
+fn cache_with_io<D: CacheRecipe>(io: StreamingRead, request: &CollectionRequest, recipe: D) -> Result<BoundCache<D>> {
+    let (binding, focus) = CacheBinding::admit(request, D::READ, |work: crate::SourceReadMetrics| {
+        ReadWorkMetrics::from_mssql_session(work.client, work.session)
+    })?;
+    let native = CacheReader::new(recipe, io, request.budget.clone(), focus, "fixture.invalid".into(), 1433);
+    binding.bind(native, request)
+}
+fn cache_source<D: CacheRecipe>(
+    recipe: D,
+    row: Rec,
+    budget: CollectionBudget,
+    native_reads: CatalogReplies,
+) -> BoundCache<D> {
+    assert!(row.columns().all(|(name, _)| name != "updateability"));
+    let mut columns = row.columns().map(|(name, value)| (name, value.clone())).collect::<Vec<_>>();
+    columns.push(("updateability", Val::Text("READ_WRITE".into())));
+    let io = fixture_io(Rec::of(&columns), true, None, native_reads);
+    let request = CollectionRequest {
+        subject: CollectionSubject::Database,
+        selection: CollectionSelection::plain_snapshot(cache_dataset(D::READ)),
+        budget,
+    };
+    cache_with_io(io, &request, recipe).unwrap()
+}
+fn fixture_io(
+    row: Rec,
+    cache_authority: bool,
+    visibility: Option<(bool, bool)>,
+    reads: CatalogReplies,
+) -> StreamingRead {
+    let CatalogReplies { layout, final_proof } = reads;
+    let mut replies = if cache_authority {
+        vec![
+            Ok(vec![crate::grants::tests::platform()]),
+            Ok(vec![crate::grants::tests::authority("2020-01-01T06:02:00Z")]),
+        ]
+    } else {
+        vec![Ok(vec![Rec::of(&[("edition", Val::Int(5))])]), Ok(vec![identity()])]
+    };
+    if let Some((visible, _)) = visibility {
+        replies.push(Ok(vec![replace(
+            &clock("2020-01-01T06:02:00Z"),
+            &[("metadata_visibility", Val::Int(i64::from(visible)))],
+        )]));
+    }
+    replies.push(Ok(vec![pressure()]));
+    replies.extend(layout);
+    replies.push(Ok(vec![pressure()]));
+    replies.extend(final_proof);
+    if cache_authority {
+        replies.push(Ok(vec![crate::grants::tests::authority("2020-01-01T06:02:01Z")]));
+    } else {
+        replies.push(Ok(vec![identity()]));
+    }
+    if let Some((_, final_visible)) = visibility {
+        replies.push(Ok(vec![replace(
+            &clock("2020-01-01T06:02:01Z"),
+            &[("metadata_visibility", Val::Int(i64::from(final_visible)))],
+        )]));
+    }
+    StreamingRead {
+        native: FakeRead::new(replies),
+        batches: vec![batch(row, true)].into(),
+        starts: 0,
+        pause_batches: false,
+    }
 }
 fn batch(row: Rec, complete: bool) -> ReadResult<ReadBatch> {
     Ok(ReadBatch { rows: vec![row], complete })
@@ -838,13 +864,11 @@ async fn cached_runtime_uses_the_shared_identity_and_exports_only_qualified_nati
         } else {
             replace(&crate::cached_runtime::tests::row(), &[("plan_handle", Val::Bytes(vec![0; 64]))])
         };
-        let mut source = catalog_source_with_layout(
+        let mut source = cache_source(
             CachedRuntime,
             row,
-            true,
-            true,
             Default::default(),
-            vec![Ok(crate::cached_runtime::tests::spill_columns())],
+            CatalogReplies { layout: vec![Ok(crate::cached_runtime::tests::spill_columns())], final_proof: vec![] },
         );
         let initial = source.describe().await.unwrap();
         let CollectionRead::Page { records, next_cursor } =
@@ -874,7 +898,7 @@ async fn cached_runtime_uses_the_shared_identity_and_exports_only_qualified_nati
         let coverage = &completed.observation.snapshot().unwrap().sources[0];
         assert_eq!(coverage.complete_scope, measured);
         assert_eq!(coverage.records, 1);
-        assert_eq!(source.inner.reader().io.starts, 1);
+        assert_eq!(source.reader().native().io.starts, 1);
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
     }
 }
@@ -1003,11 +1027,9 @@ async fn cached_definitions_export_two_bounded_payloads_without_duplicating_the_
     use crate::telemetry::cached_definitions::CachedDefinitions;
     let row = crate::cached_definitions::tests::row();
     let proof = crate::relational_inputs::tests::binding_row(&crate::cached_statements::context(&row).unwrap());
-    let mut source = catalog_source_with_native(
+    let mut source = cache_source(
         CachedDefinitions,
         row,
-        true,
-        true,
         Default::default(),
         CatalogReplies { layout: vec![], final_proof: vec![Ok(vec![proof])] },
     );
@@ -1019,7 +1041,7 @@ async fn cached_definitions_export_two_bounded_payloads_without_duplicating_the_
     };
     assert!(next_cursor.is_none());
     assert_eq!(records.len(), 1);
-    assert_eq!(source.inner.reader().io.starts, 1);
+    assert_eq!(source.reader().native().io.starts, 1);
     let exported = ExportedRecord::new_in(
         &initial,
         &CaptureIdentity { observation_id: "fixture".into(), revision: None },
@@ -1040,7 +1062,7 @@ async fn cached_definitions_export_two_bounded_payloads_without_duplicating_the_
         7,
         "local authority reads include both native clocks; no separate state-clock reads are needed"
     );
-    let calls = &source.inner.reader().io.native.calls;
+    let calls = &source.reader().native().io.native.calls;
     let [platform, before, describe_pressure, stream_pressure, payload, binding, after] = calls.as_slice() else {
         panic!("platform, initial authority, two pressure checks, one payload, binding and final authority")
     };
@@ -1079,11 +1101,9 @@ async fn retained_input_binding_uses_the_original_stream_descriptor_and_still_re
         if changed {
             witness = replace(&witness, &[("sql_handle", Val::Text("0x9999".into()))]);
         }
-        let mut source = catalog_source_with_native(
+        let mut source = cache_source(
             CachedDefinitions,
             row.clone(),
-            true,
-            true,
             Default::default(),
             CatalogReplies { layout: vec![], final_proof: vec![Ok(vec![witness])] },
         );
@@ -1124,7 +1144,7 @@ async fn retained_input_binding_uses_the_original_stream_descriptor_and_still_re
             assert_eq!(source.query_count(), 7, "retained classification adds no source SQL");
         }
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
-        assert_eq!(source.inner.reader().io.native.closed, 1);
+        assert_eq!(source.reader().native().io.native.closed, 1);
     }
 }
 
@@ -1134,11 +1154,9 @@ async fn a_drained_cache_definition_stream_cannot_complete_after_its_native_modu
     for native_sql in [Val::Text("0x9999".into()), Val::Null] {
         let row = crate::cached_definitions::tests::row();
         let binding = crate::relational_inputs::tests::binding_row(&crate::cached_statements::context(&row).unwrap());
-        let mut source = catalog_source_with_native(
+        let mut source = cache_source(
             CachedDefinitions,
             row,
-            true,
-            true,
             Default::default(),
             CatalogReplies {
                 layout: vec![],
@@ -1159,8 +1177,8 @@ async fn a_drained_cache_definition_stream_cannot_complete_after_its_native_modu
         let reads = source.query_count();
         assert!(
             source
-                .inner
                 .reader()
+                .native()
                 .io
                 .native
                 .calls
@@ -1180,11 +1198,9 @@ async fn a_drained_cache_definition_stream_cannot_complete_after_its_native_modu
 async fn an_uncertain_post_stream_proof_fails_closed_before_identity_and_close_stays_owned() {
     use crate::telemetry::cached_definitions::CachedDefinitions;
     for stop in [CollectionStop::TimedOut, CollectionStop::CancellationUnconfirmed, CollectionStop::ByteLimit] {
-        let mut source = catalog_source_with_native(
+        let mut source = cache_source(
             CachedDefinitions,
             crate::cached_definitions::tests::row(),
-            true,
-            true,
             Default::default(),
             CatalogReplies { layout: vec![], final_proof: vec![Err(ReadError::Stopped(stop))] },
         );
@@ -1192,14 +1208,14 @@ async fn an_uncertain_post_stream_proof_fails_closed_before_identity_and_close_s
         source.read_page(TelemetryStream::ObjectDefinitions, None).await.unwrap();
         let error = source.finish().await.err().unwrap();
         assert_eq!(CollectionStop::from_error(&error), stop);
-        assert_eq!(source.inner.reader().io.native.closed, 0, "the common owner must still close the session");
+        assert_eq!(source.reader().native().io.native.closed, 0, "the common owner must still close the session");
         let reads = source.query_count();
         assert!(source.read_page(TelemetryStream::ObjectDefinitions, None).await.is_err());
         assert_eq!(source.query_count(), reads);
         assert!(
             source
-                .inner
                 .reader()
+                .native()
                 .io
                 .native
                 .calls
@@ -1209,7 +1225,7 @@ async fn an_uncertain_post_stream_proof_fails_closed_before_identity_and_close_s
                 .contains("sys.dm_exec_plan_attributes(selected.plan_handle)")
         );
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
-        assert_eq!(source.inner.reader().io.native.closed, 1);
+        assert_eq!(source.reader().native().io.native.closed, 1);
     }
 }
 
@@ -1221,11 +1237,9 @@ async fn retained_plan_payloads_require_the_same_independent_post_stream_module_
         let context = crate::cached_statements::context(&row).unwrap();
         let binding = crate::relational_inputs::tests::binding_row(&context);
         let proof = if unchanged { binding } else { replace(&binding, &[("sql_handle", Val::Text("0x9999".into()))]) };
-        let mut source = catalog_source_with_native(
+        let mut source = cache_source(
             RetainedPlans,
             row,
-            true,
-            true,
             Default::default(),
             CatalogReplies {
                 layout: vec![
@@ -1266,7 +1280,7 @@ async fn retained_plan_payloads_require_the_same_independent_post_stream_module_
             assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged);
             assert_eq!(source.query_count(), 8, "failed module proof must stop before the native owner recheck");
         }
-        assert_eq!(source.inner.reader().io.starts, 1);
+        assert_eq!(source.reader().native().io.starts, 1);
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
     }
 }
@@ -1275,11 +1289,9 @@ async fn retained_plan_payloads_require_the_same_independent_post_stream_module_
 async fn unqualified_retained_plan_tokens_keep_raw_counters_with_partial_scope_and_no_extra_proof_sql() {
     use crate::telemetry::retained_definitions::RetainedPlans;
     let row = replace(&crate::cached_definitions::tests::row(), &[("sql_handle", Val::Text("0x0000".into()))]);
-    let mut source = catalog_source_with_native(
+    let mut source = cache_source(
         RetainedPlans,
         row,
-        true,
-        true,
         Default::default(),
         CatalogReplies {
             layout: vec![
@@ -1313,8 +1325,8 @@ async fn unqualified_retained_plan_tokens_keep_raw_counters_with_partial_scope_a
     assert!(!coverage.complete_scope);
     assert!(
         !source
-            .inner
             .reader()
+            .native()
             .io
             .native
             .calls

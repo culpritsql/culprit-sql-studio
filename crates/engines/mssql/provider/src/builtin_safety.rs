@@ -220,6 +220,7 @@ fn template_fingerprint() -> String {
         include_str!("telemetry/task_space.rs"),
         include_str!("telemetry/compilation.rs"),
         include_str!("telemetry/streamed.rs"),
+        include_str!("telemetry/streamed/cache.rs"),
         include_str!("telemetry/state.rs"),
         include_str!("telemetry/state/local_operational.rs"),
         include_str!("telemetry/state/settings.rs"),

@@ -48,14 +48,7 @@ fn native_row(dataset: SnapshotDataset) -> Rec {
     frame_row(dataset, false)
 }
 
-fn source<D: SnapshotRecipe>(
-    recipe: D,
-    edition: i64,
-    owner: Owner,
-    before: Rec,
-    after: Rec,
-    row: Rec,
-) -> StreamedSnapshot<D, StreamingRead> {
+fn source<D: CacheRecipe>(recipe: D, edition: i64, owner: Owner, before: Rec, after: Rec, row: Rec) -> BoundCache<D> {
     let metadata = replace(
         &crate::instance::test_support::metadata(),
         &[
@@ -80,7 +73,7 @@ fn source<D: SnapshotRecipe>(
     } else {
         crate::resources::test_support::instance_pressure_row()
     }]));
-    match D::DATASET {
+    match cache_dataset(D::READ) {
         SnapshotDataset::Mssql(MssqlDataset::CachedRuntime) => {
             replies.push(Ok(crate::cached_runtime::tests::spill_columns()))
         }
@@ -96,8 +89,8 @@ fn source<D: SnapshotRecipe>(
     } else {
         crate::resources::test_support::instance_pressure_row()
     }]));
-    if D::DATASET != SnapshotDataset::Mssql(MssqlDataset::CachedRuntime) {
-        let context = crate::cached_statements::context(&native_row(D::DATASET)).unwrap();
+    if cache_dataset(D::READ) != SnapshotDataset::Mssql(MssqlDataset::CachedRuntime) {
+        let context = crate::cached_statements::context(&native_row(cache_dataset(D::READ))).unwrap();
         replies.push(Ok(vec![crate::relational_inputs::tests::binding_row(&context)]));
     }
     if edition != 5 {
@@ -117,21 +110,23 @@ fn source<D: SnapshotRecipe>(
     };
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::plain_snapshot(D::DATASET),
+        selection: CollectionSelection::plain_snapshot(cache_dataset(D::READ)),
         budget: bounded_budget(&CollectionBudget::default()),
     };
-    StreamedSnapshot::with_io(io, &request, "fixture.invalid".into(), 1433, recipe).unwrap()
+    cache_with_io(io, &request, recipe).unwrap()
 }
 
-async fn completes<D: SnapshotRecipe>(recipe: D, edition: i64, writable: bool) {
+async fn completes<D: CacheRecipe>(recipe: D, edition: i64, writable: bool) {
     let native = authority(edition, Some(writable));
-    let mut source = source(recipe, edition, Owner::Stable, native.clone(), native, frame_row(D::DATASET, writable));
+    let mut source =
+        source(recipe, edition, Owner::Stable, native.clone(), native, frame_row(cache_dataset(D::READ), writable));
     assert_eq!(source.query_count(), 0);
     let initial = source.describe().await.unwrap();
     assert_eq!(initial.target.database().unwrap().incarnation.is_some(), edition == 5);
     assert!(matches!(initial.partition, SourcePartition::InstanceLocal { member: Some(_), epoch: Some(_) }));
     assert!(initial.partition.is_qualified());
-    let CollectionRead::Page { records, next_cursor } = source.read_page(D::DATASET.stream(), None).await.unwrap()
+    let CollectionRead::Page { records, next_cursor } =
+        source.read_page(cache_dataset(D::READ).stream(), None).await.unwrap()
     else {
         panic!()
     };
@@ -139,15 +134,15 @@ async fn completes<D: SnapshotRecipe>(recipe: D, edition: i64, writable: bool) {
     assert!(next_cursor.is_none());
     let completed = initial.completed(source.finish().await.unwrap()).unwrap().unwrap();
     assert!(completed.observation.snapshot().unwrap().sources[0].complete_scope);
-    let expected = match (edition == 5, D::DATASET) {
+    let expected = match (edition == 5, cache_dataset(D::READ)) {
         (false, SnapshotDataset::RetainedPlans) => 12,
         (false, _) => 10,
         (true, SnapshotDataset::RetainedPlans) => 9,
         (true, _) => 7,
     };
     assert_eq!(source.query_count(), expected, "same native source roster for either observed role");
-    assert_eq!(source.inner.reader().io.starts, 1);
-    let calls = &source.inner.reader().io.native.calls;
+    assert_eq!(source.reader().native().io.starts, 1);
+    let calls = &source.reader().native().io.native.calls;
     let stream = calls.iter().find(|call| call.sql.contains("SELECT TOP (@P1) qs.plan_handle")).unwrap();
     assert!(stream.sql.contains(crate::cached_statements::DATABASE_PREDICATE));
     assert!(!stream.sql.contains("COALESCE(st.dbid") && !stream.sql.contains("ISNULL(st.dbid"));
@@ -155,7 +150,7 @@ async fn completes<D: SnapshotRecipe>(recipe: D, edition: i64, writable: bool) {
         assert!(calls.iter().all(|call| !call.sql.contains("sys.dm_user_db_resource_governance")));
     }
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
-    assert_eq!(source.inner.reader().io.native.closed, 1);
+    assert_eq!(source.reader().native().io.native.closed, 1);
 }
 
 #[tokio::test]
@@ -169,11 +164,11 @@ async fn all_three_cache_recipes_admit_known_readable_and_writable_original_nati
     }
 }
 
-async fn refuses_unknown_owner<D: SnapshotRecipe>(recipe: D, edition: i64, owner: Owner, native: Rec) {
-    let mut source = source(recipe, edition, owner, native.clone(), native, native_row(D::DATASET));
+async fn refuses_unknown_owner<D: CacheRecipe>(recipe: D, edition: i64, owner: Owner, native: Rec) {
+    let mut source = source(recipe, edition, owner, native.clone(), native, native_row(cache_dataset(D::READ)));
     assert!(source.describe().await.is_err());
     assert_eq!(source.query_count(), if edition == 5 { 2 } else { 3 });
-    assert_eq!(source.inner.reader().io.starts, 0);
+    assert_eq!(source.reader().native().io.starts, 0);
     assert!(source.finish().await.is_err());
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
 }
@@ -206,12 +201,12 @@ async fn unknown_updateability_member_or_native_process_cannot_authorize_a_reada
     }
 }
 
-async fn refuses_changed_owner<D: SnapshotRecipe>(recipe: D, owner: Owner, before: Rec, after: Rec) {
-    let mut source = source(recipe, 3, owner, before, after, native_row(D::DATASET));
+async fn refuses_changed_owner<D: CacheRecipe>(recipe: D, owner: Owner, before: Rec, after: Rec) {
+    let mut source = source(recipe, 3, owner, before, after, native_row(cache_dataset(D::READ)));
     source.describe().await.unwrap();
-    source.read_page(D::DATASET.stream(), None).await.unwrap();
+    source.read_page(cache_dataset(D::READ).stream(), None).await.unwrap();
     assert!(matches!(source.finish().await.unwrap(), SourceCompletion::Changed));
-    assert_eq!(source.inner.reader().io.starts, 1);
+    assert_eq!(source.reader().native().io.starts, 1);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
 }
 
@@ -231,25 +226,25 @@ async fn changed_role_database_recovery_or_process_withdraws_drained_cache_compl
     }
 }
 
-async fn refuses_row<D: SnapshotRecipe>(recipe: D, row: Rec) {
+async fn refuses_row<D: CacheRecipe>(recipe: D, row: Rec) {
     let native = authority(3, Some(false));
     let mut source = source(recipe, 3, Owner::Stable, native.clone(), native, row);
     source.describe().await.unwrap();
-    assert!(source.read_page(D::DATASET.stream(), None).await.is_err());
+    assert!(source.read_page(cache_dataset(D::READ).stream(), None).await.is_err());
     let calls = source.query_count();
     assert!(source.finish().await.is_err());
     assert_eq!(source.query_count(), calls, "unowned native rows cannot trigger a binding or final authority read");
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
 }
 
-async fn refuses_foreign_row<D: SnapshotRecipe>(recipe: D, value: Val) {
-    refuses_row(recipe, replace(&native_row(D::DATASET), &[("database_id", value)])).await;
+async fn refuses_foreign_row<D: CacheRecipe>(recipe: D, value: Val) {
+    refuses_row(recipe, replace(&native_row(cache_dataset(D::READ)), &[("database_id", value)])).await;
 }
 
-async fn refuses_frame_role<D: SnapshotRecipe>(recipe: D, value: Option<Val>) {
+async fn refuses_frame_role<D: CacheRecipe>(recipe: D, value: Option<Val>) {
     let row = match value {
-        Some(value) => replace(&native_row(D::DATASET), &[("updateability", value)]),
-        None => base_row(D::DATASET),
+        Some(value) => replace(&native_row(cache_dataset(D::READ)), &[("updateability", value)]),
+        None => base_row(cache_dataset(D::READ)),
     };
     // Initial and final authority are READ_ONLY; a different/unknown/missing frame cannot be repaired by A/A.
     refuses_row(recipe, row).await;
@@ -313,7 +308,7 @@ async fn cached_definition_json_prerequisite_is_independent_of_runtime_and_retai
     );
     assert_eq!(definitions.describe().await.unwrap_err().code, culprit_core::ErrorCode::Unsupported);
     assert_eq!(definitions.query_count(), 3);
-    assert_eq!(definitions.inner.reader().io.starts, 0);
+    assert_eq!(definitions.reader().native().io.starts, 0);
     assert_eq!(definitions.close().await, SourceShutdown::Quiescent);
     for edition in [5, 8] {
         assert!(crate::probe::supports_current_type_schema(edition, 12));
@@ -331,16 +326,16 @@ async fn cached_definition_json_prerequisite_is_independent_of_runtime_and_retai
     let initial = runtime.describe().await.unwrap();
     runtime.read_page(TelemetryStream::OperationalSamples, None).await.unwrap();
     assert!(initial.completed(runtime.finish().await.unwrap()).unwrap().is_some());
-    assert!(runtime.inner.reader().io.native.calls.iter().all(|call| !call.sql.contains("FOR JSON")));
+    assert!(runtime.reader().native().io.native.calls.iter().all(|call| !call.sql.contains("FOR JSON")));
     assert_eq!(runtime.close().await, SourceShutdown::Quiescent);
 }
 
-async fn refuses_regressed_clock<D: SnapshotRecipe>(recipe: D) {
+async fn refuses_regressed_clock<D: CacheRecipe>(recipe: D) {
     let before = authority(3, Some(false));
     let after = replace(&before, &[("observed_at", Val::Text("2019-12-31T23:59:59Z".into()))]);
-    let mut source = source(recipe, 3, Owner::Stable, before, after, native_row(D::DATASET));
+    let mut source = source(recipe, 3, Owner::Stable, before, after, native_row(cache_dataset(D::READ)));
     source.describe().await.unwrap();
-    source.read_page(D::DATASET.stream(), None).await.unwrap();
+    source.read_page(cache_dataset(D::READ).stream(), None).await.unwrap();
     assert!(source.finish().await.is_err());
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
 }
@@ -366,7 +361,7 @@ async fn unsupported_native_platform_still_refuses_before_cache_work() {
         );
         assert_eq!(source.describe().await.unwrap_err().code, culprit_core::ErrorCode::Unsupported);
         assert_eq!(source.query_count(), 1);
-        assert_eq!(source.inner.reader().io.starts, 0);
+        assert_eq!(source.reader().native().io.starts, 0);
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
     }
 }

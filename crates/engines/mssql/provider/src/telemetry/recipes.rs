@@ -2,13 +2,14 @@
 //! availability or a production cost qualification, and no constructor performs native work.
 use super::*;
 use culprit_core::telemetry::*;
-use culprit_mssql_knowledge::catalog::capture::CatalogRead;
 use culprit_mssql_knowledge::focused_recipe::MssqlFocusedRecipeKind;
 use culprit_mssql_knowledge::read_sources;
+use culprit_mssql_knowledge::{catalog::capture::CatalogRead, plan_capture::cache::CacheRead};
 
 type OpenSource = fn(Arc<Pool>, &CollectionRequest, String, u16) -> Result<Box<dyn TelemetrySource>>;
 #[derive(Clone, Copy)]
 enum Constructor {
+    Cache(CacheRead),
     Catalog(CatalogRead),
     Frozen(MssqlFrozenKind),
     Registered(OpenSource),
@@ -16,6 +17,7 @@ enum Constructor {
 
 /// The registry has checked the subject, selection and budget before either reader can be constructed.
 pub enum MssqlCollectionPlan {
+    Cache(CacheRead, CollectionRequest),
     Catalog(CatalogRead, CollectionRequest),
     Frozen(MssqlFrozenKind, CollectionRequest),
     Registered(RegisteredCollection),
@@ -56,6 +58,13 @@ struct Registration {
     constructor: Constructor,
 }
 impl Registration {
+    const fn cache(id: &'static str, read: CacheRead) -> Self {
+        Self::new(
+            id,
+            RecipeSelector::Collection(TelemetryCollection::Snapshot(culprit_core::facts::mssql::cache_dataset(read))),
+            Constructor::Cache(read),
+        )
+    }
     const fn catalog(id: &'static str, read: CatalogRead) -> Self {
         Self::new(
             id,
@@ -608,12 +617,8 @@ const REGISTRATIONS: &[Registration] = &[
     )
     .bounded(compilation::bounded_budget)
     .version(read_sources::query_store::QUERY_COMPILATION_RECIPE.version),
-    streamed!(
-        read_sources::query_store::CACHED_RUNTIME_RECIPE.id,
-        SnapshotDataset::Mssql(MssqlDataset::CachedRuntime),
-        cached_runtime::CachedRuntime
-    )
-    .version(read_sources::query_store::CACHED_RUNTIME_RECIPE.version),
+    Registration::cache(read_sources::query_store::CACHED_RUNTIME_RECIPE.id, CacheRead::Runtime)
+        .version(read_sources::query_store::CACHED_RUNTIME_RECIPE.version),
     Registration::catalog(read_sources::catalog::OBJECTS_RECIPE.id, CatalogRead::Objects)
         .baseline()
         .on_editions(culprit_mssql_knowledge::catalog::EDITIONS)
@@ -629,19 +634,11 @@ const REGISTRATIONS: &[Registration] = &[
         .on_editions(culprit_mssql_knowledge::catalog::EDITIONS)
         .bounded(streamed::catalog_budget)
         .version(read_sources::catalog::PARTITIONS_RECIPE.version),
-    streamed!(
-        read_sources::query_store::CACHED_DEFINITIONS_RECIPE.id,
-        SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions),
-        cached_definitions::CachedDefinitions
-    )
-    .version(read_sources::query_store::CACHED_DEFINITIONS_RECIPE.version),
-    streamed!(
-        read_sources::query_store::RETAINED_PLANS_RECIPE.id,
-        SnapshotDataset::RetainedPlans,
-        retained_definitions::RetainedPlans
-    )
-    .version(read_sources::query_store::RETAINED_PLANS_RECIPE.version)
-    .bounded(retained_definitions::bounded_budget),
+    Registration::cache(read_sources::query_store::CACHED_DEFINITIONS_RECIPE.id, CacheRead::Definitions)
+        .version(read_sources::query_store::CACHED_DEFINITIONS_RECIPE.version),
+    Registration::cache(read_sources::query_store::RETAINED_PLANS_RECIPE.id, CacheRead::RetainedPlans)
+        .version(read_sources::query_store::RETAINED_PLANS_RECIPE.version)
+        .bounded(retained_definitions::bounded_budget),
 ];
 
 pub(super) fn declarations() -> Vec<RecipeDescriptor> {
@@ -686,6 +683,7 @@ pub fn plan_collection(request: &CollectionRequest) -> Result<MssqlCollectionPla
     let bounded = recipe.bounded_request(request);
     bounded.budget.validate()?;
     Ok(match recipe.constructor {
+        Constructor::Cache(read) => MssqlCollectionPlan::Cache(read, bounded),
         Constructor::Catalog(read) => MssqlCollectionPlan::Catalog(read, bounded),
         Constructor::Frozen(kind) => MssqlCollectionPlan::Frozen(kind, bounded),
         Constructor::Registered(open) => {
@@ -703,6 +701,14 @@ pub(super) fn open(
     port: u16,
 ) -> Result<Box<dyn TelemetrySource>> {
     match plan_collection(request)? {
+        MssqlCollectionPlan::Cache(read, request) => {
+            let (binding, focus) =
+                culprit_core::facts::mssql::CacheBinding::admit(&request, read, |work: crate::SourceReadMetrics| {
+                    ReadWorkMetrics::from_mssql_session(work.client, work.session)
+                })?;
+            let native = open_cache(pool, read, &request.budget, focus, None, host, port)?;
+            Ok(Box::new(binding.bind(native, &request)?))
+        }
         MssqlCollectionPlan::Catalog(read, request) => {
             let native = open_catalog(pool, read, &request.budget, host, port)?;
             Ok(Box::new(culprit_core::facts::mssql::bind_catalog_capture(native, &request, read, |work| {

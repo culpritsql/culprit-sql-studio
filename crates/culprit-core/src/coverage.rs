@@ -26,7 +26,7 @@ pub mod source_id {
     pub const OBJECTS: &str = "objects";
     pub const TRIGGERS: &str = "triggers";
     pub const PARTITIONS: &str = "partitions";
-    pub const RETAINED_PLANS: &str = "retained_plans";
+    pub use culprit_mssql::plan_capture::cache::RETAINED_PLANS_SOURCE as RETAINED_PLANS;
     pub const TIMESCALE_HYPERTABLES: &str = "timescale-hypertables";
     pub const TIMESCALE_CHUNKS: &str = "timescale-chunks";
     pub const TIMESCALE_INDEXES: &str = "timescale-indexes";

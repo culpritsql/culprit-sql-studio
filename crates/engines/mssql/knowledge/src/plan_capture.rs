@@ -1,4 +1,5 @@
 //! Complete acquired Showplan statements with the SQL Server codec, rules and presentation hooks.
+pub mod cache;
 mod input;
 mod statement;
 use culprit_model::{
@@ -11,6 +12,12 @@ pub use input::{
 };
 pub use plan::{MssqlPlan, is_empty, statement_types};
 pub use statement::{native_statement_from_prefix, statement_from_prefix};
+
+#[derive(Clone)]
+pub struct DefinitionRead<D> {
+    pub definition: D,
+    pub evidence: Option<OriginalStatementEvidence>,
+}
 
 pub struct RetainedActualPlan {
     pub plan: MssqlPlan,
