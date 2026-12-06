@@ -565,12 +565,8 @@ const REGISTRATIONS: &[Registration] = &[
     .shared(&[RecipeSubject::Database, RecipeSubject::Shared(SharedResourceKind::Pool)])
     .on_editions(&[5])
     .bounded(state::pool_settings_budget),
-    streamed!(
-        read_sources::activity::STATEMENT_GRANTS_RECIPE.id,
-        SnapshotDataset::Mssql(MssqlDataset::StatementGrants),
-        grants::Grants
-    )
-    .version(read_sources::activity::STATEMENT_GRANTS_RECIPE.version),
+    Registration::cache(read_sources::activity::STATEMENT_GRANTS_RECIPE.id, CacheRead::StatementGrants)
+        .version(read_sources::activity::STATEMENT_GRANTS_RECIPE.version),
     Registration::catalog("mssql.index-operations", CatalogRead::IndexOperations)
         .baseline()
         .on_editions(&[2, 3, 4, 5, 8])

@@ -220,5 +220,5 @@ async fn terminal_initial_failure_has_no_followup_native_read_or_fallback() {
 fn undeclared_recipe_refuses_the_source_question_without_native_construction_work() {
     let io =
         StreamingRead { native: FakeRead::new(Vec::new()), batches: VecDeque::new(), starts: 0, pause_batches: false };
-    assert!(StreamedSnapshot::with_io(io, &request(), "fixture.invalid".into(), 1433, Grants).is_err());
+    assert!(cache_with_io(io, &request(), Grants).is_err());
 }

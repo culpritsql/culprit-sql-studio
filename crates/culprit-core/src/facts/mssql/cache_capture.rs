@@ -11,6 +11,7 @@ use culprit_read::NativePagedCapture;
 use std::convert::Infallible;
 pub const fn cache_dataset(read: CacheRead) -> SnapshotDataset {
     match read {
+        CacheRead::StatementGrants => SnapshotDataset::Mssql(MssqlDataset::StatementGrants),
         CacheRead::Runtime => SnapshotDataset::Mssql(MssqlDataset::CachedRuntime),
         CacheRead::Definitions => SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions),
         CacheRead::RetainedPlans => SnapshotDataset::RetainedPlans,
@@ -93,6 +94,14 @@ where
     fn record(&self, row: &CacheRow, header: &CacheHeader, source: &CollectionDescription) -> Result<SnapshotRecord> {
         let name = header.read.source();
         let (record, complete_scope) = match (header.read, row) {
+            (CacheRead::StatementGrants, CacheRow::StatementGrants(row)) => {
+                let record = TelemetryRecord::Operational(Observation::sample(
+                    name,
+                    row.context.identity.key()?,
+                    ObservationBody::Engine(EngineFact::Mssql(MssqlFact::MssqlStatementGrants(row.clone()))),
+                ));
+                (record, row.context.identity.has_plan_handle())
+            }
             (CacheRead::Runtime, CacheRow::Runtime(row)) => {
                 let record = TelemetryRecord::Operational(Observation::sample(
                     name,

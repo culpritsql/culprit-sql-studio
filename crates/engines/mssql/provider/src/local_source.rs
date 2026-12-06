@@ -62,6 +62,15 @@ impl Context {
             && self.activity.request_page_server_read_capability == frame.request_page_server_read_capability
             && frame.epoch.as_ref().is_none_or(|epoch| self.activity.epoch.as_ref() == Some(epoch))
     }
+    pub(crate) fn require_azure_primary(&self) -> Result<()> {
+        if self.activity.edition != crate::probe::ENGINE_EDITION_AZURE_SQL_DATABASE {
+            return Err(culprit_model::Error::new(
+                culprit_model::ErrorCode::Unsupported,
+                culprit_model::t!("collection.azure_sql_only"),
+            ));
+        }
+        crate::read::require_primary(self.activity.writable)
+    }
     pub(crate) fn same_source(&self, other: &Self) -> bool {
         self.is_qualified() && other.is_qualified() && self.same_observed_source(other)
     }

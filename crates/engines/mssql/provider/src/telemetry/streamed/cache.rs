@@ -17,10 +17,49 @@ use culprit_protocol::{CollectionBudget, CollectionStop, SourcePartition, Source
 use culprit_read::{NativePagedCapture, NativeProfileGuard, ReadBatch, SnapshotRecheck, SnapshotScope};
 use std::{convert::Infallible, sync::Arc};
 
+/// Cache plans carry a row-level database and role witness. Grant statistics are observed on an Azure primary,
+/// including partially identified sessions whose evidence cannot establish complete scope.
+#[derive(Clone, Copy)]
+pub(in crate::telemetry) enum CacheAuthority {
+    StatementFrame,
+    AzurePrimary,
+}
+impl CacheAuthority {
+    fn admit(self, owner: &Context) -> Result<()> {
+        match self {
+            Self::StatementFrame if !owner.is_qualified() || !owner.source_partition()?.is_qualified() => {
+                Err(CollectionStop::SourceUnavailable.error())
+            }
+            Self::StatementFrame => Ok(()),
+            Self::AzurePrimary => owner.require_azure_primary(),
+        }
+    }
+    fn check_rows(self, rows: &[Rec], owner: &Context) -> Result<()> {
+        if matches!(self, Self::StatementFrame) {
+            for row in rows {
+                crate::cached_statements::acquisition_frame::require_role(row, owner.activity.writable)?;
+                let database_id =
+                    u32::try_from(crate::read::integer(row, "database_id")?).map_err(|_| invalid_data())?;
+                if database_id != owner.database_id {
+                    return Err(CollectionStop::SourceChanged.error());
+                }
+            }
+        }
+        Ok(())
+    }
+    fn confirms(self, before: &Context, after: &Context) -> bool {
+        match self {
+            Self::StatementFrame => before.same_source(after),
+            Self::AzurePrimary => before.same_observed_source(after),
+        }
+    }
+}
+
 #[async_trait::async_trait]
 pub(in crate::telemetry) trait CacheRecipe: Send + Sync {
     type Layout: Send + Sync;
     const READ: CacheRead;
+    const AUTHORITY: CacheAuthority = CacheAuthority::StatementFrame;
     fn require_platform(&self, _: &Context) -> Result<()> {
         Ok(())
     }
@@ -89,9 +128,7 @@ impl<D: CacheRecipe, R: NativeStreamRead> NativePagedCapture for CacheReader<D, 
     type Work = crate::SourceReadMetrics;
     async fn describe(&mut self) -> Result<CacheHeader> {
         let owner = Context::read(&mut self.io, &self.host, self.port).await?;
-        if !owner.is_qualified() || !owner.source_partition()?.is_qualified() {
-            return Err(CollectionStop::SourceUnavailable.error());
-        }
+        D::AUTHORITY.admit(&owner)?;
         self.recipe.require_platform(&owner)?;
         let context = owner.completed(&owner)?;
         if self.focus.as_ref().is_some_and(|focus| !focus.owner.matches_context(&context)) {
@@ -116,13 +153,7 @@ impl<D: CacheRecipe, R: NativeStreamRead> NativePagedCapture for CacheReader<D, 
         let Some(layout) = &mut self.layout else { return Ok(ReadBatch { rows: vec![], complete: true }) };
         let batch = self.io.next_batch().await.map_err(ReadError::into_error)?;
         let owner = self.owner.as_ref().ok_or_else(invalid_data)?;
-        for row in &batch.rows {
-            crate::cached_statements::acquisition_frame::require_role(row, owner.activity.writable)?;
-            let database_id = u32::try_from(crate::read::integer(row, "database_id")?).map_err(|_| invalid_data())?;
-            if database_id != owner.database_id {
-                return Err(CollectionStop::SourceChanged.error());
-            }
-        }
+        D::AUTHORITY.check_rows(&batch.rows, owner)?;
         self.recipe.observe_batch(&batch.rows, layout)?;
         let target = owner.activity.database.clone().into();
         let partition = if self.focus.is_some() { SourcePartition::Target } else { owner.source_partition()? };
@@ -145,7 +176,7 @@ impl<D: CacheRecipe, R: NativeStreamRead> NativePagedCapture for CacheReader<D, 
         }
         let before = self.owner.as_ref().ok_or_else(invalid_data)?;
         let after = before.recheck(&mut self.io, &self.host, self.port).await?;
-        if !before.same_source(&after) {
+        if !D::AUTHORITY.confirms(before, &after) {
             return Ok(changed());
         }
         let context = before.completed(&after)?;
@@ -214,6 +245,7 @@ pub(crate) fn open(
         };
     }
     Ok(match read {
+        CacheRead::StatementGrants => reader!(crate::telemetry::grants::Grants),
         CacheRead::Runtime => reader!(CachedRuntime),
         CacheRead::Definitions => reader!(CachedDefinitions),
         CacheRead::RetainedPlans => reader!(RetainedPlans),

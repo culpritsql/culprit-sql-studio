@@ -77,11 +77,7 @@ fn request() -> CollectionRequest {
         budget: CollectionBudget { page_rows: 1, max_snapshot_rows: 100_000, ..Default::default() },
     }
 }
-fn fixture_source(
-    available: bool,
-    batches: Vec<ReadResult<ReadBatch>>,
-    final_identity: Rec,
-) -> StreamedSnapshot<Grants, StreamingRead> {
+fn fixture_source(available: bool, batches: Vec<ReadResult<ReadBatch>>, final_identity: Rec) -> BoundCache<Grants> {
     fixture_with_options(available, batches, final_identity, false, SourceShutdown::Quiescent)
 }
 fn fixture_with_options(
@@ -90,7 +86,7 @@ fn fixture_with_options(
     final_identity: Rec,
     pause_batches: bool,
     shutdown: SourceShutdown,
-) -> StreamedSnapshot<Grants, StreamingRead> {
+) -> BoundCache<Grants> {
     let updates = final_identity.columns().map(|(key, value)| (key, value.clone())).collect::<Vec<_>>();
     let after = replace(&crate::grants::tests::authority("2020-01-01T06:02:01Z"), &updates);
     fixture_with_authority(
@@ -109,7 +105,7 @@ fn fixture_with_authority(
     after: Rec,
     pause_batches: bool,
     shutdown: SourceShutdown,
-) -> StreamedSnapshot<Grants, StreamingRead> {
+) -> BoundCache<Grants> {
     let columns = if available {
         vec![
             "total_grant_kb",
@@ -137,7 +133,7 @@ fn fixture_with_authority(
     let mut native = FakeRead::new(replies);
     native.shutdown = shutdown;
     let io = StreamingRead { native, batches: batches.into(), starts: 0, pause_batches };
-    StreamedSnapshot::with_io(io, &request(), "fixture.invalid".into(), 1433, Grants).unwrap()
+    cache_with_io(io, &request(), Grants).unwrap()
 }
 fn native_catalog_source<D: catalog::CatalogRecipe>(
     recipe: D,
@@ -319,12 +315,12 @@ async fn native_rows_stream_once_and_only_drained_final_counts_can_complete_cove
     };
     assert_eq!(grants.context.origin, StatementOrigin::Culprit, "raw overhead evidence remains present");
     assert_eq!(
-        source.inner.reader().io.starts,
+        source.reader().native().io.starts,
         1,
         "every page belongs to one native statement rather than a repeated DMV scan"
     );
     let stream_call =
-        source.inner.reader().io.native.calls.iter().find(|call| call.sql.contains("qs.plan_handle")).unwrap();
+        source.reader().native().io.native.calls.iter().find(|call| call.sql.contains("qs.plan_handle")).unwrap();
     assert_eq!(stream_call.limit, 100_001);
     let completion = source.finish().await.unwrap();
     let completed = initial.completed(completion).unwrap().unwrap();
@@ -333,7 +329,7 @@ async fn native_rows_stream_once_and_only_drained_final_counts_can_complete_cove
     assert_eq!(snapshot.sources[0].records, 2);
     assert!(completed.observation.covers_request());
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
-    assert_eq!(source.inner.reader().io.native.closed, 1);
+    assert_eq!(source.reader().native().io.native.closed, 1);
 }
 
 #[tokio::test]
@@ -347,7 +343,7 @@ async fn absent_native_columns_produce_not_applicable_coverage_without_running_a
     };
     assert!(records.is_empty());
     assert!(next_cursor.is_none());
-    assert_eq!(source.inner.reader().io.starts, 0);
+    assert_eq!(source.reader().native().io.starts, 0);
     let completed = initial.completed(source.finish().await.unwrap()).unwrap().unwrap();
     let source = &completed.observation.snapshot().unwrap().sources[0];
     assert_eq!(source.state, culprit_core::SourceState::NotApplicable);
@@ -370,12 +366,12 @@ async fn late_native_errors_and_invalid_cursors_prevent_completion_and_new_reads
     assert!(source.finish().await.is_err());
     assert!(source.read_page(TelemetryStream::OperationalSamples, Some("1")).await.is_err());
     assert_eq!(source.query_count(), calls);
-    assert_eq!(source.inner.reader().io.starts, 1);
+    assert_eq!(source.reader().native().io.starts, 1);
     assert_eq!(source.close().await, SourceShutdown::Unconfirmed);
     let mut invalid = fixture_source(true, vec![], identity());
     invalid.describe().await.unwrap();
     assert!(invalid.read_page(TelemetryStream::OperationalSamples, Some("1")).await.is_err());
-    assert_eq!(invalid.inner.reader().io.starts, 0);
+    assert_eq!(invalid.reader().native().io.starts, 0);
 }
 
 #[tokio::test]
@@ -427,8 +423,8 @@ async fn local_grant_ownership_does_not_expand_the_existing_platform_or_primary_
     );
     let mut source = fixture_with_authority(true, vec![], readonly.clone(), readonly, false, SourceShutdown::Quiescent);
     assert!(source.describe().await.is_err());
-    assert_eq!(source.inner.reader().io.native.calls.len(), 2);
-    assert_eq!(source.inner.reader().io.starts, 0);
+    assert_eq!(source.reader().native().io.native.calls.len(), 2);
+    assert_eq!(source.reader().native().io.starts, 0);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
 
     let io = StreamingRead {
@@ -441,11 +437,11 @@ async fn local_grant_ownership_does_not_expand_the_existing_platform_or_primary_
         starts: 0,
         pause_batches: false,
     };
-    let mut source = StreamedSnapshot::with_io(io, &request(), "fixture.invalid".into(), 1433, Grants).unwrap();
+    let mut source = cache_with_io(io, &request(), Grants).unwrap();
     let error = source.describe().await.unwrap_err();
     assert_eq!(error.code, culprit_core::ErrorCode::Unsupported);
-    assert_eq!(source.inner.reader().io.native.calls.len(), 3);
-    assert_eq!(source.inner.reader().io.starts, 0);
+    assert_eq!(source.reader().native().io.native.calls.len(), 3);
+    assert_eq!(source.reader().native().io.starts, 0);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
 }
 
