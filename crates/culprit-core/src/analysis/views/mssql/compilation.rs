@@ -1,15 +1,10 @@
 //! Bind Query Store compilation observations and definitions to the owner's pure interpreter.
-use super::source_coverage;
-use crate::{
-    CompilationReport, SourceOutcome,
-    telemetry::{MAX_QUERY_COMPILATION_OBSERVATIONS, MssqlQueryCompilation},
-};
+use crate::{CompilationReport, SourceOutcome, telemetry::MssqlQueryCompilation};
 use culprit_model::{Result, locate_error};
 use culprit_mssql::query_store::compilation::{
-    report::{self as owner, BoundCompilationCase, BoundStatement},
+    report::{self as owner, BoundCompilationCase, BoundStatement, CompilationRow},
     view::invalid,
 };
-use std::collections::BTreeSet;
 
 mod comparison;
 #[cfg(test)]
@@ -101,16 +96,11 @@ fn bind_cases<'a>(
     source: Option<&SourceOutcome>,
     definitions: Option<&definitions::Definitions<'a>>,
 ) -> Result<Vec<BoundCompilationCase<'a>>> {
-    if observations.len() > MAX_QUERY_COMPILATION_OBSERVATIONS
-        || !source_coverage::consistent_source(source, observations.iter().map(|row| row.source.as_str()))
-    {
-        return Err(locate_error!(invalid()));
-    }
-    let mut keys = BTreeSet::new();
-    observations
+    owner::check_row_limit(observations.len())?;
+    let rows = observations
         .iter()
         .map(|observation| {
-            if !observation.is_valid() || !keys.insert(&observation.key) {
+            if !observation.is_valid() {
                 return Err(locate_error!(invalid()));
             }
             let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
@@ -120,15 +110,10 @@ fn bind_cases<'a>(
                 return Err(locate_error!(invalid()));
             };
             let binding = definitions.map(|definitions| definitions.bind(native)).transpose()?;
-            Ok(BoundCompilationCase {
-                observation_key: &observation.key,
-                native,
-                count: native.compilations.parse().map_err(|_| locate_error!(invalid()))?,
-                first_compile_at: native.first_compile_at().map_err(|_| locate_error!(invalid()))?,
-                binding,
-            })
+            Ok(CompilationRow { source: &observation.source, key: &observation.key, native, binding })
         })
-        .collect()
+        .collect::<Result<Vec<_>>>()?;
+    owner::bind_cases(rows, source)
 }
 
 #[cfg(test)]
