@@ -1,7 +1,7 @@
 use std::process::Stdio;
 
 use culprit_core::{Error, ErrorCode, Result, SshConfig, t};
-use tokio::process::Command;
+use culprit_process::Command;
 
 use super::config::Target;
 use crate::program::{self, Cli};

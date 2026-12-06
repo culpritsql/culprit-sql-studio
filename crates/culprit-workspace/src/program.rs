@@ -4,7 +4,7 @@ use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 
 use culprit_core::{Error, Result, t};
-use tokio::process::Command;
+use culprit_process::{AWS_CLI_ENV, AZURE_CLI_ENV, BASE_ENV, Command, SSH_ENV, command_with_env_sets};
 
 #[derive(Clone, Copy)]
 pub(crate) enum Cli {
@@ -157,7 +157,12 @@ fn build(cli: Cli, platform: Platform, inherited: Option<&OsStr>, extra: &[PathB
         Cli::Aws => Error::not_found(t!("engine.program.aws_missing")).with_hint(t!("engine.program.aws_install")),
         Cli::Ssh => Error::not_found(t!("engine.program.ssh_missing")).with_hint(t!("engine.program.ssh_install")),
     })?;
-    let mut command = Command::new(binary);
+    let allow_env: &[&[&str]] = match cli {
+        Cli::Azure => &[BASE_ENV, AZURE_CLI_ENV],
+        Cli::Aws => &[BASE_ENV, AWS_CLI_ENV],
+        Cli::Ssh => &[BASE_ENV, SSH_ENV, AWS_CLI_ENV],
+    };
+    let mut command = command_with_env_sets(binary, allow_env);
     if let Ok(path) = std::env::join_paths(&paths) {
         command.env("PATH", path);
     }
