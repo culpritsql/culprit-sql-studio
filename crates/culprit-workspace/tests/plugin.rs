@@ -1096,4 +1096,140 @@ async fn plugged_in_posture_provider_merges_with_db_posture_and_never_fails_scan
     let _ = std::fs::remove_dir_all(home);
 }
 
+#[cfg(not(feature = "postgres"))]
+#[tokio::test]
+async fn missing_driver_refuses_before_reading_secrets_minting_tokens_or_opening_tunnels() {
+    use culprit_workspace::secrets::{Memory, SecretStore};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct CountingSecrets {
+        inner: Memory,
+        reads: Arc<AtomicUsize>,
+    }
+    impl SecretStore for CountingSecrets {
+        fn get(&self, account: &str) -> Result<Option<culprit_core::Secret>> {
+            self.reads.fetch_add(1, Ordering::SeqCst);
+            self.inner.get(account)
+        }
+        fn set(&self, account: &str, secret: &culprit_core::Secret) -> Result<()> {
+            self.inner.set(account, secret)
+        }
+        fn delete(&self, account: &str) -> Result<()> {
+            self.inner.delete(account)
+        }
+    }
+    struct CountingTokens(Arc<AtomicUsize>);
+    #[async_trait]
+    impl culprit_auth::DatabaseTokenProvider for CountingTokens {
+        fn auth_kind(&self) -> AuthKind {
+            AuthKind::Entra
+        }
+        async fn database_token(
+            &self,
+            _: culprit_auth::DatabaseTokenRequest<'_>,
+        ) -> Result<culprit_auth::DatabaseCredential> {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            Err(Error::internal("token provider must not be called when driver is absent"))
+        }
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let secret_reads = Arc::new(AtomicUsize::new(0));
+    let token_calls = Arc::new(AtomicUsize::new(0));
+    let ws = Workspace::open_in(dir.path(), Arc::new(culprit_portable_roster::builtin_roster()))
+        .with_secrets(Arc::new(CountingSecrets { inner: Memory::default(), reads: secret_reads.clone() }))
+        .with_database_tokens(Arc::new(CountingTokens(token_calls.clone())));
+
+    ws.add_connection_in(NewConnection {
+        name: "pg-pw".into(),
+        input: "postgres://canary_secret_user:canary-pw-secret@canary-db-host.invalid:5432/orders".into(),
+        auth: Some(AuthKind::Password),
+        ..Default::default()
+    })
+    .unwrap();
+    ws.add_connection_in(NewConnection {
+        name: "pg-token".into(),
+        input: "postgres://canary_secret_user@canary-db-host.invalid:5432/orders".into(),
+        auth: Some(AuthKind::Entra),
+        ..Default::default()
+    })
+    .unwrap();
+
+    let assert_clean = |error: &Error| {
+        assert_eq!(error.code, ErrorCode::Unsupported);
+        let encoded = serde_json::to_string(error).unwrap();
+        for canary in [
+            "canary-db-host.invalid",
+            "canary_secret_user",
+            "canary-pw-secret",
+            "canary-bastion.invalid",
+            "postgres://",
+        ] {
+            assert!(!encoded.contains(canary), "refusal leaked {canary}: {encoded}");
+        }
+    };
+
+    for name in ["pg-pw", "pg-token"] {
+        let probe_err =
+            crate::observed::run(&ws, culprit_core::ProviderReadKind::Probe, async |op| ws.probe_in(name, op).await)
+                .await
+                .unwrap_err();
+        assert_clean(&probe_err);
+
+        let settings_err = crate::observed::run(&ws, culprit_core::ProviderReadKind::Probe, async |op| {
+            ws.test_connection_settings_in(
+                name,
+                &culprit_workspace::ConnectionSettings { environment: Environment::Production, security: None },
+                op,
+            )
+            .await
+        })
+        .await
+        .unwrap_err();
+        assert_clean(&settings_err);
+
+        let ssh_err = crate::observed::run(&ws, culprit_core::ProviderReadKind::Probe, async |op| {
+            ws.test_ssh_in(
+                name,
+                Some(culprit_core::SshConfig {
+                    destination: "canary-bastion.invalid".into(),
+                    port: None,
+                    identity_file: None,
+                }),
+                op,
+            )
+            .await
+        })
+        .await
+        .unwrap_err();
+        assert_clean(&ssh_err);
+
+        let scan_err = crate::observed::run(&ws, culprit_core::ProviderReadKind::Scan, async |op| {
+            ws.scan(name, &SnapshotOptions::default(), op).await
+        })
+        .await
+        .unwrap_err();
+        assert_clean(&scan_err);
+    }
+
+    let draft_err = crate::observed::run(&ws, culprit_core::ProviderReadKind::Probe, async |op| {
+        ws.test_connection_in(
+            &NewConnection {
+                name: "draft-pg".into(),
+                input: "postgres://canary_secret_user@canary-db-host.invalid:5432/orders".into(),
+                auth: Some(AuthKind::Entra),
+                ..Default::default()
+            },
+            op,
+        )
+        .await
+    })
+    .await
+    .unwrap_err();
+    assert_clean(&draft_err);
+
+    assert_eq!(secret_reads.load(Ordering::SeqCst), 0, "missing driver must not read SecretStore");
+    assert_eq!(token_calls.load(Ordering::SeqCst), 0, "missing driver must not mint tokens");
+}
+
 mod editor_catalog_pins;

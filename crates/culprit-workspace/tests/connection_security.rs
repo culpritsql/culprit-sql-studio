@@ -977,3 +977,165 @@ fn scoped_import_preserves_file_preview_and_refuses_a_required_excluded_save() {
     assert_eq!(refused.hint.as_deref(), Some("postgres"));
     assert!(full.connections_in().unwrap().is_empty());
 }
+
+struct CountingSecrets {
+    inner: Memory,
+    reads: Arc<AtomicUsize>,
+}
+
+impl SecretStore for CountingSecrets {
+    fn get(&self, account: &str) -> Result<Option<Secret>> {
+        self.reads.fetch_add(1, Ordering::SeqCst);
+        self.inner.get(account)
+    }
+    fn set(&self, account: &str, secret: &Secret) -> Result<()> {
+        self.inner.set(account, secret)
+    }
+    fn delete(&self, account: &str) -> Result<()> {
+        self.inner.delete(account)
+    }
+}
+
+struct CountingTokens {
+    kind: AuthKind,
+    calls: Arc<AtomicUsize>,
+}
+
+#[async_trait]
+impl culprit_auth::DatabaseTokenProvider for CountingTokens {
+    fn auth_kind(&self) -> AuthKind {
+        self.kind
+    }
+    async fn database_token(
+        &self,
+        _: culprit_auth::DatabaseTokenRequest<'_>,
+    ) -> Result<culprit_auth::DatabaseCredential> {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        Err(Error::internal("token provider must not be called before driver admission"))
+    }
+}
+
+struct CountingAuth {
+    kind: AuthKind,
+    calls: Arc<AtomicUsize>,
+}
+
+#[async_trait]
+impl culprit_auth::DatabaseAuthentication for CountingAuth {
+    fn auth_kind(&self) -> AuthKind {
+        self.kind
+    }
+    async fn credential(
+        &self,
+        _: culprit_auth::AuthenticationInput<'_>,
+        _: &dyn SecretStore,
+    ) -> Result<culprit_auth::DatabaseCredential> {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        Err(Error::internal("authentication provider must not be called before driver admission"))
+    }
+}
+
+fn assert_refusal_redacts_connection(error: &Error) {
+    let encoded = serde_json::to_string(error).unwrap();
+    for canary in
+        ["canary-db-host.invalid", "canary_secret_user", "canary-pw-secret", "canary-bastion.invalid", "postgres://"]
+    {
+        assert!(!encoded.contains(canary), "refusal leaked {canary}: {encoded}");
+    }
+}
+
+#[tokio::test]
+async fn excluded_engine_refuses_metadata_and_connection_paths_before_secrets_or_tokens() {
+    let dir = tempfile::tempdir().unwrap();
+    let full = Workspace::open_in(dir.path(), Arc::new(culprit_portable_roster::builtin_roster()))
+        .with_secrets(Arc::new(Memory::default()));
+    full.add_connection_in(NewConnection {
+        name: "pg-password".into(),
+        input: "postgres://canary_secret_user:canary-pw-secret@canary-db-host.invalid:5432/orders".into(),
+        auth: Some(AuthKind::Password),
+        ..Default::default()
+    })
+    .unwrap();
+    full.add_connection_in(NewConnection {
+        name: "pg-entra".into(),
+        input: "postgres://canary_secret_user@canary-db-host.invalid:5432/orders".into(),
+        auth: Some(AuthKind::Entra),
+        ..Default::default()
+    })
+    .unwrap();
+
+    let secret_reads = Arc::new(AtomicUsize::new(0));
+    let token_calls = Arc::new(AtomicUsize::new(0));
+    let auth_calls = Arc::new(AtomicUsize::new(0));
+    let restricted = Workspace::open_in(
+        dir.path(),
+        Arc::new(culprit_portable_roster::builtin_subset(&[engine_ids::SQLITE]).unwrap()),
+    )
+    .with_secrets(Arc::new(CountingSecrets { inner: Memory::default(), reads: secret_reads.clone() }))
+    .with_database_tokens(Arc::new(CountingTokens { kind: AuthKind::Entra, calls: token_calls.clone() }))
+    .with_authentication_provider(Arc::new(CountingAuth { kind: AuthKind::Entra, calls: auth_calls.clone() }));
+
+    for name in ["pg-password", "pg-entra"] {
+        let recipes_err = restricted.telemetry_recipes(name).unwrap_err();
+        assert_refusal_redacts_connection(&recipes_err);
+        let qual_err = restricted.telemetry_qualification_component(name).unwrap_err();
+        assert_refusal_redacts_connection(&qual_err);
+
+        let probe_err = probe_saved(&restricted, name).await.unwrap_err();
+        assert_refusal_redacts_connection(&probe_err);
+
+        let settings_err = crate::observed::run(&restricted, culprit_core::ProviderReadKind::Probe, async |op| {
+            restricted
+                .test_connection_settings_in(
+                    name,
+                    &ConnectionSettings { environment: Environment::Production, security: None },
+                    op,
+                )
+                .await
+        })
+        .await
+        .unwrap_err();
+        assert_refusal_redacts_connection(&settings_err);
+
+        let ssh_err = crate::observed::run(&restricted, culprit_core::ProviderReadKind::Probe, async |op| {
+            restricted
+                .test_ssh_in(
+                    name,
+                    Some(culprit_core::SshConfig {
+                        destination: "canary-bastion.invalid".into(),
+                        port: None,
+                        identity_file: None,
+                    }),
+                    op,
+                )
+                .await
+        })
+        .await
+        .unwrap_err();
+        assert_refusal_redacts_connection(&ssh_err);
+
+        let scan_err = crate::observed::run(&restricted, culprit_core::ProviderReadKind::Scan, async |op| {
+            restricted.scan(name, &SnapshotOptions::default(), op).await
+        })
+        .await
+        .unwrap_err();
+        assert_refusal_redacts_connection(&scan_err);
+    }
+
+    let draft_err = probe_draft(
+        &restricted,
+        &NewConnection {
+            name: "draft-pg".into(),
+            input: "postgres://canary_secret_user@canary-db-host.invalid:5432/orders".into(),
+            auth: Some(AuthKind::Entra),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap_err();
+    assert_refusal_redacts_connection(&draft_err);
+
+    assert_eq!(secret_reads.load(Ordering::SeqCst), 0, "excluded engine must not read SecretStore");
+    assert_eq!(token_calls.load(Ordering::SeqCst), 0, "excluded engine must not mint database tokens");
+    assert_eq!(auth_calls.load(Ordering::SeqCst), 0, "excluded engine must not invoke auth providers");
+}
