@@ -3,7 +3,8 @@ use crate::{
     resources::test_support::replace,
     value::{Rec, Val},
 };
-use culprit_core::{SessionActionTarget, telemetry::*};
+use culprit_model::{ActivityKey, NativeActivityIdentity};
+use culprit_protocol::SessionActionTarget;
 
 pub(crate) fn platform() -> Rec {
     replace(

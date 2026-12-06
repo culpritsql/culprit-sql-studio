@@ -3,6 +3,8 @@ use crate::conn::MsClient;
 use std::time::Duration;
 use tiberius::{AuthMethod, Config, EncryptionLevel};
 #[cfg(any(test, feature = "native-test-support"))]
+pub mod activity_inspection;
+#[cfg(any(test, feature = "native-test-support"))]
 mod actual_plans;
 #[cfg(any(test, feature = "native-test-support"))]
 pub(crate) mod archive_rows;

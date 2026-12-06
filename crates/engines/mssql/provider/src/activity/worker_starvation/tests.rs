@@ -9,7 +9,9 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::Val,
 };
-use culprit_protocol::{CollectionBudget, LocalResourceReadScope, SourceShutdown};
+use culprit_model::{Error, ErrorCode, NativeActivityIdentity};
+use culprit_mssql_knowledge::request_work::workers::WorkerStarvationEvidence;
+use culprit_protocol::{CollectionBudget, LocalResourceReadScope, SourceShutdown, activity::ActivityIndex};
 
 pub(crate) fn authority(edition: i64) -> Vec<ReadResult<Vec<Rec>>> {
     if edition == 5 {
@@ -147,10 +149,7 @@ async fn changed_worker_scope_stops_before_querying_the_population() {
 async fn every_native_error_stops_followup_checks_and_final_context_even_if_underlying_reader_could_reopen() {
     for index in [3, 4, 5, 6] {
         let mut replies = replies(3);
-        replies[index] = Err(ReadError::Source(culprit_core::Error::new(
-            culprit_core::ErrorCode::QueryFailed,
-            "controlled native failure",
-        )));
+        replies[index] = Err(ReadError::Source(Error::new(ErrorCode::QueryFailed, "controlled native failure")));
         let expected = expected_from_owner().await;
         let mut reader = activity_reader(replies);
         assert!(reader.capture_worker_starvation(&expected).await.is_err());
@@ -176,8 +175,12 @@ async fn changed_generation_statement_or_missing_request_keeps_raw_assignment_an
         let captured = reader.capture_worker_starvation(&expected).await.unwrap();
         assert!(!captured.point.requests[0].is_qualified());
         assert!(!captured.point.requests[0].observation.statement.is_available());
-        let point = captured.point.map_requests(culprit_core::facts::mssql::bind_activity_point);
-        assert_eq!(culprit_core::telemetry::worker_starvation_evidence(&point).unwrap().assigned_workers, 1);
+        let evidence = WorkerStarvationEvidence::from_point(&captured.point, || {
+            let index = ActivityIndex::new(captured.point.requests.iter().map(|row| &row.observation))?;
+            Ok(move |session: &NativeActivityIdentity| index.has_session_generation_authority(session))
+        })
+        .unwrap();
+        assert_eq!(evidence.assigned_workers, 1);
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     }
 }
@@ -245,13 +248,10 @@ async fn unknown_role_unsupported_layout_and_native_denial_refuse_without_follow
     assert_eq!(reader.query_count(), 4);
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     let mut denied = replies(3);
-    denied[3] = Err(ReadError::Source(culprit_core::Error::new(
-        culprit_core::ErrorCode::PermissionDenied,
-        "controlled native denial",
-    )));
+    denied[3] = Err(ReadError::Source(Error::new(ErrorCode::PermissionDenied, "controlled native denial")));
     let mut reader = activity_reader(denied);
     let error = reader.capture_worker_starvation(&expected).await.err().unwrap();
-    assert_eq!(error.code, culprit_core::ErrorCode::PermissionDenied);
+    assert_eq!(error.code, ErrorCode::PermissionDenied);
     assert_eq!(reader.query_count(), 4);
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
 }

@@ -1,6 +1,8 @@
 #[cfg(test)]
-use culprit_core::{LiveState, SessionAction};
+use culprit_core::LiveState;
 use culprit_model::{DatabaseIdentity, Error, ErrorCode, Result};
+#[cfg(test)]
+use culprit_model::SessionAction;
 use culprit_mssql_knowledge::activity::live::{LiveParticipant, LiveReading};
 use culprit_protocol::activity::ActivityFrame;
 
@@ -63,7 +65,7 @@ async fn collect_qualified_from<R: crate::read::NativeRead>(
     Ok((culprit_core::facts::mssql::bind_live(read)?, database))
 }
 
-async fn collect_native_from<R: crate::read::NativeRead>(
+pub(crate) async fn collect_native_from<R: crate::read::NativeRead>(
     reader: &mut crate::activity::ActivityReader<R>,
     qualify_actions: bool,
 ) -> Result<(LiveReading, DatabaseIdentity)> {

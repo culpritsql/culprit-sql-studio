@@ -1,4 +1,5 @@
 //! Composed snapshot, host-coverage, opt-in and scan-binding tests for SQL Server.
+mod activity;
 mod actual;
 mod archive;
 mod full_scan;

@@ -92,6 +92,7 @@ pub use crate::telemetry::{
 };
 pub use crate::test_support::AgentJob;
 pub use crate::test_support::OwnedSourceFixture;
+pub use crate::test_support::activity_inspection;
 pub use crate::test_support::full_scan::FullScanFixture;
 pub use crate::test_support::idle_census::{
     CensusInstance, INSTANCE_DISCOVERY_QUERIES, IdleClients, IdleIdentity, discover_instance,

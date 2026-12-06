@@ -1,12 +1,25 @@
 use super::*;
-use crate::activity::current_request_work::tests::{self as fixture, Io};
-use crate::instance::test_support::{epoch, metadata};
-use crate::read::{ReadError, ReadResult};
-use crate::resources::test_support::replace;
-use crate::value::{Rec, Val};
+use crate::{
+    activity::{
+        IdentityDetail, ReadOptions,
+        current_request_work::tests::{self as fixture, Io},
+    },
+    instance::test_support::{epoch, metadata},
+    read::{ReadError, ReadResult},
+    resources::test_support::replace,
+    value::{Rec, Val},
+};
+use culprit_model::{ActivityKey, NativeActivityIdentity, NativeIdentity};
+use culprit_protocol::{
+    CollectionBudget, NativeReadContext, SourceShutdown,
+    request_work::{NativeRequestOrigin, RequestOrigin},
+};
 use std::sync::atomic::Ordering;
 
-pub(crate) async fn focus_and_scope() -> (SourceReadFocus, SourceReadExecutionScope) {
+// Temporary cross-builder shim still called by `telemetry::readable_secondary_recovery::tests`.
+pub(crate) async fn focus_and_scope()
+-> (culprit_core::telemetry::SourceReadFocus, culprit_core::telemetry::SourceReadExecutionScope) {
+    use culprit_core::telemetry::*;
     let original = fixture::focus_for_role(false).await;
     let context = NativeReadContext {
         target: original.target.clone(),
@@ -24,6 +37,45 @@ pub(crate) async fn focus_and_scope() -> (SourceReadFocus, SourceReadExecutionSc
     let scope = SourceReadExecutionScope::from_context(focus.question, &context).unwrap();
     (focus, scope)
 }
+
+async fn native_origin_and_scope() -> (NativeRequestOrigin, LocalResourceReadScope) {
+    let mut reader = fixture::io(vec![
+        Ok(vec![metadata()]),
+        Ok(vec![epoch(100)]),
+        Ok(vec![fixture::authority("2020-01-01T06:00:00Z", Some("READ_ONLY"))]),
+    ]);
+    let owner = Context::read(&mut reader, "fixture.invalid", 1433).await.unwrap();
+    let partition = owner.source_partition().unwrap();
+    let target: culprit_protocol::CollectionTarget = owner.activity.database.into();
+    let context = NativeReadContext {
+        target: target.clone(),
+        partition: partition.clone(),
+        database_writable: Some(false),
+        observed_from: "2020-01-01T05:59:59Z".into(),
+        observed_until: "2020-01-01T05:59:59Z".into(),
+    };
+    let actor = ActivityKey {
+        session: NativeActivityIdentity { id: "42".into(), generation: "2020-01-01T04:00:00.0030000".into() },
+        request: Some(NativeActivityIdentity { id: "0".into(), generation: "2020-01-01T05:59:00.0030000".into() }),
+        transaction: None,
+    };
+    let mut statement_identity = NativeIdentity::new("AABB");
+    statement_identity.qualifiers.insert("begin".into(), "0".into());
+    statement_identity.qualifiers.insert("end".into(), "-1".into());
+    statement_identity.qualifiers.insert("database_id".into(), "7".into());
+    let origin = RequestOrigin {
+        target: &target,
+        partition: &partition,
+        database_writable: Some(false),
+        observed_at: "2020-01-01T05:59:59Z",
+        actor: &actor,
+        statement_identity: &statement_identity,
+    }
+    .into_owned();
+    let scope = LocalResourceReadScope::from_context(&context).unwrap();
+    (origin, scope)
+}
+
 fn ag(at: &str) -> Rec {
     let original = crate::replication::tests::availability();
     let original = replace(&original, &[("database_id", Val::Int(7)), ("is_local", Val::Int(1))]);
@@ -73,24 +125,31 @@ pub(crate) fn replies() -> Vec<ReadResult<Vec<Rec>>> {
 }
 async fn capture(
     replies: Vec<ReadResult<Vec<Rec>>>,
-) -> (Result<MssqlReadableSecondaryRecoveryPoint>, ActivityReader<Io>) {
-    let (focus, scope) = focus_and_scope().await;
+) -> (Result<RecoveryRead>, NativeRequestOrigin, ActivityReader<Io>) {
+    let (origin, scope) = native_origin_and_scope().await;
     let mut reader = ActivityReader::new(
         fixture::io(replies),
         ReadOptions { budget: CollectionBudget::default(), identity: IdentityDetail::Endpoint },
         "fixture.invalid".into(),
         1433,
     );
-    let result = reader.capture_readable_secondary_recovery(&focus, &scope).await;
-    (result, reader)
+    let result = reader.read_readable_secondary_recovery(origin.as_origin(), &scope, None).await;
+    (result, origin, reader)
 }
 #[tokio::test]
 async fn actual_local_database_recovery_epoch_and_readonly_ag_redo_bind_the_reader_without_global_incarnation() {
-    let (result, mut reader) = capture(replies()).await;
-    let point = result.unwrap();
-    assert!(point.context.target.database().unwrap().incarnation.is_none());
-    assert_eq!(point.native_blocking_readers().len(), 1);
-    assert_eq!(point.native_blocking_readers()[0].session, point.focus.original.key.session);
+    let (result, origin, mut reader) = capture(replies()).await;
+    let read = result.unwrap();
+    assert!(read.context.target.database().unwrap().incarnation.is_none());
+    let before = read.before.as_ref().unwrap();
+    let after = read.after.as_ref().unwrap();
+    assert!(before.is_valid() && after.is_valid());
+    assert_eq!(before.requests.len(), 1);
+    assert_eq!(after.requests.len(), 1);
+    let session = &origin.as_origin().actor.session;
+    assert!(before.requests[0].reader_is_native_blocker(session));
+    assert!(after.requests[0].reader_is_native_blocker(session));
+    assert_eq!(before.requests[0].reader_session.as_ref(), Some(session));
     assert_eq!(reader.query_count(), 14);
     {
         let calls = reader.io.trace.calls.lock().unwrap();
@@ -110,8 +169,8 @@ async fn native_error_or_cancel_at_each_phase_never_reacquires_or_finishes_an_un
     for index in 0..14 {
         let mut scripted = replies();
         scripted[index] = Err(ReadError::Stopped(CollectionStop::Cancelled));
-        let (result, mut reader) = capture(scripted).await;
-        assert_eq!(CollectionStop::from_error(&result.unwrap_err()), CollectionStop::Cancelled, "{index}");
+        let (result, _, mut reader) = capture(scripted).await;
+        assert_eq!(CollectionStop::from_error(&result.err().unwrap()), CollectionStop::Cancelled, "{index}");
         assert_eq!(reader.query_count(), index as u32 + 1);
         assert_eq!(reader.io.trace.reads_requiring_replacement.load(Ordering::SeqCst), 0);
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
@@ -137,11 +196,30 @@ async fn foreign_ag_member_reader_generation_and_final_role_do_not_become_native
             _ => ("updateability", Val::Text("READ_WRITE".into())),
         };
         rows[0] = replace(&rows[0], &[(name, value)]);
-        let (result, mut reader) = capture(scripted).await;
-        if matches!(defect, "ag-member" | "final-role") {
-            assert!(result.is_err(), "{defect}");
-        } else {
-            assert!(result.unwrap().native_blocking_readers().is_empty(), "{defect}");
+        let (result, origin, mut reader) = capture(scripted).await;
+        match defect {
+            "final-role" => assert!(result.is_err(), "{defect}"),
+            "ag-member" => {
+                let read = result.unwrap();
+                assert_ne!(
+                    read.before.as_ref().unwrap().replica.replica_id,
+                    read.after.as_ref().unwrap().replica.replica_id
+                );
+            }
+            "redo-reuse" => {
+                let read = result.unwrap();
+                assert_ne!(
+                    read.before.as_ref().unwrap().requests[0].session_generation_without_offset,
+                    read.after.as_ref().unwrap().requests[0].session_generation_without_offset
+                );
+            }
+            _ => {
+                let read = result.unwrap();
+                assert!(
+                    !read.after.as_ref().unwrap().requests[0]
+                        .reader_is_native_blocker(&origin.as_origin().actor.session)
+                );
+            }
         }
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     }
