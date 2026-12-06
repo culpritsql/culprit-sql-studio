@@ -1,0 +1,204 @@
+//! Runtime connection inputs, forwarding, and route-specific TLS option resolution.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::net::SocketAddr;
+use std::sync::Arc;
+
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
+use culprit_model::{EngineId, Environment, Error, ErrorCode, Result, Secret};
+
+/// System OpenSSH routing. The destination is `[user@]host` or an alias in the user's SSH configuration.
+/// An omitted port uses that configuration (normally 22); an omitted identity file uses its keys and agent.
+/// Passphrases are handled by the SSH agent, never stored here.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, Hash)]
+pub struct SshConfig {
+    pub destination: String,
+    pub port: Option<u16>,
+    pub identity_file: Option<String>,
+}
+
+/// A runtime route to a database. The logical hostname remains the identity for TLS, tokens and cloud metadata.
+/// Implementations own their forwarding resources until the last provider releases this handle. A SQL Server
+/// gateway may request another endpoint after a validated redirect; that connection must follow the same route.
+#[async_trait::async_trait]
+pub trait ConnectionTransport: Send + Sync {
+    async fn endpoint(&self, host: &str, port: u16) -> Result<ConnectionEndpoint>;
+}
+
+/// Diagnostics and cancellation for one physical connection attempt, never shared by hostname or another dial.
+/// Dropping the last handle may cancel a listener that has not accepted its database socket yet.
+pub trait ConnectionAttempt: Send + Sync {
+    fn failure(&self) -> Option<Error>;
+}
+
+/// A dial address and its attempt owner. Retain this until the driver finishes connecting, including TLS and login.
+pub struct ConnectionEndpoint {
+    pub address: SocketAddr,
+    pub attempt: Option<Arc<dyn ConnectionAttempt>>,
+}
+
+impl ConnectionEndpoint {
+    pub fn new(address: SocketAddr) -> Self {
+        Self { address, attempt: None }
+    }
+
+    pub fn failure(&self) -> Option<Error> {
+        self.attempt.as_ref().and_then(|attempt| attempt.failure())
+    }
+}
+
+pub fn transport_error(endpoint: Option<&ConnectionEndpoint>, error: Error) -> Error {
+    if matches!(error.code, ErrorCode::ConnectionFailed | ErrorCode::Timeout)
+        && let Some(failure) = endpoint.and_then(ConnectionEndpoint::failure)
+    {
+        return failure;
+    }
+    error
+}
+
+pub use culprit_model::AuthKind;
+
+/// Everything a provider needs to open connections. Secrets are resolved by the engine at connect time and never persisted here.
+#[derive(Deserialize, TS, Default)]
+pub struct ConnectionSpec {
+    pub engine: Option<EngineId>,
+    pub host: String,
+    pub port: Option<u16>,
+    pub database: Option<String>,
+    pub user: Option<String>,
+    pub auth: AuthKind,
+    pub environment: Environment,
+    /// Driver options such as `encrypt`, `trustServerCertificate`, `sslmode`.
+    pub options: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub ssh: Option<SshConfig>,
+    /// Runtime-only; serialized input cannot redirect a connection or supply a forwarding owner.
+    #[serde(skip)]
+    #[ts(skip)]
+    pub transport: Option<Arc<dyn ConnectionTransport>>,
+    /// The exact option names that selected the bundled RDS authorities on this runtime route.
+    #[serde(skip)]
+    #[ts(skip)]
+    pub bundled_rds_ca_options: BTreeSet<String>,
+    #[serde(skip)]
+    #[ts(skip)]
+    pub password: Option<Secret>,
+    #[serde(skip)]
+    #[ts(skip)]
+    pub token: Option<Secret>,
+}
+
+/// A file path as a person writes it, with `~/` meaning their home folder (a SQLite connection's file).
+pub fn expand_home(path: &str) -> std::path::PathBuf {
+    let Some(relative) = path.strip_prefix("~/") else { return path.into() };
+    let home = std::env::var_os("HOME").map(std::path::PathBuf::from).or_else(std::env::home_dir);
+    home.map_or_else(|| path.into(), |home| home.join(relative))
+}
+
+/// A database on this machine (loopback or a local socket). Only these default to opportunistic TLS; every other host
+/// gets a verified certificate unless the connection string explicitly asks for less.
+pub fn is_local_host(host: &str) -> bool {
+    let host = host.trim().trim_end_matches('.').trim_start_matches('[').trim_end_matches(']').to_ascii_lowercase();
+    if host == "localhost" || host.ends_with(".localhost") || host.starts_with('/') {
+        return true;
+    }
+    host.parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback())
+}
+
+impl ConnectionSpec {
+    pub fn check_transport(&self) -> Result<()> {
+        if self.ssh.is_some() && self.transport.is_none() {
+            return Err(Error::invalid("SSH forwarding has not been initialized")
+                .with_hint("Open this connection through Culprit's Workspace so its SSH route is managed"));
+        }
+        Ok(())
+    }
+
+    pub fn option(&self, key: &str) -> Option<&str> {
+        self.option_entry(key).map(|(_, value)| value)
+    }
+
+    pub fn option_entry(&self, key: &str) -> Option<(&str, &str)> {
+        self.options.iter().find(|(k, _)| k.eq_ignore_ascii_case(key)).map(|(k, v)| (k.as_str(), v.as_str()))
+    }
+
+    pub fn flag(&self, key: &str) -> Option<bool> {
+        let value = self.option(key)?;
+        Some(matches!(value.to_ascii_lowercase().as_str(), "true" | "yes" | "1" | "on" | "mandatory" | "strict"))
+    }
+}
+
+impl ConnectionSpec {
+    /// An independent provider or session that must retain the resolved credentials.
+    pub fn copy_with_credentials(&self) -> Self {
+        Self {
+            engine: self.engine.clone(),
+            host: self.host.clone(),
+            port: self.port,
+            database: self.database.clone(),
+            user: self.user.clone(),
+            auth: self.auth,
+            environment: self.environment,
+            options: self.options.clone(),
+            ssh: self.ssh.clone(),
+            transport: self.transport.clone(),
+            bundled_rds_ca_options: self.bundled_rds_ca_options.clone(),
+            password: self.password.as_ref().map(Secret::copy_secret),
+            token: self.token.as_ref().map(Secret::copy_secret),
+        }
+    }
+}
+
+use culprit_model::{ConnectionSecurityMode, ConnectionSecuritySpec, message};
+
+pub fn option(spec: &ConnectionSpec, names: &[&str]) -> Option<String> {
+    names
+        .iter()
+        .find_map(|name| {
+            spec.options.iter().find(|(key, _)| key.eq_ignore_ascii_case(name)).map(|(_, value)| value.clone())
+        })
+        .filter(|value| !value.trim().is_empty())
+}
+
+pub fn requires_verified_tls(spec: &ConnectionSpec) -> bool {
+    matches!(spec.auth, AuthKind::Entra | AuthKind::AwsIam)
+}
+
+pub fn route_default<'a>(security: &'a ConnectionSecuritySpec, spec: &ConnectionSpec) -> (&'a str, bool) {
+    let local = !requires_verified_tls(spec) && is_local_host(&spec.host);
+    let mode = if local { &security.local_default_mode } else { &security.default_mode };
+    (mode, local)
+}
+
+pub fn effective_raw_mode<'a>(
+    security: &'a ConnectionSecuritySpec,
+    spec: &ConnectionSpec,
+    requested: Option<&'a ConnectionSecurityMode>,
+) -> Option<&'a ConnectionSecurityMode> {
+    requested.filter(|mode| !requires_verified_tls(spec) || mode.verifies_identity).or_else(|| {
+        let (default, _) = route_default(security, spec);
+        security.raw_mode(default)
+    })
+}
+
+/// Resolve declared raw modes before applying an authentication or route default.
+pub fn resolve_raw_mode<'a>(
+    descriptor: &'a ConnectionSecuritySpec,
+    spec: &ConnectionSpec,
+) -> Result<&'a ConnectionSecurityMode> {
+    let mut selected = None;
+    for (option, value) in descriptor.raw_mode_options(&spec.options) {
+        let mode = descriptor.raw_mode(value).ok_or_else(|| unknown_raw_mode(descriptor, option))?;
+        selected.get_or_insert(mode);
+    }
+    effective_raw_mode(descriptor, spec, selected).ok_or_else(|| unknown_raw_mode(descriptor, &descriptor.mode_option))
+}
+
+fn unknown_raw_mode(descriptor: &ConnectionSecuritySpec, option: &str) -> Error {
+    let modes = descriptor.modes.iter().map(|mode| mode.value.as_str()).collect::<Vec<_>>().join(", ");
+    Error::invalid(message!("core.connection_security.unknown_raw_mode", option = option))
+        .with_hint(message!("core.connection_security.unknown_raw_mode_hint", modes = modes))
+}

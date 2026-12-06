@@ -10,6 +10,7 @@ mod archive_selector;
 mod budget;
 mod capture;
 mod capture_files;
+pub mod connection;
 mod failure_capture;
 pub use failure_capture::NativeFailureWindow;
 pub mod collector_diagnostics;

@@ -19,7 +19,7 @@ use culprit_clickhouse_knowledge::{
     reads::{ComparedPeriods, LiveProcessesRead},
 };
 use culprit_clickhouse_portable::plan::ClickHousePlanFacts;
-use culprit_core::{ConnectionSpec, ProviderReadContext, telemetry::*};
+use culprit_core::{ProviderReadContext, telemetry::*};
 use culprit_model::{
     ComponentVersion, DatabaseIdentity, Environment, Error, ErrorCode, NativeIdentity, ResolvedEngine, Result, Roster,
     ServerInfo,
@@ -28,6 +28,7 @@ use culprit_model::{
     plan::PlanWire,
     snapshot_options::SnapshotOptions,
 };
+use culprit_protocol::connection::ConnectionSpec;
 pub use execution::EstimatedPlan;
 pub use telemetry::telemetry_recipes;
 
