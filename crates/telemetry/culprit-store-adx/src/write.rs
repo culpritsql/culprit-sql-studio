@@ -1,5 +1,8 @@
 //! ADX write registration. The host supplies independent query, ingestion and recovery credentials.
 
+mod options;
+pub use options::{AdxDeliveryConfig, AdxDeliveryTransport, WriteOptions};
+
 use crate::{
     READ,
     catalog::SchemaCatalog,

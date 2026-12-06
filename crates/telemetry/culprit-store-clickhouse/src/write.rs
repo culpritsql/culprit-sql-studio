@@ -1,5 +1,8 @@
 //! ClickHouse write registration. Credentials are fetched when the sink is opened.
 
+mod options;
+pub use options::WriteOptions;
+
 use crate::{
     READ,
     catalog::SchemaCatalog,

@@ -25,6 +25,15 @@ impl StoreDeployment {
     }
 }
 
+/// The store owns decoding and validation of its write configuration.
+pub trait StoreWriteOptions {
+    fn configure_target(
+        &self,
+        credentials: Arc<dyn culprit_protocol::CredentialResolver>,
+        validation: Arc<dyn crate::delivery::object_store::transport::ObjectTransport>,
+    ) -> Result<Box<dyn StoreWriteDestination>>;
+}
+
 /// A configured write target can be inspected before any delivery session is opened.
 pub trait StoreWriteDestination: Send + Sync {
     fn destination(&self) -> &str;
