@@ -279,7 +279,7 @@ fn with_io<R: NativeRead + 'static>(
     bind_execution_capture(native, &request, culprit_core::facts::mssql::bind_reader_work)
 }
 
-async fn request() -> CollectionRequest {
+pub(in crate::telemetry) async fn request() -> CollectionRequest {
     let focus = source_focus().await;
     let original = focus.execution_profile_request().unwrap();
     let context = NativeReadContext {

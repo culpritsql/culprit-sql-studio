@@ -249,16 +249,18 @@ async fn echoed_final_selectors_cannot_relabel_a_different_native_header_as_the_
 #[tokio::test]
 async fn stricter_sql_plan_and_aggregate_limits_are_independent_and_never_reset_per_candidate() {
     let focus = writer_focus().await;
-    let mut observation = PageWaitWriterObservation {
+    let lookup = culprit_core::facts::mssql::writer_lookup(&focus).unwrap();
+    let mut observation = NativeWriterObservation {
         observed_from: "2020-01-01T06:00:00Z".into(),
         observed_until: "2020-01-01T06:00:00Z".into(),
         focus_key: focus.key().unwrap(),
         target_state: PageWriterTargetState::Unavailable,
         page: None,
-        candidates: vec![unverified(&focus.candidates[0])],
+        candidates: vec![unverified(&lookup.candidates[0])],
     };
+    let wire_size = culprit_core::facts::mssql::writer_wire_size;
     let budget = CollectionBudget { max_sql_bytes: 2048, max_plan_bytes: 1024, ..Default::default() };
-    let limit = payload_allowance(&observation, &budget).unwrap();
+    let limit = payload_allowance(&observation, &budget, wire_size).unwrap();
     assert_eq!(limit.statement, 2048);
     assert_eq!(limit.plan, 1024);
     let wide = CollectionBudget {
@@ -267,9 +269,9 @@ async fn stricter_sql_plan_and_aggregate_limits_are_independent_and_never_reset_
         max_plan_bytes: 64 * 1024,
         ..Default::default()
     };
-    let one = payload_allowance(&observation, &wide).unwrap();
+    let one = payload_allowance(&observation, &wide, wire_size).unwrap();
     observation.candidates = vec![observation.candidates[0].clone(); MAX_PAGE_WAIT_WRITER_CANDIDATES];
-    let eight = payload_allowance(&observation, &wide).unwrap();
+    let eight = payload_allowance(&observation, &wide, wire_size).unwrap();
     assert!(eight.statement < one.statement && eight.plan < one.plan);
     let mut owner = reader(replies());
     owner.options.budget.max_plan_bytes = 1024;
