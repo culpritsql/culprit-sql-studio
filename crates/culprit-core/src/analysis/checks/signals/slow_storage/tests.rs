@@ -77,6 +77,7 @@ fn physical_storage_advice_requires_native_operation_meaning_on_every_engine() {
             let mut row = file("native-data");
             row.context.read = accounting;
             let snapshot = snapshot_for(engine.clone(), vec![row.clone()]);
+            row.database = Some(snapshot.server.database.clone());
             let cases = slow_files(&snapshot);
             assert_eq!(cases.len(), usize::from(accounting == IoAccounting::StorageOperation));
             assert_eq!(snapshot.pressure.as_ref().unwrap().files, [row]);

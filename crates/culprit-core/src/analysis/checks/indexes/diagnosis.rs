@@ -236,7 +236,8 @@ mod tests {
     fn index_diagnoses_use_only_their_paired_scan_and_match_registered_checks() {
         let fixture = include_str!("../../../../../../fixtures/mssql-demo.json");
         let snapshot: Snapshot = serde_json::from_str(fixture).unwrap();
-        let other: Snapshot = serde_json::from_str(fixture).unwrap();
+        let mut other: Snapshot = serde_json::from_str(fixture).unwrap();
+        other.id = "independent-catalog-scan".into();
         let roster = culprit_portable_roster::builtin_roster();
         let resolved = crate::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
         let inputs = crate::analysis::portable::ScanInputs::new(resolved).unwrap();
