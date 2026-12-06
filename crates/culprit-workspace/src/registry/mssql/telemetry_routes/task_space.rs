@@ -460,7 +460,7 @@ async fn wrong_or_focused_selections_and_expanded_subjects_do_not_enter_the_task
     }));
     assert!(!selector.matches(&focused));
     let question = question_request(true).await;
-    assert!(!selector.matches(&question));
+    assert_eq!(SourceReadQuestion::Mssql(MssqlQuestion::TemporarySpaceContributors).selector(), selector);
     assert!(SourceReadQuestion::Mssql(MssqlQuestion::TemporarySpaceContributors).selector().matches(&question));
 }
 

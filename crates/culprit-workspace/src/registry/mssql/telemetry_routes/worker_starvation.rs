@@ -162,7 +162,18 @@ async fn database_worker_request(edition: i64, writable: bool) -> CollectionRequ
             ),
         ],
     );
-    let auth = replace(&database_context(edition), &[("updateability", Val::Text(role.into()))]);
+    let auth = replace(
+        &database_context(edition),
+        &[
+            ("updateability", Val::Text(role.into())),
+            ("incarnation", if edition == 5 { Val::Text("logical-guid".into()) } else { Val::Null }),
+            ("physical_incarnation", if edition == 5 { Val::Text("physical-guid".into()) } else { Val::Null }),
+            (
+                "replica_id",
+                if edition == 5 { Val::Text("91487244-730d-4b83-8e49-d482241c7288".into()) } else { Val::Null },
+            ),
+        ],
+    );
     let data = if edition == 5 {
         vec![Ok(vec![azure_platform()]), Ok(vec![auth.clone()]), Ok(vec![threadpool]), Ok(vec![auth])]
     } else {
