@@ -102,6 +102,11 @@ pub mod wire_leaves;
 pub mod workload;
 
 #[cfg(not(culprit_browser_catalog))]
+pub mod derived_diagnosis;
+#[cfg(not(culprit_browser_catalog))]
+pub mod reports;
+
+#[cfg(not(culprit_browser_catalog))]
 pub use analysis_provenance::{
     AnalysisExtension, AnalysisOrigin, AnalysisProvenance, AnalysisStage, CollectionProvenance, PipelineProvenance,
 };

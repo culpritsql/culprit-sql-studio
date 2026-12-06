@@ -10,17 +10,8 @@ pub use executions::{
     MAX_JOB_EXECUTION_ENTRIES, MAX_JOB_EXECUTION_RECORDS, MAX_JOB_EXECUTION_SOURCES,
 };
 
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub enum JobEntryKind {
-    State,
-    RetainedRun,
-    RetainedStep,
-    AgentContext,
-    ContinuousAggregate,
-}
+// bridge(core-cut): removed by the Core re-export sweep
+pub use culprit_model::reports::jobs::JobEntryKind;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]

@@ -1,20 +1,19 @@
 //! A census is an observed native population, never a diagnosis or a transport-connection count.
-use crate::{MeasurementScope, SourceOutcome, telemetry::*};
+use crate::{ActivityPopulation, DiagnosticEvidenceRef, NativeReadContext};
+use culprit_model::{ActivityKey, ActivityScopeBasis, MeasurementScope, SourceOutcome, StateSourceCoverage};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
 pub struct SessionCensusField {
     pub key: String,
     pub label: String,
     pub value: Option<String>,
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
 pub struct SessionCensusEntry {
     pub activity: ActivityKey,
     pub reference: Option<DiagnosticEvidenceRef>,
@@ -25,9 +24,8 @@ pub struct SessionCensusEntry {
     pub fields: Vec<SessionCensusField>,
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
 pub struct SessionCensusReport {
     pub context: NativeReadContext,
     pub observed_at: String,
@@ -53,9 +51,8 @@ pub struct SessionCensusReport {
 }
 
 /// Exact labels from one native session population. Equality is grouping, never authenticated application ownership.
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
 pub struct SessionClientGroupKey {
     pub database: SessionClientDatabase,
     pub host: Option<String>,
@@ -63,9 +60,8 @@ pub struct SessionClientGroupKey {
     pub library: Option<String>,
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
 pub struct SessionCensusClientGroup {
     pub key: SessionClientGroupKey,
     pub observed_sessions: u32,
@@ -74,9 +70,8 @@ pub struct SessionCensusClientGroup {
     pub fields: Vec<SessionCensusField>,
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
 pub struct SessionCensusClientGroups {
     pub title: String,
     pub summary: String,
@@ -91,8 +86,8 @@ pub struct SessionCensusClientGroups {
 /// Native scope for a grouping label, not a database incarnation or attribution of accumulated work.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
 pub enum SessionClientDatabase {
     CurrentSession { native_id: String, name: Option<String> },
     Backend { native_id: String, name: Option<String> },
@@ -116,8 +111,8 @@ impl SessionClientDatabase {
 /// Coverage of the original census, not a claim of one hour of observed query work or a healthy service.
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
 pub enum RecentClientPopulationCoverage {
     CompleteOriginalCensus,
     PartialOriginalCensus,
@@ -127,9 +122,8 @@ pub enum RecentClientPopulationCoverage {
 }
 
 /// A named filter of this same original census. Selected sessions keep their lifetime totals and native clocks.
-#[derive(Serialize, Deserialize, TS, Clone, Debug)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
 pub struct SessionCensusRecentClients {
     pub window_ms: u32,
     pub reported_label_policy: String,

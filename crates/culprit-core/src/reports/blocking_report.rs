@@ -1,5 +1,7 @@
 //! A focused native closure explains its own current frame separately from its original incident binding.
 use crate::{Blocking, MaintenanceReport, SourceState, telemetry::*};
+// bridge(core-cut): removed by the Core re-export sweep
+pub use culprit_model::reports::blocking_explanations::{MetadataQueueExplanation, OutputBlockingExplanation};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -45,16 +47,6 @@ pub struct MetadataQueueReport {
     pub explanations: Vec<MetadataQueueExplanation>,
     pub limitations: Vec<String>,
 }
-#[derive(Serialize, Deserialize, TS, Clone, Debug)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub struct MetadataQueueExplanation {
-    pub key: String,
-    pub victim_summary: String,
-    pub mechanism: String,
-    pub investigation: String,
-    pub verify: String,
-}
 
 /// Same-point native blocking/output explanation, separate from resource modes, acquiring SQL and current actions.
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
@@ -65,14 +57,4 @@ pub struct OutputBlockingReport {
     pub summary: String,
     pub explanations: Vec<OutputBlockingExplanation>,
     pub limitations: Vec<String>,
-}
-#[derive(Serialize, Deserialize, TS, Clone, Debug)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub struct OutputBlockingExplanation {
-    pub key: String,
-    pub victim_summary: String,
-    pub mechanism: String,
-    pub investigation: String,
-    pub verify: String,
 }

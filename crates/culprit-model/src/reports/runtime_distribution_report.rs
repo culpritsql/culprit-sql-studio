@@ -1,10 +1,9 @@
 //! Explanations reference exact captured populations; native bucket rows remain in the evidence once.
-use crate::{Metric, ResetMarker, SourceOutcome, telemetry::NativeIdentity};
+use crate::{Metric, NativeIdentity, ResetMarker, SourceOutcome};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
-#[ts(export)]
 pub struct RuntimeDistributionReport {
     pub sources: Vec<SourceOutcome>,
     pub title: String,
@@ -14,7 +13,6 @@ pub struct RuntimeDistributionReport {
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
-#[ts(export)]
 pub struct RuntimeDistributionExplanation {
     pub observation_key: String,
     pub identity: NativeIdentity,

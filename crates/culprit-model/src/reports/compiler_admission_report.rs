@@ -1,14 +1,10 @@
 //! Explanations reference raw compiler facts once. A waiting request is affected, never a named memory holder.
-use crate::{
-    SourceState,
-    telemetry::{ActivityKey, NativeIdentity},
-};
+use crate::{ActivityKey, NativeIdentity, SourceState};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub struct CompilerAdmissionReport {
     pub source_state: Option<SourceState>,
     pub source_reason: Option<String>,
@@ -19,9 +15,8 @@ pub struct CompilerAdmissionReport {
     pub gateways: Vec<CompilerGatewayExplanation>,
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub struct CompilerWaiterExplanation {
     pub observation_key: String,
     pub activity: ActivityKey,
@@ -31,9 +26,8 @@ pub struct CompilerWaiterExplanation {
     pub verify: String,
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub struct CompilerGatewayExplanation {
     pub observation_key: String,
     pub identity: NativeIdentity,

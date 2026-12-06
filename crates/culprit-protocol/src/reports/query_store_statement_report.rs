@@ -1,11 +1,12 @@
 //! A statement link preserves the independently captured definition, namespace and payload availability.
-use crate::telemetry::{DiagnosticEvidenceRef, PayloadUnavailable, StatementOrigin};
+use crate::DiagnosticEvidenceRef;
+use culprit_model::plan::PayloadUnavailable;
+use culprit_model::workload::StatementOrigin;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
 pub struct QueryStoreDefinitionRead {
     pub namespace: QueryStoreDefinitionNamespace,
     /// Selected authenticated manifest rows, never the entire Query Store query population.
@@ -16,8 +17,8 @@ pub struct QueryStoreDefinitionRead {
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
 pub enum QueryStoreDefinitionNamespace {
     Matched,
     Unverified,
@@ -26,8 +27,8 @@ pub enum QueryStoreDefinitionNamespace {
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
 pub enum QueryStoreStatementBinding {
     Captured,
     Matched,
@@ -38,9 +39,8 @@ pub enum QueryStoreStatementBinding {
     IdentityUnavailable,
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
 pub struct QueryStoreStatementExplanation {
     pub binding: QueryStoreStatementBinding,
     pub definition: Option<DiagnosticEvidenceRef>,

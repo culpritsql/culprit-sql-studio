@@ -52,29 +52,26 @@ CommitPipelineCounter.ts CommitPipelineCounterKind.ts CommitPipelineCoverage.ts 
 CommitPipelineIncrease.ts CommitPipelineInterval.ts CommitPipelineIntervalGap.ts CommitPipelineIntervalIssue.ts
 CommitPipelineIntervalMechanism.ts CommitPipelineIntervalScope.ts CommitPipelineIntervalValue.ts
 CommitPipelineOriginal.ts CommitPipelineProducerActor.ts CommitPipelineReport.ts CommitPipelineStage.ts
-CompilationAdmissionMembership.ts CompilationAdmissionReport.ts CompilationChange.ts
-CompilationComparisonIssue.ts CompilationComparisonReport.ts
-CompilationExplanation.ts CompilationReport.ts CompilationSnapshot.ts
-CompilerAdmissionReport.ts CompilerAdmissionSnapshot.ts CompilerGatewayExplanation.ts
-CompilerWaiterExplanation.ts CompletedSpillEntry.ts CompletedSpillReference.ts
+CompilationAdmissionMembership.ts CompilationAdmissionReport.ts
+CompilationSnapshot.ts
+CompilerAdmissionSnapshot.ts
+CompletedSpillEntry.ts CompletedSpillReference.ts
 CompletedSpillReport.ts CompletedSpillState.ts CompletedSpillStatementBinding.ts Confidence.ts
-ConnectionOutcomeEntry.ts ConnectionOutcomeMetric.ts
-ConnectionOutcomeReference.ts ConnectionOutcomeReport.ts ConnectionOutcomeSnapshot.ts ConnectionReview.ts
+ConnectionOutcomeSnapshot.ts ConnectionReview.ts
 ConnectionSecurity.ts ConnectionSecurityInfo.ts ContentionBaseline.ts CountBaseline.ts
-CounterRatioEntry.ts
-CounterRatioReport.ts CurrentExecutionPrerequisite.ts
+CurrentExecutionPrerequisite.ts
 CurrentExecutionProfileAnswer.ts CurrentExecutionProfileReport.ts
-CurrentRequestWorkEntry.ts CurrentRequestWorkProfile.ts CurrentRequestWorkReport.ts
+CurrentRequestWorkProfile.ts
 CurrentRequestWorkSnapshot.ts Dashboard.ts DashboardLive.ts DataIoAccounting.ts
 DeadlockEvent.ts DeclaredSample.ts
 DefinitionCoverage.ts
-DeliveryProblem.ts DerivedAttributionStatus.ts DerivedCaller.ts DerivedCatalogProvenance.ts
-DerivedCatalogTime.ts DerivedCausalRole.ts DerivedCausalRoleKind.ts DerivedCause.ts DerivedChange.ts
-DerivedChangeEvaluation.ts DerivedCheckEvaluation.ts DerivedContextIssue.ts DerivedDiagnosis.ts
-DerivedDiagnosisCounts.ts DerivedDiagnosisDescription.ts DerivedDisplayContext.ts DerivedFinding.ts
-DerivedFindingAssessment.ts DerivedFindingEvaluations.ts DerivedFindingScope.ts DerivedGuidance.ts
-DerivedIncident.ts DerivedIncidentQuery.ts DerivedInputReference.ts DerivedInputRole.ts DerivedOutputCoverage.ts
-DerivedOutputCoverageSet.ts DerivedOutputGap.ts DerivedQuery.ts DerivedQueryIdentity.ts
+DeliveryProblem.ts DerivedCaller.ts
+DerivedChange.ts
+DerivedDiagnosis.ts
+DerivedDiagnosisDescription.ts DerivedFinding.ts
+DerivedFindingAssessment.ts DerivedFindingEvaluations.ts DerivedFindingScope.ts
+DerivedIncident.ts DerivedIncidentQuery.ts
+DerivedQueryIdentity.ts
 DiagnosticAnalysisIssue.ts DiagnosticAnalysisStatus.ts DiagnosticAncestryRole.ts DiagnosticAttemptReceipt.ts
 DiagnosticCaptureDescription.ts DiagnosticCaptureRef.ts DiagnosticCheckpoint.ts DiagnosticCheckpointPart.ts
 DiagnosticEpisode.ts DiagnosticEvidenceRef.ts DiagnosticExecutionBinding.ts DiagnosticFocus.ts
@@ -103,10 +100,10 @@ IndexCleanup.ts IndexConfigurationEntry.ts IndexConfigurationField.ts IndexConfi
 IndexFilterFacts.ts IndexNote.ts IndexStat.ts
 IndexUsageScope.ts IndexedViewIndexEntry.ts IndexedViewsReport.ts
 InstanceResourceField.ts InstanceResourceGroup.ts
-InstanceResourceReport.ts ItemKind.ts JobAcquisitionReference.ts JobEntry.ts
-JobEntryKind.ts JobExecution.ts JobExecutionAssessment.ts JobExecutionDiagnostics.ts JobExecutionEvent.ts
-JobExecutionIdentity.ts JobExecutionKind.ts
-JobExecutionPlacement.ts JobExecutionProjection.ts JobExecutionReference.ts JobExecutionSourceCoverage.ts
+InstanceResourceReport.ts ItemKind.ts JobEntry.ts
+JobExecution.ts JobExecutionDiagnostics.ts JobExecutionEvent.ts
+JobExecutionIdentity.ts
+JobExecutionProjection.ts JobExecutionReference.ts
 JobExecutionTime.ts JobsReport.ts LexError.ts LiveState.ts LocalCaptureAnalysisKind.ts
 LogRateGovernanceReason.ts LoggedFailure.ts MaintenanceBlockingReport.ts
 MaintenanceClassification.ts MaintenanceClassificationIssue.ts MaintenanceDirection.ts
@@ -118,7 +115,7 @@ MemoryGrantAdmission.ts MemoryParticipantExplanation.ts
 MemoryParticipantMechanism.ts MemoryParticipantReference.ts MemoryParticipantsReport.ts MergedRequest.ts
 Message.ts MessageValue.ts
 MetadataQueueAffected.ts MetadataQueueCandidate.ts MetadataQueueCandidateActor.ts MetadataQueueCascade.ts
-MetadataQueueEvidence.ts MetadataQueueExplanation.ts MetadataQueueHolder.ts MetadataQueueIssue.ts
+MetadataQueueEvidence.ts MetadataQueueHolder.ts MetadataQueueIssue.ts
 MetadataQueueReport.ts MetadataQueueResource.ts MetadataQueueStatus.ts
 MssqlAgentJobsSnapshot.ts
 MssqlAnswer.ts
@@ -140,8 +137,8 @@ NumaNodeFieldAvailability.ts NumaNodePopulationReport.ts NumaNodeReport.ts Objec
 ObjectDefinitionRecord.ts Observation.ts ObservationBody.ts ObservedProbeAttempt.ts
 ObservedScanAttempt.ts OpenTransaction.ts
 OperationalReports.ts OriginalObservationVerdict.ts
-OriginalProbeResult.ts OutboxEntry.ts OutboxProblem.ts OutboxStatus.ts OutputBlockingCase.ts
-OutputBlockingDependency.ts OutputBlockingEvidence.ts OutputBlockingExplanation.ts OutputBlockingIssue.ts
+OutboxEntry.ts OutboxProblem.ts OutboxStatus.ts OutputBlockingCase.ts
+OutputBlockingDependency.ts OutputBlockingEvidence.ts OutputBlockingIssue.ts
 OutputBlockingReport.ts OutputBlockingStatus.ts OutputGrantRetentionAnswer.ts OutputGrantRetentionReport.ts
 OutputGrantRetentionStatus.ts
 PageServerReadEntry.ts PageServerReadEntryIdentity.ts
@@ -167,22 +164,22 @@ PostgresErrorReading.ts
 PostgresPrerequisite.ts
 PostgresSessionContext.ts
 
-PresentationAspect.ts Pressure.ts ProbeOutcome.ts
+PresentationAspect.ts Pressure.ts
 ProcessCpuIntervalReport.ts ProcessCpuPopulationReport.ts ProcessCpuReport.ts
 ProviderAcquisitionReport.ts ProviderAcquisitionSummary.ts ProviderFactoryOutcome.ts ProviderFactorySpan.ts
 ProviderIncident.ts ProviderIncidentSource.ts ProviderReadCoverage.ts ProviderReadDisposition.ts
 ProviderReadFailure.ts ProviderReadGap.ts ProviderReadKind.ts ProviderReaderDisposition.ts
-ProviderReaderExplanation.ts ProviderReaderSummary.ts ProviderSetupAccounting.ts
+ProviderReaderSummary.ts ProviderSetupAccounting.ts
 QueryCompilationAnswer.ts QueryCompilationGap.ts QueryCompilationSelection.ts QueryCosts.ts QueryDefinition.ts
 QueryHint.ts QueryHistoryDescription.ts QueryHistoryFragment.ts QueryHistoryPopulationBinding.ts
 QueryHistoryPopulationBindingEntry.ts QueryProgress.ts QueryRef.ts QueryRuntimeFragmentEntry.ts
-QueryRuntimeFragmentMetric.ts QueryRuntimeFragmentReport.ts QueryStat.ts QueryStoreDefinitionNamespace.ts
-QueryStoreDefinitionRead.ts QueryStoreScope.ts QueryStoreStatementBinding.ts QueryStoreStatementExplanation.ts
+QueryRuntimeFragmentMetric.ts QueryRuntimeFragmentReport.ts QueryStat.ts
+QueryStoreScope.ts
 QueryVariantFamily.ts QueryWaitCoverage.ts QueryWaitFragmentEntry.ts
 QueryWaitFragmentReport.ts
-ReadPhaseAccounting.ts ReadWorkExplanation.ts
+ReadPhaseAccounting.ts
 ReadWorkMetrics.ts ReadWorkSummary.ts ReadableSecondaryRecoveryAnswer.ts ReadableSecondaryRecoveryReport.ts
-RecentClientPopulationCoverage.ts RecipeAdmission.ts RecipeCostReceipt.ts RecipeCostScope.ts RecipeDescriptor.ts
+RecipeAdmission.ts RecipeCostReceipt.ts RecipeCostScope.ts RecipeDescriptor.ts
 RecipeExecutionAdmission.ts RecipePurpose.ts RecipeQualificationState.ts
 RecipeQualificationSummary.ts RecipeSelector.ts RecipeSubject.ts RecommendedIndex.ts
 RecordedChangeCaptureHistories.ts RecordedExecutionFocus.ts RecordedExecutionLookup.ts
@@ -201,32 +198,30 @@ ResourceMeasurement.ts ResourceSample.ts ResourceSampleRecord.ts
 RetainedActualPlan.ts
 RetainedFailureReport.ts
 ReviewedTlsMode.ts RunsSaid.ts RuntimeDistribution.ts
-RuntimeDistributionExplanation.ts RuntimeDistributionIssue.ts RuntimeDistributionOrigin.ts
-RuntimeDistributionReport.ts RuntimeDuration.ts RuntimeHistogramBucket.ts
+RuntimeDistributionIssue.ts RuntimeDistributionOrigin.ts
+RuntimeDuration.ts RuntimeHistogramBucket.ts
 RuntimePopulation.ts RuntimePopulationCatalog.ts
 RuntimePopulationMembership.ts RuntimeQuantile.ts SampleHistoryHeader.ts
 SaveWarehouseConnection.ts SchedulerEntry.ts SchedulerField.ts SchedulerFieldAvailability.ts SchedulerReport.ts
 SchedulerUnqualifiedValue.ts SessionActionRequest.ts
-SessionActionRoute.ts SessionCensusClientGroup.ts SessionCensusClientGroups.ts
-SessionCensusEntry.ts SessionCensusField.ts SessionCensusRecentClients.ts SessionCensusReport.ts
-SessionClientDatabase.ts SessionClientGroupKey.ts
+SessionActionRoute.ts
 SessionNativeContext.ts
 SettingDefaultSource.ts SettingNature.ts
 SettingObservation.ts SeverityCount.ts Signal.ts SignalStatus.ts SignalUnit.ts
 SizeBaseline.ts Snapshot.ts SnapshotCaptureHeader.ts SnapshotDataset.ts
-SnapshotSelectionFocus.ts SourceAcquisitionSeal.ts SourceConnectionExplanation.ts
-SourceNativeIntervalExplanation.ts SourceObservation.ts SourceOverheadCaptureSummary.ts SourceOverheadReport.ts
+SnapshotSelectionFocus.ts SourceAcquisitionSeal.ts
+SourceObservation.ts SourceOverheadCaptureSummary.ts SourceOverheadReport.ts
 SourceReadAnswer.ts SourceReadExecutionScope.ts SourceReadFocus.ts SourceReadHeader.ts
 SourceReadPrerequisite.ts SourceReadQuestion.ts SourceReadStage.ts SourceReadStageState.ts SourceReadStages.ts
 SpacePart.ts SpaceUsage.ts
 StateSnapshotDescription.ts
 StatementCounterSnapshot.ts StatementEvidence.ts StatementGrantExplanation.ts
 StatementGrantRead.ts StatementGrantReference.ts StatementGrantReport.ts StatementGrantSnapshot.ts
-StatementOutcomeCounts.ts StatementProblem.ts StatementQuote.ts
-StatementRetryCounts.ts StatementRuntimeDistribution.ts StatementTemporaryWork.ts
-StatementWorkBaseline.ts StatementWorkEntry.ts StatementWorkReport.ts StorageEntry.ts
+StatementProblem.ts StatementQuote.ts
+StatementRuntimeDistribution.ts StatementTemporaryWork.ts
+StatementWorkBaseline.ts StatementWorkEntry.ts StatementWorkReport.ts
 StoragePointRef.ts StorageRead.ts
-StorageReport.ts Subject.ts SubjectKind.ts Summary.ts SuspectPageRow.ts SuspectPagesScope.ts
+Subject.ts SubjectKind.ts Summary.ts SuspectPageRow.ts SuspectPagesScope.ts
 TableAdvice.ts TableAdviceKind.ts TableDdl.ts TableDdlItem.ts
 TableStat.ts TableStorage.ts
 TaskAllocationActivity.ts

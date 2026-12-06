@@ -1,14 +1,13 @@
 //! Shared aggregate fractions retain their exact native inputs and explicit limitations.
 use crate::{
     MeasurementScope, Metric, SourceState,
-    telemetry::{CounterRatioIssue, CounterRatioKind},
+    native_counters::{CounterRatioIssue, CounterRatioKind},
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub struct CounterRatioEntry {
     pub observation_key: String,
     pub kind: CounterRatioKind,
@@ -23,9 +22,8 @@ pub struct CounterRatioEntry {
     pub metrics: Vec<Metric>,
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub struct CounterRatioReport {
     pub source_state: Option<SourceState>,
     pub source_reason: Option<String>,

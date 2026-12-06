@@ -333,6 +333,43 @@ pub fn write_typescript(directory: &Path) -> Result<(), ExportError> {
     crate::changes::QueryChange::export(&config)?;
     crate::signals::IndexLockCounts::export(&config)?;
     crate::signals::IndexEscalationCounts::export(&config)?;
+    crate::reports::compiler_admission_report::CompilerAdmissionReport::export(&config)?;
+    crate::reports::compiler_admission_report::CompilerWaiterExplanation::export(&config)?;
+    crate::reports::compiler_admission_report::CompilerGatewayExplanation::export(&config)?;
+    crate::reports::counter_ratio_report::CounterRatioEntry::export(&config)?;
+    crate::reports::counter_ratio_report::CounterRatioReport::export(&config)?;
+    crate::reports::runtime_distribution_report::RuntimeDistributionReport::export(&config)?;
+    crate::reports::runtime_distribution_report::RuntimeDistributionExplanation::export(&config)?;
+    crate::reports::blocking_explanations::MetadataQueueExplanation::export(&config)?;
+    crate::reports::blocking_explanations::OutputBlockingExplanation::export(&config)?;
+    crate::reports::source_overhead::SourceNativeIntervalExplanation::export(&config)?;
+    crate::reports::source_overhead::SourceConnectionExplanation::export(&config)?;
+    crate::reports::provider_acquisition::ReadWorkExplanation::export(&config)?;
+    crate::reports::provider_acquisition::ProviderReaderExplanation::export(&config)?;
+    crate::reports::provider_acquisition::OriginalProbeResult::export(&config)?;
+    crate::reports::provider_acquisition::ProbeOutcome::export(&config)?;
+    crate::reports::statement_outcomes::StatementOutcomeCounts::export(&config)?;
+    crate::reports::statement_outcomes::StatementRetryCounts::export(&config)?;
+    crate::reports::jobs::JobEntryKind::export(&config)?;
+    crate::reports::jobs::JobAcquisitionReference::export(&config)?;
+    crate::reports::jobs::JobExecutionKind::export(&config)?;
+    crate::reports::jobs::JobExecutionPlacement::export(&config)?;
+    crate::reports::jobs::JobExecutionSourceCoverage::export(&config)?;
+    crate::reports::jobs::JobExecutionAssessment::export(&config)?;
+    crate::derived_diagnosis::DerivedDiagnosisCounts::export(&config)?;
+    crate::derived_diagnosis::DerivedOutputGap::export(&config)?;
+    crate::derived_diagnosis::DerivedOutputCoverage::export(&config)?;
+    crate::derived_diagnosis::DerivedOutputCoverageSet::export(&config)?;
+    crate::derived_diagnosis::DerivedContextIssue::export(&config)?;
+    crate::derived_diagnosis::DerivedCheckEvaluation::export(&config)?;
+    crate::derived_diagnosis::DerivedInputRole::export(&config)?;
+    crate::derived_diagnosis::DerivedCatalogTime::export(&config)?;
+    crate::derived_diagnosis::DerivedCatalogProvenance::export(&config)?;
+    crate::derived_diagnosis::DerivedDisplayContext::export(&config)?;
+    crate::derived_diagnosis::DerivedGuidance::export(&config)?;
+    crate::derived_diagnosis::DerivedAttributionStatus::export(&config)?;
+    crate::derived_diagnosis::DerivedCausalRoleKind::export(&config)?;
+    crate::derived_diagnosis::DerivedCausalRole::export(&config)?;
     Ok(())
 }
 

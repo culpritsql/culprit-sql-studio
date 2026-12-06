@@ -85,6 +85,15 @@ MODEL = PLAN_MODEL | frozenset(name + ".ts" for name in """
     CheckAssessment CheckStatus PostureSnapshot
     AnalysisStage AnalysisExtension PipelineProvenance AnalysisOrigin CollectionProvenance AnalysisProvenance
     EventKind EventSource EventAction EventLink ChangeRequest ChangeStatus PlanSwitch QueryChange IndexLockCounts IndexEscalationCounts
+    CompilerAdmissionReport CompilerWaiterExplanation CompilerGatewayExplanation
+    CounterRatioEntry CounterRatioReport RuntimeDistributionReport RuntimeDistributionExplanation
+    MetadataQueueExplanation OutputBlockingExplanation SourceNativeIntervalExplanation SourceConnectionExplanation
+    ReadWorkExplanation ProviderReaderExplanation OriginalProbeResult ProbeOutcome
+    StatementOutcomeCounts StatementRetryCounts
+    JobEntryKind JobAcquisitionReference JobExecutionKind JobExecutionPlacement JobExecutionSourceCoverage JobExecutionAssessment
+    DerivedDiagnosisCounts DerivedOutputGap DerivedOutputCoverage DerivedOutputCoverageSet
+    DerivedContextIssue DerivedCheckEvaluation DerivedInputRole DerivedCatalogTime DerivedCatalogProvenance
+    DerivedDisplayContext DerivedGuidance DerivedAttributionStatus DerivedCausalRoleKind DerivedCausalRole
 """.split())
 
 PROTOCOL = frozenset(name + ".ts" for name in """
@@ -119,6 +128,13 @@ PROTOCOL = frozenset(name + ".ts" for name in """
     MonitoringEnrollmentSummary MonitoringGap MonitoringGapReason MonitoringScheduleSummary
     ActivityPolicy IntervalDiscoveryRequest MonitoringPolicy protocol/FleetInventoryFields protocol/FleetScheduleFields
     protocol/FleetTargetFields IntervalDiscoveryPage protocol/ScheduledCollectionFields
+    ConnectionOutcomeReference ConnectionOutcomeMetric ConnectionOutcomeEntry ConnectionOutcomeReport
+    CurrentRequestWorkEntry CurrentRequestWorkReport StorageEntry StorageReport
+    SessionCensusField SessionCensusEntry SessionCensusReport SessionClientGroupKey SessionCensusClientGroup
+    SessionCensusClientGroups SessionClientDatabase RecentClientPopulationCoverage SessionCensusRecentClients
+    QueryStoreDefinitionRead QueryStoreDefinitionNamespace QueryStoreStatementBinding QueryStoreStatementExplanation
+    CompilationReport CompilationComparisonIssue CompilationComparisonReport CompilationChange CompilationExplanation
+    DerivedInputReference DerivedChangeEvaluation DerivedQuery DerivedCause
 """.split())
 
 

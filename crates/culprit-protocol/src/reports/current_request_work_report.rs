@@ -1,11 +1,13 @@
 //! One request's native counters remain observations, separate from delay, resource limits and incident causality.
-use crate::{Metric, SourceState, telemetry::*};
+use crate::NativeReadContext;
+use culprit_model::identity::{FocusedRequestBinding, FocusedRequestMembership};
+use culprit_model::plan::DefinitionPayload;
+use culprit_model::{ActivityKey, ActivityScopeBasis, Metric, NativeIdentity, SourceState};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
 pub struct CurrentRequestWorkEntry {
     pub observation_key: String,
     pub observed_at: String,
@@ -21,9 +23,8 @@ pub struct CurrentRequestWorkEntry {
     pub verify: String,
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
 pub struct CurrentRequestWorkReport {
     pub source: String,
     pub context: NativeReadContext,

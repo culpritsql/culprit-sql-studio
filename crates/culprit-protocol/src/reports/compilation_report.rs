@@ -1,15 +1,11 @@
 //! Query compilation explanations reference the retained native facts, independently of execution or current memory.
-use crate::{
-    Metric, SourceState,
-    query_store_statement_report::{QueryStoreDefinitionRead, QueryStoreStatementExplanation},
-    telemetry::NativeQueryIdentity,
-};
+use crate::reports::query_store_statement_report::{QueryStoreDefinitionRead, QueryStoreStatementExplanation};
+use culprit_model::{Metric, NativeQueryIdentity, ScanReference, SourceState};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
 pub struct CompilationReport {
     pub source_state: Option<SourceState>,
     pub source_reason: Option<String>,
@@ -29,8 +25,8 @@ pub struct CompilationReport {
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
 pub enum CompilationComparisonIssue {
     NativeContextUnavailable,
     NativeNamespaceUnavailable,
@@ -45,11 +41,10 @@ pub enum CompilationComparisonIssue {
 
 /// Exact count changes have their own native observation bracket. They carry no duration, memory total or
 /// execution-population share. Original archived capture proofs are retained by the SDK's enclosing context.
-#[derive(Serialize, Deserialize, TS, Clone, Debug)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
 pub struct CompilationComparisonReport {
-    pub baseline: Option<crate::ScanReference>,
+    pub baseline: Option<ScanReference>,
     pub observed_from: Option<String>,
     pub observed_until: Option<String>,
     pub missing_before: u32,
@@ -61,9 +56,8 @@ pub struct CompilationComparisonReport {
     pub entries: Vec<CompilationChange>,
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
 pub struct CompilationChange {
     /// Each side's exact native observation key; they are equal only within the separately qualified read pair.
     pub observation_key: String,
@@ -76,9 +70,8 @@ pub struct CompilationChange {
     pub verify: String,
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
 pub struct CompilationExplanation {
     pub observation_key: String,
     pub identity: NativeQueryIdentity,
