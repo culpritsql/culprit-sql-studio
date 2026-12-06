@@ -11,11 +11,10 @@ use super::{
 };
 use crate::telemetry::valid_key;
 mod mssql;
-mod postgres;
 use crate::SourceState;
 pub use culprit_mysql_knowledge::capture_dataset::MysqlCaptureDataset as MysqlDataset;
+pub use culprit_postgres_knowledge::source_question::PostgresDataset;
 pub use mssql::MssqlDataset;
-pub use postgres::PostgresDataset;
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
