@@ -1128,13 +1128,13 @@ impl CulpritMcp {
                 let (a, window) = input.checked(with_window!(SchemaArgs))?;
                 let source = self.start_agent_read(&connections, &a.connection)?;
                 let report = self.report_for(&source, &a.connection, window, a.report_id.as_deref())?;
+                let policy = self.publication_sql(&source, &a.connection)?;
                 match a.table.as_deref() {
                     Some(table) => {
-                        let policy = self.publication_sql(&source, &a.connection)?;
                         let owner = self.roster().require(&source.engine())?;
                         Ok(view::table_at_publication(&report, table, owner, policy)?)
                     }
-                    None => Ok(view::tables(&report)),
+                    None => Ok(view::tables(&report, policy)),
                 }
             }
             Some(ToolId::IndexAdvice) => {
@@ -1264,7 +1264,8 @@ impl CulpritMcp {
             else {
                 continue;
             };
-            self.roster().require(&c.engine)?;
+            let engine = self.roster().require(&c.engine)?;
+            let policy = crate::disclosure::for_current_grant(engine, &c);
             connections.push(json!({
                 "name": c.name,
                 "engine": c.engine,
@@ -1275,7 +1276,7 @@ impl CulpritMcp {
                     "taken_at": r.taken_at,
                     "product": r.product,
                     "opportunities": r.opportunities,
-                    "headline": r.headline,
+                    "headline": policy.opaque(&r.headline),
                     "no_query_history": r.no_workload,
                 })),
             }));
