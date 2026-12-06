@@ -1,11 +1,11 @@
 //! Metadata-only, selected native database backup history. No media access, restore, backup or application work.
 use crate::{
-    deployment::NativeDeployment,
     read::{NativeRead, Parameter, ReadError, boolean, database_writable, integer, invalid_data, text},
     value::Rec,
 };
 use culprit_model::{Result, UtcInstant, time::canonical_time};
 use culprit_mssql_knowledge::backup_history::{MAX_ROWS, MssqlBackupHistoryProfile, MssqlBackupHistoryScope};
+use culprit_mssql_knowledge::platform::NativeDeployment;
 use culprit_mssql_knowledge::{AzureDatabaseAuthority, SqlServerVersion, backup_history as contract};
 use culprit_protocol::{CollectionStop, NativeReadContext};
 mod authority;

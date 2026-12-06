@@ -3,6 +3,9 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::{Rec, Val},
 };
+use culprit_model::native_counters::CounterNature;
+use culprit_mssql_knowledge::resources::native_fields::{MssqlNativeFieldKind, MssqlNativeFieldValue};
+use culprit_protocol::SourceShutdown;
 pub(crate) fn layout(kind: MssqlNumaNodeKind) -> Vec<Rec> {
     crate::native_counter_fields::all_columns(kind.fields())
 }
@@ -38,9 +41,10 @@ async fn both_native_populations_use_two_fixed_reads_with_exact_units_signed_mas
         assert!(io.calls[1].sql.contains(kind.object()));
         assert!(!io.calls[1].sql.contains("JOIN"));
         assert_eq!(io.calls[1].limit, 2);
-        assert!(values[0].counters.iter().all(
-            |counter| counter.reset == culprit_core::ResetMarker::Unknown && counter.nature == CounterNature::Gauge
-        ));
+        assert!(
+            values[0].counters.iter().all(|counter| counter.reset == culprit_model::ResetMarker::Unknown
+                && counter.nature == CounterNature::Gauge)
+        );
         if kind == MssqlNumaNodeKind::Cpu {
             assert_eq!(values[0].properties["cpu_affinity_mask"], i64::MIN.to_string());
         }

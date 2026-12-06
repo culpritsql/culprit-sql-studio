@@ -1,16 +1,8 @@
-//! Scheduler descriptor delegates the same native layout/decoder used by other closed SQLOS populations.
+//! Discover the scheduler columns on the same held reader as their values.
 use super::*;
-pub(super) struct Columns(crate::native_counter_fields::Columns);
-impl Columns {
-    pub(super) async fn read<R: NativeRead>(reader: &mut R) -> Result<Self> {
-        Ok(Self(crate::native_counter_fields::Columns::read(reader, NATIVE_OBJECT, MSSQL_SCHEDULER_FIELDS).await?))
-    }
-    pub(super) fn projection(&self) -> String {
-        self.0.projection()
-    }
-    pub(super) fn decode(&self, row: &crate::value::Rec) -> Result<NativeCounterSet> {
-        self.0.decode(row)
-    }
+use culprit_mssql_knowledge::resources::native_fields::NativeFieldLayout;
+pub(super) async fn read<R: NativeRead>(reader: &mut R) -> Result<NativeFieldLayout> {
+    crate::native_counter_fields::read(reader, NATIVE_OBJECT, MSSQL_SCHEDULER_FIELDS).await
 }
 #[cfg(test)]
 pub(crate) fn all_columns() -> Vec<crate::value::Rec> {

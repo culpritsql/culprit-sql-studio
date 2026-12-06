@@ -295,9 +295,10 @@ impl MysqlSource {
     fn into_telemetry(self) -> Result<Box<dyn culprit_core::telemetry::TelemetrySource>> {
         use culprit_core::read_adapter::{BoundFrozenReader, FrozenSource, bind_mysql_frozen};
         match self {
-            Self::Frozen { request, reader } => {
-                Ok(Box::new(FrozenSource::new(BoundFrozenReader::new(reader, bind_mysql_frozen), &request)?))
-            }
+            Self::Frozen { request, reader } => Ok(Box::new(FrozenSource::new(
+                BoundFrozenReader::new(reader, bind_mysql_frozen, Into::into),
+                &request,
+            )?)),
             Self::Framed(source) => Ok(source),
         }
     }

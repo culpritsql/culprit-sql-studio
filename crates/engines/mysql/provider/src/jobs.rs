@@ -66,6 +66,7 @@ pub(crate) fn source(connector: Arc<Connector>, budget: &CollectionBudget) -> cr
 #[async_trait::async_trait]
 impl<R: OwnedRead> NativeFrozenCapture for Reader<R> {
     type Frame = FrozenCapture;
+    type Work = ClientReadMetrics;
 
     async fn observe(&mut self) -> Result<FrozenCapture> {
         let captured = events::capture(&mut self.io, &self.connector, &self.budget).await?;
