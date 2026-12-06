@@ -123,7 +123,7 @@ impl FocusedRequestResult {
                         FocusedRequestBinding::UnverifiedOriginalScope => {
                             !context.has_qualified_local_owner() || focus.partition == SourcePartition::Target
                         }
-                        _ => original_scope_matches(focus, context),
+                        _ => focus.request_origin().matches_scope(context),
                     }
             }
         }
@@ -140,11 +140,10 @@ impl FocusedRequestResult {
         self.membership == FocusedRequestMembership::Observed
             && ObservationBounds::new(&context.observed_from, &context.observed_until)
                 .is_some_and(|bounds| bounds.contains(observed_at))
-            && self.focus.as_ref().is_none_or(|focus| {
-                actor == &focus.original.key
-                    && statement == Some(&focus.statement_identity)
-                    && ObservationBounds::new(&focus.original_observed_at, observed_at).is_some()
-            })
+            && self
+                .focus
+                .as_ref()
+                .is_none_or(|focus| focus.request_origin().matches_point(actor, statement, observed_at))
     }
 
     pub fn original_reference(&self) -> Option<&DiagnosticEvidenceRef> {
@@ -158,31 +157,12 @@ impl FocusedRequestResult {
 
 /// The current read's native owner never fills a missing original physical member.
 pub fn focused_request_original_scope_matches(focus: &ActivityRequestFocus, context: &NativeReadContext) -> bool {
-    focus.is_valid() && original_scope_matches(focus, context)
+    focus.is_valid() && focus.request_origin().matches_scope(context)
 }
 
 /// Missing native facts remain unknown; any independently observed conflict still prevents reuse of the origin.
 pub fn focused_request_scope_changed(focus: &ActivityRequestFocus, context: &NativeReadContext) -> bool {
-    focus.target.telemetry_id().ok() != context.target.telemetry_id().ok()
-        || matches!((focus.database_writable, context.database_writable), (Some(before), Some(after)) if before != after)
-        || match (&focus.partition, &context.partition) {
-            (
-                SourcePartition::InstanceLocal { member: before_member, epoch: before_epoch },
-                SourcePartition::InstanceLocal { member: after_member, epoch: after_epoch },
-            ) => {
-                matches!((before_member, after_member), (Some(before), Some(after)) if before != after)
-                    || matches!((before_epoch, after_epoch), (Some(before), Some(after)) if before != after)
-            }
-            _ => false,
-        }
-}
-
-fn original_scope_matches(focus: &ActivityRequestFocus, context: &NativeReadContext) -> bool {
-    context.has_qualified_local_owner()
-        && matches!(&focus.partition, SourcePartition::InstanceLocal { member: Some(_), epoch: Some(_) })
-        && focus.target.telemetry_id().ok() == context.target.telemetry_id().ok()
-        && focus.partition == context.partition
-        && focus.database_writable == context.database_writable
+    focus.request_origin().scope_changed(context)
 }
 
 pub(crate) fn focused_request_coverage_fits_context(

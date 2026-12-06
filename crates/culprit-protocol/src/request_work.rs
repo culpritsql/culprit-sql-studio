@@ -1,7 +1,7 @@
 //! Portable capture framing shared by native request-work points.
-use crate::CollectionStop;
+use crate::{CollectionStop, CollectionTarget, NativeReadContext, SourcePartition};
 use culprit_model::{
-    ActivityKey, ActivityScopeBasis, NativeIdentity, Result,
+    ActivityKey, ActivityScopeBasis, NativeIdentity, ObservationBounds, Result,
     plan::{DefinitionPayload, digest},
     time::canonical_time,
 };
@@ -47,5 +47,107 @@ pub fn request_work_key(
 pub fn redact_request_statement(statement: &mut DefinitionPayload, grammar: &culprit_model::GrammarProfile) {
     if let DefinitionPayload::Available { text, .. } = statement {
         *statement = DefinitionPayload::sql_with_grammar(text, grammar);
+    }
+}
+
+/// The native coordinates of a participant selected by an authenticated host.
+/// The request admission and its evidence receipt stay with that host.
+#[derive(Clone, Copy)]
+pub struct RequestOrigin<'a> {
+    pub target: &'a CollectionTarget,
+    pub partition: &'a SourcePartition,
+    pub database_writable: Option<bool>,
+    pub observed_at: &'a str,
+    pub actor: &'a ActivityKey,
+    pub statement_identity: &'a NativeIdentity,
+}
+
+impl RequestOrigin<'_> {
+    pub fn scope_changed(&self, context: &NativeReadContext) -> bool {
+        self.target.telemetry_id().ok() != context.target.telemetry_id().ok()
+            || matches!((self.database_writable, context.database_writable), (Some(before), Some(after)) if before != after)
+            || match (self.partition, &context.partition) {
+                (
+                    SourcePartition::InstanceLocal { member: before_member, epoch: before_epoch },
+                    SourcePartition::InstanceLocal { member: after_member, epoch: after_epoch },
+                ) => {
+                    matches!((before_member, after_member), (Some(before), Some(after)) if before != after)
+                        || matches!((before_epoch, after_epoch), (Some(before), Some(after)) if before != after)
+                }
+                _ => false,
+            }
+    }
+
+    /// The current connection supplies no native member or epoch missing in the original.
+    pub fn matches_scope(&self, context: &NativeReadContext) -> bool {
+        context.has_qualified_local_owner()
+            && matches!(self.partition, SourcePartition::InstanceLocal { member: Some(_), epoch: Some(_) })
+            && self.target.telemetry_id().ok() == context.target.telemetry_id().ok()
+            && *self.partition == context.partition
+            && self.database_writable == context.database_writable
+    }
+
+    pub fn matches_point(&self, actor: &ActivityKey, statement: Option<&NativeIdentity>, observed_at: &str) -> bool {
+        actor == self.actor
+            && statement == Some(self.statement_identity)
+            && ObservationBounds::new(self.observed_at, observed_at).is_some()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use culprit_model::{
+        DatabaseIdentity, EngineId, NativeActivityIdentity, SharedResourceIdentity, SharedResourceKind,
+    };
+
+    #[test]
+    fn current_native_scope_cannot_fill_missing_original_authority_or_relax_an_original_role() {
+        let engine = EngineId::from_static("example");
+        let target = CollectionTarget::Database(DatabaseIdentity::server(
+            engine.clone(),
+            "orders",
+            "orders.example.test",
+            1234,
+            None,
+        ));
+        let member = SharedResourceIdentity {
+            engine,
+            kind: SharedResourceKind::Instance,
+            namespace: NativeIdentity::new("instance"),
+            native: NativeIdentity::new("member"),
+        };
+        let mut current = NativeReadContext {
+            target: target.clone(),
+            partition: SourcePartition::InstanceLocal { member: Some(member), epoch: Some("generation".into()) },
+            observed_from: "2026-03-04T12:00:00Z".into(),
+            observed_until: "2026-03-04T12:01:00Z".into(),
+            database_writable: Some(true),
+        };
+        let actor = ActivityKey {
+            session: NativeActivityIdentity { id: "17".into(), generation: "session".into() },
+            request: Some(NativeActivityIdentity { id: "22".into(), generation: "request".into() }),
+            transaction: None,
+        };
+        let statement_identity = NativeIdentity::new("statement");
+        let original_partition = current.partition.clone();
+        let mut original = RequestOrigin {
+            target: &target,
+            partition: &SourcePartition::Target,
+            database_writable: None,
+            observed_at: "2026-03-04T12:00:05Z",
+            actor: &actor,
+            statement_identity: &statement_identity,
+        };
+        assert!(!original.scope_changed(&current));
+        assert!(!original.matches_scope(&current));
+        original.partition = &original_partition;
+        original.database_writable = Some(true);
+        assert!(original.matches_scope(&current));
+        current.database_writable = Some(false);
+        assert!(original.scope_changed(&current));
+        assert!(!original.matches_scope(&current));
+        assert!(original.matches_point(&actor, Some(&statement_identity), "2026-03-04T12:00:05Z"));
+        assert!(!original.matches_point(&actor, Some(&statement_identity), "2026-03-04T12:00:04Z"));
     }
 }

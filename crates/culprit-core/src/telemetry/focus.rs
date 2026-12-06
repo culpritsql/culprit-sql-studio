@@ -56,6 +56,17 @@ impl ActivityRequestFocus {
         Some(self.target.engine())
     }
 
+    pub fn request_origin(&self) -> culprit_protocol::request_work::RequestOrigin<'_> {
+        culprit_protocol::request_work::RequestOrigin {
+            target: &self.target,
+            partition: &self.partition,
+            database_writable: self.database_writable,
+            observed_at: &self.original_observed_at,
+            actor: &self.original.key,
+            statement_identity: &self.statement_identity,
+        }
+    }
+
     /// A shared follow-up needs the original native member; a database route cannot confer shared authority.
     pub fn is_valid_for(&self, subject: &CollectionSubject) -> bool {
         self.is_valid()

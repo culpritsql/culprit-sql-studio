@@ -6,6 +6,7 @@ use crate::{
 };
 use culprit_core::read_adapter::{FrozenObservation, FrozenSource, ObservationReader};
 use culprit_core::{QueryProgress, Result, session_number, telemetry::*};
+use culprit_protocol::request_work::RequestOrigin;
 use std::sync::Arc;
 
 #[cfg(test)]
@@ -239,7 +240,8 @@ async fn capture_from<R: QueryRead>(
     }
     let before = plan_read.context(reader, connector).await?;
     let initial = before.current_context().ok_or_else(|| CollectionStop::SourceChanged.error())?;
-    let initial_binding = bind_original(focus, &initial)?;
+    let origin = focus.map(ActivityRequestFocus::request_origin);
+    let initial_binding = bind_original(origin, &initial)?;
     let statement = if before.instrumented {
         match native::statement(
             reader,
@@ -283,9 +285,9 @@ async fn capture_from<R: QueryRead>(
     };
     let mut binding = initial_binding;
     if let Some(current) = &point {
-        if focus.is_some_and(|focus| {
-            current.observation.actor != focus.original.key
-                || current.observation.statement_identity != focus.statement_identity
+        if origin.is_some_and(|origin| {
+            current.observation.actor != *origin.actor
+                || current.observation.statement_identity != *origin.statement_identity
         }) {
             point = None;
             running = None;
@@ -399,15 +401,15 @@ fn same_statement(before: &MysqlCurrentRequestWorkObservation, after: &MysqlCurr
         && before.database == after.database
         && before.scope == after.scope
 }
-fn bind_original(focus: Option<&ActivityRequestFocus>, context: &NativeReadContext) -> Result<FocusedRequestBinding> {
-    let Some(focus) = focus else { return Ok(FocusedRequestBinding::Independent) };
-    if focused_request_scope_changed(focus, context) {
+fn bind_original(origin: Option<RequestOrigin<'_>>, context: &NativeReadContext) -> Result<FocusedRequestBinding> {
+    let Some(origin) = origin else { return Ok(FocusedRequestBinding::Independent) };
+    if origin.scope_changed(context) {
         return Err(CollectionStop::SourceChanged.error());
     }
-    if focused_request_original_scope_matches(focus, context) {
+    if origin.matches_scope(context) {
         return Ok(FocusedRequestBinding::Matched);
     }
-    if matches!(&focus.partition, SourcePartition::InstanceLocal { member: Some(_), epoch: Some(_) }) {
+    if matches!(origin.partition, SourcePartition::InstanceLocal { member: Some(_), epoch: Some(_) }) {
         return Err(CollectionStop::SourceChanged.error());
     }
     Ok(FocusedRequestBinding::UnverifiedOriginalScope)
