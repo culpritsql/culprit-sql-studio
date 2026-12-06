@@ -11,6 +11,8 @@ mod fence;
 mod observation;
 mod profile;
 mod session;
+mod statement_accounting;
+pub use statement_accounting::{ClientReadMetrics, ReadMetricsRecorder, ReadTaskOutcome};
 
 pub use application::application_budget;
 pub use culprit_protocol::{SettledSession, confirm_shutdown};

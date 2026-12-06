@@ -24,14 +24,15 @@ fn summary(separate: bool, complete: bool) -> ProviderAcquisitionSummary {
         &ReadProgress::default(),
         &ReadTaskOutcome::default(),
     );
-    reader.checkpoint(3, metrics.snapshot());
+    reader.checkpoint(3, metrics.snapshot().map(Into::into));
     if separate {
         reader.setup_checkpoint(
             1,
             ReadMetricsRecorder::with_grammar(
                 culprit_portable_roster::builtin_roster().require(&crate::engine_ids::POSTGRES).unwrap().grammar(),
             )
-            .snapshot(),
+            .snapshot()
+            .map(Into::into),
         );
     } else {
         reader.setup_included();

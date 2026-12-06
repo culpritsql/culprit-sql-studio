@@ -1700,6 +1700,7 @@ dependencies = [
  "culprit-model",
  "culprit-protocol",
  "futures-util",
+ "serde_json",
  "tokio",
 ]
 
@@ -1728,11 +1729,7 @@ dependencies = [
 name = "culprit-sqlite-provider"
 version = "0.6.5"
 dependencies = [
- "async-trait",
- "culprit-core",
  "culprit-model",
- "culprit-plans",
- "culprit-portable-roster",
  "culprit-protocol",
  "culprit-read",
  "culprit-sqlite-knowledge",

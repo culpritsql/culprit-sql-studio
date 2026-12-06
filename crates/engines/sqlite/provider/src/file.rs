@@ -1,5 +1,6 @@
 //! Native file identity shared by scans and background captures, retained across SQLite reads.
-use culprit_core::{DatabaseIdentity, Error, Result, telemetry::CollectionStop};
+use culprit_model::{DatabaseIdentity, Error, Result};
+use culprit_protocol::CollectionStop;
 use rusqlite::Connection;
 use std::{
     hash::{Hash, Hasher},
@@ -23,7 +24,7 @@ impl FileIdentity {
         let mut hash = std::collections::hash_map::DefaultHasher::new();
         handle.hash(&mut hash);
         let mut database = DatabaseIdentity::file(
-            culprit_core::engine_ids::SQLITE,
+            culprit_sqlite_knowledge::ID,
             path.file_name().and_then(|s| s.to_str()).ok_or_else(|| CollectionStop::InvalidPage.error())?,
             path.to_string_lossy().into_owned(),
         );

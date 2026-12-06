@@ -260,7 +260,7 @@ mod tests {
         );
         let template = recorder.begin(sql);
         recorder.finish(template.as_deref(), Duration::ZERO, &ReadProgress::default(), &outcome);
-        recorder.snapshot().unwrap()
+        recorder.snapshot().unwrap().into()
     }
 
     fn receipt(metrics: Option<ReadWorkMetrics>, shutdown: SourceShutdown, stop: Option<CollectionStop>) -> Value {

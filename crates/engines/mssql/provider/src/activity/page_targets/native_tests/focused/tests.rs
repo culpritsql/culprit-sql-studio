@@ -77,7 +77,7 @@ fn unavailable_template_previews_never_become_a_zero_enrichment_or_native_cost_c
     );
     let id = recorder.begin("SELECT 1");
     recorder.finish(id.as_deref(), Duration::ZERO, &Default::default(), &Default::default());
-    let mut metrics = recorder.snapshot().unwrap();
+    let mut metrics = culprit_core::telemetry::ReadWorkMetrics::from(recorder.snapshot().unwrap());
     let safe = "SELECT 1";
     metrics.templates[0].statement = DefinitionPayload::Available {
         text: safe.into(),

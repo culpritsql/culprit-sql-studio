@@ -1,11 +1,11 @@
 use super::Fixture;
 use culprit_core::{
-    CatalogObjectRef, DerivedContextIssue, Provider, TelemetryProvider,
+    CatalogObjectRef, DerivedContextIssue,
     retained_synthesis::collected_evidence::{analyze_catalog_originals_in, catalogs::CatalogContext},
     telemetry::*,
 };
 use culprit_evidence::analytical::evidence::EvidenceFamily;
-use culprit_sqlite_provider::SqliteProvider;
+use culprit_workspace::registry;
 
 #[tokio::test]
 async fn selected_file_catalog_reopens_with_only_observed_structure() {
@@ -28,7 +28,7 @@ async fn selected_file_catalog_reopens_with_only_observed_structure() {
 
     let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::SQLITE]).unwrap();
     let owner = roster.require(&culprit_core::engine_ids::SQLITE).unwrap();
-    let provider = SqliteProvider::new(&culprit_core::ConnectionSpec {
+    let provider = registry::provider(&culprit_core::ConnectionSpec {
         engine: Some(owner.id()),
         database: Some(path.to_string_lossy().into()),
         ..Default::default()
@@ -49,7 +49,7 @@ async fn selected_file_catalog_reopens_with_only_observed_structure() {
             selection: CollectionSelection::plain_snapshot(kind),
             budget: CollectionBudget::default(),
         };
-        let mut source = provider.telemetry_source(&request).unwrap();
+        let mut source = provider.telemetry().unwrap().telemetry_source(&request).unwrap();
         let initial = source.describe().await.unwrap();
         let CollectionRead::Page { records, next_cursor: None } = source.read_page(kind.stream(), None).await.unwrap()
         else {
@@ -144,7 +144,7 @@ async fn selected_catalog_details_keep_exact_values_after_the_file_is_gone() {
     drop(writer);
 
     let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::SQLITE]).unwrap();
-    let provider = SqliteProvider::new(&culprit_core::ConnectionSpec {
+    let provider = registry::provider(&culprit_core::ConnectionSpec {
         engine: Some(culprit_core::engine_ids::SQLITE),
         database: Some(path.to_string_lossy().into()),
         ..Default::default()
@@ -160,7 +160,7 @@ async fn selected_catalog_details_keep_exact_values_after_the_file_is_gone() {
             selection: CollectionSelection::plain_snapshot(kind),
             budget: CollectionBudget::default(),
         };
-        let mut source = provider.telemetry_source(&request).unwrap();
+        let mut source = provider.telemetry().unwrap().telemetry_source(&request).unwrap();
         let initial = source.describe().await.unwrap();
         let CollectionRead::Page { records, next_cursor: None } = source.read_page(kind.stream(), None).await.unwrap()
         else {

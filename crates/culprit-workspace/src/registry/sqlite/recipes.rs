@@ -1,10 +1,10 @@
 //! One native file catalog owns declaration and selection. Availability still depends on the actual file.
-use super::*;
-use culprit_sqlite_knowledge::reads::{FileDataset, RECIPES};
+use culprit_core::telemetry::*;
+use culprit_sqlite_provider::sources::{FileDataset, RECIPES};
 
 pub(super) struct Registration {
     id: &'static str,
-    dataset: SnapshotDataset,
+    pub(super) dataset: SnapshotDataset,
     pub(super) native_dataset: FileDataset,
     purpose: RecipePurpose,
 }
@@ -41,7 +41,7 @@ fn registrations() -> impl Iterator<Item = Registration> {
     RECIPES.iter().map(|&(dataset, id)| Registration::from_read(dataset, id))
 }
 
-pub(crate) fn declarations() -> Vec<RecipeDescriptor> {
+pub(in crate::registry) fn declarations() -> Vec<RecipeDescriptor> {
     registrations().map(|recipe| recipe.descriptor()).collect()
 }
 

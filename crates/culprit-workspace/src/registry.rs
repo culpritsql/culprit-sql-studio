@@ -6,6 +6,8 @@ mod clickhouse;
 mod mssql;
 #[cfg(feature = "mysql")]
 mod mysql;
+#[cfg(feature = "sqlite")]
+mod sqlite;
 
 use crate::ProviderRegistration;
 #[cfg(test)]
@@ -121,11 +123,9 @@ pub(crate) fn driver_registration(
         "clickhouse" => Some(clickhouse_registration()),
         #[cfg(feature = "sqlite")]
         "sqlite" => Some(ProviderRegistration::new(
-            Arc::new(|spec, context| {
-                Ok(Box::new(culprit_sqlite_provider::SqliteProvider::new_with_read_context(spec, context)?))
-            }),
+            Arc::new(|spec, context| Ok(Box::new(sqlite::SqliteBinding::open(spec, context)?))),
             crate::ProviderConstructionPolicy::DeferredNativeWork,
-            culprit_sqlite_provider::telemetry_recipes(),
+            sqlite::recipes::declarations(),
         )),
         _ => None,
     };
@@ -283,7 +283,7 @@ mod tests {
             #[cfg(feature = "mysql")]
             (engine_ids::MYSQL, culprit_mysql_provider::telemetry_recipes),
             #[cfg(feature = "sqlite")]
-            (engine_ids::SQLITE, culprit_sqlite_provider::telemetry_recipes),
+            (engine_ids::SQLITE, sqlite::recipes::declarations),
         ];
         for (engine, catalog) in catalogs {
             assert_eq!(registration(engine.clone()).unwrap().telemetry_recipes(), catalog(), "{engine:?}");
