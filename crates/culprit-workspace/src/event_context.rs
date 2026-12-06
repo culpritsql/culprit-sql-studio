@@ -230,7 +230,7 @@ impl Events<'_> {
             )
             .await
             {
-                Ok(signals) => events.extend(signals.events()),
+                Ok(signals) => events.extend(culprit_core::cloud::signal_events(&signals)),
                 Err(e) => notes.push(match e.hint {
                     Some(hint) => t!(
                         "engine.events.cloud_unavailable_hint",

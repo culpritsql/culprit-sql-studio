@@ -6,6 +6,8 @@ pub mod authentication_endpoint;
 pub mod capability;
 pub mod catalog;
 pub mod cleanup_report;
+#[cfg(not(culprit_browser_catalog))]
+pub mod cloud;
 pub mod cloud_provider;
 pub mod connection_security;
 // The standalone plan package omits native capture and report presentation.

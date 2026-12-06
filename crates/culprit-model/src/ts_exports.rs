@@ -303,6 +303,13 @@ pub fn write_typescript(directory: &Path) -> Result<(), ExportError> {
     crate::plan::NativeLogLimits::export(&config)?;
     crate::plan::NativeLogIssue::export(&config)?;
     crate::plan::NativeLogProblem::export(&config)?;
+    crate::cloud::CloudLimitKind::export(&config)?;
+    crate::cloud::CloudPoint::export(&config)?;
+    crate::cloud::CloudSeries::export(&config)?;
+    crate::cloud::CloudSignals::export(&config)?;
+    crate::cloud::CloudUnit::export(&config)?;
+    crate::cloud::ThrottleEpisode::export(&config)?;
+    crate::cloud::ThrottleKind::export(&config)?;
     Ok(())
 }
 

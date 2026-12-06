@@ -20,7 +20,6 @@ CapturedStreamRows.ts CatalogObjectRef.ts Category.ts CategoryCount.ts
 ChangeEvent.ts ChangeRequest.ts ChangeStatus.ts Changes.ts CheckAssessment.ts CheckStatus.ts
 CleanupHolder.ts CleanupKind.ts
 CleanupSnapshot.ts
-CloudLimitKind.ts CloudPoint.ts CloudSeries.ts CloudSignals.ts CloudUnit.ts
 CollectedAnalysisLimit.ts CollectedAnalysisLimitation.ts CollectedBackupHistoryAnalysis.ts
 CollectedBlockingAnalysis.ts CollectedCacheEntryMemoryAnalysis.ts CollectedCachedPlanAnalysis.ts
 CollectedCdcAnalysis.ts CollectedChangeFeedAnalysis.ts CollectedCleanupAnalysis.ts
@@ -236,7 +235,7 @@ TaskSpaceCurrentRequest.ts TaskSpaceExplanation.ts
 TaskSpaceReport.ts TelemetryCollection.ts
 TelemetryRange.ts TelemetryRecord.ts TempdbMetadataMemoryEntry.ts TempdbMetadataMemoryReport.ts
 TemporaryResourceAnswer.ts TemporaryResourceContribution.ts TemporaryResourceMechanism.ts
-TemporaryWorkExplanation.ts ThrottleEpisode.ts ThrottleKind.ts
+TemporaryWorkExplanation.ts
 Tile.ts TileItem.ts TileKey.ts TileMetric.ts TileStatus.ts TimescaleContinuousAggregate.ts
 TimescaleInvalidation.ts TimescaleJobLastRun.ts TimescaleJobProcedure.ts TimescaleJobProcedureOrigin.ts
 TimescaleJobRun.ts TimescaleJobRunVisibility.ts TimescaleJobRunWindow.ts TimescaleJobState.ts
