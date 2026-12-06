@@ -3,7 +3,8 @@ use super::*;
 use crate::read::{OwnedRead, QueryRead, SameConnection};
 use culprit_core::telemetry::MysqlQuestion;
 use culprit_mysql_knowledge::{
-    blocking_capture::{BlockingCapture, BlockingDetail as Detail, BlockingLocks, BlockingParticipant},
+    activity::MysqlActivityPoint,
+    blocking_capture::{BlockingCapture, BlockingDetail as Detail},
     frozen_capture::FrozenCapture,
 };
 use culprit_protocol::{

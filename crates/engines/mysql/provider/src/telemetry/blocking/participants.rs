@@ -3,7 +3,7 @@ use super::*;
 use culprit_protocol::activity::{ActivityFrameParticipant, ActivityIndex};
 #[derive(Clone)]
 pub(super) struct Frame {
-    pub rows: Vec<BlockingParticipant>,
+    pub rows: Vec<MysqlActivityPoint>,
     pub at: String,
     pub limited: bool,
 }
@@ -98,16 +98,16 @@ fn decode(
         if !actor.is_valid() {
             return Err(native::invalid());
         }
-        rows.push(BlockingParticipant { point: actor, lock: None });
+        rows.push(actor);
     }
     ActivityIndex::new(&rows)?;
     Ok(Frame { rows, at: at.unwrap_or(canonical_time(&meta.connection.at)?), limited })
 }
-pub(super) fn same_request(row: &BlockingParticipant, focus: RequestOrigin<'_>) -> bool {
-    row.point.key == *focus.actor && row.point.statement_identity.as_ref() == Some(focus.statement_identity)
+pub(super) fn same_request(row: &MysqlActivityPoint, focus: RequestOrigin<'_>) -> bool {
+    row.key == *focus.actor && row.statement_identity.as_ref() == Some(focus.statement_identity)
 }
 pub(super) fn request_state(frame: &Frame, focus: RequestOrigin<'_>) -> BlockingRequestState {
-    match frame.rows.iter().find(|row| row.point.key.session.id == focus.actor.session.id) {
+    match frame.rows.iter().find(|row| row.key.session.id == focus.actor.session.id) {
         None => BlockingRequestState::Missing,
         Some(row) if same_request(row, focus) => BlockingRequestState::SameStatement,
         Some(_) => BlockingRequestState::Changed,

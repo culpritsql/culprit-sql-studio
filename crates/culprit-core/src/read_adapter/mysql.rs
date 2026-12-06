@@ -15,7 +15,7 @@ use crate::{
     },
 };
 use culprit_mysql_knowledge::{
-    blocking_capture::{BlockingCapture, BlockingDetail, BlockingParticipant},
+    blocking_capture::{BlockingCapture, BlockingDetail},
     catalog::RetainedCatalogRow,
     digest_history::{DigestCounters, DigestDefinition},
     frozen_capture::{FrozenCapture, InstanceCapture},
@@ -298,7 +298,7 @@ pub fn bind_mysql_catalog(row: RetainedCatalogRow) -> Result<TelemetryRecord> {
 }
 
 pub fn bind_mysql_activity_point(
-    point: culprit_protocol::activity::ActivityPoint<culprit_mysql_knowledge::session_context::MysqlSessionContext>,
+    point: culprit_mysql_knowledge::activity::MysqlActivityPoint,
 ) -> crate::telemetry::ActivityObservation {
     use crate::telemetry::{ActivityObservation, ActivitySessionContext, MysqlSessionContext, SessionNativeContext};
     let lifecycle = MysqlSessionContext::lifecycle(point.idle, point.key.request.is_some());
@@ -314,7 +314,7 @@ pub fn bind_mysql_activity_point(
                 native: Some(Box::new(SessionNativeContext::Mysql(native))),
             }))
         },
-        |never| match never {},
+        |lock| crate::blocking::NativeLockEvidence::MysqlMetadata(Box::new(lock)),
     )
 }
 
@@ -406,7 +406,7 @@ fn bind_mysql_blocking(read: BlockingCapture, request: &CollectionRequest) -> Re
             Box::new(read.context.clone()),
             Box::new(MetadataLockContextDescription {
                 request: result,
-                cohort: read.participants.iter().map(|row| row.point.key.clone()).collect(),
+                cohort: read.participants.iter().map(|row| row.key.clone()).collect(),
             }),
         ),
     };
@@ -420,7 +420,7 @@ fn bind_mysql_blocking(read: BlockingCapture, request: &CollectionRequest) -> Re
     description
         .matches_request(request)
         .map_err(|mismatch| CollectionStop::SourceChanged.error().with_diagnostic_from(&mismatch))?;
-    let participants = read.participants.into_iter().map(bind_mysql_blocking_participant).collect::<Vec<_>>();
+    let participants = read.participants.into_iter().map(bind_mysql_activity_point).collect::<Vec<_>>();
     let rows =
         participants.iter().map(|row| ActivityFrameRow { observation: row, reference: None }).collect::<Vec<_>>();
     let frame = ActivityFrameEvidence::new(&description, &rows, true)?;
@@ -428,31 +428,6 @@ fn bind_mysql_blocking(read: BlockingCapture, request: &CollectionRequest) -> Re
         return Err(CollectionStop::InvalidPage.error());
     }
     Ok(FrozenObservation { description, records: participants.into_iter().map(TelemetryRecord::from).collect() })
-}
-
-fn bind_mysql_blocking_participant(read: BlockingParticipant) -> crate::telemetry::ActivityObservation {
-    use crate::{blocking::NativeLockEvidence, telemetry::ActivityWait};
-
-    let mut row = bind_mysql_activity_point(read.point);
-    if let Some(lock) = read.lock {
-        let wait = row.wait.get_or_insert_with(|| ActivityWait {
-            class: None,
-            native_type: Some(row.state.clone()),
-            elapsed_ms: None,
-            owners: vec![],
-            resources: None,
-            identified_resources: vec![],
-        });
-        wait.owners = lock.owners;
-        wait.resources = Some(
-            lock.resources
-                .into_iter()
-                .map(|lock| lock.map_native(|point| NativeLockEvidence::MysqlMetadata(Box::new(point))))
-                .collect(),
-        );
-        wait.identified_resources = lock.identified;
-    }
-    row
 }
 
 pub fn bind_mysql_frozen(capture: FrozenCapture, request: &CollectionRequest) -> Result<FrozenObservation> {

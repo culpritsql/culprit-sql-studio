@@ -51,6 +51,7 @@ impl NativeLockEvidence {
     pub fn is_valid_for_lock(&self, key: &ActivityKey, lock: &super::LockWait) -> bool {
         match self {
             Self::MssqlBlockingSession(point) => point.matches_lock(key, lock),
+            Self::MysqlMetadata(point) => point.matches_lock_resource(key, lock.resource.as_deref()),
             _ if !self.is_valid_for(key) => false,
             Self::Postgres(point) => point.requested_mode.as_ref().is_none_or(|mode| {
                 lock.resource.as_deref() == Some("relation") && lock.mode.as_deref() == Some(mode.native())
@@ -59,7 +60,6 @@ impl NativeLockEvidence {
                 point.resource.as_ref().is_none_or(|_| lock.resource.as_deref() == Some("OBJECT"))
                     && point.requested_mode.as_ref().is_none_or(|mode| lock.mode.as_deref() == Some(mode.native()))
             }
-            Self::MysqlMetadata(_) => lock.resource.as_deref() == Some("METADATA"),
         }
     }
     pub fn accepts_source(&self, source: &CollectionDescription) -> bool {
