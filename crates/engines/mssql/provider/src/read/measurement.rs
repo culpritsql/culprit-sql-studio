@@ -2,8 +2,6 @@
 use super::observed_session::{self, Counters, Sample, SessionIdentity, observer_scope};
 use super::*;
 use crate::{activity::IdentityDetail, local_source};
-#[cfg(test)]
-use culprit_core::telemetry::*;
 use culprit_model::NativeActivityIdentity;
 use culprit_model::{ObservationBounds, plan::digest, valid_digest};
 use culprit_mssql_knowledge::resources::session_read::MssqlSessionReadPoint;
