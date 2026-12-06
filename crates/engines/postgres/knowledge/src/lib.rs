@@ -132,6 +132,7 @@ mod tests {
 }
 
 pub mod cleanup_view;
+pub mod connection_outcomes;
 
 pub mod incident_history;
 

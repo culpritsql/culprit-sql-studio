@@ -480,9 +480,13 @@ async fn files(client: &mut impl QueryRead, version_num: u32) -> culprit_core::R
 }
 
 /// Only a same-read native reset and clock qualify the rate. Raw session time is not completed-session latency.
-pub(crate) fn session_signals(read: &culprit_core::ConnectionOutcomeSnapshot) -> Vec<Signal> {
+pub(crate) fn session_signals(read: &culprit_postgres_knowledge::connection_outcomes::DatabaseOutcomes) -> Vec<Signal> {
     let mut out = Vec::new();
-    if let Some(rate) = read.rate(culprit_core::ConnectionOutcomeMetricKind::SessionsEstablished) {
+    if let Some(rate) = read
+        .originals()
+        .rates(culprit_postgres_knowledge::connection_outcomes::database_profile)
+        .get(&culprit_model::resources::ConnectionOutcomeMetricKind::SessionsEstablished)
+    {
         out.push(Signal::new(
             culprit_core::signal_id::NEW_CONNECTIONS,
             culprit_core::message!("provider.postgres.signal.new_connections"),
@@ -491,7 +495,7 @@ pub(crate) fn session_signals(read: &culprit_core::ConnectionOutcomeSnapshot) ->
             SignalScope::Cumulative,
         ));
     }
-    let Some(row) = read.observations.first() else { return out };
+    let Some(row) = read.observation.as_ref() else { return out };
     let integer = |key: &str| {
         row.counters.counters.iter().find(|counter| counter.key == key).and_then(|counter| counter.value.integer())
     };

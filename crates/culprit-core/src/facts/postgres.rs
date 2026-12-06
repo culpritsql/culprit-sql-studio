@@ -825,3 +825,14 @@ pub fn bind_catalog_change(change: culprit_postgres_knowledge::scan::CatalogChan
         .object(index),
     }
 }
+
+pub fn bind_database_outcomes(
+    read: culprit_postgres_knowledge::connection_outcomes::DatabaseOutcomes,
+) -> crate::ConnectionOutcomeSnapshot {
+    crate::ConnectionOutcomeSnapshot {
+        target: read.target,
+        context: read.context,
+        sources: vec![read.source],
+        observations: read.observation.into_iter().collect(),
+    }
+}

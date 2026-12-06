@@ -24,24 +24,23 @@ pub fn statements_io_column(version_num: u32) -> &'static str {
     }
 }
 
-fn database_signals(read: &culprit_core::ConnectionOutcomeSnapshot, p: &mut Pressure) {
+fn database_signals(read: &culprit_postgres_knowledge::connection_outcomes::DatabaseOutcomes, p: &mut Pressure) {
     use culprit_core::telemetry::{CounterNature, MeasurementValue};
-    let Some(row) = read.observations.first() else { return };
+    let Some(row) = read.observation.as_ref() else { return };
     let number = |key: &str| {
         row.counters.counters.iter().find(|counter| counter.key == key).and_then(|counter| match &counter.value {
             MeasurementValue::Integer(value) => value.parse::<u64>().ok().map(|value| value as f64),
             MeasurementValue::Real(value) => Some(*value),
         })
     };
-    let hours = read
-        .profile(row)
+    let hours = culprit_postgres_knowledge::connection_outcomes::database_profile(row)
         .and_then(|profile| profile.observed_at)
         .and_then(|at| {
             row.counters
                 .counters
                 .iter()
                 .find(|counter| counter.nature == CounterNature::Cumulative)
-                .and_then(|counter| culprit_core::counter_rates::counter_span_seconds(&counter.reset, &at))
+                .and_then(|counter| culprit_model::counter_rates::counter_span_seconds(&counter.reset, &at))
         })
         .map(|seconds| seconds / 3600.0);
     if let (Some(hit), Some(misses)) = (number("blks_hit"), number("blks_read"))
@@ -56,7 +55,7 @@ fn database_signals(read: &culprit_core::ConnectionOutcomeSnapshot, p: &mut Pres
         ));
     }
     if let Some(temp) = number("temp_bytes") {
-        let rate = hours.and_then(|hours| culprit_core::counter_rates::AdmittedCounterRate::new(temp, hours * 3600.0));
+        let rate = hours.and_then(|hours| culprit_model::counter_rates::AdmittedCounterRate::new(temp, hours * 3600.0));
         let (value, label) = match (rate, hours) {
             (Some(rate), _) => {
                 (rate.per_second() * 3600.0, culprit_core::message!("provider.postgres.signal.temp_per_hour"))
@@ -73,7 +72,7 @@ fn database_signals(read: &culprit_core::ConnectionOutcomeSnapshot, p: &mut Pres
         ));
     }
     if let (Some(commits), Some(hours)) = (number("xact_commit"), hours)
-        && let Some(rate) = culprit_core::counter_rates::AdmittedCounterRate::new(commits, hours * 3600.0)
+        && let Some(rate) = culprit_model::counter_rates::AdmittedCounterRate::new(commits, hours * 3600.0)
     {
         p.signals.push(Signal::new(
             "commits",
@@ -126,11 +125,11 @@ pub async fn collect(
     let acquired = crate::native::sessions::acquire(client, target.clone()).await;
     match acquired {
         Ok(read) => {
-            coverage.completed(&sources::DATABASE_STATS, read.observations.len());
-            coverage.completed(&sources::SESSIONS, read.observations.len());
+            coverage.completed(&sources::DATABASE_STATS, read.observation.as_slice().len());
+            coverage.completed(&sources::SESSIONS, read.observation.as_slice().len());
             database_signals(&read, &mut p);
             p.signals.extend(crate::signals::session_signals(&read));
-            p.native.connection_outcomes = Some(Box::new(read));
+            p.native.connection_outcomes = Some(Box::new(culprit_core::facts::postgres::bind_database_outcomes(read)));
         }
         Err(error) => {
             coverage.source_failed(&sources::DATABASE_STATS, &error);
@@ -482,7 +481,10 @@ mod tests {
         database_signals(&read, &mut pressure);
         assert!(pressure.signals.is_empty());
         assert!(pressure.uptime_hours.is_none());
-        assert!(!read.observations[0].counters.counters.is_empty(), "independent native session measurements survive");
+        assert!(
+            !read.observation.unwrap().counters.counters.is_empty(),
+            "independent native session measurements survive"
+        );
     }
 
     #[test]
