@@ -42,7 +42,7 @@ mod indexes;
 mod instance;
 mod jobs;
 pub use jobs::AgentJobsCapture;
-pub use telemetry::{CleanupCapture, PageHolderCapture, PagePopulationCapture};
+pub use telemetry::{CleanupCapture, PageHolderCapture, PagePopulationCapture, PageWriterCapture};
 mod live;
 mod local_source;
 mod qualification;
@@ -246,6 +246,24 @@ impl MssqlProvider {
             self.pool.clone(),
             lookup,
             budget,
+            self.endpoint_host.clone(),
+            self.endpoint_port,
+            profile,
+        )
+    }
+
+    pub fn open_page_writers(
+        &self,
+        lookup: culprit_mssql_knowledge::request_work::page_waits::writers::WriterLookup,
+        budget: &culprit_protocol::CollectionBudget,
+        size: culprit_mssql_knowledge::request_work::page_waits::writers::WriterWireSize,
+        profile: Option<culprit_read::NativeProfileGuard>,
+    ) -> Result<PageWriterCapture> {
+        telemetry::open_page_writers(
+            self.pool.clone(),
+            lookup,
+            budget,
+            size,
             self.endpoint_host.clone(),
             self.endpoint_port,
             profile,

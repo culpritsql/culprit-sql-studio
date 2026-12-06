@@ -14,14 +14,23 @@ use crate::activity::{
     participants::{self as requests, Check, RequestState},
 };
 use crate::{query_store::payload::Payload, read::integer};
+use culprit_mssql_knowledge::{
+    activity::MssqlActivityPoint,
+    request_work::{
+        original::redact_showplan_payload_in,
+        page_waits::writers::{
+            MAX_PAGE_WAIT_WRITER_CANDIDATES, NativeWriterObservation, PageWaitWriterCandidate as WriterCandidate,
+            WriterLookup, WriterRead, WriterRequest, WriterWireSize,
+        },
+    },
+};
 
-const ENVELOPE_BYTES: usize = 4096;
+use culprit_mssql_knowledge::request_work::page_waits::writers::WRITER_ENVELOPE_BYTES;
 const PROOF_BYTES_PER_CANDIDATE: usize = 4096;
 const JSON_BYTES_PER_UTF16_BYTE: usize = 3;
 
 pub(crate) struct PageWaitWriterCapture {
-    pub context: NativeReadContext,
-    pub observation: PageWaitWriterObservation,
+    pub read: WriterRead,
     pub guard: PageWaitGuard,
 }
 
@@ -37,13 +46,13 @@ struct PayloadAllowance {
 }
 
 impl<R: NativeRead> ActivityReader<R> {
-    pub(crate) async fn capture_page_wait_writers(
+    pub(crate) async fn read_page_wait_writers(
         &mut self,
-        focus: &PageWaitWriterFocus,
+        focus: &WriterLookup,
+        wire_size: WriterWireSize,
     ) -> Result<PageWaitWriterCapture> {
         validate_native_selectors(focus)?;
-        let lookup = culprit_core::facts::mssql::page_wait_lookup(&focus.waiter)?;
-        let (captured, _) = self.read_page_wait_focus(&lookup, None).await?;
+        let (captured, _) = self.read_page_wait_focus(&focus.waiter, None).await?;
         let context = NativeReadContext {
             target: captured.collection_target(),
             partition: captured.source_partition()?,
@@ -51,28 +60,22 @@ impl<R: NativeRead> ActivityReader<R> {
             observed_until: captured.snapshot.observed_until.clone(),
             database_writable: captured.context.writable,
         };
-        let mut observation = PageWaitWriterObservation {
+        let mut observation = NativeWriterObservation {
             observed_from: context.observed_from.clone(),
             observed_until: context.observed_until.clone(),
-            focus_key: focus.key()?,
+            focus_key: focus.key.clone(),
             target_state: initial_target_state(focus, captured.snapshot.observations.first()),
-            page: captured
-                .snapshot
-                .observations
-                .into_iter()
-                .next()
-                .map(culprit_core::facts::mssql::bind_page_wait)
-                .map(Box::new),
+            page: captured.snapshot.observations.into_iter().next().map(Box::new),
             candidates: focus.candidates.iter().map(unverified).collect(),
         };
         if observation.target_state != PageWriterTargetState::CurrentMapped {
-            return finish(focus, context, observation, captured.guard, &self.options.budget);
+            return finish(context, observation, captured.guard);
         }
 
         let before = self.writer_requests(focus, true).await?;
         populate_requests(focus, &before, &mut observation)?;
         let waiter = before.get(&focus.candidates.len()).ok_or_else(invalid_data)?;
-        let checked = waiter.check.recheck_observation(&focus.waiter.participant().original, &focus.waiter.resource);
+        let checked = waiter.check.recheck_wait_lookup(&focus.waiter);
         if checked.request != PageWaitRequestState::SameStatement || checked.wait != PageWaitRelation::OriginalObserved
         {
             observation.target_state = PageWriterTargetState::NoLongerObserved;
@@ -86,11 +89,11 @@ impl<R: NativeRead> ActivityReader<R> {
                 return Err(CollectionStop::SourceChanged.error());
             }
             observation.observed_until = context.observed_until.clone();
-            return finish(focus, context, observation, captured.guard, &self.options.budget);
+            return finish(context, observation, captured.guard);
         }
         // Size metadata once, then share the remaining SQL/XML allowance across the complete roster.
         // A native plan which does not fit is unavailable, never truncated into a binding verdict.
-        let cap = payload_allowance(&observation, &self.options.budget)?;
+        let cap = payload_allowance(&observation, &self.options.budget, wire_size)?;
         if cap.statement == 0 || cap.plan == 0 {
             for candidate in &mut observation.candidates {
                 if let Some(request) = &mut candidate.request {
@@ -126,7 +129,7 @@ impl<R: NativeRead> ActivityReader<R> {
         }
         let context = captured.guard.0.authority.completed(&final_context.authority)?;
         let waiter = after.get(&focus.candidates.len()).ok_or_else(invalid_data)?;
-        let checked = waiter.check.recheck_observation(&focus.waiter.participant().original, &focus.waiter.resource);
+        let checked = waiter.check.recheck_wait_lookup(&focus.waiter);
         if !chronological(&[
             &observation.observed_until,
             &waiter.check.at,
@@ -160,17 +163,17 @@ impl<R: NativeRead> ActivityReader<R> {
                 candidate.binding = None;
             }
         }
-        finish(focus, context, observation, captured.guard, &self.options.budget)
+        finish(context, observation, captured.guard)
     }
 
     async fn writer_requests(
         &mut self,
-        focus: &PageWaitWriterFocus,
+        focus: &WriterLookup,
         include_metadata: bool,
     ) -> Result<BTreeMap<usize, RequestPoint>> {
         let mut keys =
             focus.candidates.iter().enumerate().map(|(index, candidate)| (index, &candidate.key)).collect::<Vec<_>>();
-        keys.push((keys.len(), &focus.waiter.participant().original.key));
+        keys.push((keys.len(), focus.waiter.origin.as_origin().actor));
         let query = sql::requests(include_metadata, self.request_page_server_read_capability);
         let rows = self
             .io
@@ -206,7 +209,7 @@ impl<R: NativeRead> ActivityReader<R> {
 
     async fn writer_payloads(
         &mut self,
-        focus: &PageWaitWriterFocus,
+        focus: &WriterLookup,
         before: &BTreeMap<usize, RequestPoint>,
         cap: PayloadAllowance,
     ) -> Result<BTreeMap<usize, (Payload, Payload)>> {
@@ -259,11 +262,8 @@ impl<R: NativeRead> ActivityReader<R> {
     }
 }
 
-fn validate_native_selectors(focus: &PageWaitWriterFocus) -> Result<()> {
-    if !focus.is_valid() {
-        return Err(invalid_data());
-    }
-    if focus.waiter.participant().source != culprit_core::source_id::SESSIONS
+fn validate_native_selectors(focus: &WriterLookup) -> Result<()> {
+    if !(1..=MAX_PAGE_WAIT_WRITER_CANDIDATES).contains(&focus.candidates.len())
         || PageAddress::parse(&focus.waiter.resource.native.id)
             != Some(PageAddress {
                 database: focus.address.database_id,
@@ -291,12 +291,12 @@ fn validate_native_selectors(focus: &PageWaitWriterFocus) -> Result<()> {
     Ok(())
 }
 
-fn initial_target_state(focus: &PageWaitWriterFocus, page: Option<&NativePageWait>) -> PageWriterTargetState {
+fn initial_target_state(focus: &WriterLookup, page: Option<&NativePageWait>) -> PageWriterTargetState {
     let Some(page) = page else { return PageWriterTargetState::NoLongerObserved };
     if page.resolution != PageWaitResolution::ObservedAtBothBounds {
         return PageWriterTargetState::Unavailable;
     }
-    if page.statement_identity.as_ref() != Some(&focus.waiter.participant().statement_identity) {
+    if page.statement_identity.as_ref() != Some(focus.waiter.origin.as_origin().statement_identity) {
         return PageWriterTargetState::Unavailable;
     }
     if [&page.before_check, &page.after_check].into_iter().any(|check| {
@@ -309,7 +309,7 @@ fn initial_target_state(focus: &PageWaitWriterFocus, page: Option<&NativePageWai
     page.target.as_deref().map_or(PageWriterTargetState::Unavailable, |target| target_state(focus, target))
 }
 
-fn target_state(focus: &PageWaitWriterFocus, target: &MappedPageTarget) -> PageWriterTargetState {
+fn target_state(focus: &WriterLookup, target: &MappedPageTarget) -> PageWriterTargetState {
     match target.writer_target_key() {
         Err(_) => PageWriterTargetState::Unavailable,
         Ok(current) if Some(&current) != focus.target.writer_target_key().ok().as_ref() => {
@@ -319,8 +319,8 @@ fn target_state(focus: &PageWaitWriterFocus, target: &MappedPageTarget) -> PageW
     }
 }
 
-fn unverified(original: &PageWaitWriterRequest) -> PageWaitWriterCandidate {
-    PageWaitWriterCandidate {
+fn unverified(original: &WriterRequest) -> WriterCandidate<MssqlActivityPoint> {
+    WriterCandidate {
         parent: original.parent.clone(),
         request_state: PageWaitRequestState::Unverified,
         request: None,
@@ -343,25 +343,28 @@ fn request_state(state: RequestState) -> PageWaitRequestState {
 }
 
 fn populate_requests(
-    focus: &PageWaitWriterFocus,
+    focus: &WriterLookup,
     before: &BTreeMap<usize, RequestPoint>,
-    observation: &mut PageWaitWriterObservation,
+    observation: &mut NativeWriterObservation,
 ) -> Result<()> {
     for (index, (selected, current)) in focus.candidates.iter().zip(&mut observation.candidates).enumerate() {
         let point = before.get(&index).ok_or_else(invalid_data)?;
         current.request_state = request_state(point.check.selector_state(&selected.key, &selected.statement_identity));
-        current.request = point.record.as_ref().map(|record| record.clone().into_redacted_observation());
+        current.request = point.record.as_ref().map(|record| record.clone().into_redacted_point());
     }
     Ok(())
 }
 
-fn payload_allowance(observation: &PageWaitWriterObservation, budget: &CollectionBudget) -> Result<PayloadAllowance> {
+fn payload_allowance(
+    observation: &NativeWriterObservation,
+    budget: &CollectionBudget,
+    wire_size: WriterWireSize,
+) -> Result<PayloadAllowance> {
     let ceiling = (budget.page_bytes as usize).min(budget.total_bytes as usize);
-    let metadata =
-        culprit_core::serialization::json_size(observation, ceiling).map_err(|_| CollectionStop::ByteLimit.error())?;
+    let metadata = wire_size(observation, ceiling)?;
     let remaining = ceiling
         .saturating_sub(metadata)
-        .saturating_sub(ENVELOPE_BYTES)
+        .saturating_sub(WRITER_ENVELOPE_BYTES)
         .saturating_sub(observation.candidates.len() * PROOF_BYTES_PER_CANDIDATE);
     let shared = remaining / (observation.candidates.len() * 2 * JSON_BYTES_PER_UTF16_BYTE);
     Ok(PayloadAllowance {
@@ -371,12 +374,12 @@ fn payload_allowance(observation: &PageWaitWriterObservation, budget: &Collectio
 }
 
 fn qualify_candidates(
-    focus: &PageWaitWriterFocus,
+    focus: &WriterLookup,
     context: &NativeReadContext,
     before: &BTreeMap<usize, RequestPoint>,
     after: &BTreeMap<usize, RequestPoint>,
     mut payloads: BTreeMap<usize, (Payload, Payload)>,
-    observation: &mut PageWaitWriterObservation,
+    observation: &mut NativeWriterObservation,
     engine: culprit_model::ResolvedEngine,
 ) -> Result<()> {
     for (index, (original, current)) in focus.candidates.iter().zip(&mut observation.candidates).enumerate() {
@@ -402,7 +405,7 @@ fn qualify_candidates(
             Payload::Unavailable(reason) => DefinitionPayload::Unavailable { reason: *reason },
         };
         current.plan = match &xml {
-            Payload::Text(raw) => culprit_core::telemetry::plan_in(raw, engine.plan_policy()),
+            Payload::Text(raw) => redact_showplan_payload_in(raw, engine.grammar()),
             Payload::Unavailable(reason) => DefinitionPayload::Unavailable { reason: *reason },
         };
         let (Some(statement), Some(xml)) = (statement.text(), xml.text()) else { continue };
@@ -429,16 +432,32 @@ fn qualify_candidates(
 }
 
 fn finish(
-    focus: &PageWaitWriterFocus,
     context: NativeReadContext,
-    observation: PageWaitWriterObservation,
+    observation: NativeWriterObservation,
     guard: PageWaitGuard,
-    budget: &CollectionBudget,
 ) -> Result<PageWaitWriterCapture> {
-    if !focus.accepts_observation(&context, &observation) {
+    if !observation.is_valid() {
         return Err(invalid_data());
     }
-    let ceiling = (budget.page_bytes as usize).min(budget.total_bytes as usize).saturating_sub(ENVELOPE_BYTES);
-    culprit_core::serialization::json_size(&observation, ceiling).map_err(|_| CollectionStop::ByteLimit.error())?;
-    Ok(PageWaitWriterCapture { context, observation, guard })
+    Ok(PageWaitWriterCapture { read: WriterRead { context, observation }, guard })
+}
+
+#[cfg(test)]
+impl<R: NativeRead> ActivityReader<R> {
+    pub(crate) async fn capture_page_wait_writers(
+        &mut self,
+        focus: &culprit_core::telemetry::PageWaitWriterFocus,
+    ) -> Result<TestWriterCapture> {
+        use culprit_core::facts::mssql::{bind_writer_observation, writer_lookup, writer_wire_size};
+        let native = self.read_page_wait_writers(&writer_lookup(focus)?, writer_wire_size).await?;
+        let observation =
+            bind_writer_observation(native.read.observation, &native.read.context, focus, &self.options.budget)?;
+        Ok(TestWriterCapture { context: native.read.context, observation })
+    }
+}
+
+#[cfg(test)]
+pub(crate) struct TestWriterCapture {
+    pub context: NativeReadContext,
+    pub observation: culprit_core::telemetry::PageWaitWriterObservation,
 }

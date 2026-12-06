@@ -145,9 +145,6 @@ impl Check {
         }
     }
 
-    pub(super) fn observation_state(&self, original: &culprit_core::telemetry::ActivityObservation) -> RequestState {
-        self.verified_state(&original.key, original.statement_identity.as_ref(), original.query_hash.as_deref())
-    }
     pub(super) fn verified_state(
         &self,
         key: &ActivityKey,

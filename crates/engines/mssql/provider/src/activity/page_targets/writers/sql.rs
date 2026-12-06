@@ -17,7 +17,7 @@ pub(super) fn requests(metadata: bool, availability: crate::activity::page_serve
     )
 }
 
-pub(super) fn payload_selectors(focus: &PageWaitWriterFocus, before: &BTreeMap<usize, RequestPoint>) -> Result<String> {
+pub(super) fn payload_selectors(focus: &WriterLookup, before: &BTreeMap<usize, RequestPoint>) -> Result<String> {
     let mut xml = String::from("<writers>");
     let mut count = 0;
     for (index, selected) in focus.candidates.iter().enumerate() {

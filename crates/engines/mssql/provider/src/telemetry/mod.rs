@@ -33,6 +33,9 @@ mod page_population;
 pub use page_population::PagePopulationCapture;
 pub(crate) use page_population::open as open_page_population;
 mod page_waits;
+mod page_writers;
+pub use page_writers::PageWriterCapture;
+pub(crate) use page_writers::open as open_page_writers;
 mod partitions;
 mod readable_secondary_recovery;
 mod recipes;
@@ -136,7 +139,6 @@ pub(crate) fn safety_source(
     port: u16,
     profile: &culprit_core::telemetry::SourceProfileAdmission,
 ) -> Result<Box<dyn TelemetrySource>> {
-    use crate::activity::{ActivityReader, IdentityDetail, ReadOptions};
     use culprit_core::read_adapter::{GuardedTelemetrySource, SourceProfileGuard};
     use culprit_core::telemetry::{FocusedRecipeKind, RecipeSelector, SnapshotDataset, TelemetryCollection};
     match profile.selector() {
@@ -165,21 +167,6 @@ pub(crate) fn safety_source(
             let inner = culprit_core::facts::mssql::bind_grant_capture(reader, request, |work| {
                 culprit_core::telemetry::ReadWorkMetrics::from_mssql_session(work.client, work.session)
             })?;
-            Ok(Box::new(GuardedTelemetrySource::new(inner, guard)))
-        }
-        RecipeSelector::Focused(
-            FocusedRecipeKind::Mssql(MssqlFocusedRecipeKind::PageWait)
-            | FocusedRecipeKind::Mssql(MssqlFocusedRecipeKind::PageWaitWriters)
-            | FocusedRecipeKind::Mssql(MssqlFocusedRecipeKind::PageWaitTasks),
-        ) => {
-            let bounded = page_waits::bounded_request(request)?;
-            if bounded.budget != request.budget {
-                return Err(crate::read::invalid_data());
-            }
-            let guard = SourceProfileGuard::new(request, profile)?;
-            let options = ReadOptions { budget: request.budget.clone(), identity: IdentityDetail::Endpoint };
-            let reader = ActivityReader::open_profiled_collection(pool, options, host, port, guard.native_guard())?;
-            let inner = page_waits::PageWaitSource::from_reader(reader, request)?;
             Ok(Box::new(GuardedTelemetrySource::new(inner, guard)))
         }
         RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Mssql(
