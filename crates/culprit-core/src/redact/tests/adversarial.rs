@@ -193,11 +193,19 @@ fn prose_code_span_masking_closes_all_five_scanner_divergences_across_all_six_en
             ("See `\"unclosed` and 'CANARY_PROSE_UNCLOSED_DQ'", "CANARY_PROSE_UNCLOSED_DQ"),
             ("See `[unclosed` and 'CANARY_PROSE_UNCLOSED_BR'", "CANARY_PROSE_UNCLOSED_BR"),
             ("`SELECT \"a`b\", 987654321`", "987654321"),
-            ("`SELECT [a`b], 987654321`", "987654321"),
             (r"`col = E'C:\' AND tok = 'CANARY_PROSE_E_QUOTE'`", "CANARY_PROSE_E_QUOTE"),
         ] {
             let once = crate::redact::redact_prose_for_grammar(prose, grammar);
             assert!(!once.contains(canary), "{id:?} prose redaction leaked {canary} in {once:?} (from {prose:?})");
+            let twice = crate::redact::redact_prose_for_grammar(&once, grammar);
+            assert_eq!(once, twice, "{id:?} prose redaction must be idempotent for {prose:?}");
+        }
+        // `[a`b]` is a bracket-quoted identifier only on dialects that support bracket identifiers; on other
+        // dialects the second backtick closes the Markdown code span before `987654321`.
+        if grammar.accept_bracket_identifiers {
+            let prose = "`SELECT [a`b], 987654321`";
+            let once = crate::redact::redact_prose_for_grammar(prose, grammar);
+            assert!(!once.contains("987654321"), "{id:?} prose redaction leaked 987654321 in {once:?}");
             let twice = crate::redact::redact_prose_for_grammar(&once, grammar);
             assert_eq!(once, twice, "{id:?} prose redaction must be idempotent for {prose:?}");
         }

@@ -19,6 +19,8 @@ pub struct ScanOptions<'grammar> {
     placeholders: bool,
     /// Archive text may have been recorded under a different quoting mode.
     archive_quotes: bool,
+    /// Stop scanning at a bare ASCII backtick (used for Markdown code spans in prose).
+    stop_at_backtick: bool,
 }
 
 impl<'grammar> ScanOptions<'grammar> {
@@ -30,6 +32,7 @@ impl<'grammar> ScanOptions<'grammar> {
             prefixed_strings: true,
             placeholders: true,
             archive_quotes: true,
+            stop_at_backtick: false,
         }
     }
 
@@ -45,6 +48,7 @@ impl<'grammar> ScanOptions<'grammar> {
             prefixed_strings: false,
             placeholders: false,
             archive_quotes: true,
+            stop_at_backtick: false,
         }
     }
 
@@ -56,7 +60,12 @@ impl<'grammar> ScanOptions<'grammar> {
             prefixed_strings: false,
             placeholders: false,
             archive_quotes: false,
+            stop_at_backtick: false,
         }
+    }
+
+    pub fn stop_at_backtick(self) -> Self {
+        Self { stop_at_backtick: true, ..self }
     }
 }
 
@@ -136,6 +145,11 @@ pub fn scan_spanned<'a>(
         let next = bytes.get(i + 1).copied();
         let ch = text[i..].chars().next().unwrap_or('\0');
 
+        if options.stop_at_backtick && b == b'`' {
+            let _ = visit(i, i + 1, RawSpan::Punct(&text[i..i + 1]));
+            return;
+        }
+
         // Whitespace (runs coalesced losslessly).
         if ch.is_whitespace() {
             let start = i;
@@ -169,9 +183,11 @@ pub fn scan_spanned<'a>(
         }
 
         if let Some((kind, len)) = grammar.line_comment(&text[i..], grammar.span_dash_comment) {
-            let end = i + len;
+            let raw = &text[i..i + len];
+            let clipped = if options.stop_at_backtick { raw.split('`').next().unwrap_or(raw) } else { raw };
+            let end = i + clipped.len();
             prev_word_is_e = false;
-            if !visit(i, end, RawSpan::LineComment { raw: &text[i..end], kind }) {
+            if !visit(i, end, RawSpan::LineComment { raw: clipped, kind }) {
                 return;
             }
             i = end;
@@ -180,9 +196,11 @@ pub fn scan_spanned<'a>(
 
         // Preserve masking when the server rejects an unrecognized hash at this position.
         if !options.placeholders && b == b'#' && grammar.hash_line_comment == HashLineComment::SpaceOrBang {
-            let end = i + grammar.line_comment_body_end(&text[i..]);
+            let raw = &text[i..i + grammar.line_comment_body_end(&text[i..])];
+            let clipped = if options.stop_at_backtick { raw.split('`').next().unwrap_or(raw) } else { raw };
+            let end = i + clipped.len();
             prev_word_is_e = false;
-            if !visit(i, end, RawSpan::OpaqueText(&text[i..end])) {
+            if !visit(i, end, RawSpan::OpaqueText(clipped)) {
                 return;
             }
             i = end;
@@ -255,7 +273,7 @@ pub fn scan_spanned<'a>(
 
         // Quoted identifiers (`"..."`, `` `...` ``, `[...]`).
         let ident_delim = match b {
-            b'`' if grammar.accept_backtick_identifiers => {
+            b'`' if !options.stop_at_backtick && grammar.accept_backtick_identifiers => {
                 Some(('`', b'`', grammar.backtick_identifier_backslash_escapes))
             }
             b'[' if grammar.accept_bracket_identifiers => Some(('[', b']', false)),
