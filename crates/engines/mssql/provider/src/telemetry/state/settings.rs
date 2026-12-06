@@ -26,7 +26,6 @@ pub(in crate::telemetry) fn bounded_budget(requested: &CollectionBudget) -> Coll
 pub(super) fn require_profile(identity: &Identity) -> Result<()> {
     match identity {
         Identity::Database { .. } => Ok(()),
-        Identity::ResourcePoolSettings(owner) if owner.settings_membership(None).is_valid() => Ok(()),
         Identity::LocalDatabase(owner)
             if (owner.activity.edition == crate::probe::ENGINE_EDITION_MANAGED_INSTANCE
                 || matches!(owner.activity.edition, 2..=4) && owner.activity.major >= MIN_BOXED_MAJOR)

@@ -749,7 +749,7 @@ fn pool_governance_settings_are_one_closed_investigation_recipe_with_a_total_inc
     assert_eq!(crate::read::ReadSession::budget_after_setup(recipe.budget.clone()).unwrap().max_queries, 8);
     let original =
         CollectionBudget { max_queries: 7, total_timeout_ms: 1500, statement_timeout_ms: 500, ..Default::default() };
-    let bounded = state::pool_settings_budget(&original);
+    let bounded = culprit_mssql_knowledge::resources::pool::settings::bounded_budget(&original);
     assert_eq!(bounded.max_queries, 7);
     assert_eq!(bounded.total_timeout_ms, 1500);
     assert_eq!(bounded.statement_timeout_ms, 500);

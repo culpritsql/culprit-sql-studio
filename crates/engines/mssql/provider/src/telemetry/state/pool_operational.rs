@@ -120,12 +120,7 @@ async fn read_family(
                 .into_iter()
                 .map(TelemetryRecord::Operational)
                 .collect();
-            Ok(point::ReadOutcome::Observed(point::Records {
-                values,
-                complete_scope,
-                error_code: None,
-                pool_settings_point: None,
-            }))
+            Ok(point::ReadOutcome::Observed(point::Records { values, complete_scope, error_code: None }))
         }
         point::Family::FileIo => {
             let files = crate::storage_io::read_pool(reader, limit, owner).await?;
@@ -137,12 +132,7 @@ async fn read_family(
                 .iter()
                 .all(|member| files.iter().any(|file| file.native_database_id == member.database_id.to_string()));
             let values = crate::storage_io::observations(files).into_iter().map(TelemetryRecord::Operational).collect();
-            Ok(point::ReadOutcome::Observed(point::Records {
-                values,
-                complete_scope,
-                error_code: None,
-                pool_settings_point: None,
-            }))
+            Ok(point::ReadOutcome::Observed(point::Records { values, complete_scope, error_code: None }))
         }
         point::Family::MemoryClerks
         | point::Family::Schedulers

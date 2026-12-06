@@ -28,7 +28,6 @@ pub(super) enum Family {
     MemoryFailures,
     WaitCounters,
     Settings(crate::settings::Kind),
-    PoolSettings,
 }
 pub(super) enum Availability {
     Available,
@@ -43,11 +42,10 @@ pub(super) struct Records {
     pub values: Vec<TelemetryRecord>,
     pub complete_scope: bool,
     pub error_code: Option<culprit_model::ErrorCode>,
-    pub pool_settings_point: Option<MssqlPoolSettingsPoint>,
 }
 impl Records {
     fn complete(values: Vec<TelemetryRecord>) -> Self {
-        Self { values, complete_scope: true, error_code: None, pool_settings_point: None }
+        Self { values, complete_scope: true, error_code: None }
     }
 }
 pub(super) fn families(dataset: SnapshotDataset) -> Result<Vec<Family>> {
@@ -169,7 +167,6 @@ impl Family {
             Self::MemoryFailures => &sources::MEMORY_FAILURES,
             Self::WaitCounters => &sources::WAITS,
             Self::Settings(kind) => kind.source(),
-            Self::PoolSettings => &sources::POOL_GOVERNANCE_SETTINGS,
         }
     }
     pub fn requires_metadata(self) -> bool {
@@ -257,7 +254,6 @@ impl Family {
                     values: vec![TelemetryRecord::Operational(row)],
                     complete_scope,
                     error_code: None,
-                    pool_settings_point: None,
                 }));
             }
             Self::MemoryClerks => counter_sets(self.source().name, crate::memory_clerks::read(reader, limit).await?)?,
@@ -272,7 +268,6 @@ impl Family {
                     values: counter_sets(self.source().name, read.counters)?,
                     complete_scope: read.complete_scope,
                     error_code: read.error_code,
-                    pool_settings_point: None,
                 }));
             }
             Self::Schedulers => counter_sets(self.source().name, crate::schedulers::read(reader, limit).await?)?,
@@ -321,19 +316,6 @@ impl Family {
                     complete_scope: row.complete_scope(true),
                     values: vec![TelemetryRecord::Operational(culprit_core::facts::mssql::bind_cleanup_row(row))],
                     error_code: None,
-                    pool_settings_point: None,
-                }));
-            }
-            Self::PoolSettings => {
-                let Some(super::subject::Identity::ResourcePoolSettings(owner)) = owner else {
-                    return Err(crate::read::invalid_data());
-                };
-                let read = crate::resources::pool::read_settings(reader, owner, limit).await?;
-                return Ok(ReadOutcome::Observed(Records {
-                    values: read.values.into_iter().map(|value| TelemetryRecord::Setting(value.into())).collect(),
-                    complete_scope: true,
-                    error_code: None,
-                    pool_settings_point: Some(read.point),
                 }));
             }
             Self::Settings(kind) => {
@@ -373,12 +355,7 @@ impl Family {
                     .into_iter()
                     .map(TelemetryRecord::Operational)
                     .collect();
-                return Ok(ReadOutcome::Observed(Records {
-                    values,
-                    complete_scope,
-                    error_code: None,
-                    pool_settings_point: None,
-                }));
+                return Ok(ReadOutcome::Observed(Records { values, complete_scope, error_code: None }));
             }
             Self::PerformanceCounters => {
                 let Some(super::subject::Identity::Instance(owner)) = owner else {
@@ -390,12 +367,7 @@ impl Family {
                     .into_iter()
                     .map(TelemetryRecord::Operational)
                     .collect();
-                return Ok(ReadOutcome::Observed(Records {
-                    values,
-                    complete_scope,
-                    error_code: None,
-                    pool_settings_point: None,
-                }));
+                return Ok(ReadOutcome::Observed(Records { values, complete_scope, error_code: None }));
             }
             Self::Queue(kind) => {
                 let sample = crate::queues::read(reader, kind).await?;
@@ -403,7 +375,6 @@ impl Family {
                     complete_scope: sample.attribution_complete(),
                     error_code: None,
                     values: vec![TelemetryRecord::Operational(crate::queues::observation(sample))],
-                    pool_settings_point: None,
                 }));
             }
             Self::WaitCounters => crate::waits::read(

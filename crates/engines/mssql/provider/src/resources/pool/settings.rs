@@ -70,9 +70,6 @@ impl Context {
         after.observed_at = observed_at;
         Ok(after)
     }
-    pub(crate) fn observed_at(&self) -> &str {
-        &self.observed_at
-    }
     pub(crate) fn confirmed_by(&self, after: &Self, observed_until: &str) -> bool {
         self.target == after.target
             && self.database == after.database
