@@ -292,10 +292,12 @@ fn replacing_a_selected_registration_does_not_borrow_the_old_cost_verifier() {
     let workspace =
         Workspace::open_in(directory.path(), std::sync::Arc::new(culprit_portable_roster::builtin_roster()))
             .with_provider(engine.clone(), selected(&fixture, factories.clone(), verifiers.clone()))
+            .unwrap()
             .with_provider(
                 engine.clone(),
                 registration(engine.clone(), factories.clone(), vec![fixture.recipe.clone()]).unwrap(),
-            );
+            )
+            .unwrap();
     let selected = &workspace.providers.iter().find(|(selected, _)| *selected == engine).unwrap().1;
     assert!(selected.qualification_component().is_none());
     assert!(

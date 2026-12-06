@@ -58,17 +58,17 @@ fn runtime_registration_and_replacement_never_inherit_builtin_catalogs_for_any_e
         let directory = tempfile::tempdir().unwrap();
         let calls = Arc::new(AtomicUsize::new(0));
         let declared = recipe("external.baseline");
-        let workspace = Workspace::open_in(directory.path(), Arc::clone(&roster)).with_provider(
-            engine.clone(),
-            registration(engine.clone(), calls.clone(), vec![declared.clone()]).unwrap(),
-        );
+        let workspace = Workspace::open_in(directory.path(), Arc::clone(&roster))
+            .with_provider(engine.clone(), registration(engine.clone(), calls.clone(), vec![declared.clone()]).unwrap())
+            .unwrap();
         saved(&workspace, engine.clone());
         let mut listed = workspace.telemetry_recipes("metadata").unwrap();
         assert_eq!(listed, vec![declared.clone()]);
         listed[0].id = "caller-modified".into();
         assert_eq!(workspace.telemetry_recipes("metadata").unwrap(), vec![declared]);
-        let workspace =
-            workspace.with_provider(engine.clone(), registration(engine.clone(), calls.clone(), Vec::new()).unwrap());
+        let workspace = workspace
+            .with_provider(engine.clone(), registration(engine.clone(), calls.clone(), Vec::new()).unwrap())
+            .unwrap();
         assert!(
             workspace.telemetry_recipes("metadata").unwrap().is_empty(),
             "{engine:?}: empty override is undeclared, not built-in fallback"
@@ -88,10 +88,12 @@ async fn metadata_and_native_construction_select_the_same_bound_registration() {
                 engine_ids::POSTGRES,
                 registration(engine_ids::POSTGRES, old.clone(), vec![recipe("external.old")]).unwrap(),
             )
+            .unwrap()
             .with_provider(
                 engine_ids::POSTGRES,
                 registration(engine_ids::POSTGRES, current.clone(), vec![recipe("external.current")]).unwrap(),
-            );
+            )
+            .unwrap();
     saved(&workspace, engine_ids::POSTGRES);
     assert_eq!(workspace.telemetry_recipes("metadata").unwrap()[0].id, "external.current");
     assert_eq!((old.load(Ordering::SeqCst), current.load(Ordering::SeqCst)), (0, 0));
@@ -113,7 +115,8 @@ fn invalid_catalogs_and_missing_routes_fail_without_native_factory_calls() {
     let directory = tempfile::tempdir().unwrap();
     let workspace =
         Workspace::open_in(directory.path(), std::sync::Arc::new(culprit_portable_roster::builtin_roster()))
-            .with_provider(engine_ids::POSTGRES, registration(engine_ids::POSTGRES, calls.clone(), vec![]).unwrap());
+            .with_provider(engine_ids::POSTGRES, registration(engine_ids::POSTGRES, calls.clone(), vec![]).unwrap())
+            .unwrap();
     assert_eq!(workspace.telemetry_recipes("missing").unwrap_err().code, ErrorCode::NotFound);
     assert_eq!(calls.load(Ordering::SeqCst), 0);
 }
@@ -158,7 +161,7 @@ async fn a_registration_cannot_open_another_owner_in_its_slot() {
         vec![],
     )
     .unwrap();
-    let workspace = Workspace::open_in(tmp.path(), roster).with_provider(engine_ids::POSTGRES, registration);
+    let workspace = Workspace::open_in(tmp.path(), roster).with_provider(engine_ids::POSTGRES, registration).unwrap();
     saved(&workspace, engine_ids::POSTGRES);
     let error = workspace
         .connection_service()

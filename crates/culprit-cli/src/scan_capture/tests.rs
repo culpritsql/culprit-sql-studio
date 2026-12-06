@@ -141,7 +141,8 @@ fn workspace_with_incarnation(
             vec![],
         )
         .unwrap(),
-    );
+    )
+    .unwrap();
     workspace
         .add_connection(NewConnection {
             name: "local-evidence".into(),
@@ -208,7 +209,8 @@ async fn actual_cli_scan_attachment_saves_original_shared_capture_for_offline_de
             vec![],
         )
         .unwrap(),
-    );
+    )
+    .unwrap();
     let reopened = no_source.analyze_file(&path).unwrap();
     assert_eq!(culprit_core::facts::mssql::memory_clerks(&reopened.snapshot), Some(original));
     assert_eq!(

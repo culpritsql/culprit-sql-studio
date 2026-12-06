@@ -74,7 +74,8 @@ async fn real_cli_component_attachment_saves_exact_originals_and_reloads_without
             vec![],
         )
         .unwrap(),
-    );
+    )
+    .unwrap();
     let reopened = offline.analyze_file(&path).unwrap();
     assert_eq!(culprit_core::facts::mssql::hyperscale_log_components(&reopened.snapshot), Some(read));
     assert_eq!(

@@ -86,7 +86,8 @@ async fn workspace_fleet_reports_the_rule_from_an_incomplete_native_capture() {
         root.path().join("workspace"),
         std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
     )
-    .with_provider(engine_ids::MYSQL, provider);
+    .with_provider(engine_ids::MYSQL, provider)
+    .unwrap();
     workspace
         .add_connection(NewConnection {
             name: "fixture".into(),

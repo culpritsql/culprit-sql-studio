@@ -207,16 +207,18 @@ fn workspace(tag: &str, types: &[&str], reject_read: bool) -> (Workspace, Parser
         period_population: Arc::new(Mutex::new(None)),
     };
     let replay = provider.clone();
-    let ws = Workspace::open_in(&dir, std::sync::Arc::new(culprit_portable_roster::builtin_roster())).with_provider(
-        engine_ids::MSSQL,
-        culprit_workspace::ProviderRegistration::new(
+    let ws = Workspace::open_in(&dir, std::sync::Arc::new(culprit_portable_roster::builtin_roster()))
+        .with_provider(
             engine_ids::MSSQL,
-            Arc::new(move |_, _context| Ok(Box::new(replay.clone()) as Box<dyn Provider>)),
-            culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
-            Vec::new(),
+            culprit_workspace::ProviderRegistration::new(
+                engine_ids::MSSQL,
+                Arc::new(move |_, _context| Ok(Box::new(replay.clone()) as Box<dyn Provider>)),
+                culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
+                Vec::new(),
+            )
+            .unwrap(),
         )
-        .unwrap(),
-    );
+        .unwrap();
     (ws, provider, dir)
 }
 
@@ -534,6 +536,7 @@ async fn cloud_posture_success_and_failure_publish_registered_scan_outcomes() {
         .unwrap();
         let ws = Workspace::open_in(home.path(), std::sync::Arc::new(culprit_portable_roster::builtin_roster()))
             .with_provider(engine_ids::POSTGRES, replay)
+            .unwrap()
             .with_posture_provider(Arc::new(CloudPostureStub { fail }));
         ws.add_connection(NewConnection {
             name: "cloud".into(),

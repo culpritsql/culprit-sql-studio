@@ -36,17 +36,23 @@ impl CollectorRuntime {
         }
     }
     /// Select the same trusted provider registration used by Workspace; configuration files cannot supply it.
-    pub fn with_provider(mut self, engine: culprit_core::EngineId, registration: crate::ProviderRegistration) -> Self {
+    pub fn with_provider(
+        mut self,
+        engine: culprit_core::EngineId,
+        registration: crate::ProviderRegistration,
+    ) -> Result<Self> {
+        let admitted = self.roster.require(&engine)?;
+        if registration.engine() != &admitted.id() {
+            return Err(culprit_core::EngineRefusal::InvalidSource.into());
+        }
         self.providers.retain(|(selected, _)| *selected != engine);
         self.providers.push((engine, registration));
-        self
+        Ok(self)
     }
     pub(super) fn workspace(&self, path: &Path) -> Workspace {
-        self.providers
-            .iter()
-            .fold(Workspace::open_in(path, self.roster.clone()), |workspace, (engine, registration)| {
-                workspace.with_provider(engine.clone(), registration.clone())
-            })
+        let mut workspace = Workspace::open_in(path, self.roster.clone());
+        workspace.providers = self.providers.clone();
+        workspace
     }
     pub fn with_recovery_provider(mut self, provider: Arc<dyn RecoveryProvider>) -> Result<Self> {
         self.recovery.register(provider)?;

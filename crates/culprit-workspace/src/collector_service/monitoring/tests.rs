@@ -182,7 +182,8 @@ fn setup(
     config.monitoring = MonitoringPolicy::Standard { budget: fixture.request().budget };
     let native = native_state(fixture);
     let runtime = CollectorRuntime::empty(std::sync::Arc::new(culprit_portable_roster::builtin_roster()))
-        .with_provider(engine_ids::MSSQL, registration(fixture, native.clone(), profile_intake));
+        .with_provider(engine_ids::MSSQL, registration(fixture, native.clone(), profile_intake))
+        .unwrap();
     let workspace = runtime.workspace(&config.workspace);
     let mut stored = workspace.store.get("fixture").unwrap();
     stored.auth = AuthKind::None;
@@ -309,7 +310,8 @@ async fn a_measured_catalog_copy_without_the_original_issued_binding_cannot_enro
     config.workspace = other_root.path().join("workspace");
     let other = runtime
         .workspace(&config.workspace)
-        .with_provider(engine_ids::MSSQL, registration(&copied, native.clone(), true));
+        .with_provider(engine_ids::MSSQL, registration(&copied, native.clone(), true))
+        .unwrap();
     other
         .add_connection(NewConnection {
             name: "fixture".into(),
@@ -660,7 +662,8 @@ fn builtin_pg_workspace(root: &Path) -> (CollectorConfig, Workspace, Arc<AtomicU
     )
     .unwrap();
     let runtime = CollectorRuntime::empty(std::sync::Arc::new(culprit_portable_roster::builtin_roster()))
-        .with_provider(engine_ids::POSTGRES, registration);
+        .with_provider(engine_ids::POSTGRES, registration)
+        .unwrap();
     let workspace = runtime.workspace(&config.workspace);
     let mut stored = workspace.store.get("fixture").unwrap();
     stored.engine = engine_ids::POSTGRES;
@@ -804,7 +807,8 @@ fn standard_builtin_mssql_enrollment_needs_no_operator_receipt_and_never_constru
     )
     .unwrap();
     let runtime = CollectorRuntime::empty(std::sync::Arc::new(culprit_portable_roster::builtin_roster()))
-        .with_provider(engine_ids::MSSQL, registration);
+        .with_provider(engine_ids::MSSQL, registration)
+        .unwrap();
     let workspace = runtime.workspace(&config.workspace);
     let mut stored = workspace.store.get("fixture").unwrap();
     stored.engine = engine_ids::MSSQL;
@@ -899,7 +903,8 @@ fn standard_builtin_pg_profile_selectors_enroll_activity_settings_and_text_disab
     )
     .unwrap();
     let runtime = CollectorRuntime::empty(std::sync::Arc::new(culprit_portable_roster::builtin_roster()))
-        .with_provider(engine_ids::POSTGRES, registration);
+        .with_provider(engine_ids::POSTGRES, registration)
+        .unwrap();
     let workspace = runtime.workspace(&config.workspace);
     let mut stored = workspace.store.get("fixture").unwrap();
     stored.engine = engine_ids::POSTGRES;

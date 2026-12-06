@@ -74,7 +74,8 @@ async fn both_cli_histories_retain_original_scope_sources_and_clocks_through_off
                 vec![],
             )
             .unwrap(),
-        );
+        )
+        .unwrap();
         let saved = offline.analyze_file(&path).unwrap();
         let reopened = if flag == "--cdc-capture" {
             serde_json::to_value(&saved.change_capture.cdc).unwrap()

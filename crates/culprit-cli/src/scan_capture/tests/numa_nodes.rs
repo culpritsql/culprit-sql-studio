@@ -40,7 +40,8 @@ async fn selected_native_node_original_survives_real_cli_save_offline_replay_and
             vec![],
         )
         .unwrap(),
-    );
+    )
+    .unwrap();
     let saved = offline.analyze_file(&path).unwrap();
     assert_eq!(&culprit_core::facts::mssql::numa_nodes(&saved.snapshot)[0], original);
     assert_eq!(serde_json::to_value(&saved.numa_nodes).unwrap(), serde_json::to_value(&report.numa_nodes).unwrap());

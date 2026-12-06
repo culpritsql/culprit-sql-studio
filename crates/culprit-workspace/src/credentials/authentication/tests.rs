@@ -79,7 +79,8 @@ fn fixture(auth: AuthKind, certificate: Option<&str>) -> Fixture {
                     vec![],
                 )
                 .unwrap(),
-            );
+            )
+            .unwrap();
     workspace
         .add_connection(NewConnection {
             name: "fixture".into(),

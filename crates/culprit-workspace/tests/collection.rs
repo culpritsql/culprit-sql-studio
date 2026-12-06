@@ -632,7 +632,8 @@ impl TestDirectory {
                 Vec::new(),
             )
             .unwrap(),
-        );
+        )
+        .unwrap();
         ws.add_connection(NewConnection {
             name: "pilot".into(),
             input: "postgres://reader@fixture.invalid/sample".into(),
@@ -1025,7 +1026,8 @@ async fn standalone_unconfirmed_work_blocks_native_reads_after_workspace_restart
             Vec::new(),
         )
         .unwrap(),
-    );
+    )
+    .unwrap();
     let attempt = restarted
         .collect_once("pilot", request(), &dir.0.path().join("after-restart"), &CollectionCancellation::default())
         .await;
@@ -1230,7 +1232,8 @@ async fn unconfirmed_native_work_remains_blocked_after_outbox_and_workspace_rest
             Vec::new(),
         )
         .unwrap(),
-    );
+    )
+    .unwrap();
     let error = restarted
         .collect_into_outbox("pilot", request(), &mut outbox, &CollectionCancellation::default())
         .await
@@ -2229,7 +2232,8 @@ async fn fleet_owner_receipt_after_restart_never_calls_an_older_durable_native_d
             Vec::new(),
         )
         .unwrap(),
-    );
+    )
+    .unwrap();
     let mut outbox = Outbox::open(restarted.shared_roster(), &outbox_path).unwrap();
     let collection = request();
     let admitted = FleetSourceAdmission {

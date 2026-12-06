@@ -46,7 +46,8 @@ async fn plugin_catalog_refusal_does_not_fall_back_to_the_built_in_engine_querie
                 vec![],
             )
             .unwrap(),
-        );
+        )
+        .unwrap();
     workspace
         .add_connection(NewConnection {
             name: "no-editor-catalog".into(),

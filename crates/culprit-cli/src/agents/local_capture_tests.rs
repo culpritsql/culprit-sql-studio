@@ -57,19 +57,21 @@ fn server_and_workspace(
         "mysql" => "mysql://reader@localhost/fixture",
         _ => panic!("the local capture fixture needs a saved {engine:?} connection"),
     };
-    let workspace = Workspace::open_in(fixture.directory.parent().unwrap().join("workspace"), roster).with_provider(
-        engine.clone(),
-        ProviderRegistration::new(
+    let workspace = Workspace::open_in(fixture.directory.parent().unwrap().join("workspace"), roster)
+        .with_provider(
             engine.clone(),
-            Arc::new(move |_, _context| {
-                native_calls.fetch_add(1, Ordering::SeqCst);
-                Err(Error::internal("offline analysis must not construct a native provider"))
-            }),
-            culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
-            Vec::new(),
+            ProviderRegistration::new(
+                engine.clone(),
+                Arc::new(move |_, _context| {
+                    native_calls.fetch_add(1, Ordering::SeqCst);
+                    Err(Error::internal("offline analysis must not construct a native provider"))
+                }),
+                culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
+                Vec::new(),
+            )
+            .unwrap(),
         )
-        .unwrap(),
-    );
+        .unwrap();
     workspace
         .add_connection(NewConnection {
             name: "local-evidence".into(),

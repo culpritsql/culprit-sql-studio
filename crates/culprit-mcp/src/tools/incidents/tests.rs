@@ -70,7 +70,8 @@ impl Host {
                     Vec::new(),
                 )
                 .unwrap(),
-            );
+            )
+            .unwrap();
         if let Some(metrics) = metrics {
             ws = ws.with_cloud_metrics_provider(metrics);
         }

@@ -393,14 +393,6 @@ impl ProviderRegistration {
         Ok(provider)
     }
 
-    pub(crate) fn open_observed(
-        &self,
-        spec: &ConnectionSpec,
-        observation: &ProviderOperationObservation,
-    ) -> Result<Box<dyn Provider>> {
-        self.open_with_read_context(spec, observation, observation.context())
-    }
-
     pub(crate) fn open_admitted(
         &self,
         connection: culprit_core::ResolvedConnection<'_>,

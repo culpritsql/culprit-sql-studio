@@ -380,10 +380,14 @@ impl Workspace {
     }
 
     /// Select a provider's native factory and static recipe catalog together. Overrides never inherit built-in declarations.
-    pub fn with_provider(mut self, engine: EngineId, registration: ProviderRegistration) -> Workspace {
+    pub fn with_provider(mut self, engine: EngineId, registration: ProviderRegistration) -> Result<Workspace> {
+        let admitted = self.roster.require(&engine)?;
+        if registration.engine() != &admitted.id() {
+            return Err(culprit_core::EngineRefusal::InvalidSource.into());
+        }
         self.providers.retain(|(e, _)| *e != engine);
         self.providers.push((engine, registration));
-        self
+        Ok(self)
     }
 
     /// List the selected provider's validated declarations from saved metadata only, without resolving credentials,

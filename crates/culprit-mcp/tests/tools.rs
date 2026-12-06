@@ -154,7 +154,8 @@ fn fixture_configured(
             Vec::new(),
         )
         .unwrap(),
-    );
+    )
+    .unwrap();
     // The workspace redaction key lives in the in-memory store. Source connections need no credentials.
     for name in ["replay-demo", "replay-hidden"] {
         ws.add_connection(NewConnection {
@@ -213,19 +214,21 @@ async fn missing_saved_finding_and_query_win_over_an_unused_excluded_collection(
     let opened = Arc::new(AtomicUsize::new(0));
     let count = opened.clone();
     let roster = Arc::new(culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::MSSQL]).unwrap());
-    let restricted = Workspace::open_in(&full.dir, roster).with_provider(
-        culprit_core::engine_ids::POSTGRES,
-        culprit_workspace::ProviderRegistration::new(
+    let restricted = Workspace::open_in(&full.dir, roster)
+        .with_provider(
             culprit_core::engine_ids::POSTGRES,
-            Arc::new(move |_, _| {
-                count.fetch_add(1, Ordering::SeqCst);
-                Err(culprit_core::Error::internal("excluded provider ran"))
-            }),
-            culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
-            Vec::new(),
+            culprit_workspace::ProviderRegistration::new(
+                culprit_core::engine_ids::POSTGRES,
+                Arc::new(move |_, _| {
+                    count.fetch_add(1, Ordering::SeqCst);
+                    Err(culprit_core::Error::internal("excluded provider ran"))
+                }),
+                culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
+                Vec::new(),
+            )
+            .unwrap(),
         )
-        .unwrap(),
-    );
+        .unwrap();
     let restricted = CulpritMcp::new(Arc::new(restricted), Options::default());
     let full = server(&full, Options::default());
     let refused = culprit_core::Error::from(culprit_core::EngineRefusal::unknown("postgres"));

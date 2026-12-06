@@ -61,7 +61,8 @@ async fn workspace_uses_the_same_credential_interface_for_entra_and_iam_without_
                         Vec::new(),
                     )
                     .unwrap(),
-                );
+                )
+                .unwrap();
         workspace
             .add_connection(NewConnection {
                 name: "fixture".into(),
@@ -165,7 +166,8 @@ async fn authentication_plugins_own_credential_acquisition_and_the_entire_intera
                     Vec::new(),
                 )
                 .unwrap(),
-            );
+            )
+            .unwrap();
     workspace
         .add_connection(NewConnection {
             name: "fixture".into(),

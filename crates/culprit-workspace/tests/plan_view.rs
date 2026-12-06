@@ -245,7 +245,8 @@ async fn workspace_plan_endpoints_project_the_selected_variant_and_execution_sta
             Vec::new(),
         )
         .unwrap(),
-    );
+    )
+    .unwrap();
     ws.add_connection(culprit_workspace::NewConnection {
         name: "replayed".into(),
         input: "mssql://reader@replay.invalid/culprit_demo".into(),
@@ -322,7 +323,8 @@ fn retained_workspace(
             Vec::new(),
         )
         .unwrap(),
-    );
+    )
+    .unwrap();
     workspace
         .add_connection(culprit_workspace::NewConnection {
             name: "replayed".into(),
@@ -472,7 +474,8 @@ async fn an_engine_without_retained_plans_keeps_its_capability_refusal_without_r
             Vec::new(),
         )
         .unwrap(),
-    );
+    )
+    .unwrap();
     workspace
         .add_connection(culprit_workspace::NewConnection {
             name: "replayed".into(),

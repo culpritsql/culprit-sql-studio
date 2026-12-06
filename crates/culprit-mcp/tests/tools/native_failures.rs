@@ -131,16 +131,18 @@ fn fixture_with_native_source(
 ) -> Fixture {
     let dir = std::env::temp_dir().join(format!("culprit-mcp-native-{tag}-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    let ws = Workspace::open_in(&dir, std::sync::Arc::new(culprit_portable_roster::builtin_roster())).with_provider(
-        engine.clone(),
-        culprit_workspace::ProviderRegistration::new(
+    let ws = Workspace::open_in(&dir, std::sync::Arc::new(culprit_portable_roster::builtin_roster()))
+        .with_provider(
             engine.clone(),
-            Arc::new(|spec, _| provider(spec)),
-            culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
-            Vec::new(),
+            culprit_workspace::ProviderRegistration::new(
+                engine.clone(),
+                Arc::new(|spec, _| provider(spec)),
+                culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
+                Vec::new(),
+            )
+            .unwrap(),
         )
-        .unwrap(),
-    );
+        .unwrap();
     ws.add_connection(NewConnection {
         name: "native-demo".into(),
         input: input(&dir).into(),
@@ -298,7 +300,8 @@ async fn pre_native_alias_reassignment_stops_blocking_and_both_explain_paths() {
                         Vec::new(),
                     )
                     .unwrap(),
-                ),
+                )
+                .unwrap(),
         );
         for name in ["replay-demo", "replacement"] {
             ws.add_connection(NewConnection {

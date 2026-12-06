@@ -1009,19 +1009,21 @@ async fn progress_never_reopens_a_replacement_after_grant_selection() {
         store.put(alias, original.clone()).unwrap();
         let opens = Arc::new(AtomicUsize::new(0));
         let counted = opens.clone();
-        let ws = Workspace::open_in(host.server.ws.paths().config.clone(), Arc::new(roster)).with_provider(
-            culprit_core::engine_ids::MSSQL,
-            ProviderRegistration::new(
+        let ws = Workspace::open_in(host.server.ws.paths().config.clone(), Arc::new(roster))
+            .with_provider(
                 culprit_core::engine_ids::MSSQL,
-                Arc::new(move |_, _| {
-                    counted.fetch_add(1, Ordering::SeqCst);
-                    Err(Error::internal("replacement provider selected"))
-                }),
-                ProviderConstructionPolicy::DeferredNativeWork,
-                Vec::new(),
+                ProviderRegistration::new(
+                    culprit_core::engine_ids::MSSQL,
+                    Arc::new(move |_, _| {
+                        counted.fetch_add(1, Ordering::SeqCst);
+                        Err(Error::internal("replacement provider selected"))
+                    }),
+                    ProviderConstructionPolicy::DeferredNativeWork,
+                    Vec::new(),
+                )
+                .unwrap(),
             )
-            .unwrap(),
-        );
+            .unwrap();
         let server = CulpritMcp::new(Arc::new(ws), crate::Options::default());
         let connections = server.ws.agent_connection_snapshot().unwrap();
         let grant = server.start_agent_read(&connections, alias).unwrap();
@@ -1364,24 +1366,26 @@ async fn by_name_waits_never_publish_after_the_native_call_replaces_the_alias() 
     let calls = Arc::new(AtomicUsize::new(0));
     let factory_calls = calls.clone();
     let store_path = directory.clone();
-    let ws = Workspace::open_in(&directory, Arc::new(culprit_portable_roster::builtin_roster())).with_provider(
-        culprit_core::engine_ids::MSSQL,
-        ProviderRegistration::new(
+    let ws = Workspace::open_in(&directory, Arc::new(culprit_portable_roster::builtin_roster()))
+        .with_provider(
             culprit_core::engine_ids::MSSQL,
-            Arc::new(move |_, _| {
-                Ok(Box::new(WaitReader {
-                    store: Store::new(&culprit_workspace::store::Paths {
-                        config: store_path.clone(),
-                        data: store_path.clone(),
-                    }),
-                    calls: factory_calls.clone(),
-                }))
-            }),
-            ProviderConstructionPolicy::DeferredNativeWork,
-            vec![],
+            ProviderRegistration::new(
+                culprit_core::engine_ids::MSSQL,
+                Arc::new(move |_, _| {
+                    Ok(Box::new(WaitReader {
+                        store: Store::new(&culprit_workspace::store::Paths {
+                            config: store_path.clone(),
+                            data: store_path.clone(),
+                        }),
+                        calls: factory_calls.clone(),
+                    }))
+                }),
+                ProviderConstructionPolicy::DeferredNativeWork,
+                vec![],
+            )
+            .unwrap(),
         )
-        .unwrap(),
-    );
+        .unwrap();
     let server = CulpritMcp::new(Arc::new(ws), Default::default());
     let args = json!({"connection":"shop","now":true,"seconds":1}).as_object().unwrap().clone();
     let reply = server.handle("contract", "waits", args).await;
@@ -1513,7 +1517,8 @@ async fn scan_and_progress_publish_the_same_plain_refusal_for_late_store_damage(
                         Vec::new(),
                     )
                     .unwrap(),
-                );
+                )
+                .unwrap();
         let mut server = CulpritMcp::new(Arc::new(ws), Default::default());
         add_shop(&server);
         let healthy = std::fs::read(&path).unwrap();

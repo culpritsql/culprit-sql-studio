@@ -221,7 +221,8 @@ fn configured(path: &Path, state: &Arc<Boundaries>) -> Workspace {
                 vec![],
             )
             .unwrap(),
-        );
+        )
+        .unwrap();
     workspace
         .add_connection(NewConnection {
             name: "pilot".into(),
