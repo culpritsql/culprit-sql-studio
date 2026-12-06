@@ -1,16 +1,11 @@
 //! Exact original runtime fragments retain native endpoints independently of any workload aggregation.
-use crate::{Metric, SourceState, telemetry::*};
+use crate::{SourceState, telemetry::*};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
-#[derive(Serialize, Deserialize, TS, Clone, Debug)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub struct QueryRuntimeFragmentMetric {
-    pub key: RuntimeMetricKey,
-    pub unit: RuntimeMetricUnit,
-    pub title: String,
-    pub statistics: Vec<Metric>,
-}
+
+// bridge(core-cut): removed by the Core re-export sweep
+pub use culprit_mssql::query_store::runtime_fragments::QueryRuntimeFragmentMetric;
+
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
 #[derive(crate::EngineOwners)]
@@ -26,6 +21,7 @@ pub struct QueryRuntimeFragmentEntry {
     pub page_server_reads: Option<Box<PageServerReadStatistics>>,
     pub page_server_explanation: Option<Box<crate::page_server_read_report::PageServerReadExplanation>>,
 }
+
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
 #[derive(crate::EngineOwners)]
