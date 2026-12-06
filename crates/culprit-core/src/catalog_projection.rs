@@ -2,15 +2,8 @@
 //! synthesis interpret the same schema, collation, operator-class, foreign-key, constraint, and sequence facts.
 
 use crate::ConstraintIssue;
-use crate::telemetry::{MeasurementValue, NativeCounterSet};
 
-/// Counter value as `f64` when present and parseable.
-pub fn counter_number(set: &NativeCounterSet, key: &str) -> Option<f64> {
-    match &set.counters.iter().find(|sample| sample.key == key)?.value {
-        MeasurementValue::Integer(raw) => raw.parse::<f64>().ok(),
-        MeasurementValue::Real(value) => Some(*value),
-    }
-}
+pub use culprit_model::native_counters::counter_number;
 
 /// Appends `issue` to `issues` without duplicating `(schema, table, name, kind)` when both `ForeignKeys` and
 /// `CheckConstraints` (`UnvalidatedConstraints`) report the same `NOT VALID` foreign key.

@@ -1,6 +1,11 @@
 //! A progress row is admitted only for the selected native backend and statement generation.
 use crate::{native, rows::Row};
-use culprit_core::{Result, telemetry::*};
+use culprit_model::{ActivityKey, NativeActivityIdentity, Result, time::canonical_time};
+use culprit_postgres_knowledge::family::maintenance_command::MaintenanceCommand;
+use culprit_postgres_knowledge::maintenance_progress::{
+    PostgresMaintenanceProgressObservation, PostgresMaintenanceWork,
+};
+use culprit_protocol::CollectionStop;
 
 pub(super) fn sql(view: &str, columns: &str, database_oid: &str, actor: &ActivityKey) -> Result<String> {
     let predicate = predicate(database_oid, actor)?;

@@ -1,5 +1,6 @@
 use crate::{native, read::QueryRead, rows::Row};
-use culprit_core::{ErrorCode, Result, telemetry::*};
+use culprit_model::{ErrorCode, ObservationBounds, Result, SharedResourceIdentity, time::canonical_time};
+use culprit_protocol::{CollectionStop, NativeReadContext, SourcePartition};
 
 pub(crate) struct Context {
     metadata: native::metadata::Metadata,
@@ -154,9 +155,9 @@ pub(crate) async fn complete_observed<R: QueryRead>(
     }))
 }
 
-fn optional(error: &culprit_core::Error) -> bool {
+fn optional(error: &culprit_model::Error) -> bool {
     (error.detail.is_none() && matches!(error.code, ErrorCode::PermissionDenied | ErrorCode::Unsupported))
-        || error.detail == Some(culprit_core::ErrorDetail::CollectionStopped(CollectionStop::InvalidPage))
+        || error.detail == Some(culprit_model::ErrorDetail::CollectionStopped(CollectionStop::InvalidPage))
 }
 
 /// A borrowed transport witness owns no login, cancellation, close or retry policy.

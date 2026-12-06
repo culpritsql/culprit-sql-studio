@@ -52,16 +52,16 @@ async fn the_native_system_and_node_are_required_without_a_database_or_connectio
         "-9223372036854775808"
     );
     let mut reader = Reader {
-        reply: Err(culprit_core::Error::new(culprit_core::ErrorCode::PermissionDenied, "fixture denied")),
+        reply: Err(culprit_model::Error::new(culprit_model::ErrorCode::PermissionDenied, "fixture denied")),
         calls: vec![],
     };
-    assert_eq!(read(&mut reader, 180_000).await.err().unwrap().code, culprit_core::ErrorCode::PermissionDenied);
+    assert_eq!(read(&mut reader, 180_000).await.err().unwrap().code, culprit_model::ErrorCode::PermissionDenied);
 }
 
 #[tokio::test]
 async fn an_unsupported_version_never_sends_control_function_sql() {
     let mut reader = Reader { reply: Ok(vec![]), calls: vec![] };
-    assert_eq!(read(&mut reader, 90_600).await.err().unwrap().code, culprit_core::ErrorCode::Unsupported);
+    assert_eq!(read(&mut reader, 90_600).await.err().unwrap().code, culprit_model::ErrorCode::Unsupported);
     assert!(reader.calls.is_empty());
     for rows in [vec![], vec![row(Some("127.0.0.1"), "5432", "42"), row(Some("127.0.0.1"), "5432", "42")]] {
         let mut reader = Reader { reply: Ok(rows), calls: vec![] };

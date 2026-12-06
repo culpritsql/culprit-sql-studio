@@ -3,14 +3,14 @@ use crate::{
     read::{QueryRead, query_one},
     rows::{iso, quote_ident_for},
 };
-use culprit_core::i18n::Message;
-use culprit_core::{Capability, MissingCapability, Platform, Result, ServerInfo, t};
+use culprit_model::i18n::Message;
+use culprit_model::{Capability, MissingCapability, Platform, Result, ServerInfo, t};
 
 const CREATE_STATEMENTS_EXTENSION: &str = "CREATE EXTENSION pg_stat_statements;";
 
 /// What the probe learned about the server, shared by every collector.
 pub struct Probe {
-    pub(crate) owner: culprit_core::ResolvedEngine,
+    pub(crate) owner: culprit_model::ResolvedEngine,
     pub version_num: u32,
     pub version: String,
     pub timescale_version: Option<String>,
@@ -73,15 +73,15 @@ impl Probe {
             StatementsAccess::Usable { .. } => capabilities.push(Capability::PgStatStatements),
             StatementsAccess::NotInstalled => missing.push(self.statements_missing(
                 Capability::PgStatStatements,
-                culprit_core::message!("provider.postgres.capability.statements.not_installed"),
+                culprit_model::message!("provider.postgres.capability.statements.not_installed"),
             )),
             StatementsAccess::NotLoaded(message) => missing.push(self.statements_missing(
                 Capability::PgStatStatements,
-                culprit_core::message!("provider.postgres.capability.statements.not_loaded", error = message),
+                culprit_model::message!("provider.postgres.capability.statements.not_loaded", error = message),
             )),
             StatementsAccess::Failed(message) => missing.push(MissingCapability::sql(
                 Capability::PgStatStatements,
-                culprit_core::message!("provider.postgres.capability.statements.failed", error = message),
+                culprit_model::message!("provider.postgres.capability.statements.failed", error = message),
                 format!("GRANT pg_read_all_stats TO {};", quote_ident_for(self.owner.spec(), &self.user)),
             )),
         }
@@ -92,15 +92,15 @@ impl Probe {
             } else {
                 missing.push(self.statements_missing(
                     Capability::QueryPlans,
-                    culprit_core::message!("provider.postgres.capability.plans.no_statements"),
+                    culprit_model::message!("provider.postgres.capability.plans.no_statements"),
                 ));
             }
         } else {
-            let reason = culprit_core::message!(
+            let reason = culprit_model::message!(
                 "provider.postgres.capability.generic_plans.old_version",
                 version = self.version.split_whitespace().next().unwrap_or(&self.version)
             );
-            let fix = culprit_core::message!("provider.postgres.capability.generic_plans.upgrade");
+            let fix = culprit_model::message!("provider.postgres.capability.generic_plans.upgrade");
             missing.push(MissingCapability::new(Capability::GenericPlans, reason.clone()).with_fix(fix.clone()));
             missing.push(MissingCapability::new(Capability::QueryPlans, reason).with_fix(fix));
         }
@@ -109,12 +109,12 @@ impl Probe {
         } else {
             missing.push(MissingCapability::sql(
                 Capability::WaitStats,
-                culprit_core::message!("provider.postgres.capability.waits.hidden"),
+                culprit_model::message!("provider.postgres.capability.waits.hidden"),
                 format!("GRANT pg_monitor TO {};", quote_ident_for(self.owner.spec(), &self.user)),
             ));
         }
         ServerInfo {
-            engine: culprit_core::engine_ids::POSTGRES,
+            engine: culprit_postgres_portable::ID,
             product: self.product(),
             version: self.version.clone(),
             edition: None,
@@ -136,51 +136,58 @@ impl Probe {
         }
         let mut detail = Vec::new();
         if !self.can_create_extension {
-            detail.push(culprit_core::message!("provider.postgres.capability.statements.create_permission"));
+            detail.push(culprit_model::message!("provider.postgres.capability.statements.create_permission"));
         }
-        detail.push(culprit_core::message!("provider.postgres.capability.statements.preloaded"));
+        detail.push(culprit_model::message!("provider.postgres.capability.statements.preloaded"));
         missing.with_action(CREATE_STATEMENTS_EXTENSION, Some(Message::paragraph(detail)))
     }
 
     fn statements_fix(&self) -> Message {
         if self.preloaded == Some(true) {
             let create = if self.can_create_extension {
-                culprit_core::message!(
+                culprit_model::message!(
                     "provider.postgres.capability.statements.create",
                     sql = CREATE_STATEMENTS_EXTENSION
                 )
             } else {
-                culprit_core::message!(
+                culprit_model::message!(
                     "provider.postgres.capability.statements.create_as_admin",
                     sql = CREATE_STATEMENTS_EXTENSION
                 )
             };
             return Message::paragraph(vec![
                 create,
-                culprit_core::message!("provider.postgres.capability.statements.preloaded"),
+                culprit_model::message!("provider.postgres.capability.statements.preloaded"),
             ]);
         }
         if self.preloaded.is_none() {
-            return culprit_core::message!("provider.postgres.capability.statements.preload_unknown");
+            return culprit_model::message!("provider.postgres.capability.statements.preload_unknown");
         }
         self.platform.and_then(|p| p.preload_library_message("pg_stat_statements")).unwrap_or_else(|| {
-            culprit_core::message!("provider.postgres.capability.statements.restart", sql = CREATE_STATEMENTS_EXTENSION)
+            culprit_model::message!(
+                "provider.postgres.capability.statements.restart",
+                sql = CREATE_STATEMENTS_EXTENSION
+            )
         })
     }
 }
 
 pub(crate) fn ensure_postgres(build: &str) -> Result<()> {
     if build.contains("-YB-") {
-        return Err(culprit_core::Error::invalid(t!("provider.postgres.error.yugabyte"))
+        return Err(culprit_model::Error::invalid(t!("provider.postgres.error.yugabyte"))
             .with_hint(t!("provider.postgres.error.yugabyte_hint")));
     }
     Ok(())
 }
 
-pub async fn probe(client: &mut impl QueryRead, spec_host: &str, owner: culprit_core::ResolvedEngine) -> Result<Probe> {
+pub async fn probe(
+    client: &mut impl QueryRead,
+    spec_host: &str,
+    owner: culprit_model::ResolvedEngine,
+) -> Result<Probe> {
     let build = query_one(client, "SELECT version() AS build")
         .await?
-        .ok_or_else(|| culprit_core::Error::internal(t!("provider.postgres.error.probe_no_version")))?;
+        .ok_or_else(|| culprit_model::Error::internal(t!("provider.postgres.error.probe_no_version")))?;
     ensure_postgres(&build.string("build"))?;
     let sql = format!(
         "SELECT current_setting('server_version_num') AS version_num,
@@ -218,7 +225,7 @@ pub async fn probe(client: &mut impl QueryRead, spec_host: &str, owner: culprit_
     );
     let row = query_one(client, &sql)
         .await?
-        .ok_or_else(|| culprit_core::Error::internal(t!("provider.postgres.error.probe_empty")))?;
+        .ok_or_else(|| culprit_model::Error::internal(t!("provider.postgres.error.probe_empty")))?;
     let version_num = row.number("version_num").unwrap_or(0.0) as u32;
     let platform = detect_platform(&row.string("cloud_settings"), row.flag("aurora"), spec_host);
     let mut probe = Probe {
@@ -252,7 +259,7 @@ async fn statements_access(
     schema: &str,
     version_num: u32,
     parallel_workers: bool,
-    profile: &culprit_core::Profile,
+    profile: &culprit_model::Profile,
 ) -> StatementsAccess {
     let relation = format!("{}.pg_stat_statements", quote_ident_for(profile, schema));
     if let Err(e) = client.query_with_state(&format!("SELECT 1 FROM {relation} LIMIT 1"), 1).await {
@@ -312,7 +319,7 @@ mod tests {
     #[test]
     fn owned_statement_access_uses_the_original_native_sqlstate() {
         let failure = crate::read::NativeReadFailure {
-            error: culprit_core::Error::new(culprit_core::ErrorCode::QueryFailed, "native prerequisite"),
+            error: culprit_model::Error::new(culprit_model::ErrorCode::QueryFailed, "native prerequisite"),
             sql_state: Some(tokio_postgres::error::SqlState::OBJECT_NOT_IN_PREREQUISITE_STATE),
         };
         assert!(
@@ -323,7 +330,7 @@ mod tests {
     fn unknown_or_different_native_state_cannot_be_promoted_by_error_message_text() {
         for sql_state in [None, Some(tokio_postgres::error::SqlState::INSUFFICIENT_PRIVILEGE)] {
             let failure = crate::read::NativeReadFailure {
-                error: culprit_core::Error::new(culprit_core::ErrorCode::QueryFailed, "native 55000 prerequisite"),
+                error: culprit_model::Error::new(culprit_model::ErrorCode::QueryFailed, "native 55000 prerequisite"),
                 sql_state,
             };
             assert!(
@@ -374,8 +381,8 @@ mod tests {
 
     #[test]
     fn the_extension_action_requires_confirmed_preload_and_an_absent_extension() {
-        for language in culprit_core::i18n::languages() {
-            culprit_core::i18n::scope(&language.code, || {
+        for language in culprit_model::i18n::languages() {
+            culprit_model::i18n::scope(&language.code, || {
                 for preloaded in [None, Some(false), Some(true)] {
                     for absent in [false, true] {
                         let state = if absent {
@@ -490,7 +497,7 @@ mod tests {
             )
         );
         let yugabyte = ensure_postgres("PostgreSQL 15.2-YB-2.20.1.0-b0 on x86_64-pc-linux-gnu").unwrap_err();
-        assert_eq!(yugabyte.code, culprit_core::ErrorCode::InvalidInput);
+        assert_eq!(yugabyte.code, culprit_model::ErrorCode::InvalidInput);
         assert!(yugabyte.hint.as_deref().unwrap().contains("--engine yugabyte"));
         assert!(ensure_postgres("PostgreSQL 16.4 on aarch64-unknown-linux-gnu").is_ok());
     }
