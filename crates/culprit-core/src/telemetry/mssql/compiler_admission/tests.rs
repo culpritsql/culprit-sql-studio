@@ -1,6 +1,7 @@
-use super::{CompilerAdmissionSnapshot, GATEWAY_OBJECT, NativeIdentity};
+use super::{CompilerAdmissionSnapshot, GATEWAY_OBJECT};
 use crate::MeasurementScope;
 use crate::telemetry::{CounterNature, CounterUnit, NativeCounterSample, NativeCounterSet};
+use culprit_model::NativeIdentity;
 
 pub(in crate::telemetry) fn gateway(pool: &str, waiting: u64) -> crate::Observation {
     let counters = NativeCounterSet {
