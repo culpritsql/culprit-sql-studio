@@ -24,7 +24,7 @@ use std::collections::{BTreeMap, BTreeSet};
 /// row ceiling; higher requested captures keep unadmitted plan/type enrichment explicitly unavailable.
 pub(crate) const MAX_BINDINGS: usize = 500;
 
-#[cfg(test)]
+#[cfg(any(test, all(feature = "native-test-support", debug_assertions)))]
 pub(crate) fn binding_check_sql() -> &'static str {
     sql::VERIFY
 }
