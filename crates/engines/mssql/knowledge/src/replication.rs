@@ -13,6 +13,7 @@ pub struct ReplicationFrame {
     pub sources: Vec<culprit_model::StateSourceCoverage>,
 }
 
+pub const MSSQL_REPLICATION_STATE_SOURCE: &str = "replication-state";
 pub const MAX_REPLICAS: usize = 1024;
 pub const LAYOUT: &str = r#"SELECT CAST(SERVERPROPERTY('IsHadrEnabled') AS int) AS hadr_enabled,
  CASE WHEN EXISTS(SELECT 1 FROM sys.all_columns

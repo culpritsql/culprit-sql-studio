@@ -105,7 +105,7 @@ fn cached_statement_parser_refuses_malformed_xml_independently_of_redaction() {
     };
     assert!(parse_cached_statement(&good, inputs()).is_ok());
     let refused = parse_cached_statement("<ShowPlanXML><broken>", inputs()).unwrap_err();
-    assert_eq!(refused.code, ErrorCode::Internal);
+    assert_eq!(refused.code, ErrorCode::InvalidInput);
     assert_eq!(refused.message, "Could not read the SQL Server plan XML: unexpected end of input");
 }
 

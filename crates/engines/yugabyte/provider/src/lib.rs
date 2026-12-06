@@ -139,13 +139,9 @@ impl YugabyteProvider {
         let session = self.connector.connect_settled(INTERACTIVE).await?;
         let outcome = async {
             let client = session.client();
-            if query_one(
-                client,
-                "SELECT backend_type FROM pg_catalog.pg_stat_activity WHERE pid=pg_catalog.pg_backend_pid()",
-            )
-            .await?
-            .is_none_or(|row| row.text("backend_type").as_deref() != Some("client backend"))
-            {
+            if !culprit_yugabyte_knowledge::probe::decode_is_client_backend(
+                query_one(client, culprit_yugabyte_knowledge::probe::BACKEND_TYPE_SQL).await?.as_ref(),
+            ) {
                 return Err(Error::new(ErrorCode::Unsupported, t!("provider.yugabyte.error.pooled_virtual_indexes"))
                     .with_hint(t!("provider.yugabyte.error.pooled_virtual_indexes_hint")));
             }
@@ -186,7 +182,7 @@ impl YugabyteProvider {
 
     pub async fn probe(&self) -> Result<ServerInfo> {
         let mut io = read::interactive_observe(self.connector.clone(), OBSERVE_TIMEOUT);
-        let result = probe::read_from(&mut io).await.map(|probe| probe.server());
+        let result = probe::read_from(&mut io).await.map(|probe| probe::server(&probe));
         io.finish(result).await
     }
 

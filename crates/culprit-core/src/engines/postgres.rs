@@ -9,6 +9,8 @@ use crate::retained_synthesis::collected_evidence::catalogs;
 use culprit_postgres_portable as portable;
 pub(super) use portable::PRIMARY_PRODUCT;
 
+pub(super) mod sql_lint;
+
 pub use culprit_postgres_knowledge::family::activity::statement_identity as activity_statement_identity;
 
 pub(super) struct Postgres;
@@ -54,6 +56,45 @@ const ARCHIVE_PLACEHOLDERS: &[&str] = crate::source_id::archive_sources![
 ];
 
 impl NativeEngineSpec for Postgres {
+    fn sql_lint_contribution(&self) -> &'static culprit_checks::sql_lint::SqlLintContribution {
+        &sql_lint::CONTRIBUTION
+    }
+
+    fn fix_refreshes_statistics(&self) -> Option<fn(&str, &culprit_model::dialect::GrammarProfile) -> bool> {
+        Some(sql_lint::vacuum_refreshes_statistics)
+    }
+
+    fn signal_rules(&self) -> &'static [culprit_model::resources::SignalRule] {
+        portable::SIGNAL_RULES
+    }
+
+    fn brief_rules(&self) -> &'static culprit_model::finding::BriefRules {
+        &portable::BRIEF_RULES
+    }
+
+    fn plan_rule_labels(&self) -> &'static [culprit_check_kit::plan_rule_labels::RuleLabel] {
+        portable::plan::PLAN_RULE_LABELS
+    }
+
+    fn preserved_plan_table_kinds(&self) -> &'static [&'static str] {
+        portable::PRESERVED_TABLE_KINDS
+    }
+
+    fn hypertable_chunk_table_kind(&self) -> Option<&'static str> {
+        Some(portable::CHUNK_TABLE_KIND)
+    }
+
+    fn evidence_policy(&self) -> culprit_check_kit::evidence::requirements::EvidencePolicy {
+        culprit_check_kit::evidence::requirements::EvidencePolicy {
+            settings_sources: &[culprit_postgres_knowledge::scan_sources::ADVICE_SETTINGS.name],
+            per_node_index_usage_source: None,
+        }
+    }
+
+    fn configuration_applicability_problem(&self, snapshot: &crate::SnapshotDraft) -> Option<String> {
+        culprit_postgres_knowledge::settings::cohort::settings_problem(&snapshot.postgres_configuration()?)
+    }
+
     fn replication_channel(&self) -> Option<&'static culprit_check_kit::replication::ChannelTrend> {
         Some(&culprit_postgres_knowledge::replication::CHANNEL_TREND)
     }

@@ -71,7 +71,7 @@ async fn observe(
         capture_plans(provider, session, &probe, workload, options.plans, &mut coverage).await;
     }
     coverage.note("DocDB measurements", culprit_model::message!("provider.yugabyte.coverage.docdb_measurements"));
-    let server = probe.server();
+    let server = probe::server(&probe);
     let mut identity = culprit_model::DatabaseIdentity::server(
         culprit_yugabyte_portable::ID,
         &server.database,

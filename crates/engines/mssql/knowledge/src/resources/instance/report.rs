@@ -323,6 +323,34 @@ pub fn unavailable_cpu_original(reason: &Message) -> ProcessCpuReport {
     report
 }
 
+pub fn pool_operational(
+    context: NativeReadContext,
+    source_state: SourceState,
+    read_complete: bool,
+) -> InstanceResourceReport {
+    let mut report = unavailable();
+    report.context = Some(ObservationReadContext::Native { context: Box::new(context) });
+    report.source_state = source_state;
+    report.read_complete = Some(read_complete);
+    report.limitations.push(t!("view.pool_operational.limit.scope"));
+    report
+}
+
+pub fn unavailable_snapshot(
+    source_state: Option<SourceState>,
+    cpu: Option<ProcessCpuReport>,
+    schedulers: Option<SchedulerReport>,
+) -> InstanceResourceReport {
+    let mut report = unavailable();
+    report.process_cpu = cpu.map(Box::new);
+    report.schedulers = schedulers.map(Box::new);
+    report.source_state = match source_state.unwrap_or(SourceState::Unavailable) {
+        SourceState::Collected | SourceState::Empty | SourceState::Partial => SourceState::Partial,
+        state => state,
+    };
+    report
+}
+
 pub fn with_cpu_originals(
     current: Option<Box<InstanceResourceReport>>,
     originals: Vec<ProcessCpuReport>,
@@ -595,5 +623,33 @@ mod tests {
         let mut read = recorded_instance_read();
         read.source.source = "another-source".into();
         assert!(explain(&read).is_err());
+    }
+
+    #[test]
+    fn pool_operational_and_unavailable_snapshot_preserve_scope_and_state_downgrades() {
+        let context = NativeReadContext {
+            target: culprit_model::DatabaseIdentity::server(crate::ID, "shop", "fixture.invalid", 1433, None).into(),
+            partition: culprit_protocol::SourcePartition::Target,
+            observed_from: "2020-01-01T06:00:00Z".into(),
+            observed_until: "2020-01-01T06:00:01Z".into(),
+            database_writable: Some(true),
+        };
+        let pool = pool_operational(context.clone(), SourceState::Collected, true);
+        assert_eq!(pool.context, Some(ObservationReadContext::Native { context: Box::new(context) }));
+        assert_eq!(pool.source_state, SourceState::Collected);
+        assert_eq!(pool.read_complete, Some(true));
+        assert!(pool.limitations.iter().any(|item| item == &t!("view.pool_operational.limit.scope")));
+
+        for (input, expected) in [
+            (Some(SourceState::Collected), SourceState::Partial),
+            (Some(SourceState::Empty), SourceState::Partial),
+            (Some(SourceState::Partial), SourceState::Partial),
+            (Some(SourceState::Unavailable), SourceState::Unavailable),
+            (Some(SourceState::NotApplicable), SourceState::NotApplicable),
+            (None, SourceState::Unavailable),
+        ] {
+            let report = unavailable_snapshot(input, None, None);
+            assert_eq!(report.source_state, expected);
+        }
     }
 }

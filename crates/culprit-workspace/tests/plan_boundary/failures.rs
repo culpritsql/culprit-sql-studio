@@ -120,7 +120,7 @@ fn both_xml_paste_parsers_keep_the_original_character_position_without_names_or_
 fn xml_errors_without_trustworthy_positions_never_claim_one() {
     assert_safe_error(
         culprit_mssql_portable::plan::parse("<ShowPlanXML><marker-plan/>").err().expect("malformed showplan"),
-        ErrorCode::Internal,
+        ErrorCode::InvalidInput,
         "Could not read the SQL Server plan XML: unexpected end of input",
     );
     let xml = "<?xml version=\"1.0\" encoding=\"utf-16\"?><ShowPlanXML><marker-plan></wrong></ShowPlanXML>";
@@ -178,7 +178,7 @@ fn lone_carriage_returns_suppress_xml_positions_for_pasted_and_native_readers() 
     let crlf = xml.replace('\n', "\r\n");
     assert_safe_error(
         culprit_mssql_portable::plan::parse_native_statement(&crlf, None).err().expect("malformed showplan"),
-        ErrorCode::Internal,
+        ErrorCode::InvalidInput,
         "Could not read the SQL Server plan XML: mismatched XML tags at line 4, column 26",
     );
 
@@ -190,7 +190,7 @@ fn lone_carriage_returns_suppress_xml_positions_for_pasted_and_native_readers() 
     );
     assert_safe_error(
         culprit_mssql_portable::plan::parse_native_statement(&bare_cr, None).err().expect("malformed showplan"),
-        ErrorCode::Internal,
+        ErrorCode::InvalidInput,
         "Could not read the SQL Server plan XML: mismatched XML tags",
     );
     let deadlock = bare_cr.replace("ShowPlanXML", "deadlock");

@@ -106,15 +106,18 @@ fn provisioned_workspace(dir: &std::path::Path, store: Arc<Memory>, snapshot: Sn
     } else {
         Workspace::create_in(dir, roster, store).unwrap()
     };
-    let ws = ws.with_provider(
-        engine_ids::MSSQL,
-        ProviderRegistration::new(
-            Arc::new(move |_, _| Ok(Box::new(ReplayProvider(snapshot.clone())) as Box<dyn Provider>)),
-            ProviderConstructionPolicy::DeferredNativeWork,
-            Vec::new(),
+    let ws = ws
+        .with_provider(
+            engine_ids::MSSQL,
+            ProviderRegistration::new(
+                engine_ids::MSSQL,
+                Arc::new(move |_, _| Ok(Box::new(ReplayProvider(snapshot.clone())) as Box<dyn Provider>)),
+                ProviderConstructionPolicy::DeferredNativeWork,
+                Vec::new(),
+            )
+            .unwrap(),
         )
-        .unwrap(),
-    );
+        .unwrap();
     if !reopen {
         ws.add_connection(NewConnection {
             name: "shop".into(),
@@ -241,6 +244,7 @@ async fn missing_or_deleted_workspace_key_refuses_scan_and_digest_without_fallba
         .with_provider(
             engine_ids::MSSQL,
             ProviderRegistration::new(
+                engine_ids::MSSQL,
                 Arc::new({
                     let snapshot = base.clone();
                     move |_, _| Ok(Box::new(ReplayProvider(snapshot.clone())) as Box<dyn Provider>)
@@ -249,7 +253,8 @@ async fn missing_or_deleted_workspace_key_refuses_scan_and_digest_without_fallba
                 Vec::new(),
             )
             .unwrap(),
-        );
+        )
+        .unwrap();
     unprovisioned
         .add_connection(NewConnection {
             name: "shop".into(),

@@ -1,0 +1,267 @@
+//! Portable derived-diagnosis leaf types, coverage states, and causal-role wording.
+
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
+use crate::{Capability, CheckStatus, LocalizedText};
+
+pub fn valid_derived_label(value: &str) -> bool {
+    !value.is_empty() && value.len() <= 1024 && !value.chars().any(char::is_control)
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+#[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub struct DerivedDiagnosisCounts {
+    pub incidents: u32,
+    pub findings: u32,
+    pub changes: u32,
+}
+
+impl DerivedDiagnosisCounts {
+    pub fn total(self) -> Option<u32> {
+        self.incidents.checked_add(self.findings)?.checked_add(self.changes)
+    }
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+#[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub enum DerivedOutputGap {
+    NoDiagnosticRevisions,
+    AnalysisSourceUnavailable,
+    CatalogComparisonUnavailable,
+}
+
+impl DerivedOutputGap {
+    pub fn explanation(self) -> String {
+        match self {
+            Self::NoDiagnosticRevisions => crate::t!("view.synthesis.limit.no_incident_revisions"),
+            Self::AnalysisSourceUnavailable => crate::t!("view.synthesis.limit.analysis_source"),
+            Self::CatalogComparisonUnavailable => crate::t!("view.synthesis.limit.catalog_comparison"),
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(tag = "state", rename_all = "kebab-case", deny_unknown_fields)]
+#[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub enum DerivedOutputCoverage {
+    Evaluated,
+    ContextUnavailable { reason: DerivedOutputGap },
+}
+
+impl DerivedOutputCoverage {
+    fn accepts_count(self, count: u32) -> bool {
+        matches!(self, Self::Evaluated) || count == 0
+    }
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+#[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub struct DerivedOutputCoverageSet {
+    pub incidents: DerivedOutputCoverage,
+    pub findings: DerivedOutputCoverage,
+    pub changes: DerivedOutputCoverage,
+}
+
+impl DerivedOutputCoverageSet {
+    pub fn matches_counts(self, counts: DerivedDiagnosisCounts) -> bool {
+        self.incidents.accepts_count(counts.incidents)
+            && self.findings.accepts_count(counts.findings)
+            && self.changes.accepts_count(counts.changes)
+    }
+
+    /// Catalog wording is projected once in the same declared language as the derived output.
+    pub fn limitations(self) -> Vec<String> {
+        [self.incidents, self.findings, self.changes]
+            .into_iter()
+            .filter_map(|coverage| match coverage {
+                DerivedOutputCoverage::Evaluated => None,
+                DerivedOutputCoverage::ContextUnavailable { reason } => Some(reason.explanation()),
+            })
+            .collect()
+    }
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+#[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub struct DerivedCheckEvaluation {
+    pub check: String,
+    pub status: CheckStatus,
+    pub reason: Option<String>,
+    pub missing: Vec<Capability>,
+    /// Assessed query identities, never executions, incidents or a complete native workload count.
+    pub assessed_queries: u32,
+}
+
+/// Selection and interpretation gaps are separate from EOF-completeness of available selected bodies.
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+#[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub enum DerivedContextIssue {
+    MissingOriginal,
+    UnavailableOriginal,
+    ContextLimit,
+    UnqualifiedCatalogScope,
+    UnknownCatalogClock,
+    CatalogNotRetainedAsOf,
+    PartialCatalog,
+    AmbiguousCatalog,
+    ChangedCatalogSubject,
+    AcquisitionCatalogOnly,
+    MaintenanceInactiveInRecovery,
+    UnqualifiedPointScope,
+    UnknownPointClock,
+    PointNotRetainedNearObservation,
+    PointOutsideObservationWindow,
+    IndependentPointRole,
+    AmbiguousPointContext,
+}
+
+impl DerivedContextIssue {
+    pub fn explanation(self) -> String {
+        match self {
+            Self::MissingOriginal => crate::t!("view.synthesis.context.missing_original"),
+            Self::UnavailableOriginal => crate::t!("view.synthesis.context.unavailable_original"),
+            Self::ContextLimit => crate::t!("view.synthesis.context.limit"),
+            Self::UnqualifiedCatalogScope => crate::t!("view.synthesis.context.scope"),
+            Self::UnknownCatalogClock => crate::t!("view.synthesis.context.clock"),
+            Self::CatalogNotRetainedAsOf => crate::t!("view.synthesis.context.as_of"),
+            Self::PartialCatalog => crate::t!("view.synthesis.context.partial_catalog"),
+            Self::AmbiguousCatalog => crate::t!("view.synthesis.context.ambiguous_catalog"),
+            Self::ChangedCatalogSubject => crate::t!("view.synthesis.context.changed_subject"),
+            Self::AcquisitionCatalogOnly => crate::t!("view.synthesis.context.acquisition_only"),
+            Self::MaintenanceInactiveInRecovery => crate::t!("engine.collected_analysis.recovery_settings"),
+            Self::UnqualifiedPointScope => crate::t!("view.synthesis.context.point_scope"),
+            Self::UnknownPointClock => crate::t!("view.synthesis.context.point_clock"),
+            Self::PointNotRetainedNearObservation => crate::t!("view.synthesis.context.point_missing"),
+            Self::PointOutsideObservationWindow => crate::t!("view.synthesis.context.point_stale"),
+            Self::IndependentPointRole => crate::t!("view.synthesis.context.point_role"),
+            Self::AmbiguousPointContext => crate::t!("view.synthesis.context.point_ambiguous"),
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+#[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub enum DerivedInputRole {
+    Observation,
+    Catalog,
+    Revision,
+    RelatedEvidence,
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[serde(tag = "clock", rename_all = "kebab-case", deny_unknown_fields)]
+#[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub enum DerivedCatalogTime {
+    Utc { at: String },
+    NativeWithoutOffset { at: String },
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+#[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub struct DerivedCatalogProvenance {
+    pub observed_from: String,
+    pub observed_until: String,
+    pub native_time: Option<DerivedCatalogTime>,
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+#[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub struct DerivedDisplayContext {
+    pub connection_alias: String,
+    pub environment: Option<String>,
+    /// An explicitly approved display label, never a native ownership key.
+    pub database_name: Option<String>,
+}
+
+impl DerivedDisplayContext {
+    pub fn is_valid(&self) -> bool {
+        valid_derived_label(&self.connection_alias)
+            && self.environment.as_deref().is_none_or(valid_derived_label)
+            && self.database_name.as_deref().is_none_or(valid_derived_label)
+    }
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+#[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub enum DerivedGuidance {
+    HistoricalRequiresFreshVerification,
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+#[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub enum DerivedAttributionStatus {
+    /// No culprit is established. This is unknown, not proof that no cause exists.
+    Unestablished,
+    /// Retained candidates remain unproved and are never relabeled victims or culprits.
+    CandidatesOnly,
+    /// Listed culprits have original evidence; this does not claim exclusivity or global coverage.
+    Established,
+}
+
+/// The established native role is narrower than an exclusive cause or the statement that acquired a resource.
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+#[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub enum DerivedCausalRoleKind {
+    NativeBlockingOwner,
+    NativePendingRelationLockGatekeeper,
+    NativeGrantedRelationLockHolder,
+    NativeReportedTaskHolder,
+    AdmissionReservationContributor,
+    AssignedWorkerContributor,
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+#[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub struct DerivedCausalRole {
+    pub kind: DerivedCausalRoleKind,
+    pub explanation: LocalizedText,
+}
+
+impl DerivedCausalRole {
+    pub fn new(kind: DerivedCausalRoleKind) -> Self {
+        let explanation = match kind {
+            DerivedCausalRoleKind::NativeBlockingOwner => crate::message!("view.synthesis.cause.blocking_owner"),
+            DerivedCausalRoleKind::NativePendingRelationLockGatekeeper => {
+                crate::message!("view.synthesis.cause.pending_relation_gate")
+            }
+            DerivedCausalRoleKind::NativeGrantedRelationLockHolder => {
+                crate::message!("view.synthesis.cause.granted_relation_holder")
+            }
+            DerivedCausalRoleKind::NativeReportedTaskHolder => crate::message!("view.synthesis.cause.task_holder"),
+            DerivedCausalRoleKind::AssignedWorkerContributor => {
+                crate::message!("view.worker_starvation.cause.assignment")
+            }
+            DerivedCausalRoleKind::AdmissionReservationContributor => {
+                crate::message!("view.synthesis.cause.grant_contributor")
+            }
+        };
+        Self { kind, explanation: LocalizedText::new(explanation) }
+    }
+}

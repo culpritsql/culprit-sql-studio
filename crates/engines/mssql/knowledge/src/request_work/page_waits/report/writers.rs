@@ -1,9 +1,9 @@
 //! Pure wording and qualification helpers for SQL Server page-writer reports.
-use culprit_model::{ActivityKey, SourceOutcome, SourceState, format, t};
+use culprit_model::{ActivityKey, Error, SourceOutcome, SourceState, format, t};
 
 use super::super::{
     PageWaitRequestState,
-    writers::{PageWriterRelation, PageWriterTargetState},
+    writers::{MssqlPageWriteAccess, PageWriteOperation, PageWriterRelation, PageWriterTargetState},
 };
 use super::insert_hotspot::EndOfLeafInsert;
 
@@ -12,6 +12,38 @@ pub struct WriterWords {
     pub explanation: String,
     pub investigation: String,
     pub verify: String,
+}
+
+pub fn invalid() -> Error {
+    Error::invalid(t!("view.page_writers.invalid"))
+}
+
+pub fn title() -> String {
+    t!("view.page_writers.title")
+}
+
+pub fn source_state(has_observation: bool, source: Option<&SourceOutcome>) -> Option<SourceState> {
+    source.map(|source| source.state).map(|state| {
+        if !has_observation && matches!(state, SourceState::Collected | SourceState::Empty) {
+            SourceState::Partial
+        } else {
+            state
+        }
+    })
+}
+
+pub fn has_insert_target(
+    relation: PageWriterRelation,
+    command: Option<&str>,
+    is_maintenance: bool,
+    accesses: Option<&[MssqlPageWriteAccess]>,
+) -> bool {
+    relation == PageWriterRelation::TargetObjectWrite
+        && command == Some("INSERT")
+        && !is_maintenance
+        && accesses.is_some_and(|accesses| {
+            !accesses.is_empty() && accesses.iter().all(|access| access.operation == PageWriteOperation::Insert)
+        })
 }
 
 pub fn limitations(has_observation: bool, source: Option<&SourceOutcome>) -> Vec<String> {

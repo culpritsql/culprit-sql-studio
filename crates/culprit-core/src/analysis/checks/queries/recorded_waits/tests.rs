@@ -64,7 +64,7 @@ fn source_wording_requires_the_declared_workload_kind() {
     snapshot.workload.as_mut().unwrap().kind = None;
     assert_eq!(wait_source(&snapshot), WaitSource::Engine);
     snapshot.workload.as_mut().unwrap().kind = Some(WorkloadKind::QueryStore);
-    assert_eq!(wait_source(&snapshot), WaitSource::QueryStore);
+    assert_eq!(wait_source(&snapshot), WaitSource::IntervalHistory);
     snapshot.server.engine = crate::engine_ids::POSTGRES;
-    assert_eq!(wait_source(&snapshot), WaitSource::QueryStore);
+    assert_eq!(wait_source(&snapshot), WaitSource::IntervalHistory);
 }

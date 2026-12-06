@@ -5,7 +5,6 @@ use std::collections::{BTreeMap, BTreeSet};
 
 // The existing bounded referenced-definition population; overflow never selects a shortened roster.
 const MAX_DEFINITION_RECORDS: usize = 10_000;
-const STATEMENT_PREVIEW_CHARACTERS: usize = 512;
 
 pub struct QueryStoreDefinitionRecord<'a> {
     pub reference: DiagnosticEvidenceRef,
@@ -182,38 +181,6 @@ impl QueryStoreDefinitionBinding<'_> {
     }
 }
 
-/// Domain renderers supply their own prose. The complete verified payload and one preview policy stay shared.
-pub(crate) struct StatementEvidence<'a> {
-    pub binding: QueryStoreStatementBinding,
-    pub payload: &'a DefinitionPayload,
-    pub origin: StatementOrigin,
-    pub monitoring_template_id: Option<String>,
-    pub definition: Option<DiagnosticEvidenceRef>,
-}
-impl StatementEvidence<'_> {
-    pub(crate) fn explanation(self, explanation: String) -> QueryStoreStatementExplanation {
-        let (preview, preview_truncated, unavailable) = match self.payload {
-            DefinitionPayload::Available { text, .. } => (
-                Some(text.chars().take(STATEMENT_PREVIEW_CHARACTERS).collect()),
-                text.chars().count() > STATEMENT_PREVIEW_CHARACTERS,
-                None,
-            ),
-            DefinitionPayload::Unavailable { reason } => (None, false, Some(*reason)),
-        };
-        QueryStoreStatementExplanation {
-            binding: self.binding,
-            definition: self.definition,
-            origin: self.origin,
-            monitoring_template_id: self.monitoring_template_id,
-            preview,
-            preview_truncated,
-            unavailable,
-            unavailable_explanation: unavailable.map(payload_unavailable),
-            explanation,
-        }
-    }
-}
-
 fn namespace(target: &CollectionTarget, partition: &SourcePartition) -> Result<Option<String>> {
     if target.engine() != crate::engine_ids::MSSQL
         || target.database().is_none()
@@ -275,16 +242,3 @@ pub(crate) fn runtime_query_identity(
 
 #[cfg(test)]
 mod tests;
-
-fn payload_unavailable(reason: PayloadUnavailable) -> String {
-    let reason = match reason {
-        PayloadUnavailable::Missing => crate::t!("engine.cached_plans.reason.missing"),
-        PayloadUnavailable::Restricted => crate::t!("engine.cached_plans.reason.restricted"),
-        PayloadUnavailable::Encrypted => crate::t!("engine.cached_plans.reason.encrypted"),
-        PayloadUnavailable::Oversized => crate::t!("engine.cached_plans.reason.oversized"),
-        PayloadUnavailable::RedactionFailed => crate::t!("engine.cached_plans.reason.redaction"),
-        PayloadUnavailable::NotCollected => crate::t!("engine.cached_plans.reason.not_collected"),
-        PayloadUnavailable::SourceUnavailable => crate::t!("engine.cached_plans.reason.source"),
-    };
-    crate::t!("view.query_store_statement.unavailable", reason = reason)
-}

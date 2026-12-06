@@ -90,7 +90,6 @@ pub trait BatchUpload: Send + Sync {
 /// Native warehouse operations. Implementations own wire/query details; no lifecycle or receipt policy is delegated.
 #[async_trait]
 pub trait AnalyticalStore: AnalyticalReadStore {
-    fn polling_mode(&self) -> &'static str;
     async fn dispatch(
         &self,
         range: &dyn RangeProof,

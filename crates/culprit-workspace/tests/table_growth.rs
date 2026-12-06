@@ -79,12 +79,14 @@ async fn each_scan_keeps_the_sizes_a_scan_a_day_before_read() {
     .with_provider(
         culprit_core::engine_ids::MSSQL,
         culprit_workspace::ProviderRegistration::new(
+            culprit_core::engine_ids::MSSQL,
             Arc::new(move |_, _context| Ok(Box::new(Replay(replay.clone())) as Box<dyn Provider>)),
             culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
             Vec::new(),
         )
         .unwrap(),
-    );
+    )
+    .unwrap();
     ws.add_connection(NewConnection {
         name: "shop".into(),
         input: "mssql://reader@replay.invalid:1433/culprit_demo".into(),

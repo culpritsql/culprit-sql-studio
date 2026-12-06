@@ -27,7 +27,8 @@ pub fn bind_live(read: LiveReading) -> Result<LiveState> {
                 elapsed_ms: row.elapsed_ms.as_deref(),
                 transaction_age_ms: row.transaction_age_ms.as_deref(),
                 statement_identity: row.statement_identity.as_ref(),
-                has_session_generation_authority: row.has_session_generation_authority(),
+                has_session_generation_authority: row
+                    .has_session_generation_authority_for_profile(crate::engines::native_policy::mssql()),
                 sql,
                 frame_session_authoritative: census.has_session_generation_authority(&row.key.session),
             }),

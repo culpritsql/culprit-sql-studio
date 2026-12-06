@@ -1,23 +1,10 @@
 use super::{
-    AnalysisOrigin, BTreeSet, ComponentVersion, DerivedChangeEvaluation, DerivedContextIssue, DerivedDisplayContext,
-    DerivedFindingEvaluations, DerivedInputReference, DerivedOutputCoverage, DerivedOutputCoverageSet, Deserialize,
-    DiagnosticEvidenceRef, MAX_DERIVED_ROWS, ObservationBounds, Result, Serialize, TS, digest, invalid, label, utc,
+    AnalysisOrigin, BTreeSet, ComponentVersion, DerivedChangeEvaluation, DerivedContextIssue, DerivedDiagnosisCounts,
+    DerivedDisplayContext, DerivedFindingEvaluations, DerivedInputReference, DerivedOutputCoverage,
+    DerivedOutputCoverageSet, Deserialize, DiagnosticEvidenceRef, MAX_DERIVED_ROWS, ObservationBounds, Result,
+    Serialize, TS, digest, invalid, label, utc,
 };
 use crate::MAX_DERIVED_CAPTURES;
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, Default, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub struct DerivedDiagnosisCounts {
-    pub incidents: u32,
-    pub findings: u32,
-    pub changes: u32,
-}
-impl DerivedDiagnosisCounts {
-    pub fn total(self) -> Option<u32> {
-        self.incidents.checked_add(self.findings)?.checked_add(self.changes)
-    }
-}
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]

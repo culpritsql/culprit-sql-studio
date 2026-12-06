@@ -25,7 +25,11 @@ pub(crate) fn index_notes(snapshot: &Snapshot, findings: &[Finding], engine: cra
         taken_at: &snapshot.taken_at,
         since: &since,
         covers_all_read_members: index_usage_covers_all_read_members(snapshot),
-        foreign_key_requires_backing_index: engine.profile().foreign_key_requires_backing_index(),
+        required_foreign_key_note: engine
+            .profile()
+            .foreign_key_requires_backing_index()
+            .then(|| crate::native_spec(engine.resolved()).required_foreign_key_index_note())
+            .flatten(),
         watched_long_enough: watched_long_enough_in(snapshot, engine.profile()),
         watched_days_known: watched_days_in(snapshot, engine.profile()).is_some(),
     };

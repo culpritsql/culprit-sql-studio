@@ -1,58 +1,22 @@
+//! Bind SQL Server Agent execution rows to the owner's active-window qualification.
 use super::{
     JobAcquisitionReference, JobExecution, JobExecutionDiagnostics, JobExecutionIdentity, JobExecutionLabel,
-    JobExecutionLabelOrigin, JobExecutionPlacement, JobExecutionStatus, JobExecutionTime, MssqlAgentAvailability,
-    MssqlAgentContextBound, MssqlAgentJobsSnapshot, MssqlAgentMetadataRecheck, MssqlAgentObject, ObservationBounds,
-    Result, canonical_time, invalid, reference,
+    JobExecutionLabelOrigin, JobExecutionPlacement, JobExecutionStatus, JobExecutionTime, MssqlAgentJobsSnapshot,
+    Result, reference,
 };
-use culprit_model::locate_error;
+use culprit_mssql::agent_jobs::report::{self as owner, QualifiedAgentWindow};
 
-pub(crate) struct QualifiedAgentWindow {
-    pub agent_session_id: String,
-    pub observed_from: String,
-    pub observed_until: String,
-}
-
-/// Active SQL Server Agent job rows remain in `sysjobactivity` with `stop_execution_date IS NULL` even if Agent stops
-/// or restarts. Only a complete, unchanged read bracketed by the same running Agent session and running Agent service
-/// rows qualifies the UTC observation window `[observed_from, observed_until]`.
 pub(crate) fn qualified_active_bounds(
     snapshot: &MssqlAgentJobsSnapshot,
     read_complete: bool,
 ) -> Option<QualifiedAgentWindow> {
-    if !read_complete
-        || snapshot.metadata.availability != MssqlAgentAvailability::Supported
-        || snapshot.metadata.recheck != MssqlAgentMetadataRecheck::Unchanged
-        || ![MssqlAgentObject::Jobs, MssqlAgentObject::Activity, MssqlAgentObject::Sessions, MssqlAgentObject::Services]
-            .into_iter()
-            .all(|object| snapshot.metadata.available(object))
-    {
-        return None;
-    }
-    let before = snapshot.observations.iter().find_map(|row| match &row.body {
+    let contexts = snapshot.observations.iter().filter_map(|row| match &row.body {
         crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
             crate::facts::MssqlFact::MssqlAgentContext(point),
-        )) if point.bound == MssqlAgentContextBound::Before => Some(point.as_ref()),
+        )) => Some(point.as_ref()),
         _ => None,
-    })?;
-    let after = snapshot.observations.iter().find_map(|row| match &row.body {
-        crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
-            crate::facts::MssqlFact::MssqlAgentContext(point),
-        )) if point.bound == MssqlAgentContextBound::After => Some(point.as_ref()),
-        _ => None,
-    })?;
-    let session = before.session.as_ref().filter(|session| after.session.as_ref() == Some(*session))?;
-    if before.services_limited
-        || after.services_limited
-        || before.services.is_empty()
-        || before.services != after.services
-        || !before.services.iter().all(|service| service.status == Some(4))
-    {
-        return None;
-    }
-    let observed_from = canonical_time(before.observed_at.as_str()).ok()?;
-    let observed_until = canonical_time(after.observed_at.as_str()).ok()?;
-    ObservationBounds::new(&observed_from, &observed_until)?;
-    Some(QualifiedAgentWindow { agent_session_id: session.session_id.clone(), observed_from, observed_until })
+    });
+    owner::qualified_active_bounds(&snapshot.metadata, contexts, read_complete)
 }
 
 pub(crate) fn entry(
@@ -96,20 +60,12 @@ pub(crate) fn entry(
         crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlAgentJob(
             point,
         ))) => {
+            let Some(active) = owner::qualify_active_job(point, qualified_window)? else {
+                return Ok(None);
+            };
             let Some(activity) = point.activity.as_ref() else {
                 return Ok(None);
             };
-            let Some(started_without_offset) =
-                activity.started_without_offset.as_ref().filter(|_| activity.stopped_without_offset.is_none())
-            else {
-                return Ok(None);
-            };
-            let observed_at = canonical_time(point.observed_at.as_str()).map_err(|_| locate_error!(invalid()))?;
-            let qualified = qualified_window.filter(|window| {
-                window.agent_session_id == activity.agent_session_id
-                    && ObservationBounds::new(&window.observed_from, &observed_at).is_some()
-                    && ObservationBounds::new(&observed_at, &window.observed_until).is_some()
-            });
             Ok(Some(JobExecution {
                 reference: reference(
                     row,
@@ -117,7 +73,7 @@ pub(crate) fn entry(
                     JobExecutionIdentity::MssqlAgentActive {
                         job_id: point.job_id.clone(),
                         agent_session_id: activity.agent_session_id.clone(),
-                        started_without_offset: started_without_offset.clone(),
+                        started_without_offset: active.started_without_offset.clone(),
                     },
                 ),
                 status: JobExecutionStatus::InProgress,
@@ -126,15 +82,15 @@ pub(crate) fn entry(
                     origin: JobExecutionLabelOrigin::CurrentDefinition,
                 }),
                 time: JobExecutionTime::MssqlAgentActive {
-                    observed_from: qualified.map(|window| window.observed_from.clone()),
-                    observed_at,
-                    observed_until: qualified.map(|window| window.observed_until.clone()),
-                    started_without_offset: started_without_offset.clone(),
+                    observed_from: active.observed_from,
+                    observed_at: active.observed_at,
+                    observed_until: active.observed_until,
+                    started_without_offset: active.started_without_offset,
                     last_executed_step_id: activity.last_executed_step_id.clone(),
                     last_executed_step_without_offset: activity.last_executed_step_without_offset.clone(),
                 },
                 diagnostics: JobExecutionDiagnostics::Unavailable,
-                placement: if qualified.is_some() {
+                placement: if active.qualified {
                     JobExecutionPlacement::SourceQualifiedWindow
                 } else {
                     JobExecutionPlacement::NativeLocal

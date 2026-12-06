@@ -506,7 +506,25 @@ async fn bound_measured_profile_admission_enforces_exact_owner_and_retirement_th
         azure_census_replies(database_context(5), vec![azure_row(42)]),
     )
     .unwrap();
+    let Err(error) = MssqlBinding(driver).telemetry_source_for_profile(&request, &admission) else {
+        panic!("retired profile must be refused before opening a source");
+    };
+    assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged);
+    assert!(trace.calls().is_empty());
+    assert_eq!(trace.close_count(), 0);
+
+    let active = Arc::new(AtomicBool::new(true));
+    let flag = active.clone();
+    let admission = baseline_profile_expectation(&request, &expected_rw, move || flag.load(Ordering::Acquire));
+    let (driver, trace) = scripted::provider(
+        "fixture.invalid",
+        1433,
+        Some(1),
+        azure_census_replies(database_context(5), vec![azure_row(42)]),
+    )
+    .unwrap();
     let mut source = MssqlBinding(driver).telemetry_source_for_profile(&request, &admission).unwrap();
+    active.store(false, Ordering::Release);
     let error = source.describe().await.unwrap_err();
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged);
     assert_eq!(source.query_count(), 0);

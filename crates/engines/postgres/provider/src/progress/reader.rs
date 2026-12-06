@@ -199,10 +199,9 @@ async fn actor<R: QueryRead>(
 ) -> Result<Option<Actor>> {
     let extra = match mode {
         Mode::Retained | Mode::CurrentWork => String::new(),
-        Mode::Live => format!(
-            ",CASE WHEN pg_catalog.octet_length(a.query)<={} THEN a.query END AS current_sql",
-            budget.max_sql_bytes
-        ),
+        Mode::Live => {
+            culprit_postgres_knowledge::maintenance_progress::live_current_sql_projection(budget.max_sql_bytes)
+        }
     };
     let query = culprit_postgres_knowledge::family::activity::target_query(
         metadata.version >= 140_000,

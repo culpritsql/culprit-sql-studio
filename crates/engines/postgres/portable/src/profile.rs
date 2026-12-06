@@ -115,6 +115,7 @@ pub(crate) static CONNECTION: ConnectionProfile = ConnectionProfile {
     session_actions: &[SessionAction::Cancel, SessionAction::Terminate],
     session_id_format: SessionIdFormat::NativeId,
     validate_session_id: profile::validate_numeric_session_id,
+    validate_session_generation: Some(|key| culprit_model::parse_utc_instant(&key.session.generation).is_ok()),
     waiting_state: "active",
     validates_statements_on_server: false,
     server_read_statements: &["SELECT"],

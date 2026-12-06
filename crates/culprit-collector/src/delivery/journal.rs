@@ -1,4 +1,4 @@
-//! Side effects have a durable intent. Notification cursors and the resulting work hints commit together.
+//! Side effects have a durable intent committed before any external write.
 use super::sink::*;
 use crate::delivery::evidence::PreparedRange;
 use crate::failure::{io_failure, io_failure_at, journal_failure};
@@ -19,11 +19,10 @@ use std::{
     sync::Arc,
 };
 
-const JOURNAL_VERSION: i64 = 2;
+const JOURNAL_VERSION: i64 = 3;
 const QUARANTINE_PAGE_ROWS: u32 = 32;
 const MAX_PENDING: u32 = 100_000;
 const JOURNAL_PAGES: u32 = 131_072;
-const MAX_UPDATE_PAGE: usize = 128;
 // Keep room for mutable proof progress and bounded WAL work while target hydration is backpressured.
 #[doc(hidden)]
 pub const MAX_IMMUTABLE_BYTES: u64 = JOURNAL_PAGES as u64 * 4096 / 2;
@@ -74,7 +73,6 @@ pub struct State {
     pub visibility_deadline_ms: Option<i64>,
     pub expected_head: Option<String>,
     pub head_known: bool,
-    pub reconcile: bool,
     pub problem: Option<DeliveryProblem>,
     #[serde(default, deserialize_with = "NamedRule::read")]
     pub quarantine_rule: Option<NamedRule>,
@@ -92,7 +90,6 @@ impl Default for State {
             visibility_deadline_ms: None,
             expected_head: None,
             head_known: false,
-            reconcile: false,
             problem: None,
             quarantine_rule: None,
             verification: None,
@@ -147,19 +144,18 @@ impl Journal {
             .sync_all()
             .map_err(|io| io_failure(locate_error!(storage()), &io))?;
         let owner = own(root)?;
-        let mut connection = Connection::open(path)
-            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
+        let mut connection = crate::journal_open::open_writer(&path, storage)?;
         configure(&connection)?;
         let tx = connection
             .transaction()
             .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-        tx.execute_batch("CREATE TABLE identity(contract TEXT NOT NULL,poll_cursor TEXT,reconcile_after TEXT,store_id TEXT);
+        tx.execute_batch("CREATE TABLE identity(contract TEXT NOT NULL,store_id TEXT);
           CREATE TABLE delivery_manifests(id TEXT PRIMARY KEY,manifest TEXT NOT NULL,sha TEXT NOT NULL,bytes INTEGER NOT NULL);
           CREATE INDEX immutable_manifest_bytes ON delivery_manifests(bytes);
           CREATE TABLE deliveries(ordinal INTEGER PRIMARY KEY AUTOINCREMENT,id TEXT UNIQUE NOT NULL REFERENCES delivery_manifests(id) ON DELETE CASCADE,directory TEXT NOT NULL,state TEXT NOT NULL,version INTEGER NOT NULL,captured_at INTEGER NOT NULL,phase TEXT NOT NULL CHECK(phase=json_extract(state,'$.phase')));
           CREATE INDEX retired_delivery ON deliveries(phase,ordinal);
           CREATE INDEX delivery_backlog ON deliveries(phase,captured_at);").map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-        tx.execute("INSERT INTO identity VALUES(?1,NULL,NULL,NULL)", [encode(&contract)?])
+        tx.execute("INSERT INTO identity VALUES(?1,NULL)", [encode(&contract)?])
             .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         tx.pragma_update(None, "user_version", JOURNAL_VERSION)
             .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
@@ -181,8 +177,7 @@ impl Journal {
             return Err(locate_error!(error, "delivery.journal.format_supported"));
         }
         drop(preflight);
-        let connection = Connection::open_with_flags(&path, rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE)
-            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
+        let connection = crate::journal_open::open_writer(&path, storage)?;
         configure(&connection)?;
         let stored: String = connection
             .query_row("SELECT contract FROM identity", [], |row| row.get(0))
@@ -490,101 +485,6 @@ impl Journal {
             .collect::<std::result::Result<_, _>>()
             .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))
     }
-    pub fn poll_cursor(&self) -> Result<Option<String>> {
-        self.connection
-            .query_row("SELECT poll_cursor FROM identity", [], |row| row.get(0))
-            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))
-    }
-    pub fn apply_updates(&mut self, updates: &DeliveryUpdates) -> Result<()> {
-        if updates.updates.len() > MAX_UPDATE_PAGE || updates.next_cursor.len() > culprit_protocol::MAX_CURSOR_BYTES {
-            return Err(locate_error!(DeliveryProblem::Capacity.error()));
-        }
-        let tx = self
-            .connection
-            .transaction()
-            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-        for update in &updates.updates {
-            let (id, quarantine) = match update {
-                DeliveryUpdate::Retry { range_id } | DeliveryUpdate::Reconcile { range_id } => (range_id, false),
-                DeliveryUpdate::Quarantine { range_id } => (range_id, true),
-            };
-            if !valid_digest(id) {
-                return Err(locate_error!(integrity()));
-            }
-            let state: Option<String> = tx
-                .query_row("SELECT state FROM deliveries WHERE id=?1", [id], |row| row.get(0))
-                .optional()
-                .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-            if let Some(state) = state {
-                let mut state: State = decode(&state)?;
-                state.reconcile = true;
-                state.verification = None;
-                if quarantine && !matches!(state.phase, DeliveryPhase::Published | DeliveryPhase::Retired) {
-                    if state.phase != DeliveryPhase::Quarantined {
-                        state.quarantine_rule = None;
-                    }
-                    state.phase = DeliveryPhase::Quarantined;
-                    state.problem = Some(DeliveryProblem::Integrity);
-                }
-                tx.execute(
-                    "UPDATE deliveries SET state=?1,phase=json_extract(?1,'$.phase'),version=version+1 WHERE id=?2",
-                    params![encode(&state)?, id],
-                )
-                .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-            }
-        }
-        tx.execute(
-            "UPDATE identity SET poll_cursor=?1,reconcile_after=CASE WHEN ?2 THEN '0' ELSE reconcile_after END",
-            params![updates.next_cursor, updates.expired],
-        )
-        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-        tx.commit().map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-        Ok(())
-    }
-    /// Expired notification status starts a persisted, bounded scan of pending ranges.
-    pub fn reconcile_expired(&mut self, limit: u32) -> Result<u32> {
-        if limit == 0 || limit > 128 {
-            return Err(locate_error!(DeliveryProblem::Capacity.error()));
-        }
-        let tx = self
-            .connection
-            .transaction()
-            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-        let after: Option<String> = tx
-            .query_row("SELECT reconcile_after FROM identity", [], |row| row.get(0))
-            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-        let Some(after) = after else { return Ok(0) };
-        let after = after.parse::<i64>().map_err(|_| locate_error!(integrity()))?;
-        let selected = {
-            let mut query = tx
-                .prepare("SELECT ordinal,id,state FROM deliveries WHERE ordinal>?1 ORDER BY ordinal LIMIT ?2")
-                .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-            query
-                .query_map(params![after, limit], |row| {
-                    Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?, row.get::<_, String>(2)?))
-                })
-                .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?
-                .collect::<std::result::Result<Vec<_>, _>>()
-                .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?
-        };
-        for (_, id, state) in &selected {
-            let mut state: State = decode(state)?;
-            if !matches!(state.phase, DeliveryPhase::Retired | DeliveryPhase::Quarantined) {
-                state.reconcile = true;
-                state.verification = None;
-                tx.execute(
-                    "UPDATE deliveries SET state=?1,phase=json_extract(?1,'$.phase'),version=version+1 WHERE id=?2",
-                    params![encode(&state)?, id],
-                )
-                .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-            }
-        }
-        let next = if selected.len() == limit as usize { selected.last().map(|row| row.0.to_string()) } else { None };
-        tx.execute("UPDATE identity SET reconcile_after=?1", [next])
-            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-        tx.commit().map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-        Ok(selected.len() as u32)
-    }
 }
 /// Runtime journal I/O is serialized on an owned blocking worker. Retiring an async caller cannot release the
 /// file lock or let another state transition pass a transaction whose outcome is still unknown.
@@ -721,15 +621,6 @@ impl DeliveryJournal {
     pub(super) async fn recent_pending(&self, limit: u32) -> Result<Vec<String>> {
         self.state.run(|| move |journal| journal.recent_pending(limit)).await
     }
-    pub async fn poll_cursor(&self) -> Result<Option<String>> {
-        self.state.run(|| |journal| journal.poll_cursor()).await
-    }
-    pub async fn apply_updates(&self, updates: DeliveryUpdates) -> Result<()> {
-        self.state.run(|| move |journal| journal.apply_updates(&updates)).await
-    }
-    pub async fn reconcile_expired(&self, limit: u32) -> Result<u32> {
-        self.state.run(|| move |journal| journal.reconcile_expired(limit)).await
-    }
 }
 fn own(root: &Path) -> Result<durable_fs::ExclusiveFile> {
     let path = root.join("owner.lock");
@@ -741,15 +632,13 @@ fn own(root: &Path) -> Result<durable_fs::ExclusiveFile> {
 }
 
 fn configure(connection: &Connection) -> Result<()> {
-    connection
-        .execute_batch(
-            "PRAGMA journal_mode=WAL;PRAGMA synchronous=FULL;PRAGMA trusted_schema=OFF;PRAGMA foreign_keys=ON;",
-        )
-        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-    connection
-        .pragma_update(None, "max_page_count", JOURNAL_PAGES)
-        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-    Ok(())
+    const JOURNAL_SIZE_LIMIT: i64 = 2 * 1024 * 1024;
+    crate::journal_open::configure_wal(
+        connection,
+        crate::journal_open::WalJournalConfig::bounded(i64::from(JOURNAL_PAGES), JOURNAL_SIZE_LIMIT),
+        storage,
+        integrity,
+    )
 }
 
 #[cfg(test)]

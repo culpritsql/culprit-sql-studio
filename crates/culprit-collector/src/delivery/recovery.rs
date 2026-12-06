@@ -14,6 +14,12 @@ use culprit_model::locate_error;
 use culprit_protocol::{DiagnosticEvidenceRef, ExportedRecord, RetainedRecord, TelemetryStream};
 use serde::de::DeserializeOwned;
 #[async_trait]
+pub trait StreamCheckpointRead: Send + Sync {
+    fn store_id(&self) -> &str;
+    async fn stream_checkpoint(&self, key: &str) -> Result<Option<String>>;
+}
+
+#[async_trait]
 pub trait RecoveryStore<D: RangeDomain>: RecoveryWrite<D> {
     async fn checkpoint_head(&self) -> Result<Option<String>>;
     /// A complete committed capture of this exact native range. Never inferred from a latest-N scan.

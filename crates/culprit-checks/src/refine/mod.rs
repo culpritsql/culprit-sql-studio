@@ -1,0 +1,1040 @@
+//! Portable cross-finding refinement rules over admitted catalog, workload, and typed proofs.
+//!
+//! Each rule fixes, once for every check and engine, what no single check can see on its own:
+//! two checks describing one cause, or a finding that rests on statements whose cost is behind them.
+
+pub mod coverage;
+pub mod indexes;
+pub mod lifecycle;
+pub mod maintenance;
+pub mod merge;
+pub mod presentation;
+pub mod queries;
+pub mod writes;
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use culprit_check_kit::evidence::ran_once as kit_ran_once;
+use culprit_check_kit::evidence::requirements::workload_absence_problem;
+use culprit_check_kit::settings::parse_epoch_seconds;
+use culprit_check_kit::statement_handle::{
+    Handle, app_queries_with_profile, first_verb, statement_handle_of, write_target_in,
+};
+use culprit_check_kit::workload_finding::{query_impact, slow_log_only};
+use culprit_model::catalog::{ColumnInfo, TableStat};
+use culprit_model::dialect::GrammarProfile;
+use culprit_model::finding::{
+    Finding, FindingCause, FindingFacts, FindingRole, FixActionKind, SubjectKind, WorkloadDependency,
+};
+use culprit_model::plan::{NativePlanFacts, NodeKind, PlanWire, PortablePlan};
+use culprit_model::refinement::RefinementDecision;
+use culprit_model::resources::{CleanupHorizon, SizeBaseline};
+use culprit_model::sql::main_statement;
+use culprit_model::waits::WaitStat;
+use culprit_model::workload::{PlanVariant, QueryCosts, QueryStat, StatementTemporaryWork, Workload};
+use culprit_model::{CheckPlans, FindingId, Profile, ServerInfo, SnapshotBase};
+
+use crate::regression::PlanVariantTiming;
+use crate::sql_lint::{MAX_LINT_SQL_BYTES, identifier_parts_for_grammar, tokenize, unquote_ident_for_grammar};
+
+/// Maximum SQL statement or fix byte length lexed during refinement.
+/// When exceeded, refinement fails cautiously without downgrading a finding or clearing its fix.
+pub const MAX_REFINE_SQL_BYTES: usize = MAX_LINT_SQL_BYTES;
+
+/// Access the portable finding facts carried by a finding.
+pub trait PortableFacts {
+    fn portable(&self) -> &FindingFacts;
+    fn portable_mut(&mut self) -> &mut FindingFacts;
+}
+
+impl PortableFacts for FindingFacts {
+    fn portable(&self) -> &FindingFacts {
+        self
+    }
+
+    fn portable_mut(&mut self) -> &mut FindingFacts {
+        self
+    }
+}
+
+/// A finding whose portable fields and facts can be read and updated in place by refinement.
+pub trait RefinableFinding: Clone {
+    type Facts: PortableFacts;
+
+    fn finding(&self) -> &Finding<Self::Facts>;
+    fn finding_mut(&mut self) -> &mut Finding<Self::Facts>;
+
+    fn facts(&self) -> &FindingFacts {
+        self.finding().facts.portable()
+    }
+
+    fn facts_mut(&mut self) -> &mut FindingFacts {
+        self.finding_mut().facts.portable_mut()
+    }
+}
+
+impl RefinableFinding for Finding<FindingFacts> {
+    type Facts = FindingFacts;
+
+    fn finding(&self) -> &Finding<Self::Facts> {
+        self
+    }
+
+    fn finding_mut(&mut self) -> &mut Finding<Self::Facts> {
+        self
+    }
+}
+
+/// A query plan value that can expose its admitted portable plan to refinement.
+pub trait RefinePlan {
+    fn admitted_portable(&self, plans: Option<CheckPlans<'_>>) -> Option<&PortablePlan>;
+}
+
+impl RefinePlan for PortablePlan {
+    fn admitted_portable(&self, plans: Option<CheckPlans<'_>>) -> Option<&PortablePlan> {
+        plans?.roster().resolve(&self.engine).ok()?;
+        Some(self)
+    }
+}
+
+impl<F: NativePlanFacts> RefinePlan for PlanWire<F> {
+    fn admitted_portable(&self, plans: Option<CheckPlans<'_>>) -> Option<&PortablePlan> {
+        plans?.plan_view(self).ok().flatten().map(|view| view.wire().portable())
+    }
+}
+
+pub(crate) fn admitted_query_plan<'a, P: RefinePlan, C, V, W, T>(
+    q: &'a QueryStat<P, C, V, W, T>,
+    plans: Option<CheckPlans<'_>>,
+) -> Option<&'a PortablePlan> {
+    q.plan.as_ref()?.admitted_portable(plans)
+}
+
+pub(crate) fn write_targets_portable<'g, P, C, V, W, T>(
+    q: &QueryStat<P, C, V, W, T>,
+    plan: Option<&PortablePlan>,
+    grammar: impl FnOnce() -> &'g GrammarProfile,
+) -> Vec<String> {
+    let modified: Vec<String> = plan
+        .into_iter()
+        .flat_map(|p| p.nodes())
+        .filter(|n| n.kind == NodeKind::Modify)
+        .filter_map(|n| n.object.clone())
+        .collect();
+    if !modified.is_empty() {
+        return modified;
+    }
+    if q.text.len() > MAX_REFINE_SQL_BYTES {
+        return Vec::new();
+    }
+    write_target_in(&q.text, grammar()).into_iter().collect()
+}
+
+pub(crate) fn names_table_for_grammar(object: &str, schema: &str, table: &str, grammar: &GrammarProfile) -> bool {
+    let Some(parts) = identifier_parts_for_grammar(object, grammar) else {
+        return false;
+    };
+    match parts.as_slice() {
+        [.., s, t] => s.eq_ignore_ascii_case(schema) && t.eq_ignore_ascii_case(table),
+        [t] => t.eq_ignore_ascii_case(table),
+        [] => false,
+    }
+}
+
+pub(crate) fn writes_table_portable<P: RefinePlan, C, V, W, T>(
+    q: &QueryStat<P, C, V, W, T>,
+    plans: Option<CheckPlans<'_>>,
+    grammar: &GrammarProfile,
+    schema: &str,
+    table: &str,
+) -> bool {
+    let plan = admitted_query_plan(q, plans);
+    write_targets_portable(q, plan, || grammar).iter().any(|o| names_table_for_grammar(o, schema, table, grammar))
+}
+
+/// Table catalog fields read by portable refinement rules.
+pub trait RefineTable {
+    fn schema(&self) -> &str;
+    fn name(&self) -> &str;
+    fn rows(&self) -> Option<f64>;
+    fn dead_rows(&self) -> Option<f64>;
+    fn updates(&self) -> Option<f64>;
+    fn hot_updates(&self) -> Option<f64>;
+
+    fn qualified(&self) -> String {
+        format!("{}.{}", self.schema(), self.name())
+    }
+}
+
+impl RefineTable for TableStat {
+    fn schema(&self) -> &str {
+        &self.schema
+    }
+
+    fn name(&self) -> &str {
+        &self.name
+    }
+
+    fn rows(&self) -> Option<f64> {
+        self.rows
+    }
+
+    fn dead_rows(&self) -> Option<f64> {
+        self.dead_rows
+    }
+
+    fn updates(&self) -> Option<f64> {
+        self.updates
+    }
+
+    fn hot_updates(&self) -> Option<f64> {
+        self.storage.as_ref().and_then(|storage| storage.hot_updates)
+    }
+}
+
+/// Write-log bytes read from statement costs during write-attribution refinement.
+pub trait RefineQueryCosts {
+    fn log_bytes(&self) -> Option<f64>;
+}
+
+impl RefineQueryCosts for QueryCosts {
+    fn log_bytes(&self) -> Option<f64> {
+        self.log_bytes
+    }
+}
+
+/// Plan variant timing and read metrics used by query refinement.
+pub trait RefinePlanVariant: PlanVariantTiming {
+    fn logical_reads(&self) -> Option<f64>;
+}
+
+impl RefinePlanVariant for PlanVariant {
+    fn logical_reads(&self) -> Option<f64> {
+        self.logical_reads
+    }
+}
+
+/// Positive native retention proof for a replication slot uniquely holding back a complete cleanup horizon.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RetentionSlotProof {
+    pub key: String,
+    pub horizon: CleanupHorizon,
+    pub name: String,
+    pub transactions: f64,
+}
+
+/// Typed proofs supplied by the host for refinement rules that cross native and portable boundaries.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct RefinementInputs {
+    /// Positive retention correlation: replication slots uniquely holding back a complete cleanup horizon.
+    pub retention_slots: Vec<RetentionSlotProof>,
+    /// HOT-update populations: lowercased `schema.table` -> non-HOT (`updates - hot_updates`) counts.
+    pub cold_updates: BTreeMap<String, f64>,
+    /// Installed-recommendation match: whether native tuning advice qualifies against the active workload population.
+    pub matched_tuning_population: bool,
+}
+
+impl RefinementInputs {
+    /// Compute non-HOT update populations (`updates - hot_updates`) from catalog table statistics.
+    pub fn cold_updates_from_tables<Tb: RefineTable>(tables: &[Tb]) -> BTreeMap<String, f64> {
+        let mut seen = BTreeSet::new();
+        let mut out = BTreeMap::new();
+        for table in tables {
+            let key = table.qualified().to_ascii_lowercase();
+            if !seen.insert(key.clone()) {
+                continue;
+            }
+            if let Some(cold) = table.updates().zip(table.hot_updates()).map(|(updates, hot)| updates - hot) {
+                out.insert(key, cold);
+            }
+        }
+        out
+    }
+
+    /// Build portable refinement inputs directly from a `SnapshotBase`.
+    pub fn from_base(base: &SnapshotBase) -> Self {
+        Self {
+            retention_slots: Vec::new(),
+            cold_updates: Self::cold_updates_from_tables(&base.fields().tables),
+            matched_tuning_population: false,
+        }
+    }
+}
+
+/// Borrowed snapshot data read by portable refinement rules.
+pub struct RefineSnapshot<
+    'a,
+    P: RefinePlan = PortablePlan,
+    C = QueryCosts,
+    V = PlanVariant,
+    W = WaitStat,
+    T = StatementTemporaryWork,
+    Tb: RefineTable = TableStat,
+> {
+    pub server: &'a ServerInfo,
+    pub tables: &'a [Tb],
+    pub columns: &'a [ColumnInfo],
+    pub sizes_before: Option<&'a SizeBaseline>,
+    pub taken_at: &'a str,
+    pub workload: Option<&'a Workload<P, C, V, W, T>>,
+    pub workload_absence_problem: bool,
+}
+
+impl<'a> RefineSnapshot<'a> {
+    /// Borrow portable refinement fields from an admitted `SnapshotBase`.
+    pub fn from_base(base: &'a SnapshotBase) -> Self {
+        let fields = base.fields();
+        Self {
+            server: &fields.server,
+            tables: &fields.tables,
+            columns: &fields.columns,
+            sizes_before: fields.sizes_before.as_ref(),
+            taken_at: fields.taken_at.as_str(),
+            workload: fields.workload.as_ref(),
+            workload_absence_problem: workload_absence_problem(base).is_some(),
+        }
+    }
+}
+
+impl<'a, P: RefinePlan, C, V, W, T, Tb: RefineTable> RefineSnapshot<'a, P, C, V, W, T, Tb> {
+    pub fn queries(&self) -> &'a [QueryStat<P, C, V, W, T>] {
+        self.workload.map_or(&[], |workload| workload.queries.as_slice())
+    }
+}
+
+/// Optional host hooks keeping engine-owned thresholds and callbacks outside the portable check crate.
+pub struct RefineHost<'a, F> {
+    /// Minimum dead-row share relative to bloat share for dead rows to explain bloat.
+    pub dead_explains_bloat: f64,
+    /// Predicate recognizing server monitoring and catalog statements.
+    pub is_monitoring_text: fn(&str) -> bool,
+    /// Build a short human statement handle from statement text.
+    pub statement_handle: fn(&str) -> Handle,
+    /// Re-run plan insights on a subset of query IDs when an automatic-index finding splits.
+    pub rebuild_plan_insights: Option<&'a dyn Fn(&[String], &FindingId) -> Option<F>>,
+    /// Restate a heavy-query title with absolute cost in place of its time share.
+    pub title_with_cost: Option<&'a dyn Fn(&str, f64, &str) -> Option<String>>,
+    /// Engine-declared predicate recognizing engine-native maintenance fixes that already refresh statistics.
+    pub fix_refreshes_statistics: Option<fn(&str, &GrammarProfile) -> bool>,
+}
+
+impl<F> RefineHost<'_, F> {
+    /// Pure portable defaults without Core callbacks.
+    pub fn portable() -> Self {
+        Self {
+            dead_explains_bloat: 0.9,
+            is_monitoring_text: |_| false,
+            statement_handle: statement_handle_of,
+            rebuild_plan_insights: None,
+            title_with_cost: None,
+            fix_refreshes_statistics: None,
+        }
+    }
+}
+
+/// Complete borrowed execution context for one refinement pass.
+pub struct RefineContext<
+    'a,
+    F,
+    P: RefinePlan = PortablePlan,
+    C = QueryCosts,
+    V = PlanVariant,
+    W = WaitStat,
+    T = StatementTemporaryWork,
+    Tb: RefineTable = TableStat,
+> {
+    pub snapshot: RefineSnapshot<'a, P, C, V, W, T, Tb>,
+    pub profile: &'static Profile,
+    pub plans: Option<CheckPlans<'a>>,
+    pub inputs: &'a RefinementInputs,
+    pub host: RefineHost<'a, F>,
+}
+
+impl<'a, F> RefineContext<'a, F> {
+    pub fn from_base(
+        base: &'a SnapshotBase,
+        profile: &'static Profile,
+        plans: Option<CheckPlans<'a>>,
+        inputs: &'a RefinementInputs,
+    ) -> Self {
+        Self { snapshot: RefineSnapshot::from_base(base), profile, plans, inputs, host: RefineHost::portable() }
+    }
+}
+
+impl<F, P: RefinePlan, C, V, W, T, Tb: RefineTable> RefineContext<'_, F, P, C, V, W, T, Tb> {
+    pub(crate) fn query_handle_of(&self, q: &QueryStat<P, C, V, W, T>) -> Handle {
+        (self.host.statement_handle)(&q.text)
+    }
+
+    pub(crate) fn query_handle(&self, q: &QueryStat<P, C, V, W, T>) -> String {
+        self.query_handle_of(q).words()
+    }
+}
+
+/// Every built-in refinement rule, in canonical pipeline order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RefinePolicy {
+    Indexes(indexes::Policy),
+    Coverage(coverage::Policy),
+    Queries(queries::Policy),
+    Writes(writes::Policy),
+    Maintenance(maintenance::Policy),
+    Lifecycle(lifecycle::Policy),
+    Presentation(presentation::Policy),
+}
+
+/// Built-in refinement policies in the exact order the pipeline runs them.
+pub const BUILTIN_POLICIES: &[RefinePolicy] = &[
+    // One cause, one finding.
+    RefinePolicy::Indexes(indexes::Policy::MissingScan),
+    RefinePolicy::Indexes(indexes::Policy::PlanRequest),
+    RefinePolicy::Coverage(coverage::Policy::Rewrite),
+    RefinePolicy::Coverage(coverage::Policy::SpillSort),
+    RefinePolicy::Coverage(coverage::Policy::ForeignKey),
+    RefinePolicy::Indexes(indexes::Policy::AutomaticForeignKey),
+    RefinePolicy::Indexes(indexes::Policy::Histogram),
+    RefinePolicy::Coverage(coverage::Policy::Regression),
+    RefinePolicy::Queries(queries::Policy::PlanStory),
+    RefinePolicy::Queries(queries::Policy::ScanRegression),
+    RefinePolicy::Writes(writes::Policy::DeadRows),
+    RefinePolicy::Writes(writes::Policy::ColdUpdates),
+    RefinePolicy::Writes(writes::Policy::LargeValues),
+    RefinePolicy::Maintenance(maintenance::Policy::Compiles),
+    RefinePolicy::Maintenance(maintenance::Policy::Statistics),
+    RefinePolicy::Maintenance(maintenance::Policy::Slot),
+    RefinePolicy::Coverage(coverage::Policy::Heavy),
+    // Statements whose cost is behind them.
+    RefinePolicy::Lifecycle(lifecycle::Policy::Stopped),
+    RefinePolicy::Lifecycle(lifecycle::Policy::Creation),
+    RefinePolicy::Lifecycle(lifecycle::Policy::Once),
+    RefinePolicy::Lifecycle(lifecycle::Policy::Gone),
+    RefinePolicy::Lifecycle(lifecycle::Policy::Verification),
+    RefinePolicy::Lifecycle(lifecycle::Policy::IndexWork),
+    RefinePolicy::Presentation(presentation::Policy::AbsoluteCost),
+    // Wording.
+    RefinePolicy::Presentation(presentation::Policy::Names),
+    RefinePolicy::Presentation(presentation::Policy::Caveats),
+];
+
+impl RefinePolicy {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Indexes(policy) => policy.label(),
+            Self::Coverage(policy) => policy.label(),
+            Self::Queries(policy) => policy.label(),
+            Self::Writes(policy) => policy.label(),
+            Self::Maintenance(policy) => policy.label(),
+            Self::Lifecycle(policy) => policy.label(),
+            Self::Presentation(policy) => policy.label(),
+        }
+    }
+
+    pub fn apply<F, P, C, V, W, T, Tb>(
+        self,
+        cx: &RefineContext<'_, F, P, C, V, W, T, Tb>,
+        findings: &mut Vec<F>,
+    ) -> Vec<RefinementDecision>
+    where
+        F: RefinableFinding,
+        P: RefinePlan,
+        C: RefineQueryCosts,
+        V: RefinePlanVariant,
+        Tb: RefineTable,
+    {
+        match self {
+            Self::Indexes(policy) => indexes::apply(policy, cx, findings),
+            Self::Coverage(policy) => coverage::apply(policy, cx, findings),
+            Self::Queries(policy) => queries::apply(policy, cx, findings),
+            Self::Writes(policy) => writes::apply(policy, cx, findings),
+            Self::Maintenance(policy) => maintenance::apply(policy, cx, findings),
+            Self::Lifecycle(policy) => lifecycle::apply(policy, cx, findings),
+            Self::Presentation(policy) => presentation::apply(policy, cx, findings),
+        }
+    }
+}
+
+/// Run every built-in refinement policy in canonical order and return the full trace.
+pub fn refine_all<F, P, C, V, W, T, Tb>(
+    cx: &RefineContext<'_, F, P, C, V, W, T, Tb>,
+    findings: &mut Vec<F>,
+) -> Vec<RefinementDecision>
+where
+    F: RefinableFinding,
+    P: RefinePlan,
+    C: RefineQueryCosts,
+    V: RefinePlanVariant,
+    Tb: RefineTable,
+{
+    let mut trace = Vec::new();
+    for &policy in BUILTIN_POLICIES {
+        trace.extend(policy.apply(cx, findings));
+    }
+    trace
+}
+
+/// Findings that do not explain elapsed time: observed runtime differences measure statement populations without
+/// establishing their cause, and native spill warnings establish resource work without measuring its delay. An
+/// optimizer guess, estimated index benefit or forced-plan inventory also cannot explain a heavy query away.
+/// Native plan recommendations retain their independently evidenced regression or forced-plan scan.
+pub(crate) fn does_not_explain_elapsed_time<F: RefinableFinding>(matched_tuning_population: bool, f: &F) -> bool {
+    let facts = f.facts();
+    facts.runtime_variation.is_some()
+        || facts.cause == Some(FindingCause::Spill)
+        || matches!(facts.refine_role, Some(FindingRole::MissingHistogram | FindingRole::StaleStats))
+        || (facts.refine_role == Some(FindingRole::TuningAdvice)
+            && (!matched_tuning_population
+                || (facts.recommended_plan.is_none() && facts.cause != Some(FindingCause::ForcedPlanScan))))
+}
+
+/// Quoted database qualifier prefix (`<quoted_db>.<open_quote>`) and replacement quote under `grammar`.
+pub(crate) fn database_prefix(database: &str, grammar: &GrammarProfile) -> Option<(String, String)> {
+    if database.is_empty() {
+        return None;
+    }
+    let quoted = grammar.quote_strict(database);
+    let open = quoted.chars().next()?;
+    Some((format!("{quoted}.{open}"), open.to_string()))
+}
+
+/// Strip a leading quoted database qualifier under `grammar` from display prose while leaving fix scripts untouched.
+pub fn without_database(text: &str, database: &str, grammar: &GrammarProfile) -> String {
+    let Some((prefix, open)) = database_prefix(database, grammar) else {
+        return text.to_string();
+    };
+    text.replace(&prefix, &open)
+}
+
+/// Whether two table references refer to the same table under `grammar`.
+/// When both include a schema qualifier, both schema and table must match; otherwise the table leaf must match.
+pub(crate) fn same_table_ref(a: &str, b: &str, grammar: &GrammarProfile) -> bool {
+    match (identifier_parts_for_grammar(a, grammar), identifier_parts_for_grammar(b, grammar)) {
+        (Some(pa), Some(pb)) => match (pa.as_slice(), pb.as_slice()) {
+            ([.., sa, ta], [.., sb, tb]) => sa.eq_ignore_ascii_case(sb) && ta.eq_ignore_ascii_case(tb),
+            ([.., ta], [.., tb]) => ta.eq_ignore_ascii_case(tb),
+            _ => false,
+        },
+        _ => table_leaf_for_grammar(a, grammar) == table_leaf_for_grammar(b, grammar),
+    }
+}
+
+pub(crate) fn table_leaf_for_grammar(name: &str, grammar: &GrammarProfile) -> String {
+    if let Some(parts) = identifier_parts_for_grammar(name, grammar)
+        && let Some(leaf) = parts.last()
+    {
+        return leaf.to_ascii_lowercase();
+    }
+    unquote_ident_for_grammar(name, grammar).rsplit('.').next().unwrap_or(name).to_ascii_lowercase()
+}
+
+/// A query that stopped running long before the window ended was most likely changed or fixed by a deploy.
+pub fn query_stopped<P, C, V, W, T>(
+    workload: Option<&Workload<P, C, V, W, T>>,
+    workload_absence_problem: bool,
+    q: &QueryStat<P, C, V, W, T>,
+) -> Option<(f64, String)> {
+    let workload = workload?;
+    culprit_check_kit::evidence::query_stopped(workload, q, !workload_absence_problem)
+        .map(|(silence, last)| (silence, last.to_owned()))
+}
+
+/// Whether every statement in `queries` stopped running.
+pub fn all_stopped<P, C, V, W, T>(
+    workload: Option<&Workload<P, C, V, W, T>>,
+    workload_absence_problem: bool,
+    queries: &[&QueryStat<P, C, V, W, T>],
+) -> bool {
+    !queries.is_empty() && queries.iter().all(|q| query_stopped(workload, workload_absence_problem, q).is_some())
+}
+
+/// Silence of 20 typical intervals (at least an hour) before the window ends, out of the query's own rhythm.
+pub fn query_quiet<P, C, V, W, T>(
+    workload: Option<&Workload<P, C, V, W, T>>,
+    workload_absence_problem: bool,
+    q: &QueryStat<P, C, V, W, T>,
+) -> Option<(f64, String)> {
+    const QUIET_INTERVALS: f64 = 20.0;
+    const MIN_QUIET_SECONDS: f64 = 3600.0;
+    // A day and a bit: long enough that a nightly job would have come back.
+    const DAILY_SECONDS: f64 = 26.0 * 3600.0;
+    // One run has no rhythm to stop: that's `ran_once`, not a deploy. A slow-only log keeps only slow runs.
+    if ran_once(q) || slow_log_only(workload) || workload_absence_problem {
+        return None;
+    }
+    let workload = workload?;
+    let end = workload.window_end.as_deref().and_then(parse_epoch_seconds)?;
+    let span = workload.measurement_hours()? * 3600.0;
+    let window_start = end - span;
+    let last_text = q.last_seen.clone()?;
+    let last = parse_epoch_seconds(&last_text)?;
+    let first = q.first_seen.as_deref().and_then(parse_epoch_seconds).unwrap_or(window_start);
+    let interval = (last - first).max(1.0) / q.executions.max(1.0);
+    let silence = end - last;
+    if silence < (interval * QUIET_INTERVALS).max(MIN_QUIET_SECONDS) {
+        return None;
+    }
+    let bucket = workload
+        .timeline
+        .as_ref()
+        .and_then(|t| Some(parse_epoch_seconds(t.starts.get(1)?)? - parse_epoch_seconds(t.starts.first()?)?))
+        .unwrap_or(900.0);
+    let began_inside = first - window_start > bucket.max(900.0);
+    if began_inside && (last - first) < span * 0.5 && silence < DAILY_SECONDS {
+        return None;
+    }
+    if let Some(gap) = longest_return(q, workload)
+        && silence <= gap
+    {
+        return None;
+    }
+    Some((silence, last_text))
+}
+
+/// Once `q` stopped, the statement still running that writes the same table with the same verb and did not begin
+/// earlier than `q`; the one that runs most.
+pub fn query_successor_in<'a, P: RefinePlan, C, V, W, T, Tb: RefineTable>(
+    snapshot: &RefineSnapshot<'a, P, C, V, W, T, Tb>,
+    q: &QueryStat<P, C, V, W, T>,
+    profile: &Profile,
+    plans: Option<CheckPlans<'_>>,
+    is_monitoring_text: fn(&str) -> bool,
+) -> Option<&'a QueryStat<P, C, V, W, T>> {
+    if q.text.len() > MAX_REFINE_SQL_BYTES {
+        return None;
+    }
+    let grammar = profile.grammar();
+    let plan = admitted_query_plan(q, plans);
+    let table = write_targets_portable(q, plan, || grammar)
+        .into_iter()
+        .find_map(|o| snapshot.tables.iter().find(|t| names_table_for_grammar(&o, t.schema(), t.name(), grammar)))?;
+    let verb = first_verb(main_statement(&q.text)).map(|(_, v)| v)?;
+    app_queries_with_profile(snapshot.queries(), profile, is_monitoring_text)
+        .filter(|o| {
+            o.id != q.id
+                && o.executions > 0.0
+                && o.text.len() <= MAX_REFINE_SQL_BYTES
+                && !query_is_history(snapshot.workload, snapshot.workload_absence_problem, o)
+        })
+        .filter(|o| first_verb(main_statement(&o.text)).is_some_and(|(_, v)| v == verb))
+        .filter(|o| writes_table_portable(o, plans, grammar, table.schema(), table.name()))
+        .filter(|o| match (o.first_seen.as_deref(), q.first_seen.as_deref()) {
+            (Some(theirs), Some(ours)) => {
+                parse_epoch_seconds(theirs).zip(parse_epoch_seconds(ours)).is_none_or(|(a, b)| a >= b)
+            }
+            _ => true,
+        })
+        .max_by(|a, b| a.executions.total_cmp(&b.executions))
+}
+
+/// A statement seen once in the window.
+pub fn ran_once<P, C, V, W, T>(query: &QueryStat<P, C, V, W, T>) -> bool {
+    kit_ran_once(query)
+}
+
+/// Whether a statement's cost is behind it: it stopped running, or it ran once.
+pub fn query_is_history<P, C, V, W, T>(
+    workload: Option<&Workload<P, C, V, W, T>>,
+    workload_absence_problem: bool,
+    q: &QueryStat<P, C, V, W, T>,
+) -> bool {
+    ran_once(q) || query_stopped(workload, workload_absence_problem, q).is_some()
+}
+
+/// The longest stretch of empty timeline buckets the query came back after, widened by the two partial buckets around
+/// it. `None` when it never paused for a whole bucket.
+pub fn longest_return<P, C, V, W, T>(q: &QueryStat<P, C, V, W, T>, workload: &Workload<P, C, V, W, T>) -> Option<f64> {
+    let trend = q.trend.as_ref()?;
+    let timeline = workload.timeline.as_ref()?;
+    let at = |i: usize| timeline.starts.get(i).and_then(|s| parse_epoch_seconds(s));
+    let width = at(1)? - at(0)?;
+    let mut last_active = None;
+    let mut longest_empty = 0;
+    for (i, sample) in trend.executions.iter().enumerate() {
+        match sample {
+            Some(runs) if *runs > 0.0 => {
+                if let Some(last) = last_active {
+                    longest_empty = longest_empty.max(i - last - 1);
+                }
+                last_active = Some(i);
+            }
+            None => last_active = None,
+            _ => {}
+        }
+    }
+    (longest_empty > 0).then(|| (longest_empty + 2) as f64 * width)
+}
+
+/// A finding is about queries when its subject is one or its check declares statement dependence.
+pub(crate) fn about_queries<F: RefinableFinding>(f: &F) -> bool {
+    let finding = f.finding();
+    !finding.queries.is_empty()
+        && match f.facts().workload_dependency {
+            Some(WorkloadDependency::CurrentStatements) => true,
+            Some(WorkloadDependency::Independent) => false,
+            None => finding.subject.kind == SubjectKind::Query,
+        }
+}
+
+/// Whether fix SQL creates something in the database (an index or statistics, not an event watch or setting).
+/// Fails cautiously (`false`) when `sql` exceeds [`MAX_REFINE_SQL_BYTES`] or cannot be tokenized safely.
+pub fn creates_something_for<F: RefinableFinding>(f: &F, grammar: &GrammarProfile) -> bool {
+    if let Some(kind) = f.facts().fix_kind {
+        return matches!(kind, FixActionKind::CreateIndex | FixActionKind::AlterIndex);
+    }
+    f.finding().fix.as_ref().and_then(|fix| fix.sql.as_deref()).is_some_and(|sql| creates_something(sql, grammar))
+}
+
+pub fn creates_something(sql: &str, grammar: &GrammarProfile) -> bool {
+    if sql.len() > MAX_REFINE_SQL_BYTES {
+        return false;
+    }
+    let Some(tokens) = tokenize(sql, grammar) else {
+        return false;
+    };
+    let words: Vec<String> = tokens.into_iter().map(|w| w.to_ascii_lowercase()).collect();
+    words.windows(2).any(|w| match (w[0].as_str(), w[1].as_str()) {
+        ("create", next) => next != "event",
+        ("alter", "table") | ("alter", "index") => {
+            words.iter().any(|w| w == "add" || w == "rebuild" || w.starts_with("include"))
+        }
+        _ => false,
+    })
+}
+
+/// Whether a statement's last run is only the oldest of Culprit's scans that tracked it.
+pub fn last_ran_by_first_scan<P, C, V, W, T>(workload: &Workload<P, C, V, W, T>, last: &str) -> bool {
+    let first = workload.timeline.as_ref().and_then(|t| t.starts.first()).and_then(|s| parse_epoch_seconds(s));
+    !workload.is_windowed()
+        && first.zip(parse_epoch_seconds(last)).is_some_and(|(first, last)| (first - last).abs() < 1.0)
+}
+
+/// Whether the index a missing-index request creates (`missing_keys`, in its DDL's order) serves a scan filtering on
+/// `scan_keys`: the index leads with a column the scan filters on.
+pub fn missing_index_serves_scan(missing_keys: &[String], scan_keys: &[String]) -> bool {
+    missing_keys.first().is_some_and(|lead| scan_keys.iter().any(|k| k.eq_ignore_ascii_case(lead)))
+}
+
+/// A finding's affected table, even when its displayed subject is a particular index.
+pub(crate) fn finding_table<F: RefinableFinding>(f: &F) -> String {
+    f.facts().table.as_deref().unwrap_or(&f.finding().subject.name).to_ascii_lowercase()
+}
+
+/// A finding's share of database time when it matches the share of the statements it lists.
+pub(crate) fn share_of_listed<F, P, C, V, W, T>(workload: Option<&Workload<P, C, V, W, T>>, f: &F) -> Option<f64>
+where
+    F: RefinableFinding,
+{
+    let f = f.finding();
+    let workload = workload?;
+    let share = f.impact.db_time_share?;
+    let listed: Vec<&QueryStat<P, C, V, W, T>> =
+        f.queries.iter().map(|r| workload.query(&r.id)).collect::<Option<_>>()?;
+    let theirs = query_impact(workload, &listed)?.share;
+    ((theirs - share).abs() <= 0.0005).then_some(share)
+}
+
+/// The position of the finding that establishes `cause` on `table` (`schema.table`, lowercased).
+pub(crate) fn position_on<F: RefinableFinding>(findings: &[F], cause: FindingCause, table: &str) -> Option<usize> {
+    findings.iter().position(|f| f.facts().cause == Some(cause) && finding_table(f) == table)
+}
+
+pub(crate) fn leaf(table: &str) -> &str {
+    table.rsplit('.').next().unwrap_or(table)
+}
+
+/// Whether a table the statements behind a finding read is absent from the catalog and every linked statement is history.
+/// Schema-qualified targets match `(schema, table)` directly; unparseable targets fail cautiously (`false`).
+pub(crate) fn table_gone<P: RefinePlan, C, V, W, T, Tb: RefineTable>(
+    snapshot: &RefineSnapshot<'_, P, C, V, W, T, Tb>,
+    table: &str,
+    grammar: &GrammarProfile,
+    statements: &[&QueryStat<P, C, V, W, T>],
+) -> bool {
+    let Some(parts) = identifier_parts_for_grammar(table, grammar) else {
+        return false;
+    };
+    if parts.is_empty() || parts.iter().any(|part| part.trim().is_empty()) {
+        return false;
+    }
+    let exists = snapshot.tables.iter().any(|t| match parts.as_slice() {
+        [.., schema, name] => t.schema().eq_ignore_ascii_case(schema) && t.name().eq_ignore_ascii_case(name),
+        [name] => t.name().eq_ignore_ascii_case(name),
+        [] => false,
+    });
+    !snapshot.tables.is_empty()
+        && !exists
+        && !statements.is_empty()
+        && statements.iter().all(|q| query_is_history(snapshot.workload, snapshot.workload_absence_problem, q))
+}
+
+#[cfg(test)]
+mod tests {
+    use culprit_model::catalog::TableStat;
+    use culprit_model::dialect::{
+        Backslash, DashCommentRule, DollarQuote, DoubleQuote, GrammarProfile, HashLineComment, IdentifierQuote,
+        LineCommentEnd, PredicateCase, PreviewLimit, SettingTextLiteral, SqlMode,
+    };
+    use culprit_model::finding::{Actionability, Category, Finding, FindingFacts, QueryRef, Subject, SubjectKind};
+    use culprit_model::plan::PortablePlan;
+    use culprit_model::workload::{QueryStat, Workload};
+    use culprit_model::{CheckId, EngineId, FindingId, Fix, ServerInfo, Severity};
+
+    use super::{
+        MAX_REFINE_SQL_BYTES, RefineSnapshot, creates_something, missing_index_serves_scan, names_table_for_grammar,
+        table_gone, table_leaf_for_grammar, without_database,
+    };
+
+    const fn test_grammar(
+        strict_identifier_quote: IdentifierQuote,
+        accept_bracket_identifiers: bool,
+        accept_backtick_identifiers: bool,
+        hash_line_comment: HashLineComment,
+    ) -> GrammarProfile {
+        GrammarProfile {
+            editor_batch_word: None,
+            editor_configuration_section: None,
+            strict_identifier_quote,
+            modes: &[SqlMode { backslash: Backslash::Literal, double_quote: DoubleQuote::Identifier }],
+            default_double_quote: DoubleQuote::Identifier,
+            default_string_backslash_escapes: false,
+            ansi_quotes_sql_mode: false,
+            accept_bracket_identifiers,
+            accept_backtick_identifiers,
+            unambiguous_double_quoted_identifiers: true,
+            backtick_identifier_backslash_escapes: false,
+            double_quoted_identifier_backslash_escapes: false,
+            reject_identifier_backslashes_for_catalog_lookup: false,
+            lowercase_bare_catalog_identifiers: false,
+            catalog_identifier_case_may_be_ambiguous: false,
+            statement_word_extra_continue: b"",
+            predicate_case: PredicateCase::FoldAll,
+            bare_predicate_keywords: &[],
+            reserved_identifiers: &[],
+            dollar_quote: DollarQuote::Disabled,
+            unicode_quotes: None,
+            parenthesized_parameter_prefixes: b"",
+            e_prefixed_string_escapes: false,
+            escape_string_continuation_space: b"",
+            hash_line_comment,
+            slash_line_comments: false,
+            line_comment_end: LineCommentEnd::Lf,
+            read_dash_comment: DashCommentRule::Always,
+            span_dash_comment: DashCommentRule::Always,
+            nested_block_comments: false,
+            executable_comments: false,
+            unclosed_quote_after_separator_is_error: false,
+            fingerprint_named_parameters: b"",
+            fingerprint_dollar_number_parameters: false,
+            fingerprint_fold_unary_sign: true,
+            fingerprint_interval_unit_prefix: None,
+            insert_format_has_raw_payload: false,
+            setting_text_literal: SettingTextLiteral::DoubledQuote,
+            preview_limit: PreviewLimit::TrailingLimit,
+            limit_offset_comma: false,
+            counter_update_last_insert_id: false,
+            implicit_statement_boundary: None,
+            maintenance: None,
+        }
+    }
+
+    static BRACKET_GRAMMAR: GrammarProfile =
+        test_grammar(IdentifierQuote::BracketDoubling, true, false, HashLineComment::Disabled);
+    static DOUBLE_GRAMMAR: GrammarProfile =
+        test_grammar(IdentifierQuote::DoubleQuoteDoubling, false, false, HashLineComment::Disabled);
+    static BACKTICK_GRAMMAR: GrammarProfile =
+        test_grammar(IdentifierQuote::BacktickDoubling, false, true, HashLineComment::Always);
+
+    #[test]
+    fn prose_names_lose_the_database_per_grammar() {
+        assert_eq!(
+            without_database(
+                "CONVERT_IMPLICIT(nvarchar(200),[shop_db].[dbo].[customers].[email],0)",
+                "shop_db",
+                &BRACKET_GRAMMAR,
+            ),
+            "CONVERT_IMPLICIT(nvarchar(200),[dbo].[customers].[email],0)"
+        );
+        assert_eq!(without_database("[other].[dbo].[t]", "shop_db", &BRACKET_GRAMMAR), "[other].[dbo].[t]");
+        assert_eq!(
+            without_database(r#"scan "shop_db"."public"."orders""#, "shop_db", &DOUBLE_GRAMMAR),
+            r#"scan "public"."orders""#
+        );
+        assert_eq!(without_database("scan `shop_db`.`orders`", "shop_db", &BACKTICK_GRAMMAR), "scan `orders`");
+    }
+
+    #[test]
+    fn creates_something_uses_grammar_aware_comments_and_fails_cautiously_over_bound() {
+        assert!(creates_something("CREATE INDEX ix_a ON shop.orders (id);", &DOUBLE_GRAMMAR));
+        assert!(creates_something("ALTER TABLE shop.orders ADD CONSTRAINT uq UNIQUE (code);", &DOUBLE_GRAMMAR));
+        assert!(!creates_something("CREATE EVENT SESSION trace_me ON SERVER ADD EVENT x;", &DOUBLE_GRAMMAR));
+        assert!(!creates_something("SET lock_timeout = '2s';", &DOUBLE_GRAMMAR));
+        assert!(!creates_something("/* CREATE INDEX ix_a ON shop.orders (id); */ SET x = 1;", &DOUBLE_GRAMMAR));
+        assert!(!creates_something("# CREATE INDEX ix_a ON shop.orders (id);\nSET x = 1;", &BACKTICK_GRAMMAR));
+        assert!(!creates_something("SELECT '-- CREATE INDEX ix_a ON shop.orders (id);';", &DOUBLE_GRAMMAR));
+
+        let oversized = format!("CREATE INDEX ix_a ON shop.orders (id); {}", " ".repeat(MAX_REFINE_SQL_BYTES));
+        assert!(oversized.len() > MAX_REFINE_SQL_BYTES);
+        assert!(
+            !creates_something(&oversized, &DOUBLE_GRAMMAR),
+            "over-bound fix SQL must fail cautiously so fixes are never cleared blindly"
+        );
+    }
+
+    #[test]
+    fn schema_qualified_matching_and_grammar_unquoting_respect_schemas() {
+        assert!(missing_index_serves_scan(&["Status".into(), "CreatedAt".into()], &["status".into()]));
+        assert!(!missing_index_serves_scan(&["customer_id".into(), "status".into()], &["status".into()]));
+        assert_eq!(table_leaf_for_grammar(r#""shop"."Orders""#, &DOUBLE_GRAMMAR), "orders");
+        assert_eq!(table_leaf_for_grammar("[dbo].[Orders]", &BRACKET_GRAMMAR), "orders");
+        assert!(names_table_for_grammar(r#""shop"."orders""#, "shop", "orders", &DOUBLE_GRAMMAR));
+        assert!(!names_table_for_grammar(r#""archive"."orders""#, "shop", "orders", &DOUBLE_GRAMMAR));
+
+        let server = ServerInfo {
+            engine: EngineId::from_static("fixture"),
+            product: "Fixture".into(),
+            version: "1.0".into(),
+            edition: None,
+            cloud: None,
+            platform: None,
+            database: "fixture".into(),
+            database_size_bytes: None,
+            started_at: None,
+            read_only_session: false,
+            capabilities: Vec::new(),
+            missing: Vec::new(),
+        };
+        let table = TableStat {
+            schema: "public".into(),
+            name: "orders".into(),
+            rows: Some(100.0),
+            total_bytes: None,
+            data_bytes: None,
+            index_bytes: None,
+            has_primary_key: true,
+            is_heap: None,
+            seq_scans: None,
+            seq_rows_read: None,
+            index_scans: None,
+            inserts: None,
+            updates: None,
+            deletes: None,
+            dead_rows: None,
+            modifications_since_analyze: None,
+            last_vacuum: None,
+            last_analyze: None,
+            forwarded_records: None,
+            xid_age: None,
+            forwarded_fetches: None,
+            storage: None,
+            in_row_bytes: None,
+            lob_bytes: None,
+            overflow_bytes: None,
+            partition_of: None,
+            counters_since: None,
+            kind: None,
+            definition: None,
+        };
+        let query = QueryStat::<PortablePlan> {
+            native_identity: None,
+            native_plan_identity: None,
+            requests: None,
+            resolved_write_target: None,
+            id: "q1".into(),
+            query_hash: None,
+            text: "UPDATE archive.orders SET x = 1".into(),
+            parameters: None,
+            object_name: None,
+            executions: 1.0,
+            total_time_ms: 100.0,
+            mean_time_ms: 100.0,
+            max_time_ms: None,
+            stddev_time_ms: None,
+            cpu_time_ms: None,
+            rows: None,
+            logical_reads: None,
+            physical_reads: None,
+            temporary_work: None,
+            first_seen: None,
+            last_seen: None,
+            plans: Vec::new(),
+            variant_family: None,
+            plan: None,
+            waits: Vec::new(),
+            waits_coverage: None,
+            trend: None,
+            spread: None,
+            costs: None,
+            rows_affected: None,
+            plan_id: None,
+            plan_history: None,
+        };
+        let workload = Workload {
+            population: None,
+            population_catalog: None,
+            source: "fixture".into(),
+            kind: None,
+            windowed: false,
+            log: None,
+            window_start: None,
+            window_end: None,
+            window_hours: Some(24.0),
+            total_time_ms: 100.0,
+            total_cpu_ms: None,
+            total_executions: 1.0,
+            query_count: 1.0,
+            queries: vec![query.clone()],
+            timeline: None,
+            untracked_time_ms: None,
+            hourly_time_ms: None,
+            min_logged_ms: None,
+            history_inputs: Vec::new(),
+            counter_set: None,
+            source_label: None,
+        };
+        let tables = [table];
+        let snap = RefineSnapshot {
+            server: &server,
+            tables: &tables,
+            columns: &[],
+            sizes_before: None,
+            taken_at: "",
+            workload: Some(&workload),
+            workload_absence_problem: false,
+        };
+        assert!(!table_gone(&snap, "public.orders", &DOUBLE_GRAMMAR, &[&query]));
+        assert!(
+            table_gone(&snap, "archive.orders", &DOUBLE_GRAMMAR, &[&query]),
+            "schema-qualified absent table must not be masked by a same-named table in another schema"
+        );
+        assert!(!table_gone(&snap, "orders", &DOUBLE_GRAMMAR, &[&query]));
+        assert!(!table_gone(&snap, r#""unclosed"#, &DOUBLE_GRAMMAR, &[&query]));
+
+        // Keep unused imports check clean if needed: verify oversized Finding doesn't trigger creates_something_for.
+        let check_id = CheckId::parse("sample-check").unwrap();
+        let finding = Finding {
+            id: FindingId::new(&check_id, "s").unwrap(),
+            check: check_id,
+            category: Category::Indexes,
+            severity: Severity::High,
+            actionability: Actionability::NeedsAttention,
+            confidence: culprit_model::finding::Confidence::High,
+            title: String::new(),
+            summary: String::new(),
+            subject: Subject { kind: SubjectKind::Query, name: "q1".into() },
+            impact: Default::default(),
+            metrics: Vec::new(),
+            queries: vec![QueryRef { id: "q1".into(), plan_node: None, note: None }],
+            fix: Some(Fix {
+                summary: String::new(),
+                sql: Some(format!("CREATE INDEX ix ON t (a); {}", " ".repeat(MAX_REFINE_SQL_BYTES))),
+                cost: None,
+            }),
+            verify: Vec::new(),
+            verification_basis: Default::default(),
+            caveats: Vec::new(),
+            last_seen: None,
+            inactive: true,
+            facts: FindingFacts::default(),
+        };
+        assert!(!super::creates_something_for(&finding, &DOUBLE_GRAMMAR));
+    }
+}

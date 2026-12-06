@@ -26,14 +26,26 @@ fn chain(length: usize) -> Vec<ActivityObservation> {
 fn ordinary_and_bounded_context_share_generation_matching_and_preserve_complete_short_closures() {
     let rows = chain(3);
     let roots = BTreeSet::from([rows[0].key.clone()]);
-    let ordinary = ActivityEvidence::context_for(&rows, &roots).unwrap();
-    let bounded = ActivityEvidence::bounded_context_for(&rows, &roots, MAX_BLOCKING_PARTICIPANTS).unwrap();
+    let ordinary = ActivityEvidence::context_for_engine(&rows, &roots, &crate::engine_ids::MSSQL).unwrap();
+    let bounded = ActivityEvidence::bounded_context_for_engine(
+        &rows,
+        &roots,
+        MAX_BLOCKING_PARTICIPANTS,
+        &crate::engine_ids::MSSQL,
+    )
+    .unwrap();
     assert_eq!(bounded.keys, ordinary);
     assert_eq!(bounded.closure.status, BlockingClosureStatus::Observed);
     let mut recycled = rows.clone();
-    recycled[1].key.session.generation = "different-login".into();
-    let ordinary = ActivityEvidence::context_for(&recycled, &roots).unwrap();
-    let bounded = ActivityEvidence::bounded_context_for(&recycled, &roots, MAX_BLOCKING_PARTICIPANTS).unwrap();
+    recycled[1].key.session.generation = "2020-01-01T07:05:00.1533333".into();
+    let ordinary = ActivityEvidence::context_for_engine(&recycled, &roots, &crate::engine_ids::MSSQL).unwrap();
+    let bounded = ActivityEvidence::bounded_context_for_engine(
+        &recycled,
+        &roots,
+        MAX_BLOCKING_PARTICIPANTS,
+        &crate::engine_ids::MSSQL,
+    )
+    .unwrap();
     assert_eq!(bounded.keys, ordinary);
     assert_eq!(bounded.keys, roots, "a reused session number cannot supply an old owner");
 }
@@ -41,11 +53,20 @@ fn ordinary_and_bounded_context_share_generation_matching_and_preserve_complete_
 fn depth_and_participant_limits_remain_explicit_without_changing_ordinary_context() {
     let rows = chain(MAX_BLOCKING_DEPTH as usize + 2);
     let roots = BTreeSet::from([rows[0].key.clone()]);
-    assert_eq!(ActivityEvidence::context_for(&rows, &roots).unwrap().len(), rows.len());
-    let bounded = ActivityEvidence::bounded_context_for(&rows, &roots, MAX_BLOCKING_PARTICIPANTS).unwrap();
+    assert_eq!(
+        ActivityEvidence::context_for_engine(&rows, &roots, &crate::engine_ids::MSSQL).unwrap().len(),
+        rows.len()
+    );
+    let bounded = ActivityEvidence::bounded_context_for_engine(
+        &rows,
+        &roots,
+        MAX_BLOCKING_PARTICIPANTS,
+        &crate::engine_ids::MSSQL,
+    )
+    .unwrap();
     assert_eq!(bounded.keys.len(), MAX_BLOCKING_DEPTH as usize + 1);
     assert_eq!(bounded.closure.status, BlockingClosureStatus::DepthLimit);
-    let bounded = ActivityEvidence::bounded_context_for(&rows, &roots, 1).unwrap();
+    let bounded = ActivityEvidence::bounded_context_for_engine(&rows, &roots, 1, &crate::engine_ids::MSSQL).unwrap();
     assert_eq!(bounded.keys, roots);
     assert_eq!(bounded.closure.status, BlockingClosureStatus::ParticipantLimit);
 }
@@ -74,10 +95,19 @@ fn distinct_owner_lookups_are_bounded_and_cycles_do_not_duplicate_the_original()
     }];
     rows[1].wait = Some(next_wait);
     let roots = BTreeSet::from([root]);
-    let selected = ActivityEvidence::bounded_context_for(&rows, &roots, MAX_BLOCKING_PARTICIPANTS).unwrap();
+    let selected = ActivityEvidence::bounded_context_for_engine(
+        &rows,
+        &roots,
+        MAX_BLOCKING_PARTICIPANTS,
+        &crate::engine_ids::MSSQL,
+    )
+    .unwrap();
     assert_eq!(selected.keys.len(), MAX_BLOCKING_PARTICIPANTS as usize);
     assert_eq!(selected.closure.status, BlockingClosureStatus::LookupLimit);
-    assert_eq!(ActivityEvidence::context_for(&rows, &roots).unwrap().len(), rows.len());
+    assert_eq!(
+        ActivityEvidence::context_for_engine(&rows, &roots, &crate::engine_ids::MSSQL).unwrap().len(),
+        rows.len()
+    );
     let mut cycle = chain(2);
     cycle[1].wait = cycle[0].wait.clone();
     cycle[1].wait.as_mut().unwrap().owners = vec![ActivityWaitOwner::Session {
@@ -85,7 +115,13 @@ fn distinct_owner_lookups_are_bounded_and_cycles_do_not_duplicate_the_original()
         generation: Some(cycle[0].key.session.generation.clone()),
     }];
     let roots = BTreeSet::from([cycle[0].key.clone()]);
-    let selected = ActivityEvidence::bounded_context_for(&cycle, &roots, MAX_BLOCKING_PARTICIPANTS).unwrap();
+    let selected = ActivityEvidence::bounded_context_for_engine(
+        &cycle,
+        &roots,
+        MAX_BLOCKING_PARTICIPANTS,
+        &crate::engine_ids::MSSQL,
+    )
+    .unwrap();
     assert_eq!(selected.keys.len(), 2);
     assert_eq!(selected.closure.status, BlockingClosureStatus::Observed);
 }
@@ -94,11 +130,22 @@ fn ambiguous_native_generations_and_invalid_bounds_are_refused_by_the_same_index
     let mut rows = chain(2);
     let roots = BTreeSet::from([rows[0].key.clone()]);
     let mut recycled = rows[1].clone();
-    recycled.key.session.generation = "different-login".into();
+    recycled.key.session.generation = "2020-01-01T07:05:00.1533333".into();
     rows.push(recycled);
-    assert!(ActivityEvidence::context_for(&rows, &roots).is_err());
-    assert!(ActivityEvidence::bounded_context_for(&rows, &roots, MAX_BLOCKING_PARTICIPANTS).is_err());
+    assert!(ActivityEvidence::context_for_engine(&rows, &roots, &crate::engine_ids::MSSQL).is_err());
+    assert!(
+        ActivityEvidence::bounded_context_for_engine(
+            &rows,
+            &roots,
+            MAX_BLOCKING_PARTICIPANTS,
+            &crate::engine_ids::MSSQL
+        )
+        .is_err()
+    );
     for cap in [0, MAX_BLOCKING_PARTICIPANTS + 1] {
-        assert!(ActivityEvidence::bounded_context_for(&[], &BTreeSet::new(), cap).is_err());
+        assert!(
+            ActivityEvidence::bounded_context_for_engine(&[], &BTreeSet::new(), cap, &crate::engine_ids::MSSQL)
+                .is_err()
+        );
     }
 }

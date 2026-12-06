@@ -69,6 +69,7 @@ fn fixture(auth: AuthKind, certificate: Option<&str>) -> Fixture {
             .with_provider(
                 engine_ids::POSTGRES,
                 ProviderRegistration::new(
+                    engine_ids::POSTGRES,
                     Arc::new(move |spec, _| {
                         observed.fetch_add(1, Ordering::SeqCst);
                         *captured_certificate.lock().unwrap() = spec.option("sslrootcert").map(str::to_string);
@@ -78,7 +79,8 @@ fn fixture(auth: AuthKind, certificate: Option<&str>) -> Fixture {
                     vec![],
                 )
                 .unwrap(),
-            );
+            )
+            .unwrap();
     workspace
         .add_connection(NewConnection {
             name: "fixture".into(),
@@ -216,6 +218,13 @@ async fn registered_authentication_providers_cannot_read_each_others_stored_secr
         .await
         .unwrap();
     assert!(aws.token.expose_secret().is_empty(), "second provider must not read first provider's secret");
+
+    registry.register(Arc::new(ProbeProvider { kind: AuthKind::AWS_IAM, write: None, read_probe: "raw-connection" }));
+    let raw_probe = registry
+        .credential_in(culprit_core::ResolvedConnection::open(&aws_spec, aws_engine).unwrap(), &secrets)
+        .await
+        .unwrap();
+    assert!(raw_probe.token.expose_secret().is_empty(), "provider must not read unscoped connection passwords");
 
     let custom_a = AuthKind::parse("provider-a").unwrap();
     let custom_b = AuthKind::parse("provider-b").unwrap();

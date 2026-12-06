@@ -10,6 +10,7 @@ use std::collections::BTreeSet;
 
 pub mod pressure;
 mod replica;
+pub mod signals;
 pub mod statement_outcomes;
 pub use replica::error_label;
 

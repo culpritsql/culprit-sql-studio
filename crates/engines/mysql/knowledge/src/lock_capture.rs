@@ -1,8 +1,286 @@
-//! Describe the engine's lock recording settings without opening a connection.
+//! Describe the engine's lock recording settings and declared live/selected lock wait queries.
+
+use std::collections::{HashMap, HashSet};
 
 use culprit_check_kit::lock_advice::LockHolder;
-use culprit_model::format;
-use culprit_model::{Profile, ServerInfo, catalog::Setting, t};
+use culprit_model::{
+    NativeIdentity, Profile, Result, ServerInfo,
+    catalog::Setting,
+    format, t,
+    wait_resources::{ObservedWaitResource, WaitResourceKind},
+};
+use culprit_protocol::MAX_BLOCKING_PARTICIPANTS;
+
+use crate::{
+    invalid,
+    reads::{Flavor, NativeEvidenceRow, row_enabled, row_integer, row_text},
+};
+
+pub const LATEST_INNODB_STATUS_SQL: &str = "SHOW ENGINE INNODB STATUS";
+pub const VERSION_SQL: &str = "SELECT VERSION() AS version";
+
+pub const METADATA_INSTRUMENT_SQL: &str =
+    "SELECT ENABLED AS enabled FROM performance_schema.setup_instruments WHERE NAME='wait/lock/metadata/sql/mdl'";
+
+/// MySQL 8.0+: performance_schema's lock views. Lock IDs are opaque and engine-scoped;
+/// never parse their internal format or collect LOCK_DATA's key contents for resource identity.
+pub const LOCK_WAITS_SQL: &str =
+    "SELECT t.PROCESSLIST_ID AS session, b.PROCESSLIST_ID AS blocking, rl.LOCK_MODE AS mode,
+       rl.LOCK_TYPE AS resource, CONCAT(rl.OBJECT_SCHEMA, '.', rl.OBJECT_NAME) AS object, rl.INDEX_NAME AS index_name,
+       rl.ENGINE_LOCK_ID AS native_lock_id, rl.ENGINE AS native_engine
+  FROM performance_schema.data_lock_waits w
+  JOIN performance_schema.data_locks rl ON rl.ENGINE_LOCK_ID = w.REQUESTING_ENGINE_LOCK_ID AND rl.ENGINE = w.ENGINE
+  JOIN performance_schema.threads t ON t.THREAD_ID = w.REQUESTING_THREAD_ID
+  JOIN performance_schema.threads b ON b.THREAD_ID = w.BLOCKING_THREAD_ID";
+
+/// MariaDB (and MySQL 5.7): InnoDB's own lock views in information_schema, which need PROCESS.
+pub const INNODB_LOCK_WAITS_SQL: &str = "SELECT r.trx_mysql_thread_id AS session, b.trx_mysql_thread_id AS blocking,
+       l.lock_mode AS mode, l.lock_type AS resource, REPLACE(l.lock_table, '`', '') AS object, l.lock_index AS index_name,
+       w.requested_lock_id AS native_lock_id, 'INNODB' AS native_engine
+  FROM information_schema.INNODB_LOCK_WAITS w
+  JOIN information_schema.INNODB_TRX r ON r.trx_requested_lock_id = w.requested_lock_id
+  JOIN information_schema.INNODB_TRX b ON b.trx_id = w.blocking_trx_id AND w.blocking_trx_id <> 0
+  LEFT JOIN information_schema.INNODB_LOCKS l ON l.lock_id = w.requested_lock_id";
+
+/// sys reports candidate metadata-lock pairs. Keep only exclusive conflicts.
+pub const METADATA_LOCK_WAITS_SQL: &str = "SELECT CAST(waiting_pid AS CHAR) AS session,
+       CAST(blocking_pid AS CHAR) AS blocking, waiting_lock_type AS mode, 'METADATA' AS resource,
+       CONCAT(object_schema, '.', object_name) AS object, NULL AS index_name,
+       NULL AS native_lock_id, NULL AS native_engine
+  FROM sys.schema_table_lock_waits WHERE waiting_pid <> blocking_pid
+   AND (waiting_lock_type = 'EXCLUSIVE' OR blocking_lock_type = 'EXCLUSIVE')";
+
+pub const LAST_STATEMENTS_SQLS: [&str; 2] = [
+    "SELECT t.PROCESSLIST_ID AS id, s.SQL_TEXT AS sql_text
+       FROM performance_schema.events_statements_current s
+       JOIN performance_schema.threads t ON t.THREAD_ID = s.THREAD_ID
+      WHERE t.PROCESSLIST_COMMAND = 'Sleep' AND s.SQL_TEXT IS NOT NULL",
+    "SELECT t.PROCESSLIST_ID AS id, s.SQL_TEXT AS sql_text
+       FROM performance_schema.events_statements_history s
+       JOIN performance_schema.threads t ON t.THREAD_ID = s.THREAD_ID
+      WHERE t.PROCESSLIST_COMMAND = 'Sleep' AND s.SQL_TEXT IS NOT NULL
+      ORDER BY s.THREAD_ID, s.EVENT_ID DESC",
+];
+
+/// Bind `(local_datetime_string,)`.
+pub const CONVERT_TZ_UTC_SQL: &str =
+    "SELECT DATE_FORMAT(CONVERT_TZ(?, 'SYSTEM', '+00:00'), '%Y-%m-%dT%H:%i:%sZ') AS at";
+
+/// Bind `(since_seconds_i64,)`.
+pub const CUTOFF_SQL: &str = "SELECT DATE_FORMAT(UTC_TIMESTAMP() - INTERVAL ? SECOND, '%Y-%m-%dT%H:%i:%sZ') AS cutoff";
+
+#[derive(Clone)]
+pub struct LockPair {
+    pub session: u64,
+    pub blocking: u64,
+    pub mode: Option<String>,
+    pub resource: Option<String>,
+    pub object: Option<String>,
+    pub index: Option<String>,
+    pub identified_resource: Option<ObservedWaitResource>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct LiveLockWait {
+    pub session: String,
+    pub mode: Option<String>,
+    pub resource: Option<String>,
+    pub object: Option<String>,
+    pub index: Option<String>,
+}
+
+impl LockPair {
+    pub fn lock_wait(&self) -> LiveLockWait {
+        LiveLockWait {
+            session: self.session.to_string(),
+            mode: self.mode.clone(),
+            resource: self.resource.clone(),
+            object: self.object.clone(),
+            index: self.index.clone(),
+        }
+    }
+}
+
+pub struct RowLockLayout {
+    pub sql: &'static str,
+}
+
+pub fn row_waits(flavor: Flavor, version: &str) -> RowLockLayout {
+    if flavor == Flavor::Mysql && culprit_model::version_at_least(version, [8, 0, 0]) {
+        RowLockLayout { sql: LOCK_WAITS_SQL }
+    } else {
+        RowLockLayout { sql: INNODB_LOCK_WAITS_SQL }
+    }
+}
+
+pub fn decode_lock_row(row: &impl NativeEvidenceRow) -> Result<LockPair> {
+    let identified_resource = row
+        .native_text("native_lock_id")?
+        .map(|id| {
+            Ok::<_, culprit_model::Error>(ObservedWaitResource {
+                kind: WaitResourceKind::DataLock,
+                native: NativeIdentity::new(id).qualified("engine", row_text(row, "native_engine")?),
+            })
+        })
+        .transpose()?;
+    if identified_resource.as_ref().is_some_and(|resource| !resource.is_valid()) {
+        return Err(invalid());
+    }
+    Ok(LockPair {
+        session: row_integer(row, "session")?,
+        blocking: row_integer(row, "blocking")?,
+        mode: row.native_text("mode")?,
+        resource: row.native_text("resource")?,
+        object: row.native_text("object")?,
+        index: row.native_text("index_name")?,
+        identified_resource,
+    })
+}
+
+pub fn decode_lock_rows(rows: &[impl NativeEvidenceRow]) -> Result<Vec<LockPair>> {
+    rows.iter().map(decode_lock_row).collect()
+}
+
+/// A waiter queued behind several sessions is reported once per session ahead of it. The one it waits on directly is
+/// the session that is itself waiting (next in the queue) if there is one, so chains read in queue order.
+pub fn direct_blockers(pairs: &[(String, String)]) -> HashMap<String, String> {
+    let waiting: HashSet<&str> = pairs.iter().map(|(session, _)| session.as_str()).collect();
+    let mut out: HashMap<String, String> = HashMap::new();
+    for (session, blocking) in pairs {
+        if session.is_empty() || blocking.is_empty() || session == blocking {
+            continue;
+        }
+        match out.get(session) {
+            Some(current) if waiting.contains(current.as_str()) => {}
+            _ => {
+                out.insert(session.clone(), blocking.clone());
+            }
+        }
+    }
+    out
+}
+
+#[derive(Clone, Copy)]
+pub enum SelectedLockFamily {
+    Data,
+    Metadata,
+}
+
+#[derive(Clone)]
+pub struct SelectedLockEdge {
+    pub pair: LockPair,
+    pub waiter_thread: u64,
+    pub owner_thread: u64,
+    pub waiter_transaction: Option<String>,
+    pub owner_transaction: Option<String>,
+}
+
+impl SelectedLockEdge {
+    pub fn same_point(&self, other: &Self) -> bool {
+        self.pair.session == other.pair.session
+            && self.pair.blocking == other.pair.blocking
+            && self.waiter_thread == other.waiter_thread
+            && self.owner_thread == other.owner_thread
+            && self.waiter_transaction == other.waiter_transaction
+            && self.owner_transaction == other.owner_transaction
+            && self.pair.identified_resource == other.pair.identified_resource
+            && self.pair.mode == other.pair.mode
+            && self.pair.object == other.pair.object
+            && self.pair.index == other.pair.index
+            && self.pair.resource == other.pair.resource
+    }
+}
+
+pub fn decode_instrument_enabled(row: &impl NativeEvidenceRow) -> Result<bool> {
+    row_enabled(row, "enabled")
+}
+
+pub fn selected_lock_query(
+    flavor: Flavor,
+    version: &str,
+    family: SelectedLockFamily,
+    lookahead: usize,
+) -> Result<String> {
+    if lookahead == 0 || lookahead > MAX_BLOCKING_PARTICIPANTS as usize + 1 {
+        return Err(invalid());
+    }
+    match family {
+        SelectedLockFamily::Metadata => Ok(format!(
+            "SELECT wt.PROCESSLIST_ID AS session,bt.PROCESSLIST_ID AS blocking,p.LOCK_TYPE AS mode,'METADATA' AS resource,CONCAT(p.OBJECT_SCHEMA,'.',p.OBJECT_NAME) AS object,NULL AS index_name,NULL AS native_lock_id,NULL AS native_engine,p.OWNER_THREAD_ID AS requesting_native_thread,g.OWNER_THREAD_ID AS blocking_native_thread
+ FROM performance_schema.metadata_locks p JOIN performance_schema.metadata_locks g ON g.OBJECT_TYPE=p.OBJECT_TYPE AND g.OBJECT_SCHEMA=p.OBJECT_SCHEMA AND g.OBJECT_NAME=p.OBJECT_NAME AND g.LOCK_STATUS='GRANTED'
+ JOIN performance_schema.threads wt ON wt.THREAD_ID=p.OWNER_THREAD_ID JOIN performance_schema.threads bt ON bt.THREAD_ID=g.OWNER_THREAD_ID
+ WHERE p.OWNER_THREAD_ID=? AND p.OBJECT_TYPE='TABLE' AND p.LOCK_STATUS='PENDING' AND p.OWNER_THREAD_ID<>g.OWNER_THREAD_ID
+ AND (p.LOCK_TYPE='EXCLUSIVE' OR g.LOCK_TYPE='EXCLUSIVE') AND wt.PROCESSLIST_ID>0 AND bt.PROCESSLIST_ID>0 LIMIT {lookahead}"
+        )),
+        SelectedLockFamily::Data => {
+            let layout = row_waits(flavor, version);
+            let (columns, joins, selector) = match flavor {
+                Flavor::Mysql => (
+                    "w.REQUESTING_THREAD_ID AS requesting_native_thread,w.BLOCKING_THREAD_ID AS blocking_native_thread,w.REQUESTING_ENGINE_TRANSACTION_ID AS requesting_transaction_id,w.BLOCKING_ENGINE_TRANSACTION_ID AS blocking_transaction_id,",
+                    "",
+                    "w.REQUESTING_THREAD_ID",
+                ),
+                Flavor::Mariadb => (
+                    "wt.THREAD_ID AS requesting_native_thread,bt.THREAD_ID AS blocking_native_thread,r.trx_id AS requesting_transaction_id,b.trx_id AS blocking_transaction_id,",
+                    " JOIN performance_schema.threads wt ON wt.PROCESSLIST_ID=r.trx_mysql_thread_id JOIN performance_schema.threads bt ON bt.PROCESSLIST_ID=b.trx_mysql_thread_id",
+                    "r.trx_mysql_thread_id",
+                ),
+            };
+            let projected = layout.sql.strip_prefix("SELECT ").ok_or_else(invalid)?;
+            Ok(format!("SELECT {columns}{projected}{joins} WHERE {selector}=? LIMIT {lookahead}"))
+        }
+    }
+}
+
+pub fn decode_selected_edge(
+    row: &impl NativeEvidenceRow,
+    flavor: Flavor,
+    family: SelectedLockFamily,
+) -> Result<SelectedLockEdge> {
+    let pair = decode_lock_row(row)?;
+    let waiter_thread = row_integer(row, "requesting_native_thread")?;
+    let owner_thread = row_integer(row, "blocking_native_thread")?;
+    if pair.session == 0
+        || pair.blocking == 0
+        || pair.session > u64::from(u32::MAX)
+        || pair.blocking > u64::from(u32::MAX)
+        || waiter_thread == 0
+        || owner_thread == 0
+    {
+        return Err(invalid());
+    }
+    let transaction = |name| row.unsigned(name).map(|value| value.map(|value| value.to_string()));
+    let (waiter_transaction, owner_transaction) = match family {
+        SelectedLockFamily::Metadata => (None, None),
+        SelectedLockFamily::Data => {
+            (transaction("requesting_transaction_id")?, transaction("blocking_transaction_id")?)
+        }
+    };
+    if matches!(family, SelectedLockFamily::Data)
+        && flavor == Flavor::Mariadb
+        && owner_transaction.as_deref().is_none_or(|id| id == "0")
+    {
+        return Err(invalid());
+    }
+    Ok(SelectedLockEdge { pair, waiter_thread, owner_thread, waiter_transaction, owner_transaction })
+}
+
+pub fn metadata_instrument_off() -> String {
+    t!("provider.mysql.locks.metadata_instrument_off")
+}
+
+pub fn needs_process_privilege() -> String {
+    t!("provider.mysql.deadlocks.needs_process")
+}
+
+/// InnoDB keeps one deadlock; `undated`: its time couldn't be converted from the server's time zone.
+pub fn only_the_latest(undated: bool) -> String {
+    if undated {
+        t!("provider.mysql.deadlocks.only_the_latest_undated")
+    } else {
+        t!("provider.mysql.deadlocks.only_the_latest")
+    }
+}
 
 pub fn log_next_waits(
     server: &ServerInfo,
@@ -75,4 +353,48 @@ pub fn lock_time_counts_the_run<P, C, V, W: culprit_model::waits::RecordedWait, 
     logged
         || (q.observed_wait_ms(culprit_model::waits::WaitClass::Lock).unwrap_or(0.0) >= 0.99 * q.total_time_ms
             && examined >= 10_000.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn deadlock_notes_and_lock_modes_say_what_they_are_in_english() {
+        assert_eq!(
+            only_the_latest(false),
+            "InnoDB keeps only its most recent deadlock. Turn on innodb_print_all_deadlocks to write every one to the \
+             error log."
+        );
+        assert_eq!(
+            only_the_latest(true),
+            "InnoDB keeps only its most recent deadlock, and Culprit couldn't convert its time from the server's time \
+             zone, so when it happened is unknown (it may be from long ago). Turn on innodb_print_all_deadlocks to \
+             write every one to the error log."
+        );
+        assert_eq!(
+            needs_process_privilege(),
+            "Reading InnoDB's deadlock report needs the PROCESS privilege. Paste the LATEST DETECTED DEADLOCK section of \
+             SHOW ENGINE INNODB STATUS to have it explained."
+        );
+        assert_eq!(
+            metadata_instrument_off(),
+            "Metadata-lock instrumentation is disabled; absence of a chain does not establish absence of metadata \
+             blocking."
+        );
+    }
+
+    #[test]
+    fn queued_waiters_point_at_the_session_ahead_of_them() {
+        let pairs: Vec<(String, String)> =
+            [("79", "78"), ("79", "77"), ("78", "77")].iter().map(|(a, b)| (a.to_string(), b.to_string())).collect();
+        let direct = direct_blockers(&pairs);
+        assert_eq!(direct.get("79").map(String::as_str), Some("78"), "79 waits behind 78, which waits behind 77");
+        assert_eq!(direct.get("78").map(String::as_str), Some("77"));
+    }
+
+    #[test]
+    fn cutoff_sql_binds_seconds() {
+        assert!(CUTOFF_SQL.contains("INTERVAL ? SECOND"));
+    }
 }

@@ -767,7 +767,8 @@ impl crate::ObservationBody {
             TaskRequest {
                 key: &request.key,
                 statement: request.statement_identity.as_ref(),
-                session_generation_known: request.has_session_generation_authority(),
+                session_generation_known: request
+                    .has_session_generation_authority_for_profile(crate::engines::native_policy::mssql()),
             },
         )
     }

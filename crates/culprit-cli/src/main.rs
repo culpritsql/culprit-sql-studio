@@ -102,14 +102,18 @@ impl ChangesArgs {
     }
 }
 
-/// `--window`: `6h`, `90m`, `2d` or `1d12h`, in minutes.
+/// `--window`: `6h`, `90m`, `2d` or `1d12h`, in minutes (1m to 90d).
 pub(crate) fn parse_window_arg(text: &str) -> Result<u32, String> {
-    culprit_core::parse_window(text)
+    culprit_workspace::window::WindowMinutes::parse(text).map(culprit_workspace::window::WindowMinutes::minutes)
 }
 
-/// The window a command reads, in minutes: `--window`, else `--window-days` in whole days, else none.
+/// The window a command reads, in minutes: `--window`, else `--window-days` bounded to 1..=90 days, else none.
 pub(crate) fn window_minutes(window: Option<u32>, window_days: Option<u32>) -> Option<u32> {
-    window.or_else(|| window_days.map(|days| days.max(1).saturating_mul(culprit_core::MINUTES_PER_DAY)))
+    culprit_workspace::window::resolve_parsed(
+        window.map(culprit_workspace::window::WindowMinutes::clamped_minutes),
+        window_days,
+    )
+    .map(culprit_workspace::window::WindowMinutes::minutes)
 }
 
 fn parse_workload_population(value: &str) -> std::result::Result<culprit_core::telemetry::NativeIdentity, String> {
@@ -117,22 +121,12 @@ fn parse_workload_population(value: &str) -> std::result::Result<culprit_core::t
     if identity.is_valid() { Ok(identity) } else { Err(t!("cli.scan.workload_population_invalid")) }
 }
 
-/// `6h`, `90m`, `2d`, or a bare number of hours.
+/// `6h`, `90m`, `2d`, or a bare number of hours, bounded to 90 days.
 pub(crate) fn parse_hours(text: &str) -> Result<f64, String> {
-    let text = text.trim();
-    let wrong = || format!("{}. {}", t!("cli.since.unreadable", text = text), t!("cli.since.hint"));
-    let (number, unit) = match text.chars().last() {
-        Some(c) if c.is_ascii_alphabetic() => (&text[..text.len() - 1], c.to_ascii_lowercase()),
-        _ => (text, 'h'),
-    };
-    let value: f64 = number.trim().parse().map_err(|_| wrong())?;
-    let hours = match unit {
-        'm' => value / 60.0,
-        'h' => value,
-        'd' => value * 24.0,
-        _ => return Err(wrong()),
-    };
-    if hours > 0.0 && hours.is_finite() { Ok(hours) } else { Err(t!("cli.since.positive")) }
+    locks::parse_since(text).map_err(|error| match error.hint {
+        Some(hint) => format!("{}. {hint}", error.message),
+        None => error.message,
+    })
 }
 
 #[derive(Subcommand)]
@@ -1115,5 +1109,28 @@ mod tests {
         let Command::Waits(waits) = cli.command else { unreachable!("parsed as waits") };
         assert_eq!(window_minutes(waits.window, waits.window_days), Some(36 * 60));
         assert!(Cli::try_parse_from(["culprit", "waits", "shop", "--window", "6h", "--window-days", "1"]).is_err());
+    }
+
+    #[test]
+    fn cli_windows_and_since_enforce_the_shared_ninety_day_ceiling_table() {
+        for (days, expected) in [
+            (0, culprit_core::MINUTES_PER_DAY),
+            (1, culprit_core::MINUTES_PER_DAY),
+            (90, culprit_core::MAX_WINDOW_MINUTES),
+            (91, culprit_core::MAX_WINDOW_MINUTES),
+            (u32::MAX, culprit_core::MAX_WINDOW_MINUTES),
+        ] {
+            let scan = scan_args(&["--window-days", &days.to_string()]).expect("days parse");
+            assert_eq!(window_minutes(scan.window, Some(scan.window_days)), Some(expected), "days={days}");
+            assert_eq!(scan.snapshot_options().window_in_minutes(), expected, "snapshot days={days}");
+        }
+        assert_eq!(parse_window_arg("90d"), Ok(culprit_core::MAX_WINDOW_MINUTES));
+        for rejected in ["0m", "90d1m", "999999d", "1e100d"] {
+            assert!(parse_window_arg(rejected).is_err(), "window={rejected}");
+        }
+        assert_eq!(parse_hours("90d"), Ok(culprit_workspace::window::MAX_SINCE_HOURS));
+        for rejected in ["0m", "0h", "-1h", "NaN", "91d", "999999d", "1e100d"] {
+            assert!(parse_hours(rejected).is_err(), "since={rejected}");
+        }
     }
 }

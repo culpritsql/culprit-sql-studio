@@ -180,7 +180,7 @@ mod tests {
         let scoped = analyze_activity_in(&frame, reporting).unwrap().unwrap();
         assert_eq!(
             crate::telemetry::digest(&serde_json::to_vec(&scoped).unwrap()),
-            "5d5f4282cdd76dda7dea05e361f364fe68d6b9ff8be17a771811fd24f7cb7645"
+            "38282cce3ed7e723c50381653c76b7681bc946d0bce111b92d324d0b7181c0a2"
         );
         assert_eq!(scoped.chains[0].wait_type.as_deref(), Some("LCK_M_X"));
         let other_words = analyze_activity_with_profile(&frame, declining.spec()).unwrap().unwrap();

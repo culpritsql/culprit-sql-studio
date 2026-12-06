@@ -44,6 +44,7 @@ pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>, base: &crate::SnapshotBa
         log_lock_waits,
         super::recorded_waits::wait_source_label,
         crate::native_spec(source.engine()).local_wait_words(),
+        crate::native_spec(source.engine()).interval_history_policy(),
     )
 }
 
@@ -281,6 +282,7 @@ mod tests {
                 log_lock_waits,
                 super::super::recorded_waits::wait_source_label,
                 crate::native_spec(admitted.engine()).local_wait_words(),
+                crate::native_spec(admitted.engine()).interval_history_policy(),
             );
             let finding = crate::i18n::scope("en", || {
                 crate::analysis::checks::findings_from_diagnosis(admitted, &scan, &diagnosis)
@@ -567,9 +569,11 @@ mod tests {
             let s = fixture(&format!("{engine}-demo.json"));
             let step = {
                 let base = s.checked_pair().unwrap();
+                let access = crate::analysis::test_engine_access(&s);
                 culprit_checks::unstable_query::verify_new_runs(
                     base.base().fields().workload.as_ref().unwrap(),
-                    crate::analysis::test_engine_access(&s).profile(),
+                    access.profile(),
+                    crate::native_spec(access.resolved()).interval_history_policy(),
                 )
             };
             assert!(step.contains("keeps running totals") && step.contains("use the new log samples"), "{step}");
@@ -578,9 +582,11 @@ mod tests {
         let mut s = fixture("mssql-demo.json");
         let step = {
             let base = s.checked_pair().unwrap();
+            let access = crate::analysis::test_engine_access(&s);
             culprit_checks::unstable_query::verify_new_runs(
                 base.base().fields().workload.as_ref().unwrap(),
-                crate::analysis::test_engine_access(&s).profile(),
+                access.profile(),
+                crate::native_spec(access.resolved()).interval_history_policy(),
             )
         };
         assert!(step.contains("equal Query Store windows") && step.contains("only runs after it"), "{step}");
@@ -591,18 +597,22 @@ mod tests {
         workload.windowed = false;
         let step = {
             let base = s.checked_pair().unwrap();
+            let access = crate::analysis::test_engine_access(&s);
             culprit_checks::unstable_query::verify_new_runs(
                 base.base().fields().workload.as_ref().unwrap(),
-                crate::analysis::test_engine_access(&s).profile(),
+                access.profile(),
+                crate::native_spec(access.resolved()).interval_history_policy(),
             )
         };
         assert!(step.contains("actual execution plans") && step.contains("Plan cache keeps running totals"), "{step}");
         let s = fixture("sqlite-demo.json");
         let step = {
             let base = s.checked_pair().unwrap();
+            let access = crate::analysis::test_engine_access(&s);
             culprit_checks::unstable_query::verify_new_runs(
                 base.base().fields().workload.as_ref().unwrap(),
-                crate::analysis::test_engine_access(&s).profile(),
+                access.profile(),
+                crate::native_spec(access.resolved()).interval_history_policy(),
             )
         };
         assert!(step.contains("equal-length query-log samples") && step.contains("timestamps"), "{step}");
@@ -612,9 +622,11 @@ mod tests {
         assert!(
             {
                 let base = s.checked_pair().unwrap();
+                let access = crate::analysis::test_engine_access(&s);
                 culprit_checks::unstable_query::verify_new_runs(
                     base.base().fields().workload.as_ref().unwrap(),
-                    crate::analysis::test_engine_access(&s).profile(),
+                    access.profile(),
+                    crate::native_spec(access.resolved()).interval_history_policy(),
                 )
             }
             .contains("equal-length query-log samples")

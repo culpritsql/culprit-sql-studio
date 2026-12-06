@@ -1,38 +1,16 @@
 //! Selected native records, not a complete execution count or a binding to today's job definition/SQL worker.
-use crate::{ChangeEvent, SourceState, telemetry::*};
+use crate::{ChangeEvent, telemetry::*};
+// bridge(core-cut): removed by the Core re-export sweep
+use culprit_model::reports::jobs::valid_job_label as label;
+pub use culprit_model::reports::jobs::{
+    JobAcquisitionReference, JobExecutionAssessment, JobExecutionKind, JobExecutionPlacement,
+    JobExecutionSourceCoverage, MAX_JOB_EXECUTION_ENTRIES, MAX_JOB_EXECUTION_RECORDS, MAX_JOB_EXECUTION_SOURCES,
+};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-pub const MAX_JOB_EXECUTION_ENTRIES: usize = 256;
-pub const MAX_JOB_EXECUTION_RECORDS: usize = MAX_MSSQL_AGENT_JOB_OBSERVATIONS;
-pub const MAX_JOB_EXECUTION_SOURCES: usize = 8;
-const MAX_JOB_EXECUTION_LABEL_BYTES: usize = 2048;
-fn label(value: &str) -> bool {
-    !value.is_empty() && value.len() <= MAX_JOB_EXECUTION_LABEL_BYTES && !value.contains('\0')
-}
+const _: () = assert!(MAX_JOB_EXECUTION_RECORDS == MAX_MSSQL_AGENT_JOB_OBSERVATIONS);
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub struct JobAcquisitionReference {
-    pub target_id: String,
-    pub member_id: Option<String>,
-    /// Opaque original reader generation. This is not the historical job worker's epoch.
-    pub process_generation: Option<String>,
-    pub namespace: String,
-    pub observed_from: String,
-    pub observed_until: String,
-}
-impl JobAcquisitionReference {
-    pub fn is_valid(&self) -> bool {
-        valid_digest(&self.target_id)
-            && self.member_id.as_deref().is_none_or(valid_digest)
-            && self.process_generation.as_deref().is_none_or(valid_digest)
-            && valid_digest(&self.namespace)
-            && ObservationBounds::new(&self.observed_from, &self.observed_until).is_some()
-    }
-}
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 #[ts(export)]
@@ -68,17 +46,6 @@ pub enum JobExecutionIdentity {
         altered_without_offset: Option<String>,
         started_without_offset: String,
     },
-}
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-#[ts(export)]
-pub enum JobExecutionKind {
-    Run,
-    Summary,
-    Step,
-    ErrorRecord,
-    LastStart,
-    ActiveWindow,
 }
 impl JobExecutionIdentity {
     fn admission_owner(&self) -> Option<crate::EngineId> {
@@ -228,17 +195,6 @@ pub enum JobExecutionDiagnostics {
     Postgres { sql_state: Option<String> },
     Unavailable,
 }
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub enum JobExecutionPlacement {
-    Utc,
-    SourceQualifiedWindow,
-    NativeLocal,
-    NoNativeRunIdentity,
-    AmbiguousNativeIdentity,
-}
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
@@ -250,74 +206,6 @@ pub struct JobExecution {
     pub time: JobExecutionTime,
     pub diagnostics: JobExecutionDiagnostics,
     pub placement: JobExecutionPlacement,
-}
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub struct JobExecutionSourceCoverage {
-    pub source: String,
-    pub state: SourceState,
-    pub complete_scope: bool,
-    pub native_rows: u32,
-    pub observed_rows: u32,
-    pub stopped: Option<CollectionStop>,
-    pub error_code: Option<crate::ErrorCode>,
-}
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub struct JobExecutionAssessment {
-    pub read_complete: bool,
-    pub sources: Vec<JobExecutionSourceCoverage>,
-    /// Native record categories, never unique lifetime executions or scheduler totals.
-    pub run_records: u32,
-    pub step_records: u32,
-    pub error_records: u32,
-    pub last_start_records: u32,
-    pub active_window_records: u32,
-    pub utc_placed_records: u32,
-    pub unplaced_records: u32,
-    pub omitted_entries: u32,
-}
-impl JobExecutionAssessment {
-    pub fn record_count(&self) -> Option<u32> {
-        self.run_records
-            .checked_add(self.step_records)?
-            .checked_add(self.error_records)?
-            .checked_add(self.last_start_records)?
-            .checked_add(self.active_window_records)
-    }
-    pub fn is_valid(&self) -> bool {
-        let mut sources = std::collections::BTreeSet::new();
-        !self.sources.is_empty()
-            && self.sources.len() <= MAX_JOB_EXECUTION_SOURCES
-            && self.sources.iter().all(|source| {
-                StateSourceCoverage {
-                    source: source.source.clone(),
-                    state: source.state,
-                    records: source.native_rows,
-                    complete_scope: source.complete_scope,
-                    stopped: source.stopped,
-                    error_code: source.error_code,
-                }
-                .is_valid()
-                    && sources.insert(&source.source)
-                    && source.observed_rows <= source.native_rows
-                    && (!self.read_complete || source.observed_rows == source.native_rows)
-            })
-            && self.record_count().is_some_and(|count| {
-                count as usize <= MAX_JOB_EXECUTION_RECORDS
-                    && self
-                        .sources
-                        .iter()
-                        .try_fold(0u32, |sum, source| sum.checked_add(source.observed_rows))
-                        .is_some_and(|observed| count <= observed && observed as usize <= MAX_JOB_EXECUTION_RECORDS)
-                    && self.utc_placed_records.checked_add(self.unplaced_records) == Some(count)
-                    && self.omitted_entries <= count
-            })
-    }
 }
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
@@ -337,9 +225,6 @@ pub struct JobExecutionEvent {
     pub reference: JobExecutionReference,
     pub status: JobExecutionStatus,
 }
-
-#[cfg(test)]
-mod tests;
 
 impl JobExecutionTime {
     pub(crate) fn active_window_bounds(&self) -> Option<(&str, &str)> {

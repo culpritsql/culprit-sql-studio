@@ -40,12 +40,14 @@ async fn plugin_catalog_refusal_does_not_fall_back_to_the_built_in_engine_querie
         .with_provider(
             culprit_core::engine_ids::POSTGRES,
             culprit_workspace::ProviderRegistration::new(
+                culprit_core::engine_ids::POSTGRES,
                 Arc::new(|_, _| Ok(Box::new(NoEditorCatalog) as Box<dyn Provider>)),
                 culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
                 vec![],
             )
             .unwrap(),
-        );
+        )
+        .unwrap();
     workspace
         .add_connection(NewConnection {
             name: "no-editor-catalog".into(),

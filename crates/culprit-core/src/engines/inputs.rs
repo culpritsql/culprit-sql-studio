@@ -8,7 +8,6 @@ use crate::{Report, ResolvedServer, SnapshotDraft as Snapshot};
 // bridge(core-cut): removed by the Core re-export sweep
 pub use culprit_model::engine_access::EngineAccess;
 
-// bridge(core-cut): removed by the Core re-export sweep
 pub type PlanView<'a> = culprit_model::engine_access::PlanView<'a, crate::AnyNativePlan>;
 
 pub struct ResolvedConnection<'a> {

@@ -179,7 +179,13 @@ async fn saved_connection_association_never_borrows_current_database_route_membe
         let analysis = analyze(&captured).await;
         let report = crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
             workspace
-                .scan_with_captured_database_performance_counters("shop", &options(), None, analysis, operation)
+                .scan_with_captured_evidence(
+                    "shop",
+                    &options(),
+                    None,
+                    culprit_workspace::CapturedEvidenceInput::DatabasePerformanceCounters(analysis),
+                    operation,
+                )
                 .await
         })
         .await
@@ -203,11 +209,11 @@ async fn wrong_saved_connection_or_shared_counter_dataset_refuses_before_the_nat
         let analysis = analyze(&captured).await;
         let result = crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
             workspace
-                .scan_with_captured_database_performance_counters(
+                .scan_with_captured_evidence(
                     if wrong == "connection" { "foreign-connection" } else { "shop" },
                     &options(),
                     None,
-                    analysis,
+                    culprit_workspace::CapturedEvidenceInput::DatabasePerformanceCounters(analysis),
                     operation,
                 )
                 .await
@@ -238,7 +244,13 @@ async fn conflict_or_unconfirmed_scan_shutdown_cannot_publish_a_counter_attachme
         let analysis = analyze(&captured).await;
         let error = crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
             workspace
-                .scan_with_captured_database_performance_counters("shop", &options(), None, analysis, operation)
+                .scan_with_captured_evidence(
+                    "shop",
+                    &options(),
+                    None,
+                    culprit_workspace::CapturedEvidenceInput::DatabasePerformanceCounters(analysis),
+                    operation,
+                )
                 .await
         })
         .await
@@ -261,7 +273,15 @@ async fn sharing_keeps_an_independent_typed_database_gap_and_the_shared_populati
     let (_home, workspace, _) = workspace(with_shared_counters(), SourceShutdown::Quiescent);
     let analysis = analyze(&captured).await;
     let report = crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
-        workspace.scan_with_captured_database_performance_counters("shop", &options(), None, analysis, operation).await
+        workspace
+            .scan_with_captured_evidence(
+                "shop",
+                &options(),
+                None,
+                culprit_workspace::CapturedEvidenceInput::DatabasePerformanceCounters(analysis),
+                operation,
+            )
+            .await
     })
     .await
     .unwrap();
@@ -378,7 +398,15 @@ async fn saved_common_inputs_replay_independently_of_selected_database_counters_
     let (_home, workspace, state) = workspace(batch, SourceShutdown::Quiescent);
     let analysis = analyze(&captured).await;
     let report = crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
-        workspace.scan_with_captured_database_performance_counters("shop", &options(), None, analysis, operation).await
+        workspace
+            .scan_with_captured_evidence(
+                "shop",
+                &options(),
+                None,
+                culprit_workspace::CapturedEvidenceInput::DatabasePerformanceCounters(analysis),
+                operation,
+            )
+            .await
     })
     .await
     .unwrap();

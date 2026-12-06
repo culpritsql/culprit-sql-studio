@@ -16,6 +16,13 @@ pub struct ServerVersionRow {
     pub version: String,
 }
 
+#[derive(Deserialize)]
+pub struct PlanAvailabilityRow {
+    #[serde(flatten)]
+    pub owner: Identity,
+    pub present: u64,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS, culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = culprit_clickhouse_portable::ID)]
 pub struct TableRow {

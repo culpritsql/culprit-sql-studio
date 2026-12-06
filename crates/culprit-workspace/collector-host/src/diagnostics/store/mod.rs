@@ -1,0 +1,113 @@
+//! Offline diagnostic work uses sealed outbox evidence and the same transactional commit owner as native captures.
+mod focus_pins;
+mod input;
+pub(crate) mod journal;
+mod original_history;
+mod page_selection;
+pub(crate) mod retirement;
+mod runtime;
+mod source_read;
+#[cfg(test)]
+mod tests;
+mod writer;
+
+pub(crate) use crate::outbox::diagnostic_types::{
+    DiagnosticCheckpointPage, DiagnosticInput, DiagnosticInputRow, DiagnosticInputState, DiagnosticUpdate,
+    RestoredInput, controller_target,
+};
+use crate::outbox::{
+    CAPTURE_ACCOUNTING, CaptureStore, Files, RevisionAuthority, artifacts::ValidatedCapture, problem,
+    repository as capture_journal, storage,
+};
+pub(crate) use culprit_core::telemetry::diagnostic_custody::{
+    eligible_manifest, evidence_cache_source, source_read_result_focus, source_read_retains_rows,
+};
+use culprit_core::telemetry::diagnostic_custody::{eligible_source, investigation_intent, shared_owner_source};
+use culprit_core::telemetry::*;
+use culprit_model::Result;
+use culprit_model::locate_error;
+use rusqlite::{OptionalExtension, Transaction, params};
+use std::collections::{BTreeMap, BTreeSet};
+
+const MAX_CHECKPOINT_BYTES: usize = 4 * 1024 * 1024;
+const MAX_RESTORED_INPUT_BYTES: usize = 4 * 1024 * 1024;
+const MAX_INVESTIGATION_BYTES: usize = crate::collection_files::MAX_MANIFEST_BYTES;
+
+fn encode(value: &impl serde::Serialize) -> Result<String> {
+    capture_journal::encode(value)
+}
+fn decode<T: serde::de::DeserializeOwned>(text: &str) -> Result<T> {
+    serde_json::from_str(text).map_err(|_| locate_error!(integrity()))
+}
+fn encode_investigation(investigation: Option<&DiagnosticInvestigationLineage>) -> Result<Option<String>> {
+    investigation
+        .map(|investigation| {
+            let encoded = encode(investigation)?;
+            if encoded.len() > MAX_INVESTIGATION_BYTES {
+                return Err(locate_error!(integrity()));
+            }
+            Ok(encoded)
+        })
+        .transpose()
+}
+fn decode_investigation(encoded: Option<&str>) -> Result<Option<DiagnosticInvestigationLineage>> {
+    encoded
+        .map(|encoded| {
+            if encoded.len() > MAX_INVESTIGATION_BYTES {
+                return Err(locate_error!(integrity()));
+            }
+            decode(encoded)
+        })
+        .transpose()
+}
+fn restored_checksum(
+    parent: &DiagnosticCaptureRef,
+    source: &CollectionDescription,
+    investigation: Option<&DiagnosticInvestigationLineage>,
+    rows: &str,
+) -> Result<String> {
+    Ok(digest(encode(&(parent, source, investigation, rows))?.as_bytes()))
+}
+fn integrity() -> culprit_model::Error {
+    problem(OutboxProblem::Integrity)
+}
+fn controller_key(parent: &DiagnosticCaptureRef, target: &CollectionTarget, version: u32) -> Result<String> {
+    DiagnosticCheckpoint {
+        controller_version: version,
+        target: target.clone(),
+        input: parent.clone(),
+        episodes: vec![],
+    }
+    .key()
+}
+fn positioned_references(
+    parent: &DiagnosticCaptureRef,
+    source: &CollectionDescription,
+    rows: Vec<(u32, ExportedRecord)>,
+    investigation: Option<&DiagnosticInvestigationLineage>,
+) -> Result<Vec<DiagnosticInputRow>> {
+    if !parent.is_valid() || source.captured_range()?.scope_id != parent.source_scope_id {
+        return Err(locate_error!(integrity()));
+    }
+    let focus = if investigation.is_some() { source_read_result_focus(source, investigation)? } else { None };
+    let selected = focus.is_some_and(SourceReadFocus::selects_result_rows);
+    let mut positions = BTreeMap::<String, u32>::new();
+    rows.into_iter()
+        .map(|(ordinal, row)| {
+            if row.capture != parent.capture || focus.is_some_and(|focus| !focus.retains_result_record(&row.record)) {
+                return Err(locate_error!(integrity()));
+            }
+            let previous = positions.get(&row.batch_id).copied();
+            if selected {
+                if previous.is_some_and(|previous| ordinal <= previous) {
+                    return Err(locate_error!(integrity()));
+                }
+            } else if ordinal != previous.map_or(0, |previous| previous + 1) {
+                return Err(locate_error!(integrity()));
+            }
+            positions.insert(row.batch_id.clone(), ordinal);
+            let reference = DiagnosticEvidenceRef::from_export(source, &parent.manifest_sha256, &row, ordinal)?;
+            Ok(DiagnosticInputRow { reference, row })
+        })
+        .collect()
+}

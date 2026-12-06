@@ -247,3 +247,6 @@ fn valid_native_count(value: &str) -> bool {
 fn invalid() -> Error {
     CollectionStop::InvalidPage.error()
 }
+
+#[cfg(test)]
+mod tests;

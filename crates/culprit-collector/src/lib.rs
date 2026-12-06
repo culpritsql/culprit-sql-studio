@@ -4,6 +4,7 @@ mod admission;
 pub mod blocking_state;
 pub mod capture;
 pub mod capture_binding;
+pub mod capture_read;
 #[doc(hidden)]
 pub mod collection_files;
 #[doc(hidden)]
@@ -19,6 +20,7 @@ pub mod record_file;
 pub mod delivery;
 pub mod diagnostics;
 pub mod health;
+pub mod onboarding;
 pub mod service;
 pub mod synthesis_health;
 

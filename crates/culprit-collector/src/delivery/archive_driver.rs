@@ -30,9 +30,7 @@ impl<'a, D: RangeDomain + PartialEq> ArchiveDriver<'a, D> {
     pub async fn step(&mut self, id: &str, fence: &Fence, now: i64) -> Result<DeliveryEntry> {
         self.journal.bind_store(self.store.id()).await?;
         let mut entry = self.journal.load::<D>(id).await?;
-        if entry.state.phase != DeliveryPhase::Captured
-            || entry.state.retry_at_ms > now && (!entry.state.reconcile || entry.state.problem.is_some())
-        {
+        if entry.state.phase != DeliveryPhase::Captured || entry.state.retry_at_ms > now {
             return Ok(entry.status());
         }
         let started = tokio::time::Instant::now();
@@ -92,7 +90,6 @@ pub(super) async fn advance<D: RangeDomain + PartialEq>(
     entry.state.phase = DeliveryPhase::Committed;
     entry.state.retry_at_ms = now;
     entry.state.problem = None;
-    entry.state.reconcile = false;
     entry.state.verification = None;
     journal.save(entry).await
 }

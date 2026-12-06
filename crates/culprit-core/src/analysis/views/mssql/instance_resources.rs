@@ -1,17 +1,12 @@
 //! Bind retained native shared-instance resource facts to the owner's pure interpretation.
 use crate::telemetry::MssqlDataset;
-use crate::{SnapshotDraft as Snapshot, SourceState, telemetry::*};
-use culprit_model::{Result, locate_error, t};
+use crate::{SnapshotDraft as Snapshot, telemetry::*};
+use culprit_model::{Result, locate_error};
 use culprit_mssql::resources::instance::report::{
     self as owner, InstanceResourceReport, ProcessCpuIntervalReport, ProcessCpuReport,
 };
 // bridge(core-cut): removed by the Core re-export sweep
-pub use owner::{
-    explain,
-    numa_nodes::unavailable as unavailable_numa_nodes,
-    process_cpu::interval::{CpuIntervalUnavailableReason, unavailable as unavailable_cpu_interval},
-    unavailable_cpu_original, with_cpu_originals,
-};
+pub use owner::explain;
 
 mod numa_nodes;
 mod process_cpu;
@@ -46,12 +41,7 @@ pub fn explain_source(
         if observations.iter().any(|row| !pool_accepts_operational(authority, snapshot, row)) {
             return Err(locate_error!(CollectionStop::InvalidPage.error()));
         }
-        let mut report = owner::unavailable();
-        report.context = Some(ObservationReadContext::Native { context: Box::new(source.snapshot_read_context()?) });
-        report.source_state = snapshot.coverage_state()?;
-        report.read_complete = Some(read_complete);
-        report.limitations.push(t!("view.pool_operational.limit.scope"));
-        report
+        owner::pool_operational(source.snapshot_read_context()?, snapshot.coverage_state()?, read_complete)
     } else {
         explain(&instance_resource_read(source, observations, read_complete)?)?
     };
@@ -91,14 +81,7 @@ pub fn explain_snapshot(snapshot: &Snapshot) -> Result<Option<InstanceResourceRe
     if source.is_none() && cpu.is_none() && schedulers.is_none() {
         return Ok(None);
     }
-    let mut report = owner::unavailable();
-    report.process_cpu = cpu.map(Box::new);
-    report.schedulers = schedulers.map(Box::new);
-    report.source_state = match source.map(|source| source.state).unwrap_or(SourceState::Unavailable) {
-        SourceState::Collected | SourceState::Empty | SourceState::Partial => SourceState::Partial,
-        state => state,
-    };
-    Ok(Some(report))
+    Ok(Some(owner::unavailable_snapshot(source.map(|source| source.state), cpu, schedulers)))
 }
 
 pub fn explain_captured(read: &CapturedOperationalRead) -> Result<InstanceResourceReport> {
@@ -121,7 +104,7 @@ pub fn explain_numa_recorded(recorded: &RecordedOperationalRead) -> Result<Insta
             }
             explain_captured(read)
         }
-        RecordedOperationalRead::Unavailable { reason } => Ok(unavailable_numa_nodes(reason)),
+        RecordedOperationalRead::Unavailable { reason } => Ok(owner::numa_nodes::unavailable(reason)),
     }
 }
 
@@ -136,7 +119,7 @@ pub fn explain_cpu_recorded(original: &RecordedOperationalRead) -> Result<Proces
             report.capture = Some(read.origin.capture.clone());
             Ok(report)
         }
-        RecordedOperationalRead::Unavailable { reason } => Ok(unavailable_cpu_original(reason)),
+        RecordedOperationalRead::Unavailable { reason } => Ok(owner::unavailable_cpu_original(reason)),
     }
 }
 

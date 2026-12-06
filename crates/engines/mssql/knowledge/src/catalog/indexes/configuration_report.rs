@@ -1,5 +1,7 @@
 //! Native persisted configuration is informational and keeps every partition as its own observed row.
-use culprit_model::{Error, Result, SourceOutcome, SourceState, format, i18n, key, locate_error, t};
+use culprit_model::{
+    Error, ErrorCode, Result, SourceOutcome, SourceState, format, i18n, key, locate_error, message, t,
+};
 use culprit_mssql_portable::plan::MssqlObjectIdentity;
 use culprit_protocol::CollectionStop;
 use serde::{Deserialize, Serialize};
@@ -279,6 +281,66 @@ fn field(key: &str, availability: MssqlCatalogAvailability, value: Option<String
     IndexConfigurationField { key: key.into(), label: i18n::t(key, &[]), text, availability }
 }
 
+pub fn apply_missing_configurations(source: &SourceOutcome, configurations: usize, missing: usize) -> SourceOutcome {
+    let mut source = source.clone();
+    if missing > 0 {
+        source.state = if configurations == 0 { SourceState::Unavailable } else { SourceState::Partial };
+        source.reason = Some(t!("view.index_configuration.not_retained").into());
+    }
+    source
+}
+
+pub fn partial_message() -> i18n::Message {
+    message!("view.index_configuration.partial")
+}
+
+pub fn source_error_message(code: ErrorCode) -> i18n::Message {
+    message!(
+        "view.index_configuration.source_error",
+        reason = match code {
+            ErrorCode::PermissionDenied => "permission",
+            ErrorCode::Unsupported => "unsupported",
+            _ => "read",
+        }
+    )
+}
+
 pub fn invalid() -> Error {
     CollectionStop::InvalidPage.error()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use culprit_model::SourceId;
+
+    #[test]
+    fn missing_configurations_downgrade_state_and_map_source_errors() {
+        let base = SourceOutcome {
+            source: SourceId::parse(crate::read_sources::catalog::INDEXES.id).unwrap(),
+            state: SourceState::Collected,
+            reason: None,
+        };
+        assert_eq!(apply_missing_configurations(&base, 2, 0).state, SourceState::Collected);
+        let partial = apply_missing_configurations(&base, 2, 1);
+        assert_eq!(partial.state, SourceState::Partial);
+        assert_eq!(partial.reason_text(), Some(t!("view.index_configuration.not_retained").as_str()));
+        let unavailable = apply_missing_configurations(&base, 0, 1);
+        assert_eq!(unavailable.state, SourceState::Unavailable);
+        assert_eq!(unavailable.reason_text(), Some(t!("view.index_configuration.not_retained").as_str()));
+
+        assert_eq!(partial_message(), message!("view.index_configuration.partial"));
+        assert_eq!(
+            source_error_message(ErrorCode::PermissionDenied),
+            message!("view.index_configuration.source_error", reason = "permission")
+        );
+        assert_eq!(
+            source_error_message(ErrorCode::Unsupported),
+            message!("view.index_configuration.source_error", reason = "unsupported")
+        );
+        assert_eq!(
+            source_error_message(ErrorCode::QueryFailed),
+            message!("view.index_configuration.source_error", reason = "read")
+        );
+    }
 }

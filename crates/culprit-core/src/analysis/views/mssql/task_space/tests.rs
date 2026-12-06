@@ -1,7 +1,6 @@
-use super::{
-    SourceOutcome, SourceState, TaskAllocationActivity, TaskSpaceExplanation, TaskSpaceObservation, explain, t,
-};
-use crate::telemetry::*;
+use super::{SourceOutcome, TaskSpaceObservation, explain};
+use crate::{SourceState, TaskAllocationActivity, TaskSpaceExplanation, telemetry::*};
+use culprit_model::t;
 mod request_context;
 
 fn observation() -> TaskSpaceObservation {

@@ -35,7 +35,8 @@ impl HealthServer {
                 accepted=listener.accept(),if tasks.len()<MAX_CONNECTIONS=>{
                     let (socket,_)=match accepted {Ok(pair)=>pair,Err(_)=>break Err(locate_error!(failed()))};
                     let health=health.clone();
-                    tasks.spawn(async move{let _=reply(socket,health).await;});
+                    let language = culprit_model::i18n::LanguageContext::current();
+                    tasks.spawn(async move{let _=language.run_async(reply(socket,health)).await;});
                 },
             }
         };

@@ -97,14 +97,16 @@ fn workspace(path: &std::path::Path, roster: Roster, provider: PlanSource, input
         Workspace::create_in(&dir, Arc::new(roster), Arc::new(culprit_workspace::secrets::Memory::default()))
             .unwrap()
             .with_provider(
-                engine,
+                engine.clone(),
                 ProviderRegistration::new(
+                    engine,
                     Arc::new(move |_, _| Ok(Box::new(provider.clone()))),
                     ProviderConstructionPolicy::DeferredNativeWork,
                     Vec::new(),
                 )
                 .unwrap(),
-            );
+            )
+            .unwrap();
     workspace
         .add_connection(NewConnection {
             name: "sample".into(),

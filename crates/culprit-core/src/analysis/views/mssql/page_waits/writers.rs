@@ -5,7 +5,7 @@ use crate::{
     MaintenanceClassification, MaintenanceClassificationIssue, PageWaitWriterExplanation, PageWaitWriterReport,
     SourceOutcome, SourceState, maintenance::classify_maintenance_for_grammar, telemetry::*,
 };
-use culprit_model::{Result, locate_error, t};
+use culprit_model::{Result, locate_error};
 use culprit_mssql::request_work::page_waits::report::{
     insert_hotspot::EndOfLeafInsert,
     writers::{self as owner_words, WriterWords},
@@ -28,7 +28,8 @@ impl<'a> ObservedWriter<'a> {
         disqualified: &BTreeSet<NativeActivityIdentity>,
     ) -> Self {
         let request = current.request.as_ref().filter(|request| {
-            request.has_session_generation_authority() && !disqualified.contains(&request.key.session)
+            request.has_session_generation_authority_for_profile(engine.spec())
+                && !disqualified.contains(&request.key.session)
         });
         let request_state = if current.request.is_some() && request.is_none() {
             PageWaitRequestState::Unverified
@@ -48,13 +49,12 @@ impl<'a> ObservedWriter<'a> {
     }
 
     fn has_insert_target(&self) -> bool {
-        self.relation == PageWriterRelation::TargetObjectWrite
-            && self.request.is_some_and(|request| request.command.as_deref() == Some("INSERT"))
-            && !matches!(self.maintenance, MaintenanceClassification::Maintenance { .. })
-            && self.current.binding.as_ref().is_some_and(|proof| {
-                !proof.accesses.is_empty()
-                    && proof.accesses.iter().all(|access| access.operation == PageWriteOperation::Insert)
-            })
+        owner_words::has_insert_target(
+            self.relation,
+            self.request.and_then(|request| request.command.as_deref()),
+            matches!(self.maintenance, MaintenanceClassification::Maintenance { .. }),
+            self.current.binding.as_ref().map(|proof| proof.accesses.as_slice()),
+        )
     }
 }
 
@@ -80,14 +80,15 @@ pub fn explain_writers(
                 matches!(source.state, SourceState::Empty | SourceState::Unavailable | SourceState::NotApplicable)
             })
     {
-        return Err(locate_error!(crate::Error::invalid(t!("view.page_writers.invalid"))));
+        return Err(locate_error!(owner_words::invalid()));
     }
     let limitations = owner_words::limitations(observation.is_some(), source);
     crate::EngineAccess::admitted(owner).require_owner(context.target.engine())?;
-    let disqualified = ActivityEvidence::disqualified_session_generations(
+    let disqualified = ActivityEvidence::disqualified_session_generations_for_profile(
         observation
             .into_iter()
             .flat_map(|row| row.candidates.iter().filter_map(|candidate| candidate.request.as_ref())),
+        owner.spec(),
     )?;
     let hotspot = observation.and_then(|row| EndOfLeafInsert::from_observation(row, source));
     let entries = observation
@@ -100,19 +101,13 @@ pub fn explain_writers(
         .collect::<Vec<_>>();
     let writers = entries.iter().filter(|entry| entry.relation == PageWriterRelation::TargetObjectWrite).count();
     Ok(PageWaitWriterReport {
-        source_state: source.map(|source| source.state).map(|state| {
-            if observation.is_none() && matches!(state, SourceState::Collected | SourceState::Empty) {
-                SourceState::Partial
-            } else {
-                state
-            }
-        }),
+        source_state: owner_words::source_state(observation.is_some(), source),
         source_reason: source.and_then(|source| source.reason_text().map(str::to_owned)),
         original_page: focus.page.clone(),
         original_target: focus.target.clone(),
         focus_key: focus.key()?,
         target_state: observation.map(|row| row.target_state),
-        title: t!("view.page_writers.title"),
+        title: owner_words::title(),
         summary: owner_words::summary(observation.map(|row| row.target_state), writers, entries.len()),
         limitations,
         entries,

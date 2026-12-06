@@ -1,12 +1,12 @@
-use super::{
-    ExecutionGrantObservation, ExecutionGrantState, GrantStatementRelationship, MemoryParticipantsReport,
-    NativeIdentity, NativeReadContext, RequestGrantAssociation, RequestMemoryEvidence, Result, SourceOutcome, t,
-};
+use super::{MemoryParticipantsReport, RequestMemoryEvidence, Result, SourceOutcome};
 use crate::{SourceState, telemetry::*};
-use culprit_model::MeasurementScope;
+use culprit_model::{MeasurementScope, t};
 use serde_json::json;
 mod admission;
+mod maintenance;
 mod output_wait;
+mod reservation_demand;
+mod workload_group_tempdb;
 
 pub(crate) fn observation(id: &str, state: ExecutionGrantState) -> ExecutionGrantObservation {
     let row = serde_json::from_value(json!({
@@ -36,7 +36,7 @@ pub(crate) fn associated(row: &mut ExecutionGrantObservation) {
         owner.grammar(),
     );
     row.request = Some(serde_json::from_value(json!({
-        "key":{"session":{"id":row.identity.id,"generation":"login-1"},"request":{"id":"0","generation":"request-1"}},
+        "key":{"session":{"id":row.identity.id,"generation":"2020-01-01T07:00:00.1533333"},"request":{"id":"0","generation":"request-1"}},
         "blocking_status":"known","idle":false,"scope":"request-database", "state":"running", "database":"db",
         "open_transactions":0,"session_counters":{},"request_counters":{},
         "statement_identity":NativeIdentity::new(format!("statement-{}",row.identity.id)),

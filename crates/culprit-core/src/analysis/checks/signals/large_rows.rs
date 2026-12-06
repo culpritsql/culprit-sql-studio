@@ -68,6 +68,7 @@ pub(crate) fn restate_large_rows(snapshot: &Snapshot, finding: &Finding, listed:
     restate_large_rows_in(snapshot, finding, listed, crate::analysis::test_engine_access(snapshot).profile())
 }
 
+#[cfg(test)]
 pub(crate) fn restate_large_rows_in(
     snapshot: &Snapshot,
     finding: &Finding,

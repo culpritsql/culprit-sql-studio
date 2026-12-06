@@ -6,17 +6,20 @@ pub(super) use culprit_check_kit::recorded_waits::WaitSource;
 use culprit_check_kit::recorded_waits::{LockTotal, RecordedLocks};
 
 pub(super) fn wait_source(snapshot: &Snapshot) -> WaitSource {
-    WaitSource::from_workload(snapshot.workload.as_ref().and_then(|workload| workload.kind()))
+    WaitSource::from_interval_history(matches!(
+        snapshot.workload.as_ref().and_then(|workload| workload.kind()),
+        Some(crate::WorkloadKind::QueryStore)
+    ))
 }
 
 #[cfg(test)]
 pub(super) fn read_locks(snapshot: &Snapshot, query: &QueryStat) -> Option<RecordedLocks> {
-    RecordedLocks::from_query(query, snapshot.workload.as_ref().and_then(|workload| workload.kind()))
+    RecordedLocks::from_query(query, wait_source(snapshot))
 }
 
 pub(super) fn wait_source_label(source: WaitSource, server_name: &str) -> String {
     match source {
-        WaitSource::QueryStore => crate::t!("provider.mssql.source.query_store"),
+        WaitSource::IntervalHistory => crate::t!("provider.mssql.source.query_store"),
         WaitSource::Engine => server_name.into(),
     }
 }

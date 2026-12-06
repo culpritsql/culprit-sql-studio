@@ -104,14 +104,13 @@ pub fn connector(spec: &ConnectionSpec, owner: ResolvedEngine) -> Result<culprit
     culprit_pgwire_host::Connector::new_in(spec, owner, &POLICY)
 }
 
-pub(crate) const MIN_GENERIC_VERSION: u32 = 120_000;
-
 fn generic_plan(version: u32) -> Result<GenericPlan> {
-    if version < MIN_GENERIC_VERSION {
-        return Err(Error::new(ErrorCode::Unsupported, t!("provider.postgres.error.generic_old_version"))
-            .with_hint(t!("provider.pgwire.error.generic_old_version_hint")));
+    match culprit_postgres_knowledge::family::generic_explain_mode(version) {
+        Some(culprit_protocol::GenericExplain::Native) => Ok(GenericPlan::Native),
+        Some(culprit_protocol::GenericExplain::PreparedFallback) => Ok(GenericPlan::PreparedFallback),
+        None => Err(Error::new(ErrorCode::Unsupported, t!("provider.postgres.error.generic_old_version"))
+            .with_hint(t!("provider.pgwire.error.generic_old_version_hint"))),
     }
-    Ok(if version >= 160_000 { GenericPlan::Native } else { GenericPlan::PreparedFallback })
 }
 
 fn entra_host_refusal() -> Error {

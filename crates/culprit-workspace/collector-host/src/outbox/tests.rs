@@ -190,7 +190,7 @@ async fn sealed(lease: &mut CaptureLease<'_>) -> CollectionManifest {
     lease.source_closed(SourceShutdown::Quiescent).await.unwrap();
     files.finish(0).unwrap()
 }
-pub(super) async fn complete(outbox: &mut Outbox) -> CollectionManifest {
+pub(crate) async fn complete(outbox: &mut Outbox) -> CollectionManifest {
     let mut lease = outbox.reserve("fixture", &request()).await.unwrap();
     let manifest = sealed(&mut lease).await;
     lease.finish().await.unwrap();
@@ -245,7 +245,7 @@ async fn sealed_capture_and_native_rows_round_trip_through_protocol_without_chan
         }
     }
 }
-pub(super) fn box_at(temp: &tempfile::TempDir) -> (PathBuf, Outbox) {
+pub(crate) fn box_at(temp: &tempfile::TempDir) -> (PathBuf, Outbox) {
     let path = temp.path().join("outbox");
     let outbox = Outbox::create(crate::capture::test_capture_admission(), &path, OutboxLimits::default()).unwrap();
     (path, outbox)
@@ -255,7 +255,7 @@ async fn journal_fault(outbox: &Outbox, sql: &'static str) {
         .files
         .run(|| {
             move |files| {
-                files.journal.conn.execute_batch(sql).unwrap();
+                files.journal.test_conn().execute_batch(sql).unwrap();
                 Ok(())
             }
         })
@@ -274,8 +274,8 @@ async fn outbox_reservation_releases_sqlite_detail_only_to_the_local_presenter()
         .files
         .run(|| {
             |files| {
-                files.journal.conn.execute_batch("PRAGMA query_only=ON").unwrap();
-                let cause = files.journal.conn.execute("UPDATE metadata SET sequence=sequence", []).unwrap_err();
+                files.journal.test_conn().execute_batch("PRAGMA query_only=ON").unwrap();
+                let cause = files.journal.test_conn().execute("UPDATE metadata SET sequence=sequence", []).unwrap_err();
                 let rusqlite::Error::SqliteFailure(code, Some(message)) = cause else { panic!("{cause:?}") };
                 assert_eq!(code.extended_code, rusqlite::ffi::SQLITE_READONLY);
                 Ok(message)
@@ -295,7 +295,7 @@ async fn outbox_reservation_releases_sqlite_detail_only_to_the_local_presenter()
         panic!("expected a permission failure with a storage code");
     };
     assert_eq!((code.namespace(), code.number()), ("sqlite", rusqlite::ffi::SQLITE_READONLY));
-    assert!(diagnostic.locator().unwrap().starts_with("culprit_collector_host::outbox::journal:"));
+    assert!(diagnostic.locator().unwrap().starts_with("culprit_collector_host::outbox::repository:"));
     let local = local_operation_error_detail(&error).unwrap();
     assert!(local.contains(&native_text));
     assert!(!local.contains("private-path-canary"));
@@ -567,7 +567,7 @@ async fn failed_commit_does_not_publish_batches_or_cursor_and_can_roll_forward()
             .files
             .run(|| |files| Ok(files
                 .journal
-                .conn
+                .test_conn()
                 .query_row("SELECT count(*) FROM batches", [], |row| row.get::<_, u32>(0))
                 .unwrap()))
             .await
@@ -876,9 +876,9 @@ async fn forged_quarantine_rows_are_validated_and_distinct_rule_counts_are_bound
     request.budget.page_bytes = 1024;
     outbox.files.run(|| move |files| {
         let capture = files.reserve("fixture", &request).unwrap().entry;
-        let conn = &files.journal.conn;
+        let conn = files.journal.test_conn();
         let original = &capture.identity.observation_id;
-        let state = journal::encode(&OutboxCaptureState::Quarantined)?;
+        let state = repository::encode(&OutboxCaptureState::Quarantined)?;
         conn.execute("UPDATE captures SET state=?1,quarantine_rule=?2 WHERE observation_id=?3",
             rusqlite::params![state,"collector::file:12",original]).unwrap();
         for index in 0..133 {
@@ -920,7 +920,7 @@ async fn the_previous_journal_format_is_refused_before_any_capture_read() {
     writer
         .execute(
             "INSERT INTO metadata VALUES (?1,?2,1,1,0,1,0)",
-            rusqlite::params![identity.id, journal::encode(&OutboxLimits::default()).unwrap()],
+            rusqlite::params![identity.id, repository::encode(&OutboxLimits::default()).unwrap()],
         )
         .unwrap();
     let original = request();
@@ -929,11 +929,11 @@ async fn the_previous_journal_format_is_refused_before_any_capture_read() {
           VALUES (?1,1,1,'saved-fixture',?2,'\"capturing\"','\"not-started\"',?3,?4)",
         rusqlite::params![
             "a".repeat(32),
-            journal::encode(&original).unwrap(),
-            journal::encode(&original).unwrap().len() as i64
+            repository::encode(&original).unwrap(),
+            repository::encode(&original).unwrap().len() as i64
                 + CAPTURE_ALLOWANCE as i64
                 + i64::from(original.budget.total_bytes),
-            journal::encode(&original.collection()).unwrap()
+            repository::encode(&original.collection()).unwrap()
         ],
     ).unwrap();
     drop(writer);
@@ -960,4 +960,44 @@ fn an_unsupported_capture_manifest_never_decodes_the_capture_body() {
             .expect("an incomplete header must never be treated as a manifest");
         assert_eq!(kind(&error), expected);
     }
+}
+
+#[test]
+fn store_lifecycle_enforces_epoch_and_recovery_transitions() {
+    let remote = RevisionAuthority::Recovery { store_id: "a".repeat(64) };
+    let mut state = StoreLifecycle::initial();
+    assert!(!state.is_recovered());
+    assert!(!state.has_epoch());
+    assert!(!state.native_epoch_enabled());
+    assert!(!state.native_reservation_started());
+    assert!(!state.allows_reservation(&remote, true));
+    assert!(!state.allows_reservation(&remote, false));
+    assert!(state.allows_reservation(&RevisionAuthority::Local, false));
+
+    state.finish_recovery();
+    assert!(state.is_recovered());
+    assert_eq!(state.plan_diagnostic_epoch(7).unwrap(), true);
+    state.enter_diagnostic_epoch(7);
+    assert_eq!(state.epoch(), Some(7));
+    assert!(state.allows_reservation(&remote, true));
+    assert!(!state.allows_reservation(&remote, false));
+    assert_eq!(state.plan_diagnostic_epoch(7).unwrap(), false);
+    assert!(state.plan_diagnostic_epoch(8).is_err());
+
+    assert!(state.plan_remote_epoch(8).is_err());
+    assert_eq!(state.plan_remote_epoch(7).unwrap(), false);
+    state.enter_remote_epoch(7);
+    assert!(state.native_epoch_enabled());
+    assert!(!state.native_reservation_started());
+    assert!(state.allows_reservation(&remote, false));
+    assert!(state.plan_remote_epoch(7).is_err());
+
+    state.record_reservation(7, true);
+    assert!(!state.native_reservation_started());
+    state.record_reservation(7, false);
+    assert!(state.native_reservation_started());
+    state.begin_recovery();
+    assert!(!state.is_recovered());
+    assert_eq!(state.epoch(), Some(7));
+    assert!(state.native_reservation_started());
 }

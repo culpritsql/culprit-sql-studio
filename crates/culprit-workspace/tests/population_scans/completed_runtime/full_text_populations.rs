@@ -121,7 +121,13 @@ async fn sharing_and_wrong_connection_keep_explicit_original_withdrawal_without_
     let original = analyze_original(&captured).await;
     assert!(
         crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| workspace
-            .scan_with_captured_full_text_populations("other-connection", &options(), None, original, operation)
+            .scan_with_captured_evidence(
+                "other-connection",
+                &options(),
+                None,
+                culprit_workspace::CapturedEvidenceInput::FullTextPopulations(original),
+                operation
+            )
             .await)
         .await
         .is_err()
@@ -129,7 +135,15 @@ async fn sharing_and_wrong_connection_keep_explicit_original_withdrawal_without_
     assert_eq!(state.factories.load(Ordering::SeqCst), 0);
     let original = analyze_original(&captured).await;
     let report = crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
-        workspace.scan_with_captured_full_text_populations("shop", &options(), None, original, operation).await
+        workspace
+            .scan_with_captured_evidence(
+                "shop",
+                &options(),
+                None,
+                culprit_workspace::CapturedEvidenceInput::FullTextPopulations(original),
+                operation,
+            )
+            .await
     })
     .await
     .unwrap();

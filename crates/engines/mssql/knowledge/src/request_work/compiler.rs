@@ -12,6 +12,8 @@ use culprit_model::{
 };
 use culprit_protocol::{CollectionStop, NativeReadContext, SourcePartition, request_work::NativeRequestOrigin};
 
+pub mod report;
+
 pub struct CompilerLookup {
     pub origin: NativeRequestOrigin,
     pub epoch: String,

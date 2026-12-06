@@ -23,7 +23,6 @@ use tokio::sync::Notify;
 const WORK_PAGE: u32 = 32;
 const HISTORY_WORK_PAGE: u32 = WORK_PAGE / 2;
 const RECENT_WORK_PAGE: u32 = WORK_PAGE - HISTORY_WORK_PAGE;
-const UPDATE_POLL_MILLIS: i64 = 60_000;
 const TURN_DELAY: Duration = Duration::from_millis(250);
 type ReportDelivery<'a> = dyn Fn(Option<&DeliveryEntry>, Result<DeliveryEntry>) -> Result<()> + Sync + 'a;
 
@@ -50,7 +49,6 @@ struct AnalyticalWorker<'a, D: RangeDomain + PartialEq> {
     fence: Fence,
     policy: DeliveryPolicy,
     after: u64,
-    next_poll: i64,
     committed: Arc<Notify>,
     capabilities: CommittedRangeCache<D>,
     hydration: Hydration<D>,
@@ -89,7 +87,6 @@ impl<'a, D: RangeDomain + PartialEq> DeliveryWorker<'a, D> {
                 fence,
                 policy,
                 after: 0,
-                next_poll: 0,
                 committed,
                 capabilities: CommittedRangeCache::default(),
                 hydration: Hydration::default(),
@@ -168,12 +165,6 @@ impl<D: RangeDomain + PartialEq> AnalyticalWorker<'_, D> {
         let hydration = self.hydration.step(self.journal, self.store, self.policy, now, notified).await;
         if hydration.as_ref().err().is_some_and(fatal) {
             return hydration;
-        }
-        if now >= self.next_poll {
-            self.next_poll = now.saturating_add(UPDATE_POLL_MILLIS);
-            DeliveryDriver::new(self.journal, self.store, self.sink, &mut self.capabilities, self.policy)?
-                .poll_updates()
-                .await?;
         }
         // Reserve progress for old work while admitting current observations ahead of a cold backlog.
         let (historical, next) = self.journal.pending(self.after, HISTORY_WORK_PAGE).await?;

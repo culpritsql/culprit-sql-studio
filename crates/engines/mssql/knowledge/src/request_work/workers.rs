@@ -14,6 +14,7 @@ use std::collections::BTreeSet;
 use ts_rs::TS;
 
 mod evidence;
+pub mod report;
 pub use evidence::{WorkerBlockingContribution, WorkerContribution, WorkerContributionKind, WorkerStarvationEvidence};
 
 pub enum WorkerReadScope {

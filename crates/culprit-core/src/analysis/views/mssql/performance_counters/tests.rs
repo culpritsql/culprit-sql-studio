@@ -7,10 +7,10 @@ use super::{
     PERFORMANCE_COUNTER_ROWS_PROPERTY, PerformanceCounterEvidence, PerformanceCounterReport, Result,
     SharedResourceIdentity, SharedResourceKind, Snapshot, SnapshotDataset, SourceContinuity, SourceObservation,
     SourceOutcome, SourcePartition, StateSnapshotDescription, StateSourceCoverage, digest, explain_in,
-    explain_snapshot_in, t,
+    explain_snapshot_in,
 };
 use crate::telemetry::MssqlDataset;
-use crate::{PerformanceCounterAvailability, ResetMarker, SourceState};
+use crate::{PerformanceCounterAvailability, ResetMarker, SourceState, t};
 use culprit_model::MeasurementScope;
 use std::collections::BTreeMap;
 

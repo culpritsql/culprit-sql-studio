@@ -111,12 +111,14 @@ async fn each_scan_compares_escalations_with_the_scan_before() {
         .with_provider(
             engine_ids::MSSQL,
             culprit_workspace::ProviderRegistration::new(
+                engine_ids::MSSQL,
                 Arc::new(move |_, _context| Ok(Box::new(Replay(replay.clone())) as Box<dyn Provider>)),
                 culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
                 Vec::new(),
             )
             .unwrap(),
-        );
+        )
+        .unwrap();
     ws.add_connection(NewConnection {
         name: "shop".into(),
         input: "mssql://reader@replay.invalid:1433/culprit_demo".into(),

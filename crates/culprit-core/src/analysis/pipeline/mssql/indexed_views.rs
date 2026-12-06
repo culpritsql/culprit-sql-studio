@@ -13,14 +13,16 @@ pub(crate) fn explain(snapshot: &mut Snapshot) -> Vec<crate::IndexedViewsReport>
                 crate::message!("view.indexed_views.invalid"),
                 Err::<(), _>(error),
             );
-            reports.push(crate::analysis::indexed_views::unavailable(&crate::message!("view.indexed_views.invalid")));
+            reports.push(culprit_mssql::catalog::indexes::indexed_views_report::unavailable(&crate::message!(
+                "view.indexed_views.invalid"
+            )));
         }
         Err(_) => {}
     }
     if let Some(originals) = super::recorded_operational::explain(
         &crate::facts::mssql::indexed_view_originals(snapshot),
         crate::analysis::indexed_views::explain_recorded,
-        crate::analysis::indexed_views::unavailable,
+        culprit_mssql::catalog::indexes::indexed_views_report::unavailable,
         crate::message!("view.indexed_views.invalid"),
         |shown, total| crate::message!("view.indexed_views.presentation_limited", shown = shown, total = total),
     ) {

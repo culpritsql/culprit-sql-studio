@@ -16,7 +16,14 @@ pub(in crate::analysis::views) fn current(session: &str, sql: &str) -> ActivityO
         blocking_status: ActivityBlockingStatus::Known,
         waiting_on_lock: Some(false),
         key: ActivityKey {
-            session: NativeActivityIdentity { id: session.into(), generation: format!("login-{session}") },
+            session: NativeActivityIdentity {
+                id: session.into(),
+                generation: format!(
+                    "2020-01-01T07:{:02}:{:02}.1533333",
+                    session.parse::<u32>().unwrap_or(0) / 60 % 60,
+                    session.parse::<u32>().unwrap_or(0) % 60
+                ),
+            },
             request: Some(NativeActivityIdentity { id: "0".into(), generation: format!("request-{session}") }),
             transaction: None,
         },
@@ -295,8 +302,10 @@ fn missing_reused_or_non_lock_owner_references_never_link_maintenance_by_numeric
                     vec![ActivityWaitOwner::Session { id: "57".into(), generation: None }]
             }
             "changed-generation" => {
-                waiter.wait.as_mut().unwrap().owners =
-                    vec![ActivityWaitOwner::Session { id: "57".into(), generation: Some("other-login".into()) }]
+                waiter.wait.as_mut().unwrap().owners = vec![ActivityWaitOwner::Session {
+                    id: "57".into(),
+                    generation: Some("2020-01-01T07:09:57.1533333".into()),
+                }]
             }
             "not-lock" => waiter.waiting_on_lock = Some(false),
             "unknown-blocking" => waiter.blocking_status = ActivityBlockingStatus::Unknown,

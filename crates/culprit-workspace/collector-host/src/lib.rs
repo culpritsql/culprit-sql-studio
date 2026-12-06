@@ -6,8 +6,10 @@ pub mod delivery;
 pub mod diagnostics;
 pub mod fleet;
 pub mod outbox;
+pub mod qualifications;
 mod record_verification;
 pub mod service;
+mod store_wiring;
 pub mod synthesis;
 pub mod verified_original;
 pub use culprit_admission::durable_fs;
@@ -15,7 +17,8 @@ use culprit_collector::{blocking_state, failure, quarantine, record_file};
 
 mod journal_open {
     pub use culprit_collector::journal_open::{
-        CAPTURE_JOURNAL_FILENAME, RECOVERY_JOURNAL_FILENAME, SCHEDULE_JOURNAL_FILENAME, inspection_lock, read_only,
+        CAPTURE_JOURNAL_FILENAME, RECOVERY_JOURNAL_FILENAME, SCHEDULE_JOURNAL_FILENAME, WalJournalConfig,
+        check_connection, configure_wal, inspection_lock, open_writer, read_only,
     };
 
     #[cfg(test)]

@@ -84,11 +84,12 @@ pub fn lookup_output_columns(
     grammar: &GrammarProfile,
     catalog: &[&str],
     output_columns: &[String],
+    synthetic_column_prefixes: &[&str],
 ) -> (Vec<String>, bool) {
     let mut unknown = false;
     let include = output_columns
         .iter()
-        .filter(|s| !s.is_empty() && !s.starts_with("Expr"))
+        .filter(|s| !s.is_empty() && !synthetic_column_prefixes.iter().any(|prefix| s.starts_with(prefix)))
         .map(|column| match lookup_column_name(grammar, catalog, column) {
             Some(name) => name.to_owned(),
             None => {

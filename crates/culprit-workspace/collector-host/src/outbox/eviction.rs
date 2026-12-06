@@ -1,7 +1,7 @@
 //! Archive eviction and operator discard have independent durable intents. Neither clears source debt.
 use super::*;
-use crate::delivery::evidence::PreparedRange;
-use crate::failure::{io_failure, io_failure_at, journal_failure};
+use crate::failure::{io_failure, io_failure_at};
+use culprit_collector::delivery::evidence::PreparedRange;
 use culprit_core::evidence::CommittedRange;
 use culprit_model::locate_error;
 
@@ -13,7 +13,7 @@ impl Files {
         }
         self.journal.check_discard(id)?;
         // Check the whole directory before persisting an intent, even if none of its files has been sealed.
-        measure(&self.directory(id))?;
+        measure(&self.directory(id)?)?;
         self.resume_discard()?;
         self.journal.record_discard(id)?;
         self.resume_discard()
@@ -26,7 +26,7 @@ impl Files {
         self.journal.complete_discard(&id)
     }
 
-    pub(super) fn eviction_candidate(&self, id: &str) -> Result<Option<bool>> {
+    pub(crate) fn eviction_candidate(&self, id: &str) -> Result<Option<bool>> {
         match self.journal.capture(id) {
             Ok(_) => (),
             Err(error) if error.detail == Some(culprit_model::ErrorDetail::Outbox(OutboxProblem::MissingCapture)) => {
@@ -34,12 +34,12 @@ impl Files {
             }
             Err(error) => return Err(error),
         }
-        if investigations::journal::is_pinned(&self.journal.conn, id)? {
+        if self.journal.is_capture_pinned(id)? {
             return Ok(Some(false));
         }
         Ok(Some(true))
     }
-    pub(super) fn evict(&mut self, committed: &CommittedRange) -> Result<bool> {
+    pub(crate) fn evict(&mut self, committed: &CommittedRange) -> Result<bool> {
         self.evict_using_range(committed, None)
     }
     pub(super) fn evict_prepared(
@@ -89,25 +89,19 @@ impl Files {
                 manifest.advances.clone(),
             )?,
         };
-        if expected.directory() != self.directory(&capture.identity.observation_id)
+        if expected.directory() != self.directory(&capture.identity.observation_id)?
             || expected.manifest() != manifest
             || manifest.digest()? != committed.manifest_digest()
         {
             return Err(locate_error!(problem(OutboxProblem::Integrity)));
         }
-        let tx = self
-            .journal
-            .conn
-            .transaction()
-            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-        journal::Journal::begin_eviction(
-            &tx,
+        let extensions = self.extensions.as_ref();
+        self.store.journal.commit_begin_eviction(
             &capture.identity.observation_id,
             &manifest.range_id,
             committed.manifest_digest(),
+            |tx| extensions.on_capture_evicting(tx, &capture.identity.observation_id),
         )?;
-        investigations::retirement::archived(&tx, &capture.identity.observation_id)?;
-        tx.commit().map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         self.remove_capture(&capture.identity.observation_id)?;
         Ok(true)
     }
@@ -120,7 +114,7 @@ impl Files {
             let capture = self.journal.capture(&id)?;
             if !matches!(self.authority, RevisionAuthority::Recovery { .. })
                 || (capture.source_work != SourceWorkState::Quiescent
-                    && !connection_control::preidentity_expiry(&self.journal.conn, &capture)?)
+                    && !connection_control::preidentity_expiry(&self.journal, &capture)?)
             {
                 return Err(locate_error!(problem(OutboxProblem::Integrity)));
             }
@@ -129,7 +123,7 @@ impl Files {
         Ok(())
     }
     pub(super) fn remove_capture_files(&self, id: &str) -> Result<()> {
-        let directory = self.directory(id);
+        let directory = self.directory(id)?;
         if directory.try_exists().map_err(|io| io_failure_at(locate_error!(storage()), &io, &directory))? {
             // The same bounded inventory validation used for recovery rejects unexpected files and links.
             measure(&directory)?;
@@ -148,14 +142,11 @@ impl Files {
     }
     pub(super) fn remove_capture(&mut self, id: &str) -> Result<()> {
         self.remove_capture_files(id)?;
-        let tx = self
-            .journal
-            .conn
-            .transaction()
-            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-        super::automatic_synthesis::before_remove(&tx, id)?;
-        journal::Journal::remove_evicted(&tx, id)?;
-        investigations::retirement::compact(&tx)?;
-        tx.commit().map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))
+        let extensions = self.extensions.as_ref();
+        self.store.journal.commit_remove_capture(
+            id,
+            |tx| extensions.on_before_remove(tx, id),
+            |tx| extensions.on_after_remove(tx),
+        )
     }
 }

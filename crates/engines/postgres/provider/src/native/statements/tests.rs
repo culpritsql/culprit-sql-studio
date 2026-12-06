@@ -1,7 +1,9 @@
 use super::*;
-use culprit_model::MeasurementScope;
-
-use culprit_model::workload::StatementTemporaryWork;
+use crate::rows::Row;
+use culprit_model::{
+    ErrorCode, MeasurementScope, ResetMarker, runtime_measurement::RuntimeMetricKey, time::canonical_time,
+    workload::StatementTemporaryWork,
+};
 
 use crate::native_test_support::statement_rows::*;
 #[test]
@@ -76,7 +78,7 @@ fn native_zero_timers_stay_distinct_from_missing_or_unavailable_timing() {
 #[test]
 fn extension_columns_qualify_timers_independently_of_server_version() {
     let mut meta = metadata(170_000);
-    meta.statements.as_mut().unwrap().columns.remove(TEMP_WRITE_TIME.column);
+    meta.statements.as_mut().unwrap().columns.remove(TEMP_WRITE_TIME_COLUMN);
     let layout = Layout::detect(meta.statements.as_ref().unwrap(), meta.version).unwrap();
     let projection = temporary_projection(&layout);
     assert!(projection.contains("sum(temp_blk_read_time) AS temp_blk_read_time"));

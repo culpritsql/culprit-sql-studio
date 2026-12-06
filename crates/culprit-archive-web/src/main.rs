@@ -329,7 +329,10 @@ async fn write_response(stream: &mut TcpStream, method: &str, response: HttpResp
 fn configure_runtime(runtime: EvidenceRuntime) -> EvidenceRuntime {
     #[cfg(feature = "auth-aws")]
     let aws_runner: Option<Arc<dyn culprit_auth::CommandRunner>> =
-        Some(Arc::new(culprit_process::ProgramRunner::program(if cfg!(windows) { "aws.exe" } else { "aws" })));
+        Some(Arc::new(culprit_process::ProgramRunner::program(
+            if cfg!(windows) { "aws.exe" } else { "aws" },
+            &[culprit_process::BASE_ENV, culprit_process::AWS_CLI_ENV, &["PATH"]],
+        )));
     #[cfg(not(feature = "auth-aws"))]
     let aws_runner: Option<Arc<dyn culprit_auth::CommandRunner>> = None;
     runtime.with_credential_providers(culprit_store_registry::builtin_credential_registry(aws_runner))

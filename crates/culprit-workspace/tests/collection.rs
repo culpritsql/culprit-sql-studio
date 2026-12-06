@@ -623,6 +623,7 @@ impl TestDirectory {
         .with_provider(
             engine_ids::POSTGRES,
             culprit_workspace::ProviderRegistration::new(
+                engine_ids::POSTGRES,
                 Arc::new(move |_, _context| {
                     state.factories.fetch_add(1, Ordering::SeqCst);
                     Ok(Box::new(TestProvider(state.clone())))
@@ -631,7 +632,8 @@ impl TestDirectory {
                 Vec::new(),
             )
             .unwrap(),
-        );
+        )
+        .unwrap();
         ws.add_connection(NewConnection {
             name: "pilot".into(),
             input: "postgres://reader@fixture.invalid/sample".into(),
@@ -1015,6 +1017,7 @@ async fn standalone_unconfirmed_work_blocks_native_reads_after_workspace_restart
     .with_provider(
         engine_ids::POSTGRES,
         culprit_workspace::ProviderRegistration::new(
+            engine_ids::POSTGRES,
             Arc::new(move |_, _context| {
                 provider_state.factories.fetch_add(1, Ordering::SeqCst);
                 Ok(Box::new(TestProvider(provider_state.clone())))
@@ -1023,7 +1026,8 @@ async fn standalone_unconfirmed_work_blocks_native_reads_after_workspace_restart
             Vec::new(),
         )
         .unwrap(),
-    );
+    )
+    .unwrap();
     let attempt = restarted
         .collect_once("pilot", request(), &dir.0.path().join("after-restart"), &CollectionCancellation::default())
         .await;
@@ -1219,6 +1223,7 @@ async fn unconfirmed_native_work_remains_blocked_after_outbox_and_workspace_rest
     .with_provider(
         engine_ids::POSTGRES,
         culprit_workspace::ProviderRegistration::new(
+            engine_ids::POSTGRES,
             Arc::new(move |_, _context| {
                 provider_state.factories.fetch_add(1, Ordering::SeqCst);
                 Ok(Box::new(TestProvider(provider_state.clone())))
@@ -1227,7 +1232,8 @@ async fn unconfirmed_native_work_remains_blocked_after_outbox_and_workspace_rest
             Vec::new(),
         )
         .unwrap(),
-    );
+    )
+    .unwrap();
     let error = restarted
         .collect_into_outbox("pilot", request(), &mut outbox, &CollectionCancellation::default())
         .await
@@ -1390,7 +1396,7 @@ fn activity_row() -> culprit_core::telemetry::ActivityObservation {
         session_context: None,
         blocking_status: culprit_core::telemetry::ActivityBlockingStatus::Known,
         key: ActivityKey {
-            session: NativeActivityIdentity { id: "42".into(), generation: "login-1".into() },
+            session: NativeActivityIdentity { id: "42".into(), generation: "2020-01-01T11:50:00.000001Z".into() },
             request: Some(NativeActivityIdentity { id: "0".into(), generation: "request-1".into() }),
             transaction: None,
         },
@@ -2217,6 +2223,7 @@ async fn fleet_owner_receipt_after_restart_never_calls_an_older_durable_native_d
     .with_provider(
         engine_ids::POSTGRES,
         culprit_workspace::ProviderRegistration::new(
+            engine_ids::POSTGRES,
             Arc::new(move |_, _context| {
                 provider.factories.fetch_add(1, Ordering::SeqCst);
                 Ok(Box::new(TestProvider(provider.clone())))
@@ -2225,7 +2232,8 @@ async fn fleet_owner_receipt_after_restart_never_calls_an_older_durable_native_d
             Vec::new(),
         )
         .unwrap(),
-    );
+    )
+    .unwrap();
     let mut outbox = Outbox::open(restarted.shared_roster(), &outbox_path).unwrap();
     let collection = request();
     let admitted = FleetSourceAdmission {

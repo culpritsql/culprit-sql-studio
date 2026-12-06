@@ -74,23 +74,8 @@ impl SourceOverheadEvidence {
     }
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, TS)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub struct SourceNativeIntervalExplanation {
-    pub summary: String,
-    pub measurements: Vec<String>,
-    pub limitations: Vec<String>,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize, TS)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub struct SourceConnectionExplanation {
-    pub summary: String,
-    pub observations: Vec<String>,
-    pub limitations: Vec<String>,
-}
+// bridge(core-cut): removed by the Core re-export sweep
+pub use culprit_model::reports::source_overhead::{SourceConnectionExplanation, SourceNativeIntervalExplanation};
 
 #[derive(Clone, Debug, Serialize, Deserialize, TS)]
 #[ts(export)]

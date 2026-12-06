@@ -358,6 +358,7 @@ async fn sqlite_scan_and_replay_preserve_the_saved_report() {
     assert_eq!(projections(&report), projections(&sqlite_report));
     assert_eq!(witness.calls.load(std::sync::atomic::Ordering::Relaxed), 1);
     let never_open = culprit_workspace::ProviderRegistration::new(
+        engine_ids::SQLITE,
         std::sync::Arc::new(|_, _| panic!("the saved-report reader must never open a driver")),
         culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
         vec![],
@@ -365,17 +366,24 @@ async fn sqlite_scan_and_replay_preserve_the_saved_report() {
     .unwrap();
     let scoped_replay = Workspace::open_in(&ws_dir, allowed)
         .with_provider(engine_ids::SQLITE, never_open.clone())
+        .unwrap()
         .with_check(witness.clone());
     assert_eq!(scoped_replay.analyze_file(&file).unwrap().snapshot.id, report.snapshot.id);
     assert_eq!(scoped_replay.report_at("opt-ins", &report.snapshot.id).unwrap().snapshot.id, report.snapshot.id);
     assert_eq!(witness.calls.load(std::sync::atomic::Ordering::Relaxed), 3);
 
     let excluded = std::sync::Arc::new(culprit_portable_roster::builtin_subset(&[engine_ids::POSTGRES]).unwrap());
-    let excluded_replay = Workspace::open_in(&ws_dir, excluded)
+    let excluded_register = Workspace::open_in(&ws_dir, excluded.clone())
         .with_provider(engine_ids::SQLITE, never_open)
-        .with_posture_provider(posture.clone());
+        .err()
+        .expect("with_provider must refuse an engine excluded from the workspace roster");
+    let excluded_replay = Workspace::open_in(&ws_dir, excluded).with_posture_provider(posture.clone());
     let unknown = excluded_replay.roster().require(&engine_ids::SQLITE).unwrap_err();
     assert_eq!(unknown.hint.as_deref(), Some("sqlite"));
+    assert_eq!(
+        (excluded_register.code, excluded_register.message, excluded_register.hint),
+        (unknown.code, unknown.message.clone(), unknown.hint.clone())
+    );
     for result in [excluded_replay.analyze_file(&file), excluded_replay.report_at("opt-ins", &report.snapshot.id)] {
         let error = result.unwrap_err();
         assert_eq!(
@@ -597,12 +605,14 @@ async fn telemetry_roundtrip(spec: ConnectionSpec, activity: bool) {
     .with_provider(
         engine.clone(),
         culprit_workspace::ProviderRegistration::new(
+            engine.clone(),
             Arc::new(move |_, _context| culprit_workspace::registry::provider(&spec)),
             culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
             Vec::new(),
         )
         .unwrap(),
-    );
+    )
+    .unwrap();
     workspace
         .add_connection(NewConnection {
             name: "native".into(),

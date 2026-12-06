@@ -1,6 +1,6 @@
-use super::{CompilerAdmissionSnapshot, SourceOutcome, explain, format, t};
+use super::{CompilerAdmissionSnapshot, SourceOutcome, explain};
 use crate::{SourceState, telemetry::*};
-use culprit_model::{DatabaseIdentity, MeasurementScope};
+use culprit_model::{DatabaseIdentity, MeasurementScope, format, t};
 
 fn gateway(pool: &str, waiting: u64) -> crate::Observation {
     let object = "sys.dm_exec_query_optimizer_memory_gateways";

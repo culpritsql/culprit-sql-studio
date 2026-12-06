@@ -92,21 +92,24 @@ fn fixture_in(
     let reads = Arc::new(AtomicUsize::new(0));
     let factories = Arc::new(AtomicUsize::new(0));
     let reader = Reader { reads: reads.clone(), response, locks };
-    let ws = Workspace::open_in(&home, Arc::new(roster)).with_provider(
-        engine_ids::POSTGRES,
-        culprit_workspace::ProviderRegistration::new(
-            Arc::new({
-                let factories = factories.clone();
-                move |_, _context| {
-                    factories.fetch_add(1, Ordering::SeqCst);
-                    Ok(Box::new(reader.clone()))
-                }
-            }),
-            culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
-            Vec::new(),
+    let ws = Workspace::open_in(&home, Arc::new(roster))
+        .with_provider(
+            engine_ids::POSTGRES,
+            culprit_workspace::ProviderRegistration::new(
+                engine_ids::POSTGRES,
+                Arc::new({
+                    let factories = factories.clone();
+                    move |_, _context| {
+                        factories.fetch_add(1, Ordering::SeqCst);
+                        Ok(Box::new(reader.clone()))
+                    }
+                }),
+                culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
+                Vec::new(),
+            )
+            .unwrap(),
         )
-        .unwrap(),
-    );
+        .unwrap();
     ws.add_connection(NewConnection {
         name: "replayed".into(),
         input: format!("postgres://reader@{REPLAY_HOST}/{REPLAY_DATABASE}").into(),

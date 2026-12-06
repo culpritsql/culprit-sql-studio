@@ -52,17 +52,6 @@ fn deadlocks(snapshot: &Snapshot) -> Vec<Finding> {
     run(source, &scan).unwrap()
 }
 
-/// The tables a deadlock finding is about, read back from the id the check gives it (`deadlocks:<pattern>:<table>+
-/// <table>`): every one, where the subject names only the first. Empty for any other finding, and for a deadlock
-/// whose tables weren't named.
-pub(crate) fn deadlock_tables(f: &Finding) -> Vec<String> {
-    let Some(rest) = f.id.strip_prefix("deadlocks:").filter(|_| f.check == "deadlocks") else { return Vec::new() };
-    match rest.split_once(':') {
-        Some((_, objects)) if objects != "unknown" => objects.split('+').map(str::to_string).collect(),
-        _ => Vec::new(),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::{Snapshot, deadlocks};

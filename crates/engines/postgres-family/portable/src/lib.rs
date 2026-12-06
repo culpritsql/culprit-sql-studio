@@ -1,6 +1,11 @@
 //! Shared portable policy for PostgreSQL and YugabyteDB.
 
+#[cfg(feature = "native-profile")]
+mod brief_rules;
 pub mod plan;
+
+#[cfg(feature = "native-profile")]
+pub use brief_rules::BRIEF_RULES;
 
 use culprit_model::{
     Capability, SequenceAllocationAdvice, ServerPolicyInput, TextSpec, TlsModeValues, TlsValues, catalog_key,

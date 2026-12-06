@@ -9,7 +9,7 @@ const UUID: &str = "f54a461c-0001-4000-8000-000000000001";
 const MARIADB_UID: &str = "q83hHHfky00d9QAi5bwmy+JVlfE=";
 const AT: &str = "2020-01-01T06:00:00Z";
 const LATER: &str = "2020-01-01T06:00:00.200000Z";
-const EXTRA: &str = "NULL AS ms,NULL AS progress,NULL AS stage,NULL AS max_stage";
+const EXTRA: crate::connect::Flavor = crate::connect::Flavor::Mysql;
 
 fn connector() -> Arc<Connector> {
     Arc::new(

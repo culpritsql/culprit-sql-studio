@@ -1,9 +1,10 @@
 //! Captured and reconstructed table definitions from snapshot catalogs.
 
 // bridge(core-cut): removed by the Core re-export sweep
-pub use culprit_model::catalog::{TableDdl, TableDdlItem};
-// bridge(core-cut): removed by the Core re-export sweep
-pub use culprit_model::dialect::{TableDdlHooks, TableDdlIndex, TableDdlTarget, table_ddl_for};
+pub use culprit_model::{
+    catalog::{TableDdl, TableDdlItem},
+    dialect::{TableDdlHooks, TableDdlIndex, TableDdlTarget, table_ddl_for},
+};
 
 use crate::model::{ColumnInfo, ForeignKey, IndexStat, SnapshotDraft as Snapshot, TableStat};
 

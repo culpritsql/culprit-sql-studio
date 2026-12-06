@@ -21,7 +21,7 @@ use crate::catalog::index_operations::MssqlIndexCounter;
 
 pub mod holders;
 pub mod insert_hotspot;
-pub mod leaf_position;
+mod leaf_position;
 pub mod writers;
 
 use leaf_position::LeafPosition;
@@ -534,7 +534,7 @@ fn kind_message(kind: PageWaitTargetKind) -> &'static str {
     }
 }
 
-pub fn unresolved_message(resolution: PageWaitResolution) -> &'static str {
+fn unresolved_message(resolution: PageWaitResolution) -> &'static str {
     match resolution {
         PageWaitResolution::OutsideDatabase => key!("view.page_waits.unresolved.outside_database"),
         PageWaitResolution::Unsupported => key!("view.page_waits.unresolved.unsupported"),
@@ -587,4 +587,114 @@ fn investigation_message(investigation: Investigation) -> &'static str {
 
 pub fn invalid() -> Error {
     Error::invalid(t!("view.page_waits.invalid_capture"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::PageWaitAddress;
+    use super::*;
+    use crate::activity::MssqlActivityPoint;
+    use culprit_model::{NativeActivityIdentity, SourceId};
+    use culprit_protocol::activity::{ActivityBlockingStatus, ActivityCounters, ActivityWait, UnknownWaitOwner};
+
+    #[test]
+    fn unresolved_scope_permissions_and_reuse_preserve_original_waiter_without_a_current_target() {
+        let resource = ObservedWaitResource {
+            kind: WaitResourceKind::MemoryPage,
+            native: NativeIdentity::new("7:1:4144").qualified("source", "native-request-wait-resource"),
+        };
+        let statement = DefinitionPayload::sql_with_grammar(
+            "SELECT payload FROM app.orders WHERE customer=9264",
+            culprit_mssql_portable::PROFILE.grammar(),
+        );
+        let request = MssqlActivityPoint {
+            blocking_status: ActivityBlockingStatus::Known,
+            last_request_age_ms: None,
+            transaction_age_ms: None,
+            open_transactions: Some(0),
+            session_counters: ActivityCounters::default(),
+            request_counters: Some(ActivityCounters::default()),
+            session: None,
+            key: ActivityKey {
+                session: NativeActivityIdentity { id: "61".into(), generation: "native-login-1".into() },
+                request: Some(NativeActivityIdentity { id: "0".into(), generation: "native-request-1".into() }),
+                transaction: None,
+            },
+            idle: false,
+            scope: ActivityScopeBasis::RequestDatabase,
+            state: "suspended".into(),
+            database: Some("shop".into()),
+            command: None,
+            elapsed_ms: None,
+            waiting_on_lock: None,
+            wait: Some(ActivityWait {
+                class: None,
+                identified_resources: vec![resource.clone()],
+                native_type: Some("PAGELATCH_EX".into()),
+                elapsed_ms: Some("1".into()),
+                owners: vec![ActivityWaitOwner::Unknown {
+                    native_id: "-5".into(),
+                    reason: UnknownWaitOwner::UntrackedLatch,
+                }],
+                resources: None,
+            }),
+            query_hash: None,
+            statement_identity: None,
+            client: Some(ActivityClient { application: Some("private-app-label".into()), user: None, host: None }),
+            statement,
+        };
+        let source = SourceOutcome {
+            source: SourceId::parse("native page observations").expect("a valid source identifier"),
+            state: SourceState::Partial,
+            reason: None,
+        };
+        for resolution in [
+            PageWaitResolution::OutsideDatabase,
+            PageWaitResolution::Unsupported,
+            PageWaitResolution::PermissionDenied,
+            PageWaitResolution::Unavailable,
+            PageWaitResolution::ChangedMetadata,
+            PageWaitResolution::UnverifiedSource,
+            PageWaitResolution::UnrecognizedAddress,
+            PageWaitResolution::Limit,
+        ] {
+            let row = PageWaitObservation {
+                task_wait: None,
+                source: "native page observations".into(),
+                observed_from: "2026-11-13T10:00:00.1Z".into(),
+                observed_until: "2026-11-13T10:00:00.9Z".into(),
+                request: request.clone(),
+                before_check: Some(PageWaitRecheck {
+                    observed_at: "2026-11-13T10:00:00.2Z".into(),
+                    request: PageWaitRequestState::SameStatement,
+                    wait: PageWaitRelation::OriginalObserved,
+                }),
+                after_check: Some(PageWaitRecheck {
+                    observed_at: "2026-11-13T10:00:00.8Z".into(),
+                    request: PageWaitRequestState::SameStatement,
+                    wait: PageWaitRelation::OriginalObserved,
+                }),
+                statement_identity: None,
+                plan_identity: None,
+                index_operations: None,
+                resource: resource.clone(),
+                observed_address: Some(PageWaitAddress { database_id: 7, file_id: 1, page_id: 4144 }),
+                resolution,
+                target: None,
+            };
+            assert!(row.is_valid());
+            let report = explain_observations(
+                &[&row],
+                Some(&source),
+                || Ok((None, ())),
+                |_, _| Ok((PageWaitBlockingParticipation::unavailable(), None)),
+            )
+            .unwrap();
+            assert_eq!(report.entries[0].observation_key, row.key().unwrap());
+            assert_eq!(report.entries[0].request_key, row.request.key);
+            assert!(report.entries[0].explanation.contains(&i18n::t(unresolved_message(resolution), &[])));
+            assert!(!report.entries[0].explanation.contains("app.orders"));
+            assert_eq!(report.entries[0].investigation, t!("view.page_waits.investigation.unresolved"));
+        }
+    }
 }

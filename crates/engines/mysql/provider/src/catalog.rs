@@ -13,8 +13,12 @@ use culprit_model::{
     t,
 };
 use culprit_mysql_knowledge::catalog::{
-    CatalogRow, INNODB_LEAVES, IndexPages, InnoDbDictionary, InnoDbLeaf, TABLE_ENGINES, innodb_dictionary_query,
-    innodb_schema_path,
+    CatalogRow, INDEX_USAGE_SQL, INNODB_PAGE_SIZE_SQL, IndexPages, InnoDbDictionary, InnoDbLeaf,
+    STATEMENT_STATUS_CONSUMERS_SQL, TABLE_ENGINES, TABLE_FULL_SCAN_SQL, TABLE_IO_SUMMARY_SQL, UNTRACKED_STATEMENTS_SQL,
+    USERSTAT_INDEX_SQL, USERSTAT_TABLE_SQL, WARNING_COUNT_SQL, decode_consumer_status_settings,
+    decode_untracked_statement_settings, index_definition_sql, innodb_analyze_times_query,
+    innodb_dictionary_limited_query, innodb_index_pages_query, innodb_leaves_query, innodb_schema_path,
+    legacy_replica_status_sql, replica_status_sql,
 };
 use mysql_async::Value;
 use std::collections::{BTreeMap, HashMap};
@@ -32,28 +36,20 @@ fn unique_measurements<K: Eq + Hash, V>(rows: impl Iterator<Item = (K, Option<V>
 pub(crate) async fn tables(conn: &mut impl crate::read::QueryRead, db: &str) -> Result<Vec<TableStat>> {
     let rows = query_with(conn, &catalog::tables_query(), vec![Value::from(db)]).await?;
     let io = unique_measurements(
-        query_with(
-            conn,
-            "SELECT OBJECT_NAME AS name, COUNT_INSERT AS inserts, COUNT_UPDATE AS updates, COUNT_DELETE AS deletes
-           FROM performance_schema.table_io_waits_summary_by_table WHERE OBJECT_SCHEMA = CAST(? AS BINARY)",
-            vec![Value::from(db)],
-        )
-        .await
-        .unwrap_or_default()
-        .into_iter()
-        .map(|r| (r.string("name"), Some(r))),
+        query_with(conn, TABLE_IO_SUMMARY_SQL, vec![Value::from(db)])
+            .await
+            .unwrap_or_default()
+            .into_iter()
+            .map(|r| (r.string("name"), Some(r))),
     );
     // Rows read without any index: performance_schema files full scans under a NULL index name.
-    let scans = unique_measurements(query_with(
-        conn,
-        "SELECT OBJECT_NAME AS name, COUNT_READ AS read_rows FROM performance_schema.table_io_waits_summary_by_index_usage
-          WHERE OBJECT_SCHEMA = CAST(? AS BINARY) AND INDEX_NAME IS NULL",
-        vec![Value::from(db)],
-    )
-    .await
-    .unwrap_or_default()
-    .into_iter()
-    .map(|r| (r.string("name"), r.number("read_rows"))));
+    let scans = unique_measurements(
+        query_with(conn, TABLE_FULL_SCAN_SQL, vec![Value::from(db)])
+            .await
+            .unwrap_or_default()
+            .into_iter()
+            .map(|r| (r.string("name"), r.number("read_rows"))),
+    );
     rows.iter()
         .map(|r| {
             let CatalogRow::Table { name, row_estimate, data_bytes, index_bytes, has_pk, .. } =
@@ -152,19 +148,7 @@ pub(crate) async fn indexes(
         engines.record(&table, &engine);
     }
     let (usage, usage_note) = if probe.performance_schema {
-        match query_with(
-            conn,
-            "SELECT i.OBJECT_NAME AS t, i.INDEX_NAME AS i, i.COUNT_FETCH AS read_count,
-                    t.COUNT_INSERT + t.COUNT_UPDATE + t.COUNT_DELETE AS write_count
-               FROM performance_schema.table_io_waits_summary_by_index_usage i
-               LEFT JOIN performance_schema.table_io_waits_summary_by_table t
-                 ON t.OBJECT_TYPE = i.OBJECT_TYPE AND t.OBJECT_SCHEMA = CAST(i.OBJECT_SCHEMA AS BINARY)
-                AND t.OBJECT_NAME = CAST(i.OBJECT_NAME AS BINARY)
-              WHERE i.OBJECT_SCHEMA = CAST(? AS BINARY) AND i.INDEX_NAME IS NOT NULL",
-            vec![Value::from(db)],
-        )
-        .await
-        {
+        match query_with(conn, INDEX_USAGE_SQL, vec![Value::from(db)]).await {
             Ok(rows) => (
                 unique_measurements(rows.into_iter().map(|row| {
                     let key = (row.string("t"), row.string("i").to_ascii_lowercase());
@@ -210,19 +194,7 @@ pub(crate) async fn indexes(
         let key = (table.clone(), name.to_ascii_lowercase());
         let used = usage.get(&key).and_then(Option::as_ref);
         let clustered = engines.is_clustered(&table, primary);
-        let quoted = |s: &str| format!("`{}`", s.replace('`', "``"));
-        let definition = if primary {
-            format!("ALTER TABLE {}.{} ADD PRIMARY KEY ({})", quoted(db), quoted(&table), columns.join(", "))
-        } else {
-            format!(
-                "CREATE {}INDEX {} ON {}.{} ({})",
-                if unique { "UNIQUE " } else { "" },
-                quoted(&name),
-                quoted(db),
-                quoted(&table),
-                columns.join(", ")
-            )
-        };
+        let definition = index_definition_sql(db, &table, &name, &columns, primary, unique);
         out.push(IndexStat {
             filter_facts: None,
             schema: db.to_string(),
@@ -290,7 +262,7 @@ pub(crate) async fn measure_innodb_catalog(
 
 async fn innodb_keys(conn: &mut impl QueryRead, probe: &Probe) -> Result<Option<(String, IndexPages)>> {
     // The transport refuses the entire response on overflow. A matching SQL cap also bounds server output.
-    let sql = format!("{INNODB_LEAVES} LIMIT {}", culprit_model::limits::MAX_RESULT_ROWS + 1);
+    let sql = innodb_leaves_query(culprit_model::limits::MAX_RESULT_ROWS + 1);
     let rows = query_with(conn, &sql, vec![Value::from(probe.database.as_str())]).await?;
     let mut schema = None;
     let mut leaves = Vec::new();
@@ -331,14 +303,10 @@ async fn read_innodb_dictionary(
 ) -> Result<InnoDbDictionary> {
     let generation = conn.connection_generation().ok_or_else(crate::native::invalid)?;
     let mut conn = SameConnection::new(conn, generation)?;
-    let sql = format!(
-        "{} LIMIT {}",
-        innodb_dictionary_query(probe.flavor, &probe.version),
-        culprit_model::limits::MAX_RESULT_ROWS + 1
-    );
+    let sql = innodb_dictionary_limited_query(probe.flavor, &probe.version, culprit_model::limits::MAX_RESULT_ROWS + 1);
     let rows = query_with(&mut conn, &sql, vec![Value::from(schema_path)]).await?;
     // Older dictionary views can warn and omit unreadable rows. Keep only the count on this same connection.
-    let diagnostic = query_one(&mut conn, "SELECT @@warning_count AS warnings").await?;
+    let diagnostic = query_one(&mut conn, WARNING_COUNT_SQL).await?;
     if diagnostic.and_then(|row| row.unsigned("warnings").ok().flatten()) != Some(0) {
         return Err(crate::native::invalid());
     }
@@ -349,14 +317,11 @@ async fn read_innodb_dictionary(
     InnoDbDictionary::read(schema_path, names)
 }
 
-fn statistics_scope<'a>(schema: &str, keys: impl Iterator<Item = &'a str>) -> Option<(String, Vec<Value>)> {
+fn statistics_scope<'a>(schema: &str, keys: impl Iterator<Item = &'a str>) -> Option<(usize, Vec<Value>)> {
     let mut values = vec![Value::from(schema)];
     values.extend(keys.map(Value::from));
-    if values.len() == 1 {
-        return None;
-    }
-    let parameters = vec!["?"; values.len() - 1].join(", ");
-    Some((format!("database_name = CAST(? AS BINARY) AND CAST(table_name AS BINARY) IN ({parameters})"), values))
+    let key_count = values.len() - 1;
+    (key_count > 0).then_some((key_count, values))
 }
 
 async fn analyze_times(
@@ -364,20 +329,15 @@ async fn analyze_times(
     schema: &str,
     keys: &IndexPages,
 ) -> Result<HashMap<String, Option<String>>> {
-    let Some((scope, parameters)) =
+    let Some((key_count, parameters)) =
         statistics_scope(schema, keys.statistics_keys().filter(|key| keys.unpartitioned_table(key).is_some()))
     else {
         return Ok(HashMap::new());
     };
-    let rows = query_with(
-        conn,
-        &format!(
-            "SELECT table_name AS name, DATE_FORMAT(last_update, '%Y-%m-%dT%H:%i:%sZ') AS analyzed
-                    FROM mysql.innodb_table_stats WHERE {scope}"
-        ),
-        parameters,
-    )
-    .await?;
+    let Some(sql) = innodb_analyze_times_query(key_count) else {
+        return Ok(HashMap::new());
+    };
+    let rows = query_with(conn, &sql, parameters).await?;
     Ok(unique_measurements(rows.iter().filter_map(|row| {
         let key = row.native_text("name").ok().flatten()?;
         let table = keys.unpartitioned_table(&key)?;
@@ -386,19 +346,11 @@ async fn analyze_times(
 }
 
 async fn index_pages(conn: &mut impl QueryRead, schema: &str, keys: &mut IndexPages) -> Result<Option<u64>> {
-    let Some((scope, parameters)) = statistics_scope(schema, keys.statistics_keys()) else { return Ok(None) };
-    let page = query_one(conn, "SELECT @@innodb_page_size AS page").await?.ok_or_else(crate::native::invalid)?;
+    let Some((key_count, parameters)) = statistics_scope(schema, keys.statistics_keys()) else { return Ok(None) };
+    let Some(sql) = innodb_index_pages_query(key_count) else { return Ok(None) };
+    let page = query_one(conn, INNODB_PAGE_SIZE_SQL).await?.ok_or_else(crate::native::invalid)?;
     let page_size = page.unsigned("page")?.filter(|page| *page > 0).ok_or_else(crate::native::invalid)?;
-    for row in query_with(
-        conn,
-        &format!(
-            "SELECT table_name AS t, index_name AS i, stat_value AS pages FROM mysql.innodb_index_stats
-                   WHERE {scope} AND stat_name = 'size'"
-        ),
-        parameters,
-    )
-    .await?
-    {
+    for row in query_with(conn, &sql, parameters).await? {
         let table = row.native_text("t")?.ok_or_else(crate::native::invalid)?;
         let index = row.native_text("i")?.ok_or_else(crate::native::invalid)?;
         keys.record(&table, &index, row.unsigned("pages").ok().flatten());
@@ -409,18 +361,18 @@ async fn index_pages(conn: &mut impl QueryRead, schema: &str, keys: &mut IndexPa
 /// Index reads from MariaDB's userstat counters (since `userstat` was turned on or last flushed). An index missing from
 /// INDEX_STATISTICS on a table that has been read was not used; on a table nobody has touched, usage is unknown.
 async fn userstat_usage(conn: &mut impl crate::read::QueryRead, db: &str, statistics: &[Rec]) -> Result<UsageByIndex> {
-    let tables = unique_measurements(query_with(
-        conn,
-        "SELECT TABLE_NAME AS t, ROWS_CHANGED AS changed FROM information_schema.TABLE_STATISTICS WHERE TABLE_SCHEMA = CAST(? AS BINARY)",
-        vec![Value::from(db)],
-    ).await?.into_iter().map(|row| (row.string("t"), Some(row.number("changed")))));
-    let read = unique_measurements(query_with(
-        conn,
-        "SELECT TABLE_NAME AS t, INDEX_NAME AS i, ROWS_READ AS rows_read FROM information_schema.INDEX_STATISTICS WHERE TABLE_SCHEMA = CAST(? AS BINARY)",
-        vec![Value::from(db)],
-    ).await?.into_iter().map(|row| {
-        ((row.string("t"), row.string("i").to_ascii_lowercase()), row.number("rows_read"))
-    }));
+    let tables = unique_measurements(
+        query_with(conn, USERSTAT_TABLE_SQL, vec![Value::from(db)])
+            .await?
+            .into_iter()
+            .map(|row| (row.string("t"), Some(row.number("changed")))),
+    );
+    let read = unique_measurements(
+        query_with(conn, USERSTAT_INDEX_SQL, vec![Value::from(db)])
+            .await?
+            .into_iter()
+            .map(|row| ((row.string("t"), row.string("i").to_ascii_lowercase()), row.number("rows_read"))),
+    );
     let mut out = HashMap::new();
     for row in statistics {
         let key = (row.string("table_name"), row.string("index_name").to_ascii_lowercase());
@@ -468,17 +420,9 @@ pub(crate) async fn foreign_keys(conn: &mut impl crate::read::QueryRead, db: &st
 /// read that status, it is read-only (how replicas and Aurora's readers run). Its usage counters count the reads run on
 /// it (and the replication applier's), not the primary's workload.
 pub(crate) async fn replica_role(conn: &mut impl crate::read::QueryRead, probe: &Probe) -> Option<&'static str> {
-    let status = match query(
-        conn,
-        if probe.flavor == Flavor::Mariadb { "SHOW ALL REPLICAS STATUS" } else { "SHOW REPLICA STATUS" },
-    )
-    .await
-    {
+    let status = match query(conn, replica_status_sql(probe.flavor)).await {
         Ok(rows) => Ok(rows),
-        Err(_) => {
-            query(conn, if probe.flavor == Flavor::Mariadb { "SHOW ALL SLAVES STATUS" } else { "SHOW SLAVE STATUS" })
-                .await
-        }
+        Err(_) => query(conn, legacy_replica_status_sql(probe.flavor)).await,
     };
     match status {
         Ok(rows) if !rows.is_empty() => Some("replica"),
@@ -513,26 +457,11 @@ async fn statement_status(conn: &mut impl crate::read::QueryRead) -> Vec<Setting
     {
         out.push(status("performance_schema_digest_lost", lost.to_string()));
     }
-    if let Ok(Some(r)) = query_one(
-        conn,
-        "SELECT COUNT_STAR AS calls, SUM_TIMER_WAIT / 1000000000 AS total_ms
-           FROM performance_schema.events_statements_summary_by_digest WHERE DIGEST IS NULL",
-    )
-    .await
-    {
-        out.push(status("performance_schema.untracked_statements", r.string("calls")));
-        out.push(status("performance_schema.untracked_ms", r.string("total_ms")));
+    if let Ok(Some(r)) = query_one(conn, UNTRACKED_STATEMENTS_SQL).await {
+        out.extend(decode_untracked_statement_settings(&r));
     }
-    if let Ok(rows) = query(
-        conn,
-        "SELECT NAME AS name, ENABLED AS enabled FROM performance_schema.setup_consumers
-          WHERE NAME IN ('statements_digest', 'events_statements_current', 'global_instrumentation')",
-    )
-    .await
-    {
-        for r in rows {
-            out.push(status(&format!("performance_schema.consumer.{}", r.string("name")), r.string("enabled")));
-        }
+    if let Ok(rows) = query(conn, STATEMENT_STATUS_CONSUMERS_SQL).await {
+        out.extend(decode_consumer_status_settings(&rows));
     }
     out
 }

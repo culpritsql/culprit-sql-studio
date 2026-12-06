@@ -418,4 +418,24 @@ fn export_protocol_declarations() {
     IntervalDiscoveryRequest::export(&config).unwrap();
     MonitoringPolicy::export(&config).unwrap();
     ScheduledCollection::<()>::export(&config).unwrap();
+    reports::connection_outcome_report::ConnectionOutcomeReference::export(&config).unwrap();
+    reports::connection_outcome_report::ConnectionOutcomeMetric::export(&config).unwrap();
+    reports::connection_outcome_report::ConnectionOutcomeEntry::export(&config).unwrap();
+    reports::connection_outcome_report::ConnectionOutcomeReport::export(&config).unwrap();
+    reports::current_request_work_report::CurrentRequestWorkEntry::export(&config).unwrap();
+    reports::current_request_work_report::CurrentRequestWorkReport::export(&config).unwrap();
+    reports::session_census_report::SessionCensusField::export(&config).unwrap();
+    reports::session_census_report::SessionCensusEntry::export(&config).unwrap();
+    reports::session_census_report::SessionCensusReport::export(&config).unwrap();
+    reports::session_census_report::SessionClientGroupKey::export(&config).unwrap();
+    reports::session_census_report::SessionCensusClientGroup::export(&config).unwrap();
+    reports::session_census_report::SessionCensusClientGroups::export(&config).unwrap();
+    reports::session_census_report::SessionClientDatabase::export(&config).unwrap();
+    reports::session_census_report::RecentClientPopulationCoverage::export(&config).unwrap();
+    reports::session_census_report::SessionCensusRecentClients::export(&config).unwrap();
+    derived_diagnosis::DerivedInputReference::export(&config).unwrap();
+    derived_diagnosis::DerivedChangeEvaluation::export(&config).unwrap();
+    derived_diagnosis::DerivedQuery::export(&config).unwrap();
+    derived_diagnosis::DerivedCause::export(&config).unwrap();
+    blocking::HeadKind::export(&config).unwrap();
 }

@@ -1,13 +1,11 @@
 //! Bind the native worker point to its original read and the host activity index.
-use super::{CollectionDescription, NativeReadContext, QueueKind, Result, SnapshotDataset};
+use super::{CollectionDescription, QueueKind, Result, SnapshotDataset};
 use crate::telemetry::{
     ActivityEvidence, ActivityObservation, ActivityWaitClass, ActivityWaitOwner, DiagnosticOriginalCondition,
     SnapshotCaptureHeader, SourceObservation, SourceReadQuestion, TelemetryRecord,
 };
 use crate::telemetry::{MssqlDataset, MssqlQuestion};
-use culprit_model::{ActivityScopeBasis, NativeActivityIdentity, SharedResourceIdentity};
-use serde::{Deserialize, Serialize};
-use ts_rs::TS;
+use culprit_model::{ActivityScopeBasis, NativeActivityIdentity};
 
 pub use culprit_mssql::request_work::workers::{
     MAX_WORKER_REQUESTS, MAX_WORKER_TASKS, MAX_WORKER_WAITERS, MssqlWorkerBinding, MssqlWorkerTask, MssqlWorkerWait,
@@ -24,7 +22,7 @@ impl culprit_mssql::request_work::workers::WorkerRequestObservation for Activity
     type BlockingOwner = ActivityWaitOwner;
 
     fn has_session_generation_authority(&self) -> bool {
-        self.has_session_generation_authority()
+        self.has_session_generation_authority_for_profile(crate::engines::native_policy::mssql())
     }
 
     fn is_worker_queue_wait(&self) -> bool {
@@ -46,7 +44,11 @@ impl culprit_mssql::request_work::workers::WorkerRequestObservation for Activity
 
 pub fn worker_starvation_evidence(point: &MssqlWorkerStarvationPoint) -> Result<WorkerStarvationEvidence> {
     WorkerStarvationEvidence::from_point(point, || {
-        let index = crate::telemetry::activity::ActivityIndex::new(point.requests.iter().map(|row| &row.observation))?;
+        let mssql = crate::engines::native_policy::mssql();
+        let index = crate::telemetry::activity::ActivityIndex::with_authority(
+            point.requests.iter().map(|row| &row.observation),
+            |row| row.has_session_generation_authority_for_profile(mssql),
+        )?;
         Ok(move |session: &NativeActivityIdentity| index.has_session_generation_authority(session))
     })
 }
@@ -98,7 +100,7 @@ pub(in crate::telemetry) fn original_worker_queue_matches(
 ) -> bool {
     match row {
         TelemetryRecord::Activity(request) => {
-            request.has_session_generation_authority()
+            request.has_session_generation_authority_for_engine(&source.target.engine())
                 && request.statement_identity.is_some()
                 && request.scope == ActivityScopeBasis::RequestDatabase
                 && request.wait.as_ref().is_some_and(|wait| wait.class == Some(ActivityWaitClass::WorkerQueue))
@@ -114,18 +116,5 @@ pub(in crate::telemetry) fn original_worker_queue_matches(
 #[cfg(test)]
 mod tests;
 
-/// The same source-free explanation is used by durable incident history and every Gold consumer.
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[ts(export)]
-pub struct WorkerStarvationReport {
-    pub context: NativeReadContext,
-    pub worker_scope: SharedResourceIdentity,
-    pub observed_at: String,
-    pub source_state: crate::SourceState,
-    pub evidence: WorkerStarvationEvidence,
-    pub summary: String,
-    pub mechanisms: Vec<String>,
-    pub investigation: String,
-    pub verify: String,
-    pub limitations: Vec<String>,
-}
+// bridge(core-cut): removed by the Core re-export sweep
+pub use culprit_mssql::request_work::workers::report::WorkerStarvationReport;

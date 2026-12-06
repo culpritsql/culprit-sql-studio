@@ -102,6 +102,7 @@ impl Fixture {
         .with_provider(
             culprit_core::engine_ids::SQLITE,
             ProviderRegistration::new(
+                culprit_core::engine_ids::SQLITE,
                 Arc::new(move |_, _| {
                     factory_probe.opened.fetch_add(1, Ordering::SeqCst);
                     Ok(Box::new(PausedScan { probe: factory_probe.clone(), snapshot: snapshot.clone(), fails }))
@@ -110,7 +111,8 @@ impl Fixture {
                 Vec::new(),
             )
             .unwrap(),
-        );
+        )
+        .unwrap();
         for name in [ALIAS, "replacement"] {
             workspace
                 .add_connection(NewConnection {

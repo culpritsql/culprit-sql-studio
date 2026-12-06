@@ -55,8 +55,8 @@ pub(crate) fn set_names(root: &mut culprit_core::PlanNode) {
 
 /// Set the requested values on a real admitted snapshot before projecting its catalog onto the plan.
 pub(super) fn mark_parallel_settings(plan: &mut Plan, owner: &culprit_core::EngineId, settings: &[(&str, String)]) {
-    use culprit_core::analysis::plan_catalog::{COST_THRESHOLD, DATABASE_MAXDOP, SERVER_MAXDOP};
     use culprit_core::{SnapshotDraft, engine_ids};
+    use culprit_plans::insights::{COST_THRESHOLD, DATABASE_MAXDOP, SERVER_MAXDOP};
     let json = if owner == &engine_ids::MSSQL {
         include_str!("../../../../fixtures/mssql-demo.json")
     } else {

@@ -36,8 +36,10 @@ fn metadata() -> Metadata {
     }
 }
 
+use culprit_model::{MeasurementScope, ResetMarker, runtime_measurement::RuntimeMetricKey};
+
 fn layout(optional: &[&str]) -> Layout {
-    Layout {
+    Layout(StatementLayout {
         columns: ["userid", "dbid", "queryid", "query", "calls", "rows", "total_exec_time"]
             .into_iter()
             .chain(optional.iter().copied())
@@ -45,7 +47,7 @@ fn layout(optional: &[&str]) -> Layout {
             .collect(),
         function: "public.pg_stat_statements".into(),
         total: "total_exec_time",
-    }
+    })
 }
 
 fn row(changes: &[(&str, Option<&str>)]) -> Row {

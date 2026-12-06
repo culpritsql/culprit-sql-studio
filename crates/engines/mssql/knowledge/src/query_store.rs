@@ -15,10 +15,13 @@ pub mod periods;
 pub mod population;
 pub mod replicas;
 pub mod runtime_fields;
+pub mod runtime_fragments;
 pub mod snapshot;
 pub mod sql;
+pub mod statement_report;
 pub mod timeline;
 pub mod variants;
+pub mod wait_fragments;
 pub mod waits;
 #[cfg(feature = "plan-codecs")]
 pub mod window;

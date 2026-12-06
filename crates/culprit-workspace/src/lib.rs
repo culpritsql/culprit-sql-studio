@@ -49,6 +49,7 @@ pub mod incident_history;
 pub mod inventory_onboarding;
 mod json;
 mod local_capture_actions;
+pub use local_capture_actions::CapturedEvidenceInput;
 mod local_captures;
 #[cfg(feature = "collector")]
 pub use local_capture_actions::{LocalCaptureScan, ScanAttachment};
@@ -107,6 +108,7 @@ mod ssh;
 pub mod store;
 pub mod trends;
 mod types;
+pub mod window;
 
 use std::sync::Arc;
 
@@ -380,10 +382,14 @@ impl Workspace {
     }
 
     /// Select a provider's native factory and static recipe catalog together. Overrides never inherit built-in declarations.
-    pub fn with_provider(mut self, engine: EngineId, registration: ProviderRegistration) -> Workspace {
+    pub fn with_provider(mut self, engine: EngineId, registration: ProviderRegistration) -> Result<Workspace> {
+        let admitted = self.roster.require(&engine)?;
+        if registration.engine() != &admitted.id() {
+            return Err(culprit_core::EngineRefusal::InvalidSource.into());
+        }
         self.providers.retain(|(e, _)| *e != engine);
         self.providers.push((engine, registration));
-        self
+        Ok(self)
     }
 
     /// List the selected provider's validated declarations from saved metadata only, without resolving credentials,

@@ -5,7 +5,7 @@ use culprit_check_kit::{
     ScoreBasis, Tense, Verdict, Wording, Words,
     evidence::{Requirement, assesses_all_queries, complete_workload, query_stopped},
     lock_advice::LockHolder,
-    recorded_waits::WaitSource,
+    recorded_waits::{IntervalHistoryPolicy, WaitSource},
     workload_finding::{
         QueryImpact, query_impact, rate_per_day_of, scans_sentence, severity_for_statement_share, statement_runs,
     },
@@ -87,6 +87,7 @@ pub struct Context<'a> {
     pub support: &'a dyn Observations,
     pub handle: fn(&QueryStat) -> culprit_check_kit::statement_handle::Handle,
     pub wait_source: fn(WaitSource, &str) -> String,
+    pub history: IntervalHistoryPolicy,
     pub complete: bool,
 }
 
@@ -96,6 +97,7 @@ pub struct HeavyDiagnosis<'a> {
     support: Box<dyn Observations + 'a>,
     handle: fn(&QueryStat) -> culprit_check_kit::statement_handle::Handle,
     wait_source: fn(WaitSource, &str) -> String,
+    history: IntervalHistoryPolicy,
 }
 
 impl<'a> HeavyDiagnosis<'a> {
@@ -105,13 +107,14 @@ impl<'a> HeavyDiagnosis<'a> {
         support: Box<dyn Observations + 'a>,
         handle: fn(&QueryStat) -> culprit_check_kit::statement_handle::Handle,
         wait_source: fn(WaitSource, &str) -> String,
+        history: IntervalHistoryPolicy,
     ) -> Self {
         let mut decl = CheckDecl::new(id, Category::Queries);
         decl.refine_role = Some(FindingRole::HeavyQuery);
         decl.requires = &[Requirement::Observed(|scan| {
             assesses_all_queries(scan, None, |query| query.total_time_ms.is_finite() && query.total_time_ms >= 0.0)
         })];
-        Self { decl, positions, support, handle, wait_source }
+        Self { decl, positions, support, handle, wait_source, history }
     }
 
     fn context<'s>(&'s self, base: &'s SnapshotBaseFields, profile: &'static Profile, complete: bool) -> Context<'s>
@@ -124,6 +127,7 @@ impl<'a> HeavyDiagnosis<'a> {
             support: self.support.as_ref(),
             handle: self.handle,
             wait_source: self.wait_source,
+            history: self.history,
             complete,
         }
     }
@@ -430,7 +434,7 @@ pub fn decide<'a>(
     };
     let profile = cx.profile;
     let idle = idle_time(
-        WaitSource::from_workload(w.kind()),
+        cx.history.wait_source(w.kind()),
         q,
         profile.statement_metrics().reads,
         q.temporary_work.as_ref().is_none_or(|work| work.has_measurements() && !work.has_observed_work()),

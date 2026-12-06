@@ -9,24 +9,11 @@ mod candidates;
 mod native;
 use native::{QueueEdge, QueuePoint, point};
 
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-#[serde(rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub enum MetadataQueueIssue {
-    UnqualifiedOriginal,
-    IncompleteRead,
-    NativeDetailsNotRecorded,
-    NativeVisibilityUnavailable,
-    UnqualifiedParticipant,
-    PointChanged,
-    LockEvidenceLimited,
-    UnsupportedResource,
-    UnknownModeOrEdge,
-    MixedGrantedAndPending,
-    PendingBlockerNotExposed,
-    NativeLifetimeNotRecorded,
-}
+// bridge(core-cut): removed by the Core re-export sweep
+pub use culprit_model::blocking::{
+    MetadataQueueAffected, MetadataQueueCandidateActor, MetadataQueueHolder, MetadataQueueIssue, MetadataQueueStatus,
+};
+
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(tag = "kind", content = "native", rename_all = "kebab-case", deny_unknown_fields)]
 #[ts(export)]
@@ -35,22 +22,6 @@ pub enum MetadataQueueIssue {
 pub enum MetadataQueueResource {
     PostgresRelation(PostgresRelationLockTag),
     MssqlObject(MssqlObjectLockResource),
-}
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub struct MetadataQueueHolder {
-    pub actor: ActivityKey,
-    pub granted_modes: Vec<String>,
-}
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub struct MetadataQueueAffected {
-    pub actor: ActivityKey,
-    pub requested_mode: String,
 }
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -67,15 +38,6 @@ pub struct MetadataQueueCascade {
     pub holders: Vec<MetadataQueueHolder>,
     pub affected: Vec<MetadataQueueAffected>,
 }
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub enum MetadataQueueStatus {
-    Observed,
-    NotEstablished,
-    Unavailable,
-}
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
@@ -87,17 +49,6 @@ pub struct MetadataQueueEvidence {
     pub issues: Vec<MetadataQueueIssue>,
 }
 
-/// A same-object cohort is a candidate mechanism, never a native pending-blocker edge.
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub struct MetadataQueueCandidateActor {
-    pub actor: ActivityKey,
-    pub modes: Vec<String>,
-    pub durations: Vec<String>,
-    pub requesting_events: Vec<String>,
-}
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]

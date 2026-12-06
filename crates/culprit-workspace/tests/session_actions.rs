@@ -118,19 +118,22 @@ fn unused() -> Error {
 
 fn workspace(path: &std::path::Path, state: &Arc<State>) -> Workspace {
     let state = state.clone();
-    Workspace::open_in(path, std::sync::Arc::new(culprit_portable_roster::builtin_roster())).with_provider(
-        engine_ids::POSTGRES,
-        ProviderRegistration::new(
-            Arc::new(move |spec: &ConnectionSpec, _context| {
-                state.factories.fetch_add(1, Ordering::SeqCst);
-                state.factory_routes.lock().unwrap().push((spec.host.clone(), spec.environment));
-                Ok(Box::new(NativeAction(state.clone())))
-            }),
-            culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
-            vec![],
+    Workspace::open_in(path, std::sync::Arc::new(culprit_portable_roster::builtin_roster()))
+        .with_provider(
+            engine_ids::POSTGRES,
+            ProviderRegistration::new(
+                engine_ids::POSTGRES,
+                Arc::new(move |spec: &ConnectionSpec, _context| {
+                    state.factories.fetch_add(1, Ordering::SeqCst);
+                    state.factory_routes.lock().unwrap().push((spec.host.clone(), spec.environment));
+                    Ok(Box::new(NativeAction(state.clone())))
+                }),
+                culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
+                vec![],
+            )
+            .unwrap(),
         )
-        .unwrap(),
-    )
+        .unwrap()
 }
 fn add(workspace: &Workspace, environment: Environment, auth: AuthKind) {
     workspace

@@ -3,9 +3,7 @@
 use crate::engines::{PlanView, ReadUnit};
 use crate::{PlanVariant, QueryStat, ResolvedSnapshot};
 use culprit_checks::plan_runs::PlanVariantRunStats;
-
-// bridge(core-cut): removed by the Core re-export sweep
-pub use culprit_checks::plan_runs::{PlanRunContext, PlanRunTimes};
+use culprit_model::plan::PlanRunContext;
 
 type NativeWorkloadPlan<'a> = culprit_checks::plan_runs::WorkloadPlan<
     'a,

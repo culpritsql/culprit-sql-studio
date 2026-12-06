@@ -96,5 +96,5 @@ fn input_justifies_enrollment(input: &DiagnosticInput, episode: &DiagnosticEpiso
 /// Native observation clocks must witness continued adversity after the SAME scheduler cooldown.
 /// This does not reserve work; durable admission independently enforces resource/family cooldown and debt.
 pub(crate) fn continuation_due(episode: &DiagnosticEpisode, focus: &SourceReadFocus) -> bool {
-    focus.continuation_due(episode, crate::fleet::FOCUSED_COOLDOWN_SECONDS)
+    focus.continuation_due(episode, culprit_collector::diagnostics::FOCUSED_COOLDOWN_SECONDS)
 }

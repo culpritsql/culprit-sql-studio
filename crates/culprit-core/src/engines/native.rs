@@ -4,6 +4,101 @@ use crate::Engine;
 
 /// Source-owned evidence, catalogs, and native admission for one engine.
 pub trait NativeEngineSpec: Send + Sync {
+    /// Engine-declared DDL lint syntax facts, type aliases, and single-engine rules.
+    fn sql_lint_contribution(&self) -> &'static culprit_checks::sql_lint::SqlLintContribution {
+        &culprit_checks::sql_lint::SqlLintContribution::EMPTY
+    }
+
+    /// Engine-declared predicate recognizing engine-native maintenance fixes that already refresh statistics.
+    fn fix_refreshes_statistics(&self) -> Option<fn(&str, &culprit_model::dialect::GrammarProfile) -> bool> {
+        None
+    }
+
+    /// Engine-declared pressure signal normalization rules.
+    fn signal_rules(&self) -> &'static [culprit_model::resources::SignalRule] {
+        &[]
+    }
+
+    /// Engine-declared syntax classification and phrasing rules for agent briefs.
+    fn brief_rules(&self) -> &'static culprit_model::finding::BriefRules {
+        &culprit_model::finding::BriefRules::EMPTY
+    }
+
+    /// Engine-declared message key (`since`, `key`) explaining why an unread index backing a foreign
+    /// key cannot be dropped when the storage engine requires a backing index.
+    fn required_foreign_key_index_note(&self) -> Option<culprit_model::i18n::CatalogKey<'static>> {
+        None
+    }
+
+    /// Engine-declared display labels for engine-specific plan rules.
+    fn plan_rule_labels(&self) -> &'static [culprit_check_kit::plan_rule_labels::RuleLabel] {
+        &[]
+    }
+
+    /// Engine-specific plan rules downgraded when the enclosing statement is historical or immaterial.
+    fn plan_advice_downgrade_rules(&self) -> &'static [culprit_model::plan::PlanRuleId] {
+        &[]
+    }
+
+    /// Engine-specific plan rule whose missing-index hint is enriched against the snapshot's catalog.
+    fn missing_index_hint_rule(&self) -> Option<culprit_model::plan::PlanRuleId> {
+        None
+    }
+
+    /// Operation name stamped on plans that represent an engine-native statistics-maintenance statement.
+    fn statistics_maintenance_operation(&self, _statement: &str) -> Option<&'static str> {
+        None
+    }
+
+    /// Whether catalog enrichment recomputes implicit-conversion context from current column types.
+    fn checks_plan_changed_columns(&self) -> bool {
+        false
+    }
+
+    /// Whether catalog enrichment expands scan possible keys with their catalog key columns.
+    fn expands_plan_possible_keys(&self) -> bool {
+        false
+    }
+
+    /// Table kind attached to child chunks discovered from hypertable catalog metadata.
+    fn hypertable_chunk_table_kind(&self) -> Option<&'static str> {
+        None
+    }
+
+    /// Node table kinds preserved across plan catalog enrichment when no catalog override applies.
+    fn preserved_plan_table_kinds(&self) -> &'static [&'static str] {
+        &[]
+    }
+
+    /// Synthetic computed-expression output column prefixes omitted from lookup include suggestions.
+    fn synthetic_plan_column_prefixes(&self) -> &'static [&'static str] {
+        &[]
+    }
+
+    /// Engine-declared source IDs used by portable evidence rules.
+    fn evidence_policy(&self) -> culprit_check_kit::evidence::requirements::EvidencePolicy {
+        culprit_check_kit::evidence::requirements::EvidencePolicy::default()
+    }
+
+    /// Whether this owner verifies sharding metadata for index catalog completeness.
+    fn verifies_index_catalog_sharding(&self) -> bool {
+        false
+    }
+
+    /// Engine-specific prerequisite for index catalog completeness on tables matching `judged`.
+    fn index_catalog_problem(
+        &self,
+        _snapshot: &crate::SnapshotDraft,
+        _judged: &dyn Fn(&str, &str) -> bool,
+    ) -> Option<String> {
+        None
+    }
+
+    /// Engine-specific configuration applicability prerequisite.
+    fn configuration_applicability_problem(&self, _snapshot: &crate::SnapshotDraft) -> Option<String> {
+        None
+    }
+
     fn replication_channel(&self) -> Option<&'static culprit_check_kit::replication::ChannelTrend> {
         None
     }
@@ -305,6 +400,11 @@ pub trait NativeEngineSpec: Send + Sync {
     /// Whether `table_ddl` skips secondary indexes that have no captured `CREATE INDEX` definition (`SQLite`).
     fn table_ddl_skips_undefined_secondary_indexes(&self) -> bool {
         false
+    }
+
+    /// Retained interval-history store policy and wording keys for portable workload checks and summaries.
+    fn interval_history_policy(&self) -> culprit_check_kit::recorded_waits::IntervalHistoryPolicy {
+        culprit_check_kit::recorded_waits::IntervalHistoryPolicy::NONE
     }
 }
 

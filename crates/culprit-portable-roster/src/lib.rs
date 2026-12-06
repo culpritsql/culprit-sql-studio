@@ -22,6 +22,11 @@ pub fn file_connections() -> impl Iterator<Item = (&'static EngineId, &'static c
     BUILTIN_PROFILES.iter().filter_map(|profile| profile.connection.connect.file.map(|file| (profile.id, file)))
 }
 
+/// Look up a built-in portable profile by engine ID without issuing an admission handle.
+pub fn profile_for_id(id: &EngineId) -> Option<&'static culprit_model::Profile> {
+    BUILTIN_PROFILES.iter().copied().find(|profile| profile.id == id)
+}
+
 /// All shipped portable profiles in presentation order, regardless of installed drivers.
 pub fn builtin_roster() -> Roster {
     Roster::new(BUILTIN_PROFILES.iter().copied(), COMPARISON_ORDER)

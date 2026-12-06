@@ -21,6 +21,11 @@ impl QueryRead for Reader {
         self.calls.push(sql.into());
         self.replies.pop_front().expect("no native work outside the observed action")
     }
+
+    async fn query_array_rows(&mut self, sql: &str, _: ArrayParameter, _: usize) -> Result<Vec<Row>> {
+        self.calls.push(sql.into());
+        self.replies.pop_front().expect("no native work outside the observed action")
+    }
 }
 fn row(fields: &[(&str, Option<&str>)]) -> Row {
     Row::from_fields(fields.iter().map(|(key, value)| ((*key).into(), value.map(str::to_owned))))

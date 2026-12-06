@@ -9,7 +9,7 @@ use culprit_pgwire_host::NoticeRead;
 use culprit_yugabyte_knowledge::evidence::{QueryTermination, TerminationHistory};
 use culprit_yugabyte_knowledge::{
     DocdbRead, YugabyteRow,
-    docdb::{NodeId, Population, Visibility, Window, terminations_sql},
+    docdb::{NodeId, Population, Visibility, Window, termination_bounds_sql, terminations_sql},
 };
 use std::collections::BTreeSet;
 
@@ -109,15 +109,7 @@ pub(crate) async fn read_from(
         probe.node.iter().cloned().collect()
     };
     let window = session
-        .query(
-            &format!(
-                "SELECT {} AS start,{} AS end,{} AS allowed",
-                crate::probe::timestamp(&format!("to_timestamp({start})")),
-                crate::probe::timestamp(&format!("to_timestamp({end})")),
-                culprit_yugabyte_knowledge::docdb::termination_permission(visibility)
-            ),
-            2,
-        )
+        .query(&termination_bounds_sql(&bounds, visibility), 2)
         .await?
         .into_iter()
         .next()

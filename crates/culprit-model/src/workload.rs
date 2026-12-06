@@ -17,11 +17,13 @@ mod map;
 mod measurement;
 pub use map::QueryEvidence;
 mod population;
+mod ranking;
 mod statement_distribution;
 mod values;
 
 pub use distribution::*;
 pub use population::*;
+pub use ranking::QueryOrder;
 pub use statement_distribution::StatementRuntimeDistribution;
 pub use values::*;
 
@@ -1050,6 +1052,14 @@ pub enum TimelineSource {
     /// Authenticated source-declared native runtime intervals, retaining their original scope and population.
     /// These are neither a Query Store claim nor differences of cumulative scans or individually logged runs.
     NativeIntervals,
+}
+
+impl TimelineSource {
+    /// Whether this timeline records every statement run in fixed engine-kept intervals,
+    /// authorizing high-confidence shift detection rather than sampled or scan-diffed estimates.
+    pub const fn is_complete_interval_history(self) -> bool {
+        matches!(self, Self::QueryStore)
+    }
 }
 
 /// Native wording for a terminal-event history's coverage and missing comparison.

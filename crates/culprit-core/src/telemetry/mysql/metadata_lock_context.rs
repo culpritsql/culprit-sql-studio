@@ -62,12 +62,9 @@ impl MetadataLockContextReceipt for MetadataLockContextDescription {
         let Some(point) = self.point(frame).filter(|point| point.is_valid_for(&self.request.focus.original.key)) else {
             return false;
         };
-        let rows = frame.rows().map(|row| row.observation.clone()).collect::<Vec<_>>();
-        let Ok(reached) =
-            ActivityEvidence::context_for(&rows, &BTreeSet::from([self.request.focus.original.key.clone()]))
-        else {
-            return false;
-        };
+        let rows = frame.rows().map(|row| row.observation).collect::<Vec<_>>();
+        let reached =
+            ActivityEvidence::context_for_frame(frame, &BTreeSet::from([self.request.focus.original.key.clone()]));
         rows.len() == self.cohort.len()
             && rows.iter().all(|row| reached.contains(&row.key) || point.accepts_actor(&row.key))
     }

@@ -1,6 +1,11 @@
 use super::*;
 use crate::read::NativeRead;
-use culprit_model::{ResetMarker, native_counters::CounterNature};
+use culprit_model::{
+    Error, ErrorCode, MeasurementScope, ResetMarker,
+    measurement::CounterUnit,
+    native_counters::{CounterNature, NativeCounterSet},
+    time::canonical_time,
+};
 use culprit_protocol::SourceShutdown;
 
 struct Reader {

@@ -213,6 +213,7 @@ impl Reports<'_> {
         window_minutes: Option<u32>,
         population: Option<&culprit_core::telemetry::NativeIdentity>,
     ) -> Result<Option<Report>> {
+        let window_minutes = crate::window::bound_optional_minutes(window_minutes);
         let Some(summary) = reports::latest_selected_summary(directory, window_minutes, population)? else {
             return Ok(None);
         };
@@ -247,6 +248,7 @@ impl Reports<'_> {
         population: Option<&culprit_core::telemetry::NativeIdentity>,
         purpose: reports::ReplayPurpose,
     ) -> Result<Option<RouteReportInput>> {
+        let window = crate::window::bound_optional_minutes(window);
         let directory = self.paths.reports_dir(&route.stored.id);
         let summary;
         let selected = match report_id {
@@ -293,6 +295,7 @@ impl Reports<'_> {
         window_minutes: Option<u32>,
         select: impl FnOnce(ReportSelection<'_>) -> Result<T>,
     ) -> Result<Option<(Report, T)>> {
+        let window_minutes = crate::window::bound_optional_minutes(window_minutes);
         let Some(summary) = reports::latest_selected_summary(directory, window_minutes, None)? else {
             return Ok(None);
         };

@@ -118,7 +118,7 @@ FOUNDATION_LAYERS = {
     "culprit-mssql": {"culprit-model", "culprit-plans", "culprit-protocol", "culprit-check-kit"},
 }
 MSSQL_KNOWLEDGE_SCOPE = "engines/mssql/knowledge"
-KNOWLEDGE_IO = DATABASE_DRIVERS | NATIVE_IO | LOCAL_DATABASE_FILES | {"dirs", "same-file", "ureq", "walkdir"}
+KNOWLEDGE_IO = DATABASE_DRIVERS | NATIVE_IO | LOCAL_DATABASE_FILES | {"dirs", "same-file", "ureq", "walkdir", "culprit-process", "process-wrap"}
 ALL_FEATURES = object()
 
 FINAL_SERVICES = {"culprit-collector", "culprit-evidence", "culprit-checks", "culprit-synthesis", "culprit-warehouse"}
@@ -236,12 +236,13 @@ def default_rules():
         extra_wire = set() if package in PGWIRE_CONSUMERS else PGWIRE_SHARED
         rules[package] = sibling_sources | extra_wire | FLEET | CLOUD | AUTHENTICATION | NOTIFICATIONS | lower_than_synthesis
     rules.update({package: SOURCES | PGWIRE_SHARED | CLOUD | AUTHENTICATION | NOTIFICATIONS | lower_than_synthesis for package in STORES | RECOVERY})
-    rules.update({package: FLEET | CLOUD | SOURCES | PGWIRE_SHARED | NOTIFICATIONS | {"roxmltree"} | lower_than_synthesis for package in AUTHENTICATION})
-    rules.update({package: FLEET | SOURCES | PGWIRE_SHARED | AUTHENTICATION | CLOUD | NOTIFICATIONS | {"roxmltree"} | lower_than_synthesis
-                  for package in ["culprit-read", "culprit-core"]})
+    rules.update({package: FLEET | CLOUD | SOURCES | PGWIRE_SHARED | NOTIFICATIONS | {"roxmltree", "culprit-process", "process-wrap"} | lower_than_synthesis for package in AUTHENTICATION})
+    rules.update({package: FLEET | SOURCES | PGWIRE_SHARED | AUTHENTICATION | CLOUD | NOTIFICATIONS | {"roxmltree", "culprit-process", "process-wrap"} | lower_than_synthesis
+                  for package in ["culprit-read"]})
+    rules["culprit-core"] = FLEET | SOURCES | PGWIRE_SHARED | AUTHENTICATION | CLOUD | NOTIFICATIONS | {"roxmltree"} | lower_than_synthesis
     rules["culprit-checks"] = (
         FLEET | SOURCES | PGWIRE_SHARED | AUTHENTICATION | CLOUD | NOTIFICATIONS | lower_than_synthesis
-        | {"culprit-core", "culprit-mssql"}
+        | {"culprit-core", "culprit-mssql", "culprit-process", "process-wrap"}
         | {f"culprit-{owner}-knowledge" for owner in (*ENGINE_DIRS, "postgres-family")}
     )
     rules["culprit-auth"] = FLEET | SOURCES | PGWIRE_SHARED | AUTHENTICATION | CLOUD | NOTIFICATIONS | {"roxmltree", "culprit-process", "process-wrap"} | lower_than_synthesis
@@ -255,7 +256,7 @@ def default_rules():
         DATABASE_DRIVERS | {"roxmltree", "ureq", "culprit-http", "culprit-evidence", "culprit-checks", "culprit-read", "culprit-core"}
         | lower_than_synthesis
     )
-    rules["culprit-collector"] = STORES | RECOVERY | CLOUD | SOURCES | PGWIRE_SHARED | AUTHENTICATION | NOTIFICATIONS | lower_than_synthesis | {"culprit-collector-host"}
+    rules["culprit-collector"] = STORES | RECOVERY | CLOUD | SOURCES | PGWIRE_SHARED | AUTHENTICATION | NOTIFICATIONS | lower_than_synthesis | {"culprit-collector-host", "culprit-process", "process-wrap"}
     rules["culprit-cloud"] = FLEET | SOURCES | PGWIRE_SHARED | AUTHENTICATION | NOTIFICATIONS | lower_than_synthesis
     rules["culprit-evidence"] = FLEET | SOURCES | PGWIRE_SHARED | AUTHENTICATION | CLOUD | NOTIFICATIONS | LOCAL_DATABASE_FILES | {"culprit-auth", "culprit-http", "culprit-process", "process-wrap"} | lower_than_synthesis
     notify_forbidden = (FLEET | SOURCES | PGWIRE_SHARED | AUTHENTICATION | CLOUD | LOCAL_DATABASE_FILES | DATABASE_DRIVERS |
@@ -363,6 +364,12 @@ def verify_direct_owner_dependencies(workspace, knowledge_rules):
                     raise RuntimeError(f"{consumer} directly depends on {owner} outside its composition boundary")
 
 
+PROCESS_FORBIDDEN_PACKAGES = {
+    "culprit-warehouse", "culprit-auth", "culprit-http", "culprit-evidence",
+    "culprit-synthesis", "culprit-collector", "culprit-read", "culprit-checks",
+} | AUTHENTICATION
+
+
 def verify_final_manifest_graphs(workspace, roots, knowledge_rules):
     verify_direct_owner_dependencies(workspace, knowledge_rules)
     for package in sorted(roots | {package for _, package, _, _ in knowledge_rules}):
@@ -370,8 +377,8 @@ def verify_final_manifest_graphs(workspace, roots, knowledge_rules):
             raise RuntimeError(f"missing final package: {package}")
         forbidden = {"culprit-core"}
         if package == "culprit-warehouse":
-            forbidden |= WAREHOUSE_FORBIDDEN_ADAPTERS | {"culprit-process", "process-wrap"}
-        elif package == "culprit-auth":
+            forbidden |= WAREHOUSE_FORBIDDEN_ADAPTERS
+        if package in PROCESS_FORBIDDEN_PACKAGES:
             forbidden |= {"culprit-process", "process-wrap"}
         for features in ((), ("default",), workspace.all_features(package)):
             workspace.reject_dependencies(package, features, forbidden)
@@ -3219,6 +3226,163 @@ CORE_PUBLIC_GLOB_CEILING = 0
 CORE_PARENT_GLOB_CEILING = 0
 ADAPTER_GLOB_AREAS = ("authentication", "telemetry", "recovery", "notify")
 ADAPTER_GLOB_CEILING = 0
+COLLECTOR_HOST_CYCLE_MODULES = ("capture", "delivery", "diagnostics", "fleet", "outbox", "synthesis")
+COLLECTOR_HOST_MODULE_CYCLE_CEILING = 0
+# Justified synchronous production exceptions outside crates/culprit-process/src:
+# 1. crates/culprit-cli/src/conn_cmd/password.rs: synchronous TTY `stty` inside Drop
+# 2. app/src-tauri/src/sign_in_page.rs: synchronous desktop browser opener (`open`/`explorer`/`xdg-open`)
+RAW_PROCESS_SPAWN_CEILING = 2
+RAW_PROCESS_CALL = re.compile(r"\bCommand\s*::\s*new\b|\btokio\s*::\s*process\b")
+
+
+def raw_process_spawn_sites(root, rust):
+    desktop = root / "app/src-tauri"
+    if (desktop / "src").is_dir():
+        rust.load_crate(desktop)
+    paths = {path for path, _ in rust.under(root / "crates")} | {
+        path for path in rust.modules if path.is_relative_to(desktop)
+    }
+    sites = []
+    for path in sorted(paths):
+        rel = path.relative_to(root)
+        if rel.as_posix().startswith("crates/culprit-process/src/"):
+            continue
+        code = rust.read(path).code
+        syntax = mask_tokens(code, literals=True)
+        seen_lines = set()
+        for match in RAW_PROCESS_CALL.finditer(syntax):
+            line = code.count("\n", 0, match.start()) + 1
+            if line not in seen_lines:
+                seen_lines.add(line)
+                sites.append(location(rel, code, match.start(), match[0]))
+        for decl in USE.finditer(syntax):
+            end = syntax.find(";", decl.end())
+            if end < 0:
+                continue
+            for parts, alias in import_paths(syntax[decl.end():end]):
+                if (
+                    parts[:2] == ("tokio", "process")
+                    or (parts == ("std", "process") and alias != "process")
+                    or (parts == ("std", "process", "Command") and alias != "Command")
+                ):
+                    line = code.count("\n", 0, decl.start()) + 1
+                    if line not in seen_lines:
+                        seen_lines.add(line)
+                        sites.append(location(rel, code, decl.start(), f"use {'::'.join(parts)} as {alias}"))
+    return sites
+
+
+def collector_host_module_edges(root, rust):
+    crate = root / "crates/culprit-workspace/collector-host"
+    src = crate / "src"
+    if not src.is_dir():
+        if rust.strict:
+            raise RuntimeError("missing ceiling input crates/culprit-workspace/collector-host/src")
+        return {}
+    rust.load_crate(crate)
+    tracked = set(COLLECTOR_HOST_CYCLE_MODULES)
+
+    def target_module(module_name, parts):
+        if not parts:
+            return None
+        if parts[0] == "crate" and len(parts) >= 2:
+            return parts[1] if parts[1] in tracked else None
+        if parts[0] == "super":
+            depth = 0
+            while depth < len(parts) and parts[depth] == "super":
+                depth += 1
+            if depth == len(module_name) and len(parts) > depth and parts[depth] in tracked:
+                return parts[depth]
+        return None
+
+    present = set()
+    edges = {module: {} for module in COLLECTOR_HOST_CYCLE_MODULES}
+    for path, group in sorted(rust.modules.items()):
+        if not path.is_relative_to(src):
+            continue
+        code = rust.read(path).code
+        rel = path.relative_to(root)
+        for mod in group:
+            if not mod.name or mod.name[0] not in tracked:
+                continue
+            source = mod.name[0]
+            present.add(source)
+            syntax = mod.syntax
+            for use in USE.finditer(syntax):
+                end = syntax.find(";", use.end())
+                if end < 0:
+                    continue
+                for parts, _ in import_paths(syntax[use.end():end]):
+                    target = target_module(mod.name, parts)
+                    if target and target != source:
+                        edges[source].setdefault(
+                            target,
+                            location(rel, code, mod.offset + use.start(), f"{source} -> {target}"),
+                        )
+            for token in PATH.finditer(syntax):
+                target = target_module(mod.name, path_parts(token[0]))
+                if target and target != source:
+                    edges[source].setdefault(
+                        target,
+                        location(rel, code, mod.offset + token.start(), f"{source} -> {target}"),
+                    )
+    if rust.strict and (missing := sorted(tracked - present)):
+        raise RuntimeError(
+            f"culprit-collector-host: missing tracked production module(s) for cycle check: {', '.join(missing)}"
+        )
+    return edges
+
+
+def strongly_connected_cycles(edges):
+    index = {}
+    lowlink = {}
+    stack = []
+    on_stack = set()
+    counter = 0
+    cycles = []
+
+    def strongconnect(node):
+        nonlocal counter
+        index[node] = lowlink[node] = counter
+        counter += 1
+        stack.append(node)
+        on_stack.add(node)
+        for neighbor in sorted(edges.get(node, ())):
+            if neighbor not in index:
+                strongconnect(neighbor)
+                lowlink[node] = min(lowlink[node], lowlink[neighbor])
+            elif neighbor in on_stack:
+                lowlink[node] = min(lowlink[node], index[neighbor])
+        if lowlink[node] == index[node]:
+            component = []
+            while True:
+                member = stack.pop()
+                on_stack.remove(member)
+                component.append(member)
+                if member == node:
+                    break
+            if len(component) > 1:
+                cycles.append(sorted(component))
+
+    for node in sorted(edges):
+        if node not in index:
+            strongconnect(node)
+    return sorted(cycles)
+
+
+def collector_host_cycle_ceilings(root, rust):
+    edges = collector_host_module_edges(root, rust)
+    sites = []
+    for component in strongly_connected_cycles(edges):
+        members = set(component)
+        witnesses = [
+            edges[source][target]
+            for source in component
+            for target in sorted(edges.get(source, ()))
+            if target in members
+        ]
+        sites.append(f"{' <-> '.join(component)} ({'; '.join(witnesses)})")
+    yield "module cycle", "culprit-collector-host", COLLECTOR_HOST_MODULE_CYCLE_CEILING, sites
 
 
 def adapter_glob_ceilings(root):
@@ -3302,6 +3466,8 @@ def architecture_ceilings(root, rust=None):
             yield "foreign engine name", scope, 0, list(foundation_engine_sites(root, knowledge, rust, owner=owner))
     yield from core_namespace_ceilings(root)
     yield from adapter_glob_ceilings(root)
+    yield from collector_host_cycle_ceilings(root, rust)
+    yield "raw process spawn", "workspace", RAW_PROCESS_SPAWN_CEILING, raw_process_spawn_sites(root, rust)
     yield from core_model_ceilings(root, rust)
     yield "direct concrete store", "culprit-cli", CLI_DIRECT_STORE_CEILING, cli_store_sites(root)
     yield from secret_access_ceilings(root, rust, location)

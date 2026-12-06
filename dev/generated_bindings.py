@@ -84,6 +84,17 @@ MODEL = PLAN_MODEL | frozenset(name + ".ts" for name in """
     ColumnSort SortDirection TablePreview TablePreviewOptions
     CheckAssessment CheckStatus PostureSnapshot
     AnalysisStage AnalysisExtension PipelineProvenance AnalysisOrigin CollectionProvenance AnalysisProvenance
+    FixWithholdingBasis HistoryBasis PresentationAspect RefinementDecision RefinementOutcome
+    EventKind EventSource EventAction EventLink ChangeRequest ChangeStatus PlanSwitch QueryChange IndexLockCounts IndexEscalationCounts
+    MetadataQueueExplanation OutputBlockingExplanation SourceNativeIntervalExplanation SourceConnectionExplanation
+    ReadWorkExplanation ProviderReaderExplanation OriginalProbeResult ProbeOutcome
+    StatementOutcomeCounts StatementRetryCounts
+    JobAcquisitionReference JobExecutionKind JobExecutionPlacement JobExecutionSourceCoverage JobExecutionAssessment
+    DerivedDiagnosisCounts DerivedOutputGap DerivedOutputCoverage DerivedOutputCoverageSet
+    DerivedContextIssue DerivedCheckEvaluation DerivedInputRole DerivedCatalogTime DerivedCatalogProvenance
+    DerivedDisplayContext DerivedGuidance DerivedAttributionStatus DerivedCausalRoleKind DerivedCausalRole
+    MetadataQueueIssue MetadataQueueHolder MetadataQueueAffected MetadataQueueStatus MetadataQueueCandidateActor
+    OutputBlockingIssue OutputBlockingStatus
 """.split())
 
 PROTOCOL = frozenset(name + ".ts" for name in """
@@ -118,6 +129,12 @@ PROTOCOL = frozenset(name + ".ts" for name in """
     MonitoringEnrollmentSummary MonitoringGap MonitoringGapReason MonitoringScheduleSummary
     ActivityPolicy IntervalDiscoveryRequest MonitoringPolicy protocol/FleetInventoryFields protocol/FleetScheduleFields
     protocol/FleetTargetFields IntervalDiscoveryPage protocol/ScheduledCollectionFields
+    ConnectionOutcomeReference ConnectionOutcomeMetric ConnectionOutcomeEntry ConnectionOutcomeReport
+    CurrentRequestWorkEntry CurrentRequestWorkReport
+    SessionCensusField SessionCensusEntry SessionCensusReport SessionClientGroupKey SessionCensusClientGroup
+    SessionCensusClientGroups SessionClientDatabase RecentClientPopulationCoverage SessionCensusRecentClients
+    DerivedInputReference DerivedChangeEvaluation DerivedQuery DerivedCause
+    HeadKind
 """.split())
 
 

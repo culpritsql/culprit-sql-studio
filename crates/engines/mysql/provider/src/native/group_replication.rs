@@ -4,15 +4,15 @@
 //! https://dev.mysql.com/doc/refman/8.4/en/performance-schema-replication-group-members-table.html
 //! https://dev.mysql.com/doc/refman/8.4/en/performance-schema-replication-group-member-stats-table.html
 use super::{instance, invalid, one, text};
-use crate::{connect::Flavor, read::QueryRead, rows::Rec};
-use culprit_model::{Error, ErrorCode, Result, SourceState, StateSourceCoverage};
+use crate::read::QueryRead;
+use culprit_model::{ErrorCode, Result, SourceState, StateSourceCoverage};
+pub(crate) use culprit_mysql_knowledge::group_replication::{supported, unsupported};
 use culprit_mysql_knowledge::{
     group_replication::{
-        GroupRow, MYSQL_GROUP_MAX_MEMBERS, MysqlGroupMember, MysqlGroupReplicationMetadata, MysqlGroupReplicationPoint,
-        MysqlGroupStatistics,
+        CONTEXT_SQL, MYSQL_GROUP_MAX_MEMBERS, MysqlGroupReplicationMetadata, MysqlGroupReplicationPoint,
+        decode_metadata, decode_point,
     },
-    operations::{GROUP_LAYOUT, GroupCounter, GroupKind, GroupLayout},
-    reads::{Availability, AvailabilityRule, ServerFeatures},
+    operations::{GROUP_LAYOUT, GroupKind, GroupLayout},
 };
 use culprit_protocol::CollectionStop;
 use mysql_async::Value;
@@ -72,85 +72,12 @@ pub(crate) async fn context(reader: &mut impl QueryRead) -> Result<(Context, Str
     if !supported(platform.flavor, &platform.version, platform.performance_schema) {
         return Err(unsupported());
     }
-    let configuration = one(reader, "SELECT @@GLOBAL.server_uuid AS server_uuid,
-        (SELECT PLUGIN_STATUS FROM information_schema.PLUGINS WHERE PLUGIN_NAME='group_replication') AS plugin_status,
-        (SELECT VARIABLE_VALUE FROM performance_schema.global_variables WHERE VARIABLE_NAME='group_replication_group_name') AS group_id,
-        DATE_FORMAT(UTC_TIMESTAMP(6), '%Y-%m-%dT%H:%i:%s.%fZ') AS observed_at", vec![]).await?;
-    let group_id = configuration
-        .native_text("group_id")?
-        .filter(|value| !value.is_empty())
-        .map(|value| uuid(&value))
-        .transpose()?;
+    let configuration = one(reader, CONTEXT_SQL, vec![]).await?;
     let instance = platform.identify(reader, &configuration).await?;
     let layout = Layout::read(reader).await?;
-    let observed_at = text(&configuration, "observed_at")?;
-    let metadata = MysqlGroupReplicationMetadata {
-        observed_at: observed_at.clone(),
-        group_id,
-        plugin_status: configuration.native_text("plugin_status")?,
-        members_layout: layout.members(),
-        statistics_layout: layout.statistics(),
-    };
-    if !metadata.is_valid() {
-        return Err(invalid());
-    }
+    let metadata = decode_metadata(&configuration, layout.members(), layout.statistics())?;
+    let observed_at = metadata.observed_at.clone();
     Ok((Context { instance, metadata, layout }, observed_at))
-}
-pub(crate) fn supported(flavor: Flavor, version: &str, performance_schema: bool) -> bool {
-    AvailabilityRule::GroupReplication.available(ServerFeatures {
-        flavor,
-        version,
-        performance_schema,
-        slow_log_table: false,
-        quantile_columns: false,
-    }) == Availability::Available
-}
-pub(crate) fn unsupported() -> Error {
-    Error::new(ErrorCode::Unsupported, culprit_model::message!("provider.mysql.group_replication.unsupported"))
-}
-
-fn decode(kind: GroupKind, row: &Rec, context: &Context) -> Result<MysqlGroupReplicationPoint> {
-    let group_id = uuid(&text(row, "group_id")?)?;
-    let observer = uuid(&text(row, "observer_id")?)?;
-    let member_id = uuid(&text(row, "member_id")?)?;
-    let channel = text(row, "channel")?;
-    let observed_at = text(row, "observed_at")?;
-    let point = match kind {
-        GroupKind::Members => MysqlGroupReplicationPoint::Member(Box::new(MysqlGroupMember {
-            group_id,
-            member_id,
-            channel,
-            observed_at,
-            state: text(row, "member_state")?,
-            role: row.native_text("member_role")?.filter(|value| !value.is_empty()),
-            version: row.native_text("member_version")?.filter(|value| !value.is_empty()),
-        })),
-        GroupKind::Statistics => MysqlGroupReplicationPoint::Statistics(Box::new(MysqlGroupStatistics {
-            group_id,
-            member_id,
-            channel,
-            observed_at,
-            view_id: row.native_text("view_id")?.filter(|value| !value.is_empty()),
-            certification_queue: count(row, GroupCounter::CertificationQueue)?,
-            checked: count(row, GroupCounter::Checked)?,
-            conflicts: count(row, GroupCounter::Conflicts)?,
-            rows_validating: count(row, GroupCounter::RowsValidating)?,
-            applier_queue: count(row, GroupCounter::ApplierQueue)?,
-            remote_applied: count(row, GroupCounter::RemoteApplied)?,
-            local_proposed: count(row, GroupCounter::LocalProposed)?,
-            local_rollback: count(row, GroupCounter::LocalRollback)?,
-        })),
-    };
-    let row = GroupRow { observer, point };
-    let group = context.metadata.group_id.as_deref().ok_or_else(|| CollectionStop::SourceChanged.error())?;
-    row.validate_for(group, &context.instance.resource.native.id)?;
-    Ok(row.point)
-}
-fn count(row: &Rec, counter: GroupCounter) -> Result<Option<String>> {
-    Ok(row.unsigned(counter.alias())?.map(|value| value.to_string()))
-}
-fn uuid(value: &str) -> Result<String> {
-    Ok(instance::resource(Flavor::Mysql, value)?.native.id)
 }
 
 pub(crate) struct Observations {
@@ -181,7 +108,8 @@ pub(crate) async fn read(reader: &mut impl QueryRead, context: &Context, limit: 
         let mut keys = BTreeSet::new();
         let mut decoded = Vec::new();
         for row in rows {
-            let point = decode(kind, &row, context)?;
+            let point =
+                decode_point(kind, &row, context.metadata.group_id.as_deref(), &context.instance.resource.native.id)?;
             if point.source() != kind.source() || !keys.insert(point.key()?) {
                 return Err(invalid());
             }

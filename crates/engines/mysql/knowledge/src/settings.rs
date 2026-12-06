@@ -1,5 +1,7 @@
 //! Native SHOW GLOBAL VARIABLES metadata and projection for live and retained reads.
 
+use std::collections::HashMap;
+
 use culprit_model::{
     MeasurementScope, Result,
     catalog::{MAX_NATIVE_SETTING_VALUE_BYTES, Setting},
@@ -8,12 +10,64 @@ use culprit_model::{
 use crate::{
     invalid,
     operations::{GlobalVariable, global_variables},
-    reads::{Flavor, NativeEvidenceRow},
+    reads::{Flavor, NativeEvidenceRow, ScanRow},
 };
 
 pub const SOURCE: &str = "global-variables";
 pub const NAMESPACE: &str = "global";
 pub const MAX_ROWS: u32 = 23;
+
+#[derive(Clone, Copy)]
+pub enum VariableSet {
+    Configuration,
+    Status,
+}
+
+impl VariableSet {
+    pub fn source(self) -> &'static str {
+        match self {
+            Self::Configuration => "global-variables",
+            Self::Status => "global-status",
+        }
+    }
+
+    /// Build a `SHOW GLOBAL VARIABLES/STATUS WHERE Variable_name IN (...)` statement for allowlisted ASCII names.
+    pub fn query(self, names: &[&str]) -> String {
+        debug_assert!(
+            !names.is_empty()
+                && names
+                    .iter()
+                    .all(|name| !name.is_empty() && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'))
+        );
+        let kind = match self {
+            Self::Configuration => "VARIABLES",
+            Self::Status => "STATUS",
+        };
+        let list = names.iter().map(|n| format!("'{n}'")).collect::<Vec<_>>().join(", ");
+        format!("SHOW GLOBAL {kind} WHERE Variable_name IN ({list})")
+    }
+}
+
+pub fn decode_variables(rows: &[impl NativeEvidenceRow]) -> Result<Vec<(String, String)>> {
+    let mut values = Vec::new();
+    for row in rows {
+        if let (Some(name), Some(value)) = (row.native_text("variable_name")?, row.native_text("value")?) {
+            values.push((name.to_ascii_lowercase(), value));
+        }
+    }
+    Ok(values)
+}
+
+pub fn decode_status(rows: &[impl ScanRow], names: &[&str]) -> HashMap<String, f64> {
+    rows.iter()
+        .filter_map(|row| {
+            let name = row.text("variable_name")?;
+            let value = row.text("value")?;
+            let canonical = names.iter().find(|n| n.eq_ignore_ascii_case(&name))?;
+            Some(((*canonical).to_string(), value.trim().parse::<f64>().ok()?))
+        })
+        .collect()
+}
 
 #[derive(Clone)]
 pub struct GlobalVariableReading {

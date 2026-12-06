@@ -34,6 +34,14 @@ pub use tree::parse as parse_tree;
 
 pub type OwnerFacts = NoNativePlanFacts;
 
+/// Display labels for MySQL and MariaDB's engine-specific plan rules.
+#[cfg(feature = "native-profile")]
+pub const PLAN_RULE_LABELS: &[(culprit_model::plan::PlanRuleId, culprit_model::i18n::CatalogKey<'static>)] = &[
+    (culprit_model::plan::PlanRuleId::from_static("join-buffer"), catalog_key!("insight.join_buffer.rule")),
+    (culprit_model::plan::PlanRuleId::from_static("temp-table-sort"), catalog_key!("insight.temp_table_sort.rule")),
+    (culprit_model::plan::PlanRuleId::from_static("index-ignored"), catalog_key!("insight.index_ignored.rule")),
+];
+
 pub const CODEC_MYSQL_JSON: CodecRegistration<OwnerFacts> = CodecRegistration {
     tag: "mysql-json",
     label: catalog_key!("engine.plans.format.mysql_json"),

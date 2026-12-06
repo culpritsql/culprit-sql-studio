@@ -38,7 +38,10 @@ pub fn explain(
         || {
             let incident = activity.map(|activity| recorded_incident(activity, grammar)).transpose()?.flatten();
             let refused = if collect_refused {
-                ActivityEvidence::observed_session_generation_refusals(observations.iter().map(|page| &page.request))?
+                ActivityEvidence::observed_session_generation_refusals_for_profile(
+                    observations.iter().map(|page| &page.request),
+                    crate::engines::native_policy::mssql(),
+                )?
             } else {
                 BTreeSet::new()
             };

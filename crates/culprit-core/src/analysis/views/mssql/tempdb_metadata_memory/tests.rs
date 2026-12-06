@@ -1,10 +1,6 @@
-use super::{
-    CollectionStop, CollectionTarget, CounterNature, CounterUnit, ErrorCode, MSSQL_TEMPDB_METADATA_CONSUMER_KIND,
-    MSSQL_TEMPDB_METADATA_CONSUMERS, MSSQL_TEMPDB_METADATA_FEATURE_KIND, NativeCounterSample, NativeCounterSet,
-    NativeIdentity, NativeReadContext, SharedResourceIdentity, SharedResourceKind, SourcePartition, SourceState,
-    StateSourceCoverage, TempdbMetadataMemoryEvidence, TempdbMetadataMemoryReport, explain, t,
-};
-use culprit_model::MeasurementScope;
+use super::{TempdbMetadataMemoryEvidence, TempdbMetadataMemoryReport, explain};
+use crate::{SourceState, telemetry::*};
+use culprit_model::{ErrorCode, MeasurementScope, t};
 use std::collections::BTreeMap;
 
 fn context() -> NativeReadContext {
@@ -229,8 +225,8 @@ fn mismatched_coverage_and_missing_profile_retained_the_same_stop_with_distinct_
     }
     let [coverage_rule, profile_rule] =
         [&coverage_mismatch, &missing_profile].map(|error| error.diagnostic().unwrap().locator().unwrap());
-    assert!(coverage_rule.starts_with("culprit_core::analysis::views::mssql::tempdb_metadata_memory:"));
-    assert!(profile_rule.starts_with("culprit_core::analysis::views::mssql::tempdb_metadata_memory:"));
+    assert!(coverage_rule.starts_with("culprit_mssql::resources::tempdb_metadata_memory::report:"));
+    assert!(profile_rule.starts_with("culprit_mssql::resources::tempdb_metadata_memory::report:"));
     assert_ne!(coverage_rule, profile_rule);
 }
 

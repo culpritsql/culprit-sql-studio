@@ -11,11 +11,16 @@ use crate::{
     replication_trends::{CHANNEL_CAPTURE, ChannelMeasurements, ChannelUnit, channel_name},
 };
 
+pub const SOURCE_PREFIX: &str = "mysql-";
 pub const ALLOCATOR_CAPTURE: &str = "mysql-information_schema.tables";
 pub const GLOBAL_STATUS_CAPTURE: &str = "mysql-global-status";
 pub const ALLOCATOR_SOURCE: &str = "information_schema.tables";
 pub const ALLOCATOR_OBJECT: &str = "auto-increment";
 pub const NEXT_VALUE: &str = "next_value";
+
+pub fn telemetry_source(native_source: &str) -> String {
+    format!("{SOURCE_PREFIX}{native_source}")
+}
 
 #[derive(Clone, Copy)]
 pub enum IncidentFamily {

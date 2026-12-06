@@ -78,6 +78,7 @@ static CONNECTION: ConnectionProfile = ConnectionProfile {
     session_actions: &[],
     session_id_format: SessionIdFormat::NativeId,
     validate_session_id: validate_numeric_session_id,
+    validate_session_generation: None,
     waiting_state: "active",
     validates_statements_on_server: false,
     server_read_statements: &["SELECT"],

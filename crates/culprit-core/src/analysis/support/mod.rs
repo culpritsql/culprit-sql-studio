@@ -1,13 +1,11 @@
 mod handles;
 pub(crate) mod mssql;
-// bridge(core-cut): removed by the Core re-export sweep
 pub(crate) use culprit_model::coverage as source_coverage;
 pub(crate) use mssql::request_memory;
 #[cfg(test)]
 pub(crate) mod tests;
 
 use crate::i18n::Message;
-pub use culprit_check_kit::predicate_columns::predicate_columns;
 pub use handles::{
     Handle, app_queries_in, first_verb, is_monitoring_query_in, is_monitoring_text, main_statement, mentions_word,
     names_table, query_handle, query_handle_of, statement_handle, statement_handle_of, write_target_in,
@@ -29,19 +27,14 @@ use culprit_model::key;
 use culprit_model::{EngineId, Severity};
 
 // bridge(core-cut): removed by the Core re-export sweep
-pub use culprit_check_kit::evidence::{severity_for_recent_time, severity_for_share};
-// bridge(core-cut): removed by the Core re-export sweep
-pub use culprit_check_kit::index_findings::{index_name, lower_set, qualified_in, score_for_share, subject};
-// bridge(core-cut): removed by the Core re-export sweep
-pub use culprit_check_kit::lock_advice::LockHolder;
-// bridge(core-cut): removed by the Core re-export sweep
-pub use culprit_check_kit::settings::{
-    days_between, parse_epoch_seconds, per_day_is_measured, setting_change as setting_change_in,
+pub use culprit_check_kit::{
+    evidence::severity_for_recent_time,
+    index_findings::{index_name, lower_set, qualified_in, score_for_share, subject},
+    lock_advice::LockHolder,
+    predicate_columns::predicate_columns,
+    settings::{days_between, parse_epoch_seconds, per_day_is_measured, setting_change as setting_change_in},
+    workload_finding::{QueryImpact, query_refs, window_phrase},
 };
-// bridge(core-cut): removed by the Core re-export sweep
-pub use culprit_check_kit::workload_finding::{QueryImpact, query_refs, window_phrase};
-// bridge(core-cut): removed by the Core re-export sweep
-pub use crate::SettingChange;
 
 #[cfg(test)]
 pub fn finding(check: &str, key: &str, category: Category, subject: Subject) -> Finding {
@@ -178,16 +171,15 @@ pub fn apply_query_impact(f: &mut Finding, impact: &QueryImpact) {
     f.impact.set_keyed_label(key!("support.impact.share"), format::database_time_share(impact.share));
 }
 
-// Cut 5: moves to culprit-mssql.
 /// Coverage established before redaction stays attached to the statement that supplied it.
 pub(crate) fn fits_index_filter(index: &IndexStat, asking: &[&QueryStat]) -> bool {
-    let Some(filter) = index.filter.as_deref() else {
-        return true;
-    };
-    if let Some(facts) = &index.filter_facts {
-        return !asking.is_empty() && asking.iter().all(|q| facts.matching_queries.contains(&q.id));
-    }
-    !asking.is_empty() && asking.iter().all(|q| culprit_mssql::index_filter::matches(&index.table, filter, &q.text))
+    let queries: Vec<(&str, &str)> = asking.iter().map(|q| (q.id.as_str(), q.text.as_str())).collect();
+    culprit_mssql::index_filter::fits_index_filter_parts(
+        &index.table,
+        index.filter.as_deref(),
+        index.filter_facts.as_ref(),
+        &queries,
+    )
 }
 
 pub(crate) fn writes_per_day(snapshot: &Snapshot, schema: &str, table: &str) -> Option<f64> {
@@ -202,10 +194,9 @@ pub(crate) fn writes_per_day(snapshot: &Snapshot, schema: &str, table: &str) -> 
     )
 }
 
-// Cut 5: moves to culprit-mssql.
+// bridge(core-cut): removed by the Core re-export sweep
 pub(crate) use culprit_mssql::included_columns::LargeIncludes;
 
-// Cut 5: moves to culprit-mssql.
 /// Keep the existing observation and its table's stored allocation together.
 pub(crate) fn large_includes_in(
     snapshot: &Snapshot,
@@ -214,17 +205,18 @@ pub(crate) fn large_includes_in(
     table: &str,
     include: &mut Vec<String>,
 ) -> Option<LargeIncludes> {
-    if engine != crate::engine_ids::MSSQL {
-        return None;
-    }
-    let apart = snapshot.table(schema, table).and_then(|table| match (table.lob_bytes, table.overflow_bytes) {
-        (None, None) => None,
-        (lob, overflow) => Some(lob.unwrap_or(0.0) + overflow.unwrap_or(0.0)),
-    });
-    culprit_mssql::included_columns::assess(&snapshot.columns, schema, table, include, apart)
+    let table_row = snapshot.table(schema, table);
+    culprit_mssql::included_columns::assess_for_engine(
+        &engine,
+        &snapshot.columns,
+        table_row.and_then(|t| t.lob_bytes),
+        table_row.and_then(|t| t.overflow_bytes),
+        schema,
+        table,
+        include,
+    )
 }
 
-// Cut 5: moves to culprit-mssql.
 /// [`large_includes_in`], and the sentence that says what was left out.
 pub(crate) fn drop_large_includes(
     snapshot: &Snapshot,
@@ -235,7 +227,6 @@ pub(crate) fn drop_large_includes(
     drop_large_includes_in(snapshot, snapshot.server.engine.clone(), schema, table, include)
 }
 
-// Cut 5: moves to culprit-mssql.
 pub(crate) fn drop_large_includes_in(
     snapshot: &Snapshot,
     id: EngineId,
@@ -360,7 +351,7 @@ pub fn watched_days_in(snapshot: &Snapshot, profile: &crate::Profile) -> Option<
         snapshot.pressure.as_ref().and_then(|p| p.uptime_hours),
         &snapshot.taken_at,
         &snapshot.sources,
-        crate::source_id::DOCDB_INDEX_USAGE,
+        crate::engines::native_spec_for_id(profile.id).evidence_policy().per_node_index_usage_source,
         snapshot.indexes.iter().filter(|i| i.reads.is_some()).map(|i| i.counters_since.as_deref()),
         profile,
     )
@@ -411,16 +402,6 @@ pub(crate) fn top_findings_cost<'a>(
     )
 }
 
-pub(crate) fn top_findings_cost_message<'a>(
-    snapshot: &'a Snapshot,
-    findings: impl IntoIterator<Item = &'a Finding>,
-) -> Option<Message> {
-    culprit_check_kit::workload_finding::top_findings_cost_message(
-        snapshot.workload.as_ref(),
-        findings.into_iter().map(|f| &f.base),
-    )
-}
-
 pub fn top_findings_share<'a>(
     snapshot: &'a Snapshot,
     findings: impl IntoIterator<Item = &'a crate::Finding>,
@@ -428,27 +409,6 @@ pub fn top_findings_share<'a>(
     culprit_check_kit::workload_finding::top_findings_share(
         snapshot.workload.as_ref(),
         findings.into_iter().map(|f| &f.base),
-    )
-}
-
-pub fn top_findings_scans_message<'a>(
-    snapshot: &'a Snapshot,
-    findings: impl IntoIterator<Item = &'a crate::Finding>,
-) -> Option<Message> {
-    culprit_check_kit::workload_finding::top_findings_scans_message(
-        snapshot.workload.as_ref(),
-        findings.into_iter().map(|f| &f.base),
-    )
-}
-
-pub(crate) fn summary_window_with(
-    snapshot: &Snapshot,
-    profile: impl FnOnce() -> &'static crate::Profile,
-) -> Option<Message> {
-    culprit_check_kit::workload_finding::summary_window_with(
-        snapshot.workload.as_ref(),
-        snapshot.options.as_ref(),
-        profile,
     )
 }
 
@@ -473,7 +433,7 @@ pub fn counter_rate_per_day_since(snapshot: &Snapshot, total: f64, reset: &crate
 }
 
 #[cfg(test)]
-fn setting_change(server: &crate::ServerInfo, name: &str, value: &str) -> SettingChange {
+fn setting_change(server: &crate::ServerInfo, name: &str, value: &str) -> crate::SettingChange {
     setting_change_in(server, name, value, {
         let engine_id = server.engine.clone();
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
@@ -541,32 +501,5 @@ pub fn find_lock_holder_in(
     )
 }
 
-// Cut 5: moves to culprit-mssql.
-/// A statistic a plan was compiled with, as SQL Server's plan XML names it (its `StatisticsInfo`, kept in the plan's raw
-/// XML; the parser keeps nothing else of it): unquoted names.
-pub struct PlanStatistic {
-    pub schema: String,
-    pub table: String,
-    pub name: String,
-}
-
-// Cut 5: moves to culprit-mssql.
-/// The statistics `plan` was compiled with ([`PlanStatistic`]): none for a plan without raw XML, or another engine's.
-pub fn plan_statistics(plan: &crate::Plan) -> Vec<PlanStatistic> {
-    let Some(raw) = plan.raw.as_deref() else { return Vec::new() };
-    let attr = |tag: &str, key: &str| -> Option<String> {
-        let at = tag.find(&format!(" {key}=\""))? + key.len() + 3;
-        Some(tag[at..].split('"').next()?.trim_matches(['[', ']']).to_string())
-    };
-    raw.split("<StatisticsInfo ")
-        .skip(1)
-        .filter_map(|rest| {
-            let tag = format!(" {}", rest.split('>').next()?);
-            Some(PlanStatistic {
-                schema: attr(&tag, "Schema")?,
-                table: attr(&tag, "Table")?,
-                name: attr(&tag, "Statistics")?,
-            })
-        })
-        .collect()
-}
+// bridge(core-cut): removed by the Core re-export sweep
+pub use culprit_mssql::plan_capture::statistics::{PlanStatistic, plan_statistics};

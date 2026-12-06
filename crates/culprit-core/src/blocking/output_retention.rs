@@ -5,22 +5,9 @@ use super::{
 };
 use crate::{Result, telemetry::*};
 
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-#[serde(rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub enum OutputBlockingIssue {
-    UnqualifiedOriginal,
-    IncompleteRead,
-    PointChanged,
-    NativeDetailsNotRecorded,
-    LockEvidenceLimited,
-    OwnerContextMissing,
-    UnknownRequestPopulation,
-    MultipleCurrentRequests,
-    UnqualifiedStatement,
-    UnknownNativeWait,
-}
+// bridge(core-cut): removed by the Core re-export sweep
+pub use culprit_model::blocking::{OutputBlockingIssue, OutputBlockingStatus};
+
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 #[ts(export)]
@@ -45,15 +32,6 @@ pub struct OutputBlockingCase {
     pub owner: NativeBlockingOwnerContext,
     pub dependency: OutputBlockingDependency,
     pub object_label: Option<String>,
-}
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub enum OutputBlockingStatus {
-    Observed,
-    NotEstablished,
-    Unavailable,
 }
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]

@@ -1,11 +1,6 @@
-use super::{
-    CaptureIdentity, CaptureRevision, CapturedQueryHistoryRead, CapturedReadRef, CapturedStreamRows,
-    CollectionDescription, MeasurementValue, NativeIdentity, NativeMeasurementKey, PageServerReadAvailability,
-    PageServerReadStatistics, QueryHistoryDescription, QueryHistoryFragment, QueryHistoryPopulationBinding,
-    ReferenceCoverage, RuntimeMeasurement, RuntimeMetric, RuntimeMetricKey, RuntimeMetricUnit, SourceContinuity,
-    SourceObservation, SourcePartition, SourceState, StatementReferences, TelemetryInterval, TelemetryRecord,
-    TelemetryStream, digest, explain, format, t, unavailable,
-};
+use super::{explain, unavailable};
+use crate::{SourceState, telemetry::*};
+use culprit_model::{format, t};
 fn original() -> CapturedQueryHistoryRead {
     let source = CollectionDescription {
         target: crate::DatabaseIdentity::server(crate::engine_ids::MSSQL, "original", "original.invalid", 1433, None)

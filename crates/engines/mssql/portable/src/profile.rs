@@ -117,6 +117,7 @@ static CONNECTION: ConnectionProfile = ConnectionProfile {
     session_actions: &[SessionAction::Terminate],
     session_id_format: SessionIdFormat::NativeId,
     validate_session_id: validate_numeric_session_id,
+    validate_session_generation: Some(|key| crate::is_established_login_time(&key.session.generation)),
     waiting_state: "suspended",
     validates_statements_on_server: true,
     server_read_statements: &["SELECT", "SELECT WITHOUT QUERY", "XML SELECT", "JSON SELECT"],

@@ -49,6 +49,7 @@ async fn workspace_uses_the_same_credential_interface_for_entra_and_iam_without_
                 .with_provider(
                     engine_ids::POSTGRES,
                     crate::ProviderRegistration::new(
+                        engine_ids::POSTGRES,
                         Arc::new(move |spec, _context| {
                             *observed.lock().unwrap() = Some((
                                 spec.token.as_ref().is_some_and(|value| value.expose_secret() == "owned-token-canary"),
@@ -60,7 +61,8 @@ async fn workspace_uses_the_same_credential_interface_for_entra_and_iam_without_
                         Vec::new(),
                     )
                     .unwrap(),
-                );
+                )
+                .unwrap();
         workspace
             .add_connection(NewConnection {
                 name: "fixture".into(),
@@ -154,6 +156,7 @@ async fn authentication_plugins_own_credential_acquisition_and_the_entire_intera
             .with_provider(
                 engine_ids::POSTGRES,
                 crate::ProviderRegistration::new(
+                    engine_ids::POSTGRES,
                     Arc::new(|spec, _context| {
                         assert_eq!(spec.token.as_ref().map(culprit_core::Secret::expose_secret), Some("plugin-token"));
                         assert_eq!(spec.user.as_deref(), Some("plugin-user"));
@@ -163,7 +166,8 @@ async fn authentication_plugins_own_credential_acquisition_and_the_entire_intera
                     Vec::new(),
                 )
                 .unwrap(),
-            );
+            )
+            .unwrap();
     workspace
         .add_connection(NewConnection {
             name: "fixture".into(),

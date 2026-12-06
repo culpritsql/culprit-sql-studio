@@ -225,13 +225,15 @@ async fn request() -> CollectionRequest {
         selection: CollectionSelection::Activity { focus: None },
         budget: CollectionBudget::default(),
     };
+    let metadata_at_original =
+        replace(&instance_metadata(), &[("observed_at", Val::Text("2020-01-01T05:59:59Z".into()))]);
     let (mut src, _) = source(
         vec![
-            Ok(vec![instance_metadata()]),
+            Ok(vec![metadata_at_original.clone()]),
             Ok(vec![instance_epoch(100)]),
             Ok(vec![authority("2020-01-01T05:59:59Z", Some("READ_ONLY"))]),
             Ok(vec![readonly_activity_row()]),
-            Ok(vec![instance_metadata()]),
+            Ok(vec![metadata_at_original]),
             Ok(vec![instance_epoch(100)]),
             Ok(vec![authority("2020-01-01T05:59:59Z", Some("READ_ONLY"))]),
         ],

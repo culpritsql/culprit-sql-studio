@@ -70,6 +70,3 @@ pub fn instance_resource_read(
 fn invalid() -> Error {
     CollectionStop::InvalidPage.error()
 }
-
-#[cfg(test)]
-mod tests;

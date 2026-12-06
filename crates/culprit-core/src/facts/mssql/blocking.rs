@@ -11,7 +11,7 @@ pub fn blocking_lookup(focus: &ActivityRequestFocus) -> Result<BlockingLookup> {
         focus.is_blocking_focus(),
         &focus.source,
         &focus.target,
-        focus.original.has_session_generation_authority(),
+        focus.original.has_session_generation_authority_for_engine(&focus.target.engine()),
         focus.database_writable,
         &focus.partition,
     )?;

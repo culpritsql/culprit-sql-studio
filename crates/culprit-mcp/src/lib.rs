@@ -4,6 +4,8 @@
 //! `run_query` needs the connection's agent access set to `query`, a single read-only statement, and a person approving
 //! that exact statement in the desktop app. Started calls attempt to append their disposition to the audit log.
 
+#![cfg_attr(not(test), deny(clippy::unwrap_used))]
+
 mod audit;
 mod init;
 mod locks;

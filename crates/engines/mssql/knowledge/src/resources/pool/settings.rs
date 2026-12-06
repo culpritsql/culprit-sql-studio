@@ -4,6 +4,8 @@ use culprit_model::{ErrorCode, Result};
 use culprit_protocol::CollectionBudget;
 use std::collections::BTreeSet;
 
+pub mod report;
+
 pub const MSSQL_POOL_SETTINGS_SOURCE: &str = "pool-resource-governance-settings";
 pub const MSSQL_POOL_SETTINGS_NAMESPACE: &str = "sys.dm_user_db_resource_governance";
 pub const MSSQL_POOL_SETTING_NAMES: [&str; 6] =

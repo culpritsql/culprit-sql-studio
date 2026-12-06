@@ -3,7 +3,7 @@ use super::{
     QueryStoreDefinitionRecord, QueryStoreStatementBinding, SourceObservation, StatementOrigin, TelemetryRecord,
     TelemetryStream, digest,
 };
-use crate::analysis::views::mssql::query_store_definitions::{MAX_DEFINITION_RECORDS, STATEMENT_PREVIEW_CHARACTERS};
+use crate::analysis::views::mssql::query_store_definitions::MAX_DEFINITION_RECORDS;
 use crate::page_server_read_report::PageServerReadReport;
 use crate::reports::query_store_statement_report::{QueryStoreDefinitionNamespace, QueryStoreStatementExplanation};
 use culprit_mssql::query_store::identity::query_store_database_namespace;
@@ -223,41 +223,6 @@ fn missing_bodies_and_unavailable_payloads_keep_binding_completeness_and_native_
         assert!(statement(&report).preview.is_none());
         assert!(report.definition_read.as_ref().unwrap().read_complete);
         assert_eq!(report.entries[0].executions, "9007199254740993");
-    }
-}
-
-#[test]
-fn captured_origin_and_unicode_preview_use_the_existing_payload_and_character_limit() {
-    for origin in [StatementOrigin::Application, StatementOrigin::CulpritMonitoring, StatementOrigin::EngineInternal] {
-        let mut fixture = captured_fixture();
-        let definition = &mut fixture.definitions[0];
-        definition.origin = origin;
-        definition.monitoring_template_id =
-            (origin == StatementOrigin::CulpritMonitoring).then(|| digest(b"original-capture-monitoring-template"));
-        definition.sql = {
-            let engine_id = crate::engine_ids::MSSQL;
-            let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
-            let owner = roster.require(&engine_id).unwrap();
-            crate::telemetry::DefinitionPayload::sql_with_grammar(
-                &format!(
-                    "SELECT 'private-captured-canary' AS secret, [{}] FROM dbo.orders OPTION(RECOMPILE)",
-                    "界".repeat(600)
-                ),
-                owner.grammar(),
-            )
-        };
-        let expected_template = definition.monitoring_template_id.clone();
-        let rows = fixture.rows();
-        let report = fixture.runtime_report(&rows, 1, true).unwrap();
-        let statement = statement(&report);
-        assert_eq!(statement.binding, QueryStoreStatementBinding::Captured);
-        assert_eq!(statement.origin, origin);
-        assert_eq!(statement.monitoring_template_id, expected_template);
-        assert!(statement.preview_truncated);
-        let preview = statement.preview.as_deref().unwrap();
-        assert_eq!(preview.chars().count(), STATEMENT_PREVIEW_CHARACTERS);
-        assert!(preview.len() > STATEMENT_PREVIEW_CHARACTERS);
-        assert!(!preview.contains("private-captured-canary"));
     }
 }
 

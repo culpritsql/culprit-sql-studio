@@ -19,6 +19,16 @@ pub enum Applicability {
     Where(fn(Engine) -> bool),
 }
 
+/// Grading rule for a check-owned pressure signal tile.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SignalGradeKind {
+    /// A queue count: zero means empty (`health.queue_empty`).
+    #[default]
+    Queue,
+    /// A cleanup holder age/distance: zero is still graded normally and falls back to `health.cleanup_holder`.
+    CleanupHolder,
+}
+
 pub struct GradedSignal {
     pub key: MetricKey,
 }
@@ -35,6 +45,7 @@ pub struct CheckDecl {
     pub explains_elapsed_time: Option<ElapsedTimeExplanation>,
     pub index_advice: Option<IndexAdviceRole>,
     pub graded_signal: Option<GradedSignal>,
+    pub signal_grade_kind: SignalGradeKind,
 }
 
 impl CheckDecl {
@@ -50,6 +61,7 @@ impl CheckDecl {
             explains_elapsed_time: None,
             index_advice: None,
             graded_signal: None,
+            signal_grade_kind: SignalGradeKind::Queue,
         }
     }
 

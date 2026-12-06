@@ -56,7 +56,7 @@ fn config(provider: &str, options: serde_json::Value) -> EvidenceConfig {
         credentials: BTreeMap::new(),
         recovery: crate::recovery_config::RecoveryConfig {
             provider: "fixture-recovery".into(),
-            options: json!({}),
+            options: crate::recovery_config::RecoveryOptions::new(),
             credential: "archive-reader".into(),
         },
         warehouse: EvidenceStoreConfig { provider: provider.into(), options, credential: "warehouse-reader".into() },

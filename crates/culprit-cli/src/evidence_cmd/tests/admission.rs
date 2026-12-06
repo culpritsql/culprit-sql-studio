@@ -1,5 +1,5 @@
 use super::*;
-use culprit_admission::recovery_config::RecoveryConfig;
+use culprit_admission::recovery_config::{RecoveryConfig, RecoveryOptions};
 use culprit_auth::CredentialProfile;
 use culprit_core::evidence::test_support;
 use culprit_core::evidence::test_support::ReadOnlyFixture;
@@ -62,7 +62,7 @@ fn service(fixture: &ReadOnlyFixture, roster: Roster) -> EvidenceService {
             .collect(),
         recovery: RecoveryConfig {
             provider: "fixture-recovery".into(),
-            options: serde_json::json!({}),
+            options: RecoveryOptions::new(),
             credential: "archive".into(),
         },
         warehouse: EvidenceStoreConfig {

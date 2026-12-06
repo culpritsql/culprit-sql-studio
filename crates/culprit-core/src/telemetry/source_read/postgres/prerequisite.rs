@@ -86,7 +86,7 @@ impl PostgresPrerequisite {
                 continuation.request.matches_parent(source, original, &focus.basis)
             }
             Self::ObservedTransactionMetadataWait { key, statement_identity, mechanism } => {
-                original.has_session_generation_authority()
+                original.has_session_generation_authority_for_engine(&source.target.engine())
                     && matches!(
                         original.scope,
                         ActivityScopeBasis::RequestDatabase | ActivityScopeBasis::SessionDatabase

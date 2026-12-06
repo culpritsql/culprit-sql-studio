@@ -1064,18 +1064,21 @@ class FinalArchitectureTests(unittest.TestCase):
         self.assertIn("culprit-process", BOUNDARIES.FINAL_LOWER)
         self.assertEqual(BOUNDARIES.FOUNDATION_LAYERS["culprit-process"], {"culprit-model", "culprit-protocol", "culprit-auth"})
         self.assertTrue({"culprit-process", "process-wrap"} <= BOUNDARIES.PORTABLE_FORBIDDEN)
+        self.assertTrue({"culprit-process", "process-wrap"} <= BOUNDARIES.KNOWLEDGE_IO)
         rules = BOUNDARIES.default_rules()
         self.assertIn("culprit-process", rules)
         self.assertTrue({"culprit-core", "culprit-workspace", "culprit-http"} <= rules["culprit-process"])
-        for isolated in ("culprit-warehouse", "culprit-auth", "culprit-http", "culprit-evidence", "culprit-synthesis"):
+        for isolated in (
+            "culprit-warehouse", "culprit-auth", "culprit-http", "culprit-evidence",
+            "culprit-synthesis", "culprit-collector", "culprit-read", "culprit-checks",
+        ):
             self.assertTrue({"culprit-process", "process-wrap"} <= rules[isolated], isolated)
-        for package in ("culprit-warehouse", "culprit-auth"):
             for dep in ("culprit-process", "process-wrap"):
-                with self.subTest(package=package, dep=dep):
+                with self.subTest(package=isolated, dep=dep):
                     workspace = self.fixture()
-                    workspace.packages[package] = {"dependencies": {dep: {"path": dep}}}
-                    with self.assertRaisesRegex(RuntimeError, rf"{package} .*forbidden manifest dependencies {dep}"):
-                        BOUNDARIES.verify_final_manifest_graphs(workspace, {package}, [])
+                    workspace.packages[isolated] = {"dependencies": {dep: {"path": dep}}}
+                    with self.assertRaisesRegex(RuntimeError, rf"{isolated} .*forbidden manifest dependencies {dep}"):
+                        BOUNDARIES.verify_final_manifest_graphs(workspace, {isolated}, [])
 
     def test_reader_refuses_target_specific_feature_activation(self):
         workspace = self.guard["Workspace"](BOUNDARIES.ROOT)
@@ -1454,6 +1457,82 @@ class ArchitectureCeilingTests(unittest.TestCase):
                 BOUNDARIES.verify_ceilings(self.root)
                 prod.unlink()
                 integration.unlink()
+
+    def test_collector_host_module_cycles_fail_closed(self):
+        base = "crates/culprit-workspace/collector-host"
+        self.write(f"{base}/Cargo.toml", '[package]\nname = "culprit-collector-host"\n')
+        lib = self.write(
+            f"{base}/src/lib.rs",
+            "pub mod capture;\npub mod delivery;\npub mod diagnostics;\npub mod fleet;\npub mod outbox;\npub mod synthesis;\n",
+        )
+        capture = self.write(
+            f"{base}/src/capture.rs",
+            "pub struct Token;\n#[cfg(test)]\nmod tests { use crate::outbox::Store; }\n",
+        )
+        delivery = self.write(
+            f"{base}/src/delivery.rs",
+            "pub struct Worker;\n#[cfg(feature = \"test-support\")]\npub fn helper() { let _ = crate::fleet::Runner; }\n",
+        )
+        diagnostics = self.write(f"{base}/src/diagnostics.rs", "use crate::{delivery::Worker, outbox::Store};\npub struct Diag;\n")
+        fleet = self.write(f"{base}/src/fleet.rs", "use crate::diagnostics::Diag;\npub struct Runner;\n")
+        outbox = self.write(f"{base}/src/outbox.rs", "use crate::capture::Token;\npub struct Store;\n")
+        self.write(f"{base}/src/synthesis.rs", "use crate::outbox::Store;\npub struct Synth;\n")
+
+        BOUNDARIES.verify_ceilings(self.root)
+
+        capture.write_text("use crate::outbox::Store;\npub struct Token;\n")
+        with self.assertRaisesRegex(
+            RuntimeError,
+            r"(?s)culprit-collector-host: 1 module cycle \(ratchet ceiling 0\).*capture <-> outbox",
+        ):
+            BOUNDARIES.verify_ceilings(self.root)
+        capture.write_text("pub struct Token;\n")
+
+        delivery.write_text("pub fn back_edge() { let _ = super::fleet::Runner; }\npub struct Worker;\n")
+        with self.assertRaisesRegex(
+            RuntimeError,
+            r"(?s)culprit-collector-host: 1 module cycle \(ratchet ceiling 0\).*delivery <-> diagnostics <-> fleet",
+        ):
+            BOUNDARIES.verify_ceilings(self.root)
+
+        delivery.write_text("pub struct Worker;\n")
+        BOUNDARIES.verify_ceilings(self.root)
+
+        lib.write_text("pub mod capture;\npub mod delivery;\npub mod diagnostics;\npub mod fleet;\npub mod outbox;\n")
+        with self.assertRaisesRegex(RuntimeError, r"missing tracked production module\(s\) for cycle check: synthesis"):
+            BOUNDARIES.collector_host_module_edges(self.root, BOUNDARIES.RustSources(self.root, strict=True))
+
+    def test_raw_process_spawns_are_bounded_outside_culprit_process(self):
+        owner = self.write(
+            "crates/culprit-process/src/lib.rs",
+            "use tokio::process::Command;\npub fn spawn() { let _ = Command::new(\"ok\"); }\n",
+        )
+        caller = self.write(
+            "crates/culprit-workspace/src/runner.rs",
+            "#[cfg(test)]\nmod tests { fn t() { let _ = std::process::Command::new(\"test-only\"); } }\n"
+            "pub fn pid() -> u32 { std::process::id() }\n",
+        )
+        self.assertEqual(BOUNDARIES.raw_process_spawn_sites(self.root, BOUNDARIES.RustSources(self.root)), [])
+        for bad in (
+            "pub fn a() { let _ = std::process::Command::new(\"sh\"); }\n",
+            "use std::process as proc;\npub fn b() { let _ = proc::id(); }\n",
+            "use std::process::Command as Cmd;\npub fn c() { let _ = Cmd::new(\"sh\"); }\n",
+            "use tokio::{io, process};\npub fn d() { let _ = process::Command::new(\"sh\"); }\n",
+            "pub fn e() { let _ = tokio::process::Command::new(\"sh\"); }\n",
+        ):
+            with self.subTest(bad=bad):
+                caller.write_text(bad)
+                sites = BOUNDARIES.raw_process_spawn_sites(self.root, BOUNDARIES.RustSources(self.root))
+                self.assertGreaterEqual(len(sites), 1)
+        caller.write_text(
+            "pub fn a() { let _ = std::process::Command::new(\"a\"); }\n"
+            "pub fn b() { let _ = std::process::Command::new(\"b\"); }\n"
+            "pub fn c() { let _ = std::process::Command::new(\"c\"); }\n"
+        )
+        with self.assertRaisesRegex(RuntimeError, r"workspace: 3 raw process spawn \(ratchet ceiling 2\)"):
+            BOUNDARIES.verify_ceilings(self.root)
+        caller.unlink()
+        owner.unlink()
 
     def test_final_layout_checks_both_analysis_roots(self):
         core = "crates/culprit-core/src/analysis"

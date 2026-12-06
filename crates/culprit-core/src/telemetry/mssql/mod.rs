@@ -33,12 +33,10 @@ mod page_waits;
 mod pool_current;
 mod relational_input_proof;
 pub(in crate::telemetry) mod request_resources;
-mod sources;
 mod storage;
 mod suspect_pages;
 mod table_memory;
 use culprit_mssql::resources::tempdb_metadata_memory;
-pub(crate) mod tuning;
 pub(in crate::telemetry) mod worker_starvation;
 
 pub use backup_history::{
@@ -200,7 +198,11 @@ pub use request_resources::{
     MssqlWorkloadGroupTempdbObservation, RequestGrantAssociation, RequestMemorySnapshot,
     request_memory_acquisition_context,
 };
-pub use sources::MSSQL_REPLICATION_STATE_SOURCE;
+// bridge(core-cut): removed by the Core re-export sweep
+pub use culprit_mssql::replication::MSSQL_REPLICATION_STATE_SOURCE;
+pub use culprit_mssql::workload_advice::originals::{
+    NativeForcedPlan, NativeQueryHint, NativeTuningRecommendation, TuningPlanStatistics,
+};
 pub(crate) use storage::database_file_fits_source;
 pub use storage::{MssqlDatabaseFile, MssqlDatabaseFileProfile, StorageFileSizeBasis};
 pub(crate) use suspect_pages::retained_suspect_pages_from_captured;
@@ -219,7 +221,6 @@ pub use tempdb_metadata_memory::{
     TempdbMetadataConsumer, TempdbMetadataFeature, tempdb_metadata_memory_owner_is_qualified,
     tempdb_metadata_memory_source_is_valid,
 };
-pub use tuning::{NativeForcedPlan, NativeQueryHint, NativeTuningRecommendation, TuningPlanStatistics};
 pub use worker_starvation::{
     MAX_PRESENTED_WORKER_ACTORS, MAX_WORKER_REQUESTS, MAX_WORKER_TASKS, MAX_WORKER_WAITERS, MssqlWorkerBinding,
     MssqlWorkerRequest, MssqlWorkerStarvationPoint, MssqlWorkerTask, MssqlWorkerWait, WorkerBlockingContribution,

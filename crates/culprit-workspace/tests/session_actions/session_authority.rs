@@ -12,6 +12,7 @@ fn recorded_live(lifecycle: SessionLifecycle) -> LiveState {
     census.source.partition = context.partition;
     let mut head = census.observations.remove(0);
     head.key.session.id = "42".into();
+    head.key.session.generation = "2020-01-01T11:50:00.000000Z".into();
     head.key.transaction = Some("native-transaction".into());
     head.open_transactions = Some(1);
     head.database = Some("shop".into());

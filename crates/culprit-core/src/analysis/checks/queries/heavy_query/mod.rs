@@ -62,6 +62,7 @@ pub(crate) fn bind<'a>(source: ResolvedSnapshot<'a>, base: &crate::SnapshotBase)
         Box::new(Readings { snapshot, access: EngineAccess::admitted(source.engine()), plans }),
         query_handle_of,
         super::recorded_waits::wait_source_label,
+        crate::native_spec(source.engine()).interval_history_policy(),
     )
 }
 
@@ -249,6 +250,7 @@ pub(crate) fn late_filter_rewrite_in(
     portable::late_filter_rewrite(&catalog, q.rows_handled_per_execution(), input.portable(), kind)
 }
 
+#[cfg(test)]
 pub(crate) fn slow_log_only(snapshot: &Snapshot) -> bool {
     snapshot.workload.as_ref().is_some_and(|w| w.kind() == Some(crate::WorkloadKind::SlowLog))
 }

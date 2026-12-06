@@ -70,35 +70,16 @@ pub(crate) struct Layout {
 impl Layout {
     pub(crate) async fn read<R: QueryRead>(reader: &mut R) -> Result<Self> {
         let columns = columns(reader).await?;
-        let consumers = reader.read(
-            "SELECT NAME AS name, ENABLED AS enabled FROM performance_schema.setup_consumers
-              WHERE NAME IN ('global_instrumentation','thread_instrumentation','statements_digest','events_statements_cpu')",
-            vec![], 5,
-        ).await?;
-        let mut enabled = BTreeSet::new();
-        for row in consumers {
-            let name = text(&row, "name")?;
-            match text(&row, "enabled")?.as_str() {
-                "YES" => {
-                    enabled.insert(name);
-                }
-                "NO" => {}
-                _ => return Err(invalid()),
-            }
-        }
-        let overflow = reader.read(
-            "SELECT COUNT_STAR AS calls FROM performance_schema.events_statements_summary_by_digest WHERE DIGEST IS NULL",
-            vec![], 2,
-        ).await?;
+        let consumers = reader.read(workload::STATEMENT_CONSUMERS_SQL, vec![], 5).await?;
+        let consumers = workload::decode_statement_consumers(&consumers)?;
+        let overflow = reader.read(workload::OVERFLOW_CALLS_SQL, vec![], 2).await?;
         if overflow.len() > 1 {
             return Err(invalid());
         }
         Ok(Self {
             columns,
-            cpu_enabled: enabled.contains("events_statements_cpu"),
-            digest_enabled: ["global_instrumentation", "thread_instrumentation", "statements_digest"]
-                .iter()
-                .all(|name| enabled.contains(*name)),
+            cpu_enabled: consumers.cpu_enabled,
+            digest_enabled: consumers.digest_enabled,
             overflow_calls: overflow.first().map(|row| integer(row, "calls")).transpose()?.unwrap_or(0),
         })
     }
@@ -124,23 +105,7 @@ impl Layout {
                 u32::try_from(row_limit).map_err(|_| invalid())?,
             );
         }
-        let mut columns = vec![
-            "DIGEST AS digest".to_owned(),
-            "SCHEMA_NAME AS schema_name".into(),
-            "DATE_FORMAT(UTC_TIMESTAMP(6),'%Y-%m-%dT%H:%i:%s.%fZ') AS observed_at".into(),
-        ];
-        if self.has("FIRST_SEEN") {
-            // UNIX_TIMESTAMP reads the native TIMESTAMP independent of the session's display zone.
-            columns.push("CAST(UNIX_TIMESTAMP(FIRST_SEEN) * 1000000 AS UNSIGNED) AS first_seen_us".into());
-        }
-        columns.push(format!(
-            "CASE WHEN OCTET_LENGTH(DIGEST_TEXT)<={sql_limit} THEN DIGEST_TEXT ELSE NULL END AS sql_text"
-        ));
-        columns.push("OCTET_LENGTH(DIGEST_TEXT) AS source_text_bytes".into());
-        Ok(format!(
-            "SELECT {} FROM {SOURCE} WHERE SCHEMA_NAME=? AND DIGEST IS NOT NULL LIMIT {row_limit}",
-            columns.join(",")
-        ))
+        Ok(workload::statement_definitions_query(self.has("FIRST_SEEN"), row_limit, sql_limit))
     }
 }
 

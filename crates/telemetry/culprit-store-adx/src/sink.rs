@@ -89,9 +89,6 @@ impl AnalyticalReadStore for AdxStore {
 }
 #[async_trait]
 impl AnalyticalStore for AdxStore {
-    fn polling_mode(&self) -> &'static str {
-        "adx-readback-v2"
-    }
     async fn dispatch(
         &self,
         range: &dyn RangeProof,

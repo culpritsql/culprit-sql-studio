@@ -308,18 +308,21 @@ fn provisioned_workspace(home: &std::path::Path, roster: culprit_core::Roster) -
 
 fn workspace_with_roster(home: &std::path::Path, state: &Arc<State>, roster: culprit_core::Roster) -> Workspace {
     let state = state.clone();
-    provisioned_workspace(home, roster).with_provider(
-        state.engine.clone().unwrap_or(engine_ids::POSTGRES),
-        crate::ProviderRegistration::new(
-            Arc::new(move |_, _context| {
-                state.factories.fetch_add(1, Ordering::Relaxed);
-                Ok(Box::new(FixtureProvider(state.clone())))
-            }),
-            crate::ProviderConstructionPolicy::DeferredNativeWork,
-            Vec::new(),
+    provisioned_workspace(home, roster)
+        .with_provider(
+            state.engine.clone().unwrap_or(engine_ids::POSTGRES),
+            crate::ProviderRegistration::new(
+                state.engine.clone().unwrap_or(engine_ids::POSTGRES),
+                Arc::new(move |_, _context| {
+                    state.factories.fetch_add(1, Ordering::Relaxed);
+                    Ok(Box::new(FixtureProvider(state.clone())))
+                }),
+                crate::ProviderConstructionPolicy::DeferredNativeWork,
+                Vec::new(),
+            )
+            .unwrap(),
         )
-        .unwrap(),
-    )
+        .unwrap()
 }
 fn configured(home: &std::path::Path, state: &Arc<State>) -> Workspace {
     let workspace = workspace(home, state);
@@ -2110,18 +2113,21 @@ async fn opaque_database_names_reach_the_provider_and_stay_masked_on_reopen() {
     let home = tempfile::tempdir().unwrap();
     let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
     let captured = seen.clone();
-    let ws = workspace(home.path(), &Arc::new(State::default())).with_provider(
-        engine_ids::POSTGRES,
-        crate::ProviderRegistration::new(
-            Arc::new(move |spec, _| {
-                captured.lock().unwrap().push(spec.database.clone());
-                Err(CollectionStop::CancellationUnconfirmed.error())
-            }),
-            crate::ProviderConstructionPolicy::DeferredNativeWork,
-            Vec::new(),
+    let ws = workspace(home.path(), &Arc::new(State::default()))
+        .with_provider(
+            engine_ids::POSTGRES,
+            crate::ProviderRegistration::new(
+                engine_ids::POSTGRES,
+                Arc::new(move |spec, _| {
+                    captured.lock().unwrap().push(spec.database.clone());
+                    Err(CollectionStop::CancellationUnconfirmed.error())
+                }),
+                crate::ProviderConstructionPolicy::DeferredNativeWork,
+                Vec::new(),
+            )
+            .unwrap(),
         )
-        .unwrap(),
-    );
+        .unwrap();
     let databases = ["lab://archive", "postgres://reader:fixture-private@other.invalid/orders?sslmode=verify-full"];
     for (name, database) in ["opaque", "masked"].into_iter().zip(databases) {
         ws.add_connection(NewConnection {

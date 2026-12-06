@@ -61,6 +61,8 @@ pub mod profile;
 mod provenance;
 pub mod redaction_token;
 #[cfg(not(culprit_browser_catalog))]
+pub mod refinement;
+#[cfg(not(culprit_browser_catalog))]
 pub mod replication;
 #[cfg(not(culprit_browser_catalog))]
 pub mod resources;
@@ -72,7 +74,15 @@ pub mod sections;
 pub mod server;
 #[cfg(not(culprit_browser_catalog))]
 pub use sections::*;
+#[cfg(not(culprit_browser_catalog))]
+pub mod changes;
+#[cfg(all(test, not(culprit_browser_catalog)))]
+mod coverage_tests;
+#[cfg(not(culprit_browser_catalog))]
+pub mod events;
 pub mod session;
+#[cfg(not(culprit_browser_catalog))]
+pub mod signals;
 #[cfg(not(culprit_browser_catalog))]
 pub mod snapshot;
 #[cfg(not(culprit_browser_catalog))]
@@ -86,6 +96,8 @@ pub mod storage_summary;
 pub mod time;
 #[cfg(not(culprit_browser_catalog))]
 pub mod ts_exports;
+#[cfg(not(culprit_browser_catalog))]
+pub mod wait_categories;
 pub mod wait_resources;
 #[cfg(not(culprit_browser_catalog))]
 pub mod waits;
@@ -94,6 +106,13 @@ pub mod window;
 pub mod wire_leaves;
 #[cfg(not(culprit_browser_catalog))]
 pub mod workload;
+
+#[cfg(not(culprit_browser_catalog))]
+pub mod blocking;
+#[cfg(not(culprit_browser_catalog))]
+pub mod derived_diagnosis;
+#[cfg(not(culprit_browser_catalog))]
+pub mod reports;
 
 #[cfg(not(culprit_browser_catalog))]
 pub use analysis_provenance::{
@@ -150,6 +169,8 @@ pub use redaction_token::{
     REDACTED_PLACEHOLDER, RedactionStamps, RedactionToken, SensitiveKind, SensitiveValue, StampLookup,
     shareable_stamped_name, shared_sensitive_label,
 };
+#[cfg(not(culprit_browser_catalog))]
+pub use refinement::{FixWithholdingBasis, HistoryBasis, PresentationAspect, RefinementDecision, RefinementOutcome};
 pub use roster::{EngineRefusal, ResolveResult, Roster, RosterBuildError, ValueAdmissionError};
 pub use secret::Secret;
 pub use server::{ResolvedServer, ServerInfo, version_at_least};

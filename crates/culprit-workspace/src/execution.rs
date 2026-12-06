@@ -830,7 +830,7 @@ impl Execution<'_> {
                     .activity_census
                     .iter()
                     .flat_map(|read| &read.observations)
-                    .filter(|row| !row.has_session_generation_authority())
+                    .filter(|row| !row.has_session_generation_authority_for_profile(engine.spec()))
                     .map(|row| {
                         let session = &row.key.session;
                         engine.spec().live_session_id(&session.id, &session.generation)
@@ -1001,7 +1001,7 @@ impl Execution<'_> {
         // Text that isn't exactly one statement never runs, confirmed or not: on SQL Server, statements need no
         // semicolon between them, so `SELECT 1 COMMIT CREATE TABLE …` would otherwise run all three.
         if let Some(problem) = check.problem {
-            let hint = if check.problem_kind.is_some_and(culprit_core::sql::StatementProblem::is_unclosed) {
+            let hint = if check.problem_kind.is_some_and(culprit_model::error_detail::StatementProblem::is_unclosed) {
                 t!("engine.execution.unclosed_hint")
             } else {
                 t!("engine.execution.one_at_a_time_hint")

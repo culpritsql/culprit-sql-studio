@@ -83,3 +83,6 @@ fn valid_diagnostic_counter(value: &str) -> bool {
         && value.bytes().all(|byte| byte.is_ascii_digit())
         && value.parse::<u64>().is_ok()
 }
+
+#[cfg(test)]
+mod tests;

@@ -141,12 +141,14 @@ fn fixture_with_native_source(
     .with_provider(
         engine.clone(),
         culprit_workspace::ProviderRegistration::new(
+            engine.clone(),
             Arc::new(|spec, _| provider(spec)),
             culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
             Vec::new(),
         )
         .unwrap(),
-    );
+    )
+    .unwrap();
     ws.add_connection(NewConnection {
         name: "native-demo".into(),
         input: input(&dir).into(),
@@ -298,12 +300,14 @@ async fn pre_native_alias_reassignment_stops_blocking_and_both_explain_paths() {
                 .with_provider(
                     culprit_core::engine_ids::POSTGRES,
                     culprit_workspace::ProviderRegistration::new(
+                        culprit_core::engine_ids::POSTGRES,
                         never_open,
                         culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
                         Vec::new(),
                     )
                     .unwrap(),
-                ),
+                )
+                .unwrap(),
         );
         for name in ["replay-demo", "replacement"] {
             ws.add_connection(NewConnection {

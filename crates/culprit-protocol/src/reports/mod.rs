@@ -1,0 +1,5 @@
+//! Engine-independent operational report DTOs over `culprit-protocol` and `culprit-model` contracts.
+
+pub mod connection_outcome_report;
+pub mod current_request_work_report;
+pub mod session_census_report;

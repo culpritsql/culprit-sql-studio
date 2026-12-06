@@ -1,5 +1,7 @@
+#[cfg(any(test, feature = "test-support"))]
+pub use culprit_collector::delivery::file_sink;
 pub use culprit_collector::delivery::{
-    committed_cache, driver, evidence, file_sink, journal, operation, recovery, restore, sink, verification, worker,
+    committed_cache, driver, evidence, journal, operation, recovery, restore, sink, verification, worker,
 };
 #[cfg(test)]
 mod batch_tests;

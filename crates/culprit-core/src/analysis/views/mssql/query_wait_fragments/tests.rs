@@ -1,11 +1,7 @@
-use super::{
-    CaptureIdentity, CaptureRevision, CapturedQueryHistoryRead, CapturedQueryHistoryRow, CapturedReadRef,
-    CapturedStreamRows, CollectionDescription, MAX_QUERY_WAIT_DETAIL_ENTRIES, MeasurementValue, NativeIdentity,
-    NativeMeasurementKey, QueryHistoryDescription, QueryHistoryFragment, QueryHistoryPopulationBinding,
-    QueryWaitFragmentEntry, ReferenceCoverage, RuntimeMetricUnit, SourceContinuity, SourceObservation, SourcePartition,
-    SourceState, StatementReferences, TelemetryInterval, TelemetryRecord, TelemetryStream, WaitMeasurement, digest,
-    explain, format, t, unavailable,
-};
+use super::{explain, unavailable};
+use crate::{SourceState, query_wait_report::QueryWaitFragmentEntry, telemetry::*};
+use culprit_model::{format, t};
+use culprit_mssql::query_store::wait_fragments::MAX_QUERY_WAIT_DETAIL_ENTRIES;
 
 fn original(count: usize) -> CapturedQueryHistoryRead {
     let source = CollectionDescription {

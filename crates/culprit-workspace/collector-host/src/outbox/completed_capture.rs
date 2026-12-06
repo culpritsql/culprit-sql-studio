@@ -4,145 +4,14 @@ use culprit_core::telemetry::*;
 use culprit_model::locate_error;
 use culprit_model::{Error, ErrorDetail, Result, limits::OperationHandle};
 use culprit_read::cancellation::CollectionCancellation;
-use std::{sync::Arc, time::Duration};
 use tokio::time::Instant;
 
-const DEFAULT_ROWS: u32 = 10_000;
-const DEFAULT_BYTES: u64 = 8 * 1024 * 1024;
-pub(super) const DEFAULT_TIMEOUT: Duration = Duration::from_secs(5);
-const MAX_BYTES: u64 = 256 * 1024 * 1024;
-const MAX_TIMEOUT: Duration = Duration::from_secs(300);
-
-pub(super) use culprit_collector::capture_binding::CaptureBinding;
+pub(crate) use culprit_collector::capture_binding::CaptureBinding;
 pub use culprit_collector::capture_binding::CaptureRoute;
-
-/// A trusted local lookup identifies a saved connection independently of the current revision.
-#[derive(Clone, Copy, Debug)]
-pub struct CompletedCaptureLookup<'a> {
-    pub connection_id: &'a str,
-    pub observation_id: &'a str,
-}
-
-/// An agent supplies the exact route that granted access. Aliases play no part in this comparison.
-#[derive(Clone, Copy, Debug)]
-pub struct ScopedCaptureLookup<'a> {
-    pub route: CaptureRoute<'a>,
-    pub observation_id: &'a str,
-}
-
-pub type CaptureReadAuthority = Arc<dyn Fn() -> Result<()> + Send + Sync>;
-
-#[derive(Clone)]
-pub struct CaptureLookup<'a> {
-    owner: CaptureOwner<'a>,
-    observation_id: &'a str,
-    authority: Option<CaptureReadAuthority>,
-}
-#[derive(Clone, Copy, Debug)]
-enum CaptureOwner<'a> {
-    Local(&'a str),
-    Scoped(CaptureRoute<'a>),
-}
-impl<'a> From<CompletedCaptureLookup<'a>> for CaptureLookup<'a> {
-    fn from(lookup: CompletedCaptureLookup<'a>) -> Self {
-        Self {
-            owner: CaptureOwner::Local(lookup.connection_id),
-            observation_id: lookup.observation_id,
-            authority: None,
-        }
-    }
-}
-impl<'a> From<ScopedCaptureLookup<'a>> for CaptureLookup<'a> {
-    fn from(lookup: ScopedCaptureLookup<'a>) -> Self {
-        Self { owner: CaptureOwner::Scoped(lookup.route), observation_id: lookup.observation_id, authority: None }
-    }
-}
-impl CaptureLookup<'_> {
-    pub fn with_authority(mut self, authority: CaptureReadAuthority) -> Self {
-        self.authority = Some(authority);
-        self
-    }
-
-    fn binding(&self) -> (String, Option<String>) {
-        match self.owner {
-            CaptureOwner::Local(id) => (id.into(), None),
-            CaptureOwner::Scoped(route) => (route.id.into(), Some(route.generation.into())),
-        }
-    }
-}
-
-/// Independent storage-read allowance. These limits never change native collection or cost qualification.
-#[derive(Clone, Copy, Debug)]
-pub struct CompletedCaptureBudget {
-    pub max_rows: u32,
-    /// Actual manifest/artifact bytes verified, including streams not retained by this analysis.
-    pub max_bytes: u64,
-    pub timeout: Duration,
-}
-impl Default for CompletedCaptureBudget {
-    fn default() -> Self {
-        Self { max_rows: DEFAULT_ROWS, max_bytes: DEFAULT_BYTES, timeout: DEFAULT_TIMEOUT }
-    }
-}
-impl CompletedCaptureBudget {
-    pub fn validate(self) -> Result<Self> {
-        if !(1..=artifacts::MAX_CANONICAL_ROWS).contains(&self.max_rows)
-            || !(1..=MAX_BYTES).contains(&self.max_bytes)
-            || self.timeout.is_zero()
-            || self.timeout > MAX_TIMEOUT
-        {
-            return Err(locate_error!(DeliveryProblem::Capacity.error()));
-        }
-        Ok(self)
-    }
-}
-
-#[derive(Clone)]
-pub(super) enum ReadControl {
-    Collection { cancellation: CollectionCancellation, deadline: Instant },
-    Operation { operation: OperationHandle, deadline: Instant },
-}
-impl ReadControl {
-    pub(super) fn is_cancelled(&self) -> bool {
-        match self {
-            Self::Collection { cancellation, .. } => cancellation.is_cancelled(),
-            Self::Operation { operation, .. } => operation.is_cancelled(),
-        }
-    }
-    pub fn check(&self) -> Result<()> {
-        match self {
-            Self::Collection { cancellation, .. } if cancellation.is_cancelled() => {
-                Err(locate_error!(CollectionStop::Cancelled.error()))
-            }
-            Self::Collection { deadline, .. } if Instant::now() >= *deadline => {
-                Err(locate_error!(CollectionStop::TimedOut.error()))
-            }
-            Self::Operation { operation, .. } if operation.is_cancelled() => {
-                Err(locate_error!(CollectionStop::Cancelled.error()))
-            }
-            Self::Operation { operation, deadline }
-                if operation.remaining().is_zero() || Instant::now() >= *deadline =>
-            {
-                Err(locate_error!(CollectionStop::TimedOut.error()))
-            }
-            _ => Ok(()),
-        }
-    }
-
-    pub(super) async fn stopped(&self) -> Error {
-        match self {
-            Self::Collection { cancellation, deadline } => tokio::select! {
-                biased;
-                _ = cancellation.cancelled() => locate_error!(CollectionStop::Cancelled.error()),
-                _ = tokio::time::sleep_until(*deadline) => locate_error!(CollectionStop::TimedOut.error()),
-            },
-            Self::Operation { deadline, .. } => {
-                tokio::time::sleep_until(*deadline).await;
-                self.check().err().unwrap_or_else(|| locate_error!(CollectionStop::TimedOut.error()))
-            }
-        }
-    }
-}
+pub use culprit_collector::capture_read::{
+    CaptureLookup, CaptureReadAuthority, CompletedCaptureBudget, CompletedCaptureLookup, ScopedCaptureLookup,
+};
+pub(crate) use culprit_collector::capture_read::{CaptureWork, ReadControl};
 
 pub(super) enum ReadRequest {
     Qualification { connection: String, attempt: DiagnosticAttemptReceipt, collection: TelemetryCollection },
@@ -189,8 +58,8 @@ impl ReadRequest {
     }
 }
 
-pub(super) struct CompletedCaptureRead {
-    pub request: ReadRequest,
+pub(crate) struct CompletedCaptureRead {
+    pub(super) request: ReadRequest,
     pub control: ReadControl,
     pub budget: CompletedCaptureBudget,
     pub rows: artifacts::CanonicalRows,
@@ -225,7 +94,7 @@ impl CompletedCaptureRead {
         operation: OperationHandle,
     ) -> Result<Self> {
         Self::lookup(
-            ReadRequest::SourceOverhead { observation_id: lookup.observation_id.into() },
+            ReadRequest::SourceOverhead { observation_id: lookup.observation_id().into() },
             lookup,
             budget,
             operation,
@@ -240,7 +109,7 @@ impl CompletedCaptureRead {
         Self::lookup(
             ReadRequest::ResourceSamples {
                 connection: None,
-                observation_id: lookup.observation_id.into(),
+                observation_id: lookup.observation_id().into(),
                 attempt: None,
             },
             lookup,
@@ -275,7 +144,7 @@ impl CompletedCaptureRead {
         operation: OperationHandle,
     ) -> Result<Self> {
         Self::lookup(
-            ReadRequest::DiagnosticsLookup { observation_id: lookup.observation_id.into() },
+            ReadRequest::DiagnosticsLookup { observation_id: lookup.observation_id().into() },
             lookup,
             budget,
             operation,
@@ -287,7 +156,7 @@ impl CompletedCaptureRead {
         operation: OperationHandle,
     ) -> Result<Self> {
         Self::lookup(
-            ReadRequest::ActivityLookup { observation_id: lookup.observation_id.into() },
+            ReadRequest::ActivityLookup { observation_id: lookup.observation_id().into() },
             lookup,
             budget,
             operation,
@@ -320,7 +189,7 @@ impl CompletedCaptureRead {
         ))
     }
 
-    pub(super) fn synthesis_control(
+    pub(crate) fn synthesis_control(
         reference: DiagnosticCaptureRef,
         budget: CompletedCaptureBudget,
         control: ReadControl,
@@ -365,7 +234,7 @@ impl CompletedCaptureRead {
         operation: OperationHandle,
     ) -> Result<Self> {
         Self::lookup(
-            ReadRequest::QueryHistory { observation_id: lookup.observation_id.into(), selection },
+            ReadRequest::QueryHistory { observation_id: lookup.observation_id().into(), selection },
             lookup,
             budget,
             operation,
@@ -387,7 +256,7 @@ impl CompletedCaptureRead {
             return Err(locate_error!(DeliveryProblem::InvalidContract.error()));
         }
         Self::lookup(
-            ReadRequest::SnapshotLookup { observation_id: lookup.observation_id.into(), datasets: datasets.to_vec() },
+            ReadRequest::SnapshotLookup { observation_id: lookup.observation_id().into(), datasets: datasets.to_vec() },
             lookup,
             budget,
             operation,
@@ -417,23 +286,21 @@ impl CompletedCaptureRead {
         operation: OperationHandle,
     ) -> Result<Self> {
         let budget = budget.validate()?;
-        match lookup.owner {
-            CaptureOwner::Local(id) => validate_connection(id)?,
-            CaptureOwner::Scoped(route) => route.validate()?,
-        }
-        if !valid_id(lookup.observation_id) {
+        lookup.validate_owner(validate_connection)?;
+        if !valid_id(lookup.observation_id()) {
             return Err(locate_error!(DeliveryProblem::InvalidContract.error()));
         }
         let deadline = Instant::now()
             .checked_add(budget.timeout.min(operation.remaining()))
             .ok_or_else(|| locate_error!(CollectionStop::TimedOut.error()))?;
         let mut read = Self::new(request, ReadControl::Operation { operation, deadline }, budget);
-        read.owner = Some(lookup.binding());
-        read.authority = lookup.authority;
+        let (owner, authority) = lookup.into_owner_and_authority();
+        read.owner = Some(owner);
+        read.authority = authority;
         Ok(read)
     }
 
-    pub(super) fn require_owner(&self, journal: &super::journal::Journal) -> Result<()> {
+    pub(super) fn require_owner(&self, journal: &super::repository::Journal) -> Result<()> {
         if let Some((id, revision)) = &self.owner {
             journal.capture_owner(self.request.observation_id(), id, revision.as_deref())?;
         }
@@ -575,7 +442,7 @@ use artifacts::VerificationObserver;
 
 /// Provisional rows leave the worker only after every file hash and the journal receipt validate.
 #[derive(Debug)]
-pub(super) struct CompletedCapture {
+pub(crate) struct CompletedCapture {
     pub connection: String,
     pub source: CollectionDescription,
     pub capture: DiagnosticCaptureRef,
@@ -586,12 +453,6 @@ pub(super) struct CompletedCapture {
     pub collected_from: String,
     pub collected_until: String,
     pub bytes_read: u64,
-}
-
-/// A completed mutation has a known durable result even if its caller stops after commit admission.
-pub(super) enum CaptureWork<T> {
-    Read(T),
-    Committed(T),
 }
 
 impl OutboxDelivery {
@@ -615,7 +476,7 @@ impl OutboxDelivery {
             .await
     }
 
-    pub(super) async fn with_capture_operation<T: Send + 'static>(
+    pub(crate) async fn with_capture_operation<T: Send + 'static>(
         &self,
         mut read: CompletedCaptureRead,
         worker_guard: impl Send + 'static,
@@ -630,7 +491,7 @@ impl OutboxDelivery {
     }
 
     /// Queue metadata and canonical body verification share the original absolute control and worker owner.
-    pub(super) async fn with_read_operation<T: Send + 'static>(
+    pub(crate) async fn with_read_operation<T: Send + 'static>(
         &self,
         control: ReadControl,
         worker_guard: impl Send + 'static,
@@ -656,17 +517,13 @@ impl OutboxDelivery {
 }
 pub(super) fn authenticate_completed_capture(
     root: &std::path::Path,
-    journal: &super::journal::Journal,
+    journal: &super::repository::Journal,
     read: &mut CompletedCaptureRead,
-) -> Result<(super::journal::Capture, artifacts::AuthenticatedManifest)> {
+) -> Result<(super::repository::Capture, artifacts::AuthenticatedManifest)> {
     let capture = selected_completed_capture(journal, read)?;
     let seal = super::preflight_seal(journal, &capture)?;
-    let authenticated = artifacts::read_authenticated_manifest(
-        &root.join("captures").join(&capture.identity.observation_id),
-        &capture,
-        seal.as_deref(),
-        read,
-    )?;
+    let directory = super::capture_directory(root, &capture.identity.observation_id)?;
+    let authenticated = artifacts::read_authenticated_manifest(&directory, &capture, seal.as_deref(), read)?;
     if authenticated.manifest.capture != capture.identity || authenticated.manifest.request != capture.request {
         return Err(locate_error!(integrity()));
     }
@@ -682,9 +539,9 @@ pub(super) fn authenticate_completed_capture(
 }
 
 fn selected_completed_capture(
-    journal: &super::journal::Journal,
+    journal: &super::repository::Journal,
     read: &CompletedCaptureRead,
-) -> Result<super::journal::Capture> {
+) -> Result<super::repository::Capture> {
     read.check_worker_authority()?;
     read.require_owner(journal)?;
     let capture = journal.capture(read.request.observation_id())?;
@@ -728,8 +585,8 @@ fn selected_completed_capture(
     Ok(capture)
 }
 
-impl Files {
-    pub(super) fn completed_capture(&mut self, read: &mut CompletedCaptureRead) -> Result<CompletedCapture> {
+impl super::CaptureStore {
+    pub(crate) fn completed_capture(&mut self, read: &mut CompletedCaptureRead) -> Result<CompletedCapture> {
         let capture = selected_completed_capture(&self.journal, read)?;
         self.read_completed_payload(&capture, None, read)
     }
@@ -737,13 +594,13 @@ impl Files {
     pub(super) fn authenticate_completed_capture(
         &self,
         read: &mut CompletedCaptureRead,
-    ) -> Result<(super::journal::Capture, artifacts::AuthenticatedManifest)> {
+    ) -> Result<(super::repository::Capture, artifacts::AuthenticatedManifest)> {
         authenticate_completed_capture(&self.root, &self.journal, read)
     }
 
     pub(super) fn read_completed_payload(
         &mut self,
-        capture: &super::journal::Capture,
+        capture: &super::repository::Capture,
         authenticated: Option<artifacts::AuthenticatedManifest>,
         read: &mut CompletedCaptureRead,
     ) -> Result<CompletedCapture> {

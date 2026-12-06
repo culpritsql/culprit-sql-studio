@@ -8,6 +8,7 @@ use std::{path::Path, sync::Arc};
 
 fn registration(fixture: &QualificationFixture, verifier: bool) -> ProviderRegistration {
     let mut registration = ProviderRegistration::new(
+        engine_ids::MSSQL,
         Arc::new(|_, _context| Err(Error::internal("ordinary provider must not run during qualification"))),
         crate::ProviderConstructionPolicy::DeferredNativeWork,
         vec![fixture.recipe.clone()],
@@ -36,6 +37,7 @@ fn registration(fixture: &QualificationFixture, verifier: bool) -> ProviderRegis
 fn workspace(root: &Path, fixture: &QualificationFixture, verifier: bool) -> Workspace {
     Workspace::open_in(root, std::sync::Arc::new(culprit_portable_roster::builtin_roster()))
         .with_provider(engine_ids::MSSQL, registration(fixture, verifier))
+        .unwrap()
 }
 fn saved(workspace: &Workspace, name: &str) {
     workspace
@@ -344,7 +346,8 @@ async fn measured_profile_refuses_tls_hardening_after_profile_validation() {
         .unwrap();
     let ws = std::rc::Rc::new(
         Workspace::open_in(root.path(), std::sync::Arc::new(culprit_portable_roster::builtin_roster()))
-            .with_provider(engine_ids::MSSQL, registration),
+            .with_provider(engine_ids::MSSQL, registration)
+            .unwrap(),
     );
     with_explicit_optional_tls(&ws);
     let mut outbox =

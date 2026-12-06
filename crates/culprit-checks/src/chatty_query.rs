@@ -19,12 +19,14 @@ use culprit_model::{
 };
 use std::collections::BTreeMap;
 
-use culprit_check_kit::recorded_waits::{LockTotal, RecordedLocks, WaitSource};
+use culprit_check_kit::recorded_waits::{IntervalHistoryPolicy, LockTotal, RecordedLocks, WaitSource};
+use culprit_model::i18n::CatalogKey;
 
 pub struct ChattyDiagnosis {
     decl: CheckDecl,
     queries: Contributed<BTreeMap<usize, WriteKind>>,
     handle: fn(&QueryStat) -> Handle,
+    history: IntervalHistoryPolicy,
 }
 
 impl ChattyDiagnosis {
@@ -32,6 +34,7 @@ impl ChattyDiagnosis {
         id: CheckId,
         queries: Contributed<BTreeMap<usize, WriteKind>>,
         handle: fn(&QueryStat) -> Handle,
+        history: IntervalHistoryPolicy,
     ) -> Self {
         let mut decl = CheckDecl::new(id, Category::Queries);
         decl.applicability = Applicability::Where(|owner| owner.spec().check_support().chatty_query);
@@ -44,7 +47,7 @@ impl ChattyDiagnosis {
                 .as_ref()
                 .is_some_and(|workload| complete_workload(workload, &fields.sources) && !workload.queries.is_empty())
         })];
-        Self { decl, queries, handle }
+        Self { decl, queries, handle, history }
     }
 }
 
@@ -54,7 +57,7 @@ impl Diagnosis for ChattyDiagnosis {
         &self.decl
     }
     fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>> {
-        Ok(chatty_queries(scan, scan.contribution(&self.queries)?)?.into_iter().map(decision).collect())
+        Ok(chatty_queries(scan, scan.contribution(&self.queries)?, self.history)?.into_iter().map(decision).collect())
     }
     fn verdict(&self, case: &Self::Case<'_>) -> Verdict {
         Verdict {
@@ -65,7 +68,7 @@ impl Diagnosis for ChattyDiagnosis {
         }
     }
     fn word(&self, wording: &Wording<'_>, case: &Self::Case<'_>) -> Words {
-        words(wording, case, self.handle)
+        words(wording, case, self.handle, self.history)
     }
 }
 
@@ -203,7 +206,11 @@ enum Shape {
     Read,
 }
 
-fn chatty_queries<'s>(scan: &Scan<'s>, input: &BTreeMap<usize, WriteKind>) -> Result<Vec<ChattyQuery<'s>>> {
+fn chatty_queries<'s>(
+    scan: &Scan<'s>,
+    input: &BTreeMap<usize, WriteKind>,
+    history: IntervalHistoryPolicy,
+) -> Result<Vec<ChattyQuery<'s>>> {
     let fields = scan.base().fields();
     let Some(workload) = fields.workload.as_ref() else {
         return Ok(Vec::new());
@@ -263,7 +270,7 @@ fn chatty_queries<'s>(scan: &Scan<'s>, input: &BTreeMap<usize, WriteKind>) -> Re
                 shape,
                 scans,
                 rows_counted_over: scans.is_some() && totals_basis(workload, q).is_some(),
-                locks: RecordedLocks::from_query(q, workload.kind()),
+                locks: RecordedLocks::from_query(q, history.wait_source(workload.kind())),
                 severity: if medium { Severity::Medium } else { Severity::Low },
                 score: (culprit_check_kit::share_score(impact.share) + exec_share * 40.0).min(60.0),
                 impact,
@@ -272,7 +279,12 @@ fn chatty_queries<'s>(scan: &Scan<'s>, input: &BTreeMap<usize, WriteKind>) -> Re
         .collect())
 }
 
-fn words(wording: &Wording<'_>, chatty: &ChattyQuery<'_>, handle: fn(&QueryStat) -> Handle) -> Words {
+fn words(
+    wording: &Wording<'_>,
+    chatty: &ChattyQuery<'_>,
+    handle: fn(&QueryStat) -> Handle,
+    history: IntervalHistoryPolicy,
+) -> Words {
     let q = chatty.query;
     let profile = wording.profile();
     let server_name = profile.server_policy(wording.server()).name();
@@ -378,13 +390,13 @@ fn words(wording: &Wording<'_>, chatty: &ChattyQuery<'_>, handle: fn(&QueryStat)
                         match chatty.locks {
                             Some(locks @ RecordedLocks { total: LockTotal::Observed(_), .. }) => [
                                 t!("check.chatty_query.summary.counter_total", share = &share),
-                                render_locks(server_name, locks, q.total_time_ms),
+                                render_locks(server_name, locks, q.total_time_ms, history.chatty_locks_key),
                             ]
                             .join(" "),
                             Some(locks) => t!(
                                 "check.chatty_query.summary.counter_locks",
                                 share = &share,
-                                locks = render_locks(server_name, locks, q.total_time_ms)
+                                locks = render_locks(server_name, locks, q.total_time_ms, history.chatty_locks_key)
                             ),
                             None => t!("check.chatty_query.summary.counter_total", share = &share),
                         },
@@ -515,15 +527,21 @@ pub enum WriteKind {
     Insert,
 }
 
-fn render_locks(server_name: &str, locks: RecordedLocks, total_ms: f64) -> String {
+fn render_locks(
+    server_name: &str,
+    locks: RecordedLocks,
+    total_ms: f64,
+    interval_locks_key: Option<CatalogKey<'static>>,
+) -> String {
     let total = format::duration(total_ms);
     let waits = format::duration(locks.total.milliseconds());
-    match (locks.total, locks.source) {
-        (LockTotal::Observed(_), _) => t!("check.chatty_query.locks.observed", waits = waits),
-        (LockTotal::Measured(_), WaitSource::QueryStore) => {
-            t!("check.chatty_query.locks.query_store", waits = waits, total = total)
+    match (locks.total, locks.source, interval_locks_key) {
+        (LockTotal::Observed(_), _, _) => t!("check.chatty_query.locks.observed", waits = waits),
+        (LockTotal::Measured(_), WaitSource::IntervalHistory, Some(key)) => {
+            culprit_model::i18n::t(key, &[("waits", waits.into()), ("total", total.into())])
         }
-        (LockTotal::Measured(_), WaitSource::Engine) => {
+        (LockTotal::Measured(_), WaitSource::IntervalHistory, None)
+        | (LockTotal::Measured(_), WaitSource::Engine, _) => {
             t!("check.chatty_query.locks.counted", server = server_name, waits = waits, total = total)
         }
     }

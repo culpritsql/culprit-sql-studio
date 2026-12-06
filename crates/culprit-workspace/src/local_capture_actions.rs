@@ -1,22 +1,114 @@
 //! An explicitly installed local owner supplies originals without granting native collection rights.
 use crate::{LocalCaptureReader, LocalCaptureRequest, LocalCapturedAnalysis, LocalMemoryClerks, Workspace};
-use culprit_core::{Report, Result, SnapshotOptions, telemetry::DeliveryProblem};
+use culprit_core::{
+    Report, Result, SnapshotOptions,
+    local_capture_analysis::{MssqlCaptureAnalysis, MysqlCaptureAnalysis},
+    telemetry::DeliveryProblem,
+};
 use std::path::Path;
 
+/// Typed captured local evidence attached after the ordinary native scan settles.
+pub enum CapturedEvidenceInput {
+    SourceOverhead(crate::LocalSourceOverhead),
+    DatabasePerformanceCounters(crate::LocalSnapshotAnalysis),
+    HyperscaleLogComponents(crate::LocalHyperscaleLogComponents),
+    TableMemory(crate::LocalSnapshotAnalysis),
+    FullTextPopulations(crate::LocalSnapshotAnalysis),
+    TempdbMetadataMemory(crate::LocalSnapshotAnalysis),
+    MemoryClerks(LocalMemoryClerks),
+    GroupReplication(crate::LocalSnapshotAnalysis),
+    Galera(crate::LocalSnapshotAnalysis),
+}
+
+impl CapturedEvidenceInput {
+    fn into_evidence(self, name: &str, roster: &culprit_core::Roster) -> Result<crate::scan::CapturedScanEvidence> {
+        use crate::LocalCaptureAnalysisKind as Kind;
+        use crate::scan::CapturedScanEvidence as Evidence;
+
+        match self {
+            Self::SourceOverhead(captured) => {
+                if captured.connection() != name {
+                    return Err(DeliveryProblem::InvalidContract.error());
+                }
+                Evidence::source_acquisition(captured.into_saved()?)
+            }
+            Self::DatabasePerformanceCounters(captured) => {
+                if captured.original().connection() != name
+                    || captured.report().kind() != Kind::Mssql(MssqlCaptureAnalysis::PerformanceCounters)
+                {
+                    return Err(DeliveryProblem::InvalidContract.error());
+                }
+                let owner = roster.require(&captured.original().read().description.target.engine())?;
+                Evidence::database_performance_counters(captured.into_read(), owner)
+            }
+            Self::HyperscaleLogComponents(captured) => {
+                if captured.original().connection() != name {
+                    return Err(DeliveryProblem::InvalidContract.error());
+                }
+                Evidence::hyperscale_log_components(captured.into_read())
+            }
+            Self::TableMemory(captured) => {
+                if captured.original().connection() != name
+                    || captured.report().kind() != Kind::Mssql(MssqlCaptureAnalysis::TableMemory)
+                {
+                    return Err(DeliveryProblem::InvalidContract.error());
+                }
+                Evidence::table_memory(captured.into_read())
+            }
+            Self::FullTextPopulations(captured) => {
+                if captured.original().connection() != name
+                    || captured.report().kind() != Kind::Mssql(MssqlCaptureAnalysis::FullTextPopulations)
+                {
+                    return Err(DeliveryProblem::InvalidContract.error());
+                }
+                Evidence::full_text_populations(captured.into_read())
+            }
+            Self::TempdbMetadataMemory(captured) => {
+                if captured.original().connection() != name
+                    || captured.report().kind() != Kind::Mssql(MssqlCaptureAnalysis::TempdbMetadataMemory)
+                {
+                    return Err(DeliveryProblem::InvalidContract.error());
+                }
+                Evidence::tempdb_metadata_memory(captured.into_read())
+            }
+            Self::MemoryClerks(captured) => {
+                if captured.original().connection() != name {
+                    return Err(DeliveryProblem::InvalidContract.error());
+                }
+                Evidence::memory_clerks(captured.into_read())
+            }
+            Self::GroupReplication(captured) => {
+                if captured.original().connection() != name
+                    || captured.report().kind() != Kind::Mysql(MysqlCaptureAnalysis::GroupReplication)
+                {
+                    return Err(DeliveryProblem::InvalidContract.error());
+                }
+                Evidence::group_replication(captured.into_read())
+            }
+            Self::Galera(captured) => {
+                if captured.original().connection() != name
+                    || captured.report().kind() != Kind::Mysql(MysqlCaptureAnalysis::Galera)
+                {
+                    return Err(DeliveryProblem::InvalidContract.error());
+                }
+                Evidence::galera(captured.into_read())
+            }
+        }
+    }
+}
+
 impl Workspace {
-    /// Attach sealed sanitized history after normal scan settlement. No current database/member is borrowed.
-    pub async fn scan_with_captured_source_overhead(
+    /// Attach one authenticated local capture after normal scan settlement. No current database, member,
+    /// role, or clock is borrowed from the ordinary scan.
+    pub async fn scan_with_captured_evidence(
         &self,
         name: &str,
         options: &SnapshotOptions,
         query_log: Option<&Path>,
-        captured: crate::LocalSourceOverhead,
+        captured: CapturedEvidenceInput,
         observation: culprit_core::ProviderOperationObservation,
     ) -> Result<culprit_core::ProviderCall<Box<Report>>> {
-        if captured.connection() != name {
-            return Err(DeliveryProblem::InvalidContract.error());
-        }
-        let evidence = crate::scan::CapturedScanEvidence::source_acquisition(captured.into_saved()?)?;
+        let evidence = captured.into_evidence(name, self.roster())?;
         Box::pin(self.scan_observation(name, options, query_log, Some(evidence), observation))
             .await
             .map(crate::provider_reads::requested_call)
@@ -48,10 +140,6 @@ impl Workspace {
     }
 }
 
-mod mssql;
-
-mod mysql;
-
 /// The original capture a scan may attach. A report-only analysis cannot enter this route.
 #[cfg(feature = "collector")]
 #[derive(Clone, Copy, Debug)]
@@ -78,6 +166,54 @@ impl ScanAttachment {
             crate::scan::CapturedScanEvidence::source_acquisition(source.into_saved()?)
         },
     };
+
+    pub const NUMA_NODES: Self = Self::original(MssqlCaptureAnalysis::InstanceResources);
+    pub const CHANGE_DATA_CAPTURE: Self = Self::original(MssqlCaptureAnalysis::Cdc);
+    pub const CHANGE_FEED: Self = Self::original(MssqlCaptureAnalysis::ChangeFeed);
+    pub const MEMORY_CLERKS: Self = Self::original(MssqlCaptureAnalysis::MemoryClerks);
+    pub const HYPERSCALE_LOG_COMPONENTS: Self = Self::original(MssqlCaptureAnalysis::HyperscaleLogComponents);
+    pub const TEMPDB_METADATA_MEMORY: Self = Self::original(MssqlCaptureAnalysis::TempdbMetadataMemory);
+    pub const POOL_SETTINGS: Self = Self::original(MssqlCaptureAnalysis::PoolSettings);
+    pub const MANAGED_INSTANCE_RESOURCES: Self = Self::original(MssqlCaptureAnalysis::ManagedInstanceResources);
+
+    const fn original(kind: MssqlCaptureAnalysis) -> Self {
+        Self { analysis: crate::LocalCaptureAnalysisKind::Mssql(kind), evidence: capture_scan_evidence }
+    }
+}
+
+#[cfg(feature = "collector")]
+fn capture_scan_evidence(captured: LocalCapturedAnalysis) -> Result<crate::scan::CapturedScanEvidence> {
+    use crate::MssqlCapturedAnalysis as Mssql;
+    use crate::scan::CapturedScanEvidence as Evidence;
+    use culprit_core::local_capture_analysis::MssqlCaptureAnalysis as Kind;
+    use culprit_core::telemetry::MssqlChangeCaptureFamily;
+
+    match captured {
+        LocalCapturedAnalysis::Mssql(Mssql::ManagedInstanceResources(resources)) => {
+            Evidence::managed_instance_resources(resources.into_read())
+        }
+        LocalCapturedAnalysis::Mssql(Mssql::MemoryClerks(clerks)) => Evidence::memory_clerks(clerks.into_read()),
+        LocalCapturedAnalysis::Mssql(Mssql::HyperscaleLogComponents(components)) => {
+            Evidence::hyperscale_log_components(components.into_read())
+        }
+        LocalCapturedAnalysis::Mssql(Mssql::PoolSettings(pool)) => Evidence::pool_settings(pool.into_read()),
+        LocalCapturedAnalysis::Snapshot(snapshot) => match snapshot.report().kind() {
+            crate::LocalCaptureAnalysisKind::Mssql(Kind::InstanceResources) => {
+                Evidence::numa_nodes(snapshot.into_read())
+            }
+            crate::LocalCaptureAnalysisKind::Mssql(Kind::Cdc) => {
+                Evidence::change_capture(MssqlChangeCaptureFamily::Cdc, snapshot.into_read())
+            }
+            crate::LocalCaptureAnalysisKind::Mssql(Kind::ChangeFeed) => {
+                Evidence::change_capture(MssqlChangeCaptureFamily::ChangeFeed, snapshot.into_read())
+            }
+            crate::LocalCaptureAnalysisKind::Mssql(Kind::TempdbMetadataMemory) => {
+                Evidence::tempdb_metadata_memory(snapshot.into_read())
+            }
+            _ => Err(DeliveryProblem::InvalidContract.error()),
+        },
+        _ => Err(DeliveryProblem::InvalidContract.error()),
+    }
 }
 
 /// The selected saved row owns both the trusted local lookup key and the later native scan.

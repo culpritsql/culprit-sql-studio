@@ -1,10 +1,10 @@
 //! One retained conversion supplies its native verdict, expression and operator relationship together.
 
 use super::predicates::{
-    column_reference, convert_calls, current_conversions, native_conversion_owner, native_conversion_references,
+    column_reference_in, convert_calls, current_conversions_in, native_conversion_owner, native_conversion_references,
 };
 use super::{PlanInput, conditions};
-use culprit_model::Dialect;
+use culprit_model::PlanPolicy;
 use culprit_model::plan::{NodeKind, PlanConversion, PlanConversionIssue, PlanNode, PortablePlan as Plan};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -39,7 +39,7 @@ impl ConversionEffect {
 
 pub struct ConversionEvidence<'a> {
     plan: &'a Plan,
-    dialect: &'static dyn Dialect,
+    policy: PlanPolicy,
     node: Option<&'a PlanNode>,
     issue: Option<PlanConversionIssue>,
     expression: String,
@@ -51,8 +51,8 @@ impl<'a> ConversionEvidence<'a> {
     pub(super) fn plan(&self) -> &'a Plan {
         self.plan
     }
-    pub(super) fn dialect(&self) -> &'static dyn Dialect {
-        self.dialect
+    pub(super) fn policy(&self) -> PlanPolicy {
+        self.policy
     }
     pub fn node(&self) -> Option<&'a PlanNode> {
         self.node
@@ -94,12 +94,12 @@ impl<'a> ConversionEvidence<'a> {
 
     pub(super) fn owned_expressions(&self) -> Vec<&str> {
         let Some(node) = self.node else { return Vec::new() };
-        let references = selected_references(self.plan, self.dialect, &self.expression, &self.column, &self.target);
+        let references = selected_references(self.plan, self.policy, &self.expression, &self.column, &self.target);
         [node.predicate.as_deref(), node.seek_predicate.as_deref()]
             .into_iter()
             .flatten()
             .filter(|expression| {
-                matches_conversion(self.plan, self.dialect, expression, &self.target, &references, Some(node))
+                matches_conversion(self.plan, self.policy, expression, &self.target, &references, Some(node))
             })
             .collect()
     }
@@ -108,14 +108,12 @@ impl<'a> ConversionEvidence<'a> {
 /// Transitional saved entry retained for callers still moving to checked inputs.
 #[doc(hidden)]
 pub fn conversion_evidence_in(input: PlanInput<'_>) -> Option<ConversionEvidence<'_>> {
-    conversion_evidence_for(input.wire(), || input.dialect())
+    conversion_evidence_for(input.wire(), input.policy())
 }
 
-fn conversion_evidence_for(
-    plan: &Plan,
-    dialect: impl FnOnce() -> &'static dyn Dialect,
-) -> Option<ConversionEvidence<'_>> {
-    let dialect = dialect();
+fn conversion_evidence_for(plan: &Plan, policy: PlanPolicy) -> Option<ConversionEvidence<'_>> {
+    let dialect = policy.dialect();
+    let grammar = policy.grammar();
     let nodes = plan.nodes();
     let mut identities = std::collections::BTreeSet::new();
     let unique_ids = nodes.iter().all(|node| identities.insert(node.id));
@@ -124,16 +122,17 @@ fn conversion_evidence_for(
         .conversions
         .iter()
         .chain(nodes.iter().flat_map(|node| &node.facts().conversions))
-        .filter(|warning| !current_conversions(plan, &warning.expression).is_empty())
+        .filter(|warning| !current_conversions_in(plan, dialect, grammar, &warning.expression).is_empty())
         .collect();
     if let Some(warning) =
         warnings.iter().find(|warning| warning.issue == PlanConversionIssue::SeekPlan).or(warnings.first())
     {
-        let (column, target) = current_conversions(plan, &warning.expression).into_iter().next()?;
+        let (column, target) =
+            current_conversions_in(plan, dialect, grammar, &warning.expression).into_iter().next()?;
         return Some(ConversionEvidence {
             plan,
-            dialect,
-            node: unique_ids.then(|| warning_owner(plan, dialect, &nodes, warning, &column, &target)).flatten(),
+            policy,
+            node: unique_ids.then(|| warning_owner(plan, policy, &nodes, warning, &column, &target)).flatten(),
             issue: Some(warning.issue.clone()),
             expression: warning.expression.clone(),
             column,
@@ -142,24 +141,16 @@ fn conversion_evidence_for(
     }
     let node = nodes
         .into_iter()
-        .filter(|node| !current_conversions(plan, &conditions(node)).is_empty())
+        .filter(|node| !current_conversions_in(plan, dialect, grammar, &conditions(node)).is_empty())
         .max_by(|left, right| left.self_cost.total_cmp(&right.self_cost))?;
     let expression = conditions(node);
-    let (column, target) = current_conversions(plan, &expression).into_iter().next()?;
-    Some(ConversionEvidence {
-        plan,
-        dialect,
-        node: unique_ids.then_some(node),
-        issue: None,
-        expression,
-        column,
-        target,
-    })
+    let (column, target) = current_conversions_in(plan, dialect, grammar, &expression).into_iter().next()?;
+    Some(ConversionEvidence { plan, policy, node: unique_ids.then_some(node), issue: None, expression, column, target })
 }
 
 fn warning_owner<'a>(
     plan: &Plan,
-    dialect: &dyn Dialect,
+    policy: PlanPolicy,
     nodes: &[&'a PlanNode],
     warning: &PlanConversion,
     column: &str,
@@ -169,18 +160,18 @@ fn warning_owner<'a>(
     if !declared.is_empty() {
         return sole(declared.into_iter());
     }
-    let references = selected_references(plan, dialect, &warning.expression, column, target);
+    let references = selected_references(plan, policy, &warning.expression, column, target);
     sole(
         nodes
             .iter()
             .copied()
-            .filter(|node| matches_conversion(plan, dialect, &conditions(node), target, &references, Some(node))),
+            .filter(|node| matches_conversion(plan, policy, &conditions(node), target, &references, Some(node))),
     )
 }
 
 fn selected_references(
     plan: &Plan,
-    dialect: &dyn Dialect,
+    policy: PlanPolicy,
     expression: &str,
     column: &str,
     target: &str,
@@ -188,16 +179,18 @@ fn selected_references(
     convert_calls(expression)
         .into_iter()
         .filter(|(to, operand)| {
-            *to == target && column_reference(plan, operand).is_some_and(|reference| reference.label == column)
+            *to == target
+                && column_reference_in(plan, policy.dialect(), policy.grammar(), operand)
+                    .is_some_and(|reference| reference.label == column)
         })
-        .filter_map(|(_, operand)| scoped_references(plan, dialect, operand, None))
+        .filter_map(|(_, operand)| scoped_references(plan, policy, operand, None))
         .flatten()
         .collect()
 }
 
 fn matches_conversion(
     plan: &Plan,
-    dialect: &dyn Dialect,
+    policy: PlanPolicy,
     expression: &str,
     target: &str,
     selected: &[Vec<String>],
@@ -205,20 +198,20 @@ fn matches_conversion(
 ) -> bool {
     convert_calls(expression).into_iter().any(|(to, operand)| {
         to == target
-            && scoped_references(plan, dialect, operand, node)
+            && scoped_references(plan, policy, operand, node)
                 .is_some_and(|references| references.iter().any(|reference| selected.contains(reference)))
     })
 }
 
 fn scoped_references(
     plan: &Plan,
-    dialect: &dyn Dialect,
+    policy: PlanPolicy,
     operand: &str,
     node: Option<&PlanNode>,
 ) -> Option<Vec<Vec<String>>> {
-    let references = native_conversion_references(dialect, operand)?;
+    let references = native_conversion_references(policy.dialect(), policy.grammar(), operand)?;
     if references.len() > 1 {
-        let owner = native_conversion_owner(plan, dialect, operand)?;
+        let owner = native_conversion_owner(plan, policy.dialect(), policy.grammar(), operand)?;
         if node.is_some_and(|node| owner.id != node.id) {
             return None;
         }

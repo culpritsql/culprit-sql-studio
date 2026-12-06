@@ -80,21 +80,24 @@ async fn desktop_production_approval_stays_with_the_original_route() {
     let home = Home(std::env::temp_dir().join(format!("culprit-editor-approval-{}", std::process::id())));
     let factories = Arc::new(AtomicUsize::new(0));
     let writes = Arc::new(AtomicUsize::new(0));
-    let workspace = Workspace::open_in(&home.0, Arc::new(culprit_portable_roster::builtin_roster())).with_provider(
-        culprit_core::engine_ids::POSTGRES,
-        ProviderRegistration::new(
-            Arc::new({
-                let (factories, writes) = (factories.clone(), writes.clone());
-                move |_, _| {
-                    factories.fetch_add(1, Ordering::SeqCst);
-                    Ok(Box::new(Writer(writes.clone())))
-                }
-            }),
-            ProviderConstructionPolicy::DeferredNativeWork,
-            Vec::new(),
+    let workspace = Workspace::open_in(&home.0, Arc::new(culprit_portable_roster::builtin_roster()))
+        .with_provider(
+            culprit_core::engine_ids::POSTGRES,
+            ProviderRegistration::new(
+                culprit_core::engine_ids::POSTGRES,
+                Arc::new({
+                    let (factories, writes) = (factories.clone(), writes.clone());
+                    move |_, _| {
+                        factories.fetch_add(1, Ordering::SeqCst);
+                        Ok(Box::new(Writer(writes.clone())))
+                    }
+                }),
+                ProviderConstructionPolicy::DeferredNativeWork,
+                Vec::new(),
+            )
+            .unwrap(),
         )
-        .unwrap(),
-    );
+        .unwrap();
     workspace.add_connection_in(production("original.example.test")).unwrap();
     let sql = "UPDATE orders SET status = 1";
     let statements = [sql.to_string()];

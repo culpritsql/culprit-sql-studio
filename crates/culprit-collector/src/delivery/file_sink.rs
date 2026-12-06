@@ -36,8 +36,7 @@ impl<D: EvidenceDomain> FileTelemetrySink<D> {
             .map_err(|io| io_failure_at(locate_error!(storage()), &io, &path))?
             .sync_all()
             .map_err(|io| io_failure(locate_error!(storage()), &io))?;
-        let journal = Connection::open(path)
-            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
+        let journal = crate::journal_open::open_writer(&path, storage)?;
         configure(&journal)?;
         journal
             .execute_batch(
@@ -65,8 +64,7 @@ impl<D: EvidenceDomain> FileTelemetrySink<D> {
         contract.validate()?;
         let path = root.join(crate::journal_open::FILE_SINK_JOURNAL_FILENAME);
         durable_fs::regular_file(&path).map_err(|io| io_failure_at(locate_error!(storage()), &io, &path))?;
-        let journal = Connection::open(path)
-            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
+        let journal = crate::journal_open::open_writer(&path, storage)?;
         configure(&journal)?;
         let value: String = journal
             .query_row("SELECT contract FROM identity", [], |row| row.get(0))
@@ -90,12 +88,14 @@ impl<D: EvidenceDomain> FileTelemetrySink<D> {
     }
 }
 fn configure(journal: &Connection) -> Result<()> {
-    journal
-        .execute_batch(
-            "PRAGMA journal_mode=WAL;PRAGMA synchronous=FULL;PRAGMA trusted_schema=OFF;PRAGMA max_page_count=524288;",
-        )
-        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-    Ok(())
+    const JOURNAL_PAGES: i64 = 524_288;
+    const JOURNAL_SIZE_LIMIT: i64 = 2 * 1024 * 1024;
+    crate::journal_open::configure_wal(
+        journal,
+        crate::journal_open::WalJournalConfig::bounded(JOURNAL_PAGES, JOURNAL_SIZE_LIMIT),
+        storage,
+        integrity,
+    )
 }
 #[async_trait]
 impl<D: EvidenceDomain> TelemetrySink<D> for FileTelemetrySink<D> {
@@ -173,12 +173,6 @@ impl<D: EvidenceDomain> TelemetrySink<D> for FileTelemetrySink<D> {
                 move |warehouse: &mut Warehouse| warehouse.publication_visible(&publication, &range)
             })
             .await
-    }
-    async fn poll_updates(&self, cursor: Option<&str>, limit: u32) -> Result<DeliveryUpdates> {
-        if limit == 0 || limit > 128 {
-            return Err(locate_error!(DeliveryProblem::Capacity.error()));
-        }
-        Ok(DeliveryUpdates { updates: vec![], next_cursor: cursor.unwrap_or("0").into(), expired: false })
     }
 }
 

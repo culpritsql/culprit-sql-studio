@@ -1,7 +1,7 @@
 //! Bind performance-counter observations to the owner's pure counter interpreter.
 use crate::telemetry::MssqlDataset;
 use crate::{PerformanceCounterReport, SnapshotDraft as Snapshot, SourceOutcome, telemetry::*};
-use culprit_model::{Result, locate_error, t};
+use culprit_model::{Result, locate_error};
 use culprit_mssql::resources::performance::{
     profile_for_owner,
     report::{
@@ -11,8 +11,6 @@ use culprit_mssql::resources::performance::{
 };
 
 mod recorded;
-// bridge(core-cut): removed by the Core re-export sweep
-pub use owner::MAX_PERFORMANCE_COUNTER_ENTRIES;
 pub use recorded::{explain_database_captured, explain_recorded, unavailable};
 
 pub enum PerformanceCounterEvidence<'a> {
@@ -146,7 +144,7 @@ fn explain_with(
                 PerformanceCounterPopulation::SharedPool,
                 Some(source),
             )?;
-            report.limitations.push(t!("view.pool_operational.limit.scope"));
+            owner::append_pool_scope_limitation(&mut report.limitations);
             Ok(report)
         }
         PerformanceCounterEvidence::Snapshot { samples, source, .. } => {
@@ -243,9 +241,7 @@ fn captured(
     report.context = Some(ObservationReadContext::Native { context: Box::new(context.clone()) });
     report.native_source = Some(coverage.clone());
     report.native_observations = Some(coverage.records);
-    if !context.has_qualified_local_owner() {
-        report.limitations.push(t!("view.performance_counters.limit.owner"));
-    }
+    owner::append_owner_limitation(&mut report.limitations, context.has_qualified_local_owner());
     Ok(report)
 }
 
