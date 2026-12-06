@@ -1,6 +1,6 @@
 //! An owned index rebuild withdraws the native mapping while the original quiet capture stays replayable.
 use super::*;
-use culprit_core::{ObservationBounds, SourceOutcome};
+use culprit_core::SourceOutcome;
 use culprit_mssql_provider::native_test_support::{
     REBUILD_FIXTURE_DISPATCH_CAP, REBUILD_READER_QUERIES, REBUILD_TOTAL_QUERIES, shutdown_state,
 };

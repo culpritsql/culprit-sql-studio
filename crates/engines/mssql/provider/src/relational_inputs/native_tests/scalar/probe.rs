@@ -90,7 +90,7 @@ pub struct Probe {
     cancellation: CollectionCancellation,
     database: String,
     native_work: NativeWork,
-    bind_receipt: fn(crate::SourceReadMetrics) -> serde_json::Value,
+    bind_receipt: Option<fn(crate::SourceReadMetrics) -> serde_json::Value>,
 }
 #[cfg(test)]
 pub(super) fn test_receipt(work: crate::SourceReadMetrics) -> serde_json::Value {
@@ -106,7 +106,7 @@ impl Probe {
             Projection::PayloadBytes,
             "scalar-reuse-actor",
             CollectionCancellation::default(),
-            test_receipt,
+            None,
         )
         .await
     }
@@ -119,7 +119,7 @@ impl Probe {
             Projection::NonNullRows,
             "scalar-reuse-actor",
             CollectionCancellation::default(),
-            test_receipt,
+            None,
         )
         .await
     }
@@ -138,7 +138,7 @@ impl Probe {
             Projection::GrantedGroupedRows,
             application,
             cancellation.clone(),
-            bind_receipt,
+            Some(bind_receipt),
         )
         .await
     }
@@ -149,7 +149,7 @@ impl Probe {
         projection: Projection,
         application_name: &str,
         cancellation: CollectionCancellation,
-        bind_receipt: fn(crate::SourceReadMetrics) -> serde_json::Value,
+        bind_receipt: Option<fn(crate::SourceReadMetrics) -> serde_json::Value>,
     ) -> Self {
         owned_case::require_active(&cancellation).unwrap();
         let mut application =
@@ -400,7 +400,7 @@ impl Probe {
                     &serde_json::json!({
                         "phase":phase,"transition":transition,"metadata_queries":original_reader.queries(),
                         "metadata_query_cap":metadata_query_cap,
-                        "metadata_read_metrics":original_reader.source_metrics().map(self.bind_receipt),
+                        "metadata_read_metrics":original_reader.source_metrics().and_then(|work| self.bind_receipt.map(|bind| bind(work))),
                         "shutdown":format!("{shutdown:?}"),"same_original_read_session_owner":true,
                         "current_metadata_is_a_fallback":false,"original_source_unavailable_preserved":true,
                         "cache_transition_cause_established":false,"native_cost_approved":false,

@@ -9,10 +9,12 @@ use crate::{
     read::{Parameter, ReadError, integer, text},
     value::Rec,
 };
-use culprit_model::{Result, time::canonical_time};
+use culprit_model::{ObservationBounds, Result, time::canonical_time};
 #[cfg(test)]
 use culprit_mssql_knowledge::request_work::page_waits::PageHeaderFacts;
-use culprit_mssql_knowledge::request_work::page_waits::{MappedPageTarget, PageWaitTargetKind};
+use culprit_mssql_knowledge::request_work::page_waits::{
+    MappedPageTarget, PageTargetIdentityBasis, PageWaitTargetKind,
+};
 #[cfg(feature = "native-test-support")]
 use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown};
 #[cfg(feature = "native-test-support")]
@@ -332,6 +334,8 @@ impl super::owned_page::PageFixture<'_> {
 mod tests {
     use super::*;
     use crate::{resources::test_support::replace, value::Val};
+    use culprit_model::NativeIdentity;
+    use culprit_mssql_knowledge::request_work::page_waits::PageTargetScope;
 
     pub(super) fn rows() -> Vec<Rec> {
         [(1001, 1, "1:128", "72001"), (1001, 1, "1:136", "72001"), (1002, 0, "1:144", "72002")]

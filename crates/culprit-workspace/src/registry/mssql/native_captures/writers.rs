@@ -1,8 +1,7 @@
 //! Capture the exact native page writer requests and reject ended or foreign targets.
 use super::{Captured, OwnedCaptures, require_readable_capture};
 use culprit_core::{
-    Error, ObservationBounds, Result, WaitResourceKind, evidence::test_support::page_writer::focused_role_matches,
-    telemetry::*,
+    Error, Result, WaitResourceKind, evidence::test_support::page_writer::focused_role_matches, telemetry::*,
 };
 use culprit_mssql::catalog::index_operations::MssqlIndexCounter;
 use culprit_mssql_provider::native_test_support::{PageFixture, WriterRole, run_page_case};

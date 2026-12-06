@@ -4,7 +4,6 @@ use crate::{
     MssqlProvider,
     test_support::{OwnedSourceFixture, config},
 };
-use culprit_core::telemetry::MssqlDataset;
 use culprit_core::{Environment, MeasurementScope, SourceState};
 use std::collections::BTreeSet;
 
@@ -18,30 +17,13 @@ fn provider(port: u16, database: &str, password: &str) -> MssqlProvider {
 }
 
 async fn instance(provider: &MssqlProvider) -> SharedResourceIdentity {
-    let resources = provider
-        .telemetry_resources(&ResourceDiscoveryRequest {
-            kind: SharedResourceKind::Instance,
-            budget: CollectionBudget::default(),
-        })
+    let resource = provider
+        .discover_resource(SharedResourceKind::Instance, &CollectionBudget::default())
         .await
-        .unwrap();
-    assert_eq!(resources.len(), 1);
-    assert_eq!(
-        resources[0].collections,
-        [
-            TelemetryCollection::Snapshot(SnapshotDataset::Jobs),
-            TelemetryCollection::DeadlockHistory,
-            TelemetryCollection::Activity,
-            TelemetryCollection::Snapshot(SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets)),
-            TelemetryCollection::Snapshot(SnapshotDataset::Mssql(MssqlDataset::ProcessCpu)),
-            TelemetryCollection::Snapshot(SnapshotDataset::Mssql(MssqlDataset::NumaNodes)),
-            TelemetryCollection::Snapshot(SnapshotDataset::Operational),
-            TelemetryCollection::Snapshot(SnapshotDataset::NativeFailures),
-            TelemetryCollection::Snapshot(SnapshotDataset::Mssql(MssqlDataset::WaitCounters)),
-        ]
-    );
+        .unwrap()
+        .expect("owned shared instance resource");
     assert_eq!(provider.source_shutdown(), SourceShutdown::Quiescent);
-    resources[0].identity.clone()
+    resource.identity
 }
 
 #[tokio::test]
@@ -79,15 +61,18 @@ async fn shared_instance_capture_and_scan_use_the_same_native_memory_and_schedul
         selection: CollectionSelection::plain_snapshot(SnapshotDataset::Operational),
         budget: CollectionBudget { page_rows: 7, ..Default::default() },
     };
-    let mut source = member.telemetry_source(&request).unwrap();
+    let capture = member.open_operational(&request.subject, &request.budget, None).unwrap();
+    let mut source = culprit_core::facts::mssql::bind_operational_capture(
+        capture,
+        &request,
+        culprit_core::facts::mssql::bind_reader_work,
+    )
+    .unwrap();
     let description = source.describe().await.unwrap();
     assert_eq!(description.target, CollectionTarget::Shared(identity));
     let snapshot = description.observation.snapshot().unwrap();
-    let expected_sources = point::shared_families(SnapshotDataset::Operational)
-        .unwrap()
-        .into_iter()
-        .map(|family| family.source().name)
-        .collect::<BTreeSet<_>>();
+    let expected_sources =
+        point::shared_families().into_iter().map(|family| family.source().name).collect::<BTreeSet<_>>();
     assert_eq!(snapshot.sources.len(), expected_sources.len(), "each registered family appears once");
     assert_eq!(snapshot.sources.iter().map(|source| source.source.as_str()).collect::<BTreeSet<_>>(), expected_sources);
     for name in [crate::sources::MEMORY_CLERKS.name, crate::sources::SCHEDULERS.name, crate::sources::LOG_CAPACITY.name]

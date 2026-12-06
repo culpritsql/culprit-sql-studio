@@ -217,7 +217,6 @@ impl MeasuredRead {
     pub(crate) fn take_result(&mut self) -> culprit_model::Result<Option<Vec<Rec>>> {
         self.result_trace.as_mut().map_or(Ok(None), ResultTrace::take)
     }
-    #[cfg(test)]
     pub(crate) async fn is_quiet(&mut self) -> culprit_model::Result<bool> {
         self.observer.is_quiet().await
     }

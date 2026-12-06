@@ -1,15 +1,55 @@
 //! One fixture-only SqlClient process; the provider keeps its existing Tiberius reader.
 use super::*;
-use std::{io::Read, path::PathBuf, process::Stdio};
+use std::{
+    io::Read,
+    path::PathBuf,
+    process::Stdio,
+    sync::atomic::{AtomicU64, Ordering},
+    time::{SystemTime, UNIX_EPOCH},
+};
 use tokio::process::{Child, Command};
 
 const READY_BOUND: Duration = Duration::from_secs(10);
 const ACTOR_BOUND: Duration = Duration::from_secs(50);
 const MAX_ACTOR_METADATA_BYTES: usize = 4096;
 
+struct ActorTempDir(PathBuf);
+impl ActorTempDir {
+    fn create() -> std::io::Result<Self> {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let base = std::env::temp_dir();
+        let pid = std::process::id();
+        let stamp = SystemTime::now().duration_since(UNIX_EPOCH).map(|elapsed| elapsed.as_nanos()).unwrap_or(0);
+        for _ in 0..32 {
+            let seq = NEXT.fetch_add(1, Ordering::Relaxed);
+            let path = base.join(format!("culprit-mars-actor-{pid}-{stamp}-{seq}"));
+            let mut builder = std::fs::DirBuilder::new();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::DirBuilderExt;
+                builder.mode(0o700);
+            }
+            match builder.create(&path) {
+                Ok(()) => return Ok(Self(path)),
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(error) => return Err(error),
+            }
+        }
+        Err(std::io::Error::new(std::io::ErrorKind::AlreadyExists, "actor temporary directory collision"))
+    }
+    fn path(&self) -> &Path {
+        &self.0
+    }
+}
+impl Drop for ActorTempDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
 pub(super) struct Actor {
     child: Child,
-    directory: tempfile::TempDir,
+    directory: ActorTempDir,
     deadline: Instant,
     ready_metadata: Option<serde_json::Value>,
     completed_metadata: Option<serde_json::Value>,
@@ -24,7 +64,7 @@ impl Actor {
         if !dll.is_absolute() || !dll.is_file() {
             return Err(invalid_data());
         }
-        let directory = tempfile::tempdir().map_err(|_| invalid_data())?;
+        let directory = ActorTempDir::create().map_err(|_| invalid_data())?;
         let child = Command::new("dotnet")
             .arg(dll)
             .env("CULPRIT_CENSUS_MARS_READY", directory.path().join("ready.json"))

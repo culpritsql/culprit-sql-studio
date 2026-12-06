@@ -49,8 +49,13 @@ fn fixture_with_authority(
         replies.push(Ok(vec![native::pressure()]));
     }
     replies.push(Ok(vec![after]));
-    let script =
-        StreamScript { replies, batches, pause_batches, unconfirmed_shutdown: shutdown == SourceShutdown::Unconfirmed };
+    let script = StreamScript {
+        replies,
+        batches,
+        pause_batches,
+        unconfirmed_shutdown: shutdown == SourceShutdown::Unconfirmed,
+        ..Default::default()
+    };
     bind(CacheRead::StatementGrants, &request(), script)
 }
 

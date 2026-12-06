@@ -246,7 +246,7 @@ async fn exercise(probe: &mut Probe, fixture: &OwnedSourceFixture, database: &st
         "continuous_forcing_between_observations_established":false,"configured_forcing_applied_to_execution_established":false,"forcing_isolated_as_work_cause":false,"exclusive_parameter_cause":false,
         "fresh_compilation_inferred_from_cache_flag":false,"native_work_is_partial_self_observation":true,"native_cost_qualified":false});
     probe.edit(ScalarEdit::DropProcedure).await;
-    assert_eq!(factory.0.source_shutdown(), SourceShutdown::Quiescent);
+    assert_eq!(retained.owner.provider.0.source_shutdown(), SourceShutdown::Quiescent);
     Box::new(Episode { retained, configured_before, configured_after, unforced, counterpart, summary })
 }
 

@@ -260,7 +260,7 @@ async fn counted_lookup(fixture: &OwnedSourceFixture, database: &str) {
         });
     assert_eq!(observed.a, Some(lookup.id));
     assert_eq!(observed.b, Some(scan_run.operator("Clustered Index Scan").id));
-    let withdrawn = redact_native_plan(&affected.plan);
+    let withdrawn = culprit_plans::redact_plan_in(&affected.plan, plan_capture::scope()).unwrap();
     assert_eq!(
         native_runtime_pair(&withdrawn, &scan_run.plan).relation(),
         culprit_plans::plan_compare::NativeRuntimeInputRelation::Unavailable,

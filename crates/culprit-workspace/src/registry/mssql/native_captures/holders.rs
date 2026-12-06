@@ -62,7 +62,22 @@ async fn observe_owned_holder(fixture: &mut PageFixture<'_>) -> Result<NativeHol
     fixture.start_holder_gate().await?;
     let work = fixture.start_holder_workload().await?;
     // The source is drained and closed while these exact INSERTs remain blocked on the owned seed table.
-    // Releasing that lock changes their wait,= BTreeMap::new();
+    // Releasing that lock changes their wait, not their original request/statement authority.
+    let (original, mut query_count) = capture_gated_original(&mut captures).await?;
+    let activity = original.capture_ref()?;
+    let original_context = Box::new(original.activity_context()?);
+    let original_requests = original.with_activity_frame(|frame| frame.page_wait_task_requests())?;
+    captures.verify_retained(&original).await?;
+    let selection = culprit_core::facts::mssql::page_wait_tasks_selection(
+        activity.clone(),
+        original_context,
+        original_requests.clone(),
+    );
+    let (first_pages, released_at) = capture_at_gate_release(&mut captures, fixture, selection.clone()).await?;
+    let gate_held_client_ms = released_at.duration_since(work).as_secs_f64() * 1000.0;
+    let mut first_pages = Some(first_pages);
+    let mut outcomes = BTreeMap::new();
+    let mut planning_outcomes = BTreeMap::new();
     let mut evidence = NativeHolderEvidence::default();
     for attempt in 0..MAX_CAPTURE_ATTEMPTS {
         let pages = if let Some(first) = first_pages.take() {
@@ -287,33 +302,6 @@ async fn inspect_holder(
         })
     );
     Ok((qualified, captured.manifest.source_queries))
-}
-
-fn validate_actual_points(row: &PageTaskHolderObservation, context: &NativeReadContext) -> Result<usize> {
-    let points = [
-        (row.page.as_ref().and_then(|page| page.task_wait.as_ref()), &row.before),
-        (row.after_task.as_ref(), &row.after),
-    ];
-    let mut qualified = 0;
-    for (task, point) in points {
-        if point.holder.relation != PageTaskHolderRelation::QualifiedRequest {
-            continue;
-        }
-        let task = task.ok_or_else(|| invalid("native holder positive omitted original waiting-task row"))?;
-        let owner = point.holder.task.as_ref().ok_or_else(|| invalid("native holder task absent"))?;
-        let request = point.holder.request.as_ref().ok_or_else(|| invalid("native holder request absent"))?;
-        if !owner.matches_reported_holder(task)
-            || !owner.matches_activity_key(&request.key)
-            || request.key.request.is_none()
-            || request.statement_identity.is_none()
-            || owner.task_address == task.task_address
-            || point.database_writable != context.database_writable
-        {
-            return Err(invalid("native holder proof did not bind the actual reported task and request generations"));
-        }
-        qualified += 1;
-    }
-    Ok(qualified)
 }
 
 fn captured_page(capture: &Captured, ordinal: usize) -> Result<&PageWaitObservation> {

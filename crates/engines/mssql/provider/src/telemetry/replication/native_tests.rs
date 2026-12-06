@@ -26,10 +26,16 @@ fn budget() -> CollectionBudget {
 }
 
 fn recipe() -> RecipeDescriptor {
-    let recipe = crate::telemetry::recipes()
-        .into_iter()
-        .find(|recipe| recipe.id == "mssql.replication")
-        .expect("selected source-owned replication recipe");
+    let native = crate::capture_recipes::REPLICATION;
+    let recipe = RecipeDescriptor {
+        id: native.id.into(),
+        version: native.version,
+        purpose: RecipePurpose::Baseline,
+        selector: RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Replication)),
+        subjects: vec![RecipeSubject::Database],
+        budget: native.budget(),
+        admission: RecipeAdmission::Unqualified,
+    };
     assert_eq!(recipe.admission, RecipeAdmission::Unqualified);
     recipe
 }

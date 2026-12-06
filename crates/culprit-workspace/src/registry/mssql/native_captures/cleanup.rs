@@ -1,6 +1,6 @@
 //! Preserve the native cleanup participants and their canonical before, active and recovered originals.
 use super::{Captured, OwnedCaptures};
-use culprit_core::{CleanupReport, ObservationBounds, Result, SourceOutcome, source_id, telemetry::*};
+use culprit_core::{CleanupReport, Result, SourceOutcome, source_id, telemetry::*};
 use culprit_mssql::row::invalid_data;
 use culprit_mssql_provider::native_test_support::{CleanupFixture, finish_case, receipt_directory, save_cost_receipt};
 use culprit_read::cancellation::CollectionCancellation;

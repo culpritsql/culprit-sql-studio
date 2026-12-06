@@ -5,7 +5,7 @@ mod source_parameters;
 pub(super) struct Original {
     pub(super) owner: OwnedCaptures,
     pub(super) capture: Captured,
-    position: usize,
+    pub(super) position: usize,
     statement: CachedStatementIdentity,
     original_parameter_context: Box<culprit_core::plan_facts::PlanParameterContext>,
     original_lookup_insights: Vec<culprit_plans::insights::PlanInsight>,

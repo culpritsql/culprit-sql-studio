@@ -10,7 +10,7 @@ const SUBMISSION_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(1
 
 fn require_original_blocking(
     capture: &Captured,
-    actor: &Actor,
+    actor: &ScalarActor,
     blocker: &NativeActivityIdentity,
     statement: &CachedStatementContext,
 ) {

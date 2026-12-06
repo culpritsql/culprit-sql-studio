@@ -1,6 +1,8 @@
 //! Metadata-only temporal objects admitted by the existing nonce/control owner before their first DDL.
+#[cfg(test)]
 use super::super::temporal::RetentionLayout;
 use super::*;
+#[cfg(test)]
 use crate::read::{integer, invalid_data, optional_integer, text};
 
 #[derive(Default)]
@@ -8,6 +10,7 @@ pub(super) struct Objects {
     pub(super) claimed: bool,
     witness: Option<Witness>,
 }
+#[cfg(test)]
 impl Objects {
     pub(super) fn claim(&mut self) {
         assert!(!self.claimed, "one previously absent owned temporal pair");
@@ -16,16 +19,21 @@ impl Objects {
 }
 #[derive(Clone)]
 pub(in crate::tables::native_tests) struct Witness {
+    #[cfg(test)]
     scope: Vec<String>,
     pub database: u32,
     pub current: u32,
     pub history: u32,
     pub created: String,
     pub history_created: String,
+    #[cfg(test)]
     pub at: String,
+    #[cfg(test)]
     pub period: Option<i32>,
+    #[cfg(test)]
     pub unit: Option<i32>,
 }
+#[cfg(test)]
 impl Witness {
     pub(in crate::tables::native_tests) fn decode(row: &crate::value::Rec, layout: RetentionLayout) -> Result<Self> {
         let id = |name| u32::try_from(integer(row, name)?).map_err(|_| invalid_data());
@@ -57,7 +65,7 @@ impl Witness {
             .map(|v| i32::try_from(v).map_err(|_| invalid_data()))
             .transpose()?;
         let at = text(row, "observed_at")?;
-        canonical_time(&at)?;
+        culprit_model::time::canonical_time(&at)?;
         let scope =
             ["machine", "native_database", "database_guid", "recovery_fork_guid", "process_started_without_offset"]
                 .into_iter()
@@ -82,6 +90,7 @@ impl Witness {
     }
 }
 impl Fixture<'_> {
+    #[cfg(test)]
     pub(in crate::tables::native_tests) fn temporal_accounting(&self) -> serde_json::Value {
         serde_json::json!({"control":self.control_accounting(),"source_capture_unsettled":self.source_capture_unsettled,"only_previously_absent_nonce_objects_claimed":self.temporal.claimed})
     }
@@ -91,6 +100,7 @@ impl Fixture<'_> {
     pub(in crate::tables::native_tests) fn temporal_witness(&self) -> &Witness {
         self.temporal.witness.as_ref().unwrap()
     }
+    #[cfg(test)]
     pub(in crate::tables::native_tests) fn temporal_oracle(&self, layout: RetentionLayout) -> String {
         let [current, history] = self.temporal_names();
         let retention = if layout == RetentionLayout::Available {
@@ -104,6 +114,7 @@ impl Fixture<'_> {
             "SELECT /* culprit fixture temporal oracle */ DB_ID() AS database_id,DB_NAME() AS native_database,@@SPID AS session_id, CONVERT(nvarchar(128),SERVERPROPERTY('MachineName')) AS machine,CONVERT(int,SERVERPROPERTY('EngineEdition')) AS edition,CONVERT(int,SERVERPROPERTY('ProductMajorVersion')) AS major,CONVERT(nvarchar(40),SYSUTCDATETIME(),127)+N'Z' AS observed_at,CONVERT(varchar(40),i.sqlserver_start_time,126) AS process_started_without_offset,CONVERT(nvarchar(36),d.database_guid) AS database_guid,CONVERT(nvarchar(36),d.recovery_fork_guid) AS recovery_fork_guid,CONVERT(nvarchar(60),DATABASEPROPERTYEX(DB_NAME(),'Updateability')) AS updateability,HAS_PERMS_BY_NAME(DB_NAME(),'DATABASE','VIEW DEFINITION') AS metadata_visible,(SELECT COUNT(*) FROM sys.all_columns WHERE object_id=OBJECT_ID(N'sys.tables') AND name IN(N'history_retention_period',N'history_retention_period_unit',N'history_retention_period_unit_desc')) AS retention_columns,OBJECT_ID(N'dbo.{current}',N'U') AS current_id,OBJECT_ID(N'dbo.{history}',N'U') AS history_id,(SELECT temporal_type FROM sys.tables WHERE object_id=OBJECT_ID(N'dbo.{current}')) AS current_type,(SELECT temporal_type FROM sys.tables WHERE object_id=OBJECT_ID(N'dbo.{history}')) AS history_type,(SELECT history_table_id FROM sys.tables WHERE object_id=OBJECT_ID(N'dbo.{current}')) AS current_history_id,(SELECT history_table_id FROM sys.tables WHERE object_id=OBJECT_ID(N'dbo.{history}')) AS history_history_id,(SELECT CONVERT(varchar(40),create_date,126) FROM sys.tables WHERE object_id=OBJECT_ID(N'dbo.{current}')) AS current_created,(SELECT CONVERT(varchar(40),create_date,126) FROM sys.tables WHERE object_id=OBJECT_ID(N'dbo.{history}')) AS history_created,{retention} FROM sys.dm_os_sys_info i CROSS JOIN sys.database_recovery_status d WHERE d.database_id=DB_ID()"
         )
     }
+    #[cfg(test)]
     pub(in crate::tables::native_tests) async fn initialize_temporal(&mut self, layout: RetentionLayout) -> Result<()> {
         let [current, history] = self.temporal_names();
         let viewer = self.name("viewer");
@@ -126,6 +137,7 @@ impl Fixture<'_> {
         self.temporal.witness = Some(ids);
         Ok(())
     }
+    #[cfg(test)]
     pub(in crate::tables::native_tests) async fn infinite_temporal_retention(&mut self) -> Result<()> {
         let current = self.temporal_names()[0].clone();
         let oracle = self.temporal_oracle(RetentionLayout::Available);
@@ -177,10 +189,12 @@ impl Fixture<'_> {
         );
         assert!(table.is_valid());
     }
+    #[cfg(test)]
     pub(in crate::tables::native_tests) fn begin_table_read(&mut self) {
         assert!(!self.source_capture_unsettled);
         self.source_capture_unsettled = true;
     }
+    #[cfg(test)]
     pub(in crate::tables::native_tests) fn table_read_settled(&mut self) {
         assert!(self.source_capture_unsettled);
         self.source_capture_unsettled = false;

@@ -21,7 +21,7 @@ pub enum Role {
 }
 
 impl Role {
-    pub(super) fn application(self) -> &'static str {
+    pub fn application(self) -> &'static str {
         match self {
             Self::Marker => "page-writer-marker-update",
             Self::Payload => "page-writer-payload-update",
@@ -62,7 +62,7 @@ fn roles() -> Vec<Role> {
 }
 
 impl Fixture {
-    pub(super) async fn prepare_writer_pages(&mut self) -> Result<()> {
+    pub(in crate::activity::page_targets::native_tests) async fn prepare_writer_pages(&mut self) -> Result<()> {
         self.require_idle_workload()?;
         self.reset().await?;
         let mut client = self.client("page-writer-setup").await?;
@@ -72,7 +72,7 @@ impl Fixture {
         execute(&mut client, &format!("INSERT dbo.page_fixture_hot(marker) VALUES {values}; CHECKPOINT;")).await
     }
 
-    pub(super) async fn start_writer_workload(&mut self) -> Result<Instant> {
+    pub(in crate::activity::page_targets::native_tests) async fn start_writer_workload(&mut self) -> Result<Instant> {
         self.require_idle_workload()?;
         let mut clients = Vec::new();
         // Control roles are connected first, so the existing bounded native-order roster can retain them.
@@ -82,11 +82,13 @@ impl Fixture {
         actors::start(&mut self.writer_workers, clients, decode_completion).await
     }
 
-    pub(super) async fn finish_writer_workload(&mut self) -> Result<Vec<CompletedWriter>> {
+    pub(in crate::activity::page_targets::native_tests) async fn finish_writer_workload(
+        &mut self,
+    ) -> Result<Vec<CompletedWriter>> {
         actors::finish(&mut self.writer_workers).await
     }
 
-    pub(super) fn writer_workload_finished(&self) -> bool {
+    pub(in crate::activity::page_targets::native_tests) fn writer_workload_finished(&self) -> bool {
         self.writer_workers.iter().flatten().all(|worker| worker.is_finished())
     }
 }
@@ -138,7 +140,9 @@ fn decode_completion(role: Role, row: &Rec) -> Result<CompletedWriter> {
     }
 }
 
-pub(super) fn require_completions(completed: &[CompletedWriter]) -> Result<CompletionCounts> {
+pub(in crate::activity::page_targets::native_tests) fn require_completions(
+    completed: &[CompletedWriter],
+) -> Result<CompletionCounts> {
     let mut counts = BTreeMap::new();
     let mut total = CompletionCounts { hot_updates: 0, other_updates: 0, other_lock_timeouts: 0, other_attempts: 0 };
     for worker in completed {

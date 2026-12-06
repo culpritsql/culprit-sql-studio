@@ -2,7 +2,7 @@
 use super::*;
 use crate::{
     conn::{MsClient, SessionKind},
-    test_support::{config, connect, verify_owned_source},
+    test_support::{connect, verify_owned_source},
 };
 use tiberius::Config;
 
@@ -79,7 +79,7 @@ impl<'a> Fixture<'a> {
                 || self.temporal.claimed && self.temporal_names().iter().any(|name| name == table))
     }
     pub(super) fn config(&self) -> Config {
-        config(self.owned.port, &self.owned.database, self.owned.password().expose_secret(), "culprit-full-text-source")
+        self.owned.connection_config(&self.owned.database, "culprit-full-text-source")
     }
     pub async fn initialize(&mut self, indexed: bool) -> Result<()> {
         let plain = self.name("plain");

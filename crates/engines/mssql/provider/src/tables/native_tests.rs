@@ -4,7 +4,10 @@ use crate::{conn::Pool, read::ReadSession, test_support::OwnedSourceFixture, val
 #[cfg(test)]
 use culprit_core::telemetry::*;
 use culprit_mssql_knowledge::{
-    catalog::{MssqlCatalogAvailability, tables::MssqlTableFullText},
+    catalog::{
+        MssqlCatalogAvailability,
+        tables::{MssqlFullTextChangeTracking, MssqlTableFullText},
+    },
     operations::full_text_populations::MssqlFullTextPopulationTarget,
 };
 use culprit_mssql_portable::plan::MssqlObjectIdentity;

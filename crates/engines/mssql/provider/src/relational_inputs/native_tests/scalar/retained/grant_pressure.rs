@@ -1,8 +1,16 @@
 //! Native diagnostic controls pay their own source queries and never qualify the grant archive.
-use super::*;
-use crate::activity::memory::native_tests::fixture::Fixture;
-use crate::relational_inputs::native_tests::scalar::grant_control::{settled_scalar_outcome, start_scalar_probe};
+use crate::{
+    activity::memory::native_tests::fixture::Fixture,
+    conn::Pool,
+    relational_inputs::native_tests::scalar::{
+        ParameterValues, assert_context,
+        grant_control::{settled_scalar_outcome, start_scalar_probe},
+        probe::CacheExpectation,
+    },
+};
+use futures_util::FutureExt;
 use serde_json::json;
+use std::{panic::AssertUnwindSafe, sync::Arc};
 
 /// Diagnostic only: either fully observed final selection outcome is useful. Neither closes G3 grant acceptance.
 pub(crate) async fn cache_without_collection(fixture: &mut Fixture) -> culprit_model::Result<()> {
@@ -69,10 +77,8 @@ pub(crate) async fn source_phase_control(fixture: &mut Fixture) -> culprit_model
             fixture.pause().await?;
             assert!(fixture.outputs_are_held());
             let (admitted, database) = fixture.original_context()?;
-            let observer = Arc::new(Pool::new(
-                config(admitted.port, database, admitted.password().expose_secret(), "culprit-cache-phase-observer"),
-                None,
-            ));
+            let observer =
+                Arc::new(Pool::new(admitted.connection_config(database, "culprit-cache-phase-observer"), None));
             probe.observe_memory_source_phases(&prime.context, observer, &fixture.directory).await?;
             assert!(fixture.outputs_are_held());
             Ok::<_, culprit_model::Error>(())

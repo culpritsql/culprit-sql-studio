@@ -53,6 +53,9 @@ struct GatedRead<R> {
 }
 #[async_trait::async_trait]
 impl<R: NativeRead> NativeRead for GatedRead<R> {
+    fn engine(&self) -> culprit_model::ResolvedEngine {
+        self.inner.engine()
+    }
     async fn query(&mut self, sql: &str, parameters: Vec<Parameter>, row_limit: usize) -> ReadResult<Vec<Rec>> {
         if matches!(self.preparation, Preparation::Unavailable) && self.pause.take().is_some() {
             return Err(invalid("owned task reader had no typed native preparation point").into());

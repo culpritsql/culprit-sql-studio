@@ -1,5 +1,5 @@
 //! Read-only witnesses for a planner refusal, never a second planner or native owner lookup.
-use crate::{NativeIdentity, telemetry::*};
+use crate::telemetry::*;
 use serde::Serialize;
 use std::collections::BTreeMap;
 

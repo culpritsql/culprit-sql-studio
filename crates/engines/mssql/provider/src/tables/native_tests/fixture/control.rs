@@ -11,9 +11,11 @@ const MAX_CONTROL_SQL: u32 = 24;
 pub(super) struct Commands<'a> {
     client: &'a mut MsClient,
     attempted: &'a mut u32,
+    #[cfg(test)]
     temporal: &'a mut super::temporal::Objects,
 }
 impl Commands<'_> {
+    #[cfg(test)]
     pub(super) fn claim_temporal(&mut self) {
         self.temporal.claim();
     }
@@ -46,10 +48,7 @@ impl Fixture<'_> {
         self.control_connections += 1; // Reserve this original connection's one SET batch, even if login fails.
         let mut actor = tokio::time::timeout(
             COMMAND_TIMEOUT,
-            connect(
-                &config(self.owned.port, &self.owned.database, self.owned.password().expose_secret(), label),
-                SessionKind::User,
-            ),
+            connect(&self.owned.connection_config(&self.owned.database, label), SessionKind::User),
         )
         .await
         .unwrap()
@@ -60,6 +59,7 @@ impl Fixture<'_> {
             let mut commands = Commands {
                 client: &mut actor,
                 attempted: &mut self.control_sql_attempts,
+                #[cfg(test)]
                 temporal: &mut self.temporal,
             };
             work(&mut commands, &mut self.owns_objects).await

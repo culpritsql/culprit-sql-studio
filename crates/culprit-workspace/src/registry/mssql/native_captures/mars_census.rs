@@ -1,6 +1,9 @@
 //! Preserve the admitted MARS root and idle population through the original Workspace archive.
 use super::{Captured, OwnedCaptures};
-use culprit_core::{NativeActivityIdentity, RecentClientPopulationCoverage, Result, telemetry::CollectionSelection};
+use culprit_core::{
+    RecentClientPopulationCoverage, Result,
+    telemetry::{CollectionSelection, NativeActivityIdentity},
+};
 use culprit_mssql::{activity::MssqlActivityPoint, row::invalid_data};
 use culprit_mssql_provider::{
     MssqlProvider, SourceReadMetrics,
