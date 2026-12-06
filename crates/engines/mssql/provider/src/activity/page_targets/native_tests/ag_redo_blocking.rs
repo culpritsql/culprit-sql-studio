@@ -104,16 +104,7 @@ impl AgRedoBlockingFixture {
     }
 
     async fn secondary_client(&self, application: &str) -> Result<MsClient> {
-        connect(
-            &config(
-                self.secondary.port,
-                &self.secondary.database,
-                self.secondary.password().expose_secret(),
-                application,
-            ),
-            SessionKind::User,
-        )
-        .await
+        connect(&self.secondary.connection_config(&self.secondary.database, application), SessionKind::User).await
     }
 
     /// Seed `dbo.culprit_ag_redo_items` on the primary and wait until all `AG_REDO_STREAM_ROWS` rows replicate

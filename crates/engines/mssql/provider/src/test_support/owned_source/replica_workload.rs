@@ -3,7 +3,7 @@ use crate::{
     MssqlProvider,
     conn::{MsClient, SessionKind},
     read::{integer, text},
-    test_support::{OwnedSourceFixture, batch, config, connect},
+    test_support::{OwnedSourceFixture, batch, connect},
     value::Rec,
 };
 use culprit_model::{NativeActivityIdentity, Result};
@@ -97,18 +97,12 @@ pub async fn with_replica_workload<F: Future<Output = Result<()>>>(
         .await
         .unwrap()
         .unwrap();
-    let mut actor = connect(
-        &config(fixture.port, &fixture.database, fixture.password().expose_secret(), "culprit-owned-readable-workload"),
-        SessionKind::User,
-    )
-    .await
-    .unwrap();
-    let mut master = connect(
-        &config(fixture.port, "master", fixture.password().expose_secret(), "culprit-owned-foreign-cache"),
-        SessionKind::User,
-    )
-    .await
-    .unwrap();
+    let mut actor =
+        connect(&fixture.connection_config(&fixture.database, "culprit-owned-readable-workload"), SessionKind::User)
+            .await
+            .unwrap();
+    let mut master =
+        connect(&fixture.connection_config("master", "culprit-owned-foreign-cache"), SessionKind::User).await.unwrap();
     let result = AssertUnwindSafe(async {
         let selected_database_id = database_id(&mut actor).await;
         assert!(selected_database_id > 4);

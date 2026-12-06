@@ -163,7 +163,7 @@ mod tests {
 
     #[test]
     fn fixture_protocol_response_ceiling_permits_the_explicit_first_table_setup_deadline() {
-        let options = control_config(0, "unused", "unused");
+        let options = control_config(crate::test_support::config(0, "unused", "unused", "owned-cdc-control"));
         assert_eq!(options.get_command_timeout(), Some(FIRST_TABLE_SETUP_TIMEOUT));
         assert!(CONTROL_TIMEOUT < FIRST_TABLE_SETUP_TIMEOUT);
     }
