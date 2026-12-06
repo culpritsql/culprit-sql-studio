@@ -5,6 +5,7 @@ use crate::{
     group_replication::{MysqlGroupReplicationMetadata, MysqlGroupReplicationPoint},
     jobs::EventAcquisition,
     native_failures::error_log::MysqlErrorLogSnapshot,
+    request_work::MysqlCurrentRequestRead,
     session_memory::SessionMemorySnapshot,
     thread_pool::MariadbThreadGroup,
 };
@@ -53,6 +54,7 @@ pub enum FrozenCapture {
         coverage: Vec<StateSourceCoverage>,
     },
     Activity(Box<ActivityFrame<ActivityPoint<MysqlSessionContext>>>),
+    CurrentRequest(Box<MysqlCurrentRequestRead>),
     Deadlocks {
         database: DatabaseIdentity,
         history: EventHistoryDescription,

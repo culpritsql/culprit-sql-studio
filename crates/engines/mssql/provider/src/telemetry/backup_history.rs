@@ -60,7 +60,7 @@ fn with_io<R: NativeRead + 'static>(
     let reader = BackupHistoryReader::new(io, host, port, request.budget.max_snapshot_rows);
     let bound = BoundFrozenReader::new(
         Box::new(reader),
-        |frame, _budget| culprit_core::facts::mssql::bind_backup_history(frame),
+        |frame, _request| culprit_core::facts::mssql::bind_backup_history(frame),
         |work| ReadWorkMetrics::from_mssql_session(work.client, work.session),
     );
     FrozenSource::new(bound, &request)

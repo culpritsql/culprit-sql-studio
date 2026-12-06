@@ -9,7 +9,9 @@ use culprit_model::{
     ActivityKey, ActivityScopeBasis, Metric, NativeIdentity, Result, format, key, plan::DefinitionPayload, t,
     time::canonical_time,
 };
-use culprit_protocol::request_work::{redact_request_statement, request_work_key, valid_request_work_fields};
+use culprit_protocol::request_work::{
+    FocusedRequestRead, RequestOrigin, redact_request_statement, request_work_key, valid_request_work_fields,
+};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -298,6 +300,29 @@ impl MysqlCurrentRequestWorkObservation {
     pub fn redact(&mut self, grammar: &culprit_model::GrammarProfile) {
         redact_request_statement(&mut self.statement, grammar);
     }
+}
+
+pub type MysqlCurrentRequestRead = FocusedRequestRead<MysqlCurrentRequestWorkObservation>;
+
+pub fn valid_current_request_read(read: &MysqlCurrentRequestRead, origin: Option<RequestOrigin<'_>>) -> bool {
+    read.context.target.engine() == crate::ID
+        && read.outcome.fits_context(origin, &read.context)
+        && read.coverage.is_valid()
+        && read.coverage.source == crate::reads::sources::CURRENT_REQUEST_WORK.name
+        && read.outcome.fits_coverage(read.coverage.records, read.coverage.state)
+        && (read.context.has_qualified_local_owner() || !read.coverage.complete_scope)
+        && read.observations.len() == read.coverage.records as usize
+        && read.observations.iter().all(|point| {
+            point.is_valid()
+                && read.context.target.database().is_some_and(|db| db.database == point.database)
+                && read.outcome.matches_point(
+                    origin,
+                    &read.context,
+                    &point.actor,
+                    Some(&point.statement_identity),
+                    &point.observed_at,
+                )
+        })
 }
 
 pub fn statement_query() -> String {

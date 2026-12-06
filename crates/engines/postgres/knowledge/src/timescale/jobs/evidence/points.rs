@@ -246,8 +246,11 @@ impl TimescaleJobRun {
         .map(|bytes| digest(&bytes))
         .map_err(|_| culprit_model::locate_error!(invalid()))
     }
+    pub fn completed_successfully(&self) -> Option<bool> {
+        self.finished_at.as_ref().and(self.succeeded)
+    }
     pub fn failure_kind(&self) -> Option<PostgresFailureKind> {
-        (self.succeeded == Some(false) && self.finished_at.is_some())
+        (self.completed_successfully() == Some(false))
             .then(|| self.sql_state.as_deref().map(PostgresFailureKind::from_sql_state))
             .flatten()
     }

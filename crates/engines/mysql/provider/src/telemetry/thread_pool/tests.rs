@@ -4,7 +4,10 @@ use crate::{
     read::test_support::Read,
     rows::Rec,
 };
-use culprit_core::read_adapter::bind_mysql_frozen;
+use culprit_core::{
+    read_adapter::bind_mysql_frozen,
+    telemetry::{CollectionRequest, CollectionSelection, CollectionSubject, SnapshotDataset},
+};
 use mysql_async::Value;
 
 const AT: &str = "2026-11-13T10:00:00.123456Z";
@@ -28,6 +31,14 @@ fn group(id: u32) -> Rec {
         ("is_stalled", 1.into()),
     ])
 }
+fn request() -> CollectionRequest {
+    CollectionRequest {
+        subject: CollectionSubject::Shared { resource: resource() },
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Operational),
+        budget: budget(),
+    }
+}
+
 fn reader(replies: Vec<Result<Vec<Rec>>>) -> Reader<Read> {
     Reader {
         io: Read::with(replies).with_native_phases().with_query_budget(17, 7),
@@ -44,7 +55,7 @@ async fn frozen_capture_uses_one_group_read_and_verifies_ownership_and_configura
     replies.extend(owner("pool-of-threads", 2, true));
     replies.extend(owner("pool-of-threads", 3, true));
     let mut reader = reader(replies);
-    let frame = bind_mysql_frozen(reader.observe().await.unwrap(), &budget()).unwrap();
+    let frame = bind_mysql_frozen(reader.observe().await.unwrap(), &request()).unwrap();
     let snapshot = frame.description.observation.snapshot().unwrap();
     assert_eq!(snapshot.records, 2);
     assert!(snapshot.sources[0].complete_scope);
@@ -76,13 +87,13 @@ async fn resource_cap_permission_and_inactive_pool_preserve_native_coverage() {
             replies.push(Ok(vec![group(0)]));
         }
         replies.extend(owner(mode, groups, visible));
-        let frame = bind_mysql_frozen(reader(replies).observe().await.unwrap(), &budget()).unwrap();
+        let frame = bind_mysql_frozen(reader(replies).observe().await.unwrap(), &request()).unwrap();
         assert_eq!(frame.description.observation.snapshot().unwrap().sources[0].state, state);
     }
     let mut replies = owner("pool-of-threads", 1, true);
     replies.push(Err(culprit_core::Error::new(ErrorCode::PermissionDenied, "denied")));
     replies.extend(owner("pool-of-threads", 1, true));
-    let frame = bind_mysql_frozen(reader(replies).observe().await.unwrap(), &budget()).unwrap();
+    let frame = bind_mysql_frozen(reader(replies).observe().await.unwrap(), &request()).unwrap();
     assert_eq!(
         frame.description.observation.snapshot().unwrap().sources[0].error_code,
         Some(ErrorCode::PermissionDenied)

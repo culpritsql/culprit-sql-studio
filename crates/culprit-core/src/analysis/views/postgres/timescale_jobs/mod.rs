@@ -1,28 +1,20 @@
 use crate::analysis::views::jobs::executions::{JobsReadDescriptor, reference};
-use crate::analysis::views::jobs::{entry, invalid, outcome};
+use crate::analysis::views::jobs::{invalid, outcome};
 use crate::{
     JobAcquisitionReference, JobEntry, JobEntryKind, JobExecution, JobExecutionDiagnostics, JobExecutionIdentity,
     JobExecutionLabel, JobExecutionLabelOrigin, JobExecutionPlacement, JobExecutionProjection, JobExecutionStatus,
     JobExecutionTime, JobsReport, MAX_JOB_EXECUTION_ENTRIES, telemetry::*,
 };
-use culprit_model::{Error, Metric, Result, format, locate_error, t};
+use culprit_model::{Error, Result, format, locate_error, t};
 use std::collections::BTreeMap;
 
 pub(crate) mod executions;
-pub(crate) mod points;
-
-pub(crate) fn timestamp(point: &TimescaleJobTimestamp) -> String {
-    match point {
-        TimescaleJobTimestamp::Finite { at } => at.clone(),
-        TimescaleJobTimestamp::NegativeInfinity => "-infinity".into(),
-        TimescaleJobTimestamp::PositiveInfinity => "infinity".into(),
-    }
-}
+use culprit_postgres_knowledge::timescale::jobs::evidence::{SchedulerRow, TimescaleJobPoint};
 
 pub(crate) fn timescale_status(point: &TimescaleJobRun) -> JobExecutionStatus {
-    match (point.succeeded, point.finished_at.as_ref()) {
-        (Some(false), Some(_)) => JobExecutionStatus::Failed,
-        (Some(true), Some(_)) => JobExecutionStatus::Succeeded,
+    match point.completed_successfully() {
+        Some(false) => JobExecutionStatus::Failed,
+        Some(true) => JobExecutionStatus::Succeeded,
         _ => JobExecutionStatus::Unknown,
     }
 }
@@ -85,35 +77,33 @@ pub(crate) fn explain_bounded(
         .iter()
         .map(|row| {
             *counts.entry(&row.source).or_default() += 1;
-            if let crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(
-                crate::facts::PostgresFact::TimescaleJobState(point),
-            )) = &row.body
-            {
-                *state_ids.entry(&point.job_id).or_default() += 1;
+            let (_, _, point) = row.scheduler_point().ok_or_else(|| locate_error!(invalid()))?;
+            if let TimescaleJobPoint::State(state) = point {
+                *state_ids.entry(&state.job_id).or_default() += 1;
             }
-            (points::priority(&row.body), &row.source, &row.key, row)
+            Ok((point.presentation_priority(), &row.source, &row.key, row, point))
         })
-        .collect::<Vec<_>>();
+        .collect::<Result<Vec<_>>>()?;
     selected.sort_by(|left, right| (left.0, left.1, left.2).cmp(&(right.0, right.1, right.2)));
     let max_entries = max_entries.min(MAX_JOB_EXECUTION_ENTRIES);
     let entries_limited = selected.len() > max_entries;
     let entries = selected
         .into_iter()
         .take(max_entries)
-        .map(|(_, _, _, row)| match &row.body {
-            crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(
-                crate::facts::PostgresFact::TimescaleJobState(point),
-            )) => points::state(row, point, state_ids.get(point.job_id.as_str()).copied().unwrap_or(0) > 1),
-            crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(
-                crate::facts::PostgresFact::TimescaleJobRun(point),
-            )) => points::run(row, point),
-            crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(
-                crate::facts::PostgresFact::TimescaleContinuousAggregate(point),
-            )) => {
-                let (section, metrics) = point.section_entry(engine.profile().dialect());
-                JobEntry::from_observation(row, JobEntryKind::ContinuousAggregate, None, section, metrics)
-            }
-            _ => Err(locate_error!(Error::invalid(t!("view.jobs.invalid")))),
+        .map(|(_, _, _, row, point)| {
+            let (kind, job_id, (section, metrics)) = match point {
+                TimescaleJobPoint::State(state) => {
+                    let duplicate = state_ids.get(state.job_id.as_str()).copied().unwrap_or(0) > 1;
+                    (JobEntryKind::State, Some(state.job_id.clone()), state.section_entry(duplicate))
+                }
+                TimescaleJobPoint::Run(run) => {
+                    (JobEntryKind::RetainedRun, Some(run.job_id.clone()), run.section_entry())
+                }
+                TimescaleJobPoint::Aggregate(aggregate) => {
+                    (JobEntryKind::ContinuousAggregate, None, aggregate.section_entry(engine.profile().dialect()))
+                }
+            };
+            JobEntry::from_observation(row, kind, job_id, section, metrics)
         })
         .collect::<Result<Vec<_>>>()?;
     let sources = snapshot
