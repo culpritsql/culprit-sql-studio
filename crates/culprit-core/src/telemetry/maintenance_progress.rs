@@ -30,12 +30,12 @@ pub(super) fn maintenance_matches_result(
 }
 
 pub type MaintenanceProgressSnapshot =
-    culprit_postgres_family_knowledge::maintenance_progress::MaintenanceProgressSnapshot<
+    culprit_postgres_knowledge::family::maintenance_progress::MaintenanceProgressSnapshot<
         FocusedRequestResult,
         crate::Observation,
     >;
 
-impl culprit_postgres_family_knowledge::maintenance_progress::ProgressCapture<crate::Observation>
+impl culprit_postgres_knowledge::family::maintenance_progress::ProgressCapture<crate::Observation>
     for FocusedRequestResult
 {
     fn accepts_header(&self, context: &NativeReadContext, coverage: &StateSourceCoverage) -> bool {

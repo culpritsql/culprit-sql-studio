@@ -53,7 +53,7 @@ pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>) -> crate::Result<WorkerP
         .map(|queue| Contributed::new(origin, queue));
     let (idle, fix): (fn() -> String, fn() -> String) = if engine.spec().connection_slot_uses_processes() == Some(true)
     {
-        use culprit_postgres_family_knowledge::connection_limit_words as connections;
+        use culprit_postgres_knowledge::family::connection_limit_words as connections;
         (connections::idle, connections::fix)
     } else {
         use culprit_mysql_knowledge::connection_limit_words as connections;

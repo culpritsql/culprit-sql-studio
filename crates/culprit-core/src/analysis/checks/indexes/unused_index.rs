@@ -4,7 +4,7 @@ use super::*;
 use crate::analysis::evidence::Requirement as Evidence;
 use culprit_check_kit::{Check as PortableCheck, CheckDecl, Contributed, Scan};
 use culprit_checks::indexes::{CatalogCheck, CatalogRule, catalog, unused::unread_subject_key};
-use culprit_postgres_family_knowledge::invalid_index::{InvalidIndexCheck, InvalidIndexFacts, invalid_subject_key};
+use culprit_postgres_knowledge::family::invalid_index::{InvalidIndexCheck, InvalidIndexFacts, invalid_subject_key};
 
 const ID: &str = "unused-index";
 

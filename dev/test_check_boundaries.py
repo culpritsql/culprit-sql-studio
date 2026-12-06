@@ -967,6 +967,27 @@ class FinalArchitectureTests(unittest.TestCase):
                     with self.assertRaisesRegex(RuntimeError, rf"{root} .*forbidden manifest dependencies culprit-core"):
                         BOUNDARIES.verify_final_manifest_graphs(workspace, generic_root, knowledge_root)
 
+    def test_direct_owner_edges_include_external_workspace_members_and_inherited_target_aliases(self):
+        for owner in ("culprit-postgres-provider", "culprit-postgres-knowledge", "culprit-notify-webhook"):
+            with self.subTest(owner=owner), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                (root / "Cargo.toml").write_text(
+                    '[workspace]\nmembers = ["app/desktop", "engines/*"]\n[workspace.dependencies]\n'
+                    f'implementation = {{ package = "{owner}", path = "engines/component" }}\n'
+                )
+                (root / "engines/component").mkdir(parents=True)
+                (root / "engines/component/Cargo.toml").write_text(f'[package]\nname = "{owner}"\n')
+                app = root / "app/desktop/Cargo.toml"
+                app.parent.mkdir(parents=True)
+                rules = [("postgres", "culprit-postgres-knowledge", set(), {"culprit-core", "culprit-postgres-provider"})]
+                declaration = 'implementation = { workspace = true, optional = true }\n'
+                app.write_text('[package]\nname = "desktop"\n[dev-dependencies]\n' + declaration)
+                BOUNDARIES.verify_direct_owner_dependencies(self.guard["Workspace"](root), rules)
+                with app.open("a") as manifest:
+                    manifest.write('[target."cfg(windows)".build-dependencies]\n' + declaration)
+                with self.assertRaisesRegex(RuntimeError, f"desktop directly depends on {owner}"):
+                    BOUNDARIES.verify_direct_owner_dependencies(self.guard["Workspace"](root), rules)
+
     def test_all_features_includes_implicit_optional_edges(self):
         workspace = self.fixture()
         workspace.packages["culprit-read"] = {

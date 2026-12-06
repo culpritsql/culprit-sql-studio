@@ -303,7 +303,21 @@ def final_knowledge_rules(root):
         yield owner, package, allowed, consumers
 
 
+def verify_direct_owner_dependencies(workspace, knowledge_rules):
+    allowed_consumers = {package: consumers for _, package, _, consumers in knowledge_rules}
+    for owner in workspace.packages:
+        if owner in SOURCES or owner.startswith("culprit-notify-"):
+            allowed_consumers[owner] = {"culprit-workspace"}
+    for consumer in workspace.packages:
+        for alias, declarations in workspace.dependencies(consumer).items():
+            for dependency in declarations:
+                owner = dependency.get("package", alias)
+                if owner in allowed_consumers and consumer not in allowed_consumers[owner]:
+                    raise RuntimeError(f"{consumer} directly depends on {owner} outside its composition boundary")
+
+
 def verify_final_manifest_graphs(workspace, roots, knowledge_rules):
+    verify_direct_owner_dependencies(workspace, knowledge_rules)
     for package in sorted(roots | {package for _, package, _, _ in knowledge_rules}):
         if package not in workspace.packages:
             raise RuntimeError(f"missing final package: {package}")
