@@ -153,4 +153,4 @@ async fn builtin_safety_footprint_guard_refuses_oversized_or_unbounded_xel_targe
     }
 }
 
-pub(crate) mod owned_fixture;
+pub(crate) use super::owned_fixture;

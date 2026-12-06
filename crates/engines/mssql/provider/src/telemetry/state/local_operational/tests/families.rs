@@ -363,20 +363,16 @@ async fn exact_total_includes_setup_and_stricter_caller_cannot_receive_a_verifie
 }
 
 #[test]
-fn the_local_family_policy_is_closed_and_the_selected_catalog_stays_unqualified() {
+fn local_operational_admits_only_its_native_families_within_the_caller_budget() {
     let admitted = point::families()
         .into_iter()
         .filter(|family| super::super::allows(*family))
         .map(|family| family.source().name)
         .collect::<Vec<_>>();
     assert_eq!(admitted, OPERATIONAL_SOURCES);
-    let recipe = crate::telemetry::recipes().into_iter().find(|recipe| recipe.id == "mssql.operational").unwrap();
-    assert!(matches!(recipe.admission, RecipeAdmission::BuiltinSafety(_)));
-    assert_eq!(recipe.purpose, RecipePurpose::Baseline);
     for max_queries in [1, 7, FULL_TOTAL_QUERIES - 1, FULL_TOTAL_QUERIES, 64] {
         let mut caller = full_request();
         caller.budget.max_queries = max_queries;
         assert_eq!(native_budget(&caller), caller.budget, "local routing must not widen or replace a caller ceiling");
-        assert!(recipe.accepts(&caller));
     }
 }

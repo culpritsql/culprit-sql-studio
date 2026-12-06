@@ -156,13 +156,26 @@ async fn plant_deadlock(fixture: &OwnedSourceFixture) -> Result<()> {
     owned_batch(fixture, &format!("{STOP}{START}")).await
 }
 
-pub(crate) struct Fixture {
+pub struct Fixture {
     pub(crate) admitted: OwnedSourceFixture,
     pub(crate) from: String,
+    #[cfg(test)]
     pub(crate) file_stem: String,
     additional_sessions: Vec<String>,
 }
 impl Fixture {
+    #[cfg(feature = "native-test-support")]
+    pub fn provider(&self) -> crate::MssqlProvider {
+        let config =
+            config(self.admitted.port, &self.admitted.database, self.admitted.password().expose_secret(), "culprit");
+        crate::MssqlProvider {
+            endpoint_host: "127.0.0.1".into(),
+            endpoint_port: self.admitted.port,
+            environment: culprit_model::Environment::Development,
+            pool: std::sync::Arc::new(crate::Pool::new(config, None)),
+        }
+    }
+
     pub(crate) async fn admin(&self) -> Result<MsClient> {
         administrative_client(&self.admitted).await
     }
@@ -171,6 +184,7 @@ impl Fixture {
         owned_batch(&self.admitted, sql).await
     }
 
+    #[cfg(test)]
     pub(crate) async fn cycle_and_stop_emitter(&self) -> Result<()> {
         self.batch(&format!("{STOP}{START}{STOP}")).await
     }
@@ -188,6 +202,7 @@ impl Fixture {
         .map_err(|_| CollectionStop::CancellationUnconfirmed.error())?
     }
 
+    #[cfg(test)]
     pub(crate) fn additional_session(&mut self, suffix: &str) -> Result<String> {
         if suffix.is_empty() || !suffix.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'_') {
             return Err(invalid_data());
@@ -201,7 +216,7 @@ impl Fixture {
     }
 }
 
-pub(crate) async fn run<T>(
+pub async fn run<T>(
     name: &str,
     absolute: bool,
     work: impl for<'a> FnOnce(&'a mut Fixture) -> BoxFuture<'a, Result<T>>,
@@ -212,7 +227,13 @@ pub(crate) async fn run<T>(
     let stem = format!("{}_configured_deadlock", admitted.database);
     let file_stem = format!("{}{stem}", original.directory);
     let path = if absolute { format!("{file_stem}.xel") } else { format!("{stem}.xel") };
-    let mut fixture = Fixture { admitted, file_stem, from: String::new(), additional_sessions: vec![] };
+    let mut fixture = Fixture {
+        admitted,
+        #[cfg(test)]
+        file_stem,
+        from: String::new(),
+        additional_sessions: vec![],
+    };
     fixture.from = fixture.native_time().await?;
     let outcome = AssertUnwindSafe(async {
         fixture.batch(&original.install_sql(&path)).await?;

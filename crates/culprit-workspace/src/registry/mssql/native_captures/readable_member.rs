@@ -1,52 +1,34 @@
-//! Actual canonical capture/receipt/EOF, over the shared scripted native owner.
-use super::*;
-use culprit_admission::SourceGate;
-use culprit_collector_host::{
-    capture::{self, SourceFactory},
-    outbox::Outbox,
+//! Replay the canonical resource history writer over the shared scripted native owner.
+use super::scripted;
+use culprit_core::{
+    facts::mssql::{RetainedHistorySource, bind_reader_work},
+    telemetry::*,
 };
-use culprit_read::cancellation::CollectionCancellation;
-use std::sync::Mutex;
-struct Factory(Mutex<Option<fixtures::Source>>);
-#[async_trait::async_trait]
-impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for Factory {
-    fn capture_admission(
-        &self,
-    ) -> std::sync::Arc<
-        dyn culprit_collector_host::capture::CaptureAdmission<culprit_core::telemetry::BuiltinCaptureFiles>,
-    > {
-        culprit_collector_host::capture::test_capture_admission()
-    }
+use culprit_mssql::resources::readable_history::MssqlResourceReplicaRole;
+use culprit_mssql_provider::{ResourceHistorySelection, native_test_support::readonly_history_fixture};
 
-    async fn open(&self, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
-        let source = self.0.lock().map_err(|_| decode::malformed())?.take().ok_or_else(decode::malformed)?;
-        if &super::request() != request {
-            return Err(decode::malformed());
-        }
-        Ok(Box::new(source))
+fn request() -> CollectionRequest {
+    CollectionRequest {
+        subject: CollectionSubject::Database,
+        selection: CollectionSelection::ResourceHistory {
+            from: "2020-01-01T06:00:00Z".into(),
+            until: "2020-01-01T06:01:00Z".into(),
+        },
+        budget: CollectionBudget::default(),
     }
 }
+
 #[tokio::test]
 async fn readonly_history_roundtrips_the_real_canonical_writer_and_eof_without_primary_alias_or_native_recollection() {
-    let roster = crate::native_roster();
-    let directory = tempfile::tempdir().unwrap();
-    let mut outbox = Outbox::create(
-        culprit_collector_host::capture::test_capture_admission(),
-        &directory.path().join("outbox"),
-        OutboxLimits::default(),
-    )
-    .unwrap();
+    let roster = culprit_portable_roster::builtin_roster();
     let request = request();
-    let factory = Factory(Mutex::new(Some(scripted_source(replies(1)))));
-    let cancellation = CollectionCancellation::default();
-    let mut lease = outbox.reserve("readonly-member", &request).await.unwrap();
-    let identity = lease.identity().clone();
-    let output = lease.directory().to_owned();
-    let manifest =
-        capture::collect(&SourceGate::default(), &factory, request, &output, identity, &cancellation, Some(&mut lease))
-            .await
+    let selection =
+        ResourceHistorySelection::new(request.subject.clone(), request.bounds().unwrap(), request.budget.clone())
             .unwrap();
-    lease.finish().await.unwrap();
+    let source =
+        RetainedHistorySource::resources(Box::new(readonly_history_fixture(selection)), &request, bind_reader_work);
+    let (_directory, mut outbox, manifest, output) =
+        scripted::capture("readonly-member", request, Box::new(source)).await;
     assert_eq!(manifest.status, CollectionStatus::Complete);
     assert_eq!(manifest.source_queries, 9);
     let description = manifest.description.as_ref().unwrap();
@@ -84,7 +66,6 @@ async fn readonly_history_roundtrips_the_real_canonical_writer_and_eof_without_p
         rows += 1;
     }
     assert_eq!(rows, 2);
-    assert!(factory.0.lock().unwrap().is_none());
     let mut altered = raw.lines().map(|line| serde_json::from_str::<ExportedRecord>(line).unwrap()).collect::<Vec<_>>();
     let TelemetryRecord::ResourceSample(culprit_core::telemetry::ResourceSampleRecord::Portable(sample)) =
         &mut altered[0].record

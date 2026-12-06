@@ -22,6 +22,10 @@ pub(crate) struct FakeRead {
     generation_change_at: Option<u32>,
 }
 impl FakeRead {
+    pub(crate) fn record_call(&mut self, sql: &str, parameters: Vec<Parameter>, limit: usize) {
+        self.calls.push(Call { sql: sql.to_owned(), parameters, limit });
+    }
+
     pub(crate) fn new(replies: Vec<ReadResult<Vec<Rec>>>) -> Self {
         Self {
             replies: replies.into(),
@@ -49,7 +53,6 @@ impl FakeRead {
         self.generation_change_at = Some(query);
         self
     }
-    #[cfg(test)]
     pub(crate) fn with_query_limit(mut self, limit: u32) -> Self {
         self.query_limit = Some(limit);
         self
@@ -64,7 +67,7 @@ impl NativeRead for FakeRead {
         if self.query_limit.is_some_and(|limit| self.calls.len() >= limit as usize) {
             return Err(crate::read::ReadError::Stopped(culprit_protocol::CollectionStop::QueryLimit));
         }
-        self.calls.push(Call { sql: sql.to_owned(), parameters, limit: row_limit });
+        self.record_call(sql, parameters, row_limit);
         if self.pause_at == Some(self.calls.len()) {
             std::future::pending::<()>().await;
         }

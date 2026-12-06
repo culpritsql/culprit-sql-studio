@@ -1,6 +1,6 @@
 //! A native compatibility fixture must read its declared sources successfully.
-use culprit_core::Error;
-use culprit_core::{
+use crate::Error;
+use crate::{
     Result, SourceState,
     telemetry::{CollectionDescription, ReadWorkMetrics, SourceObservation},
 };

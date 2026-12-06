@@ -570,6 +570,8 @@ fn current_selector_attributes(record: &ActivityRecord) -> Result<String> {
     ))
 }
 
+#[cfg(any(test, feature = "native-test-support"))]
+pub(crate) mod fixture_metadata;
 #[cfg(test)]
 pub(crate) mod tests;
 

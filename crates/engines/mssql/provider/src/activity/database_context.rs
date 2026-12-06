@@ -31,5 +31,7 @@ pub(super) async fn read_again<R: NativeRead>(
 pub(crate) fn test_azure_authority(row: &Rec) -> Result<Context> {
     crate::local_source::test_azure_authority(row)
 }
+#[cfg(any(test, feature = "native-test-support"))]
+pub(crate) mod fixture;
 #[cfg(test)]
 pub(crate) mod tests;

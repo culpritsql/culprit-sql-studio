@@ -149,6 +149,3 @@ impl<R: NativeRead> NativeFrozenCapture for TableMemoryReader<R> {
 }
 #[cfg(test)]
 mod tests;
-
-#[cfg(test)]
-mod native_tests;

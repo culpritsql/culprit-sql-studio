@@ -1,4 +1,6 @@
-pub(crate) use crate::read::scripted_input::{Call, FakeRead, traced};
+pub(crate) use crate::read::scripted_input::FakeRead;
+#[cfg(test)]
+pub(crate) use crate::read::scripted_input::{Call, traced};
 use crate::value::{Rec, Val};
 
 pub(crate) fn replace(row: &Rec, values: &[(&str, Val)]) -> Rec {
@@ -49,11 +51,13 @@ pub(crate) fn inventory_row() -> Rec {
         ("selected_last", Val::Text("2020-01-01T06:00:30Z".into())),
     ])
 }
+#[cfg(test)]
 pub(crate) fn window() -> super::Window {
     super::Window::new("2020-01-01T06:00:00Z".parse().unwrap(), "2020-01-01T06:01:00Z".parse().unwrap()).unwrap()
 }
 
 /// One explicit native instance-pressure point; shared by helper and streamed-source behavioral controls.
+#[cfg(test)]
 pub(crate) fn instance_pressure_row() -> Rec {
     Rec::of(&[
         ("observed_at", Val::Text("2026-11-18T12:00:00.0000000Z".into())),

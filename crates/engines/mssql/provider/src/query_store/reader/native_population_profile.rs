@@ -70,6 +70,7 @@ async fn run(fixture: &OwnedSourceFixture, directory: &Path, cancellation: &Coll
         64,
         ProbePolicy::Collector,
         "population-profile-setup",
+        culprit_core::facts::mssql::bind_reader_work,
     )
     .await?;
     let original = originals.values().next().ok_or_else(invalid_data)?;

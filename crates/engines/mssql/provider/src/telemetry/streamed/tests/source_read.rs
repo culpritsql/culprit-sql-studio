@@ -1,13 +1,11 @@
 //! Protocol conformance only: these fixtures neither authenticate a durable parent nor qualify production cost.
+use super::super::compilation_fixture::{FIRST, LAST, authority, native};
 use super::*;
 use crate::LogicalRead::QueryCompilation;
 use culprit_core::telemetry::MssqlDataset;
 use culprit_core::telemetry::MssqlQuestion;
 mod measurement;
 mod selected;
-
-const FIRST: &str = "2020-01-01T08:01:00Z";
-const LAST: &str = "2020-01-01T08:01:01Z";
 
 fn request() -> CollectionRequest {
     let original = crate::activity::compiler_admission::tests::focus();
@@ -90,27 +88,6 @@ fn prerequisite(original: &ActivityRequestFocus) -> CompilationAdmissionReport {
         observation: DiagnosticEvidenceRef::from_export(&source, &digest(b"protocol-context-manifest"), &row, 0)
             .unwrap(),
         gateways: vec![],
-    }
-}
-fn authority(at: &str) -> Rec {
-    replace(&crate::activity::memory::tests::context(), &[("observed_at", Val::Text(at.into()))])
-}
-fn native(before: Rec, after: Rec, shutdown: SourceShutdown) -> StreamingRead {
-    let mut native = FakeRead::new(vec![
-        Ok(vec![Rec::of(&[("edition", Val::Int(5))])]),
-        Ok(vec![before]),
-        Ok(vec![clock(FIRST)]),
-        Ok(vec![pressure()]),
-        Ok(vec![pressure()]),
-        Ok(vec![clock(LAST)]),
-        Ok(vec![after]),
-    ]);
-    native.shutdown = shutdown;
-    StreamingRead {
-        native,
-        batches: vec![batch(crate::query_store::tests::compilation_row(), true)].into(),
-        starts: 0,
-        pause_batches: false,
     }
 }
 fn source(before: Rec, after: Rec, shutdown: SourceShutdown) -> BoundLogical<StreamingRead> {

@@ -127,6 +127,7 @@ async fn prepare(fixture: &OwnedSourceFixture, directory: &Path) -> Result<()> {
         1,
         ProbePolicy::OwnedApplication,
         "page-server-runtime-native-setup",
+        culprit_core::facts::mssql::bind_reader_work,
     )
     .await?;
     if originals.len() != 1 {

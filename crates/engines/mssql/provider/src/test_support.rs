@@ -5,20 +5,28 @@ use tiberius::{AuthMethod, Config, EncryptionLevel};
 #[cfg(any(test, feature = "native-test-support"))]
 mod actual_plans;
 #[cfg(any(test, feature = "native-test-support"))]
-pub(crate) mod compatible_read;
-mod cost_receipts;
+pub(crate) mod archive_rows;
+pub(crate) mod cost_receipts;
 #[cfg(any(test, feature = "native-test-support"))]
 pub(crate) mod idle_census;
 #[cfg(test)]
 pub(crate) mod idle_sessions;
 pub(crate) mod owned_case;
-#[cfg(test)]
+#[cfg(any(test, feature = "native-test-support"))]
 pub(crate) mod owned_control;
 mod owned_source;
 #[cfg(feature = "native-test-support")]
 pub use owned_source::agent::AgentJob;
 #[cfg(feature = "native-test-support")]
 pub use owned_source::replica_workload::{ReplicaWorkload, with_replica_workload};
+#[cfg(feature = "native-test-support")]
+pub use owned_source::state_witness::FileOracle;
+#[cfg(feature = "native-test-support")]
+pub use owned_source::suspect_pages::{
+    SUSPECT_HISTORY_CONTROL_QUERIES, SuspectHistoryControl, SuspectHistorySettlement,
+};
+#[cfg(feature = "native-test-support")]
+pub use owned_source::table_memory::TableMemoryControl;
 #[cfg(any(test, feature = "native-test-support"))]
 pub(crate) mod parameter_variants;
 #[cfg(any(test, feature = "native-test-support"))]
@@ -68,8 +76,8 @@ pub(crate) async fn measured_read(
     port: u16,
     password: &str,
     database: &str,
-    budget: culprit_core::telemetry::CollectionBudget,
-) -> culprit_core::Result<crate::read::measurement::MeasuredRead> {
+    budget: culprit_protocol::CollectionBudget,
+) -> culprit_model::Result<crate::read::measurement::MeasuredRead> {
     budget.validate()?;
     pool.ensure_available()?;
     let observer_pool =
@@ -92,7 +100,7 @@ pub(crate) async fn session_id(client: &mut MsClient) -> String {
 }
 
 /// An independent fixture session. It never shares the production reader's uncertainty fence.
-pub(crate) async fn connect(config: &Config, kind: crate::conn::SessionKind) -> culprit_core::Result<MsClient> {
+pub(crate) async fn connect(config: &Config, kind: crate::conn::SessionKind) -> culprit_model::Result<MsClient> {
     crate::conn::Pool::new(config.clone(), None).connect(kind).await
 }
 
@@ -191,7 +199,7 @@ fn metadata_plan_presence_cannot_hide_a_positive_execution_grant() {
     ]);
 }
 
-#[cfg(any(test, feature = "native-test-support"))]
+#[cfg(test)]
 pub(crate) fn captured_read_metrics(
     work: Option<crate::SourceReadMetrics>,
 ) -> Option<culprit_core::telemetry::ReadWorkMetrics> {

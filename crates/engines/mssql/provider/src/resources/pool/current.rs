@@ -14,7 +14,6 @@ enum RolePolicy {
 pub(crate) struct CurrentContext {
     pub point: MssqlPoolCurrentPoint,
     generation: u64,
-    pub metadata_visible: bool,
 }
 impl CurrentContext {
     pub(crate) async fn read(reader: &mut impl NativeRead) -> Result<Self> {
@@ -59,7 +58,9 @@ impl CurrentContext {
         if !valid {
             return Err(invalid_data());
         }
-        Ok(Self { point, generation, metadata_visible: integer(&row, "metadata_visibility")? == 1 })
+        // The membership projection must still contain the original permission result.
+        integer(&row, "metadata_visibility")?;
+        Ok(Self { point, generation })
     }
     pub(crate) fn check_transport(&self, reader: &impl NativeRead) -> Result<()> {
         if reader.connection_generation() != Some(self.generation) {

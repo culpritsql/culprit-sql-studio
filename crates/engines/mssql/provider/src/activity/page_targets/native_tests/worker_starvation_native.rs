@@ -143,10 +143,6 @@ impl WorkerStarvationFixture<'_> {
 
         self.fixture.start_holder_gate_with_statement(GATE_SQL).await.inspect_err(phase_failure("hold native gate"))?;
 
-        owned_case::require_active(cancellation)?;
-        self.worker_limit_changed = true;
-        self.set_max_workers(STARVED_WORKER_LIMIT).await.inspect_err(phase_failure("lower worker cap"))?;
-
         actors::start(
             &mut self.fixture.workers,
             vec![(waiter_client, 1u8, LOCK_WAITER_SQL.into()), (parallel_client, 2u8, PARALLEL_CONTRIBUTOR_SQL.into())],
@@ -154,10 +150,15 @@ impl WorkerStarvationFixture<'_> {
         )
         .await
         .inspect_err(phase_failure("start named worker actors"))?;
-        // Give the named parallel actor a head start on the serial burst.
-        tokio::time::sleep(Duration::from_millis(120)).await;
+        // Witness the named parallel request under the normal worker limit before the competing burst.
+        super::parallel_tasks::wait_for_parallel_tasks(self.fixture, &parallel_id, cancellation)
+            .await
+            .inspect_err(phase_failure("wait for named parallel workers"))?;
 
         owned_case::require_active(cancellation)?;
+        self.worker_limit_changed = true;
+        self.set_max_workers(STARVED_WORKER_LIMIT).await.inspect_err(phase_failure("lower worker cap"))?;
+
         for client in sustained_clients {
             self.sustained.spawn(run_actor(client, LOCK_WAITER_SQL.into()));
         }

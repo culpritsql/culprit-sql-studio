@@ -95,6 +95,8 @@ pub use streamed::cache::CacheCapture;
 pub(crate) use streamed::cache::open as open_cache;
 pub use streamed::catalog::CatalogCapture;
 pub(crate) use streamed::catalog::open as open_catalog;
+#[cfg(feature = "native-test-support")]
+pub use streamed::{CompilationCostFixture, compilation_cost_fixture};
 pub(crate) use streamed::{measure as measure_compilation, open as open_logical};
 mod table_memory;
 pub use table_memory::TableMemoryCapture;
@@ -122,6 +124,8 @@ mod foreign_keys;
 mod point;
 mod resource_rows;
 mod resources;
+#[cfg(feature = "native-test-support")]
+pub use resources::readonly_history_fixture;
 pub use resources::{
     ManagedInstanceCapture, ManagedInstanceSelection, ResourceHistoryCapture, ResourceHistorySelection,
 };
@@ -129,6 +133,8 @@ pub(crate) use resources::{discover_resources, open as open_resource_history, op
 mod state;
 pub use state::OperationalCapture;
 pub(crate) use state::open as open_operational;
+#[cfg(feature = "native-test-support")]
+pub use state::pool_operational_fixture;
 mod statistics;
 mod subject;
 mod tables;

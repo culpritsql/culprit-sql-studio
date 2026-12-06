@@ -5,6 +5,9 @@ use culprit_evidence::delivery::contract::Contract;
 use culprit_evidence::delivery::evidence::BatchManifest;
 use culprit_evidence::delivery::evidence::RowReceipt;
 
+mod compatible_read;
+pub use compatible_read::{require_readable_source, require_successful_reads};
+
 mod collector_connections;
 pub use collector_connections::{CollectorConnectionCase, collector_connection_evidence};
 

@@ -142,5 +142,9 @@ pub(super) async fn page(
     Ok(rows)
 }
 
+#[cfg(any(test, feature = "native-test-support"))]
+mod replay_fixture;
+#[cfg(feature = "native-test-support")]
+pub use replay_fixture::readonly_history_fixture;
 #[cfg(test)]
 mod tests;

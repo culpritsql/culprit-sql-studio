@@ -16,7 +16,6 @@ fn native_fixture_phase_futures_and_client_transport_stay_off_the_default_test_s
     // These factories supply types only. None is invoked, so no credentials/environment, connection,
     // directory, nonce admission, source query or fixture SQL is needed to inspect the actual footprints.
     let mut phases = vec![
-        ("owned case", future_bytes("owned case", |()| run_owned())),
         (
             "control connection and nonce verification",
             future_bytes("control connection and nonce verification", |fixture: &'static mut Fixture| {
@@ -40,24 +39,18 @@ fn native_fixture_phase_futures_and_client_transport_stay_off_the_default_test_s
             future_bytes("owned capture job settlement", |fixture: &'static mut Fixture| fixture.disable_capture_job()),
         ),
         (
-            "original source capture",
-            future_bytes(
-                "original source capture",
-                |(fixture, captures, cancellation): (
-                    &'static mut Fixture,
-                    &'static mut OwnedCaptures,
-                    &'static CollectionCancellation,
-                )| { fixture.capture(captures, "size-only", cancellation) },
-            ),
+            "owned preconditions",
+            future_bytes("owned preconditions", |fixture: &'static mut Fixture| fixture.check_prerequisites()),
         ),
         (
-            "strict native phases",
-            future_bytes(
-                "strict native phases",
-                |(fixture, cancellation): (&'static mut Fixture, &'static CollectionCancellation)| {
-                    fixture.exercise(cancellation)
-                },
-            ),
+            "owned progress controls",
+            future_bytes("owned progress controls", |fixture: &'static mut Fixture| fixture.enable_and_scan()),
+        ),
+        (
+            "original conversion failure controls",
+            future_bytes("original conversion failure controls", |fixture: &'static mut Fixture| {
+                fixture.produce_conversion_failure()
+            }),
         ),
         (
             "original control retirement",
@@ -87,5 +80,4 @@ fn native_fixture_phase_futures_and_client_transport_stay_off_the_default_test_s
         size_of::<Result<Box<MsClient>>>() <= MAX_INLINE_FUTURE_BYTES,
         "the completed client carrier must remain bounded as it crosses await/control boundaries"
     );
-    assert!(size_of::<Captured>() <= MAX_INLINE_FUTURE_BYTES, "original captured results must remain bounded");
 }
