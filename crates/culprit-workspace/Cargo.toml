@@ -20,7 +20,7 @@ auth-azure = ["dep:culprit-auth-azure", "dep:ureq", "culprit-warehouse?/auth-azu
 mssql = ["dep:culprit-mssql-provider"]
 postgres = ["dep:culprit-postgres-provider", "dep:culprit-pgwire-host"]
 yugabyte = ["dep:culprit-yugabyte-provider", "dep:culprit-pgwire-host"]
-mysql = ["dep:culprit-mysql-provider"]
+mysql = ["dep:culprit-mysql-provider", "dep:culprit-mysql-knowledge"]
 sqlite = ["dep:culprit-sqlite-provider"]
 clickhouse = ["dep:culprit-clickhouse-provider"]
 collector = ["dep:culprit-collector-host", "evidence", "dep:winapi-util"]
@@ -100,6 +100,7 @@ culprit-postgres-provider = { workspace = true, optional = true }
 culprit-clickhouse-provider = { workspace = true, optional = true }
 culprit-yugabyte-provider = { workspace = true, optional = true }
 culprit-mysql-provider = { workspace = true, optional = true }
+culprit-mysql-knowledge = { workspace = true, optional = true }
 culprit-sqlite-provider = { workspace = true, optional = true }
 culprit-notify = { workspace = true, optional = true }
 culprit-notify-slack = { workspace = true, optional = true }
