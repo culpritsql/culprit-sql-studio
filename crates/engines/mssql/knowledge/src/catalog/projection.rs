@@ -57,6 +57,18 @@ fn display(value: Option<String>) -> Option<f64> {
     value.and_then(|value| value.parse::<u64>().ok()).map(|value| value as f64)
 }
 
+/// A SQL Server catalog scan before its portable rows and native companions are bound to a snapshot.
+#[derive(Default)]
+pub struct CatalogRows {
+    pub tables: Vec<ProjectedTable>,
+    pub indexes: Vec<ProjectedIndex>,
+    pub columns: Vec<ColumnInfo>,
+    pub foreign_keys: Vec<culprit_model::catalog::ForeignKey>,
+    pub statistics: Vec<StatisticsInfo>,
+    pub missing_indexes: Vec<culprit_model::catalog::MissingIndex>,
+    pub constraints: Vec<culprit_model::catalog::ConstraintIssue>,
+}
+
 #[derive(Clone, Debug)]
 pub struct ProjectedTable {
     pub row: TableStat,
@@ -67,6 +79,7 @@ pub struct ProjectedTable {
 pub struct ProjectedIndex {
     pub row: IndexStat,
     pub native: Option<MssqlIndexExt>,
+    pub contention: Option<super::index_operations::contention::IndexContention>,
 }
 
 impl MssqlTableSnapshot {
@@ -173,6 +186,7 @@ impl MssqlIndexSnapshot {
                 counters_since: None,
             },
             native: (!mssql.is_empty()).then_some(mssql),
+            contention: None,
         })
     }
 }

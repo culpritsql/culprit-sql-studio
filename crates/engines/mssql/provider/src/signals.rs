@@ -6,8 +6,7 @@ use std::collections::HashMap;
 
 use culprit_core::telemetry::NativeQueryIdentity;
 use culprit_core::{
-    Coverage, IndexStat, Pressure, QueryStat, QueryStoreScope, Setting, Signal, SignalScope, SignalUnit, TableStat,
-    WorkloadKind,
+    Coverage, Pressure, QueryStat, QueryStoreScope, Setting, Signal, SignalScope, SignalUnit, WorkloadKind,
 };
 
 use crate::probe::Probe;
@@ -15,6 +14,7 @@ use crate::query_store::Reader;
 use crate::query_store::costs::Compilation;
 use crate::read::NativeRead;
 use crate::sources;
+use culprit_mssql_knowledge::catalog::projection::{ProjectedIndex, ProjectedTable};
 
 #[cfg(test)]
 #[path = "signals/compilation_tests.rs"]
@@ -31,8 +31,8 @@ pub(crate) struct QueryParticipant<'a> {
 }
 
 pub(crate) struct SignalInputs<'a> {
-    pub tables: &'a mut [TableStat],
-    pub indexes: &'a mut [IndexStat],
+    pub tables: &'a mut [ProjectedTable],
+    pub indexes: &'a mut [ProjectedIndex],
     pub settings: &'a mut Vec<Setting>,
     pub pressure: &'a mut Option<Pressure>,
 }
@@ -325,12 +325,15 @@ fn attach_compilations(
 /// Foreign keys and check constraints loaded or re-enabled WITH NOCHECK, or switched off. NOT FOR REPLICATION foreign
 /// keys are always untrusted and checking them can't change that, so they're left out.
 /// Active user triggers and partition range bounds per table (best-effort catalog reads).
-async fn attach_table_metadata(client: &mut impl NativeRead, tables: &mut [TableStat], coverage: &mut Coverage) {
+async fn attach_table_metadata(client: &mut impl NativeRead, tables: &mut [ProjectedTable], coverage: &mut Coverage) {
     if tables.is_empty() {
         return;
     }
-    let positions: HashMap<_, _> =
-        tables.iter().enumerate().map(|(index, table)| ((table.schema.clone(), table.name.clone()), index)).collect();
+    let positions: HashMap<_, _> = tables
+        .iter()
+        .enumerate()
+        .map(|(index, table)| ((table.row.schema.clone(), table.row.name.clone()), index))
+        .collect();
     let result = crate::triggers::application(client).await;
     if let Err(error) = &result {
         coverage.partial(&sources::TABLES, error.message_source());
@@ -344,7 +347,7 @@ async fn attach_table_metadata(client: &mut impl NativeRead, tables: &mut [Table
             continue;
         };
         if let Some(index) = positions.get(&(trigger.parent_schema, trigger.parent_name)) {
-            tables[*index].storage.get_or_insert_with(culprit_core::TableStorage::default).options.push(option);
+            tables[*index].row.storage.get_or_insert_with(Default::default).options.push(option);
         } else {
             incomplete = true;
         }
@@ -364,7 +367,7 @@ async fn attach_table_metadata(client: &mut impl NativeRead, tables: &mut [Table
         let Some(option) = boundary.application_bound() else { continue };
         let table = &boundary.definition;
         if let Some(index) = positions.get(&(table.schema.clone(), table.table_name.clone())) {
-            tables[*index].storage.get_or_insert_with(culprit_core::TableStorage::default).options.push(option);
+            tables[*index].row.storage.get_or_insert_with(Default::default).options.push(option);
         } else {
             incomplete = true;
         }
@@ -548,13 +551,18 @@ pub(crate) mod tests {
         assert!(connection_reuse_signals(None, Some(10.0), false).is_empty());
         assert!(connection_reuse_signals(Some(1000.0), None, false).is_empty());
     }
+    fn projected_table() -> ProjectedTable {
+        crate::tables::decode(&crate::tables::tests::row(), &crate::tables::Layout::new(true))
+            .unwrap()
+            .into_table_stat()
+            .unwrap()
+    }
     #[tokio::test]
     async fn failed_table_detail_reads_preserve_tables_and_report_partial_coverage() {
         use crate::{read::ReadError, resources::test_support::FakeRead};
         for failed_read in [1, 2] {
-            let mut snapshot: Snapshot =
-                serde_json::from_str(include_str!("../../../../../fixtures/mssql-demo.json")).unwrap();
-            let table_count = snapshot.tables.len();
+            let mut tables = vec![projected_table()];
+            let table_count = tables.len();
             let mut replies = Vec::new();
             if failed_read == 2 {
                 replies.push(Ok(vec![]));
@@ -563,8 +571,8 @@ pub(crate) mod tests {
             let mut reader = FakeRead::new(replies);
             let mut coverage = Coverage::default();
             coverage.completed(&sources::TABLES, table_count);
-            attach_table_metadata(&mut reader, &mut snapshot.tables, &mut coverage).await;
-            assert_eq!(snapshot.tables.len(), table_count);
+            attach_table_metadata(&mut reader, &mut tables, &mut coverage).await;
+            assert_eq!(tables.len(), table_count);
             assert_eq!(reader.calls.len(), failed_read);
             let outcomes = coverage.outcomes();
             let tables = outcomes.iter().find(|outcome| outcome.source == sources::TABLES.name).unwrap();
@@ -575,21 +583,19 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn trigger_metadata_uses_exact_native_names_and_preserves_colons() {
         use crate::resources::test_support::FakeRead;
-        let mut snapshot: Snapshot =
-            serde_json::from_str(include_str!("../../../../../fixtures/mssql-demo.json")).unwrap();
-        let mut upper = snapshot.tables[0].clone();
-        upper.schema = "dbo".into();
-        upper.name = "Items".into();
-        upper.storage = None;
+        let mut upper = projected_table();
+        upper.row.schema = "dbo".into();
+        upper.row.name = "Items".into();
+        upper.row.storage = None;
         let mut lower = upper.clone();
-        lower.name = "items".into();
-        snapshot.tables = vec![upper, lower];
+        lower.row.name = "items".into();
+        let mut tables = vec![upper, lower];
         let mut reader = FakeRead::new(vec![Ok(vec![crate::triggers::tests::row()]), Ok(vec![])]);
         let mut coverage = Coverage::default();
         coverage.completed(&sources::TABLES, 2);
-        attach_table_metadata(&mut reader, &mut snapshot.tables, &mut coverage).await;
-        assert!(snapshot.tables[0].storage.is_none());
-        assert_eq!(snapshot.tables[1].storage.as_ref().unwrap().triggers(), [("tenant:audit", "IU")]);
+        attach_table_metadata(&mut reader, &mut tables, &mut coverage).await;
+        assert!(tables[0].row.storage.is_none());
+        assert_eq!(tables[1].row.storage.as_ref().unwrap().triggers(), [("tenant:audit", "IU")]);
         assert_eq!(reader.calls.len(), 2);
         assert_eq!(
             coverage.outcomes().iter().find(|source| source.source == sources::TRIGGERS.name).unwrap().state,
