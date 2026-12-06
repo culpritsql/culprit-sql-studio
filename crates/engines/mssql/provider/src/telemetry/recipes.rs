@@ -229,7 +229,7 @@ const REGISTRATIONS: &[Registration] = &[
     Registration::database(
         read_sources::activity::ACTIVITY_RECIPE.id,
         RecipeSelector::Collection(TelemetryCollection::Activity),
-        |pool, request, host, port| Ok(Box::new(activity::ActivitySource::new(pool, request, host, port)?)),
+        |pool, request, host, port| Ok(Box::new(activity::open(pool, request, host, port)?)),
     )
     .bounded(activity::bounded_budget)
     .baseline()
@@ -237,7 +237,7 @@ const REGISTRATIONS: &[Registration] = &[
     Registration::database(
         read_sources::activity::INSTANCE_ACTIVITY_RECIPE.id,
         RecipeSelector::Collection(TelemetryCollection::Activity),
-        |pool, request, host, port| Ok(Box::new(activity::ActivitySource::new(pool, request, host, port)?)),
+        |pool, request, host, port| Ok(Box::new(activity::open(pool, request, host, port)?)),
     )
     .shared(&[RecipeSubject::Shared(SharedResourceKind::Instance)])
     .on_editions(crate::instance::SUPPORTED_EDITIONS)

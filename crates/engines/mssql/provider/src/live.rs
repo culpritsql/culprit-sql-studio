@@ -101,11 +101,6 @@ async fn read<R: crate::read::NativeRead>(
     if qualify_actions && context.is_none() {
         notes.push(culprit_model::t!("model.session_action.unavailable"));
     }
-    let read_context = completed.description.activity_read_context()?;
-    let culprit_core::telemetry::SourceObservation::Activity { snapshot, .. } = completed.description.observation
-    else {
-        return Err(crate::read::invalid_data());
-    };
     let database = frame.context.database;
     let rows = frame
         .records
@@ -116,8 +111,11 @@ async fn read<R: crate::read::NativeRead>(
             LiveParticipant { point: record.into_redacted_point(), sql }
         })
         .collect();
-    let live =
-        LiveReading { census: ActivityFrame { context: read_context, snapshot, rows }, action_context: context, notes };
+    let live = LiveReading {
+        census: ActivityFrame { context: completed.context, snapshot: completed.snapshot, rows },
+        action_context: context,
+        notes,
+    };
     Ok((live, database))
 }
 

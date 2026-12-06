@@ -9,13 +9,7 @@ use std::collections::BTreeMap;
 pub fn bind_live(read: LiveReading) -> Result<LiveState> {
     let frame = read.census;
     let taken_at = frame.snapshot.at.clone();
-    let description = CollectionDescription {
-        target: frame.context.target.clone(),
-        partition: frame.context.partition.clone(),
-        source: crate::source_id::SESSIONS.into(),
-        continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::plain_activity(frame.snapshot),
-    };
+    let description = super::bind_census_description(&frame.context, frame.snapshot);
     if description.activity_read_context()? != frame.context {
         return Err(CollectionStop::InvalidPage.error());
     }

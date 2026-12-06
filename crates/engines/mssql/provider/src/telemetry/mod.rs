@@ -74,7 +74,7 @@ pub(crate) fn profile_source(
     use culprit_core::telemetry::{RecipeSelector, SnapshotDataset, TelemetryCollection};
     match profile.selector() {
         RecipeSelector::Collection(TelemetryCollection::Activity) => {
-            Ok(Box::new(activity::ActivitySource::for_profile(pool, request, host, port, profile)?))
+            Ok(Box::new(activity::for_profile(pool, request, host, port, profile)?))
         }
         RecipeSelector::Collection(TelemetryCollection::DeadlockHistory) => {
             events::profile_source(pool, request, host, port, profile)
