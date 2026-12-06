@@ -100,7 +100,6 @@ pub use request_resources::*;
 pub use sources::*;
 pub(crate) use storage::database_file_fits_source;
 pub use storage::{MssqlDatabaseFile, MssqlDatabaseFileProfile, StorageFileSizeBasis};
-pub(in crate::telemetry) use storage::{database_file_observation, is_shared_tempdb_log_owner};
 pub(crate) use suspect_pages::retained_suspect_pages_from_captured;
 pub use suspect_pages::{
     SUSPECT_PAGES_CAPTURE, retained_suspect_pages, suspect_page_context, suspect_page_observation, suspect_page_sample,
