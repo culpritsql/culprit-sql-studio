@@ -120,7 +120,7 @@ pub fn compiler_admission_evidence() -> (CollectionDescription, Vec<TelemetryRec
             .into(),
         };
         let row = crate::Observation::from_counters(crate::source_id::COMPILATION_GATEWAYS, native).unwrap();
-        assert!(CompilerGatewayFacts::from_observation(&row).is_ok());
+        assert!(crate::telemetry::compiler_gateway_facts(&row).is_ok());
         records.push(TelemetryRecord::Operational(row));
         gateways.push(identity);
     }

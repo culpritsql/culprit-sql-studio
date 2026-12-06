@@ -152,6 +152,6 @@ fn original_page_receipts_keep_exact_raw_task_resource_even_when_current_page_co
     altered.resource.native.id = FIRST.into();
     altered.task_wait.as_mut().unwrap().resource.native.id = FIRST.into();
     assert!(altered.is_valid());
-    assert!(altered.resource.same_sql_server_page(&focus.task.resource));
+    assert!(crate::telemetry::same_sql_server_page(&altered.resource, &focus.task.resource));
     assert!(!focus.matches_page(&source, &altered, &focus.page));
 }

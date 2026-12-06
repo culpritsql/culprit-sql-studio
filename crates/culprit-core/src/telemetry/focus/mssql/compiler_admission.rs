@@ -78,7 +78,7 @@ impl ActivityCompilationAdmissionFocusResult {
                         .is_some_and(|bounds| bounds.contains(&waiter.observed_at))
             }
             crate::ObservationBody::CounterSet(counters) => {
-                self.gateways.contains(&counters.identity) && CompilerGatewayFacts::from_observation(row).is_ok()
+                self.gateways.contains(&counters.identity) && crate::telemetry::compiler_gateway_facts(row).is_ok()
             }
             _ => false,
         }

@@ -128,7 +128,7 @@ fn stored_definition(source: &CollectionDescription) -> MssqlCachedDefinition {
         relational_input_proof: None,
     };
     definition.relational_input_proof =
-        Some(MssqlRelationalInputProof::for_cached(source, &definition, vec![binding]).unwrap());
+        Some(culprit_core::telemetry::bind_cached_relational_inputs(source, &definition, vec![binding]).unwrap());
     definition
 }
 

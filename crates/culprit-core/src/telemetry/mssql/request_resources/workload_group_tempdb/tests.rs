@@ -197,7 +197,7 @@ fn raw_original_admission_requires_the_same_known_mssql_instance_scope_and_nativ
             snapshot.dataset = SnapshotDataset::Operational;
         }
         if invalid == "engine" {
-            assert!(!grant.fits_source(&source));
+            assert!(!request_grant_fits_source(&grant, &source));
         }
         let owner_id = if invalid == "engine" { crate::engine_ids::POSTGRES } else { crate::engine_ids::MSSQL };
         if invalid == "engine" {

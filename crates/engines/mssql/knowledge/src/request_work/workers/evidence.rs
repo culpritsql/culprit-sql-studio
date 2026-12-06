@@ -3,8 +3,8 @@ use super::*;
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, fixed = crate::ID)]
 pub enum WorkerContributionKind {
     AssignedParallelWorkers,
     PreemptiveAssignedWorkers,
@@ -12,8 +12,8 @@ pub enum WorkerContributionKind {
 }
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, fixed = crate::ID)]
 pub struct WorkerContribution {
     pub request: ActivityKey,
     pub kind: WorkerContributionKind,
@@ -24,19 +24,19 @@ pub struct WorkerContribution {
 }
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub struct WorkerBlockingContribution {
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, fixed = crate::ID)]
+pub struct WorkerBlockingContribution<Owner> {
     pub affected: ActivityKey,
-    pub owner: ActivityWaitOwner,
+    pub owner: Owner,
     pub assigned_waiting_workers: u32,
     pub queue_scheduler_id: u32,
 }
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub struct WorkerStarvationEvidence {
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, fixed = crate::ID)]
+pub struct WorkerStarvationEvidence<Owner> {
     pub observed_tasks: u32,
     pub assigned_workers: u32,
     pub observed_threadpool_waits: u32,
@@ -44,18 +44,25 @@ pub struct WorkerStarvationEvidence {
     pub affected_requests: Vec<ActivityKey>,
     pub impacted_schedulers: Vec<u32>,
     pub contributions: Vec<WorkerContribution>,
-    pub blocking: Vec<WorkerBlockingContribution>,
+    pub blocking: Vec<WorkerBlockingContribution<Owner>>,
     pub tasks_limited: bool,
     pub waits_limited: bool,
     pub unqualified_requests: u32,
     pub unverified_worker_bindings: u32,
 }
-impl WorkerStarvationEvidence {
-    pub fn from_point(point: &MssqlWorkerStarvationPoint) -> Result<Self> {
+impl<Owner: WorkerBlockingOwner> WorkerStarvationEvidence<Owner> {
+    pub fn from_point<Request, Authority>(
+        point: &MssqlWorkerStarvationPoint<Request>,
+        session_authority: impl FnOnce() -> Result<Authority>,
+    ) -> Result<Self>
+    where
+        Request: WorkerRequestObservation<BlockingOwner = Owner>,
+        Authority: Fn(&NativeActivityIdentity) -> bool,
+    {
         if !point.is_valid() {
-            return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
+            return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
         }
-        let index = crate::telemetry::activity::ActivityIndex::new(point.requests.iter().map(|row| &row.observation))?;
+        let has_session_generation_authority = session_authority()?;
         let impacted = point
             .tasks
             .iter()
@@ -74,16 +81,16 @@ impl WorkerStarvationEvidence {
         let mut blocking = Vec::new();
         for request in point.requests.iter().filter(|row| row.is_qualified()) {
             let request = &request.observation;
-            if !index.has_session_generation_authority(&request.key.session) {
+            if !has_session_generation_authority(request.key().session) {
                 continue;
             }
-            if request.wait.as_ref().is_some_and(|wait| wait.class == Some(ActivityWaitClass::WorkerQueue)) {
-                affected.insert(request.key.clone());
+            if request.is_worker_queue_wait() {
+                affected.insert(request.key().clone());
             }
             let assigned = point
                 .tasks
                 .iter()
-                .filter(|task| task.request.as_ref() == Some(&request.key) && task.assigned_worker().is_some())
+                .filter(|task| task.request.as_ref() == Some(request.key()) && task.assigned_worker().is_some())
                 .collect::<Vec<_>>();
             let schedules = assigned
                 .iter()
@@ -116,7 +123,7 @@ impl WorkerStarvationEvidence {
                         .count() as u32;
                     if count > 0 {
                         contributions.push(WorkerContribution {
-                            request: request.key.clone(),
+                            request: request.key().clone(),
                             kind,
                             assigned_workers: count,
                             queue_scheduler_id: scheduler,
@@ -125,12 +132,10 @@ impl WorkerStarvationEvidence {
                 }
                 // The same native generation index used by blocking analysis qualifies the reported owner.
                 // A victim holding a worker is not itself the blocking owner. Unknown/MARS acquiring SQL stays unavailable.
-                if let Some(scheduler) = scheduler
-                    && request.waiting_on_lock == Some(true)
-                {
-                    for owner in request.wait.iter().flat_map(|wait| &wait.owners) {
+                if let Some(scheduler) = scheduler {
+                    for owner in request.lock_owners() {
                         let Some(session) = owner.session() else { continue };
-                        if session == request.key.session || !index.has_session_generation_authority(&session) {
+                        if session == request.key().session || !has_session_generation_authority(&session) {
                             continue;
                         }
                         // Parallel tasks may wait on different owners than the request coordinator. Only
@@ -149,7 +154,7 @@ impl WorkerStarvationEvidence {
                             continue;
                         }
                         blocking.push(WorkerBlockingContribution {
-                            affected: request.key.clone(),
+                            affected: request.key().clone(),
                             owner: owner.clone(),
                             assigned_waiting_workers: held,
                             queue_scheduler_id: scheduler,
@@ -162,7 +167,7 @@ impl WorkerStarvationEvidence {
         for wait in &point.threadpool_waits {
             let request = wait.request.as_ref().and_then(|key| point.qualified_request(key));
             if let Some(request) = request {
-                affected.insert(request.key.clone());
+                affected.insert(request.key().clone());
             } else {
                 unassigned += 1;
             }

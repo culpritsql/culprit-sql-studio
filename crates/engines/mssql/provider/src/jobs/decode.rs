@@ -132,8 +132,8 @@ fn session(row: &Rec) -> Result<Option<MssqlAgentSession>> {
 fn count(row: &Rec, name: &str) -> Result<String> {
     i32::try_from(integer(row, name)?).map(|value| value.to_string()).map_err(|_| invalid_data())
 }
-fn at(row: &Rec) -> Result<String> {
-    canonical_time(&text(row, "observed_at")?)
+fn at(row: &Rec) -> Result<culprit_model::UtcInstant> {
+    culprit_model::UtcInstant::parse(&canonical_time(&text(row, "observed_at")?)?)
 }
 fn valid(fact: culprit_core::ObservationBody) -> Result<culprit_core::ObservationBody> {
     fact.is_valid_sample().then_some(fact).ok_or_else(invalid_data)

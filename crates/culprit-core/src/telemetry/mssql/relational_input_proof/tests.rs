@@ -1,4 +1,5 @@
 use super::*;
+use crate::plan_facts::{RelationalInput, RelationalInputKind, RelationalInputProvenance};
 use crate::telemetry::MssqlDataset;
 
 fn source(dataset: SnapshotDataset) -> CollectionDescription {
@@ -84,19 +85,22 @@ fn current_catalog_clock_is_checked_independently_without_changing_original_kind
     let roster = culprit_portable_roster::builtin_roster();
     let source = source(SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions));
     let mut definition = cached(&culprit_portable_roster::builtin_roster());
-    let proof = MssqlRelationalInputProof::for_cached(&source, &definition, vec![binding(1)]).unwrap();
+    let proof = crate::telemetry::bind_cached_relational_inputs(&source, &definition, vec![binding(1)]).unwrap();
     definition.relational_input_proof = Some(proof.clone());
     definition.current_type_schema = Some(MssqlCurrentTypeSchema::unavailable(
         "2026-11-14T12:00:00.500Z".into(),
         MssqlCurrentTypeSchemaStatus::Restricted,
     ));
     assert!(definition.is_valid());
-    assert!(proof.matches_cached(&source, &definition), "current context cannot replace original inputs");
-    assert!(definition.native_plan_proofs_match(&source));
+    assert!(
+        cached_relational_inputs_match(&proof, &source, &definition),
+        "current context cannot replace original inputs"
+    );
+    assert!(cached_plan_proofs_match(&definition, &source));
     for clock in ["2026-11-14T11:59:59Z", "2026-11-14T12:00:02Z"] {
         definition.current_type_schema.as_mut().unwrap().observed_at = clock.into();
-        assert!(proof.matches_cached(&source, &definition));
-        assert!(!definition.native_plan_proofs_match(&source), "outside collection: {clock}");
+        assert!(cached_relational_inputs_match(&proof, &source, &definition));
+        assert!(!cached_plan_proofs_match(&definition, &source), "outside collection: {clock}");
         let row = ObjectDefinitionRecord::new(
             "native-cache".into(),
             ObjectDefinitionFact::Engine(crate::facts::EngineFact::Mssql(
@@ -126,27 +130,27 @@ fn paged_current_metadata_requires_its_initial_clock_then_the_completed_capture_
         observed_from: "2026-11-14T12:00:00Z".into(),
         sources: vec!["native-cache".into()],
     });
-    assert!(definition.native_plan_proofs_match(&paged));
-    assert!(!definition.native_plan_proofs_match(&original), "final replay has a tighter upper bound");
+    assert!(cached_plan_proofs_match(&definition, &paged));
+    assert!(!cached_plan_proofs_match(&definition, &original), "final replay has a tighter upper bound");
     definition.current_type_schema.as_mut().unwrap().observed_at = "2026-11-14T11:59:59Z".into();
-    assert!(!definition.native_plan_proofs_match(&paged));
+    assert!(!cached_plan_proofs_match(&definition, &paged));
     definition.current_type_schema.as_mut().unwrap().observed_at = "2026-11-14T12:00:00Z".into();
     paged.partition = SourcePartition::InstanceLocal { member: None, epoch: None };
-    assert!(!definition.native_plan_proofs_match(&paged));
+    assert!(!cached_plan_proofs_match(&definition, &paged));
 }
 
 #[test]
 fn proof_scope_survives_paging_counts_and_final_read_bounds_but_not_source_or_owner_changes() {
     let original = source(SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions));
     let definition = cached(&culprit_portable_roster::builtin_roster());
-    let proof = MssqlRelationalInputProof::for_cached(&original, &definition, vec![binding(1)]).unwrap();
+    let proof = crate::telemetry::bind_cached_relational_inputs(&original, &definition, vec![binding(1)]).unwrap();
     let mut paged = original.clone();
     paged.observation = SourceObservation::paged(PagedSnapshotDescription {
         dataset: SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions),
         observed_from: "2026-11-14T11:59:00Z".into(),
         sources: vec!["native-cache".into()],
     });
-    assert!(proof.matches_cached(&paged, &definition));
+    assert!(cached_relational_inputs_match(&proof, &paged, &definition));
     let mut completed = original.clone();
     let SourceObservation::Snapshot { snapshot, header: None, scope: None } = &mut completed.observation else {
         panic!()
@@ -154,7 +158,7 @@ fn proof_scope_survives_paging_counts_and_final_read_bounds_but_not_source_or_ow
     snapshot.observed_until = "2026-11-14T12:01:00Z".into();
     snapshot.records = 2;
     snapshot.sources = vec![StateSourceCoverage::observed("native-cache".into(), 2, true)];
-    assert!(proof.matches_cached(&completed, &definition));
+    assert!(cached_relational_inputs_match(&proof, &completed, &definition));
     for change in ["source", "target", "member", "epoch", "dataset", "unknown-member", "unknown-epoch", "target-scope"]
     {
         let mut changed = original.clone();
@@ -182,7 +186,7 @@ fn proof_scope_survives_paging_counts_and_final_read_bounds_but_not_source_or_ow
                 }
             }
         }
-        assert!(!proof.matches_cached(&changed, &definition), "{change}");
+        assert!(!cached_relational_inputs_match(&proof, &changed, &definition), "{change}");
     }
 }
 
@@ -193,7 +197,7 @@ fn every_native_and_redacted_payload_header_and_original_module_is_bound_without
     let source = source(SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions));
     let mut original = cached(&culprit_portable_roster::builtin_roster());
     original.relational_input_proof =
-        Some(MssqlRelationalInputProof::for_cached(&source, &original, vec![binding(1)]).unwrap());
+        Some(crate::telemetry::bind_cached_relational_inputs(&source, &original, vec![binding(1)]).unwrap());
     assert!(original.is_valid());
     for change in [
         "plan-handle",
@@ -242,7 +246,7 @@ fn every_native_and_redacted_payload_header_and_original_module_is_bound_without
         assert!(!encoded.contains(private), "{private}");
     }
     let before = original.clone();
-    original.redact(mssql.spec());
+    original.redact();
     assert_eq!(original, before);
     assert!(original.is_valid());
 }
@@ -251,14 +255,16 @@ fn every_native_and_redacted_payload_header_and_original_module_is_bound_without
 fn bindings_are_positive_unique_bounded_and_not_reinterpreted_as_complete_input_measurements() {
     let source = source(SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions));
     let definition = cached(&culprit_portable_roster::builtin_roster());
-    assert!(MssqlRelationalInputProof::for_cached(&source, &definition, vec![]).is_err());
-    assert!(MssqlRelationalInputProof::for_cached(&source, &definition, vec![binding(1), binding(1)]).is_err());
+    assert!(crate::telemetry::bind_cached_relational_inputs(&source, &definition, vec![]).is_err());
+    assert!(
+        crate::telemetry::bind_cached_relational_inputs(&source, &definition, vec![binding(1), binding(1)]).is_err()
+    );
     let mut unsupported = binding(1);
     unsupported.input =
         RelationalInput { kind: RelationalInputKind::Unknown, provenance: RelationalInputProvenance::Unresolved };
-    assert!(MssqlRelationalInputProof::for_cached(&source, &definition, vec![unsupported]).is_err());
+    assert!(crate::telemetry::bind_cached_relational_inputs(&source, &definition, vec![unsupported]).is_err());
     let maximum = (0..MAX_MSSQL_RELATIONAL_INPUT_BINDINGS as u32).map(|at| binding(u32::MAX - at)).collect();
-    let proof = MssqlRelationalInputProof::for_cached(&source, &definition, maximum).unwrap();
+    let proof = crate::telemetry::bind_cached_relational_inputs(&source, &definition, maximum).unwrap();
     assert!(proof.is_valid());
     let bytes = serde_json::to_vec(&proof).unwrap().len();
     assert_eq!(bytes, 6_962, "largest supported kinds and ten-digit native NodeIds fit the proof envelope");
@@ -284,12 +290,19 @@ fn retained_and_cached_proofs_are_distinct_and_missing_payloads_never_reuse_posi
         batch_plan: cached.estimated_plan.clone(),
     };
     let source = source(SnapshotDataset::RetainedPlans);
-    let proof = MssqlRelationalInputProof::for_retained(&source, &retained, vec![binding(1)]).unwrap();
+    let proof = crate::telemetry::bind_retained_relational_inputs(&source, &retained, vec![binding(1)]).unwrap();
     assert!(!proof.matches_cached_contents(&cached));
     retained.relational_input_proof = Some(proof.clone());
     assert!(retained.is_valid());
+    let wrong_dataset = self::source(SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions));
+    let refused =
+        crate::analysis::mssql_plan_capture::parse_retained_definition(&retained, &wrong_dataset).unwrap_err();
+    assert_eq!(refused.detail, Some(crate::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
     retained.statement_executions = Some("9007199254740994".into());
-    assert!(proof.matches_retained(&source, &retained), "classification does not authenticate an execution population");
+    assert!(
+        retained_relational_inputs_match(&proof, &source, &retained),
+        "classification does not authenticate an execution population"
+    );
     retained.statement.payload = DefinitionPayload::Unavailable { reason: PayloadUnavailable::Restricted };
     assert!(!retained.is_valid());
     retained.relational_input_proof = None;

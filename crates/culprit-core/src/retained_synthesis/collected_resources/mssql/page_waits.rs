@@ -51,7 +51,7 @@ fn page_waits_impl(
                 return Err(locate_error!(invalid()));
             };
             // The authenticated source binds shared authority, original request scope and native bounds together.
-            if !observation.fits_source_scope(capture.source()) {
+            if !crate::telemetry::page_wait_fits_source(observation, capture.source()) {
                 return Err(locate_error!(invalid()));
             }
             if let SourceObservation::Snapshot {

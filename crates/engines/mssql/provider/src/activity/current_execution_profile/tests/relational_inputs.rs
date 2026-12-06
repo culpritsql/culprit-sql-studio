@@ -67,7 +67,7 @@ async fn original_module_and_same_request_plan_use_the_shared_parser_and_one_ind
     let inputs = point.relational_inputs.as_ref().unwrap();
     assert_eq!(inputs.module_parameters.as_ref().unwrap().object_id, 1001);
     let proof = inputs.proof.as_ref().unwrap();
-    assert!(proof.matches_execution(&point, inputs));
+    assert!(culprit_core::telemetry::execution_relational_inputs_match(proof, &point, inputs));
     assert_eq!(proof.bindings.len(), 1);
     assert_eq!(proof.bindings[0].node_id, 0);
     assert_eq!(proof.bindings[0].input.qualified_kind(), RelationalInputKind::TableValuedParameter);

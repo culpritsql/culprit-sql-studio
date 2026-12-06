@@ -187,3 +187,28 @@ pub(super) fn deserialize<'de, D: Deserializer<'de>>(
 
 #[cfg(test)]
 mod tests;
+
+/// Sanitize the names and types before retaining comparisons or references to a parameter.
+pub fn redact_parameter_context(
+    context: &mut PlanParameterContext,
+    mut redact_name: impl FnMut(&str) -> String,
+    mut redact_type: impl FnMut(&str) -> Option<String>,
+) {
+    for parameter in &mut context.parameters {
+        let name = parameter.name.as_deref().map(&mut redact_name).filter(|name| parameter_name_is_valid(name));
+        if name.is_none() || name != parameter.name {
+            parameter.comparison = PlanParameterComparison::Unavailable;
+            parameter.integer_values_equal = None;
+        }
+        parameter.name = name;
+        let original_type = parameter.data_type.take();
+        let data_type =
+            original_type.as_deref().and_then(&mut redact_type).filter(|data_type| parameter_type_is_valid(data_type));
+        if data_type != original_type {
+            parameter.integer_values_equal = None;
+        }
+        parameter.data_type = data_type;
+    }
+    context.uses =
+        std::mem::take(&mut context.uses).into_iter().filter(|usage| context.parameter(usage).is_some()).collect();
+}

@@ -1,8 +1,12 @@
-use super::*;
+use super::{compilation_snapshot_sql, compilation_sql};
+use crate::value::Rec;
 use crate::{
     query_store::{costs::Compilation, tests::compilation_row},
     resources::test_support::replace,
     value::Val,
+};
+use culprit_mssql_knowledge::query_store::compilation::{
+    MssqlCompilationStage, SYNAPSE_STAGE_TIMING_SENTINELS, columns,
 };
 
 #[test]
@@ -24,8 +28,8 @@ fn shared_projection_changes_only_columns_not_native_membership_caps_or_tagging(
             "CASE WHEN {SYNAPSE_STAGE_TIMING_SENTINELS} THEN CAST(NULL AS {kind}) ELSE q.{name} END AS {name}"
         )));
     }
-    let selected = super::super::compilation_sql();
-    let retained = super::super::compilation_snapshot_sql();
+    let selected = compilation_sql();
+    let retained = compilation_snapshot_sql();
     assert!(selected.contains(&columns) && retained.contains(&columns));
     assert!(selected.contains("q.query_id IN(SELECT") && selected.contains("@ids.nodes('/ids/id')"));
     assert!(retained.contains("TOP (@P1)"));

@@ -29,7 +29,10 @@ impl<R: NativeRead> ActivityReader<R> {
         if !owner.is_qualified() {
             return Err(CollectionStop::SourceUnavailable.error());
         }
-        if owner.activity.major < 13 && owner.activity.edition != 5 {
+        if !culprit_mssql_knowledge::request_work::compiler::gateways_available(
+            owner.activity.major,
+            owner.activity.edition == 5,
+        ) {
             return Err(Error::new(
                 ErrorCode::Unsupported,
                 culprit_core::t!("provider.mssql.compiler_gateways.unavailable_version"),
@@ -94,8 +97,9 @@ impl<R: NativeRead> ActivityReader<R> {
                 .saturating_sub(observations.len())
                 .min(MAX_FOCUSED_COMPILER_GATEWAYS);
             match crate::compiler_gateways::read(&mut self.io, limit).await {
-                Ok(gateways) => observations
-                    .extend(gateways.iter().map(|gateway| gateway.observation()).collect::<Result<Vec<_>>>()?),
+                Ok(gateways) => observations.extend(
+                    gateways.iter().map(crate::compiler_gateways::gateway_observation).collect::<Result<Vec<_>>>()?,
+                ),
                 Err(error) if stops_remaining_reads(&error) => return Err(error),
                 Err(error) => gateway_failure = Some(error),
             }

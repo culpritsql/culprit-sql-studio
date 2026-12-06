@@ -33,7 +33,7 @@ fn oversized_optional_native_binding_rosters_keep_retained_sql_plan_and_statemen
             let proof = definition.relational_input_proof.as_ref().expect("the largest supported native roster");
             assert_eq!(proof.bindings.len(), count);
             assert_eq!(serde_json::to_vec(proof).unwrap().len(), 6_962);
-            assert!(proof.matches_retained(&source, &definition));
+            assert!(culprit_core::telemetry::retained_relational_inputs_match(proof, &source, &definition));
         } else {
             assert!(definition.relational_input_proof.is_none(), "unavailable proof must not discard native bodies");
         }

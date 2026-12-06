@@ -164,7 +164,7 @@ fn job_explanation(point: &MssqlAgentJob) -> String {
 fn job_metrics(point: &MssqlAgentJob) -> Vec<Metric> {
     let mut values = vec![
         metric(crate::key!("view.mssql_agent_jobs.field.name"), &point.name),
-        metric(crate::key!("view.mssql_agent_jobs.field.observed_at"), &point.observed_at),
+        metric(crate::key!("view.mssql_agent_jobs.field.observed_at"), point.observed_at.as_str()),
         metric(crate::key!("view.mssql_agent_jobs.field.job_id"), &point.job_id),
         metric(crate::key!("view.mssql_agent_jobs.field.enabled"), if point.enabled { "1" } else { "0" }),
         metric(crate::key!("view.mssql_agent_jobs.field.version"), &point.version_number),
@@ -202,7 +202,7 @@ fn job_metrics(point: &MssqlAgentJob) -> Vec<Metric> {
 fn step_metrics(point: &MssqlAgentStep) -> Vec<Metric> {
     let mut values = vec![
         metric(crate::key!("view.mssql_agent_jobs.field.name"), &point.name),
-        metric(crate::key!("view.mssql_agent_jobs.field.observed_at"), &point.observed_at),
+        metric(crate::key!("view.mssql_agent_jobs.field.observed_at"), point.observed_at.as_str()),
         metric(crate::key!("view.mssql_agent_jobs.field.job_id"), &point.job_id),
         metric(crate::key!("view.mssql_agent_jobs.field.step_id"), &point.step_id),
         metric(crate::key!("view.mssql_agent_jobs.field.subsystem"), &point.subsystem),
@@ -222,7 +222,7 @@ fn history_explanation(status: i32) -> String {
 }
 fn history_metrics(point: &MssqlAgentHistory) -> Vec<Metric> {
     let mut values = vec![
-        metric(crate::key!("view.mssql_agent_jobs.field.observed_at"), &point.observed_at),
+        metric(crate::key!("view.mssql_agent_jobs.field.observed_at"), point.observed_at.as_str()),
         metric(crate::key!("view.mssql_agent_jobs.field.job_id"), &point.job_id),
         metric(crate::key!("view.mssql_agent_jobs.field.history_id"), &point.instance_id),
         metric(crate::key!("view.mssql_agent_jobs.field.step_id"), &point.step_id),
@@ -240,7 +240,7 @@ fn history_metrics(point: &MssqlAgentHistory) -> Vec<Metric> {
 }
 fn context_metrics(point: &MssqlAgentContext) -> Vec<Metric> {
     let mut values = vec![
-        metric(crate::key!("view.mssql_agent_jobs.field.observed_at"), &point.observed_at),
+        metric(crate::key!("view.mssql_agent_jobs.field.observed_at"), point.observed_at.as_str()),
         metric(
             crate::key!("view.mssql_agent_jobs.field.bound"),
             &match point.bound {

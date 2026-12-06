@@ -1,5 +1,6 @@
 use super::*;
 use crate::telemetry::{CachedStatementIdentity, StatementOrigin};
+use std::collections::BTreeMap;
 
 fn context() -> CachedStatementContext {
     CachedStatementContext {

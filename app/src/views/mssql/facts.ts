@@ -9,7 +9,6 @@ import type { MemoryFailureSnapshot } from "../../gen/MemoryFailureSnapshot";
 import type { MssqlAgentJobsSnapshot } from "../../gen/MssqlAgentJobsSnapshot";
 import type { MssqlExtendedEventsSnapshot } from "../../gen/MssqlExtendedEventsSnapshot";
 import type { MssqlIndexedViewCatalog } from "../../gen/MssqlIndexedViewCatalog";
-import type { PageWaitSnapshot } from "../../gen/PageWaitSnapshot";
 import type { RecordedChangeCaptureHistories } from "../../gen/RecordedChangeCaptureHistories";
 import type { RecordedManagedInstanceResourceRead } from "../../gen/RecordedManagedInstanceResourceRead";
 import type { RecordedOperationalRead } from "../../gen/RecordedOperationalRead";
@@ -17,12 +16,15 @@ import type { RecordedPerformanceCounters } from "../../gen/RecordedPerformanceC
 import type { RecordedPoolSettingsRead } from "../../gen/RecordedPoolSettingsRead";
 import type { Snapshot } from "../../gen/Snapshot";
 import type { StorageRead } from "../../gen/StorageRead";
-import type { TaskSpaceSnapshot } from "../../gen/TaskSpaceSnapshot";
 
 type HasObservations = Pick<Snapshot, "observations">;
 type MssqlFact = Extract<EngineFact, { engine: "mssql" }>["fact"];
 type MssqlPayloadFact = Extract<MssqlFact, { data: unknown }>;
 type MssqlPayloadByKind = { [F in MssqlPayloadFact as F["kind"]]: F["data"] };
+
+export type PageWaitSnapshot = MssqlPayloadByKind["page-waits"];
+export type PageWaitObservation = PageWaitSnapshot["observations"][number];
+export type TaskSpaceSnapshot = MssqlPayloadByKind["task-space-read"];
 
 function* matchingMssqlData<K extends keyof MssqlPayloadByKind>(snapshot: HasObservations, kind: K): Generator<MssqlPayloadByKind[K]> {
   for (const { body } of snapshot.observations ?? []) {

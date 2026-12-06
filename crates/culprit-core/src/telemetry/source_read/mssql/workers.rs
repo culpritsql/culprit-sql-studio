@@ -68,7 +68,7 @@ impl WorkerStarvationAnswer {
         else {
             return Err(crate::locate_error!(invalid()));
         };
-        if !point.fits_source(source) {
+        if !worker_point_fits_source(point, source) {
             return Err(crate::locate_error!(invalid()));
         }
         let answer = Self {
@@ -80,7 +80,7 @@ impl WorkerStarvationAnswer {
             worker_scope: point.worker_scope.clone(),
             observed_at: point.observed_at.clone(),
             source_state: snapshot.coverage_state()?,
-            evidence: WorkerStarvationEvidence::from_point(point)?,
+            evidence: crate::telemetry::worker_starvation_evidence(point)?,
         };
         answer.is_valid().then_some(answer).ok_or_else(|| crate::locate_error!(invalid()))
     }

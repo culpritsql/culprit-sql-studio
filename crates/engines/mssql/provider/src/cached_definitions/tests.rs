@@ -100,7 +100,7 @@ fn the_native_binding_limit_retains_payloads_when_optional_classification_exceed
             let proof = definition.relational_input_proof.as_ref().expect("the largest supported native roster");
             assert_eq!(proof.bindings.len(), count);
             assert_eq!(serde_json::to_vec(proof).unwrap().len(), 6_962);
-            assert!(proof.matches_cached(&source, &definition));
+            assert!(culprit_core::telemetry::cached_relational_inputs_match(proof, &source, &definition));
         } else {
             assert!(definition.relational_input_proof.is_none(), "unavailable proof must not discard native bodies");
         }

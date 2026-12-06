@@ -32,7 +32,7 @@ impl PageTaskHolderFocus {
             && self.task.is_valid()
             && self.task.resource.kind == WaitResourceKind::MemoryPage
             && PageWaitAddress::parse_sql_server_resource(&self.task.resource.native.id) == Some(self.address)
-            && self.task.matches_request(&self.participant.original)
+            && self.task.matches_activity_key(&self.participant.original.key)
             && ObservationBounds::new(&self.participant.original_observed_at, &self.task.observed_at).is_some()
             && ObservationBounds::new(&self.task.observed_at, &self.original_observed_until).is_some()
     }
@@ -141,7 +141,7 @@ impl PageTaskHolderFocus {
         };
         page.request.key == self.participant.original.key
             && self.participant.target.database().is_some_and(|database| page.fits_database_lookup(&database.database))
-            && page.resource.same_sql_server_page(&self.task.resource)
+            && crate::telemetry::same_sql_server_page(&page.resource, &self.task.resource)
             && page.observed_address == Some(self.address)
             && (row.before.request != PageWaitRequestState::SameStatement
                 || page.request.statement_identity.as_ref() == Some(&self.participant.statement_identity))
@@ -154,12 +154,12 @@ impl PageTaskHolderFocus {
 
     fn matches_current_task(&self, task: Option<&MssqlPageTaskWait>, point: &MssqlPageTaskHolderPoint) -> bool {
         task.is_none_or(|task| {
-            task.matches_request(&self.participant.original)
+            task.matches_activity_key(&self.participant.original.key)
                 && (point.wait != PageWaitRelation::OriginalObserved
                     || task.task_address == self.task.task_address
                         && task.execution_context_id == self.task.execution_context_id
                         && task.wait_type == self.task.wait_type
-                        && task.resource.same_sql_server_page(&self.task.resource))
+                        && crate::telemetry::same_sql_server_page(&task.resource, &self.task.resource))
         })
     }
 }

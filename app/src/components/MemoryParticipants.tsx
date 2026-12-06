@@ -1,9 +1,8 @@
-import type { ExecutionGrantObservation } from "../gen/ExecutionGrantObservation";
 import type { ExecutionGrantState } from "../gen/ExecutionGrantState";
 import type { MemoryParticipantExplanation } from "../gen/MemoryParticipantExplanation";
 import type { MemoryParticipantsReport } from "../gen/MemoryParticipantsReport";
 import type { NativeIdentity } from "../gen/NativeIdentity";
-import type { RequestMemorySnapshot } from "../gen/RequestMemorySnapshot";
+import type { Pressure } from "../gen/Pressure";
 import type { SessionMemoryObservation } from "../gen/SessionMemoryObservation";
 import type { SessionMemorySnapshot } from "../gen/SessionMemorySnapshot";
 import { type ReactNode } from "react";
@@ -15,7 +14,7 @@ import { observationRows } from "../lib/observation-rows";
 import { NativeProperties, NativeReference, NativeValue } from "./NativeObservationFields";
 import { ObservationList } from "./ObservationList";
 
-export function RequestMemoryParticipants({ evidence, report }: { evidence: RequestMemorySnapshot; report: MemoryParticipantsReport }) {
+export function RequestMemoryParticipants({ evidence, report }: { evidence: NonNullable<Pressure["request_memory"]>; report: MemoryParticipantsReport }) {
   return <ParticipantList observations={evidence.observations} source={evidence.source} report={report}
     scope={t("ui.memory_participants.request_scope")} time={t("ui.memory_participants.observed_at", { at: evidence.observed_at })}
     renderNative={(row, entry) => <RequestMetadata row={row} entry={entry} />} />;
@@ -78,7 +77,7 @@ const GRANT_STATE: Record<ExecutionGrantState, () => string> = {
   granted: () => t("ui.memory_participants.state.granted"),
 };
 
-function RequestMetadata({ row, entry }: { row: ExecutionGrantObservation; entry: MemoryParticipantExplanation }) {
+function RequestMetadata({ row, entry }: { row: NonNullable<Pressure["request_memory"]>["observations"][number]; entry: MemoryParticipantExplanation }) {
   // Display equality only. The backend owns native qualification across the whole supplied population.
   const request = entry.qualified_request && row.request
     && activityPresentationKey(entry.qualified_request) === activityPresentationKey(row.request.key) ? row.request : null;
@@ -118,7 +117,7 @@ function RequestMetadata({ row, entry }: { row: ExecutionGrantObservation; entry
   </>;
 }
 
-function SharedGrantResource({ row }: { row: ExecutionGrantObservation }) {
+function SharedGrantResource({ row }: { row: NonNullable<Pressure["request_memory"]>["observations"][number] }) {
   const resource = row.resource_observation;
   const memory = (value: unknown, signed = false) => {
     const native = resourceNumber(value, signed);

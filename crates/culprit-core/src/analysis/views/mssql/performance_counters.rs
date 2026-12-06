@@ -129,7 +129,7 @@ fn explain_with(
             let snapshot = source.observation.snapshot().ok_or_else(|| locate_error!(invalid()))?;
             if authority.native.is_none()
                 || !snapshot.sources.contains(coverage)
-                || observations.iter().any(|row| !authority.accepts_operational(snapshot, row))
+                || observations.iter().any(|row| !pool_accepts_operational(authority, snapshot, row))
             {
                 return Err(locate_error!(invalid()));
             }

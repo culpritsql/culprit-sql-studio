@@ -15,7 +15,7 @@ pub fn explain(
     if !answer.is_valid()
         || !read.is_valid()
         || read.origin.capture != answer.result
-        || RequestMemorySnapshot::acquisition_context(&read.description)? != answer.result_context
+        || crate::telemetry::request_memory_acquisition_context(&read.description)? != answer.result_context
         || read.description.observation.snapshot().ok_or_else(|| locate_error!(invalid()))?.coverage_state()?
             != answer.source_state
     {

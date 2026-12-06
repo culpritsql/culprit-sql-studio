@@ -283,7 +283,7 @@ pub fn assert_page_wait_capture(
         else {
             panic!()
         };
-        assert!(page.fits_source_scope(source));
+        assert!(crate::telemetry::page_wait_fits_source(page, source));
         if let Some(target) = &page.target
             && let PageTargetScope::SharedResource { context } = &target.scope
         {

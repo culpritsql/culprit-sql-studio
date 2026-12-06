@@ -227,6 +227,10 @@ fn writer_session_authority_requires_both_waiter_and_every_candidate_generation(
 fn writer_scope_request_and_native_binding_tampering_cannot_borrow_original_authority() {
     let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
     let (focus, context, row) = fixture();
+    let bytes = serde_json::to_vec(&row).unwrap();
+    let row: PageWaitWriterObservation = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(serde_json::to_vec(&row).unwrap(), bytes);
+    assert!(focus.accepts_observation(&context, &row));
     for field in ["member", "epoch", "role", "database"] {
         let mut changed = context.clone();
         match field {
@@ -420,7 +424,7 @@ fn a_shared_page_keeps_its_independent_capture_scope_after_database_lookup_is_re
     };
     assert!(page.fits_database_capture("sample"));
     assert!(!page.fits_database_lookup("sample"));
-    assert!(page.fits_source_scope(&source));
+    assert!(crate::telemetry::page_wait_fits_source(&page, &source));
     let record = TelemetryRecord::Operational(crate::Observation::sample(
         page.source.clone(),
         page.key().unwrap(),

@@ -36,7 +36,7 @@ pub trait DatabaseIdentityExt {
 impl DatabaseIdentityExt for DatabaseIdentity {
     /// Stable resource identity for telemetry destinations; endpoints remain evidence when native identity is absent.
     fn telemetry_id(&self) -> Result<String> {
-        scoped_id("database-resource-v1", self, "", &())
+        culprit_protocol::database_resource_id(self)
     }
 }
 

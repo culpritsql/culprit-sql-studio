@@ -58,7 +58,7 @@ pub(crate) fn from_point(
     let MssqlExecutionOperators::Observed { nodes, .. } = &projected else { return (projected, None) };
     let bindings = nodes.iter().filter_map(MssqlExecutionOperator::variable_input_binding).collect::<Vec<_>>();
     if !bindings.is_empty() {
-        let Ok(proof) = MssqlRelationalInputProof::for_execution(point, &inputs, bindings) else {
+        let Ok(proof) = culprit_core::telemetry::bind_execution_relational_inputs(point, &inputs, bindings) else {
             return (unavailable(MssqlExecutionOperatorsUnavailable::SelectedPlanUnavailable), Some(Box::new(inputs)));
         };
         inputs.proof = Some(Box::new(proof));

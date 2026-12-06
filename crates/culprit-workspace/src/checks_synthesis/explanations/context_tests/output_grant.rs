@@ -288,7 +288,10 @@ async fn native_memory_acquisition_context_remains_distinct_from_logical_snapsho
  {
     let (basis, result, episode, answer) = scenario(Case::Held, 923_000).await;
     assert_eq!(result.source().partition, SourcePartition::Target);
-    assert_eq!(RequestMemorySnapshot::acquisition_context(result.source()).unwrap(), answer.result_context);
+    assert_eq!(
+        culprit_core::telemetry::request_memory_acquisition_context(result.source()).unwrap(),
+        answer.result_context
+    );
     assert_eq!(
         result.source().snapshot_read_context().unwrap().partition,
         SourcePartition::Target,

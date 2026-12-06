@@ -1049,7 +1049,7 @@ ENGINE_REFERENCE_CEILINGS = {
     "culprit-cli": 0,
     "culprit-mcp": 0,
 }
-CORE_HELPER_CALL_CEILING = 32
+CORE_HELPER_CALL_CEILING = 25
 SPEC_VARIANT_CEILING = 0
 PORTABLE_FIELD_CEILING = 0
 CLI_DIRECT_STORE_CEILING = 0
@@ -3487,9 +3487,21 @@ CAPTURE_TYPE_OWNERS = {
     "InnodbWaitInterval": "engines/mysql/knowledge",
     "InnodbPurgeReading": "engines/mysql/knowledge",
     "InnodbPurgeBacklog": "engines/mysql/knowledge",
+    "MssqlCurrentRequestWorkObservation": "engines/mssql/knowledge",
+    "MssqlSessionReadInterval": "engines/mssql/knowledge",
+    "FileIoCounters": "culprit-model",
+    "MssqlAgentJob": "engines/mssql/knowledge",
+    "MssqlAgentStep": "engines/mssql/knowledge",
+    "MssqlAgentHistory": "engines/mssql/knowledge",
+    "MssqlAgentContext": "engines/mssql/knowledge",
+    "MssqlAgentJobsMetadata": "engines/mssql/knowledge",
     "MssqlDatabaseFile": "engines/mssql/knowledge",
     "DatabasePropertiesObservation": "engines/mssql/knowledge",
     "MssqlInstanceResourceObservation": "engines/mssql/knowledge",
+    "MssqlPoolCurrentAuthority": "engines/mssql/knowledge",
+    "MssqlPoolSettingsMembership": "engines/mssql/knowledge",
+    "PerformanceCounterProfile": "engines/mssql/knowledge",
+    "NativeCounterSet": "culprit-model",
     "NativeTuningRecommendation": "engines/mssql/knowledge",
     "NativeForcedPlan": "engines/mssql/knowledge",
     "NativeQueryHint": "engines/mssql/knowledge",

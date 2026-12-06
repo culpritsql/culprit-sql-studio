@@ -4,8 +4,8 @@ use std::collections::BTreeMap;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, fixed = crate::ID)]
 pub struct ExecutionThreadRange {
     pub observed: u32,
     pub interpreted: u32,
@@ -59,8 +59,8 @@ impl ExecutionThreadRange {
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, fixed = crate::ID)]
 pub enum ExecutionTaskContext {
     CheckedAtBounds,
     Unavailable,
@@ -69,8 +69,8 @@ pub enum ExecutionTaskContext {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, fixed = crate::ID)]
 pub struct ExecutionProfileThreadEvidence {
     pub thread_id: u32,
     pub task_context: ExecutionTaskContext,
@@ -82,8 +82,8 @@ pub struct ExecutionProfileThreadEvidence {
 }
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, fixed = crate::ID)]
 pub struct ExecutionProfileNodeEvidence {
     pub node_id: u32,
     pub rows_returned: ExecutionThreadRange,
@@ -103,8 +103,8 @@ pub struct ExecutionProfileNodeEvidence {
 }
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, fixed = crate::ID)]
 pub struct CurrentExecutionProfileEvidence {
     pub profile_rows: u32,
     pub profile_nodes: u32,
@@ -165,9 +165,9 @@ impl CurrentExecutionProfileEvidence {
             && (self.nodes_limited || count == self.profile_rows as usize)
             && self.relational_inputs.as_ref().is_none_or(|inputs| inputs.is_valid())
     }
-    pub fn from_point(point: &MssqlCurrentExecutionProfilePoint) -> Result<Self> {
+    pub fn from_point<Focus: ExecutionFocus>(point: &MssqlCurrentExecutionProfilePoint<Focus>) -> Result<Self> {
         if !point.is_valid() {
-            return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
+            return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
         }
         let MssqlExecutionProfiles::Observed { rows, limited, operators, .. } = &point.profiles else {
             return Ok(Self {
@@ -225,13 +225,13 @@ impl CurrentExecutionProfileEvidence {
         })
     }
 }
-fn thread(
-    point: &MssqlCurrentExecutionProfilePoint,
+fn thread<Focus: ExecutionFocus>(
+    point: &MssqlCurrentExecutionProfilePoint<Focus>,
     row: &MssqlOperatorThreadProfile,
 ) -> ExecutionProfileThreadEvidence {
     let (task_context, task) = match (&point.workers_before, &point.workers_after, &row.task_address) {
         (Some(before), Some(after), Some(address)) => {
-            let task = before.same_assigned_task(after, &point.focus.original.key, address);
+            let task = before.same_assigned_task(after, point.focus.actor(), address);
             let observed_both = before.tasks.iter().any(|task| &task.address == address)
                 && after.tasks.iter().any(|task| &task.address == address);
             (
@@ -253,20 +253,4 @@ fn thread(
         endpoint_wait: task.and_then(|task| task.wait.clone()),
         preemptive: task.and_then(MssqlWorkerTask::assigned_worker).and_then(|worker| worker.is_preemptive),
     }
-}
-
-/// Shared source-free report used by the persisted answer, developer fields and ordinary local consumers.
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[ts(export)]
-pub struct CurrentExecutionProfileReport {
-    pub context: NativeReadContext,
-    pub source_state: crate::SourceState,
-    pub evidence: CurrentExecutionProfileEvidence,
-    /// Exact operator work and independently checked task state; never an exclusive active-operator verdict.
-    pub parallel_context: ParallelOperatorContext,
-    pub summary: String,
-    pub mechanisms: Vec<String>,
-    pub investigation: String,
-    pub verify: String,
-    pub limitations: Vec<String>,
 }

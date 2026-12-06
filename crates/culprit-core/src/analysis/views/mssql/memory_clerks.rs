@@ -68,7 +68,8 @@ pub fn explain_source(
     }
     let snapshot = source.observation.snapshot().ok_or_else(|| locate_error!(invalid()))?;
     if !snapshot.sources.contains(coverage)
-        || pool.is_some_and(|authority| observations.iter().any(|row| !authority.accepts_operational(snapshot, row)))
+        || pool
+            .is_some_and(|authority| observations.iter().any(|row| !pool_accepts_operational(authority, snapshot, row)))
     {
         return Err(locate_error!(invalid()));
     }

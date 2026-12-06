@@ -265,6 +265,7 @@ fn export_protocol_declarations() {
     CollectionDescriptionFields::<()>::export(&config).unwrap();
     Sample::<()>::export(&config).unwrap();
     ObservationFrame::export(&config).unwrap();
+    SampleHistoryDescription::export(&config).unwrap();
     DatasetFields::<()>::export(&config).unwrap();
     SelectionFields::<(), ()>::export(&config).unwrap();
     CollectionRequestFields::<()>::export(&config).unwrap();

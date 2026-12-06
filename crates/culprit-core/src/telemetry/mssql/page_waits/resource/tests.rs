@@ -33,8 +33,8 @@ fn changing_diagnostic_task_addresses_and_flags_does_not_change_physical_coordin
             .replace("HasWaiters: 1", "HasWaiters: 0")
             .replace("Task: 0x0000000B96434108", "Task: 0x0000000000000000"),
     );
-    assert!(original.same_sql_server_page(&changed));
-    assert!(original.same_sql_server_page(&resource("6:1:372")));
+    assert!(crate::telemetry::same_sql_server_page(&original, &changed));
+    assert!(crate::telemetry::same_sql_server_page(&original, &resource("6:1:372")));
     assert_ne!(original.native.id, changed.native.id);
     assert_eq!(original.native.id, NATIVE, "no suffix text is discarded from the native fact");
     assert_eq!(
@@ -47,19 +47,19 @@ fn changing_diagnostic_task_addresses_and_flags_does_not_change_physical_coordin
 fn coordinates_never_cross_wait_kinds_native_provenance_or_different_pages() {
     let original = resource(NATIVE);
     for native in ["5:1:372", "6:2:372", "6:1:373"] {
-        assert!(!original.same_sql_server_page(&resource(native)), "{native}");
+        assert!(!crate::telemetry::same_sql_server_page(&original, &resource(native)), "{native}");
     }
     let mut other = resource("6:1:372");
     other.kind = WaitResourceKind::PageIo;
-    assert!(!original.same_sql_server_page(&other));
+    assert!(!crate::telemetry::same_sql_server_page(&original, &other));
     other.kind = WaitResourceKind::DataLock;
     assert!(!other.same_sql_server_page(&other));
     other.kind = original.kind;
     other.native.qualifiers.insert("source".into(), "sys.dm_exec_requests.wait_resource".into());
-    assert!(!original.same_sql_server_page(&other));
+    assert!(!crate::telemetry::same_sql_server_page(&original, &other));
     other = resource("6:1:372");
     other.native.qualifiers.insert("native-scope".into(), "different".into());
-    assert!(!original.same_sql_server_page(&other));
+    assert!(!crate::telemetry::same_sql_server_page(&original, &other));
 }
 
 #[test]
@@ -110,6 +110,9 @@ fn unsupported_or_partial_diagnostics_never_fall_back_to_prefix_or_raw_text_equa
     for native in invalid {
         assert!(PageWaitAddress::parse_sql_server_resource(&native).is_none(), "{native}");
         let native = resource(&native);
-        assert!(!native.same_sql_server_page(&native), "unsupported identical text stays unqualified");
+        assert!(
+            !crate::telemetry::same_sql_server_page(&native, &native),
+            "unsupported identical text stays unqualified"
+        );
     }
 }

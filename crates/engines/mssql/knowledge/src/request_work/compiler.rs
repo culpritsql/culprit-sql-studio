@@ -1,0 +1,264 @@
+//! SQL Server optimizer gateway samples and the observed request they can qualify.
+use super::participant::RequestObservation;
+use crate::row::{NativeRow, boolean, integer, invalid_data, signed_integer, text};
+use culprit_model::{
+    ActivityScopeBasis, Error, MeasurementScope, NativeIdentity, Result,
+    native_counters::{CounterNature, CounterUnit, MeasurementValue, NativeCounterSample, NativeCounterSet},
+    plan::digest,
+    policy_values::SignalScope,
+    resources::{Signal, SignalUnit},
+    time::{ResetMarker, canonical_time},
+};
+use culprit_protocol::CollectionStop;
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
+pub trait CompilationWaitRequest: RequestObservation {
+    fn waiting_for_compilation(&self) -> bool;
+}
+
+pub const MAX_COMPILER_GATEWAYS: usize = 512;
+pub const MAX_FOCUSED_COMPILER_GATEWAYS: usize = 63;
+pub const GATEWAY_OBJECT: &str = "sys.dm_exec_query_optimizer_memory_gateways";
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, fixed = crate::ID)]
+pub struct CompilerWaiterObservation<Request> {
+    pub observed_at: String,
+    /// Affected participant only. Its statement did not acquire another compiler's memory.
+    pub request: Request,
+}
+
+impl<Request: CompilationWaitRequest> CompilerWaiterObservation<Request> {
+    pub fn is_valid(&self) -> bool {
+        canonical_time(&self.observed_at).is_ok()
+            && self.request.is_valid()
+            && self.request.key().request.is_some()
+            && self.request.scope() == ActivityScopeBasis::RequestDatabase
+            && self.request.waiting_for_compilation()
+    }
+
+    pub fn key(&self) -> Result<String> {
+        if !self.is_valid() {
+            return Err(culprit_model::locate_error!(invalid()));
+        }
+        serde_json::to_vec(&("compiler-waiter-v1", self.request.key()))
+            .map(|bytes| digest(&bytes))
+            .map_err(|_| culprit_model::locate_error!(invalid()))
+    }
+}
+
+/// Interpretation of the exact source-issued native schema, not a heuristic over generic counter names.
+pub struct CompilerGatewayFacts<'a> {
+    pub identity: &'a NativeIdentity,
+    pub resource_pool_id: &'a str,
+    pub maximum_compilers: u64,
+    pub active_compilers: u64,
+    pub waiting_compilers: u64,
+    /// None preserves native -1: passing this gate is not required.
+    pub threshold_bytes: Option<u64>,
+    pub threshold_factor: u64,
+    pub required: bool,
+}
+
+impl<'a> CompilerGatewayFacts<'a> {
+    pub fn from_counters(counters: &'a NativeCounterSet) -> Result<Self> {
+        if !counters.is_valid()
+            || counters.scope != MeasurementScope::Server
+            || counters.identity.qualifiers.len() != 2
+            || counters.identity.qualifiers.get("native_object").map(String::as_str) != Some(GATEWAY_OBJECT)
+            || counters.identity.qualifiers.get("resource_pool_id").and_then(|value| integer(value)).is_none()
+            || counters.properties.len() != 3
+        {
+            return Err(culprit_model::locate_error!(invalid()));
+        }
+        let threshold = counters.properties.get("threshold").ok_or_else(|| culprit_model::locate_error!(invalid()))?;
+        let threshold_bytes = if threshold == "-1" {
+            None
+        } else {
+            Some(integer(threshold).ok_or_else(|| culprit_model::locate_error!(invalid()))?)
+        };
+        let required = match counters.properties.get("is_active").map(String::as_str) {
+            Some("0") => false,
+            Some("1") => true,
+            _ => return Err(culprit_model::locate_error!(invalid())),
+        };
+        let expected = 3 + usize::from(threshold_bytes.is_some());
+        if counters.counters.len() != expected {
+            return Err(culprit_model::locate_error!(invalid()));
+        }
+        let facts = Self {
+            identity: &counters.identity,
+            resource_pool_id: counters
+                .identity
+                .qualifiers
+                .get("resource_pool_id")
+                .ok_or_else(|| culprit_model::locate_error!(invalid()))?,
+            maximum_compilers: scalar(counters, "maximum-compilers", "max_count", CounterUnit::Count)?,
+            active_compilers: scalar(counters, "active-compilers", "active_count", CounterUnit::Count)?,
+            waiting_compilers: scalar(counters, "waiting-compilers", "waiter_count", CounterUnit::Count)?,
+            threshold_bytes,
+            threshold_factor: counters
+                .properties
+                .get("threshold_factor")
+                .and_then(|value| integer(value))
+                .ok_or_else(|| culprit_model::locate_error!(invalid()))?,
+            required,
+        };
+        if let Some(threshold) = threshold_bytes
+            && scalar(counters, "admission-threshold-bytes", "threshold", CounterUnit::Bytes)? != threshold
+        {
+            return Err(culprit_model::locate_error!(invalid()));
+        }
+        Ok(facts)
+    }
+}
+
+fn scalar(counters: &NativeCounterSet, key: &str, native_name: &str, unit: CounterUnit) -> Result<u64> {
+    let sample = counters
+        .counters
+        .iter()
+        .find(|sample| sample.key == key)
+        .ok_or_else(|| culprit_model::locate_error!(invalid()))?;
+    if sample.nature != CounterNature::Gauge
+        || sample.unit != unit
+        || sample.scope != MeasurementScope::Server
+        || sample.reset != ResetMarker::Unknown
+        || sample.native_object != GATEWAY_OBJECT
+        || sample.native_name != native_name
+        || sample.native_instance.is_some()
+        || sample.native_type.is_some()
+    {
+        return Err(culprit_model::locate_error!(invalid()));
+    }
+    let MeasurementValue::Integer(value) = &sample.value else { return Err(culprit_model::locate_error!(invalid())) };
+    integer(value).ok_or_else(|| culprit_model::locate_error!(invalid()))
+}
+
+fn integer(value: &str) -> Option<u64> {
+    let integer = value.parse::<u64>().ok()?;
+    (integer.to_string() == value).then_some(integer)
+}
+
+pub const GATEWAY_SQL: &str = r#"SELECT /* culprit */ TOP (@P1)
+ pool_id,name,max_count,active_count,waiter_count,threshold_factor,threshold,is_active
+ FROM sys.dm_exec_query_optimizer_memory_gateways ORDER BY pool_id,name OPTION(MAXDOP 1)"#;
+
+pub struct Gateway {
+    pool_id: u64,
+    name: String,
+    maximum: u64,
+    active: u64,
+    waiting: u64,
+    threshold_factor: u64,
+    threshold: i64,
+    enabled: bool,
+}
+
+impl Gateway {
+    fn decode(row: &NativeRow) -> Result<Self> {
+        let sample = Self {
+            pool_id: integer(row, "pool_id")?.try_into().map_err(|_| invalid_data())?,
+            name: text(row, "name")?,
+            maximum: integer(row, "max_count")?.try_into().map_err(|_| invalid_data())?,
+            active: integer(row, "active_count")?.try_into().map_err(|_| invalid_data())?,
+            waiting: integer(row, "waiter_count")?.try_into().map_err(|_| invalid_data())?,
+            threshold_factor: integer(row, "threshold_factor")?.try_into().map_err(|_| invalid_data())?,
+            threshold: signed_integer(row, "threshold")?,
+            enabled: boolean(row, "is_active")?,
+        };
+        if sample.threshold < -1 || !sample.counters().is_valid() {
+            return Err(invalid_data());
+        }
+        Ok(sample)
+    }
+
+    pub fn counters(&self) -> NativeCounterSet {
+        let mut counters = [
+            ("maximum-compilers", "max_count", self.maximum),
+            ("active-compilers", "active_count", self.active),
+            ("waiting-compilers", "waiter_count", self.waiting),
+        ]
+        .into_iter()
+        .map(|(key, name, value)| {
+            NativeCounterSample::gauge(key, value, CounterUnit::Count, MeasurementScope::Server, GATEWAY_OBJECT, name)
+        })
+        .collect::<Vec<_>>();
+        if self.threshold >= 0 {
+            counters.push(NativeCounterSample::gauge(
+                "admission-threshold-bytes",
+                self.threshold as u64,
+                CounterUnit::Bytes,
+                MeasurementScope::Server,
+                GATEWAY_OBJECT,
+                "threshold",
+            ));
+        }
+        NativeCounterSet {
+            ratios: Vec::new(),
+            ratio_gaps: Vec::new(),
+            identity: NativeIdentity {
+                id: self.name.clone(),
+                qualifiers: [
+                    ("native_object".into(), GATEWAY_OBJECT.into()),
+                    ("resource_pool_id".into(), self.pool_id.to_string()),
+                ]
+                .into(),
+            },
+            scope: MeasurementScope::Server,
+            counters,
+            // -1 bypasses admission. The factor is bytes for the small gate and a divisor for larger gates;
+            // preserving the native policy avoids pretending that every factor is a memory allocation.
+            properties: [
+                ("threshold".into(), self.threshold.to_string()),
+                ("threshold_factor".into(), self.threshold_factor.to_string()),
+                ("is_active".into(), u8::from(self.enabled).to_string()),
+            ]
+            .into(),
+        }
+    }
+
+    pub fn waiting_signal(&self) -> Result<Option<Signal>> {
+        if self.waiting == 0 {
+            return Ok(None);
+        }
+        Ok(Some(Signal {
+            measurement_scope: Some(MeasurementScope::Server),
+            healthy: Some(culprit_model::t!(
+                "provider.mssql.signal.compiler_gateway.context",
+                active = culprit_model::format::count(self.active as f64),
+                maximum = culprit_model::format::count(self.maximum as f64)
+            )),
+            ..Signal::new(
+                &format!("compiler-gateway:{}", self.counters().key()?),
+                culprit_model::message!(
+                    "provider.mssql.signal.compiler_gateway",
+                    gate = &self.name,
+                    pool = self.pool_id.to_string()
+                ),
+                self.waiting as f64,
+                SignalUnit::Count,
+                SignalScope::Now,
+            )
+        }))
+    }
+}
+
+pub fn decode_gateways<'a>(rows: impl IntoIterator<Item = &'a NativeRow>) -> Result<Vec<Gateway>> {
+    let samples = rows.into_iter().map(Gateway::decode).collect::<Result<Vec<_>>>()?;
+    let mut identities = std::collections::BTreeSet::new();
+    if samples.iter().any(|sample| !identities.insert((sample.pool_id, sample.name.as_str()))) {
+        return Err(invalid_data());
+    }
+    Ok(samples)
+}
+
+pub const fn gateways_available(major: u32, azure_database: bool) -> bool {
+    major >= 13 || azure_database
+}
+
+fn invalid() -> Error {
+    CollectionStop::InvalidPage.error()
+}

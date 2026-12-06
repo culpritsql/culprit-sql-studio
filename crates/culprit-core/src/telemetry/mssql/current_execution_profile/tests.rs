@@ -147,9 +147,13 @@ fn worker_address_without_reciprocal_generation_and_known_actor_cannot_supply_ta
 }
 #[test]
 fn role_native_owner_profile_bounds_duplicate_threads_and_row_caps_remain_authoritative() {
-    for defect in ["role", "member", "epoch", "clock", "duplicate", "cap"] {
+    for defect in ["owner", "role", "member", "epoch", "clock", "duplicate", "cap"] {
         let mut point = point();
         match defect {
+            "owner" => {
+                let CollectionTarget::Database(target) = &mut point.context.target else { panic!() };
+                target.engine = crate::engine_ids::POSTGRES;
+            }
             "role" => point.context.database_writable = None,
             "member" => {
                 let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut point.context.partition else {

@@ -222,11 +222,6 @@ pub trait NativeEngineSpec: Send + Sync {
         None
     }
 
-    /// Exact endpoint task-wait meaning, independent of a plan operator or a causal diagnosis.
-    fn execution_task_wait(&self, _native_type: &str) -> Option<crate::telemetry::ExecutionTaskWaitKind> {
-        None
-    }
-
     /// Exact native commit-stage meaning, separate from historical wait-counter classification.
     fn commit_wait_stage(&self, native_type: &str) -> Option<crate::CommitPipelineStage> {
         match self.native_wait_mechanism(native_type) {

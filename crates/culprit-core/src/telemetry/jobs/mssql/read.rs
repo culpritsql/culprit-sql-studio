@@ -22,7 +22,7 @@ impl MssqlAgentJobsSnapshot {
         else {
             return Err(crate::locate_error!(invalid()));
         };
-        if !metadata.matches_source(source, snapshot) {
+        if !agent_metadata_matches_source(metadata, source, snapshot) {
             return Err(crate::locate_error!(invalid()));
         }
         let value = Self {
@@ -94,14 +94,14 @@ impl MssqlAgentJobsSnapshot {
         if self.observations.len() > MAX_MSSQL_AGENT_JOB_OBSERVATIONS
             || !self.context.is_valid()
             || self.context.database_writable.is_some()
-            || !self.metadata.matches_source(&source, &snapshot)
+            || !agent_metadata_matches_source(&self.metadata, &source, &snapshot)
         {
             return false;
         }
         let mut keys = BTreeSet::new();
         let mut counts = BTreeMap::<&str, u32>::new();
         for row in &self.observations {
-            if !self.metadata.accepts(&snapshot, row) || !keys.insert((&row.source, &row.key)) {
+            if !agent_accepts_row(&self.metadata, &snapshot, row) || !keys.insert((&row.source, &row.key)) {
                 return false;
             }
             *counts.entry(&row.source).or_default() += 1;

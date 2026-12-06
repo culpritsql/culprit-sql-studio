@@ -517,7 +517,7 @@ fn paired_task_context() -> (OriginalFrame, CollectionDescription, PageWaitObser
     };
     *original_activity = Some(original.references[0].capture_ref());
     *database_writable = Some(true);
-    assert!(page.fits_source_scope(&source));
+    assert!(crate::telemetry::page_wait_fits_source(&page, &source));
     (original, source, page)
 }
 

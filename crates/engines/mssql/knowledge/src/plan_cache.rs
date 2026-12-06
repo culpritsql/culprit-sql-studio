@@ -1,5 +1,10 @@
 //! Decide when single-use plans account for a material share of the SQL Server cache.
 
+pub mod definitions;
+pub mod grants;
+pub mod memory;
+pub mod runtime;
+
 use culprit_check_kit::{
     Applicability, CheckDecl, Decision, Diagnosis, Evidence, ImpactEvidence, MetricEvidence, MetricValue, Scan,
     ScoreBasis, Verdict, Wording, Words, severity_score,

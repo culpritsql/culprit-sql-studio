@@ -18,6 +18,21 @@ use crate::{
 
 pub fn write_typescript(directory: &Path) -> Result<(), ExportError> {
     let config = Config::from_env().with_out_dir(directory);
+    crate::wait_resources::ObservedWaitResource::export(&config)?;
+    crate::wait_resources::WaitResourceKind::export(&config)?;
+    crate::resources::FileIoCounters::export(&config)?;
+    crate::resources::FileSize::export(&config)?;
+    crate::resources::FileSizeLimit::export(&config)?;
+    crate::workload::StatementOrigin::export(&config)?;
+    crate::native_counters::MeasurementValue::export(&config)?;
+    crate::native_counters::CounterNature::export(&config)?;
+    crate::native_counters::NativeCounterSample::export(&config)?;
+    crate::native_counters::NativeCounterSet::export(&config)?;
+    crate::native_counters::CounterRatioGap::export(&config)?;
+    crate::native_counters::CounterRatioIssue::export(&config)?;
+    crate::native_counters::CounterRatioKind::export(&config)?;
+    crate::native_counters::CounterRatioSupport::export(&config)?;
+    crate::native_counters::NativeCounterRatio::export(&config)?;
     crate::CollectorNote::export(&config)?;
     crate::SourceOutcome::export(&config)?;
     crate::SourceState::export(&config)?;

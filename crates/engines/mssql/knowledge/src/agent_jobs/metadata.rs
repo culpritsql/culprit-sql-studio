@@ -132,6 +132,29 @@ impl MssqlAgentJobsMetadata {
             }
     }
 
+    pub fn matches_partition(
+        &self,
+        target: &culprit_protocol::CollectionTarget,
+        partition: &culprit_protocol::SourcePartition,
+    ) -> bool {
+        use culprit_model::SharedResourceKind;
+        use culprit_protocol::{CollectionTarget, SourcePartition};
+        if target.engine() != crate::ID || !partition.is_valid_for(target) {
+            return false;
+        }
+        match (target, partition, self.engine_edition) {
+            (CollectionTarget::Database(_), SourcePartition::Target, 5) => {
+                self.availability == MssqlAgentAvailability::NotApplicable
+            }
+            (
+                CollectionTarget::Shared(target),
+                SourcePartition::InstanceLocal { member: Some(member), epoch: Some(_) },
+                _,
+            ) => target.kind == SharedResourceKind::Instance && target == member,
+            _ => false,
+        }
+    }
+
     pub fn matches_sources(&self, records: u32, sources: &[StateSourceCoverage]) -> bool {
         self.is_valid()
             && records <= MAX_ROWS

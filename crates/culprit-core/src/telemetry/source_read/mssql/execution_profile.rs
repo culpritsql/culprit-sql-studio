@@ -101,7 +101,7 @@ impl CurrentExecutionProfileAnswer {
             || !source.partition_is_consistent()
             || !source.observation.covers_request()
             || focus.key()? != *focus_key
-            || !point.fits_source(source)
+            || !execution_profile_fits_source(point, source)
             || point.focus.as_ref() != request.as_ref()
             || snapshot.records != 1
             || !capture.is_valid()

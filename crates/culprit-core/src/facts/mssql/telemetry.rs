@@ -141,7 +141,9 @@ impl MssqlCaptureFact for MssqlFact {
     fn is_valid_sample_scope(&self, source: &CollectionDescription, header: &SampleHistoryHeader) -> bool {
         self.is_valid_sample_header(header)
             && match self {
-                Self::MssqlReadableResources(history) => history.matches_source(source),
+                Self::MssqlReadableResources(history) => {
+                    history.matches_source(&source.target, &source.partition, &source.continuity, &source.source)
+                }
                 Self::MssqlManagedInstanceResourcesScope(history) => managed_instance_history_matches(history, source),
                 _ => false,
             }
@@ -172,7 +174,7 @@ impl MssqlCaptureFact for MssqlFact {
     ) -> bool {
         self.is_valid_sample_scope(source, header)
             && match self {
-                Self::MssqlReadableResources(history) => history.accepts(row),
+                Self::MssqlReadableResources(history) => readable_resource_accepts(history, row),
                 _ => false,
             }
     }
@@ -305,9 +307,9 @@ impl MssqlCaptureFact for MssqlFact {
             Self::SuspectPagesScope { native_database, .. } => {
                 suspect_pages_header_is_valid(snapshot) && validate_database_performance_identity(native_database)
             }
-            Self::MssqlAgentJobsScope { metadata } => metadata.matches_snapshot(snapshot),
-            Self::MssqlPoolCurrentScope { authority } => authority.matches_snapshot(snapshot),
-            Self::MssqlPoolSettingsScope { membership } => membership.matches_snapshot(snapshot),
+            Self::MssqlAgentJobsScope { metadata } => agent_metadata_matches_snapshot(metadata, snapshot),
+            Self::MssqlPoolCurrentScope { authority } => pool_authority_matches_snapshot(authority, snapshot),
+            Self::MssqlPoolSettingsScope { membership } => pool_settings_match_snapshot(membership, snapshot),
             Self::MssqlReplicationScope { scope, .. } => {
                 snapshot.is_valid()
                     && snapshot.dataset == SnapshotDataset::Replication
@@ -442,7 +444,7 @@ impl MssqlCaptureFact for MssqlFact {
             Self::SuspectPagesScope { .. } => suspect_page_context(source).is_ok(),
             Self::DatabasePerformanceCountersScope { .. } => database_performance_context(source).is_ok(),
             Self::BackupHistoryScope { .. } => backup_history_context(source).is_ok(),
-            Self::MssqlAgentJobsScope { metadata } => metadata.matches_source(source, snapshot),
+            Self::MssqlAgentJobsScope { metadata } => agent_metadata_matches_source(metadata, source, snapshot),
             Self::PageWaitTargetsScope { database_writable, original_activity } => {
                 source.observation.covers_request()
                     && (source.target.database().is_some()
@@ -659,7 +661,7 @@ impl MssqlCaptureFact for MssqlFact {
                 matches!(
                     (dataset, requested_source, requested_focus, requested_target, requested_partition),
                     (SnapshotDataset::Jobs, None, None, None, None)
-                ) && metadata.matches_source(source, snapshot)
+                ) && agent_metadata_matches_source(metadata, source, snapshot)
                     && snapshot.records <= request.budget.max_snapshot_rows
             }
             Self::PageWaitTargetsScope { original_activity, .. } => {
@@ -817,12 +819,12 @@ impl MssqlCaptureFact for MssqlFact {
             )),
             Self::MssqlPoolCurrentScope { authority } => {
                 if authority.native.is_some() {
-                    Ok(Some(authority.accepts_operational(snapshot, row)))
+                    Ok(Some(pool_accepts_operational(authority, snapshot, row)))
                 } else {
                     Ok(Some(false))
                 }
             }
-            Self::MssqlAgentJobsScope { metadata } => Ok(Some(metadata.accepts(snapshot, row))),
+            Self::MssqlAgentJobsScope { metadata } => Ok(Some(agent_accepts_row(metadata, snapshot, row))),
             Self::PageTaskHoldersScope { focus, .. } => match &row.body {
                 ObservationBody::Engine(EngineFact::Mssql(Self::PageTaskHolders(point))) => {
                     Ok(Some(focus.accepts_observation(&source.snapshot_read_context()?, point)))
@@ -868,7 +870,7 @@ impl MssqlCaptureFact for MssqlFact {
             Self::SuspectPagesScope { .. } => Ok(Some(false)),
             Self::FocusedPageWaitScope { result } => match &row.body {
                 ObservationBody::Engine(EngineFact::Mssql(Self::PageWait(page))) => Ok(Some(
-                    page.fits_source_scope(source)
+                    crate::telemetry::page_wait_fits_source(page, source)
                         && result.focus.matches_capture_scope(source)
                         && result.accepts_observation(page),
                 )),
@@ -910,7 +912,7 @@ impl MssqlCaptureFact for MssqlFact {
     ) -> bool {
         match (dataset, self) {
             (SnapshotDataset::Mssql(MssqlDataset::CurrentRequestMemory), Self::ExecutionGrant(grant)) => {
-                RequestMemorySnapshot::acquisition_context(source).is_ok_and(|context| context == *execution)
+                crate::telemetry::request_memory_acquisition_context(source).is_ok_and(|context| context == *execution)
                     && grant.fits_context(execution)
                     && grant.fits_source(source)
                     && ObservationBounds::new(&execution.observed_from, &execution.observed_until)
@@ -947,8 +949,8 @@ impl MssqlCaptureFact for MssqlFact {
             | Self::MssqlCacheEntryMemory(_)
             | Self::CurrentRequestWork(_) => false,
             Self::ReadableSecondaryRecovery(point) => point.fits_source(source),
-            Self::MssqlWorkerStarvation(point) => point.fits_source(source),
-            Self::MssqlCurrentExecutionProfile(point) => point.fits_source(source),
+            Self::MssqlWorkerStarvation(point) => worker_point_fits_source(point, source),
+            Self::MssqlCurrentExecutionProfile(point) => execution_profile_fits_source(point, source),
             Self::MssqlTableMemory(point) => table_memory_point_fits_source(point, source),
             Self::MssqlColumnstoreRowgroup(point) => columnstore_point_fits_source(point, source),
             Self::MssqlFullTextPopulation(point) => full_text_point_fits_source(point, source),
@@ -963,8 +965,8 @@ impl MssqlCaptureFact for MssqlFact {
             Self::DatabaseProperties(point) => database_properties_point_fits_source(point, source),
             Self::MssqlDatabaseFile(point) => database_file_fits_source(point, source),
             Self::MssqlInstanceResources(point) => instance_resource_point_fits_source(point, source),
-            Self::PageWait(page) => page.fits_source_scope(source),
-            Self::ExecutionGrant(point) => point.fits_source(source),
+            Self::PageWait(page) => crate::telemetry::page_wait_fits_source(page, source),
+            Self::ExecutionGrant(point) => crate::telemetry::request_grant_fits_source(point, source),
             _ => true,
         }
     }

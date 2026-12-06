@@ -1,0 +1,139 @@
+//! A compact prior read retains exact compilation counters, never SQL, plans or memory allocations.
+use super::{MssqlQueryCompilation, valid_counter};
+use culprit_model::{
+    Comparison, DatabaseIdentity, NativeQueryIdentity, ResetMarker, Result, ScanReference, SourceState,
+    ids::valid_evidence_key as valid_key,
+    plan::{JsonSizeError, json_size},
+    time::{canonical_time, valid_reset},
+};
+use culprit_protocol::{CollectionStop, NativeReadContext, SourcePartition, database_resource_id};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
+use ts_rs::TS;
+
+pub const MAX_QUERY_COMPILATION_OBSERVATIONS: usize = 10_000;
+pub const MAX_COMPILATION_BASELINE_BYTES: usize = 8 * 1024 * 1024;
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, fixed = crate::ID)]
+pub struct CompilationBaseline {
+    pub reference: Option<ScanReference>,
+    pub source: String,
+    pub context: Option<NativeReadContext>,
+    pub source_state: Option<SourceState>,
+    pub points: Vec<CompilationCounterPoint>,
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, fixed = crate::ID)]
+pub struct CompilationCounterPoint {
+    pub observation_key: String,
+    pub identity: NativeQueryIdentity,
+    pub compilations: String,
+    /// Native lifetime mean elapsed microseconds; never CPU, execution time or compilation memory.
+    pub average_duration_us: f64,
+    pub last_compile_at: String,
+    pub reset: ResetMarker,
+}
+
+impl CompilationCounterPoint {
+    pub fn from_compilation(key: &str, native: &MssqlQueryCompilation) -> Self {
+        Self {
+            observation_key: key.to_owned(),
+            identity: native.identity.clone(),
+            compilations: native.compilations.clone(),
+            average_duration_us: native.average_duration_us,
+            last_compile_at: native.last_compile_at.clone(),
+            reset: native.reset.clone(),
+        }
+    }
+
+    pub fn is_valid(&self) -> bool {
+        MssqlQueryCompilation::identity_key(&self.identity).is_ok_and(|key| key == self.observation_key)
+            && valid_counter(&self.compilations)
+            && self.average_duration_us.is_finite()
+            && self.average_duration_us >= 0.0
+            && canonical_time(&self.last_compile_at).is_ok()
+            && valid_reset(&self.reset)
+    }
+}
+
+impl CompilationBaseline {
+    pub fn from_points(
+        source: &str,
+        context: Option<NativeReadContext>,
+        source_state: Option<SourceState>,
+        points: impl IntoIterator<Item = Result<CompilationCounterPoint>>,
+        reference: Option<ScanReference>,
+    ) -> Result<Self> {
+        let mut baseline = Self { reference, source: source.into(), context, source_state, points: Vec::new() };
+        let mut retained = bounded_size(&baseline, MAX_COMPILATION_BASELINE_BYTES)?;
+        for point in points {
+            if baseline.points.len() == MAX_QUERY_COMPILATION_OBSERVATIONS {
+                return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
+            }
+            let point = point?;
+            let comma = usize::from(!baseline.points.is_empty());
+            let remaining = MAX_COMPILATION_BASELINE_BYTES.saturating_sub(retained).saturating_sub(comma);
+            let bytes = bounded_size(&point, remaining)?;
+            retained = retained
+                .checked_add(comma)
+                .and_then(|bytes_so_far| bytes_so_far.checked_add(bytes))
+                .filter(|bytes| *bytes <= MAX_COMPILATION_BASELINE_BYTES)
+                .ok_or_else(|| CollectionStop::ByteLimit.error())?;
+            baseline.points.push(point);
+        }
+        if !baseline.is_valid() {
+            return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
+        }
+        Ok(baseline)
+    }
+
+    pub fn is_valid(&self) -> bool {
+        let mut keys = BTreeSet::new();
+        valid_key(&self.source)
+            && self.context.as_ref().is_none_or(compilation_context_is_valid)
+            && self.reference.as_ref().is_none_or(|reference| canonical_time(&reference.taken_at).is_ok())
+            && self
+                .reference
+                .as_ref()
+                .and_then(|reference| reference.database.as_ref())
+                .zip(self.context.as_ref())
+                .is_none_or(|(database, context)| native_context_fits_database(context, database))
+            && self.points.len() <= MAX_QUERY_COMPILATION_OBSERVATIONS
+            && self.points.iter().all(|point| point.is_valid() && keys.insert(&point.observation_key))
+            && match self.source_state {
+                Some(SourceState::Empty | SourceState::Unavailable | SourceState::NotApplicable) => {
+                    self.points.is_empty()
+                }
+                _ => true,
+            }
+            && json_size(self, MAX_COMPILATION_BASELINE_BYTES).is_ok()
+    }
+}
+
+fn bounded_size(value: &impl Serialize, limit: usize) -> Result<usize> {
+    json_size(value, limit).map_err(|error| match error {
+        JsonSizeError::LimitExceeded => CollectionStop::ByteLimit.error(),
+        JsonSizeError::Serialization => culprit_model::locate_error!(CollectionStop::InvalidPage.error()),
+    })
+}
+
+pub fn compilation_context_is_valid(context: &NativeReadContext) -> bool {
+    context.is_valid()
+        && context.target.database().is_some_and(|database| database.engine == crate::ID)
+        && context.partition == SourcePartition::Target
+}
+
+pub fn native_context_fits_database(context: &NativeReadContext, database: &DatabaseIdentity) -> bool {
+    context.target.database().is_some_and(|observed| {
+        if observed.incarnation.is_some() && database.incarnation.is_some() {
+            database_resource_id(observed)
+                .ok()
+                .zip(database_resource_id(database).ok())
+                .is_some_and(|(left, right)| left == right)
+        } else {
+            observed.comparison(database) == Comparison::Compatible
+        }
+    })
+}

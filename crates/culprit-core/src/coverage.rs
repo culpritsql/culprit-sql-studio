@@ -60,6 +60,10 @@ pub mod source_id {
     pub const MISSING_INDEXES: &str = "missing_indexes";
     pub const FORWARDED_FETCHES: &str = "forwarded_fetches";
     pub const TUNING: &str = "tuning";
+    pub const MSSQL_AGENT_JOBS: &str = culprit_mssql::read_sources::agent_jobs::JOBS.id;
+    pub const MSSQL_AGENT_STEPS: &str = culprit_mssql::read_sources::agent_jobs::STEPS.id;
+    pub const MSSQL_AGENT_HISTORY: &str = culprit_mssql::read_sources::agent_jobs::HISTORY.id;
+    pub const MSSQL_AGENT_CONTEXT: &str = culprit_mssql::read_sources::agent_jobs::CONTEXT.id;
     pub const INSTANCE_RESOURCES: &str = culprit_mssql::read_sources::resources::INSTANCE_RESOURCES.id;
     pub const TABLE_MEMORY: &str = culprit_mssql::read_sources::resources::TABLE_MEMORY.id;
     pub const FULL_TEXT_POPULATIONS: &str = culprit_mssql::read_sources::resources::FULL_TEXT_POPULATIONS.id;
@@ -88,17 +92,18 @@ pub mod source_id {
     pub const BACKUP_HISTORY: &str = culprit_mssql::read_sources::resources::BACKUP_HISTORY.id;
     pub const CONFIGURED_LOG_RATES: &str = culprit_mssql::read_sources::resources::CONFIGURED_LOG_RATES.id;
     pub const HYPERSCALE_LOG_COMPONENTS: &str = culprit_mssql::read_sources::resources::HYPERSCALE_LOG_COMPONENTS.id;
-    pub const MEMORY_CLERKS: &str = "memory clerks";
+    pub const MEMORY_CLERKS: &str = culprit_mssql::read_sources::resources::MEMORY_CLERKS.id;
     pub const TEMPDB_METADATA_MEMORY: &str = "tempdb metadata memory";
     pub const MEMORY_FAILURES: &str = culprit_mssql::read_sources::resources::MEMORY_FAILURES.id;
     pub const NATIVE_FAILURES: &str = "native failures";
-    pub const SCHEDULERS: &str = "schedulers";
+    pub const SCHEDULERS: &str = culprit_mssql::read_sources::resources::SCHEDULERS.id;
     pub const SHARED_MEMORY_ALLOCATIONS: &str = "shared memory allocations";
     pub const SHARED_RESOURCE_DETAILS: &str = culprit_model::Source::SHARED_RESOURCE_DETAILS.name;
     pub const CURRENT_REQUEST_MEMORY: &str = culprit_model::Source::CURRENT_REQUEST_MEMORY.name;
     pub const CURRENT_REQUEST_WORK: &str = "mysql-current-request-work";
     pub const MSSQL_CURRENT_REQUEST_WORK: &str = "mssql-current-request-work";
-    pub const CURRENT_EXECUTION_PROFILE: &str = "current-execution-profile";
+    pub const CURRENT_EXECUTION_PROFILE: &str =
+        culprit_mssql::request_work::execution_profile::CURRENT_EXECUTION_PROFILE_SOURCE;
     pub const CACHE_ENTRY_MEMORY: &str = "cache entry memory";
     pub const SESSION_MEMORY: &str = culprit_mysql_knowledge::reads::sources::SESSION_MEMORY.name;
     pub const PAGE_WAIT_TARGETS: &str = "page wait targets";
@@ -123,7 +128,7 @@ pub mod source_id {
     pub const FORCED_PLANS: &str = "forced plans";
     pub const QUERY_HINTS: &str = "query hints";
     pub const GRANTS: &str = "memory grants per query";
-    pub const FILE_LATENCY: &str = "file latency";
+    pub const FILE_LATENCY: &str = culprit_mssql::read_sources::resources::FILE_LATENCY.id;
     pub const SESSIONS: &str = "sessions";
     pub const CONNECTIONS: &str = "connections";
     pub const LOGINS: &str = "logins";
@@ -134,7 +139,7 @@ pub mod source_id {
 
     pub const LOG_CAPACITY: &str = "log_capacity";
     pub const FILE_CAPACITY: &str = "file_capacity";
-    pub const TEMP_CAPACITY: &str = "temp_capacity";
+    pub const TEMP_CAPACITY: &str = culprit_mssql::read_sources::resources::TEMP_CAPACITY.id;
     pub const SUSPECT_PAGES: &str = "suspect_pages";
     pub const SEQUENCE_CAPACITY: &str = "sequence_capacity";
     pub const MULTIXACTS: &str = "multixacts";
@@ -176,10 +181,10 @@ pub mod source_id {
             ("CONFIGURED_LOG_RATES", crate::telemetry::CONFIGURED_LOG_RATES_SOURCE),
             ("MSSQL_CPU_NODES", crate::telemetry::MSSQL_CPU_NODES_SOURCE),
             ("MSSQL_MEMORY_NODES", crate::telemetry::MSSQL_MEMORY_NODES_SOURCE),
-            ("MSSQL_AGENT_JOBS", crate::telemetry::MSSQL_AGENT_JOBS_SOURCE),
-            ("MSSQL_AGENT_STEPS", crate::telemetry::MSSQL_AGENT_STEPS_SOURCE),
-            ("MSSQL_AGENT_HISTORY", crate::telemetry::MSSQL_AGENT_HISTORY_SOURCE),
-            ("MSSQL_AGENT_CONTEXT", crate::telemetry::MSSQL_AGENT_CONTEXT_SOURCE),
+            ("MSSQL_AGENT_JOBS", MSSQL_AGENT_JOBS),
+            ("MSSQL_AGENT_STEPS", MSSQL_AGENT_STEPS),
+            ("MSSQL_AGENT_HISTORY", MSSQL_AGENT_HISTORY),
+            ("MSSQL_AGENT_CONTEXT", MSSQL_AGENT_CONTEXT),
             ("MYSQL_SCHEDULED_EVENTS", crate::telemetry::MYSQL_SCHEDULED_EVENTS_SOURCE),
             ("TIMESCALE_JOBS", crate::telemetry::TIMESCALE_JOBS_SOURCE),
             ("TIMESCALE_JOB_RUNS", crate::telemetry::TIMESCALE_JOB_RUNS_SOURCE),
@@ -245,10 +250,10 @@ pub mod source_id {
         crate::telemetry::TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE,
         crate::telemetry::MYSQL_SCHEDULED_EVENTS_SOURCE,
         crate::telemetry::MYSQL_GROUP_REPLICATION_SOURCE,
-        crate::telemetry::MSSQL_AGENT_JOBS_SOURCE,
-        crate::telemetry::MSSQL_AGENT_STEPS_SOURCE,
-        crate::telemetry::MSSQL_AGENT_HISTORY_SOURCE,
-        crate::telemetry::MSSQL_AGENT_CONTEXT_SOURCE,
+        MSSQL_AGENT_JOBS,
+        MSSQL_AGENT_STEPS,
+        MSSQL_AGENT_HISTORY,
+        MSSQL_AGENT_CONTEXT,
         BACKUP_HISTORY,
         TABLE_MEMORY,
         COLUMNSTORE_ROWGROUPS,

@@ -30,6 +30,7 @@ pub mod index_state;
 pub mod limits;
 pub mod live_values;
 pub mod measurement;
+pub mod native_counters;
 pub mod period;
 pub mod plan;
 pub mod plan_leaves;
@@ -62,6 +63,7 @@ pub mod storage_summary;
 pub mod time;
 #[cfg(not(culprit_browser_catalog))]
 pub mod ts_exports;
+pub mod wait_resources;
 #[cfg(not(culprit_browser_catalog))]
 pub mod waits;
 pub mod wire_leaves;

@@ -189,7 +189,7 @@ fn logical_recipe_names_do_not_replace_the_declared_native_page_and_holder_sourc
         }),
     );
     assert!(page_source.partition_is_consistent());
-    assert!(page.fits_source_scope(&page_source));
+    assert!(crate::telemetry::page_wait_fits_source(&page, &page_source));
     let native = crate::Observation::sample(
         page.source.clone(),
         page.key().unwrap(),

@@ -25,11 +25,11 @@ mod rows;
 pub use metadata::*;
 pub use rows::*;
 
-pub const JOBS: &str = "mssql-agent-jobs";
-pub const STEPS: &str = "mssql-agent-job-steps";
-pub const HISTORY: &str = "mssql-agent-job-history";
+pub const JOBS: &str = crate::read_sources::agent_jobs::JOBS.id;
+pub const STEPS: &str = crate::read_sources::agent_jobs::STEPS.id;
+pub const HISTORY: &str = crate::read_sources::agent_jobs::HISTORY.id;
 /// Includes the Agent session and service observations. Job activity is carried on the job row.
-pub const CONTEXT: &str = "mssql-agent-context";
+pub const CONTEXT: &str = crate::read_sources::agent_jobs::CONTEXT.id;
 pub const SOURCES: [&str; 4] = [JOBS, STEPS, HISTORY, CONTEXT];
 pub static JOBS_SECTION: culprit_check_kit::sections::JobsDecl = culprit_check_kit::sections::JobsDecl::new(
     ID,
@@ -147,31 +147,26 @@ pub enum AgentRow {
     Context(MssqlAgentContext),
 }
 
+/// A native row retains the source and acquisition clock that give it meaning.
+pub trait AgentPoint {
+    fn source(&self) -> &'static str;
+    fn observed_at(&self) -> &UtcInstant;
+    fn supported_by(&self, metadata: &MssqlAgentJobsMetadata) -> bool;
+}
+
 impl AgentRow {
-    fn accepts(&self, source: &str, observed_at: &UtcInstant, metadata: &MssqlAgentJobsMetadata) -> bool {
-        use MssqlAgentObject::*;
+    fn point(&self) -> &dyn AgentPoint {
         match self {
-            Self::Job(row) => {
-                source == JOBS
-                    && &row.observed_at == observed_at
-                    && row.is_valid()
-                    && metadata.available(Jobs)
-                    && (row.activity.is_none() || metadata.available(Activity) && metadata.available(Sessions))
-            }
-            Self::Step(row) => {
-                source == STEPS && &row.observed_at == observed_at && row.is_valid() && metadata.available(Steps)
-            }
-            Self::History(row) => {
-                source == HISTORY && &row.observed_at == observed_at && row.is_valid() && metadata.available(History)
-            }
-            Self::Context(row) => {
-                source == CONTEXT
-                    && &row.observed_at == observed_at
-                    && row.is_valid()
-                    && (row.session.is_none() || metadata.available(Sessions))
-                    && (row.services.is_empty() || metadata.available(Services))
-            }
+            Self::Job(row) => row,
+            Self::Step(row) => row,
+            Self::History(row) => row,
+            Self::Context(row) => row,
         }
+    }
+
+    fn accepts(&self, source: &str, observed_at: &UtcInstant, metadata: &MssqlAgentJobsMetadata) -> bool {
+        let point = self.point();
+        point.source() == source && point.observed_at() == observed_at && point.supported_by(metadata)
     }
 }
 

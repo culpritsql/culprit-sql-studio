@@ -176,7 +176,7 @@ fn validate_source_binding(
         .observation
         .snapshot()
         .is_some_and(|snapshot| snapshot.accepts(TelemetryStream::OperationalSamples, &page.source))
-        || !page.fits_source_scope(source)
+        || !crate::telemetry::page_wait_fits_source(page, source)
         || ObservationBounds::new(&original.original_observed_at, &page.observed_from).is_none()
         || matches!(
             &source.observation,

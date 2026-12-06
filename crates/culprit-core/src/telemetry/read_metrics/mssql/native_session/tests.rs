@@ -377,3 +377,23 @@ fn curated_native_summary_replays_only_its_closed_numeric_shape_and_cannot_resto
         );
     }
 }
+
+#[test]
+fn session_role_is_checked_only_after_the_original_member_and_partition_match() {
+    let recording = work();
+    let interval = recording.as_mssql().unwrap().interval.as_deref().unwrap();
+    let source = source(&recording);
+    let read = SessionReadSource { target: &source.target, partition: &source.partition };
+    assert_eq!(interval.binding(Some(read), || interval.context.database_writable), NativeReadOwnerBinding::Matched,);
+    let read = SessionReadSource { target: &source.target, partition: &source.partition };
+    let contrary_role = interval.context.database_writable.map(|role| !role);
+    assert_eq!(interval.binding(Some(read), || contrary_role), NativeReadOwnerBinding::Contradictory);
+    let mut foreign_target = source.target.clone();
+    let CollectionTarget::Database(database) = &mut foreign_target else { unreachable!() };
+    database.engine = crate::engine_ids::POSTGRES;
+    let read = SessionReadSource { target: &foreign_target, partition: &source.partition };
+    assert_eq!(
+        interval.binding(Some(read), || panic!("a foreign source cannot establish the native request role")),
+        NativeReadOwnerBinding::Contradictory,
+    );
+}
