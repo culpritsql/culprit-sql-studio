@@ -3271,6 +3271,19 @@ class SemanticBoundaryTests(unittest.TestCase):
                     with self.assertRaisesRegex(RuntimeError, "catalog projection belongs to Knowledge"):
                         BOUNDARIES.verify_mysql_native_ownership(root, BOUNDARIES.RustSources(root))
 
+    def test_mysql_history_binding_cannot_restore_native_fields(self):
+        for file, field in (("mysql_admission.rs", "counter_member"),
+                            ("mysql_digest.rs", "mysql.rows-examined")):
+            with self.subTest(field=field), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                binding = root / "crates/culprit-core/src/telemetry/counter_history/mysql" / file
+                binding.parent.mkdir(parents=True)
+                binding.write_text("fn bind() { record.read_actual_measurement(owner::METRIC); }")
+                BOUNDARIES.verify_mysql_native_ownership(root, BOUNDARIES.RustSources(root))
+                binding.write_text(f'fn bind() {{ record.read_actual_measurement("{field}"); }}')
+                with self.assertRaisesRegex(RuntimeError, "history interpretation belongs to Knowledge"):
+                    BOUNDARIES.verify_mysql_native_ownership(root, BOUNDARIES.RustSources(root))
+
     def test_mysql_receiver_verdict_cannot_return_to_host_replication_dispatch(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

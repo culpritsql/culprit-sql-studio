@@ -1049,7 +1049,7 @@ ENGINE_REFERENCE_CEILINGS = {
     "culprit-cli": 0,
     "culprit-mcp": 0,
 }
-CORE_HELPER_CALL_CEILING = 32
+CORE_HELPER_CALL_CEILING = 21
 SPEC_VARIANT_CEILING = 0
 PORTABLE_FIELD_CEILING = 0
 CLI_DIRECT_STORE_CEILING = 0
@@ -2904,6 +2904,21 @@ def verify_mysql_native_ownership(root, rust):
         if match := re.search(r"\b(?:global_variables|setting_names|numeric_triplet)\s*\(", mask_tokens(code, literals=True)):
             raise RuntimeError(location(mysql_settings.relative_to(root), code, match.start(),
                                         "MySQL settings projection belongs to Knowledge"))
+    history_bindings = {
+        "telemetry/counter_history/mysql/mysql_admission.rs": re.compile(
+            r'"(?:counter_member|Connection_errors_max_connections|Uptime_since_flush_status)"'
+        ),
+        "telemetry/counter_history/mysql/mysql_digest.rs": re.compile(
+            r'"(?:first_seen_us|mysql\.rows-examined)"'
+        ),
+    }
+    for relative, pattern in history_bindings.items():
+        path = core / relative
+        if path.is_file():
+            code = rust.read(path).code
+            if match := pattern.search(code):
+                raise RuntimeError(location(path.relative_to(root), code, match.start(),
+                                            "MySQL native history interpretation belongs to Knowledge"))
     provider = root / "crates/engines/mysql/provider/src"
     if (provider / "lib.rs").is_file():
         for path, code in rust.under(provider):

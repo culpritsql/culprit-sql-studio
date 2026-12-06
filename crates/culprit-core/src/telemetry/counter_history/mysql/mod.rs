@@ -6,11 +6,9 @@ mod mysql_admission;
 mod mysql_digest;
 
 pub use mysql_admission::{MysqlConnectionRefusalInterval, MysqlStatusReading};
-pub(super) use mysql_digest::matches_after as matches_digest_after;
 pub use mysql_digest::{MYSQL_DIGEST_SOURCE, MysqlDigestFrame, MysqlDigestReading, MysqlDigestRegression};
 
 use culprit_mysql_knowledge::admission_history::MysqlAdmissionFrame;
-pub(super) use mysql_admission::matches_after as matches_admission_after;
 
 #[derive(Clone, Debug)]
 pub struct MysqlOperationalFrame {
