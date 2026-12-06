@@ -12,7 +12,7 @@ use ts_rs::TS;
 use super::{CacheEntryStatement, MAX_CACHE_ENTRY_STATEMENTS, MssqlCacheEntryMemory};
 
 mod comparison;
-pub mod set_options;
+mod set_options;
 pub use comparison::{CacheEntryMemoryInput, compare};
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, culprit_model::EngineOwners)]
@@ -132,18 +132,25 @@ pub fn explain(
 
 pub(self) type Entry<'a> = (&'a str, &'a MssqlCacheEntryMemory);
 
+pub fn validate_header(context: &NativeReadContext, row_count: usize) -> Result<()> {
+    if !context.is_valid()
+        || !matches!(context.target, CollectionTarget::Database(_))
+        || context.target.engine() != crate::ID
+        || !matches!(context.partition, SourcePartition::InstanceLocal { .. })
+        || row_count > MAX_CACHE_ENTRY_STATEMENTS
+    {
+        return Err(locate_error!(invalid()));
+    }
+    Ok(())
+}
+
 pub(self) fn validate<'a>(
     context: &NativeReadContext,
     rows: &[CacheEntryMemoryRow<'a>],
     source: Option<&SourceOutcome>,
 ) -> Result<Vec<Entry<'a>>> {
-    if !context.is_valid()
-        || !matches!(context.target, CollectionTarget::Database(_))
-        || context.target.engine() != crate::ID
-        || !matches!(context.partition, SourcePartition::InstanceLocal { .. })
-        || rows.len() > MAX_CACHE_ENTRY_STATEMENTS
-        || !consistent_source(source, rows.iter().map(|row| row.source))
-    {
+    validate_header(context, rows.len())?;
+    if !consistent_source(source, rows.iter().map(|row| row.source)) {
         return Err(locate_error!(invalid()));
     }
     let bounds = ObservationBounds::new(&context.observed_from, &context.observed_until)
