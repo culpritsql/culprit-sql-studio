@@ -661,7 +661,7 @@ async fn competing_prepared_slot_and_xmin_session_retainers_select_the_actual_ol
         }
         point.retainer_rows = point.retention.holders.len() as u32;
         op_row.key = point.key().unwrap();
-        assert!(culprit_core::telemetry::transaction_metadata_fits_source(&point, &res_src));
+        assert!(culprit_core::telemetry::transaction_metadata_fits_source(point, &res_src));
 
         let result = retained(res_src, res_rows, seq + 1).await;
         let cur = result.verified_original().unwrap();
