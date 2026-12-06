@@ -6,6 +6,7 @@ mod postgres_error_interval;
 mod retention_tests;
 pub(in crate::telemetry) mod transaction_metadata;
 
+// bridge(core-cut): removed by the Core re-export sweep
 pub use culprit_postgres_knowledge::paged_capture::{
     POSTGRES_CLEANUP_SOURCE, POSTGRES_INDEXES_SOURCE, POSTGRES_INSTANCE_STATE_SOURCE,
     POSTGRES_OPERATIONAL_STATE_SOURCE, POSTGRES_REPLICATION_SOURCE, POSTGRES_SEQUENCES_SOURCE,
