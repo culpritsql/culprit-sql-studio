@@ -19,13 +19,13 @@ impl Outbox {
     pub async fn restore_file_feed(
         &mut self,
         feed_id: &str,
-        recovery: &crate::delivery::object_store::ObjectRecoveryStore,
+        recovery: &(impl culprit_collector::delivery::recovery::StreamCheckpointRead + ?Sized),
     ) -> Result<()> {
-        use culprit_evidence::delivery::{evidence::StreamAdvance, recovery::RecoveryRead};
-        if self.recovery_store_id() != Some(recovery.id()) {
+        use culprit_evidence::delivery::evidence::StreamAdvance;
+        if self.recovery_store_id() != Some(recovery.store_id()) {
             return Err(locate_error!(DeliveryProblem::DestinationChanged.error()));
         }
-        let Some(encoded) = recovery.checkpoint(&StreamAdvance::file_feed_key(feed_id)?).await? else {
+        let Some(encoded) = recovery.stream_checkpoint(&StreamAdvance::file_feed_key(feed_id)?).await? else {
             return Ok(());
         };
         let archived: FileFeedPosition = journal::decode(&encoded)?;

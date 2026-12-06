@@ -1,7 +1,7 @@
 //! Archive eviction and operator discard have independent durable intents. Neither clears source debt.
 use super::*;
-use crate::delivery::evidence::PreparedRange;
 use crate::failure::{io_failure, io_failure_at, journal_failure};
+use culprit_collector::delivery::evidence::PreparedRange;
 use culprit_core::evidence::CommittedRange;
 use culprit_model::locate_error;
 
