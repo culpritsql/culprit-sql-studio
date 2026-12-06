@@ -39,7 +39,7 @@ fn app_folder(name: &str) -> PathBuf {
 fn database_file_input(path: &Path) -> String {
     let roster = culprit_portable_roster::builtin_roster();
     let engine = roster.require(&culprit_core::engine_ids::SQLITE).unwrap();
-    engine.spec().connection.connect.file.unwrap().input(path)
+    engine.spec().connection.connect.file.unwrap().input(&path.to_string_lossy())
 }
 
 fn add_file(ws: &Workspace, name: &str, path: &Path) -> culprit_core::Result<culprit_workspace::ConnectionInfo> {

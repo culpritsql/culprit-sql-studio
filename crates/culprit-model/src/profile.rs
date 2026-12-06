@@ -456,7 +456,7 @@ impl RefusalKeys {
 pub struct FileConnection {
     pub extensions: &'static [&'static str],
     pub prefix: &'static str,
-    pub prefixed_path: for<'a> fn(&'a str) -> Option<&'a str>,
+    pub prefixed_path: fn(&str) -> Option<&str>,
     pub invalid_path: CatalogKey<'static>,
 }
 
@@ -466,9 +466,8 @@ impl FileConnection {
             .is_some_and(|(_, ext)| self.extensions.iter().any(|known| ext.eq_ignore_ascii_case(known)))
     }
 
-    pub fn input(&self, path: &std::path::Path) -> String {
-        let path = path.to_string_lossy();
-        if self.recognizes_path(&path) { path.into_owned() } else { format!("{}{path}", self.prefix) }
+    pub fn input(&self, path: &str) -> String {
+        if self.recognizes_path(path) { path.to_owned() } else { format!("{}{path}", self.prefix) }
     }
 }
 
