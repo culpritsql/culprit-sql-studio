@@ -73,7 +73,7 @@ pub async fn run_task_space_cost_matrix(receipts: TaskSpaceReceipts) {
                 let lifecycle = lifecycle_cases(&async |budget| fixture.measure(budget).await).await?;
                 save_cost_receipt(&directory, "lifecycle", &json!({"schema_version":RECEIPT_SCHEMA_VERSION,"cases":lifecycle,"production_admission":"unqualified"}))?;
             }
-            Ok::<_, culprit_core::Error>(())
+            Ok::<_, culprit_model::Error>(())
         }).catch_unwind()).await;
         let cleanup_started = Instant::now();
         let cleanup = tokio::time::timeout(Duration::from_secs(8), fixture.close()).await;
