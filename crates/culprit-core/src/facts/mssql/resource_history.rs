@@ -41,23 +41,6 @@ pub fn bind_resource_header(
     }
 }
 
-pub fn bind_resource_page(
-    page: culprit_mssql::resources::history::ResourceHistoryPage,
-) -> crate::telemetry::CollectionRead {
-    use culprit_protocol::CollectionReadFields;
-    match page {
-        CollectionReadFields::Page { records, next_cursor } => CollectionReadFields::Page {
-            records: records
-                .into_iter()
-                .map(bind_resource_sample)
-                .map(crate::telemetry::TelemetryRecord::from)
-                .collect(),
-            next_cursor,
-        },
-        CollectionReadFields::Stopped(stop) => CollectionReadFields::Stopped(stop),
-    }
-}
-
 pub fn bind_resource_discovery(
     request: &crate::telemetry::ResourceDiscoveryRequest,
     observed: Option<culprit_mssql::resources::DiscoveredResource>,

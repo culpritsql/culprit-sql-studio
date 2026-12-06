@@ -43,10 +43,12 @@ mod instance;
 mod jobs;
 pub use culprit_mssql_knowledge::query_store::snapshot::QueryPlanPoint;
 pub use jobs::AgentJobsCapture;
-pub use telemetry::collections_for as shared_resource_collections;
 pub use telemetry::{
     CacheEntryCapture, CleanupCapture, CurrentWorkCapture, ExecutionProfileCapture, MissingIndexCapture,
     PageHolderCapture, PagePopulationCapture, PageWriterCapture, QueryPlanCapture, RecoveryCapture,
+};
+pub use telemetry::{
+    DeadlockCapture, DeadlockSelection, collections_for as shared_resource_collections, deadlock_selection,
 };
 mod live;
 mod local_source;
@@ -234,6 +236,22 @@ impl MssqlProvider {
 
     pub fn open_managed_instance(&self, selection: ManagedInstanceSelection) -> Result<ManagedInstanceCapture> {
         telemetry::open_managed_instance(self.pool.clone(), selection)
+    }
+
+    pub fn open_deadlocks(
+        &self,
+        selection: DeadlockSelection,
+        approval: Option<ActivityApproval>,
+        record_size: fn(&culprit_protocol::DeadlockEvent) -> Result<usize>,
+    ) -> Result<DeadlockCapture> {
+        telemetry::open_deadlocks(
+            self.pool.clone(),
+            selection,
+            self.endpoint_host.clone(),
+            self.endpoint_port,
+            approval,
+            record_size,
+        )
     }
 
     pub fn open_resource_history(&self, selection: ResourceHistorySelection) -> Result<ResourceHistoryCapture> {

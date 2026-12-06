@@ -60,7 +60,9 @@ pub use backup_history::BackupHistoryCapture;
 pub(crate) use backup_history::open as open_backup_history;
 pub use blocking::BlockingCapture;
 pub(crate) use blocking::open as open_blocking;
-pub use recipes::{MssqlCollectionPlan, MssqlFrozenKind, RegisteredCollection, collections_for, plan_collection};
+pub use recipes::{
+    MssqlCollectionPlan, MssqlFrozenKind, RegisteredCollection, collections_for, deadlock_selection, plan_collection,
+};
 mod replication;
 mod request_memory;
 pub use request_memory::GrantCapture;
@@ -90,6 +92,8 @@ pub(crate) use description::query_history_identity;
 mod discovery;
 pub(crate) use discovery::discover;
 mod events;
+pub(crate) use events::open as open_deadlocks;
+pub use events::{DeadlockCapture, DeadlockSelection};
 mod foreign_keys;
 mod point;
 mod progress;
@@ -127,7 +131,22 @@ pub(crate) fn profile_source(
             Ok(Box::new(activity::for_profile(pool, request, host, port, profile)?))
         }
         RecipeSelector::Collection(TelemetryCollection::DeadlockHistory) => {
-            events::profile_source(pool, request, host, port, profile)
+            let selection = recipes::deadlock_selection(request, true)?;
+            let approval =
+                culprit_core::facts::mssql::activity_read_approval(request, profile, crate::verify_builtin_safety)?;
+            let native = events::open(
+                pool,
+                selection,
+                host,
+                port,
+                Some(approval),
+                culprit_core::facts::mssql::deadlock_record_size,
+            )?;
+            Ok(Box::new(culprit_core::facts::mssql::RetainedHistorySource::deadlocks(
+                native,
+                request,
+                culprit_core::facts::mssql::bind_reader_work,
+            )))
         }
         RecipeSelector::Collection(TelemetryCollection::Snapshot(
             SnapshotDataset::Settings
