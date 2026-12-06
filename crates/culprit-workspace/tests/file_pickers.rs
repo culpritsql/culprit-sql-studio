@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 
 use culprit_core::{Environment, SnapshotOptions, WorkloadKind};
-use culprit_workspace::{NewConnection, Workspace, database_file_input};
+use culprit_workspace::{NewConnection, Workspace};
 
 /// A fresh folder with a small application database and the Rails log beside it.
 fn app_folder(name: &str) -> PathBuf {
@@ -34,6 +34,12 @@ fn app_folder(name: &str) -> PathBuf {
     std::fs::write(dir.join("development.log"), log).unwrap();
     std::fs::write(dir.join("notes.txt"), "Nothing here is a SQL statement.\n").unwrap();
     dir
+}
+
+fn database_file_input(path: &Path) -> String {
+    let roster = culprit_portable_roster::builtin_roster();
+    let engine = roster.require(&culprit_core::engine_ids::SQLITE).unwrap();
+    engine.spec().connection.connect.file.unwrap().input(path)
 }
 
 fn add_file(ws: &Workspace, name: &str, path: &Path) -> culprit_core::Result<culprit_workspace::ConnectionInfo> {

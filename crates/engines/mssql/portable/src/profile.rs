@@ -109,7 +109,7 @@ static CONNECTION: ConnectionProfile = ConnectionProfile {
     session_advice,
     connect: ConnectValues {
         choice: "SQL Server",
-        file: false,
+        file: None,
         ssh: true,
         example: "Server=tcp:shop.database.windows.net;Database=shop;User ID=app",
         accepts: key!("core.engines.mssql.accepts"),

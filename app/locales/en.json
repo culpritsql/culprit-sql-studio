@@ -85,11 +85,12 @@
       "ui.statement_grants.unavailable": "8d581b5006c38b7bca0499a8012e261d65c6a27ad5fa48707b522847b3a6e7b4"
     }
   },
+  "desktop.files.choose_database": "Choose a {engine} database file",
   "desktop.files.choose_query_log": "Choose the log your framework writes",
-  "desktop.files.choose_sqlite": "Choose a SQLite database file",
   "desktop.files.choose_ssh_identity": "Choose an OpenSSH identity file",
+  "desktop.files.database_filter": "{engine} databases",
   "desktop.files.logs_filter": "Logs",
-  "desktop.files.sqlite_filter": "SQLite databases",
+  "desktop.files.no_database_file": "{engine} does not use a database file.",
   "desktop.files.unreadable": "That file can't be read from here: {error}",
   "desktop.requests.canceled": "Request was canceled",
   "desktop.requests.invalid_id": "Invalid request id",

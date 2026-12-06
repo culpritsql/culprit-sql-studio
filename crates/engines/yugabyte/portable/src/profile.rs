@@ -54,7 +54,7 @@ pub(crate) static CONNECTION: ConnectionProfile = ConnectionProfile {
     session_advice: family::session_reset_advice,
     connect: ConnectValues {
         choice: "YugabyteDB",
-        file: false,
+        file: None,
         ssh: true,
         example: "yugabyte://yugabyte@db.example.com:5433/yugabyte",
         accepts: key!("core.engines.yugabyte.accepts"),

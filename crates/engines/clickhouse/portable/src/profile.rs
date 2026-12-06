@@ -160,7 +160,7 @@ static CONNECTION: ConnectionProfile = ConnectionProfile {
     session_advice: |_| None,
     connect: ConnectValues {
         choice: "ClickHouse",
-        file: false,
+        file: None,
         ssh: false,
         example: "clickhouse://reader@db.example.com:8443/analytics",
         accepts: key!("core.engines.clickhouse.accepts"),

@@ -33,9 +33,6 @@ pub struct ConnectionRemoval {
     pub report_retirement: Result<()>,
 }
 
-/// Conventional SQLite file suffixes, also exposed by the public workspace API.
-pub const DATABASE_FILE_EXTENSIONS: [&str; 4] = ["db", "sqlite", "sqlite3", "db3"];
-
 #[cfg(any(feature = "collector", test))]
 const MAX_CACHED_PROVIDERS: usize = 256;
 
@@ -1676,15 +1673,6 @@ fn spec_cache_digest(route_revision: &str, spec: &ConnectionSpec, engine: Option
     culprit_core::telemetry::digest(&bytes)
 }
 
-/// What a chosen database file is as a connection's input: its path when the extension says SQLite (`.db`, `.sqlite`,
-/// `.sqlite3`, `.db3`), else `sqlite:<path>`, so Culprit reads it as SQLite whatever the file is named. The app's file
-/// picker hands this to the new-connection form.
-pub(crate) fn database_file_input(path: &std::path::Path) -> String {
-    let known = path.extension().is_some_and(|x| DATABASE_FILE_EXTENSIONS.iter().any(|k| x.eq_ignore_ascii_case(k)));
-    let text = path.to_string_lossy().into_owned();
-    if known { text } else { format!("sqlite:{text}") }
-}
-
 #[cfg(feature = "collector")]
 pub(crate) use discovery::resolve_cloud_target_in;
 
@@ -1790,7 +1778,7 @@ fn parsed_connection(spec: ConnectionSpec, engine: Option<ResolvedEngine>, via_s
 
 fn is_file_route(spec: &ConnectionSpec, engine: Option<ResolvedEngine>) -> bool {
     match engine {
-        Some(engine) => engine.spec().connection.connect.file,
+        Some(engine) => engine.spec().connection.connect.file.is_some(),
         None => spec.engine == Some(engine_ids::SQLITE),
     }
 }

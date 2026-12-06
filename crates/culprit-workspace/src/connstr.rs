@@ -3,6 +3,9 @@
 use culprit_core::engine_ids;
 use culprit_core::{AuthKind, ConnectionSpec, EngineId, Error, ResolvedEngine, Result, Roster, t};
 
+use culprit_model::profile::FileConnection;
+use culprit_portable_roster::file_connections;
+
 mod properties;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -55,7 +58,7 @@ pub fn has_password(input: &str, engine: Option<EngineId>) -> bool {
 
 fn has_password_syntax(input: &str) -> bool {
     let input = input.trim();
-    let file_path = sqlite_prefixed_path(input);
+    let file_path = file_connections().find_map(|(_, file)| (file.prefixed_path)(input));
     let address = match file_path {
         Some(path) => path.strip_prefix("//").unwrap_or(path),
         None => {
@@ -94,18 +97,19 @@ pub(crate) fn parse_as_in(
 
 fn select_engine(input: &str, picked: Option<EngineId>) -> Result<ConnectionDraft> {
     let ParsedInput { syntax, spec } = read(input);
-    match (picked, spec) {
-        (None, text) => text,
-        (Some(engine), Ok(mut draft))
+    let file_choice = picked.as_ref().and_then(|id| file_connections().find(|(owner, _)| *owner == id));
+    match (picked, spec, file_choice) {
+        (None, text, _) => text,
+        (Some(engine), Ok(mut draft), _)
             if engine == engine_ids::YUGABYTE && draft.spec.engine == Some(engine_ids::POSTGRES) =>
         {
             draft.spec.engine = Some(engine_ids::YUGABYTE);
             Ok(draft)
         }
-        (Some(_), text) if syntax == ConnectionSyntax::Explicit => text,
-        (Some(engine), text) if engine == engine_ids::SQLITE && syntax == ConnectionSyntax::ServerProperties => text,
-        (Some(engine), _) if engine == engine_ids::SQLITE => parse_sqlite_draft(input),
-        (Some(engine), text) => text.map(|mut draft| {
+        (Some(_), text, _) if syntax == ConnectionSyntax::Explicit => text,
+        (Some(_), text, Some(_)) if syntax == ConnectionSyntax::ServerProperties => text,
+        (Some(_), _, Some((id, file))) => parse_file_draft(input, id, file),
+        (Some(engine), text, None) => text.map(|mut draft| {
             draft.spec.engine = Some(engine);
             draft
         }),
@@ -124,12 +128,15 @@ fn read(input: &str) -> ParsedInput {
     }
     let lower = input.to_ascii_lowercase();
     let explicit = |spec| ParsedInput { syntax: ConnectionSyntax::Explicit, spec };
-    if let Some(path) = sqlite_prefixed_path(input) {
-        return explicit(sqlite(input, path));
+    if let Some((id, file, path)) =
+        file_connections().find_map(|(id, file)| (file.prefixed_path)(input).map(|path| (id, file, path)))
+    {
+        return explicit(file_draft(id, file, input, path));
     }
+    let file_owner = file_connections().find(|(_, file)| file.recognizes_path(input));
     if is_anchored_path(&lower) {
-        return if has_sqlite_extension(&lower) {
-            explicit(sqlite(input, input))
+        return if let Some((id, file)) = file_owner {
+            explicit(file_draft(id, file, input, input))
         } else {
             ParsedInput { syntax: ConnectionSyntax::Inferred, spec: parse_bare(input) }
         };
@@ -143,8 +150,8 @@ fn read(input: &str) -> ParsedInput {
     if input.contains('=') {
         return read_properties(input);
     }
-    if has_sqlite_extension(&lower) {
-        return explicit(sqlite(input, input));
+    if let Some((id, file)) = file_owner {
+        return explicit(file_draft(id, file, input, input));
     }
     ParsedInput { syntax: ConnectionSyntax::Inferred, spec: parse_bare(input) }
 }
@@ -162,53 +169,38 @@ fn read_properties(input: &str) -> ParsedInput {
 /// A path as a SQLite file whatever its name (`db/production`), when the person said the engine is SQLite.
 #[cfg(test)]
 fn parse_sqlite(input: &str) -> Result<ConnectionSpec> {
-    let draft = parse_sqlite_draft(input)?;
     let owner = crate::fixture_admission::fixture_roster().require(&engine_ids::SQLITE)?;
-    Ok(draft.complete(Some(owner.spec())))
+    Ok(parse_file_draft(input, &owner.id(), owner.spec().connection.connect.file.unwrap())?
+        .complete(Some(owner.spec())))
 }
 
-fn parse_sqlite_draft(input: &str) -> Result<ConnectionDraft> {
+fn parse_file_draft(input: &str, id: &EngineId, file: &FileConnection) -> Result<ConnectionDraft> {
     let input = input.trim();
-    if let Some(path) = input.strip_prefix("file:") {
-        return sqlite(input, path);
+    if let Some(path) = (file.prefixed_path)(input) {
+        return file_draft(id, file, input, path);
     }
     if is_anchored_path(&input.to_ascii_lowercase()) {
-        return sqlite(input, input);
+        return file_draft(id, file, input, input);
     }
     let ParsedInput { syntax, spec } = read(input);
     if syntax != ConnectionSyntax::Inferred {
         return match spec {
-            Ok(draft) if draft.spec.engine == Some(engine_ids::SQLITE) => Ok(draft),
-            _ => Err(Error::invalid(t!("engine.connstr.sqlite_path"))),
+            Ok(draft) if draft.spec.engine.as_ref() == Some(id) => Ok(draft),
+            _ => Err(Error::invalid(culprit_model::i18n::t(file.invalid_path, &[]))),
         };
     }
-    sqlite(input, input)
+    file_draft(id, file, input, input)
 }
 
-fn sqlite_prefixed_path(input: &str) -> Option<&str> {
-    ["jdbc:sqlite:", "sqlite://", "sqlite:", "file:"]
-        .iter()
-        .find_map(|prefix| {
-            let (head, path) = input.split_at_checked(prefix.len())?;
-            head.eq_ignore_ascii_case(prefix).then_some(path)
-        })
-        .map(|path| path.strip_prefix("file:").unwrap_or(path))
-}
-
-/// A SQLite file: `sqlite:///abs/app.db`, `sqlite:app.db`, or a path ending in `.db`, `.sqlite` or `.sqlite3`. No host,
-/// no sign-in: the path is the database.
-fn sqlite(raw_input: &str, path: &str) -> Result<ConnectionDraft> {
-    if has_password_syntax(raw_input) {
-        return Err(Error::invalid(t!("engine.connstr.sqlite_path")));
-    }
+fn file_draft(id: &EngineId, file: &FileConnection, raw_input: &str, path: &str) -> Result<ConnectionDraft> {
     let path = path.split('?').next().unwrap_or(path).trim();
-    if path.is_empty() {
-        return Err(Error::invalid(t!("engine.connstr.sqlite_path")));
+    if has_password_syntax(raw_input) || path.is_empty() {
+        return Err(Error::invalid(culprit_model::i18n::t(file.invalid_path, &[])));
     }
     Ok(ConnectionDraft {
         spec: ConnectionSpec {
-            engine: Some(engine_ids::SQLITE),
-            database: Some(path.to_string()),
+            engine: Some(id.clone()),
+            database: Some(path.to_owned()),
             auth: AuthKind::None,
             ..Default::default()
         },
@@ -223,10 +215,6 @@ fn is_anchored_path(lower: &str) -> bool {
         || lower.starts_with("~/")
         || lower.starts_with("\\\\")
         || matches!(lower.as_bytes(), [drive, b':', b'/' | b'\\', ..] if drive.is_ascii_alphabetic())
-}
-
-fn has_sqlite_extension(lower: &str) -> bool {
-    [".db", ".sqlite", ".sqlite3", ".db3"].iter().any(|extension| lower.ends_with(extension))
 }
 
 enum ServerUrlGrammar {

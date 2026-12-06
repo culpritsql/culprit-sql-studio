@@ -14,6 +14,12 @@ mod plan_lift;
 pub use culprit_model::plan::PlanRegistration;
 pub use plan_entries::{AnyNativePlan, BuiltinPlan, BuiltinPlanExt, ExtendedEventsBatch, PLAN_REGISTRATIONS};
 
+/// Recognize a pasted file connection before the selected workspace admits its owner.
+pub fn file_connections() -> impl Iterator<Item = (&'static EngineId, &'static culprit_model::profile::FileConnection)>
+{
+    BUILTIN_PROFILES.iter().filter_map(|profile| profile.connection.connect.file.map(|file| (profile.id, file)))
+}
+
 /// All shipped portable profiles in presentation order, regardless of installed drivers.
 pub fn builtin_roster() -> Roster {
     Roster::new(BUILTIN_PROFILES.iter().copied(), COMPARISON_ORDER)

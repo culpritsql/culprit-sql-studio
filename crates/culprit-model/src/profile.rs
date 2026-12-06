@@ -452,9 +452,29 @@ impl RefusalKeys {
     }
 }
 
+/// How a file-backed engine recognizes a connection and formats a path chosen by the user.
+pub struct FileConnection {
+    pub extensions: &'static [&'static str],
+    pub prefix: &'static str,
+    pub prefixed_path: for<'a> fn(&'a str) -> Option<&'a str>,
+    pub invalid_path: CatalogKey<'static>,
+}
+
+impl FileConnection {
+    pub fn recognizes_path(&self, path: &str) -> bool {
+        path.rsplit_once('.')
+            .is_some_and(|(_, ext)| self.extensions.iter().any(|known| ext.eq_ignore_ascii_case(known)))
+    }
+
+    pub fn input(&self, path: &std::path::Path) -> String {
+        let path = path.to_string_lossy();
+        if self.recognizes_path(&path) { path.into_owned() } else { format!("{}{path}", self.prefix) }
+    }
+}
+
 pub struct ConnectValues {
     pub choice: &'static str,
-    pub file: bool,
+    pub file: Option<&'static FileConnection>,
     pub ssh: bool,
     pub example: &'static str,
     pub accepts: &'static str,
@@ -464,7 +484,7 @@ impl ConnectValues {
     fn to_wire(&self) -> Connect {
         Connect {
             choice: self.choice.to_owned(),
-            file: self.file,
+            file: self.file.is_some(),
             ssh: self.ssh,
             example: self.example.to_owned(),
             accepts: self.accepts.to_owned(),

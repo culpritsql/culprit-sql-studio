@@ -160,7 +160,7 @@ static CONNECTION: ConnectionProfile = ConnectionProfile {
     session_advice: no_session_advice,
     connect: ConnectValues {
         choice: "MySQL / MariaDB",
-        file: false,
+        file: None,
         ssh: true,
         example: "mysql://app@db.example.com:3306/shop",
         accepts: key!("core.engines.mysql.accepts"),

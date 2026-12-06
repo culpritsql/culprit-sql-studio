@@ -157,9 +157,10 @@ export function NewConnectionForm({ onDone, canCancel }: { onDone: () => void; c
   };
 
   const onChoose = async () => {
+    if (!engine) return;
     const current = action.current.start();
     try {
-      const chosen = await (await api()).chooseDatabaseFile();
+      const chosen = await (await api()).chooseDatabaseFile(engine);
       if (current() && chosen) setInput(chosen);
     } catch (err) {
       if (current()) setParseError(errorMessage(err));

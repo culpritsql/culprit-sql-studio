@@ -126,13 +126,6 @@ pub struct NewConnection {
     pub security: Option<ConnectionSecurity>,
 }
 
-/// What a chosen database file is as a connection's input: its path when the extension says SQLite (`.db`, `.sqlite`,
-/// `.sqlite3`, `.db3`), else `sqlite:<path>`, so Culprit reads it as SQLite whatever the file is named. The app's file
-/// picker hands this to the new-connection form.
-pub fn database_file_input(path: &std::path::Path) -> String {
-    crate::connection::database_file_input(path)
-}
-
 /// The non-secret result of parsing a pasted connection string, for live feedback while typing.
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 pub struct ParsedConnection {

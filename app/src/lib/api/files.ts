@@ -1,3 +1,4 @@
+import type { Engine } from "../../gen/Engine";
 import type { NativeLogAnalysis } from "../../gen/NativeLogAnalysis";
 import type { IncidentHistoryReport } from "../../gen/IncidentHistoryReport";
 import type { ConnectionInfo } from "../../gen/ConnectionInfo";
@@ -17,8 +18,8 @@ export interface FilesApi {
   openIncidentHistory(signal?: AbortSignal): Promise<IncidentHistoryReport | null>;
   /** A selected exported XEvent XML artifact; no source connection or host-file path argument. */
   openNativeEvents(signal?: AbortSignal): Promise<NativeLogAnalysis | null>;
-  /** Pick a SQLite file in the system's file dialog (desktop only): its path, for the new-connection input. */
-  chooseDatabaseFile(): Promise<string | null>;
+  /** Pick a database file for the selected engine in the desktop file dialog. */
+  chooseDatabaseFile(engine: Engine): Promise<string | null>;
   chooseSshIdentity(): Promise<string | null>;
   chooseCaCertificate(): Promise<string | null>;
 }
@@ -32,7 +33,7 @@ export function desktopFiles(invoke: Invoke): FilesApi {
     chooseQueryLog: (name) => invoke("choose_query_log", { name }),
     openIncidentHistory: (signal) => history("open_incident_history", {}, signal),
     openNativeEvents: (signal) => events("open_native_events", {}, signal),
-    chooseDatabaseFile: () => invoke("choose_database_file"),
+    chooseDatabaseFile: (engine) => invoke("choose_database_file", { engine }),
     chooseSshIdentity: () => invoke("choose_ssh_identity"),
     chooseCaCertificate: () => invoke("choose_ca_certificate"),
   };

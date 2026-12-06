@@ -107,7 +107,7 @@ pub(crate) static CONNECTION: ConnectionProfile = ConnectionProfile {
     session_advice: family::session_reset_advice,
     connect: ConnectValues {
         choice: "PostgreSQL",
-        file: false,
+        file: None,
         ssh: true,
         example: "postgres://app@db.example.com:5432/shop",
         accepts: key!("core.engines.postgres.accepts"),

@@ -17,17 +17,24 @@ pub(crate) async fn save_file(name: String, contents: String) -> Result<String> 
 pub(crate) async fn screenshot(webview: tauri::Webview, area: screenshot::Area) -> Result<()> {
     screenshot::copy(&webview, area).await
 }
-/// Choose a SQLite database file in a native dialog, for the new-connection form. Culprit opens the dialog itself, so the
-/// window gets back only the path the person picked, as a connection string Culprit reads as SQLite whatever the file is
-/// named. `None` when the dialog was cancelled.
+/// Open the selected engine's file picker. Only the chosen connection string reaches the form.
 #[tauri::command]
-pub(crate) async fn choose_database_file(app: AppHandle) -> Result<Option<String>> {
+pub(crate) async fn choose_database_file(
+    app: AppHandle,
+    ws: Ws<'_>,
+    engine: culprit_core::EngineId,
+) -> Result<Option<String>> {
     use tauri_plugin_dialog::DialogExt;
+    let owner = ws.roster().require(&engine)?;
+    let connection = &owner.spec().connection.connect;
+    let file = connection.file.ok_or_else(|| {
+        Error::invalid(culprit_core::message!("desktop.files.no_database_file", engine = connection.choice))
+    })?;
     let (sender, receiver) = tokio::sync::oneshot::channel();
     app.dialog()
         .file()
-        .set_title(culprit_core::t!("desktop.files.choose_sqlite"))
-        .add_filter(culprit_core::t!("desktop.files.sqlite_filter"), &culprit_workspace::DATABASE_FILE_EXTENSIONS)
+        .set_title(culprit_core::t!("desktop.files.choose_database", engine = connection.choice))
+        .add_filter(culprit_core::t!("desktop.files.database_filter", engine = connection.choice), file.extensions)
         .pick_file(move |picked| {
             let _ = sender.send(picked);
         });
@@ -35,7 +42,7 @@ pub(crate) async fn choose_database_file(app: AppHandle) -> Result<Option<String
     let path = picked
         .into_path()
         .map_err(|e| Error::invalid(culprit_core::t!("desktop.files.unreadable", error = e.to_string())))?;
-    Ok(Some(culprit_workspace::database_file_input(&path)))
+    Ok(Some(file.input(&path)))
 }
 #[tauri::command]
 pub(crate) async fn choose_ca_certificate(app: AppHandle) -> Result<Option<String>> {

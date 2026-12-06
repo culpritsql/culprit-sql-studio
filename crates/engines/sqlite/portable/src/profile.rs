@@ -40,6 +40,18 @@ const PRIMARY_PRODUCT: ProductDescriptor = ProductDescriptor {
 
 static PRODUCTS: &[ProductDescriptor] = &[PRIMARY_PRODUCT];
 
+static DATABASE_FILE: culprit_model::profile::FileConnection = culprit_model::profile::FileConnection {
+    extensions: &["db", "sqlite", "sqlite3", "db3"],
+    prefix: "sqlite:",
+    prefixed_path: |input| {
+        ["jdbc:sqlite:", "sqlite://", "sqlite:", "file:"].iter().find_map(|prefix| {
+            let (head, path) = input.split_at_checked(prefix.len())?;
+            head.eq_ignore_ascii_case(prefix).then(|| path.strip_prefix("file:").unwrap_or(path))
+        })
+    },
+    invalid_path: catalog_key!("engine.connstr.sqlite_path"),
+};
+
 static CONNECTION: ConnectionProfile = ConnectionProfile {
     display: culprit_model::profile::ConnectionDisplay {
         check_family: None,
@@ -58,7 +70,7 @@ static CONNECTION: ConnectionProfile = ConnectionProfile {
     session_advice: |_| None,
     connect: ConnectValues {
         choice: "SQLite",
-        file: true,
+        file: Some(&DATABASE_FILE),
         ssh: false,
         example: "~/code/shop/db/production.sqlite3",
         accepts: key!("core.engines.sqlite.accepts"),
@@ -510,6 +522,6 @@ mod tests {
     fn connection_profile_keeps_its_route_facts() {
         assert_eq!(PROFILE.default_port(), None);
         assert!(PROFILE.connection_security().is_none());
-        assert!(PROFILE.connection.connect.file);
+        assert!(PROFILE.connection.connect.file.is_some());
     }
 }
