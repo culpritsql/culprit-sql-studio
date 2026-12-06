@@ -1,13 +1,20 @@
 //! One closed native log-capture owner. CDC and change feed retain distinct data and coverage.
-use super::state;
+use super::native_clock;
 use crate::{
     cdc, change_feed,
     conn::Pool,
     local_source::Context,
     read::{NativeRead, ReadError, ReadSession, invalid_data},
 };
-use culprit_core::{ErrorCode, Result, telemetry::*};
-use culprit_mssql_knowledge::dataset::MssqlDataset;
+use culprit_model::{ErrorCode, Result, StateSourceCoverage, time::ObservationBounds};
+use culprit_mssql_knowledge::operations::{
+    cdc::{MAX_MSSQL_CDC_ERROR_ROWS, MAX_MSSQL_CDC_SCAN_ROWS, MssqlCdcData, MssqlCdcStatus},
+    change_capture::{ChangeCaptureFrame, ChangeCaptureRecord, MssqlChangeCaptureFamily},
+    change_feed::{MssqlChangeFeedAvailability, MssqlChangeFeedData},
+};
+use culprit_protocol::{CollectionBudget, CollectionStop, NativeReadContext, SourceShutdown};
+use culprit_read::NativeFrozenCapture;
+
 use std::sync::Arc;
 
 #[derive(Clone, Copy)]
@@ -56,10 +63,10 @@ enum Point {
     ChangeFeed(change_feed::Point),
 }
 impl Point {
-    fn bind(self, context: &NativeReadContext, position: u32) -> Result<culprit_core::Observation> {
+    fn bind(self, context: &NativeReadContext, position: u32) -> ChangeCaptureRecord {
         match self {
-            Self::Cdc(point) => point.bind(context, position),
-            Self::ChangeFeed(point) => point.bind(context, position),
+            Self::Cdc(point) => ChangeCaptureRecord::Cdc(point.bind(context, position)),
+            Self::ChangeFeed(point) => ChangeCaptureRecord::ChangeFeed(point.bind(context, position)),
         }
     }
 }
@@ -94,15 +101,6 @@ async fn availability(
         MssqlChangeCaptureFamily::ChangeFeed => change_feed::availability(reader, context).await.map(Point::ChangeFeed),
     }
 }
-fn family(selection: &CollectionSelection) -> Result<MssqlChangeCaptureFamily> {
-    if *selection == CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::Cdc)) {
-        Ok(MssqlChangeCaptureFamily::Cdc)
-    } else if *selection == CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::ChangeFeed)) {
-        Ok(MssqlChangeCaptureFamily::ChangeFeed)
-    } else {
-        Err(invalid_data())
-    }
-}
 const MAX_ROWS: u32 = 1 + MAX_MSSQL_CDC_SCAN_ROWS as u32 + MAX_MSSQL_CDC_ERROR_ROWS as u32;
 // Original/final boxed authority 3+3, status 1, two pressure admissions, two DMV reads and end clock 1.
 const MAX_READER_QUERIES: u32 = 12;
@@ -120,36 +118,26 @@ pub(super) fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
         ..requested.clone()
     }
 }
-pub(super) struct ChangeCaptureSource<R: NativeRead = ReadSession> {
-    inner: culprit_core::read_adapter::FrozenSource<ChangeCaptureReader<R>>,
+pub type ChangeCapture = Box<dyn NativeFrozenCapture<Frame = ChangeCaptureFrame, Work = crate::SourceReadMetrics>>;
+pub(crate) fn open(
+    pool: Arc<Pool>,
+    family: MssqlChangeCaptureFamily,
+    budget: &CollectionBudget,
+    host: String,
+    port: u16,
+) -> Result<ChangeCapture> {
+    let budget = bounded_budget(budget);
+    let limit = budget.max_snapshot_rows as usize;
+    let io = ReadSession::collection(pool, budget)?;
+    Ok(Box::new(ChangeCaptureReader { io, host, port, limit, context: None, family }))
 }
 struct ChangeCaptureReader<R: NativeRead> {
     io: R,
+    limit: usize,
     host: String,
     port: u16,
-    context: Option<Context>,
+    context: Option<(Context, String)>,
     family: MssqlChangeCaptureFamily,
-}
-impl ChangeCaptureSource {
-    pub fn new(pool: Arc<Pool>, request: &CollectionRequest, host: String, port: u16) -> Result<Self> {
-        Self::with_io(ReadSession::collection(pool, bounded_budget(&request.budget))?, request, host, port)
-    }
-}
-impl<R: NativeRead> ChangeCaptureSource<R> {
-    fn with_io(io: R, request: &CollectionRequest, host: String, port: u16) -> Result<Self> {
-        request.validate()?;
-        request.subject.require_database()?;
-        let family = family(&request.selection)?;
-        let mut request = request.clone();
-        request.budget = bounded_budget(&request.budget);
-        request.budget.validate()?;
-        Ok(Self {
-            inner: culprit_core::read_adapter::FrozenSource::new(
-                ChangeCaptureReader { io, host, port, context: None, family },
-                &request,
-            )?,
-        })
-    }
 }
 impl<R: NativeRead> ChangeCaptureReader<R> {
     async fn admit(&mut self, context: &Context) -> Result<()> {
@@ -162,8 +150,10 @@ impl<R: NativeRead> ChangeCaptureReader<R> {
     }
 }
 #[async_trait::async_trait]
-impl<R: NativeRead> culprit_core::read_adapter::ObservationReader for ChangeCaptureReader<R> {
-    async fn observe(&mut self, request: &CollectionRequest) -> Result<culprit_core::read_adapter::FrozenObservation> {
+impl<R: NativeRead> NativeFrozenCapture for ChangeCaptureReader<R> {
+    type Frame = ChangeCaptureFrame;
+    type Work = crate::SourceReadMetrics;
+    async fn observe(&mut self) -> Result<ChangeCaptureFrame> {
         let context = Context::read(&mut self.io, &self.host, self.port).await?;
         require_owner(&context)?;
         let mut points = Vec::new();
@@ -176,7 +166,7 @@ impl<R: NativeRead> culprit_core::read_adapter::ObservationReader for ChangeCapt
                 Some(status)
             }
             Err(error) => {
-                sources.push(state::source_failure(self.family.sources()[0].into(), error)?);
+                sources.push(crate::read::source_failure(self.family.sources()[0].into(), error)?);
                 None
             }
         };
@@ -189,7 +179,7 @@ impl<R: NativeRead> culprit_core::read_adapter::ObservationReader for ChangeCapt
                 sources.push(unavailable);
                 continue;
             }
-            let remaining = (request.budget.max_snapshot_rows as usize).saturating_sub(points.len());
+            let remaining = self.limit.saturating_sub(points.len());
             if remaining == 0 {
                 sources.push(StateSourceCoverage::unavailable(
                     name.into(),
@@ -212,10 +202,10 @@ impl<R: NativeRead> culprit_core::read_adapter::ObservationReader for ChangeCapt
                     sources.push(coverage);
                     points.extend(rows.into_iter().enumerate().map(|(index, row)| (row, index as u32 + 1)));
                 }
-                Err(error) => sources.push(state::source_failure(name.into(), error)?),
+                Err(error) => sources.push(crate::read::source_failure(name.into(), error)?),
             }
         }
-        let (until, _) = state::clock(&mut self.io).await?;
+        let (until, _) = native_clock::clock(&mut self.io).await?;
         if ObservationBounds::new(&context.activity.at, &until).is_none() {
             return Err(CollectionStop::SourceChanged.error());
         }
@@ -226,31 +216,14 @@ impl<R: NativeRead> culprit_core::read_adapter::ObservationReader for ChangeCapt
             observed_until: until.clone(),
             database_writable: context.activity.writable,
         };
-        let records = points
-            .into_iter()
-            .map(|(point, position)| point.bind(&read, position).map(TelemetryRecord::Operational))
-            .collect::<Result<Vec<_>>>()?;
-        let description = CollectionDescription {
-            target: read.target,
-            partition: read.partition,
-            source: self.family.source().into(),
-            continuity: SourceContinuity::Unverified,
-            observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
-                dataset: SnapshotDataset::Mssql(self.family.dataset()),
-                observed_from: read.observed_from,
-                observed_until: until,
-                records: records.len().try_into().map_err(|_| invalid_data())?,
-                sources,
-            }),
-        };
-        self.context = Some(context);
-        Ok(culprit_core::read_adapter::FrozenObservation { description, records })
+        let records = points.into_iter().map(|(point, position)| point.bind(&read, position)).collect();
+        self.context = Some((context, until));
+        Ok(ChangeCaptureFrame { family: self.family, context: read, records, sources })
     }
-    async fn verify(&mut self, description: &CollectionDescription) -> Result<bool> {
-        let original = self.context.as_ref().ok_or_else(invalid_data)?;
+    async fn verify(&mut self) -> Result<bool> {
+        let (original, until) = self.context.as_ref().ok_or_else(invalid_data)?;
         let after = original.recheck(&mut self.io, &self.host, self.port).await?;
         require_owner(&after)?;
-        let until = &description.observation.snapshot().ok_or_else(invalid_data)?.observed_until;
         Ok(original.same_source(&after)
             && original.database_wide == after.database_wide
             && original.completed(&after).is_ok()
@@ -259,8 +232,8 @@ impl<R: NativeRead> culprit_core::read_adapter::ObservationReader for ChangeCapt
     fn query_count(&self) -> u32 {
         self.io.queries()
     }
-    fn read_metrics(&self) -> Option<ReadWorkMetrics> {
-        self.io.source_metrics().map(culprit_core::facts::mssql::bind_reader_work)
+    fn read_metrics(&self) -> Option<Self::Work> {
+        self.io.source_metrics()
     }
     async fn close(&mut self) -> SourceShutdown {
         self.io.close().await
@@ -344,27 +317,6 @@ fn change_feed_unavailable(
         None
     };
     code.map(|code| StateSourceCoverage::unavailable(name.into(), code, None))
-}
-#[async_trait::async_trait]
-impl<R: NativeRead> TelemetrySource for ChangeCaptureSource<R> {
-    async fn describe(&mut self) -> Result<CollectionDescription> {
-        self.inner.describe().await
-    }
-    fn query_count(&self) -> u32 {
-        self.inner.query_count()
-    }
-    fn read_metrics(&self) -> Option<ReadWorkMetrics> {
-        self.inner.read_metrics()
-    }
-    async fn read_page(&mut self, stream: TelemetryStream, cursor: Option<&str>) -> Result<CollectionRead> {
-        self.inner.read_page(stream, cursor).await
-    }
-    async fn finish(&mut self) -> Result<SourceCompletion> {
-        self.inner.finish().await
-    }
-    async fn close(&mut self) -> SourceShutdown {
-        self.inner.close().await
-    }
 }
 #[cfg(test)]
 mod tests;

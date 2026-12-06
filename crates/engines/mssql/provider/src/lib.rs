@@ -62,7 +62,7 @@ mod missing_indexes;
 mod native_counter_fields;
 mod native_failures;
 pub use native_failures::ExtendedEventsCapture;
-pub use telemetry::ReplicationCapture;
+pub use telemetry::{ChangeCapture, ReplicationCapture};
 mod numa_nodes;
 mod oom_events;
 mod open_transactions;
@@ -556,6 +556,20 @@ impl MssqlProvider {
     ) -> Result<QueryPlanCapture> {
         telemetry::open_query_plan(self.pool.clone(), point, budget, self.endpoint_host.clone(), self.endpoint_port)
     }
+    pub fn open_change_capture(
+        &self,
+        family: culprit_mssql_knowledge::operations::change_capture::MssqlChangeCaptureFamily,
+        budget: &culprit_protocol::CollectionBudget,
+    ) -> Result<ChangeCapture> {
+        telemetry::open_change_capture(
+            self.pool.clone(),
+            family,
+            budget,
+            self.endpoint_host.clone(),
+            self.endpoint_port,
+        )
+    }
+
     pub fn open_replication(&self, budget: &culprit_protocol::CollectionBudget) -> Result<ReplicationCapture> {
         telemetry::open_replication(self.pool.clone(), budget, self.endpoint_host.clone(), self.endpoint_port)
     }
