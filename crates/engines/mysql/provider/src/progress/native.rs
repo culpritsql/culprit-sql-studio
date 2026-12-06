@@ -1,7 +1,9 @@
 //! Exact current event facts; stage names never establish temporary storage, statement identity or causality.
 use crate::{connect::Flavor, native, read::QueryRead, rows::Rec};
-use culprit_core::{Result, telemetry::*};
-use culprit_mysql_knowledge::request_work;
+use culprit_model::Result;
+use culprit_mysql_knowledge::request_work::{
+    self, MysqlCurrentRequestWork, MysqlCurrentRequestWorkObservation, MysqlStageObservation,
+};
 use mysql_async::Value;
 
 pub(super) struct StatementPoint {
@@ -23,7 +25,7 @@ pub(super) async fn statement<R: QueryRead>(
     database: &str,
     instrumented: bool,
     sql_bytes: usize,
-    grammar: &culprit_core::dialect::GrammarProfile,
+    grammar: &culprit_model::dialect::GrammarProfile,
 ) -> Result<StatementRead> {
     let sql = request_work::statement_query();
     let rows = reader.read(&sql, vec![Value::UInt(sql_bytes as u64), Value::UInt(session), database.into()], 2).await?;
@@ -39,7 +41,7 @@ fn decode(
     database: &str,
     instrumented: bool,
     sql_bytes: usize,
-    grammar: &culprit_core::dialect::GrammarProfile,
+    grammar: &culprit_model::dialect::GrammarProfile,
 ) -> Result<StatementRead> {
     let Some(actor) = native::activity::decode(row, database, instrumented)? else {
         return Ok(StatementRead::Unavailable);

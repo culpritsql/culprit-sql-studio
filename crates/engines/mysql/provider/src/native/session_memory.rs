@@ -9,7 +9,8 @@
 //! https://github.com/mysql/mysql-server/blob/8.4/storage/perfschema/table_events_statements.cc
 use super::{instance, integer, invalid, one, text};
 use crate::{connect::Flavor, read::QueryRead, rows::Rec};
-use culprit_core::{Result, telemetry::*};
+use culprit_model::{NativeActivityIdentity, Result};
+use culprit_protocol::CollectionStop;
 use mysql_async::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -26,7 +27,7 @@ pub(crate) enum Availability {
 pub(crate) fn availability(flavor: Flavor, version: &str, instrumentation: bool) -> Availability {
     if flavor == Flavor::Mariadb {
         Availability::UnsupportedProduct
-    } else if !culprit_core::version_at_least(version, [8, 0, 31]) {
+    } else if !culprit_model::version_at_least(version, [8, 0, 31]) {
         Availability::UnsupportedVersion
     } else if !instrumentation {
         Availability::InstrumentationDisabled
@@ -66,16 +67,16 @@ pub(crate) async fn context<R: QueryRead>(reader: &mut R) -> Result<(Context, St
     Ok((Context { instance, consumers }, platform.observed_at))
 }
 
-pub(crate) fn unavailable(support: Availability) -> culprit_core::Error {
+pub(crate) fn unavailable(support: Availability) -> culprit_model::Error {
     let message = match support {
         Availability::Available => return invalid(),
         Availability::InstrumentationDisabled => {
-            culprit_core::message!("provider.mysql.session_memory.instrumentation")
+            culprit_model::message!("provider.mysql.session_memory.instrumentation")
         }
-        Availability::UnsupportedProduct => culprit_core::message!("provider.mysql.session_memory.mariadb"),
-        Availability::UnsupportedVersion => culprit_core::message!("provider.mysql.session_memory.version"),
+        Availability::UnsupportedProduct => culprit_model::message!("provider.mysql.session_memory.mariadb"),
+        Availability::UnsupportedVersion => culprit_model::message!("provider.mysql.session_memory.version"),
     };
-    culprit_core::Error::new(culprit_core::ErrorCode::Unsupported, message)
+    culprit_model::Error::new(culprit_model::ErrorCode::Unsupported, message)
 }
 
 async fn consumers<R: QueryRead>(reader: &mut R) -> Result<Consumers> {
@@ -125,7 +126,7 @@ pub(crate) struct Observations {
     pub current: BTreeMap<String, CurrentEvent>,
     pub truncated: bool,
     pub contexts_available: bool,
-    pub context_failure: Option<culprit_core::Error>,
+    pub context_failure: Option<culprit_model::Error>,
 }
 
 #[derive(Clone, Copy)]
@@ -223,7 +224,7 @@ pub(crate) async fn read<R: QueryRead>(reader: &mut R, context: &Context, limit:
         let events = reader.read(event_query(), vec![Value::UInt((limit + 1) as u64)], limit + 1).await;
         let mut events = match events {
             Ok(events) => events,
-            Err(error) if error.code == culprit_core::ErrorCode::PermissionDenied && error.detail.is_none() => {
+            Err(error) if error.code == culprit_model::ErrorCode::PermissionDenied && error.detail.is_none() => {
                 contexts_available = false;
                 context_failure = Some(error);
                 Vec::new()

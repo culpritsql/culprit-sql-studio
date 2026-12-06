@@ -195,7 +195,7 @@ mod tests {
     async fn failed_or_missing_native_status_has_no_measurement_scope_or_followup_read() {
         use crate::read::test_support::Read;
         for reply in [
-            Err(culprit_core::Error::invalid("native status is unavailable")),
+            Err(culprit_model::Error::invalid("native status is unavailable")),
             Ok(vec![]),
             Ok(vec![Rec::from_values(vec![("Status", Value::NULL)])]),
             Ok(vec![Rec::from_values(vec![("Status", Value::from(" "))])]),

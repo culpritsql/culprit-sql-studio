@@ -13,7 +13,7 @@ pub(crate) async fn timeout(connector: Arc<Connector>) -> (u32, ReadWorkMetrics)
     let result = reader.read(SLOW_CATALOG, vec![], 1).await;
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     assert_eq!(connector.source_shutdown(), SourceShutdown::Quiescent);
-    assert_eq!(result.err().expect("real native catalog read must time out").code, culprit_core::ErrorCode::Timeout);
+    assert_eq!(result.err().expect("real native catalog read must time out").code, culprit_model::ErrorCode::Timeout);
     let metrics = ReadWorkMetrics::from(reader.read_metrics().unwrap());
     assert!(metrics.is_valid() && !metrics.has_unconfirmed_work());
     (reader.query_count(), metrics)

@@ -70,7 +70,7 @@ pub(crate) struct RowLockLayout {
     pub sql: &'static str,
 }
 pub(crate) fn row_waits(flavor: Flavor, version: &str) -> RowLockLayout {
-    if flavor == Flavor::Mysql && culprit_core::version_at_least(version, [8, 0, 0]) {
+    if flavor == Flavor::Mysql && culprit_model::version_at_least(version, [8, 0, 0]) {
         RowLockLayout { sql: LOCK_WAITS_SQL }
     } else {
         RowLockLayout { sql: INNODB_LOCK_WAITS_SQL }

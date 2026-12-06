@@ -65,7 +65,7 @@ async fn healthy_lookups(mut conn: Conn) -> Run {
 #[tokio::main]
 async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
     let url =
-        std::env::var("CULPRIT_MYSQL_URL").map(culprit_core::Secret::from).map_err(|_| "set CULPRIT_MYSQL_URL")?;
+        std::env::var("CULPRIT_MYSQL_URL").map(culprit_model::Secret::from).map_err(|_| "set CULPRIT_MYSQL_URL")?;
     let pool = Pool::new(Opts::from_url(url.expose_secret())?);
     let started = Instant::now();
     let (a, b, c, d) = tokio::join!(

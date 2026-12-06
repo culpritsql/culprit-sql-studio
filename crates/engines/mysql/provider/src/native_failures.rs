@@ -6,8 +6,9 @@ use crate::{
     read::{OwnedRead, QueryRead, ReadSession, confirmed_result},
     sources,
 };
-use culprit_core::{Coverage, Error, ErrorCode, Result, telemetry::*};
+use culprit_model::{Coverage, Error, ErrorCode, Result, SharedResourceIdentity};
 use culprit_mysql_knowledge::native_failures::error_log::MysqlErrorLogSnapshot;
+use culprit_protocol::{CollectionBudget, CollectionStop};
 use std::sync::Arc;
 
 // Owned setup takes seven statements. Scan acquisition takes another seven; frozen collection verification
@@ -80,7 +81,7 @@ pub(crate) async fn capture<R: QueryRead>(
 
 fn source_error(error: Error) -> Error {
     if error.code == ErrorCode::PermissionDenied && error.detail.is_none() {
-        error.with_hint(culprit_core::message!("provider.mysql.native_failures.permissions"))
+        error.with_hint(culprit_model::message!("provider.mysql.native_failures.permissions"))
     } else {
         error
     }
@@ -109,7 +110,7 @@ async fn collect_from<R: OwnedRead>(
     if !requested {
         coverage.not_applicable(
             &sources::NATIVE_FAILURES,
-            culprit_core::message!("provider.native_failures.not_requested"),
+            culprit_model::message!("provider.native_failures.not_requested"),
         );
         return (None, coverage);
     }
@@ -119,9 +120,9 @@ async fn collect_from<R: OwnedRead>(
         } else {
             let reason = match availability {
                 error_log::Availability::UnsupportedProduct => {
-                    culprit_core::message!("provider.mysql.native_failures.mariadb")
+                    culprit_model::message!("provider.mysql.native_failures.mariadb")
                 }
-                _ => culprit_core::message!("provider.mysql.native_failures.version"),
+                _ => culprit_model::message!("provider.mysql.native_failures.version"),
             };
             coverage.not_applicable(&sources::NATIVE_FAILURES, reason);
         }
@@ -134,7 +135,7 @@ async fn collect_from<R: OwnedRead>(
             if captured.observations.truncated {
                 coverage.partial(
                     &sources::NATIVE_FAILURES,
-                    culprit_core::message!("provider.mysql.native_failures.partial"),
+                    culprit_model::message!("provider.mysql.native_failures.partial"),
                 );
             } else {
                 coverage.completed(&sources::NATIVE_FAILURES, captured.observations.rows.len());

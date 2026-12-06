@@ -1,13 +1,19 @@
 //! One selected lock point shares Activity/native lock decoders and the held read owner.
 use super::*;
 use crate::read::{OwnedRead, QueryRead, SameConnection};
+use culprit_model::{
+    ObservationBounds,
+    identity::{BlockingRequestState, FocusedRequestBinding, FocusedRequestMembership},
+};
 use culprit_mysql_knowledge::{
     activity::MysqlActivityPoint,
     blocking_capture::{BlockingCapture, BlockingDetail as Detail},
     frozen_capture::FrozenCapture,
     read_request::{BlockingRequest, mysql_session_id as session_id, native_thread},
 };
-use culprit_protocol::request_work::RequestOrigin;
+use culprit_protocol::{
+    MAX_BLOCKING_PARTICIPANTS, NativeReadContext, activity::BlockingClosureStatus, request_work::RequestOrigin,
+};
 use culprit_read::{ClientReadMetrics, NativeFrozenCapture};
 use mysql_async::Value;
 mod edges;
@@ -129,9 +135,9 @@ async fn capture<R: QueryRead>(
     if matches!(detail, Detail::MetadataLocks)
         && !crate::native_profile::supported(before.connection.flavor, &before.connection.version)
     {
-        return Err(culprit_core::Error::new(
-            culprit_core::ErrorCode::Unsupported,
-            culprit_core::t!("collection.unsupported"),
+        return Err(culprit_model::Error::new(
+            culprit_model::ErrorCode::Unsupported,
+            culprit_model::t!("collection.unsupported"),
         ));
     }
     if !before.connection.performance_schema || !before.process_wide {
@@ -203,7 +209,7 @@ async fn observe<R: QueryRead>(
     meta: &Metadata,
     focus: RequestOrigin<'_>,
     budget: &CollectionBudget,
-    grammar: &culprit_core::dialect::GrammarProfile,
+    grammar: &culprit_model::dialect::GrammarProfile,
 ) -> Result<Observation> {
     let sql_bytes = (budget.max_sql_bytes as usize).min(budget.total_bytes as usize / 8);
     let root = participants::root(reader, meta, focus, true, sql_bytes, grammar).await?;

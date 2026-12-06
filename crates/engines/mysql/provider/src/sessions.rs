@@ -9,9 +9,9 @@ use crate::{
     read::{OwnedRead, QueryRead, ReadSession, confirmed_result},
     rows::Rec,
 };
-use culprit_core::telemetry::*;
+use culprit_model::time::canonical_time;
 use culprit_model::{Error, Result, SessionAction, session_number, t};
-use culprit_protocol::{SessionActionOutcome, SessionActionTarget};
+use culprit_protocol::{CollectionBudget, NativeReadContext, SessionActionOutcome, SessionActionTarget};
 use mysql_async::Value;
 use std::sync::Arc;
 
@@ -25,8 +25,8 @@ pub(crate) async fn interrupt(
 ) -> Result<SessionActionOutcome> {
     let budget = CollectionBudget {
         max_queries: ACTION_QUERIES,
-        statement_timeout_ms: culprit_core::limits::OBSERVE_TIMEOUT.as_millis() as u32,
-        total_timeout_ms: culprit_core::limits::OBSERVE_TIMEOUT.as_millis() as u32,
+        statement_timeout_ms: culprit_model::limits::OBSERVE_TIMEOUT.as_millis() as u32,
+        total_timeout_ms: culprit_model::limits::OBSERVE_TIMEOUT.as_millis() as u32,
         ..Default::default()
     };
     let mut reader = ReadSession::new(connector.clone(), budget, Scope::Server);
@@ -136,12 +136,12 @@ pub(crate) async fn live_rows<R: QueryRead>(
     extra: &str,
 ) -> Result<LiveRows> {
     let before = if production { None } else { Context::read(reader, connector).await? };
-    let rows = reader.read(&live_query(extra, before.is_some()), vec![], culprit_core::limits::MAX_RESULT_ROWS).await;
+    let rows = reader.read(&live_query(extra, before.is_some()), vec![], culprit_model::limits::MAX_RESULT_ROWS).await;
     let (rows, before) = match rows {
         Ok(rows) => (rows, before),
         Err(error) if before.is_some() && context::optional(&error) => {
             // Missing instrumentation visibility must not hide ordinary process-list diagnostics.
-            (reader.read(&live_query(extra, false), vec![], culprit_core::limits::MAX_RESULT_ROWS).await?, None)
+            (reader.read(&live_query(extra, false), vec![], culprit_model::limits::MAX_RESULT_ROWS).await?, None)
         }
         Err(error) => return Err(error),
     };

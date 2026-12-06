@@ -3,8 +3,10 @@
 //! https://mariadb.com/docs/galera-cluster/reference/galera-cluster-status-variables
 use super::{instance, invalid, one, text};
 use crate::{connect::Flavor, read::QueryRead, rows::Rec};
-use culprit_core::{Error, ErrorCode, Result, operations::ClusterHealth, telemetry::*};
-use culprit_mysql_knowledge::galera::{GaleraRead, Status as DeclaredStatus, flag};
+use culprit_model::{Error, ErrorCode, Result};
+use culprit_mysql_knowledge::galera::{
+    ClusterHealth, GaleraRead, MariadbGaleraMetadata, MariadbGaleraPoint, Status as DeclaredStatus, flag,
+};
 
 #[derive(Clone, Debug)]
 pub(crate) struct Context {
@@ -27,7 +29,7 @@ pub(crate) fn supported(flavor: Flavor, version: &str) -> bool {
     }) == Availability::Available
 }
 pub(crate) fn unsupported() -> Error {
-    Error::new(ErrorCode::Unsupported, culprit_core::message!("provider.mysql.galera.unsupported"))
+    Error::new(ErrorCode::Unsupported, culprit_model::message!("provider.mysql.galera.unsupported"))
 }
 pub(crate) async fn context(reader: &mut impl QueryRead) -> Result<Context> {
     let platform = instance::platform(reader).await?;

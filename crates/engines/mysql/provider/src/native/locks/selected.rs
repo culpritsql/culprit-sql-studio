@@ -4,7 +4,7 @@ use crate::{
     native::{self, metadata::Metadata},
     read::QueryRead,
 };
-use culprit_core::telemetry::*;
+use culprit_protocol::MAX_BLOCKING_PARTICIPANTS;
 use mysql_async::Value;
 #[derive(Clone, Copy)]
 pub(crate) enum Family {

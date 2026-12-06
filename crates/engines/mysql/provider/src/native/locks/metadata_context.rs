@@ -1,8 +1,8 @@
 //! Execute one bounded metadata ticket endpoint.
 use super::*;
 use crate::{native::invalid, read::QueryRead};
-use culprit_core::telemetry::MAX_BLOCKING_PARTICIPANTS;
 use culprit_mysql_knowledge::metadata_locks::{decode_tickets, ticket_query};
+use culprit_protocol::MAX_BLOCKING_PARTICIPANTS;
 use mysql_async::Value;
 
 pub(crate) async fn read<R: QueryRead>(

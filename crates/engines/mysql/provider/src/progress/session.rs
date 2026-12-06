@@ -1,7 +1,7 @@
 //! An interactive process-list point has a session default database, never a native request generation.
 use super::*;
 use crate::rows::Rec;
-use culprit_model::t;
+use culprit_model::{t, time::canonical_time};
 use culprit_protocol::activity::SessionProgressContext;
 use mysql_async::Value;
 

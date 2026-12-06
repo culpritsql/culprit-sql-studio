@@ -22,11 +22,15 @@ use crate::{
     rows::Rec,
     vars::VariableSet,
 };
-use culprit_core::MeasurementScope;
-use culprit_core::{Error, ErrorCode, Result, telemetry::*};
+#[cfg(any(test, feature = "native-test-support"))]
+use culprit_core::telemetry::CollectionRequest;
+#[cfg(test)]
+use culprit_core::telemetry::*;
+use culprit_model::{Error, ErrorCode, Result};
 use culprit_mysql_knowledge::paged_capture::{
     MysqlPagedHeader, MysqlSettingsFrame, MysqlSnapshotKind, MysqlSnapshotRow,
 };
+use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown};
 use culprit_read::{ClientReadMetrics, NativePagedCapture, ReadBatch, SnapshotRecheck, SnapshotRecord, SnapshotScope};
 use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
@@ -321,7 +325,7 @@ impl<R: snapshot_io::SnapshotIo> NativePagedCapture for MysqlSnapshotReader<R> {
         };
         if self.declared.iter().any(|recipe| matches!(recipe, Recipe::Statements | Recipe::Definitions)) {
             if !meta.connection.performance_schema {
-                return Err(Error::new(ErrorCode::Unsupported, culprit_core::t!("collection.unsupported")));
+                return Err(Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.unsupported")));
             }
             let layout = native::statements::Layout::read(&mut self.io).await?;
             layout.require()?;
@@ -347,7 +351,7 @@ impl<R: snapshot_io::SnapshotIo> NativePagedCapture for MysqlSnapshotReader<R> {
         for &recipe in &self.declared {
             if matches!(recipe, Recipe::Catalog(native::catalog::Kind::Histograms))
                 && meta.connection.flavor == crate::connect::Flavor::Mysql
-                && !culprit_core::version_at_least(&meta.connection.version, [8, 0, 0])
+                && !culprit_model::version_at_least(&meta.connection.version, [8, 0, 0])
             {
                 self.not_applicable.insert(recipe.source().into());
             } else if matches!(recipe, Recipe::Operational(kind) if kind.requires_instrumentation() && !meta.connection.performance_schema)

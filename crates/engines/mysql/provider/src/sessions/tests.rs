@@ -3,6 +3,7 @@ use crate::{
     native::activity::test_support::{consumers, row, row_with},
     read::{OwnedRead, test_support::Read},
 };
+use culprit_core::telemetry::*;
 
 const UUID: &str = "f54a461c-0001-4000-8000-000000000001";
 const MARIADB_UID: &str = "q83hHHfky00d9QAi5bwmy+JVlfE=";

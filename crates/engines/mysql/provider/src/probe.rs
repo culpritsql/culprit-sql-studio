@@ -4,8 +4,8 @@ use crate::{
     rows::{query_one, query_with},
     vars,
 };
-use culprit_core::i18n::Message;
-use culprit_core::{Capability, Error, MissingCapability, Platform, Result, ServerInfo, t};
+use culprit_model::i18n::Message;
+use culprit_model::{Capability, Error, MissingCapability, Platform, Result, ServerInfo, t};
 use mysql_async::Value;
 
 /// What the probe learned about the server, shared by every collector.
@@ -95,14 +95,14 @@ impl Probe {
     }
 
     fn performance_schema_restart(&self) -> Message {
-        culprit_core::message!("provider.mysql.probe.performance_schema_restart", server = self.flavor.name())
+        culprit_model::message!("provider.mysql.probe.performance_schema_restart", server = self.flavor.name())
     }
 
     /// How to get statement statistics when performance_schema is off: the no-restart path first.
     fn statements_fix(&self) -> Message {
         match self.unlock_statement() {
             Some(sql) => Message::paragraph(vec![
-                culprit_core::message!("provider.mysql.probe.slow_log_now", sql = sql, server = self.flavor.name()),
+                culprit_model::message!("provider.mysql.probe.slow_log_now", sql = sql, server = self.flavor.name()),
                 self.performance_schema_restart(),
             ]),
             None => self.performance_schema_restart(),
@@ -115,7 +115,7 @@ impl Probe {
             Some(sql) => missing.with_action(
                 sql,
                 Some(Message::paragraph(vec![
-                    culprit_core::message!("provider.mysql.probe.slow_log_detail", server = self.flavor.name()),
+                    culprit_model::message!("provider.mysql.probe.slow_log_detail", server = self.flavor.name()),
                     self.performance_schema_restart(),
                 ])),
             ),
@@ -123,7 +123,7 @@ impl Probe {
         }
     }
 
-    pub fn server_info(&self, profile: &culprit_core::Profile) -> ServerInfo {
+    pub fn server_info(&self, profile: &culprit_model::Profile) -> ServerInfo {
         let mut capabilities = vec![Capability::TableStats, Capability::Sessions, Capability::Showplan];
         let mut missing = Vec::new();
         if self.performance_schema {
@@ -131,8 +131,8 @@ impl Probe {
         } else {
             // MariaDB ships with performance_schema off; MySQL with it on, so off there is someone's choice.
             let reason = match self.flavor {
-                Flavor::Mariadb => culprit_core::message!("provider.mysql.probe.no_statements.mariadb"),
-                Flavor::Mysql => culprit_core::message!("provider.mysql.probe.no_statements.mysql"),
+                Flavor::Mariadb => culprit_model::message!("provider.mysql.probe.no_statements.mariadb"),
+                Flavor::Mysql => culprit_model::message!("provider.mysql.probe.no_statements.mysql"),
             };
             missing.push(self.statements_missing(reason));
             if self.userstat == Some(true) {
@@ -141,15 +141,15 @@ impl Probe {
                 // MariaDB also counts index reads with userstat, which needs no restart; MySQL has no such setting.
                 let (reason, fix) = match self.flavor {
                     Flavor::Mariadb => (
-                        culprit_core::message!("provider.mysql.probe.no_index_usage.mariadb"),
-                        culprit_core::message!(
+                        culprit_model::message!("provider.mysql.probe.no_index_usage.mariadb"),
+                        culprit_model::message!(
                             "provider.mysql.probe.no_index_usage.mariadb_fix",
                             sql = "SET GLOBAL userstat = ON;"
                         ),
                     ),
                     Flavor::Mysql => (
-                        culprit_core::message!("provider.mysql.probe.no_index_usage.mysql"),
-                        culprit_core::message!("provider.mysql.probe.no_index_usage.mysql_fix"),
+                        culprit_model::message!("provider.mysql.probe.no_index_usage.mysql"),
+                        culprit_model::message!("provider.mysql.probe.no_index_usage.mysql_fix"),
                     ),
                 };
                 missing.push(MissingCapability::new(Capability::IndexUsage, reason).with_fix(fix));
@@ -159,7 +159,7 @@ impl Probe {
             } else {
                 missing.push(MissingCapability::new(
                     Capability::QueryPlans,
-                    culprit_core::message!("provider.mysql.probe.no_recorded_statements"),
+                    culprit_model::message!("provider.mysql.probe.no_recorded_statements"),
                 ));
             }
         }
@@ -168,7 +168,7 @@ impl Probe {
             capabilities.push(Capability::SlowLog);
         }
         ServerInfo {
-            engine: culprit_core::engine_ids::MYSQL,
+            engine: culprit_mysql_knowledge::ID,
             product: self.product(),
             version: self.version.clone(),
             edition: Some(self.comment.clone()).filter(|c| !c.is_empty()),
@@ -466,7 +466,7 @@ mod tests {
         assert!(missing(&probe(Flavor::Mysql, true)).is_empty());
 
         let connector = Connector::new(&culprit_core::ConnectionSpec {
-            engine: Some(culprit_core::engine_ids::MYSQL),
+            engine: Some(culprit_mysql_knowledge::ID),
             host: "db.example.com".into(),
             user: Some("reader".into()),
             ..Default::default()

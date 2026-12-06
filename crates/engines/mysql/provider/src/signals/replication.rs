@@ -22,7 +22,7 @@ pub(super) async fn read(reader: &mut impl QueryRead, flavor: Flavor, version: &
         }
         Err(error) => {
             let stopped = match error.detail {
-                Some(culprit_core::ErrorDetail::CollectionStopped(stop)) => Some(stop),
+                Some(culprit_model::ErrorDetail::CollectionStopped(stop)) => Some(stop),
                 _ => Some(CollectionStop::SourceUnavailable),
             };
             let coverage = StateSourceCoverage::unavailable(native::replication::SOURCE.into(), error.code, stopped);

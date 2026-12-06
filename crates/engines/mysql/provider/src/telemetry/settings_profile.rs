@@ -25,7 +25,7 @@ pub(super) fn verify_metadata(
     profile: Option<&crate::native_profile::NativeProfile>,
 ) -> Result<()> {
     if !crate::native_profile::supported(metadata.connection.flavor, &metadata.connection.version) {
-        return Err(Error::new(ErrorCode::Unsupported, culprit_core::t!("collection.unsupported")));
+        return Err(Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.unsupported")));
     }
     if let Some(profile) = profile {
         profile.verify_metadata(metadata)?;
