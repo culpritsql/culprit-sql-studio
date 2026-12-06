@@ -3,7 +3,8 @@
 
 use std::path::PathBuf;
 
-use culprit_core::{ConnectionSpec, Coverage, Error, MissingCapability, SshConfig};
+use culprit_model::{Coverage, Error, MissingCapability};
+use culprit_protocol::connection::{ConnectionSpec, SshConfig};
 use rusqlite::{Connection, ffi};
 
 use crate::collect::*;
@@ -26,7 +27,7 @@ fn reasons(missing: &[MissingCapability]) -> String {
                 "{:?}: {} | {}",
                 m.capability,
                 m.reason,
-                m.fix.as_ref().map(culprit_core::LocalizedText::text).unwrap_or("-")
+                m.fix.as_ref().map(culprit_model::LocalizedText::text).unwrap_or("-")
             )
         })
         .collect::<Vec<_>>()
@@ -84,13 +85,13 @@ fn generic_sqlite_errors_keep_the_result_code_without_guessing_from_the_message(
     ));
     assert!(matches!(
         error.diagnostic().unwrap().class,
-        Some(culprit_core::error::FailureClass::Database {
-            kind: culprit_core::error::DatabaseFailure::Other,
-            code: Some(culprit_core::error::DatabaseCode::Number(1)),
+        Some(culprit_model::error::FailureClass::Database {
+            kind: culprit_model::error::DatabaseFailure::Other,
+            code: Some(culprit_model::error::DatabaseCode::Number(1)),
         })
     ));
     assert!(!format!("{error:?}").contains("private-sqlite-value"));
-    assert!(culprit_core::error::local_operation_error_detail(&error).unwrap().contains("private-sqlite-value"));
+    assert!(culprit_model::error::local_operation_error_detail(&error).unwrap().contains("private-sqlite-value"));
 }
 
 #[test]
@@ -112,7 +113,7 @@ Sessions: SQLite has no server, so no sessions to list. | -"
         &mut conn,
         std::path::Path::new("example.sqlite"),
         "example",
-        culprit_core::Environment::Local,
+        culprit_model::Environment::Local,
         std::time::Instant::now(),
     )
     .unwrap();
@@ -169,8 +170,7 @@ fn plans() {
     use culprit_sqlite_portable::plan::{parse_text_in, plan_from_rows_for_grammar};
     let conn = Connection::open_in_memory().unwrap();
     conn.execute_batch("CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT)").unwrap();
-    let roster = culprit_portable_roster::builtin_roster();
-    let owner = roster.require(&culprit_core::engine_ids::SQLITE).unwrap();
+    let owner = crate::native_owner();
     let grammar = owner.grammar();
     let plan = explain(&conn, "SELECT name FROM t WHERE id = ?", grammar).unwrap();
     let reason = "Planned without parameter values: with statistics that hold value distributions, the chosen index \

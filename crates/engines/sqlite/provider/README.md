@@ -13,16 +13,14 @@ Read a SQLite database file's schema, settings and plans for Culprit.
 
 ## How it fits
 
-`culprit-workspace` supplies the file path. This provider returns `culprit-core` models for the pure Checks pipeline.
-It uses `culprit-read` for common capture and paging contracts and `rusqlite` for owned file access. It does not
-discover credentials or connect to a database server.
+`SqliteProvider` returns the file scan, selected rows, and estimated plan to the [SQLite Workspace binding](../../../culprit-workspace/src/registry/sqlite.rs). The binding composes the report input, registers recipes and pages the settled rows. SQLite Knowledge declares each read and interprets its native values.
 
 ## Main entry points
 
-- [`SqliteProvider`](src/lib.rs): implementation of the core `Provider` interface.
-- [`telemetry_recipes`](src/lib.rs): static declarations without opening a file.
-- [`plan`](src/plan.rs): native plan parsing and `plan_from_rows`.
-- [`read`](src/read.rs): bounded blocking work, interruption and close ownership.
-- [`sources`](src/sources.rs): supported native sources.
+- [SqliteProvider](src/lib.rs) opens the configured file for each bounded operation.
+- [CaptureReader](src/capture.rs) retains the file identity through the final paging check.
+- [Plan acquisition](src/plan.rs) collects and parses native plan rows.
+- [FileReader](src/read.rs) owns interruption and connection close.
+- [Source declarations](src/sources.rs) list the supported native sources.
 
-See [SQLite setup and limits](../../../docs/providers/sqlite.md).
+See [SQLite setup and limits](../../../../docs/providers/sqlite.md).

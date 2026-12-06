@@ -1,12 +1,19 @@
 use super::*;
-use culprit_core::ConnectionSpec;
 use culprit_core::telemetry::MssqlDataset;
-use culprit_core::{SnapshotAcquisition, TelemetryProvider};
+use culprit_core::telemetry::*;
+use culprit_core::{ConnectionSpec, ErrorCode, ProviderReadContext};
+use culprit_sqlite_knowledge::reads::FileDataset;
+use std::{path::PathBuf, time::Duration};
+
 use rusqlite::Connection;
+
+pub(super) fn open(spec: &ConnectionSpec) -> Result<SqliteBinding> {
+    SqliteBinding::open(spec, ProviderReadContext::unobserved())
+}
 
 #[test]
 fn unsupported_task_space_is_refused_before_opening_the_native_file() {
-    let provider = crate::SqliteProvider::new(&ConnectionSpec {
+    let provider = open(&ConnectionSpec {
         database: Some(std::env::temp_dir().join("culprit-unopened-task-space.sqlite").to_string_lossy().into()),
         ..Default::default()
     })
@@ -31,10 +38,11 @@ impl Fixture {
         conn.execute_batch(&format!("PRAGMA journal_mode={journal}; CREATE TABLE items(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT CHECK(length(name)>0)); CREATE INDEX ix_name ON items(name); INSERT INTO items(name) VALUES ('private-value'); ANALYZE;")).unwrap();
         Self(path)
     }
-    fn source(&self, request: &CollectionRequest) -> SnapshotSource<Reader> {
-        let path = self.0.clone();
-        let cap = Duration::from_millis(request.budget.statement_timeout_ms.into());
-        source_with_metadata_cap(FileReader::new(path.clone()), path, request, cap).unwrap()
+    fn source(&self, request: &CollectionRequest) -> Box<dyn TelemetrySource> {
+        open(&ConnectionSpec { database: Some(self.0.to_string_lossy().into()), ..Default::default() })
+            .unwrap()
+            .telemetry_source(request)
+            .unwrap()
     }
 }
 impl Drop for Fixture {
@@ -54,18 +62,6 @@ fn generous_metadata_budget() -> CollectionBudget {
     }
 }
 
-#[test]
-fn provider_source_caps_native_metadata_reads_at_250_ms() {
-    let request = CollectionRequest {
-        subject: CollectionSubject::Database,
-        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Settings),
-        budget: generous_metadata_budget(),
-    };
-    let path = PathBuf::from("unused.sqlite");
-    let source = source(FileReader::new(path.clone()), path, &request).unwrap();
-    assert_eq!(source.reader().metadata_read_cap, Duration::from_millis(250));
-}
-
 #[tokio::test]
 async fn file_scan_and_retained_settings_keep_the_same_verified_owner() {
     let fixture = Fixture::new("WAL");
@@ -76,7 +72,7 @@ async fn file_scan_and_retained_settings_keep_the_same_verified_owner() {
     .unwrap();
     let sqlite = roster.require(&culprit_core::engine_ids::SQLITE).unwrap();
     let postgres = roster.require(&culprit_core::engine_ids::POSTGRES).unwrap();
-    let provider = crate::SqliteProvider::new(&ConnectionSpec {
+    let provider = open(&ConnectionSpec {
         engine: Some(sqlite.id()),
         database: Some(fixture.0.to_string_lossy().into()),
         ..Default::default()
@@ -84,10 +80,8 @@ async fn file_scan_and_retained_settings_keep_the_same_verified_owner() {
     .unwrap();
     let options = culprit_core::SnapshotOptions::default();
     let wrong_owner = provider.acquire("file", &options).await.unwrap();
-    assert!(SnapshotAcquisition::from_sqlite(wrong_owner).compose(postgres, &roster).is_err());
-    let scan = SnapshotAcquisition::from_sqlite(provider.acquire("file", &options).await.unwrap())
-        .compose(sqlite, &roster)
-        .unwrap();
+    assert!(wrong_owner.compose(postgres, &roster).is_err());
+    let scan = provider.acquire("file", &options).await.unwrap().compose(sqlite, &roster).unwrap();
     assert_eq!(scan.setting("journal_mode").unwrap().value, "wal");
     assert_eq!(provider.source_shutdown(), SourceShutdown::Quiescent);
 
@@ -241,4 +235,67 @@ async fn query_limit_preserves_failed_read_accounting_and_still_rolls_back_and_c
     assert!(serde_json::to_string(&metrics).unwrap().contains("ROLLBACK"));
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
     Connection::open(&fixture.0).unwrap().execute("UPDATE items SET name='writer-after-failure'", []).unwrap();
+}
+
+#[tokio::test]
+async fn a_requested_shared_profile_is_explicitly_unsupported_while_file_evidence_stays_readable() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("shared-profile.sqlite");
+    let connection = Connection::open(&path).unwrap();
+    connection.execute_batch("CREATE TABLE profile_fixture(id INTEGER PRIMARY KEY,value TEXT);INSERT INTO profile_fixture(value) VALUES('owned fixture');").unwrap();
+    drop(connection);
+    let original = std::fs::read(&path).unwrap();
+    let provider = open(&ConnectionSpec {
+        engine: Some(culprit_sqlite_knowledge::ID),
+        database: Some(path.to_str().unwrap().into()),
+        ..Default::default()
+    })
+    .unwrap();
+    let ordinary = provider
+        .acquire("file", &SnapshotOptions::default())
+        .await
+        .and_then(|input| input.compose(provider.engine(), &culprit_portable_roster::builtin_roster()))
+        .unwrap();
+    assert!(ordinary.sources.iter().all(|source| source.source != culprit_core::source_id::SHARED_RESOURCE_DETAILS));
+    let options =
+        SnapshotOptions { collect_shared_resources: true, collect_request_memory: true, ..Default::default() };
+    let requested = provider
+        .acquire("file", &options)
+        .await
+        .and_then(|input| input.compose(provider.engine(), &culprit_portable_roster::builtin_roster()))
+        .unwrap();
+    let outcome = requested
+        .sources
+        .iter()
+        .find(|source| source.source == culprit_core::source_id::SHARED_RESOURCE_DETAILS)
+        .unwrap();
+    assert_eq!(outcome.state, culprit_core::SourceState::Unavailable);
+    assert!(outcome.reason.as_ref().and_then(culprit_core::LocalizedText::source).is_some());
+    let outcome = requested
+        .sources
+        .iter()
+        .find(|source| source.source == culprit_core::source_id::CURRENT_REQUEST_MEMORY)
+        .unwrap();
+    assert_eq!(outcome.state, culprit_core::SourceState::Unavailable);
+    assert!(outcome.reason.as_ref().and_then(culprit_core::LocalizedText::source).is_some());
+    assert!(requested.tables.iter().any(|table| table.name == "profile_fixture"));
+    assert_eq!(ordinary.tables.len(), requested.tables.len());
+    assert!(requested.pressure.is_none() && requested.resources.is_empty());
+    assert_eq!(std::fs::read(&path).unwrap(), original);
+    assert_eq!(provider.source_shutdown(), culprit_core::telemetry::SourceShutdown::Quiescent);
+    drop(provider);
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn archive_sources_match_provider_coverage() {
+    use culprit_sqlite_provider::sources::ALL;
+    use std::collections::BTreeSet;
+    let roster = culprit_portable_roster::builtin_roster();
+    let owner = roster.require(&culprit_core::engine_ids::SQLITE).unwrap();
+    let declared =
+        culprit_core::native_spec(owner).archive_placeholder_sources().iter().copied().collect::<BTreeSet<_>>();
+    let mut expected = ALL.iter().map(|source| source.name).collect::<BTreeSet<_>>();
+    expected.extend(culprit_core::source_id::ARCHIVE_FRAMEWORK_SOURCES);
+    assert_eq!(declared, expected);
 }

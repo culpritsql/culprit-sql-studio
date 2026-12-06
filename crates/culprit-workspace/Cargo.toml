@@ -21,7 +21,7 @@ mssql = ["dep:culprit-mssql-provider"]
 postgres = ["dep:culprit-postgres-provider"]
 yugabyte = ["dep:culprit-yugabyte-provider"]
 mysql = ["dep:culprit-mysql-provider"]
-sqlite = ["dep:culprit-sqlite-provider"]
+sqlite = ["dep:culprit-sqlite-provider", "dep:culprit-sqlite-knowledge"]
 clickhouse = ["dep:culprit-clickhouse-provider"]
 collector = ["dep:culprit-collector-host", "evidence", "dep:winapi-util"]
 evidence = ["dep:culprit-synthesis", "dep:culprit-warehouse", "dep:culprit-store-registry"]
@@ -91,6 +91,7 @@ culprit-postgres-provider = { workspace = true, optional = true }
 culprit-clickhouse-provider = { workspace = true, optional = true }
 culprit-yugabyte-provider = { workspace = true, optional = true }
 culprit-mysql-provider = { workspace = true, optional = true }
+culprit-sqlite-knowledge = { workspace = true, optional = true }
 culprit-sqlite-provider = { workspace = true, optional = true }
 culprit-notify = { workspace = true, optional = true }
 culprit-notify-slack = { workspace = true, optional = true }

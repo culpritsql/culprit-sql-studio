@@ -1,4 +1,8 @@
 //! Compose settled SQLite file reads using the admitted host interfaces.
+mod capture;
+pub(super) mod recipes;
+#[cfg(test)]
+mod tests;
 use culprit_core::{
     Ability, ConnectionSpec, ExplainMode, LiveState, Plan, Provider, ProviderReadContext, ResolvedEngine, Result,
     ResultSet, ServerInfo, SnapshotAcquisition, SnapshotOptions, TelemetryProvider,
@@ -18,7 +22,7 @@ impl SqliteBinding {
 #[async_trait::async_trait]
 impl Provider for SqliteBinding {
     fn as_telemetry(&self) -> Option<&dyn TelemetryProvider> {
-        Some(&self.0)
+        Some(self)
     }
 
     fn collector_version(&self) -> ComponentVersion {

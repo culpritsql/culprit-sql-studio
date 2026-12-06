@@ -1,5 +1,8 @@
 //! One query budget and native-template accounting span setup, metadata and transaction cleanup.
-use culprit_core::{Result, telemetry::*};
+use culprit_core::telemetry::{ReadMetricsRecorder, ReadTaskOutcome, ReadWorkMetrics};
+use culprit_model::Result;
+use culprit_protocol::CollectionStop;
+use culprit_read::{ReadConnectionRecorder, ReadProgress};
 use std::sync::{
     Arc,
     atomic::{AtomicU32, Ordering},
@@ -18,7 +21,7 @@ impl FileAccounting {
     pub(crate) fn new(maximum: u32) -> Self {
         Self::with_metrics(maximum, ReadMetricsRecorder::with_grammar(crate::native_owner().grammar()))
     }
-    pub(super) fn with_grammar(maximum: u32, grammar: &'static culprit_core::dialect::GrammarProfile) -> Self {
+    pub(super) fn with_grammar(maximum: u32, grammar: &'static culprit_model::dialect::GrammarProfile) -> Self {
         Self::with_metrics(maximum, ReadMetricsRecorder::with_grammar(grammar))
     }
     fn with_metrics(maximum: u32, metrics: ReadMetricsRecorder) -> Self {
@@ -28,7 +31,7 @@ impl FileAccounting {
         mut self,
         context: &culprit_core::ProviderReadContext,
     ) -> (Self, Option<culprit_core::ProviderReaderObservation>) {
-        let owner = context.is_observed().then(|| context.reader(culprit_core::engine_ids::SQLITE));
+        let owner = context.is_observed().then(|| context.reader(culprit_sqlite_knowledge::ID));
         if let Some(owner) = &owner {
             owner.setup_included();
             self.observer = Some(owner.observer());
@@ -69,7 +72,7 @@ impl FileAccounting {
         let result = work();
         progress.drained.store(result.is_ok(), Ordering::Relaxed);
         let outcome = match result.as_ref().err().and_then(|error| error.detail.as_ref()) {
-            Some(culprit_core::ErrorDetail::CollectionStopped(reason)) => ReadTaskOutcome::stopped(*reason),
+            Some(culprit_model::ErrorDetail::CollectionStopped(reason)) => ReadTaskOutcome::stopped(*reason),
             _ => ReadTaskOutcome { failed: result.is_err(), ..Default::default() },
         };
         self.metrics.finish(id.as_deref(), started.elapsed(), progress, &outcome);
@@ -88,7 +91,8 @@ impl FileAccounting {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use culprit_core::{Error, ErrorCode};
+    use culprit_core::telemetry::ReadStopCount;
+    use culprit_model::{Error, ErrorCode, plan::digest};
 
     #[test]
     fn explicit_statement_budget_stops_are_retained_without_running_sql() {

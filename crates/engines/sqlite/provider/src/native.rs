@@ -1,11 +1,15 @@
 //! Native SQL is shared by app projections and bounded export. No page scan or application statement execution.
 pub(crate) mod state;
-use culprit_core::{Result, telemetry::*};
+#[cfg(test)]
+use culprit_core::telemetry::ReadWorkMetrics;
+use culprit_model::{Error, Result};
+use culprit_protocol::{CollectionBudget, CollectionStop};
+use culprit_read::ReadProgress;
 use rusqlite::{Connection, Params, types::ValueRef};
 use std::{borrow::Borrow, sync::atomic::Ordering};
 
 use culprit_sqlite_knowledge::session::{NativeRow, Session};
-pub(crate) fn invalid() -> culprit_core::Error {
+pub(crate) fn invalid() -> Error {
     CollectionStop::InvalidPage.error()
 }
 
@@ -97,7 +101,7 @@ pub(crate) fn wal_bytes(path: &std::path::Path) -> Result<u64> {
     match std::fs::metadata(std::path::PathBuf::from(wal)) {
         Ok(metadata) => Ok(metadata.len()),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(0),
-        Err(_) => Err(culprit_core::Error::internal(culprit_sqlite_knowledge::scan::wal_unreadable())),
+        Err(_) => Err(Error::internal(culprit_sqlite_knowledge::scan::wal_unreadable())),
     }
 }
 

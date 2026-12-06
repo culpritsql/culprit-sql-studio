@@ -1,7 +1,9 @@
+use super::super::tests::open;
 use super::*;
-use culprit_core::ConnectionSpec;
 use culprit_core::TelemetryProvider;
 use culprit_core::telemetry::MssqlDataset;
+use culprit_core::{ConnectionSpec, ErrorCode};
+use std::path::PathBuf;
 
 fn unopened_path(label: &str) -> PathBuf {
     let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
@@ -21,12 +23,9 @@ fn request(dataset: SnapshotDataset, budget: CollectionBudget) -> CollectionRequ
 #[test]
 fn the_file_catalog_drives_every_constructor_without_opening_or_creating_a_file() {
     let path = unopened_path("declared");
-    let provider = crate::SqliteProvider::new(&ConnectionSpec {
-        database: Some(path.to_string_lossy().into_owned()),
-        ..Default::default()
-    })
-    .unwrap();
-    let catalog = crate::telemetry_recipes();
+    let provider =
+        open(&ConnectionSpec { database: Some(path.to_string_lossy().into_owned()), ..Default::default() }).unwrap();
+    let catalog = declarations();
     assert!(recipe_catalog_is_valid(&catalog));
     assert_eq!(catalog.len(), 10);
     for recipe in &catalog {
@@ -49,11 +48,8 @@ fn the_file_catalog_drives_every_constructor_without_opening_or_creating_a_file(
 #[test]
 fn unsupported_native_scope_and_sources_never_borrow_a_file_recipe() {
     let path = unopened_path("unsupported");
-    let provider = crate::SqliteProvider::new(&ConnectionSpec {
-        database: Some(path.to_string_lossy().into_owned()),
-        ..Default::default()
-    })
-    .unwrap();
+    let provider =
+        open(&ConnectionSpec { database: Some(path.to_string_lossy().into_owned()), ..Default::default() }).unwrap();
     let mut shared = request(SnapshotDataset::Settings, CollectionBudget::default());
     shared.subject = CollectionSubject::Shared {
         resource: SharedResourceIdentity {
@@ -69,7 +65,7 @@ fn unsupported_native_scope_and_sources_never_borrow_a_file_recipe() {
         [shared, activity, request(SnapshotDataset::Mssql(MssqlDataset::TaskSpace), CollectionBudget::default())]
     {
         assert!(select(&request).is_none());
-        assert!(crate::telemetry_recipes().iter().all(|recipe| !recipe.accepts(&request)));
+        assert!(declarations().iter().all(|recipe| !recipe.accepts(&request)));
         assert_eq!(provider.telemetry_source(&request).err().unwrap().code, ErrorCode::Unsupported);
         assert!(!path.exists());
     }
