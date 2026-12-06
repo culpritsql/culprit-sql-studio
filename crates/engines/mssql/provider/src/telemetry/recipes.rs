@@ -28,6 +28,7 @@ pub enum MssqlFrozenKind {
     Cleanup,
     BackupHistory,
     AgentJobs,
+    CompilerAdmission,
     RequestMemory,
     TaskSpace,
     PagePopulation,
@@ -366,21 +367,17 @@ const REGISTRATIONS: &[Registration] = &[
     .shared(&[RecipeSubject::Shared(SharedResourceKind::Instance)])
     .bounded(page_waits::focused_budget)
     .version(5),
-    Registration::database(
+    Registration::new(
         "mssql.focused-compiler-admission",
         RecipeSelector::Focused(FocusedRecipeKind::Mssql(MssqlFocusedRecipeKind::CompilationAdmission)),
-        |pool, request, host, port| {
-            Ok(Box::new(compiler_admission::CompilerAdmissionSource::new(pool, request, host, port)?))
-        },
+        Constructor::Frozen(MssqlFrozenKind::CompilerAdmission),
     )
     .bounded(compiler_admission::focused_budget)
     .version(4),
-    Registration::database(
+    Registration::new(
         "mssql.focused-shared-compiler-admission",
         RecipeSelector::Focused(FocusedRecipeKind::Mssql(MssqlFocusedRecipeKind::CompilationAdmission)),
-        |pool, request, host, port| {
-            Ok(Box::new(compiler_admission::CompilerAdmissionSource::new(pool, request, host, port)?))
-        },
+        Constructor::Frozen(MssqlFrozenKind::CompilerAdmission),
     )
     .shared(&[RecipeSubject::Shared(SharedResourceKind::Instance)])
     .bounded(compiler_admission::focused_budget)
@@ -746,6 +743,13 @@ pub(super) fn open(
             let scope = culprit_core::facts::mssql::task_space_request(&request)?;
             let native = task_space::open(pool, scope, &request.budget, host, port, None)?;
             Ok(Box::new(culprit_core::facts::mssql::bind_task_space_capture(native, &request, |work| {
+                ReadWorkMetrics::from_mssql_session(work.client, work.session)
+            })?))
+        }
+        MssqlCollectionPlan::Frozen(MssqlFrozenKind::CompilerAdmission, request) => {
+            let lookup = culprit_core::facts::mssql::compiler_request(&request)?;
+            let reader = compiler_admission::open(pool, lookup, &request.budget, host, port, None)?;
+            Ok(Box::new(culprit_core::facts::mssql::bind_compiler_capture(reader, &request, |work| {
                 ReadWorkMetrics::from_mssql_session(work.client, work.session)
             })?))
         }

@@ -101,8 +101,8 @@ pub use culprit_mssql_knowledge::{
     plan_capture::cache::{CacheFocus, CacheRead},
 };
 pub use telemetry::{
-    ActivityCensusCapture, BackupHistoryCapture, BlockingCapture, CacheCapture, CatalogCapture, GrantCapture,
-    MssqlCollectionPlan, MssqlFrozenKind, RegisteredCollection, TaskSpaceCapture, plan_collection,
+    ActivityCensusCapture, BackupHistoryCapture, BlockingCapture, CacheCapture, CatalogCapture, CompilerCapture,
+    GrantCapture, MssqlCollectionPlan, MssqlFrozenKind, RegisteredCollection, TaskSpaceCapture, plan_collection,
     retained_cache_budget,
 };
 mod tempdb_metadata_memory;
@@ -293,6 +293,22 @@ impl MssqlProvider {
         telemetry::open_task_space(
             self.pool.clone(),
             scope,
+            budget,
+            self.endpoint_host.clone(),
+            self.endpoint_port,
+            profile,
+        )
+    }
+
+    pub fn open_compiler(
+        &self,
+        lookup: culprit_mssql_knowledge::request_work::compiler::CompilerLookup,
+        budget: &culprit_protocol::CollectionBudget,
+        profile: Option<culprit_read::NativeProfileGuard>,
+    ) -> Result<CompilerCapture> {
+        telemetry::open_compiler(
+            self.pool.clone(),
+            lookup,
             budget,
             self.endpoint_host.clone(),
             self.endpoint_port,
