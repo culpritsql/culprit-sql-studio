@@ -4,8 +4,6 @@ use crate::{
     local_source::Context,
     read::{NativeRead, ReadError, ReadSession, invalid_data},
 };
-#[cfg(test)]
-use culprit_core::telemetry::*;
 use culprit_model::{Result, time::ObservationBounds};
 use culprit_mssql_knowledge::replication::ReplicationFrame;
 use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown};
