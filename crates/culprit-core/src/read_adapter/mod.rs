@@ -28,4 +28,6 @@ pub use profile::{GuardedTelemetrySource, SourceProfileGuard};
 pub use snapshot::{SnapshotBuffer, SnapshotReader, SnapshotRecheck, SnapshotRecord, SnapshotScope, SnapshotSource};
 
 mod postgres_progress;
-pub use postgres_progress::{BoundPostgresProgress, PostgresProgressRead, bind_postgres_progress};
+pub use postgres_progress::{
+    BoundPostgresProgress, PostgresProgressRead, bind_postgres_progress, project_postgres_progress,
+};

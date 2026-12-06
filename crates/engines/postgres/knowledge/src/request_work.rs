@@ -157,3 +157,5 @@ pub fn details(progress: &PostgresCopyProgress) -> RequestWorkDetails {
 }
 
 pub mod acquisition;
+
+pub mod progress;

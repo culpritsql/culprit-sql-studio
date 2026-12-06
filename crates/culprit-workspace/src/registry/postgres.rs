@@ -78,7 +78,26 @@ impl Provider for PostgresBinding {
     }
 
     async fn query_progress(&self, session: &str, with_plan: bool) -> Result<culprit_core::QueryProgress> {
-        self.0.query_progress(session, with_plan).await
+        let (read, plan) = self.0.query_progress(session, with_plan).await?;
+        let bound = culprit_core::read_adapter::bind_postgres_progress(read, None)?;
+        let mut progress = culprit_core::read_adapter::project_postgres_progress(session, bound);
+        if let Some(plan) = plan {
+            match plan.explain().await.and_then(bind_plan) {
+                Ok(mut plan) => {
+                    plan.edit_portable(|plan| {
+                        plan.raw = None;
+                        Ok(())
+                    })?;
+                    progress.plan = Some(plan);
+                }
+                Err(error) => {
+                    let base = progress.note.take().unwrap_or_default();
+                    let failed = culprit_core::t!("provider.postgres.progress.plan_failed", error = &error.message);
+                    progress.note = Some(format!("{base} {failed}").trim().to_string());
+                }
+            }
+        }
+        Ok(progress)
     }
 
     async fn live(&self) -> Result<LiveState> {
