@@ -4,12 +4,16 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::Val,
 };
-use culprit_core::telemetry::StoragePopulation;
+use culprit_model::{FileKind, resources::FileScope};
 
 #[tokio::test]
 async fn shared_log_uses_the_original_bounded_projection_with_native_database_two_and_exact_quantities() {
     let mut io = FakeRead::new(vec![Ok(vec![temp_log_layout_row()]), Ok(vec![temp_log_row()])]);
-    let rows = read(&mut io, Kind::TempLog, 1).await.unwrap().observations(Kind::TempLog).unwrap();
+    let rows = culprit_core::facts::mssql::bind_operational_rows(
+        Kind::TempLog.source().name,
+        read(&mut io, Kind::TempLog, 1).await.unwrap(),
+    )
+    .unwrap();
     let [row] = rows.as_slice() else { panic!("one exact shared log population") };
     let culprit_core::ObservationBody::OperationalSpace(space) = &row.body else { unreachable!() };
     assert_eq!(space.population, StoragePopulation::SharedTempdbTransactionLog);
@@ -105,10 +109,10 @@ async fn native_nulls_zeroes_and_configured_growth_values_are_retained_without_i
         );
         let mut io = FakeRead::new(vec![Ok(vec![temp_log_layout_row()]), Ok(vec![row])]);
         let Facts::Spaces(rows) = read(&mut io, Kind::TempLog, 1).await.unwrap() else { unreachable!() };
-        assert_eq!(rows[0].used_bytes.is_none(), matches!(used, Val::Null));
-        assert_eq!(rows[0].growth_enabled.is_none(), matches!(growth, Val::Null));
-        assert_eq!(rows[0].limit_bytes.is_none(), matches!(limit, Val::Null));
-        assert_eq!(rows[0].reuse_wait.is_none(), matches!(reason, Val::Null));
+        assert_eq!(rows[0].space.used_bytes.is_none(), matches!(used, Val::Null));
+        assert_eq!(rows[0].space.growth_enabled.is_none(), matches!(growth, Val::Null));
+        assert_eq!(rows[0].space.limit_bytes.is_none(), matches!(limit, Val::Null));
+        assert_eq!(rows[0].space.reuse_wait.is_none(), matches!(reason, Val::Null));
     }
 }
 

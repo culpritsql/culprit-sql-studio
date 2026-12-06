@@ -5,6 +5,7 @@ use culprit_core::{
     Coverage, DatabaseIdentity, FileKind, MeasurementScope, Observation, ServerInfo,
     operations::{SpacePart, SpaceUsage},
 };
+use culprit_mssql_knowledge::resources::space::{SpaceAllocation, SpaceAllocationKind, SpaceReading};
 use std::sync::Arc;
 /// This database's transaction log, as a space.
 pub(crate) fn log_name(database: &str) -> String {
@@ -21,14 +22,14 @@ pub(crate) fn tempdb_name() -> String {
     culprit_model::t!("provider.mssql.space.tempdb")
 }
 
-pub(crate) fn tempdb_parts(parts: &[native::SpacePart]) -> Vec<SpacePart> {
+pub(crate) fn tempdb_parts(parts: &[SpaceAllocation]) -> Vec<SpacePart> {
     parts
         .iter()
         .filter_map(|part| {
             let key = match part.kind {
-                native::SpacePartKind::Users => culprit_model::key!("provider.mssql.space.user_objects"),
-                native::SpacePartKind::Internals => culprit_model::key!("provider.mssql.space.internal_objects"),
-                native::SpacePartKind::Versions => culprit_model::key!("provider.mssql.version_store"),
+                SpaceAllocationKind::UserObjects => culprit_model::key!("provider.mssql.space.user_objects"),
+                SpaceAllocationKind::InternalObjects => culprit_model::key!("provider.mssql.space.internal_objects"),
+                SpaceAllocationKind::VersionStore => culprit_model::key!("provider.mssql.version_store"),
             };
             part.bytes
                 .as_deref()
@@ -37,14 +38,15 @@ pub(crate) fn tempdb_parts(parts: &[native::SpacePart]) -> Vec<SpacePart> {
         })
         .collect()
 }
-fn space(database: &str, fact: native::SpaceFact, source: &str) -> Option<SpaceUsage> {
+fn space(database: &str, reading: SpaceReading, source: &str) -> Option<SpaceUsage> {
+    let fact = reading.space;
     let name = match fact.kind {
         FileKind::Log => log_name(database),
         FileKind::Temp => tempdb_name(),
         _ => filegroup_name(database, fact.native_name.as_deref()?),
     };
     Some(SpaceUsage {
-        origin: Some(culprit_core::telemetry::StoragePointRef { source: source.into(), key: fact.key.clone() }),
+        origin: Some(culprit_core::telemetry::StoragePointRef { source: source.into(), key: reading.key }),
         name,
         kind: fact.kind,
         scope: fact.scope,
@@ -153,7 +155,7 @@ async fn collect_with<R: crate::read::NativeRead>(
         }
         if StorageRead::recognizes(kind.source().name) {
             sources.push(match &result {
-                Ok((facts, _)) => StateSourceCoverage::collected(kind.source().name.into(), facts.len() as u32),
+                Ok((facts, _)) => StateSourceCoverage::collected(kind.source().name.into(), facts.row_count() as u32),
                 Err(error) => StateSourceCoverage::unavailable(
                     kind.source().name.into(),
                     error.code,
@@ -162,7 +164,7 @@ async fn collect_with<R: crate::read::NativeRead>(
             });
         }
         if let Some((facts, originals)) = coverage.read(kind.source(), result) {
-            coverage.completed(kind.source(), facts.len());
+            coverage.completed(kind.source(), facts.row_count());
             points.extend(originals.into_iter().filter(|row| StorageRead::recognizes(&row.source)));
             append_observations(&mut observations, &server.database, facts, kind.source().name);
         }
@@ -196,21 +198,8 @@ async fn read_kind<R: crate::read::NativeRead>(
 ) -> culprit_model::Result<(native::Facts, Vec<culprit_core::Observation>)> {
     use culprit_core::telemetry::*;
     let facts = native::read(reader, kind, 10_000).await?;
-    if let native::Facts::SuspectPages(point) = &facts
-        && point.row.database != database
-    {
-        return Err(CollectionStop::SourceChanged.error());
-    }
-    let observations = facts.clone().observations(kind)?;
-    if observations.iter().any(|row| match &row.body {
-        culprit_core::ObservationBody::OperationalSpace(point) => {
-            point.database.as_deref().is_some_and(|name| name != database)
-        }
-        culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-            culprit_core::facts::MssqlFact::MssqlDatabaseFile(point),
-        )) => point.database != database,
-        _ => false,
-    }) {
+    let observations = culprit_core::facts::mssql::bind_operational_rows(kind.source().name, facts.clone())?;
+    if !facts.matches_database(database) {
         return Err(CollectionStop::SourceChanged.error());
     }
     Ok((facts, observations))

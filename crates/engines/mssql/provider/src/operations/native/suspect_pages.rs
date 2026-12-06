@@ -1,15 +1,15 @@
 //! One native aggregate supplies the original active subset and the independent all-retained population.
 use super::*;
-use crate::read::{database_writable, optional_text};
-use culprit_core::telemetry::*;
+use crate::read::{database_writable, optional_text, text};
 use culprit_model::Counter;
-use culprit_mssql_knowledge::suspect_pages::{READ, SuspectPageRow, sample};
+use culprit_model::time::canonical_time;
+use culprit_mssql_knowledge::suspect_pages::{READ, SuspectPageRow, SuspectPageSample, sample};
 
 pub(super) fn query() -> String {
     READ.query.to_owned()
 }
 
-pub(super) fn decode(rows: &[crate::value::Rec]) -> Result<SuspectPages> {
+pub(super) fn decode(rows: &[crate::value::Rec]) -> Result<SuspectPageSample> {
     let [row] = rows else { return Err(invalid_data()) };
     let code = integer(row, "native_error")?;
     let point = if code == 0 {
