@@ -1,8 +1,6 @@
 //! A selected local AG secondary retains redo/blocker endpoints without user-workload execution or a new pool.
 use super::ActivityReader;
 use super::participants::{self, RequestState};
-#[cfg(test)]
-use super::*;
 use crate::local_source::Context;
 use crate::read::{NativeRead, invalid_data};
 use culprit_model::{
@@ -106,21 +104,6 @@ impl<R: NativeRead> ActivityReader<R> {
             before: left,
             after: right,
         })
-    }
-}
-#[cfg(test)]
-impl<R: NativeRead> ActivityReader<R> {
-    pub(crate) async fn capture_readable_secondary_recovery(
-        &mut self,
-        focus: &culprit_core::telemetry::SourceReadFocus,
-        execution: &culprit_core::telemetry::SourceReadExecutionScope,
-    ) -> Result<culprit_core::telemetry::MssqlReadableSecondaryRecoveryPoint> {
-        use culprit_core::facts::mssql::{bind_recovery_point, recovery_origin};
-        use culprit_core::telemetry::SourceReadExecutionScope;
-        let original = focus.readable_secondary_request().ok_or_else(invalid_data)?;
-        let SourceReadExecutionScope::Local(scope) = execution else { return Err(invalid_data()) };
-        let read = self.read_readable_secondary_recovery(recovery_origin(original)?.as_origin(), scope, None).await?;
-        bind_recovery_point(read, original)
     }
 }
 #[cfg(test)]

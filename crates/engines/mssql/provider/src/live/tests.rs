@@ -5,7 +5,9 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::Val,
 };
-use culprit_core::telemetry::*;
+use culprit_model::{Environment, Error, ErrorCode};
+use culprit_mssql_knowledge::ID;
+use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown, connection::ConnectionSpec};
 pub(super) mod support;
 use support::{authority, platform, target};
 
@@ -24,13 +26,11 @@ async fn production_live_reads_keep_the_original_query_count_and_do_not_acquire_
         Ok(vec![crate::activity::tests::metadata(42)]),
         Ok(vec![crate::activity::tests::details(42, "SELECT original_statement")]),
     ]);
-    let (live, database) = collect_qualified_from(&mut reader, false).await.unwrap();
-    assert_eq!(live.activity_census.as_ref().unwrap().source.target.database(), Some(&database));
+    let (live, database) = collect_native_from(&mut reader, false).await.unwrap();
+    assert_eq!(live.census.context.target.database(), Some(&database));
     assert_eq!(reader.query_count(), 2);
-    assert!(live.sessions[0].action_target.is_none());
-    assert!(live.session_actions.is_empty());
-    assert!(live.session_action_route.is_none());
-    assert_eq!(live.sessions[0].sql.as_deref(), Some("SELECT original_statement"));
+    assert!(live.action_context.is_none());
+    assert_eq!(live.census.rows[0].sql.as_deref(), Some("SELECT original_statement"));
 }
 
 #[tokio::test]
@@ -42,13 +42,12 @@ async fn nonproduction_targets_keep_the_original_native_key_and_verified_member_
         Ok(vec![crate::activity::tests::details(42, "SELECT original_statement")]),
         Ok(vec![authority()]),
     ]);
-    let (live, _) = collect_qualified_from(&mut reader, true).await.unwrap();
-    let action = live.sessions[0].action_target.as_ref().unwrap();
-    assert_eq!(action.activity, target().activity);
-    assert!(action.context.has_qualified_local_owner());
-    assert_eq!(action.context, target().context);
-    assert!(action.statement.is_some(), "retain the original native handle and offsets");
-    assert_eq!(live.session_actions, vec![SessionAction::Terminate]);
+    let (live, _) = collect_native_from(&mut reader, true).await.unwrap();
+    let context = live.action_context.as_ref().unwrap();
+    assert!(context.has_qualified_local_owner());
+    assert_eq!(context, &target().context);
+    assert_eq!(live.census.rows[0].point.key, target().activity);
+    assert!(live.census.rows[0].point.statement_identity.is_some(), "retain the original native handle and offsets");
     assert_eq!(reader.query_count(), 5);
 }
 
@@ -57,7 +56,7 @@ async fn missing_member_or_denied_authority_keeps_live_positives_without_an_acti
     for denied in [false, true] {
         let unknown = replace(&authority(), &[("replica_id", Val::Null)]);
         let mut replies = if denied {
-            vec![Err(ReadError::Source(culprit_core::Error::new(culprit_core::ErrorCode::PermissionDenied, "fixture")))]
+            vec![Err(ReadError::Source(Error::new(ErrorCode::PermissionDenied, "fixture")))]
         } else {
             vec![Ok(vec![platform()]), Ok(vec![unknown.clone()])]
         };
@@ -73,11 +72,10 @@ async fn missing_member_or_denied_authority_keeps_live_positives_without_an_acti
             replies.push(Ok(vec![unknown]));
         }
         let mut reader = activity_reader(replies);
-        let (live, _) = collect_qualified_from(&mut reader, true).await.unwrap();
-        assert_eq!(live.sessions.len(), 1);
-        assert_eq!(live.sessions[0].sql.as_deref(), Some("SELECT original_statement"));
-        assert!(live.sessions[0].action_target.is_none());
-        assert!(live.session_actions.is_empty());
+        let (live, _) = collect_native_from(&mut reader, true).await.unwrap();
+        assert_eq!(live.census.rows.len(), 1);
+        assert_eq!(live.census.rows[0].sql.as_deref(), Some("SELECT original_statement"));
+        assert!(live.action_context.is_none());
         assert!(!live.notes.is_empty());
     }
 }
@@ -95,10 +93,9 @@ async fn foreign_database_sessions_remain_visible_without_borrowing_the_selected
         Ok(vec![crate::activity::tests::details(42, "SELECT foreign_context")]),
         Ok(vec![authority()]),
     ]);
-    let (live, _) = collect_qualified_from(&mut reader, true).await.unwrap();
-    assert_eq!(live.sessions[0].database.as_deref(), Some("other_database"));
-    assert!(live.sessions[0].action_target.is_none());
-    assert!(live.session_actions.is_empty());
+    let (live, _) = collect_native_from(&mut reader, true).await.unwrap();
+    assert_eq!(live.census.rows[0].point.database.as_deref(), Some("other_database"));
+    assert!(live.action_context.is_some());
 }
 
 #[tokio::test]
@@ -107,23 +104,23 @@ async fn malformed_native_authority_is_not_hidden_as_an_unavailable_action() {
         Ok(vec![platform()]),
         Ok(vec![replace(&authority(), &[("database_name", Val::Text(String::new()))])]),
     ]);
-    let error = collect_qualified_from(&mut reader, true).await.unwrap_err();
+    let error = collect_native_from(&mut reader, true).await.err().unwrap();
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::InvalidPage);
     assert_eq!(reader.query_count(), 2);
 }
 
 #[tokio::test]
 async fn direct_provider_actions_still_refuse_production_before_any_native_work() {
-    let spec = culprit_core::ConnectionSpec {
-        engine: Some(culprit_core::engine_ids::MSSQL),
+    let spec = ConnectionSpec {
+        engine: Some(ID),
         host: "fixture.invalid".into(),
         user: Some("fixture".into()),
         password: Some("fixture".into()),
-        environment: culprit_core::Environment::Production,
+        environment: Environment::Production,
         ..Default::default()
     };
     let provider = crate::MssqlProvider::new(&spec).unwrap();
     let error = provider.interrupt_session(&target(), SessionAction::Terminate).await.unwrap_err();
-    assert_eq!(error.code, culprit_core::ErrorCode::PermissionDenied);
+    assert_eq!(error.code, ErrorCode::PermissionDenied);
     assert_eq!(provider.source_shutdown(), SourceShutdown::Quiescent);
 }

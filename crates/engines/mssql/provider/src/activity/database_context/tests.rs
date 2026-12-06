@@ -7,11 +7,9 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::Val,
 };
-use culprit_core::telemetry::DatabaseIdentityExt;
-use culprit_core::{
-    Error, ErrorCode,
-    telemetry::{CollectionBudget, CollectionStop},
-};
+use culprit_model::{DatabaseIdentity, Error, ErrorCode};
+use culprit_mssql_knowledge::ID;
+use culprit_protocol::{CollectionBudget, CollectionStop, CollectionTarget};
 
 fn reader(replies: Vec<crate::read::ReadResult<Vec<Rec>>>, identity: IdentityDetail) -> ActivityReader<FakeRead> {
     ActivityReader::new(
@@ -30,14 +28,11 @@ async fn boxed_authority_reuses_single_native_platform_and_process_projection_wi
     assert!(authority.is_qualified());
     let context = authority.capture_context().unwrap();
     assert!(context.database.incarnation.is_none(), "local native GUID is not a global database namespace");
-    let other_host = culprit_core::DatabaseIdentity::server(
-        culprit_core::engine_ids::MSSQL,
-        "shop",
-        "another-host.invalid",
-        1433,
-        None,
+    let other_host = DatabaseIdentity::server(ID, "shop", "another-host.invalid", 1433, None);
+    assert_ne!(
+        CollectionTarget::from(context.database.clone()).telemetry_id().unwrap(),
+        CollectionTarget::from(other_host).telemetry_id().unwrap()
     );
-    assert_ne!(context.database.telemetry_id().unwrap(), other_host.telemetry_id().unwrap());
     assert!(context.epoch.is_some());
     assert_eq!(context.at, "2020-01-01T06:00:00.000000000Z");
     let identity = authority.native_identity().unwrap();
