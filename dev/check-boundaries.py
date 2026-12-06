@@ -3217,6 +3217,29 @@ def cli_store_sites(root):
 # Include inline tests, integration fixtures under src, and include!-only files in the namespace contract.
 CORE_PUBLIC_GLOB_CEILING = 0
 CORE_PARENT_GLOB_CEILING = 0
+ADAPTER_GLOB_AREAS = ("authentication", "telemetry", "recovery", "notify")
+ADAPTER_GLOB_CEILING = 0
+
+
+def adapter_glob_ceilings(root):
+    for area in ADAPTER_GLOB_AREAS:
+        directory = root / "crates" / area
+        globs = []
+        if directory.is_dir():
+            for path in sorted(directory.rglob("*.rs")):
+                syntax = mask_tokens(path.read_text(), literals=True)
+                for declaration in USE.finditer(syntax):
+                    end = syntax.find(";", declaration.end())
+                    if end < 0:
+                        continue
+                    tree = syntax[declaration.end():end]
+                    if "*" not in tree:
+                        continue
+                    for parts, _ in import_paths(tree):
+                        if parts[-1] != "*":
+                            continue
+                        globs.append(location(path.relative_to(root), syntax, declaration.start(), "::".join(parts)))
+        yield "glob import", f"crates/{area}", ADAPTER_GLOB_CEILING, globs
 
 
 def core_namespace_ceilings(root):
@@ -3278,6 +3301,7 @@ def architecture_ceilings(root, rust=None):
             owner = knowledge.parent.parent.name
             yield "foreign engine name", scope, 0, list(foundation_engine_sites(root, knowledge, rust, owner=owner))
     yield from core_namespace_ceilings(root)
+    yield from adapter_glob_ceilings(root)
     yield from core_model_ceilings(root, rust)
     yield "direct concrete store", "culprit-cli", CLI_DIRECT_STORE_CEILING, cli_store_sites(root)
     yield from secret_access_ceilings(root, rust, location)

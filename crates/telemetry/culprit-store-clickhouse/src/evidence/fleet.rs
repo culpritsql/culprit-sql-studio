@@ -1,6 +1,10 @@
 //! Bounded ClickHouse per-resource head discovery; candidates are verified against committed manifests later.
-use super::*;
-use culprit_evidence::analytical::evidence::FleetResourceQuery;
+use super::{ClickHouseReadStore, invalid};
+use crate::{client::QueryRequest, schema::quote};
+use culprit_evidence::analytical::{evidence::FleetResourceQuery, read_store::AnalyticalReadPage};
+use culprit_evidence::delivery::contract::Contract;
+use culprit_model::Result;
+use std::collections::BTreeMap;
 
 pub(super) async fn read(
     store: &ClickHouseReadStore,

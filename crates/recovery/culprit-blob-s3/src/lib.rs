@@ -22,7 +22,9 @@ use culprit_evidence::delivery::object_store::bridge;
 use culprit_evidence::delivery::object_store::provider::RecoveryProvider;
 #[cfg(feature = "write")]
 use culprit_evidence::delivery::object_store::provider::RecoveryTarget;
-use culprit_evidence::delivery::object_store::transport::*;
+use culprit_evidence::delivery::object_store::transport::ObjectRead;
+#[cfg(feature = "write")]
+use culprit_evidence::delivery::object_store::transport::{ObjectTransport, ObjectWrite, WriteCondition};
 use culprit_model::{Result, error_detail::DeliveryProblem};
 use culprit_model::{error::FailureClass, locate_error};
 use std::{

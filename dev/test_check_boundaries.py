@@ -1421,6 +1421,40 @@ class ArchitectureCeilingTests(unittest.TestCase):
         source.write_text(source.read_text().replace("use super::*;", "use super::Record;"))
         BOUNDARIES.verify_ceilings(self.root)
 
+    def test_adapter_glob_imports_fail_closed_for_production_and_tests(self):
+        for area in ("authentication", "telemetry", "recovery", "notify"):
+            with self.subTest(area=area):
+                prod = self.write(
+                    f"crates/{area}/culprit-fixture/src/lib.rs",
+                    r'''
+                    // use super::*;
+                    const SAMPLE: &str = "use external::*;";
+                    pub struct Entry;
+                    ''',
+                )
+                BOUNDARIES.verify_ceilings(self.root)
+
+                prod.write_text("use external::transport::{self, *};\n")
+                with self.assertRaisesRegex(RuntimeError, rf"crates/{area}: 1 glob import \(ratchet ceiling 0\)"):
+                    BOUNDARIES.verify_ceilings(self.root)
+
+                prod.write_text("#[cfg(test)]\nmod tests {\n    use super::*;\n}\n")
+                with self.assertRaisesRegex(RuntimeError, rf"crates/{area}: 1 glob import \(ratchet ceiling 0\)"):
+                    BOUNDARIES.verify_ceilings(self.root)
+
+                prod.write_text("pub struct Entry;\n")
+                integration = self.write(
+                    f"crates/{area}/culprit-fixture/tests/smoke.rs",
+                    "use culprit_fixture::*;\n",
+                )
+                with self.assertRaisesRegex(RuntimeError, rf"crates/{area}: 1 glob import \(ratchet ceiling 0\)"):
+                    BOUNDARIES.verify_ceilings(self.root)
+
+                integration.write_text("use culprit_fixture::Entry;\n")
+                BOUNDARIES.verify_ceilings(self.root)
+                prod.unlink()
+                integration.unlink()
+
     def test_final_layout_checks_both_analysis_roots(self):
         core = "crates/culprit-core/src/analysis"
         checks = "crates/culprit-checks/src"

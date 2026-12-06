@@ -31,7 +31,7 @@ fn configuration_error() -> culprit_model::Error {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::Audience;
     #[test]
     fn authentication_metadata_cannot_redirect_credentials_to_another_origin() {
         for endpoint in [

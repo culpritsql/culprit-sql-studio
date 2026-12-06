@@ -224,7 +224,16 @@ fn metadata_credentials_invalid() -> Error {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{MAX_REPLY_BYTES, metadata_header, metadata_unavailable, reply, sts_unavailable};
+    #[cfg(unix)]
+    use super::{assertion_unavailable, read_assertion};
+    use culprit_model::{
+        Secret,
+        error::{FailureClass, HttpFailure},
+    };
+    #[cfg(unix)]
+    use std::time::Duration;
+    use ureq::http::Response;
 
     #[test]
     fn rejected_token_replies_keep_typed_status_without_the_body() {

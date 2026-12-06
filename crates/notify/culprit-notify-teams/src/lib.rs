@@ -161,11 +161,15 @@ impl NotificationSink for TeamsSink {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::TeamsSink;
+    use culprit_model::{Result, t};
     use culprit_notify::{
-        AlertCategory, AlertSeverity, AlertTransition, ObservedHttpResponse, OutboundHttpResponse, RecordedTransport,
-        RedactedAlertEvent, ResponseBodyError, test_support::StaticSecretCredentials,
+        AlertCategory, AlertSeverity, AlertTransition, NotificationSink, ObservedHttpResponse, OutboundHttpResponse,
+        RecordedTransport, RedactedAlertEvent, ResponseBodyError, SinkDeliveryReceipt,
+        test_support::StaticSecretCredentials,
     };
+    use culprit_read::cancellation::CollectionCancellation;
+    use serde_json::{Value, json};
 
     const WORKFLOW_ORIGIN: &str = "https://workflows.example.com";
     const WORKFLOW_TARGET: &str = "/workflows/demo/triggers/manual/paths/invoke?sig=example-signature";

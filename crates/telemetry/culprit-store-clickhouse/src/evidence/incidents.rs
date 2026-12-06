@@ -1,7 +1,14 @@
 //! Candidate lookup shares native projection and limits with ordinary authenticated reads.
-use super::*;
-use culprit_evidence::analytical::evidence::IncidentCandidateSelection;
+use super::{ClickHouseReadStore, invalid};
+use crate::{client::QueryRequest, schema::quote};
+use culprit_evidence::analytical::{
+    evidence::{IncidentCandidateSelection, IncidentDiscoveryRequest},
+    read_store::AnalyticalReadPage,
+};
+use culprit_evidence::delivery::contract::Contract;
+use culprit_model::Result;
 use culprit_protocol::TelemetryStream;
+use std::collections::BTreeMap;
 
 pub(super) async fn read(
     store: &ClickHouseReadStore,

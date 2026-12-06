@@ -1,4 +1,14 @@
-use super::*;
+use super::{
+    AlertSeverity, AlertTransition, HttpMethod, OutboundHttpResponse, RecordedTransport, config, creds, event,
+    user_credentials,
+};
+use crate::{GitHubIssueSink, GitHubIssues, SINK_KIND};
+use async_trait::async_trait;
+use culprit_model::{Error, Result, t};
+use culprit_notify::{NotificationSink, NotificationTransport, SinkDeliveryReceipt};
+use culprit_read::cancellation::CollectionCancellation;
+use serde_json::{Value, json};
+use std::sync::Arc;
 
 fn reply(status: u16, body: Value) -> Result<OutboundHttpResponse> {
     Ok(OutboundHttpResponse { status, body: serde_json::to_vec(&body).unwrap() })

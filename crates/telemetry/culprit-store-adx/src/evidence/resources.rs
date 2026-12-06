@@ -1,8 +1,12 @@
 //! Bounded Kusto search of existing publication rows. Labels come from authenticated original metadata later.
-use super::*;
+use super::AdxReadStore;
 use crate::client::QueryRequest;
-use culprit_evidence::analytical::evidence::PublishedResourceClock;
-use culprit_model::error_detail::DeliveryProblem;
+use culprit_evidence::analytical::{
+    evidence::{PublishedResourceClock, PublishedResourceQuery},
+    read_store::AnalyticalReadPage,
+};
+use culprit_evidence::delivery::contract::Contract;
+use culprit_model::{Result, error_detail::DeliveryProblem};
 use serde_json::json;
 use std::collections::BTreeMap;
 

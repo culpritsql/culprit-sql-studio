@@ -1,11 +1,14 @@
 //! Candidate filters never establish original native identity or incident causality.
-use super::*;
+use super::AdxReadStore;
 use crate::client::QueryRequest;
-use culprit_evidence::analytical::evidence::IncidentCandidatePosition;
-use culprit_evidence::analytical::evidence::IncidentCandidateSelection;
-use culprit_model::error_detail::DeliveryProblem;
+use culprit_evidence::analytical::{
+    evidence::{IncidentCandidatePosition, IncidentCandidateSelection, IncidentDiscoveryRequest},
+    read_store::AnalyticalReadPage,
+};
+use culprit_evidence::delivery::contract::Contract;
+use culprit_model::{Result, error_detail::DeliveryProblem};
 use culprit_protocol::TelemetryStream;
-use serde_json::json;
+use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
 pub(super) async fn read(

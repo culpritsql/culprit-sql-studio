@@ -66,7 +66,8 @@ fn resource(payload: &Value) -> Value {
 }
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{MAX_FAILURES, MAX_TEXT_CHARS, summary};
+    use serde_json::{Value, json};
     fn frame(level: i32, event: &str, payload: Value) -> Value {
         json!({"TableKind":"QueryCompletionInformation","Columns":[
             {"ColumnName":"Level"},{"ColumnName":"EventTypeName"},{"ColumnName":"StatusCodeName"},{"ColumnName":"Payload"}],
