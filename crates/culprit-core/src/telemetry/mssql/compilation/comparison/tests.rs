@@ -9,7 +9,7 @@ fn point() -> CompilationCounterPoint {
             crate::facts::MssqlFact::MssqlQueryCompilation(Box::new(native)),
         )),
     );
-    CompilationCounterPoint::from_observation(&row).unwrap()
+    crate::telemetry::compilation_counter_point(&row).unwrap()
 }
 
 #[test]
@@ -37,4 +37,21 @@ fn native_mean_is_required_and_invalid_means_never_turn_into_a_zero_baseline() {
     let mut point = point();
     point.average_duration_us = 0.0;
     assert!(point.is_valid(), "native zero remains distinct from unavailable or invalid metadata");
+}
+
+#[test]
+fn measured_empty_compilation_baseline_still_claims_sql_server() {
+    let owner = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
+    let foreign = culprit_portable_roster::builtin_subset(&[crate::engine_ids::POSTGRES]).unwrap();
+    let baseline = compilation_baseline_from_observations(
+        "original-compiler-read",
+        None,
+        Some(crate::SourceState::Empty),
+        &[],
+        None,
+    )
+    .unwrap();
+    assert!(baseline.is_valid());
+    assert!(owner.admit_value(&baseline).is_ok());
+    assert!(foreign.admit_value(&baseline).is_err());
 }

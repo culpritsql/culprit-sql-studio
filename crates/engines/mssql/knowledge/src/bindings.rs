@@ -118,6 +118,8 @@ fn export_engine_declarations() {
     crate::request_work::execution_profile::ParallelOperatorContext::export(&config).unwrap();
     crate::request_work::execution_profile::ParallelOperatorContextGap::export(&config).unwrap();
     crate::request_work::execution_profile::ParallelOperatorObservation::export(&config).unwrap();
+    crate::query_store::compilation::baseline::CompilationBaseline::export(&config).unwrap();
+    crate::query_store::compilation::baseline::CompilationCounterPoint::export(&config).unwrap();
     crate::resources::readable_history::MssqlReadableResourceHistory::export(&config).unwrap();
     crate::resources::readable_history::MssqlReadableResourceLimitation::export(&config).unwrap();
     crate::resources::readable_history::MssqlResourceReplicaRole::export(&config).unwrap();

@@ -1,12 +1,10 @@
 //! Query Store reads use one native options and interval declaration.
 
 pub mod compilation;
-pub mod original_identity;
-
-pub mod compilation;
 pub mod intervals;
 mod mode;
 pub mod options;
+pub mod original_identity;
 pub mod periods;
 pub mod sql;
 pub mod timeline;

@@ -227,7 +227,7 @@ fn select_original_query(
         if MssqlQueryCompilation::identity_key(&point.identity)? == expected {
             selected = Some(QueryCompilationSelection::Observed {
                 observation: Box::new((*reference).clone()),
-                counters: Box::new(CompilationCounterPoint::from_observation(native)?),
+                counters: Box::new(crate::telemetry::compilation_counter_point(native)?),
             });
         }
     }

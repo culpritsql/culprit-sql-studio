@@ -2,14 +2,19 @@
 use super::*;
 use std::collections::BTreeSet;
 mod comparison;
-pub use comparison::{CompilationBaseline, CompilationCounterPoint, MAX_COMPILATION_BASELINE_BYTES};
+pub use comparison::{
+    compilation_baseline_from_observations, compilation_baseline_from_snapshot, compilation_counter_point,
+};
 pub use culprit_mssql::query_store::compilation::{
     MssqlCompilationStage, MssqlCompilationTimings, MssqlQueryCompilation, compilation_namespace,
 };
 #[cfg(test)]
 mod timings;
 
-pub const MAX_QUERY_COMPILATION_OBSERVATIONS: usize = 10_000;
+pub use culprit_mssql::query_store::compilation::baseline::{
+    CompilationBaseline, CompilationCounterPoint, MAX_COMPILATION_BASELINE_BYTES, MAX_QUERY_COMPILATION_OBSERVATIONS,
+};
+use culprit_mssql::query_store::compilation::baseline::{compilation_context_is_valid, native_context_fits_database};
 
 /// A read of retained query compilation entries. Acquisition bounds do not replace the entries' native lifetimes.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
@@ -44,11 +49,7 @@ impl CompilationSnapshot {
     pub fn is_valid(&self) -> bool {
         let mut keys = BTreeSet::new();
         valid_key(&self.source)
-            && self.context.as_ref().is_none_or(|context| {
-                context.is_valid()
-                    && context.target.database().is_some_and(|database| database.engine == crate::engine_ids::MSSQL)
-                    && context.partition == SourcePartition::Target
-            })
+            && self.context.as_ref().is_none_or(compilation_context_is_valid)
             && ObservationBounds::new(&self.observed_from, &self.observed_until).is_some()
             && self.observations.len() <= MAX_QUERY_COMPILATION_OBSERVATIONS
             && self.observations.iter().all(|row| {
@@ -62,16 +63,6 @@ impl CompilationSnapshot {
                     && keys.insert(&row.key)
             })
     }
-}
-
-fn native_context_fits_database(context: &NativeReadContext, database: &crate::DatabaseIdentity) -> bool {
-    context.target.database().is_some_and(|observed| {
-        if observed.incarnation.is_some() && database.incarnation.is_some() {
-            observed.telemetry_id().ok().zip(database.telemetry_id().ok()).is_some_and(|(left, right)| left == right)
-        } else {
-            observed.comparison(database) == crate::Comparison::Compatible
-        }
-    })
 }
 
 #[cfg(test)]

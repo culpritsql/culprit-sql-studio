@@ -81,7 +81,7 @@ fn select_baseline(baseline: &EvidenceCapture) -> Result<CompilationBaseline> {
     before.bounds()?;
     let rows = before.rows()?;
     let source = before.outcome(rows.len())?;
-    CompilationBaseline::from_observations(
+    crate::telemetry::compilation_baseline_from_observations(
         &before.coverage.source,
         Some(baseline.source().snapshot_read_context()?),
         Some(source.state),

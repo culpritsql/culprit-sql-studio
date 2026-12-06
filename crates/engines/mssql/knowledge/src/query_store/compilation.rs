@@ -13,6 +13,7 @@ use culprit_model::{
 use culprit_protocol::{CollectionStop, NativeReadContext};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
+pub mod baseline;
 mod timings;
 pub use timings::{MssqlCompilationStage, MssqlCompilationTimings};
 
