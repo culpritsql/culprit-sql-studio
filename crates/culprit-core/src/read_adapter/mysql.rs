@@ -20,11 +20,36 @@ use culprit_mysql_knowledge::{
     digest_history::{DigestCounters, DigestDefinition},
     frozen_capture::{FrozenCapture, InstanceCapture},
     paged_capture::{MysqlPagedHeader, MysqlSettingsFrame, MysqlSnapshotKind, MysqlSnapshotRow},
+    read_request::ProfiledRead,
     reads::sources,
     request_work::{MysqlCurrentRequestRead, MysqlProgress, valid_current_request_read},
     resource_discovery::{DiscoveredInstance, InstanceRead},
 };
 use culprit_read::{ClientReadMetrics, NativePagedCapture, SnapshotRecord};
+
+pub fn mysql_profiled_read(
+    admission: &crate::telemetry::SourceProfileAdmission,
+    verify: impl FnOnce(&crate::telemetry::BuiltinRecipeSafety) -> Result<bool>,
+) -> Result<(ProfiledRead, crate::telemetry::BuiltinRecipeSafety)> {
+    use crate::telemetry::{FocusedRecipeKind, MysqlQuestion, RecipeSelector, SourceReadQuestion, TelemetryCollection};
+
+    let policy = admission.builtin_policy().ok_or_else(|| CollectionStop::SourceChanged.error())?;
+    if !verify(policy)? {
+        return Err(CollectionStop::SourceChanged.error());
+    }
+    let selected = match admission.selector() {
+        RecipeSelector::Collection(TelemetryCollection::Activity) => ProfiledRead::Activity,
+        RecipeSelector::Collection(TelemetryCollection::DeadlockHistory) => ProfiledRead::DeadlockHistory,
+        RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Settings)) => ProfiledRead::Settings,
+        RecipeSelector::Focused(FocusedRecipeKind::Blocking) => ProfiledRead::Blocking,
+        RecipeSelector::Focused(FocusedRecipeKind::CurrentRequestWork) => ProfiledRead::CurrentRequestWork,
+        selector if selector == SourceReadQuestion::Mysql(MysqlQuestion::MetadataLockContext).selector() => {
+            ProfiledRead::MetadataLocks
+        }
+        _ => return Err(CollectionStop::InvalidPage.error()),
+    };
+    Ok((selected, policy.clone()))
+}
 
 pub fn mysql_instance_discovery_budget(
     request: &crate::telemetry::ResourceDiscoveryRequest,

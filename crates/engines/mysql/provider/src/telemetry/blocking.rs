@@ -1,7 +1,6 @@
 //! One selected lock point shares Activity/native lock decoders and the held read owner.
 use super::*;
 use crate::read::{OwnedRead, QueryRead, SameConnection};
-use culprit_core::read_adapter::SourceProfileGuard;
 use culprit_core::telemetry::MysqlQuestion;
 use culprit_mysql_knowledge::{
     blocking_capture::{BlockingCapture, BlockingDetail as Detail, BlockingLocks, BlockingParticipant},
@@ -93,12 +92,12 @@ pub(super) fn source(connector: Arc<Connector>, request: &CollectionRequest) -> 
 pub(super) fn profile_source(
     connector: Arc<Connector>,
     request: &CollectionRequest,
-    admission: &SourceProfileAdmission,
+    profile: impl FnOnce() -> Result<crate::MysqlNativeProfile>,
 ) -> Result<MysqlSource> {
     if bounded_budget(&request.budget) != request.budget {
         return Err(native::invalid());
     }
-    open(connector, request, Some(SourceProfileGuard::new(request, admission)?), Detail::Blocking)
+    open(connector, request, Some(profile()?), Detail::Blocking)
 }
 pub(super) fn metadata_source(connector: Arc<Connector>, request: &CollectionRequest) -> Result<MysqlSource> {
     if !matches!(&request.selection,CollectionSelection::SourceRead {focus,..} if focus.question==SourceReadQuestion::Mysql(MysqlQuestion::MetadataLockContext))
@@ -110,32 +109,30 @@ pub(super) fn metadata_source(connector: Arc<Connector>, request: &CollectionReq
 pub(super) fn metadata_profile_source(
     connector: Arc<Connector>,
     request: &CollectionRequest,
-    admission: &SourceProfileAdmission,
+    profile: impl FnOnce() -> Result<crate::MysqlNativeProfile>,
 ) -> Result<MysqlSource> {
-    if metadata_budget(&request.budget) != request.budget
-        || admission.selector() != SourceReadQuestion::Mysql(MysqlQuestion::MetadataLockContext).selector()
-    {
+    if metadata_budget(&request.budget) != request.budget {
         return Err(native::invalid());
     }
-    open(connector, request, Some(SourceProfileGuard::new(request, admission)?), Detail::MetadataLocks)
+    open(connector, request, Some(profile()?), Detail::MetadataLocks)
 }
 fn open(
     connector: Arc<Connector>,
     request: &CollectionRequest,
-    profile: Option<SourceProfileGuard>,
+    profile: Option<crate::MysqlNativeProfile>,
     detail: Detail,
 ) -> Result<MysqlSource> {
     let focus = focus(request)?;
+    if matches!(detail, Detail::MetadataLocks) != focus.execution.is_some() {
+        return Err(native::invalid());
+    }
     crate::probe::database_of(&connector)?;
     let mut request = request.clone();
     request.budget = match detail {
         Detail::Blocking => bounded_budget(&request.budget),
         Detail::MetadataLocks => metadata_budget(&request.budget),
     };
-    let connector = profile.map_or_else(
-        || connector.clone(),
-        |profile| Arc::new(connector.with_profile(crate::builtin_safety::native_profile(profile))),
-    );
+    let connector = profile.map_or_else(|| connector.clone(), |profile| Arc::new(connector.with_profile(profile)));
     let reader = Reader {
         io: ReadSession::new(connector.clone(), request.budget.clone(), Scope::Server),
         connector,

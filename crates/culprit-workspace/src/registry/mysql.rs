@@ -144,7 +144,14 @@ impl TelemetryProvider for MysqlBinding {
         request: &culprit_core::telemetry::CollectionRequest,
         profile: &culprit_core::telemetry::SourceProfileAdmission,
     ) -> Result<Box<dyn culprit_core::telemetry::TelemetrySource>> {
-        bind_source(self.0.open_safety_source(request, profile)?)
+        use culprit_core::read_adapter::{SourceProfileGuard, mysql_profiled_read};
+        use culprit_mysql_provider::{MysqlNativeProfile, verify_builtin_safety};
+
+        let (selected, policy) = mysql_profiled_read(profile, verify_builtin_safety)?;
+        bind_source(self.0.open_profiled_source(request, selected, || {
+            let guard = SourceProfileGuard::new(request, profile)?;
+            Ok(MysqlNativeProfile::builtin(guard.native_guard(), move || verify_builtin_safety(&policy)))
+        })?)
     }
 
     fn telemetry_source(

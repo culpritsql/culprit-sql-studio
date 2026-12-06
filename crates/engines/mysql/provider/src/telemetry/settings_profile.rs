@@ -23,7 +23,7 @@ pub(super) fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
 pub(super) fn source(
     connector: Arc<Connector>,
     request: &CollectionRequest,
-    admission: &SourceProfileAdmission,
+    profile: impl FnOnce() -> Result<crate::MysqlNativeProfile>,
 ) -> Result<MysqlSource> {
     request.validate()?;
     if request.selection != CollectionSelection::plain_snapshot(SnapshotDataset::Settings)
@@ -31,12 +31,7 @@ pub(super) fn source(
     {
         return Err(native::invalid());
     }
-    let guard = culprit_core::read_adapter::SourceProfileGuard::new(request, admission)?;
-    snapshot_source(
-        Arc::new(connector.with_profile(crate::builtin_safety::native_profile(guard))),
-        request,
-        Recipe::Settings,
-    )
+    snapshot_source(Arc::new(connector.with_profile(profile()?)), request, Recipe::Settings)
 }
 pub(super) fn verify_metadata(
     metadata: &Metadata,

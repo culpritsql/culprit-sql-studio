@@ -1,5 +1,4 @@
 //! Thin native recipes over the shared snapshot lifecycle. No archive, scheduler or destination ownership.
-use culprit_core::telemetry::MysqlQuestion;
 mod activity;
 mod blocking;
 mod events;
@@ -142,29 +141,20 @@ pub(crate) fn source(connector: Arc<Connector>, request: &CollectionRequest) -> 
     recipes::open(connector, request)
 }
 
-pub(crate) fn safety_source(
+pub(crate) fn profile_source(
     connector: Arc<Connector>,
     request: &CollectionRequest,
-    profile: &SourceProfileAdmission,
+    selected: culprit_mysql_knowledge::read_request::ProfiledRead,
+    profile: impl FnOnce() -> Result<crate::MysqlNativeProfile>,
 ) -> Result<MysqlSource> {
-    match profile.selector() {
-        RecipeSelector::Collection(TelemetryCollection::Activity) => {
-            activity::profile_source(connector, request, profile)
-        }
-        RecipeSelector::Collection(TelemetryCollection::DeadlockHistory) => {
-            events::profile_source(connector, request, profile)
-        }
-        RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Settings)) => {
-            settings_profile::source(connector, request, profile)
-        }
-        RecipeSelector::Focused(FocusedRecipeKind::Blocking) => blocking::profile_source(connector, request, profile),
-        selector if selector == SourceReadQuestion::Mysql(MysqlQuestion::MetadataLockContext).selector() => {
-            blocking::metadata_profile_source(connector, request, profile)
-        }
-        RecipeSelector::Focused(FocusedRecipeKind::CurrentRequestWork) => {
-            crate::progress::profile_source(connector, request, profile)
-        }
-        _ => Err(native::invalid()),
+    use culprit_mysql_knowledge::read_request::ProfiledRead;
+    match selected {
+        ProfiledRead::Activity => activity::profile_source(connector, request, profile),
+        ProfiledRead::DeadlockHistory => events::profile_source(connector, request, profile),
+        ProfiledRead::Settings => settings_profile::source(connector, request, profile),
+        ProfiledRead::Blocking => blocking::profile_source(connector, request, profile),
+        ProfiledRead::MetadataLocks => blocking::metadata_profile_source(connector, request, profile),
+        ProfiledRead::CurrentRequestWork => crate::progress::profile_source(connector, request, profile),
     }
 }
 pub(crate) fn profile_selectors() -> Vec<RecipeSelector> {

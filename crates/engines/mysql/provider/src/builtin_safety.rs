@@ -127,6 +127,7 @@ pub fn verify(policy: &BuiltinRecipeSafety) -> Result<bool> {
             && matches!(&recipe.admission,RecipeAdmission::BuiltinSafety(selected) if selected.as_ref()==policy)
     }))
 }
+#[cfg(test)]
 pub(crate) fn native_profile(
     approved: culprit_core::read_adapter::SourceProfileGuard,
 ) -> crate::native_profile::NativeProfile {

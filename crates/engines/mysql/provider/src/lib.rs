@@ -236,20 +236,17 @@ impl MysqlProvider {
     }
 }
 
+pub use native_profile::NativeProfile as MysqlNativeProfile;
 pub use telemetry::{FrozenReader, MysqlSource, PagedReader};
 
 impl MysqlProvider {
-    pub fn open_safety_source(
+    pub fn open_profiled_source(
         &self,
         request: &culprit_core::telemetry::CollectionRequest,
-        profile: &culprit_core::telemetry::SourceProfileAdmission,
+        selected: culprit_mysql_knowledge::read_request::ProfiledRead,
+        profile: impl FnOnce() -> Result<MysqlNativeProfile>,
     ) -> Result<MysqlSource> {
-        let policy =
-            profile.builtin_policy().ok_or_else(|| culprit_core::telemetry::CollectionStop::SourceChanged.error())?;
-        if !builtin_safety::verify(policy)? {
-            return Err(culprit_core::telemetry::CollectionStop::SourceChanged.error());
-        }
-        telemetry::safety_source(self.connector.clone(), request, profile)
+        telemetry::profile_source(self.connector.clone(), request, selected, profile)
     }
 
     pub fn open_source(&self, request: &culprit_core::telemetry::CollectionRequest) -> Result<MysqlSource> {
@@ -273,7 +270,13 @@ impl culprit_core::TelemetryProvider for MysqlProvider {
         request: &culprit_core::telemetry::CollectionRequest,
         profile: &culprit_core::telemetry::SourceProfileAdmission,
     ) -> Result<Box<dyn culprit_core::telemetry::TelemetrySource>> {
-        self.open_safety_source(request, profile)?.into_telemetry()
+        use culprit_core::read_adapter::{SourceProfileGuard, mysql_profiled_read};
+        let (selected, policy) = mysql_profiled_read(profile, verify_builtin_safety)?;
+        self.open_profiled_source(request, selected, || {
+            let guard = SourceProfileGuard::new(request, profile)?;
+            Ok(MysqlNativeProfile::builtin(guard.native_guard(), move || verify_builtin_safety(&policy)))
+        })?
+        .into_telemetry()
     }
 
     fn telemetry_source(

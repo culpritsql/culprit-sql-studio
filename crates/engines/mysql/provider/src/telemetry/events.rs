@@ -42,17 +42,17 @@ pub(super) fn source(connector: Arc<Connector>, request: &CollectionRequest) -> 
 pub(super) fn profile_source(
     connector: Arc<Connector>,
     request: &CollectionRequest,
-    profile: &SourceProfileAdmission,
+    profile: impl FnOnce() -> Result<crate::MysqlNativeProfile>,
 ) -> Result<MysqlSource> {
     if bounded_budget(&request.budget) != request.budget {
         return Err(native::invalid());
     }
-    open(connector, request, Some(culprit_core::read_adapter::SourceProfileGuard::new(request, profile)?))
+    open(connector, request, Some(profile()?))
 }
 fn open(
     connector: Arc<Connector>,
     request: &CollectionRequest,
-    profile: Option<culprit_core::read_adapter::SourceProfileGuard>,
+    profile: Option<crate::MysqlNativeProfile>,
 ) -> Result<MysqlSource> {
     request.validate()?;
     request.subject.require_database()?;
@@ -62,10 +62,7 @@ fn open(
     crate::probe::database_of(&connector)?;
     let mut request = request.clone();
     request.budget = bounded_budget(&request.budget);
-    let connector = profile.map_or_else(
-        || connector.clone(),
-        |profile| Arc::new(connector.with_profile(crate::builtin_safety::native_profile(profile))),
-    );
+    let connector = profile.map_or_else(|| connector.clone(), |profile| Arc::new(connector.with_profile(profile)));
     let reader = Reader {
         io: ReadSession::new(connector.clone(), request.budget.clone(), Scope::Server),
         connector,

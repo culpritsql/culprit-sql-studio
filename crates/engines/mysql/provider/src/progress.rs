@@ -51,18 +51,18 @@ pub(crate) fn source(connector: Arc<Connector>, request: &CollectionRequest) -> 
 pub(crate) fn profile_source(
     connector: Arc<Connector>,
     request: &CollectionRequest,
-    admission: &SourceProfileAdmission,
+    profile: impl FnOnce() -> Result<crate::MysqlNativeProfile>,
 ) -> Result<crate::telemetry::MysqlSource> {
     if bounded_budget(&request.budget) != request.budget {
         return Err(source_native::invalid());
     }
-    open(connector, request, Some(culprit_core::read_adapter::SourceProfileGuard::new(request, admission)?))
+    open(connector, request, Some(profile()?))
 }
 
 fn open(
     connector: Arc<Connector>,
     request: &CollectionRequest,
-    profile: Option<culprit_core::read_adapter::SourceProfileGuard>,
+    profile: Option<crate::MysqlNativeProfile>,
 ) -> Result<crate::telemetry::MysqlSource> {
     request.validate()?;
     request.subject.require_database()?;
@@ -79,10 +79,7 @@ fn open(
     let focus = checked_native_origin(focus)?.into_owned();
     let mut request = request.clone();
     request.budget = bounded_budget(&request.budget);
-    let connector = profile.map_or_else(
-        || connector.clone(),
-        |guard| Arc::new(connector.with_profile(crate::builtin_safety::native_profile(guard))),
-    );
+    let connector = profile.map_or_else(|| connector.clone(), |guard| Arc::new(connector.with_profile(guard)));
     let reader = Reader {
         io: ReadSession::new(connector.clone(), request.budget.clone(), Scope::Server),
         connector,
