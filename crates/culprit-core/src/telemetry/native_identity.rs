@@ -1,56 +1,30 @@
 //! Native identifiers remain source-owned; common collection code interprets no provider-specific components.
 use super::{
-    CollectionDescription, CollectionStop, Deserialize, NativePlanIdentity, NativePlanIdentityExt, NativeQueryIdentity,
-    NativeQueryIdentityExt, PlanDefinition, QueryDefinition, Result, Serialize, TS, valid_digest,
+    CollectionDescription, CollectionStop, NativePlanIdentity, NativePlanIdentityExt, NativeQueryIdentity,
+    NativeQueryIdentityExt, PlanDefinition, QueryDefinition, Result,
 };
 pub(crate) use culprit_model::identity::native_properties_valid;
 pub use culprit_model::identity::{MAX_NATIVE_QUALIFIERS, NativeIdentity};
 
-/// A known native entity can remain unresolved when its definition was not retained or cannot be read.
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, Hash)]
-#[serde(deny_unknown_fields)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub struct NativeDefinitionReference {
-    pub native: NativeIdentity,
-    pub definition_id: Option<String>,
-}
-impl NativeDefinitionReference {
-    pub fn is_valid(&self) -> bool {
-        self.native.is_valid() && self.definition_id.as_deref().is_none_or(valid_digest)
-    }
-    pub fn is_resolved(&self) -> bool {
-        self.definition_id.is_some()
-    }
+pub use culprit_model::runtime_measurement::{NativeDefinitionReference, StatementReferences};
+
+pub trait StatementReferencesExt {
+    fn bind_query_definition<'a>(
+        &self,
+        source: &CollectionDescription,
+        definition: Option<&'a QueryDefinition>,
+    ) -> Result<Option<&'a QueryDefinition>>;
+    fn bind_plan_definition<'a>(
+        &self,
+        source: &CollectionDescription,
+        definition: Option<&'a PlanDefinition>,
+    ) -> Result<Option<&'a PlanDefinition>>;
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq, Eq, Hash)]
-#[serde(deny_unknown_fields)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub struct StatementReferences {
-    /// None means that even the native query identity could not be resolved.
-    pub query: Option<NativeDefinitionReference>,
-    /// None means the source supplies no plan for this measurement. An unresolved known plan is explicit.
-    pub plan: Option<NativeDefinitionReference>,
-}
-impl StatementReferences {
-    pub fn is_valid(&self) -> bool {
-        self.query.as_ref().is_none_or(NativeDefinitionReference::is_valid)
-            && self.plan.as_ref().is_none_or(NativeDefinitionReference::is_valid)
-            && (self.plan.as_ref().is_none_or(|plan| !plan.is_resolved())
-                || self.query.as_ref().is_some_and(NativeDefinitionReference::is_resolved))
-    }
-    pub fn is_resolved(&self) -> bool {
-        self.query.as_ref().is_some_and(NativeDefinitionReference::is_resolved)
-            && self.plan.as_ref().is_none_or(NativeDefinitionReference::is_resolved)
-    }
-}
-
-impl StatementReferences {
+impl StatementReferencesExt for StatementReferences {
     /// One pure source-scoped definition binding, reused by workload joins and archive detail links.
     /// A numerically equal identifier in another incarnation/namespace is never a fallback.
-    pub fn bind_query_definition<'a>(
+    fn bind_query_definition<'a>(
         &self,
         source: &CollectionDescription,
         definition: Option<&'a QueryDefinition>,
@@ -71,7 +45,7 @@ impl StatementReferences {
         }
         Ok(definition)
     }
-    pub fn bind_plan_definition<'a>(
+    fn bind_plan_definition<'a>(
         &self,
         source: &CollectionDescription,
         definition: Option<&'a PlanDefinition>,

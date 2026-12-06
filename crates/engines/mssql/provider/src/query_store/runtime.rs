@@ -5,10 +5,7 @@ use crate::{
     },
     value::Rec,
 };
-use culprit_core::{
-    Result,
-    telemetry::{NativePlanIdentity, NativeQueryIdentity, canonical_time},
-};
+use culprit_model::{NativePlanIdentity, NativeQueryIdentity, Result, time::canonical_time};
 
 pub(crate) use culprit_mssql_knowledge::query_store::sql::{milliseconds, relation};
 
@@ -49,19 +46,19 @@ pub(crate) struct PlanSummary {
     pub plan_id: String,
     pub moments: Moments,
     pub costs: ExecutionCosts,
-    pub page_server_reads: culprit_core::telemetry::PageServerReadSummary,
+    pub page_server_reads: culprit_mssql_knowledge::query_store::page_server_reads::PageServerReadSummary,
     pub first_seen: Option<String>,
     pub last_seen: Option<String>,
     pub forced: Option<bool>,
 }
 impl PlanSummary {
     pub(crate) fn decode(row: &Rec) -> Result<Self> {
-        let identity = super::decode::query_identity(row)
-            .map_err(|_| culprit_core::telemetry::CollectionStop::SourceChanged.error())?;
+        let identity =
+            super::decode::query_identity(row).map_err(|_| culprit_protocol::CollectionStop::SourceChanged.error())?;
         let plan_identity = super::decode::plan_identity_for_query(row, "", identity.clone())
-            .map_err(|_| culprit_core::telemetry::CollectionStop::SourceChanged.error())?
+            .map_err(|_| culprit_protocol::CollectionStop::SourceChanged.error())?
             .filter(|plan| row.str("plan_id").as_deref() == Some(plan.plan_id.as_str()))
-            .ok_or_else(|| culprit_core::telemetry::CollectionStop::SourceChanged.error())?;
+            .ok_or_else(|| culprit_protocol::CollectionStop::SourceChanged.error())?;
         let moments = Moments::decode(row)?;
         let costs = ExecutionCosts::decode(row, moments.executions)?;
         let population = super::replicas::Population::from_row(row)?;

@@ -4,8 +4,8 @@ use crate::{
     read::{invalid_data, optional_counter},
     value::{Rec, Val},
 };
-use culprit_core::Result;
-pub(crate) use culprit_core::telemetry::PageServerReadAvailability as Availability;
+use culprit_model::Result;
+pub(crate) use culprit_mssql_knowledge::query_store::page_server_reads::PageServerReadAvailability as Availability;
 
 pub(crate) const HYPERSCALE: &str = "CAST(SERVERPROPERTY('EngineEdition') AS int)=5 AND CONVERT(nvarchar(128),DATABASEPROPERTYEX(DB_NAME(),'Edition'))=N'Hyperscale'";
 // One exact native system-view object/name/type. An invisible catalog field cannot authorize its projection.

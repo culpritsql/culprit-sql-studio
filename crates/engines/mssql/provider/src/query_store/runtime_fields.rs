@@ -4,9 +4,9 @@ use crate::{
     read::{invalid_data, optional_counter, optional_nonnegative_number},
     value::Rec,
 };
-use culprit_core::{
+use culprit_model::{
     Result,
-    telemetry::{MeasurementValue, RuntimeMetric, RuntimeMetricKey as Key, RuntimeMetricUnit as Unit},
+    runtime_measurement::{MeasurementValue, RuntimeMetric, RuntimeMetricKey as Key, RuntimeMetricUnit as Unit},
 };
 
 #[derive(Clone, Copy)]

@@ -1,0 +1,248 @@
+//! Source-reported runtime and wait measurements, including unresolved native statement references.
+use crate::{NativeIdentity, ids::valid_evidence_key as valid_key, valid_digest};
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
+/// A known native entity can remain unresolved when its definition was not retained or cannot be read.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, Hash)]
+#[serde(deny_unknown_fields)]
+#[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub struct NativeDefinitionReference {
+    pub native: NativeIdentity,
+    pub definition_id: Option<String>,
+}
+impl NativeDefinitionReference {
+    pub fn is_valid(&self) -> bool {
+        self.native.is_valid() && self.definition_id.as_deref().is_none_or(valid_digest)
+    }
+    pub fn is_resolved(&self) -> bool {
+        self.definition_id.is_some()
+    }
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[serde(deny_unknown_fields)]
+#[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub struct StatementReferences {
+    /// None means that even the native query identity could not be resolved.
+    pub query: Option<NativeDefinitionReference>,
+    /// None means the source supplies no plan for this measurement. An unresolved known plan is explicit.
+    pub plan: Option<NativeDefinitionReference>,
+}
+impl StatementReferences {
+    pub fn is_valid(&self) -> bool {
+        self.query.as_ref().is_none_or(NativeDefinitionReference::is_valid)
+            && self.plan.as_ref().is_none_or(NativeDefinitionReference::is_valid)
+            && (self.plan.as_ref().is_none_or(|plan| !plan.is_resolved())
+                || self.query.as_ref().is_some_and(NativeDefinitionReference::is_resolved))
+    }
+    pub fn is_resolved(&self) -> bool {
+        self.query.as_ref().is_some_and(NativeDefinitionReference::is_resolved)
+            && self.plan.as_ref().is_none_or(NativeDefinitionReference::is_resolved)
+    }
+}
+
+pub const MAX_STATEMENT_METRICS: usize = 64;
+/// Query Store describes wait categories and execution outcomes with nvarchar(128).
+pub const MAX_NATIVE_WAIT_DESCRIPTION_UNITS: usize = 128;
+
+fn required_nullable<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
+    reader: D,
+) -> std::result::Result<Option<T>, D::Error> {
+    Option::<T>::deserialize(reader)
+}
+
+pub use crate::native_counters::MeasurementValue;
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[serde(tag = "kind", content = "name", rename_all = "kebab-case")]
+#[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub enum RuntimeMetricKey {
+    Executions,
+    /// The source's exact cumulative statement error count, without an inferred reason or failing request.
+    Errors,
+    /// The source's exact cumulative warning count; warnings are not failed executions.
+    Warnings,
+    Duration,
+    CpuTime,
+    LogicalReads,
+    PhysicalReads,
+    /// Native read I/O operations, independent of pages read, bytes or page-server requests.
+    PhysicalReadOperations,
+    LogicalWrites,
+    Rows,
+    Parallelism,
+    /// Per-execution peak memory; an average of peaks is distinct from average resident memory.
+    PeakMemory,
+    LogBytes,
+    /// Per-execution average temporary-space use, in native bytes or pages. Weighting it by executions yields
+    /// used-space observations, never write traffic, simultaneous allocation or a measured peak.
+    TemporaryStorage,
+    TemporaryBlocksRead,
+    TemporaryBlocksWritten,
+    TemporaryReadTime,
+    TemporaryWriteTime,
+    TemporaryTables,
+    TemporaryDiskTables,
+    SortMergePasses,
+    Native(String),
+}
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
+#[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub enum RuntimeMetricUnit {
+    Picoseconds,
+    Nanoseconds,
+    Microseconds,
+    Milliseconds,
+    Seconds,
+    Count,
+    Bytes,
+    Pages { bytes_per_page: u32 },
+    Ratio,
+}
+impl RuntimeMetricUnit {
+    pub fn is_valid(self) -> bool {
+        !matches!(self, Self::Pages { bytes_per_page: 0 })
+    }
+    /// Convert a declared native time unit without accepting negative, non-finite or overflowing values.
+    pub fn milliseconds(self, value: f64) -> Option<f64> {
+        if !value.is_finite() || value < 0.0 {
+            return None;
+        }
+        let milliseconds = match self {
+            Self::Picoseconds => value / 1_000_000_000.0,
+            Self::Nanoseconds => value / 1_000_000.0,
+            Self::Microseconds => value / 1_000.0,
+            Self::Milliseconds => value,
+            Self::Seconds => value * 1_000.0,
+            _ => return None,
+        };
+        milliseconds.is_finite().then_some(milliseconds)
+    }
+    pub(super) fn is_time(self) -> bool {
+        matches!(self, Self::Picoseconds | Self::Nanoseconds | Self::Microseconds | Self::Milliseconds | Self::Seconds)
+    }
+}
+impl RuntimeMetricKey {
+    pub fn accepts(&self, unit: RuntimeMetricUnit) -> bool {
+        unit.is_valid()
+            && match self {
+                Self::Duration | Self::CpuTime | Self::TemporaryReadTime | Self::TemporaryWriteTime => unit.is_time(),
+                Self::PhysicalReadOperations
+                | Self::Executions
+                | Self::Errors
+                | Self::Warnings
+                | Self::Rows
+                | Self::TemporaryTables
+                | Self::TemporaryDiskTables
+                | Self::SortMergePasses => unit == RuntimeMetricUnit::Count,
+                Self::TemporaryBlocksRead | Self::TemporaryBlocksWritten => {
+                    matches!(unit, RuntimeMetricUnit::Pages { .. })
+                }
+                Self::LogicalReads | Self::PhysicalReads | Self::LogicalWrites => matches!(
+                    unit,
+                    RuntimeMetricUnit::Count | RuntimeMetricUnit::Bytes | RuntimeMetricUnit::Pages { .. }
+                ),
+                Self::PeakMemory | Self::TemporaryStorage => {
+                    matches!(unit, RuntimeMetricUnit::Bytes | RuntimeMetricUnit::Pages { .. })
+                }
+                Self::LogBytes => unit == RuntimeMetricUnit::Bytes,
+                Self::Parallelism => unit == RuntimeMetricUnit::Ratio,
+                Self::Native(name) => valid_key(name),
+            }
+    }
+}
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+#[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub struct RuntimeMetric {
+    pub key: RuntimeMetricKey,
+    pub unit: RuntimeMetricUnit,
+    #[serde(deserialize_with = "required_nullable")]
+    pub average: Option<f64>,
+    #[serde(deserialize_with = "required_nullable")]
+    pub minimum: Option<MeasurementValue>,
+    #[serde(deserialize_with = "required_nullable")]
+    pub maximum: Option<MeasurementValue>,
+    /// Native last value in this exact original fragment, not a cross-fragment representative.
+    #[serde(deserialize_with = "required_nullable")]
+    pub last: Option<MeasurementValue>,
+    #[serde(deserialize_with = "required_nullable")]
+    pub standard_deviation: Option<f64>,
+}
+impl RuntimeMetric {
+    pub fn average(key: RuntimeMetricKey, unit: RuntimeMetricUnit, average: f64) -> Self {
+        Self { key, unit, average: Some(average), minimum: None, maximum: None, last: None, standard_deviation: None }
+    }
+    pub fn is_valid(&self) -> bool {
+        let number = |value: f64| value.is_finite() && value >= 0.0;
+        self.key.accepts(self.unit)
+            && [self.average, self.standard_deviation].into_iter().flatten().all(number)
+            && [&self.minimum, &self.maximum, &self.last].into_iter().flatten().all(MeasurementValue::is_valid)
+    }
+}
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, Hash)]
+#[serde(deny_unknown_fields)]
+#[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub struct NativeMeasurementKey {
+    pub native: NativeIdentity,
+    pub references: StatementReferences,
+    /// Source-owned comparison population inside this exact observation. Some asserts disjoint fragments and
+    /// preserves outcome, replica, reset and context distinctions independently of plan and native row identity.
+    /// None authorizes no aggregation beyond the complete native references and qualifiers.
+    pub cohort: Option<NativeIdentity>,
+}
+impl NativeMeasurementKey {
+    pub fn is_valid(&self) -> bool {
+        self.native.is_valid()
+            && self.references.is_valid()
+            && self.cohort.as_ref().is_none_or(NativeIdentity::is_valid)
+    }
+}
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+#[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub struct WaitMeasurement {
+    pub key: NativeMeasurementKey,
+    /// Source-native category identity, independent of a localized label or a particular engine's numeric codes.
+    pub category: String,
+    pub unit: RuntimeMetricUnit,
+    pub total: MeasurementValue,
+    pub average: Option<f64>,
+    pub minimum: Option<MeasurementValue>,
+    pub maximum: Option<MeasurementValue>,
+    /// Last value in this original native fragment; no order across independently sampled fragments is implied.
+    #[serde(deserialize_with = "required_nullable")]
+    pub last: Option<MeasurementValue>,
+    /// Native standard deviation in `unit`, never inferred from another fragment or from a total.
+    #[serde(deserialize_with = "required_nullable")]
+    pub standard_deviation: Option<f64>,
+    /// Original native labels, independent of the category/outcome identities used by interpretation.
+    #[serde(deserialize_with = "required_nullable")]
+    pub category_description: Option<String>,
+    #[serde(deserialize_with = "required_nullable")]
+    pub outcome_description: Option<String>,
+}
+impl WaitMeasurement {
+    pub fn is_valid(&self) -> bool {
+        self.key.is_valid()
+            && valid_key(&self.category)
+            && self.unit.is_time()
+            && self.total.is_valid()
+            && self.average.is_none_or(|value| value.is_finite() && value >= 0.0)
+            && [&self.minimum, &self.maximum, &self.last].into_iter().flatten().all(MeasurementValue::is_valid)
+            && self.standard_deviation.is_none_or(|value| value.is_finite() && value >= 0.0)
+            && [&self.category_description, &self.outcome_description]
+                .into_iter()
+                .flatten()
+                .all(|value| value.encode_utf16().count() <= MAX_NATIVE_WAIT_DESCRIPTION_UNITS)
+    }
+}

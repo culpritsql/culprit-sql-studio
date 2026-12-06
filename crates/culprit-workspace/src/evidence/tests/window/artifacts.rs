@@ -2,7 +2,7 @@
 use super::*;
 use crate::collected_resources::references;
 use crate::evidence::EvidenceService;
-use culprit_core::telemetry::digest;
+use culprit_core::telemetry::{StatementReferencesExt, digest};
 use culprit_evidence::analytical::evidence::RecoveryPayloadBudget;
 
 async fn long_sql() -> (Fixture, WarehouseArtifactQuery, String) {

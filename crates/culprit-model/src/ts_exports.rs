@@ -18,6 +18,13 @@ use crate::{
 
 pub fn write_typescript(directory: &Path) -> Result<(), ExportError> {
     let config = Config::from_env().with_out_dir(directory);
+    crate::runtime_measurement::NativeDefinitionReference::export(&config)?;
+    crate::runtime_measurement::StatementReferences::export(&config)?;
+    crate::runtime_measurement::NativeMeasurementKey::export(&config)?;
+    crate::runtime_measurement::RuntimeMetricKey::export(&config)?;
+    crate::runtime_measurement::RuntimeMetricUnit::export(&config)?;
+    crate::runtime_measurement::RuntimeMetric::export(&config)?;
+    crate::runtime_measurement::WaitMeasurement::export(&config)?;
     crate::sql::StatementCheck::export(&config)?;
     crate::interactive::ExplainMode::export(&config)?;
     crate::interactive::ResultSet::export(&config)?;
