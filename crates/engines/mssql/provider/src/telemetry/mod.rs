@@ -83,10 +83,12 @@ pub(crate) use request_memory::open as open_request_memory;
 mod retained_definitions;
 mod streamed;
 pub use retained_definitions::require_retained_cache_budget;
+pub use streamed::LogicalCapture;
 pub use streamed::cache::CacheCapture;
 pub(crate) use streamed::cache::open as open_cache;
 pub use streamed::catalog::CatalogCapture;
 pub(crate) use streamed::catalog::open as open_catalog;
+pub(crate) use streamed::{measure as measure_compilation, open as open_logical};
 mod table_memory;
 pub use table_memory::TableMemoryCapture;
 pub(crate) use table_memory::open as open_table_memory;
@@ -154,53 +156,6 @@ pub(crate) fn profile_source(
     }
 }
 
-pub(crate) fn safety_source(
-    pool: Arc<Pool>,
-    request: &CollectionRequest,
-    host: String,
-    port: u16,
-    profile: &culprit_core::telemetry::SourceProfileAdmission,
-) -> Result<Box<dyn TelemetrySource>> {
-    use culprit_core::read_adapter::{GuardedTelemetrySource, SourceProfileGuard};
-    use culprit_core::telemetry::{RecipeSelector, SnapshotDataset, TelemetryCollection};
-    match profile.selector() {
-        RecipeSelector::Collection(TelemetryCollection::Snapshot(
-            SnapshotDataset::Operational
-            | SnapshotDataset::Mssql(MssqlDataset::MemoryFailures)
-            | SnapshotDataset::Mssql(MssqlDataset::WaitCounters),
-        )) => profile_source(pool, request, host, port, profile),
-        RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Mssql(
-            MssqlDataset::HyperscaleLogComponents,
-        ))) => {
-            if hyperscale_log_components::bounded_budget(&request.budget) != request.budget {
-                return Err(crate::read::invalid_data());
-            }
-            let guard = SourceProfileGuard::new(request, profile)?;
-            let io = Session::collection(pool, request.budget.clone())?.with_profile(guard.native_guard());
-            let inner = streamed::StreamedSnapshot::with_io(
-                io,
-                request,
-                host,
-                port,
-                hyperscale_log_components::HyperscaleLogComponents,
-            )?;
-            Ok(Box::new(GuardedTelemetrySource::new(inner, guard)))
-        }
-        RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Mssql(
-            MssqlDataset::QueryCompilation,
-        ))) => {
-            if compilation::bounded_budget(&request.budget) != request.budget {
-                return Err(crate::read::invalid_data());
-            }
-            let guard = SourceProfileGuard::new(request, profile)?;
-            let io = Session::collection(pool, request.budget.clone())?.with_profile(guard.native_guard());
-            let inner = streamed::StreamedSnapshot::with_io(io, request, host, port, compilation::QueryCompilation)?;
-            Ok(Box::new(GuardedTelemetrySource::new(inner, guard)))
-        }
-        _ => Err(crate::read::invalid_data()),
-    }
-}
-
 #[cfg(test)]
 pub(crate) fn page_wait_source_from_reader<R: crate::read::NativeRead + 'static>(
     reader: crate::activity::ActivityReader<R>,
@@ -209,37 +164,14 @@ pub(crate) fn page_wait_source_from_reader<R: crate::read::NativeRead + 'static>
     Ok(Box::new(page_waits::PageWaitSource::from_reader(reader, request)?))
 }
 
-pub(crate) fn qualification_source(
-    pool: Arc<Pool>,
-    request: &CollectionRequest,
-    host: String,
-    port: u16,
-) -> Result<Box<dyn TelemetrySource>> {
-    if request.collection()
-        != culprit_core::telemetry::TelemetryCollection::Snapshot(culprit_core::telemetry::SnapshotDataset::Mssql(
-            MssqlDataset::QueryCompilation,
-        ))
-    {
-        return Err(CollectionStop::InvalidPage.error());
-    }
-    Ok(Box::new(streamed::StreamedSnapshot::for_native_measurement(
-        pool,
-        request,
-        host,
-        port,
-        compilation::QueryCompilation,
-    )?))
-}
-
 pub(crate) fn recipes() -> Vec<culprit_core::telemetry::RecipeDescriptor> {
     recipes::declarations()
 }
 
 mod query_history;
-use crate::{conn::Pool, read::ReadSession as Session};
+use crate::conn::Pool;
 use culprit_core::telemetry::{CollectionRequest, TelemetrySource};
 use culprit_model::Result;
-use culprit_protocol::CollectionStop;
 pub use query_history::HistorySelection;
 pub(crate) use query_history::open as open_query_history;
 use std::sync::Arc;

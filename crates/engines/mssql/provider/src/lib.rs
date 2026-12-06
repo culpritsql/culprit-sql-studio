@@ -59,8 +59,10 @@ mod missing_indexes;
 mod native_counter_fields;
 mod native_failures;
 mod table_memory;
+pub use culprit_mssql_knowledge::source_read::logical::{LogicalFocus, LogicalRead};
 pub use native_failures::ExtendedEventsCapture;
-pub use telemetry::{ChangeCapture, ReplicationCapture};
+pub use read::qualification::AdmitQualificationPhase;
+pub use telemetry::{ChangeCapture, LogicalCapture, ReplicationCapture};
 mod numa_nodes;
 mod oom_events;
 mod open_transactions;
@@ -187,12 +189,37 @@ impl MssqlProvider {
         })
     }
 
-    /// Explicit cost measurement reuses the same native snapshot reader with its recorded execution context.
-    pub fn qualification_source(
+    pub fn open_logical(
         &self,
-        request: &culprit_core::telemetry::CollectionRequest,
-    ) -> Result<Box<dyn culprit_core::telemetry::TelemetrySource>> {
-        telemetry::qualification_source(self.pool.clone(), request, self.endpoint_host.clone(), self.endpoint_port)
+        read: LogicalRead,
+        budget: &culprit_protocol::CollectionBudget,
+        focus: Option<LogicalFocus>,
+        guard: Option<culprit_read::NativeProfileGuard>,
+    ) -> Result<LogicalCapture> {
+        telemetry::open_logical(
+            self.pool.clone(),
+            read,
+            budget,
+            focus,
+            guard,
+            self.endpoint_host.clone(),
+            self.endpoint_port,
+        )
+    }
+    pub fn measure_compilation(
+        &self,
+        budget: &culprit_protocol::CollectionBudget,
+        focus: Option<LogicalFocus>,
+        admit: AdmitQualificationPhase,
+    ) -> Result<LogicalCapture> {
+        telemetry::measure_compilation(
+            self.pool.clone(),
+            budget,
+            focus,
+            self.endpoint_host.clone(),
+            self.endpoint_port,
+            admit,
+        )
     }
 
     async fn user_session(&self) -> Result<MsClient> {
@@ -612,17 +639,6 @@ impl MssqlProvider {
         request: &culprit_core::telemetry::CollectionRequest,
     ) -> Result<Box<dyn culprit_core::telemetry::TelemetrySource>> {
         telemetry::source(self.pool.clone(), request, self.endpoint_host.clone(), self.endpoint_port)
-    }
-    pub fn telemetry_source_for_safety(
-        &self,
-        request: &culprit_core::telemetry::CollectionRequest,
-        profile: &culprit_core::telemetry::SourceProfileAdmission,
-    ) -> Result<Box<dyn culprit_core::telemetry::TelemetrySource>> {
-        let policy = profile.builtin_policy().ok_or_else(|| culprit_protocol::CollectionStop::SourceChanged.error())?;
-        if !builtin_safety::verify(policy)? {
-            return Err(culprit_protocol::CollectionStop::SourceChanged.error());
-        }
-        telemetry::safety_source(self.pool.clone(), request, self.endpoint_host.clone(), self.endpoint_port, profile)
     }
     pub fn telemetry_source_for_profile(
         &self,

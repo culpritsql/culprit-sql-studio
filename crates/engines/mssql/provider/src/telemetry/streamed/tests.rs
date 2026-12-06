@@ -1,4 +1,4 @@
-use culprit_core::telemetry::MssqlDataset;
+use culprit_core::telemetry::*;
 mod connected_cache;
 mod hyperscale_log_components;
 mod native_catalog;
@@ -154,14 +154,40 @@ fn native_catalog_source<D: catalog::CatalogRecipe>(
     ]);
     native_catalog::source(recipe, native, vec![batch(row, true)], budget)
 }
-fn catalog_source<D: SnapshotRecipe>(
-    recipe: D,
+type BoundLogical<R> = SnapshotSource<
+    BoundPagedReader<LogicalReader<R>, culprit_core::facts::mssql::LogicalBinding<crate::SourceReadMetrics>>,
+>;
+
+fn logical_source<R: NativeStreamRead>(
+    io: R,
+    request: &CollectionRequest,
+    host: String,
+    port: u16,
+    read: LogicalRead,
+) -> Result<BoundLogical<R>> {
+    logical_source_with_purpose(io, request, host, port, read, SnapshotPurpose::Dataset)
+}
+fn logical_source_with_purpose<R: NativeStreamRead>(
+    io: R,
+    request: &CollectionRequest,
+    host: String,
+    port: u16,
+    read: LogicalRead,
+    purpose: SnapshotPurpose,
+) -> Result<BoundLogical<R>> {
+    let (binding, focus) =
+        culprit_core::facts::mssql::LogicalBinding::admit(request, read, culprit_core::facts::mssql::bind_reader_work)?;
+    let native = LogicalReader::new(io, read, &request.budget, focus, host, port, purpose);
+    binding.bind(native, request)
+}
+fn logical_snapshot(
+    recipe: LogicalRead,
     row: Rec,
     visible: bool,
     final_visible: bool,
     budget: CollectionBudget,
-) -> StreamedSnapshot<D, StreamingRead> {
-    catalog_source_with_native(
+) -> BoundLogical<StreamingRead> {
+    logical_snapshot_with_native(
         recipe,
         row,
         visible,
@@ -174,25 +200,25 @@ struct CatalogReplies {
     layout: Vec<ReadResult<Vec<Rec>>>,
     final_proof: Vec<ReadResult<Vec<Rec>>>,
 }
-fn catalog_source_with_native<D: SnapshotRecipe>(
-    recipe: D,
+fn logical_snapshot_with_native(
+    recipe: LogicalRead,
     row: Rec,
     visible: bool,
     final_visible: bool,
     budget: CollectionBudget,
     native_reads: CatalogReplies,
-) -> StreamedSnapshot<D, StreamingRead> {
+) -> BoundLogical<StreamingRead> {
     let io = fixture_io(
         row,
-        D::ACQUISITION.uses_cache_authority(),
-        (!D::ACQUISITION.uses_cache_authority() || D::REQUIRES_FULL_METADATA).then_some((visible, final_visible)),
+        recipe == LogicalRead::HyperscaleLogComponents,
+        (recipe == LogicalRead::QueryCompilation).then_some((visible, final_visible)),
         native_reads,
     );
-    StreamedSnapshot::with_io(
+    logical_source(
         io,
         &CollectionRequest {
             subject: culprit_core::telemetry::CollectionSubject::Database,
-            selection: CollectionSelection::plain_snapshot(D::DATASET),
+            selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(recipe.dataset())),
             budget,
         },
         "fixture.invalid".into(),
@@ -810,9 +836,14 @@ async fn retiring_a_page_future_requires_native_close_before_any_more_work() {
 #[tokio::test]
 async fn compilation_capture_streams_retained_lifetime_totals_through_the_shared_decoder() {
     let roster = crate::native_roster();
-    use crate::telemetry::compilation::QueryCompilation;
-    let mut source =
-        catalog_source(QueryCompilation, crate::query_store::tests::compilation_row(), true, true, Default::default());
+    use crate::LogicalRead::QueryCompilation;
+    let mut source = logical_snapshot(
+        QueryCompilation,
+        crate::query_store::tests::compilation_row(),
+        true,
+        true,
+        Default::default(),
+    );
     let initial = source.describe().await.unwrap();
     let CollectionRead::Page { records, next_cursor } =
         source.read_page(TelemetryStream::OperationalSamples, None).await.unwrap()
@@ -842,7 +873,7 @@ async fn compilation_capture_streams_retained_lifetime_totals_through_the_shared
     )
     .unwrap();
     assert!(serde_json::to_string(&exported).unwrap().contains("9007199254740993"));
-    assert_eq!(source.inner.reader().io.starts, 1);
+    assert_eq!(source.reader().native().io.starts, 1);
     let completed = initial.completed(source.finish().await.unwrap()).unwrap().unwrap();
     assert_eq!(completed.observation.snapshot().unwrap().sources[0].source, crate::sources::QUERY_COMPILATION.name);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);

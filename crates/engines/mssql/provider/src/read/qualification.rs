@@ -13,7 +13,7 @@ use culprit_read::ClientReadMetrics;
 use std::sync::Mutex;
 
 type QualificationPhase = Phase<ClientReadMetrics>;
-type AdmitPhase = fn(QualificationPhase) -> Option<QualificationPhase>;
+pub type AdmitQualificationPhase = fn(QualificationPhase) -> Option<QualificationPhase>;
 
 /// Shared by both native connections, including their actual session-setup batches.
 pub(crate) struct Admission {
@@ -173,7 +173,7 @@ impl Drop for SetupTask<'_> {
 pub(crate) trait QualificationSession: NativeStreamRead + Sized {
     fn accounting(&self) -> Option<QualificationPhase>;
     fn ready_for_transfer(&self, accounting: &QualificationPhase) -> Result<()>;
-    fn confirmed_phase(&self, admit: AdmitPhase) -> Result<QualificationPhase> {
+    fn confirmed_phase(&self, admit: AdmitQualificationPhase) -> Result<QualificationPhase> {
         let phase = self.accounting().and_then(admit).ok_or_else(invalid_data)?;
         self.ready_for_transfer(&phase)?;
         Ok(phase)
@@ -256,7 +256,7 @@ pub(crate) struct QualificationRead<R: QualificationSession = ReadSession> {
     port: u16,
     prepared: Option<PreparedSession>,
     preparation: Option<QualificationPhase>,
-    admit_phase: AdmitPhase,
+    admit_phase: AdmitQualificationPhase,
     stage: Stage,
     shutdown: Option<SourceShutdown>,
 }
@@ -266,7 +266,7 @@ impl QualificationRead {
         budget: CollectionBudget,
         host: String,
         port: u16,
-        admit_phase: AdmitPhase,
+        admit_phase: AdmitQualificationPhase,
     ) -> Result<Self> {
         let admission = Arc::new(Admission::new(budget)?);
         let source = ReadSession::qualification(pool.clone(), admission.clone());
@@ -281,7 +281,7 @@ impl<R: QualificationSession> QualificationRead<R> {
         admission: Arc<Admission>,
         host: String,
         port: u16,
-        admit_phase: AdmitPhase,
+        admit_phase: AdmitQualificationPhase,
     ) -> Self {
         Self {
             owner: Some(owner),

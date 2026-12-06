@@ -1,6 +1,6 @@
 //! Protocol conformance only: these fixtures neither authenticate a durable parent nor qualify production cost.
 use super::*;
-use crate::telemetry::compilation::QueryCompilation;
+use crate::LogicalRead::QueryCompilation;
 use culprit_core::telemetry::MssqlDataset;
 use culprit_core::telemetry::MssqlQuestion;
 mod measurement;
@@ -113,15 +113,9 @@ fn native(before: Rec, after: Rec, shutdown: SourceShutdown) -> StreamingRead {
         pause_batches: false,
     }
 }
-fn source(before: Rec, after: Rec, shutdown: SourceShutdown) -> StreamedSnapshot<QueryCompilation, StreamingRead> {
-    StreamedSnapshot::with_io(
-        native(before, after, shutdown),
-        &request(),
-        "fixture.invalid".into(),
-        1433,
-        QueryCompilation,
-    )
-    .unwrap()
+fn source(before: Rec, after: Rec, shutdown: SourceShutdown) -> BoundLogical<StreamingRead> {
+    logical_source(native(before, after, shutdown), &request(), "fixture.invalid".into(), 1433, QueryCompilation)
+        .unwrap()
 }
 
 #[tokio::test]
@@ -131,7 +125,7 @@ async fn qualified_source_read_preserves_logical_namespace_and_existing_eight_qu
     assert_eq!(source.query_count(), 0);
     let initial = source.describe().await.unwrap();
     assert_eq!(source.query_count(), 4);
-    assert_eq!(source.inner.reader().io.starts, 0);
+    assert_eq!(source.reader().native().io.starts, 0);
     assert_eq!(initial.partition, SourcePartition::Target);
     assert!(initial.observation.execution_context().unwrap().has_qualified_local_owner());
     assert!(initial.matches_request(&request).is_ok());
@@ -160,7 +154,7 @@ async fn qualified_source_read_preserves_logical_namespace_and_existing_eight_qu
     assert_eq!(data.partition, SourcePartition::Target);
     assert_eq!(data.database_writable, None);
     assert_eq!(source.query_count(), 8);
-    assert_eq!(source.inner.reader().io.starts, 1);
+    assert_eq!(source.reader().native().io.starts, 1);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
 }
 
@@ -182,7 +176,7 @@ async fn changed_initial_member_database_process_or_updateability_never_reaches_
             "{field}"
         );
         assert_eq!(source.query_count(), 2, "{field}: only edition and initial native authority");
-        assert_eq!(source.inner.reader().io.starts, 0);
+        assert_eq!(source.reader().native().io.starts, 0);
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
     }
 }
@@ -207,11 +201,10 @@ async fn terminal_initial_failure_has_no_followup_native_read_or_fallback() {
     for stop in [CollectionStop::Cancelled, CollectionStop::TimedOut] {
         let native = FakeRead::new(vec![Ok(vec![Rec::of(&[("edition", Val::Int(5))])]), Err(ReadError::Stopped(stop))]);
         let io = StreamingRead { native, batches: VecDeque::new(), starts: 0, pause_batches: false };
-        let mut source =
-            StreamedSnapshot::with_io(io, &request(), "fixture.invalid".into(), 1433, QueryCompilation).unwrap();
+        let mut source = logical_source(io, &request(), "fixture.invalid".into(), 1433, QueryCompilation).unwrap();
         assert_eq!(CollectionStop::from_error(&source.describe().await.unwrap_err()), stop);
         assert_eq!(source.query_count(), 2);
-        assert_eq!(source.inner.reader().io.starts, 0);
+        assert_eq!(source.reader().native().io.starts, 0);
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
     }
 }
