@@ -4,16 +4,24 @@ use std::time::Duration;
 use tiberius::{AuthMethod, Config, EncryptionLevel};
 #[cfg(any(test, feature = "native-test-support"))]
 mod actual_plans;
+#[cfg(any(test, feature = "native-test-support"))]
+pub(crate) mod compatible_read;
 mod cost_receipts;
+#[cfg(any(test, feature = "native-test-support"))]
+pub(crate) mod idle_census;
 #[cfg(test)]
 pub(crate) mod idle_sessions;
 pub(crate) mod owned_case;
 #[cfg(test)]
 pub(crate) mod owned_control;
 mod owned_source;
+#[cfg(feature = "native-test-support")]
+pub use owned_source::agent::AgentJob;
+#[cfg(feature = "native-test-support")]
+pub use owned_source::replica_workload::{ReplicaWorkload, with_replica_workload};
 #[cfg(any(test, feature = "native-test-support"))]
 pub(crate) mod parameter_variants;
-#[cfg(test)]
+#[cfg(any(test, feature = "native-test-support"))]
 pub(crate) mod query_store_probes;
 #[cfg(any(test, feature = "native-test-support"))]
 pub(crate) mod recorded_runtime;

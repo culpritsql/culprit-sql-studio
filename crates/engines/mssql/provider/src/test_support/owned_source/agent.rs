@@ -1,6 +1,32 @@
-//! Fixture-only Agent administration is bounded and admitted independently from the read-only source.
-use super::*;
-use crate::conn::{MsClient, map_error};
+//! Bounded Agent administration on the same nonce-owned instance as the observed source.
+use super::OwnedSourceFixture;
+use crate::{
+    conn::{MsClient, SessionKind, map_error},
+    jobs::unsupported,
+    read::{ReadSession, invalid_data},
+    test_support::{config, connect, owned_case::until_cancelled, verify_owned_source},
+    value::Rec,
+};
+use culprit_model::{Error, Result, SharedResourceIdentity, plan::digest};
+use culprit_protocol::{CollectionBudget, CollectionStop};
+use culprit_read::cancellation::CollectionCancellation;
+use serde_json::json;
+use std::time::Duration;
+use tokio::time::Instant;
+
+impl OwnedSourceFixture {
+    pub async fn read_agent_instance(
+        &self,
+        budget: &CollectionBudget,
+        cancellation: &CollectionCancellation,
+    ) -> Result<(SharedResourceIdentity, u32)> {
+        let mut reader = ReadSession::new(self.pool.clone(), crate::jobs::bounded_budget(budget));
+        let result = until_cancelled(cancellation, crate::instance::read(&mut reader)).await;
+        let (owner, _) = culprit_protocol::confirm_shutdown(reader.close().await, result)?;
+        Ok((owner.identity, reader.queries()))
+    }
+}
+
 const CONTROL_TIMEOUT: Duration = Duration::from_secs(3);
 const POLL_INTERVAL: Duration = Duration::from_millis(250);
 const MAX_POLLS: usize = 120;
@@ -9,7 +35,7 @@ const CLEANUP_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_CONTROL_ROWS: usize = 4;
 const MAX_CONTROL_BYTES: usize = 8 * 1024;
 
-pub(super) struct AgentJob<'a> {
+pub struct AgentJob<'a> {
     fixture: &'a OwnedSourceFixture,
     name: String,
     id: Option<String>,

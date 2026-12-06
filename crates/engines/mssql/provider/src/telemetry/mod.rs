@@ -178,6 +178,3 @@ use std::sync::Arc;
 
 #[cfg(test)]
 pub(crate) mod history_tests;
-
-#[cfg(test)]
-mod native_history;
