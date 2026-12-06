@@ -1,24 +1,29 @@
 //! Approximate elapsed work from matched cumulative means, after the comparison owner admits identity and clocks.
-use crate::{
-    counter_rates::AdmittedCounterRate,
-    telemetry::{CompilationCounterPoint, MssqlQueryCompilation, NativeReadContext, ObservationBounds, canonical_time},
-};
-use culprit_model::format;
 use std::time::Duration;
+
+use culprit_model::{
+    ObservationBounds,
+    counter_rates::AdmittedCounterRate,
+    format,
+    time::{RATE_MIN_HOURS, canonical_time},
+};
+use culprit_protocol::NativeReadContext;
+
+use crate::query_store::compilation::{MssqlQueryCompilation, baseline::CompilationCounterPoint};
 
 const MAX_EXACT_INTEGER: u64 = 1 << 53;
 const ROUNDING_OPERATIONS: f64 = 8.0;
 const MAX_RELATIVE_ROUNDING_ERROR: f64 = 0.001;
 const MIN_DISPLAYABLE_MICROSECONDS: f64 = 1.0;
 
-pub(super) struct CompileWork {
+pub struct CompileWork {
     microseconds: f64,
     bracket_seconds: f64,
     rate: Option<AdmittedCounterRate>,
     material: bool,
 }
 
-pub(super) fn from_endpoints(
+pub fn from_endpoints(
     before: &NativeReadContext,
     after: &NativeReadContext,
     baseline: &CompilationCounterPoint,
@@ -54,7 +59,7 @@ pub(super) fn from_endpoints(
         microseconds,
         bracket_seconds,
         rate,
-        material: culprit_mssql::pressure_checks::compilation_policy::has_material_compile_cost(
+        material: crate::pressure_checks::compilation_policy::has_material_compile_cost(
             delta,
             microseconds / delta as f64,
             microseconds / 1000.0,
@@ -76,7 +81,7 @@ fn admitted_rate(
     count: u64,
     bracket_seconds: f64,
 ) -> Option<AdmittedCounterRate> {
-    let minimum = Duration::from_secs_f64(crate::RATE_MIN_HOURS * 3600.0);
+    let minimum = Duration::from_secs_f64(RATE_MIN_HOURS * 3600.0);
     let gap = ObservationBounds::new(&before.observed_until, &after.observed_from)?;
     if gap.duration_at_most(minimum.checked_sub(Duration::from_nanos(1))?) {
         return None;
@@ -85,16 +90,16 @@ fn admitted_rate(
 }
 
 impl CompileWork {
-    pub(super) fn milliseconds(&self) -> f64 {
+    pub fn milliseconds(&self) -> f64 {
         self.microseconds / 1000.0
     }
-    pub(super) fn bracket_milliseconds(&self) -> f64 {
+    pub fn bracket_milliseconds(&self) -> f64 {
         self.bracket_seconds * 1000.0
     }
-    pub(super) fn hourly_rate(&self) -> Option<f64> {
+    pub fn hourly_rate(&self) -> Option<f64> {
         self.rate.map(|rate| rate.per_second() * 3600.0)
     }
-    pub(super) fn is_material(&self) -> bool {
+    pub fn is_material(&self) -> bool {
         self.material
     }
 }

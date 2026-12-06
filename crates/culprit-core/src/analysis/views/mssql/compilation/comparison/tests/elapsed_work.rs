@@ -20,11 +20,17 @@ fn work(
     previous: &CompilationBaseline,
     row: &mut crate::Observation,
     after: &NativeReadContext,
-) -> Option<super::super::elapsed_work::CompileWork> {
+) -> Option<culprit_mssql::query_store::compilation::report::elapsed_work::CompileWork> {
     let before = &previous.points[0];
     let count = native(row).compilations.parse::<u64>().unwrap();
     let delta = count.checked_sub(before.compilations.parse::<u64>().unwrap())?;
-    super::super::elapsed_work::from_endpoints(previous.context.as_ref().unwrap(), after, before, native(row), delta)
+    culprit_mssql::query_store::compilation::report::elapsed_work::from_endpoints(
+        previous.context.as_ref().unwrap(),
+        after,
+        before,
+        native(row),
+        delta,
+    )
 }
 
 #[test]
