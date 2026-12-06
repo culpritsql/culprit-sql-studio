@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import english from "../../locales/en.json" with { type: "json" };
 import type { TaskSpaceReport } from "../src/gen/TaskSpaceReport";
-import type { TaskSpaceSnapshot } from "../src/gen/TaskSpaceSnapshot";
+import type { TaskSpaceSnapshot } from "../src/views/mssql/facts";
 import type { SourceOutcome } from "../src/gen/SourceOutcome";
 import type { State } from "../src/lib/store";
 import { TASK_SOURCE, taskSpace, taskSpaceEvidence, taskSpaceReport } from "../src/test/task-space";
