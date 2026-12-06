@@ -8,14 +8,21 @@ use culprit_mssql_knowledge::read_sources;
 type OpenSource = fn(Arc<Pool>, &CollectionRequest, String, u16) -> Result<Box<dyn TelemetrySource>>;
 #[derive(Clone, Copy)]
 enum Constructor {
-    BackupHistory,
+    Frozen(MssqlFrozenKind),
     Registered(OpenSource),
 }
 
 /// The registry has checked the subject, selection and budget before either reader can be constructed.
 pub enum MssqlCollectionPlan {
-    BackupHistory(CollectionRequest),
+    Frozen(MssqlFrozenKind, CollectionRequest),
     Registered(RegisteredCollection),
+}
+
+#[derive(Clone, Copy)]
+pub enum MssqlFrozenKind {
+    BackupHistory,
+    Census,
+    Blocking,
 }
 
 pub struct RegisteredCollection {
@@ -252,28 +259,28 @@ const REGISTRATIONS: &[Registration] = &[
     .bounded(events::shared_budget)
     .baseline()
     .version(3),
-    Registration::database(
+    Registration::new(
         read_sources::activity::ACTIVITY_RECIPE.id,
         RecipeSelector::Collection(TelemetryCollection::Activity),
-        |pool, request, host, port| Ok(Box::new(activity::open(pool, request, host, port)?)),
+        Constructor::Frozen(MssqlFrozenKind::Census),
     )
     .bounded(activity::bounded_budget)
     .baseline()
     .version(read_sources::activity::ACTIVITY_RECIPE.version),
-    Registration::database(
+    Registration::new(
         read_sources::activity::INSTANCE_ACTIVITY_RECIPE.id,
         RecipeSelector::Collection(TelemetryCollection::Activity),
-        |pool, request, host, port| Ok(Box::new(activity::open(pool, request, host, port)?)),
+        Constructor::Frozen(MssqlFrozenKind::Census),
     )
     .shared(&[RecipeSubject::Shared(SharedResourceKind::Instance)])
     .on_editions(crate::instance::SUPPORTED_EDITIONS)
     .bounded(activity::bounded_budget)
     .baseline()
     .version(read_sources::activity::INSTANCE_ACTIVITY_RECIPE.version),
-    Registration::database(
+    Registration::new(
         read_sources::activity::BLOCKING_RECIPE.id,
         RecipeSelector::Focused(FocusedRecipeKind::Blocking),
-        blocking::source,
+        Constructor::Frozen(MssqlFrozenKind::Blocking),
     )
     .on_editions(&[3])
     .bounded(blocking::bounded_budget)
@@ -442,7 +449,7 @@ const REGISTRATIONS: &[Registration] = &[
     Registration::new(
         "mssql.backup-history",
         RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Mssql(MssqlDataset::BackupHistory))),
-        Constructor::BackupHistory,
+        Constructor::Frozen(MssqlFrozenKind::BackupHistory),
     )
     .bounded(backup_history::bounded_budget)
     .on_editions(&[2, 3, 4, 5, 8])
@@ -670,7 +677,7 @@ pub fn plan_collection(request: &CollectionRequest) -> Result<MssqlCollectionPla
     let bounded = recipe.bounded_request(request);
     bounded.budget.validate()?;
     Ok(match recipe.constructor {
-        Constructor::BackupHistory => MssqlCollectionPlan::BackupHistory(bounded),
+        Constructor::Frozen(kind) => MssqlCollectionPlan::Frozen(kind, bounded),
         Constructor::Registered(open) => {
             MssqlCollectionPlan::Registered(RegisteredCollection { open, request: bounded })
         }
@@ -686,9 +693,22 @@ pub(super) fn open(
     port: u16,
 ) -> Result<Box<dyn TelemetrySource>> {
     match plan_collection(request)? {
-        MssqlCollectionPlan::BackupHistory(request) => {
+        MssqlCollectionPlan::Frozen(MssqlFrozenKind::BackupHistory, request) => {
             let native = backup_history::open(pool, &request.budget, host, port)?;
             Ok(Box::new(culprit_core::facts::mssql::bind_backup_history_capture(native, &request, |work| {
+                ReadWorkMetrics::from_mssql_session(work.client, work.session)
+            })?))
+        }
+        MssqlCollectionPlan::Frozen(MssqlFrozenKind::Census, request) => {
+            let native = activity::open(pool, &request.subject, &request.budget, host, port)?;
+            Ok(Box::new(culprit_core::facts::mssql::bind_census_capture(native, &request, |work| {
+                ReadWorkMetrics::from_mssql_session(work.client, work.session)
+            })?))
+        }
+        MssqlCollectionPlan::Frozen(MssqlFrozenKind::Blocking, request) => {
+            let lookup = culprit_core::facts::mssql::blocking_request(&request)?;
+            let native = blocking::open(pool, lookup, &request.budget, host, port)?;
+            Ok(Box::new(culprit_core::facts::mssql::bind_blocking_capture(native, &request, |work| {
                 ReadWorkMetrics::from_mssql_session(work.client, work.session)
             })?))
         }

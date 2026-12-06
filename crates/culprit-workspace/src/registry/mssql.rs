@@ -37,6 +37,10 @@ impl MssqlBinding {
     }
 }
 
+fn bind_source_metrics(work: culprit_mssql_provider::SourceReadMetrics) -> ReadWorkMetrics {
+    ReadWorkMetrics::from_mssql_session(work.client, work.session)
+}
+
 struct ReadObservation(ProviderReadContext);
 
 impl ReaderObserver<ReaderWork> for ReadObservation {
@@ -191,13 +195,24 @@ impl TelemetryProvider for MssqlBinding {
         &self,
         request: &culprit_core::telemetry::CollectionRequest,
     ) -> Result<Box<dyn culprit_core::telemetry::TelemetrySource>> {
-        use culprit_mssql_provider::MssqlCollectionPlan;
+        use culprit_mssql_provider::{MssqlCollectionPlan, MssqlFrozenKind};
         match culprit_mssql_provider::plan_collection(request)? {
-            MssqlCollectionPlan::BackupHistory(request) => {
+            MssqlCollectionPlan::Frozen(MssqlFrozenKind::BackupHistory, request) => {
                 let reader = self.0.open_backup_history(&request.budget)?;
-                Ok(Box::new(culprit_core::facts::mssql::bind_backup_history_capture(reader, &request, |work| {
-                    ReadWorkMetrics::from_mssql_session(work.client, work.session)
-                })?))
+                Ok(Box::new(culprit_core::facts::mssql::bind_backup_history_capture(
+                    reader,
+                    &request,
+                    bind_source_metrics,
+                )?))
+            }
+            MssqlCollectionPlan::Frozen(MssqlFrozenKind::Census, request) => {
+                let reader = self.0.open_activity_census(&request.subject, &request.budget)?;
+                Ok(Box::new(culprit_core::facts::mssql::bind_census_capture(reader, &request, bind_source_metrics)?))
+            }
+            MssqlCollectionPlan::Frozen(MssqlFrozenKind::Blocking, request) => {
+                let lookup = culprit_core::facts::mssql::blocking_request(&request)?;
+                let reader = self.0.open_blocking(lookup, &request.budget)?;
+                Ok(Box::new(culprit_core::facts::mssql::bind_blocking_capture(reader, &request, bind_source_metrics)?))
             }
             MssqlCollectionPlan::Registered(read) => self.0.open_registered_collection(read),
         }

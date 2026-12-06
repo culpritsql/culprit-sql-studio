@@ -22,19 +22,18 @@ pub(super) fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
     budget.max_queries = requested.max_queries.min(MAX_BLOCKING_QUERIES);
     budget
 }
-pub(super) fn source(
+pub type BlockingCapture = Box<dyn NativeFrozenCapture<Frame = BlockingRead, Work = SourceReadMetrics>>;
+
+pub(crate) fn open(
     pool: Arc<Pool>,
-    request: &CollectionRequest,
+    lookup: BlockingLookup,
+    budget: &CollectionBudget,
     host: String,
     port: u16,
-) -> Result<Box<dyn TelemetrySource>> {
-    request.validate()?;
-    request.subject.require_database()?;
-    let mut request = request.clone();
-    request.budget = bounded_budget(&request.budget);
-    let options = ReadOptions { budget: request.budget.clone(), identity: IdentityDetail::Endpoint };
+) -> Result<BlockingCapture> {
+    let options = ReadOptions { budget: bounded_budget(budget), identity: IdentityDetail::Endpoint };
     let reader = ActivityReader::open_collection(pool, options, host, port)?;
-    Ok(Box::new(from_reader_with_profile(reader, &request, None)?))
+    Ok(Box::new(BlockingReader { reader, lookup, original: None, profile: None }))
 }
 pub(super) fn profile_source(
     pool: Arc<Pool>,
@@ -66,28 +65,11 @@ fn from_reader_with_profile<R: NativeRead + 'static>(
     request: &CollectionRequest,
     profile: Option<culprit_core::read_adapter::SourceProfileGuard>,
 ) -> Result<BlockingSource> {
-    request.validate()?;
-    request.subject.require_database()?;
-    let CollectionSelection::Activity { focus: Some(focus) } = &request.selection else {
-        return Err(CollectionStop::InvalidPage.error());
-    };
-    let lookup = culprit_core::facts::mssql::blocking_lookup(focus)?;
+    let lookup = culprit_core::facts::mssql::blocking_request(request)?;
     let native = BlockingReader { reader, lookup, original: None, profile };
-    let bound = BoundFrozenReader::new(
-        Box::new(native),
-        |frame, request| {
-            let CollectionSelection::Activity { focus: Some(focus) } = &request.selection else {
-                return Err(CollectionStop::InvalidPage.error());
-            };
-            let observation = culprit_core::facts::mssql::bind_blocking(frame, focus)?;
-            if let Err(mismatch) = observation.description.matches_request(request) {
-                return Err(CollectionStop::SourceChanged.error().with_diagnostic_from(&mismatch));
-            }
-            Ok(observation)
-        },
-        |work| ReadWorkMetrics::from_mssql_session(work.client, work.session),
-    );
-    FrozenSource::new(bound, request)
+    culprit_core::facts::mssql::bind_blocking_capture(Box::new(native), request, |work| {
+        ReadWorkMetrics::from_mssql_session(work.client, work.session)
+    })
 }
 
 struct BlockingReader<R> {

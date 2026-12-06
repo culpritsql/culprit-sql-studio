@@ -82,6 +82,59 @@ fn source(read: &MysqlEventsSnapshot) -> CollectionDescription {
 }
 
 #[test]
+fn retained_event_capture_rejects_the_whole_original_when_the_wire_budget_is_too_small() {
+    use crate::read_adapter::bind_mysql_frozen;
+    use crate::telemetry::{CollectionBudget, CollectionRequest, CollectionSelection, CollectionSubject};
+    use culprit_mysql_knowledge::{frozen_capture::FrozenCapture, jobs::EventAcquisition};
+    use culprit_protocol::{CollectionStop, Sample};
+
+    let original = read();
+    let observation = original.observations.into_iter().next().unwrap();
+    let crate::ObservationBody::Engine(crate::facts::EngineFact::Mysql(crate::facts::MysqlFact::MysqlScheduledEvent(
+        event,
+    ))) = observation.body
+    else {
+        panic!("native scheduled event")
+    };
+    let mut second_event = (*event).clone();
+    second_event.name = "weekly".into();
+    let second_key = second_event.key().unwrap();
+    let observations = vec![
+        Sample {
+            source: observation.source.clone(),
+            key: observation.key,
+            observed_at: event.observed_at.clone(),
+            row: *event,
+        },
+        Sample {
+            source: observation.source,
+            key: second_key,
+            observed_at: second_event.observed_at.clone(),
+            row: second_event,
+        },
+    ];
+    let acquisition = EventAcquisition {
+        context: original.context,
+        metadata: original.metadata,
+        sources: vec![StateSourceCoverage::collected(MYSQL_SCHEDULED_EVENTS_SOURCE.into(), 2)],
+        observations,
+    };
+    assert!(acquisition.is_valid_read(true));
+    let mut request = CollectionRequest {
+        subject: CollectionSubject::Database,
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Jobs),
+        budget: CollectionBudget { total_bytes: 1024, page_bytes: 1024, ..Default::default() },
+    };
+    request.budget.validate().unwrap();
+    let error =
+        bind_mysql_frozen(FrozenCapture::ScheduledEvents(Box::new(acquisition.clone())), &request).err().unwrap();
+    assert_eq!(CollectionStop::from_error(&error), CollectionStop::ByteLimit);
+    request.budget = CollectionBudget::default();
+    let frame = bind_mysql_frozen(FrozenCapture::ScheduledEvents(Box::new(acquisition)), &request).unwrap();
+    assert_eq!(frame.records.len(), 2);
+}
+
+#[test]
 fn original_native_owner_context_and_null_last_start_roundtrip_without_a_result_or_event_incarnation() {
     let read = read();
     assert!(read.is_valid_read(true));

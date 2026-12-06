@@ -1,5 +1,8 @@
 //! Bind the MySQL driver's settled replies at the installed provider boundary.
 
+#[cfg(all(test, feature = "mysql-native-tests"))]
+pub(crate) mod fixture;
+
 use std::sync::Arc;
 
 use culprit_core::{
@@ -333,6 +336,95 @@ mod tests {
             record.key
         };
         assert_ne!(bind("PROCEDURE"), bind("FUNCTION"));
+    }
+
+    #[test]
+    fn retained_digest_binding_keeps_exact_counts_without_claiming_an_epoch_or_full_scope() {
+        use culprit_core::{read_adapter::bind_mysql_digest_counters, telemetry::StatementCounterEvidence as _};
+        use culprit_model::{
+            MeasurementScope, NativeQueryIdentity, ResetMarker,
+            runtime_measurement::{MeasurementValue, RuntimeMetricKey, RuntimeMetricUnit, StatementCounter},
+        };
+        use culprit_mysql_knowledge::digest_history::DigestCounters;
+        let identity = NativeQueryIdentity {
+            query_id: "0123456789abcdef0123456789abcdef".into(),
+            qualifiers: [("schema".into(), "warehouse".into())].into(),
+        };
+        let totals = [
+            (RuntimeMetricKey::Executions, "17"),
+            (RuntimeMetricKey::Errors, "9007199254740993"),
+            (RuntimeMetricKey::Warnings, "0"),
+            (RuntimeMetricKey::TemporaryTables, "18446744073709551615"),
+            (RuntimeMetricKey::TemporaryDiskTables, "0"),
+            (RuntimeMetricKey::SortMergePasses, "9007199254740993"),
+        ]
+        .into_iter()
+        .map(|(key, value)| StatementCounter {
+            key,
+            unit: RuntimeMetricUnit::Count,
+            total: MeasurementValue::Integer(value.into()),
+        })
+        .collect::<Vec<_>>();
+        let bound = bind_mysql_digest_counters(DigestCounters {
+            identity: identity.clone(),
+            observed_at: "2020-01-01T12:00:00.123456Z".into(),
+            totals: totals.clone(),
+        })
+        .unwrap();
+        assert_eq!(bound.identity, identity);
+        assert_eq!(bound.totals, totals);
+        assert_eq!(bound.member, None);
+        assert_eq!(bound.scope, MeasurementScope::Database);
+        assert_eq!(bound.reset, ResetMarker::Unknown);
+        let outcomes = bound.outcomes().unwrap();
+        assert_eq!(outcomes.errors.as_deref(), Some("9007199254740993"));
+        assert_eq!(outcomes.warnings.as_deref(), Some("0"));
+    }
+
+    #[test]
+    fn native_instance_profiles_bind_only_their_own_retained_datasets() {
+        use culprit_core::{
+            read_adapter::bind_mysql_instance,
+            telemetry::{MysqlDataset, ResourceDiscoveryRequest, SnapshotDataset, TelemetryCollection},
+        };
+        use culprit_model::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
+        use culprit_mysql_knowledge::resource_discovery::{DiscoveredInstance, InstanceRead};
+        let identity = SharedResourceIdentity {
+            engine: culprit_mysql_knowledge::ID,
+            kind: SharedResourceKind::Instance,
+            namespace: NativeIdentity::new("mysql-server")
+                .qualified("server_uuid", "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"),
+            native: NativeIdentity::new("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"),
+        };
+        let request = ResourceDiscoveryRequest { kind: SharedResourceKind::Instance, budget: Default::default() };
+        for (reads, expected) in [
+            (
+                vec![InstanceRead::NativeFailures, InstanceRead::SessionMemory, InstanceRead::GroupReplication],
+                vec![
+                    SnapshotDataset::NativeFailures,
+                    SnapshotDataset::Mysql(MysqlDataset::SessionMemory),
+                    SnapshotDataset::Mysql(MysqlDataset::GroupReplication),
+                ],
+            ),
+            (
+                vec![InstanceRead::Galera, InstanceRead::ThreadPool],
+                vec![SnapshotDataset::Mysql(MysqlDataset::Galera), SnapshotDataset::Operational],
+            ),
+        ] {
+            let at = "2026-11-13T10:00:00.123456Z";
+            let bound = bind_mysql_instance(
+                &request,
+                DiscoveredInstance { identity: identity.clone(), reads, observed_at: at.into() },
+            )
+            .unwrap();
+            assert_eq!(bound.len(), 1);
+            assert_eq!(bound[0].identity, identity);
+            assert_eq!(bound[0].observed_at, at);
+            assert_eq!(
+                bound[0].collections,
+                expected.into_iter().map(TelemetryCollection::Snapshot).collect::<Vec<_>>(),
+            );
+        }
     }
 
     #[test]

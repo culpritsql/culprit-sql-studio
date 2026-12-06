@@ -50,7 +50,7 @@ async fn prove(fixture: &mut BlockingFixture) -> Result<()> {
     let cancellation = fixture.cancellation.clone();
     active(&cancellation)?;
     let native_cancel =
-        crate::registry::mysql_fixture::cancellation_receipt(Box::pin(fixture.source_cancellation()).await);
+        crate::registry::mysql::fixture::cancellation_receipt(Box::pin(fixture.source_cancellation()).await);
     eprintln!("owned metadata context phase: observe prerequisites and prepare three actors");
     Box::pin(fixture.prepare_metadata_context()).await?;
     Box::pin(fixture.wait_for_metadata_context()).await?;
@@ -77,7 +77,7 @@ async fn prove(fixture: &mut BlockingFixture) -> Result<()> {
     require_native_context(fixture, &selected, &answer)?;
     eprintln!("owned metadata context phase: strict36 refusal");
     active(&cancellation)?;
-    let strict = Box::pin(crate::registry::mysql_fixture::strict_refusal(
+    let strict = Box::pin(crate::registry::mysql::fixture::strict_refusal(
         &fixture.specification,
         &selected.manifest.request,
         36,

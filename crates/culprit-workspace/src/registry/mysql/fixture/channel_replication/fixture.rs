@@ -68,7 +68,7 @@ pub(super) fn budget() -> CollectionBudget {
     }
 }
 
-pub(in crate::registry::mysql_fixture) fn required<T>(result: Result<T>, phase: &str) -> T {
+pub(in crate::registry::mysql::fixture) fn required<T>(result: Result<T>, phase: &str) -> T {
     match result {
         Ok(value) => value,
         // Native error text can contain a user, endpoint or SQL. Conformance failures expose only the code.
@@ -80,7 +80,7 @@ fn environment(name: &str) -> String {
     std::env::var(name).unwrap_or_else(|_| panic!("missing owned fixture environment {name}"))
 }
 
-pub(in crate::registry::mysql_fixture) fn valid_owner(owner: &str) -> bool {
+pub(in crate::registry::mysql::fixture) fn valid_owner(owner: &str) -> bool {
     owner.len() == 24 && owner.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }
 

@@ -1,13 +1,14 @@
 //! Scripted source controls reuse the existing phase-counting native reader, never a second connection.
 use super::*;
 use crate::{
-    read::{OwnedRead, QueryRead, test_support::Read},
+    read::{
+        OwnedRead, QueryRead,
+        test_support::{Approval, Read},
+    },
     rows::Rec,
 };
-use culprit_core::{
-    evidence::test_support::baseline_profile_expectation,
-    read_adapter::{BoundPagedReader, MysqlPageBinding, SnapshotSource},
-};
+use culprit_protocol::{LocalResourceReadScope, NativeReadContext};
+use culprit_read::NativeProfileGuard;
 use mysql_async::Value;
 use std::{
     collections::VecDeque,
@@ -20,7 +21,7 @@ const FROM: &str = "2020-01-01T06:00:00Z";
 const UNTIL: &str = "2020-01-01T06:00:00.200000Z";
 struct Stream {
     native: Read,
-    profile: culprit_core::read_adapter::SourceProfileGuard,
+    profile: NativeProfileGuard,
     active: Arc<AtomicBool>,
     retire_after: Option<usize>,
     batches: VecDeque<Result<ReadBatch<Rec>>>,
@@ -109,12 +110,8 @@ impl snapshot_io::SnapshotIo for Stream {
         batch
     }
 }
-fn request() -> CollectionRequest {
-    CollectionRequest {
-        subject: CollectionSubject::Database,
-        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Settings),
-        budget: bounded_budget(&CollectionBudget { page_rows: 1, ..Default::default() }),
-    }
+fn budget() -> CollectionBudget {
+    bounded_budget(&CollectionBudget { page_rows: 1, ..Default::default() })
 }
 fn context(at: &str, maria: bool, instrumented: bool, writable: bool) -> Result<Vec<Rec>> {
     let row = super::super::activity::tests::context(at, 1)?.remove(0).with_fields(&[
@@ -148,7 +145,7 @@ fn replies(maria: bool, instrumented: bool, writable: bool) -> Vec<Result<Vec<Re
     ]
 }
 async fn reader(
-    request: &CollectionRequest,
+    budget: &CollectionBudget,
     maria: bool,
     instrumented: bool,
     writable: bool,
@@ -159,16 +156,18 @@ async fn reader(
     let expected = expected.activity_context(&expected).unwrap();
     assert!(expected.has_qualified_local_owner());
     let active = Arc::new(AtomicBool::new(true));
-    let flag = active.clone();
-    let admission = baseline_profile_expectation(request, &expected, move || flag.load(Ordering::Acquire));
-    let profile = culprit_core::read_adapter::SourceProfileGuard::new(request, &admission).unwrap();
-    let connector = Arc::new(original.with_profile(crate::builtin_safety::native_profile(profile.clone())));
+    let scope = LocalResourceReadScope::from_context(&expected).unwrap();
+    let profile = NativeProfileGuard::new(Arc::new(Approval {
+        active: active.clone(),
+        allows_context: move |context: &NativeReadContext| scope.matches_context(context),
+    }));
+    let connector = Arc::new(original.with_profile(crate::native_profile::NativeProfile::new(profile.clone(), None)));
     (
         MysqlSnapshotReader {
             io: Stream {
                 native: Read::with(replies(maria, instrumented, writable))
                     .with_native_phases()
-                    .with_query_budget(request.budget.max_queries, 7),
+                    .with_query_budget(budget.max_queries, 7),
                 profile,
                 active: active.clone(),
                 retire_after: None,
@@ -178,7 +177,7 @@ async fn reader(
                 stream_transition: None,
                 native_batches: 0,
                 batches: VecDeque::new(),
-                page_rows: request.budget.page_rows as usize,
+                page_rows: budget.page_rows as usize,
             },
             connector,
             declared: vec![Recipe::Settings],
@@ -189,24 +188,19 @@ async fn reader(
             not_applicable: BTreeSet::new(),
             metadata: None,
             layout: None,
-            budget: request.budget.clone(),
+            budget: budget.clone(),
             generation: None,
         },
         active,
     )
 }
-async fn drain(source: &mut (impl TelemetrySource + ?Sized)) -> Result<Vec<TelemetryRecord>> {
+async fn drain(reader: &mut MysqlSnapshotReader<Stream>) -> Result<Vec<SnapshotRecord<MysqlSnapshotRow>>> {
+    reader.begin().await?;
     let mut records = vec![];
-    let mut cursor = None;
     loop {
-        let CollectionRead::Page { records: page, next_cursor } =
-            source.read_page(TelemetryStream::SettingObservations, cursor.as_deref()).await?
-        else {
-            panic!()
-        };
-        records.extend(page);
-        cursor = next_cursor;
-        if cursor.is_none() {
+        let batch = reader.next_batch().await?;
+        records.extend(batch.rows);
+        if batch.complete {
             return Ok(records);
         }
     }
@@ -216,70 +210,58 @@ async fn settings_uses_eighteen_actual_phases_with_native_member_and_no_instrume
     for maria in [false, true] {
         for instrumented in [false, true] {
             for writable in [false, true] {
-                let request = request();
-                let (reader, _) = reader(&request, maria, instrumented, writable).await;
-                let mut source =
-                    SnapshotSource::new(BoundPagedReader::new(reader, MysqlPageBinding), &request).unwrap();
-                let before = source.describe().await.unwrap();
-                assert_eq!(source.query_count(), 12);
-                assert_eq!(before.partition, SourcePartition::Target);
-                let rows = drain(&mut source).await.unwrap();
-                assert_eq!(source.query_count(), 13);
+                let budget = budget();
+                let (mut reader, _) = reader(&budget, maria, instrumented, writable).await;
+                let before = reader.describe().await.unwrap();
+                assert_eq!(reader.query_count(), 12);
+                assert!(before.database.incarnation.is_none());
+                let rows = drain(&mut reader).await.unwrap();
+                assert_eq!(reader.query_count(), 13);
                 assert_eq!(rows.len(), 2);
-                let complete = before.completed(source.finish().await.unwrap()).unwrap().unwrap();
-                assert_eq!(source.query_count(), 18);
-                let context = complete.observation.snapshot_acquisition_context().unwrap();
+                let complete = reader.recheck().await.unwrap();
+                assert!(complete.unchanged);
+                assert_eq!(reader.query_count(), 18);
+                let context = complete.execution.unwrap();
                 assert!(context.has_qualified_local_owner());
                 assert_eq!(context.database_writable, Some(writable));
-                assert!(complete.target.database().unwrap().incarnation.is_none());
-                let native = complete.observation.snapshot_settings_context().unwrap();
-                assert_eq!(
-                    native.format,
-                    if maria {
-                        NativeSettingsFormat::MariaDbGlobalVariables
-                    } else {
-                        NativeSettingsFormat::MysqlGlobalVariables
-                    }
-                );
-                let TelemetryRecord::Setting(missing) = &rows[1] else { panic!() };
-                assert!(missing.value_in_use.is_none());
-                assert!(native.project(missing).is_none());
-                assert_eq!(source.reader().native().io.native.queries.len(), 7);
+                assert!(context.completes_read(before.execution.as_deref().unwrap()));
+                let settings = complete.settings_context.unwrap();
+                assert!(settings.flavor == if maria { crate::Flavor::Mariadb } else { crate::Flavor::Mysql });
+                let MysqlSnapshotRow::Setting(missing) = &rows[1].record else { panic!("native setting") };
+                assert!(missing.clone().into_parts().1.is_none());
+                assert!(missing.project().is_none());
+                assert_eq!(reader.io.native.queries.len(), 7);
                 assert!(
-                    source
-                        .reader()
-                        .native()
+                    reader
                         .io
                         .native
                         .queries
                         .iter()
                         .all(|(sql, _, _)| !sql.contains("events_statements") && !sql.contains("setup_consumers"))
                 );
-                assert_eq!(source.close().await, SourceShutdown::Quiescent);
-                assert_eq!(source.reader().native().io.native.closed, 1);
+                assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+                assert_eq!(reader.io.native.closed, 1);
             }
         }
     }
 }
 #[tokio::test]
 async fn caller_seventeen_never_replaces_mandatory_final_execute_with_a_completed_header() {
-    let mut request = request();
-    request.budget.max_queries = 17;
-    let (reader, _) = reader(&request, false, true, true).await;
-    let mut source =
-        MysqlSource::Paged { request: Box::new(request), reader: Box::new(reader) }.into_telemetry().unwrap();
-    source.describe().await.unwrap();
-    drain(source.as_mut()).await.unwrap();
-    assert_eq!(CollectionStop::from_error(&source.finish().await.unwrap_err()), CollectionStop::QueryLimit);
-    assert_eq!(source.query_count(), 17);
-    assert!(source.finish().await.is_err());
-    assert_eq!(source.close().await, SourceShutdown::Quiescent);
+    let mut budget = budget();
+    budget.max_queries = 17;
+    let (mut reader, _) = reader(&budget, false, true, true).await;
+    reader.describe().await.unwrap();
+    drain(&mut reader).await.unwrap();
+    assert_eq!(CollectionStop::from_error(&reader.recheck().await.err().unwrap()), CollectionStop::QueryLimit);
+    assert_eq!(reader.query_count(), 17);
+    assert!(reader.recheck().await.is_err());
+    assert_eq!(reader.close().await, SourceShutdown::Quiescent);
 }
 #[tokio::test]
 async fn native_member_role_process_version_and_transport_changes_never_seal_the_provisional_settings() {
     for case in ["member", "role", "process", "version", "transport"] {
-        let request = request();
-        let (mut reader, _) = reader(&request, false, true, true).await;
+        let budget = budget();
+        let (mut reader, _) = reader(&budget, false, true, true).await;
         match case {
             "member" => {
                 reader.io.native.replies[6] = Ok(vec![
@@ -302,49 +284,47 @@ async fn native_member_role_process_version_and_transport_changes_never_seal_the
             "transport" => reader.io.native.change_generation_after = Some(4),
             _ => unreachable!(),
         }
-        let mut source = SnapshotSource::new(BoundPagedReader::new(reader, MysqlPageBinding), &request).unwrap();
-        source.describe().await.unwrap();
-        let rows = drain(&mut source).await;
+        reader.describe().await.unwrap();
+        let rows = drain(&mut reader).await;
         if case == "transport" {
             assert!(rows.is_err());
         } else {
             rows.unwrap();
-            let result = source.finish().await;
-            assert!(matches!(result, Err(_) | Ok(SourceCompletion::Changed)), "{case}");
+            match reader.recheck().await {
+                Err(_) => assert_ne!(case, "version"),
+                Ok(recheck) => {
+                    assert_eq!(case, "version");
+                    assert!(!recheck.unchanged);
+                    assert_eq!(reader.query_count(), 18, "the native clock and version are read together");
+                }
+            }
         }
-        assert!(source.finish().await.is_err());
-        assert_eq!(source.close().await, SourceShutdown::Quiescent);
+        assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     }
 }
 #[tokio::test]
 async fn missing_or_cancelled_native_facts_and_retirement_keep_exact_failure_and_await_same_close() {
     for boundary in 0..7 {
-        let request = request();
-        let (mut reader, _) = reader(&request, true, false, true).await;
+        let budget = budget();
+        let (mut reader, _) = reader(&budget, true, false, true).await;
         reader.io.native.replies[boundary] = Err(CollectionStop::Cancelled.error());
         reader.io.native.shutdown = Some(SourceShutdown::Unconfirmed);
-        let mut source = SnapshotSource::new(BoundPagedReader::new(reader, MysqlPageBinding), &request).unwrap();
-        let result = source.describe().await;
-        if result.is_ok() {
-            let rows = drain(&mut source).await;
-            if rows.is_ok() {
-                assert!(source.finish().await.is_err());
-            }
+        let result = reader.describe().await;
+        if result.is_ok() && drain(&mut reader).await.is_ok() {
+            assert!(reader.recheck().await.is_err());
         }
-        assert!(source.finish().await.is_err());
-        assert_eq!(source.close().await, SourceShutdown::Unconfirmed);
-        assert_eq!(source.reader().native().io.native.closed, 1);
+        assert_eq!(reader.io.native.queries.len(), boundary + 1);
+        assert_eq!(reader.close().await, SourceShutdown::Unconfirmed);
+        assert_eq!(reader.io.native.closed, 1);
     }
-    let request = request();
-    let (mut reader, active) = reader(&request, false, true, true).await;
+    let budget = budget();
+    let (mut reader, _) = reader(&budget, false, true, true).await;
     reader.io.retire_after = Some(4);
-    let mut source = SnapshotSource::new(BoundPagedReader::new(reader, MysqlPageBinding), &request).unwrap();
-    source.describe().await.unwrap();
-    assert!(drain(&mut source).await.is_err());
-    active.store(true, Ordering::Release);
-    assert!(source.finish().await.is_err());
-    assert_eq!(source.query_count(), 13);
-    assert_eq!(source.close().await, SourceShutdown::Quiescent);
+    reader.describe().await.unwrap();
+    assert!(drain(&mut reader).await.is_err());
+    assert!(reader.recheck().await.is_err());
+    assert_eq!(reader.query_count(), 13);
+    assert_eq!(reader.close().await, SourceShutdown::Quiescent);
 }
 #[test]
 fn profile_caps_preserve_stricter_settings_budgets() {
@@ -372,8 +352,8 @@ fn profile_caps_preserve_stricter_settings_budgets() {
 #[tokio::test]
 async fn unsupported_versions_missing_native_member_and_denied_metadata_never_open_the_settings_body() {
     for case in ["old-mysql", "old-maria", "member", "visibility", "clock", "null-role", "foreign-database"] {
-        let request = request();
-        let (mut reader, _) = reader(&request, false, false, true).await;
+        let budget = budget();
+        let (mut reader, _) = reader(&budget, false, false, true).await;
         match case {
             "old-mysql" => {
                 reader.io.native.replies[0] = Ok(vec![
@@ -413,129 +393,80 @@ async fn unsupported_versions_missing_native_member_and_denied_metadata_never_op
             }
             _ => unreachable!(),
         }
-        let mut source = SnapshotSource::new(BoundPagedReader::new(reader, MysqlPageBinding), &request).unwrap();
-        assert!(source.describe().await.is_err(), "{case}");
-        assert!(
-            source.reader().native().io.native.queries.iter().all(|(sql, _, _)| !sql.starts_with("SHOW GLOBAL")),
-            "{case}"
-        );
-        assert!(source.finish().await.is_err());
-        assert_eq!(source.close().await, SourceShutdown::Quiescent);
+        assert!(reader.describe().await.is_err(), "{case}");
+        assert!(reader.io.native.queries.iter().all(|(sql, _, _)| !sql.starts_with("SHOW GLOBAL")), "{case}");
+        assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     }
 }
 #[tokio::test]
 async fn empty_and_late_native_responses_preserve_distinct_eof_and_no_final_recheck_after_error() {
     for late in [false, true] {
-        let request = request();
-        let (mut reader, _) = reader(&request, false, false, true).await;
+        let budget = budget();
+        let (mut reader, _) = reader(&budget, false, false, true).await;
         if late {
             reader.io.late_failure = true;
         } else {
             reader.io.native.replies[3] = Ok(vec![]);
         }
-        let mut source = SnapshotSource::new(BoundPagedReader::new(reader, MysqlPageBinding), &request).unwrap();
-        let before = source.describe().await.unwrap();
+        reader.describe().await.unwrap();
         if late {
-            let CollectionRead::Page { next_cursor: Some(cursor), .. } =
-                source.read_page(TelemetryStream::SettingObservations, None).await.unwrap()
-            else {
-                panic!()
-            };
-            let CollectionRead::Page { next_cursor: Some(next), .. } =
-                source.read_page(TelemetryStream::SettingObservations, Some(&cursor)).await.unwrap()
-            else {
-                panic!()
-            };
-            assert!(source.read_page(TelemetryStream::SettingObservations, Some(&next)).await.is_err());
-            assert!(source.finish().await.is_err());
-            assert_eq!(source.query_count(), 13);
+            reader.begin().await.unwrap();
+            assert!(!reader.next_batch().await.unwrap().complete);
+            assert!(!reader.next_batch().await.unwrap().complete);
+            assert_eq!(
+                CollectionStop::from_error(&reader.next_batch().await.err().unwrap()),
+                CollectionStop::SourceUnavailable
+            );
+            assert_eq!(reader.query_count(), 13);
         } else {
-            assert!(drain(&mut source).await.unwrap().is_empty());
-            let complete = before.completed(source.finish().await.unwrap()).unwrap().unwrap();
-            let snapshot = complete.observation.snapshot().unwrap();
-            assert_eq!(snapshot.records, 0);
-            assert_eq!(snapshot.sources[0].state, culprit_model::SourceState::Empty);
-            assert!(complete.observation.snapshot_acquisition_context().is_some());
-            assert_eq!(source.query_count(), 18);
+            assert!(drain(&mut reader).await.unwrap().is_empty());
+            let complete = reader.recheck().await.unwrap();
+            assert!(complete.unchanged);
+            assert_eq!(complete.scopes.len(), 1);
+            assert!(matches!(complete.scopes[0], SnapshotScope::Available { complete: true, .. }));
+            assert!(complete.execution.is_some());
+            assert_eq!(reader.query_count(), 18);
         }
-        assert_eq!(source.close().await, SourceShutdown::Quiescent);
+        assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     }
 }
 #[tokio::test]
-async fn oversized_settings_record_cannot_finish_as_complete_or_spend_a_final_context_replacement() {
-    let mut request = request();
-    request.budget.page_bytes = 2048;
-    request.budget.total_bytes = 4096;
-    request.budget.max_sql_bytes = 2048;
-    request.budget.max_plan_bytes = 2048;
-    let (mut reader, _) = reader(&request, false, true, true).await;
-    reader.io.native.replies[3] = Ok(vec![rows().remove(0).with_fields(&[("value", "x".repeat(8192).into())])]);
-    let mut source = SnapshotSource::new(BoundPagedReader::new(reader, MysqlPageBinding), &request).unwrap();
-    source.describe().await.unwrap();
-    let error = drain(&mut source).await.unwrap_err();
-    assert_eq!(CollectionStop::from_error(&error), CollectionStop::ByteLimit);
-    assert!(source.finish().await.is_err());
-    assert_eq!(source.query_count(), 13);
-    assert_eq!(source.close().await, SourceShutdown::Quiescent);
-}
-
-#[tokio::test]
 async fn multi_native_batches_keep_only_the_original_task_generation_until_real_eof_restores_the_idle_reader() {
-    let request = request();
-    let (reader, _) = reader(&request, false, true, true).await;
-    let mut source = SnapshotSource::new(BoundPagedReader::new(reader, MysqlPageBinding), &request).unwrap();
-    let before = source.describe().await.unwrap();
-    assert_eq!(source.reader().native().io.connection_generation(), Some(1));
-    let CollectionRead::Page { records: first, next_cursor: Some(cursor) } =
-        source.read_page(TelemetryStream::SettingObservations, None).await.unwrap()
-    else {
-        panic!()
-    };
-    assert_eq!(first.len(), 1);
-    assert_eq!(source.query_count(), 13);
-    assert_eq!(
-        source.reader().native().io.connection_generation(),
-        None,
-        "real active ReadSession has moved its client to the owned task"
-    );
-    assert_eq!(snapshot_io::SnapshotIo::snapshot_generation(&source.reader().native().io), Some(1));
-    let CollectionRead::Page { records: last, next_cursor: None } =
-        source.read_page(TelemetryStream::SettingObservations, Some(&cursor)).await.unwrap()
-    else {
-        panic!()
-    };
-    assert_eq!(last.len(), 1);
-    assert_eq!(
-        source.reader().native().io.connection_generation(),
-        Some(1),
-        "only native EOF settlement restores the same idle client"
-    );
-    assert_eq!(source.query_count(), 13, "native paging does not dispatch another SHOW or replace its client");
-    let complete = before.completed(source.finish().await.unwrap()).unwrap().unwrap();
-    assert!(complete.observation.snapshot_acquisition_context().is_some());
-    assert_eq!(source.query_count(), 18);
-    assert_eq!(source.close().await, SourceShutdown::Quiescent);
+    let budget = budget();
+    let (mut reader, _) = reader(&budget, false, true, true).await;
+    reader.describe().await.unwrap();
+    assert_eq!(reader.io.connection_generation(), Some(1));
+    reader.begin().await.unwrap();
+    let first = reader.next_batch().await.unwrap();
+    assert_eq!(first.rows.len(), 1);
+    assert!(!first.complete);
+    assert_eq!(reader.query_count(), 13);
+    assert_eq!(reader.io.connection_generation(), None, "the active task owns the native client");
+    assert_eq!(snapshot_io::SnapshotIo::snapshot_generation(&reader.io), Some(1));
+    let last = reader.next_batch().await.unwrap();
+    assert_eq!(last.rows.len(), 1);
+    assert!(last.complete);
+    assert_eq!(reader.io.connection_generation(), Some(1), "only native EOF restores the original idle client");
+    assert_eq!(reader.query_count(), 13, "native paging does not dispatch another SHOW or replace its client");
+    let complete = reader.recheck().await.unwrap();
+    assert!(complete.unchanged && complete.execution.is_some());
+    assert_eq!(reader.query_count(), 18);
+    assert_eq!(reader.close().await, SourceShutdown::Quiescent);
 }
 #[tokio::test]
 async fn unknown_or_replaced_generation_during_an_active_native_stream_never_borrows_the_old_acquisition() {
     for lost in [false, true] {
-        let request = request();
-        let (mut reader, _) = reader(&request, false, true, true).await;
+        let budget = budget();
+        let (mut reader, _) = reader(&budget, false, true, true).await;
         reader.io.stream_transition = Some(if lost { None } else { Some(2) });
-        let mut source = SnapshotSource::new(BoundPagedReader::new(reader, MysqlPageBinding), &request).unwrap();
-        source.describe().await.unwrap();
-        let CollectionRead::Page { next_cursor: Some(cursor), .. } =
-            source.read_page(TelemetryStream::SettingObservations, None).await.unwrap()
-        else {
-            panic!()
-        };
-        // The real accounting owner changes only on an actual acquisition. The fake models that exact refusal,
-        // including a lost owner; neither case is native acceptance or permission to construct a replacement.
-        assert!(source.read_page(TelemetryStream::SettingObservations, Some(&cursor)).await.is_err());
-        assert_eq!(source.reader().native().io.connection_generation(), None);
-        assert_eq!(snapshot_io::SnapshotIo::snapshot_generation(&source.reader().native().io), None);
-        assert!(source.finish().await.is_err());
-        assert_eq!(source.query_count(), 13);
-        assert_eq!(source.close().await, SourceShutdown::Quiescent);
+        reader.describe().await.unwrap();
+        reader.begin().await.unwrap();
+        assert!(!reader.next_batch().await.unwrap().complete);
+        assert!(reader.next_batch().await.is_err());
+        assert_eq!(reader.io.connection_generation(), None);
+        assert_eq!(snapshot_io::SnapshotIo::snapshot_generation(&reader.io), None);
+        assert!(reader.recheck().await.is_err());
+        assert_eq!(reader.query_count(), 13);
+        assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     }
 }

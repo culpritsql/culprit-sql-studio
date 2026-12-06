@@ -2,7 +2,7 @@
 from contextlib import ExitStack
 import re
 
-NATIVE_SELECTION = "registry::mysql_fixture::replication::galera::owned_galera_factory_outbox_retains_real_node_queues_totals_and_original_scope_without_cluster_health_claim"
+NATIVE_SELECTION = "registry::mysql::fixture::replication::galera::owned_galera_factory_outbox_retains_real_node_queues_totals_and_original_scope_without_cluster_health_claim"
 GALERA_OPTIONS = ("--wsrep-provider=/usr/lib/libgalera_smm.so", "--wsrep-on=ON", "--wsrep-cluster-address=gcomm://", "--wsrep-new-cluster", "--binlog-format=ROW")
 
 

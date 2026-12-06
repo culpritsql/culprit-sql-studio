@@ -98,8 +98,7 @@ async fn opt_in_spec_scan_projection_preserves_shared_native_identity_exact_allo
     let outcomes = coverage.outcomes();
     assert_eq!(
         outcomes.iter().map(|source| source.source.as_str()).collect::<Vec<_>>(),
-        culprit_core::native_spec(crate::native_owner())
-            .snapshot_opt_in_sources(culprit_core::SnapshotOptIn::SessionMemory)
+        [crate::sources::SESSION_MEMORY.name]
     );
     assert_eq!(coverage.outcomes()[0].state, SourceState::Collected);
     assert_eq!(reader.queries.len(), 10);
@@ -171,7 +170,7 @@ async fn disabled_native_tracking_is_reported_even_when_no_foreground_session_wa
     let (snapshot, coverage) = collect_from(&mut reader, true, native_memory::Availability::Available).await;
     assert!(snapshot.unwrap().observations.is_empty());
     assert_eq!(coverage.outcomes()[0].state, SourceState::Partial);
-    let reason = culprit_core::t!("provider.mysql.session_memory.tracking_disabled");
+    let reason = culprit_model::t!("provider.mysql.session_memory.tracking_disabled");
     assert_eq!(coverage.outcomes()[0].reason_text(), Some(reason.as_str()));
     assert_eq!(reader.queries.len(), 9);
 }

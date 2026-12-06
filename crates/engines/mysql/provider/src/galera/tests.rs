@@ -1,48 +1,19 @@
 use super::*;
 use crate::{native::galera::tests as rows, read::test_support::Read};
-use culprit_core::TelemetryProvider;
-use culprit_core::read_adapter::{BoundFrozenReader, FrozenSource, bind_mysql_frozen};
-use culprit_core::telemetry::*;
-use culprit_protocol::connection::ConnectionSpec;
+use culprit_protocol::{
+    CollectionReadFields, CollectionTarget, NativeReadContext, SourcePartition, TelemetryStream,
+    connection::ConnectionSpec,
+};
+use culprit_read::FrozenStream;
 use mysql_async::Value;
-fn request() -> CollectionRequest {
-    CollectionRequest {
-        subject: CollectionSubject::Shared { resource: rows::resource() },
-        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mysql(MysqlDataset::Galera)),
-        budget: budget(),
-    }
-}
+
 fn reader() -> Reader<Read> {
     let mut replies = rows::frame();
     replies.extend(rows::context_rows("2026-11-13T10:00:00.123459Z"));
     Reader { io: Read::with(replies), context: None, until: None, expected: rows::resource() }
 }
-fn bound(mut reader: Reader<Read>, request: &CollectionRequest) -> impl TelemetrySource + use<> {
-    let CollectionSubject::Shared { resource } = &request.subject else { panic!("expected shared scope") };
-    reader.expected = resource.clone();
-    FrozenSource::new(BoundFrozenReader::new(Box::new(reader), bind_mysql_frozen, Into::into), request).unwrap()
-}
-async fn records(source: &mut dyn TelemetrySource) -> Vec<TelemetryRecord> {
-    let queries = source.query_count();
-    let mut output = Vec::new();
-    let mut cursor = None;
-    loop {
-        let CollectionRead::Page { records, next_cursor } =
-            source.read_page(TelemetryStream::OperationalSamples, cursor.as_deref()).await.unwrap()
-        else {
-            panic!()
-        };
-        output.extend(records);
-        cursor = next_cursor;
-        if cursor.is_none() {
-            break;
-        }
-    }
-    assert_eq!(source.query_count(), queries);
-    output
-}
 #[tokio::test]
-async fn explicit_real_factory_recipe_never_collects_during_construction_or_approves_cost() {
+async fn explicit_native_factory_never_collects_during_construction() {
     let provider = crate::MysqlProvider::new(&ConnectionSpec {
         engine: Some(culprit_mysql_knowledge::ID),
         host: "127.0.0.1".into(),
@@ -52,49 +23,51 @@ async fn explicit_real_factory_recipe_never_collects_during_construction_or_appr
         ..Default::default()
     })
     .unwrap();
-    let mut source = provider.telemetry_source(&request()).unwrap();
-    assert_eq!(source.query_count(), 0);
-    assert_eq!(source.close().await, SourceShutdown::Quiescent);
-    let recipe = crate::telemetry_recipes().into_iter().find(|recipe| recipe.id == "mariadb.galera").unwrap();
-    assert_eq!(recipe.admission, RecipeAdmission::Unqualified);
-    assert_eq!(recipe.purpose, RecipePurpose::Investigation);
-    assert_eq!(recipe.budget.max_queries, 17);
-    let mut wrong = request();
-    wrong.subject = CollectionSubject::Database;
-    assert!(provider.telemetry_source(&wrong).is_err());
+    let mut reader = source(provider.connector.clone(), rows::resource(), &budget());
+    assert_eq!(reader.query_count(), 0);
+    assert_eq!(reader.close().await, SourceShutdown::Quiescent);
 }
 #[tokio::test]
-async fn original_native_point_pages_without_requery_and_final_owner_closes_the_same_reader() {
-    let mut source = bound(reader(), &request());
-    let description = source.describe().await.unwrap();
-    assert!(description.matches_request(&request()).is_ok());
-    assert!(galera_context(&description).unwrap().has_qualified_local_owner());
-    let rows = records(&mut source).await;
-    assert_eq!(rows.len(), 1);
-    assert_eq!(source.query_count(), 7);
-    assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
-    assert_eq!(source.query_count(), 10);
-    assert_eq!(source.close().await, SourceShutdown::Quiescent);
+async fn original_native_point_admits_its_context_and_final_owner_closes_the_same_reader() {
+    let mut reader = reader();
+    let FrozenCapture::Galera { owner, metadata, point, coverage } = reader.observe().await.unwrap() else {
+        panic!("Galera capture")
+    };
+    let context = NativeReadContext {
+        target: CollectionTarget::Shared(owner.member.clone()),
+        partition: SourcePartition::InstanceLocal { member: Some(owner.member), epoch: Some(owner.process_epoch) },
+        observed_from: owner.observed_from,
+        observed_until: owner.observed_until,
+        database_writable: None,
+    };
+    let point = point.unwrap();
+    assert!(point.matches_capture(&context, &metadata, &coverage));
+    assert!(point.key().is_ok());
+    let mut buffer = FrozenStream::new(TelemetryStream::OperationalSamples, vec![point]);
+    assert!(matches!(
+        buffer.page(None, &budget()).unwrap(),
+        CollectionReadFields::Page { records, next_cursor: None } if records.len() == 1
+    ));
+    assert_eq!(reader.query_count(), 7);
+    assert!(reader.verify().await.unwrap());
+    assert_eq!(reader.query_count(), 10);
+    assert_eq!(reader.close().await, SourceShutdown::Quiescent);
 }
 #[tokio::test]
 async fn setup_and_all_native_contexts_share_one_paid_limit_without_prepared_or_page_work() {
     for max in [17, 16] {
-        let mut request = request();
-        request.budget.max_queries = max;
         let mut reader = reader();
         reader.io = reader.io.with_query_budget(max, 7).with_native_phases();
-        let mut source = bound(reader, &request);
-        source.describe().await.unwrap();
-        records(&mut source).await;
-        assert_eq!(source.query_count(), 14);
+        assert!(reader.observe().await.is_ok());
+        assert_eq!(reader.query_count(), 14);
         if max == 17 {
-            assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
-            assert_eq!(source.query_count(), 17);
+            assert!(reader.verify().await.unwrap());
+            assert_eq!(reader.query_count(), 17);
         } else {
-            assert_eq!(CollectionStop::from_error(&source.finish().await.unwrap_err()), CollectionStop::QueryLimit);
-            assert_eq!(source.query_count(), 16);
+            assert_eq!(CollectionStop::from_error(&reader.verify().await.unwrap_err()), CollectionStop::QueryLimit);
+            assert_eq!(reader.query_count(), 16);
         }
-        assert_eq!(source.close().await, SourceShutdown::Quiescent);
+        assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     }
 }
 #[tokio::test]
@@ -115,17 +88,17 @@ async fn disabled_unknown_unsupported_and_denied_keep_original_configuration_wit
         } else {
             reader.io.replies[3] = Err(culprit_model::Error::new(
                 ErrorCode::PermissionDenied,
-                culprit_core::message!("collection.unsupported"),
+                culprit_model::message!("collection.unsupported"),
             ));
         }
-        let mut source = bound(reader, &request());
-        let description = source.describe().await.unwrap();
-        let snapshot = description.observation.snapshot().unwrap();
-        assert_eq!(snapshot.records, 0, "{case}");
-        assert_ne!(snapshot.sources[0].state, SourceState::Empty, "{case}");
-        assert!(records(&mut source).await.is_empty());
-        assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified, "{case}");
-        assert_eq!(source.close().await, SourceShutdown::Quiescent);
+        let FrozenCapture::Galera { point, coverage, .. } = reader.observe().await.unwrap() else {
+            panic!("Galera capture")
+        };
+        assert!(point.is_none());
+        assert_eq!(coverage.records, 0, "{case}");
+        assert_ne!(coverage.state, SourceState::Empty, "{case}");
+        assert!(reader.verify().await.unwrap(), "{case}");
+        assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     }
 }
 #[tokio::test]
@@ -167,11 +140,9 @@ async fn final_native_socket_member_process_configuration_or_clock_change_withdr
         }
         reader.io.replies.truncate(7);
         reader.io.replies.extend(final_rows);
-        let mut source = bound(reader, &request());
-        source.describe().await.unwrap();
-        records(&mut source).await;
-        assert!(!source.finish().await.unwrap().is_verified(), "{change}");
-        assert_eq!(source.close().await, SourceShutdown::Quiescent);
+        assert!(reader.observe().await.is_ok());
+        assert!(!reader.verify().await.unwrap(), "{change}");
+        assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     }
 }
 

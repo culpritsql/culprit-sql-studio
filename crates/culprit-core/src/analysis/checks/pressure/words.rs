@@ -413,6 +413,25 @@ fn held_cleanup_words() {
         },
         ..Default::default()
     });
+    // SQLite does not advertise operational signals. Exercise the wording for an embedded,
+    // explicitly supplied file-lock measurement independently of registered-check selection.
+    let sqlite_words = {
+        use culprit_check_kit::Diagnosis;
+        assert!(crate::analysis::checks::test_kit_run(&HeldCleanupCheck, &sqlite).is_empty());
+        let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::SQLITE]).unwrap();
+        let source = crate::ResolvedSnapshot::resolve(&sqlite, &roster).unwrap();
+        let inputs = crate::analysis::portable::ScanInputs::new(source).unwrap();
+        let supplied = culprit_check_kit::Contributions::default();
+        let scan = inputs.scan(&supplied).unwrap();
+        let diagnosis = super::held_cleanup::bind(source, scan.base()).unwrap();
+        let findings = diagnosis
+            .decide(&scan)
+            .unwrap()
+            .into_iter()
+            .map(|case| culprit_check_kit::word_decision(&diagnosis, &scan, case).unwrap().into())
+            .collect();
+        said_kit(findings)
+    };
     pin(
         vec![
             (
@@ -499,7 +518,7 @@ fn held_cleanup_words() {
                     OpenTransaction { program: None, database: Some("shop".into()), ..session("105", 2400.0) },
                 )),
             ),
-            ("sqlite", cleanup(&sqlite)),
+            ("sqlite", sqlite_words),
         ],
         HELD_CLEANUP,
     );
