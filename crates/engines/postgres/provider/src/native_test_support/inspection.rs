@@ -53,6 +53,7 @@ pub mod local_context {
 pub use crate::native::statements::GUARDED_COLUMNS;
 
 pub mod progress {
+    pub use crate::progress::live_progress_budget;
     pub fn session_pid(session: &str) -> culprit_model::Result<u32> {
         crate::progress::pid(session)
     }

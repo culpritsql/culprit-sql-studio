@@ -21,11 +21,6 @@ impl From<culprit_mssql::query_store::compilation::capture::CompilationRead> for
     }
 }
 
-/// Families whose retained read still contains a host-typed activity, observation or resource projection.
-pub struct MssqlScanBindings {
-    pub compiler_admission: Option<CompilerAdmissionSnapshot>,
-}
-
 pub fn database_resource_measurement(
     sample: &culprit_mssql::resources::database_history::Sample,
 ) -> crate::telemetry::ResourceMeasurement {
@@ -127,12 +122,7 @@ pub fn bind_wait_counters(
 }
 
 impl SnapshotNative {
-    pub fn bind_mssql_scan(
-        &mut self,
-        base: &mut SnapshotBaseFields,
-        originals: MssqlScanOriginals,
-        bindings: MssqlScanBindings,
-    ) -> Coverage {
+    pub fn bind_mssql_scan(&mut self, base: &mut SnapshotBaseFields, originals: MssqlScanOriginals) -> Coverage {
         if let Some(read) = originals.indexed_views {
             self.record_mssql(source_id::INDEXES, MeasurementScope::Database, MssqlFact::IndexedViews(read));
         }
@@ -153,7 +143,12 @@ impl SnapshotNative {
         {
             self.record_mssql(read.source.clone(), MeasurementScope::Database, MssqlFact::Cleanup(Box::new(read)));
         }
-        if let Some(read) = bindings.compiler_admission {
+        if let Some(samples) = originals.compiler_gateways {
+            let read = CompilerAdmissionSnapshot {
+                source: source_id::COMPILATION_GATEWAYS.into(),
+                context: None,
+                observations: samples.into_iter().map(bind_compiler_gateway).collect(),
+            };
             self.record_mssql(
                 source_id::COMPILATION_GATEWAYS,
                 MeasurementScope::Server,
@@ -237,4 +232,9 @@ impl SnapshotNative {
     fn record_mssql(&mut self, source: impl Into<String>, scope: MeasurementScope, fact: MssqlFact) {
         self.observations.push(Observation::new(source.into(), scope, ObservationBody::Engine(fact.into())));
     }
+}
+
+pub fn bind_compiler_gateway(sample: culprit_mssql::request_work::compiler::GatewaySample) -> Observation {
+    let (key, counters) = sample.into_parts();
+    Observation::sample(source_id::COMPILATION_GATEWAYS, key, ObservationBody::CounterSet(Box::new(counters)))
 }

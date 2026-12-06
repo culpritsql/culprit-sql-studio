@@ -41,7 +41,7 @@ pub use investigations::PageWaitTargetCapture;
 mod populations;
 mod scan;
 pub use scan::{
-    MssqlScanBindings, bind_execution_grant, bind_performance_counters, bind_pressure, bind_statement_grants,
+    bind_compiler_gateway, bind_execution_grant, bind_performance_counters, bind_pressure, bind_statement_grants,
     bind_wait_counters, database_resource_measurement,
 };
 mod snapshot;

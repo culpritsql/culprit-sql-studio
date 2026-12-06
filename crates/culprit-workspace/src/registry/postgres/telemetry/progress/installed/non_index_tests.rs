@@ -260,19 +260,20 @@ async fn live_copy_retains_native_current_work_without_a_fake_phase_or_completio
             ("bytes_processed", Some("20")),
         ])),
     );
+    let budget = inspection::progress::live_progress_budget();
     let captured = super::capture(
         &mut io,
         ("fixture.invalid", 9),
         42,
         None,
-        &CollectionBudget::default(),
+        &budget,
         reader::Mode::Live,
         inspection::owner().grammar(),
     )
     .await
     .unwrap();
     assert_eq!(io.calls.len(), 11, "owned session setup is the twelfth and final admitted query");
-    assert_eq!(current_work_budget(&CollectionBudget::upper_limits()).max_queries, 12);
+    assert_eq!(budget.max_queries, 12);
     assert!(io.replies.is_empty());
     let super::CapturedProgress::CurrentWork(snapshot) = &captured.progress else {
         panic!("COPY belongs to current work, not maintenance")

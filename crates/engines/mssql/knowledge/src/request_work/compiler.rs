@@ -172,6 +172,17 @@ pub const GATEWAY_SQL: &str = r#"SELECT /* culprit */ TOP (@P1)
  pool_id,name,max_count,active_count,waiter_count,threshold_factor,threshold,is_active
  FROM sys.dm_exec_query_optimizer_memory_gateways ORDER BY pool_id,name OPTION(MAXDOP 1)"#;
 
+pub struct GatewaySample {
+    key: String,
+    counters: NativeCounterSet,
+}
+
+impl GatewaySample {
+    pub fn into_parts(self) -> (String, NativeCounterSet) {
+        (self.key, self.counters)
+    }
+}
+
 pub struct Gateway {
     pool_id: u64,
     name: String,
@@ -244,6 +255,11 @@ impl Gateway {
             ]
             .into(),
         }
+    }
+
+    pub fn sample(&self) -> Result<GatewaySample> {
+        let counters = self.counters();
+        Ok(GatewaySample { key: counters.key()?, counters })
     }
 
     pub fn waiting_signal(&self) -> Result<Option<Signal>> {
