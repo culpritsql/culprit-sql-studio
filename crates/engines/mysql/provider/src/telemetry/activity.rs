@@ -156,5 +156,13 @@ async fn capture<R: crate::read::QueryRead>(
     if !description.observation.activity().is_some_and(ActivitySnapshotDescription::is_valid) {
         return Err(CollectionStop::SourceChanged.error());
     }
-    Ok(FrozenObservation { description, records: frame.observations.into_iter().map(TelemetryRecord::from).collect() })
+    Ok(FrozenObservation {
+        description,
+        records: frame
+            .observations
+            .into_iter()
+            .map(culprit_core::read_adapter::bind_mysql_activity_point)
+            .map(TelemetryRecord::from)
+            .collect(),
+    })
 }

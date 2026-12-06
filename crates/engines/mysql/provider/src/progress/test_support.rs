@@ -135,7 +135,9 @@ pub(crate) fn original_focus() -> ActivityRequestFocus {
 }
 pub(crate) fn original_focus_in(partition: SourcePartition) -> ActivityRequestFocus {
     let roster = culprit_portable_roster::builtin_roster();
-    let original = source_native::activity::decode(&row(7, "Query", true), "shop", true).unwrap().unwrap();
+    let original = culprit_core::read_adapter::bind_mysql_activity_point(
+        source_native::activity::decode(&row(7, "Query", true), "shop", true).unwrap().unwrap(),
+    );
     let epoch = source_native::local_context::process_epoch(STARTED_SECOND);
     let source = CollectionDescription {
         target: culprit_core::DatabaseIdentity::server(

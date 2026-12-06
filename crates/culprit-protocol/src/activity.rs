@@ -9,6 +9,8 @@ use ts_rs::TS;
 
 mod index;
 pub use index::{ActivityFrameParticipant, ActivityIndex};
+mod point;
+pub use point::{ActivityIdentity, ActivityPoint, ActivitySession, ActivityWaitPoint, valid_activity_counter};
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[serde(rename_all = "kebab-case")]

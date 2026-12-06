@@ -196,14 +196,21 @@ impl ActivityObservation {
         source.target.database().is_none_or(|database| self.database_context_is_consistent(&database.database))
     }
     pub fn is_valid(&self) -> bool {
-        self.key.is_valid()
+        culprit_protocol::activity::ActivityIdentity {
+            key: &self.key,
+            idle: self.idle,
+            state: &self.state,
+            database: self.database.as_deref(),
+            command: self.command.as_deref(),
+            elapsed_ms: self.elapsed_ms.as_deref(),
+            query_hash: self.query_hash.as_deref(),
+            statement_identity: self.statement_identity.as_ref(),
+            client: self.client.as_ref(),
+            statement: &self.statement,
+        }
+        .is_valid()
             && self.session_context.as_deref().is_none_or(|context| context.is_valid_for(&self.key, self.idle))
-            && (!self.idle || self.key.request.is_none())
-            && identifier(&self.state)
-            && self.database.as_deref().is_none_or(|value| !value.is_empty() && value.len() <= 512)
-            && self.command.as_deref().is_none_or(identifier)
             && self.last_request_age_ms.as_deref().is_none_or(counter)
-            && self.elapsed_ms.as_deref().is_none_or(counter)
             && self.transaction_age_ms.as_deref().is_none_or(counter)
             && self.session_counters.is_valid()
             && self.request_counters.as_ref().is_none_or(ActivityCounters::is_valid)
@@ -236,10 +243,6 @@ impl ActivityObservation {
                             })
                     })
             })
-            && self.query_hash.as_deref().is_none_or(identifier)
-            && self.statement_identity.as_ref().is_none_or(|identity| self.key.request.is_some() && identity.is_valid())
-            && self.client.as_ref().is_none_or(ActivityClient::is_valid)
-            && self.statement.is_valid()
     }
     /// Canonical publication and retained frames use the same source/clock guard for optional native points.
     pub(crate) fn native_locks_fit_source(&self, source: &CollectionDescription) -> bool {
@@ -470,12 +473,7 @@ impl culprit_protocol::activity::ActivityFrameParticipant for ActivityObservatio
 }
 
 pub(super) use culprit_model::identity::valid_activity_label as identifier;
-pub(super) fn counter(value: &str) -> bool {
-    !value.is_empty()
-        && value.len() <= 20
-        && value.bytes().all(|byte| byte.is_ascii_digit())
-        && value.parse::<u64>().is_ok()
-}
+pub(super) use culprit_protocol::activity::valid_activity_counter as counter;
 
 #[cfg(test)]
 mod baseline_tests;
