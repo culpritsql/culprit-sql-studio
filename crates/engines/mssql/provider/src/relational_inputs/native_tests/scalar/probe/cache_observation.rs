@@ -4,7 +4,7 @@ use crate::{
     read::NativeRead,
     test_support::{owned_case, save_cost_receipt},
 };
-use culprit_core::Result;
+use culprit_model::Result;
 use futures_util::future::LocalBoxFuture;
 use serde_json::json;
 use std::{fmt::Debug, path::Path, time::Duration};
@@ -202,7 +202,7 @@ impl Probe {
                     }
                 }
             };
-            Ok::<_, culprit_core::Error>(ExactCachePhase {
+            Ok::<_, culprit_model::Error>(ExactCachePhase {
                 presence,
                 driver_connection_generation_bookkeeping: admitted.connection_generation(),
             })

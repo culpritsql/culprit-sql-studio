@@ -2,7 +2,7 @@
 //! hash, module locator or PLAN PER VALUE text never selects a variant on its own.
 use super::*;
 use crate::relational_inputs::native_tests::NamedDefinition;
-use culprit_core::telemetry::CachedStatementContext;
+use culprit_mssql_knowledge::plan_cache::runtime::CachedStatementContext;
 
 #[derive(Clone, Copy)]
 pub(super) enum RoutingExpectation {
