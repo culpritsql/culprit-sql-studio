@@ -17,7 +17,11 @@ pub fn bind_settings_capture<W: Send + 'static>(
         return Err(culprit_mssql::row::invalid_data());
     }
     let request = CollectionRequest { budget: bounded_budget(&request.budget), ..request.clone() };
-    FrozenSource::new(BoundFrozenReader::new(reader, |frame, _| bind_frame(frame), work), &request)
+    FrozenSource::with_envelope(
+        BoundFrozenReader::new(reader, |frame, _| bind_frame(frame), work),
+        &request,
+        super::STATE_RECORD_ENVELOPE,
+    )
 }
 
 fn bind_frame(frame: SettingsFrame) -> Result<FrozenObservation> {

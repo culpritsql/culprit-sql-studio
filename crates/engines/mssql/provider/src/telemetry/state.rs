@@ -1,4 +1,5 @@
 //! Bounded current facts. Each native source retains its own availability and visibility contract.
+use super::MAX_BUFFERED_FAMILY_ROWS;
 use super::{point, progress::Progress, subject};
 use crate::{
     conn::Pool,
@@ -6,9 +7,8 @@ use crate::{
 };
 use culprit_core::{ErrorCode, Result, telemetry::*};
 use culprit_mssql_knowledge::dataset::MssqlDataset;
+use culprit_mssql_knowledge::read_sources::STATE_RECORD_ENVELOPE_BYTES;
 use std::sync::Arc;
-const ENVELOPE_ALLOWANCE: usize = 4096;
-use super::MAX_BUFFERED_FAMILY_ROWS;
 const SNAPSHOT_CLOCK_QUERIES: u32 = 2;
 #[cfg(test)]
 mod database_counters;
@@ -705,7 +705,7 @@ impl<R: NativeRead> TelemetrySource for StateSource<R> {
         let mut bytes = 0usize;
         while self.offset < self.rows.len() && records.len() < self.request.budget.page_rows as usize {
             let record = &self.rows[self.offset];
-            let size = serde_json::to_vec(record).map_err(|_| invalid_data())?.len() + ENVELOPE_ALLOWANCE;
+            let size = serde_json::to_vec(record).map_err(|_| invalid_data())?.len() + STATE_RECORD_ENVELOPE_BYTES;
             if bytes + size > self.request.budget.page_bytes as usize {
                 if records.is_empty() {
                     return Ok(CollectionRead::Stopped(CollectionStop::ByteLimit));

@@ -22,7 +22,9 @@ pub use statement_accounting::{ClientReadMetrics, ReadMetricsRecorder, ReadTaskO
 
 pub use application::application_budget;
 pub use capture::{NativeFrozenCapture, PagedProgress, SourceProgress, invalid_source};
-pub use capture_buffer::{FrozenStream, SnapshotBuffer, SnapshotRecheck, SnapshotRecord, SnapshotScope};
+pub use capture_buffer::{
+    FrozenStream, RecordEnvelope, SnapshotBuffer, SnapshotRecheck, SnapshotRecord, SnapshotScope,
+};
 pub use culprit_protocol::{SettledSession, confirm_shutdown};
 pub use fence::{ReadFence, ReadWork};
 pub use observation::{
