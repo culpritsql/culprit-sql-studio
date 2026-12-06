@@ -60,8 +60,8 @@ pub struct BlockingContextSelection {
 }
 
 /// Follow only recorded native owners under the shared focused-reader bounds.
-pub fn bounded_context_for<Row: ActivityFrameParticipant>(
-    rows: &[Row],
+pub fn bounded_context_for<'a, Row: ActivityFrameParticipant + 'a>(
+    rows: impl IntoIterator<Item = &'a Row>,
     roots: &BTreeSet<ActivityKey>,
     max_participants: u32,
 ) -> Result<BlockingContextSelection> {

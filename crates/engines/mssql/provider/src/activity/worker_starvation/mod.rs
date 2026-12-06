@@ -196,7 +196,7 @@ impl<R: NativeRead> ActivityReader<R> {
             }
         }
         let frame = ActivityFrame { context: context.clone(), records: requests.into_values().collect() };
-        ActivityEvidence::validate(&frame.observations())?;
+        frame.validate()?;
         Ok(Population {
             at: context.at,
             tasks,

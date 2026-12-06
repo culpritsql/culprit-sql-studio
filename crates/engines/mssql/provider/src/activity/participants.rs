@@ -84,7 +84,7 @@ impl Check {
     }
 
     pub(super) fn request_state(&self, record: &ActivityRecord) -> RequestState {
-        self.matches_request(&record.facts, record.current_locator.as_ref())
+        self.matches_selector(&record.facts.key, record.current_locator.as_ref(), record.facts.query_hash.as_deref())
     }
 
     /// A native current-row selector preserves the same generations and locator as Activity enrichment.
@@ -110,14 +110,6 @@ impl Check {
 
     pub(crate) fn query_hash(&self) -> Option<&str> {
         self.query_hash.as_deref()
-    }
-
-    fn matches_request(
-        &self,
-        original: &culprit_core::telemetry::ActivityObservation,
-        locator: Option<&RequestLocator>,
-    ) -> RequestState {
-        self.matches_selector(&original.key, locator, original.query_hash.as_deref())
     }
 
     /// Compact original selectors use the same native generations and SQL locator as full activity rows.
@@ -156,9 +148,17 @@ impl Check {
     }
 
     pub(super) fn observation_state(&self, original: &culprit_core::telemetry::ActivityObservation) -> RequestState {
-        let Some(identity) = original.statement_identity.as_ref() else { return RequestState::Unverified };
+        self.verified_state(&original.key, original.statement_identity.as_ref(), original.query_hash.as_deref())
+    }
+    pub(super) fn verified_state(
+        &self,
+        key: &ActivityKey,
+        identity: Option<&NativeIdentity>,
+        query_hash: Option<&str>,
+    ) -> RequestState {
+        let Some(identity) = identity else { return RequestState::Unverified };
         let Some(locator) = RequestLocator::from_identity(identity) else { return RequestState::Unverified };
-        self.matches_request(original, Some(&locator))
+        self.matches_selector(key, Some(&locator), query_hash)
     }
 
     fn same_plan(&self, other: &Self) -> bool {

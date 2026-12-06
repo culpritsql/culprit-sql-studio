@@ -127,7 +127,7 @@ impl<R: NativeRead> ActivityReader<R> {
             observations.push(task);
         }
         let mut frame = ActivityFrame { context: context.clone(), records: requests.into_values().collect() };
-        ActivityEvidence::validate(&frame.observations())?;
+        frame.validate()?;
         let indices = (0..frame.records.len()).collect::<Vec<_>>();
         let before = self.task_space_checks(&frame, &indices).await?;
         let selected = before
@@ -289,7 +289,7 @@ fn decode(row: &Rec, context: &ActivityContext) -> Result<Option<(TaskSpaceObser
         user_deallocated_pages: optional_counter(row, "user_deallocated_pages")?,
         internal_allocated_pages: optional_counter(row, "internal_allocated_pages")?,
         internal_deallocated_pages: optional_counter(row, "internal_deallocated_pages")?,
-        request: request.as_ref().map(|row| row.facts.clone()),
+        request: request.as_ref().map(ActivityRecord::observation),
         before_check: None,
         after_check: None,
         statement_identity: None,
