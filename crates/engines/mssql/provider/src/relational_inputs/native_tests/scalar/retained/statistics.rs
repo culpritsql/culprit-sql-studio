@@ -1,7 +1,7 @@
 //! One owned alternative-context control over the same original scalar episode. A native statistics
 //! refresh is observed separately; it never turns same-input work differences into an exclusive cause.
 use super::*;
-use culprit_core::telemetry::MssqlStatisticsSnapshot;
+use culprit_mssql_knowledge::catalog::statistics::MssqlStatisticsSnapshot;
 use culprit_plans::plan_compare::NativeRuntimeInputRelation;
 use serde_json::json;
 
@@ -37,7 +37,7 @@ struct UsedStatistic {
     statistic: String,
     updated_without_offset: String,
 }
-fn used_statistic(plan: &Plan) -> UsedStatistic {
+fn used_statistic(plan: &MssqlPlan) -> UsedStatistic {
     // The caller first established the pair through the original-native adapter, which requires one
     // unambiguous native statement/QueryPlan. Do not introduce a second statement-selection policy.
     culprit_mssql_portable::plan::xml::read(plan.raw.as_deref().unwrap(), |document| {
@@ -94,7 +94,7 @@ async fn changed_statistics(fixture: &OwnedSourceFixture, database: &str) {
         native_instant(after.last_updated_without_offset.as_ref().unwrap())
     );
     assert_eq!(original.result, counterpart.result);
-    let pair = culprit_core::analysis::mssql_plan_capture::runtime_input_pair(&original.plan, &counterpart.plan);
+    let pair = native_runtime_pair(&original.plan, &counterpart.plan);
     assert_eq!(pair.relation(), NativeRuntimeInputRelation::Same);
     let used_before = used_statistic(&original.plan);
     let used_after = used_statistic(&counterpart.plan);
@@ -113,10 +113,7 @@ async fn changed_statistics(fixture: &OwnedSourceFixture, database: &str) {
     assert!(lookup_reads >= 1000.0 && scan_reads < lookup_reads);
     let counterpart_name = "After statistics and explicit recompile";
     let comparison = {
-        let roster = culprit_portable_roster::builtin_roster();
-        let [a, b] = culprit_core::analysis::plan_presentation::scope(&roster)
-            .open_pair(&original.plan, &counterpart.plan)
-            .unwrap();
+        let [a, b] = plan_capture::scope().open_pair(&original.plan, &counterpart.plan).unwrap();
         culprit_plans::plan_compare::compare_native_pair_in(
             pair,
             a,
@@ -127,7 +124,7 @@ async fn changed_statistics(fixture: &OwnedSourceFixture, database: &str) {
         )
         .unwrap()
     };
-    let limit = culprit_core::t!("core.plan_compare.scalar_reuse.limit");
+    let limit = culprit_model::t!("core.plan_compare.scalar_reuse.limit");
     let scenario = comparison
         .scenarios
         .iter()
@@ -143,13 +140,13 @@ async fn changed_statistics(fixture: &OwnedSourceFixture, database: &str) {
         Some(
             format!(
                 "{} {}",
-                culprit_core::t!(
+                culprit_model::t!(
                     "core.plan_compare.scalar_reuse.detail",
                     reused = "Original",
                     scan = counterpart_name,
-                    executions = culprit_core::format::count(lookup.act_executions.unwrap()),
-                    lookup_reads = culprit_core::format::count(lookup_reads),
-                    scan_reads = culprit_core::format::count(scan_reads)
+                    executions = culprit_model::format::count(lookup.act_executions.unwrap()),
+                    lookup_reads = culprit_model::format::count(lookup_reads),
+                    scan_reads = culprit_model::format::count(scan_reads)
                 ),
                 limit
             )
@@ -162,7 +159,7 @@ async fn changed_statistics(fixture: &OwnedSourceFixture, database: &str) {
     retained.verify_after_actor_disappears(fixture, database, actor).await;
     let replayed = retained.explain();
     assert_eq!(
-        culprit_core::analysis::mssql_plan_capture::runtime_input_pair(&replayed, &counterpart.plan).relation(),
+        super::retained_runtime_pair(&replayed, &counterpart.plan).relation(),
         NativeRuntimeInputRelation::Unavailable,
         "recovered/redacted facts cannot reconstruct the original runtime tuple"
     );

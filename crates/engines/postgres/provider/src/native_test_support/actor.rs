@@ -4,18 +4,16 @@ use crate::{
     connect::{Connector, map_error},
     rows::tagged,
 };
-use culprit_core::{
-    Result,
-    telemetry::{CollectionStop, NativeActivityIdentity},
-};
+use culprit_model::{NativeActivityIdentity, Result};
+use culprit_protocol::CollectionStop;
 use culprit_read::cancellation::CollectionCancellation;
 use std::time::Duration;
 use tokio::{task::JoinHandle, time::timeout};
 use tokio_postgres::{CancelToken, Client};
 
-pub(crate) const CONTROL_TIMEOUT: Duration = Duration::from_secs(3);
+pub const CONTROL_TIMEOUT: Duration = Duration::from_secs(3);
 #[cfg(test)]
-pub(crate) const SHARED_APPLICATION: &str = "fixture-shared-pooled-driver";
+pub const SHARED_APPLICATION: &str = "fixture-shared-pooled-driver";
 const ACTOR_STATEMENT_TIMEOUT: &str = "50s";
 struct StatementResult {
     result: Result<()>,
@@ -30,13 +28,13 @@ impl StatementResult {
             .map(|error| error.code().code().to_owned());
         Self { result: result.map_err(map_error), database_code }
     }
-    fn refused(error: culprit_core::Error) -> Self {
+    fn refused(error: culprit_model::Error) -> Self {
         Self { result: Err(error), database_code: None }
     }
 }
 type Completed = (Client, StatementResult);
 
-pub(crate) struct Actor {
+pub struct Actor {
     pub identity: NativeActivityIdentity,
     client: Option<Client>,
     task: Option<JoinHandle<Completed>>,
@@ -338,6 +336,6 @@ impl Drop for Actor {
         }
     }
 }
-fn unconfirmed() -> culprit_core::Error {
+fn unconfirmed() -> culprit_model::Error {
     CollectionStop::CancellationUnconfirmed.error()
 }

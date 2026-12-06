@@ -2,10 +2,9 @@
 //! cache incarnation; a module object ID, generated hint text or shape fingerprint cannot replace that link.
 use super::*;
 use crate::read::{NativeRead, Parameter, ReadError};
-use culprit_core::{
-    Result,
-    telemetry::{CachedStatementContext, CollectionStop},
-};
+use culprit_model::Result;
+use culprit_mssql_knowledge::plan_cache::runtime::CachedStatementContext;
+use culprit_protocol::CollectionStop;
 
 const LOOKUP_ROWS: usize = 2;
 fn sql() -> String {

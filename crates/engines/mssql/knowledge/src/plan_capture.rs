@@ -17,7 +17,7 @@ pub struct RetainedActualPlan {
     pub provenance: crate::plan_cache::retained::RetainedPlanProvenance,
 }
 
-pub fn finish(parsed: ParsedPlan<MssqlPlanFacts>) -> Result<MssqlPlan> {
+pub fn scope() -> culprit_plans::PlanScope<'static, MssqlPlanFacts, ExtendedEventsBatch> {
     static REGISTRATION: &[PlanRegistration<MssqlPlanFacts, ExtendedEventsBatch>] = &[PlanRegistration {
         id: &crate::ID,
         policy: &culprit_mssql_portable::PLAN_POLICY,
@@ -26,10 +26,11 @@ pub fn finish(parsed: ParsedPlan<MssqlPlanFacts>) -> Result<MssqlPlan> {
         events: &[plan::EVENT_XEL, plan::EVENT_XML],
         hooks: plan::PLAN_HOOKS,
     }];
-    culprit_plans::finish_in(
-        MssqlPlan::from_parts(parsed.plan, parsed.native)?,
-        culprit_plans::PlanScope { registrations: REGISTRATION, admission: None },
-    )
+    culprit_plans::PlanScope { registrations: REGISTRATION, admission: None }
+}
+
+pub fn finish(parsed: ParsedPlan<MssqlPlanFacts>) -> Result<MssqlPlan> {
+    culprit_plans::finish_in(MssqlPlan::from_parts(parsed.plan, parsed.native)?, scope())
 }
 
 pub fn set_current_type_schema(plan: &mut MssqlPlan, schema: Option<Box<plan::MssqlCurrentTypeSchema>>) -> Result<()> {

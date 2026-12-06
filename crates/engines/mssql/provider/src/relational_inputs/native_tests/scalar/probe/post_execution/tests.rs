@@ -72,7 +72,7 @@ async fn completed_empty_current_module_is_distinct_from_an_unavailable_lookup()
 async fn failed_or_unwitnessed_exact_reads_never_start_the_current_module_lookup() {
     let (original, object) = original();
     for response in [
-        Err(ReadError::Source(culprit_core::Error::new(ErrorCode::PermissionDenied, "private error"))),
+        Err(ReadError::Source(culprit_model::Error::new(ErrorCode::PermissionDenied, "private error"))),
         Err(ReadError::Stopped(CollectionStop::Cancelled)),
         Err(ReadError::Stopped(CollectionStop::CancellationUnconfirmed)),
         Ok(vec![]),
@@ -93,7 +93,7 @@ async fn secondary_module_failure_keeps_first_absence_and_original_shutdown_debt
     let (original, object) = original();
     for failure in [
         ReadError::Stopped(CollectionStop::CancellationUnconfirmed),
-        ReadError::Source(culprit_core::Error::new(ErrorCode::PermissionDenied, "PRIVATE_MODULE_ERROR_CANARY")),
+        ReadError::Source(culprit_model::Error::new(ErrorCode::PermissionDenied, "PRIVATE_MODULE_ERROR_CANARY")),
     ] {
         let mut reader = FakeRead::new(vec![Ok(vec![metadata::tests::missing_row()]), Err(failure)]);
         reader.shutdown = SourceShutdown::Unconfirmed;
@@ -228,7 +228,7 @@ async fn pre_execution_followup_reserves_both_slots_and_never_follows_an_unavail
     for response in [
         Err(ReadError::Stopped(CollectionStop::Cancelled)),
         Err(ReadError::Stopped(CollectionStop::CancellationUnconfirmed)),
-        Err(ReadError::Source(culprit_core::Error::new(ErrorCode::PermissionDenied, "PRIVATE_EXACT_ERROR"))),
+        Err(ReadError::Source(culprit_model::Error::new(ErrorCode::PermissionDenied, "PRIVATE_EXACT_ERROR"))),
         Ok(vec![]),
         Ok(vec![metadata::tests::row(), metadata::tests::row()]),
         Ok(vec![replace(&metadata::tests::missing_row(), &[("culprit_bind_database", Val::Null)])]),
@@ -246,7 +246,7 @@ async fn pre_execution_secondary_fence_or_ambiguous_point_preserves_first_absenc
     let (original, object) = original();
     for response in [
         Err(ReadError::Stopped(CollectionStop::CancellationUnconfirmed)),
-        Err(ReadError::Source(culprit_core::Error::new(ErrorCode::PermissionDenied, "PRIVATE_CURRENT_ERROR"))),
+        Err(ReadError::Source(culprit_model::Error::new(ErrorCode::PermissionDenied, "PRIVATE_CURRENT_ERROR"))),
         Ok(vec![
             metadata::tests::predicate_row(metadata::tests::row()),
             metadata::tests::predicate_row(metadata::tests::row()),

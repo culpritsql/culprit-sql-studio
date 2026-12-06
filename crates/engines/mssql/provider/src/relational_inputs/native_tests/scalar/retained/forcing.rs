@@ -220,7 +220,7 @@ async fn exercise(probe: &mut Probe, fixture: &OwnedSourceFixture, database: &st
     assert_eq!(identity, metadata::read(probe, &prime, Some(&identity)).await);
     assert_eq!(original.result, counterpart.result);
     assert_eq!(prime.plan.statement, original.plan.statement);
-    let pair = culprit_core::analysis::mssql_plan_capture::runtime_input_pair(&original.plan, &counterpart.plan);
+    let pair = native_runtime_pair(&original.plan, &counterpart.plan);
     let input_relation = pair.relation();
     let original_hash = original.plan.facts().query_hash.as_ref().expect("original native query hash");
     let counterpart_hash = counterpart.plan.facts().query_hash.as_ref().expect("counterpart native query hash");
@@ -241,10 +241,7 @@ async fn exercise(probe: &mut Probe, fixture: &OwnedSourceFixture, database: &st
     assert_eq!(lookup.act_executions, Some(original.result as f64));
     assert_eq!(scan.act_rows, Some(counterpart.result as f64));
     let comparison = {
-        let roster = culprit_portable_roster::builtin_roster();
-        let [a, b] = culprit_core::analysis::plan_presentation::scope(&roster)
-            .open_pair(&original.plan, &counterpart.plan)
-            .unwrap();
+        let [a, b] = plan_capture::scope().open_pair(&original.plan, &counterpart.plan).unwrap();
         culprit_plans::plan_compare::compare_native_pair_in(
             pair,
             a,
@@ -267,7 +264,7 @@ async fn exercise(probe: &mut Probe, fixture: &OwnedSourceFixture, database: &st
         );
     }
     if let Some(scenario) = work_scenario {
-        assert!(scenario.detail.as_ref().unwrap().contains(&culprit_core::t!("core.plan_compare.scalar_reuse.limit")));
+        assert!(scenario.detail.as_ref().unwrap().contains(&culprit_model::t!("core.plan_compare.scalar_reuse.limit")));
     }
     // The retained lightweight plan is a separate native observation. Its execution counts do not
     // borrow logical I/O counters from the original STATISTICS XML response.
@@ -328,8 +325,7 @@ async fn forced_context(fixture: &OwnedSourceFixture, database: &str) {
     }
     let recovered = episode.retained.explain();
     assert_eq!(
-        culprit_core::analysis::mssql_plan_capture::runtime_input_pair(&recovered, &episode.counterpart.plan)
-            .relation(),
+        super::retained_runtime_pair(&recovered, &episode.counterpart.plan).relation(),
         NativeRuntimeInputRelation::Unavailable
     );
     let captures =

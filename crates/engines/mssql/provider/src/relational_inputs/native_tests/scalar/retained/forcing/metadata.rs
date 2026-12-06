@@ -68,7 +68,7 @@ pub(super) async fn read(
         crate::read::optional_text(row, "native_statement")
             .unwrap()
             .as_deref()
-            .map(|text| culprit_core::sql::without_parameter_list(text).trim()),
+            .map(|text| culprit_model::sql::without_parameter_list(text).trim()),
         Some(sql.trim()),
         "the selected Query Store body must match the original statement after its native parameter prefix"
     );

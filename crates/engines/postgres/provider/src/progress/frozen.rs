@@ -72,14 +72,14 @@ impl<R: NativeRead> NativeFrozenCapture for ProgressReader<R> {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "native-test-support"))]
 impl<R> ProgressReader<R> {
-    pub(super) fn fixture(io: R, mode: FocusedProgress, focus: NativeRequestOrigin, budget: CollectionBudget) -> Self {
+    pub fn fixture(io: R, mode: FocusedProgress, focus: NativeRequestOrigin, budget: CollectionBudget) -> Self {
         Self {
             io,
             host: "fixture.invalid".into(),
             port: 9,
-            grammar: crate::fixture_owner().grammar(),
+            grammar: crate::native_owner().grammar(),
             mode,
             focus,
             budget,

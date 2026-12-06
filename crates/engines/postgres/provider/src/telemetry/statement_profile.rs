@@ -1,5 +1,5 @@
 //! Text-disabled point counters use a fixed native entry bound, independently of the returned row cap.
-use super::*;
+use culprit_protocol::CollectionBudget;
 
 // PG18's documented startup default. This bounds entries visited/materialized by the native SRF;
 // an outer database filter/LIMIT does not. It is not a measured CPU, latency or cost claim.
@@ -14,7 +14,7 @@ const MAX_QUERIES: u32 = 6; // SET1 +metadata/member2 +text-disabled counters1 +
 const MAX_STATEMENT_MS: u32 = 1_000;
 const MAX_DURATION_MS: u32 = 5_000;
 
-pub(super) fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
+pub fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
     let mut budget = requested.clone();
     budget.max_snapshot_rows = budget.max_snapshot_rows.min(MAX_NATIVE_ENTRIES);
     budget.page_rows = budget.page_rows.min(MAX_PAGE_ROWS).min(budget.max_snapshot_rows);
@@ -28,7 +28,7 @@ pub(super) fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
 
 /// External query-text file materialization in `pg_stat_statements(true)` is not bounded by SQL `LIMIT`
 /// or a file-size preflight, so this route remains `Unqualified` while bounding its held read and output.
-pub(super) fn definitions_budget(requested: &CollectionBudget) -> CollectionBudget {
+pub fn definitions_budget(requested: &CollectionBudget) -> CollectionBudget {
     let mut budget = requested.clone();
     budget.max_snapshot_rows = budget.max_snapshot_rows.min(MAX_NATIVE_ENTRIES);
     budget.page_rows = budget.page_rows.min(MAX_PAGE_ROWS).min(budget.max_snapshot_rows);
@@ -40,6 +40,3 @@ pub(super) fn definitions_budget(requested: &CollectionBudget) -> CollectionBudg
     budget.total_timeout_ms = budget.total_timeout_ms.min(MAX_DURATION_MS);
     budget
 }
-
-#[cfg(test)]
-mod native_tests;

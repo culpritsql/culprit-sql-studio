@@ -8,7 +8,7 @@ use crate::{
     read::ReadSession,
     test_support::{actual_plan_capture, batch, config, parameter_variants as skew, verify_owned_source},
 };
-use culprit_core::telemetry::CachedStatementContext;
+use culprit_mssql_knowledge::plan_cache::runtime::CachedStatementContext;
 use culprit_read::cancellation::CollectionCancellation;
 use std::sync::Arc;
 
@@ -72,7 +72,6 @@ impl<'a> Probe<'a> {
         routing: RoutingExpectation,
         original: Option<&CachedStatementContext>,
     ) -> Run {
-        let roster = culprit_portable_roster::builtin_roster();
         // Keep application capture, exact binding and metadata close inside the same owned phase.
         Box::pin(async {
             active(self.cancellation);
@@ -112,15 +111,13 @@ impl<'a> Probe<'a> {
                 };
                 let selected = identity::bind(&captured.plans, &current, original, routing);
                 let definition = &current[selected.definition];
-                let plan = culprit_core::analysis::mssql_plan_capture::parse_cached_statement(
+                let plan = parse_cached_statement(
                     &captured.plans[selected.xml],
-                    culprit_core::analysis::mssql_plan_capture::CachedInputContext {
+                    CachedInputContext {
                         statement: &definition.fact.context,
                         module_parameters: definition.fact.module_parameters.as_ref(),
                         text: Some(&definition.original_statement),
-                        origin: culprit_core::analysis::mssql_plan_capture::PlanInputOrigin::OriginalNative {
-                            read: None,
-                        },
+                        origin: PlanInputOrigin::OriginalNative { read: None },
                     },
                 )
                 .unwrap();
@@ -138,10 +135,7 @@ impl<'a> Probe<'a> {
                     skew::expected_result(bucket),
                     "neither routing nor intervention may change query semantics"
                 );
-                let plan = culprit_core::analysis::plan_presentation::redact_plan_in(
-                    culprit_core::engines::PlanView::resolve(&plan, &roster).unwrap(),
-                )
-                .unwrap();
+                let plan = redact_native_plan(&plan);
                 Run {
                     recorded: Box::new(super::super::probe::RecordedRun {
                         plan,

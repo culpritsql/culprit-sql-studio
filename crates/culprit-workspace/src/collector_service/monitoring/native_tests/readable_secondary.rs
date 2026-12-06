@@ -58,7 +58,8 @@ async fn prove_endpoint(fixture: &mut ReadableSecondaryFixture) {
         original: actor.as_ref().clone(),
     };
     assert!(focus.is_readable_secondary_recovery_focus());
-    let (point, metrics, queries) = Box::pin(fixture.recovery_endpoint(&focus)).await;
+    let (point, metrics, queries) = Box::pin(fixture.recovery_endpoint(focus.request_origin())).await;
+    let metrics = ReadWorkMetrics::from(metrics);
     assert!(point.is_valid());
     assert_eq!(point.native_epoch().as_deref(), Some(focus.epoch.as_str()));
     assert_eq!(point.conflicts.identity.id, "pg_stat_database_conflicts");
@@ -83,6 +84,7 @@ async fn prove_endpoint(fixture: &mut ReadableSecondaryFixture) {
 }
 async fn prove(fixture: &mut ReadableSecondaryFixture) {
     let (timeout, cancelled) = Box::pin(fixture.verify_native_reader_retirement()).await;
+    let (timeout, cancelled): (ReadWorkMetrics, ReadWorkMetrics) = (timeout.into(), cancelled.into());
     assert!(timeout.is_valid() && cancelled.is_valid());
     Box::pin(fixture.prepare()).await;
     Box::pin(fixture.wait_for_default_adverse_reader()).await;
@@ -181,7 +183,7 @@ async fn prove(fixture: &mut ReadableSecondaryFixture) {
     // Qualify the strict8-query LIVE branch while the same reader still holds its original statement.
     // Settings' next60s cooldown can reach the real120s conflict deadline; an ended branch legitimately
     // needs less native work and cannot prove live-path budget refusal.
-    let short_caller = Box::pin(fixture.short_caller_source(&request)).await;
+    let short_caller = Box::pin(short_caller_source(fixture, &request)).await;
     {
         // The existing journal restores both completed jobs and resource cooldown. Keep the same Outbox,
         // native ownership and journal; this is not a new enrollment or an admission-clock reset.
@@ -227,16 +229,18 @@ async fn prove(fixture: &mut ReadableSecondaryFixture) {
     // The source's own adjacent endpoints stay honest even when this capture happens to observe zero.
     let (Some(before), Some(_)) = (point.before.as_deref(), point.after.as_deref()) else { panic!() };
     Box::pin(fixture.await_native_conflict()).await;
-    let (after, endpoint_metrics, endpoint_queries) = Box::pin(fixture.recovery_endpoint(&point.focus)).await;
+    let (after, endpoint_metrics, endpoint_queries) =
+        Box::pin(fixture.recovery_endpoint(point.focus.request_origin())).await;
+    let endpoint_metrics = ReadWorkMetrics::from(endpoint_metrics);
     let changes = after.changes_since(before).unwrap();
     assert!(changes.iter().any(|change|matches!(change,RecoveryConflictChange::Observed{kind:PostgresRecoveryConflictKind::Lock,change,..} if change.parse::<u64>().is_ok_and(|count|count>0))),"same-reset native conflict deltas use two actual native points, not a fabricated source answer");
-    let (ended, ended_metrics, ended_queries) = Box::pin(fixture.ended_source(&request)).await;
+    let (ended, ended_metrics, ended_queries) = Box::pin(ended_source(fixture, &request)).await;
     assert_eq!(ended.membership, FocusedRequestMembership::NotObserved);
     assert!(ended.native_blocking_readers().is_empty());
     assert!(ended.before.is_none() && ended.after.is_none());
     assert_eq!(ended.binding, FocusedRequestBinding::ParticipantChanged);
     Box::pin(fixture.retire_reader()).await;
-    let (missing, missing_metrics, missing_queries) = Box::pin(fixture.ended_source(&request)).await;
+    let (missing, missing_metrics, missing_queries) = Box::pin(ended_source(fixture, &request)).await;
     assert_eq!(missing.binding, FocusedRequestBinding::ParticipantMissing);
     assert_eq!(missing.membership, FocusedRequestMembership::NotObserved);
     assert!(missing.native_blocking_readers().is_empty());
@@ -332,4 +336,63 @@ fn native_recovery_orchestration_has_bounded_concrete_future_storage() {
         size(|()| ReadableSecondaryFixture::run("readable-secondary", |fixture| Box::pin(prove(fixture))));
     assert!(outer <= 32 * 1024, "actual fixture outer future is {outer} bytes");
     assert!(output <= 8);
+}
+
+async fn short_caller_source(fixture: &ReadableSecondaryFixture, request: &CollectionRequest) -> ReadWorkMetrics {
+    owned::case::require_active(&fixture.cancellation).unwrap();
+    let mut strict = request.clone();
+    strict.budget.max_queries = 8;
+    let provider = crate::registry::provider(&fixture.specification).unwrap();
+    let mut source = provider.telemetry().unwrap().telemetry_source(&strict).unwrap();
+    let error = source.describe().await.unwrap_err();
+    assert_eq!(CollectionStop::from_error(&error), CollectionStop::QueryLimit);
+    let queries = source.query_count();
+    assert_eq!(queries, 8, "setup is inside the caller's ceiling; final native proof cannot be skipped");
+    assert!(source.finish().await.is_err());
+    assert_eq!(source.query_count(), queries);
+    assert_eq!(source.close().await, SourceShutdown::Quiescent);
+    assert_eq!(provider.source_shutdown(), SourceShutdown::Quiescent);
+    let metrics = source.read_metrics().unwrap();
+    assert!(metrics.is_valid() && !metrics.has_unconfirmed_work());
+    metrics
+}
+
+async fn ended_source(
+    fixture: &ReadableSecondaryFixture,
+    request: &CollectionRequest,
+) -> (PostgresReadableSecondaryRecoveryPoint, ReadWorkMetrics, u32) {
+    owned::case::require_active(&fixture.cancellation).unwrap();
+    let provider = crate::registry::provider(&fixture.specification).unwrap();
+    let mut source = provider.telemetry().unwrap().telemetry_source(request).unwrap();
+    let result = async {
+        let description = source.describe().await?;
+        let CollectionRead::Page { records, next_cursor: None } =
+            source.read_page(TelemetryStream::OperationalSamples, None).await?
+        else {
+            return Err(CollectionStop::InvalidPage.error());
+        };
+        let [
+            TelemetryRecord::Operational(culprit_core::Observation {
+                body:
+                    culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
+                        culprit_core::facts::PostgresFact::ReadableSecondaryRecovery(point),
+                    )),
+                ..
+            }),
+        ] = records.as_slice()
+        else {
+            return Err(CollectionStop::InvalidPage.error());
+        };
+        assert!(culprit_core::telemetry::postgres_recovery_fits_source(point, &description));
+        assert_eq!(source.finish().await?, SourceCompletion::Verified);
+        Ok::<_, culprit_core::Error>(point.as_ref().clone())
+    }
+    .await;
+    assert_eq!(source.close().await, SourceShutdown::Quiescent);
+    assert_eq!(provider.source_shutdown(), SourceShutdown::Quiescent);
+    let queries = source.query_count();
+    let metrics = source.read_metrics().unwrap();
+    assert!(!metrics.has_unconfirmed_work());
+    assert_eq!(queries, 6);
+    (result.unwrap(), metrics, queries)
 }

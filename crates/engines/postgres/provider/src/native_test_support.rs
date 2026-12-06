@@ -1,8 +1,10 @@
 //! One nonce-owned PostgreSQL fixture actor/deadline owner, reused by provider and Engine native acceptance.
 //! This explicit test feature is absent from ordinary provider/desktop/MCP dependency graphs.
-pub(crate) mod actor;
+pub mod actor;
 pub mod case;
 mod commit_pipeline;
+pub mod inspection;
+pub mod scripted;
 pub use commit_pipeline::{COMMIT_INTERVENTION_ROWS, CommitPipelineFixture};
 mod maintenance;
 mod output_consumer;
@@ -10,23 +12,22 @@ pub use output_consumer::OutputConsumerFixture;
 mod readable_secondary;
 mod txmeta_interventions;
 #[cfg(debug_assertions)]
-pub fn parsed_tls_mode(spec: &ConnectionSpec) -> culprit_core::Result<&'static str> {
+pub fn parsed_tls_mode(spec: &ConnectionSpec) -> culprit_model::Result<&'static str> {
     culprit_pgwire_host::connect::parsed_tls_mode(spec, &culprit_postgres_portable::PROFILE)
 }
 
 #[cfg(debug_assertions)]
-pub fn parsed_tls_uses_configured_ca(spec: &ConnectionSpec) -> culprit_core::Result<bool> {
+pub fn parsed_tls_uses_configured_ca(spec: &ConnectionSpec) -> culprit_model::Result<bool> {
     culprit_pgwire_host::connect::parsed_tls_uses_configured_ca(spec, &culprit_postgres_portable::PROFILE)
 }
 
 #[cfg(debug_assertions)]
-pub fn parsed_tls_verification(spec: &ConnectionSpec) -> culprit_core::Result<(bool, bool, bool)> {
+pub fn parsed_tls_verification(spec: &ConnectionSpec) -> culprit_model::Result<(bool, bool, bool)> {
     culprit_pgwire_host::connect::parsed_tls_verification(spec, &culprit_postgres_portable::PROFILE)
 }
 
 use crate::read::{NativeRead, QueryRead, ReadSession};
-use culprit_core::engine_ids;
-use culprit_core::{ConnectionSpec, telemetry::*};
+use culprit_protocol::{CollectionBudget, SourceShutdown, connection::ConnectionSpec};
 pub use maintenance::{
     AutomaticCase, MaintenanceFixture, RelationQueueCase, RelationQueueRole, TransactionMetadataRole,
 };
@@ -39,7 +40,7 @@ pub fn connection_spec() -> ConnectionSpec {
     let database = std::env::var("CULPRIT_PREVIEW_PG_DATABASE").unwrap();
     assert!(matches!(database.as_str(), "culprit_smoke" | "culprit_timescale"));
     ConnectionSpec {
-        engine: Some(engine_ids::POSTGRES),
+        engine: Some(culprit_postgres_knowledge::ID),
         host: "127.0.0.1".into(),
         port: Some(std::env::var("CULPRIT_PREVIEW_PG_PORT").unwrap().parse().unwrap()),
         database: Some(database),
@@ -57,7 +58,7 @@ pub fn owner() -> String {
 
 pub async fn specification(database: &str, budget: CollectionBudget) -> ConnectionSpec {
     let roster = crate::native_roster();
-    let engine = roster.require(&engine_ids::POSTGRES).unwrap();
+    let engine = roster.require(&culprit_postgres_knowledge::ID).unwrap();
     let specification = connection_spec();
     assert_eq!(specification.database.as_deref(), Some(database));
     assert!(specification.port.is_some_and(|port| port >= 1024 && port != 5432));
@@ -120,3 +121,4 @@ pub fn automatic_directory(case: &str) -> std::io::Result<std::path::PathBuf> {
     std::fs::create_dir_all(&directory)?;
     Ok(directory)
 }
+pub mod cache_rows;

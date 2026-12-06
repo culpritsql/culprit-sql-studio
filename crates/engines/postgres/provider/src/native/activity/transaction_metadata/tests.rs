@@ -2,47 +2,7 @@ use super::*;
 use crate::progress::test_support::{self as fixture, AT, BACKEND, REQUEST, Reader};
 use culprit_protocol::activity::ActivityWaitClass;
 
-pub(crate) fn slrus(version: u32) -> String {
-    slrus_at(version, AT)
-}
-fn slrus_at(version: u32, at: &str) -> String {
-    serde_json::to_string(&slru_names(version).map(|name|serde_json::json!({"native_name":name,"observed_at":at,"stats_reset":"2026-11-15T07:00:00Z",
-        "blocks_zeroed":"0","blocks_hit":"9223372036854775807","blocks_read":"1","blocks_written":"2","blocks_exists":"0","flushes":"1","truncates":"0"}))).unwrap()
-}
-pub(crate) fn cache_row(count: Option<&str>, overflow: Option<&str>) -> Row {
-    cache_row_at(count, overflow, AT)
-}
-pub(crate) fn cache_row_at(count: Option<&str>, overflow: Option<&str>, at: &str) -> Row {
-    cache_row_with_wait(count, overflow, at, Some("LWLock"), Some("SubtransSLRU"))
-}
-pub(crate) fn cache_row_with_wait(
-    count: Option<&str>,
-    overflow: Option<&str>,
-    at: &str,
-    wait_type: Option<&str>,
-    wait: Option<&str>,
-) -> Row {
-    let native = slrus_at(180_000, at);
-    fixture::row(&[
-        ("observed_at", Some(at)),
-        ("pid", Some("42")),
-        ("backend_type", Some("client backend")),
-        ("backend_start", Some(BACKEND)),
-        ("query_start", Some(REQUEST)),
-        ("transaction_start", Some(REQUEST)),
-        ("database_oid", Some("16384")),
-        ("database", Some("shop")),
-        ("state", Some("active")),
-        ("elapsed_ms", Some("1000")),
-        ("transaction_ms", Some("1000")),
-        ("wait_event_type", wait_type),
-        ("wait_event", wait),
-        ("native_backend_id", Some("7")),
-        ("native_cached_subxids", count),
-        ("native_overflowed", overflow),
-        ("native_slrus", Some(&native)),
-    ])
-}
+pub(crate) use crate::native_test_support::cache_rows::{cache_row, cache_row_at, cache_row_with_wait, slrus};
 async fn meta() -> Metadata {
     let mut io = Reader {
         replies: [Ok(vec![fixture::metadata_with("f", "2026-11-14T00:00:00Z")])].into(),

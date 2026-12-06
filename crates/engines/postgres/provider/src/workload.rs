@@ -92,7 +92,7 @@ fn query_stat(row: &crate::rows::Row) -> Result<QueryStat> {
     Ok(query)
 }
 
-pub(crate) async fn collect_workload(
+pub async fn collect_workload(
     client: &mut impl QueryRead,
     probe: &Probe,
     options: &SnapshotOptions,

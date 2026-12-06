@@ -258,7 +258,7 @@ async fn optional_exact_selection_distinguishes_completed_absence_from_an_unavai
         ReadError::Stopped(CollectionStop::CancellationUnconfirmed),
         ReadError::Stopped(CollectionStop::TimedOut),
         ReadError::Stopped(CollectionStop::Cancelled),
-        ReadError::Source(culprit_core::Error::new(culprit_core::ErrorCode::PermissionDenied, "denied")),
+        ReadError::Source(culprit_model::Error::new(culprit_model::ErrorCode::PermissionDenied, "denied")),
     ] {
         let mut io = FakeRead::new(vec![Err(error)]);
         assert!(find(&mut io, OBJECT, Some(&original)).await.is_err());
@@ -388,8 +388,8 @@ async fn partial_ambiguous_unknown_or_failed_predicate_points_never_start_bindin
         Ok(vec![replace(&native, &[("culprit_predicate_plan_handle_matches", Val::Null)])]),
         Err(ReadError::Stopped(CollectionStop::Cancelled)),
         Err(ReadError::Stopped(CollectionStop::CancellationUnconfirmed)),
-        Err(ReadError::Source(culprit_core::Error::new(
-            culprit_core::ErrorCode::PermissionDenied,
+        Err(ReadError::Source(culprit_model::Error::new(
+            culprit_model::ErrorCode::PermissionDenied,
             "PRIVATE_DIAGNOSTIC_ERROR",
         ))),
     ] {

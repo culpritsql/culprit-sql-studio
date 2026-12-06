@@ -29,13 +29,13 @@ pub async fn finish<T>(
 }
 
 /// Admission never polls a new fixture dispatch after cancellation. Started work keeps its original owner.
-pub fn require_active(cancellation: &CollectionCancellation) -> culprit_core::Result<()> {
-    if cancellation.is_cancelled() { Err(culprit_core::telemetry::CollectionStop::Cancelled.error()) } else { Ok(()) }
+pub fn require_active(cancellation: &CollectionCancellation) -> culprit_model::Result<()> {
+    if cancellation.is_cancelled() { Err(culprit_protocol::CollectionStop::Cancelled.error()) } else { Ok(()) }
 }
 pub async fn admitted<T>(
     cancellation: &CollectionCancellation,
-    work: impl Future<Output = culprit_core::Result<T>>,
-) -> culprit_core::Result<T> {
+    work: impl Future<Output = culprit_model::Result<T>>,
+) -> culprit_model::Result<T> {
     require_active(cancellation)?;
     work.await
 }
@@ -43,7 +43,7 @@ pub async fn admitted<T>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use culprit_core::telemetry::CollectionStop;
+    use culprit_protocol::CollectionStop;
     use tokio::sync::oneshot;
 
     #[tokio::test]

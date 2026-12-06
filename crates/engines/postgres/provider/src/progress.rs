@@ -11,11 +11,15 @@ use culprit_postgres_knowledge::request_work::progress::{copy_text, no_operator_
 use crate::connect::Connector;
 use crate::read::NativeRead;
 use crate::{native, read::ReadSession};
+#[cfg(test)]
 use culprit_core::telemetry::*;
+use culprit_protocol::{
+    CollectionBudget, CollectionStop, SourceShutdown, request_work::MAX_CURRENT_REQUEST_WORK_SQL_BYTES,
+};
 mod analyze;
 mod cluster;
 mod copy;
-mod frozen;
+pub(crate) mod frozen;
 mod index;
 pub(crate) use index::read_wait;
 mod maintenance;
@@ -45,18 +49,14 @@ async fn capture<R: crate::read::QueryRead>(
     bind_postgres_progress(read, original)
 }
 
-mod selected;
-mod source;
-mod vacuum;
-#[cfg(test)]
-pub(crate) use source::fixture_source;
-pub(crate) use source::{profile_source, source};
 #[cfg(test)]
 mod non_index_tests;
 #[cfg(test)]
 mod retained_tests;
+mod selected;
 #[cfg(test)]
 pub(crate) mod test_support;
+mod vacuum;
 
 // One owned setup, two database/member bounds, two actor points and at most four selected progress views.
 const MAX_PROGRESS_QUERIES: u32 = 11;
@@ -68,7 +68,7 @@ const PROGRESS_STATEMENT_TIMEOUT_MS: u32 = 1_000;
 const PROGRESS_TOTAL_TIMEOUT_MS: u32 = 5_000;
 
 /// State, waits, elapsed time and command progress. The caller adds the estimated plan when asked for it.
-pub(crate) fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
+pub fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
     let mut budget = requested.clone();
     budget.max_queries = budget.max_queries.min(MAX_PROGRESS_QUERIES);
     budget.max_snapshot_rows = budget.max_snapshot_rows.min(MAX_PROGRESS_ROWS);
@@ -78,7 +78,7 @@ pub(crate) fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
     budget
 }
 
-pub(crate) fn current_work_budget(requested: &CollectionBudget) -> CollectionBudget {
+pub fn current_work_budget(requested: &CollectionBudget) -> CollectionBudget {
     let mut budget = bounded_budget(requested);
     budget.max_queries = budget.max_queries.min(MAX_CURRENT_WORK_QUERIES);
     budget.max_sql_bytes = budget.max_sql_bytes.min(MAX_CURRENT_REQUEST_WORK_SQL_BYTES as u32);

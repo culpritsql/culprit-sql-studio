@@ -4,7 +4,8 @@ use crate::{
     connect::Connector,
     rows::{quote_ident, tagged},
 };
-use culprit_core::{ConnectionSpec, telemetry::*};
+use culprit_model::NativeActivityIdentity;
+use culprit_protocol::{CollectionBudget, connection::ConnectionSpec};
 use culprit_read::cancellation::CollectionCancellation;
 use futures_util::{FutureExt, future::LocalBoxFuture};
 use std::{panic::AssertUnwindSafe, time::Duration};
@@ -63,7 +64,7 @@ impl OutputConsumerFixture {
     }
     async fn open() -> Self {
         let roster = crate::native_roster();
-        let engine = roster.require(&culprit_core::engine_ids::POSTGRES).unwrap();
+        let engine = roster.require(&culprit_postgres_knowledge::ID).unwrap();
         let database = std::env::var("CULPRIT_PREVIEW_PG_DATABASE").unwrap();
         let specification = Box::pin(specification(&database, CollectionBudget::default())).await;
         let connector = crate::wire::connector(&specification, engine).unwrap();
