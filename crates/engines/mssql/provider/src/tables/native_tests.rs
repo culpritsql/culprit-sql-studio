@@ -1,7 +1,14 @@
 //! Owned qualification of the shared table SQL/decoder; the Azure-only telemetry factory is NOT bypassed.
 use super::*;
 use crate::{conn::Pool, read::ReadSession, test_support::OwnedSourceFixture, value::Val};
+#[cfg(test)]
 use culprit_core::telemetry::*;
+use culprit_mssql_knowledge::{
+    catalog::{MssqlCatalogAvailability, tables::MssqlTableFullText},
+    operations::full_text_populations::MssqlFullTextPopulationTarget,
+};
+use culprit_mssql_portable::plan::MssqlObjectIdentity;
+use culprit_protocol::SourceShutdown;
 use futures_util::FutureExt;
 use std::{collections::BTreeMap, panic::AssertUnwindSafe, sync::Arc};
 
@@ -60,7 +67,7 @@ pub async fn run_full_text_catalog(
             assert_eq!(after.catalog_id, before.catalog_id);
             assert_eq!(after.change_tracking, before.change_tracking);
         }
-        Ok::<(), culprit_core::Error>(())
+        Ok::<(), culprit_model::Error>(())
     })
     .catch_unwind()
     .await;
@@ -118,12 +125,12 @@ async fn read_tables(fixture: &Fixture<'_>, mode: ReadMode, denied: bool) -> Tab
             mode.queries() + if denied { 2 } else { 0 },
             "fixture context calls remain accounted"
         );
-        Ok::<_, culprit_core::Error>(tables)
+        Ok::<_, culprit_model::Error>(tables)
     })
     .catch_unwind()
     .await;
     let shutdown = reader.close().await;
-    let metrics = crate::test_support::captured_read_metrics(reader.source_metrics());
+    let metrics = reader.source_metrics();
     drop(reader);
     drop(pool);
     let rows = match work {
@@ -132,8 +139,12 @@ async fn read_tables(fixture: &Fixture<'_>, mode: ReadMode, denied: bool) -> Tab
     };
     assert_eq!(shutdown, SourceShutdown::Quiescent);
     let metrics = metrics.unwrap();
-    assert_eq!(metrics.active_tasks, 0);
-    assert!(!metrics.has_unconfirmed_work());
+    assert_eq!(metrics.client.active_tasks, 0);
+    assert!(!metrics.client.has_unconfirmed_work());
+    assert!(
+        metrics.session.is_none_or(|work| work.settlement
+            != culprit_mssql_knowledge::resources::session_read::NativeReadSettlement::Unconfirmed)
+    );
     let mut tables = BTreeMap::new();
     for (name, state) in rows {
         assert!(
@@ -205,14 +216,20 @@ async fn stream_tables(
                 );
             }
         }
-        let record = TelemetryRecord::Operational(culprit_core::Observation::sample(
-            crate::sources::TABLES.name,
-            table.identity.key()?,
-            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::MssqlTable(Box::new(table.clone())),
-            )),
-        ));
-        assert_eq!(serde_json::from_slice::<TelemetryRecord>(&serde_json::to_vec(&record).unwrap()).unwrap(), record);
+        #[cfg(test)]
+        {
+            let record = TelemetryRecord::Operational(culprit_core::Observation::sample(
+                crate::sources::TABLES.name,
+                table.identity.key()?,
+                culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                    culprit_core::facts::MssqlFact::MssqlTable(Box::new(table.clone())),
+                )),
+            ));
+            assert_eq!(
+                serde_json::from_slice::<TelemetryRecord>(&serde_json::to_vec(&record).unwrap()).unwrap(),
+                record
+            );
+        }
         retained.push((table.name, table.full_text));
     }
     Ok(retained)

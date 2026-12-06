@@ -5,7 +5,11 @@ use crate::{
     read::ReadSession,
     test_support::{OwnedSourceFixture, config, connect, verify_owned_source},
 };
+#[cfg(test)]
 use culprit_core::telemetry::*;
+use culprit_mssql_knowledge::catalog::{MssqlCatalogAvailability, indexes::MssqlColumnstoreConfiguration};
+use culprit_mssql_portable::plan::MssqlObjectIdentity;
+use culprit_protocol::SourceShutdown;
 use futures_util::FutureExt;
 use std::{
     panic::{AssertUnwindSafe, resume_unwind},
@@ -240,12 +244,12 @@ async fn read(
         }
         assert_eq!(reader.queries(), if denied.is_some() { 5 } else { 1 }, "fixture context and visibility probes are separately counted");
         eprintln!("owned columnstore phase complete: {}", serde_json::json!({"stage":stage,"stream":stream,"native_row_visible":metadata.is_some(),"denied_visibility_qualified":visibility.is_some()}));
-        Ok::<_, culprit_core::Error>(metadata)
+        Ok::<_, culprit_model::Error>(metadata)
     })
     .catch_unwind()
     .await;
     let shutdown = reader.close().await;
-    let metrics = crate::test_support::captured_read_metrics(reader.source_metrics());
+    let metrics = reader.source_metrics();
     drop(reader);
     drop(pool);
     let metadata = match work {
@@ -253,7 +257,12 @@ async fn read(
         Ok(result) => result.expect("shared native index source; no skipped positive"),
     };
     assert_eq!(shutdown, SourceShutdown::Quiescent);
-    assert!(!metrics.unwrap().has_unconfirmed_work());
+    let metrics = metrics.unwrap();
+    assert!(!metrics.client.has_unconfirmed_work());
+    assert!(
+        metrics.session.is_none_or(|work| work.settlement
+            != culprit_mssql_knowledge::resources::session_read::NativeReadSettlement::Unconfirmed)
+    );
     metadata
 }
 

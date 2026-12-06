@@ -1,5 +1,6 @@
 //! Explicit small/medium cost control with a genuine SqlClient MARS actor; no ordinary smoke admission.
-use super::{ActivityReader, IdentityDetail, ReadOptions, capture};
+use super::{ActivityReader, IdentityDetail, ReadOptions, census};
+use crate::SourceReadMetrics;
 use crate::read::{Parameter, ReadSession};
 use crate::read::{invalid_data, text};
 use crate::test_support::{
@@ -7,8 +8,9 @@ use crate::test_support::{
     owned_case::{finish_case, until_cancelled},
     receipt_directory, save_cost_receipt, shutdown_state,
 };
-use culprit_core::telemetry::*;
 use culprit_model::{NativeActivityIdentity, Result};
+use culprit_mssql_knowledge::activity::{MssqlActivityPoint, session_context::MssqlIdleSessionConnection};
+use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown, activity::ActivityFrame};
 use culprit_read::cancellation::CollectionCancellation;
 use futures_util::FutureExt;
 use serde_json::json;
@@ -57,6 +59,9 @@ const IDLE_WITNESS_SQL: &str = r#"SELECT TOP(5) /* culprit idle MARS fixture wit
 #[async_trait::async_trait(?Send)]
 pub trait CensusArchive {
     type Original;
+    fn render_metrics(work: SourceReadMetrics) -> serde_json::Value;
+    fn validate_measurement(work: &SourceReadMetrics) -> bool;
+    fn validate_frame(frame: &ActivityFrame<MssqlActivityPoint>) -> Result<()>;
 
     async fn capture(
         &mut self,
@@ -91,10 +96,10 @@ pub async fn run_mars_case(archive: &mut impl CensusArchive) -> Result<()> {
         Err(panic) => std::panic::resume_unwind(panic),
     }
     assert!(!expired);
-    Ok::<(), culprit_core::Error>(())
+    Ok(())
 }
 
-async fn run(directory: &Path, cancellation: &CollectionCancellation, archive: &mut impl CensusArchive) -> Result<()> {
+async fn run<A: CensusArchive>(directory: &Path, cancellation: &CollectionCancellation, archive: &mut A) -> Result<()> {
     let fixture =
         Box::pin(owned_case::admitted(cancellation, OwnedSourceFixture::open("culprit-idle-connection-cost"))).await?;
     owned_case::require_active(cancellation)?;
@@ -108,7 +113,7 @@ async fn run(directory: &Path, cancellation: &CollectionCancellation, archive: &
         for population in IDLE_POPULATIONS {
             Box::pin(clients.extend_to(population, &fixture, cancellation)).await?;
             for round in 0..ROUNDS {
-                Box::pin(measure(
+                Box::pin(measure::<A>(
                     &fixture,
                     directory,
                     CensusCostRound {
@@ -135,7 +140,7 @@ async fn run(directory: &Path, cancellation: &CollectionCancellation, archive: &
         }
         let root = idle["native_root"].as_str().ok_or_else(invalid_data)?;
         save_cost_receipt(directory, "idle-connection-native-idle-mars-witness", &idle)?;
-        Box::pin(measure(
+        Box::pin(measure::<A>(
             &fixture,
             directory,
             CensusCostRound {
@@ -315,7 +320,7 @@ async fn witness(
     )
 }
 
-async fn measure(
+async fn measure<A: CensusArchive>(
     fixture: &OwnedSourceFixture,
     directory: &Path,
     case: CensusCostRound<'_>,
@@ -332,12 +337,13 @@ async fn measure(
     };
     let io = Box::pin(owned_case::admitted(
         cancellation,
-        crate::test_support::measured_read(
+        crate::test_support::measured_read_in(
             fixture.pool.clone(),
             fixture.port,
             fixture.password().expose_secret(),
             &fixture.database,
             budget.clone(),
+            A::render_metrics,
         ),
     ))
     .await?;
@@ -347,23 +353,16 @@ async fn measure(
         "127.0.0.1".into(),
         fixture.port,
     );
-    let work = async {
-        let pending = capture::PendingActivityFrame::begin_census(&mut reader).await?;
-        let completed = pending.finish(&mut reader).await?;
-        ActivityCensusRead::new(
-            culprit_core::facts::mssql::bind_census_description(&completed.context, completed.snapshot),
-            completed.frame.observations(),
-            true,
-        )
-    };
+    let work = census::capture(&mut reader, None);
     let result = AssertUnwindSafe(until_cancelled(cancellation, Box::pin(work))).catch_unwind().await;
     let shutdown = reader.close().await;
     let quiet = reader.io.is_quiet().await;
-    let metrics = crate::test_support::captured_read_metrics(reader.source_metrics());
+    let metrics = reader.source_metrics();
+    let valid_metrics = metrics.as_ref().is_some_and(A::validate_measurement);
     let saved = save_cost_receipt(
         directory,
         &format!("idle-connection-cost-{population}-{round}"),
-        &json!({"population":population,"round":round,"source_queries":reader.query_count(),"source_accounting":reader.io.report(),"source_scope":reader.io.scope(),"metrics":metrics,"shutdown":shutdown_state(shutdown),"quiet":quiet.as_ref().ok(),"source_cost_qualified":false,"error":result.as_ref().ok().and_then(|result|result.as_ref().err()).map(|error|error.code)}),
+        &json!({"population":population,"round":round,"source_queries":reader.query_count(),"source_accounting":reader.io.report(),"source_scope":reader.io.scope(),"metrics":metrics.map(A::render_metrics),"shutdown":shutdown_state(shutdown),"quiet":quiet.as_ref().ok(),"source_cost_qualified":false,"error":result.as_ref().ok().and_then(|result|result.as_ref().err()).map(|error|error.code)}),
     );
     let read = match result {
         Ok(result) => result?,
@@ -373,34 +372,18 @@ async fn measure(
         return Err(CollectionStop::CancellationUnconfirmed.error());
     }
     saved?;
-    if reader.io.report()["measurement_complete"] != true
-        || !metrics.as_ref().is_some_and(|metrics| {
-            metrics.is_valid()
-                && !metrics.has_unconfirmed_work()
-                && metrics.active_tasks == 0
-                && metrics.untracked_tasks == 0
-                && metrics.native_session_work.is_some()
-                && metrics.templates.iter().all(|template| {
-                    template.failures == 0
-                        && template.timeouts == 0
-                        && template.cancellations == 0
-                        && template.unconfirmed_cancellations == 0
-                })
-        })
-        || reader.query_count() != 7
-    {
+    if reader.io.report()["measurement_complete"] != true || !valid_metrics || reader.query_count() != 7 {
         return Err(invalid_data());
     }
+    A::validate_frame(&read)?;
     for identity in identities {
         let key = &identity.session;
-        let mut found = read.observations.iter().filter(|row| row.key.session == *key);
+        let mut found = read.rows.iter().filter(|row| row.key.session == *key);
         let row = found.next().ok_or_else(invalid_data)?;
         if found.next().is_some() || !row.idle || row.key.request.is_some() {
             return Err(invalid_data());
         }
-        let Some(SessionNativeContext::Mssql(native)) =
-            row.session_context.as_deref().and_then(|context| context.native.as_deref())
-        else {
+        let Some(native) = row.session.as_deref().and_then(|context| context.native.as_deref()) else {
             return Err(invalid_data());
         };
         if native.request_connection_id.is_some() {
@@ -415,12 +398,10 @@ async fn measure(
             return Err(invalid_data());
         }
     }
-    let mars = read.observations.iter().filter(|row| row.key.session == controls.mars).collect::<Vec<_>>();
+    let mars = read.rows.iter().filter(|row| row.key.session == controls.mars).collect::<Vec<_>>();
     if controls_idle {
         let [row] = mars.as_slice() else { return Err(invalid_data()) };
-        let Some(SessionNativeContext::Mssql(native)) =
-            row.session_context.as_deref().and_then(|context| context.native.as_deref())
-        else {
+        let Some(native) = row.session.as_deref().and_then(|context| context.native.as_deref()) else {
             return Err(invalid_data());
         };
         let Some(MssqlIdleSessionConnection::Observed { connection_id, .. }) = native.idle_connection.as_ref() else {
@@ -435,7 +416,7 @@ async fn measure(
         }
         return Ok(());
     }
-    let foreign = read.observations.iter().find(|row| row.key.session == controls.foreign).ok_or_else(invalid_data)?;
+    let foreign = read.rows.iter().find(|row| row.key.session == controls.foreign).ok_or_else(invalid_data)?;
     if mars.len() != 2
         || mars.iter().any(|row| row.key.request.is_none() || row.idle)
         || foreign.idle
@@ -444,9 +425,7 @@ async fn measure(
         return Err(invalid_data());
     }
     for row in mars.into_iter().chain(std::iter::once(foreign)) {
-        let Some(SessionNativeContext::Mssql(native)) =
-            row.session_context.as_deref().and_then(|context| context.native.as_deref())
-        else {
+        let Some(native) = row.session.as_deref().and_then(|context| context.native.as_deref()) else {
             return Err(invalid_data());
         };
         if native.idle_connection.is_some() {

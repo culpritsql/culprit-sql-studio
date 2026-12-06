@@ -1,11 +1,12 @@
 //! Preserve the admitted MARS root and idle population through the original Workspace archive.
 use super::{Captured, OwnedCaptures};
 use culprit_core::{NativeActivityIdentity, RecentClientPopulationCoverage, Result, telemetry::CollectionSelection};
-use culprit_mssql::row::invalid_data;
+use culprit_mssql::{activity::MssqlActivityPoint, row::invalid_data};
 use culprit_mssql_provider::{
-    MssqlProvider,
+    MssqlProvider, SourceReadMetrics,
     native_test_support::{CensusArchive, receipt_directory, run_mars_case, save_cost_receipt},
 };
+use culprit_protocol::activity::ActivityFrame;
 use culprit_read::cancellation::CollectionCancellation;
 use serde_json::json;
 
@@ -15,6 +16,38 @@ struct WorkspaceArchive(Option<OwnedCaptures>);
 #[async_trait::async_trait(?Send)]
 impl CensusArchive for WorkspaceArchive {
     type Original = Captured;
+
+    fn render_metrics(work: SourceReadMetrics) -> serde_json::Value {
+        serde_json::to_value(culprit_core::facts::mssql::bind_reader_work(work)).unwrap()
+    }
+
+    fn validate_measurement(work: &SourceReadMetrics) -> bool {
+        let work = culprit_core::facts::mssql::bind_reader_work(SourceReadMetrics {
+            client: work.client.clone(),
+            session: work.session.clone(),
+        });
+        work.is_valid()
+            && !work.has_unconfirmed_work()
+            && work.active_tasks == 0
+            && work.untracked_tasks == 0
+            && work.native_session_work.is_some()
+            && work.templates.iter().all(|template| {
+                template.failures == 0
+                    && template.timeouts == 0
+                    && template.cancellations == 0
+                    && template.unconfirmed_cancellations == 0
+            })
+    }
+
+    fn validate_frame(frame: &ActivityFrame<MssqlActivityPoint>) -> Result<()> {
+        use culprit_core::facts::mssql::{bind_activity_point, bind_census_description};
+        let _ = culprit_core::telemetry::ActivityCensusRead::new(
+            bind_census_description(&frame.context, frame.snapshot.clone()),
+            frame.rows.iter().cloned().map(bind_activity_point).collect(),
+            true,
+        )?;
+        Ok(())
+    }
 
     async fn capture(
         &mut self,

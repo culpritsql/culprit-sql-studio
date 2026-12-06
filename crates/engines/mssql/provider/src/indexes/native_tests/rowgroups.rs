@@ -1,6 +1,7 @@
 //! Own the real bounded columnstore rowgroup fixture and retire its original control session.
 use super::*;
 use culprit_mssql_knowledge::columnstore_rowgroups::MssqlColumnstoreTarget;
+use culprit_protocol::CollectionStop;
 use futures_util::future::LocalBoxFuture;
 
 pub struct RowgroupFixture<'a>(Fixture<'a>);
@@ -67,7 +68,7 @@ async fn denied_target(fixture: &mut Fixture<'_>, target: &MssqlColumnstoreTarge
             panic!("the native denied target cannot produce an available observation");
         };
         assert!(
-            error.code == culprit_core::ErrorCode::PermissionDenied
+            error.code == culprit_model::ErrorCode::PermissionDenied
                 || !visible && CollectionStop::from_error(&error) == CollectionStop::SourceUnavailable,
             "only the proved native permission/visibility refusal is expected"
         );

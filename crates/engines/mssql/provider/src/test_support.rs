@@ -69,8 +69,12 @@ pub(crate) fn config(port: u16, database: &str, password: &str, application: &st
     config.command_timeout(Some(Duration::from_secs(40)));
     config
 }
-/// Local fixture setup stays separate from portable measurement and never changes source admission.
-#[cfg(any(test, feature = "native-test-support"))]
+#[cfg(test)]
+pub(crate) fn render_measured_metrics(work: crate::SourceReadMetrics) -> serde_json::Value {
+    serde_json::to_value(culprit_core::facts::mssql::bind_reader_work(work)).unwrap()
+}
+
+#[cfg(test)]
 pub(crate) async fn measured_read(
     pool: std::sync::Arc<crate::conn::Pool>,
     port: u16,
@@ -78,12 +82,25 @@ pub(crate) async fn measured_read(
     database: &str,
     budget: culprit_protocol::CollectionBudget,
 ) -> culprit_model::Result<crate::read::measurement::MeasuredRead> {
+    measured_read_in(pool, port, password, database, budget, render_measured_metrics).await
+}
+
+/// Local fixture setup stays separate from portable measurement and never changes source admission.
+#[cfg(any(test, feature = "native-test-support"))]
+pub(crate) async fn measured_read_in(
+    pool: std::sync::Arc<crate::conn::Pool>,
+    port: u16,
+    password: &str,
+    database: &str,
+    budget: culprit_protocol::CollectionBudget,
+    render_metrics: crate::read::measurement::RenderMeasuredMetrics,
+) -> culprit_model::Result<crate::read::measurement::MeasuredRead> {
     budget.validate()?;
     pool.ensure_available()?;
     let observer_pool =
         std::sync::Arc::new(crate::conn::Pool::new(config(port, database, password, "culprit-cost-observer"), None));
     let observer = crate::read::measurement::HeldObserver::acquire(observer_pool).await?;
-    crate::read::measurement::MeasuredRead::open(pool, "127.0.0.1", port, observer, budget).await
+    crate::read::measurement::MeasuredRead::open(pool, "127.0.0.1", port, observer, budget, render_metrics).await
 }
 
 #[cfg(any(test, feature = "native-test-support"))]
