@@ -33,7 +33,12 @@ fn row(source: &str, histogram: bool) -> crate::Observation {
     let point = StatementRuntimeDistribution {
         identity: NativeIdentity::new("digest"),
         scope: MeasurementScope::Database,
-        observed_at: if histogram { "2020-01-01T00:00:00.2Z" } else { "2020-01-01T00:00:00.1Z" }.into(),
+        observed_at: culprit_model::UtcInstant::parse(if histogram {
+            "2020-01-01T00:00:00.2Z"
+        } else {
+            "2020-01-01T00:00:00.1Z"
+        })
+        .unwrap(),
         reset: ResetMarker::Unknown,
         distribution,
     };

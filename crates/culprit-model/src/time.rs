@@ -159,7 +159,7 @@ impl ResetMarker {
 pub fn valid_reset(reset: &crate::ResetMarker) -> bool {
     match reset {
         crate::ResetMarker::Unknown => true,
-        crate::ResetMarker::At(at) => at.len() <= 64 && DateTime::parse_from_rfc3339(at).is_ok(),
+        crate::ResetMarker::At(at) => parse_utc_instant(at).is_ok(),
         crate::ResetMarker::Generation(id) => crate::ids::valid_evidence_key(id),
     }
 }
@@ -358,13 +358,15 @@ impl ObservationBounds {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, crate::EngineOwners)]
 #[engine_owners(api = crate)]
 pub struct ObservationWindow {
-    pub observed_from: String,
-    pub observed_until: String,
+    pub observed_from: UtcInstant,
+    pub observed_until: UtcInstant,
 }
 
 impl ObservationWindow {
     pub fn bounds(&self) -> Option<ObservationBounds> {
-        ObservationBounds::new(&self.observed_from, &self.observed_until)
+        let from = self.observed_from.datetime();
+        let until = self.observed_until.datetime();
+        (from <= until).then_some(ObservationBounds { from, until })
     }
 }
 
@@ -392,8 +394,8 @@ mod tests {
     #[test]
     fn observation_bounds_compare_instants_and_keep_the_original_wire_spelling() {
         let window = ObservationWindow {
-            observed_from: "2026-01-02T03:04:05.000000001+02:00".into(),
-            observed_until: "2026-01-02T01:04:05.000000002Z".into(),
+            observed_from: UtcInstant::parse("2026-01-02T03:04:05.000000001+02:00").unwrap(),
+            observed_until: UtcInstant::parse("2026-01-02T01:04:05.000000002Z").unwrap(),
         };
         let bounds = window.bounds().unwrap();
         assert_eq!(bounds.duration(), Some(std::time::Duration::from_nanos(1)));

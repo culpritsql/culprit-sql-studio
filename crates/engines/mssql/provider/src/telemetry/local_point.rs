@@ -127,8 +127,8 @@ impl<R: NativeRead> NativeFrozenCapture for LocalPointReader<R> {
         let context = NativeReadContext {
             target: observed.owner.target(),
             partition: observed.owner.partition()?,
-            observed_from: observed.window.observed_from.clone(),
-            observed_until: observed.window.observed_until.clone(),
+            observed_from: observed.window.observed_from.as_str().to_owned(),
+            observed_until: observed.window.observed_until.as_str().to_owned(),
             database_writable: Some(true),
         };
         self.observed = Some(observed);

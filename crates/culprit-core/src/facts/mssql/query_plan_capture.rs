@@ -21,8 +21,8 @@ fn bind_frame(frame: QueryPlanFrame, request: &CollectionRequest) -> Result<Froz
     let snapshot = StateSnapshotDescription {
         dataset,
         records: u32::try_from(records.len()).map_err(|_| culprit_mssql::row::invalid_data())?,
-        observed_from: frame.window.observed_from,
-        observed_until: frame.window.observed_until,
+        observed_from: frame.window.observed_from.into_string(),
+        observed_until: frame.window.observed_until.into_string(),
         sources: frame.sources,
     };
     Ok(FrozenObservation {

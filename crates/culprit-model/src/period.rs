@@ -107,15 +107,13 @@ pub struct PeriodData {
 
 /// UTC seconds at the comparison clock's recorded millisecond precision.
 pub fn epoch(text: &str) -> Option<f64> {
-    chrono::DateTime::parse_from_rfc3339(text).ok().map(|t| t.timestamp_millis() as f64 / 1000.0)
+    crate::parse_utc_instant(text).ok().map(|t| t.timestamp_millis() as f64 / 1000.0)
 }
 
 /// `2026-10-11 14:05:00` (UTC) for an ISO 8601 time, to embed in SQL. `None` for anything else, so only a time Culprit
 /// formatted itself reaches a statement.
 pub fn sql_timestamp(iso: &str) -> Option<String> {
-    chrono::DateTime::parse_from_rfc3339(iso)
-        .ok()
-        .map(|t| t.with_timezone(&chrono::Utc).format("%Y-%m-%d %H:%M:%S").to_string())
+    crate::parse_utc_instant(iso).ok().map(|t| t.format("%Y-%m-%d %H:%M:%S").to_string())
 }
 
 #[cfg(test)]

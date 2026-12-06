@@ -35,8 +35,69 @@ impl UtcInstant {
         Ok(Self(value.to_owned()))
     }
 
+    pub fn from_datetime(time: DateTime<Utc>) -> Self {
+        Self(time.to_rfc3339_opts(chrono::SecondsFormat::AutoSi, true))
+    }
+
+    pub fn datetime(&self) -> DateTime<Utc> {
+        parse_utc_instant(&self.0).expect("UtcInstant invariant")
+    }
+
+    pub fn epoch_seconds(&self) -> f64 {
+        let dt = self.datetime();
+        dt.timestamp() as f64 + f64::from(dt.timestamp_subsec_nanos()) / 1_000_000_000.0
+    }
+
     pub fn as_str(&self) -> &str {
         &self.0
+    }
+
+    pub fn into_string(self) -> String {
+        self.0
+    }
+}
+
+impl std::ops::Deref for UtcInstant {
+    type Target = str;
+
+    fn deref(&self) -> &str {
+        self.as_str()
+    }
+}
+
+impl AsRef<str> for UtcInstant {
+    fn as_ref(&self) -> &str {
+        self.as_str()
+    }
+}
+
+impl std::borrow::Borrow<str> for UtcInstant {
+    fn borrow(&self) -> &str {
+        self.as_str()
+    }
+}
+
+impl PartialEq<&str> for UtcInstant {
+    fn eq(&self, other: &&str) -> bool {
+        self.as_str() == *other
+    }
+}
+
+impl PartialEq<str> for UtcInstant {
+    fn eq(&self, other: &str) -> bool {
+        self.as_str() == other
+    }
+}
+
+impl PartialEq<String> for UtcInstant {
+    fn eq(&self, other: &String) -> bool {
+        self.as_str() == other.as_str()
+    }
+}
+
+impl PartialEq<UtcInstant> for String {
+    fn eq(&self, other: &UtcInstant) -> bool {
+        self.as_str() == other.as_str()
     }
 }
 
@@ -254,6 +315,27 @@ mod counter_tests {
         for bad in ["", &"0".repeat(63), &"0".repeat(65), &"A".repeat(64), &"g".repeat(64)] {
             assert!(Digest::parse(bad).is_err(), "{bad}");
             assert!(serde_json::from_value::<Digest>(serde_json::json!(bad)).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn utc_instants_preserve_wire_spelling_and_reject_invalid_or_overprecise_inputs() {
+        let instant = UtcInstant::parse("2026-01-02T03:04:05.000000001+02:00").unwrap();
+        assert_eq!(instant.as_str(), "2026-01-02T03:04:05.000000001+02:00");
+        assert_eq!(instant.datetime(), parse_utc_instant("2026-01-02T01:04:05.000000001Z").unwrap());
+        let json = serde_json::to_string(&instant).unwrap();
+        assert_eq!(serde_json::from_str::<UtcInstant>(&json).unwrap(), instant);
+        let round = UtcInstant::from_datetime(instant.datetime());
+        assert_eq!(round.datetime(), instant.datetime());
+        for bad in [
+            "",
+            "2026-02-31T00:00:00Z",
+            "2026-01-02T01:04:05",
+            "2026-01-02T01:04:05.0000000001Z",
+            &format!("2026-01-02T01:04:05.{}Z", "0".repeat(50)),
+        ] {
+            assert!(UtcInstant::parse(bad).is_err(), "{bad}");
+            assert!(serde_json::from_value::<UtcInstant>(serde_json::json!(bad)).is_err(), "{bad}");
         }
     }
 }

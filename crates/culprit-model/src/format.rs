@@ -106,58 +106,51 @@ pub fn days(days: f64) -> String {
     t!("common.days", count = count, n = days_counted(days))
 }
 
-/// Seconds since the epoch for an RFC 3339 / ISO 8601 timestamp (UTC offsets honoured), without a date library.
+/// Seconds since the epoch for an RFC 3339 or query-log timestamp (UTC offsets honoured).
 pub fn epoch_seconds(text: &str) -> Option<f64> {
+    use chrono::Datelike;
     let t = text.trim();
-    let (date, rest) = t.split_once(['T', ' '])?;
-    let mut d = date.split('-');
-    // Real calendar ranges only: timestamps come from databases and saved reports, and a year near i64::MAX would
-    // overflow the day arithmetic below.
-    let y: i64 = d.next()?.parse().ok().filter(|y| (1..=9999).contains(y))?;
-    let m: i64 = d.next()?.parse().ok().filter(|m| (1..=12).contains(m))?;
-    let day: i64 = d.next()?.parse().ok().filter(|d| (1..=31).contains(d))?;
-    let (time, offset) = if let Some(stripped) = rest.strip_suffix('Z') {
-        (stripped, 0.0)
-    } else if let Some(pos) = rest.rfind(['+', '-']).filter(|p| *p >= 5) {
-        let (time, off) = rest.split_at(pos);
-        let sign = if off.starts_with('-') { -1.0 } else { 1.0 };
-        let mut parts = off[1..].split(':');
-        let h: f64 = parts.next().and_then(|v| v.get(..2)).and_then(|v| v.parse().ok()).unwrap_or(0.0);
-        let mm: f64 = parts.next().and_then(|v| v.parse().ok()).unwrap_or(0.0);
-        (time, sign * (h * 3600.0 + mm * 60.0))
-    } else {
-        (rest, 0.0)
-    };
-    let mut tp = time.trim().split(':');
-    let in_range = |max: f64| move |v: &f64| (0.0..=max).contains(v);
-    let hour: f64 = tp.next()?.parse().ok().filter(in_range(24.0))?;
-    let minute: f64 = tp.next().unwrap_or("0").parse().ok().filter(in_range(59.0))?;
-    let second: f64 = tp.next().unwrap_or("0").parse().ok().filter(in_range(61.0))?;
-    // Days from 1970-01-01 (Howard Hinnant's civil-from-days, inverted).
-    let y = if m <= 2 { y - 1 } else { y };
-    let era = y.div_euclid(400);
-    let yoe = y - era * 400;
-    let doy = (153 * (m + if m > 2 { -3 } else { 9 }) + 2) / 5 + day - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    let days = era * 146_097 + doe - 719_468;
-    Some(days as f64 * 86_400.0 + hour * 3600.0 + minute * 60.0 + second - offset)
+    let dt = if let Ok(dt) = crate::parse_utc_instant(t) { dt } else { parse_log_timestamp(t)? };
+    if !(1..=9999).contains(&dt.year()) {
+        return None;
+    }
+    Some(dt.timestamp() as f64 + f64::from(dt.timestamp_subsec_nanos()) / 1_000_000_000.0)
+}
+
+fn parse_log_timestamp(text: &str) -> Option<chrono::DateTime<chrono::Utc>> {
+    use chrono::{DateTime, NaiveDateTime, Utc};
+    const MAX_STAMP_BYTES: usize = 64;
+    if text.len() > MAX_STAMP_BYTES {
+        return None;
+    }
+    if let Some(stem) = text.strip_suffix(" UTC").or_else(|| text.strip_suffix(" Z")).or_else(|| text.strip_suffix('Z'))
+    {
+        for fmt in ["%Y-%m-%d %H:%M:%S%.f", "%Y-%m-%dT%H:%M:%S%.f"] {
+            if let Ok(naive) = NaiveDateTime::parse_from_str(stem.trim_end(), fmt) {
+                return Some(naive.and_utc());
+            }
+        }
+    }
+    for fmt in
+        ["%Y-%m-%d %H:%M:%S%.f %#z", "%Y-%m-%d %H:%M:%S%.f%#z", "%Y-%m-%dT%H:%M:%S%.f %#z", "%Y-%m-%dT%H:%M:%S%.f%#z"]
+    {
+        if let Ok(dt) = DateTime::parse_from_str(text, fmt) {
+            return Some(dt.with_timezone(&Utc));
+        }
+    }
+    for fmt in ["%Y-%m-%d %H:%M:%S%.f", "%Y-%m-%dT%H:%M:%S%.f"] {
+        if let Ok(naive) = NaiveDateTime::parse_from_str(text, fmt) {
+            return Some(naive.and_utc());
+        }
+    }
+    None
 }
 
 /// An ISO 8601 UTC timestamp (whole seconds) for seconds since 1970: [`epoch_seconds`] the other way.
 pub fn iso_from_epoch(epoch: f64) -> String {
-    let secs = epoch.floor() as i64;
-    let (days, rem) = (secs.div_euclid(86_400), secs.rem_euclid(86_400));
-    // Howard Hinnant's civil-from-days.
-    let z = days + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z - era * 146_097;
-    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let day = doy - (153 * mp + 2) / 5 + 1;
-    let month = if mp < 10 { mp + 3 } else { mp - 9 };
-    let year = yoe + era * 400 + i64::from(month <= 2);
-    format!("{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}Z", rem / 3600, rem % 3600 / 60, rem % 60)
+    chrono::DateTime::from_timestamp(epoch.floor() as i64, 0)
+        .map(|t| t.to_rfc3339_opts(chrono::SecondsFormat::Secs, true))
+        .unwrap_or_default()
 }
 
 /// "6.2 days" between two timestamps, when both parse and `to` is not earlier.
@@ -435,6 +428,13 @@ mod tests {
         }
         // Rails writes the offset after a space.
         assert_eq!(epoch_seconds("2026-10-15 14:00:01 +0200"), epoch_seconds("2026-10-15T12:00:01Z"));
+        assert_eq!(epoch_seconds("2026-10-15 14:30:01 +0230"), epoch_seconds("2026-10-15T12:00:01Z"));
+        assert_eq!(epoch_seconds("2026-10-15 14:00:01+02"), epoch_seconds("2026-10-15T12:00:01Z"));
+        assert_eq!(epoch_seconds("2026-10-15 12:00:01.123456+00"), epoch_seconds("2026-10-15T12:00:01.123456Z"));
+        assert_eq!(epoch_seconds("2026-10-15 12:00:01 UTC"), epoch_seconds("2026-10-15T12:00:01Z"));
+        assert_eq!(epoch_seconds("2026-10-15 12:00:05.120"), epoch_seconds("2026-10-15T12:00:05.120Z"));
+        assert_eq!(epoch_seconds("2026-02-31T00:00:00Z"), None);
+        assert_eq!(epoch_seconds("2026-10-15T24:00:00Z"), None);
     }
 
     use super::*;
