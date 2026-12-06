@@ -145,7 +145,7 @@ pub(crate) fn safety_source(
             }
             let guard = SourceProfileGuard::new(request, profile)?;
             let options = ReadOptions { budget: request.budget.clone(), identity: IdentityDetail::Endpoint };
-            let reader = ActivityReader::open_profiled_collection(pool, options, host, port, guard.clone())?;
+            let reader = ActivityReader::open_profiled_collection(pool, options, host, port, guard.native_guard())?;
             let inner = compiler_admission::CompilerAdmissionSource::from_reader(reader, request)?;
             Ok(Box::new(GuardedTelemetrySource::new(inner, guard)))
         }
@@ -158,7 +158,7 @@ pub(crate) fn safety_source(
             }
             let guard = SourceProfileGuard::new(request, profile)?;
             let options = ReadOptions { budget: request.budget.clone(), identity: IdentityDetail::Endpoint };
-            let reader = ActivityReader::open_profiled_collection(pool, options, host, port, guard.clone())?;
+            let reader = ActivityReader::open_profiled_collection(pool, options, host, port, guard.native_guard())?;
             let inner = request_memory::MemorySource::from_reader(reader, request)?;
             Ok(Box::new(GuardedTelemetrySource::new(inner, guard)))
         }
@@ -174,7 +174,7 @@ pub(crate) fn safety_source(
             }
             let guard = SourceProfileGuard::new(request, profile)?;
             let options = ReadOptions { budget: request.budget.clone(), identity: IdentityDetail::Endpoint };
-            let reader = ActivityReader::open_profiled_collection(pool, options, host, port, guard.clone())?;
+            let reader = ActivityReader::open_profiled_collection(pool, options, host, port, guard.native_guard())?;
             let inner = page_waits::PageWaitSource::from_reader(reader, request)?;
             Ok(Box::new(GuardedTelemetrySource::new(inner, guard)))
         }

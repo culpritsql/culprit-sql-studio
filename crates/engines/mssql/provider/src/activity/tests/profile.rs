@@ -55,7 +55,7 @@ fn request() -> CollectionRequest {
 fn profiled(
     expected: NativeReadContext,
     writable: bool,
-) -> (ActivityReader<ProfiledRead>, SourceProfileGuard, Arc<AtomicBool>) {
+) -> (ActivityReader<ProfiledRead>, crate::activity::ActivityApproval, Arc<AtomicBool>) {
     let active = Arc::new(AtomicBool::new(true));
     let flag = active.clone();
     let admission = baseline_profile_expectation(&request(), &expected, move || flag.load(Ordering::Acquire));
@@ -89,7 +89,7 @@ fn profiled(
             "fixture.invalid".into(),
             1433,
         ),
-        profile,
+        crate::activity::ActivityApproval::Measured(profile.native_guard()),
         active,
     )
 }
@@ -150,7 +150,7 @@ async fn retirement_between_authority_population_or_final_work_never_commits_or_
         assert_eq!(CollectionStop::from_error(&result.err().unwrap()), CollectionStop::SourceChanged);
         assert_eq!(reader.query_count(), retire_after as u32);
         active.store(true, Ordering::Release);
-        assert!(profile.ensure_active().is_err());
+        assert!(profile.guard().ensure_active().is_err());
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
         assert_eq!(reader.io.original.closed, 1);
     }

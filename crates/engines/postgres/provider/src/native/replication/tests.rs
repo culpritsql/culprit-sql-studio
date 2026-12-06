@@ -1,5 +1,6 @@
 use super::project::{ReceiverPresence, Standby, standby_replica};
 use super::*;
+use culprit_model::identity::MAX_NATIVE_QUALIFIERS;
 
 pub(super) fn native_row(source: &str, id: &str, values: Value) -> Row {
     Row::from_fields([

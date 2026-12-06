@@ -180,7 +180,9 @@ impl MemoryFailureSnapshot {
     }
 
     pub fn is_valid(&self) -> bool {
-        self.valid_capture_shape() && self.observations.iter().all(MssqlOutOfMemoryObservation::is_valid)
+        self.valid_capture_shape()
+            && ObservationBounds::new(&self.observed_from, &self.observed_until).is_some()
+            && self.observations.iter().all(MssqlOutOfMemoryObservation::is_valid)
     }
 
     fn valid_capture_shape(&self) -> bool {
@@ -191,7 +193,9 @@ impl MemoryFailureSnapshot {
         };
         let mut positions = BTreeSet::new();
         valid_evidence_key(&self.source)
-            && ObservationBounds::new(&self.observed_from, &self.observed_until).is_some()
+            // Retain readable raw clocks so the view can report a reversed interval against its own source.
+            && culprit_model::UtcInstant::parse(&self.observed_from).is_ok()
+            && culprit_model::UtcInstant::parse(&self.observed_until).is_ok()
             && match &self.resource {
                 Some(resource) => resource.is_valid() && resource.kind == resource_matches && resource.engine == ID,
                 None => self.scope == MeasurementScope::Server,

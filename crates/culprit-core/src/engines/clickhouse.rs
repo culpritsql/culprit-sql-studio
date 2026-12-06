@@ -9,6 +9,10 @@ use culprit_clickhouse_knowledge::{guidance, health, reads};
 
 pub(super) struct ClickHouse;
 
+const ARCHIVE_PLACEHOLDERS: &[&str] = &crate::source_id::ordered_archive_sources::<
+    { reads::ARCHIVE_PLACEHOLDER_SOURCES.len() + crate::source_id::ARCHIVE_FRAMEWORK_SOURCES.len() },
+>(reads::ARCHIVE_PLACEHOLDER_SOURCES);
+
 pub(crate) static COLUMNAR_HEALTH_CHECK: DeclaredScanCheck = DeclaredScanCheck {
     declaration: health::check::declaration,
     title: health::title,
@@ -48,7 +52,7 @@ impl NativeEngineSpec for ClickHouse {
     }
 
     fn archive_placeholder_sources(&self) -> &'static [&'static str] {
-        reads::ARCHIVE_PLACEHOLDER_SOURCES
+        ARCHIVE_PLACEHOLDERS
     }
     fn snapshot_opt_in_sources(&self, _: crate::SnapshotOptIn) -> &'static [&'static str] {
         reads::SNAPSHOT_OPT_IN_SATISFYING_SOURCES

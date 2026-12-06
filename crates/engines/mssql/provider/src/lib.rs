@@ -93,6 +93,7 @@ mod storage_io;
 mod tables;
 mod task_space;
 mod telemetry;
+pub use activity::ActivityApproval;
 pub use telemetry::{
     ActivityCensusCapture, BackupHistoryCapture, BlockingCapture, MssqlCollectionPlan, MssqlFrozenKind,
     RegisteredCollection, plan_collection,
@@ -217,16 +218,32 @@ impl MssqlProvider {
         &self,
         subject: &culprit_protocol::CollectionSubject,
         budget: &culprit_protocol::CollectionBudget,
+        profile: Option<ActivityApproval>,
     ) -> Result<ActivityCensusCapture> {
-        telemetry::activity::open(self.pool.clone(), subject, budget, self.endpoint_host.clone(), self.endpoint_port)
+        telemetry::activity::open(
+            self.pool.clone(),
+            subject,
+            budget,
+            self.endpoint_host.clone(),
+            self.endpoint_port,
+            profile,
+        )
     }
 
     pub fn open_blocking(
         &self,
         lookup: culprit_mssql_knowledge::activity::blocking::BlockingLookup,
         budget: &culprit_protocol::CollectionBudget,
+        profile: Option<ActivityApproval>,
     ) -> Result<BlockingCapture> {
-        telemetry::open_blocking(self.pool.clone(), lookup, budget, self.endpoint_host.clone(), self.endpoint_port)
+        telemetry::open_blocking(
+            self.pool.clone(),
+            lookup,
+            budget,
+            self.endpoint_host.clone(),
+            self.endpoint_port,
+            profile,
+        )
     }
 
     pub fn open_backup_history(&self, budget: &culprit_protocol::CollectionBudget) -> Result<BackupHistoryCapture> {

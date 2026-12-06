@@ -3533,7 +3533,7 @@ metric: Pages read per run
 metric: Rows changed per run
 metric: CPU share of its time
 fix: The SQL does not establish an isolated counter-only operation: preserve every assignment, returned value, row filter and transaction guarantee. Check the caller before changing it. If it already has independent work that can safely share a call, consider batching that work; per-parent numbering and metadata updates may require this atomic UPDATE. A sequence is not a replacement for the whole statement.
-verify: Query Store keeps running totals, so a later scan's runs, share and averages for this query still hold every run from before the change. Scan when the change ships and again a day or more later, then compare the two in What changed, with Since at the ship time (`culprit changes <connection> --since <ship time>`): there compare time and avoidable calls for equivalent work, preserving numbering, metadata updates, returned values and transaction guarantees. A rewritten statement is a new entry with an id of its own, and this one then shows as stopped running."#,
+verify: pg_stat_statements keeps running totals, so a later scan's runs, share and averages for this query still hold every run from before the change. Scan when the change ships and again a day or more later, then compare the two in What changed, with Since at the ship time (`culprit changes <connection> --since <ship time>`): there compare time and avoidable calls for equivalent work, preserving numbering, metadata updates, returned values and transaction guarantees. A rewritten statement is a new entry with an id of its own, and this one then shows as stopped running."#,
     ),
     (
         "fix/session-transaction",
