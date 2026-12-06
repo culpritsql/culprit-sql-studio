@@ -398,8 +398,8 @@ pub struct Pressure {
 }
 
 impl Pressure {
-    pub fn signal(&self, key: &str) -> Option<&Signal> {
-        self.signals.iter().find(|s| s.key == key)
+    pub fn signal(&self, key: &crate::MetricKey) -> Option<&Signal> {
+        self.signals.iter().find(|s| s.key == key.as_str())
     }
 }
 
@@ -1178,3 +1178,24 @@ pub enum CleanupHorizon {
 pub const CLEANUP_SLOT_ATTENTION_XIDS: u64 = 1_000_000;
 /// Age warranting investigation of an observed cleanup retainer.
 pub const CLEANUP_ATTENTION_AGE_SECONDS: u64 = 30 * 60;
+
+#[cfg(test)]
+mod signal_tests {
+    use super::*;
+
+    #[test]
+    fn pressure_signal_looks_up_by_typed_metric_key() {
+        let mut pressure = Pressure::default();
+        pressure.signals.push(Signal::new(
+            signal_id::CACHE_HIT,
+            crate::i18n::Message::from("Cache hit"),
+            99.2,
+            SignalUnit::Percent,
+            SignalScope::SinceStartup,
+        ));
+        let hit = crate::MetricKey::parse(signal_id::CACHE_HIT).unwrap();
+        let miss = crate::MetricKey::parse(signal_id::CONNECTIONS).unwrap();
+        assert_eq!(pressure.signal(&hit).map(|s| s.value), Some(99.2));
+        assert!(pressure.signal(&miss).is_none());
+    }
+}

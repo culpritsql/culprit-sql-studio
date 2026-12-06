@@ -367,7 +367,11 @@ fn detail(snapshot: &Snapshot, category: &WaitCategory, contributors: &[(&QueryS
 }
 
 fn pending_grants(snapshot: &Snapshot) -> Option<String> {
-    let pending = snapshot.pressure.as_ref()?.signal(crate::signal_id::MEMORY_GRANTS_PENDING)?.value;
+    let pending = snapshot
+        .pressure
+        .as_ref()?
+        .signal(&culprit_model::MetricKey::from_static(crate::signal_id::MEMORY_GRANTS_PENDING))?
+        .value;
     (pending > 0.0).then(|| t!("view.waits.detail.grants_pending", n = pending, count = format::count(pending)))
 }
 

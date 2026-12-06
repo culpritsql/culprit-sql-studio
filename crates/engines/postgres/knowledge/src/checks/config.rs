@@ -182,7 +182,11 @@ fn health<'s>(base: &'s SnapshotBase, configuration: Option<&PostgresConfigurati
     }
 
     let uptime_hours = fields.pressure.as_ref().and_then(|p| p.uptime_hours);
-    if let Some(full) = fields.pressure.as_ref().and_then(|p| p.signal("wal-buffers-full")).map(|s| s.value)
+    if let Some(full) = fields
+        .pressure
+        .as_ref()
+        .and_then(|p| p.signal(&culprit_model::MetricKey::from_static("wal-buffers-full")))
+        .map(|s| s.value)
         && counter_rate_per_day(Some(full), uptime_hours).is_some_and(|r| r >= 24_000.0)
         && value(base, &["wal_buffers"]).and_then(bytes).is_none_or(|b| b < 64.0 * 1024.0 * 1024.0)
     {

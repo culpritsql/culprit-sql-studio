@@ -79,7 +79,8 @@ pub(crate) fn pressure(snapshot: &Snapshot) -> Option<&Pressure> {
 }
 
 pub(crate) fn signal(snapshot: &Snapshot, key: &str) -> Option<f64> {
-    pressure(snapshot)?.signal(key).map(|s| s.value)
+    let key = culprit_model::MetricKey::parse(key).ok()?;
+    pressure(snapshot)?.signal(&key).map(|s| s.value)
 }
 
 /// Normalize counters and their periods before checks; queue/cleanup grades then follow the final findings.

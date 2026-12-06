@@ -465,15 +465,36 @@ mod tests {
         database_signals(&read, &mut pressure);
         assert!(pressure.base.uptime_hours.is_none());
         assert!(pressure.base.signals.iter().all(|signal| signal.scope == SignalScope::Cumulative));
-        assert!(pressure.base.signal("commits").is_none());
-        assert_eq!(pressure.base.signal(culprit_model::resources::signal_id::TEMP_BYTES).unwrap().value, 512.0);
-        assert_eq!(pressure.base.signal(culprit_model::resources::signal_id::CACHE_HIT).unwrap().value, 100.0);
-        assert_eq!(pressure.base.signal("deadlocks").unwrap().value, 0.0, "actual measured zero remains a fact");
+        assert!(pressure.base.signal(&culprit_model::MetricKey::from_static("commits")).is_none());
+        assert_eq!(
+            pressure
+                .base
+                .signal(&culprit_model::MetricKey::from_static(culprit_model::resources::signal_id::TEMP_BYTES))
+                .unwrap()
+                .value,
+            512.0
+        );
+        assert_eq!(
+            pressure
+                .base
+                .signal(&culprit_model::MetricKey::from_static(culprit_model::resources::signal_id::CACHE_HIT))
+                .unwrap()
+                .value,
+            100.0
+        );
+        assert_eq!(
+            pressure.base.signal(&culprit_model::MetricKey::from_static("deadlocks")).unwrap().value,
+            0.0,
+            "actual measured zero remains a fact"
+        );
         let read = crate::native::sessions::tests::snapshot(crate::native::sessions::tests::values());
         let mut pressure = Pressure::default();
         database_signals(&read, &mut pressure);
         assert!(pressure.base.uptime_hours.is_none(), "the source period is not an index/shared counter lifetime");
-        assert_eq!(pressure.base.signal("commits").unwrap().value, 10.0 / 86400.0);
+        assert_eq!(
+            pressure.base.signal(&culprit_model::MetricKey::from_static("commits")).unwrap().value,
+            10.0 / 86400.0
+        );
     }
 
     #[test]

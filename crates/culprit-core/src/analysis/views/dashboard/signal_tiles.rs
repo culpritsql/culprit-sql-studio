@@ -260,8 +260,8 @@ pub(super) fn signal_item(sig: &Signal) -> TileItem {
 pub(super) fn connections(report: &Report, profile: &Profile) -> Tile {
     let s = &report.snapshot;
     let p = s.pressure.as_ref();
-    let rate = p.and_then(|p| p.signal(crate::signal_id::NEW_CONNECTIONS));
-    let used = p.and_then(|p| p.signal(crate::signal_id::CONNECTIONS));
+    let rate = p.and_then(|p| p.signal(&culprit_model::MetricKey::from_static(crate::signal_id::NEW_CONNECTIONS)));
+    let used = p.and_then(|p| p.signal(&culprit_model::MetricKey::from_static(crate::signal_id::CONNECTIONS)));
     if rate.is_none() && used.is_none() {
         let why = profile.missing_connection_signal_reason(&s.server.version);
         let mut t = Tile::new(TileKey::Connections, TileStatus::Unavailable, why);
@@ -316,7 +316,7 @@ pub(super) fn connections(report: &Report, profile: &Profile) -> Tile {
         crate::signal_id::THREAD_CACHE_MISSES,
         crate::signal_id::SESSIONS_ABANDONED,
     ] {
-        if let Some(sig) = p.and_then(|p| p.signal(key)) {
+        if let Some(sig) = p.and_then(|p| p.signal(&culprit_model::MetricKey::from_static(key))) {
             t.items.push(signal_item(sig));
         }
     }

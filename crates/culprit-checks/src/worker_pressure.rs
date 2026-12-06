@@ -19,7 +19,12 @@ pub fn declaration(id: CheckId) -> CheckDecl {
     let mut declaration = CheckDecl::new(id, Category::Configuration);
     declaration.applicability = Applicability::Where(|engine| engine.spec().check_support().operational_signals);
     declaration.requires = &[Requirement::Observed(|scan| {
-        scan.base().fields().pressure.as_ref().and_then(|pressure| pressure.signal(signal_id::CONNECTIONS)).is_some()
+        scan.base()
+            .fields()
+            .pressure
+            .as_ref()
+            .and_then(|pressure| pressure.signal(&MetricKey::from_static(signal_id::CONNECTIONS)))
+            .is_some()
     })];
     declaration.graded_signal =
         Some(GradedSignal { key: MetricKey::parse(signal_id::THREADPOOL_WAITING).expect("a valid signal key") });
@@ -110,7 +115,7 @@ pub struct WorkerCase {
 }
 
 fn connection_case(engine: Engine, pressure: Option<&PortablePressure>) -> Option<WorkerPressure> {
-    let signal = |key| pressure?.signal(key).map(|signal| signal.value);
+    let signal = |key| pressure?.signal(&MetricKey::from_static(key)).map(|signal| signal.value);
     engine.spec().connection_slot_uses_processes()?;
     let used = signal(signal_id::CONNECTIONS)?;
     let peak = signal(signal_id::MAX_USED_CONNECTIONS);
