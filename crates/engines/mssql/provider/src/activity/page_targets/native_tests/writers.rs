@@ -414,7 +414,7 @@ mod tests {
         let mut owner = reader(successful_replies(vec![page_wait(42, "PAGELATCH_EX", "7:1:4144")]));
         let focused = owner.capture_focused_page_wait_targets(&writer.waiter).await.unwrap();
         assert_eq!(owner.close().await, SourceShutdown::Quiescent);
-        let page = &focused.capture.snapshot.observations[0];
+        let page = &culprit_core::facts::mssql::bind_page_wait(focused.capture.snapshot.observations[0].clone());
         let result = focused.result;
         let source = CollectionDescription {
             target: focused.capture.collection_target(),

@@ -107,7 +107,7 @@ pub mod source_id {
         culprit_mssql::request_work::execution_profile::CURRENT_EXECUTION_PROFILE_SOURCE;
     pub const CACHE_ENTRY_MEMORY: &str = "cache entry memory";
     pub const SESSION_MEMORY: &str = culprit_mysql_knowledge::reads::sources::SESSION_MEMORY.name;
-    pub const PAGE_WAIT_TARGETS: &str = "page wait targets";
+    pub const PAGE_WAIT_TARGETS: &str = culprit_mssql::read_sources::activity::PAGE_WAIT_TARGETS.id;
     pub const TASK_SPACE: &str = culprit_mssql::read_sources::activity::TASK_SPACE.id;
     pub const PERFORMANCE_COUNTERS: &str = "performance counters";
     pub const DATABASE_STATS: &str = "database statistics";

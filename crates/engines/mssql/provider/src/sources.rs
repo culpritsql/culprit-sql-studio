@@ -325,8 +325,8 @@ pub const CACHE_ENTRY_MEMORY: Source = Source {
     delivers: &[],
 };
 pub const PAGE_WAIT_TARGETS: Source = Source {
-    name: source_id::PAGE_WAIT_TARGETS,
-    reads: culprit_model::key!("provider.mssql.source.page_wait_targets"),
+    name: read_sources::activity::PAGE_WAIT_TARGETS.id,
+    reads: read_sources::activity::PAGE_WAIT_TARGETS.reads,
     delivers: &[],
 };
 pub const TASK_SPACE: Source = Source {

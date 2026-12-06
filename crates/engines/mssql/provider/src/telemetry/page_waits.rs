@@ -258,7 +258,9 @@ impl<R: NativeRead> culprit_core::read_adapter::ObservationReader for PageWaitRe
                     sources::PAGE_WAIT_TARGETS.name,
                     row.key()?,
                     culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                        culprit_core::facts::MssqlFact::PageWait(Box::new(row)),
+                        culprit_core::facts::MssqlFact::PageWait(Box::new(culprit_core::facts::mssql::bind_page_wait(
+                            row,
+                        ))),
                     )),
                 )))
             })

@@ -33,7 +33,7 @@ pub(crate) fn paused_point_reader() -> ActivityReader<FakeRead> {
     native
 }
 
-fn point(row: &PageWaitObservation) -> &PageIndexOperations {
+fn point(row: &NativePageWait) -> &PageIndexOperations {
     row.index_operations.as_ref().expect("native index point")
 }
 

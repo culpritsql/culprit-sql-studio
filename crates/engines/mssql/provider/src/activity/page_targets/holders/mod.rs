@@ -84,7 +84,13 @@ impl<R: NativeRead> ActivityReader<R> {
         } else {
             PageWriterTargetState::Unavailable
         };
-        let page = captured.snapshot.observations.into_iter().next().map(Box::new);
+        let page = captured
+            .snapshot
+            .observations
+            .into_iter()
+            .next()
+            .map(culprit_core::facts::mssql::bind_page_wait)
+            .map(Box::new);
         let first = before.model_for_page(focus, page.as_deref())?;
         let mut provisional = PageTaskHolderObservation {
             observed_from: captured.snapshot.observed_from.clone(),
@@ -267,7 +273,7 @@ fn validate_original_context(focus: &PageTaskHolderFocus, initial: &context::Loo
     Ok(())
 }
 
-fn target_state(focus: &PageTaskHolderFocus, page: Option<&PageWaitObservation>) -> PageWriterTargetState {
+fn target_state(focus: &PageTaskHolderFocus, page: Option<&NativePageWait>) -> PageWriterTargetState {
     let Some(page) = page else { return PageWriterTargetState::NoLongerObserved };
     let Some(target) = &page.target else { return PageWriterTargetState::Unavailable };
     match target.writer_target_key() {

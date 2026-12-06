@@ -79,7 +79,11 @@ async fn parallel_task_waiters_are_preserved_while_their_coordinator_waits_elsew
     assert_eq!(native.query_count(), 10);
     assert_eq!(native.io.calls[SQL_TEXT].limit, 1, "parallel tasks share the exact request SQL payload read");
     assert_eq!(native.io.calls[HEADER_BEFORE].limit, 1);
-    assert!(!serde_json::to_string(&capture.snapshot).unwrap().contains("private-task-canary"));
+    assert!(
+        !serde_json::to_string(&culprit_core::facts::mssql::bind_page_wait_snapshot(capture.snapshot.clone()))
+            .unwrap()
+            .contains("private-task-canary")
+    );
     assert!(native.io.calls[1].sql.contains("task.request_id"));
     assert!(!native.io.calls[1].sql.contains("ORDER BY"));
     assert!(!native.io.calls[1].sql.contains("dm_exec_sql_text"));

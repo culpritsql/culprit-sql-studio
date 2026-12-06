@@ -29,6 +29,20 @@ pub trait PageWaitRequest: RequestObservation {
     fn observed_wait_resources(&self) -> &[ObservedWaitResource];
 }
 
+impl PageWaitRequest for crate::activity::MssqlActivityPoint {
+    fn native_wait_type(&self) -> Option<&str> {
+        self.wait.as_ref().and_then(|wait| wait.native_type.as_deref())
+    }
+    fn native_wait_elapsed_ms(&self) -> Option<&str> {
+        self.wait.as_ref().and_then(|wait| wait.elapsed_ms.as_deref())
+    }
+    fn observed_wait_resources(&self) -> &[ObservedWaitResource] {
+        self.wait.as_ref().map_or(&[], |wait| wait.identified_resources.as_slice())
+    }
+}
+
+pub type NativePageWait = PageWaitObservation<crate::activity::MssqlActivityPoint>;
+pub type NativePageWaitSnapshot = PageWaitSnapshot<crate::activity::MssqlActivityPoint>;
 pub const MAX_PAGE_WAIT_OBSERVATIONS: usize = 64;
 pub const MSSQL_TEMPDB_PRIMARY_FILE_KIND: &str = "sql-server-tempdb-primary-file";
 pub const MSSQL_SHARED_TEMPDB_DATABASE_KIND: &str = "sql-server-shared-tempdb";
@@ -461,6 +475,27 @@ pub struct PageWaitObservedWait<'a> {
     pub native_type: Option<&'a str>,
     pub elapsed_ms: Option<&'a str>,
     pub resource: &'a ObservedWaitResource,
+}
+
+impl<Request> PageWaitObservation<Request> {
+    pub fn map_request<Bound>(self, bind: impl FnOnce(Request) -> Bound) -> PageWaitObservation<Bound> {
+        PageWaitObservation {
+            source: self.source,
+            observed_from: self.observed_from,
+            observed_until: self.observed_until,
+            request: bind(self.request),
+            task_wait: self.task_wait,
+            before_check: self.before_check,
+            after_check: self.after_check,
+            statement_identity: self.statement_identity,
+            plan_identity: self.plan_identity,
+            resource: self.resource,
+            observed_address: self.observed_address,
+            resolution: self.resolution,
+            target: self.target,
+            index_operations: self.index_operations,
+        }
+    }
 }
 
 impl<Request: PageWaitRequest> PageWaitObservation<Request> {

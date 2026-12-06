@@ -22,7 +22,7 @@ pub(crate) async fn focus() -> PageTaskHolderFocus {
     let page = &captured.snapshot.observations[0];
     let mut request =
         super::super::test_focus(&super::super::tests::page_wait(42, "PAGELATCH_EX", "7:1:4144")).participant;
-    request.original = page.request.clone();
+    request.original = culprit_core::facts::mssql::bind_activity_point(page.request.clone());
     let mut reference = request.parent.clone();
     reference.capture.observation_id = "original-task-page".into();
     reference.stream = TelemetryStream::OperationalSamples;

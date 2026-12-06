@@ -326,7 +326,11 @@ async fn short_positive_waits_share_page_lookups_without_claiming_a_holder_or_fe
     }
     assert_eq!(capture.snapshot.observations[0].resource.kind, WaitResourceKind::MemoryPage);
     assert_eq!(capture.snapshot.observations[1].resource.kind, WaitResourceKind::PageIo);
-    assert!(!serde_json::to_string(&capture.snapshot).unwrap().contains("private-page-canary"));
+    assert!(
+        !serde_json::to_string(&culprit_core::facts::mssql::bind_page_wait_snapshot(capture.snapshot.clone()))
+            .unwrap()
+            .contains("private-page-canary")
+    );
     for index in [HEADER_BEFORE, HEADER_AFTER] {
         assert_eq!(reader.io.calls[index].limit, 1);
         assert!(reader.io.calls[index].sql.contains("'LIMITED'"));

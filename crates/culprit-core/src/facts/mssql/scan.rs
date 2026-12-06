@@ -6,7 +6,7 @@ use crate::{
     source_id,
     telemetry::{
         CleanupSnapshot, CompilationSnapshot, CompilerAdmissionSnapshot, DATABASE_PROPERTIES_SOURCE,
-        MSSQL_AGENT_JOBS_SOURCE, PageWaitSnapshot,
+        MSSQL_AGENT_JOBS_SOURCE,
     },
 };
 use culprit_model::{Coverage, MeasurementScope, SnapshotBaseFields};
@@ -16,7 +16,6 @@ use culprit_mssql::scan::MssqlScanOriginals;
 pub struct MssqlScanBindings {
     pub cleanup: Vec<CleanupSnapshot>,
     pub compiler_admission: Option<CompilerAdmissionSnapshot>,
-    pub page_waits: Option<PageWaitSnapshot>,
 }
 
 pub fn database_resource_measurement(
@@ -185,7 +184,8 @@ impl SnapshotNative {
         if let Some(read) = originals.memory_failures {
             self.record_mssql(read.source.clone(), read.scope, MssqlFact::MemoryFailures(Box::new(read)));
         }
-        if let Some(read) = bindings.page_waits {
+        if let Some(read) = originals.page_waits {
+            let read = super::bind_page_wait_snapshot(read);
             self.record_mssql(
                 source_id::PAGE_WAIT_TARGETS,
                 MeasurementScope::Database,
