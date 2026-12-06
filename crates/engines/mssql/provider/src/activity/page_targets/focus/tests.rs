@@ -6,7 +6,7 @@ use crate::{
 };
 
 pub(crate) fn focus(row: &Rec) -> ActivityWaitFocus {
-    let original = crate::activity::rows::record(row).unwrap().unwrap().facts;
+    let original = crate::activity::rows::record(row).unwrap().unwrap().observation();
     let authority = crate::activity::database_context::test_azure_authority(row).unwrap();
     let context = authority.capture_context().unwrap();
     let capture = CaptureIdentity {

@@ -108,7 +108,11 @@ impl BlockingSelection {
             let current = frame.records.iter().find(|row| row.facts.key == focus.original.key).ok_or_else(invalid)?;
             let roots = BTreeSet::from([focus.original.key.clone()]);
             if current.facts.waiting_on_lock == Some(true) {
-                ActivityEvidence::bounded_context_for(&frame.observations(), &roots, max_participants)?
+                culprit_protocol::activity::bounded_context_for(
+                    frame.records.iter().map(|record| &record.facts),
+                    &roots,
+                    max_participants,
+                )?
             } else {
                 not_read(roots, max_participants)
             }
@@ -212,7 +216,7 @@ fn binding(focus: &ActivityRequestFocus, rows: &[ActivityRecord]) -> Result<Focu
             && row.facts.key.request.as_ref().is_some_and(|request| request.id == original_request.id)
     });
     let current = candidates.next();
-    if current.is_some_and(|row| !row.facts.has_session_generation_authority()) {
+    if current.is_some_and(|row| !row.can_identify_session()) {
         return Err(CollectionStop::SourceUnavailable.error());
     }
     if candidates.next().is_some() {

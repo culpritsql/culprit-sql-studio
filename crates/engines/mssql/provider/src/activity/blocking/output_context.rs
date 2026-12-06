@@ -80,7 +80,9 @@ pub(in crate::activity) fn attach(row: &Rec, actor: &mut MssqlActivityPoint) -> 
         resource: None,
         object: None,
         index: None,
-        native: Some(Box::new(point)),
+        native: Some(Box::new(culprit_mssql_knowledge::activity::locks::MssqlActivityLock::BlockingSession(Box::new(
+            point,
+        )))),
     };
     actor.wait.as_mut().ok_or_else(invalid_data)?.resources.get_or_insert_with(Vec::new).push(lock);
     Ok(())

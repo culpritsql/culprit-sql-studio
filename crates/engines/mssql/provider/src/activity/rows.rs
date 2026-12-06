@@ -128,7 +128,7 @@ pub(super) fn record_in(row: &Rec, engine: ResolvedEngine) -> Result<Option<Acti
     }
     let previous_locator = if observation.idle && request.is_none() { previous_locator(row)? } else { None };
     Ok(Some(ActivityRecord {
-        facts: culprit_core::facts::mssql::bind_activity_point(observation),
+        facts: observation,
         engine,
         current_sql: NativeStatement::Unavailable(if request.is_none() || current_locator.is_some() {
             PayloadUnavailable::NotCollected
