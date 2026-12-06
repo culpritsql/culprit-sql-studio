@@ -30,6 +30,7 @@ pub enum MssqlFrozenKind {
     AgentJobs,
     CompilerAdmission,
     CurrentRequestWork,
+    CurrentExecutionProfile,
     WorkerStarvation,
     RequestMemory,
     TaskSpace,
@@ -191,14 +192,12 @@ const REGISTRATIONS: &[Registration] = &[
     .on_editions(&[3])
     .bounded(readable_secondary_recovery::bounded_budget)
     .version(read_sources::replication::READABLE_SECONDARY_RECOVERY_RECIPE.version),
-    Registration::database(
+    Registration::new(
         "mssql.current-execution-profile",
         RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Mssql(
             MssqlDataset::CurrentExecutionProfile,
         ))),
-        |pool, request, host, port| {
-            Ok(Box::new(current_execution_profile::CurrentExecutionProfileSource::new(pool, request, host, port)?))
-        },
+        Constructor::Frozen(MssqlFrozenKind::CurrentExecutionProfile),
     )
     .version(3)
     .on_editions(&[2, 3, 4, 5, 8])
@@ -764,6 +763,14 @@ pub(super) fn open(
             let expected = culprit_core::facts::mssql::worker_request(&request)?;
             let reader = worker_starvation::open(pool, expected, &request.budget, host, port, None)?;
             Ok(Box::new(culprit_core::facts::mssql::bind_worker_capture(reader, &request, |work| {
+                ReadWorkMetrics::from_mssql_session(work.client, work.session)
+            })?))
+        }
+        MssqlCollectionPlan::Frozen(MssqlFrozenKind::CurrentExecutionProfile, request) => {
+            use culprit_core::facts::mssql::{bind_execution_capture, execution_profile_request};
+            let focus = execution_profile_request(&request)?;
+            let reader = current_execution_profile::open(pool, focus, &request.budget, host, port, None)?;
+            Ok(Box::new(bind_execution_capture(reader, &request, |work| {
                 ReadWorkMetrics::from_mssql_session(work.client, work.session)
             })?))
         }

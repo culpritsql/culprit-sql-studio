@@ -19,6 +19,8 @@ mod compiler_admission;
 pub use compiler_admission::CompilerCapture;
 pub(crate) use compiler_admission::open as open_compiler;
 mod current_execution_profile;
+pub use current_execution_profile::ExecutionProfileCapture;
+pub(crate) use current_execution_profile::open as open_execution_profile;
 mod current_request_work;
 pub use current_request_work::CurrentWorkCapture;
 pub(crate) use current_request_work::open as open_current_work;
@@ -186,17 +188,6 @@ pub(crate) fn safety_source(
                 port,
                 hyperscale_log_components::HyperscaleLogComponents,
             )?;
-            Ok(Box::new(GuardedTelemetrySource::new(inner, guard)))
-        }
-        RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Mssql(
-            MssqlDataset::CurrentExecutionProfile,
-        ))) => {
-            if current_execution_profile::bounded_budget(&request.budget) != request.budget {
-                return Err(crate::read::invalid_data());
-            }
-            let guard = SourceProfileGuard::new(request, profile)?;
-            let io = Session::collection(pool, request.budget.clone())?.with_profile(guard.native_guard());
-            let inner = current_execution_profile::CurrentExecutionProfileSource::with_io(io, request, host, port)?;
             Ok(Box::new(GuardedTelemetrySource::new(inner, guard)))
         }
         RecipeSelector::Focused(FocusedRecipeKind::Mssql(MssqlFocusedRecipeKind::CacheEntryMemory)) => {

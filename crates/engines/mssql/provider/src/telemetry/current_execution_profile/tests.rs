@@ -5,6 +5,11 @@ use crate::{
     resources::test_support::FakeRead,
 };
 use culprit_core::telemetry::MssqlQuestion;
+use culprit_core::{
+    facts::mssql::{bind_execution_capture, execution_profile_request},
+    read_adapter::{BoundFrozenReader, FrozenSource},
+    telemetry::*,
+};
 use std::sync::atomic::Ordering;
 
 async fn source_focus_result(origin: StatementOrigin, defect: Option<&str>) -> Result<Option<SourceReadFocus>> {
@@ -256,7 +261,25 @@ async fn incomplete_missing_plan_and_foreign_receipts_cannot_nominate_from_an_ot
         assert_eq!(CollectionStop::from_error(&error), CollectionStop::InvalidPage, "{defect}");
     }
 }
-pub(in crate::telemetry) async fn request() -> CollectionRequest {
+pub(in crate::telemetry) type ProfileSource =
+    FrozenSource<BoundFrozenReader<Box<NativeExecutionPoint>, SourceReadMetrics>>;
+
+fn with_io<R: NativeRead + 'static>(
+    io: R,
+    request: &CollectionRequest,
+    host: String,
+    port: u16,
+) -> Result<ProfileSource> {
+    let focus = execution_profile_request(request)?;
+    let mut request = request.clone();
+    request.budget = bounded_budget(&request.budget);
+    let options = ReadOptions { budget: request.budget.clone(), identity: IdentityDetail::Endpoint };
+    let reader = ActivityReader::new(io, options, host, port);
+    let native = Box::new(Reader { reader, focus, observed: false });
+    bind_execution_capture(native, &request, |work| ReadWorkMetrics::from_mssql_session(work.client, work.session))
+}
+
+async fn request() -> CollectionRequest {
     let focus = source_focus().await;
     let original = focus.execution_profile_request().unwrap();
     let context = NativeReadContext {
@@ -280,7 +303,7 @@ async fn exact_frozen_original_pages_and_finish_reuse_completed_final_proof_with
     let request = request().await;
     let io = current::io(native::replies());
     let trace = io.trace.clone();
-    let mut source = CurrentExecutionProfileSource::with_io(io, &request, "fixture.invalid".into(), 1433).unwrap();
+    let mut source = with_io(io, &request, "fixture.invalid".into(), 1433).unwrap();
     let description = source.describe().await.unwrap();
     assert!(description.matches_request(&request).is_ok());
     let CollectionRead::Page { records, next_cursor: None } =
@@ -308,7 +331,7 @@ async fn stricter_total_caller_cannot_spend_setup_allowance_on_final_identity_or
     let mut io = current::io(native::replies());
     io.inner = FakeRead::new(native::replies()).with_query_limit(reader_limit);
     let trace = io.trace.clone();
-    let mut source = CurrentExecutionProfileSource::with_io(io, &request, "fixture.invalid".into(), 1433).unwrap();
+    let mut source = with_io(io, &request, "fixture.invalid".into(), 1433).unwrap();
     assert_eq!(CollectionStop::from_error(&source.describe().await.unwrap_err()), CollectionStop::QueryLimit);
     assert_eq!(source.query_count(), 14);
     assert!(source.finish().await.is_err());
@@ -328,7 +351,7 @@ async fn cancellation_deadline_native_failure_and_unconfirmed_shutdown_publish_n
         replies[7] = Err(ReadError::Stopped(stop));
         let io = current::io(replies);
         let trace = io.trace.clone();
-        let mut source = CurrentExecutionProfileSource::with_io(io, &request, "fixture.invalid".into(), 1433).unwrap();
+        let mut source = with_io(io, &request, "fixture.invalid".into(), 1433).unwrap();
         assert_eq!(CollectionStop::from_error(&source.describe().await.unwrap_err()), stop);
         assert_eq!(source.query_count(), 8);
         assert!(source.finish().await.is_err());
@@ -341,7 +364,7 @@ async fn cancellation_deadline_native_failure_and_unconfirmed_shutdown_publish_n
     io.inner = FakeRead::new(native::replies()).pause_on_query(7);
     io.inner.shutdown = SourceShutdown::Unconfirmed;
     let trace = io.trace.clone();
-    let mut source = CurrentExecutionProfileSource::with_io(io, &request, "fixture.invalid".into(), 1433).unwrap();
+    let mut source = with_io(io, &request, "fixture.invalid".into(), 1433).unwrap();
     assert!(tokio::time::timeout(std::time::Duration::from_millis(1), source.describe()).await.is_err());
     assert_eq!(source.close().await, SourceShutdown::Unconfirmed);
     assert!(source.finish().await.is_err());
@@ -363,10 +386,7 @@ async fn unknown_original_role_scope_and_foreign_question_refuse_before_any_nati
             "scope" => participant.partition = SourcePartition::Target,
             _ => focus.question = SourceReadQuestion::Mssql(MssqlQuestion::RelationalInputContext),
         };
-        assert!(
-            CurrentExecutionProfileSource::with_io(current::io(vec![]), &request, "fixture.invalid".into(), 1433)
-                .is_err()
-        );
+        assert!(with_io(current::io(vec![]), &request, "fixture.invalid".into(), 1433).is_err());
     }
     let recipe =
         crate::telemetry::recipes().into_iter().find(|recipe| recipe.id == "mssql.current-execution-profile").unwrap();
@@ -396,8 +416,8 @@ async fn safety_profile_guard_enforces_exact_budget_and_refuses_revoked_executio
     )
     .unwrap();
     let guard = culprit_core::read_adapter::SourceProfileGuard::new(&req, &profile).unwrap();
-    let inner = CurrentExecutionProfileSource::with_io(current::io(vec![]), &req, "fixture.invalid".into(), 1433)
-        .expect("lazy guarded profile source");
+    let inner =
+        with_io(current::io(vec![]), &req, "fixture.invalid".into(), 1433).expect("lazy guarded profile source");
     let mut source = culprit_core::read_adapter::GuardedTelemetrySource::new(inner, guard);
     assert_eq!(source.query_count(), 0);
     active.store(false, Ordering::Release);

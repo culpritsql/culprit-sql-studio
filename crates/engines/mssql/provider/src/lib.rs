@@ -42,7 +42,10 @@ mod indexes;
 mod instance;
 mod jobs;
 pub use jobs::AgentJobsCapture;
-pub use telemetry::{CleanupCapture, CurrentWorkCapture, PageHolderCapture, PagePopulationCapture, PageWriterCapture};
+pub use telemetry::{
+    CleanupCapture, CurrentWorkCapture, ExecutionProfileCapture, PageHolderCapture, PagePopulationCapture,
+    PageWriterCapture,
+};
 mod live;
 mod local_source;
 mod qualification;
@@ -329,6 +332,22 @@ impl MssqlProvider {
         telemetry::open_task_space(
             self.pool.clone(),
             scope,
+            budget,
+            self.endpoint_host.clone(),
+            self.endpoint_port,
+            profile,
+        )
+    }
+
+    pub fn open_execution_profile(
+        &self,
+        focus: culprit_mssql_knowledge::request_work::execution_profile::NativeExecutionFocus,
+        budget: &culprit_protocol::CollectionBudget,
+        profile: Option<culprit_read::NativeProfileGuard>,
+    ) -> Result<ExecutionProfileCapture> {
+        telemetry::open_execution_profile(
+            self.pool.clone(),
+            focus,
             budget,
             self.endpoint_host.clone(),
             self.endpoint_port,
