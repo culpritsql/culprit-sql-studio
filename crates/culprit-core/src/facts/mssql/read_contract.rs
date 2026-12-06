@@ -25,8 +25,5 @@ pub fn context(context: &NativeReadContext) -> Result<protocol::NativeReadContex
 }
 
 pub fn local_database(identity: &NativeIdentity) -> Result<culprit_mssql::LocalDatabaseAuthority> {
-    Ok(culprit_mssql::LocalDatabaseAuthority {
-        recovery_epoch: culprit_model::Digest::parse(&identity.key()?)?,
-        identity: identity.clone(),
-    })
+    culprit_mssql::LocalDatabaseAuthority::from_identity(identity)
 }

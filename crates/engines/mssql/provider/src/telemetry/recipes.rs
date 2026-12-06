@@ -416,7 +416,7 @@ const REGISTRATIONS: &[Registration] = &[
     Registration::database(
         "mssql.backup-history",
         RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Mssql(MssqlDataset::BackupHistory))),
-        |pool, request, host, port| Ok(Box::new(backup_history::BackupHistorySource::new(pool, request, host, port)?)),
+        |pool, request, host, port| Ok(Box::new(backup_history::open(pool, request, host, port)?)),
     )
     .bounded(backup_history::bounded_budget)
     .on_editions(&[2, 3, 4, 5, 8])

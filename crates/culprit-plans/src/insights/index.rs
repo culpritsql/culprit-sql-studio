@@ -79,7 +79,7 @@ pub(super) fn scan_filter(cx: &Cx) -> Vec<Draft> {
         .collect();
     let mut out = Vec::new();
     for n in cx.nodes.iter().filter(|n| index_could_pay(cx, n) || seek_filter_could_pay(cx, n)) {
-        let Some(table) = actionable_object(n) else { continue };
+        let Some(table) = actionable_object(cx.input.policy().plan, n) else { continue };
         let Some(filter) = scan_filter_text(cx, n) else { continue };
         // SQL Server's own suggestion, a conversion, a function or a leading wildcard explain the scan better, and
         // MySQL's ignored index says why there's no seek: their rules say so.
@@ -184,7 +184,11 @@ pub(super) fn scan_filter(cx: &Cx) -> Vec<Draft> {
         match has {
             Some(Some((index, keys))) => {
                 d.fix = t!("insight.scan_filter.fix.has_index", index = &index, key = &keys[0], table = &leaf);
-                d.fix_sql = actionable_relation(n)
+                d.fix_sql = cx
+                    .input
+                    .policy()
+                    .plan
+                    .advice_relation(n)
                     .and_then(|name| cx.input.qualified(name))
                     .and_then(|target| cx.input.dialect().refresh_statistics(&target));
             }
@@ -197,12 +201,24 @@ pub(super) fn scan_filter(cx: &Cx) -> Vec<Draft> {
                     columns = format::list(&cols)
                 );
                 d.fix = std::iter::once(fix).chain(order).collect::<Vec<_>>().join(" ");
-                d.fix_sql = index_sql_in(cx.input, actionable_relation(n), &cols, &[], n.facts().table_kind.as_deref());
+                d.fix_sql = index_sql_in(
+                    cx.input,
+                    cx.input.policy().plan.advice_relation(n),
+                    &cols,
+                    &[],
+                    n.facts().table_kind.as_deref(),
+                );
             }
             None => {
                 let fix = t!("insight.scan_filter.fix.index", columns = format::list(&cols));
                 d.fix = std::iter::once(fix).chain(order).collect::<Vec<_>>().join(" ");
-                d.fix_sql = index_sql_in(cx.input, actionable_relation(n), &cols, &[], n.facts().table_kind.as_deref());
+                d.fix_sql = index_sql_in(
+                    cx.input,
+                    cx.input.policy().plan.advice_relation(n),
+                    &cols,
+                    &[],
+                    n.facts().table_kind.as_deref(),
+                );
             }
         }
         if let Some(input) = relational_input_kind(n) {

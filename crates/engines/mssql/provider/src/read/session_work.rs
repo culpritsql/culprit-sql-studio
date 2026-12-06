@@ -4,7 +4,11 @@ use crate::{
     read::{NativeRead, invalid_data, optional_counter, optional_text},
     value::{Rec, Val},
 };
-use culprit_core::{Result, telemetry::*};
+use culprit_model::{NativeActivityIdentity, ObservationBounds, Result};
+use culprit_mssql_knowledge::resources::session_read::{
+    MssqlSessionReadInterval, MssqlSessionReadPoint, NativeReadSettlement, NativeReadWorkIssue, SourceSessionWork,
+};
+use culprit_protocol::{CollectionStop, NativeReadContext, SourceShutdown};
 
 pub(crate) enum Observation {
     Started,
@@ -39,7 +43,7 @@ impl CounterWatermark {
 
 #[derive(Default)]
 pub(crate) struct SessionWork {
-    work: Option<MssqlSessionReadWork>,
+    work: Option<SourceSessionWork>,
     authority: Option<Context>,
     counters: CounterWatermark,
     awaiting_context: bool,
@@ -118,7 +122,7 @@ impl SessionWork {
                 None
             };
             self.counters.observe(&point);
-            self.work = Some(MssqlSessionReadWork {
+            self.work = Some(SourceSessionWork {
                 qualification_work: None,
                 settlement: NativeReadSettlement::Pending,
                 issue,
@@ -232,7 +236,7 @@ impl SessionWork {
         None
     }
     pub(crate) fn poison(&mut self, issue: NativeReadWorkIssue) {
-        let work = self.work.get_or_insert(MssqlSessionReadWork {
+        let work = self.work.get_or_insert(SourceSessionWork {
             qualification_work: None,
             settlement: NativeReadSettlement::Pending,
             issue: None,
@@ -277,8 +281,8 @@ impl SessionWork {
             }
         }
     }
-    pub(crate) fn snapshot(&self) -> Option<Box<NativeSessionReadWork>> {
-        self.work.as_ref().map(|work| Box::new(culprit_core::telemetry::NativeSessionReadWork::mssql(work.clone())))
+    pub(crate) fn snapshot(&self) -> Option<SourceSessionWork> {
+        self.work.clone()
     }
 }
 

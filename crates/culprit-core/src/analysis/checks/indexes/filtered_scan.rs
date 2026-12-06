@@ -100,10 +100,10 @@ impl culprit_checks::indexes::filter_groups::Measurements<QueryStat> for FilterM
         &query.id
     }
     fn original_indexed_view_input(&self, node: &crate::PlanNode) -> bool {
-        culprit_plans::insights::original_indexed_view_input(node)
+        culprit_plans::insights::original_indexed_view_input(self.access.profile().plan, node)
     }
     fn scan_target(&self, node: &crate::PlanNode) -> Option<(String, String)> {
-        plan_target(self.snapshot, node)
+        plan_target(self.snapshot, self.access.profile().plan, node)
     }
     fn permits_table(&self, schema: &str, table: &str) -> bool {
         crate::native_spec(self.access.resolved()).permits_table_index_advice(self.snapshot, schema, table)
@@ -206,7 +206,7 @@ pub fn mark_measured_kept(snapshot: &mut Snapshot, engine: crate::EngineAccess) 
         if scan.act_rows.is_some() || scan.predicate.is_none() {
             continue;
         }
-        let Some((schema, table)) = plan_target(snapshot, scan) else { continue };
+        let Some((schema, table)) = plan_target(snapshot, engine.profile().plan, scan) else { continue };
         let Some(rows) = scan_rows(snapshot, scan, &schema, &table) else { continue };
         if measured_keeps_few(engine.profile(), q, rows).is_none() {
             continue;
@@ -274,8 +274,12 @@ fn returns_every_kept_row(text: &str, grammar: &crate::dialect::GrammarProfile) 
         && crate::sql::tables_in_for_grammar(text, grammar).len() == 1
 }
 
-pub(crate) fn plan_target(snapshot: &Snapshot, node: &crate::PlanNode) -> Option<(String, String)> {
-    relation_target(snapshot, culprit_plans::insights::actionable_relation(node)?)
+pub(crate) fn plan_target(
+    snapshot: &Snapshot,
+    policy: &culprit_model::PlanProfile,
+    node: &crate::PlanNode,
+) -> Option<(String, String)> {
+    relation_target(snapshot, policy.advice_relation(node)?)
 }
 
 pub(crate) fn relation_target(snapshot: &Snapshot, name: &crate::PlanRelationName) -> Option<(String, String)> {

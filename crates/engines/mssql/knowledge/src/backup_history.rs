@@ -86,12 +86,24 @@ pub struct BackupLayout {
     pub observed_at: UtcInstant,
 }
 
+/// One bounded native read, including the scope and coverage of an empty or unavailable row set.
+pub struct BackupHistoryFrame {
+    pub context: NativeReadContext,
+    pub scope: MssqlBackupHistoryScope,
+    pub coverage: StateSourceCoverage,
+    pub records: Vec<MssqlBackupHistoryObservation>,
+}
+
 pub struct BackupWitness {
     context: NativeReadContext,
     layout: BackupLayout,
 }
 
 impl BackupWitness {
+    pub fn observed_until(&self) -> &str {
+        &self.context.observed_until
+    }
+
     /// Bind the native scope and the observed layout. A bound unavailable layout may explain coverage.
     pub fn bind(context: NativeReadContext, layout: BackupLayout) -> Result<Self> {
         if !layout.authority.matches(layout.version, &context)

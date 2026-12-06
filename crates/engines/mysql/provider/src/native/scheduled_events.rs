@@ -8,8 +8,8 @@ use crate::{
 use culprit_model::{Error, ErrorCode, ObservationBounds, Result, StateSourceCoverage, time::canonical_time};
 use culprit_mysql_knowledge::{
     jobs::{
-        self, MysqlEventCatalogLayout, MysqlEventSchedulerSetting, MysqlEventStatus, MysqlEventType,
-        MysqlEventsMetadata, MysqlScheduledEvent, SOURCE as MYSQL_SCHEDULED_EVENTS_SOURCE,
+        self, MysqlEventCatalogLayout, MysqlEventSchedulerSetting, MysqlEventsMetadata,
+        SOURCE as MYSQL_SCHEDULED_EVENTS_SOURCE,
     },
     reads::{Availability, AvailabilityRule, ServerFeatures},
 };

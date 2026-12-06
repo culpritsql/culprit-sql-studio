@@ -258,7 +258,7 @@ fn access_concern(
     kind: culprit_model::plan::RelationalInputKind,
     access: &AccessComparison,
 ) -> Draft {
-    let input = what(node);
+    let input = what(cx.input.policy().plan, node);
     let mut concern = Draft::new(
         PortablePlanRule::RelationalInputAccess.id(),
         InsightArea::Statistics,

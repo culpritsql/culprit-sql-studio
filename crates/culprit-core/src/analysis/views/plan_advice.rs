@@ -198,7 +198,7 @@ fn qualify_catalog_insight(
         return;
     }
     if i.rule == culprit_mssql_portable::plan::MssqlPlanRule::KeyLookups.id() {
-        lookup_advice(snapshot, query, plan, i, engine, input.portable().grammar());
+        lookup_advice(snapshot, query, plan, i, engine, input.policy());
         return;
     }
     let request = match &i.rule {
@@ -212,7 +212,7 @@ fn qualify_catalog_insight(
         }
         rule if *rule == crate::PortablePlanRule::ScanFilter.id() => {
             i.nodes.first().and_then(|id| plan.nodes().into_iter().find(|n| n.id == *id)).and_then(|n| {
-                let (s, t) = plan_target(snapshot, n)?;
+                let (s, t) = plan_target(snapshot, input.policy().plan, n)?;
                 let combined = match (n.seek_predicate.as_deref(), n.predicate.as_deref()) {
                     (Some(seek), Some(pred)) if n.kind == crate::NodeKind::Seek => {
                         format!("{seek} AND {pred}")
@@ -294,11 +294,11 @@ fn lookup_advice(
     plan: &Plan,
     i: &mut PlanInsight,
     engine: Option<EngineAccess>,
-    grammar: &culprit_core::dialect::GrammarProfile,
+    policy: crate::PlanPolicy,
 ) {
     let nodes = plan.nodes();
     let Some(lookup) = i.nodes.first().and_then(|id| nodes.iter().find(|n| n.id == *id)) else { return };
-    let Some((schema, table)) = plan_target(snapshot, lookup) else { return };
+    let Some((schema, table)) = plan_target(snapshot, policy.plan, lookup) else { return };
     let catalog: Vec<_> = snapshot
         .columns
         .iter()
@@ -313,7 +313,7 @@ fn lookup_advice(
         .unwrap_or_default()
         .iter()
         .filter(|s| !s.is_empty() && !s.starts_with("Expr"))
-        .map(|column| match lookup_column_name(grammar, &catalog, column) {
+        .map(|column| match lookup_column_name(policy.grammar(), &catalog, column) {
             Some(name) => name.to_owned(),
             None => {
                 unknown = true;
@@ -846,7 +846,7 @@ mod tests {
             });
             let mut finding = insight.clone();
             let access = crate::analysis::test_engine_access(&s);
-            lookup_advice(&s, q, &plan, &mut finding, Some(access), access.grammar());
+            lookup_advice(&s, q, &plan, &mut finding, Some(access), access.resolved().plan_policy());
             match expected {
                 Some(column) => {
                     assert!(finding.fix_sql.as_deref().is_some_and(|sql| sql.contains(column)), "{finding:?}")
@@ -1092,7 +1092,7 @@ note: Estimated plan: misestimates, spills, unused memory grants and uneven thre
             });
             let mut finding = insight.clone();
             let access = crate::analysis::test_engine_access(&s);
-            lookup_advice(&s, q, &plan, &mut finding, Some(access), access.grammar());
+            lookup_advice(&s, q, &plan, &mut finding, Some(access), access.resolved().plan_policy());
             out.push(format!("fix: {}\nverify: {}", finding.fix, finding.verify));
         }
         same(

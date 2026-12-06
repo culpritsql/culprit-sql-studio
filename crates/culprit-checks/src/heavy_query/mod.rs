@@ -220,8 +220,8 @@ fn is_stopped(cx: &Context<'_>, query: &QueryStat) -> bool {
     cx.snapshot.workload.as_ref().is_some_and(|workload| query_stopped(workload, query, cx.complete).is_some())
 }
 
-fn plan_target(database: &str, node: &PlanNode) -> Option<(String, String)> {
-    let name = culprit_plans::insights::actionable_relation(node)?;
+fn plan_target(database: &str, policy: &culprit_model::PlanProfile, node: &PlanNode) -> Option<(String, String)> {
+    let name = policy.advice_relation(node)?;
     if name.catalog.as_ref().is_some_and(|catalog| catalog.as_str() != database) {
         return None;
     }
@@ -923,6 +923,7 @@ pub(super) fn advice(summary: String) -> Fix {
 
 fn catalog<'a>(cx: &'a Context<'a>) -> Catalog<'a> {
     Catalog {
+        plan: cx.profile.plan,
         database: &cx.snapshot.server.database,
         indexes: &cx.snapshot.indexes,
         qualified: cx.support.catalog_has_index_evidence(),

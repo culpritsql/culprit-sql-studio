@@ -95,6 +95,8 @@ pub struct PlanProfile {
     pub deadlock_retry_detail: Option<TextSpec>,
     pub deadlock_limitation: Option<TextSpec>,
     pub dialect: &'static dyn Dialect,
+    /// Native table kinds whose index and statistics advice must address the catalog parent.
+    pub parent_advice_kinds: &'static [&'static str],
     pub table_dialects: &'static [(&'static str, &'static dyn Dialect)],
     pub native_plan_extension: Option<&'static str>,
     pub native_plan_save_label: &'static str,
@@ -636,6 +638,14 @@ impl StatementMetricValues {
 }
 
 impl PlanProfile {
+    pub fn advises_parent_for(&self, node: &crate::plan::PlanNode) -> bool {
+        node.facts().table_kind.as_deref().is_some_and(|kind| self.parent_advice_kinds.contains(&kind))
+    }
+
+    pub fn advice_relation<'a>(&self, node: &'a crate::plan::PlanNode) -> Option<&'a crate::plan::PlanRelationName> {
+        if self.advises_parent_for(node) { node.names.partition_parent.as_ref() } else { node.names.relation.as_ref() }
+    }
+
     pub fn plan_work_threshold(&self, input: PlanCostInput<'_>) -> Option<f64> {
         (self.plan_work_threshold)(input)
     }
