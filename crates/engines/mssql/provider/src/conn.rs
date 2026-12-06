@@ -1,8 +1,7 @@
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use crate::read::connection_work::{core_phase, native_phase};
-use culprit_core::telemetry::{ReadConnectionAttemptRecorder, ReadConnectionStage, ReadConnectionUse};
+use crate::read::connection_work::{native_phase, route_phase};
 use culprit_model::{
     AuthKind, Error, ErrorCode, ResolvedEngine, Result, authentication_endpoint::entra_host_allowed_for_suffixes, t,
 };
@@ -10,6 +9,8 @@ use culprit_protocol::connection::{
     ConnectionEndpoint, ConnectionSpec, ConnectionTransport, resolve_raw_mode, transport_error,
     validate_certificate_options,
 };
+use culprit_protocol::{ReadConnectionStage, ReadConnectionUse};
+use culprit_read::ReadConnectionAttemptRecorder;
 use futures_util::future::BoxFuture;
 use tiberius::{AuthMethod, Client, Config, EncryptionLevel};
 use tokio::net::TcpStream;
@@ -340,7 +341,7 @@ async fn connect(
         accounting.check_profile()?;
     }
     let mut endpoint =
-        core_phase(observed, ReadConnectionStage::RouteSelection, endpoint_for(config, transport)).await?;
+        route_phase(observed, ReadConnectionStage::RouteSelection, endpoint_for(config, transport)).await?;
     let attempt = match open_tcp(config.clone(), endpoint.as_ref(), work, observed, accounting).await? {
         Err(tiberius::error::Error::Routing { host, port }) => {
             if !redirect_allowed(&config.get_addr(), &host, owner) {
@@ -353,7 +354,7 @@ async fn connect(
                 accounting.check_profile()?;
             }
             endpoint =
-                core_phase(observed, ReadConnectionStage::RouteSelection, endpoint_for(&routed, transport)).await?;
+                route_phase(observed, ReadConnectionStage::RouteSelection, endpoint_for(&routed, transport)).await?;
             open_tcp(routed, endpoint.as_ref(), work, observed, accounting).await?
         }
         other => other,

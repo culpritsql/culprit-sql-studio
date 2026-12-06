@@ -1,13 +1,14 @@
 use super::*;
-use culprit_core::{ErrorCode, telemetry::*};
+use culprit_protocol::ReadConnectionUse;
+use culprit_read::ReadConnectionRecorder;
 #[tokio::test]
 async fn original_login_failure_keeps_sanitized_code_and_no_successful_generation_or_error_text() {
     let recorder = ReadConnectionRecorder::default();
     let attempt = recorder.begin();
     let acquire = attempt.phase(ReadConnectionStage::Acquire, None);
     attempt.connection_use(ReadConnectionUse::FreshConnection);
-    let result: Result<()> = core_phase(Some(&attempt), ReadConnectionStage::RouteSelection, async {
-        Err(culprit_core::Error::new(ErrorCode::ConnectionFailed, "private password=secret route.invalid"))
+    let result: Result<()> = route_phase(Some(&attempt), ReadConnectionStage::RouteSelection, async {
+        Err(culprit_model::Error::new(ErrorCode::ConnectionFailed, "private password=secret route.invalid"))
     })
     .await;
     acquire.finish(ReadConnectionOutcome::Failed { code: result.unwrap_err().code, native_code: None });
