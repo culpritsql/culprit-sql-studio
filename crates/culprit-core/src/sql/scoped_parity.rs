@@ -363,3 +363,27 @@ fn scoped_write_target_resolution_matches_saved_entry() {
         assert_eq!(serde_json::to_value(scoped).unwrap(), serde_json::to_value(expected).unwrap(), "{engine:?}");
     }
 }
+
+#[test]
+fn the_existing_lexer_retains_exact_literal_fragments_and_all_other_views_keep_their_safety_policy() {
+    let roster = culprit_portable_roster::builtin_roster();
+    let mssql_grammar = crate::test_support::engine(&roster, &crate::engine_ids::MSSQL).grammar();
+    let postgres_grammar = crate::test_support::engine(&roster, &crate::engine_ids::POSTGRES).grammar();
+    use crate::sql::lexer::{literal_fragments_for_grammar, literal_free_readings_for_grammar};
+    assert_eq!(
+        literal_fragments_for_grammar("USE HINT(/*'not a literal'*/'QUERY_PLAN_PROFILE')", mssql_grammar),
+        Some(vec!["'QUERY_PLAN_PROFILE'"])
+    );
+    assert!(literal_fragments_for_grammar("USE HINT(\"QUERY_PLAN_PROFILE\")", mssql_grammar).is_none());
+    assert!(literal_free_readings_for_grammar("MAXDOP '1'", mssql_grammar).is_none());
+    assert!(literal_free_readings_for_grammar("MAXDOP 1 /*'comment only'*/", mssql_grammar).is_some());
+    assert_eq!(
+        literal_fragments_for_grammar("SELECT E'escaped\\value'", postgres_grammar),
+        Some(vec!["E'escaped\\value'"])
+    );
+    assert_eq!(literal_fragments_for_grammar("SELECT $$quoted$$", postgres_grammar), Some(vec!["$$quoted$$"]));
+    for fixture_owner in roster.engines() {
+        assert!(literal_free_readings_for_grammar("SELECT 'value'", fixture_owner.grammar()).is_none());
+        assert!(literal_free_readings_for_grammar("SELECT 1 /* 'comment' */", fixture_owner.grammar()).is_some());
+    }
+}
