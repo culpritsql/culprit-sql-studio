@@ -17,7 +17,7 @@ CapturedManagedInstanceResourceRead.ts CapturedOperationalRead.ts CapturedPoolSe
 CapturedPosition.ts CapturedQueryHistoryRead.ts CapturedQueryHistoryRow.ts CapturedReadRef.ts
 CapturedRecordReference.ts CapturedSnapshotOrigin.ts CapturedSnapshotPosition.ts CapturedSourceAcquisition.ts
 CapturedStreamRows.ts CatalogObjectRef.ts Category.ts CategoryCount.ts
-ChangeEvent.ts ChangeRequest.ts ChangeStatus.ts Changes.ts
+ChangeEvent.ts Changes.ts
 CleanupHolder.ts CleanupKind.ts
 CleanupSnapshot.ts
 CollectedAnalysisLimit.ts CollectedAnalysisLimitation.ts CollectedBackupHistoryAnalysis.ts
@@ -86,8 +86,7 @@ Digest.ts DigestChanges.ts DigestCounts.ts DigestDay.ts DigestDeadlockPattern.ts
 DigestDetail.ts DigestFinding.ts DigestIndexAdvice.ts DigestIndexCreate.ts DigestIndexDrop.ts DigestMetric.ts
 DigestQuery.ts DigestTopQuery.ts DistributionPopulation.ts
 Drift.ts DriftItem.ts DriftKind.ts DriftPresence.ts DriftSide.ts ElapsedTimeExplanation.ts EngineFact.ts
-Error.ts ErrorCode.ts ErrorDetail.ts EscalationBaseline.ts EventAction.ts EventHistoryDescription.ts
-EventKind.ts EventLink.ts EventSource.ts
+Error.ts ErrorCode.ts ErrorDetail.ts EscalationBaseline.ts EventHistoryDescription.ts
 ExportedRecord.ts FileFeedPosition.ts FileFeedRange.ts
 Finding.ts FindingBloat.ts FindingCause.ts FindingFacts.ts FindingLargeRows.ts
 FindingLockWait.ts FindingLogWrite.ts FindingPlanChange.ts FindingPlanRecommendation.ts FindingRole.ts
@@ -101,7 +100,7 @@ ImportedNativeEvents.ts IncidentAnalysisContext.ts IncidentDatabaseSelector.ts I
 IncidentEvidenceRelationship.ts IncidentHistoryEntry.ts IncidentHistoryEvidence.ts IncidentHistoryProvenance.ts
 IncidentHistoryReport.ts IncidentReadGap.ts IncidentReadReport.ts IndexAdvice.ts IndexCandidate.ts
 IndexCleanup.ts IndexConfigurationEntry.ts IndexConfigurationField.ts IndexConfigurationReport.ts
-IndexEscalationCounts.ts IndexFilterFacts.ts IndexLockCounts.ts IndexNote.ts IndexStat.ts
+IndexFilterFacts.ts IndexNote.ts IndexStat.ts
 IndexUsageScope.ts IndexedViewIndexEntry.ts IndexedViewsReport.ts
 InstanceResourceField.ts InstanceResourceGroup.ts
 InstanceResourceReport.ts ItemKind.ts JobAcquisitionReference.ts JobEntry.ts
@@ -160,7 +159,7 @@ PagedCaptureHeader.ts PagedSnapshotDescription.ts
 ParallelWorkerCounts.ts PartitionConfigurationEntry.ts
 PerformanceCounterAvailability.ts PerformanceCounterEntry.ts
 PerformanceCounterPopulation.ts PerformanceCounterReport.ts PlanBaseline.ts
-PlanDefinition.ts PlanHistory.ts PlanIndexUse.ts PlanSwitch.ts PlanVariant.ts
+PlanDefinition.ts PlanHistory.ts PlanIndexUse.ts PlanVariant.ts
 PoolSettingField.ts PoolSettingsReport.ts PopulationSnapshots.ts PostgresAnswer.ts
 PostgresCleanupPin.ts
 PostgresCopyWorkObservation.ts PostgresErrorInterval.ts
@@ -173,7 +172,7 @@ ProcessCpuIntervalReport.ts ProcessCpuPopulationReport.ts ProcessCpuReport.ts
 ProviderAcquisitionReport.ts ProviderAcquisitionSummary.ts ProviderFactoryOutcome.ts ProviderFactorySpan.ts
 ProviderIncident.ts ProviderIncidentSource.ts ProviderReadCoverage.ts ProviderReadDisposition.ts
 ProviderReadFailure.ts ProviderReadGap.ts ProviderReadKind.ts ProviderReaderDisposition.ts
-ProviderReaderExplanation.ts ProviderReaderSummary.ts ProviderSetupAccounting.ts QueryChange.ts
+ProviderReaderExplanation.ts ProviderReaderSummary.ts ProviderSetupAccounting.ts
 QueryCompilationAnswer.ts QueryCompilationGap.ts QueryCompilationSelection.ts QueryCosts.ts QueryDefinition.ts
 QueryHint.ts QueryHistoryDescription.ts QueryHistoryFragment.ts QueryHistoryPopulationBinding.ts
 QueryHistoryPopulationBindingEntry.ts QueryProgress.ts QueryRef.ts QueryRuntimeFragmentEntry.ts

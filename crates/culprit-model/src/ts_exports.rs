@@ -323,6 +323,16 @@ pub fn write_typescript(directory: &Path) -> Result<(), ExportError> {
     crate::analysis_provenance::AnalysisOrigin::export(&config)?;
     crate::analysis_provenance::CollectionProvenance::export(&config)?;
     crate::analysis_provenance::AnalysisProvenance::export(&config)?;
+    crate::events::EventKind::export(&config)?;
+    crate::events::EventSource::export(&config)?;
+    crate::events::EventAction::export(&config)?;
+    crate::events::EventLink::export(&config)?;
+    crate::changes::ChangeRequest::export(&config)?;
+    crate::changes::ChangeStatus::export(&config)?;
+    crate::changes::PlanSwitch::export(&config)?;
+    crate::changes::QueryChange::export(&config)?;
+    crate::signals::IndexLockCounts::export(&config)?;
+    crate::signals::IndexEscalationCounts::export(&config)?;
     Ok(())
 }
 

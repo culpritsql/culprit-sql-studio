@@ -14,86 +14,9 @@ use ts_rs::TS;
 use crate::changes::{ChangeStatus, Changes, QueryChange, epoch, short_time};
 use crate::{LocalizedText, catalog_key, format, t};
 
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-#[serde(rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub enum EventKind {
-    /// Someone put it on the timeline (`culprit mark`, the app, a coding agent): a deploy, a migration, a config push.
-    Mark,
-    /// An index was created, dropped, disabled or redefined.
-    Index,
-    /// A table was created or dropped, or its columns changed.
-    Table,
-    /// A procedure, view, function or trigger was created or altered.
-    Code,
-    /// A server or database setting changed, or the configuration was reloaded.
-    Setting,
-    /// The server was upgraded or patched.
-    Version,
-    /// The server restarted: caches start cold and every plan compiles again.
-    Restart,
-    /// The workload statistics were reset (pg_stat_statements_reset, a performance_schema truncate).
-    StatsReset,
-    /// Optimizer statistics on a table were updated (ANALYZE, UPDATE STATISTICS, auto-stats), which can change plans.
-    Statistics,
-    /// The cloud held the server back: CPU or IO credits ran out, or a tier limit was hit.
-    Throttle,
-    /// One retained native job execution record with a qualified UTC clock, never query causality.
-    JobExecution,
-    /// Two owner-qualified native observations of replica lag or backlog.
-    Replication,
-    /// A timestamp reported by an explicitly selected event XML artifact, without native feed/owner authentication.
-    NativeEvent,
-}
-
-impl EventKind {
-    pub fn slug(self) -> &'static str {
-        match self {
-            EventKind::Mark => "mark",
-            EventKind::Index => "index",
-            EventKind::Table => "table",
-            EventKind::Code => "code",
-            EventKind::Setting => "setting",
-            EventKind::Version => "version",
-            EventKind::Restart => "restart",
-            EventKind::StatsReset => "stats-reset",
-            EventKind::Statistics => "statistics",
-            EventKind::Throttle => "throttle",
-            EventKind::JobExecution => "job-execution",
-            EventKind::Replication => "replication",
-            EventKind::NativeEvent => "native-event",
-        }
-    }
-}
-
-/// Where the event's time comes from, which says how exact it is.
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, Hash)]
-#[serde(rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub enum EventSource {
-    /// Someone marked it.
-    Mark,
-    /// The database recorded when it happened (object alter dates, statistics dates, its start time).
-    Database,
-    /// Culprit noticed it between two of its scans: it happened after `after` and before `at`.
-    Scans,
-    /// The cloud provider's metrics (CloudWatch, Azure Monitor).
-    Cloud,
-    /// The supplied artifact reports this time; its native origin and retention continuity are unverified.
-    ImportedArtifact,
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, Hash)]
-#[serde(rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub enum EventAction {
-    Created,
-    Dropped,
-    Changed,
-}
+// bridge(core-cut): removed by the Core re-export sweep
+pub use culprit_model::events::{EventAction, EventKind, EventLink, EventSource};
+use culprit_model::events::{clip, clock, leaf, same_table};
 
 /// One thing that changed, and when.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
@@ -288,27 +211,6 @@ impl ChangeEvent {
     }
 }
 
-/// "14:05 UTC".
-fn clock(iso: &str) -> String {
-    chrono::DateTime::parse_from_rfc3339(iso)
-        .map(|t| t!("core.events.clock", time = t.with_timezone(&chrono::Utc).format("%H:%M").to_string()))
-        .unwrap_or_else(|_| iso.to_string())
-}
-
-/// An event that may explain a query's change, and why.
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub struct EventLink {
-    /// The event's id in `Changes::events`.
-    pub event: String,
-    /// How it relates to this query, without a time: "this query reads public.orders", "it's this query's procedure".
-    pub why: String,
-    /// Touches this query directly (its table, its procedure) or lines up with what happened to it; otherwise it only
-    /// happened around the same time.
-    pub strong: bool,
-}
-
 /// Events in `[start, end]` (epoch seconds), oldest first, without duplicates.
 pub fn in_range(events: Vec<ChangeEvent>, start: f64, end: f64) -> Vec<ChangeEvent> {
     let mut out =
@@ -412,16 +314,6 @@ fn correlate_for_grammar(changes: &mut Changes, events: Vec<ChangeEvent>, gramma
         changes.summary = [changes.summary.clone(), t!("core.events.around_then.summary", events = words)].join(" ");
     }
     changes.events = events;
-}
-
-/// Table names compare by their last part, case-insensitively: `orders`, `public.orders` and `shop.orders` all match.
-fn same_table(a: &str, b: &str) -> bool {
-    let leaf = |t: &str| t.rsplit('.').next().unwrap_or(t).trim_matches(['"', '`', '[', ']']).to_ascii_lowercase();
-    leaf(a) == leaf(b)
-}
-
-fn leaf(name: &str) -> &str {
-    name.rsplit('.').next().unwrap_or(name)
 }
 
 /// How likely `e` explains `q`'s change (0–1, before timing), and why. `None` when it doesn't concern the query.
@@ -543,13 +435,6 @@ fn around_then(events: &[ChangeEvent]) -> Option<String> {
     .flatten()
     .collect();
     (!parts.is_empty()).then(|| format::list(&parts))
-}
-
-fn clip(text: &str, max: usize) -> String {
-    if text.chars().count() <= max {
-        return text.to_string();
-    }
-    format!("{}…", text.chars().take(max - 1).collect::<String>())
 }
 
 #[cfg(test)]

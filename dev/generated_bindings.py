@@ -84,6 +84,7 @@ MODEL = PLAN_MODEL | frozenset(name + ".ts" for name in """
     ColumnSort SortDirection TablePreview TablePreviewOptions
     CheckAssessment CheckStatus PostureSnapshot
     AnalysisStage AnalysisExtension PipelineProvenance AnalysisOrigin CollectionProvenance AnalysisProvenance
+    EventKind EventSource EventAction EventLink ChangeRequest ChangeStatus PlanSwitch QueryChange IndexLockCounts IndexEscalationCounts
 """.split())
 
 PROTOCOL = frozenset(name + ".ts" for name in """

@@ -69,7 +69,15 @@ pub mod sections;
 pub mod server;
 #[cfg(not(culprit_browser_catalog))]
 pub use sections::*;
+#[cfg(not(culprit_browser_catalog))]
+pub mod changes;
+#[cfg(all(test, not(culprit_browser_catalog)))]
+mod coverage_tests;
+#[cfg(not(culprit_browser_catalog))]
+pub mod events;
 pub mod session;
+#[cfg(not(culprit_browser_catalog))]
+pub mod signals;
 #[cfg(not(culprit_browser_catalog))]
 pub mod snapshot;
 #[cfg(not(culprit_browser_catalog))]
@@ -82,6 +90,8 @@ pub mod storage_summary;
 pub mod time;
 #[cfg(not(culprit_browser_catalog))]
 pub mod ts_exports;
+#[cfg(not(culprit_browser_catalog))]
+pub mod wait_categories;
 pub mod wait_resources;
 #[cfg(not(culprit_browser_catalog))]
 pub mod waits;
