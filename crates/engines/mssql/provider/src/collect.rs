@@ -720,15 +720,15 @@ async fn acquire(
     culprit_core::facts::mssql::set_task_space(&mut snapshot, task_space);
     task_space_coverage.append_to(&mut snapshot);
     if options.collect_native_failures {
-        crate::jobs::collect(provider.pool.clone(), &provider.endpoint_host, provider.endpoint_port, &mut snapshot)
-            .await;
-        crate::native_failures::collect(
-            provider.pool.clone(),
-            &provider.endpoint_host,
-            provider.endpoint_port,
-            &mut snapshot,
-        )
-        .await;
+        let (jobs, coverage) =
+            crate::jobs::collect(provider.pool.clone(), &provider.endpoint_host, provider.endpoint_port).await;
+        culprit_core::facts::mssql::set_agent_jobs(&mut snapshot, jobs.map(|jobs| (Box::new(jobs), true)));
+        coverage.append_to(&mut snapshot);
+        let (events, coverage) =
+            crate::native_failures::collect(provider.pool.clone(), &provider.endpoint_host, provider.endpoint_port)
+                .await;
+        culprit_core::facts::mssql::set_extended_events(&mut snapshot, events);
+        coverage.append_to(&mut snapshot);
     }
     provider.pool.ensure_available()?;
     let identity =
