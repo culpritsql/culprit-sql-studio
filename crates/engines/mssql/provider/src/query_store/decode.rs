@@ -1,82 +1,25 @@
-use crate::value::Rec;
-use culprit_core::telemetry::TelemetryRecord;
-use culprit_model::{
-    NativeIdentity, Result,
-    runtime_measurement::{
-        MeasurementValue, NativeMeasurementKey, RuntimeMetric, RuntimeMetricUnit, StatementReferences, WaitMeasurement,
-    },
-};
-use culprit_mssql_knowledge::query_store::RuntimeMeasurement;
-use culprit_protocol::TelemetryStream;
-
 pub(crate) use crate::read::{integer, invalid_data as malformed, text};
-
-use crate::read::{optional_nonnegative_number as optional_number, required_nonnegative_number as number};
-
 pub(crate) use culprit_mssql_knowledge::query_store::identity::{
     plan_identity, plan_identity_for_query, prefixed_query_identity, query_identity,
 };
+pub(crate) const SQL_SERVER_PAGE_BYTES: u32 =
+    culprit_mssql_knowledge::query_store::page_server_reads::PageServerReadStatistics::BYTES_PER_PAGE;
 
-pub(crate) const SQL_SERVER_PAGE_BYTES: u32 = 8192;
+#[cfg(test)]
+use crate::{read::required_nonnegative_number as number, value::Rec};
+#[cfg(test)]
+use culprit_core::telemetry::TelemetryRecord;
+#[cfg(test)]
+use culprit_model::{
+    Result,
+    runtime_measurement::{MeasurementValue, StatementReferences, WaitMeasurement},
+};
+#[cfg(test)]
+use culprit_protocol::TelemetryStream;
 
+#[cfg(test)]
 pub(crate) fn record(row: &Rec, stream: TelemetryStream, references: StatementReferences) -> Result<TelemetryRecord> {
-    let outcome: u8 = integer(row, "execution_type")?.try_into().map_err(|_| malformed())?;
-    let mut native = NativeIdentity::new(integer(row, "row_id")?.to_string())
-        .qualified("plan_id", integer(row, "plan_id")?.to_string())
-        .qualified("execution_type", outcome.to_string());
-    if let Some(group) = crate::read::optional_integer(row, "replica_group_id")? {
-        native = native.qualified("replica_group_id", group.to_string());
-    }
-    let key = NativeMeasurementKey { cohort: Some(cohort(&native)), native, references };
-    Ok(match stream {
-        TelemetryStream::QueryRuntime => TelemetryRecord::QueryRuntime(RuntimeMeasurement {
-            key,
-            executions: integer(row, "count_executions")?.to_string(),
-            metrics: runtime_metrics(row)?,
-            page_server_reads: Some(Box::new(super::page_server::decode(row)?)),
-            first_execution_at: Some(text(row, "first_execution_at")?),
-            last_execution_at: Some(text(row, "last_execution_at")?),
-        }),
-        TelemetryStream::QueryWaits => TelemetryRecord::QueryWaits(WaitMeasurement {
-            key,
-            category: u8::try_from(integer(row, "wait_category")?).map_err(|_| malformed())?.to_string(),
-            unit: RuntimeMetricUnit::Milliseconds,
-            total: MeasurementValue::Integer(integer(row, "total_query_wait_time_ms")?.to_string()),
-            average: Some(number(row, "avg_query_wait_time_ms")?),
-            minimum: Some(MeasurementValue::Integer(integer(row, "min_query_wait_time_ms")?.to_string())),
-            maximum: Some(MeasurementValue::Integer(integer(row, "max_query_wait_time_ms")?.to_string())),
-            last: crate::read::optional_integer(row, "last_query_wait_time_ms")?
-                .map(|value| MeasurementValue::Integer(value.to_string())),
-            standard_deviation: optional_number(row, "stdev_query_wait_time_ms")?,
-            category_description: wait_description(row, "wait_category_desc")?,
-            outcome_description: wait_description(row, "execution_type_desc")?,
-        }),
-        _ => return Err(malformed()),
-    })
-}
-
-fn wait_description(row: &Rec, name: &str) -> Result<Option<String>> {
-    let value = crate::read::optional_text(row, name)?;
-    if value
-        .as_ref()
-        .is_some_and(|value| value.encode_utf16().count() > culprit_core::telemetry::MAX_NATIVE_WAIT_DESCRIPTION_UNITS)
-    {
-        return Err(malformed());
-    }
-    Ok(value)
-}
-
-/// Within the captured interval and exact native query incarnation, only the plan dimension is combinable.
-/// Outcome, replica and any additional native dimensions remain independent execution populations.
-fn cohort(native: &NativeIdentity) -> NativeIdentity {
-    let mut cohort = native.clone();
-    cohort.id = "query-store-execution-population".into();
-    cohort.qualifiers.remove("plan_id");
-    cohort
-}
-
-fn runtime_metrics(row: &Rec) -> Result<Vec<RuntimeMetric>> {
-    super::runtime_fields::decode(row)
+    culprit_mssql_knowledge::query_store::fragment::decode(row, stream, references).map(Into::into)
 }
 
 #[cfg(test)]
@@ -90,28 +33,6 @@ mod tests {
         assert!(integer(&Rec::default(), "counter").is_err());
         assert!(integer(&Rec::of(&[("counter", Val::Float(1.0))]), "counter").is_err());
         assert!(number(&Rec::of(&[("counter", Val::Float(f64::NAN))]), "counter").is_err());
-    }
-
-    #[test]
-    fn cohorts_preserve_every_native_dimension_except_the_explicit_plan() {
-        let native = NativeIdentity::new("runtime-fragment-17")
-            .qualified("plan_id", "42")
-            .qualified("replica_group_id", "7")
-            .qualified("execution_type", "0")
-            .qualified("future-native-dimension", "preserved");
-        let mut expected = native.qualifiers.clone();
-        expected.remove("plan_id");
-        assert_eq!(cohort(&native).qualifiers, expected);
-        let mut another_plan = native.clone();
-        another_plan.id = "another-fragment".into();
-        another_plan.qualifiers.insert("plan_id".into(), "43".into());
-        assert_eq!(cohort(&native), cohort(&another_plan));
-        for dimension in ["replica_group_id", "execution_type", "future-native-dimension"] {
-            let mut changed = native.clone();
-            changed.qualifiers.insert(dimension.into(), "changed".into());
-            assert_ne!(cohort(&native), cohort(&changed));
-        }
-        assert_eq!(native.qualifiers["plan_id"], "42");
     }
 
     #[test]

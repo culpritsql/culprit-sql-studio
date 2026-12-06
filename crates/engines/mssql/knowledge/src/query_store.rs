@@ -2,12 +2,15 @@
 
 pub mod compilation;
 pub mod failure;
+pub mod fragment;
 pub mod identity;
 pub mod intervals;
+pub mod layout;
 mod mode;
 pub mod options;
 pub mod page_server_reads;
 pub mod periods;
+pub mod runtime_fields;
 pub mod sql;
 pub mod timeline;
 pub mod variants;

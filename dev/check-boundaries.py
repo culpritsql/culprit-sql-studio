@@ -128,6 +128,12 @@ ISOLATED_PROVIDERS = {
     }
     for engine in ("clickhouse", "sqlite")
 }
+PGWIRE_HOST = "culprit-pgwire-host"
+PGWIRE_HOST_TEST_OWNERS = {"culprit-postgres-portable", "culprit-yugabyte-portable", "culprit-postgres-family-portable"}
+ISOLATED_SOURCE_DEPENDENCIES = {
+    **ISOLATED_PROVIDERS,
+    PGWIRE_HOST: {"culprit-pgwire", "culprit-read", "culprit-model", "culprit-protocol"},
+}
 FINAL_SELECTIONS = ((None, None), ("", None), (ALL_FEATURES, None), (ALL_FEATURES, "all"))
 WAREHOUSE_TARGETS = ("aarch64-apple-darwin", "x86_64-pc-windows-msvc", "x86_64-unknown-linux-gnu")
 WAREHOUSE_GUARD = ROOT / "dev/warehouse-read-boundary.py"
@@ -343,10 +349,10 @@ def verify_sqlite_knowledge_manifests(workspace, knowledge_rules):
             raise RuntimeError(f"{package} {features}: forbidden manifest dependencies {', '.join(sorted(forbidden))}")
 
 
-def verify_isolated_provider_manifests(workspace):
-    for package, dependencies in ISOLATED_PROVIDERS.items():
+def verify_isolated_source_manifests(workspace):
+    for package, dependencies in ISOLATED_SOURCE_DEPENDENCIES.items():
         if package not in workspace.packages:
-            raise RuntimeError(f"missing isolated provider package: {package}")
+            raise RuntimeError(f"missing isolated source package: {package}")
         allowed = dependencies | {package} | FOUNDATION_LAYERS[MODEL_PACKAGE]
         for features in ((), ("default",), workspace.all_features(package)):
             closure = workspace.closure(features, package=package)
@@ -360,12 +366,17 @@ def verify_final_graphs(root=ROOT):
     workspace_guard = runpy.run_path(str(root / "dev/warehouse-read-boundary.py"))
     workspace = workspace_guard["Workspace"](root)
     verify_final_manifest_graphs(workspace, FINAL_ROOTS | STORES | RECOVERY, knowledge_rules)
-    verify_isolated_provider_manifests(workspace)
+    verify_isolated_source_manifests(workspace)
     verify_sqlite_knowledge_manifests(workspace, knowledge_rules)
     verify_warehouse_reader_manifests(workspace_guard, workspace)
     for package, allowed in ISOLATED_PROVIDERS.items():
         for features, target in FINAL_SELECTIONS:
             verify(package, features, set(), target=target, allowed_workspace=allowed, edges="normal,build,dev")
+    for features, target in FINAL_SELECTIONS:
+        transport = ISOLATED_SOURCE_DEPENDENCIES[PGWIRE_HOST]
+        verify(PGWIRE_HOST, features, set(), target=target, allowed_workspace=transport)
+        verify(PGWIRE_HOST, features, set(), target=target, allowed_workspace=transport | PGWIRE_HOST_TEST_OWNERS,
+               edges="normal,build,dev")
     for package in sorted(FINAL_ROOTS):
         for features, target in FINAL_SELECTIONS:
             verify(package, features, {"culprit-core"}, target=target)
@@ -4001,7 +4012,7 @@ def verify_source_only():
     knowledge_rules = list(final_knowledge_rules(ROOT))
     workspace = guard["Workspace"](ROOT)
     verify_final_manifest_graphs(workspace, FINAL_ROOTS | STORES | RECOVERY, knowledge_rules)
-    verify_isolated_provider_manifests(workspace)
+    verify_isolated_source_manifests(workspace)
     verify_sqlite_knowledge_manifests(workspace, knowledge_rules)
     verify_warehouse_reader_manifests(guard, workspace)
     verify_final_source(ROOT, RustSources(ROOT, strict=True), knowledge_rules)
