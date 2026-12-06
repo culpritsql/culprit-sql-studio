@@ -113,7 +113,7 @@ async fn capture_phase(fixture: &mut MaintenanceFixture, phase: &Phase) -> Box<C
     // The original native result survives close; no assertion or next fixture command runs before retirement.
     let shutdown = reader.close().await;
     let queries = reader.queries();
-    let metrics = reader.metrics();
+    let metrics = reader.metrics().map(culprit_core::telemetry::ReadWorkMetrics::from);
     let observed = result.expect("owned direct transaction metadata read must complete");
     assert_eq!(shutdown, SourceShutdown::Quiescent);
     let metrics = metrics.expect("actual native reader work is required");

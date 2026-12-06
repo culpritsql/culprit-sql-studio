@@ -307,7 +307,8 @@ impl Fixture {
             observer.calls.len(),
             observer.inner.queries(),
             observer.calls.iter().map(|read| read.client_ms).sum::<f64>(),
-            serde_json::to_string(&observer.inner.metrics()).unwrap()
+            serde_json::to_string(&observer.inner.metrics().map(culprit_core::telemetry::ReadWorkMetrics::from))
+                .unwrap()
         );
     }
 

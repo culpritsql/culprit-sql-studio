@@ -96,14 +96,14 @@ pub struct PostgresProvider {
 
 impl PostgresProvider {
     pub fn new(spec: &ConnectionSpec) -> Result<Self> {
-        Self::build(spec, None)
+        Self::new_in(spec, None, None)
     }
 
-    pub fn new_with_read_context(spec: &ConnectionSpec, context: culprit_core::ProviderReadContext) -> Result<Self> {
-        Self::build(spec, context.admitted_engine())?.with_read_context(context)
-    }
-
-    fn build(spec: &ConnectionSpec, owner: Option<culprit_core::ResolvedEngine>) -> Result<Self> {
+    pub fn new_in(
+        spec: &ConnectionSpec,
+        owner: Option<culprit_model::ResolvedEngine>,
+        observer: Option<std::sync::Arc<dyn culprit_pgwire_host::connect::WireObserver>>,
+    ) -> Result<Self> {
         if let Some(engine) = &spec.engine
             && engine != &engine_ids::POSTGRES
         {
@@ -115,23 +115,14 @@ impl PostgresProvider {
             }
             Some(_) => return Err(Error::invalid(t!("collection.invalid_source"))),
             None => Connector::new_with_owner(spec, native_owner(), &wire::POLICY)?,
-        };
+        }
+        .with_observer(observer);
         Ok(PostgresProvider {
             freshness: jobs::FreshnessObjectives::from_connection(spec)?,
             executor: SqlExecutor::with_connector(spec, connector.clone()),
             connector,
             environment: spec.environment,
         })
-    }
-
-    pub fn with_read_context(mut self, context: culprit_core::ProviderReadContext) -> Result<Self> {
-        if context.admitted_engine().is_some_and(|owner| owner.id() != self.connector.owner().id()) {
-            return Err(Error::invalid(t!("collection.invalid_source")));
-        }
-        context.complete_reader_coverage();
-        self.connector = self.connector.with_read_context(context);
-        self.executor = SqlExecutor::from_connector(self.connector.clone(), self.environment);
-        Ok(self)
     }
 
     async fn recorded_text(&self, statement: culprit_core::RecordedStatement<'_>) -> Result<String> {

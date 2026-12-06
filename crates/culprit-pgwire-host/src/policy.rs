@@ -24,7 +24,8 @@ pub struct WirePolicy {
 
 #[cfg(test)]
 pub(crate) fn fixture(id: EngineId) -> &'static WirePolicy {
-    use culprit_core::{ErrorCode, engine_ids, t};
+    use crate::fixture as engine_ids;
+    use culprit_model::{ErrorCode, t};
     fn host_refused() -> Error {
         Error::new(ErrorCode::PermissionDenied, t!("provider.postgres.connect.entra_host"))
     }

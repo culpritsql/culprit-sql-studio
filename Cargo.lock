@@ -1559,12 +1559,12 @@ name = "culprit-pgwire-host"
 version = "0.6.5"
 dependencies = [
  "async-trait",
- "culprit-core",
  "culprit-model",
  "culprit-pgwire",
- "culprit-portable-roster",
+ "culprit-postgres-portable",
  "culprit-protocol",
  "culprit-read",
+ "culprit-yugabyte-portable",
  "futures-util",
  "rustls",
  "rustls-pki-types",

@@ -64,3 +64,17 @@ impl NoticeRead for ReadSession {
         ReadSession::notices(self)
     }
 }
+
+#[cfg(test)]
+mod fixture {
+    pub use culprit_postgres_portable::ID as POSTGRES;
+    pub use culprit_yugabyte_portable::ID as YUGABYTE;
+
+    pub fn roster() -> culprit_model::Roster {
+        culprit_model::Roster::new(
+            [&culprit_postgres_portable::PROFILE, &culprit_yugabyte_portable::PROFILE],
+            &[&POSTGRES, &YUGABYTE],
+        )
+        .expect("two distinct wire profiles")
+    }
+}

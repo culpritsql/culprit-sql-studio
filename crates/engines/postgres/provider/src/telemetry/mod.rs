@@ -330,7 +330,7 @@ fn snapshot_source_with_profile(
 ) -> Result<Box<dyn TelemetrySource>> {
     let io = ReadSession::new(connector.clone(), request.budget.clone());
     let io = match &profile {
-        Some(profile) => io.with_profile(profile.clone()),
+        Some(profile) => io.with_profile(profile.native_guard()),
         None => io,
     };
     let reader = PostgresSnapshotReader {
@@ -665,7 +665,7 @@ impl<R: SnapshotIo> SnapshotReader for PostgresSnapshotReader<R> {
         self.io.queries()
     }
     fn read_metrics(&self) -> Option<ReadWorkMetrics> {
-        self.io.metrics()
+        self.io.metrics().map(Into::into)
     }
     async fn close(&mut self) -> SourceShutdown {
         self.io.close().await

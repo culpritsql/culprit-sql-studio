@@ -52,7 +52,7 @@ impl NativeRead for Read {
     fn queries(&self) -> u32 {
         self.original.queries() + u32::from(self.setup_charged)
     }
-    fn metrics(&self) -> Option<ReadWorkMetrics> {
+    fn metrics(&self) -> Option<culprit_read::ClientReadMetrics> {
         None
     }
     async fn close(&mut self) -> SourceShutdown {

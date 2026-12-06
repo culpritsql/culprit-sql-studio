@@ -155,7 +155,7 @@ impl ReadableSecondaryFixture {
         let timeout = Box::pin(crate::read::native_acceptance::timeout_confirmed(&connector)).await;
         case::require_active(&self.cancellation).unwrap();
         let cancellation = Box::pin(crate::read::native_acceptance::dropped_caller_confirmed(&connector)).await;
-        (timeout, cancellation)
+        (timeout.into(), cancellation.into())
     }
     pub async fn prepare(&mut self) {
         let roster = crate::native_roster();
@@ -343,7 +343,7 @@ impl ReadableSecondaryFixture {
         }
         .await;
         assert_eq!(io.close().await, SourceShutdown::Quiescent);
-        let metrics = io.metrics().unwrap();
+        let metrics = culprit_core::telemetry::ReadWorkMetrics::from(io.metrics().unwrap());
         let queries = io.queries();
         assert_eq!(queries, 6);
         assert!(!metrics.has_unconfirmed_work());

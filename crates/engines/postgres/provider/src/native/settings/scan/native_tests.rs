@@ -25,7 +25,7 @@ async fn ordinary_settings_keep_their_actual_read_role_and_pay_seven_dispatches_
     assert!(collected.failure.is_none());
     assert!(collected.read.is_valid());
     assert_eq!(reader.queries(), 7, "SET1 +before metadata/member2 +original Settings1 +after2 +independent age1");
-    let metrics = reader.metrics().unwrap();
+    let metrics = culprit_core::telemetry::ReadWorkMetrics::from(reader.metrics().unwrap());
     assert!(metrics.is_valid() && !metrics.has_unconfirmed_work());
     assert_eq!((metrics.active_tasks, metrics.untracked_tasks), (0, 0));
     assert_eq!(metrics.templates.iter().map(|row| row.completed_tasks).sum::<u32>(), 7);

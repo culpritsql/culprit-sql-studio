@@ -99,7 +99,7 @@ pub(crate) static POLICY: WirePolicy = WirePolicy {
 };
 
 pub(crate) fn connector(connection: ResolvedConnection<'_>) -> Result<culprit_pgwire_host::Connector> {
-    culprit_pgwire_host::Connector::new_in(connection, &POLICY)
+    culprit_pgwire_host::Connector::new_in(connection.wire(), connection.engine(), &POLICY)
 }
 
 pub(crate) const MIN_GENERIC_VERSION: u32 = 120_000;

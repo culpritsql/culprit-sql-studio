@@ -334,7 +334,7 @@ pub async fn run_in_transaction(client: &WireClient, statement: &str, limit: usi
 #[cfg(test)]
 mod tests {
     use super::*;
-    use culprit_core::engine_ids;
+    use crate::fixture as engine_ids;
     use serde_json::Value;
 
     #[test]
@@ -348,10 +348,7 @@ mod tests {
 
     #[test]
     fn statements_are_trimmed() {
-        let owner = culprit_portable_roster::builtin_subset(&[engine_ids::POSTGRES])
-            .unwrap()
-            .require(&engine_ids::POSTGRES)
-            .unwrap();
+        let owner = crate::fixture::roster().require(&engine_ids::POSTGRES).unwrap();
         let grammar = owner.grammar();
         assert_eq!(culprit_model::sql::single_statement_for_grammar("  select 1 ;  ", grammar).unwrap(), "select 1");
         assert!(culprit_model::sql::single_statement_for_grammar(" ; ", grammar).is_err());

@@ -53,7 +53,7 @@ async fn owned_normal_native_parameters_sqlstate_and_trust_cleanup_keep_one_orig
             Ok::<_,culprit_core::Error>((settings,parameters,prerequisite,synchronized,transaction,released,local_memory))
         }.await;
         let shutdown = reader.close().await;
-        (result,shutdown,reader.queries(),reader.metrics().unwrap())
+        (result,shutdown,reader.queries(),culprit_core::telemetry::ReadWorkMetrics::from(reader.metrics().unwrap()))
     }).await;
     let (result, shutdown, queries, metrics) = completed.value;
     assert!(!completed.deadline_reached);
@@ -115,7 +115,7 @@ async fn owned_normal_dropped_query_retains_its_owner_without_a_replacement_logi
         }
         .await;
         let shutdown = reader.close().await;
-        (result, shutdown, reader.queries(), reader.metrics().unwrap())
+        (result, shutdown, reader.queries(), culprit_core::telemetry::ReadWorkMetrics::from(reader.metrics().unwrap()))
     })
     .await;
     let (result, shutdown, queries, metrics) = completed.value;
@@ -158,7 +158,7 @@ async fn owned_parameterized_native_rows_obey_each_original_row_and_value_byte_b
         )
         .await;
         let shutdown = reader.close().await;
-        let metrics = reader.metrics().unwrap();
+        let metrics = culprit_core::telemetry::ReadWorkMetrics::from(reader.metrics().unwrap());
         assert_eq!(shutdown, SourceShutdown::Quiescent);
         owned_fixture::assert_settled(&metrics, reader.queries());
         assert_eq!(reader.queries(), 2);

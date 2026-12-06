@@ -85,12 +85,12 @@ pub fn quote_ident_for(profile: &Profile, name: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::quote_ident_for;
-    use culprit_core::engine_ids;
+    use crate::fixture as engine_ids;
 
     #[test]
     fn identifiers_quote_only_when_needed() {
-        let roster = culprit_portable_roster::builtin_subset(&[engine_ids::YUGABYTE]).unwrap();
-        let postgres = culprit_portable_roster::builtin_roster().require(&engine_ids::POSTGRES).unwrap().spec();
+        let roster = crate::fixture::roster();
+        let postgres = crate::fixture::roster().require(&engine_ids::POSTGRES).unwrap().spec();
         let ysql = roster.require(&engine_ids::YUGABYTE).unwrap().spec();
         assert_eq!(quote_ident_for(postgres, ""), "\"\"");
         assert_eq!(quote_ident_for(ysql, ""), "\"\"");

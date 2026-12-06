@@ -235,7 +235,7 @@ impl Fixture {
             settled &= self.wait_absent(&identities).await.is_ok();
         }
         settled &= self.observer.close().await == SourceShutdown::Quiescent;
-        if let Some(metrics) = self.observer.metrics() {
+        if let Some(metrics) = self.observer.metrics().map(culprit_core::telemetry::ReadWorkMetrics::from) {
             settled &= owned_fixture::metrics_are_settled(&metrics, self.observer.queries());
         } else {
             settled = false;

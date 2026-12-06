@@ -70,7 +70,7 @@ impl Fixture {
         );
         let value = completed.value.unwrap_or_else(|panic| std::panic::resume_unwind(panic));
         assert_eq!(shutdown, SourceShutdown::Quiescent);
-        assert_settled(&reader.metrics().unwrap(), reader.queries());
+        assert_settled(&culprit_core::telemetry::ReadWorkMetrics::from(reader.metrics().unwrap()), reader.queries());
         assert!(!completed.deadline_reached, "owned jobs case exceeded its existing absolute deadline");
         value
     }

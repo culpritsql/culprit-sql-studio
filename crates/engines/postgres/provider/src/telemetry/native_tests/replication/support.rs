@@ -275,7 +275,7 @@ impl Fixture {
         let shutdown = reader.close().await;
         assert_eq!(shutdown, SourceShutdown::Quiescent);
         assert_eq!(reader.queries(), 3, "one counted setup plus the original context and native relation reads");
-        let metrics = reader.metrics().unwrap();
+        let metrics = culprit_core::telemetry::ReadWorkMetrics::from(reader.metrics().unwrap());
         assert!(metrics.is_valid() && !metrics.has_unconfirmed_work());
         assert_eq!(metrics.active_tasks, 0);
         eprintln!(

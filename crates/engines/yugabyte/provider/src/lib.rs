@@ -82,31 +82,23 @@ pub struct YugabyteProvider {
 }
 
 impl YugabyteProvider {
-    pub fn with_read_context(mut self, context: culprit_core::ProviderReadContext) -> Result<Self> {
-        if context.admitted_engine().is_some_and(|owner| owner.id() != self.connector.owner().id()) {
-            return Err(Error::invalid(t!("collection.invalid_source")));
-        }
-        context.complete_reader_coverage();
-        self.connector = self.connector.with_read_context(context);
-        self.execution = SqlExecutor::from_connector(self.connector.clone(), self.environment);
-        Ok(self)
-    }
     pub fn new(spec: &ConnectionSpec) -> Result<Self> {
-        Self::build(spec, None)
+        Self::new_in(spec, None, None)
     }
 
-    pub fn new_with_read_context(spec: &ConnectionSpec, context: culprit_core::ProviderReadContext) -> Result<Self> {
-        Self::build(spec, context.admitted_engine())?.with_read_context(context)
-    }
-
-    fn build(spec: &ConnectionSpec, owner: Option<culprit_core::ResolvedEngine>) -> Result<Self> {
+    pub fn new_in(
+        spec: &ConnectionSpec,
+        owner: Option<culprit_model::ResolvedEngine>,
+        observer: Option<std::sync::Arc<dyn culprit_pgwire_host::connect::WireObserver>>,
+    ) -> Result<Self> {
         let defaults = match owner {
             Some(owner) if owner.id() == engine_ids::YUGABYTE => owner,
             Some(_) => return Err(Error::invalid(t!("collection.invalid_source"))),
             None => native_owner(),
         };
         let spec = Self::connection_spec(spec, defaults.spec())?;
-        let connector = crate::wire::connector(culprit_core::ResolvedConnection::open(&spec, defaults)?)?;
+        let connector =
+            crate::wire::connector(culprit_core::ResolvedConnection::open(&spec, defaults)?)?.with_observer(observer);
         Ok(Self {
             execution: SqlExecutor::with_connector(&spec, connector.clone()),
             connector,

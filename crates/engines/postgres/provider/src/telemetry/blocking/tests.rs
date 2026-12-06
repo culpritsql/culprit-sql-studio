@@ -515,7 +515,7 @@ impl crate::read::NativeRead for ProfiledBlockingRead {
     fn queries(&self) -> u32 {
         self.native.queries()
     }
-    fn metrics(&self) -> Option<ReadWorkMetrics> {
+    fn metrics(&self) -> Option<culprit_read::ClientReadMetrics> {
         self.native.metrics()
     }
     async fn close(&mut self) -> SourceShutdown {

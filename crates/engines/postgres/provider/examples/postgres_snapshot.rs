@@ -41,8 +41,7 @@ async fn main() {
 
     let roster = culprit_portable_roster::builtin_subset(&[engine_ids::POSTGRES]).unwrap();
     let owner = roster.require(&engine_ids::POSTGRES).unwrap();
-    let reads = culprit_core::ProviderReadContext::unobserved().with_admitted_template_grammar(owner);
-    let provider = PostgresProvider::new_with_read_context(&spec, reads).unwrap_or_else(|e| panic!("{e}"));
+    let provider = PostgresProvider::new_in(&spec, Some(owner), None).unwrap_or_else(|e| panic!("{e}"));
     let args: Vec<String> = std::env::args().skip(1).collect();
     let sql = args.get(1).cloned().unwrap_or_default();
     let connection = std::env::var("CULPRIT_CONNECTION").unwrap_or_else(|_| "postgres-demo".into());

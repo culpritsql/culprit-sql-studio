@@ -1,6 +1,6 @@
 [package]
 name = "culprit-pgwire-host"
-description = "Core integration for providers using the shared PostgreSQL wire transport"
+description = "Admitted connections, bounded reads and planner execution over the PostgreSQL wire transport"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -15,7 +15,6 @@ native-test-support = ["culprit-pgwire/native-test-support"]
 [dependencies]
 culprit-model = { path = "../culprit-model", default-features = false }
 culprit-pgwire.workspace = true
-culprit-core.workspace = true
 culprit-read.workspace = true
 culprit-protocol.workspace = true
 async-trait.workspace = true
@@ -30,4 +29,5 @@ tokio-postgres-rustls.workspace = true
 rustls-pki-types.workspace = true
 webpki-roots.workspace = true
 culprit-pgwire = { workspace = true, features = ["native-test-support"] }
-culprit-portable-roster = { path = "../culprit-portable-roster", default-features = false }
+culprit-postgres-portable = { path = "../engines/postgres/portable", default-features = false }
+culprit-yugabyte-portable = { path = "../engines/yugabyte/portable", default-features = false }

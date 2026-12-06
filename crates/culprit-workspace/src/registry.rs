@@ -6,6 +6,8 @@ mod clickhouse;
 mod mssql;
 #[cfg(feature = "mysql")]
 mod mysql;
+#[cfg(any(feature = "postgres", feature = "yugabyte"))]
+mod pgwire;
 #[cfg(feature = "sqlite")]
 mod sqlite;
 
@@ -112,7 +114,13 @@ pub(crate) fn driver_registration(
         #[cfg(feature = "yugabyte")]
         "yugabyte" => Some(ProviderRegistration::new(
             Arc::new(|spec, context| {
-                Ok(Box::new(culprit_yugabyte_provider::YugabyteProvider::new_with_read_context(spec, context)?))
+                let driver = culprit_yugabyte_provider::YugabyteProvider::new_in(
+                    spec,
+                    context.admitted_engine(),
+                    pgwire::observe(&context),
+                )?;
+                context.complete_reader_coverage();
+                Ok(Box::new(driver))
             }),
             crate::ProviderConstructionPolicy::DeferredNativeWork,
             culprit_yugabyte_provider::telemetry_recipes(),
@@ -176,7 +184,13 @@ fn mysql_registration() -> Result<ProviderRegistration> {
 fn postgres_registration() -> Result<ProviderRegistration> {
     let registration = ProviderRegistration::new(
         Arc::new(|spec, context| {
-            Ok(Box::new(culprit_postgres_provider::PostgresProvider::new_with_read_context(spec, context)?))
+            let driver = culprit_postgres_provider::PostgresProvider::new_in(
+                spec,
+                context.admitted_engine(),
+                pgwire::observe(&context),
+            )?;
+            context.complete_reader_coverage();
+            Ok(Box::new(driver))
         }),
         crate::ProviderConstructionPolicy::DeferredNativeWork,
         culprit_postgres_provider::telemetry_recipes(),
