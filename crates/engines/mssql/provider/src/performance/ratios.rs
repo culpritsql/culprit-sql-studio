@@ -1,10 +1,11 @@
 //! Exact same-read cache inputs stay separate from pressure grades and selected-database measurements.
 use super::*;
-use crate::{deployment::NativeDeployment, value::Rec};
+use crate::value::Rec;
 use culprit_core::telemetry::{
     CounterRatioGap, CounterRatioKind, CounterRatioSupport, NativeCounterRatio, NativeCounterSet, NativeIdentity,
     ObservationBounds,
 };
+use culprit_mssql_knowledge::platform::NativeDeployment;
 use std::collections::BTreeMap;
 
 #[derive(Clone, Debug)]

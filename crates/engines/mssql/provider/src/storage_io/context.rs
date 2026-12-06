@@ -1,8 +1,9 @@
 //! Resolve native accounting before counters cross the provider boundary. An Azure edition not recognized here
 //! stays unknown; neither a file name nor a missing Hyperscale property establishes conventional storage.
 use super::*;
-use crate::{deployment::NativeDeployment, read::boolean};
+use crate::read::boolean;
 use culprit_core::{FileIoContext, IoAccounting};
+use culprit_mssql_knowledge::platform::NativeDeployment;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct NativeContext {

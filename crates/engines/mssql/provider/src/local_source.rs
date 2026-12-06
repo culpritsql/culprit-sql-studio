@@ -6,7 +6,9 @@ use crate::{
     read::{NativeRead, Parameter, ReadError, integer, invalid_data, optional_text, stops_remaining_reads, text},
     value::Rec,
 };
-use culprit_core::{Error, ErrorCode, Result, telemetry::*};
+use culprit_model::{Error, ErrorCode, NativeIdentity, Result, SharedResourceIdentity, SharedResourceKind};
+use culprit_mssql_knowledge::resources::session_read::NativeReadWorkIssue;
+use culprit_protocol::{CollectionStop, NativeReadContext, SourcePartition};
 pub(crate) mod process;
 
 #[derive(Clone, PartialEq, Eq)]
@@ -144,7 +146,7 @@ impl Context {
             return self.instance.as_ref().map(|instance| instance.identity.clone());
         }
         let identity = SharedResourceIdentity {
-            engine: culprit_core::engine_ids::MSSQL,
+            engine: culprit_mssql_portable::ID,
             kind: SharedResourceKind::Node,
             namespace: NativeIdentity::new(self.activity.database.incarnation.as_ref()?)
                 .qualified("kind", "azure-sql-logical-database"),
@@ -210,7 +212,7 @@ async fn read_initial_context<R: NativeRead>(
     let platform = instance::observe(reader).await?;
     let connection_generation = reader.connection_generation();
     if platform.edition != crate::probe::ENGINE_EDITION_AZURE_SQL_DATABASE && !platform.supports_instance() {
-        return Err(Error::new(ErrorCode::Unsupported, culprit_core::t!("collection.unsupported")));
+        return Err(Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.unsupported")));
     }
     let observed = platform.context(reader).await;
     // Capture after the successful first platform read: an initially unacquired reader may legitimately
