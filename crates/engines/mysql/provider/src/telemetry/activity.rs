@@ -1,8 +1,11 @@
 //! A metadata baseline is verified and frozen before optional native investigations are scheduled.
 use super::*;
 use crate::read::QueryRead;
+use culprit_model::MeasurementScope;
 use culprit_mysql_knowledge::frozen_capture::FrozenCapture;
+use culprit_protocol::NativeReadContext;
 use culprit_protocol::activity::ActivityFrame;
+use culprit_protocol::activity::{ActivityPopulation, ActivitySnapshotDescription};
 use culprit_read::{ClientReadMetrics, NativeFrozenCapture};
 #[cfg(test)]
 pub(super) mod tests;
@@ -99,14 +102,14 @@ async fn capture<R: crate::read::QueryRead>(
     }
     let mut coverage = frame.coverage;
     if !after.process_wide {
-        coverage.state = culprit_core::SourceState::Partial;
+        coverage.state = culprit_model::SourceState::Partial;
         coverage.complete_scope = false;
         coverage.error_code = Some(ErrorCode::PermissionDenied);
         coverage.stopped.get_or_insert(CollectionStop::SourceUnavailable);
     }
     let epoch = context.partition.native_epoch().ok_or_else(native::invalid)?.to_owned();
     if !context.partition.is_qualified() {
-        coverage.state = culprit_core::SourceState::Partial;
+        coverage.state = culprit_model::SourceState::Partial;
         coverage.complete_scope = false;
         coverage.stopped.get_or_insert(CollectionStop::SourceUnavailable);
     }

@@ -40,7 +40,7 @@ pub fn bind_postgres_progress(
             let observations = frame
                 .observations
                 .into_iter()
-                .map(|row| bind_postgres_maintenance(row, source.as_str()))
+                .map(|row| crate::Observation::checked_engine_sample(source.as_str(), row.key()?, row))
                 .collect::<Result<_>>()?;
             let snapshot = MaintenanceProgressSnapshot {
                 source,
@@ -60,7 +60,7 @@ pub fn bind_postgres_progress(
             let observations = frame
                 .observations
                 .into_iter()
-                .map(|row| bind_postgres_copy(row, source.as_str()))
+                .map(|row| crate::Observation::checked_engine_sample(source.as_str(), row.key()?, row))
                 .collect::<Result<_>>()?;
             let snapshot = CurrentRequestWorkSnapshot {
                 profile: CurrentRequestWorkProfile::PostgresCopy,

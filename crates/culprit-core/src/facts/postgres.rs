@@ -16,6 +16,18 @@ pub type PostgresFact = culprit_postgres_knowledge::facts::PostgresFact<
     NativeReplicationSample,
 >;
 
+impl From<PostgresMaintenanceProgressObservation> for EngineFact {
+    fn from(point: PostgresMaintenanceProgressObservation) -> Self {
+        PostgresFact::MaintenanceProgress(Box::new(point)).into()
+    }
+}
+
+impl From<PostgresCopyWorkObservation> for EngineFact {
+    fn from(point: PostgresCopyWorkObservation) -> Self {
+        PostgresFact::CurrentRequestWork(Box::new(point)).into()
+    }
+}
+
 impl From<RetentionObservation> for EngineFact {
     fn from(row: RetentionObservation) -> Self {
         PostgresFact::Retention(Box::new(row)).into()

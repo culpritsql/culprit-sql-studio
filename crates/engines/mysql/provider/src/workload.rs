@@ -7,8 +7,8 @@ use crate::{
     rows::{Rec, explain_one, query, query_one, query_with},
     slowlog,
 };
-use culprit_core::i18n::{Message, MessageValue};
-use culprit_core::key;
+use culprit_model::i18n::{Message, MessageValue};
+use culprit_model::key;
 use culprit_model::plan::PlanKind;
 use culprit_model::{
     Result,
@@ -37,7 +37,7 @@ struct Digest {
     rows_examined: f64,
 }
 
-use culprit_core::PlanSampleSource as SampleFrom;
+use culprit_model::plan_facts::PlanSampleSource as SampleFrom;
 
 const PICOS_PER_MS: f64 = 1e9;
 
@@ -72,8 +72,8 @@ pub(crate) async fn collect_workload(
     let statement_work = crate::native::statements::read_outcomes(
         &rows,
         &available,
-        culprit_core::DatabaseIdentity::server(
-            culprit_core::engine_ids::MYSQL,
+        culprit_model::DatabaseIdentity::server(
+            culprit_mysql_knowledge::ID,
             &probe.database,
             &connector.host,
             connector.port,
@@ -294,7 +294,9 @@ async fn attach_histograms(conn: &mut impl crate::read::QueryRead, database: &st
     let mut by_digest =
         match distributions::read_histograms(conn, database, &digests, distributions::MAX_TOTAL_BINS).await {
             Ok(observations) => observations.into_iter().map(|point| (point.digest, point.distribution)).collect(),
-            Err(_) => distributions::unavailable(&digests, culprit_core::RuntimeDistributionIssue::ReadUnavailable),
+            Err(_) => {
+                distributions::unavailable(&digests, culprit_model::workload::RuntimeDistributionIssue::ReadUnavailable)
+            }
         };
     for d in kept.iter_mut() {
         let Some(observed) = d.stat.query_hash.as_ref().and_then(|h| by_digest.remove(h)) else { continue };
@@ -409,8 +411,8 @@ async fn attach_plans(
     // Initializes/version-checks inside the native owner before selecting flavor-specific setup.
     if let Err(error) = query_one(&mut conn, "SELECT VERSION() AS version").await {
         let shutdown = conn.close().await;
-        outcome.error = Some(if shutdown == culprit_core::telemetry::SourceShutdown::Unconfirmed {
-            culprit_core::telemetry::CollectionStop::CancellationUnconfirmed.error().message
+        outcome.error = Some(if shutdown == culprit_protocol::SourceShutdown::Unconfirmed {
+            culprit_protocol::CollectionStop::CancellationUnconfirmed.error().message
         } else {
             error.message
         });
@@ -469,12 +471,12 @@ async fn attach_plans(
             _ => outcome.failed += 1,
         }
     }
-    if conn.close().await == culprit_core::telemetry::SourceShutdown::Unconfirmed {
+    if conn.close().await == culprit_protocol::SourceShutdown::Unconfirmed {
         for digest in queries.iter_mut().take(limit) {
             digest.stat.plan = None;
         }
         outcome.planned = 0;
-        outcome.error = Some(culprit_core::telemetry::CollectionStop::CancellationUnconfirmed.error().message);
+        outcome.error = Some(culprit_protocol::CollectionStop::CancellationUnconfirmed.error().message);
     }
     outcome
 }
@@ -490,7 +492,7 @@ fn sample_plan(
     sample: &str,
     database: &str,
     digest_text: &str,
-    policy: culprit_core::PlanPolicy,
+    policy: culprit_model::PlanPolicy,
 ) -> Result<MysqlPlan> {
     let plan = crate::native_plan::parse_in(json, PlanKind::Estimated, Some(sample), Some(database), policy)?;
     let mut clean = crate::native_plan::redact(&plan)?;
@@ -521,7 +523,7 @@ async fn attach_samples(
     probe: &Probe,
     options: &SnapshotOptions,
     kept: &mut [Digest],
-    grammar: &culprit_core::dialect::GrammarProfile,
+    grammar: &culprit_model::dialect::GrammarProfile,
 ) {
     let wanted = |d: &Digest| reads_shape(&d.stat.text) && !d.sample.as_deref().is_some_and(plannable);
     let digests: Vec<String> = kept.iter().filter(|d| wanted(d)).filter_map(|d| d.stat.query_hash.clone()).collect();
@@ -857,7 +859,7 @@ mod tests {
 
     #[test]
     fn unknown_and_zero_native_lock_timers_do_not_establish_absent_row_lock_waits() {
-        use culprit_core::telemetry::WaitClass;
+        use culprit_model::waits::WaitClass;
         for (native, expected) in [(Value::NULL, None), (Value::UInt(0), Some(0.0))] {
             let q = super::digest(&native_digest(native), false, &BTreeSet::new()).unwrap().stat;
             assert_eq!(q.spread.as_ref().unwrap().lock_ms, expected);

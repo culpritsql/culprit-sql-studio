@@ -4,13 +4,21 @@ use crate::{
     native::{self as source_native, local_context::Context},
     read::{OwnedRead, QueryRead, ReadSession, confirmed_result},
 };
-use culprit_core::telemetry::*;
-use culprit_model::{Result, session_number};
+use culprit_model::{
+    Result, StateSourceCoverage,
+    identity::{ActivityScopeBasis, FocusedRequestBinding, FocusedRequestMembership},
+    session_number,
+};
 use culprit_mysql_knowledge::{
     frozen_capture::FrozenCapture,
-    request_work::{MysqlCurrentRequestRead, MysqlProgress, valid_current_request_read},
+    request_work::{
+        MysqlCurrentRequestRead, MysqlCurrentRequestWork, MysqlCurrentRequestWorkObservation, MysqlProgress,
+        MysqlStageObservation, MysqlStageUnavailable, valid_current_request_read,
+    },
 };
+use culprit_protocol::request_work::MAX_CURRENT_REQUEST_WORK_SQL_BYTES;
 use culprit_protocol::request_work::{FocusedRequestOutcome, FocusedRequestRead, NativeRequestOrigin, RequestOrigin};
+use culprit_protocol::{CollectionBudget, CollectionStop, NativeReadContext, SourcePartition, SourceShutdown};
 use culprit_read::{ClientReadMetrics, NativeFrozenCapture};
 use std::sync::Arc;
 
@@ -356,6 +364,8 @@ fn changed_binding(original: FocusedRequestBinding, missing: bool) -> FocusedReq
 }
 #[cfg(test)]
 use culprit_core::read_adapter::mysql_work_origin as checked_native_origin;
+#[cfg(test)]
+use culprit_core::telemetry::*;
 
 async fn read_stage<R: QueryRead>(
     reader: &mut R,
@@ -368,7 +378,7 @@ async fn read_stage<R: QueryRead>(
     match native::stage(reader, request, context.connection.flavor, &context.connection.version).await {
         Ok(stage) => Ok(stage),
         Err(error) if optional(&error) => Ok(MysqlStageObservation::Unavailable {
-            reason: if error.code == culprit_core::ErrorCode::PermissionDenied {
+            reason: if error.code == culprit_model::ErrorCode::PermissionDenied {
                 MysqlStageUnavailable::PermissionDenied
             } else {
                 MysqlStageUnavailable::Unsupported
@@ -384,12 +394,12 @@ fn unavailable_stage(context: &Context) -> Option<MysqlStageUnavailable> {
         None => Some(MysqlStageUnavailable::NotCollected),
     }
 }
-fn optional(error: &culprit_core::Error) -> bool {
+fn optional(error: &culprit_model::Error) -> bool {
     error.detail.is_none()
         && matches!(
             error.code,
-            culprit_core::ErrorCode::PermissionDenied
-                | culprit_core::ErrorCode::Unsupported
-                | culprit_core::ErrorCode::NotFound
+            culprit_model::ErrorCode::PermissionDenied
+                | culprit_model::ErrorCode::Unsupported
+                | culprit_model::ErrorCode::NotFound
         )
 }

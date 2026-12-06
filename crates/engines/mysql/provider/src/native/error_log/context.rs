@@ -1,6 +1,6 @@
 use super::{Availability, availability};
 use crate::{native, native::instance, read::QueryRead};
-use culprit_core::{Error, ErrorCode, Result};
+use culprit_model::{Error, ErrorCode, Result};
 
 /// The route's verified native hosting instance. Process and session qualifiers remain private to this read;
 /// retained diagnostics can come from a previous run and cannot acquire the current process generation.
@@ -32,10 +32,10 @@ pub(crate) async fn read<R: QueryRead>(reader: &mut R) -> Result<(Context, Strin
 
 pub(crate) fn unavailable(support: Availability) -> Error {
     let message = match support {
-        Availability::UnsupportedProduct => culprit_core::message!("provider.mysql.native_failures.mariadb"),
-        Availability::UnsupportedVersion => culprit_core::message!("provider.mysql.native_failures.version"),
+        Availability::UnsupportedProduct => culprit_model::message!("provider.mysql.native_failures.mariadb"),
+        Availability::UnsupportedVersion => culprit_model::message!("provider.mysql.native_failures.version"),
         Availability::InstrumentationDisabled => {
-            culprit_core::message!("provider.mysql.native_failures.instrumentation")
+            culprit_model::message!("provider.mysql.native_failures.instrumentation")
         }
         Availability::Available => return native::invalid(),
     };

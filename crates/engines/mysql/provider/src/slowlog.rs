@@ -210,8 +210,8 @@ fn histogram(sorted: &[f64]) -> Vec<[f64; 3]> {
     buckets
 }
 
-fn captured_distribution(sorted: &[f64]) -> culprit_core::RuntimeDistribution {
-    use culprit_core::{
+fn captured_distribution(sorted: &[f64]) -> culprit_model::workload::RuntimeDistribution {
+    use culprit_model::workload::{
         DistributionPopulation, RuntimeDistribution, RuntimeDistributionOrigin, RuntimeDuration,
         RuntimeHistogramBucket, RuntimeQuantile,
     };
@@ -235,7 +235,7 @@ fn captured_distribution(sorted: &[f64]) -> culprit_core::RuntimeDistribution {
         issue: None,
     };
     if !observed.is_valid() {
-        observed.issue = Some(culprit_core::RuntimeDistributionIssue::InvalidNativeValues);
+        observed.issue = Some(culprit_model::workload::RuntimeDistributionIssue::InvalidNativeValues);
     }
     observed
 }
@@ -246,7 +246,7 @@ pub struct Collected {
     pub lock_ms: Option<f64>,
     /// A real statement for each kept query, to plan it.
     pub samples: Vec<(String, String)>,
-    pub threshold_note: culprit_core::i18n::Message,
+    pub threshold_note: culprit_model::i18n::Message,
 }
 
 /// The workload from logged runs, keeping the heaviest `top` statement shapes by time. The window is the one asked for
@@ -260,7 +260,7 @@ pub fn workload(
     threshold_s: Option<f64>,
     top: usize,
     truncated: bool,
-    grammar: &culprit_core::dialect::GrammarProfile,
+    grammar: &culprit_model::dialect::GrammarProfile,
 ) -> Collected {
     let prints: Vec<fingerprint::Fingerprint> = runs.iter().map(|r| fingerprint(&r.sql, grammar)).collect();
     let mut groups = group(runs, &prints);
@@ -368,14 +368,14 @@ pub fn workload(
 }
 
 /// long_query_time as the server's setting reads: whole milliseconds under a second, seconds as set above.
-fn seconds_message(s: f64) -> culprit_core::i18n::Message {
+fn seconds_message(s: f64) -> culprit_model::i18n::Message {
     if s < 1.0 {
         culprit_model::message!(
             "common.duration.ms",
-            n = culprit_core::i18n::MessageValue::Digits(format!("{:.0}", s * 1000.0))
+            n = culprit_model::i18n::MessageValue::Digits(format!("{:.0}", s * 1000.0))
         )
     } else {
-        culprit_model::message!("common.duration.s", n = culprit_core::i18n::MessageValue::Digits(format!("{s}")))
+        culprit_model::message!("common.duration.s", n = culprit_model::i18n::MessageValue::Digits(format!("{s}")))
     }
 }
 
@@ -449,7 +449,7 @@ pub fn periods(
     baseline: &Period,
     recent: &Period,
     logged_since: Option<f64>,
-    grammar: &culprit_core::dialect::GrammarProfile,
+    grammar: &culprit_model::dialect::GrammarProfile,
 ) -> PeriodData {
     let seconds = |s: &str| epoch(s).unwrap_or(0.0);
     let (b0, b1, r0, r1) =
@@ -521,7 +521,7 @@ mod tests {
 
     #[test]
     fn logged_lock_time_preserves_native_unknown_zero_and_fractional_subtotals() {
-        use culprit_core::telemetry::WaitClass;
+        use culprit_model::waits::WaitClass;
         let decode = |value| decode_run(&native_run(value), "shop").unwrap().unwrap();
         let mut runs = vec![decode(Value::NULL)];
         let collected = workload(
@@ -676,7 +676,7 @@ mod tests {
             (Some(100.0), Some(119.0), Some(139.0))
         );
         assert_eq!(observed.population.sample_count(), Some(40));
-        assert!(matches!(observed.population, culprit_core::DistributionPopulation::CapturedSamples { .. }));
+        assert!(matches!(observed.population, culprit_model::workload::DistributionPopulation::CapturedSamples { .. }));
         assert!(!observed.histogram.is_empty());
         let timeline = w.timeline.as_ref().unwrap();
         assert_eq!(timeline.source, TimelineSource::SlowLog);

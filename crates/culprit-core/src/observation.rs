@@ -200,6 +200,18 @@ impl Observation {
         Self::sample(source, key, ObservationBody::Engine(fact))
     }
 
+    pub(crate) fn checked_engine_sample(
+        source: impl Into<SourceId>,
+        key: String,
+        fact: impl Into<EngineFact>,
+    ) -> Result<Self> {
+        let observation = Self::engine_sample(source, key, fact.into());
+        observation
+            .is_valid_sample()
+            .then_some(observation)
+            .ok_or_else(|| crate::locate_error!(CollectionStop::InvalidPage.error()))
+    }
+
     pub fn declared_sample(sample: DeclaredSample) -> Self {
         let (source, key) = sample.coordinates();
         Self::sample(source.to_owned(), key.to_owned(), ObservationBody::DeclaredSample(sample))

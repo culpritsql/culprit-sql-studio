@@ -4,7 +4,8 @@ use crate::{
     connect::{Connector, TAG, map_error},
     read::accounting::Accounting,
 };
-use culprit_core::{Result, telemetry::*};
+use culprit_model::Result;
+use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown};
 use mysql_async::{Conn, prelude::Queryable};
 use std::{sync::Arc, time::Duration};
 use tokio::task::JoinHandle;
@@ -174,6 +175,6 @@ impl Drop for Actor {
         }
     }
 }
-fn unknown() -> culprit_core::Error {
+fn unknown() -> culprit_model::Error {
     CollectionStop::CancellationUnconfirmed.error()
 }

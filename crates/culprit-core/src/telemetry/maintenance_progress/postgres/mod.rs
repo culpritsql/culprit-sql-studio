@@ -1,7 +1,6 @@
 //! Native PostgreSQL maintenance progress populations retain their own units and command semantics.
 use super::{FocusedRequestResult, NativeReadContext, maintenance_matches_result};
 use crate::Result;
-use culprit_protocol::CollectionStop;
 
 mod wait;
 pub(crate) use wait::maintenance_matches_waiter;
@@ -36,14 +35,5 @@ pub fn bind_postgres_maintenance(
     point: PostgresMaintenanceProgressObservation,
     source: impl Into<crate::SourceId>,
 ) -> Result<crate::Observation> {
-    let key = point.key()?;
-    let obs = crate::Observation::engine_sample(
-        source,
-        key,
-        crate::facts::EngineFact::Postgres(crate::facts::PostgresFact::MaintenanceProgress(Box::new(point))),
-    );
-    if !obs.is_valid() {
-        return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
-    }
-    Ok(obs)
+    crate::Observation::checked_engine_sample(source, point.key()?, point)
 }

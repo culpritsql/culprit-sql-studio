@@ -6,7 +6,9 @@ use crate::{
     read::{OwnedRead, ReadSession, confirmed_result},
     sources,
 };
-use culprit_core::{Coverage, Error, ErrorCode, Result, telemetry::*};
+use culprit_model::{Coverage, Error, ErrorCode, NativeIdentity, Result, SharedResourceIdentity, StateSourceCoverage};
+use culprit_mysql_knowledge::session_memory::{SessionMemoryContext, SessionMemoryObservation, SessionMemorySnapshot};
+use culprit_protocol::{CollectionBudget, CollectionStop};
 use std::{collections::BTreeMap, sync::Arc};
 
 // Seven owned setup statements, two four-query contexts, up to two data reads, and a final four-query collector
@@ -147,7 +149,7 @@ fn yes_no(value: bool) -> &'static str {
 
 fn source_error(error: Error) -> Error {
     if error.code == ErrorCode::PermissionDenied && error.detail.is_none() {
-        error.with_hint(culprit_core::message!("provider.mysql.session_memory.permissions"))
+        error.with_hint(culprit_model::message!("provider.mysql.session_memory.permissions"))
     } else {
         error
     }
@@ -175,7 +177,7 @@ async fn collect_from<R: OwnedRead>(
     let mut coverage = Coverage::default();
     if !requested {
         coverage
-            .not_applicable(&sources::SESSION_MEMORY, culprit_core::message!("provider.session_memory.not_requested"));
+            .not_applicable(&sources::SESSION_MEMORY, culprit_model::message!("provider.session_memory.not_requested"));
         return (None, coverage);
     }
     if availability != native_memory::Availability::Available {
@@ -191,19 +193,21 @@ async fn collect_from<R: OwnedRead>(
     match confirmed_result(reader, provisional).await {
         Ok(captured) => {
             if captured.truncated {
-                coverage
-                    .partial(&sources::SESSION_MEMORY, culprit_core::message!("provider.mysql.session_memory.partial"));
+                coverage.partial(
+                    &sources::SESSION_MEMORY,
+                    culprit_model::message!("provider.mysql.session_memory.partial"),
+                );
             } else if captured.tracking_disabled() {
                 coverage.partial(
                     &sources::SESSION_MEMORY,
-                    culprit_core::message!("provider.mysql.session_memory.tracking_disabled"),
+                    culprit_model::message!("provider.mysql.session_memory.tracking_disabled"),
                 );
             } else if let Some(error) = &captured.context_failure {
                 coverage.partial(&sources::SESSION_MEMORY, error.message_source());
             } else if !captured.contexts_available {
                 coverage.partial(
                     &sources::SESSION_MEMORY,
-                    culprit_core::message!("provider.mysql.session_memory.context_disabled"),
+                    culprit_model::message!("provider.mysql.session_memory.context_disabled"),
                 );
             } else {
                 coverage.completed(&sources::SESSION_MEMORY, captured.snapshot.observations.len());

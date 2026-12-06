@@ -1,6 +1,6 @@
 //! KILL acknowledges the control command, not completion of the original request.
 use crate::rows::tagged;
-use culprit_core::telemetry::SourceShutdown;
+use culprit_protocol::SourceShutdown;
 use mysql_async::{Conn, prelude::Queryable};
 use std::{
     future::Future,

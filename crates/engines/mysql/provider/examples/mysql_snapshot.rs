@@ -9,10 +9,10 @@ use mysql_async::Opts;
 #[tokio::main]
 async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
     let url =
-        std::env::var("CULPRIT_MYSQL_URL").map(culprit_core::Secret::from).map_err(|_| "set CULPRIT_MYSQL_URL")?;
+        std::env::var("CULPRIT_MYSQL_URL").map(culprit_model::Secret::from).map_err(|_| "set CULPRIT_MYSQL_URL")?;
     let opts = Opts::from_url(url.expose_secret())?;
     let spec = ConnectionSpec {
-        engine: Some(culprit_core::engine_ids::MYSQL),
+        engine: Some(culprit_mysql_knowledge::ID),
         host: opts.ip_or_hostname().to_string(),
         port: Some(opts.tcp_port()),
         database: opts.db_name().map(str::to_string),

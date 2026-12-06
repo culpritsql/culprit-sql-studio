@@ -10,7 +10,8 @@
 
 use super::{integer, invalid, text};
 use crate::{connect::Flavor, read::QueryRead, rows::Rec};
-use culprit_core::{Result, telemetry::MysqlErrorLogObservation};
+use culprit_model::Result;
+use culprit_mysql_knowledge::native_failures::error_log::MysqlErrorLogObservation;
 use mysql_async::Value;
 
 pub(crate) mod context;
@@ -28,7 +29,7 @@ pub(crate) enum Availability {
 pub(crate) fn availability(flavor: Flavor, version: &str, instrumentation: bool) -> Availability {
     if flavor == Flavor::Mariadb {
         Availability::UnsupportedProduct
-    } else if !culprit_core::version_at_least(version, [8, 0, 22]) {
+    } else if !culprit_model::version_at_least(version, [8, 0, 22]) {
         Availability::UnsupportedVersion
     } else if !instrumentation {
         Availability::InstrumentationDisabled
@@ -85,7 +86,7 @@ pub(crate) fn query() -> String {
 
 pub(crate) async fn read<R: QueryRead>(reader: &mut R, limit: usize) -> Result<Observations> {
     if limit == 0 || limit > MAX_ROWS {
-        return Err(culprit_core::telemetry::CollectionStop::InvalidPage.error());
+        return Err(culprit_protocol::CollectionStop::InvalidPage.error());
     }
     let mut rows = reader.read(&query(), vec![Value::UInt((limit + 1) as u64)], limit + 1).await?;
     let truncated = rows.len() > limit;

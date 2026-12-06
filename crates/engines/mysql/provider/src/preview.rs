@@ -1,6 +1,6 @@
 //! The display policy owns its concurrency slot; all native setup, query and cancellation belong to the common reader.
 use crate::connect::Connector;
-use culprit_core::{Error, Result, ResultSet, t};
+use culprit_model::{Error, Result, interactive::ResultSet, t};
 use std::sync::Arc;
 use tokio::sync::Semaphore;
 
@@ -19,7 +19,8 @@ mod tests {
         connect::{Scope, TAG},
         rows::tagged,
     };
-    use culprit_core::{limits::PREVIEW_TIMEOUT, telemetry::SourceShutdown};
+    use culprit_model::limits::PREVIEW_TIMEOUT;
+    use culprit_protocol::SourceShutdown;
     use mysql_async::{Conn, prelude::Queryable};
     use std::time::{Duration, Instant};
     use tokio::sync::oneshot;
@@ -77,7 +78,7 @@ mod tests {
     fn connector() -> Arc<Connector> {
         Arc::new(
             Connector::new(&ConnectionSpec {
-                engine: Some(culprit_core::engine_ids::MYSQL),
+                engine: Some(culprit_mysql_knowledge::ID),
                 host: "127.0.0.1".into(),
                 port: Some(
                     std::env::var("CULPRIT_MYSQL_TEST_PORT").expect("set the disposable MySQL port").parse().unwrap(),

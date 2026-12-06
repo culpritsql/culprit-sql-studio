@@ -460,7 +460,7 @@ pub(super) async fn drain<P: Protocol>(
 mod tests {
     #[test]
     fn request_markers_are_unique_and_remain_one_tagged_sql_comment_prefix() {
-        let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::MYSQL]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[culprit_mysql_knowledge::ID]).unwrap();
         let first = super::marker();
         let second = super::marker();
         assert_ne!(first, second);
@@ -468,7 +468,7 @@ mod tests {
         assert!(first.len() < 100);
         assert!(culprit_core::sql::reads_only_for_grammar(
             &format!("{first} SELECT 1"),
-            roster.require(&culprit_core::engine_ids::MYSQL).unwrap()
+            roster.require(&culprit_mysql_knowledge::ID).unwrap()
         ));
     }
 }
