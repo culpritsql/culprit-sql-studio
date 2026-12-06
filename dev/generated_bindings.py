@@ -76,6 +76,7 @@ MODEL = PLAN_MODEL | frozenset(name + ".ts" for name in """
 """.split())
 
 PROTOCOL = frozenset(name + ".ts" for name in """
+    SampleHistoryDescription
     CollectionTarget CollectionSubject NativeReadContext ObservationReadContext SourcePartition DeliveryBacklog DeliveryEntry DeliveryPhase QuarantineCounts
     OutboxCaptureState OutboxLimits OutboxRecovery OutboxReplay RecoveredQuarantine SourceWorkState
     protocol/CapturedRead protocol/CollectionDescription protocol/Sample protocol/ObservationFrame protocol/Dataset
@@ -210,6 +211,7 @@ def binding_owners():
             ClickHouseOriginalCondition WindowClickHouseCapture
         """.split()),
         "mssql-knowledge": frozenset(name + ".ts" for name in """
+            MssqlReadableResourceHistory MssqlReadableResourceLimitation MssqlResourceReplicaRole
             MssqlCurrentRequestPlan MssqlCurrentRequestWork MssqlCurrentRequestWorkObservation
             MssqlSessionReadWork
             MssqlSessionReadInterval MssqlSessionReadPoint NativeReadOwnerBinding NativeReadSettlement NativeReadWorkIssue NativeReadWorkState NativeSessionIntervalSummary NativeSessionReadSummary

@@ -1,5 +1,8 @@
 //! Typed capture framing and session settlement over portable model values.
 
+mod sample_history;
+pub use sample_history::SampleHistoryDescription;
+
 mod admission;
 mod archive_metrics;
 mod archive_outbox;

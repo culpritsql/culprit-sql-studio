@@ -8,6 +8,7 @@ pub mod log_rates;
 pub mod managed_instance;
 pub mod performance;
 pub mod pool;
+pub mod readable_history;
 pub mod session_read;
 
 pub struct HistoryTable {

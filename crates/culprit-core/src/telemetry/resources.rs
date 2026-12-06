@@ -26,32 +26,7 @@ impl NativeResourceReplicaRole {
     }
 }
 
-/// `sys.dm_db_resource_stats.replica_role` reports the source's current role, not a native replica ID or proof of
-/// the role at an earlier sample timestamp. In particular, ReadOnly
-/// application intent reports HighAvailabilitySecondary even when the endpoint is a geo-forwarder or named
-/// replica; without that intent the native values can instead be GeoReplicationForwarder or NamedReplica.
-/// https://learn.microsoft.com/sql/relational-databases/system-dynamic-management-objects/sys-dm-db-resource-stats-azure-sql-database
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, Hash)]
-#[serde(rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub enum MssqlResourceReplicaRole {
-    Primary,
-    HighAvailabilitySecondary,
-    GeoReplicationForwarder,
-    NamedReplica,
-}
-impl MssqlResourceReplicaRole {
-    pub fn from_native_code(code: i64) -> Option<Self> {
-        match code {
-            0 => Some(Self::Primary),
-            1 => Some(Self::HighAvailabilitySecondary),
-            2 => Some(Self::GeoReplicationForwarder),
-            3 => Some(Self::NamedReplica),
-            _ => None,
-        }
-    }
-}
+pub use culprit_mssql::resources::readable_history::MssqlResourceReplicaRole;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]

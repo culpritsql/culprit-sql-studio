@@ -33,6 +33,9 @@ use ts_rs::{Config, TS};
 fn export_engine_declarations() {
     let Some(directory) = std::env::var_os("CULPRIT_MSSQL_KNOWLEDGE_EXPORT_DIR") else { return };
     let config = Config::from_env().with_out_dir(directory);
+    crate::resources::readable_history::MssqlReadableResourceHistory::export(&config).unwrap();
+    crate::resources::readable_history::MssqlReadableResourceLimitation::export(&config).unwrap();
+    crate::resources::readable_history::MssqlResourceReplicaRole::export(&config).unwrap();
     crate::request_work::original::MssqlCurrentRequestPlan::export(&config).unwrap();
     crate::request_work::original::MssqlCurrentRequestWork::export(&config).unwrap();
     crate::request_work::original::MssqlCurrentRequestWorkObservation::export(&config).unwrap();
@@ -105,7 +108,6 @@ fn export_engine_declarations() {
     crate::resources::instance::MssqlIoWaitPoint::export(&config).unwrap();
     crate::resources::instance::InstanceResourceRead::export(&config).unwrap();
     crate::facts::MssqlFact::<
-        (),
         (),
         (),
         (),

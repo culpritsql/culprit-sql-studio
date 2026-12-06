@@ -1,0 +1,119 @@
+//! Native Azure resource-history interpretation for one currently authenticated reader.
+use culprit_model::{
+    MeasurementScope, parse_utc_instant,
+    resources::ResourceMetricSample,
+    time::{ObservationBounds, SourceContinuity},
+    valid_digest,
+};
+use culprit_protocol::{CollectionTarget, NativeReadContext, SampleHistoryDescription, SourcePartition};
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
+/// `sys.dm_db_resource_stats.replica_role` reports the source's current role, not a native replica ID or proof of
+/// the role at an earlier sample timestamp. In particular, ReadOnly
+/// application intent reports HighAvailabilitySecondary even when the endpoint is a geo-forwarder or named
+/// replica; without that intent the native values can instead be GeoReplicationForwarder or NamedReplica.
+/// https://learn.microsoft.com/sql/relational-databases/system-dynamic-management-objects/sys-dm-db-resource-stats-azure-sql-database
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[serde(rename_all = "kebab-case")]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, fixed = crate::ID)]
+pub enum MssqlResourceReplicaRole {
+    Primary,
+    HighAvailabilitySecondary,
+    GeoReplicationForwarder,
+    NamedReplica,
+}
+impl MssqlResourceReplicaRole {
+    pub fn from_native_code(code: i64) -> Option<Self> {
+        match code {
+            0 => Some(Self::Primary),
+            1 => Some(Self::HighAvailabilitySecondary),
+            2 => Some(Self::GeoReplicationForwarder),
+            3 => Some(Self::NamedReplica),
+            _ => None,
+        }
+    }
+}
+
+pub const MSSQL_READABLE_RESOURCE_HISTORY_SOURCE: &str = "azure-readable-resource-history";
+
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum MssqlReadableResourceLimitation {
+    HistoricalMemberUnknown,
+    HistoricalRoleUnknown,
+    SampleContinuityUnknown,
+    CurrentMemberUnknown,
+}
+
+/// The native view retains about one hour. Its role code is reported at acquisition; it is not a historical
+/// executor/member witness. In particular, the current reader's ReplicaID is never copied into a sample.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, fixed = crate::ID)]
+pub struct MssqlReadableResourceHistory {
+    pub history: SampleHistoryDescription,
+    pub current_reader: Box<NativeReadContext>,
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub observed_role: Option<MssqlResourceReplicaRole>,
+}
+impl MssqlReadableResourceHistory {
+    pub fn is_valid(&self) -> bool {
+        self.history.is_valid()
+            && self.current_reader.is_valid()
+            && self.current_reader.target.engine() == crate::ID
+            && self.current_reader.target.database().is_some_and(|database| database.incarnation.is_some())
+            && self.current_reader.database_writable == Some(false)
+            && matches!(&self.current_reader.partition, SourcePartition::InstanceLocal { epoch: Some(epoch), .. } if valid_digest(epoch))
+            && ObservationBounds::new(&self.current_reader.observed_until, &self.history.observed_at).is_some()
+            && self.observed_role != Some(MssqlResourceReplicaRole::Primary)
+            && (self.observed_role.is_some() || self.history.expected_samples == 0)
+    }
+
+    pub fn accepts_point(
+        &self,
+        at: &str,
+        replica_id: Option<&str>,
+        observed_role: Option<MssqlResourceReplicaRole>,
+        metrics: &[ResourceMetricSample],
+    ) -> bool {
+        self.is_valid()
+            && replica_id.is_none()
+            && observed_role == self.observed_role
+            && self.observed_role.is_some()
+            && metrics
+                .iter()
+                .all(|metric| matches!(metric.scope, MeasurementScope::Database | MeasurementScope::Server))
+            && ObservationBounds::new(&self.history.from, at).is_some()
+            && parse_utc_instant(at).ok() < parse_utc_instant(&self.history.until).ok()
+    }
+
+    pub fn matches_source(
+        &self,
+        target: &CollectionTarget,
+        partition: &SourcePartition,
+        continuity: &SourceContinuity,
+        source: &str,
+    ) -> bool {
+        self.is_valid()
+            && source == MSSQL_READABLE_RESOURCE_HISTORY_SOURCE
+            && target == &self.current_reader.target
+            // The retained row's native member/epoch is unknown. The current reader cannot supply it.
+            && *partition == SourcePartition::Target
+            && *continuity == SourceContinuity::Unverified
+    }
+
+    pub fn limitations(&self) -> Vec<MssqlReadableResourceLimitation> {
+        let mut limitations = vec![
+            MssqlReadableResourceLimitation::HistoricalMemberUnknown,
+            MssqlReadableResourceLimitation::HistoricalRoleUnknown,
+            MssqlReadableResourceLimitation::SampleContinuityUnknown,
+        ];
+        if !self.current_reader.has_qualified_local_owner() {
+            limitations.push(MssqlReadableResourceLimitation::CurrentMemberUnknown);
+        }
+        limitations
+    }
+}

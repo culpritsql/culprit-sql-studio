@@ -13,6 +13,7 @@ use crate::request_work::original::MssqlCurrentRequestWorkObservation;
 use crate::resources::files::MssqlDatabaseFile;
 use crate::resources::instance::MssqlInstanceResourceObservation;
 use crate::resources::pool::{MssqlPoolCurrentAuthority, settings::MssqlPoolSettingsMembership};
+use crate::resources::readable_history::MssqlReadableResourceHistory;
 use crate::resources::session_read::MssqlSessionReadWork;
 use crate::workload_advice::originals::{NativeForcedPlan, NativeQueryHint, NativeTuningRecommendation};
 use crate::workload_advice::{
@@ -98,7 +99,6 @@ pub enum MssqlFact<
     GeoReplicationSample,
     MssqlAzureReplicaState,
     SessionQualification,
-    MssqlReadableResourceHistory,
     ActivityWaitFocusResult,
     PageTaskHolderFocus,
     PageWaitWriterFocus,
@@ -315,7 +315,6 @@ impl<
     GeoReplicationSample,
     MssqlAzureReplicaState,
     SessionQualification,
-    MssqlReadableResourceHistory,
     ActivityWaitFocusResult,
     PageTaskHolderFocus,
     PageWaitWriterFocus,
@@ -354,7 +353,6 @@ impl<
         GeoReplicationSample,
         MssqlAzureReplicaState,
         SessionQualification,
-        MssqlReadableResourceHistory,
         ActivityWaitFocusResult,
         PageTaskHolderFocus,
         PageWaitWriterFocus,

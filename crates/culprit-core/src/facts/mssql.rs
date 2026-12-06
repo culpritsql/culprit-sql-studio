@@ -41,7 +41,6 @@ pub type MssqlFact = culprit_mssql::facts::MssqlFact<
     GeoReplicationSample,
     MssqlAzureReplicaState,
     MssqlQualificationReadWork,
-    MssqlReadableResourceHistory,
     ActivityWaitFocusResult,
     PageTaskHolderFocus,
     PageWaitWriterFocus,

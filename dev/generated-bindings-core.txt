@@ -151,10 +151,10 @@ MssqlPageTaskIdentity.ts MssqlPageTaskWait.ts MssqlPageWriteAccess.ts MssqlPageW
 MssqlParallelExchangeWait.ts MssqlParameterContextProof.ts
 MssqlPoolOperationalRead.ts
 MssqlPrerequisite.ts MssqlQualificationReadWork.ts
-MssqlReadableResourceHistory.ts MssqlReadableResourceLimitation.ts MssqlReadableSecondaryRecoveryPoint.ts
+MssqlReadableSecondaryRecoveryPoint.ts
 MssqlRecoveryEndpoint.ts MssqlRedoRequest.ts MssqlRelationalInputBinding.ts MssqlRelationalInputProof.ts
 MssqlReplicaDatabaseProgress.ts
-MssqlResourceReplicaRole.ts MssqlRetainedPlanDefinition.ts
+MssqlRetainedPlanDefinition.ts
 MssqlSelectedWorkerPoint.ts MssqlSessionContext.ts
 MssqlSessionTimeTokens.ts
 MssqlStoredTempdbDataLimits.ts
@@ -248,7 +248,7 @@ ReviewedTlsMode.ts RunsSaid.ts RuntimeDistribution.ts
 RuntimeDistributionExplanation.ts RuntimeDistributionIssue.ts RuntimeDistributionOrigin.ts
 RuntimeDistributionReport.ts RuntimeDuration.ts RuntimeHistogramBucket.ts RuntimeMeasurement.ts RuntimeMetric.ts
 RuntimeMetricKey.ts RuntimeMetricUnit.ts RuntimePopulation.ts RuntimePopulationCatalog.ts
-RuntimePopulationMembership.ts RuntimeQuantile.ts SampleHistoryDescription.ts SampleHistoryHeader.ts
+RuntimePopulationMembership.ts RuntimeQuantile.ts SampleHistoryHeader.ts
 SaveWarehouseConnection.ts SchedulerEntry.ts SchedulerField.ts SchedulerFieldAvailability.ts SchedulerReport.ts
 SchedulerUnqualifiedValue.ts Session.ts SessionActionOutcome.ts SessionActionRequest.ts
 SessionActionRoute.ts SessionActionTarget.ts SessionCensusClientGroup.ts SessionCensusClientGroups.ts

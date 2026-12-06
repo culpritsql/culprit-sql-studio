@@ -141,7 +141,9 @@ impl MssqlCaptureFact for MssqlFact {
     fn is_valid_sample_scope(&self, source: &CollectionDescription, header: &SampleHistoryHeader) -> bool {
         self.is_valid_sample_header(header)
             && match self {
-                Self::MssqlReadableResources(history) => history.matches_source(source),
+                Self::MssqlReadableResources(history) => {
+                    history.matches_source(&source.target, &source.partition, &source.continuity, &source.source)
+                }
                 Self::MssqlManagedInstanceResourcesScope(history) => managed_instance_history_matches(history, source),
                 _ => false,
             }
@@ -172,7 +174,7 @@ impl MssqlCaptureFact for MssqlFact {
     ) -> bool {
         self.is_valid_sample_scope(source, header)
             && match self {
-                Self::MssqlReadableResources(history) => history.accepts(row),
+                Self::MssqlReadableResources(history) => readable_resource_accepts(history, row),
                 _ => false,
             }
     }
