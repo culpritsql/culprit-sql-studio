@@ -7,7 +7,9 @@ use super::{
 use crate::telemetry::{StateSnapshotDescription, StoragePopulation};
 use culprit_model::ObservationBounds;
 use culprit_mssql::resources::pool::is_mssql_pool_shared_target;
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
+use ts_rs::TS;
 
 pub(crate) fn pool_accepts_operational(
     authority: &MssqlPoolCurrentAuthority,

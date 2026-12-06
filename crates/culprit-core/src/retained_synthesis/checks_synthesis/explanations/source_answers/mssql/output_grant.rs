@@ -4,6 +4,7 @@ use crate::EngineAccess;
 use crate::evidence::NativeProjection;
 use crate::retained_synthesis::checks_synthesis::explanations::source;
 use crate::retained_synthesis::checks_synthesis::queries;
+use crate::telemetry::OutputGrantRetentionAnswer;
 use crate::telemetry::{ExecutionGrantState, OutputGrantRetentionStatus};
 use culprit_model::locate_error;
 pub fn append(

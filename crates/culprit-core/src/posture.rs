@@ -126,9 +126,7 @@ impl PostureSnapshot {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        Deserialize, MAX_LOCAL_AHEAD_OF_UTC_SECS, PostureSnapshot, Serialize, TS, conservative_offset_free_age_days,
-    };
+    use super::PostureSnapshot;
 
     #[test]
     fn merge_combines_db_and_cloud_posture_without_overwriting_existing_observations() {

@@ -7,6 +7,7 @@ use crate::retained_synthesis::remap_integrity;
 use crate::t;
 use crate::telemetry::{QueryCompilationAnswer, QueryCompilationSelection};
 use culprit_core::analysis::compilation::CompilationEvidence;
+use culprit_model::SourceState;
 use culprit_model::locate_error;
 
 pub fn append(

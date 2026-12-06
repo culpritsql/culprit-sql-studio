@@ -2,7 +2,9 @@
 use crate::telemetry::{PostgresRecoveryConflictKind, exact_counter, valid_key};
 use culprit_model::{ObservationBounds, valid_digest};
 use culprit_protocol::DiagnosticEvidenceRef;
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+use ts_rs::TS;
 mod accessors;
 mod conflicts;
 pub use conflicts::PostgresSubscriptionConflict;

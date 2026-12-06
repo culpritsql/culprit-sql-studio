@@ -6,6 +6,8 @@ use crate::telemetry::{
 };
 use crate::telemetry::{MssqlDataset, MssqlQuestion};
 use culprit_model::{ActivityScopeBasis, NativeActivityIdentity, SharedResourceIdentity};
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
 
 pub use culprit_mssql::request_work::workers::{
     MAX_WORKER_REQUESTS, MAX_WORKER_TASKS, MAX_WORKER_WAITERS, MssqlWorkerBinding, MssqlWorkerTask, MssqlWorkerWait,

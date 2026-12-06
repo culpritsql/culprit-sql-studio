@@ -2,6 +2,7 @@
 use crate::Result;
 use crate::telemetry::{ActivityObservation, digest};
 use culprit_protocol::CollectionStop;
+use serde::Serialize;
 
 mod focus;
 pub use culprit_mssql::request_work::page_waits::writers::{

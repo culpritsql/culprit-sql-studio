@@ -4,6 +4,7 @@ use super::{
     DiagnosticOriginalCondition, TelemetryRecord, set_observations, split_workload,
     validation::{checked_rows, qualify_captured_observations},
 };
+use crate::SnapshotDraft as Snapshot;
 use crate::{
     DerivedQuery, Finding, IncidentHistoryEvidence, Result, WindowClickHouseCapture,
     evidence::{EvidenceCapture, NativeProjection},

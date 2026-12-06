@@ -8,6 +8,8 @@ use crate::telemetry::{
 };
 use culprit_model::{SourceContinuity, StateSourceCoverage};
 use culprit_protocol::NativeReadContext;
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
 
 mod declared;
 

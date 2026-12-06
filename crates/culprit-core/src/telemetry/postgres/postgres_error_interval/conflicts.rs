@@ -1,5 +1,7 @@
 //! PostgreSQL records conflict reasons separately from apply failures. Some conflicts allow apply to continue.
 use super::PostgresErrorInterval;
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "kebab-case")]

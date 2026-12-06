@@ -8,6 +8,8 @@ use crate::telemetry::{
 use culprit_model::{ActivityScopeBasis, NativeActivityIdentity, ObservationBounds};
 use culprit_postgres_knowledge::transaction_metadata::{ActorWitness, TransactionActor};
 use culprit_protocol::{DiagnosticEvidenceRef, NativeReadContext, SourcePartition};
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
 
 pub use culprit_postgres_knowledge::retention::MAX_TRANSACTION_METADATA_RETAINERS;
 pub use culprit_postgres_knowledge::transaction_metadata::{
