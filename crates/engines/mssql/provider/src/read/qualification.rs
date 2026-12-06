@@ -493,7 +493,9 @@ impl<R: QualificationSession> NativeStreamRead for QualificationRead<R> {
         self.result(result)
     }
 }
+#[cfg(any(test, feature = "native-test-support"))]
+mod scripted;
 #[cfg(test)]
 mod tests;
-#[cfg(test)]
-pub(crate) use tests::{ScriptedSession, scripted_reader};
+#[cfg(feature = "native-test-support")]
+pub(crate) use scripted::scripted_reader;

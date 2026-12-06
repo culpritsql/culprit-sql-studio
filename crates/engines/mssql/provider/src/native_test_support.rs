@@ -1,5 +1,12 @@
 //! Explicit nonce-owned SQL Server actors for Engine native acceptance; no Collector dependency.
 //! The existing page fixture retains the database, gate, worker handles and all failure cleanup.
+/// Script rows at the native reader boundary of an isolated installed provider.
+pub mod scripted {
+    pub use crate::read::ReadError as ScriptError;
+    pub use crate::read::scripted::provider;
+    pub use crate::read::scripted_input::{Call, traced::ReadTrace};
+}
+
 pub use crate::activity::page_targets::native_tests::ag_redo_blocking::{
     AG_REDO_STREAM_ROWS, AG_SECONDARY_READER_APP, AgRedoBlockingFixture, run_ag_redo_blocking_case,
     save_ag_redo_blocking_receipt,
@@ -40,7 +47,9 @@ pub use crate::relational_inputs::native_tests::scalar::grant_archive::{
     ScalarGrantArchive, ScalarGrantComparison, ScalarGrantPoint, ScalarGrantWait, scalar_grant_future_sizes,
 };
 
-pub use crate::telemetry::{pool_operational_fixture, readonly_history_fixture};
+pub use crate::telemetry::{
+    CompilationCostFixture, compilation_cost_fixture, pool_operational_fixture, readonly_history_fixture,
+};
 pub use crate::test_support::AgentJob;
 pub use crate::test_support::OwnedSourceFixture;
 pub use crate::test_support::idle_census::{

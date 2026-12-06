@@ -19,8 +19,6 @@ use futures_util::future::LocalBoxFuture;
 use std::time::Duration;
 use tokio::task::JoinSet;
 
-mod readiness;
-
 pub const WORKER_LOCK_WAITER_APP: &str = "mssql-worker-lock-waiter";
 pub const WORKER_PARALLEL_APP: &str = "mssql-worker-parallel-contributor";
 const CASE_TIMEOUT: Duration = Duration::from_secs(90);
@@ -157,11 +155,14 @@ impl WorkerStarvationFixture<'_> {
         )
         .await
         .inspect_err(phase_failure("start named worker actors"))?;
-        readiness::wait_for_holders(self.fixture, &waiter_id, &parallel_id, cancellation).await?;
+        super::parallel_tasks::wait_for_parallel_tasks(self.fixture, &parallel_id, Some(&waiter_id), cancellation)
+            .await
+            .inspect_err(phase_failure("wait for named worker actors"))?;
+
+        owned_case::require_active(cancellation)?;
         self.worker_limit_changed = true;
         self.set_max_workers(STARVED_WORKER_LIMIT).await.inspect_err(phase_failure("lower worker cap"))?;
 
-        owned_case::require_active(cancellation)?;
         for client in sustained_clients {
             self.sustained.spawn(run_actor(client, LOCK_WAITER_SQL.into()));
         }

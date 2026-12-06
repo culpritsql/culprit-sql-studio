@@ -4,50 +4,15 @@ mod hyperscale_log_components;
 mod native_catalog;
 mod selected_retained;
 mod source_read;
-use super::*;
+use super::{fixture_stream::*, *};
 use crate::telemetry::grants::Grants;
 use crate::{
     read::{NativeRead, ReadBatch, ReadResult},
-    resources::test_support::{Call, FakeRead, latest_row, replace},
+    resources::test_support::{FakeRead, replace},
     value::{Rec, Val},
 };
 use std::collections::VecDeque;
 
-struct StreamingRead {
-    native: FakeRead,
-    batches: VecDeque<ReadResult<ReadBatch>>,
-    starts: u32,
-    pause_batches: bool,
-}
-#[async_trait::async_trait]
-impl NativeRead for StreamingRead {
-    async fn query(&mut self, sql: &str, parameters: Vec<Parameter>, limit: usize) -> ReadResult<Vec<Rec>> {
-        self.native.query(sql, parameters, limit).await
-    }
-    fn queries(&self) -> u32 {
-        self.native.queries()
-    }
-    fn connection_generation(&self) -> Option<u64> {
-        self.native.connection_generation()
-    }
-    async fn close(&mut self) -> SourceShutdown {
-        self.native.close().await
-    }
-}
-#[async_trait::async_trait]
-impl NativeStreamRead for StreamingRead {
-    async fn begin_stream(&mut self, sql: &str, parameters: Vec<Parameter>, limit: usize) -> ReadResult<()> {
-        self.starts += 1;
-        self.native.calls.push(Call { sql: sql.into(), parameters, limit });
-        Ok(())
-    }
-    async fn next_batch(&mut self) -> ReadResult<ReadBatch> {
-        if self.pause_batches {
-            std::future::pending::<()>().await;
-        }
-        self.batches.pop_front().expect("unexpected native batch")
-    }
-}
 fn identity() -> Rec {
     Rec::of(&[
         ("database_name", Val::Text("sample".into())),
@@ -55,20 +20,6 @@ fn identity() -> Rec {
         ("physical_incarnation", Val::Text("physical-guid".into())),
         ("updateability", Val::Text("READ_WRITE".into())),
     ])
-}
-fn clock(at: &str) -> Rec {
-    Rec::of(&[("observed_at", Val::Text(at.into())), ("metadata_visibility", Val::Int(1))])
-}
-fn pressure() -> Rec {
-    replace(
-        &latest_row("2020-01-01T06:01:30Z"),
-        &[
-            ("avg_instance_cpu_percent", Val::Float(10.0)),
-            ("max_worker_percent", Val::Float(10.0)),
-            ("avg_data_io_percent", Val::Float(10.0)),
-            ("avg_log_write_percent", Val::Float(10.0)),
-        ],
-    )
 }
 fn request() -> CollectionRequest {
     CollectionRequest {
@@ -300,10 +251,6 @@ fn fixture_io(
         pause_batches: false,
     }
 }
-fn batch(row: Rec, complete: bool) -> ReadResult<ReadBatch> {
-    Ok(ReadBatch { rows: vec![row], complete })
-}
-
 #[tokio::test]
 async fn native_rows_stream_once_and_only_drained_final_counts_can_complete_coverage() {
     let row = crate::grants::tests::row();
