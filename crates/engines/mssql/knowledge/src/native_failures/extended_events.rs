@@ -1,12 +1,42 @@
 //! SQL Server preserves native Extended Events rows and clears client identity for sharing.
 
-use culprit_model::{Result, SharedResourceIdentity};
+use culprit_model::{DatabaseIdentity, Result, SharedResourceIdentity};
 pub use culprit_mssql_portable::plan::{MssqlExtendedEventKind, MssqlExtendedEventObservation};
+use culprit_protocol::{CollectionTarget, SourcePartition};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 pub const MSSQL_SYSTEM_HEALTH_EVENTS_SOURCE: &str = "mssql-system-health-events";
 pub const MSSQL_DATABASE_EVENTS_SOURCE: &str = "mssql-database-events";
+
+pub fn owns_database_events(database: &DatabaseIdentity, source: &str) -> bool {
+    super::owns_failure_history(&database.engine) && source == MSSQL_DATABASE_EVENTS_SOURCE
+}
+
+pub fn permits_unidentified_member(target: &CollectionTarget, partition: &SourcePartition, source: &str) -> bool {
+    matches!(
+        (target, partition),
+        (CollectionTarget::Database(database), SourcePartition::InstanceLocal { member: None, epoch: Some(_) })
+            if owns_database_events(database, source) && database.incarnation.is_some()
+    )
+}
+
+/// Distinguish resource, deadlock and cancellation events from routine handled user errors.
+pub fn is_incident_event(row: &MssqlExtendedEventObservation) -> bool {
+    match row.kind {
+        MssqlExtendedEventKind::Attention { .. } | MssqlExtendedEventKind::DeadlockReport { .. } => true,
+        MssqlExtendedEventKind::ErrorReported { number, severity, intercepted, .. } => {
+            if intercepted == Some(true) && severity <= 16 {
+                return false;
+            }
+            severity >= 17
+                || matches!(
+                    number,
+                    701 | 802 | 1101 | 1105 | 1204 | 1205 | 1222 | 3960 | 3961 | 8628 | 8645 | 8651 | 9002
+                )
+        }
+    }
+}
 
 /// Capture bounds qualify intake, independently of native event clocks and historical coverage.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
@@ -54,5 +84,26 @@ impl MssqlExtendedEventsSnapshot {
         for row in &mut self.observations {
             row.client = None;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn database_event_epoch_does_not_authorize_another_source_or_a_missing_incarnation() {
+        let mut database = DatabaseIdentity::server(crate::ID, "app", "fixture.invalid", 1433, None);
+        let scope = SourcePartition::InstanceLocal { member: None, epoch: Some("native-epoch".into()) };
+        assert!(!permits_unidentified_member(
+            &CollectionTarget::Database(database.clone()),
+            &scope,
+            MSSQL_DATABASE_EVENTS_SOURCE,
+        ));
+        database.incarnation = Some("native-db".into());
+        let target = CollectionTarget::Database(database);
+        assert!(permits_unidentified_member(&target, &scope, MSSQL_DATABASE_EVENTS_SOURCE));
+        assert!(!permits_unidentified_member(&target, &scope, MSSQL_SYSTEM_HEALTH_EVENTS_SOURCE));
+        assert!(!permits_unidentified_member(&target, &SourcePartition::Target, MSSQL_DATABASE_EVENTS_SOURCE));
     }
 }

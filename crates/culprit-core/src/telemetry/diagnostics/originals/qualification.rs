@@ -68,14 +68,28 @@ fn qualify(source: &CollectionDescription) -> std::result::Result<DiagnosticSour
         return Err(Issue::InvalidSource);
     }
     if let SourceObservation::QueryHistory(history) = &source.observation {
-        return super::mssql::qualify_query_history(source, history);
+        use culprit_mssql::query_store::identity::{QueryHistoryOwnerGap, qualify_query_history_owner};
+        qualify_query_history_owner(
+            &source.source,
+            &source.target,
+            &source.partition,
+            history.acquisition_owner.as_deref(),
+        )
+        .map_err(|gap| match gap {
+            QueryHistoryOwnerGap::UnsupportedSource => Issue::UnsupportedSource,
+            QueryHistoryOwnerGap::HistoricalNamespaceUnavailable => Issue::HistoricalNamespaceUnavailable,
+            QueryHistoryOwnerGap::ReadOwnerUnavailable => Issue::DatabaseReadOwnerUnavailable,
+        })?;
+        return (history.is_valid() && source.partition_is_consistent())
+            .then_some(DiagnosticSourceKind::QueryHistory)
+            .ok_or(Issue::InvalidSource);
     }
     if let SourceObservation::EventHistory { history: events, scope: None } = &source.observation {
         if events.unavailable_error.is_some() {
             return Err(Issue::OriginalSourceUnavailable);
         }
         let engine = source.target.engine();
-        if !(super::mssql::supports_retained_or_native_failures(engine.clone())
+        if !(culprit_mssql::native_failures::owns_failure_history(&engine)
             || culprit_mysql_knowledge::native_failures::owns_failure_history(&engine)
             || culprit_postgres_knowledge::native_failures::owns_failure_history(&engine))
         {
@@ -120,7 +134,7 @@ fn qualify(source: &CollectionDescription) -> std::result::Result<DiagnosticSour
     {
         DiagnosticSourceKind::ClickHouseOperational
     } else if snapshot.dataset == SnapshotDataset::NativeFailures
-        && (super::mssql::supports_retained_or_native_failures(engine.clone())
+        && (culprit_mssql::native_failures::owns_failure_history(&engine)
             || culprit_mysql_knowledge::native_failures::owns_failure_history(&engine)
             || culprit_postgres_knowledge::native_failures::owns_failure_history(&engine))
     {
@@ -177,7 +191,7 @@ fn qualify(source: &CollectionDescription) -> std::result::Result<DiagnosticSour
             }
         }
         (CollectionTarget::Database(database), DiagnosticSourceKind::NativeFailures)
-            if super::mssql::is_mssql_database_events(database, &source.source) =>
+            if culprit_mssql::native_failures::extended_events::owns_database_events(database, &source.source) =>
         {
             if database.incarnation.is_none() {
                 return Err(Issue::DatabaseReadOwnerUnavailable);

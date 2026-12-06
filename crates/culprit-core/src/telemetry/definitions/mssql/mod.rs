@@ -1,6 +1,3 @@
-use super::super::*;
-
-mod query_store;
-pub use query_store::{
+pub use culprit_mssql::query_store::identity::{
     query_store_database_namespace, query_store_query_identity_is_complete, query_store_query_incarnation_key,
 };

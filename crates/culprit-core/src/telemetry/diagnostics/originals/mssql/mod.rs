@@ -32,7 +32,9 @@ pub(super) fn condition_from_record(
                     )),
                 ..
             }),
-        ) if source.target.engine() == crate::engine_ids::MSSQL && mssql_event_is_incident_condition(row) => {
+        ) if source.target.engine() == crate::engine_ids::MSSQL
+            && culprit_mssql::native_failures::extended_events::is_incident_event(row) =>
+        {
             Some(DiagnosticOriginalCondition::MssqlExtendedEvent)
         }
         (
@@ -109,30 +111,6 @@ fn retained_temporary_pages(row: &TaskSpaceObservation) -> Option<u64> {
         .checked_add(remaining(&row.internal_allocated_pages, &row.internal_deallocated_pages)?)
 }
 
-/// Distinguish observed resource/deadlock/cancellation events from informational or routine handled user errors.
-pub fn mssql_event_is_incident_condition(row: &MssqlExtendedEventObservation) -> bool {
-    match row.kind {
-        MssqlExtendedEventKind::Attention { .. } | MssqlExtendedEventKind::DeadlockReport { .. } => true,
-        MssqlExtendedEventKind::ErrorReported { number, severity, intercepted, .. } => {
-            if intercepted == Some(true) && severity <= 16 {
-                return false;
-            }
-            severity >= 17
-                || matches!(
-                    number,
-                    701 | 802 | 1101 | 1105 | 1204 | 1205 | 1222 | 3960 | 3961 | 8628 | 8645 | 8651 | 9002
-                )
-        }
-    }
-}
-
-pub(super) fn native_failure_database_point_is_consistent(scope: &DiagnosticScope, db: &DatabaseIdentity) -> bool {
-    db.engine == crate::engine_ids::MSSQL
-        && scope.source == MSSQL_DATABASE_EVENTS_SOURCE
-        && db.incarnation.is_some()
-        && scope.measurement_scope == crate::MeasurementScope::Database
-}
-
 pub(super) fn task_space_request(record: &TelemetryRecord) -> Option<&ActivityObservation> {
     let TelemetryRecord::Operational(crate::Observation {
         body: crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::TaskSpace(task))),
@@ -142,30 +120,6 @@ pub(super) fn task_space_request(record: &TelemetryRecord) -> Option<&ActivityOb
         return None;
     };
     task.request.as_ref()
-}
-
-pub(super) fn qualify_query_history(
-    source: &CollectionDescription,
-    history: &QueryHistoryDescription,
-) -> std::result::Result<DiagnosticSourceKind, DiagnosticInputIneligibility> {
-    use DiagnosticInputIneligibility as Issue;
-    if source.source != crate::source_id::QUERY_STORE || source.target.engine() != crate::engine_ids::MSSQL {
-        return Err(Issue::UnsupportedSource);
-    }
-    if query_store_database_namespace(&source.target, &source.partition).is_none() {
-        return Err(Issue::HistoricalNamespaceUnavailable);
-    }
-    let owner = history.acquisition_owner.as_deref().ok_or(Issue::DatabaseReadOwnerUnavailable)?;
-    if !owner.has_qualified_local_owner() || owner.target != source.target {
-        return Err(Issue::DatabaseReadOwnerUnavailable);
-    }
-    (history.is_valid() && source.partition_is_consistent())
-        .then_some(DiagnosticSourceKind::QueryHistory)
-        .ok_or(Issue::InvalidSource)
-}
-
-pub(super) fn supports_retained_or_native_failures(engine: crate::EngineId) -> bool {
-    engine == crate::engine_ids::MSSQL
 }
 
 pub(super) fn snapshot_dataset_kind(engine: crate::EngineId, dataset: SnapshotDataset) -> Option<DiagnosticSourceKind> {
@@ -179,8 +133,4 @@ pub(super) fn snapshot_dataset_kind(engine: crate::EngineId, dataset: SnapshotDa
         SnapshotDataset::Mssql(MssqlDataset::TaskSpace) => Some(DiagnosticSourceKind::TaskSpace),
         _ => None,
     }
-}
-
-pub(super) fn is_mssql_database_events(database: &DatabaseIdentity, source_name: &str) -> bool {
-    database.engine == crate::engine_ids::MSSQL && source_name == MSSQL_DATABASE_EVENTS_SOURCE
 }

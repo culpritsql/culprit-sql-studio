@@ -37,3 +37,6 @@ pub fn explanation(kind: &MssqlExtendedEventKind) -> (String, String, String) {
         ),
     }
 }
+pub fn owns_failure_history(engine: &culprit_model::EngineId) -> bool {
+    *engine == crate::ID
+}

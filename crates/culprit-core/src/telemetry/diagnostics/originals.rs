@@ -4,7 +4,6 @@ mod classifier;
 pub(in crate::telemetry) use classifier::OriginalCaptureClassifier;
 pub use culprit_clickhouse_knowledge::health::original::ClickHouseOriginalCondition;
 mod mssql;
-pub use mssql::mssql_event_is_incident_condition;
 mod mysql;
 mod postgres;
 mod provider;
@@ -417,7 +416,11 @@ impl DiagnosticEpisode {
                     CollectionTarget::Database(db),
                     SourcePartition::InstanceLocal { member: None, epoch: Some(_) },
                     DiagnosticSourceKind::NativeFailures,
-                ) => mssql::native_failure_database_point_is_consistent(&self.scope, db),
+                ) => {
+                    culprit_mssql::native_failures::extended_events::owns_database_events(db, &self.scope.source)
+                        && db.incarnation.is_some()
+                        && self.scope.measurement_scope == crate::MeasurementScope::Database
+                }
                 (CollectionTarget::Database(_), SourcePartition::Target, DiagnosticSourceKind::Deadlocks) => {
                     self.scope.measurement_scope == crate::MeasurementScope::Database
                 }

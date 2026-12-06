@@ -119,7 +119,7 @@ fn native_failures_target(
     let resource = match &source.target {
         CollectionTarget::Shared(resource) if resource.kind == SharedResourceKind::Instance => Some(resource.clone()),
         CollectionTarget::Database(database)
-            if database.engine == crate::engine_ids::MSSQL && source.source == MSSQL_DATABASE_EVENTS_SOURCE =>
+            if culprit_mssql::native_failures::extended_events::owns_database_events(database, &source.source) =>
         {
             None
         }
