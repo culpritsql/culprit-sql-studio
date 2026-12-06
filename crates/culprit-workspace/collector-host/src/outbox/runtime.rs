@@ -569,7 +569,7 @@ impl OutboxDelivery {
         observation_id: &str,
         contract: culprit_evidence::delivery::contract::Contract,
         advances: Vec<culprit_evidence::delivery::evidence::StreamAdvance>,
-    ) -> Result<delivery::evidence::PreparedRange<NativeRange>> {
+    ) -> Result<culprit_collector::delivery::evidence::PreparedRange<NativeRange>> {
         self.files
             .run(|| {
                 let id = observation_id.to_owned();
@@ -582,7 +582,7 @@ impl OutboxDelivery {
 impl
     ArchiveOutbox<
         culprit_evidence::delivery::contract::Contract,
-        delivery::evidence::PreparedRange<NativeRange>,
+        culprit_collector::delivery::evidence::PreparedRange<NativeRange>,
         culprit_core::evidence::CommittedRange,
     > for OutboxDelivery
 {
@@ -598,7 +598,7 @@ impl
         &self,
         observation: &str,
         contract: culprit_evidence::delivery::contract::Contract,
-    ) -> Result<delivery::evidence::PreparedRange<NativeRange>> {
+    ) -> Result<culprit_collector::delivery::evidence::PreparedRange<NativeRange>> {
         self.prepare(observation, contract, vec![]).await
     }
 
@@ -733,5 +733,18 @@ impl CaptureLease<'_> {
 
     pub async fn finish(self) -> Result<()> {
         self.outbox.files.run(|| move |files| files.finish(self.reservation)).await
+    }
+}
+
+#[async_trait::async_trait]
+impl crate::capture::CaptureReservation for CaptureLease<'_> {
+    fn binding_seal(&self) -> Option<culprit_collector::capture_binding::SavedBindingSeal> {
+        CaptureLease::binding_seal(self)
+    }
+    async fn source_started(&mut self) -> Result<()> {
+        CaptureLease::source_started(self).await
+    }
+    async fn source_closed(&mut self, shutdown: SourceShutdown) -> Result<()> {
+        CaptureLease::source_closed(self, shutdown).await
     }
 }

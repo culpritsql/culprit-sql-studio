@@ -399,7 +399,7 @@ impl RecoveryFiles {
         pending.observe(
             commit_order,
             manifest,
-            crate::outbox::diagnostic_manifest_eligible(
+            culprit_core::telemetry::diagnostic_custody::eligible_manifest(
                 &manifest.source,
                 manifest.investigation.as_ref(),
                 &manifest.reference_coverage,
