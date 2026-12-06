@@ -37,7 +37,7 @@ use culprit_mssql_knowledge::request_work::page_waits::capture::ActivityRequestS
 use culprit_mssql_knowledge::request_work::page_waits::{
     MAX_PAGE_WAIT_OBSERVATIONS, MappedPageTarget, MssqlPageTaskWait, PageHeaderFacts, PageIndexOperations,
     PageTargetScope, PageWaitAddress, PageWaitObject, PageWaitRecheck, PageWaitRelation, PageWaitRequestState,
-    PageWaitResolution, PageWaitTargetKind,
+    PageWaitResolution, PageWaitTargetKind, classify_sql_server_page_header,
     holders::{MAX_PAGE_TASK_HOLDER_ROWS, MssqlPageTaskIdentity, PageTaskHolderRelation, PageTaskHolderTargetCheck},
     writers::{MssqlPageWritePlanProof, PageWriterRelation, PageWriterTargetState},
 };

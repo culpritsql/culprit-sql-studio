@@ -12,7 +12,10 @@ use culprit_model::{
 };
 use culprit_protocol::{
     CollectionBudget, CollectionStop, MAX_BLOCKING_LOOKUPS, MAX_BLOCKING_PARTICIPANTS,
-    activity::{ActivityWaitOwner, BlockingClosureStatus, BlockingContextSelection, MAX_ACTIVITY_LOCK_RESOURCES},
+    activity::{
+        ActivityWaitOwner, BlockingClosureDescription, BlockingClosureStatus, BlockingContextSelection,
+        MAX_ACTIVITY_LOCK_RESOURCES, MAX_BLOCKING_DEPTH,
+    },
 };
 use std::collections::BTreeSet;
 
