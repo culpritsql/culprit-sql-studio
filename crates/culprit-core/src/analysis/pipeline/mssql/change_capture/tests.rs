@@ -1,13 +1,14 @@
-use super::explain;
 use crate::SnapshotDraft as Snapshot;
+use crate::analysis::pipeline::operational_reports;
 use crate::{SourceState, telemetry::RecordedOperationalRead};
 fn snapshot() -> Snapshot {
     serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.json"))).unwrap()
 }
 #[test]
 fn absent_originals_do_not_create_history_or_healthy_zero() {
-    let snapshot = snapshot();
-    let reports = explain(&snapshot);
+    let mut snapshot = snapshot();
+    let access = crate::analysis::test_engine_access(&snapshot);
+    let reports = operational_reports::explain(&mut snapshot, access).change_capture;
     assert!(reports.cdc.is_none());
     assert!(reports.change_feed.is_none());
 }
@@ -21,7 +22,8 @@ fn explicit_withdrawals_preserve_each_raw_family_without_fabricated_native_conte
         &mut snapshot,
         serde_json::from_value(serde_json::json!({"cdc":[original.clone()],"change_feed":[original.clone()]})).unwrap(),
     );
-    let reports = explain(&snapshot);
+    let access = crate::analysis::test_engine_access(&snapshot);
+    let reports = operational_reports::explain(&mut snapshot, access).change_capture;
     let cdc = reports.cdc.unwrap();
     let feed = reports.change_feed.unwrap();
     for (state, complete, context, entries) in [
@@ -44,4 +46,22 @@ fn explicit_withdrawals_preserve_each_raw_family_without_fabricated_native_conte
         ),
         &[original]
     );
+}
+
+#[test]
+fn a_foreign_snapshot_does_not_publish_withdrawn_sql_server_change_history() {
+    let mut snapshot: Snapshot =
+        serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/sqlite-demo.json")))
+            .unwrap();
+    let original = RecordedOperationalRead::Unavailable {
+        reason: crate::message!("view.change_capture.history.sharing_withheld"),
+    };
+    crate::facts::mssql::set_change_capture(
+        &mut snapshot,
+        serde_json::from_value(serde_json::json!({"cdc":[original.clone()],"change_feed":[original]})).unwrap(),
+    );
+    let access = crate::analysis::test_engine_access(&snapshot);
+    let reports = operational_reports::explain(&mut snapshot, access).change_capture;
+    assert!(reports.cdc.is_none());
+    assert!(reports.change_feed.is_none());
 }

@@ -11,12 +11,7 @@ fn report(case: ChangeFeedCase) -> ChangeFeedReport {
             row
         })
         .collect::<Vec<_>>();
-    culprit_core::analysis::change_feed::explain(culprit_core::analysis::change_feed::ChangeFeedEvidence {
-        source: &source,
-        observations: &rows,
-        read_complete: true,
-    })
-    .unwrap()
+    culprit_core::telemetry::change_feed_from_original(&source, &rows, true).unwrap()
 }
 #[test]
 fn change_feed_text_preserves_canonical_native_context_actions_unknowns_and_no_delivery_verdict() {
@@ -60,7 +55,7 @@ fn change_feed_native_fields_are_escaped_and_fixed_entry_field_and_text_budgets_
 
 #[test]
 fn withdrawn_change_feed_has_no_fabricated_read_window_or_healthy_empty() {
-    let r = culprit_core::analysis::change_feed::unavailable(&culprit_core::message!(
+    let r = culprit_mssql::operations::change_feed::unavailable(&culprit_core::message!(
         "view.change_capture.history.sharing_withheld"
     ));
     assert!(r.context.is_none());

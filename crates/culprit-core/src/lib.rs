@@ -292,11 +292,6 @@ pub use crate::reports::cached_plan_report::{
     CachedPlanEntry, CachedPlanIdentity, CachedPlanLimit, CachedPlanLimitation, CachedPlanPayload, CachedPlanReport,
     CollectedCachedPlanAnalysis,
 };
-pub use crate::reports::cdc_report::CdcReport;
-pub use crate::reports::change_capture_report::{
-    ChangeCaptureEntry, ChangeCaptureEntryKind, ChangeCaptureField, ChangeCaptureReports,
-};
-pub use crate::reports::change_feed_report::ChangeFeedReport;
 pub use crate::reports::compilation_report::{
     CompilationChange, CompilationComparisonIssue, CompilationComparisonReport, CompilationExplanation,
     CompilationReport,

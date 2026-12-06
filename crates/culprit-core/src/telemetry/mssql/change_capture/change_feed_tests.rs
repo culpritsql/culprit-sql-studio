@@ -1,12 +1,17 @@
-use super::{
-    ChangeCaptureEntryKind, ChangeFeedEvidence, ChangeFeedReport, CollectionDescription, CollectionTarget, ErrorCode,
-    MssqlChangeCaptureFamily, MssqlChangeFeedData, MssqlChangeFeedObservation, Result, SnapshotDataset,
-    SourceContinuity, SourceObservation, SourcePartition, SourceState, StateSnapshotDescription, StateSourceCoverage,
-    explain, t,
+use super::MssqlChangeCaptureFamily;
+use super::{CollectionDescription, Result, change_feed_from_original, test_context};
+use crate::{
+    t,
+    telemetry::{CollectionTarget, MssqlDataset, SnapshotDataset, SourceObservation, StateSnapshotDescription},
 };
-use crate::telemetry::MssqlDataset;
+use culprit_model::{
+    ErrorCode, SourceContinuity, SourceState, StateSourceCoverage, sections::change_capture::ChangeCaptureEntryKind,
+};
+use culprit_mssql::operations::change_feed::{ChangeFeedReport, MssqlChangeFeedData, MssqlChangeFeedObservation};
+use culprit_protocol::SourcePartition;
+
 fn original() -> (CollectionDescription, Vec<crate::Observation>) {
-    let context = super::super::change_capture::test_context();
+    let context = test_context();
     let data:Vec<MssqlChangeFeedData>=serde_json::from_value(serde_json::json!([
         {"kind":"availability","value":{"native_major":16,"native_edition":3,"has_database_state":true,"has_database_performance_state":false,"scan_layout_available":true,"error_layout_available":true}},
         {"kind":"scan-session","value":{"session_id":0,"started_without_offset":"2019-12-31T23:00:00","ended_without_offset":null,"native_phase":"Aggregate","duration_seconds":"0","error_count":"1","transactions":"2","log_records":"8","commands":null,"schema_changes":"0","empty_scans":"2","failed_sessions":"1","latency_seconds":"3","processed_commit_without_offset":null,"batch_start_lsn":"0","currently_processed_lsn":"0","batch_end_lsn":null,"processed_commit_lsn":null}},
@@ -52,7 +57,7 @@ fn original() -> (CollectionDescription, Vec<crate::Observation>) {
     (source, rows)
 }
 fn report(source: &CollectionDescription, rows: &[crate::Observation], complete: bool) -> Result<ChangeFeedReport> {
-    explain(ChangeFeedEvidence { source, observations: &rows.iter().collect::<Vec<_>>(), read_complete: complete })
+    change_feed_from_original(source, &rows.iter().collect::<Vec<_>>(), complete)
 }
 #[test]
 fn native_aggregate_unknown_task_and_snapshot_nulls_keep_meaning_without_event_or_current_lag_claims() {

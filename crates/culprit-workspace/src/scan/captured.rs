@@ -87,10 +87,10 @@ impl CapturedScanEvidence {
     ) -> Result<Self> {
         match family {
             culprit_core::telemetry::MssqlChangeCaptureFamily::Cdc => {
-                culprit_core::analysis::cdc::explain_captured(&read)?;
+                culprit_core::telemetry::cdc_from_capture(&read)?;
             }
             culprit_core::telemetry::MssqlChangeCaptureFamily::ChangeFeed => {
-                culprit_core::analysis::change_feed::explain_captured(&read)?;
+                culprit_core::telemetry::change_feed_from_capture(&read)?;
             }
         }
         Ok(Self::ChangeCapture { family, read })

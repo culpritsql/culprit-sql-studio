@@ -1,49 +1,44 @@
 //! Pure original change-feed context. Errors are retained cache rows, never unique events or exclusive causes.
-use crate::{
-    ChangeCaptureEntry, ChangeCaptureEntryKind, ChangeCaptureField, ChangeFeedReport, SourceState, telemetry::*,
+use super::{MssqlChangeFeedData, MssqlChangeFeedObservation};
+use crate::operations::change_capture::{
+    ChangeCapturePoint, ChangeCaptureRead, ChangeCaptureRow, MssqlChangeCaptureFamily,
 };
-use culprit_model::{ErrorCode, Result, format, locate_error, t};
+use culprit_model::{
+    ErrorCode, Result, SourceState, StateSourceCoverage, format,
+    i18n::Message,
+    sections::change_capture::{ChangeCaptureEntry, ChangeCaptureEntryKind, ChangeCaptureField},
+    t,
+};
+use culprit_protocol::NativeReadContext;
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
-pub struct ChangeFeedEvidence<'a> {
-    pub source: &'a CollectionDescription,
-    pub observations: &'a [&'a crate::Observation],
+use ts_rs::TS;
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, fixed = crate::ID)]
+pub struct ChangeFeedReport {
+    pub context: Option<NativeReadContext>,
+    pub sources: Vec<StateSourceCoverage>,
+    pub source_state: SourceState,
     pub read_complete: bool,
+    pub title: String,
+    pub summary: String,
+    pub limitations: Vec<String>,
+    pub entries: Vec<ChangeCaptureEntry>,
 }
-pub fn explain_captured(read: &CapturedOperationalRead) -> Result<ChangeFeedReport> {
-    if !read.is_valid() {
-        return Err(locate_error!(CollectionStop::InvalidPage.error()));
-    }
-    explain(ChangeFeedEvidence {
-        source: &read.description,
-        observations: &read.observations.iter().collect::<Vec<_>>(),
-        read_complete: read.read_complete,
-    })
-}
-pub fn explain(evidence: ChangeFeedEvidence<'_>) -> Result<ChangeFeedReport> {
-    let qualified = super::change_capture::qualify(
-        MssqlChangeCaptureFamily::ChangeFeed,
-        evidence.source,
-        evidence.observations,
-        evidence.read_complete,
-    )?;
-    let points = qualified
-        .points
-        .into_iter()
-        .map(|(row, point)| {
-            let MssqlChangeCapturePoint::ChangeFeed(point) = point else {
-                unreachable!("qualified change-feed family")
-            };
-            (row, point)
-        })
-        .collect::<Vec<_>>();
-    let complete =
-        qualified.sources.iter().all(|source| matches!(source.state, SourceState::Collected | SourceState::Empty));
-    let source_state = if !evidence.read_complete || !complete {
-        if points.is_empty() { SourceState::Unavailable } else { SourceState::Partial }
+
+pub fn explain(
+    read: ChangeCaptureRead<'_>,
+    rows: &[ChangeCaptureRow<'_, MssqlChangeFeedObservation>],
+) -> Result<ChangeFeedReport> {
+    let context = read.qualify(MssqlChangeCaptureFamily::ChangeFeed, rows, ChangeCapturePoint::ChangeFeed)?;
+    let sources = read.sources;
+    let complete = sources.iter().all(|source| matches!(source.state, SourceState::Collected | SourceState::Empty));
+    let source_state = if !read.read_complete || !complete {
+        if rows.is_empty() { SourceState::Unavailable } else { SourceState::Partial }
     } else {
         SourceState::Collected
     };
-    let errors = points.iter().filter(|(_, point)| matches!(point.data, MssqlChangeFeedData::Error(_))).count();
+    let errors = rows.iter().filter(|row| matches!(row.point.data, MssqlChangeFeedData::Error(_))).count();
     let summary = if errors > 0 {
         t!("view.change_feed.summary.errors", count = format::digits(errors.to_string()))
     } else if source_state == SourceState::Collected {
@@ -57,10 +52,10 @@ pub fn explain(evidence: ChangeFeedEvidence<'_>) -> Result<ChangeFeedReport> {
         t!("view.change_feed.limit.clocks"),
         t!("view.change_feed.limit.delivery"),
     ];
-    if !evidence.read_complete || source_state == SourceState::Partial {
+    if !read.read_complete || source_state == SourceState::Partial {
         limitations.push(t!("view.change_feed.limit.partial"));
     }
-    for source in &qualified.sources {
+    for source in sources {
         if let Some(stop) = source.stopped {
             limitations.push(stop.error().message)
         } else if let Some(code) = source.error_code {
@@ -73,24 +68,25 @@ pub fn explain(evidence: ChangeFeedEvidence<'_>) -> Result<ChangeFeedReport> {
     }
     let mut unique = BTreeSet::new();
     limitations.retain(|value| unique.insert(value.clone()));
-    let entries = points
+    let entries = rows
         .iter()
-        .filter(|(_, p)| matches!(p.data, MssqlChangeFeedData::Error(_)))
-        .chain(points.iter().filter(|(_, p)| matches!(p.data, MssqlChangeFeedData::ScanSession(_))))
-        .map(|(row, point)| entry(row, point))
+        .filter(|row| matches!(row.point.data, MssqlChangeFeedData::Error(_)))
+        .chain(rows.iter().filter(|row| matches!(row.point.data, MssqlChangeFeedData::ScanSession(_))))
+        .map(entry)
         .collect();
     Ok(ChangeFeedReport {
-        context: Some(qualified.context),
-        sources: qualified.sources,
+        context: Some(context),
+        sources: sources.to_vec(),
         source_state,
-        read_complete: evidence.read_complete,
+        read_complete: read.read_complete,
         title: t!("view.change_feed.title"),
         summary,
         limitations,
         entries,
     })
 }
-fn entry(row: &crate::Observation, point: &MssqlChangeFeedObservation) -> ChangeCaptureEntry {
+fn entry(row: &ChangeCaptureRow<'_, MssqlChangeFeedObservation>) -> ChangeCaptureEntry {
+    let point = row.point;
     let (kind, title, explanation, fields, investigation, verify) = match &point.data {
         MssqlChangeFeedData::Error(error) => (
             ChangeCaptureEntryKind::Error,
@@ -163,7 +159,7 @@ fn entry(row: &crate::Observation, point: &MssqlChangeFeedObservation) -> Change
     };
     ChangeCaptureEntry {
         source: row.source.to_string(),
-        observation_key: row.key.clone(),
+        observation_key: row.key.to_owned(),
         kind,
         observed_at: point.observed_at.clone(),
         title,
@@ -176,16 +172,7 @@ fn entry(row: &crate::Observation, point: &MssqlChangeFeedObservation) -> Change
 fn field(key: &str, label: String, value: Option<String>) -> ChangeCaptureField {
     ChangeCaptureField { key: key.into(), label, value }
 }
-#[cfg(test)]
-mod tests;
-
-pub fn explain_recorded(recorded: &RecordedOperationalRead) -> Result<ChangeFeedReport> {
-    match recorded {
-        RecordedOperationalRead::Captured { read } => explain_captured(read),
-        RecordedOperationalRead::Unavailable { reason } => Ok(unavailable(reason)),
-    }
-}
-pub fn unavailable(reason: &crate::i18n::Message) -> ChangeFeedReport {
+pub fn unavailable(reason: &Message) -> ChangeFeedReport {
     ChangeFeedReport {
         context: None,
         sources: vec![],

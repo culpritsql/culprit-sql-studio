@@ -89,8 +89,12 @@ impl culprit_mssql::operational_sections::OperationalSections for ReportPreparat
 
     fn change_capture(&mut self) {
         self.project(
-            |reports| &mut reports.change_capture,
-            |snapshot, _access| super::change_capture::explain(snapshot),
+            |reports| &mut reports.change_capture.cdc,
+            |snapshot, _access| super::change_capture::explain_cdc(snapshot),
+        );
+        self.project(
+            |reports| &mut reports.change_capture.change_feed,
+            |snapshot, _access| super::change_capture::explain_change_feed(snapshot),
         );
     }
 
