@@ -321,6 +321,12 @@ mod tests {
     }
 
     #[test]
+    fn dealloc_sql_handles_quoted_schemas_with_whitespace() {
+        let base = statements_base("\"my schema\".pg_stat_statements", 160_000, false);
+        assert_eq!(dealloc_sql(&base).as_deref(), Some("SELECT dealloc FROM \"my schema\".pg_stat_statements_info"));
+    }
+
+    #[test]
     fn a_family_counts_texts_not_statement_ids() {
         let sql = families_sql("SELECT 1");
         assert!(sql.contains("count(DISTINCT shape) AS variants"), "{sql}");
