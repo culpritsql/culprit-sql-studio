@@ -11,8 +11,10 @@ use crate::{
 };
 use culprit_model::{format, t};
 
-use super::index_definition::{IndexDefinitionMatch, RedactedFilterComparison, compare_index_definition};
 use crate::analysis::support::supports_online_index_in;
+use culprit_check_kit::index_definition::{
+    IndexDefinition, IndexDefinitionMatch, RedactedFilterComparison, compare_index_definition,
+};
 
 /// Values that are measurements rather than configuration; they always differ.
 pub const NOT_SETTINGS: &[&str] = &[
@@ -315,7 +317,31 @@ fn indexes(
     let mut matched_b: BTreeSet<usize> = BTreeSet::new();
 
     let grammar = profiles.0.grammar();
-    let compare = |i, j| compare_index_definition(grammar, i, j, RedactedFilterComparison::Drift);
+    fn index_def(ix: &IndexStat) -> IndexDefinition<'_> {
+        IndexDefinition {
+            schema: &ix.schema,
+            table: &ix.table,
+            kind: &ix.kind,
+            is_unique: ix.is_unique,
+            is_primary_key: ix.is_primary_key,
+            is_disabled: ix.is_disabled,
+            columns: &ix.columns,
+            opclasses: ix.opclasses.as_deref(),
+            filter: ix.filter.as_deref(),
+            has_filter_facts: ix.filter_facts.is_some(),
+            include: &ix.include,
+        }
+    }
+    let compare = |i: &IndexStat, j: &IndexStat| {
+        let sharding = if i.same_sharding(j) {
+            IndexDefinitionMatch::Same
+        } else if i.docdb.is_none() || j.docdb.is_none() {
+            IndexDefinitionMatch::Unknown
+        } else {
+            IndexDefinitionMatch::Different
+        };
+        compare_index_definition(grammar, &index_def(i), &index_def(j), sharding, RedactedFilterComparison::Drift)
+    };
     for (x, i) in ia.iter().enumerate() {
         if let Some(y) = ib
             .iter()
