@@ -1,10 +1,6 @@
-use super::{
-    CollectionStop, CollectionTarget, CounterNature, CounterUnit, ErrorCode, MSSQL_TEMPDB_METADATA_CONSUMER_KIND,
-    MSSQL_TEMPDB_METADATA_CONSUMERS, MSSQL_TEMPDB_METADATA_FEATURE_KIND, NativeCounterSample, NativeCounterSet,
-    NativeIdentity, NativeReadContext, SharedResourceIdentity, SharedResourceKind, SourcePartition, SourceState,
-    StateSourceCoverage, TempdbMetadataMemoryEvidence, TempdbMetadataMemoryReport, explain, t,
-};
-use culprit_model::MeasurementScope;
+use super::{TempdbMetadataMemoryEvidence, TempdbMetadataMemoryReport, explain};
+use crate::{SourceState, telemetry::*};
+use culprit_model::{ErrorCode, MeasurementScope, t};
 use std::collections::BTreeMap;
 
 fn context() -> NativeReadContext {
