@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::Plan;
-use crate::{QueryStat, SnapshotDraft as Snapshot};
+use crate::SnapshotDraft as Snapshot;
 
 /// Estimated bytes per row a plan returns: SQL Server's AvgRowSize or PostgreSQL's width on the top operator.
 pub fn plan_row_bytes(plan: &Plan) -> Option<f64> {
@@ -24,7 +24,7 @@ pub use culprit_yugabyte_knowledge::catalog_scan::{DocdbIndex, DocdbTable};
 pub use culprit_model::FileKind;
 
 mod telemetry_signals {
-    use super::{BTreeMap, Deserialize, DocdbTable, FileKind, QueryStat, Serialize, Snapshot, TS, plan_row_bytes};
+    use super::{BTreeMap, Deserialize, DocdbTable, FileKind, Serialize, Snapshot, TS};
 
     pub use culprit_mssql::query_store::compilation::CompileHistory;
 
@@ -101,15 +101,6 @@ mod telemetry_signals {
             match (self.failed, self.aborted) {
                 (None, None) => None,
                 (a, b) => Some(a.unwrap_or(0.0) + b.unwrap_or(0.0)),
-            }
-        }
-    }
-
-    /// Fill `row_bytes` from each statement's plan, creating its costs when needed.
-    pub fn fill_row_bytes(queries: &mut [QueryStat]) {
-        for q in queries {
-            if let Some(width) = q.plan.as_ref().and_then(plan_row_bytes) {
-                q.costs.get_or_insert_with(QueryCosts::default).row_bytes = Some(width);
             }
         }
     }

@@ -34,7 +34,11 @@ pub async fn collect(
             &sources::QUERY_COSTS,
             attach_costs(client, relation, probe.version_num, &mut workload.queries).await,
         );
-        culprit_core::signals::fill_row_bytes(&mut workload.queries);
+        for query in &mut workload.queries {
+            if let Some(width) = query.plan.as_ref().and_then(|plan| plan.output_row_bytes()) {
+                query.costs.get_or_insert_with(Default::default).row_bytes = Some(width);
+            }
+        }
     }
     if let Some(by_table) = coverage
         .read(&culprit_postgres_knowledge::PostgresRead::HeapStorage.source(), storage(client, probe.version_num).await)
