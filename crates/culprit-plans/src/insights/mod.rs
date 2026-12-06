@@ -235,10 +235,10 @@ pub fn changes_schema(plan: &Plan) -> bool {
         return true;
     }
     // `insert [s].[t] select * from [s].[t]`, as SQL Server writes it (lower case, bracketed): the same table into
-    // itself, through an index insert at the root.
+    // itself, through a modify operator at the root.
     let written = plan.statement.as_deref().unwrap_or_default().trim();
     let words: Vec<&str> = written.split_whitespace().collect();
-    plan.root.op.contains("Index Insert")
+    plan.root.kind == NodeKind::Modify
         && written == written.to_ascii_lowercase()
         && matches!(words.as_slice(), ["insert", into, "select", "*", "from", from] if into == from && into.starts_with('['))
 }
