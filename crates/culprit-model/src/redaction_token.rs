@@ -146,7 +146,7 @@ impl SensitiveKind {
 }
 
 /// A canonical token spelling. Parsing a token establishes its shape only.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, TS, crate::EngineOwners)]
+#[derive(Clone, Debug, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, TS, crate::EngineOwners)]
 #[serde(try_from = "String")]
 #[ts(type = "string")]
 #[engine_owners(api = crate)]
@@ -162,6 +162,11 @@ impl RedactionToken {
         &self.0
     }
 
+    /// Compare two keyed redaction tokens in constant time without short-circuiting on the first differing byte.
+    pub fn ct_eq(&self, other: &Self) -> bool {
+        constant_time_eq(self.0.as_bytes(), other.0.as_bytes())
+    }
+
     fn validate(value: &str) -> crate::Result<()> {
         if value.strip_prefix(TOKEN_PREFIX).is_some_and(|digest| {
             digest.len() == SHA256_HEX_LENGTH
@@ -172,6 +177,24 @@ impl RedactionToken {
             Err(crate::invalid_source())
         }
     }
+}
+
+impl PartialEq for RedactionToken {
+    fn eq(&self, other: &Self) -> bool {
+        self.ct_eq(other)
+    }
+}
+
+/// Compare two equal-length byte slices in constant time without short-circuiting on the first mismatch.
+pub fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {
+    if left.len() != right.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (&a, &b) in left.iter().zip(right.iter()) {
+        diff |= std::hint::black_box(a ^ b);
+    }
+    std::hint::black_box(diff) == 0
 }
 
 impl TryFrom<String> for RedactionToken {
@@ -330,7 +353,7 @@ pub struct SensitiveValue {
 impl SensitiveValue {
     /// Compare only after both values' provenance has been admitted in the same workspace.
     pub fn matches_token_in_same_workspace(&self, other: &Self) -> bool {
-        matches!((&self.token, &other.token), (Some(left), Some(right)) if left == right)
+        matches!((&self.token, &other.token), (Some(left), Some(right)) if left.ct_eq(right))
     }
 
     pub fn display_value(&self) -> Option<&str> {
@@ -449,5 +472,20 @@ mod tests {
         assert_eq!(shared_sensitive_label(&unstamped), "[redacted]");
         assert_eq!(shared_sensitive_label(&empty), "[redacted]");
         assert!(!unstamped.matches_token_in_same_workspace(&empty));
+    }
+
+    #[test]
+    fn redaction_token_constant_time_equality_handles_first_middle_and_last_byte_differences() {
+        let base = RedactionToken::parse(&format!("redacted-{}", "a".repeat(64))).unwrap();
+        let same = RedactionToken::parse(&format!("redacted-{}", "a".repeat(64))).unwrap();
+        let diff_first = RedactionToken::parse(&format!("redacted-b{}", "a".repeat(63))).unwrap();
+        let diff_mid = RedactionToken::parse(&format!("redacted-{}b{}", "a".repeat(31), "a".repeat(32))).unwrap();
+        let diff_last = RedactionToken::parse(&format!("redacted-{}b", "a".repeat(63))).unwrap();
+        assert!(base.ct_eq(&same));
+        assert_eq!(base, same);
+        for other in [&diff_first, &diff_mid, &diff_last] {
+            assert!(!base.ct_eq(other));
+            assert_ne!(&base, other);
+        }
     }
 }

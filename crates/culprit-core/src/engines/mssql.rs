@@ -257,7 +257,7 @@ impl NativeEngineSpec for Mssql {
 
     fn interval_history_policy(&self) -> culprit_check_kit::recorded_waits::IntervalHistoryPolicy {
         culprit_check_kit::recorded_waits::IntervalHistoryPolicy {
-            is_interval_history: |kind| matches!(kind, Some(crate::WorkloadKind::QueryStore)),
+            is_interval_history: |kind| matches!(kind, Some(crate::WorkloadKind::IntervalHistory)),
             chatty_locks_key: Some(crate::catalog_key!("check.chatty_query.locks.query_store")),
             planning_caveat_key: Some(crate::catalog_key!("check.planning_time.caveat.query_store")),
             unstable_verify_key: Some(crate::catalog_key!("check.unstable_query.verify.query_store")),

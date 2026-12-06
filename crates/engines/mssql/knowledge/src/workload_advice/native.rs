@@ -164,7 +164,7 @@ impl QueryStoreScope {
     ) -> bool {
         read_write(fields)
             && workload.is_some_and(|work| {
-                work.kind() == Some(culprit_model::WorkloadKind::QueryStore)
+                work.kind() == Some(culprit_model::WorkloadKind::IntervalHistory)
                     && work.population_catalog.as_ref().is_some_and(|catalog| {
                         catalog.has_complete_membership() && self.qualifies(catalog, work.population.as_ref())
                     })

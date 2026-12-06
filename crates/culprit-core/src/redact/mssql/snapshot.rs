@@ -1,8 +1,7 @@
 //! SQL Server snapshot observation withdrawal and sharing redaction.
 
 use super::super::{
-    FactShareDisposition, redact_activity_context_for_sharing, redact_native_qualifiers, redact_page_target,
-    redact_read_context, redact_resource_identity,
+    FactShareDisposition, redact_activity_context_for_sharing, redact_native_qualifiers, redact_read_context,
 };
 use crate::facts::{EngineFact, MssqlFact};
 use crate::telemetry::{
@@ -120,9 +119,7 @@ pub(crate) fn redact_for_sharing(
 ) -> FactShareDisposition {
     match fact {
         MssqlFact::MemoryFailures(evidence) => {
-            if let Some(resource) = &mut evidence.resource {
-                redact_resource_identity(resource, lookup);
-            }
+            culprit_mssql::redact::redact_memory_failures(evidence, lookup);
             FactShareDisposition::Keep
         }
         MssqlFact::CachedRuntime(read) => match super::cached_runtime::redact(sources, read, lookup) {
@@ -145,10 +142,7 @@ pub(crate) fn redact_for_sharing(
             FactShareDisposition::DropAndRecordUnavailable { order: 1, source: MSSQL_AGENT_JOBS_SOURCE, message }
         }
         MssqlFact::ExtendedEvents(evidence) => {
-            evidence.redact_for_sharing();
-            if let Some(resource) = &mut evidence.resource {
-                redact_resource_identity(resource, lookup);
-            }
+            culprit_mssql::redact::redact_extended_events(evidence, lookup);
             FactShareDisposition::Keep
         }
         MssqlFact::CompilerAdmission(evidence) => {
@@ -174,7 +168,7 @@ pub(crate) fn redact_for_sharing(
                 observation.request.redact_for_grammar(grammar);
                 redact_activity_context_for_sharing(&mut observation.request);
                 if let Some(target) = &mut observation.target
-                    && !redact_page_target(target, lookup)
+                    && !culprit_mssql::redact::redact_page_target(target, lookup)
                 {
                     observation.target = None;
                     observation.resolution = PageWaitResolution::UnverifiedSource;

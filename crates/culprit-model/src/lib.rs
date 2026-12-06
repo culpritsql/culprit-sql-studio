@@ -59,6 +59,8 @@ pub mod presentation;
 pub mod products;
 pub mod profile;
 mod provenance;
+#[cfg(not(culprit_browser_catalog))]
+pub mod redact;
 pub mod redaction_token;
 #[cfg(not(culprit_browser_catalog))]
 pub mod refinement;

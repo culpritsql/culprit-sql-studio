@@ -30,7 +30,7 @@ fn six_days(burst: &str, ran: &[(usize, f64)]) -> Snapshot {
     let total: f64 = w.queries.iter().map(|q| q.total_time_ms).sum();
     let runs: f64 = w.queries.iter().map(|q| q.executions).sum();
     w.timeline = Some(Timeline {
-        source: TimelineSource::QueryStore,
+        source: TimelineSource::IntervalHistory,
         time_ms: vec![Some(total / buckets as f64); buckets],
         executions: vec![Some(runs / buckets as f64); buckets],
         starts,

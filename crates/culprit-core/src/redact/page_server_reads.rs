@@ -1,17 +1,14 @@
 //! Shared scan statistics retain their numeric meaning without native lookup authority.
 use crate::SnapshotDraft;
-use crate::telemetry::PageServerReadSummary;
 
 pub(super) fn redact(snapshot: &mut SnapshotDraft) -> crate::Result<()> {
     let mut malformed = false;
     if let Some(workload) = &mut snapshot.workload {
         for plan in workload.queries.iter_mut().flat_map(|query| &mut query.plans) {
             let Some(summary) = &mut plan.page_server_reads else { continue };
-            if !summary.is_valid() {
+            if culprit_mssql::redact::redact_page_server_read_summary(summary).is_err() {
                 plan.page_server_reads = None;
                 malformed = true;
-            } else if let PageServerReadSummary::NativeFragment { native, .. } = summary.as_mut() {
-                *native = None;
             }
         }
     }

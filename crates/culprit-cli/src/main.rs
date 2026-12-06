@@ -323,7 +323,7 @@ impl ScanArgs {
     pub(crate) fn try_snapshot_options(&self) -> culprit_core::Result<SnapshotOptions> {
         let window = resolve_window_minutes(self.window, Some(self.window_days))?
             .unwrap_or_else(|| SnapshotOptions::default().window_in_minutes());
-        Ok(SnapshotOptions {
+        SnapshotOptions {
             workload_population: self.workload_population.clone(),
             top_queries: self.top,
             plans: self.plans,
@@ -336,7 +336,7 @@ impl ScanArgs {
             collect_task_space: self.collect_task_space,
             ..SnapshotOptions::default()
         }
-        .with_window_minutes(window))
+        .with_window_minutes(window)
     }
 
     #[cfg(test)]

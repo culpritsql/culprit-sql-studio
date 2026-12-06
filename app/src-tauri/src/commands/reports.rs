@@ -79,7 +79,10 @@ pub(super) async fn scan_report(
     let window = requested_window(window_minutes)
         .map_err(DesktopError::for_call(asked_for))?
         .unwrap_or(defaults.window_in_minutes());
-    let options = SnapshotOptions { workload_population: population, ..defaults.with_window_minutes(window) };
+    let options = SnapshotOptions {
+        workload_population: population,
+        ..defaults.with_window_minutes(window).map_err(DesktopError::for_call(asked_for))?
+    };
     let (attempt, route) =
         ws.observed_scan_with_recovery(name, &options, None, retry).await.map_err(DesktopError::for_call(asked_for))?;
     let attempt = match attempt {

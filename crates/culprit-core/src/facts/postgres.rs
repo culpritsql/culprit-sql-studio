@@ -479,9 +479,7 @@ impl PostgresRecords for PostgresFact {
                 crate::redact::postgres::jobs::visit_timescale_jobs(snapshot, visit);
             }
             PostgresFact::LogFailures(evidence) => {
-                if let Some(resource) = &evidence.resource {
-                    crate::redact::visit::visit_resource_identity(resource, visit);
-                }
+                culprit_postgres_knowledge::redact::visit_log_failures(evidence, visit);
             }
             _ => {}
         }

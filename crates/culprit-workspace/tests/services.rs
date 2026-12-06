@@ -171,7 +171,7 @@ impl Provider for ParserProvider {
     ) -> Result<Option<culprit_core::changes::PeriodData>> {
         self.calls.lock().unwrap().push((format!("periods:{population:?}"), 0));
         Ok(Some(culprit_core::changes::PeriodData {
-            source: culprit_core::TimelineSource::QueryStore,
+            source: culprit_core::TimelineSource::IntervalHistory,
             population: self.period_population.lock().unwrap().clone().unwrap_or_else(|| population.cloned()),
             baseline: baseline.clone(),
             recent: recent.clone(),

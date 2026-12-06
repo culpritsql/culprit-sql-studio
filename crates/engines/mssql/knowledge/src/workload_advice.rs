@@ -20,7 +20,7 @@ fn declaration(
 ) -> CheckDecl {
     let mut declaration = CheckDecl::new(CheckId::parse(id).expect("declared check ID"), Category::Queries);
     declaration.applicability = Applicability::Engines(crate::APPLICABLE_ENGINES);
-    declaration.capabilities = &[Capability::QueryStore];
+    declaration.capabilities = &[Capability::IntervalHistory];
     declaration.requires = requires;
     declaration.refine_role = Some(role);
     declaration.explains_elapsed_time = Some(ElapsedTimeExplanation::Direct);

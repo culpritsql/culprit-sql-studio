@@ -650,7 +650,7 @@ pub(super) fn drop_index_words<'a>(d: &DropIndex<'a>, taken_at: &str, evidence: 
 fn unpartitioned_workload(fields: &SnapshotBaseFields) -> Option<&Workload> {
     let workload = fields.workload.as_ref()?;
     let catalog = workload.population_catalog.as_ref()?;
-    (workload.kind() == Some(WorkloadKind::QueryStore)
+    (workload.kind() == Some(WorkloadKind::IntervalHistory)
         && QueryStoreScope::Local.qualifies(catalog, workload.population.as_ref()))
     .then_some(workload)
 }

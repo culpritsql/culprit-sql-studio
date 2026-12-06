@@ -23,7 +23,8 @@ pub enum WorkloadKind {
     /// Terminal statement events on the selected database and node.
     TerminalQueryLog,
     /// Runtime statistics by selected interval.
-    QueryStore,
+    #[serde(rename = "query-store")]
+    IntervalHistory,
     /// Totals since each plan was cached.
     PlanCache,
     /// Statement totals since the statistics reset.

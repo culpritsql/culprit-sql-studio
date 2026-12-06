@@ -8,7 +8,7 @@ use culprit_model::WorkloadKind;
 fn snapshot() -> Snapshot {
     let mut snapshot: Snapshot = serde_json::from_str(include_str!("../../../../../fixtures/mssql-demo.json")).unwrap();
     let workload = snapshot.workload.as_mut().unwrap();
-    workload.kind = Some(WorkloadKind::QueryStore);
+    workload.kind = Some(WorkloadKind::IntervalHistory);
     workload.window_start = Some("2026-10-08T00:00:00Z".into());
     workload.window_end = Some("2026-10-11T12:00:00Z".into());
     workload.window_hours = Some(84.0);

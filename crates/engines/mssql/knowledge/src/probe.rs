@@ -165,25 +165,25 @@ pub fn expected_capabilities(p: &Probe) -> (Vec<Capability>, Vec<MissingCapabili
     let dmv = p.can_read_dmvs();
 
     match &p.query_store {
-        QueryStoreProbe::Present(qs) if qs.readable() && dmv => have.push(Capability::QueryStore),
+        QueryStoreProbe::Present(qs) if qs.readable() && dmv => have.push(Capability::IntervalHistory),
         QueryStoreProbe::Present(qs) if qs.readable() => missing.push(p.missing_dmv_capability(
-            Capability::QueryStore,
+            Capability::IntervalHistory,
             message!("provider.mssql.capability.query_store_unreadable"),
         )),
         QueryStoreProbe::Present(qs) => missing.push(MissingCapability::sql(
-            Capability::QueryStore,
+            Capability::IntervalHistory,
             qs.unavailable_message(),
             "ALTER DATABASE CURRENT SET QUERY_STORE = ON (OPERATION_MODE = READ_WRITE);",
         )),
         QueryStoreProbe::UnsupportedVersion => missing.push(MissingCapability::new(
-            Capability::QueryStore,
+            Capability::IntervalHistory,
             message!("provider.mssql.capability.query_store_missing"),
         )),
         QueryStoreProbe::Failed(error) => {
             missing.push(if error.code == ErrorCode::PermissionDenied {
-                MissingCapability::sql(Capability::QueryStore, error.message_source(), grant.clone())
+                MissingCapability::sql(Capability::IntervalHistory, error.message_source(), grant.clone())
             } else {
-                MissingCapability::new(Capability::QueryStore, error.message_source())
+                MissingCapability::new(Capability::IntervalHistory, error.message_source())
             });
         }
     }

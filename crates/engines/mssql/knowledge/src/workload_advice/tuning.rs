@@ -101,7 +101,7 @@ impl<'a, M: Measurements<'a>> Diagnosis for TuningCheck<'a, M> {
         let tuning = *scan.contribution(tuning)?;
         let fields = self.base.fields();
         let workload = fields.workload.as_ref().filter(|work| {
-            work.kind() == Some(WorkloadKind::QueryStore)
+            work.kind() == Some(WorkloadKind::IntervalHistory)
                 && work
                     .population_catalog
                     .as_ref()

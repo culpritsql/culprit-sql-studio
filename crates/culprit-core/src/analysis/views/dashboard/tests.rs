@@ -94,7 +94,7 @@ fn capability_actions_are_facts_and_their_sentences_stay_intact() {
     let mut snapshot = crate::analysis::waits::snapshot_with(crate::engine_ids::MSSQL);
     snapshot.workload = None;
     snapshot.server.missing = vec![MissingCapability::sql(
-        Capability::QueryStore,
+        Capability::IntervalHistory,
         "La collecte n’est pas disponible.",
         "ALTER DATABASE CURRENT SET QUERY_STORE = ON;",
     )];
@@ -120,7 +120,7 @@ fn capability_actions_are_facts_and_their_sentences_stay_intact() {
     let tile = dashboard.tile(TileKey::Statistics).unwrap();
     assert_eq!(tile.fix_sql.as_deref(), Some("ALTER DATABASE CURRENT SET QUERY_STORE = ON;"));
     assert!(tile.takeaway.ends_with("La collecte n’est pas disponible."));
-    assert_eq!(report.summary.no_workload_capability, Some(Capability::QueryStore));
+    assert_eq!(report.summary.no_workload_capability, Some(Capability::IntervalHistory));
     snapshot.server.missing[0].action = None;
     assert!(
         {

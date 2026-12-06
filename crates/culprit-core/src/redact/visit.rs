@@ -1,22 +1,22 @@
-//! Keyless traversal of every sensitive identity carried by a snapshot or baseline.
+//! Keyless traversal of every sensitive identity carried by a Core snapshot.
 //! Workspace ingress uses this walker to stamp domain-separated HMAC tokens once at entry;
 //! Core and Knowledge never hash sensitive labels.
 
 use culprit_model::SensitiveKind;
+pub(crate) use culprit_model::redact::{
+    visit_baseline_sensitive, visit_identity, visit_if_path, visit_localized_text, visit_measurement,
+    visit_native_identity, visit_native_qualifiers, visit_native_replication_sample, visit_reference,
+    visit_resource_counter_set, visit_resource_identity, visit_resource_measurement_fields, visit_scope,
+    visit_scoped_message,
+};
+pub(crate) use culprit_protocol::redact::{
+    visit_partition, visit_read_context, visit_statement_counter_sample, visit_target,
+};
 
 use crate::facts::EngineFact;
 use crate::model::SnapshotDraft as Snapshot;
 use crate::telemetry::*;
-use crate::{
-    BaselineReference, ConnectionOutcomeSnapshot, DatabaseIdentity, DatabaseLocation, MeasurementContext,
-    MeasurementSource, ResetMarker, ScanReference,
-};
-
-/// Canonical endpoint string shared by ingress stamping and sharing redaction.
-pub(crate) fn canonical_server_endpoint(host: &str, port: u16) -> String {
-    let canonical = host.trim().trim_end_matches('.').to_ascii_lowercase();
-    format!("{canonical}:{port}")
-}
+use crate::{ConnectionOutcomeSnapshot, ResetMarker};
 
 /// Visit every sensitive `(kind, raw)` label in `snapshot` so workspace ingress stamps the exact set.
 pub fn visit_snapshot_sensitive(snapshot: &Snapshot, visit: &mut dyn FnMut(SensitiveKind, &str)) {
@@ -28,12 +28,7 @@ pub fn visit_snapshot_sensitive(snapshot: &Snapshot, visit: &mut dyn FnMut(Sensi
     }
     for sample in &snapshot.resources {
         if let Some(measurement) = &sample.measurement {
-            if let Some(replica_id) = &measurement.replica_id {
-                visit(SensitiveKind::Replica, replica_id);
-            }
-            for metric in &measurement.metrics {
-                visit(SensitiveKind::MetricName, &metric.key);
-            }
+            visit_resource_measurement_fields(measurement.replica_id.as_deref(), &measurement.metrics, visit);
         }
     }
     for source in &snapshot.sources {
@@ -49,10 +44,8 @@ pub fn visit_snapshot_sensitive(snapshot: &Snapshot, visit: &mut dyn FnMut(Sensi
         if let Some(waits) = &pressure.native.wait_counters {
             visit_wait_counters(waits, visit);
         }
-        if let Some(instance) = &pressure.native.instance_resources
-            && let ObservationReadContext::Native { context } = &instance.context
-        {
-            visit_read_context(context, visit);
+        if let Some(instance) = &pressure.native.instance_resources {
+            culprit_mssql::redact::visit_instance_resources(instance, visit);
         }
         if let Some(counters) = &pressure.native.resource_counters {
             for set in counters {
@@ -60,10 +53,7 @@ pub fn visit_snapshot_sensitive(snapshot: &Snapshot, visit: &mut dyn FnMut(Sensi
             }
         }
         if let Some(configured) = &pressure.native.configured_log_rates {
-            visit_read_context(&configured.context, visit);
-            if let Some(point) = &configured.observation {
-                visit(SensitiveKind::Incarnation, &point.database_incarnation);
-            }
+            culprit_mssql::redact::visit_configured_log_rates(configured, visit);
         }
         if let Some(connections) = &pressure.native.connection_outcomes {
             visit_connection_outcomes(connections, visit);
@@ -178,163 +168,6 @@ pub fn visit_snapshot_sensitive(snapshot: &Snapshot, visit: &mut dyn FnMut(Sensi
     }
 }
 
-/// Visit every sensitive identity carried by a baseline reference.
-pub fn visit_baseline_sensitive(reference: &BaselineReference, visit: &mut dyn FnMut(SensitiveKind, &str)) {
-    visit_reference(&reference.scan, visit);
-    if let Some(measurement) = &reference.measurement {
-        visit_measurement(measurement, visit);
-    }
-}
-
-pub(crate) fn visit_identity(identity: &DatabaseIdentity, visit: &mut dyn FnMut(SensitiveKind, &str)) {
-    match &identity.location {
-        DatabaseLocation::Server { host, port, instance } => {
-            if !host.trim().is_empty() {
-                visit(SensitiveKind::HostEndpoint, &canonical_server_endpoint(host, *port));
-            }
-            if let Some(instance) = instance {
-                visit(SensitiveKind::Node, instance);
-            }
-        }
-        DatabaseLocation::Socket { directory, port } => {
-            if !directory.is_empty() {
-                visit(SensitiveKind::SocketEndpoint, &format!("{directory}:{port}"));
-            }
-        }
-        DatabaseLocation::File { path } if !path.is_empty() => visit(SensitiveKind::FilePath, path),
-        _ => {}
-    }
-    if let Some(incarnation) = &identity.incarnation {
-        visit(SensitiveKind::Incarnation, incarnation);
-    }
-}
-
-pub(crate) fn visit_resource_identity(identity: &SharedResourceIdentity, visit: &mut dyn FnMut(SensitiveKind, &str)) {
-    visit_native_identity(&identity.namespace, visit);
-    visit_native_identity(&identity.native, visit);
-}
-
-pub(crate) fn visit_native_identity(identity: &NativeIdentity, visit: &mut dyn FnMut(SensitiveKind, &str)) {
-    visit(SensitiveKind::NativeIdentity, &identity.id);
-    visit_native_qualifiers(identity, visit);
-}
-
-pub(crate) fn visit_native_qualifiers(identity: &NativeIdentity, visit: &mut dyn FnMut(SensitiveKind, &str)) {
-    for value in identity.qualifiers.values() {
-        visit(SensitiveKind::NativeQualifierValue, value);
-    }
-}
-
-pub(crate) fn visit_target(target: &CollectionTarget, visit: &mut dyn FnMut(SensitiveKind, &str)) {
-    match target {
-        CollectionTarget::Database(identity) => visit_identity(identity, visit),
-        CollectionTarget::Shared(identity) => visit_resource_identity(identity, visit),
-        CollectionTarget::ConfiguredConnection(identity) => visit(SensitiveKind::ConnectionName, &identity.name),
-    }
-}
-
-pub(crate) fn visit_partition(partition: &SourcePartition, visit: &mut dyn FnMut(SensitiveKind, &str)) {
-    if let SourcePartition::InstanceLocal { member, epoch } = partition {
-        if let Some(member) = member {
-            visit_resource_identity(member, visit);
-        }
-        if let Some(epoch) = epoch {
-            visit(SensitiveKind::Epoch, epoch);
-        }
-    }
-}
-
-pub(crate) fn visit_read_context(context: &NativeReadContext, visit: &mut dyn FnMut(SensitiveKind, &str)) {
-    visit_target(&context.target, visit);
-    visit_partition(&context.partition, visit);
-}
-
-pub(crate) fn visit_measurement(measurement: &MeasurementContext, visit: &mut dyn FnMut(SensitiveKind, &str)) {
-    visit_identity(&measurement.database, visit);
-    if let Some(population) = &measurement.population {
-        visit_native_identity(population, visit);
-    }
-    if let MeasurementSource::Named(source) = &measurement.source {
-        visit_scope(source, visit);
-    }
-}
-
-pub(crate) fn visit_reference(reference: &ScanReference, visit: &mut dyn FnMut(SensitiveKind, &str)) {
-    if let Some(id) = &reference.id {
-        visit(SensitiveKind::ScanId, id);
-    }
-    if let Some(database) = &reference.database {
-        visit_identity(database, visit);
-    }
-}
-
-pub(crate) fn visit_scope(text: &str, visit: &mut dyn FnMut(SensitiveKind, &str)) {
-    let mut rest = text;
-    while let Some((at, label)) = ["node ", "role "]
-        .into_iter()
-        .filter_map(|label| rest.find(label).map(|at| (at, label)))
-        .min_by_key(|(at, _)| *at)
-    {
-        let boundary = rest[..at].chars().next_back().is_none_or(|c| !c.is_alphanumeric() && c != '_');
-        rest = &rest[at + label.len()..];
-        let end = rest
-            .bytes()
-            .take_while(|b| if label == "node " { b.is_ascii_hexdigit() || *b == b'-' } else { b.is_ascii_digit() })
-            .count();
-        let value = &rest[..end];
-        if boundary && label == "node " && value.replace('-', "").len() == 32 {
-            visit(SensitiveKind::Node, value);
-        }
-        rest = &rest[end..];
-    }
-}
-
-pub(crate) fn visit_scoped_message(message: &crate::i18n::Message, visit: &mut dyn FnMut(SensitiveKind, &str)) {
-    use crate::i18n::{Message, MessageValue};
-    match message {
-        Message::Text { text } => visit_scope(text, visit),
-        Message::Sequence { messages, .. } => {
-            for message in messages {
-                visit_scoped_message(message, visit);
-            }
-        }
-        Message::Catalog { arguments, .. } => {
-            for (name, value) in arguments {
-                match value {
-                    MessageValue::Text(text) if name == "node" && !text.is_empty() => visit(SensitiveKind::Node, text),
-                    MessageValue::Message(message) => visit_scoped_message(message, visit),
-                    _ => {}
-                }
-            }
-        }
-    }
-}
-
-fn visit_localized_text(text: &crate::LocalizedText, visit: &mut dyn FnMut(SensitiveKind, &str)) {
-    visit_scoped_message(&text.message(), visit);
-}
-
-pub(crate) fn visit_if_path(value: &str, visit: &mut dyn FnMut(SensitiveKind, &str)) {
-    if value.contains(['/', '\\']) {
-        visit(SensitiveKind::FilePath, value);
-    }
-}
-
-pub(crate) fn visit_page_target(target: &MappedPageTarget, visit: &mut dyn FnMut(SensitiveKind, &str)) {
-    if let PageTargetScope::SharedResource { context } = &target.scope {
-        visit_read_context(context, visit);
-    }
-    visit(SensitiveKind::NativeIdentity, &target.database.id);
-    for (key, value) in &target.database.qualifiers {
-        let kind = if key == "instance_epoch" { SensitiveKind::Epoch } else { SensitiveKind::NativeQualifierValue };
-        visit(kind, value);
-    }
-    visit_native_identity(&target.file, visit);
-    if let Some(object) = &target.object {
-        visit_native_qualifiers(&object.native, visit);
-    }
-}
-
 fn visit_wait_counters(read: &WaitCounterSnapshot, visit: &mut dyn FnMut(SensitiveKind, &str)) {
     if let Some(ObservationReadContext::Native { context }) = &read.context {
         visit_read_context(context, visit);
@@ -351,80 +184,14 @@ fn visit_wait_counters(read: &WaitCounterSnapshot, visit: &mut dyn FnMut(Sensiti
     }
 }
 
-fn visit_resource_counter_set(sample: &NativeCounterSet, visit: &mut dyn FnMut(SensitiveKind, &str)) {
-    visit_native_identity(&sample.identity, visit);
-    for key in sample.identity.qualifiers.keys() {
-        visit(SensitiveKind::NativeQualifierKey, key);
-    }
-    for ratio in &sample.ratios {
-        if let Some(numerator) = &ratio.numerator {
-            visit(SensitiveKind::CounterKey, numerator);
-        }
-        if let Some(base) = &ratio.base {
-            visit(SensitiveKind::CounterKey, base);
-        }
-    }
-    for counter in &sample.counters {
-        visit(SensitiveKind::CounterKey, &counter.key);
-        visit(SensitiveKind::CounterObject, &counter.native_object);
-        visit(SensitiveKind::CounterName, &counter.native_name);
-        if let Some(instance) = &counter.native_instance {
-            visit(SensitiveKind::CounterInstance, instance);
-        }
-        if let Some(native_type) = &counter.native_type {
-            visit(SensitiveKind::CounterType, native_type);
-        }
-        if let ResetMarker::Generation(generation) = &counter.reset {
-            visit(SensitiveKind::ResetGeneration, generation);
-        }
-    }
-    for gap in &sample.ratio_gaps {
-        visit(SensitiveKind::CounterKey, &gap.key);
-        visit(SensitiveKind::CounterObject, &gap.native_object);
-        visit(SensitiveKind::CounterName, &gap.native_name);
-        if let Some(instance) = &gap.native_instance {
-            visit(SensitiveKind::CounterInstance, instance);
-        }
-    }
-    for (key, value) in &sample.properties {
-        visit(SensitiveKind::PropertyKey, key);
-        visit(SensitiveKind::PropertyValue, value);
-    }
-}
-
 pub(crate) fn visit_connection_outcomes(read: &ConnectionOutcomeSnapshot, visit: &mut dyn FnMut(SensitiveKind, &str)) {
-    visit_target(&read.target, visit);
-    if let ObservationReadContext::Native { context } = &read.context {
-        visit_read_context(context, visit);
-    }
-    for source in &read.sources {
-        visit(SensitiveKind::SourceName, &source.source);
-    }
-    for row in &read.observations {
-        visit(SensitiveKind::SourceName, &row.source);
-        visit_native_identity(&row.counters.identity, visit);
-        for key in row.counters.identity.qualifiers.keys() {
-            visit(SensitiveKind::NativeQualifierKey, key);
-        }
-        for (key, value) in &row.counters.properties {
-            visit(SensitiveKind::PropertyKey, key);
-            visit(SensitiveKind::PropertyValue, value);
-        }
-        for counter in &row.counters.counters {
-            visit(SensitiveKind::CounterKey, &counter.key);
-            visit(SensitiveKind::CounterObject, &counter.native_object);
-            visit(SensitiveKind::CounterName, &counter.native_name);
-            if let Some(instance) = &counter.native_instance {
-                visit(SensitiveKind::CounterInstance, instance);
-            }
-            if let Some(native_type) = &counter.native_type {
-                visit(SensitiveKind::CounterType, native_type);
-            }
-            if let ResetMarker::Generation(generation) = &counter.reset {
-                visit(SensitiveKind::ResetGeneration, generation);
-            }
-        }
-    }
+    culprit_protocol::redact::visit_connection_outcomes(
+        &read.target,
+        &read.context,
+        &read.sources,
+        &read.observations,
+        visit,
+    );
 }
 
 pub(crate) fn visit_statement_work(read: &StatementCounterSnapshot, visit: &mut dyn FnMut(SensitiveKind, &str)) {
@@ -434,13 +201,7 @@ pub(crate) fn visit_statement_work(read: &StatementCounterSnapshot, visit: &mut 
     }
     for row in &read.observations {
         if let crate::ObservationBody::StatementCounters(sample) = &row.body {
-            if let Some(member) = &sample.member {
-                visit_resource_identity(member, visit);
-            }
-            visit(SensitiveKind::QueryId, &sample.identity.query_id);
-            for value in sample.identity.qualifiers.values() {
-                visit(SensitiveKind::NativeQualifierValue, value);
-            }
+            visit_statement_counter_sample(sample, visit);
         }
     }
 }
@@ -453,43 +214,7 @@ fn visit_replication(read: &ReplicationSnapshot, visit: &mut dyn FnMut(Sensitive
     for row in &read.observations {
         match &row.fact {
             ReplicationFact::Engine(fact) => fact.visit_replication_sensitive(visit),
-            ReplicationFact::Native(sample) => {
-                let row_kind = sample.measurements.properties.get("kind").map(String::as_str);
-                visit(SensitiveKind::NativeIdentity, &sample.measurements.identity.id);
-                for (key, value) in &sample.measurements.identity.qualifiers {
-                    visit(super::replication::native_qualifier_kind(row_kind, key), value);
-                }
-                for (key, value) in &sample.measurements.properties {
-                    visit(SensitiveKind::PropertyKey, key);
-                    if !value.is_empty() {
-                        visit(super::replication::property_value_kind(row_kind, key), value);
-                    }
-                }
-                for counter in &sample.measurements.counters {
-                    visit(SensitiveKind::CounterKey, &counter.key);
-                    visit(SensitiveKind::CounterObject, &counter.native_object);
-                    visit(SensitiveKind::CounterName, &counter.native_name);
-                    if let Some(instance) = &counter.native_instance {
-                        visit(SensitiveKind::CounterInstance, instance);
-                    }
-                    if let Some(native_type) = &counter.native_type {
-                        visit(SensitiveKind::CounterType, native_type);
-                    }
-                    if let ResetMarker::Generation(generation) = &counter.reset {
-                        visit(SensitiveKind::ResetGeneration, generation);
-                    }
-                }
-                if let Some(session) = &sample.session {
-                    visit(SensitiveKind::SessionId, &session.id);
-                    visit(SensitiveKind::SessionGeneration, &session.generation);
-                }
-                if let Some(id) = &sample.unresolved_session_id {
-                    visit(SensitiveKind::SessionId, id);
-                }
-                if let Some(slot) = &sample.slot_name {
-                    visit(SensitiveKind::ReplicationSlot, slot);
-                }
-            }
+            ReplicationFact::Native(sample) => visit_native_replication_sample(sample, visit),
         }
     }
 }
