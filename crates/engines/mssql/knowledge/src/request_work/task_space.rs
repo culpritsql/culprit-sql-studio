@@ -13,6 +13,8 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use ts_rs::TS;
 
+pub mod report;
+
 fn valid_counter(value: &str) -> bool {
     Counter::from_native_decimal(value).is_some()
 }
