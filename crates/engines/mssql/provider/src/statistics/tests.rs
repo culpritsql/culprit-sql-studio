@@ -47,7 +47,7 @@ async fn shared_rows_preserve_exact_counts_native_time_and_missing_properties() 
     assert_eq!(value.rows.as_deref(), Some("9007199254740993"));
     assert_eq!(value.modifications.as_deref(), Some("0"));
     assert_eq!(value.last_updated_without_offset.as_deref(), Some("2026-11-10T07:00:10.123"));
-    assert_eq!(value.modifications_reset, culprit_core::ResetMarker::Unknown);
+    assert_eq!(value.modifications_reset, culprit_model::ResetMarker::Unknown);
     let mut reader = FakeRead::new(vec![Ok(vec![row(), unavailable()])]);
     let app = application(&mut reader).await.unwrap();
     assert!(!app.properties_complete);

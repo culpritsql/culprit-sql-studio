@@ -1,5 +1,6 @@
 //! A complete native batch prefix can supply only its own UTF-16 statement slice, never a hash representative.
-use crate::telemetry::{CachedStatementContext, DefinitionPayload, PayloadUnavailable};
+use crate::plan_cache::runtime::CachedStatementContext;
+use culprit_model::plan::{DefinitionPayload, PayloadUnavailable};
 use culprit_mssql_portable::GRAMMAR;
 use culprit_mssql_portable::plan::{BatchSlice, BatchSliceError};
 

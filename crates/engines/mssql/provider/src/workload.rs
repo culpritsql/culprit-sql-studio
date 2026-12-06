@@ -6,8 +6,8 @@ use culprit_core::{
 
 use crate::query_store::waits;
 use crate::read::NativeRead;
-use culprit_core::analysis::mssql_plan_capture as mssql;
 use culprit_core::telemetry::{NativePlanIdentity, NativeQueryIdentity, WaitCaptureState};
+use culprit_mssql_knowledge::plan_capture as mssql;
 
 #[cfg(test)]
 #[path = "workload/identity_tests.rs"]
@@ -401,15 +401,17 @@ pub(crate) async fn read_query_store<R: crate::read::NativeRead>(
         .filter(|query| texts.get(&query.query_id).is_none_or(|definition| !definition.origin.is_culprit()))
         .map(|q| {
             let current = q.current_plan();
-            let plan = current.and_then(|p| plans_xml.get(&p.plan_id)).and_then(|xml| match mssql::parse(xml) {
-                Ok(plan) => {
-                    plans_parsed += 1;
-                    Some(plan)
-                }
-                Err(_) if mssql::is_empty(xml) => None,
-                Err(_) => {
-                    plan_errors += 1;
-                    None
+            let plan = current.and_then(|p| plans_xml.get(&p.plan_id)).and_then(|xml| {
+                match mssql::parse(xml).and_then(culprit_core::facts::mssql::bind_plan) {
+                    Ok(plan) => {
+                        plans_parsed += 1;
+                        Some(plan)
+                    }
+                    Err(_) if mssql::is_empty(xml) => None,
+                    Err(_) => {
+                        plan_errors += 1;
+                        None
+                    }
                 }
             });
             let text = texts.get(&q.query_id);
@@ -805,7 +807,9 @@ pub(crate) async fn from_plan_cache(
                             text: detail.statement.text(),
                             origin: mssql::PlanInputOrigin::OriginalNative { read: None },
                         },
-                    ) {
+                    )
+                    .and_then(culprit_core::facts::mssql::bind_plan)
+                    {
                         Ok(mut p) => {
                             if p.set_current_type_schema(detail.current_type_schema.clone().map(Box::new)).is_err() {
                                 plan_errors += 1;

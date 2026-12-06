@@ -1348,6 +1348,7 @@ dependencies = [
  "culprit-check-kit",
  "culprit-model",
  "culprit-mssql-portable",
+ "culprit-plans",
  "culprit-protocol",
  "serde",
  "serde_json",
