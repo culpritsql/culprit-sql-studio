@@ -13,12 +13,14 @@ pub(super) struct PoolMemory {
     pub max_percent: i64,
 }
 
+#[cfg(test)]
 pub(super) const STANDARD_POOL_MEMORY: PoolMemory = PoolMemory { min_percent: 0, max_percent: 20 };
 // `probe` executes inside `grant_pool`, so SQLOS binds `dbo.scalar_probe`'s `CACHESTORE_OBJCP` entry to `grant_pool`
 // (`pool_id = 256`), not `default` pool. With `min_percent = 0`, `grant_pool`'s guaranteed floor (`min_memory_kb`) is 0
 // and SQLOS's 1-second `ResourceMonitor` flushes `grant_pool`'s plan cache whenever a `RESOURCE_SEMAPHORE` wait crosses
 // a tick. Setting `min_percent = 25` (`~641 MiB * 3 = 1.88 GiB <= 2.00 GiB` on the 4 GiB fixture) gives `grant_pool` an
 // unshared floor so `MEMORYBROKER_FOR_CACHE` retains `dbo.scalar_probe` even across multi-second semaphore waits.
+#[cfg(any(test, feature = "native-test-support"))]
 pub(super) const SCALAR_QUEUE_POOL_MEMORY: PoolMemory = PoolMemory { min_percent: 25, max_percent: 25 };
 const REQUEST_GRANT_PERCENT: i64 = 100;
 

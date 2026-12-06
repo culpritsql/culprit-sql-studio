@@ -180,19 +180,10 @@ pub(super) async fn verify_actor_disappeared(fixture: &OwnedSourceFixture, datab
 /// Activity/grant rows expose the original request SQL token, not a native plan incarnation. The execution
 /// owner's before/final cache checks separately retain that incarnation; this one token join is shared.
 fn matches_native_statement(request: &ActivityObservation, statement: &CachedStatementContext) -> bool {
-    let Some(hash) = statement.query_hash.as_deref() else {
-        return false;
-    };
-    let Some(expected) = culprit_mssql_knowledge::request_work::mssql_request_statement_identity(
-        statement.identity.sql_handle.trim_start_matches("0x"),
-        statement.identity.statement_start_bytes,
-        statement.identity.statement_end_bytes,
-        statement.database_id,
-    ) else {
-        return false;
-    };
     request.is_valid()
-        && statement.is_valid()
-        && request.statement_identity.as_ref() == Some(&expected)
-        && request.query_hash.as_deref() == Some(hash.trim_start_matches("0x"))
+        && request
+            .statement_identity
+            .as_ref()
+            .zip(request.query_hash.as_deref())
+            .is_some_and(|(identity, hash)| statement.matches_activity_statement(identity, hash))
 }

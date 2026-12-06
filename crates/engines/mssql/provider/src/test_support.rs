@@ -19,11 +19,14 @@ pub(crate) mod query_store_probes;
 pub(crate) mod recorded_runtime;
 #[cfg(any(test, feature = "native-test-support"))]
 pub(crate) use actual_plans::actual_plan_capture;
+#[cfg(any(test, feature = "native-test-support"))]
+pub(crate) use actual_plans::actual_plan_capture_admitted;
 #[cfg(test)]
-pub(crate) use actual_plans::{actual_plan_capture_admitted, actual_plans};
+pub(crate) use actual_plans::actual_plans;
 #[cfg(test)]
 pub(crate) mod owned_captures;
-pub(crate) use cost_receipts::{receipt_directory, save_cost_receipt};
+pub(crate) use cost_receipts::receipt_directory;
+pub use cost_receipts::save_cost_receipt;
 #[cfg(any(test, feature = "native-test-support"))]
 pub(crate) use owned_source::OwnedSourceFixture;
 pub(crate) use owned_source::verify_owned_source;

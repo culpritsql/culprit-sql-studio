@@ -7,21 +7,27 @@ use crate::{
 use culprit_model::Result;
 use futures_util::future::LocalBoxFuture;
 use serde_json::json;
-use std::{fmt::Debug, path::Path, time::Duration};
+#[cfg(test)]
+use std::time::Duration;
+use std::{fmt::Debug, path::Path};
 
 mod selection;
 
 const DIAGNOSTIC_QUERY_CAP: u32 = 3;
 const EXACT_PHASE_QUERY_CAP: u32 = 2;
+#[cfg(test)]
 const EXACT_WINDOW_QUERY_CAP: u32 = 2 * EXACT_PHASE_QUERY_CAP;
+#[cfg(test)]
 const QUIET_INTERVAL_MS: u64 = 250;
 
+#[cfg(test)]
 #[derive(Debug, serde::Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub(in super::super) enum ExactCachePresence {
     Matched,
     NotFound,
 }
+#[cfg(test)]
 #[derive(Debug, serde::Serialize)]
 pub(in super::super) struct ExactCacheQuietWindow {
     before: ExactCachePresence,
@@ -34,11 +40,13 @@ pub(in super::super) struct ExactCacheQuietWindow {
     after_driver_generation_bookkeeping: Option<u64>,
 }
 
+#[cfg(test)]
 #[derive(Clone, Copy)]
 enum CacheBoundary {
     Before,
     After,
 }
+#[cfg(test)]
 impl CacheBoundary {
     fn receipt_name(self) -> &'static str {
         match self {
@@ -47,6 +55,7 @@ impl CacheBoundary {
         }
     }
 }
+#[cfg(test)]
 #[derive(Debug, serde::Serialize)]
 struct ExactCachePhase {
     presence: ExactCachePresence,
@@ -148,6 +157,7 @@ impl Probe {
 
     /// The same pool owns two sequential original readers. One common window bounds both checks and
     /// the cancellable quiet interval; the before reader settles before the after reader can be admitted.
+    #[cfg(test)]
     pub(in super::super) async fn observe_exact_cache_without_collection(
         &self,
         original: &CachedStatementContext,
@@ -175,6 +185,7 @@ impl Probe {
         })
     }
 
+    #[cfg(test)]
     async fn observe_exact_boundary(
         &self,
         original: &CachedStatementContext,
@@ -223,6 +234,7 @@ impl Probe {
     }
 }
 
+#[cfg(test)]
 fn exact_boundary_budget(remaining: Duration) -> Result<CollectionBudget> {
     let mut budget = reader_budget();
     let remaining_ms = u32::try_from(remaining.as_millis()).unwrap_or(u32::MAX);

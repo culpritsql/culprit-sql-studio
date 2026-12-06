@@ -90,6 +90,20 @@ pub struct CachedStatementContext {
     pub source_text_complete: bool,
 }
 impl CachedStatementContext {
+    /// A live activity handle and hash identify this statement within its database and byte range.
+    pub fn matches_activity_statement(&self, identity: &culprit_model::NativeIdentity, hash: &str) -> bool {
+        self.is_valid()
+            && self.query_hash.as_deref().is_some_and(|expected| expected.trim_start_matches("0x") == hash)
+            && crate::request_work::mssql_request_statement_identity(
+                self.identity.sql_handle.trim_start_matches("0x"),
+                self.identity.statement_start_bytes,
+                self.identity.statement_end_bytes,
+                self.database_id,
+            )
+            .as_ref()
+                == Some(identity)
+    }
+
     /// Exact point-native selector. Neither token equality nor this comparison excludes removal and reuse.
     pub fn matches_locator(&self, other: &Self) -> bool {
         self.is_valid()

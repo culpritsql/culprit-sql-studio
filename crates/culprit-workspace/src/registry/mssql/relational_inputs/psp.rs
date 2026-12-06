@@ -2,12 +2,8 @@
 //! Workspace owns Check Kit composition, canonical files, and reopening after the native actor is retired.
 
 use super::*;
-use crate::registry::mssql::MssqlBinding;
-use culprit_collector_host::{
-    analytical::test_support::native_capture::{Captured, OwnedCaptures},
-    capture::SourceFactory,
-};
-use culprit_core::{Environment, ServerInfo, SnapshotDraft as Snapshot, TelemetryProvider, coverage::CoverageExt as _};
+use culprit_collector_host::analytical::test_support::native_capture::{Captured, OwnedCaptures};
+use culprit_core::{Environment, ServerInfo, SnapshotDraft as Snapshot, coverage::CoverageExt as _};
 use culprit_mssql_provider::{
     MssqlProvider,
     native_test_support::{PspAcceptanceHost, PspPopulations, PspVariant, run_psp_acceptance},
@@ -15,21 +11,6 @@ use culprit_mssql_provider::{
 use culprit_read::cancellation::CollectionCancellation;
 
 const CONNECTION: &str = "owned-psp-native";
-
-struct Source(MssqlBinding);
-
-#[async_trait::async_trait]
-impl SourceFactory<BuiltinCaptureFiles> for Source {
-    fn capture_admission(
-        &self,
-    ) -> std::sync::Arc<dyn culprit_collector_host::capture::CaptureAdmission<BuiltinCaptureFiles>> {
-        crate::capture_fixture_roster()
-    }
-
-    async fn open(&self, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
-        self.0.telemetry_source(request)
-    }
-}
 
 #[derive(Clone)]
 struct SelectedVariant {
@@ -82,8 +63,12 @@ impl PspAcceptanceHost for Host {
         cancellation: &CollectionCancellation,
     ) {
         let mut owner = OwnedCaptures::new().unwrap();
-        let capture =
-            owner.capture(CONNECTION, request(), cancellation, |_| Source(MssqlBinding(provider))).await.unwrap();
+        let capture = owner
+            .capture(CONNECTION, owned_snapshot_request(SnapshotDataset::RetainedPlans), cancellation, |_| {
+                OwnedSqlSource(MssqlBinding(provider))
+            })
+            .await
+            .unwrap();
         let selected = variants.into_iter().map(|variant| select(&capture, variant)).collect();
         let witness = RetainedVariants { owner, capture, selected };
         witness.check_replay().await;
@@ -95,19 +80,6 @@ impl PspAcceptanceHost for Host {
         witness.owner.verify_retained(&witness.capture).await.unwrap();
         witness.check_replay().await;
     }
-}
-
-fn request() -> CollectionRequest {
-    let provisional = CollectionRequest {
-        subject: CollectionSubject::Database,
-        selection: CollectionSelection::plain_snapshot(SnapshotDataset::RetainedPlans),
-        budget: CollectionBudget::default(),
-    };
-    let recipe = culprit_mssql_provider::telemetry_recipes()
-        .into_iter()
-        .find(|recipe| recipe.accepts(&provisional))
-        .expect("retained plans are a declared source");
-    CollectionRequest { budget: provisional.budget.intersection(&recipe.budget), ..provisional }
 }
 
 fn select(capture: &Captured, variant: PspVariant) -> SelectedVariant {
@@ -215,9 +187,12 @@ fn psp_host_retains_the_archive_without_inlining_native_row_data() {
         assert!(std::mem::size_of::<F>() <= MAX_INLINE_BYTES);
     }
     assert_capture_future(|owner, cancellation| {
-        owner.capture(CONNECTION, request(), cancellation, |_| -> Source {
-            unreachable!("stack check never polls a fixture")
-        })
+        owner.capture(
+            CONNECTION,
+            owned_snapshot_request(SnapshotDataset::RetainedPlans),
+            cancellation,
+            |_| -> OwnedSqlSource { unreachable!("stack check never polls a fixture") },
+        )
     });
 }
 

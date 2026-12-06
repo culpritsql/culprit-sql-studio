@@ -26,6 +26,13 @@ pub use crate::relational_inputs::native_tests::psp::{
     PspAcceptanceHost, PspPopulations, PspVariant, run_psp_acceptance,
 };
 
+pub use crate::activity::memory::native_tests::run_scalar_grant_archive;
+pub use crate::relational_inputs::native_tests::scalar::grant_archive::{
+    ScalarGrantArchive, ScalarGrantComparison, ScalarGrantPoint, ScalarGrantWait, scalar_grant_future_sizes,
+};
+
+pub use crate::test_support::save_cost_receipt;
+
 /// Run the actual statement adapter against a fake TDS peer on loopback in a debug/test build.
 pub fn loopback_statement_provider(port: u16) -> crate::MssqlProvider {
     let host = std::net::Ipv4Addr::LOCALHOST.to_string();
