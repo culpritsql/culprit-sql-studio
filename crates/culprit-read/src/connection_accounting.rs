@@ -1,5 +1,5 @@
 //! A bounded observer of existing connection/read owners; guards add no scheduling or native work.
-use super::{
+use culprit_protocol::{
     MAX_READ_CONNECTION_ATTEMPTS, MAX_READ_CONNECTION_PHASES, ReadConnectionAttempt, ReadConnectionOutcome,
     ReadConnectionPhase, ReadConnectionStage, ReadConnectionUse, ReadConnectionWork,
 };

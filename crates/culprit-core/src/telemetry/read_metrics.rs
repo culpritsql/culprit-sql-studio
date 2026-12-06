@@ -21,11 +21,6 @@ pub struct ReadStopCount {
     pub reason: CollectionStop,
     pub tasks: u32,
 }
-impl ReadStopCount {
-    pub(crate) fn valid_reason(reason: CollectionStop) -> bool {
-        !matches!(reason, CollectionStop::Pending | CollectionStop::CancellationUnconfirmed)
-    }
-}
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
 #[serde(deny_unknown_fields)]
@@ -51,7 +46,7 @@ impl ReadQueryMetrics {
         let mut total = 0u64;
         self.stop_causes.iter().enumerate().all(|(index, cause)| {
             total += u64::from(cause.tasks);
-            ReadStopCount::valid_reason(cause.reason)
+            cause.reason.is_stop_request()
                 && cause.tasks > 0
                 && !self.stop_causes[..index].iter().any(|before| before.reason == cause.reason)
                 && total <= u64::from(self.failures)
