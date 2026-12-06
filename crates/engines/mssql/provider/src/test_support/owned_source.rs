@@ -24,7 +24,7 @@ struct OwnedSourceAdmission {
 }
 
 impl OwnedSourceAdmission {
-    fn from_environment() -> culprit_core::Result<Self> {
+    fn from_environment() -> culprit_model::Result<Self> {
         let owner = std::env::var("CULPRIT_SMOKE_OWNER").map_err(|_| invalid_data())?;
         let database = std::env::var("CULPRIT_SMOKE_DATABASE").map_err(|_| invalid_data())?;
         let role = std::env::var("CULPRIT_MSSQL_REPLICATION_EXPECT_ROLE").ok();
@@ -32,7 +32,7 @@ impl OwnedSourceAdmission {
         Self::new(&owner, &database, role.as_deref(), group.as_deref())
     }
 
-    fn new(owner: &str, database: &str, role: Option<&str>, group: Option<&str>) -> culprit_core::Result<Self> {
+    fn new(owner: &str, database: &str, role: Option<&str>, group: Option<&str>) -> culprit_model::Result<Self> {
         if !valid_owner(owner) {
             return Err(invalid_data());
         }
@@ -60,14 +60,14 @@ impl OwnedSourceAdmission {
         Ok(Self { database: database.into(), machine })
     }
 
-    fn validate_row(&self, row: &Rec) -> culprit_core::Result<()> {
+    fn validate_row(&self, row: &Rec) -> culprit_model::Result<()> {
         if text(row, "machine")? != self.machine || text(row, "owned_database")? != self.database {
             return Err(invalid_data());
         }
         Ok(())
     }
 
-    async fn verify(&self, client: &mut MsClient) -> culprit_core::Result<()> {
+    async fn verify(&self, client: &mut MsClient) -> culprit_model::Result<()> {
         let mut query = tiberius::Query::new(OWNED_SOURCE_SQL);
         query.bind(self.database.as_str());
         let rows = query.query(client).await.map_err(map_error)?.into_results().await.map_err(map_error)?;
@@ -86,18 +86,14 @@ pub(crate) struct OwnedSourceFixture {
     pub(crate) port: u16,
     pub(crate) database: String,
     pub(crate) pool: Arc<Pool>,
-    #[cfg(test)]
     pub(crate) admission_elapsed_ms: f64,
-    password: culprit_core::Secret,
+    password: culprit_model::Secret,
 }
 
 #[cfg(any(test, feature = "native-test-support"))]
 impl OwnedSourceFixture {
-    pub(crate) async fn open(application: &str) -> culprit_core::Result<Self> {
-        #[cfg(test)]
+    pub(crate) async fn open(application: &str) -> culprit_model::Result<Self> {
         let started = Instant::now();
-        #[cfg(not(test))]
-        let _ = Instant::now();
         let authorized = OwnedSourceAdmission::from_environment()?;
         let port = std::env::var("CULPRIT_MSSQL_SOURCE_TEST_PORT").expect("owned loopback port").parse().unwrap();
         let password = std::env::var("CULPRIT_MSSQL_SOURCE_TEST_PASSWORD").expect("owned source password");
@@ -110,17 +106,16 @@ impl OwnedSourceFixture {
             port,
             database,
             password: password.into(),
-            #[cfg(test)]
             admission_elapsed_ms: started.elapsed().as_secs_f64() * 1000.0,
         })
     }
 
-    pub(crate) fn password(&self) -> &culprit_core::Secret {
+    pub(crate) fn password(&self) -> &culprit_model::Secret {
         &self.password
     }
 }
 
-pub(crate) async fn verify_owned_source(client: &mut MsClient) -> culprit_core::Result<()> {
+pub(crate) async fn verify_owned_source(client: &mut MsClient) -> culprit_model::Result<()> {
     OwnedSourceAdmission::from_environment()?.verify(client).await
 }
 

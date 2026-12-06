@@ -3,7 +3,7 @@
 #[cfg(feature = "clickhouse")]
 mod clickhouse;
 #[cfg(feature = "mssql")]
-mod mssql;
+pub(crate) mod mssql;
 #[cfg(feature = "mysql")]
 pub(crate) mod mysql;
 #[cfg(any(feature = "postgres", feature = "yugabyte"))]
@@ -212,7 +212,7 @@ fn postgres_registration() -> Result<ProviderRegistration> {
 fn profile_intake(registration: ProviderRegistration) -> Result<ProviderRegistration> {
     #[cfg(feature = "collector")]
     let registration = registration.with_profile_source(
-        culprit_mssql_provider::telemetry_profile_selectors(),
+        mssql::recipes::profile_selectors(),
         Arc::new(|provider, request, profile| provider.telemetry()?.telemetry_source_for_profile(request, profile)),
     )?;
     Ok(registration)
@@ -316,7 +316,7 @@ mod tests {
                 #[cfg(feature = "postgres")]
                 "postgres" => postgres::recipes::profile_selectors(),
                 #[cfg(feature = "mssql")]
-                "mssql" => culprit_mssql_provider::telemetry_profile_selectors(),
+                "mssql" => mssql::recipes::profile_selectors(),
                 #[cfg(feature = "mysql")]
                 "mysql" => mysql::profile_selectors(),
                 _ => vec![],

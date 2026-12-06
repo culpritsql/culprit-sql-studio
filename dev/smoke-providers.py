@@ -102,7 +102,6 @@ OPTIONAL_NATIVE_MODULES = {
         "registry::postgres::telemetry::transaction_metadata::native_tests::",
     ),
     "culprit-mssql-provider": (
-        "conn::native_tests::refused_connection::",
         "activity::native_tests::census::idle_connections::",
         "activity::native_tests::census::instance::",
         "activity::page_targets::native_tests::schema_queue::",
@@ -125,6 +124,7 @@ MSSQL_WORKER_STARVATION_TEST = (
     "checks_synthesis::explanations::context_tests::native_worker_starvation::"
     "owned_mssql_worker_starvation_burst_and_controlled_census_reach_canonical_gold_with_quiescent_settlement"
 )
+MSSQL_REFUSED_CONNECTION = "registry::mssql::refused_connection::"
 MSSQL_RELATIONAL_INPUT_TESTS = "registry::mssql::relational_inputs::"
 MYSQL_OPERATIONAL_TESTS = "registry::mysql::fixture::operational::"
 
@@ -587,7 +587,7 @@ SELECT 1;"""
         skips = [skip] if isinstance(skip, str) else list(skip or [])
         optional = OPTIONAL_NATIVE_MODULES.get(crate, ())
         if self.fixture.engine == "mssql" and crate == "culprit-workspace":
-            optional += (MSSQL_SCALAR_GRANT_TEST,)
+            optional += (MSSQL_SCALAR_GRANT_TEST, MSSQL_REFUSED_CONNECTION)
         skips += [module for module in optional if module not in selection]
         run_tests(self.commands, crate, selection, self.test_environment() | (environment or {}),
                   library=library, skip=list(dict.fromkeys(skips)), test_features=test_features)
@@ -599,7 +599,7 @@ SELECT 1;"""
                     self.test(crate, selection, test_features=("postgres-native-tests",))
                 elif crate == "culprit-workspace" and selection.startswith("registry::mysql::fixture::"):
                     self.test(crate, selection, test_features=("mysql-native-tests",))
-                elif crate == "culprit-workspace" and (selection.startswith(MSSQL_RELATIONAL_INPUT_TESTS)
+                elif crate == "culprit-workspace" and (selection.startswith((MSSQL_RELATIONAL_INPUT_TESTS, MSSQL_REFUSED_CONNECTION))
                                                      or selection == MSSQL_WORKER_STARVATION_TEST):
                     self.test(crate, selection, test_features=("mssql-native-tests",))
                 else:

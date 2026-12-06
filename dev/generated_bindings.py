@@ -234,6 +234,7 @@ def binding_owners():
             ClickHouseOriginalCondition WindowClickHouseCapture
         """.split()),
         "mssql-knowledge": frozenset(name + ".ts" for name in """
+            MssqlRecoveryEndpoint MssqlRedoRequest
             TableFullTextEntry TableFullTextReport TableTemporalField TableTemporalEntry TableTemporalReport CacheEntryMemoryReport CacheEntryPopulationComparison CacheEntryRetainedChange CacheEntryMemoryExplanation CacheEntryContextDifference
             RetainedPlanProvenance MssqlCachedDefinition MssqlCachedPayload MssqlModuleParameters MssqlParameterContextProof MssqlRelationalInputBinding MssqlRelationalInputProof MssqlRetainedPlanDefinition
             ExecutionGrantObservation ExecutionGrantQueue ExecutionGrantResourceObservation ExecutionGrantState GrantStatementRelationship MssqlStoredTempdbDataLimits MssqlWorkloadGroupTempdbObservation RequestGrantAssociation RequestMemorySnapshot

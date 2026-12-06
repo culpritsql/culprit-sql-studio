@@ -4,7 +4,19 @@ use super::{
     capture::{CompletedActivityFrame, PendingActivityFrame},
     participants::{self, RequestState},
 };
-use culprit_core::{Result, telemetry::*};
+#[cfg(test)]
+use culprit_core::telemetry::*;
+use culprit_model::{
+    ActivityKey, NativeActivityIdentity, ObservationBounds, Result, StateSourceCoverage,
+    identity::{BlockingRequestState, FocusedRequestBinding, FocusedRequestMembership},
+};
+use culprit_protocol::{
+    CollectionBudget, CollectionStop, MAX_BLOCKING_LOOKUPS, MAX_BLOCKING_PARTICIPANTS,
+    activity::{
+        ActivityWaitOwner, BlockingClosureDescription, BlockingClosureStatus, BlockingContextSelection,
+        MAX_ACTIVITY_LOCK_RESOURCES, MAX_BLOCKING_DEPTH,
+    },
+};
 use std::collections::BTreeSet;
 
 mod metadata_locks;

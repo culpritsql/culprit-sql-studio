@@ -66,7 +66,7 @@ impl Route {
             Self::Snapshot(_) => requested.clone(),
         }
     }
-    #[cfg(test)]
+    #[cfg(any(test, feature = "collector"))]
     fn supports_profile(self) -> bool {
         matches!(self, Self::Activity | Self::Snapshot(Recipe::Settings | Recipe::Statements))
     }
@@ -257,7 +257,7 @@ const REGISTRATIONS: &[Registration] = &[
     Registration::snapshot("postgres.statistics", Recipe::Catalog(culprit_protocol::CatalogDefinitionKind::Statistics)),
 ];
 
-#[cfg(test)]
+#[cfg(any(test, feature = "collector"))]
 pub(crate) fn profile_selectors() -> Vec<RecipeSelector> {
     REGISTRATIONS
         .iter()

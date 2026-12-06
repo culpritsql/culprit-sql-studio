@@ -207,11 +207,6 @@ pub fn telemetry_recipes() -> Vec<culprit_core::telemetry::RecipeDescriptor> {
     telemetry::recipes()
 }
 
-/// Existing baseline readers capable of enforcing an independently admitted native profile. No admission is issued.
-pub fn telemetry_profile_selectors() -> Vec<culprit_core::telemetry::RecipeSelector> {
-    telemetry::profile_selectors()
-}
-
 impl MssqlProvider {
     pub async fn discover_resource(
         &self,

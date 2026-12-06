@@ -661,18 +661,6 @@ pub(super) fn declarations() -> Vec<RecipeDescriptor> {
     REGISTRATIONS.iter().map(Registration::descriptor).collect()
 }
 
-pub(super) fn profile_selectors() -> Vec<RecipeSelector> {
-    vec![
-        RecipeSelector::Collection(TelemetryCollection::Activity),
-        RecipeSelector::Collection(TelemetryCollection::DeadlockHistory),
-        RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Cleanup)),
-        RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Mssql(MssqlDataset::MemoryFailures))),
-        RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Operational)),
-        RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Settings)),
-        RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Mssql(MssqlDataset::WaitCounters))),
-    ]
-}
-
 /// Discovery has already observed the native platform. Derive its routes from the same registrations without
 /// equating this platform filter with live permissions, retained evidence or production work qualification.
 pub fn collections_for(resource: &SharedResourceIdentity, edition: i64) -> Vec<TelemetryCollection> {

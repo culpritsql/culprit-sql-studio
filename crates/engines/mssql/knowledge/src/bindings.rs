@@ -16,6 +16,7 @@ use crate::memory_failures::{
 };
 use crate::native_failures::extended_events::MssqlExtendedEventsSnapshot;
 use crate::replication::hyperscale::{MssqlHyperscaleReplica, MssqlReplicationScope};
+use crate::replication::recovery::{MssqlRecoveryEndpoint, MssqlRedoRequest};
 use crate::replication::samples::{
     AvailabilityGroupContext, AvailabilityReplicaContext, AvailabilityReplicaSample, GeoReplicationSample,
     MssqlAzureReplicaState, MssqlReplicaDatabaseProgress,
@@ -366,6 +367,8 @@ fn export_engine_declarations() {
     AvailabilityGroupContext::export(&config).unwrap();
     AvailabilityReplicaContext::export(&config).unwrap();
     AvailabilityReplicaSample::export(&config).unwrap();
+    MssqlRecoveryEndpoint::export(&config).unwrap();
+    MssqlRedoRequest::export(&config).unwrap();
     GeoReplicationSample::export(&config).unwrap();
     MssqlAzureReplicaState::export(&config).unwrap();
     MssqlReplicaDatabaseProgress::export(&config).unwrap();

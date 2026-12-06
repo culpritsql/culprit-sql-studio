@@ -151,7 +151,7 @@ async fn observe_retirement(
     cancellation: &CollectionCancellation,
 ) -> Result<String> {
     loop {
-        crate::test_support::owned_case::require_active(cancellation)?;
+        require_active(cancellation)?;
         if outbox.status(OUTBOX_CAPTURE_LIMIT, None).await?.captures == 0 {
             return store.checkpoint_head().await?.ok_or_else(invalid_data);
         }
