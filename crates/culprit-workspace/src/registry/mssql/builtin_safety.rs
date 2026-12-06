@@ -1,8 +1,5 @@
 //! Validated built-in safety for bounded SQL Server and Azure SQL metadata readers, not measured CPU or cost receipts.
 use culprit_core::{Result, telemetry::*};
-use culprit_mssql::dataset::MssqlDataset;
-use culprit_mssql::focused_recipe::MssqlFocusedRecipeKind;
-use culprit_mssql::source_read::MssqlQuestion;
 
 pub(super) fn policy(
     recipe_id: &str,

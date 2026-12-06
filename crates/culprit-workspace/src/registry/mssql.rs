@@ -90,7 +90,7 @@ impl MssqlBinding {
     }
     fn counter_source(
         &self,
-        point: culprit_mssql::resources::counter_capture::CounterRead,
+        point: culprit_mssql_provider::CounterRead,
         request: &CollectionRequest,
         admission: Option<&SourceProfileAdmission>,
     ) -> Result<Box<dyn TelemetrySource>> {

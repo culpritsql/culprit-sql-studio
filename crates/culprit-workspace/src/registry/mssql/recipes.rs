@@ -3,12 +3,10 @@ mod profiles;
 use super::builtin_safety;
 use culprit_core::telemetry::*;
 use culprit_model::{Result, SharedResourceIdentity, SharedResourceKind};
-use culprit_mssql::focused_recipe::MssqlFocusedRecipeKind;
 use culprit_mssql::read_sources;
-use culprit_mssql::{catalog::capture::CatalogRead, plan_capture::cache::CacheRead};
 use culprit_mssql_provider::{
-    DeadlockSelection, HistorySelection, LogicalRead, ManagedInstanceSelection, QueryPlanPoint,
-    ResourceHistorySelection, capture_budgets as budgets,
+    CacheRead, CatalogRead, CounterRead, DeadlockSelection, HistorySelection, LocalPoint, LogicalRead,
+    ManagedInstanceSelection, ProcessorRead, QueryPlanPoint, ResourceHistorySelection, capture_budgets as budgets,
 };
 #[cfg(any(feature = "collector", test))]
 pub(crate) use profiles::profile_selectors;
@@ -40,9 +38,9 @@ pub(super) enum MssqlCollectionPlan {
 #[derive(Clone, Copy)]
 pub(super) enum MssqlFrozenKind {
     Operational,
-    Counters(culprit_mssql::resources::counter_capture::CounterRead),
-    Processor(culprit_mssql::resources::processor_capture::ProcessorRead),
-    LocalPoint(culprit_mssql::local_point::LocalPoint),
+    Counters(CounterRead),
+    Processor(ProcessorRead),
+    LocalPoint(LocalPoint),
     Settings,
     ColumnstoreRowgroups,
     FullTextPopulations,
@@ -54,7 +52,7 @@ pub(super) enum MssqlFrozenKind {
     Cleanup,
     BackupHistory,
     ExtendedEvents,
-    ChangeCapture(culprit_mssql::operations::change_capture::MssqlChangeCaptureFamily),
+    ChangeCapture(MssqlChangeCaptureFamily),
     Replication,
     AgentJobs,
     CompilerAdmission,
@@ -167,7 +165,7 @@ impl Registration {
         let provider_matches = match &request.subject {
             CollectionSubject::Database => true,
             CollectionSubject::ConfiguredConnection { .. } => false,
-            CollectionSubject::Shared { resource } => resource.engine == culprit_mssql::ID,
+            CollectionSubject::Shared { resource } => resource.engine == culprit_mssql_portable::ID,
         };
         provider_matches
             && self.selector.matches(request)
@@ -227,9 +225,7 @@ const REGISTRATIONS: &[Registration] = &[
         RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Mssql(
             MssqlDataset::DatabasePerformanceCounters,
         ))),
-        Constructor::Frozen(MssqlFrozenKind::LocalPoint(
-            culprit_mssql::local_point::LocalPoint::DatabasePerformanceCounters,
-        )),
+        Constructor::Frozen(MssqlFrozenKind::LocalPoint(LocalPoint::DatabasePerformanceCounters)),
     )
     .on_editions(&[2, 3, 4])
     .bounded(budgets::local_point)
@@ -237,7 +233,7 @@ const REGISTRATIONS: &[Registration] = &[
     Registration::new(
         SUSPECT_RECIPE.id,
         RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Mssql(MssqlDataset::SuspectPages))),
-        Constructor::Frozen(MssqlFrozenKind::LocalPoint(culprit_mssql::local_point::LocalPoint::SuspectPages)),
+        Constructor::Frozen(MssqlFrozenKind::LocalPoint(LocalPoint::SuspectPages)),
     )
     .on_editions(SUSPECT_EDITIONS)
     .bounded(budgets::suspect_pages)
@@ -469,18 +465,14 @@ const REGISTRATIONS: &[Registration] = &[
     Registration::new(
         "mssql.cdc",
         RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Mssql(MssqlDataset::Cdc))),
-        Constructor::Frozen(MssqlFrozenKind::ChangeCapture(
-            culprit_mssql::operations::change_capture::MssqlChangeCaptureFamily::Cdc,
-        )),
+        Constructor::Frozen(MssqlFrozenKind::ChangeCapture(MssqlChangeCaptureFamily::Cdc)),
     )
     .bounded(budgets::change_capture)
     .version(3),
     Registration::new(
         "mssql.change-feed",
         RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Mssql(MssqlDataset::ChangeFeed))),
-        Constructor::Frozen(MssqlFrozenKind::ChangeCapture(
-            culprit_mssql::operations::change_capture::MssqlChangeCaptureFamily::ChangeFeed,
-        )),
+        Constructor::Frozen(MssqlFrozenKind::ChangeCapture(MssqlChangeCaptureFamily::ChangeFeed)),
     )
     .bounded(budgets::change_capture)
     .version(2),
@@ -504,9 +496,7 @@ const REGISTRATIONS: &[Registration] = &[
     Registration::new(
         "mssql.process-cpu",
         RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Mssql(MssqlDataset::ProcessCpu))),
-        Constructor::Frozen(MssqlFrozenKind::Processor(
-            culprit_mssql::resources::processor_capture::ProcessorRead::ProcessCpu,
-        )),
+        Constructor::Frozen(MssqlFrozenKind::Processor(ProcessorRead::ProcessCpu)),
     )
     .shared(&[RecipeSubject::Shared(SharedResourceKind::Instance)])
     .on_editions(&[2, 3, 4])
@@ -514,9 +504,7 @@ const REGISTRATIONS: &[Registration] = &[
     Registration::new(
         "mssql.numa-nodes",
         RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Mssql(MssqlDataset::NumaNodes))),
-        Constructor::Frozen(MssqlFrozenKind::Processor(
-            culprit_mssql::resources::processor_capture::ProcessorRead::NumaNodes,
-        )),
+        Constructor::Frozen(MssqlFrozenKind::Processor(ProcessorRead::NumaNodes)),
     )
     .shared(&[RecipeSubject::Shared(SharedResourceKind::Instance)])
     .on_editions(culprit_mssql::platform::INSTANCE_RESOURCE_EDITIONS)
@@ -543,9 +531,7 @@ const REGISTRATIONS: &[Registration] = &[
     Registration::new(
         "mssql.memory-failures",
         RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Mssql(MssqlDataset::MemoryFailures))),
-        Constructor::Frozen(MssqlFrozenKind::Counters(
-            culprit_mssql::resources::counter_capture::CounterRead::MemoryFailures,
-        )),
+        Constructor::Frozen(MssqlFrozenKind::Counters(CounterRead::MemoryFailures)),
     )
     .shared(&[RecipeSubject::Shared(SharedResourceKind::Instance), RecipeSubject::Shared(SharedResourceKind::Pool)])
     .bounded(budgets::memory_failure)
@@ -586,7 +572,7 @@ const REGISTRATIONS: &[Registration] = &[
     Registration::new(
         "mssql.pool-wait-counters",
         RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Mssql(MssqlDataset::WaitCounters))),
-        Constructor::Frozen(MssqlFrozenKind::Counters(culprit_mssql::resources::counter_capture::CounterRead::Waits)),
+        Constructor::Frozen(MssqlFrozenKind::Counters(CounterRead::Waits)),
     )
     .shared(&[RecipeSubject::Shared(SharedResourceKind::Pool)])
     .on_editions(&[culprit_mssql::platform::ENGINE_EDITION_AZURE_SQL_DATABASE])
@@ -594,7 +580,7 @@ const REGISTRATIONS: &[Registration] = &[
     Registration::new(
         "mssql.wait-counters",
         RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Mssql(MssqlDataset::WaitCounters))),
-        Constructor::Frozen(MssqlFrozenKind::Counters(culprit_mssql::resources::counter_capture::CounterRead::Waits)),
+        Constructor::Frozen(MssqlFrozenKind::Counters(CounterRead::Waits)),
     )
     .on_editions(&[culprit_mssql::platform::ENGINE_EDITION_AZURE_SQL_DATABASE])
     .bounded(budgets::wait_counter)
@@ -603,7 +589,7 @@ const REGISTRATIONS: &[Registration] = &[
     Registration::new(
         "mssql.instance-wait-counters",
         RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Mssql(MssqlDataset::WaitCounters))),
-        Constructor::Frozen(MssqlFrozenKind::Counters(culprit_mssql::resources::counter_capture::CounterRead::Waits)),
+        Constructor::Frozen(MssqlFrozenKind::Counters(CounterRead::Waits)),
     )
     .shared(&[RecipeSubject::Shared(SharedResourceKind::Instance)])
     .on_editions(culprit_mssql::platform::INSTANCE_RESOURCE_EDITIONS)
@@ -723,28 +709,28 @@ pub(super) fn collections_for(resource: &SharedResourceIdentity, edition: i64) -
 pub(super) fn deadlock_selection(request: &CollectionRequest, profiled: bool) -> Result<DeadlockSelection> {
     request.validate()?;
     let CollectionSelection::DeadlockHistory { from, until } = &request.selection else {
-        return Err(culprit_mssql::row::invalid_data());
+        return Err(culprit_read::invalid_source());
     };
     DeadlockSelection::new(&request.subject, from, until, &request.budget, profiled)
 }
 
 pub(super) fn managed_instance_selection(request: &CollectionRequest) -> Result<ManagedInstanceSelection> {
     if request.collection() != TelemetryCollection::ResourceHistory {
-        return Err(culprit_mssql::row::invalid_data());
+        return Err(culprit_read::invalid_source());
     }
     ManagedInstanceSelection::new(&request.subject, request.bounds()?, &request.budget)
 }
 
 pub(super) fn resource_history_selection(request: &CollectionRequest) -> Result<ResourceHistorySelection> {
     if request.collection() != TelemetryCollection::ResourceHistory {
-        return Err(culprit_mssql::row::invalid_data());
+        return Err(culprit_read::invalid_source());
     }
     ResourceHistorySelection::new(request.subject.clone(), request.bounds()?, request.budget.clone())
 }
 
 pub(super) fn history_selection(request: &CollectionRequest) -> Result<HistorySelection> {
     let CollectionSelection::QueryHistory { from, until } = &request.selection else {
-        return Err(culprit_mssql::row::invalid_data());
+        return Err(culprit_read::invalid_source());
     };
     HistorySelection::new(from, until, request.budget.clone())
 }

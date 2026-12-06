@@ -105,7 +105,9 @@ mod telemetry;
 pub use activity::ActivityApproval;
 pub use culprit_mssql_knowledge::{
     catalog::capture::CatalogRead,
+    local_point::LocalPoint,
     plan_capture::cache::{CacheFocus, CacheRead},
+    resources::{counter_capture::CounterRead, processor_capture::ProcessorRead},
 };
 pub use telemetry::{
     ActivityCensusCapture, BackupHistoryCapture, BlockingCapture, CacheCapture, CatalogCapture, CompilerCapture,
@@ -542,7 +544,7 @@ impl MssqlProvider {
     }
     pub fn open_counter_capture(
         &self,
-        point: culprit_mssql_knowledge::resources::counter_capture::CounterRead,
+        point: CounterRead,
         subject: &culprit_protocol::CollectionSubject,
         budget: &culprit_protocol::CollectionBudget,
         profile: Option<ActivityApproval>,
@@ -559,7 +561,7 @@ impl MssqlProvider {
     }
     pub fn open_processor_capture(
         &self,
-        point: culprit_mssql_knowledge::resources::processor_capture::ProcessorRead,
+        point: ProcessorRead,
         subject: &culprit_protocol::CollectionSubject,
         budget: &culprit_protocol::CollectionBudget,
     ) -> Result<ProcessorCapture> {
@@ -567,7 +569,7 @@ impl MssqlProvider {
     }
     pub fn open_local_point(
         &self,
-        point: culprit_mssql_knowledge::local_point::LocalPoint,
+        point: LocalPoint,
         budget: &culprit_protocol::CollectionBudget,
     ) -> Result<LocalPointCapture> {
         telemetry::open_local_point(self.pool.clone(), point, budget, self.endpoint_host.clone(), self.endpoint_port)
