@@ -7,7 +7,15 @@
 use crate::dialect::GrammarProfile;
 use crate::finding::Finding;
 use crate::model::SnapshotDraft as Snapshot;
-use culprit_model::{REDACTED_PLACEHOLDER, RedactionStamps, RedactionToken, SensitiveKind, StampLookup};
+#[cfg(test)]
+use culprit_model::redact::redact_identity;
+pub(crate) use culprit_model::redact::redact_scoped_message;
+pub(in crate::redact) use culprit_model::redact::{
+    redact_baseline_with, redact_identity_with, redact_measurement_with, redact_native_identity,
+    redact_native_qualifiers, redact_reference, redact_resource_identity, redact_scope,
+};
+use culprit_model::{RedactionStamps, SensitiveKind, StampLookup};
+pub(in crate::redact) use culprit_protocol::redact::{redact_partition, redact_read_context, redact_target};
 
 mod connection_outcomes;
 mod instance_resources;
@@ -19,7 +27,6 @@ pub(crate) mod postgres;
 mod replication;
 mod resource_counters;
 mod resources;
-mod sensitive;
 mod sql;
 mod statement_work;
 pub(crate) mod visit;
@@ -28,13 +35,12 @@ mod wait_counters;
 pub use plan::is_showplan_xml_document;
 pub(crate) use plan::redact_native_for_profile;
 pub use plan::{redact_native_in, redact_parameter_context_in, redact_plan_in};
-pub use sensitive::shared_sensitive_label;
 pub use sql::{redact_prose_for_grammar, strip_database};
 pub use sql::{
     redact_prose_in_mode_for_grammar, redact_sql_for_grammar, redact_sql_in_mode_for_grammar,
     redact_strings_for_grammar,
 };
-pub use visit::{visit_baseline_sensitive, visit_snapshot_sensitive};
+pub use visit::visit_snapshot_sensitive;
 
 pub(crate) enum FactShareDisposition {
     Keep,
@@ -44,70 +50,6 @@ pub(crate) enum FactShareDisposition {
 #[cfg(test)]
 pub(crate) fn stamp_snapshot_for_test(snapshot: &mut Snapshot) {
     visit::test_stamps::stamp_snapshot(snapshot);
-}
-
-/// Keep database labels and equality relationships, without retaining connection endpoints or file paths.
-pub fn redact_identity(identity: &mut crate::DatabaseIdentity) {
-    redact_identity_with(identity, &StampLookup::unstamped());
-}
-
-pub fn redact_identity_with(identity: &mut crate::DatabaseIdentity, lookup: &StampLookup<'_>) {
-    use crate::DatabaseLocation;
-    match &mut identity.location {
-        DatabaseLocation::Server { host, port, instance } => {
-            if !host.trim().is_empty() {
-                *host = if lookup.is_already_shared() && *port == 1 && RedactionToken::parse(host).is_ok() {
-                    host.clone()
-                } else {
-                    lookup.mask(SensitiveKind::HostEndpoint, &visit::canonical_server_endpoint(host, *port))
-                };
-            }
-            if *port != 0 {
-                *port = 1;
-            }
-            *instance = instance.as_deref().map(|v| lookup.mask(SensitiveKind::Node, v));
-        }
-        DatabaseLocation::Socket { directory, port } => {
-            if !directory.is_empty() {
-                *directory = if lookup.is_already_shared() && *port == 1 && RedactionToken::parse(directory).is_ok() {
-                    directory.clone()
-                } else {
-                    lookup.mask(SensitiveKind::SocketEndpoint, &format!("{directory}:{port}"))
-                };
-            }
-            if *port != 0 {
-                *port = 1;
-            }
-        }
-        DatabaseLocation::File { path } if !path.is_empty() => *path = lookup.mask(SensitiveKind::FilePath, path),
-        _ => {}
-    }
-    identity.incarnation = identity.incarnation.as_deref().map(|v| lookup.mask(SensitiveKind::Incarnation, v));
-}
-
-/// Keep a shared resource's kind and equality relationships without publishing its physical native identity.
-pub fn redact_resource_identity(identity: &mut crate::telemetry::SharedResourceIdentity, lookup: &StampLookup<'_>) {
-    for native in [&mut identity.namespace, &mut identity.native] {
-        redact_native_identity(native, lookup);
-    }
-}
-
-/// Keep equality and repeat-sharing stability without publishing a physical source's native identity.
-pub(in crate::redact) fn redact_native_identity(
-    identity: &mut crate::telemetry::NativeIdentity,
-    lookup: &StampLookup<'_>,
-) {
-    identity.id = lookup.mask(SensitiveKind::NativeIdentity, &identity.id);
-    redact_native_qualifiers(identity, lookup);
-}
-
-pub(in crate::redact) fn redact_native_qualifiers(
-    identity: &mut crate::telemetry::NativeIdentity,
-    lookup: &StampLookup<'_>,
-) {
-    for value in identity.qualifiers.values_mut() {
-        *value = lookup.mask(SensitiveKind::NativeQualifierValue, value);
-    }
 }
 
 pub(in crate::redact) fn redact_page_target(
@@ -166,114 +108,6 @@ pub(in crate::redact) fn redact_activity_context_for_sharing(observation: &mut c
     }
 }
 
-pub(in crate::redact) fn redact_target(target: &mut crate::telemetry::CollectionTarget, lookup: &StampLookup<'_>) {
-    match target {
-        crate::telemetry::CollectionTarget::Database(identity) => redact_identity_with(identity, lookup),
-        crate::telemetry::CollectionTarget::Shared(identity) => redact_resource_identity(identity, lookup),
-        crate::telemetry::CollectionTarget::ConfiguredConnection(identity) => {
-            identity.name = lookup.mask(SensitiveKind::ConnectionName, &identity.name);
-        }
-    }
-}
-
-pub(in crate::redact) fn redact_partition(partition: &mut crate::telemetry::SourcePartition, lookup: &StampLookup<'_>) {
-    if let crate::telemetry::SourcePartition::InstanceLocal { member, epoch } = partition {
-        if let Some(member) = member {
-            redact_resource_identity(member, lookup);
-        }
-        *epoch = epoch.as_deref().map(|v| lookup.mask(SensitiveKind::Epoch, v));
-    }
-}
-
-pub(in crate::redact) fn redact_read_context(
-    context: &mut crate::telemetry::NativeReadContext,
-    lookup: &StampLookup<'_>,
-) {
-    redact_target(&mut context.target, lookup);
-    redact_partition(&mut context.partition, lookup);
-}
-
-pub fn redact_measurement(measurement: &mut crate::MeasurementContext) {
-    redact_measurement_with(measurement, &StampLookup::unstamped());
-}
-
-pub fn redact_measurement_with(measurement: &mut crate::MeasurementContext, lookup: &StampLookup<'_>) {
-    redact_identity_with(&mut measurement.database, lookup);
-    if let Some(population) = &mut measurement.population {
-        redact_native_identity(population, lookup);
-    }
-    if let crate::MeasurementSource::Named(source) = &mut measurement.source {
-        *source = redact_scope(source, lookup);
-    }
-}
-
-// Native scope labels retain node/role visibility without publishing physical UUIDs or catalog role ids.
-fn redact_scope(text: &str, lookup: &StampLookup<'_>) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some((at, label)) = ["node ", "role "]
-        .into_iter()
-        .filter_map(|label| rest.find(label).map(|at| (at, label)))
-        .min_by_key(|(at, _)| *at)
-    {
-        out.push_str(&rest[..at + label.len()]);
-        let boundary = rest[..at].chars().next_back().is_none_or(|c| !c.is_alphanumeric() && c != '_');
-        rest = &rest[at + label.len()..];
-        let end = rest
-            .bytes()
-            .take_while(|b| if label == "node " { b.is_ascii_hexdigit() || *b == b'-' } else { b.is_ascii_digit() })
-            .count();
-        let value = &rest[..end];
-        let valid = boundary && if label == "node " { value.replace('-', "").len() == 32 } else { !value.is_empty() };
-        if valid {
-            out.push_str(&if label == "node " {
-                lookup.mask(SensitiveKind::Node, value)
-            } else {
-                REDACTED_PLACEHOLDER.into()
-            });
-        } else {
-            out.push_str(value);
-        }
-        rest = &rest[end..];
-    }
-    out.push_str(rest);
-    out
-}
-
-// Retained observation labels carry private scope identifiers separately from translated words.
-pub(crate) fn redact_scoped_message(message: &mut crate::i18n::Message, lookup: &StampLookup<'_>) {
-    use crate::i18n::{Message, MessageValue};
-    match message {
-        Message::Text { text } => *text = redact_scope(text, lookup),
-        Message::Sequence { messages, .. } => {
-            for message in messages {
-                redact_scoped_message(message, lookup);
-            }
-        }
-        Message::Catalog { arguments, .. } => {
-            for (name, value) in arguments {
-                match value {
-                    MessageValue::Text(text) if name == "node" && !text.is_empty() => {
-                        *text = lookup.mask(SensitiveKind::Node, text);
-                    }
-                    MessageValue::Text(text) if name == "role" && !text.is_empty() => {
-                        *text = REDACTED_PLACEHOLDER.into();
-                    }
-                    MessageValue::Message(message) => redact_scoped_message(message, lookup),
-                    _ => {}
-                }
-            }
-        }
-    }
-}
-
-pub(in crate::redact) fn redact_reference(reference: &mut crate::ScanReference, lookup: &StampLookup<'_>) {
-    reference.id = reference.id.as_deref().map(|v| lookup.mask(SensitiveKind::ScanId, v));
-    if let Some(database) = &mut reference.database {
-        redact_identity_with(database, lookup);
-    }
-}
-
 pub(crate) fn redact_counter_reference(
     reading: &mut Option<culprit_model::measurement::CounterReading>,
     lookup: &StampLookup<'_>,
@@ -282,29 +116,6 @@ pub(crate) fn redact_counter_reference(
         redact_reference(reference, lookup);
     }
     FactShareDisposition::Keep
-}
-
-pub fn redact_baseline(reference: &mut crate::BaselineReference) {
-    let stamps = reference.redaction_stamps.take().unwrap_or_default();
-    let lookup = stamps.lookup();
-    redact_baseline_with(reference, &lookup);
-}
-
-pub fn redact_baseline_with(reference: &mut crate::BaselineReference, lookup: &StampLookup<'_>) {
-    let own = reference.redaction_stamps.take();
-    if let Some(stamps) = &own {
-        let own_lookup = stamps.lookup();
-        redact_reference(&mut reference.scan, &own_lookup);
-        if let Some(measurement) = &mut reference.measurement {
-            redact_measurement_with(measurement, &own_lookup);
-        }
-    } else {
-        redact_reference(&mut reference.scan, lookup);
-        if let Some(measurement) = &mut reference.measurement {
-            redact_measurement_with(measurement, lookup);
-        }
-    }
-    reference.redaction_stamps = Some(RedactionStamps::shared());
 }
 
 /// Only fixed, argument-free evidence rejection messages may survive sharing unchanged.

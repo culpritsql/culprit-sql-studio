@@ -105,7 +105,7 @@ pub(crate) fn stamp_baseline_with(reference: &mut BaselineReference, ingress: &R
         return;
     }
     let mut entries = BTreeMap::new();
-    culprit_core::redact::visit_baseline_sensitive(reference, &mut |kind, raw| {
+    culprit_model::redact::visit_baseline_sensitive(reference, &mut |kind, raw| {
         entries.entry((kind, raw.to_owned())).or_insert_with(|| ingress.stamp_kind(kind, raw));
     });
     reference.redaction_stamps = Some(RedactionStamps::from_entries(entries));

@@ -1,82 +1,27 @@
 //! Retained counter relationships survive sharing without exposing native object/instance or arbitrary properties.
-use super::redact_native_identity;
 use crate::{
-    ResetMarker, Result,
-    telemetry::{CollectionStop, NativeCounterSet, PERFORMANCE_COUNTER_WITHHELD_PROPERTY, PerformanceCounterProfile},
+    Result,
+    telemetry::{NativeCounterSet, PERFORMANCE_COUNTER_WITHHELD_PROPERTY, PerformanceCounterProfile},
 };
-use culprit_model::{SensitiveKind, StampLookup};
-use std::collections::BTreeMap;
+use culprit_model::StampLookup;
 
 pub(super) fn redact(
-    mut samples: Vec<NativeCounterSet>,
+    samples: Vec<NativeCounterSet>,
     profile: Option<&PerformanceCounterProfile>,
     lookup: &StampLookup<'_>,
 ) -> Result<Vec<NativeCounterSet>> {
-    if samples.iter().any(|sample| !sample.is_valid()) {
-        return Err(CollectionStop::InvalidPage.error());
-    }
-    for sample in &mut samples {
-        let withheld =
-            sample.properties.get(PERFORMANCE_COUNTER_WITHHELD_PROPERTY).is_some_and(|value| value == "true");
-        let performance = profile.filter(|profile| profile.matches(sample));
-        if let Some(profile) = performance {
-            profile.validate(sample)?;
-        }
-        let withheld = withheld || performance.is_some();
-        redact_native_identity(&mut sample.identity, lookup);
-        sample.identity.qualifiers = sample
-            .identity
-            .qualifiers
-            .iter()
-            .map(|(key, value)| (lookup.mask(SensitiveKind::NativeQualifierKey, key), value.clone()))
-            .collect();
-        for ratio in &mut sample.ratios {
-            ratio.numerator = ratio.numerator.as_deref().map(|v| lookup.mask(SensitiveKind::CounterKey, v));
-            ratio.base = ratio.base.as_deref().map(|v| lookup.mask(SensitiveKind::CounterKey, v));
-        }
-        for counter in &mut sample.counters {
-            counter.key = lookup.mask(SensitiveKind::CounterKey, &counter.key);
-            counter.native_object = lookup.mask(SensitiveKind::CounterObject, &counter.native_object);
-            counter.native_name = lookup.mask(SensitiveKind::CounterName, &counter.native_name);
-            counter.native_instance =
-                counter.native_instance.as_deref().map(|v| lookup.mask(SensitiveKind::CounterInstance, v));
-            if let Some(value) = &mut counter.native_type
-                && value.parse::<i32>().ok().is_none_or(|code| code.to_string() != *value)
-            {
-                *value = lookup.mask(SensitiveKind::CounterType, value);
+    culprit_model::redact::redact_resource_counters(
+        samples,
+        PERFORMANCE_COUNTER_WITHHELD_PROPERTY,
+        |sample| match profile.filter(|profile| profile.matches(sample)) {
+            Some(profile) => {
+                profile.validate(sample)?;
+                Ok(true)
             }
-            if let ResetMarker::Generation(value) = &mut counter.reset {
-                *value = lookup.mask(SensitiveKind::ResetGeneration, value);
-            }
-        }
-        for gap in &mut sample.ratio_gaps {
-            gap.key = lookup.mask(SensitiveKind::CounterKey, &gap.key);
-            gap.native_object = lookup.mask(SensitiveKind::CounterObject, &gap.native_object);
-            gap.native_name = lookup.mask(SensitiveKind::CounterName, &gap.native_name);
-            gap.native_instance =
-                gap.native_instance.as_deref().map(|v| lookup.mask(SensitiveKind::CounterInstance, v));
-        }
-        let mut properties = BTreeMap::new();
-        for (key, value) in std::mem::take(&mut sample.properties) {
-            if key == PERFORMANCE_COUNTER_WITHHELD_PROPERTY {
-                continue;
-            }
-            if properties
-                .insert(
-                    lookup.mask(SensitiveKind::PropertyKey, &key),
-                    lookup.mask(SensitiveKind::PropertyValue, &value),
-                )
-                .is_some()
-            {
-                return Err(CollectionStop::InvalidPage.error());
-            }
-        }
-        if withheld {
-            properties.insert(PERFORMANCE_COUNTER_WITHHELD_PROPERTY.into(), "true".into());
-        }
-        sample.properties = properties;
-    }
-    samples.iter().all(NativeCounterSet::is_valid).then_some(samples).ok_or_else(|| CollectionStop::InvalidPage.error())
+            None => Ok(false),
+        },
+        lookup,
+    )
 }
 
 #[cfg(test)]
