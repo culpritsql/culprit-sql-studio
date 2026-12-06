@@ -84,9 +84,10 @@ pub async fn foreign_code(client: &mut impl crate::read::QueryRead) -> Result<Ve
     Ok(rows.iter().filter_map(|r| r.text("owner")).collect())
 }
 
-pub fn own_statement_sql(relation: &str, id: &str) -> String {
+pub fn own_statement_sql(profile: &culprit_model::Profile, schema: &str) -> String {
+    let relation = format!("{}.pg_stat_statements", crate::rows::quote_ident_for(profile, schema));
     format!(
-        "SELECT query FROM {relation} WHERE queryid={id} AND dbid=(SELECT oid FROM pg_catalog.pg_database WHERE datname=pg_catalog.current_database()) AND pg_catalog.pg_get_userbyid(userid)=session_user AND current_user=session_user LIMIT 1"
+        "SELECT query FROM {relation} WHERE queryid=($1::bigint[])[1] AND dbid=(SELECT oid FROM pg_catalog.pg_database WHERE datname=pg_catalog.current_database()) AND pg_catalog.pg_get_userbyid(userid)=session_user AND current_user=session_user LIMIT 1"
     )
 }
 
@@ -158,5 +159,12 @@ mod tests {
                 "SELECT pg_catalog.pg_advisory_unlock_all()".to_owned(),
             ]
         );
+    }
+
+    #[test]
+    fn own_statement_sql_quotes_schema_and_binds_queryid() {
+        let sql = own_statement_sql(&culprit_postgres_portable::PROFILE, r#"stats"schema"#);
+        assert!(sql.contains(r#"FROM "stats""schema".pg_stat_statements "#));
+        assert!(sql.contains("WHERE queryid=($1::bigint[])[1] "));
     }
 }

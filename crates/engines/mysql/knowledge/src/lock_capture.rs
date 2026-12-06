@@ -69,6 +69,18 @@ pub const CONVERT_TZ_UTC_SQL: &str =
 /// Bind `(since_seconds_i64,)`.
 pub const CUTOFF_SQL: &str = "SELECT DATE_FORMAT(UTC_TIMESTAMP() - INTERVAL ? SECOND, '%Y-%m-%dT%H:%i:%sZ') AS cutoff";
 
+/// Validate and convert a caller-supplied non-negative hour window to whole seconds for [`CUTOFF_SQL`].
+pub fn cutoff_seconds(since_hours: f64) -> Result<i64> {
+    if !since_hours.is_finite() || since_hours < 0.0 {
+        return Err(crate::invalid());
+    }
+    let seconds = (since_hours * 3600.0).round();
+    if !seconds.is_finite() || seconds < 0.0 || seconds > i64::MAX as f64 {
+        return Err(crate::invalid());
+    }
+    Ok(seconds as i64)
+}
+
 #[derive(Clone)]
 pub struct LockPair {
     pub session: u64,
