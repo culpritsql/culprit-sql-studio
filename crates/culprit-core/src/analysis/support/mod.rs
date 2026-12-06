@@ -1,6 +1,7 @@
 mod handles;
 pub(crate) mod mssql;
-pub(crate) mod source_coverage;
+// bridge(core-cut): removed by the Core re-export sweep
+pub(crate) use culprit_model::coverage as source_coverage;
 pub(crate) use mssql::request_memory;
 #[cfg(test)]
 pub(crate) mod tests;
