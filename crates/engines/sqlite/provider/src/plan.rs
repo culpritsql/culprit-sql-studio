@@ -1,14 +1,14 @@
 //! Native EXPLAIN ownership remains in the provider; supplied rows use the shared source-free parser.
 use crate::map_error;
-use culprit_core::dialect::GrammarProfile;
-use culprit_core::{Plan, Result};
+use culprit_model::dialect::GrammarProfile;
+use culprit_model::{Result, plan::PortablePlan};
 use culprit_sqlite_knowledge::file::{explain_statement, record_explain_parameters};
 use culprit_sqlite_portable::plan::plan_from_rows_for_grammar;
 use rusqlite::Connection;
 
 /// The plan of a statement, never run. A statement with placeholders (`?`, as logs and fingerprints write it) is planned
 /// with NULL in each: EXPLAIN QUERY PLAN still runs nothing, and the plan says it had no values.
-pub fn explain(conn: &Connection, statement: &str, grammar: &GrammarProfile) -> Result<Plan> {
+pub fn explain(conn: &Connection, statement: &str, grammar: &GrammarProfile) -> Result<PortablePlan> {
     let mut stmt = conn.prepare(&explain_statement(statement)).map_err(|e| map_error(&e))?;
     let parameters = stmt.parameter_count();
     let nulls = std::iter::repeat_n(rusqlite::types::Null, parameters);
@@ -19,7 +19,5 @@ pub fn explain(conn: &Connection, statement: &str, grammar: &GrammarProfile) -> 
         .map_err(|e| map_error(&e))?;
     let mut plan = plan_from_rows_for_grammar(statement, &rows, grammar)?;
     record_explain_parameters(&mut plan, parameters);
-    let scope =
-        culprit_plans::PlanScope { registrations: culprit_portable_roster::PLAN_REGISTRATIONS, admission: None };
-    culprit_plans::finish_in(Plan::new(plan)?, scope)
+    Ok(plan)
 }

@@ -17,10 +17,16 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
-use culprit_core::{
-    Ability, ConnectionSpec, Error, ErrorCode, ExplainMode, LiveState, Plan, Provider, Result, ResultSet, ServerInfo,
-    SnapshotAcquisition, SnapshotOptions, t,
+use culprit_model::{
+    Ability, Coverage, Error, ErrorCode, Result, ServerInfo,
+    interactive::{ExplainMode, ResultSet},
+    limits,
+    plan::PortablePlan,
+    snapshot_options::SnapshotOptions,
+    t,
 };
+use culprit_protocol::{SourceShutdown, connection::ConnectionSpec};
+use culprit_sqlite_knowledge::scan::SqliteAcquisition;
 #[cfg(test)]
 use rusqlite::Connection;
 
@@ -89,7 +95,7 @@ impl SqliteProvider {
             .map(str::trim)
             .filter(|p| !p.is_empty())
             .ok_or_else(|| Error::invalid(t!("provider.sqlite.open.path_required")))?;
-        let path = culprit_core::expand_home(path);
+        let path = culprit_protocol::connection::expand_home(path);
         Ok(SqliteProvider {
             reader: read::FileReader::new(path.clone()).with_read_context(context),
             path,
@@ -150,7 +156,7 @@ pub(crate) fn execution_unavailable() -> Error {
     Error::internal(t!("provider.sqlite.error.unavailable"))
 }
 
-const STATEMENT_TIMEOUT: Duration = culprit_core::limits::QUERY_TIMEOUT;
+const STATEMENT_TIMEOUT: Duration = limits::QUERY_TIMEOUT;
 #[cfg(test)]
 async fn interactive<T: Send + 'static>(
     path: PathBuf,
@@ -170,72 +176,55 @@ impl culprit_core::TelemetryProvider for SqliteProvider {
     }
 }
 
-#[async_trait]
-impl Provider for SqliteProvider {
-    fn as_telemetry(&self) -> Option<&dyn culprit_core::TelemetryProvider> {
-        Some(self)
-    }
-
-    fn collector_version(&self) -> culprit_core::ComponentVersion {
-        component_version()
-    }
-
-    fn engine(&self) -> culprit_core::ResolvedEngine {
+impl SqliteProvider {
+    pub fn engine(&self) -> culprit_core::ResolvedEngine {
         self.engine
     }
 
-    fn source_shutdown(&self) -> culprit_core::telemetry::SourceShutdown {
+    pub fn source_shutdown(&self) -> SourceShutdown {
         self.reader.shutdown()
     }
 
-    async fn probe(&self) -> Result<ServerInfo> {
-        self.reader.execute(culprit_core::limits::OBSERVE_TIMEOUT, |conn, path| Ok(collect::probe(conn, path))).await
+    pub async fn probe(&self) -> Result<ServerInfo> {
+        self.reader.execute(limits::OBSERVE_TIMEOUT, |conn, path| Ok(collect::probe(conn, path))).await
     }
 
-    async fn acquire(&self, connection: &str, options: &SnapshotOptions) -> Result<SnapshotAcquisition> {
+    pub async fn acquire(&self, connection: &str, options: &SnapshotOptions) -> Result<SqliteAcquisition> {
         options.require_default_workload_population()?;
         let (connection, environment) = (connection.to_string(), self.environment);
         let acquisition = self
             .reader
-            .with_observed_session(culprit_core::limits::OBSERVE_TIMEOUT, move |conn, path, handle, accounting| {
+            .with_observed_session(limits::OBSERVE_TIMEOUT, move |conn, path, handle, accounting| {
                 collect::acquire(conn, path, connection, environment, Instant::now(), handle, accounting)
             })
             .await?;
-        let mut coverage = culprit_core::Coverage::default();
+        let mut coverage = Coverage::default();
         if options.collect_shared_resources {
             coverage.shared_resource_details_unavailable_in(self.engine.label());
         }
         if options.collect_request_memory {
             coverage.request_memory_unavailable_in(self.engine.label());
         }
-        Ok(SnapshotAcquisition::from_sqlite(acquisition.with_coverage(coverage)?))
+        acquisition.with_coverage(coverage)
     }
 
-    async fn explain(&self, sql: &str, mode: ExplainMode) -> Result<Plan> {
+    pub async fn explain(&self, sql: &str, mode: ExplainMode) -> Result<PortablePlan> {
         if mode == ExplainMode::Analyze {
-            return Err(culprit_core::EngineAccess::admitted(self.engine).refused(Ability::MeasuresRuns));
+            return Err(self.engine.refused(Ability::MeasuresRuns));
         }
         let grammar = self.engine.grammar();
-        let statement = culprit_core::sql::single_statement_for_grammar(sql, grammar)?.to_string();
-        self.reader
-            .execute(culprit_core::limits::OBSERVE_TIMEOUT, move |conn, _| plan::explain(conn, &statement, grammar))
-            .await
+        let statement = culprit_model::sql::single_statement_for_grammar(sql, grammar)?.to_string();
+        self.reader.execute(limits::OBSERVE_TIMEOUT, move |conn, _| plan::explain(conn, &statement, grammar)).await
     }
 
-    async fn live(&self) -> Result<LiveState> {
-        Err(culprit_core::EngineAccess::admitted(self.engine).refused(Ability::Sessions))
-    }
-
-    async fn run(&self, sql: &str, limit: usize) -> Result<ResultSet> {
-        let statement = culprit_core::sql::read_only_statement_for_grammar(sql, self.engine)?.to_string();
+    pub async fn run(&self, sql: &str, limit: usize) -> Result<ResultSet> {
+        let statement = culprit_model::sql::read_only_statement_for_grammar(sql, self.engine)?.to_string();
         self.reader.execute(STATEMENT_TIMEOUT, move |conn, _| collect::run(conn, &statement, limit)).await
     }
 
-    async fn preview(&self, sql: &str, limit: usize) -> Result<ResultSet> {
-        let statement = culprit_core::sql::read_only_statement_for_grammar(sql, self.engine)?.to_string();
-        self.reader
-            .execute(culprit_core::limits::PREVIEW_TIMEOUT, move |conn, _| collect::run(conn, &statement, limit))
-            .await
+    pub async fn preview(&self, sql: &str, limit: usize) -> Result<ResultSet> {
+        let statement = culprit_model::sql::read_only_statement_for_grammar(sql, self.engine)?.to_string();
+        self.reader.execute(limits::PREVIEW_TIMEOUT, move |conn, _| collect::run(conn, &statement, limit)).await
     }
 }
 
@@ -362,7 +351,7 @@ mod tests {
             ..Default::default()
         })
         .unwrap();
-        let limit = culprit_core::limits::MAX_RESULT_BYTES;
+        let limit = limits::MAX_RESULT_BYTES;
         let mut sql = format!("SELECT 42 /*{}*/", "x".repeat(limit - "SELECT 42 /**/".len()));
         assert_eq!(sql.len(), limit);
         for result in [provider.run(&sql, 1).await, provider.preview(&sql, 1).await] {
@@ -439,7 +428,10 @@ mod tests {
         let ordinary = provider
             .acquire("file", &SnapshotOptions::default())
             .await
-            .and_then(|input| input.compose(provider.engine(), &culprit_portable_roster::builtin_roster()))
+            .and_then(|input| {
+                culprit_core::SnapshotAcquisition::from_sqlite(input)
+                    .compose(provider.engine(), &culprit_portable_roster::builtin_roster())
+            })
             .unwrap();
         assert!(
             ordinary.sources.iter().all(|source| source.source != culprit_core::source_id::SHARED_RESOURCE_DETAILS)
@@ -449,7 +441,10 @@ mod tests {
         let requested = provider
             .acquire("file", &options)
             .await
-            .and_then(|input| input.compose(provider.engine(), &culprit_portable_roster::builtin_roster()))
+            .and_then(|input| {
+                culprit_core::SnapshotAcquisition::from_sqlite(input)
+                    .compose(provider.engine(), &culprit_portable_roster::builtin_roster())
+            })
             .unwrap();
         let outcome = requested
             .sources

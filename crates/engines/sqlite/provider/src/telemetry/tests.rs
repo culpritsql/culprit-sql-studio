@@ -1,7 +1,7 @@
 use super::*;
 use culprit_core::ConnectionSpec;
 use culprit_core::telemetry::MssqlDataset;
-use culprit_core::{Provider as _, TelemetryProvider};
+use culprit_core::{SnapshotAcquisition, TelemetryProvider};
 use rusqlite::Connection;
 
 #[test]
@@ -84,8 +84,10 @@ async fn file_scan_and_retained_settings_keep_the_same_verified_owner() {
     .unwrap();
     let options = culprit_core::SnapshotOptions::default();
     let wrong_owner = provider.acquire("file", &options).await.unwrap();
-    assert!(wrong_owner.compose(postgres, &roster).is_err());
-    let scan = provider.acquire("file", &options).await.unwrap().compose(sqlite, &roster).unwrap();
+    assert!(SnapshotAcquisition::from_sqlite(wrong_owner).compose(postgres, &roster).is_err());
+    let scan = SnapshotAcquisition::from_sqlite(provider.acquire("file", &options).await.unwrap())
+        .compose(sqlite, &roster)
+        .unwrap();
     assert_eq!(scan.setting("journal_mode").unwrap().value, "wal");
     assert_eq!(provider.source_shutdown(), SourceShutdown::Quiescent);
 
