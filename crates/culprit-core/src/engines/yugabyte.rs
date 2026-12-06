@@ -35,6 +35,8 @@ pub(crate) static ANALYSIS_POLICY: culprit_check_kit::engine_policy::EngineAnaly
         plan: &culprit_check_kit::engine_policy::PlanAnalysisPolicy::DEFAULT,
         brief_rules: &portable::BRIEF_RULES,
         non_config_settings: &["datfrozenxid_age", "pg_stat_statements.dealloc"],
+        short_plan_rule_labels: super::postgres::SHORT_PLAN_RULE_LABELS,
+        connection_detail_signals: &[crate::signal_id::SESSION_LENGTH, crate::signal_id::SESSIONS_ABANDONED],
     };
 
 impl NativeEngineSpec for Yugabyte {

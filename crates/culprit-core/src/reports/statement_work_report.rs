@@ -1,9 +1,26 @@
 //! A native statement counter point retains its exact identity and reset qualification without copying raw rows.
 use crate::{MeasurementScope, ResetMarker, SourceState, TemporaryWorkExplanation, telemetry::NativeQueryIdentity};
 // bridge(core-cut): removed by the Core re-export sweep
-pub use culprit_model::reports::statement_outcomes::{StatementOutcomeCounts, StatementRetryCounts};
+pub use culprit_yugabyte_knowledge::retries::StatementRetryCounts;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq, Eq)]
+#[ts(export)]
+#[derive(crate::EngineOwners)]
+pub struct StatementOutcomeCounts {
+    pub errors: Option<String>,
+    pub warnings: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub retries: Option<StatementRetryCounts>,
+}
+
+impl StatementOutcomeCounts {
+    pub fn is_recorded(&self) -> bool {
+        self.errors.is_some() || self.warnings.is_some() || self.retries.is_some()
+    }
+}
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]

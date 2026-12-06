@@ -146,10 +146,20 @@ impl ActivityObservation {
                                 native, &self.key,
                             )
                     }
-                    None => profile.has_established_session_generation(&self.key),
+                    None => profile.has_established_session_generation(
+                        &self.key.session.id,
+                        &self.key.session.generation,
+                        self.key.request.as_ref().map(|request| (request.id.as_str(), request.generation.as_str())),
+                        self.key.transaction.as_deref(),
+                    ),
                 }
             }
-            None => profile.has_established_session_generation(&self.key),
+            None => profile.has_established_session_generation(
+                &self.key.session.id,
+                &self.key.session.generation,
+                self.key.request.as_ref().map(|request| (request.id.as_str(), request.generation.as_str())),
+                self.key.transaction.as_deref(),
+            ),
         }
     }
 

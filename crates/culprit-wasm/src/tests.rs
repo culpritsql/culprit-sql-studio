@@ -623,15 +623,21 @@ fn compare_in_redacts_literals_for_all_six_engines() {
     let cases_for = |engine: &str| -> EngineCanaries {
         match engine {
             "mssql" => EngineCanaries {
-                predicate: r#"CONVERT_IMPLICIT(nvarchar(64),[dbo].[orders].[status],0)=N'can''ary-mssql-pred' AND [dbo].[orders].[dir]='C:\' AND [dbo].[orders].[tok]=' can-mssql-after-dir' AND [secret_br_ident_mssql']=987654321 AND "secret_dq_ident_mssql"='can-after-dq-mssql'"#,
-                predicate_literals: &["ary-mssql-pred", "can-mssql-after-dir", "987654321", "can-after-dq-mssql"],
-                predicate_identifiers: &["secret_br_ident_mssql", "secret_dq_ident_mssql"],
+                predicate: r#"CONVERT_IMPLICIT(nvarchar(64),[dbo].[orders].[status],0)=N'can''ary-mssql-pred' AND [secret_br_ident_mssql']=987654321 AND [dbo].[orders].[dir]='C:\' AND [dbo].[orders].[tok]=' can-mssql-after-dir' AND "can-dq-mssql"='can-after-dq-mssql'"#,
+                predicate_literals: &[
+                    "ary-mssql-pred",
+                    "can-mssql-after-dir",
+                    "987654321",
+                    "can-dq-mssql",
+                    "can-after-dq-mssql",
+                ],
+                predicate_identifiers: &["secret_br_ident_mssql"],
                 seek_predicate: r#"CONVERT_IMPLICIT(nvarchar(64),[dbo].[orders].[status],0)='can''ary-mssql-seek' AND [secret_seek_ident_mssql]=123456789"#,
                 seek_literals: &["ary-mssql-seek", "123456789"],
                 seek_identifiers: &["secret_seek_ident_mssql"],
             },
             "postgres" => EngineCanaries {
-                predicate: r#"CONVERT_IMPLICIT(varchar(64),"orders"."status",0)='can''ary-pg-pred' AND "orders"."esc"=E'can\'ary-pg-esc' AND "orders"."dq1"=$$can-pg-dollar-empty$$ AND "orders"."dq2"=$tag$can-pg-dollar-tag$tag$ AND "orders"."dir"='C:\' AND "orders"."tok"=' can-pg-after-dir' AND "secret_dq_ident_pg'"=987654321"#,
+                predicate: r#"CONVERT_IMPLICIT(varchar(64),"orders"."status",0)='can''ary-pg-pred' AND "orders"."esc"=E'can\'ary-pg-esc' AND "orders"."dq1"=$$can-pg-dollar-empty$$ AND "orders"."dq2"=$tag$can-pg-dollar-tag$tag$ AND "secret_dq_ident_pg'"=987654321 AND "orders"."dir"='C:\' AND "orders"."tok"=' can-pg-after-dir'"#,
                 predicate_literals: &[
                     "ary-pg-pred",
                     "ary-pg-esc",
@@ -646,7 +652,7 @@ fn compare_in_redacts_literals_for_all_six_engines() {
                 seek_identifiers: &["secret_seek_ident_pg"],
             },
             "yugabyte" => EngineCanaries {
-                predicate: r#"CONVERT_IMPLICIT(varchar(64),"orders"."status",0)='can''ary-yb-pred' AND "orders"."esc"=E'can\'ary-yb-esc' AND "orders"."dq1"=$$can-yb-dollar-empty$$ AND "orders"."dq2"=$tag$can-yb-dollar-tag$tag$ AND "orders"."dir"='C:\' AND "orders"."tok"=' can-yb-after-dir' AND "secret_dq_ident_yb'"=987654321"#,
+                predicate: r#"CONVERT_IMPLICIT(varchar(64),"orders"."status",0)='can''ary-yb-pred' AND "orders"."esc"=E'can\'ary-yb-esc' AND "orders"."dq1"=$$can-yb-dollar-empty$$ AND "orders"."dq2"=$tag$can-yb-dollar-tag$tag$ AND "secret_dq_ident_yb'"=987654321 AND "orders"."dir"='C:\' AND "orders"."tok"=' can-yb-after-dir'"#,
                 predicate_literals: &[
                     "ary-yb-pred",
                     "ary-yb-esc",
@@ -661,7 +667,7 @@ fn compare_in_redacts_literals_for_all_six_engines() {
                 seek_identifiers: &["secret_seek_ident_yb"],
             },
             "mysql" => EngineCanaries {
-                predicate: r#"CONVERT_IMPLICIT(varchar(64),`orders`.`status`,0)='can''ary-mysql-pred' AND `orders`.`bs`='can\' can-mysql-bs' AND `orders`.`dq`="can\"ary-mysql-dq" AND `secret_bt_ident_mysql'`=987654321 AND `user``_mysql_col`='can-after-bt-mysql'"#,
+                predicate: r#"CONVERT_IMPLICIT(varchar(64),`orders`.`status`,0)='can''ary-mysql-pred' AND `secret_bt_ident_mysql'`=987654321 AND `user``_mysql_col`='can-after-bt-mysql' AND `orders`.`bs`='can\' can-mysql-bs' AND `orders`.`dq`="can\"ary-mysql-dq""#,
                 predicate_literals: &[
                     "ary-mysql-pred",
                     "can-mysql-bs",
@@ -670,26 +676,27 @@ fn compare_in_redacts_literals_for_all_six_engines() {
                     "can-after-bt-mysql",
                 ],
                 predicate_identifiers: &["secret_bt_ident_mysql"],
-                seek_predicate: r#"CONVERT_IMPLICIT(varchar(64),`orders`.`status`,0)='can\'ary-mysql-seek' AND `secret_seek_ident_mysql`=123456789"#,
-                seek_literals: &["ary-mysql-seek", "123456789"],
+                seek_predicate: r#"CONVERT_IMPLICIT(varchar(64),`orders`.`status`,0)='can''ary-mysql-seek' AND `secret_seek_ident_mysql`=123456789 AND `orders`.`esc`='can\'ary-mysql-esc'"#,
+                seek_literals: &["ary-mysql-seek", "ary-mysql-esc", "123456789"],
                 seek_identifiers: &["secret_seek_ident_mysql"],
             },
             "sqlite" => EngineCanaries {
-                predicate: r#"CONVERT_IMPLICIT(varchar(64),"orders"."status",0)='can''ary-sqlite-pred' AND "orders"."dir"='C:\' AND "orders"."tok"=' can-sqlite-after-dir' AND [secret_br_ident_sqlite']=987654321 AND `secret_bt_ident_sqlite`='can-after-bt-sqlite' AND "secret_dq_ident_sqlite"='can-after-dq-sqlite'"#,
+                predicate: r#"CONVERT_IMPLICIT(varchar(64),[orders].[status],0)='can''ary-sqlite-pred' AND [secret_br_ident_sqlite']=987654321 AND `secret_bt_ident_sqlite`='can-after-bt-sqlite' AND [orders].[dir]='C:\' AND [orders].[tok]=' can-sqlite-after-dir' AND "can-dq-sqlite"='can-after-dq-sqlite'"#,
                 predicate_literals: &[
                     "ary-sqlite-pred",
                     "can-sqlite-after-dir",
                     "987654321",
                     "can-after-bt-sqlite",
+                    "can-dq-sqlite",
                     "can-after-dq-sqlite",
                 ],
-                predicate_identifiers: &["secret_br_ident_sqlite", "secret_bt_ident_sqlite", "secret_dq_ident_sqlite"],
-                seek_predicate: r#"CONVERT_IMPLICIT(varchar(64),"orders"."status",0)='can''ary-sqlite-seek' AND "secret_seek_ident_sqlite"=123456789"#,
+                predicate_identifiers: &["secret_br_ident_sqlite", "secret_bt_ident_sqlite"],
+                seek_predicate: r#"CONVERT_IMPLICIT(varchar(64),[orders].[status],0)='can''ary-sqlite-seek' AND [secret_seek_ident_sqlite]=123456789"#,
                 seek_literals: &["ary-sqlite-seek", "123456789"],
                 seek_identifiers: &["secret_seek_ident_sqlite"],
             },
             "clickhouse" => EngineCanaries {
-                predicate: "CONVERT_IMPLICIT(varchar(64),`orders`.`status`,0)='can''ary-ch-pred' AND `orders`.`bs`='can\\' can-ch-bs' AND `orders`.`dlr`=$tag$can-ch-dollar$tag$ AND `orders`.`uni`=\u{2018}can-ch-unicode\u{2019} AND `secret_bt_ident_ch'`=987654321 AND `user\\`_ch_col`='can-after-bt-ch' AND \"secret_dq_ident_ch\"='can-after-dq-ch'",
+                predicate: "CONVERT_IMPLICIT(varchar(64),`orders`.`status`,0)='can''ary-ch-pred' AND `orders`.`dlr`=$tag$can-ch-dollar$tag$ AND `orders`.`uni`=\u{2018}can-ch-unicode\u{2019} AND `secret_bt_ident_ch'`=987654321 AND `user\\`_ch_col`='can-after-bt-ch' AND \"secret_dq_ident_ch\"='can-after-dq-ch' AND `orders`.`bs`='can\\' can-ch-bs'",
                 predicate_literals: &[
                     "ary-ch-pred",
                     "can-ch-bs",

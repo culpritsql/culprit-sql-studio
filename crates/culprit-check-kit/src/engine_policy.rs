@@ -7,6 +7,8 @@ use culprit_model::finding::BriefRules;
 use culprit_model::plan::PlanRuleId;
 use culprit_model::{Engine, EngineId, PlanPolicy, RosterBuildError};
 
+use crate::plan_rule_labels::RuleLabel;
+
 /// Engine-declared plan-advice and plan-catalog enrichment decisions.
 #[derive(Clone)]
 pub struct PlanAnalysisPolicy {
@@ -53,6 +55,14 @@ pub trait EngineAnalysisPolicyProvider: Send + Sync {
     fn non_config_settings(&self) -> &'static [&'static str] {
         &[]
     }
+    /// Engine-specific short plan rule labels used in dashboard plan summaries.
+    fn short_plan_rule_labels(&self) -> &'static [RuleLabel] {
+        &[]
+    }
+    /// Secondary connection signal keys displayed on the dashboard connections tile for this engine.
+    fn connection_detail_signals(&self) -> &'static [&'static str] {
+        &[]
+    }
 }
 
 /// Static value supplied by an engine for portable plan-analysis and agent-brief rules.
@@ -61,11 +71,20 @@ pub struct EngineAnalysisPolicy {
     pub plan: &'static PlanAnalysisPolicy,
     pub brief_rules: &'static BriefRules,
     pub non_config_settings: &'static [&'static str],
+    pub short_plan_rule_labels: &'static [RuleLabel],
+    pub connection_detail_signals: &'static [&'static str],
 }
 
 impl EngineAnalysisPolicy {
     pub const fn default_for(id: &'static EngineId) -> Self {
-        Self { id, plan: &PlanAnalysisPolicy::DEFAULT, brief_rules: &BriefRules::EMPTY, non_config_settings: &[] }
+        Self {
+            id,
+            plan: &PlanAnalysisPolicy::DEFAULT,
+            brief_rules: &BriefRules::EMPTY,
+            non_config_settings: &[],
+            short_plan_rule_labels: &[],
+            connection_detail_signals: &[],
+        }
     }
 }
 
@@ -84,6 +103,14 @@ impl EngineAnalysisPolicyProvider for EngineAnalysisPolicy {
 
     fn non_config_settings(&self) -> &'static [&'static str] {
         self.non_config_settings
+    }
+
+    fn short_plan_rule_labels(&self) -> &'static [RuleLabel] {
+        self.short_plan_rule_labels
+    }
+
+    fn connection_detail_signals(&self) -> &'static [&'static str] {
+        self.connection_detail_signals
     }
 }
 
@@ -137,6 +164,14 @@ impl AnalysisPolicies {
 
     pub fn non_config_settings_for(&self, engine: Engine) -> &'static [&'static str] {
         self.entries.get(engine.id().as_str()).map_or(&[], |entry| entry.non_config_settings())
+    }
+
+    pub fn short_plan_rule_labels_for(&self, engine: Engine) -> &'static [RuleLabel] {
+        self.entries.get(engine.id().as_str()).map_or(&[], |entry| entry.short_plan_rule_labels())
+    }
+
+    pub fn connection_detail_signals_for(&self, engine: Engine) -> &'static [&'static str] {
+        self.entries.get(engine.id().as_str()).map_or(&[], |entry| entry.connection_detail_signals())
     }
 
     /// All non-config measurement setting names declared across every registered engine policy.
@@ -200,6 +235,8 @@ mod tests {
         plan: &SEVENTH_PLAN,
         brief_rules: &SEVENTH_BRIEF,
         non_config_settings: &["seventh.measured_bytes"],
+        short_plan_rule_labels: &[],
+        connection_detail_signals: &[],
     };
 
     #[test]

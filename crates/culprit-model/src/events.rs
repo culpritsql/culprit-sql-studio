@@ -7,7 +7,7 @@ use ts_rs::TS;
 
 use crate::changes::{ChangeStatus, QueryChange, epoch, short_time};
 use crate::dialect::GrammarProfile;
-use crate::{catalog_key, format, t};
+use crate::{format, t};
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[serde(rename_all = "kebab-case")]
@@ -298,34 +298,31 @@ pub fn link<E: TimelineEvent>(
 /// "1 mark (\"deploy v1.4.2\"), 2 index changes and a restart".
 pub fn around_then<E: TimelineEvent>(events: &[E]) -> Option<String> {
     // How many of a kind, as its message says them: "an index change", "2 index changes".
-    let counted =
-        |kind: EventKind, key: crate::i18n::CatalogKey<'_>| match events.iter().filter(|e| e.kind() == kind).count() {
-            0 => None,
-            n => Some(crate::i18n::t(key, &[("n", n.into()), ("count", n.to_string().into())])),
-        };
+    let count_of = |kind: EventKind| events.iter().filter(|e| e.kind() == kind).count();
     let marks: Vec<&E> = events.iter().filter(|e| e.kind() == EventKind::Mark).collect();
-    let mark_words = match marks.as_slice() {
-        [] => None,
-        [one] => Some(t!("core.events.around.mark", title = clip(one.title_text(), 60))),
-        many => Some(t!("core.events.around.marks", n = many.len(), count = many.len().to_string())),
+    let mut parts: Vec<String> = Vec::new();
+    match marks.as_slice() {
+        [] => {}
+        [one] => parts.push(t!("core.events.around.mark", title = clip(one.title_text(), 60))),
+        many => parts.push(t!("core.events.around.marks", n = many.len(), count = many.len().to_string())),
+    }
+    let mut push = |kind: EventKind, render: fn(usize, String) -> String| {
+        let n = count_of(kind);
+        if n > 0 {
+            parts.push(render(n, n.to_string()));
+        }
     };
-    let parts: Vec<String> = [
-        mark_words,
-        counted(EventKind::Index, catalog_key!("core.events.around.index")),
-        counted(EventKind::Table, catalog_key!("core.events.around.table")),
-        counted(EventKind::Code, catalog_key!("core.events.around.code")),
-        counted(EventKind::Setting, catalog_key!("core.events.around.setting")),
-        counted(EventKind::Version, catalog_key!("core.events.around.version")),
-        counted(EventKind::Restart, catalog_key!("core.events.around.restart")),
-        counted(EventKind::StatsReset, catalog_key!("core.events.around.stats_reset")),
-        counted(EventKind::Statistics, catalog_key!("core.events.around.statistics")),
-        counted(EventKind::Throttle, catalog_key!("core.events.around.throttle")),
-        counted(EventKind::Replication, catalog_key!("core.events.around.replication")),
-        counted(EventKind::JobExecution, catalog_key!("core.events.around.job_execution")),
-        counted(EventKind::NativeEvent, catalog_key!("core.events.around.native_event")),
-    ]
-    .into_iter()
-    .flatten()
-    .collect();
+    push(EventKind::Index, |n, count| t!("core.events.around.index", n = n, count = count));
+    push(EventKind::Table, |n, count| t!("core.events.around.table", n = n, count = count));
+    push(EventKind::Code, |n, count| t!("core.events.around.code", n = n, count = count));
+    push(EventKind::Setting, |n, count| t!("core.events.around.setting", n = n, count = count));
+    push(EventKind::Version, |n, count| t!("core.events.around.version", n = n, count = count));
+    push(EventKind::Restart, |n, count| t!("core.events.around.restart", n = n, count = count));
+    push(EventKind::StatsReset, |n, count| t!("core.events.around.stats_reset", n = n, count = count));
+    push(EventKind::Statistics, |n, count| t!("core.events.around.statistics", n = n, count = count));
+    push(EventKind::Throttle, |n, count| t!("core.events.around.throttle", n = n, count = count));
+    push(EventKind::Replication, |n, count| t!("core.events.around.replication", n = n, count = count));
+    push(EventKind::JobExecution, |n, count| t!("core.events.around.job_execution", n = n, count = count));
+    push(EventKind::NativeEvent, |n, count| t!("core.events.around.native_event", n = n, count = count));
     (!parts.is_empty()).then(|| format::list(&parts))
 }

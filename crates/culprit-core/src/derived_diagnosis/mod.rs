@@ -9,8 +9,8 @@ mod evaluation;
 mod records;
 mod redaction;
 mod validation;
-// bridge(core-cut): removed by the Core re-export sweep
 use culprit_model::derived_diagnosis::valid_derived_label as label;
+// bridge(core-cut): removed by the Core re-export sweep
 pub use culprit_model::derived_diagnosis::{
     DerivedAttributionStatus, DerivedCatalogProvenance, DerivedCatalogTime, DerivedCausalRole, DerivedCausalRoleKind,
     DerivedCheckEvaluation, DerivedContextIssue, DerivedDiagnosisCounts, DerivedDisplayContext, DerivedGuidance,
@@ -19,8 +19,8 @@ pub use culprit_model::derived_diagnosis::{
 pub use culprit_protocol::IncidentDatabaseSelector;
 pub use culprit_protocol::MAX_DERIVED_OUTPUT_BYTES;
 pub use culprit_protocol::MAX_SYNTHESIS_CAPTURES as MAX_DERIVED_CAPTURES;
-// bridge(core-cut): removed by the Core re-export sweep
 use culprit_protocol::derived_diagnosis::valid_derived_utc as utc;
+// bridge(core-cut): removed by the Core re-export sweep
 pub use culprit_protocol::derived_diagnosis::{
     DERIVED_DIAGNOSIS_SOURCE, DerivedCause, DerivedChangeEvaluation, DerivedInputReference, DerivedQuery,
     MAX_DERIVED_CHECK_STATES, MAX_DERIVED_EVALUATION_BYTES, MAX_DERIVED_QUERIES, MAX_DERIVED_RECORD_BYTES,

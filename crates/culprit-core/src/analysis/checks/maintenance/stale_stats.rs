@@ -2,7 +2,7 @@
 
 use super::{
     Capability, Category, CheckInfo, Finding, Severity, amount_severity_of, app_queries_in, first_verb, main_statement,
-    names_table, plan_statistics, predicate_columns, query_impact, t,
+    names_table, predicate_columns, query_impact, t,
 };
 use crate::QueryStat;
 use crate::SnapshotDraft as Snapshot;
@@ -10,6 +10,7 @@ use crate::analysis::evidence::Requirement as Evidence;
 use culprit_check_kit::{Contributed, Scan};
 use culprit_checks::stale_statistics::{self, StaleStatsDiagnosis, StatisticsEvidence, StatisticsReading};
 use culprit_model::{CheckId, SnapshotBase};
+use culprit_mssql::plan_capture::statistics::plan_statistics;
 
 pub(crate) use culprit_checks::stale_statistics::CHANGES_SINCE_UPDATE;
 

@@ -4,10 +4,10 @@ use culprit_core::{Error, ErrorCode, Result, SshConfig, t};
 use culprit_process::Command;
 
 use super::config::Target;
-use crate::program::{self, Cli};
+use crate::program;
 
 pub(super) fn command(ssh: &SshConfig, target: &Target) -> Result<Command> {
-    Ok(configure(program::command(Cli::Ssh)?, ssh, target))
+    Ok(configure(program::ssh_command(&ssh.destination)?, ssh, target))
 }
 
 pub(super) fn configure(mut command: Command, ssh: &SshConfig, target: &Target) -> Command {

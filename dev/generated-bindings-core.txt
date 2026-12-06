@@ -59,7 +59,7 @@ CompletedSpillEntry.ts CompletedSpillReference.ts
 CompletedSpillReport.ts CompletedSpillState.ts CompletedSpillStatementBinding.ts Confidence.ts
 ConnectionOutcomeSnapshot.ts ConnectionReview.ts
 ConnectionSecurity.ts ConnectionSecurityInfo.ts ContentionBaseline.ts CountBaseline.ts
-CounterRatioEntry.ts CounterRatioReport.ts CurrentExecutionPrerequisite.ts
+CurrentExecutionPrerequisite.ts
 CurrentExecutionProfileAnswer.ts CurrentExecutionProfileReport.ts
 CurrentRequestWorkProfile.ts
 CurrentRequestWorkSnapshot.ts Dashboard.ts DashboardLive.ts DataIoAccounting.ts
@@ -197,7 +197,7 @@ ResourceMeasurement.ts ResourceSample.ts ResourceSampleRecord.ts
 RetainedActualPlan.ts
 RetainedFailureReport.ts
 ReviewedTlsMode.ts RunsSaid.ts RuntimeDistribution.ts
-RuntimeDistributionExplanation.ts RuntimeDistributionIssue.ts RuntimeDistributionOrigin.ts RuntimeDistributionReport.ts
+RuntimeDistributionIssue.ts RuntimeDistributionOrigin.ts
 RuntimeDuration.ts RuntimeHistogramBucket.ts
 RuntimePopulation.ts RuntimePopulationCatalog.ts
 RuntimePopulationMembership.ts RuntimeQuantile.ts SampleHistoryHeader.ts
@@ -214,9 +214,9 @@ SourceReadAnswer.ts SourceReadExecutionScope.ts SourceReadFocus.ts SourceReadHea
 SourceReadPrerequisite.ts SourceReadQuestion.ts SourceReadStage.ts SourceReadStageState.ts SourceReadStages.ts
 SpacePart.ts SpaceUsage.ts
 StateSnapshotDescription.ts
-StatementCounterSnapshot.ts StatementEvidence.ts StatementGrantExplanation.ts
-StatementGrantRead.ts StatementGrantReference.ts StatementGrantReport.ts StatementGrantSnapshot.ts
-StatementProblem.ts StatementQuote.ts
+StatementCounterSnapshot.ts StatementEvidence.ts
+StatementGrantReference.ts StatementGrantSnapshot.ts
+StatementOutcomeCounts.ts StatementProblem.ts StatementQuote.ts
 StatementRuntimeDistribution.ts StatementTemporaryWork.ts
 StatementWorkBaseline.ts StatementWorkEntry.ts StatementWorkReport.ts
 StorageEntry.ts StoragePointRef.ts StorageRead.ts StorageReport.ts

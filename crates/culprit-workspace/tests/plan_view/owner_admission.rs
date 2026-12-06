@@ -57,7 +57,7 @@ impl Provider for PlanSource {
         let before = PeriodStats::measured(20.0, 40.0);
         let after = PeriodStats::measured(20.0, 400.0);
         Ok(Some(PeriodData {
-            source: TimelineSource::QueryStore,
+            source: TimelineSource::IntervalHistory,
             baseline: baseline.clone(),
             recent: recent.clone(),
             baseline_total: before.clone(),

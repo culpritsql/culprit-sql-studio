@@ -338,8 +338,6 @@ pub fn write_typescript(directory: &Path) -> Result<(), ExportError> {
     crate::changes::ChangeStatus::export(&config)?;
     crate::changes::PlanSwitch::export(&config)?;
     crate::changes::QueryChange::export(&config)?;
-    crate::signals::IndexLockCounts::export(&config)?;
-    crate::signals::IndexEscalationCounts::export(&config)?;
     crate::reports::blocking_explanations::MetadataQueueExplanation::export(&config)?;
     crate::reports::blocking_explanations::OutputBlockingExplanation::export(&config)?;
     crate::reports::source_overhead::SourceNativeIntervalExplanation::export(&config)?;
@@ -348,8 +346,6 @@ pub fn write_typescript(directory: &Path) -> Result<(), ExportError> {
     crate::reports::provider_acquisition::ProviderReaderExplanation::export(&config)?;
     crate::reports::provider_acquisition::OriginalProbeResult::export(&config)?;
     crate::reports::provider_acquisition::ProbeOutcome::export(&config)?;
-    crate::reports::statement_outcomes::StatementOutcomeCounts::export(&config)?;
-    crate::reports::statement_outcomes::StatementRetryCounts::export(&config)?;
     crate::reports::jobs::JobAcquisitionReference::export(&config)?;
     crate::reports::jobs::JobExecutionKind::export(&config)?;
     crate::reports::jobs::JobExecutionPlacement::export(&config)?;

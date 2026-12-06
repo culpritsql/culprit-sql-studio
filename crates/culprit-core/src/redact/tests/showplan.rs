@@ -19,7 +19,7 @@ fn showplan_attribute_whitespace_references_preserve_meaning_privacy_and_one_pas
     let xml = available(&once);
     assert_eq!(
         attribute(xml, "StmtSimple", "StatementText"),
-        "SELECT\r\n\t[keep\tcolumn], \"keep\n&column\" FROM dbo.rows WHERE secret=N'?' AND id=? option (PLAN PER VALUE(ObjectID=?, QueryVariantID=?))"
+        "SELECT\r\n\t[keep\tcolumn], \"?\" FROM dbo.rows WHERE secret=N'?' AND id=? option (PLAN PER VALUE(ObjectID=?, QueryVariantID=?))"
     );
     assert_eq!(attribute(xml, "ScalarOperator", "ScalarString"), "[dbo].[rows].[id]\t=\n\r(?)");
     assert_eq!(attribute(xml, "QueryPlan", "QueryVariantID"), "2");

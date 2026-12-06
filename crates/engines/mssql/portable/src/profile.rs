@@ -117,7 +117,7 @@ static CONNECTION: ConnectionProfile = ConnectionProfile {
     session_actions: &[SessionAction::Terminate],
     session_id_format: SessionIdFormat::NativeId,
     validate_session_id: validate_numeric_session_id,
-    validate_session_generation: Some(|key| crate::is_established_login_time(&key.session.generation)),
+    validate_session_generation: Some(|_, generation, _, _| crate::is_established_login_time(generation)),
     waiting_state: "suspended",
     validates_statements_on_server: true,
     server_read_statements: &["SELECT", "SELECT WITHOUT QUERY", "XML SELECT", "JSON SELECT"],
@@ -233,7 +233,7 @@ static CATALOG: CatalogProfile = CatalogProfile {
 };
 
 static CAPABILITIES: CapabilityProfile = CapabilityProfile {
-    capability_labels: &[(Capability::QueryStore, catalog_key!("core.model.capability.query_store"))],
+    capability_labels: &[(Capability::IntervalHistory, catalog_key!("core.model.capability.query_store"))],
     index_write_accounting: IndexWriteAccounting::Statements,
     uuid_storage: Some(UuidStorage { data_type: "uniqueidentifier", cost_context: "mssql" }),
     evidence_presentation: EvidenceValues {
@@ -330,6 +330,9 @@ static REPORTING: ReportingProfile = ReportingProfile {
         scoped_signal_label,
         storage_file_label,
         wait_report_scope_and_source,
+        retained_interval_coverage,
+        retained_interval_incomplete,
+        retained_interval_plan_switch,
     }),
     #[cfg(not(feature = "native-profile"))]
     native_readings: None,
@@ -374,7 +377,10 @@ static REPORTING: ReportingProfile = ReportingProfile {
         args: &[],
     },
     reader_lock_rcsi_advice: Some(TextSpec { key: catalog_key!("core.blocking.advice.readers_rcsi"), args: &[] }),
-    numbers_query_store_plans: true,
+    blocking_head_kind: classify_mssql_head_state,
+    blocking_lock_kind: classify_mssql_lock,
+    is_lock_wait_type: |wait_type| wait_type.starts_with("LCK_M_"),
+    is_reader_lock_wait: |wait_type| wait_type == "LCK_M_S" || wait_type == "LCK_M_IS",
     wait_log_category_meaning: TextSpec { key: catalog_key!("core.waits.category.log.meaning.mssql"), args: &[] },
     wait_log_category_gist: TextSpec { key: catalog_key!("core.waits.category.log.gist.mssql"), args: &[] },
     explain_aggregate_run_variation: false,
@@ -455,6 +461,58 @@ fn no_fk_type_affinity(_: &str) -> Option<&'static str> {
 
 fn no_counter_start_key(_: ServerPolicyInput<'_>) -> Option<&'static str> {
     None
+}
+
+fn classify_mssql_head_state(state: &str, has_transaction_ms: bool) -> u8 {
+    use culprit_model::profile::blocking_codes::{HEAD_IDLE, HEAD_IDLE_IN_TRANSACTION, HEAD_RUNNING};
+    let lower = state.to_ascii_lowercase();
+    if lower.contains("idle in transaction") || (matches!(lower.as_str(), "sleeping" | "idle") && has_transaction_ms) {
+        HEAD_IDLE_IN_TRANSACTION
+    } else if matches!(lower.as_str(), "sleeping" | "idle" | "dormant") {
+        HEAD_IDLE
+    } else {
+        HEAD_RUNNING
+    }
+}
+
+fn classify_mssql_lock(
+    wait_type: Option<&str>,
+    mode: Option<&str>,
+    resource: Option<&str>,
+) -> Option<(u8, u8, Option<String>)> {
+    use culprit_model::profile::blocking_codes::*;
+    let mode_code = |strength: &str| match strength {
+        "X" => Some(LOCK_EXCLUSIVE),
+        "S" => Some(LOCK_SHARED),
+        "IX" => Some(LOCK_INTENT_EXCLUSIVE),
+        "IS" => Some(LOCK_INTENT_SHARED),
+        "U" => Some(LOCK_UPDATE),
+        _ => None,
+    };
+    if let Some(wait) = wait_type.filter(|w| w.starts_with("LCK_M_")) {
+        let suffix = &wait["LCK_M_".len()..];
+        let kind = match suffix {
+            "S" | "U" | "X" | "IS" | "IX" => mode_code(suffix).unwrap_or(LOCK_ANY),
+            "IU" => LOCK_INTENT_UPDATE,
+            "SIX" | "SIU" | "UIX" => LOCK_SHARED_AND_INTENT,
+            "SCH_S" => LOCK_SCHEMA_STABILITY,
+            "SCH_M" => LOCK_SCHEMA_CHANGE,
+            "BU" => LOCK_BULK_LOAD,
+            m if m.starts_with('R') => LOCK_KEY_RANGE,
+            _ => LOCK_ANY,
+        };
+        return Some((kind, SCOPE_NONE, None));
+    }
+    let mode = mode?;
+    let scope = if resource.is_some_and(|r| r.eq_ignore_ascii_case("OBJECT") || r.eq_ignore_ascii_case("TABLE")) {
+        SCOPE_TABLE
+    } else {
+        SCOPE_NONE
+    };
+    Some(match mode_code(mode) {
+        Some(kind) => (kind, scope, None),
+        None => (LOCK_NAMED_MODE, SCOPE_NONE, Some(mode.to_string())),
+    })
 }
 
 fn supports_online_rebuild(server: ServerPolicyInput<'_>) -> bool {
@@ -604,6 +662,24 @@ fn wait_report_scope_and_source(period: WaitPolicyPeriod<'_>, attributed: bool) 
             None => t!("view.waits.source.server_totals"),
         },
     )
+}
+
+#[cfg(feature = "native-profile")]
+fn retained_interval_coverage(share: &str) -> Option<String> {
+    Some(t!("core.changes.coverage.query_store", share = share))
+}
+
+#[cfg(feature = "native-profile")]
+fn retained_interval_incomplete() -> Option<String> {
+    Some(t!("core.changes.reason.query_store"))
+}
+
+#[cfg(feature = "native-profile")]
+fn retained_interval_plan_switch(from: &str, to: &str, what: Option<&str>) -> Option<String> {
+    Some(match what {
+        None => t!("core.changes.switch.query_store", from = from, to = to),
+        Some(what) => t!("core.changes.switch.query_store_what", from = from, to = to, what = what),
+    })
 }
 
 fn many_keys_phrase(verb: &str) -> String {

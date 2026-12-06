@@ -94,10 +94,22 @@ pub struct ConnectionSpec {
     pub token: Option<Secret>,
 }
 
-/// A file path as a person writes it, with `~/` meaning their home folder (a SQLite connection's file).
+/// A file path as a person writes it, with `~/` meaning their home folder (e.g., a local database file).
 pub fn expand_home(path: &str) -> std::path::PathBuf {
+    expand_home_with(path, std::env::var_os("HOME"), std::env::home_dir)
+}
+
+/// Expand a leading `~/` against an explicit `HOME` value or a platform fallback.
+///
+/// Bare `~` and `~user/...` paths are returned verbatim, and any `..` segments after `~/`
+/// are joined onto the resolved home without lexical normalization.
+pub fn expand_home_with(
+    path: &str,
+    env_home: Option<std::ffi::OsString>,
+    platform_home: impl FnOnce() -> Option<std::path::PathBuf>,
+) -> std::path::PathBuf {
     let Some(relative) = path.strip_prefix("~/") else { return path.into() };
-    let home = std::env::var_os("HOME").map(std::path::PathBuf::from).or_else(std::env::home_dir);
+    let home = env_home.map(std::path::PathBuf::from).or_else(platform_home);
     home.map_or_else(|| path.into(), |home| home.join(relative))
 }
 

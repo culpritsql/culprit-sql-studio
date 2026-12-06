@@ -167,7 +167,7 @@ impl<P, C, V, W, T> Workload<P, C, V, W, T> {
     /// The coverage namespace declared by collection semantics, independent of the source's display name.
     pub fn evidence_source(&self) -> &'static str {
         match self.kind() {
-            Some(WorkloadKind::QueryStore) => "query_store",
+            Some(WorkloadKind::IntervalHistory) => "query_store",
             Some(WorkloadKind::PlanCache) => "plan_cache",
             Some(WorkloadKind::QueryLog) => "query log",
             _ => "workload",
@@ -1039,9 +1039,10 @@ impl Spread {
 #[derive(crate::EngineOwners)]
 #[engine_owners(api = crate)]
 pub enum TimelineSource {
-    /// Query Store's runtime-stats intervals, folded into equal buckets.
+    /// Engine-retained runtime-stats intervals, folded into equal buckets.
     #[default]
-    QueryStore,
+    #[serde(rename = "query-store")]
+    IntervalHistory,
     /// Differences between Culprit's own saved scans of a source that only keeps running totals.
     Scans,
     /// Runs logged one by one (MySQL and MariaDB's slow query log table), bucketed by when they ran.
@@ -1058,15 +1059,15 @@ impl TimelineSource {
     /// Whether this timeline records every statement run in fixed engine-kept intervals,
     /// authorizing high-confidence shift detection rather than sampled or scan-diffed estimates.
     pub const fn is_complete_interval_history(self) -> bool {
-        matches!(self, Self::QueryStore)
+        matches!(self, Self::IntervalHistory)
     }
 }
 
 /// Native wording for a terminal-event history's coverage and missing comparison.
 #[derive(Clone, Copy)]
 pub struct TerminalHistoryWording {
-    pub coverage: crate::i18n::CatalogKey<'static>,
-    pub incomplete: crate::i18n::CatalogKey<'static>,
+    pub coverage: fn(&str) -> String,
+    pub incomplete: fn() -> String,
 }
 
 /// Database time and executions per bucket. Buckets are equal for Query Store and fall between scans otherwise.

@@ -34,11 +34,7 @@ fn session_memory_impl(
             else {
                 return Err(locate_error!(invalid()));
             };
-            if !bounds.contains(&observation.observed_at)
-                || observation.current_context.as_ref().is_some_and(|context| !bounds.contains(&context.observed_at))
-            {
-                return Err(locate_error!(invalid()));
-            }
+            culprit_mysql_knowledge::synthesis::verify_session_memory_bounds(&bounds, observation)?;
             Ok(observation.as_ref())
         })
         .collect::<Result<Vec<_>>>()?;

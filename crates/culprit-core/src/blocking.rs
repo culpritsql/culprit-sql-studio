@@ -165,15 +165,14 @@ fn graph_in<'a>(
     culprit_protocol::blocking::build_graph_in(profile, children, contexts, lock_of).map(Blocking::from)
 }
 
-/// What kind of lock, in words a non-DBA reads: `LCK_M_U` → "an update lock", `X,REC_NOT_GAP` → "an exclusive row lock",
-/// a Postgres `ShareLock` on a transaction id → "a row lock".
-pub fn lock_kind(wait_type: Option<&str>, lock: Option<&LockWait>) -> Option<String> {
-    culprit_protocol::blocking::lock_kind(wait_type, lock)
+/// Plain-language lock description classified by the owning engine profile.
+pub fn lock_kind_in(profile: &crate::Profile, wait_type: Option<&str>, lock: Option<&LockWait>) -> Option<String> {
+    culprit_protocol::blocking::lock_kind_in(profile, wait_type, lock)
 }
 
-/// "an update lock on shop.orders", "a row lock on public.orders", "an exclusive row lock on shop.orders".
-pub fn lock_phrase(wait_type: Option<&str>, lock: Option<&LockWait>) -> Option<String> {
-    culprit_protocol::blocking::lock_phrase(wait_type, lock)
+/// Plain-language lock phrase combining the classified lock kind with the locked object, when known.
+pub fn lock_phrase_in(profile: &crate::Profile, wait_type: Option<&str>, lock: Option<&LockWait>) -> Option<String> {
+    culprit_protocol::blocking::lock_phrase_in(profile, wait_type, lock)
 }
 
 fn chain_in(profile: &crate::Profile, head: &str, tree: BlockNode) -> BlockingChain {
@@ -182,7 +181,7 @@ fn chain_in(profile: &crate::Profile, head: &str, tree: BlockNode) -> BlockingCh
 
 #[cfg(test)]
 mod tests {
-    use super::{HeadKind, LockWait, Session, analyze_in, lock_kind, lock_phrase};
+    use super::{HeadKind, LockWait, Session, analyze_in};
 
     fn session(id: &str, state: &str, blocked_by: Option<&str>) -> Session {
         Session {
@@ -226,17 +225,55 @@ mod tests {
     fn scoped_live_blocking_matches_saved_for_each_engine() {
         let answers = [
             r#"Object {"chains": Array [Object {"advice": String("The application opened a transaction and stopped sending statements: usually a missing COMMIT, an error path that skips the ROLLBACK, or slow work (an HTTP call, a user prompt) done while the transaction is open. Ending session 41 rolls its transaction back and frees everyone behind it. SET XACT_ABORT ON in the application makes an error roll the transaction back instead of leaving it open."), "head": String("41"), "head_kind": String("idle-in-transaction"), "head_ms": Number(48000.0), "headline": String("Session 41 has been idle in an open transaction for 48.0 s; 1 session waits behind it (an update lock on shop.orders)."), "lock": Object {"index": String("PK_orders"), "mode": String("U"), "native": Null, "object": String("shop.orders"), "resource": String("KEY"), "session": String("42")}, "longest_wait_ms": Number(30000.0), "transaction_ms": Number(49000.0), "tree": Object {"children": Array [Object {"children": Array [], "context": Object {"application": Null, "blocked_by": String("41"), "command": Null, "cpu_ms": Null, "database": String("shop"), "elapsed_ms": Number(48000.0), "host": Null, "id": String("42"), "reads": Null, "sql": Null, "state": String("suspended"), "transaction_ms": Number(49000.0), "user": String("app"), "wait": String("LCK_M_U"), "wait_ms": Number(30000.0), "waiting_on_lock": Bool(true)}, "key": String("42"), "lock": Object {"index": String("PK_orders"), "mode": String("U"), "native": Null, "object": String("shop.orders"), "resource": String("KEY"), "session": String("42")}, "session": String("42"), "waits_for": String("an update lock on shop.orders")}], "context": Object {"application": Null, "blocked_by": Null, "command": Null, "cpu_ms": Null, "database": String("shop"), "elapsed_ms": Number(48000.0), "host": Null, "id": String("41"), "reads": Null, "sql": Null, "state": String("idle in transaction"), "transaction_ms": Number(49000.0), "user": String("app"), "wait": Null, "wait_ms": Null, "waiting_on_lock": Bool(false)}, "key": String("41"), "lock": Null, "session": String("41"), "waits_for": Null}, "wait_type": String("LCK_M_U"), "waiters": Number(1)}], "waiting": Number(1)}"#,
-            r#"Object {"chains": Array [Object {"advice": String("The application opened a transaction and stopped sending statements: usually a missing COMMIT, an error path that skips the ROLLBACK, or slow work (an HTTP call, a user prompt) done while the transaction is open. Ending session 41 rolls its transaction back and frees everyone behind it. Set idle_in_transaction_session_timeout so the server ends sessions that sit in a transaction."), "head": String("41"), "head_kind": String("idle-in-transaction"), "head_ms": Number(48000.0), "headline": String("Session 41 has been idle in an open transaction for 48.0 s; 1 session waits behind it (an update lock on shop.orders)."), "lock": Object {"index": String("PK_orders"), "mode": String("U"), "native": Null, "object": String("shop.orders"), "resource": String("KEY"), "session": String("42")}, "longest_wait_ms": Number(30000.0), "transaction_ms": Number(49000.0), "tree": Object {"children": Array [Object {"children": Array [], "context": Object {"application": Null, "blocked_by": String("41"), "command": Null, "cpu_ms": Null, "database": String("shop"), "elapsed_ms": Number(48000.0), "host": Null, "id": String("42"), "reads": Null, "sql": Null, "state": String("suspended"), "transaction_ms": Number(49000.0), "user": String("app"), "wait": String("LCK_M_U"), "wait_ms": Number(30000.0), "waiting_on_lock": Bool(true)}, "key": String("42"), "lock": Object {"index": String("PK_orders"), "mode": String("U"), "native": Null, "object": String("shop.orders"), "resource": String("KEY"), "session": String("42")}, "session": String("42"), "waits_for": String("an update lock on shop.orders")}], "context": Object {"application": Null, "blocked_by": Null, "command": Null, "cpu_ms": Null, "database": String("shop"), "elapsed_ms": Number(48000.0), "host": Null, "id": String("41"), "reads": Null, "sql": Null, "state": String("idle in transaction"), "transaction_ms": Number(49000.0), "user": String("app"), "wait": Null, "wait_ms": Null, "waiting_on_lock": Bool(false)}, "key": String("41"), "lock": Null, "session": String("41"), "waits_for": Null}, "wait_type": String("LCK_M_U"), "waiters": Number(1)}], "waiting": Number(1)}"#,
-            r#"Object {"chains": Array [Object {"advice": String("The application opened a transaction and stopped sending statements: usually a missing COMMIT, an error path that skips the ROLLBACK, or slow work (an HTTP call, a user prompt) done while the transaction is open. Ending session 41 rolls its transaction back and frees everyone behind it. Keep transactions short; waiters give up after innodb_lock_wait_timeout (50 s by default)."), "head": String("41"), "head_kind": String("idle-in-transaction"), "head_ms": Number(48000.0), "headline": String("Session 41 has been idle in an open transaction for 48.0 s; 1 session waits behind it (an update lock on shop.orders)."), "lock": Object {"index": String("PK_orders"), "mode": String("U"), "native": Null, "object": String("shop.orders"), "resource": String("KEY"), "session": String("42")}, "longest_wait_ms": Number(30000.0), "transaction_ms": Number(49000.0), "tree": Object {"children": Array [Object {"children": Array [], "context": Object {"application": Null, "blocked_by": String("41"), "command": Null, "cpu_ms": Null, "database": String("shop"), "elapsed_ms": Number(48000.0), "host": Null, "id": String("42"), "reads": Null, "sql": Null, "state": String("suspended"), "transaction_ms": Number(49000.0), "user": String("app"), "wait": String("LCK_M_U"), "wait_ms": Number(30000.0), "waiting_on_lock": Bool(true)}, "key": String("42"), "lock": Object {"index": String("PK_orders"), "mode": String("U"), "native": Null, "object": String("shop.orders"), "resource": String("KEY"), "session": String("42")}, "session": String("42"), "waits_for": String("an update lock on shop.orders")}], "context": Object {"application": Null, "blocked_by": Null, "command": Null, "cpu_ms": Null, "database": String("shop"), "elapsed_ms": Number(48000.0), "host": Null, "id": String("41"), "reads": Null, "sql": Null, "state": String("idle in transaction"), "transaction_ms": Number(49000.0), "user": String("app"), "wait": Null, "wait_ms": Null, "waiting_on_lock": Bool(false)}, "key": String("41"), "lock": Null, "session": String("41"), "waits_for": Null}, "wait_type": Null, "waiters": Number(1)}], "waiting": Number(1)}"#,
-            r#"Object {"chains": Array [Object {"advice": String("The application opened a transaction and stopped sending statements: usually a missing COMMIT, an error path that skips the ROLLBACK, or slow work (an HTTP call, a user prompt) done while the transaction is open. Ending session 41 rolls its transaction back and frees everyone behind it. Keep write transactions short: SQLite allows one writer at a time, and the others wait busy_timeout, then fail with SQLITE_BUSY."), "head": String("41"), "head_kind": String("idle-in-transaction"), "head_ms": Number(48000.0), "headline": String("Session 41 has been idle in an open transaction for 48.0 s; 1 session waits behind it (an update lock on shop.orders)."), "lock": Object {"index": String("PK_orders"), "mode": String("U"), "native": Null, "object": String("shop.orders"), "resource": String("KEY"), "session": String("42")}, "longest_wait_ms": Number(30000.0), "transaction_ms": Number(49000.0), "tree": Object {"children": Array [Object {"children": Array [], "context": Object {"application": Null, "blocked_by": String("41"), "command": Null, "cpu_ms": Null, "database": String("shop"), "elapsed_ms": Number(48000.0), "host": Null, "id": String("42"), "reads": Null, "sql": Null, "state": String("suspended"), "transaction_ms": Number(49000.0), "user": String("app"), "wait": String("LCK_M_U"), "wait_ms": Number(30000.0), "waiting_on_lock": Bool(true)}, "key": String("42"), "lock": Object {"index": String("PK_orders"), "mode": String("U"), "native": Null, "object": String("shop.orders"), "resource": String("KEY"), "session": String("42")}, "session": String("42"), "waits_for": String("an update lock on shop.orders")}], "context": Object {"application": Null, "blocked_by": Null, "command": Null, "cpu_ms": Null, "database": String("shop"), "elapsed_ms": Number(48000.0), "host": Null, "id": String("41"), "reads": Null, "sql": Null, "state": String("idle in transaction"), "transaction_ms": Number(49000.0), "user": String("app"), "wait": Null, "wait_ms": Null, "waiting_on_lock": Bool(false)}, "key": String("41"), "lock": Null, "session": String("41"), "waits_for": Null}, "wait_type": String("LCK_M_U"), "waiters": Number(1)}], "waiting": Number(1)}"#,
-            r#"Object {"chains": Array [Object {"advice": String("The application opened a transaction and stopped sending statements: usually a missing COMMIT, an error path that skips the ROLLBACK, or slow work (an HTTP call, a user prompt) done while the transaction is open. Ending session 41 rolls its transaction back and frees everyone behind it. Inspect the recorded query ID and its terminal exception on the reporting node."), "head": String("41"), "head_kind": String("idle-in-transaction"), "head_ms": Number(48000.0), "headline": String("Session 41 has been idle in an open transaction for 48.0 s; 1 session waits behind it (an update lock on shop.orders)."), "lock": Object {"index": String("PK_orders"), "mode": String("U"), "native": Null, "object": String("shop.orders"), "resource": String("KEY"), "session": String("42")}, "longest_wait_ms": Number(30000.0), "transaction_ms": Number(49000.0), "tree": Object {"children": Array [Object {"children": Array [], "context": Object {"application": Null, "blocked_by": String("41"), "command": Null, "cpu_ms": Null, "database": String("shop"), "elapsed_ms": Number(48000.0), "host": Null, "id": String("42"), "reads": Null, "sql": Null, "state": String("suspended"), "transaction_ms": Number(49000.0), "user": String("app"), "wait": String("LCK_M_U"), "wait_ms": Number(30000.0), "waiting_on_lock": Bool(true)}, "key": String("42"), "lock": Object {"index": String("PK_orders"), "mode": String("U"), "native": Null, "object": String("shop.orders"), "resource": String("KEY"), "session": String("42")}, "session": String("42"), "waits_for": String("an update lock on shop.orders")}], "context": Object {"application": Null, "blocked_by": Null, "command": Null, "cpu_ms": Null, "database": String("shop"), "elapsed_ms": Number(48000.0), "host": Null, "id": String("41"), "reads": Null, "sql": Null, "state": String("idle in transaction"), "transaction_ms": Number(49000.0), "user": String("app"), "wait": Null, "wait_ms": Null, "waiting_on_lock": Bool(false)}, "key": String("41"), "lock": Null, "session": String("41"), "waits_for": Null}, "wait_type": String("LCK_M_U"), "waiters": Number(1)}], "waiting": Number(1)}"#,
+            r#"Object {"chains": Array [Object {"advice": String("The application opened a transaction and stopped sending statements: usually a missing COMMIT, an error path that skips the ROLLBACK, or slow work (an HTTP call, a user prompt) done while the transaction is open. Ending session 41 rolls its transaction back and frees everyone behind it. Set idle_in_transaction_session_timeout so the server ends sessions that sit in a transaction."), "head": String("41"), "head_kind": String("idle-in-transaction"), "head_ms": Number(48000.0), "headline": String("Session 41 has been idle in an open transaction for 48.0 s; 1 session waits behind it (a row lock on shop.orders)."), "lock": Object {"index": Null, "mode": String("ShareLock"), "native": Null, "object": String("shop.orders"), "resource": String("transactionid"), "session": String("42")}, "longest_wait_ms": Number(30000.0), "transaction_ms": Number(49000.0), "tree": Object {"children": Array [Object {"children": Array [], "context": Object {"application": Null, "blocked_by": String("41"), "command": Null, "cpu_ms": Null, "database": String("shop"), "elapsed_ms": Number(48000.0), "host": Null, "id": String("42"), "reads": Null, "sql": Null, "state": String("active"), "transaction_ms": Number(49000.0), "user": String("app"), "wait": String("Lock: transactionid"), "wait_ms": Number(30000.0), "waiting_on_lock": Bool(true)}, "key": String("42"), "lock": Object {"index": Null, "mode": String("ShareLock"), "native": Null, "object": String("shop.orders"), "resource": String("transactionid"), "session": String("42")}, "session": String("42"), "waits_for": String("a row lock on shop.orders")}], "context": Object {"application": Null, "blocked_by": Null, "command": Null, "cpu_ms": Null, "database": String("shop"), "elapsed_ms": Number(48000.0), "host": Null, "id": String("41"), "reads": Null, "sql": Null, "state": String("idle in transaction"), "transaction_ms": Number(49000.0), "user": String("app"), "wait": Null, "wait_ms": Null, "waiting_on_lock": Bool(false)}, "key": String("41"), "lock": Null, "session": String("41"), "waits_for": Null}, "wait_type": String("Lock: transactionid"), "waiters": Number(1)}], "waiting": Number(1)}"#,
+            r#"Object {"chains": Array [Object {"advice": String("The application opened a transaction and stopped sending statements: usually a missing COMMIT, an error path that skips the ROLLBACK, or slow work (an HTTP call, a user prompt) done while the transaction is open. Ending session 41 rolls its transaction back and frees everyone behind it. Keep transactions short; waiters give up after innodb_lock_wait_timeout (50 s by default)."), "head": String("41"), "head_kind": String("idle-in-transaction"), "head_ms": Number(48000.0), "headline": String("Session 41 has been idle in an open transaction for 48.0 s; 1 session waits behind it (an exclusive row lock on shop.orders)."), "lock": Object {"index": String("PRIMARY"), "mode": String("X,REC_NOT_GAP"), "native": Null, "object": String("shop.orders"), "resource": String("RECORD"), "session": String("42")}, "longest_wait_ms": Number(30000.0), "transaction_ms": Number(49000.0), "tree": Object {"children": Array [Object {"children": Array [], "context": Object {"application": Null, "blocked_by": String("41"), "command": Null, "cpu_ms": Null, "database": String("shop"), "elapsed_ms": Number(48000.0), "host": Null, "id": String("42"), "reads": Null, "sql": Null, "state": String("active"), "transaction_ms": Number(49000.0), "user": String("app"), "wait": String("updating"), "wait_ms": Number(30000.0), "waiting_on_lock": Bool(true)}, "key": String("42"), "lock": Object {"index": String("PRIMARY"), "mode": String("X,REC_NOT_GAP"), "native": Null, "object": String("shop.orders"), "resource": String("RECORD"), "session": String("42")}, "session": String("42"), "waits_for": String("an exclusive row lock on shop.orders")}], "context": Object {"application": Null, "blocked_by": Null, "command": Null, "cpu_ms": Null, "database": String("shop"), "elapsed_ms": Number(48000.0), "host": Null, "id": String("41"), "reads": Null, "sql": Null, "state": String("idle in transaction"), "transaction_ms": Number(49000.0), "user": String("app"), "wait": Null, "wait_ms": Null, "waiting_on_lock": Bool(false)}, "key": String("41"), "lock": Null, "session": String("41"), "waits_for": Null}, "wait_type": Null, "waiters": Number(1)}], "waiting": Number(1)}"#,
+            r#"Object {"chains": Array [Object {"advice": String("The application opened a transaction and stopped sending statements: usually a missing COMMIT, an error path that skips the ROLLBACK, or slow work (an HTTP call, a user prompt) done while the transaction is open. Ending session 41 rolls its transaction back and frees everyone behind it. Keep write transactions short: SQLite allows one writer at a time, and the others wait busy_timeout, then fail with SQLITE_BUSY."), "head": String("41"), "head_kind": String("idle-in-transaction"), "head_ms": Number(48000.0), "headline": String("Session 41 has been idle in an open transaction for 48.0 s; 1 session waits behind it (a lock on shop.orders)."), "lock": Object {"index": Null, "mode": Null, "native": Null, "object": String("shop.orders"), "resource": Null, "session": String("42")}, "longest_wait_ms": Number(30000.0), "transaction_ms": Number(49000.0), "tree": Object {"children": Array [Object {"children": Array [], "context": Object {"application": Null, "blocked_by": String("41"), "command": Null, "cpu_ms": Null, "database": String("shop"), "elapsed_ms": Number(48000.0), "host": Null, "id": String("42"), "reads": Null, "sql": Null, "state": String("active"), "transaction_ms": Number(49000.0), "user": String("app"), "wait": Null, "wait_ms": Number(30000.0), "waiting_on_lock": Bool(true)}, "key": String("42"), "lock": Object {"index": Null, "mode": Null, "native": Null, "object": String("shop.orders"), "resource": Null, "session": String("42")}, "session": String("42"), "waits_for": String("a lock on shop.orders")}], "context": Object {"application": Null, "blocked_by": Null, "command": Null, "cpu_ms": Null, "database": String("shop"), "elapsed_ms": Number(48000.0), "host": Null, "id": String("41"), "reads": Null, "sql": Null, "state": String("idle in transaction"), "transaction_ms": Number(49000.0), "user": String("app"), "wait": Null, "wait_ms": Null, "waiting_on_lock": Bool(false)}, "key": String("41"), "lock": Null, "session": String("41"), "waits_for": Null}, "wait_type": Null, "waiters": Number(1)}], "waiting": Number(1)}"#,
+            r#"Object {"chains": Array [Object {"advice": String("The application opened a transaction and stopped sending statements: usually a missing COMMIT, an error path that skips the ROLLBACK, or slow work (an HTTP call, a user prompt) done while the transaction is open. Ending session 41 rolls its transaction back and frees everyone behind it. Inspect the recorded query ID and its terminal exception on the reporting node."), "head": String("41"), "head_kind": String("idle-in-transaction"), "head_ms": Number(48000.0), "headline": String("Session 41 has been idle in an open transaction for 48.0 s; 1 session waits behind it (a lock on shop.orders)."), "lock": Object {"index": Null, "mode": Null, "native": Null, "object": String("shop.orders"), "resource": Null, "session": String("42")}, "longest_wait_ms": Number(30000.0), "transaction_ms": Number(49000.0), "tree": Object {"children": Array [Object {"children": Array [], "context": Object {"application": Null, "blocked_by": String("41"), "command": Null, "cpu_ms": Null, "database": String("shop"), "elapsed_ms": Number(48000.0), "host": Null, "id": String("42"), "reads": Null, "sql": Null, "state": String("active"), "transaction_ms": Number(49000.0), "user": String("app"), "wait": Null, "wait_ms": Number(30000.0), "waiting_on_lock": Bool(true)}, "key": String("42"), "lock": Object {"index": Null, "mode": Null, "native": Null, "object": String("shop.orders"), "resource": Null, "session": String("42")}, "session": String("42"), "waits_for": String("a lock on shop.orders")}], "context": Object {"application": Null, "blocked_by": Null, "command": Null, "cpu_ms": Null, "database": String("shop"), "elapsed_ms": Number(48000.0), "host": Null, "id": String("41"), "reads": Null, "sql": Null, "state": String("idle in transaction"), "transaction_ms": Number(49000.0), "user": String("app"), "wait": Null, "wait_ms": Null, "waiting_on_lock": Bool(false)}, "key": String("41"), "lock": Null, "session": String("41"), "waits_for": Null}, "wait_type": Null, "waiters": Number(1)}], "waiting": Number(1)}"#,
         ];
         let mut expected = [0, 1, 1, 2, 3, 4].into_iter().map(|index| answers[index]);
-        let sessions = [session("41", "idle in transaction", None), session("42", "suspended", Some("41"))];
-        let locks = [lock("42")];
         for owner in culprit_portable_roster::builtin_roster().engines() {
+            let id = owner.id();
+            let (sessions, locks) = if id == crate::engine_ids::MSSQL {
+                ([session("41", "idle in transaction", None), session("42", "suspended", Some("41"))], [lock("42")])
+            } else if id == crate::engine_ids::POSTGRES || id == crate::engine_ids::YUGABYTE {
+                let mut waiter = session("42", "active", Some("41"));
+                waiter.wait = Some("Lock: transactionid".into());
+                let row_lock = LockWait {
+                    session: "42".into(),
+                    mode: Some("ShareLock".into()),
+                    resource: Some("transactionid".into()),
+                    object: Some("shop.orders".into()),
+                    index: None,
+                    native: None,
+                };
+                ([session("41", "idle in transaction", None), waiter], [row_lock])
+            } else if id == crate::engine_ids::MYSQL {
+                let mut waiter = session("42", "active", Some("41"));
+                waiter.wait = Some("updating".into());
+                let row_lock = LockWait {
+                    session: "42".into(),
+                    mode: Some("X,REC_NOT_GAP".into()),
+                    resource: Some("RECORD".into()),
+                    object: Some("shop.orders".into()),
+                    index: Some("PRIMARY".into()),
+                    native: None,
+                };
+                ([session("41", "idle in transaction", None), waiter], [row_lock])
+            } else {
+                let mut waiter = session("42", "active", Some("41"));
+                waiter.wait = None;
+                let object_lock = LockWait {
+                    session: "42".into(),
+                    mode: None,
+                    resource: None,
+                    object: Some("shop.orders".into()),
+                    index: None,
+                    native: None,
+                };
+                ([session("41", "idle in transaction", None), waiter], [object_lock])
+            };
             let scoped = analyze_in(owner.spec(), &sessions, &locks, &[]).unwrap();
-            assert_eq!(format!("{:?}", serde_json::to_value(scoped).unwrap()), expected.next().unwrap());
+            assert_eq!(format!("{:?}", serde_json::to_value(scoped).unwrap()), expected.next().unwrap(), "{id}");
         }
         assert!(expected.next().is_none());
     }
@@ -507,453 +544,217 @@ mod tests {
         }
     }
 
-    // Every lock and every kind of head, word for word, on every engine: the messages come from locales/en.json.
+    // Every kind of head, word for word, on each engine using that engine's own native states and waits.
     #[test]
     fn chains_say_who_blocks_in_english() {
         let roster = culprit_portable_roster::builtin_roster();
         let mut out = Vec::new();
-        for mode in ["S", "U", "X", "IS", "IU", "IX", "SIX", "SCH_S", "SCH_M", "BU", "RangeS_S", "Z"] {
-            let wait = format!("LCK_M_{mode}");
-            out.push(format!("{wait}: {}", lock_kind(Some(&wait), None).unwrap()));
-        }
-        for mode in ["X", "S", "IX", "IS", "U", "AccessExclusiveLock", "RowExclusiveLock", "SIREAD"] {
-            for scope in ["", ",INSERT_INTENTION", ",GAP", ",REC_NOT_GAP"] {
-                for resource in ["RECORD", "TABLE", "transactionid"] {
-                    let l = LockWait {
-                        session: "1".into(),
-                        mode: Some(format!("{mode}{scope}")),
-                        resource: Some(resource.into()),
-                        object: None,
-                        index: None,
-                        native: None,
-                    };
-                    out.push(format!("{mode}{scope} {resource}: {}", lock_kind(None, Some(&l)).unwrap()));
+        let pg_lock = |sid: &str| LockWait {
+            session: sid.into(),
+            mode: Some("ShareLock".into()),
+            resource: Some("transactionid".into()),
+            object: Some("shop.orders".into()),
+            index: None,
+            native: None,
+        };
+        let mysql_lock = |sid: &str| LockWait {
+            session: sid.into(),
+            mode: Some("X,REC_NOT_GAP".into()),
+            resource: Some("RECORD".into()),
+            object: Some("shop.orders".into()),
+            index: Some("PRIMARY".into()),
+            native: None,
+        };
+        let object_lock = |sid: &str| LockWait {
+            session: sid.into(),
+            mode: None,
+            resource: None,
+            object: Some("shop.orders".into()),
+            index: None,
+            native: None,
+        };
+
+        // SQL Server: sleeping, idle in transaction, running, dormant; LCK_M_S (RCSI), LCK_M_X, PAGELATCH.
+        let mssql = crate::test_support::engine(&roster, &crate::engine_ids::MSSQL).spec();
+        for state in ["sleeping", "idle in transaction", "running", "dormant"] {
+            for (elapsed, waiters, wait) in
+                [(Some(48_000.0), 1, "LCK_M_S"), (None, 2, "LCK_M_X"), (None, 1, "PAGELATCH")]
+            {
+                let mut head = session("57", state, None);
+                head.elapsed_ms = elapsed;
+                if state == "dormant" {
+                    head.transaction_ms = None;
                 }
+                head.command = (state == "running" && waiters == 2).then(|| "INSERT".into());
+                let mut sessions = vec![head];
+                for w in 0..waiters {
+                    let mut s = session(&format!("6{w}"), "suspended", Some("57"));
+                    s.wait = Some(wait.into());
+                    sessions.push(s);
+                }
+                let locks = if wait == "PAGELATCH" { vec![] } else { vec![lock("60")] };
+                let c = &crate::blocking::analyze_in(mssql, &sessions, &locks, &[]).unwrap().chains[0];
+                out.push(format!("\nmssql {state} {elapsed:?} {waiters} {wait}\n{}\n{}", c.headline, c.advice));
             }
         }
-        let on = LockWait { object: Some("shop.orders".into()), mode: None, resource: None, ..lock("1") };
-        out.push(format!("object only: {}", lock_phrase(None, Some(&on)).unwrap()));
-        // These fixtures use backend session IDs and relational row-lock graphs.
-        for engine in [
-            crate::engine_ids::MSSQL,
-            crate::engine_ids::POSTGRES,
-            crate::engine_ids::YUGABYTE,
-            crate::engine_ids::MYSQL,
-            crate::engine_ids::SQLITE,
+        let c =
+            &crate::blocking::analyze_in(mssql, &[session("61", "active", Some("99"))], &[], &[]).unwrap().chains[0];
+        out.push(format!("\nmssql unseen\n{}\n{}", c.headline, c.advice));
+
+        // PostgreSQL & YugabyteDB: idle in transaction, active, idle (without tx); Lock: transactionid & IO wait.
+        for engine in [crate::engine_ids::POSTGRES, crate::engine_ids::YUGABYTE] {
+            let spec = crate::test_support::engine(&roster, &engine).spec();
+            for (state, has_tx, elapsed, waiters, wait, with_lock) in [
+                ("idle in transaction", true, Some(48_000.0), 1, "Lock: transactionid", true),
+                ("active", true, None, 2, "Lock: transactionid", true),
+                ("idle", false, None, 1, "IO: DataFileRead", false),
+            ] {
+                let mut head = session("57", state, None);
+                head.elapsed_ms = elapsed;
+                if !has_tx {
+                    head.transaction_ms = None;
+                }
+                head.command = (state == "active").then(|| "INSERT".into());
+                let mut sessions = vec![head];
+                for w in 0..waiters {
+                    let mut s = session(&format!("6{w}"), "active", Some("57"));
+                    s.wait = Some(wait.into());
+                    sessions.push(s);
+                }
+                let locks = if with_lock { vec![pg_lock("60")] } else { vec![] };
+                let c = &crate::blocking::analyze_in(spec, &sessions, &locks, &[]).unwrap().chains[0];
+                out.push(format!("\n{engine} {state} {wait}\n{}\n{}", c.headline, c.advice));
+            }
+        }
+
+        // MySQL: idle in transaction, active, sleep (without tx); lock wait from performance_schema, not processlist state.
+        let mysql = crate::test_support::engine(&roster, &crate::engine_ids::MYSQL).spec();
+        for (state, has_tx, elapsed, waiters, with_lock) in [
+            ("idle in transaction", true, Some(48_000.0), 1, true),
+            ("active", true, None, 2, true),
+            ("sleep", false, None, 1, false),
         ] {
-            for state in ["sleeping", "idle in transaction", "running", "dormant"] {
-                for (elapsed, waiters, wait) in
-                    [(Some(48_000.0), 1, "LCK_M_S"), (None, 2, "LCK_M_X"), (None, 1, "PAGELATCH")]
-                {
-                    let mut head = session("57", state, None);
-                    head.elapsed_ms = elapsed;
-                    if state == "dormant" {
-                        head.transaction_ms = None;
-                    }
-                    head.command = (state == "running" && waiters == 2).then(|| "INSERT".into());
-                    let mut sessions = vec![head];
-                    for w in 0..waiters {
-                        let mut s = session(&format!("6{w}"), "suspended", Some("57"));
-                        s.wait = Some(wait.into());
-                        sessions.push(s);
-                    }
-                    let locks = if wait == "PAGELATCH" { vec![] } else { vec![lock("60")] };
-                    let c = &crate::blocking::analyze_in(
-                        crate::test_support::engine(&roster, &engine).spec(),
-                        &sessions,
-                        &locks,
-                        &[],
-                    )
-                    .unwrap()
-                    .chains[0];
-                    out.push(format!(
-                        "\n{engine:?} {state} {elapsed:?} {waiters} {wait}\n{}\n{}",
-                        c.headline, c.advice
-                    ));
-                }
+            let mut head = session("57", state, None);
+            head.elapsed_ms = elapsed;
+            if !has_tx {
+                head.transaction_ms = None;
             }
-            let c = &crate::blocking::analyze_in(
-                crate::test_support::engine(&roster, &engine).spec(),
-                &[session("61", "active", Some("99"))],
-                &[],
-                &[],
-            )
-            .unwrap()
-            .chains[0];
-            out.push(format!("\n{engine:?} unseen\n{}\n{}", c.headline, c.advice));
+            head.command = (state == "active").then(|| "INSERT".into());
+            let mut sessions = vec![head];
+            for w in 0..waiters {
+                let mut s = session(&format!("6{w}"), "active", Some("57"));
+                s.wait = Some("updating".into());
+                sessions.push(s);
+            }
+            let locks = if with_lock { vec![mysql_lock("60")] } else { vec![] };
+            let c = &crate::blocking::analyze_in(mysql, &sessions, &locks, &[]).unwrap().chains[0];
+            out.push(format!("\nmysql {state} {with_lock}\n{}\n{}", c.headline, c.advice));
         }
+
+        // SQLite: idle in transaction & idle; object-only lock phrase and busy_timeout advice.
+        let sqlite = crate::test_support::engine(&roster, &crate::engine_ids::SQLITE).spec();
+        let mut head = session("57", "idle in transaction", None);
+        head.elapsed_ms = Some(48_000.0);
+        let mut waiter = session("60", "active", Some("57"));
+        waiter.wait = None;
+        let c = &crate::blocking::analyze_in(sqlite, &[head, waiter], &[object_lock("60")], &[]).unwrap().chains[0];
+        out.push(format!("\nsqlite idle in transaction\n{}\n{}", c.headline, c.advice));
+
         let got = out.join("\n");
         assert_eq!(
             got,
-            r#"LCK_M_S: a shared lock
-LCK_M_U: an update lock
-LCK_M_X: an exclusive lock
-LCK_M_IS: an intent-shared lock
-LCK_M_IU: an intent-update lock
-LCK_M_IX: an intent-exclusive lock
-LCK_M_SIX: a shared-and-intent lock
-LCK_M_SCH_S: a schema-stability lock
-LCK_M_SCH_M: a schema-change lock
-LCK_M_BU: a bulk-load lock
-LCK_M_RangeS_S: a key-range lock
-LCK_M_Z: a lock
-X RECORD: an exclusive lock
-X TABLE: an exclusive table lock
-X transactionid: a row lock
-X,INSERT_INTENTION RECORD: an exclusive insert-intention lock
-X,INSERT_INTENTION TABLE: an exclusive insert-intention lock
-X,INSERT_INTENTION transactionid: a row lock
-X,GAP RECORD: an exclusive gap lock
-X,GAP TABLE: an exclusive gap lock
-X,GAP transactionid: a row lock
-X,REC_NOT_GAP RECORD: an exclusive row lock
-X,REC_NOT_GAP TABLE: an exclusive row lock
-X,REC_NOT_GAP transactionid: a row lock
-S RECORD: a shared lock
-S TABLE: a shared table lock
-S transactionid: a row lock
-S,INSERT_INTENTION RECORD: a shared insert-intention lock
-S,INSERT_INTENTION TABLE: a shared insert-intention lock
-S,INSERT_INTENTION transactionid: a row lock
-S,GAP RECORD: a shared gap lock
-S,GAP TABLE: a shared gap lock
-S,GAP transactionid: a row lock
-S,REC_NOT_GAP RECORD: a shared row lock
-S,REC_NOT_GAP TABLE: a shared row lock
-S,REC_NOT_GAP transactionid: a row lock
-IX RECORD: an intent-exclusive lock
-IX TABLE: an intent-exclusive table lock
-IX transactionid: a row lock
-IX,INSERT_INTENTION RECORD: an intent-exclusive insert-intention lock
-IX,INSERT_INTENTION TABLE: an intent-exclusive insert-intention lock
-IX,INSERT_INTENTION transactionid: a row lock
-IX,GAP RECORD: an intent-exclusive gap lock
-IX,GAP TABLE: an intent-exclusive gap lock
-IX,GAP transactionid: a row lock
-IX,REC_NOT_GAP RECORD: an intent-exclusive row lock
-IX,REC_NOT_GAP TABLE: an intent-exclusive row lock
-IX,REC_NOT_GAP transactionid: a row lock
-IS RECORD: an intent-shared lock
-IS TABLE: an intent-shared table lock
-IS transactionid: a row lock
-IS,INSERT_INTENTION RECORD: an intent-shared insert-intention lock
-IS,INSERT_INTENTION TABLE: an intent-shared insert-intention lock
-IS,INSERT_INTENTION transactionid: a row lock
-IS,GAP RECORD: an intent-shared gap lock
-IS,GAP TABLE: an intent-shared gap lock
-IS,GAP transactionid: a row lock
-IS,REC_NOT_GAP RECORD: an intent-shared row lock
-IS,REC_NOT_GAP TABLE: an intent-shared row lock
-IS,REC_NOT_GAP transactionid: a row lock
-U RECORD: an update lock
-U TABLE: an update table lock
-U transactionid: a row lock
-U,INSERT_INTENTION RECORD: an update insert-intention lock
-U,INSERT_INTENTION TABLE: an update insert-intention lock
-U,INSERT_INTENTION transactionid: a row lock
-U,GAP RECORD: an update gap lock
-U,GAP TABLE: an update gap lock
-U,GAP transactionid: a row lock
-U,REC_NOT_GAP RECORD: an update row lock
-U,REC_NOT_GAP TABLE: an update row lock
-U,REC_NOT_GAP transactionid: a row lock
-AccessExclusiveLock RECORD: a table-wide exclusive lock
-AccessExclusiveLock TABLE: a table-wide exclusive lock
-AccessExclusiveLock transactionid: a row lock
-AccessExclusiveLock,INSERT_INTENTION RECORD: a AccessExclusiveLock,INSERT_INTENTION lock
-AccessExclusiveLock,INSERT_INTENTION TABLE: a AccessExclusiveLock,INSERT_INTENTION lock
-AccessExclusiveLock,INSERT_INTENTION transactionid: a row lock
-AccessExclusiveLock,GAP RECORD: a AccessExclusiveLock,GAP lock
-AccessExclusiveLock,GAP TABLE: a AccessExclusiveLock,GAP lock
-AccessExclusiveLock,GAP transactionid: a row lock
-AccessExclusiveLock,REC_NOT_GAP RECORD: a AccessExclusiveLock,REC_NOT_GAP lock
-AccessExclusiveLock,REC_NOT_GAP TABLE: a AccessExclusiveLock,REC_NOT_GAP lock
-AccessExclusiveLock,REC_NOT_GAP transactionid: a row lock
-RowExclusiveLock RECORD: a RowExclusiveLock
-RowExclusiveLock TABLE: a RowExclusiveLock
-RowExclusiveLock transactionid: a row lock
-RowExclusiveLock,INSERT_INTENTION RECORD: a RowExclusiveLock,INSERT_INTENTION lock
-RowExclusiveLock,INSERT_INTENTION TABLE: a RowExclusiveLock,INSERT_INTENTION lock
-RowExclusiveLock,INSERT_INTENTION transactionid: a row lock
-RowExclusiveLock,GAP RECORD: a RowExclusiveLock,GAP lock
-RowExclusiveLock,GAP TABLE: a RowExclusiveLock,GAP lock
-RowExclusiveLock,GAP transactionid: a row lock
-RowExclusiveLock,REC_NOT_GAP RECORD: a RowExclusiveLock,REC_NOT_GAP lock
-RowExclusiveLock,REC_NOT_GAP TABLE: a RowExclusiveLock,REC_NOT_GAP lock
-RowExclusiveLock,REC_NOT_GAP transactionid: a row lock
-SIREAD RECORD: a SIREAD lock
-SIREAD TABLE: a SIREAD lock
-SIREAD transactionid: a row lock
-SIREAD,INSERT_INTENTION RECORD: a SIREAD,INSERT_INTENTION lock
-SIREAD,INSERT_INTENTION TABLE: a SIREAD,INSERT_INTENTION lock
-SIREAD,INSERT_INTENTION transactionid: a row lock
-SIREAD,GAP RECORD: a SIREAD,GAP lock
-SIREAD,GAP TABLE: a SIREAD,GAP lock
-SIREAD,GAP transactionid: a row lock
-SIREAD,REC_NOT_GAP RECORD: a SIREAD,REC_NOT_GAP lock
-SIREAD,REC_NOT_GAP TABLE: a SIREAD,REC_NOT_GAP lock
-SIREAD,REC_NOT_GAP transactionid: a row lock
-object only: a lock on shop.orders
-
-EngineId("mssql") sleeping Some(48000.0) 1 LCK_M_S
+            r#"
+mssql sleeping Some(48000.0) 1 LCK_M_S
 Session 57 has been idle in an open transaction for 48.0 s; 1 session waits behind it (a shared lock on shop.orders).
 The application opened a transaction and stopped sending statements: usually a missing COMMIT, an error path that skips the ROLLBACK, or slow work (an HTTP call, a user prompt) done while the transaction is open. Ending session 57 rolls its transaction back and frees everyone behind it. SET XACT_ABORT ON in the application makes an error roll the transaction back instead of leaving it open.
 
-EngineId("mssql") sleeping None 2 LCK_M_X
+mssql sleeping None 2 LCK_M_X
 Session 57 is idle in an open transaction; 2 sessions wait behind it (an exclusive lock on shop.orders).
 The application opened a transaction and stopped sending statements: usually a missing COMMIT, an error path that skips the ROLLBACK, or slow work (an HTTP call, a user prompt) done while the transaction is open. Ending session 57 rolls its transaction back and frees everyone behind it. SET XACT_ABORT ON in the application makes an error roll the transaction back instead of leaving it open.
 
-EngineId("mssql") sleeping None 1 PAGELATCH
+mssql sleeping None 1 PAGELATCH
 Session 57 is idle in an open transaction; 1 session waits behind it (PAGELATCH).
 The application opened a transaction and stopped sending statements: usually a missing COMMIT, an error path that skips the ROLLBACK, or slow work (an HTTP call, a user prompt) done while the transaction is open. Ending session 57 rolls its transaction back and frees everyone behind it. SET XACT_ABORT ON in the application makes an error roll the transaction back instead of leaving it open.
 
-EngineId("mssql") idle in transaction Some(48000.0) 1 LCK_M_S
+mssql idle in transaction Some(48000.0) 1 LCK_M_S
 Session 57 has been idle in an open transaction for 48.0 s; 1 session waits behind it (a shared lock on shop.orders).
 The application opened a transaction and stopped sending statements: usually a missing COMMIT, an error path that skips the ROLLBACK, or slow work (an HTTP call, a user prompt) done while the transaction is open. Ending session 57 rolls its transaction back and frees everyone behind it. SET XACT_ABORT ON in the application makes an error roll the transaction back instead of leaving it open.
 
-EngineId("mssql") idle in transaction None 2 LCK_M_X
+mssql idle in transaction None 2 LCK_M_X
 Session 57 is idle in an open transaction; 2 sessions wait behind it (an exclusive lock on shop.orders).
 The application opened a transaction and stopped sending statements: usually a missing COMMIT, an error path that skips the ROLLBACK, or slow work (an HTTP call, a user prompt) done while the transaction is open. Ending session 57 rolls its transaction back and frees everyone behind it. SET XACT_ABORT ON in the application makes an error roll the transaction back instead of leaving it open.
 
-EngineId("mssql") idle in transaction None 1 PAGELATCH
+mssql idle in transaction None 1 PAGELATCH
 Session 57 is idle in an open transaction; 1 session waits behind it (PAGELATCH).
 The application opened a transaction and stopped sending statements: usually a missing COMMIT, an error path that skips the ROLLBACK, or slow work (an HTTP call, a user prompt) done while the transaction is open. Ending session 57 rolls its transaction back and frees everyone behind it. SET XACT_ABORT ON in the application makes an error roll the transaction back instead of leaving it open.
 
-EngineId("mssql") running Some(48000.0) 1 LCK_M_S
+mssql running Some(48000.0) 1 LCK_M_S
 Session 57 has been running a statement for 48.0 s while holding locks; 1 session waits behind it (a shared lock on shop.orders).
 A long statement is holding locks the others need. Look at its plan in Queries, and keep the transaction around it short: do reads and outside calls before it starts. The waiters only want to read: with READ_COMMITTED_SNAPSHOT on, readers use row versions and stop waiting on writers.
 
-EngineId("mssql") running None 2 LCK_M_X
+mssql running None 2 LCK_M_X
 Session 57 is running an INSERT statement while holding locks; 2 sessions wait behind it (an exclusive lock on shop.orders).
 A long statement is holding locks the others need. Look at its plan in Queries, and keep the transaction around it short: do reads and outside calls before it starts.
 
-EngineId("mssql") running None 1 PAGELATCH
+mssql running None 1 PAGELATCH
 Session 57 is running a statement while holding locks; 1 session waits behind it (PAGELATCH).
 A long statement is holding locks the others need. Look at its plan in Queries, and keep the transaction around it short: do reads and outside calls before it starts.
 
-EngineId("mssql") dormant Some(48000.0) 1 LCK_M_S
+mssql dormant Some(48000.0) 1 LCK_M_S
 Session 57 holds locks without running anything; 1 session waits behind it (a shared lock on shop.orders).
 Session 57 isn't running anything but still holds locks, typically from a transaction the client never finished. Ending it releases them.
 
-EngineId("mssql") dormant None 2 LCK_M_X
+mssql dormant None 2 LCK_M_X
 Session 57 holds locks without running anything; 2 sessions wait behind it (an exclusive lock on shop.orders).
 Session 57 isn't running anything but still holds locks, typically from a transaction the client never finished. Ending it releases them.
 
-EngineId("mssql") dormant None 1 PAGELATCH
+mssql dormant None 1 PAGELATCH
 Session 57 holds locks without running anything; 1 session waits behind it (PAGELATCH).
 Session 57 isn't running anything but still holds locks, typically from a transaction the client never finished. Ending it releases them.
 
-EngineId("mssql") unseen
+mssql unseen
 Session 99 is reported as a blocker; 1 session waits behind it (an update lock).
 Culprit could not safely match this blocker to its session details. Refresh the observation and verify its identity and visibility before attributing SQL or taking action.
 
-EngineId("postgres") sleeping Some(48000.0) 1 LCK_M_S
-Session 57 has been idle in an open transaction for 48.0 s; 1 session waits behind it (a shared lock on shop.orders).
+postgres idle in transaction Lock: transactionid
+Session 57 has been idle in an open transaction for 48.0 s; 1 session waits behind it (a row lock on shop.orders).
 The application opened a transaction and stopped sending statements: usually a missing COMMIT, an error path that skips the ROLLBACK, or slow work (an HTTP call, a user prompt) done while the transaction is open. Ending session 57 rolls its transaction back and frees everyone behind it. Set idle_in_transaction_session_timeout so the server ends sessions that sit in a transaction.
 
-EngineId("postgres") sleeping None 2 LCK_M_X
-Session 57 is idle in an open transaction; 2 sessions wait behind it (an exclusive lock on shop.orders).
-The application opened a transaction and stopped sending statements: usually a missing COMMIT, an error path that skips the ROLLBACK, or slow work (an HTTP call, a user prompt) done while the transaction is open. Ending session 57 rolls its transaction back and frees everyone behind it. Set idle_in_transaction_session_timeout so the server ends sessions that sit in a transaction.
-
-EngineId("postgres") sleeping None 1 PAGELATCH
-Session 57 is idle in an open transaction; 1 session waits behind it (PAGELATCH).
-The application opened a transaction and stopped sending statements: usually a missing COMMIT, an error path that skips the ROLLBACK, or slow work (an HTTP call, a user prompt) done while the transaction is open. Ending session 57 rolls its transaction back and frees everyone behind it. Set idle_in_transaction_session_timeout so the server ends sessions that sit in a transaction.
-
-EngineId("postgres") idle in transaction Some(48000.0) 1 LCK_M_S
-Session 57 has been idle in an open transaction for 48.0 s; 1 session waits behind it (a shared lock on shop.orders).
-The application opened a transaction and stopped sending statements: usually a missing COMMIT, an error path that skips the ROLLBACK, or slow work (an HTTP call, a user prompt) done while the transaction is open. Ending session 57 rolls its transaction back and frees everyone behind it. Set idle_in_transaction_session_timeout so the server ends sessions that sit in a transaction.
-
-EngineId("postgres") idle in transaction None 2 LCK_M_X
-Session 57 is idle in an open transaction; 2 sessions wait behind it (an exclusive lock on shop.orders).
-The application opened a transaction and stopped sending statements: usually a missing COMMIT, an error path that skips the ROLLBACK, or slow work (an HTTP call, a user prompt) done while the transaction is open. Ending session 57 rolls its transaction back and frees everyone behind it. Set idle_in_transaction_session_timeout so the server ends sessions that sit in a transaction.
-
-EngineId("postgres") idle in transaction None 1 PAGELATCH
-Session 57 is idle in an open transaction; 1 session waits behind it (PAGELATCH).
-The application opened a transaction and stopped sending statements: usually a missing COMMIT, an error path that skips the ROLLBACK, or slow work (an HTTP call, a user prompt) done while the transaction is open. Ending session 57 rolls its transaction back and frees everyone behind it. Set idle_in_transaction_session_timeout so the server ends sessions that sit in a transaction.
-
-EngineId("postgres") running Some(48000.0) 1 LCK_M_S
-Session 57 has been running a statement for 48.0 s while holding locks; 1 session waits behind it (a shared lock on shop.orders).
+postgres active Lock: transactionid
+Session 57 is running an INSERT statement while holding locks; 2 sessions wait behind it (a row lock on shop.orders).
 A long statement is holding locks the others need. Look at its plan in Queries, and keep the transaction around it short: do reads and outside calls before it starts.
 
-EngineId("postgres") running None 2 LCK_M_X
-Session 57 is running an INSERT statement while holding locks; 2 sessions wait behind it (an exclusive lock on shop.orders).
+postgres idle IO: DataFileRead
+Session 57 holds locks without running anything; 1 session waits behind it (IO: DataFileRead).
+Session 57 isn't running anything but still holds locks, typically from a transaction the client never finished. Ending it releases them.
+
+yugabyte idle in transaction Lock: transactionid
+Session 57 has been idle in an open transaction for 48.0 s; 1 session waits behind it (a row lock on shop.orders).
+The application opened a transaction and stopped sending statements: usually a missing COMMIT, an error path that skips the ROLLBACK, or slow work (an HTTP call, a user prompt) done while the transaction is open. Ending session 57 rolls its transaction back and frees everyone behind it. Set idle_in_transaction_session_timeout so the server ends sessions that sit in a transaction.
+
+yugabyte active Lock: transactionid
+Session 57 is running an INSERT statement while holding locks; 2 sessions wait behind it (a row lock on shop.orders).
 A long statement is holding locks the others need. Look at its plan in Queries, and keep the transaction around it short: do reads and outside calls before it starts.
 
-EngineId("postgres") running None 1 PAGELATCH
-Session 57 is running a statement while holding locks; 1 session waits behind it (PAGELATCH).
-A long statement is holding locks the others need. Look at its plan in Queries, and keep the transaction around it short: do reads and outside calls before it starts.
-
-EngineId("postgres") dormant Some(48000.0) 1 LCK_M_S
-Session 57 holds locks without running anything; 1 session waits behind it (a shared lock on shop.orders).
+yugabyte idle IO: DataFileRead
+Session 57 holds locks without running anything; 1 session waits behind it (IO: DataFileRead).
 Session 57 isn't running anything but still holds locks, typically from a transaction the client never finished. Ending it releases them.
 
-EngineId("postgres") dormant None 2 LCK_M_X
-Session 57 holds locks without running anything; 2 sessions wait behind it (an exclusive lock on shop.orders).
-Session 57 isn't running anything but still holds locks, typically from a transaction the client never finished. Ending it releases them.
-
-EngineId("postgres") dormant None 1 PAGELATCH
-Session 57 holds locks without running anything; 1 session waits behind it (PAGELATCH).
-Session 57 isn't running anything but still holds locks, typically from a transaction the client never finished. Ending it releases them.
-
-EngineId("postgres") unseen
-Session 99 is reported as a blocker; 1 session waits behind it (an update lock).
-Culprit could not safely match this blocker to its session details. Refresh the observation and verify its identity and visibility before attributing SQL or taking action.
-
-EngineId("yugabyte") sleeping Some(48000.0) 1 LCK_M_S
-Session 57 has been idle in an open transaction for 48.0 s; 1 session waits behind it (a shared lock on shop.orders).
-The application opened a transaction and stopped sending statements: usually a missing COMMIT, an error path that skips the ROLLBACK, or slow work (an HTTP call, a user prompt) done while the transaction is open. Ending session 57 rolls its transaction back and frees everyone behind it. Set idle_in_transaction_session_timeout so the server ends sessions that sit in a transaction.
-
-EngineId("yugabyte") sleeping None 2 LCK_M_X
-Session 57 is idle in an open transaction; 2 sessions wait behind it (an exclusive lock on shop.orders).
-The application opened a transaction and stopped sending statements: usually a missing COMMIT, an error path that skips the ROLLBACK, or slow work (an HTTP call, a user prompt) done while the transaction is open. Ending session 57 rolls its transaction back and frees everyone behind it. Set idle_in_transaction_session_timeout so the server ends sessions that sit in a transaction.
-
-EngineId("yugabyte") sleeping None 1 PAGELATCH
-Session 57 is idle in an open transaction; 1 session waits behind it (PAGELATCH).
-The application opened a transaction and stopped sending statements: usually a missing COMMIT, an error path that skips the ROLLBACK, or slow work (an HTTP call, a user prompt) done while the transaction is open. Ending session 57 rolls its transaction back and frees everyone behind it. Set idle_in_transaction_session_timeout so the server ends sessions that sit in a transaction.
-
-EngineId("yugabyte") idle in transaction Some(48000.0) 1 LCK_M_S
-Session 57 has been idle in an open transaction for 48.0 s; 1 session waits behind it (a shared lock on shop.orders).
-The application opened a transaction and stopped sending statements: usually a missing COMMIT, an error path that skips the ROLLBACK, or slow work (an HTTP call, a user prompt) done while the transaction is open. Ending session 57 rolls its transaction back and frees everyone behind it. Set idle_in_transaction_session_timeout so the server ends sessions that sit in a transaction.
-
-EngineId("yugabyte") idle in transaction None 2 LCK_M_X
-Session 57 is idle in an open transaction; 2 sessions wait behind it (an exclusive lock on shop.orders).
-The application opened a transaction and stopped sending statements: usually a missing COMMIT, an error path that skips the ROLLBACK, or slow work (an HTTP call, a user prompt) done while the transaction is open. Ending session 57 rolls its transaction back and frees everyone behind it. Set idle_in_transaction_session_timeout so the server ends sessions that sit in a transaction.
-
-EngineId("yugabyte") idle in transaction None 1 PAGELATCH
-Session 57 is idle in an open transaction; 1 session waits behind it (PAGELATCH).
-The application opened a transaction and stopped sending statements: usually a missing COMMIT, an error path that skips the ROLLBACK, or slow work (an HTTP call, a user prompt) done while the transaction is open. Ending session 57 rolls its transaction back and frees everyone behind it. Set idle_in_transaction_session_timeout so the server ends sessions that sit in a transaction.
-
-EngineId("yugabyte") running Some(48000.0) 1 LCK_M_S
-Session 57 has been running a statement for 48.0 s while holding locks; 1 session waits behind it (a shared lock on shop.orders).
-A long statement is holding locks the others need. Look at its plan in Queries, and keep the transaction around it short: do reads and outside calls before it starts.
-
-EngineId("yugabyte") running None 2 LCK_M_X
-Session 57 is running an INSERT statement while holding locks; 2 sessions wait behind it (an exclusive lock on shop.orders).
-A long statement is holding locks the others need. Look at its plan in Queries, and keep the transaction around it short: do reads and outside calls before it starts.
-
-EngineId("yugabyte") running None 1 PAGELATCH
-Session 57 is running a statement while holding locks; 1 session waits behind it (PAGELATCH).
-A long statement is holding locks the others need. Look at its plan in Queries, and keep the transaction around it short: do reads and outside calls before it starts.
-
-EngineId("yugabyte") dormant Some(48000.0) 1 LCK_M_S
-Session 57 holds locks without running anything; 1 session waits behind it (a shared lock on shop.orders).
-Session 57 isn't running anything but still holds locks, typically from a transaction the client never finished. Ending it releases them.
-
-EngineId("yugabyte") dormant None 2 LCK_M_X
-Session 57 holds locks without running anything; 2 sessions wait behind it (an exclusive lock on shop.orders).
-Session 57 isn't running anything but still holds locks, typically from a transaction the client never finished. Ending it releases them.
-
-EngineId("yugabyte") dormant None 1 PAGELATCH
-Session 57 holds locks without running anything; 1 session waits behind it (PAGELATCH).
-Session 57 isn't running anything but still holds locks, typically from a transaction the client never finished. Ending it releases them.
-
-EngineId("yugabyte") unseen
-Session 99 is reported as a blocker; 1 session waits behind it (an update lock).
-Culprit could not safely match this blocker to its session details. Refresh the observation and verify its identity and visibility before attributing SQL or taking action.
-
-EngineId("mysql") sleeping Some(48000.0) 1 LCK_M_S
-Session 57 has been idle in an open transaction for 48.0 s; 1 session waits behind it (an update lock on shop.orders).
+mysql idle in transaction true
+Session 57 has been idle in an open transaction for 48.0 s; 1 session waits behind it (an exclusive row lock on shop.orders).
 The application opened a transaction and stopped sending statements: usually a missing COMMIT, an error path that skips the ROLLBACK, or slow work (an HTTP call, a user prompt) done while the transaction is open. Ending session 57 rolls its transaction back and frees everyone behind it. Keep transactions short; waiters give up after innodb_lock_wait_timeout (50 s by default).
 
-EngineId("mysql") sleeping None 2 LCK_M_X
-Session 57 is idle in an open transaction; 2 sessions wait behind it (an update lock on shop.orders).
-The application opened a transaction and stopped sending statements: usually a missing COMMIT, an error path that skips the ROLLBACK, or slow work (an HTTP call, a user prompt) done while the transaction is open. Ending session 57 rolls its transaction back and frees everyone behind it. Keep transactions short; waiters give up after innodb_lock_wait_timeout (50 s by default).
-
-EngineId("mysql") sleeping None 1 PAGELATCH
-Session 57 is idle in an open transaction; 1 session waits behind it.
-The application opened a transaction and stopped sending statements: usually a missing COMMIT, an error path that skips the ROLLBACK, or slow work (an HTTP call, a user prompt) done while the transaction is open. Ending session 57 rolls its transaction back and frees everyone behind it. Keep transactions short; waiters give up after innodb_lock_wait_timeout (50 s by default).
-
-EngineId("mysql") idle in transaction Some(48000.0) 1 LCK_M_S
-Session 57 has been idle in an open transaction for 48.0 s; 1 session waits behind it (an update lock on shop.orders).
-The application opened a transaction and stopped sending statements: usually a missing COMMIT, an error path that skips the ROLLBACK, or slow work (an HTTP call, a user prompt) done while the transaction is open. Ending session 57 rolls its transaction back and frees everyone behind it. Keep transactions short; waiters give up after innodb_lock_wait_timeout (50 s by default).
-
-EngineId("mysql") idle in transaction None 2 LCK_M_X
-Session 57 is idle in an open transaction; 2 sessions wait behind it (an update lock on shop.orders).
-The application opened a transaction and stopped sending statements: usually a missing COMMIT, an error path that skips the ROLLBACK, or slow work (an HTTP call, a user prompt) done while the transaction is open. Ending session 57 rolls its transaction back and frees everyone behind it. Keep transactions short; waiters give up after innodb_lock_wait_timeout (50 s by default).
-
-EngineId("mysql") idle in transaction None 1 PAGELATCH
-Session 57 is idle in an open transaction; 1 session waits behind it.
-The application opened a transaction and stopped sending statements: usually a missing COMMIT, an error path that skips the ROLLBACK, or slow work (an HTTP call, a user prompt) done while the transaction is open. Ending session 57 rolls its transaction back and frees everyone behind it. Keep transactions short; waiters give up after innodb_lock_wait_timeout (50 s by default).
-
-EngineId("mysql") running Some(48000.0) 1 LCK_M_S
-Session 57 has been running a statement for 48.0 s while holding locks; 1 session waits behind it (an update lock on shop.orders).
+mysql active true
+Session 57 is running an INSERT statement while holding locks; 2 sessions wait behind it (an exclusive row lock on shop.orders).
 A long statement is holding locks the others need. Look at its plan in Queries, and keep the transaction around it short: do reads and outside calls before it starts.
 
-EngineId("mysql") running None 2 LCK_M_X
-Session 57 is running an INSERT statement while holding locks; 2 sessions wait behind it (an update lock on shop.orders).
-A long statement is holding locks the others need. Look at its plan in Queries, and keep the transaction around it short: do reads and outside calls before it starts.
-
-EngineId("mysql") running None 1 PAGELATCH
-Session 57 is running a statement while holding locks; 1 session waits behind it.
-A long statement is holding locks the others need. Look at its plan in Queries, and keep the transaction around it short: do reads and outside calls before it starts.
-
-EngineId("mysql") dormant Some(48000.0) 1 LCK_M_S
-Session 57 holds locks without running anything; 1 session waits behind it (an update lock on shop.orders).
-Session 57 isn't running anything but still holds locks, typically from a transaction the client never finished. Ending it releases them.
-
-EngineId("mysql") dormant None 2 LCK_M_X
-Session 57 holds locks without running anything; 2 sessions wait behind it (an update lock on shop.orders).
-Session 57 isn't running anything but still holds locks, typically from a transaction the client never finished. Ending it releases them.
-
-EngineId("mysql") dormant None 1 PAGELATCH
+mysql sleep false
 Session 57 holds locks without running anything; 1 session waits behind it.
 Session 57 isn't running anything but still holds locks, typically from a transaction the client never finished. Ending it releases them.
 
-EngineId("mysql") unseen
-Session 99 is reported as a blocker; 1 session waits behind it.
-Culprit could not safely match this blocker to its session details. Refresh the observation and verify its identity and visibility before attributing SQL or taking action.
-
-EngineId("sqlite") sleeping Some(48000.0) 1 LCK_M_S
-Session 57 has been idle in an open transaction for 48.0 s; 1 session waits behind it (a shared lock on shop.orders).
-The application opened a transaction and stopped sending statements: usually a missing COMMIT, an error path that skips the ROLLBACK, or slow work (an HTTP call, a user prompt) done while the transaction is open. Ending session 57 rolls its transaction back and frees everyone behind it. Keep write transactions short: SQLite allows one writer at a time, and the others wait busy_timeout, then fail with SQLITE_BUSY.
-
-EngineId("sqlite") sleeping None 2 LCK_M_X
-Session 57 is idle in an open transaction; 2 sessions wait behind it (an exclusive lock on shop.orders).
-The application opened a transaction and stopped sending statements: usually a missing COMMIT, an error path that skips the ROLLBACK, or slow work (an HTTP call, a user prompt) done while the transaction is open. Ending session 57 rolls its transaction back and frees everyone behind it. Keep write transactions short: SQLite allows one writer at a time, and the others wait busy_timeout, then fail with SQLITE_BUSY.
-
-EngineId("sqlite") sleeping None 1 PAGELATCH
-Session 57 is idle in an open transaction; 1 session waits behind it (PAGELATCH).
-The application opened a transaction and stopped sending statements: usually a missing COMMIT, an error path that skips the ROLLBACK, or slow work (an HTTP call, a user prompt) done while the transaction is open. Ending session 57 rolls its transaction back and frees everyone behind it. Keep write transactions short: SQLite allows one writer at a time, and the others wait busy_timeout, then fail with SQLITE_BUSY.
-
-EngineId("sqlite") idle in transaction Some(48000.0) 1 LCK_M_S
-Session 57 has been idle in an open transaction for 48.0 s; 1 session waits behind it (a shared lock on shop.orders).
-The application opened a transaction and stopped sending statements: usually a missing COMMIT, an error path that skips the ROLLBACK, or slow work (an HTTP call, a user prompt) done while the transaction is open. Ending session 57 rolls its transaction back and frees everyone behind it. Keep write transactions short: SQLite allows one writer at a time, and the others wait busy_timeout, then fail with SQLITE_BUSY.
-
-EngineId("sqlite") idle in transaction None 2 LCK_M_X
-Session 57 is idle in an open transaction; 2 sessions wait behind it (an exclusive lock on shop.orders).
-The application opened a transaction and stopped sending statements: usually a missing COMMIT, an error path that skips the ROLLBACK, or slow work (an HTTP call, a user prompt) done while the transaction is open. Ending session 57 rolls its transaction back and frees everyone behind it. Keep write transactions short: SQLite allows one writer at a time, and the others wait busy_timeout, then fail with SQLITE_BUSY.
-
-EngineId("sqlite") idle in transaction None 1 PAGELATCH
-Session 57 is idle in an open transaction; 1 session waits behind it (PAGELATCH).
-The application opened a transaction and stopped sending statements: usually a missing COMMIT, an error path that skips the ROLLBACK, or slow work (an HTTP call, a user prompt) done while the transaction is open. Ending session 57 rolls its transaction back and frees everyone behind it. Keep write transactions short: SQLite allows one writer at a time, and the others wait busy_timeout, then fail with SQLITE_BUSY.
-
-EngineId("sqlite") running Some(48000.0) 1 LCK_M_S
-Session 57 has been running a statement for 48.0 s while holding locks; 1 session waits behind it (a shared lock on shop.orders).
-A long statement is holding locks the others need. Look at its plan in Queries, and keep the transaction around it short: do reads and outside calls before it starts.
-
-EngineId("sqlite") running None 2 LCK_M_X
-Session 57 is running an INSERT statement while holding locks; 2 sessions wait behind it (an exclusive lock on shop.orders).
-A long statement is holding locks the others need. Look at its plan in Queries, and keep the transaction around it short: do reads and outside calls before it starts.
-
-EngineId("sqlite") running None 1 PAGELATCH
-Session 57 is running a statement while holding locks; 1 session waits behind it (PAGELATCH).
-A long statement is holding locks the others need. Look at its plan in Queries, and keep the transaction around it short: do reads and outside calls before it starts.
-
-EngineId("sqlite") dormant Some(48000.0) 1 LCK_M_S
-Session 57 holds locks without running anything; 1 session waits behind it (a shared lock on shop.orders).
-Session 57 isn't running anything but still holds locks, typically from a transaction the client never finished. Ending it releases them.
-
-EngineId("sqlite") dormant None 2 LCK_M_X
-Session 57 holds locks without running anything; 2 sessions wait behind it (an exclusive lock on shop.orders).
-Session 57 isn't running anything but still holds locks, typically from a transaction the client never finished. Ending it releases them.
-
-EngineId("sqlite") dormant None 1 PAGELATCH
-Session 57 holds locks without running anything; 1 session waits behind it (PAGELATCH).
-Session 57 isn't running anything but still holds locks, typically from a transaction the client never finished. Ending it releases them.
-
-EngineId("sqlite") unseen
-Session 99 is reported as a blocker; 1 session waits behind it (an update lock).
-Culprit could not safely match this blocker to its session details. Refresh the observation and verify its identity and visibility before attributing SQL or taking action."#
+sqlite idle in transaction
+Session 57 has been idle in an open transaction for 48.0 s; 1 session waits behind it (a lock on shop.orders).
+The application opened a transaction and stopped sending statements: usually a missing COMMIT, an error path that skips the ROLLBACK, or slow work (an HTTP call, a user prompt) done while the transaction is open. Ending session 57 rolls its transaction back and frees everyone behind it. Keep write transactions short: SQLite allows one writer at a time, and the others wait busy_timeout, then fail with SQLITE_BUSY."#
         );
     }
 }

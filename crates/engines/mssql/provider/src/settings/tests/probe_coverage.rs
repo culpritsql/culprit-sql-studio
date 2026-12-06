@@ -211,7 +211,7 @@ async fn options_on_boxed_and_managed_servers_establish_the_native_mode() {
             } else {
                 // The options row permits a workload read. Only that read may record workload coverage.
                 assert!(coverage.outcomes().iter().all(|row| row.source != sources::QUERY_STORE.name));
-                assert!(probe::expected_capabilities(&probe).0.contains(&Capability::QueryStore));
+                assert!(probe::expected_capabilities(&probe).0.contains(&Capability::IntervalHistory));
             }
         }
     }
@@ -241,12 +241,12 @@ async fn permission_denial_reaches_both_sources_without_native_error_text() {
             Some(&t!("provider.mssql.settings.partial")),
         );
         let (have, missing) = probe::expected_capabilities(&probe);
-        assert!(!have.contains(&Capability::QueryStore));
-        let missing = missing.iter().find(|item| item.capability == Capability::QueryStore).unwrap();
+        assert!(!have.contains(&Capability::IntervalHistory));
+        let missing = missing.iter().find(|item| item.capability == Capability::IntervalHistory).unwrap();
         assert_eq!(missing.reason.text(), reason);
         assert_eq!(missing.fix.as_ref().unwrap().text(), probe.grant_hint());
         let (_, missing, notes) = coverage.finish();
-        let query_store = missing.iter().find(|item| item.capability == Capability::QueryStore).unwrap();
+        let query_store = missing.iter().find(|item| item.capability == Capability::IntervalHistory).unwrap();
         assert_eq!(query_store.fix.as_ref().unwrap().text(), probe.grant_hint());
         assert!(notes.iter().any(|note| note.collector == sources::QUERY_STORE.name && note.message.text() == reason));
         assert!(!format!("{missing:?}{notes:?}").contains("PRIVATE"));

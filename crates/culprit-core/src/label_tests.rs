@@ -10,7 +10,7 @@ use crate::plan::PlanWarning;
 fn capabilities_are_said_in_each_engines_words() {
     let label_for: fn(Capability, crate::ResolvedEngine) -> String = Capability::label_for_in;
     let all = [
-        (Capability::QueryStore, "Query Store"),
+        (Capability::IntervalHistory, "Query Store"),
         (Capability::PlanCache, "Plan cache statistics"),
         (Capability::StatementStats, "pg_stat_statements"),
         (Capability::PerformanceSchema, "performance_schema statement digests"),
@@ -43,7 +43,7 @@ fn capabilities_are_said_in_each_engines_words() {
         for (capability, ordinary) in all {
             let expected = match capability {
                 Capability::EstimatedPlans => estimated,
-                Capability::QueryStore if engine != crate::engine_ids::MSSQL => "query-store",
+                Capability::IntervalHistory if engine != crate::engine_ids::MSSQL => "query-store",
                 Capability::StatementStats
                     if engine != crate::engine_ids::POSTGRES && engine != crate::engine_ids::YUGABYTE =>
                 {

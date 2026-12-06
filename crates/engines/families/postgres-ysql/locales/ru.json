@@ -2,6 +2,9 @@
   "_meta": {
     "source_hashes": {
       "core.blocking.advice.prevent.postgres": "9cb655db03fd33b95aba00db6f9e8112343a99f9668e3f1ce9a9b6084848d131",
+      "core.engines.pg_stat_statements.missing_costs_note": "46ec136172c8f0d079e892441ab1bc1b83b2b7dacfec59ab25ad4324bbb7c21a",
+      "core.engines.postgres.session_reset": "8ef9515ad47c22d4e0ba2b201e203f2727d21104ed859e7044fc17aa0ec7cb67",
+      "core.model.capability.pg_stat_statements": "983c807eb973a66d0dc27886530381868dcbc4202511d144e6d7fe1b258b27c2",
       "queries.bulk_insert.postgres": "56e836ccbcec4ac532363072b4b0a2dd0a645a83253c9760e9bed8b5b6b89678",
       "queries.many_keys.postgres": "f2018ceb8d53730269dfba7fee26191187b3326c86b58c01c58a72768c16674b"
     }

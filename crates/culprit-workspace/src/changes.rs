@@ -295,7 +295,7 @@ pub(crate) async fn describe_switches(
     roster: &std::sync::Arc<Roster>,
     authorize: &(dyn Fn() -> Result<()> + Sync),
 ) -> Result<()> {
-    if changes.source != TimelineSource::QueryStore {
+    if changes.source != TimelineSource::IntervalHistory {
         return Ok(());
     }
     let mut described = 0;

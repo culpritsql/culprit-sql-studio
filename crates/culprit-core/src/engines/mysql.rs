@@ -64,12 +64,33 @@ static PLAN_ANALYSIS_POLICY: culprit_check_kit::engine_policy::PlanAnalysisPolic
         ..culprit_check_kit::engine_policy::PlanAnalysisPolicy::DEFAULT
     };
 
+const SHORT_PLAN_RULE_LABELS: &[culprit_check_kit::plan_rule_labels::RuleLabel] = &[
+    (
+        culprit_model::plan::PlanRuleId::from_static("join-buffer"),
+        culprit_model::catalog_key!("view.dashboard.plans.rule.join_buffer"),
+    ),
+    (
+        culprit_model::plan::PlanRuleId::from_static("temp-table-sort"),
+        culprit_model::catalog_key!("view.dashboard.plans.rule.temp_table_sort"),
+    ),
+    (
+        culprit_model::plan::PlanRuleId::from_static("index-ignored"),
+        culprit_model::catalog_key!("view.dashboard.plans.rule.index_ignored"),
+    ),
+];
+
 pub(crate) static ANALYSIS_POLICY: culprit_check_kit::engine_policy::EngineAnalysisPolicy =
     culprit_check_kit::engine_policy::EngineAnalysisPolicy {
         id: &culprit_mysql_portable::ID,
         plan: &PLAN_ANALYSIS_POLICY,
         brief_rules: &culprit_mysql_portable::BRIEF_RULES,
         non_config_settings: &["performance_schema_digest_lost"],
+        short_plan_rule_labels: SHORT_PLAN_RULE_LABELS,
+        connection_detail_signals: &[
+            crate::signal_id::SESSION_LENGTH,
+            crate::signal_id::THREAD_CACHE_MISSES,
+            crate::signal_id::SESSIONS_ABANDONED,
+        ],
     };
 
 impl NativeEngineSpec for Mysql {
