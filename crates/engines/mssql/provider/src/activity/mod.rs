@@ -181,9 +181,6 @@ impl ActivityRecord {
     pub(crate) fn observation(&self) -> ActivityObservation {
         culprit_core::facts::mssql::bind_activity_point(self.facts.clone())
     }
-    pub(crate) fn into_redacted_observation(self) -> ActivityObservation {
-        culprit_core::facts::mssql::bind_activity_point(self.into_redacted_point())
-    }
     pub(crate) fn into_redacted_point(self) -> MssqlActivityPoint {
         let mut observation = self.facts;
         observation.statement = match self.current_sql {

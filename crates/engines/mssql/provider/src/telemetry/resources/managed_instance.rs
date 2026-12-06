@@ -5,51 +5,60 @@ use crate::{
     read::{NativeStreamRead, invalid_data},
     resources::managed_instance as native,
 };
-use culprit_core::{
-    Error, ErrorCode,
-    serialization::{JsonSizeError, json_size},
+use culprit_model::{Error, ErrorCode, SharedResourceIdentity, StateSourceCoverage, time::ObservationBounds};
+use culprit_mssql_knowledge::read_sources::resources::MANAGED_INSTANCE_RESOURCES;
+use culprit_mssql_knowledge::resources::managed_instance::{
+    MAX_MSSQL_MANAGED_INSTANCE_RESOURCE_WINDOW_SECONDS, ManagedInstanceHistoryFrame,
+    MssqlManagedInstanceResourceHistory, bounded_budget, owns_target, row_limit, supported_edition,
 };
+use culprit_protocol::{NativeReadContext, SourcePartition};
+use culprit_read::NativeFrozenCapture;
 
-use culprit_mssql_knowledge::resources::managed_instance::{bounded_budget, row_limit, supported_edition};
+pub struct ManagedInstanceSelection {
+    owner: SharedResourceIdentity,
+    window: Window,
+    budget: CollectionBudget,
+}
 
-pub(in crate::telemetry) struct ManagedInstanceResourceSource<R: NativeStreamRead = Session> {
-    inner: culprit_core::read_adapter::FrozenSource<Reader<R>>,
+impl ManagedInstanceSelection {
+    pub(in crate::telemetry) fn new(
+        subject: &CollectionSubject,
+        bounds: (chrono::DateTime<chrono::Utc>, chrono::DateTime<chrono::Utc>),
+        budget: &CollectionBudget,
+    ) -> Result<Self> {
+        subject.validate()?;
+        let CollectionSubject::Shared { resource } = subject else { return Err(invalid_data()) };
+        if !owns_target(&CollectionTarget::Shared(resource.clone())) {
+            return Err(invalid_data());
+        }
+        let (from, until) = bounds;
+        if until - from > chrono::Duration::seconds(MAX_MSSQL_MANAGED_INSTANCE_RESOURCE_WINDOW_SECONDS) {
+            return Err(Error::new(
+                ErrorCode::Unsupported,
+                culprit_model::t!("collection.mssql_managed_instance.window"),
+            ));
+        }
+        let budget = bounded_budget(budget);
+        budget.validate()?;
+        Ok(Self { owner: resource.clone(), window: Window::new(from, until)?, budget })
+    }
+}
+pub type ManagedInstanceCapture =
+    Box<dyn NativeFrozenCapture<Frame = ManagedInstanceHistoryFrame, Work = crate::SourceReadMetrics>>;
+pub(crate) fn open(pool: Arc<Pool>, selection: ManagedInstanceSelection) -> Result<ManagedInstanceCapture> {
+    let io = Session::collection(pool, selection.budget.clone())?;
+    Ok(Box::new(Reader { io, selection, original: None }))
 }
 struct Reader<R: NativeStreamRead> {
     io: R,
+    selection: ManagedInstanceSelection,
     original: Option<Original>,
 }
 struct Original {
     observation: instance::Observation,
     context: Option<instance::Context>,
     connection: u64,
-}
-impl ManagedInstanceResourceSource {
-    pub(in crate::telemetry) fn new(pool: Arc<Pool>, request: &CollectionRequest) -> Result<Self> {
-        Self::with_io(Session::collection(pool, bounded_budget(&request.budget))?, request)
-    }
-}
-impl<R: NativeStreamRead> ManagedInstanceResourceSource<R> {
-    fn with_io(io: R, request: &CollectionRequest) -> Result<Self> {
-        request.validate()?;
-        if !matches!(&request.subject,CollectionSubject::Shared {resource} if resource.engine==culprit_mssql_knowledge::ID && resource.kind==SharedResourceKind::Instance)
-            || request.collection() != TelemetryCollection::ResourceHistory
-        {
-            return Err(invalid_data());
-        }
-        let mut request = request.clone();
-        request.budget = bounded_budget(&request.budget);
-        request.budget.validate()?;
-        window(&request)?;
-        Ok(Self { inner: culprit_core::read_adapter::FrozenSource::new(Reader { io, original: None }, &request)? })
-    }
-}
-fn window(request: &CollectionRequest) -> Result<Window> {
-    let (from, until) = request.bounds()?;
-    if until - from > chrono::Duration::seconds(MAX_MSSQL_MANAGED_INSTANCE_RESOURCE_WINDOW_SECONDS) {
-        return Err(Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.mssql_managed_instance.window")));
-    }
-    Window::new(from, until)
+    observed_at: String,
 }
 fn connection<R: NativeStreamRead>(reader: &R) -> Result<u64> {
     reader.connection_generation().filter(|value| *value > 0).ok_or_else(|| CollectionStop::SourceUnavailable.error())
@@ -61,12 +70,14 @@ fn unsupported() -> Error {
     Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.unsupported"))
 }
 #[async_trait]
-impl<R: NativeStreamRead> culprit_core::read_adapter::ObservationReader for Reader<R> {
-    async fn observe(&mut self, request: &CollectionRequest) -> Result<culprit_core::read_adapter::FrozenObservation> {
+impl<R: NativeStreamRead> NativeFrozenCapture for Reader<R> {
+    type Frame = ManagedInstanceHistoryFrame;
+    type Work = crate::SourceReadMetrics;
+    async fn observe(&mut self) -> Result<Self::Frame> {
         let before = instance::observe(&mut self.io).await?;
         let owner = before.identity().ok_or_else(unsupported)?.clone();
         let target = CollectionTarget::Shared(owner.clone());
-        if !request.subject.accepts(&target) {
+        if self.selection.owner != owner {
             return Err(CollectionStop::SourceChanged.error());
         }
         let generation = connection(&self.io)?;
@@ -76,39 +87,37 @@ impl<R: NativeStreamRead> culprit_core::read_adapter::ObservationReader for Read
             native::Layout::unsupported()
         };
         require_connection(&self.io, generation)?;
-        let selected = window(request)?;
-        let (context, observed_at, coverage, native_rows, records) =
-            if layout.available() && supported_edition(before.edition) {
-                let context = before.context(&mut self.io).await?.ok_or_else(unsupported)?;
-                require_connection(&self.io, generation)?;
-                let read = native::read(&mut self.io, &selected, &layout, row_limit(&request.budget), &context).await?;
-                if ObservationBounds::new(&before.observed_at, &read.observed_at).is_none() {
-                    return Err(CollectionStop::SourceChanged.error());
-                }
-                let mut coverage = StateSourceCoverage::observed(
-                    MSSQL_MANAGED_INSTANCE_RESOURCES_SOURCE.into(),
-                    read.records.len() as u32,
-                    !read.records.is_empty() && !read.limited,
-                );
-                if read.limited {
-                    coverage.stopped = Some(CollectionStop::RowLimit);
-                }
-                let records = read.records.into_iter().map(TelemetryRecord::from).collect::<Vec<_>>();
-                (Some(context), read.observed_at, coverage, read.native_rows, records)
-            } else {
-                let coverage = StateSourceCoverage::unavailable(
-                    MSSQL_MANAGED_INSTANCE_RESOURCES_SOURCE.into(),
-                    layout.unavailable_code(),
-                    None,
-                );
-                (None, before.observed_at.clone(), coverage, 0, Vec::new())
-            };
+        let selected = &self.selection.window;
+        let (context, observed_at, coverage, native_rows, records) = if layout.available()
+            && supported_edition(before.edition)
+        {
+            let context = before.context(&mut self.io).await?.ok_or_else(unsupported)?;
+            require_connection(&self.io, generation)?;
+            let read =
+                native::read(&mut self.io, selected, &layout, row_limit(&self.selection.budget), &context).await?;
+            if ObservationBounds::new(&before.observed_at, &read.observed_at).is_none() {
+                return Err(CollectionStop::SourceChanged.error());
+            }
+            let mut coverage = StateSourceCoverage::observed(
+                MANAGED_INSTANCE_RESOURCES.id.into(),
+                read.records.len() as u32,
+                !read.records.is_empty() && !read.limited,
+            );
+            if read.limited {
+                coverage.stopped = Some(CollectionStop::RowLimit);
+            }
+            (Some(context), read.observed_at, coverage, read.native_rows, read.records)
+        } else {
+            let coverage =
+                StateSourceCoverage::unavailable(MANAGED_INSTANCE_RESOURCES.id.into(), layout.unavailable_code(), None);
+            (None, before.observed_at.clone(), coverage, 0, Vec::new())
+        };
         require_connection(&self.io, generation)?;
         let current_reader = if let Some(context) = &context {
             Some(Box::new(NativeReadContext {
                 target: target.clone(),
                 partition: SourcePartition::InstanceLocal {
-                    member: Some(owner),
+                    member: Some(owner.clone()),
                     epoch: Some(context.capture_epoch()?),
                 },
                 observed_from: observed_at.clone(),
@@ -118,48 +127,28 @@ impl<R: NativeStreamRead> culprit_core::read_adapter::ObservationReader for Read
         } else {
             None
         };
-        let description = CollectionDescription {
-            target,
-            source: MSSQL_MANAGED_INSTANCE_RESOURCES_SOURCE.into(),
-            partition: SourcePartition::Target,
-            continuity: SourceContinuity::Unverified,
-            observation: managed_instance_observation(MssqlManagedInstanceResourceHistory {
-                from: selected.from.to_rfc3339(),
-                until: selected.until.to_rfc3339(),
-                native_engine_edition: before.edition,
-                observed_at,
-                current_reader,
-                coverage,
-                native_rows,
-                layout: layout.native,
-            }),
+        let history = MssqlManagedInstanceResourceHistory {
+            from: selected.from.to_rfc3339(),
+            until: selected.until.to_rfc3339(),
+            native_engine_edition: before.edition,
+            observed_at: observed_at.clone(),
+            current_reader,
+            coverage,
+            native_rows,
+            layout: layout.native,
         };
-        json_size(&(&description, &records), request.budget.total_bytes as usize).map_err(|error| match error {
-            JsonSizeError::LimitExceeded => CollectionStop::ByteLimit.error(),
-            JsonSizeError::Serialization => invalid_data(),
-        })?;
-        self.original = Some(Original { observation: before, context, connection: generation });
-        Ok(culprit_core::read_adapter::FrozenObservation { description, records })
+        self.original = Some(Original { observation: before, context, connection: generation, observed_at });
+        Ok(ManagedInstanceHistoryFrame { owner, history, samples: records })
     }
-    async fn verify(&mut self, description: &CollectionDescription) -> Result<bool> {
+    async fn verify(&mut self) -> Result<bool> {
         let before = self.original.as_ref().ok_or_else(invalid_data)?;
         if connection(&self.io)? != before.connection {
             return Ok(false);
         }
         let after = instance::observe(&mut self.io).await?;
-        let SourceObservation::SampleHistory {
-            scope:
-                Some(culprit_core::facts::EngineFact::Mssql(
-                    culprit_core::facts::MssqlFact::MssqlManagedInstanceResourcesScope(history),
-                )),
-            ..
-        } = &description.observation
-        else {
-            return Err(invalid_data());
-        };
         if connection(&self.io)? != before.connection
             || !before.observation.same_process(&after)
-            || ObservationBounds::new(&history.observed_at, &after.observed_at).is_none()
+            || ObservationBounds::new(&before.observed_at, &after.observed_at).is_none()
         {
             return Ok(false);
         }
@@ -173,32 +162,11 @@ impl<R: NativeStreamRead> culprit_core::read_adapter::ObservationReader for Read
     fn query_count(&self) -> u32 {
         self.io.queries()
     }
-    fn read_metrics(&self) -> Option<ReadWorkMetrics> {
-        self.io.source_metrics().map(culprit_core::facts::mssql::bind_reader_work)
+    fn read_metrics(&self) -> Option<Self::Work> {
+        self.io.source_metrics()
     }
     async fn close(&mut self) -> SourceShutdown {
         self.io.close().await
-    }
-}
-#[async_trait]
-impl<R: NativeStreamRead> TelemetrySource for ManagedInstanceResourceSource<R> {
-    async fn describe(&mut self) -> Result<CollectionDescription> {
-        self.inner.describe().await
-    }
-    fn query_count(&self) -> u32 {
-        self.inner.query_count()
-    }
-    fn read_metrics(&self) -> Option<ReadWorkMetrics> {
-        self.inner.read_metrics()
-    }
-    async fn read_page(&mut self, stream: TelemetryStream, cursor: Option<&str>) -> Result<CollectionRead> {
-        self.inner.read_page(stream, cursor).await
-    }
-    async fn finish(&mut self) -> Result<SourceCompletion> {
-        self.inner.finish().await
-    }
-    async fn close(&mut self) -> SourceShutdown {
-        self.inner.close().await
     }
 }
 #[cfg(test)]

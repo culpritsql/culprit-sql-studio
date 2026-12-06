@@ -25,7 +25,7 @@ pub(crate) use actual_plans::actual_plan_capture_admitted;
 pub(crate) use actual_plans::actual_plans;
 #[cfg(test)]
 pub(crate) mod owned_captures;
-pub(crate) use cost_receipts::receipt_directory;
+pub use cost_receipts::receipt_directory;
 pub use cost_receipts::save_cost_receipt;
 #[cfg(any(test, feature = "native-test-support"))]
 pub(crate) use owned_source::OwnedSourceFixture;
@@ -183,7 +183,7 @@ fn metadata_plan_presence_cannot_hide_a_positive_execution_grant() {
     ]);
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "native-test-support"))]
 pub(crate) fn captured_read_metrics(
     work: Option<crate::SourceReadMetrics>,
 ) -> Option<culprit_core::telemetry::ReadWorkMetrics> {

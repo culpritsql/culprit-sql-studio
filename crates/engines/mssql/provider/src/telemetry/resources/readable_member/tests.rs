@@ -5,6 +5,7 @@ use crate::{
     resources::test_support::{FakeRead, inventory_row, replace, row},
     value::{Rec, Val},
 };
+use culprit_core::telemetry::*;
 const LOGICAL: &str = "11111111-1111-1111-1111-111111111111";
 const PHYSICAL: &str = "22222222-2222-2222-2222-222222222222";
 const REPLICA: &str = "91487244-730d-4b83-8e49-d482241c7288";
@@ -63,11 +64,17 @@ fn replies(role: i64) -> Vec<ReadResult<Vec<Rec>>> {
         Ok(vec![inventory(role)]),
     ]
 }
-fn scripted_source(replies: Vec<ReadResult<Vec<Rec>>>) -> ResourceSource<FakeRead> {
-    ResourceSource::with_io(FakeRead::new(replies).with_generation(1), &request(), "fixture.invalid".into(), 1433)
-        .unwrap()
+fn scripted_source(replies: Vec<ReadResult<Vec<Rec>>>) -> fixtures::Source {
+    configured(replies, &request(), |io| io)
 }
-async fn page(source: &mut ResourceSource<FakeRead>) -> Result<Vec<TelemetryRecord>> {
+fn configured(
+    replies: Vec<ReadResult<Vec<Rec>>>,
+    request: &CollectionRequest,
+    configure: impl FnOnce(FakeRead) -> FakeRead,
+) -> fixtures::Source {
+    fixtures::database(configure(FakeRead::new(replies).with_generation(1)), request)
+}
+async fn page(source: &mut fixtures::Source) -> Result<Vec<TelemetryRecord>> {
     let CollectionRead::Page { records, next_cursor } =
         source.read_page(TelemetryStream::ResourceSamples, None).await?
     else {
@@ -129,9 +136,13 @@ async fn each_native_readonly_role_retains_history_without_rebinding_its_samples
         }
         assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
         assert_eq!(source.query_count(), 9);
-        assert_eq!(source.session.calls.iter().filter(|call| call.sql.contains("sys.dm_db_resource_stats")).count(), 3);
+        assert_eq!(
+            source.native().session.calls.iter().filter(|call| call.sql.contains("sys.dm_db_resource_stats")).count(),
+            3
+        );
         assert!(
             !source
+                .native()
                 .session
                 .calls
                 .iter()
@@ -139,7 +150,7 @@ async fn each_native_readonly_role_retains_history_without_rebinding_its_samples
                     || call.sql.contains("sys.query_store_runtime_stats"))
         );
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
-        assert_eq!(source.session.closed, 1);
+        assert_eq!(source.native().session.closed, 1);
     }
 }
 #[tokio::test]
@@ -263,8 +274,7 @@ async fn role_changes_in_inventory_page_or_final_selection_and_transport_changes
         }
         let _ = source.close().await;
     }
-    let mut source = scripted_source(replies(1));
-    source.session = source.session.change_generation_at(4);
+    let mut source = configured(replies(1), &request(), |io| io.change_generation_at(4));
     source.describe().await.unwrap();
     assert!(page(&mut source).await.is_err());
     assert_eq!(source.query_count(), 4);
@@ -325,7 +335,7 @@ async fn native_failures_cancellation_and_tighter_query_caps_stop_without_a_post
         assert!(source.finish().await.is_err());
         assert_eq!(source.query_count(), 6);
         let _ = source.close().await;
-        assert_eq!(source.session.closed, 1);
+        assert_eq!(source.native().session.closed, 1);
     }
     let mut data = replies(1);
     data[5] = Err(culprit_core::Error::new(
@@ -333,28 +343,28 @@ async fn native_failures_cancellation_and_tighter_query_caps_stop_without_a_post
         "scripted resource permission failure",
     )
     .into());
-    let mut source = scripted_source(data);
-    source.session = source.session.change_generation_at(6);
+    let mut source = configured(data, &request(), |io| io.change_generation_at(6));
     source.describe().await.unwrap();
     assert_eq!(page(&mut source).await.unwrap_err().code, culprit_core::ErrorCode::PermissionDenied);
     assert_eq!(source.query_count(), 6);
     assert!(source.finish().await.is_err());
     assert_eq!(source.query_count(), 6);
     let _ = source.close().await;
-    let mut source = scripted_source(replies(1));
-    source.session = source.session.with_query_limit(8);
+    let mut source = configured(replies(1), &request(), |io| io.with_query_limit(8));
     source.describe().await.unwrap();
     page(&mut source).await.unwrap();
     assert_eq!(CollectionStop::from_error(&source.finish().await.unwrap_err()), CollectionStop::QueryLimit);
     assert_eq!(source.query_count(), 8);
     let _ = source.close().await;
-    let mut source = scripted_source(replies(1));
-    source.session = source.session.pause_on_query(3);
+    let mut source = configured(replies(1), &request(), |io| {
+        let mut io = io.pause_on_query(3);
+        io.shutdown = SourceShutdown::Unconfirmed;
+        io
+    });
     assert!(tokio::time::timeout(std::time::Duration::from_millis(2), source.describe()).await.is_err());
     assert!(source.describe().await.is_err());
     assert!(source.finish().await.is_err());
     assert_eq!(source.query_count(), 3);
-    source.session.shutdown = SourceShutdown::Unconfirmed;
     assert_eq!(source.close().await, SourceShutdown::Unconfirmed);
 }
 
@@ -371,8 +381,9 @@ async fn paged_readable_history_keeps_native_lookahead_and_one_cursor_owner_acro
             Ok(vec![authority("2020-01-01T06:02:03Z")]),
         ],
     );
-    let mut source = scripted_source(data);
-    source.request.budget.page_rows = 1;
+    let mut request = request();
+    request.budget.page_rows = 1;
+    let mut source = configured(data, &request, |io| io);
     source.describe().await.unwrap();
     let CollectionRead::Page { records: first, next_cursor: Some(cursor) } =
         source.read_page(TelemetryStream::ResourceSamples, None).await.unwrap()

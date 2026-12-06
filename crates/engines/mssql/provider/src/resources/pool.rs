@@ -1,10 +1,13 @@
 //! Native elastic-pool identity and retained history. The member database is a route and a consistency anchor;
 //! it is never substituted for the pool. No undocumented incarnation or sampling period is invented.
-mod sample;
+use culprit_model::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
 
 use super::*;
 use crate::read::one;
-use culprit_mssql_knowledge::resources::pool::{history::PoolPricing, pool_identity_query};
+use culprit_mssql_knowledge::resources::pool::{
+    history::{PoolPricing, PoolResourceSample},
+    pool_identity_query,
+};
 
 mod current;
 pub(crate) mod native;
@@ -84,16 +87,14 @@ pub(crate) async fn windowed<R: NativeRead>(
     window: &Window,
     after: Option<&str>,
     limit: u32,
-) -> ReadResult<Vec<ResourceMeasurement>> {
+) -> ReadResult<Vec<PoolResourceSample>> {
     super::windowed_rows(io, window, after, limit, &super::sql::POOL.windowed())
         .await?
         .iter()
-        .map(|row| sample::project(row, context.pricing))
+        .map(|row| PoolResourceSample::decode(row, context.pricing))
         .collect::<Result<Vec<_>>>()
         .map_err(ReadError::from)
 }
-
-pub(crate) const SOURCE: &str = culprit_mssql_knowledge::read_sources::resources::POOL_RESOURCES.id;
 
 #[cfg(test)]
 pub(crate) mod test_support;

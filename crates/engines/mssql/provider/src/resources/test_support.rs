@@ -3,7 +3,7 @@ use crate::{
     read::{NativeRead, Parameter, ReadResult},
     value::{Rec, Val},
 };
-use culprit_core::telemetry::SourceShutdown;
+use culprit_protocol::SourceShutdown;
 use std::collections::VecDeque;
 pub(crate) struct Call {
     pub sql: String,
@@ -55,7 +55,7 @@ impl FakeRead {
 impl NativeRead for FakeRead {
     async fn query(&mut self, sql: &str, parameters: Vec<Parameter>, row_limit: usize) -> ReadResult<Vec<Rec>> {
         if self.query_limit.is_some_and(|limit| self.calls.len() >= limit as usize) {
-            return Err(crate::read::ReadError::Stopped(culprit_core::telemetry::CollectionStop::QueryLimit));
+            return Err(crate::read::ReadError::Stopped(culprit_protocol::CollectionStop::QueryLimit));
         }
         self.calls.push(Call { sql: sql.to_owned(), parameters, limit: row_limit });
         if self.pause_at == Some(self.calls.len()) {

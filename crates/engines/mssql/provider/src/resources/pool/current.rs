@@ -1,6 +1,8 @@
 //! Original current-pool points reuse the native membership projection, never catalog/DMV ID joins.
 use super::*;
 use crate::read::{integer, optional_boolean};
+use culprit_model::time::ObservationBounds;
+use culprit_mssql_knowledge::resources::pool::MssqlPoolCurrentPoint;
 use culprit_mssql_knowledge::resources::pool::current_pool_identity_query;
 
 #[derive(Clone, Copy, PartialEq, Eq)]

@@ -9,10 +9,7 @@ use super::*;
 use crate::{
     local_source::Context,
     query_store::payload::Payload,
-    read::{
-        NativeRead, Parameter, ReadError, ReadSession, integer, invalid_data, optional_counter,
-        optional_signed_integer, text,
-    },
+    read::{NativeRead, Parameter, ReadError, integer, invalid_data, optional_counter, optional_signed_integer, text},
     value::Rec,
 };
 use culprit_model::{
@@ -27,8 +24,8 @@ use culprit_mssql_knowledge::{
         MssqlCurrentPlanUnavailable,
         execution_profile::projection::OriginalCacheInputs,
         original::{
-            MAX_CURRENT_REQUEST_WORK_PLAN_BYTES, MssqlCurrentRequestPlan, MssqlCurrentRequestWork,
-            MssqlCurrentRequestWorkObservation, NativeCurrentWorkRead, redact_showplan_payload_in,
+            MssqlCurrentRequestPlan, MssqlCurrentRequestWork, MssqlCurrentRequestWorkObservation,
+            NativeCurrentWorkRead, redact_showplan_payload_in,
         },
     },
 };

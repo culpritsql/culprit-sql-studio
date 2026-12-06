@@ -1,8 +1,9 @@
 //! A case deadline signals cancellation, then awaits the same body. Only a borrowed query future may be
 //! interrupted: its caller retains the native reader and must close it before returning.
+use culprit_model::Result;
+use culprit_protocol::CollectionStop;
 #[cfg(any(test, feature = "native-test-support"))]
-use culprit_core::telemetry::SourceShutdown;
-use culprit_core::{Result, telemetry::CollectionStop};
+use culprit_protocol::SourceShutdown;
 use culprit_read::cancellation::CollectionCancellation;
 #[cfg(any(test, feature = "native-test-support"))]
 use futures_util::{FutureExt, future::LocalBoxFuture};
@@ -13,7 +14,7 @@ use tokio::time::Instant;
 
 /// Admission is checked before polling a command. Cancellation never drops a command which already started:
 /// its original caller must await that result and retire the same reader/client before another phase.
-pub(crate) fn require_active(cancellation: &CollectionCancellation) -> Result<()> {
+pub fn require_active(cancellation: &CollectionCancellation) -> Result<()> {
     if cancellation.is_cancelled() { Err(CollectionStop::Cancelled.error()) } else { Ok(()) }
 }
 
@@ -121,7 +122,7 @@ pub(crate) async fn run_owned_body<O, T>(
     (owner, outcome)
 }
 
-pub(crate) async fn finish_case<T>(
+pub async fn finish_case<T>(
     deadline: Instant,
     cancellation: &CollectionCancellation,
     work: impl Future<Output = T>,

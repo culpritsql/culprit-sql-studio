@@ -4,6 +4,8 @@
 //! https://learn.microsoft.com/sql/relational-databases/system-dynamic-management-objects/sys-dm-db-resource-stats-azure-sql-database
 use super::*;
 use crate::{activity::IdentityDetail, local_source};
+use culprit_model::time::ObservationBounds;
+use culprit_mssql_knowledge::resources::readable_history::MssqlReadableResourceHistory;
 
 pub(super) async fn identity(reader: &mut impl NativeRead, host: &str, port: u16) -> Result<DatabaseContext> {
     let observed = crate::database_identity::read_azure(reader).await?;
@@ -62,9 +64,9 @@ pub(super) async fn recheck(
     after.readable_resource_history_reader()?;
     Ok(after)
 }
-pub(super) fn observation(context: &DatabaseContext, inventory: &Inventory) -> Result<SourceObservation> {
+pub(super) fn observation(context: &DatabaseContext, inventory: &Inventory) -> Result<ResourceHistoryInventory> {
     match context {
-        DatabaseContext::Primary { .. } => Ok(SourceObservation::retained_samples(inventory.history.clone())),
+        DatabaseContext::Primary { .. } => Ok(ResourceHistoryInventory::Database(inventory.history.clone())),
         DatabaseContext::Readable(context) => {
             let history = MssqlReadableResourceHistory {
                 history: inventory.history.clone(),
@@ -74,7 +76,7 @@ pub(super) fn observation(context: &DatabaseContext, inventory: &Inventory) -> R
             if !history.is_valid() {
                 return Err(decode::malformed());
             }
-            Ok(readable_resource_observation(history))
+            Ok(ResourceHistoryInventory::Readable(Box::new(history)))
         }
     }
 }
@@ -100,16 +102,14 @@ pub(super) fn validate_inventory(context: &DatabaseContext, inventory: &Inventor
 pub(super) fn validate_page(
     context: &DatabaseContext,
     inventory: &Inventory,
-    rows: &[ResourceMeasurement],
+    rows: &[ResourceHistorySample],
 ) -> Result<()> {
     if matches!(context, DatabaseContext::Readable(_))
-        && rows.iter().any(|sample| {
-            sample.replica_role
-                != inventory
-                    .replica_role
-                    .and_then(MssqlResourceReplicaRole::from_native_code)
-                    .map(NativeResourceReplicaRole::MssqlDbResourceStats)
-                || sample.replica_id.is_some()
+        && rows.iter().any(|sample| match sample {
+            ResourceHistorySample::Database(sample) => {
+                sample.replica_role != inventory.replica_role.and_then(MssqlResourceReplicaRole::from_native_code)
+            }
+            ResourceHistorySample::Pool(_) => true,
         })
     {
         return Err(CollectionStop::SourceChanged.error());
@@ -124,7 +124,7 @@ pub(super) async fn page(
     window: &Window,
     cursor: Option<&str>,
     limit: u32,
-) -> ReadResult<Vec<ResourceMeasurement>> {
+) -> ReadResult<Vec<ResourceHistorySample>> {
     recheck(reader, context, host, port).await?;
     // An actual native error/cancel/budget stop returns immediately: no replacement SET or post-error read.
     let samples = resources::windowed_on_reader(reader, window, cursor, limit, context).await?;
@@ -135,7 +135,7 @@ pub(super) async fn page(
             if sample.replica_role.is_none_or(|role| role == MssqlResourceReplicaRole::Primary) {
                 return Err(CollectionStop::SourceChanged.error());
             }
-            Ok(culprit_core::facts::mssql::database_resource_measurement(&sample))
+            Ok(ResourceHistorySample::Database(sample))
         })
         .collect::<Result<Vec<_>>>()?;
     recheck(reader, context, host, port).await?;

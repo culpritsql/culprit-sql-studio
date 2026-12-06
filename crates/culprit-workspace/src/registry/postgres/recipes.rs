@@ -66,6 +66,7 @@ impl Route {
             Self::Snapshot(_) => requested.clone(),
         }
     }
+    #[cfg(test)]
     fn supports_profile(self) -> bool {
         matches!(self, Self::Activity | Self::Snapshot(Recipe::Settings | Recipe::Statements))
     }
