@@ -1,7 +1,7 @@
 //! Selected schema-lock details reuse this held Activity reader and its exact final native context guard.
 use super::*;
 use crate::read::{Parameter, ReadError};
-use culprit_core::blocking::NativeLockEvidence;
+use culprit_mssql_knowledge::activity::locks::MssqlActivityLock;
 use culprit_mssql_knowledge::activity::locks::{
     MssqlLockTransaction, MssqlObjectLockAvailability, MssqlObjectLockBlocker, MssqlObjectLockMode,
     MssqlObjectLockPoint, MssqlObjectLockResource, MssqlObjectLockWaitEdge,
@@ -92,9 +92,14 @@ pub(super) fn attach(frame: &mut ActivityFrame, first: &Snapshot, last: &Snapsho
     }
     let additions = proof::points(frame, first, last)?;
     for (ordinal, locks) in additions {
-        frame.records[ordinal].facts.wait.as_mut().ok_or_else(invalid)?.resources.get_or_insert_with(Vec::new).extend(
-            locks.into_iter().map(|lock| lock.map_native(|point| NativeLockEvidence::MssqlObject(Box::new(point)))),
-        );
+        frame.records[ordinal]
+            .facts
+            .wait
+            .as_mut()
+            .ok_or_else(invalid)?
+            .resources
+            .get_or_insert_with(Vec::new)
+            .extend(locks.into_iter().map(|lock| lock.map_native(|point| MssqlActivityLock::Object(Box::new(point)))));
     }
     Ok(())
 }

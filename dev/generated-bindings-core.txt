@@ -1,12 +1,12 @@
 # Published Core bindings, including types reached by its report and capture compositions.
 # Add or remove an export here with its Rust definition. The UI tree is never the inventory.
 Actionability.ts ActivityBlockingFocusResult.ts ActivityCaptureHeader.ts
-ActivityCensusRead.ts ActivityCompilationAdmissionFocusResult.ts ActivityCounters.ts
+ActivityCensusRead.ts ActivityCompilationAdmissionFocusResult.ts
 ActivityEvent.ts ActivityHistory.ts ActivityMonitorEvent.ts ActivityMonitorOptions.ts
 ActivityMonitorSummary.ts ActivityObservation.ts ActivityPeriod.ts
 ActivityReferenceCoverage.ts ActivityRequestFocus.ts ActivityRequestMemoryFocusResult.ts
 ActivityRequestSelector.ts
-ActivityWait.ts ActivityWaitFocus.ts ActivityWaitFocusResult.ts
+ActivityWaitFocus.ts ActivityWaitFocusResult.ts
 AdviceDisposition.ts AdviceFacts.ts AdviceQuery.ts AnalysisExtension.ts AnalysisOrigin.ts AnalysisProvenance.ts
 AnalysisStage.ts ApplicationAdvice.ts AutomaticTuningOption.ts
 BlockNode.ts Blocking.ts BlockingChain.ts
@@ -109,10 +109,10 @@ IndexUsageScope.ts IndexedViewIndexEntry.ts IndexedViewsReport.ts
 InstanceResourceField.ts InstanceResourceGroup.ts
 InstanceResourceReport.ts ItemKind.ts JobAcquisitionReference.ts JobEntry.ts
 JobEntryKind.ts JobExecution.ts JobExecutionAssessment.ts JobExecutionDiagnostics.ts JobExecutionEvent.ts
-JobExecutionIdentity.ts JobExecutionKind.ts JobExecutionLabel.ts JobExecutionLabelOrigin.ts
+JobExecutionIdentity.ts JobExecutionKind.ts
 JobExecutionPlacement.ts JobExecutionProjection.ts JobExecutionReference.ts JobExecutionSourceCoverage.ts
-JobExecutionStatus.ts JobExecutionTime.ts JobsReport.ts LexError.ts LiveState.ts LocalCaptureAnalysisKind.ts
-LocalResourceReadScope.ts LogRateGovernanceReason.ts LoggedFailure.ts MaintenanceBlockingReport.ts
+JobExecutionTime.ts JobsReport.ts LexError.ts LiveState.ts LocalCaptureAnalysisKind.ts
+LogRateGovernanceReason.ts LoggedFailure.ts MaintenanceBlockingReport.ts
 MaintenanceClassification.ts MaintenanceClassificationIssue.ts MaintenanceDirection.ts
 MaintenanceParticipation.ts MaintenanceProgressEntry.ts MaintenanceProgressReport.ts
 MaintenanceReference.ts MaintenanceRelationIssue.ts MaintenanceReport.ts
@@ -206,7 +206,7 @@ ReplicationGauge.ts ReplicationIncident.ts
 ReplicationObservation.ts
 ReplicationPressurePoint.ts ReplicationPressureTrigger.ts ReplicationReference.ts ReplicationReport.ts
 ReplicationReadContext.ts ReplicationSnapshot.ts Report.ts ReportedMssqlAgentStep.ts RequestMemoryMembership.ts
-RequestResourceCounters.ts ResourceDiscoveryRequest.ts
+ResourceDiscoveryRequest.ts
 ResourceMeasurement.ts ResourceSample.ts ResourceSampleRecord.ts
 RetainedActualPlan.ts
 RetainedFailureReport.ts

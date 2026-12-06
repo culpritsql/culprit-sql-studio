@@ -10,7 +10,7 @@ use culprit_mysql_knowledge::{
     frozen_capture::FrozenCapture,
     request_work::{MysqlCurrentRequestRead, MysqlProgress, valid_current_request_read},
 };
-use culprit_protocol::request_work::{FocusedRequestOutcome, FocusedRequestRead, RequestOrigin};
+use culprit_protocol::request_work::{FocusedRequestOutcome, FocusedRequestRead, NativeRequestOrigin, RequestOrigin};
 use culprit_read::{ClientReadMetrics, NativeFrozenCapture};
 use std::sync::Arc;
 
@@ -76,8 +76,7 @@ fn open(
     else {
         return Err(source_native::invalid());
     };
-    validate_selector(focus)?;
-    let focus = focus.clone();
+    let focus = checked_native_origin(focus)?.into_owned();
     let mut request = request.clone();
     request.budget = bounded_budget(&request.budget);
     let connector = profile.map_or_else(
@@ -98,7 +97,7 @@ fn open(
 struct Reader<R = ReadSession> {
     io: R,
     connector: Arc<Connector>,
-    focus: Box<ActivityRequestFocus>,
+    focus: NativeRequestOrigin,
     budget: CollectionBudget,
     verified: Option<NativeReadContext>,
     generation: Option<u64>,
@@ -113,11 +112,12 @@ impl<R: OwnedRead> NativeFrozenCapture for Reader<R> {
         if let Some(profile) = self.connector.profile() {
             profile.guard.ensure_active()?;
         }
+        let origin = self.focus.as_origin();
         let captured = capture_from(
             &mut self.io,
             &self.connector,
-            session_number(&self.focus.original.key.session.id)?,
-            Some(&self.focus),
+            session_number(&origin.actor.session.id)?,
+            Some(origin),
             &self.budget,
             PlanRead::None,
         )
@@ -206,22 +206,18 @@ async fn capture_from<R: QueryRead>(
     reader: &mut R,
     connector: &Connector,
     session: u64,
-    focus: Option<&ActivityRequestFocus>,
+    origin: Option<RequestOrigin<'_>>,
     budget: &CollectionBudget,
     plan_read: PlanRead,
 ) -> Result<Captured> {
     if session == 0 {
         return Err(source_native::invalid());
     }
-    if let Some(focus) = focus {
-        validate_selector(focus)?;
-        if focus.original.key.session.id != session.to_string() {
-            return Err(source_native::invalid());
-        }
+    if origin.is_some_and(|origin| origin.actor.session.id != session.to_string()) {
+        return Err(source_native::invalid());
     }
     let before = plan_read.context(reader, connector).await?;
     let initial = before.current_context().ok_or_else(|| CollectionStop::SourceChanged.error())?;
-    let origin = focus.map(ActivityRequestFocus::request_origin);
     let initial_binding = bind_original(origin, &initial)?;
     let statement = if before.instrumented {
         match native::statement(
@@ -390,26 +386,24 @@ fn changed_binding(original: FocusedRequestBinding, missing: bool) -> FocusedReq
         FocusedRequestBinding::ParticipantChanged
     }
 }
-fn validate_selector(focus: &ActivityRequestFocus) -> Result<()> {
-    let session = session_number(&focus.original.key.session.id)?;
+fn checked_native_origin(focus: &ActivityRequestFocus) -> Result<RequestOrigin<'_>> {
+    let origin = focus.request_origin();
+    let actor = origin.actor;
+    let session = session_number(&actor.session.id)?;
     if !focus.is_valid()
-        || focus.target.engine() != culprit_core::engine_ids::MYSQL
+        || origin.target.engine() != culprit_mysql_knowledge::ID
         || session == 0
-        || session.to_string() != focus.original.key.session.id
-        || focus
-            .original
-            .key
+        || session.to_string() != actor.session.id
+        || actor
             .request
             .as_ref()
-            .and_then(|request| {
-                culprit_mysql_knowledge::activity::activity_statement_identity(&focus.original.key.session, request)
-            })
+            .and_then(|request| culprit_mysql_knowledge::activity::activity_statement_identity(&actor.session, request))
             .as_ref()
-            != Some(&focus.statement_identity)
+            != Some(origin.statement_identity)
     {
         return Err(source_native::invalid());
     }
-    Ok(())
+    Ok(origin)
 }
 async fn read_stage<R: QueryRead>(
     reader: &mut R,

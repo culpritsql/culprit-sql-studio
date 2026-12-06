@@ -190,12 +190,7 @@ pub fn bind_yugabyte_activity(
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::plain_activity(frame.snapshot),
     };
-    let records = frame
-        .rows
-        .into_iter()
-        .map(|point| family_activity::bind_point(point, ActivityBlockingStatus::Unknown))
-        .map(TelemetryRecord::from)
-        .collect();
+    let records = frame.rows.into_iter().map(family_activity::bind_point).map(TelemetryRecord::from).collect();
     Ok(super::FrozenObservation { description, records })
 }
 

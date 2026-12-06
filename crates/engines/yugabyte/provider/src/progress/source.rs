@@ -4,7 +4,7 @@ use culprit_model::Result;
 use culprit_pgwire_host::{Connector, NativeRead, NoticeRead, ReadSession};
 use culprit_protocol::{
     CollectionBudget, SourceShutdown,
-    request_work::{FocusedRequestRead, OwnedRequestOrigin},
+    request_work::{FocusedRequestRead, NativeRequestOrigin},
 };
 use culprit_read::{ClientReadMetrics, NativeFrozenCapture};
 use culprit_yugabyte_knowledge::maintenance_progress::YsqlMaintenanceProgressObservation;
@@ -13,12 +13,12 @@ pub struct ProgressReader<R = ReadSession> {
     io: R,
     host: String,
     port: u16,
-    focus: OwnedRequestOrigin,
+    focus: NativeRequestOrigin,
     budget: CollectionBudget,
     observed: bool,
 }
 impl ProgressReader {
-    pub(crate) fn new(connector: Connector, focus: OwnedRequestOrigin, requested: &CollectionBudget) -> Self {
+    pub(crate) fn new(connector: Connector, focus: NativeRequestOrigin, requested: &CollectionBudget) -> Self {
         let budget = bounded_budget(requested);
         Self {
             host: connector.host.clone(),
@@ -58,7 +58,7 @@ impl<R> ProgressReader<R> {
         io: R,
         host: String,
         port: u16,
-        focus: OwnedRequestOrigin,
+        focus: NativeRequestOrigin,
         budget: CollectionBudget,
     ) -> Self {
         Self { io, host, port, focus, budget, observed: false }

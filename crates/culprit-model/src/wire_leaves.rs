@@ -131,6 +131,11 @@ impl Counter {
         Self::from_native_decimal(value).ok_or_else(crate::invalid_source)
     }
 
+    /// Exact canonical decimal for a nonnegative counter stored as a signed SQL BIGINT.
+    pub fn parse_i64(value: &str) -> Option<i64> {
+        Self::parse(value).ok().and_then(|counter| i64::try_from(counter.get()).ok())
+    }
+
     /// Native unsigned readings may include leading zeroes. The portable wire uses canonical decimal.
     pub fn from_native_decimal(value: &str) -> Option<Self> {
         const MAX_DECIMAL_BYTES: usize = 20;

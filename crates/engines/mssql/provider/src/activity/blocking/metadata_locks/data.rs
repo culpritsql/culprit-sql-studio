@@ -65,7 +65,13 @@ impl Actor {
         self.session.as_ref() == Some(&row.facts.key.session)
             && match (row.facts.key.request.as_ref(), self.requests.as_deref()) {
                 (None, Some("0")) => true,
-                (Some(_), Some("1")) => self.check.observation_state(&row.facts) == RequestState::SameStatement,
+                (Some(_), Some("1")) => {
+                    self.check.verified_state(
+                        &row.facts.key,
+                        row.facts.statement_identity.as_ref(),
+                        row.facts.query_hash.as_deref(),
+                    ) == RequestState::SameStatement
+                }
                 _ => false,
             }
     }

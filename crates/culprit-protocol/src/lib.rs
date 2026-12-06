@@ -6,11 +6,13 @@ mod sample_history;
 pub use sample_history::SampleHistoryDescription;
 
 pub mod activity;
+mod local_resource_scope;
 pub use activity::{
     ActivityBlockingStatus, ActivityCondition, ActivityDetailStatus, ActivityPopulation, ActivityProgress,
     ActivitySnapshotDescription, ActivityWaitClass, ActivityWaitOwner, BlockingObservation, TransactionWaitOwner,
     UnknownWaitOwner,
 };
+pub use local_resource_scope::LocalResourceReadScope;
 mod admission;
 mod archive_metrics;
 mod archive_outbox;

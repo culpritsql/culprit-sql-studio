@@ -22,7 +22,7 @@ fn frozen(
         io,
         "fixture.invalid".into(),
         9,
-        test_support::original_focus().request_origin().into(),
+        test_support::original_focus().request_origin().into_owned(),
         request.budget.clone(),
     );
     FrozenSource::new(BoundFrozenReader::new(Box::new(reader), bind_yugabyte_progress, Into::into), &request).unwrap()

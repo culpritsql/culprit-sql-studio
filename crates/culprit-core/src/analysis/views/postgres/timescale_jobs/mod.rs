@@ -2,21 +2,13 @@ use crate::analysis::views::jobs::executions::{JobsReadDescriptor, reference};
 use crate::analysis::views::jobs::invalid;
 use crate::{
     JobAcquisitionReference, JobEntry, JobEntryKind, JobExecution, JobExecutionDiagnostics, JobExecutionIdentity,
-    JobExecutionLabel, JobExecutionLabelOrigin, JobExecutionPlacement, JobExecutionProjection, JobExecutionStatus,
-    JobExecutionTime, JobsReport, MAX_JOB_EXECUTION_ENTRIES, telemetry::*,
+    JobExecutionPlacement, JobExecutionProjection, JobExecutionTime, JobsReport, MAX_JOB_EXECUTION_ENTRIES,
+    telemetry::*,
 };
 use culprit_model::{Result, locate_error};
 
 pub(crate) mod executions;
 use culprit_postgres_knowledge::timescale::jobs::ScheduleEntry;
-
-pub(crate) fn timescale_status(point: &TimescaleJobRun) -> JobExecutionStatus {
-    match point.completed_successfully() {
-        Some(false) => JobExecutionStatus::Failed,
-        Some(true) => JobExecutionStatus::Succeeded,
-        _ => JobExecutionStatus::Unknown,
-    }
-}
 
 impl crate::analysis::views::jobs::NativeSchedule for TimescaleJobsSnapshot {
     fn descriptor(&self, read_complete: bool) -> JobsReadDescriptor<'_> {

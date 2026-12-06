@@ -145,6 +145,37 @@ pub enum JobState {
     Skipped,
 }
 
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+#[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub enum JobExecutionStatus {
+    Failed,
+    Succeeded,
+    Retry,
+    Cancelled,
+    InProgress,
+    Unknown,
+}
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+#[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub enum JobExecutionLabelOrigin {
+    Stored,
+    StoredOrCurrent,
+    CurrentDefinition,
+    Unknown,
+}
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+#[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub struct JobExecutionLabel {
+    pub text: String,
+    pub origin: JobExecutionLabelOrigin,
+}
+
 /// Public scheduler row. Engine-specific raw rows project to a public type before building a section.
 pub trait JobRow {
     fn source(&self) -> &SourceId;

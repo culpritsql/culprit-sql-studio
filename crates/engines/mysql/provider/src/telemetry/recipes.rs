@@ -2,6 +2,7 @@
 use super::*;
 use culprit_core::telemetry::MysqlDataset;
 use culprit_core::telemetry::MysqlQuestion;
+use culprit_mysql_knowledge::resource_discovery::InstanceRead;
 
 #[derive(Clone, Copy)]
 enum Acquisition {
@@ -139,22 +140,27 @@ impl Acquisition {
             Self::Snapshot(recipe) => snapshot_source(connector, request, recipe),
         }
     }
-    fn available_on_instance(self, platform: &native::instance::Platform) -> bool {
+    fn read_on_instance(self, platform: &native::instance::Platform) -> Option<InstanceRead> {
         match self {
             Self::NativeFailures => {
-                native::error_log::availability(platform.flavor, &platform.version, platform.performance_schema)
-                    == native::error_log::Availability::Available
+                (native::error_log::availability(platform.flavor, &platform.version, platform.performance_schema)
+                    == native::error_log::Availability::Available)
+                    .then_some(InstanceRead::NativeFailures)
             }
             Self::GroupReplication => {
                 native::group_replication::supported(platform.flavor, &platform.version, platform.performance_schema)
+                    .then_some(InstanceRead::GroupReplication)
             }
-            Self::ThreadPool => thread_pool::supported(platform),
-            Self::Galera => native::galera::supported(platform.flavor, &platform.version),
+            Self::ThreadPool => thread_pool::supported(platform).then_some(InstanceRead::ThreadPool),
+            Self::Galera => {
+                native::galera::supported(platform.flavor, &platform.version).then_some(InstanceRead::Galera)
+            }
             Self::SessionMemory => {
-                native::session_memory::availability(platform.flavor, &platform.version, platform.performance_schema)
-                    == native::session_memory::Availability::Available
+                (native::session_memory::availability(platform.flavor, &platform.version, platform.performance_schema)
+                    == native::session_memory::Availability::Available)
+                    .then_some(InstanceRead::SessionMemory)
             }
-            _ => false,
+            _ => None,
         }
     }
 }
@@ -315,12 +321,8 @@ pub(super) fn open(connector: Arc<Connector>, request: &CollectionRequest) -> Re
     registration.acquisition.open(connector, &bounded)
 }
 
-pub(super) fn instance_collections(platform: &native::instance::Platform) -> Vec<TelemetryCollection> {
-    REGISTRATIONS
-        .iter()
-        .filter(|registration| registration.acquisition.available_on_instance(platform))
-        .map(|registration| registration.acquisition.collection())
-        .collect()
+pub(super) fn instance_reads(platform: &native::instance::Platform) -> Vec<InstanceRead> {
+    REGISTRATIONS.iter().filter_map(|registration| registration.acquisition.read_on_instance(platform)).collect()
 }
 
 #[cfg(test)]

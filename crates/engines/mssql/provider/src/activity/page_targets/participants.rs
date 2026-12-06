@@ -88,7 +88,14 @@ impl CheckedParticipant {
         resource: &ObservedWaitResource,
         task: Option<&MssqlPageTaskWait>,
     ) -> PageWaitRecheck {
-        self.recheck_observation(&record.facts, resource, task)
+        let original = &record.facts;
+        let state = self.request.verified_state(
+            &original.key,
+            original.statement_identity.as_ref(),
+            original.query_hash.as_deref(),
+        );
+        let wait_type = original.wait.as_ref().and_then(|wait| wait.native_type.as_deref());
+        self.task_recheck(self.request.recheck_request(state, wait_type, resource), task)
     }
 
     pub(super) fn recheck_observation(
@@ -97,7 +104,10 @@ impl CheckedParticipant {
         resource: &ObservedWaitResource,
         task: Option<&MssqlPageTaskWait>,
     ) -> PageWaitRecheck {
-        let mut checked = self.request.recheck_observation(original, resource);
+        self.task_recheck(self.request.recheck_observation(original, resource), task)
+    }
+
+    fn task_recheck(&self, mut checked: PageWaitRecheck, task: Option<&MssqlPageTaskWait>) -> PageWaitRecheck {
         if let Some(task) = task
             && checked.request == PageWaitRequestState::SameStatement
         {
@@ -171,13 +181,17 @@ impl Check {
         original: &ActivityObservation,
         resource: &ObservedWaitResource,
     ) -> PageWaitRecheck {
-        self.recheck_request(self.observation_state(original), original, resource)
+        self.recheck_request(
+            self.observation_state(original),
+            original.wait.as_ref().and_then(|wait| wait.native_type.as_deref()),
+            resource,
+        )
     }
 
     fn recheck_request(
         &self,
         state: RequestState,
-        original: &ActivityObservation,
+        original_wait_type: Option<&str>,
         resource: &ObservedWaitResource,
     ) -> PageWaitRecheck {
         let request = match state {
@@ -189,9 +203,7 @@ impl Check {
         let wait = if request == PageWaitRequestState::SameStatement {
             match self.wait_type.as_deref() {
                 None => PageWaitRelation::NoLongerObserved,
-                Some(native) if Some(native) != original.wait.as_ref().and_then(|wait| wait.native_type.as_deref()) => {
-                    PageWaitRelation::Different
-                }
+                Some(native) if Some(native) != original_wait_type => PageWaitRelation::Different,
                 Some(_) => match self.resource.as_deref().filter(|resource| !resource.is_empty()) {
                     Some(current) if current == resource.native.id => PageWaitRelation::OriginalObserved,
                     Some(_) => PageWaitRelation::Different,

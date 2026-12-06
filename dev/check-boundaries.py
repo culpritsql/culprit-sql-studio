@@ -1057,6 +1057,58 @@ DATASET_EMISSION = re.compile(
 )
 
 
+NATIVE_DATASET_ARM = re.compile(r"((?:\w+::\w+)(?:\s*\|\s*\w+::\w+)*)\s*=>\s*SnapshotDataset::(\w+)")
+SNAPSHOT_BINDER = re.compile(r"\bfn\s+(\w+)\s*\([^{};]*\)\s*->\s*SnapshotDataset\s*\{")
+NATIVE_REGISTRATION = re.compile(r'\bRegistration::(snapshot|baseline|investigation)\s*\(\s*"([^"]+)"\s*,')
+
+
+def native_dataset_bindings(host, provider):
+    """Only credit host bindings that the provider actually calls."""
+    variants = {}
+    for method in SNAPSHOT_BINDER.finditer(host):
+        if not re.search(rf"\b{method[1]}\s*\(", provider):
+            continue
+        end = after_balanced(host, method.end(), BRACES, "{")
+        for arm in NATIVE_DATASET_ARM.finditer(host, method.end(), end):
+            for selector in re.findall(r"::(\w+)", arm[1]):
+                variants.setdefault(selector, set()).add(arm[2])
+    for source, target in re.findall(r"\bSelf::(\w+)\s*=>\s*\w+::(\w+)\s*,", provider):
+        if target in variants:
+            variants.setdefault(source, set()).update(variants[target])
+    return variants
+
+
+def registered_paged_datasets(root, engine, provider_files, rust):
+    """Follow a registered native selector through its production host dataset binding."""
+    binding = root / "crates/culprit-core/src/read_adapter" / f"{engine}.rs"
+    if not binding.is_file():
+        return set()
+    modules = [rust.read(path).code for path in provider_files]
+    sources = [(code, mask_tokens(code, literals=True)) for code in modules]
+    host = mask_tokens(rust.read(binding).code, literals=True)
+    variants = native_dataset_bindings(host, "\n".join(syntax for _, syntax in sources))
+    declared = set()
+    for code, syntax in sources:
+        for call in NATIVE_REGISTRATION.finditer(code):
+            if not syntax.startswith("Registration::", call.start()):
+                continue
+            end = after_balanced(syntax, call.end(), PARENTHESES, "(")
+            args = syntax[call.end():end-1].strip().rstrip(",").strip()
+            if call[1] != "snapshot":
+                wrapped = re.fullmatch(r"Acquisition::Snapshot\s*\((.*)\)", args, re.S)
+                if not wrapped:
+                    continue
+                args = wrapped[1].strip()
+            if not args.startswith("Recipe::"):
+                continue
+            slug = call[2].rsplit(".", 1)[-1]
+            for selector in re.findall(r"::([A-Z]\w*)", args):
+                for dataset in variants.get(selector, ()):
+                    if re.sub(r"(?<!^)([A-Z])", r"-\1", dataset).lower() == slug:
+                        declared.add(dataset)
+    return declared
+
+
 def verify_dataset_owners(root, rust=None):
     rust = rust or RustSources(root)
     model = root / "crates/culprit-core/src/telemetry/state.rs"
@@ -1069,20 +1121,15 @@ def verify_dataset_owners(root, rust=None):
     owners = {variant: set() for variant in portable}
     for provider in root.glob("crates/engines/*/provider"):
         engine = provider.parent.name
-        for path in legacy_rust_files(provider / "src"):
+        provider_files = list(legacy_rust_files(provider / "src"))
+        for name in registered_paged_datasets(root, engine, provider_files, rust) & portable:
+            owners[name].add(engine)
+        for path in provider_files:
             # This is a minimum. Giving a provider credit for a suffix discarded by the original
             # rule could turn a one-owner rejection into a pass. Keep its exact evidence text.
             for name in DATASET_EMISSION.findall(re.sub(r"//[^\n]*", "", rust.read(path).raw)):
                 if name in owners:
                     owners[name].add(engine)
-    # The YSQL driver registers original page reads. The host maps those selected reads to shared datasets.
-    registrations = root / "crates/engines/yugabyte/provider/src/telemetry/recipes.rs"
-    binding = root / "crates/culprit-core/src/read_adapter/yugabyte.rs"
-    if registrations.is_file() and binding.is_file():
-        routes = set(re.findall(r'Registration::snapshot\(\s*"[^"]+",\s*Recipe::(\w+)\)', rust.read(registrations).raw))
-        for route, dataset in re.findall(r"PageRead::(\w+)\s*=>\s*SnapshotDataset::(\w+)", rust.read(binding).raw):
-            if route in routes and dataset in owners:
-                owners[dataset].add("yugabyte")
     for name, engines in sorted(owners.items()):
         if len(engines) < 2:
             raise RuntimeError(f"shared SnapshotDataset::{name} needs two provider owners, found {sorted(engines)}")

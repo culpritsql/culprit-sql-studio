@@ -51,7 +51,7 @@ impl Route {
             Self::MaintenanceProgress => {
                 let origin = culprit_core::read_adapter::yugabyte_progress_origin(request)?;
                 let reader = culprit_core::read_adapter::BoundFrozenReader::new(
-                    Box::new(driver.read_progress(origin.into(), &request.budget)),
+                    Box::new(driver.read_progress(origin.into_owned(), &request.budget)),
                     culprit_core::read_adapter::bind_yugabyte_progress,
                     Into::into,
                 );

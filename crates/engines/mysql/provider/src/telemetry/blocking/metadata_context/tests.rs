@@ -65,7 +65,7 @@ async fn deep_both_flavor_frame_pays_thirty_seven_phases_and_never_invents_a_pen
     for version in ["8.4.6", "11.8.9-MariaDB-ubu2404"] {
         let request = request(version).await;
         let mut reader = reader(&request, version);
-        let observed = bound_observation(&mut reader).await.unwrap();
+        let observed = bound_observation(&mut reader, &request).await.unwrap();
         let proof = evidence(&observed);
         assert_eq!(reader.query_count(), 37);
         assert_eq!(reader.io.queries.len(), 17);
@@ -146,7 +146,7 @@ async fn unknown_event_changed_ticket_ended_request_prefix_and_conversion_preser
                 }
             }
         }
-        let observed = bound_observation(&mut reader).await.unwrap();
+        let observed = bound_observation(&mut reader, &request).await.unwrap();
         let proof = evidence(&observed);
         assert!(proof.cascades.is_empty());
         assert!(proof.candidates.is_empty(), "{defect}");
@@ -222,7 +222,7 @@ async fn a_completed_or_idle_native_event_cannot_donate_previous_sql_even_if_a_t
             Some("SELECT secret FROM completed_private_query"),
         );
     }
-    let result = bound_observation(&mut reader).await.unwrap();
+    let result = bound_observation(&mut reader, &request).await.unwrap();
     let holder = result
         .records
         .iter()

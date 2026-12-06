@@ -8,7 +8,10 @@ use culprit_model::{
 };
 use culprit_protocol::{
     CollectionStop,
-    activity::{ActivityFrameParticipant, ActivityPoint, ActivitySession, ActivityWaitPoint, valid_activity_counter},
+    activity::{
+        ActivityBlockingStatus, ActivityCounters, ActivityFrameParticipant, ActivityPoint, ActivitySession,
+        ActivityWait,
+    },
 };
 
 pub type BackendPoint = ActivityPoint<BackendSample>;
@@ -18,9 +21,6 @@ pub struct BackendSample {
     pub database_oid: Option<String>,
     pub database_name: Option<String>,
     pub backend_type: Option<String>,
-    pub last_request_age_ms: Option<String>,
-    pub transaction_age_ms: Option<String>,
-    pub open_transactions: u32,
 }
 
 pub fn valid_backend(
@@ -42,8 +42,6 @@ pub fn valid_backend(
 impl ActivitySession for BackendSample {
     fn is_valid(&self, key: &ActivityKey, _: bool) -> bool {
         valid_backend(self.database_oid.as_deref(), self.database_name.as_deref(), self.backend_type.as_deref(), key)
-            && self.last_request_age_ms.as_deref().is_none_or(valid_activity_counter)
-            && self.transaction_age_ms.as_deref().is_none_or(valid_activity_counter)
     }
     fn has_session_generation_authority(&self) -> bool {
         true
@@ -60,10 +58,13 @@ impl ActivityRow {
                 database_oid: self.database_oid,
                 database_name: self.database.clone(),
                 backend_type: self.backend_type,
-                last_request_age_ms,
-                transaction_age_ms: self.transaction_ms,
-                open_transactions: u32::from(self.open_transaction),
             },
+            blocking_status: ActivityBlockingStatus::Known,
+            last_request_age_ms,
+            transaction_age_ms: self.transaction_ms,
+            open_transactions: Some(u32::from(self.open_transaction)),
+            session_counters: ActivityCounters::default(),
+            request_counters: (!idle).then(ActivityCounters::default),
             key: self.key,
             idle,
             scope: if self.session_database {
@@ -76,7 +77,14 @@ impl ActivityRow {
             command: None,
             elapsed_ms,
             waiting_on_lock: self.waiting_on_lock,
-            wait: self.wait.map(|native_type| ActivityWaitPoint { native_type, elapsed_ms: None }),
+            wait: self.wait.map(|native_type| ActivityWait {
+                class: None,
+                identified_resources: vec![],
+                native_type: Some(native_type),
+                elapsed_ms: None,
+                owners: vec![],
+                resources: None,
+            }),
             query_hash: self.query_id,
             statement_identity,
             client: Some(ActivityClient { application: self.application_name, user: self.username, host: self.host }),

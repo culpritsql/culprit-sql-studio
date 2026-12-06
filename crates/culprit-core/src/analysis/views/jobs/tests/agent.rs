@@ -2,7 +2,7 @@ use super::{
     JobsReport, MAX_JOB_EXECUTION_ENTRIES, NativeIdentity, NativeReadContext, Result, SourcePartition, SourceState,
     StateSourceCoverage, digest, t,
 };
-use crate::analysis::views::jobs::{executions, explain, explain_bounded};
+use crate::analysis::views::jobs::{explain, explain_bounded};
 use crate::telemetry::MssqlAgentJobsSnapshot;
 use culprit_model::identity::{SharedResourceIdentity, SharedResourceKind};
 use culprit_mssql::agent_jobs::MssqlAgentHistory;
@@ -103,13 +103,14 @@ fn explain_agent(read: MssqlAgentJobsSnapshot, read_complete: bool) -> Result<Jo
 }
 #[test]
 fn each_native_history_status_has_its_own_explanation_without_current_failure_or_owner_invention() {
-    for (status, expected) in [
-        (0, t!("view.mssql_agent_jobs.history.failed")),
-        (1, t!("view.mssql_agent_jobs.history.succeeded")),
-        (2, t!("view.mssql_agent_jobs.history.retry")),
-        (3, t!("view.mssql_agent_jobs.history.cancelled")),
-        (4, t!("view.mssql_agent_jobs.history.in_progress")),
-        (-1, t!("view.mssql_agent_jobs.history.unknown")),
+    use culprit_model::JobExecutionStatus;
+    for (status, expected_status, expected) in [
+        (0, JobExecutionStatus::Failed, t!("view.mssql_agent_jobs.history.failed")),
+        (1, JobExecutionStatus::Succeeded, t!("view.mssql_agent_jobs.history.succeeded")),
+        (2, JobExecutionStatus::Retry, t!("view.mssql_agent_jobs.history.retry")),
+        (3, JobExecutionStatus::Cancelled, t!("view.mssql_agent_jobs.history.cancelled")),
+        (4, JobExecutionStatus::InProgress, t!("view.mssql_agent_jobs.history.in_progress")),
+        (-1, JobExecutionStatus::Unknown, t!("view.mssql_agent_jobs.history.unknown")),
     ] {
         let read = native(status);
         let original = serde_json::to_value(&read).unwrap();
@@ -117,7 +118,7 @@ fn each_native_history_status_has_its_own_explanation_without_current_failure_or
         assert_eq!(report.entries[0].row.entry.explanation.text(), expected);
         assert_eq!(report.context, read.context);
         let typed = &report.executions.entries[0];
-        assert_eq!(typed.status, executions::agent_status(status));
+        assert_eq!(typed.status, expected_status);
         let crate::JobExecutionTime::MssqlLocal { history_written_time, duration_seconds, .. } = &typed.time else {
             panic!()
         };

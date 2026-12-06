@@ -60,6 +60,8 @@ async fn quiet_user_sessions_keep_library_lifetimes_and_exact_counters_without_a
     let point = &read.observations[0];
     assert!(point.idle && point.conditions(&ActivityPolicy::default()).is_empty());
     assert_eq!(point.session_counters.logical_reads.as_deref(), Some("9007199254740993"));
+    assert!(point.request_counters.is_none());
+    assert_eq!(point.blocking_status, ActivityBlockingStatus::Known);
     let context = point.session_context.as_ref().unwrap();
     assert_eq!(context.lifecycle, SessionLifecycle::Idle);
     assert_eq!(context.client_library.as_deref(), Some("owned driver library"));
@@ -143,8 +145,8 @@ async fn prelogin_sentinels_and_malformed_details_cannot_authorize_current_reque
     let point = &frame.records[0];
     assert!(!point.can_identify_session());
     assert!(frame.sql_context_keys().is_empty());
-    assert!(point.facts.conditions(&ActivityPolicy::default()).is_empty());
-    assert!(point.facts.session_context.as_ref().unwrap().login_age_ms.is_none());
+    assert!(point.observation().conditions(&ActivityPolicy::default()).is_empty());
+    assert!(point.facts.session.as_ref().unwrap().login_age_ms.is_none());
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     for (column, value) in [
         ("client_version", Val::Float(1.5)),
@@ -202,11 +204,7 @@ fn current_request_database_context_survives_an_unavailable_sql_locator_and_diff
         let record = rows::record(&row).unwrap().unwrap();
         assert!(record.current_locator.is_none());
         assert!(record.facts.statement_identity.is_none());
-        let SessionNativeContext::Mssql(native) =
-            record.facts.session_context.as_ref().unwrap().native.as_deref().unwrap()
-        else {
-            panic!("MSSQL test context")
-        };
+        let native = record.facts.session.as_ref().unwrap().native.as_deref().unwrap();
         assert_eq!(native.session_database_id.as_deref(), Some("4"));
         assert_eq!(native.session_database_name.as_deref(), Some("session-default"));
         assert_eq!(native.request_database_id.as_deref(), expected);
@@ -225,11 +223,7 @@ fn null_zero_and_hidden_native_session_database_names_are_retained_without_reque
             &[("session_database_id", id), ("session_database_name", Val::Null)],
         );
         let record = rows::record(&row).unwrap().unwrap();
-        let SessionNativeContext::Mssql(native) =
-            record.facts.session_context.as_ref().unwrap().native.as_deref().unwrap()
-        else {
-            panic!("MSSQL test context")
-        };
+        let native = record.facts.session.as_ref().unwrap().native.as_deref().unwrap();
         assert_eq!(native.session_database_id.as_deref(), expected);
         assert!(native.session_database_name.is_none());
         assert!(native.request_database_id.is_none());
@@ -376,7 +370,7 @@ fn idle_primary_candidates_withhold_ambiguity_missing_and_restricted_without_fab
         ),
     ] {
         let row = rows::record(&idle_connection_row(visible, count, id, at)).unwrap().unwrap();
-        assert_eq!(connection(&row.facts), Some(&expected));
+        assert_eq!(connection(&row.observation()), Some(&expected));
         assert!(row.current_locator.is_none() && row.facts.request_counters.is_none());
     }
     for (count, id, at) in [
@@ -407,7 +401,7 @@ fn selected_database_request_absence_does_not_authorize_idle_connection_with_a_f
     );
     let row = rows::record(&foreign).unwrap().unwrap();
     assert!(row.facts.key.request.is_none() && !row.facts.idle);
-    assert!(connection(&row.facts).is_none());
+    assert!(connection(&row.observation()).is_none());
     assert!(row.current_locator.is_none());
     let mut active = census_row(55, Some(1), "Running");
     let mut columns = active.columns().map(|(n, v)| (n, v.clone())).collect::<Vec<_>>();
@@ -419,7 +413,7 @@ fn selected_database_request_absence_does_not_authorize_idle_connection_with_a_f
     );
     active = Rec::of(&columns);
     let row = rows::record(&active).unwrap().unwrap();
-    assert!(connection(&row.facts).is_none());
+    assert!(connection(&row.observation()).is_none());
     let query = sql::census_metadata(
         IdentityDetail::AzureDatabase,
         page_server_reads::Availability::Unknown,
@@ -438,7 +432,7 @@ fn azure_and_unknown_request_population_scope_never_become_idle_connection_permi
         let row = idle_connection_row(Val::Null, Val::Null, Val::Null, Val::Null);
         let row = replace(&row, &[("idle_connection_scope", scope)]);
         let record = rows::record(&row).unwrap().unwrap();
-        assert_eq!(connection(&record.facts), Some(&MssqlIdleSessionConnection::ScopeUnavailable));
+        assert_eq!(connection(&record.observation()), Some(&MssqlIdleSessionConnection::ScopeUnavailable));
         let changed = replace(&row, &[("idle_connection_visibility", Val::Bool(true))]);
         assert!(rows::record(&changed).is_err());
     }
@@ -454,7 +448,7 @@ async fn same_census_reader_retains_unrelated_idle_pool_sessions_and_native_comp
     assert!(row.facts.idle && row.facts.key.request.is_none());
     assert_eq!(row.facts.open_transactions, Some(0));
     assert!(row.facts.wait.is_none());
-    let context = row.facts.session_context.as_deref().unwrap();
+    let context = row.facts.session.as_deref().unwrap();
     assert_eq!(context.last_request_end_age_ms.as_deref(), Some("60000"));
     assert_eq!(row.facts.session_counters.physical_reads.as_deref(), Some("100"));
     assert_eq!(row.facts.session_counters.logical_reads.as_deref(), Some("9007199254740993"));

@@ -63,31 +63,19 @@ pub struct RequestOrigin<'a> {
     pub statement_identity: &'a NativeIdentity,
 }
 
-/// Native coordinates retained by a reader across asynchronous reads and final settlement.
-#[derive(Clone, Debug)]
-pub struct OwnedRequestOrigin {
-    pub target: CollectionTarget,
-    pub partition: SourcePartition,
-    pub database_writable: Option<bool>,
-    pub observed_at: String,
-    pub actor: ActivityKey,
-    pub statement_identity: NativeIdentity,
+/// Owned native coordinates retained by a reader for a later acquisition.
+/// The authenticated parent and its receipt remain in the host request.
+#[derive(Clone)]
+pub struct NativeRequestOrigin {
+    target: CollectionTarget,
+    partition: SourcePartition,
+    database_writable: Option<bool>,
+    observed_at: String,
+    actor: ActivityKey,
+    statement_identity: NativeIdentity,
 }
 
-impl From<RequestOrigin<'_>> for OwnedRequestOrigin {
-    fn from(origin: RequestOrigin<'_>) -> Self {
-        Self {
-            target: origin.target.to_owned(),
-            partition: origin.partition.to_owned(),
-            database_writable: origin.database_writable,
-            observed_at: origin.observed_at.to_owned(),
-            actor: origin.actor.to_owned(),
-            statement_identity: origin.statement_identity.to_owned(),
-        }
-    }
-}
-
-impl OwnedRequestOrigin {
+impl NativeRequestOrigin {
     pub fn as_origin(&self) -> RequestOrigin<'_> {
         RequestOrigin {
             target: &self.target,
@@ -101,6 +89,17 @@ impl OwnedRequestOrigin {
 }
 
 impl RequestOrigin<'_> {
+    pub fn into_owned(self) -> NativeRequestOrigin {
+        NativeRequestOrigin {
+            target: self.target.clone(),
+            partition: self.partition.clone(),
+            database_writable: self.database_writable,
+            observed_at: self.observed_at.into(),
+            actor: self.actor.clone(),
+            statement_identity: self.statement_identity.clone(),
+        }
+    }
+
     pub fn scope_changed(&self, context: &NativeReadContext) -> bool {
         self.target.telemetry_id().ok() != context.target.telemetry_id().ok()
             || matches!((self.database_writable, context.database_writable), (Some(before), Some(after)) if before != after)

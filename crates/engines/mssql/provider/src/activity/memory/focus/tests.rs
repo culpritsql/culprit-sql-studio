@@ -24,7 +24,7 @@ pub(crate) fn original_focus() -> ActivityRequestFocus {
     let row = native_row();
     let authority = crate::activity::database_context::test_azure_authority(&row).unwrap();
     let context = authority.capture_context().unwrap();
-    let original = crate::activity::rows::record(&row).unwrap().unwrap().facts;
+    let original = crate::activity::rows::record(&row).unwrap().unwrap().observation();
     let source = CollectionDescription {
         target: context.database.clone().into(),
         partition: authority.source_partition().unwrap(),

@@ -203,14 +203,14 @@ async fn observe_application_request(fixture: &Fixture, actor: &Actor) -> Result
             if request.key.request.is_none() {
                 return Ok(None);
             }
-            if !request.has_session_generation_authority()
+            if !culprit_protocol::activity::ActivityFrameParticipant::has_session_generation_authority(request)
                 || request.database.as_deref() != Some(actor.database.as_str())
                 || request.client.as_ref().and_then(|client| client.application.as_deref()) != Some(APPLICATION)
             {
                 return Err(invalid("the observed original request escaped its native application scope"));
             }
             Ok((request.wait.as_ref().and_then(|wait| wait.native_type.as_deref()) == Some("WAITFOR"))
-                .then(|| request.clone()))
+                .then(|| culprit_core::facts::mssql::bind_activity_point(request.clone())))
         }
         .await;
         let observed = settle_reader(&mut reader, observed, APPLICATION_READ_QUERIES).await?;

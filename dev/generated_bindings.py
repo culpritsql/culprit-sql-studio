@@ -70,7 +70,7 @@ MODEL = PLAN_MODEL | frozenset(name + ".ts" for name in """
     CheckInfo LockedCheck DashboardSignalSlot IndexAdviceRole PortableFinding PortableFindingFacts
     RetainedFailureExplanation
     LocalizedText GenericSection SectionHeader SectionProvenance SectionStatus SectionSource SectionReason
-    SectionBody SectionCell SectionValue SectionColumn SectionTable SectionEntry JobsSection JobEntryRow JobState
+    SectionBody SectionCell SectionValue SectionColumn SectionTable SectionEntry JobsSection JobEntryRow JobState JobExecutionStatus JobExecutionLabel JobExecutionLabelOrigin
     ChangeCaptureEntry ChangeCaptureEntryKind ChangeCaptureField
     FileIo FileReference FileScope FileWriteOperation FileIoContext IoAccounting SequenceCapacity CleanupHorizon
     CleanupBoundary CleanupExplanation CleanupMechanism CleanupReference CleanupReport
@@ -87,7 +87,7 @@ PROTOCOL = frozenset(name + ".ts" for name in """
     ActivityBlockingStatus ActivityCondition ActivityDetailStatus ActivityPopulation ActivityProgress ActivitySnapshotDescription
     ActivityWaitClass ActivityWaitOwner BlockingObservation TransactionWaitOwner UnknownWaitOwner
     BlockingClosureDescription BlockingClosureStatus
-    ConnectionSpec SshConfig ActivitySessionContext NativeBlockingOwnerContext NativeRelationLockEdge SessionProgressContext LockWait RetainedActualPlanRequest
+    ConnectionSpec SshConfig ActivitySessionContext NativeBlockingOwnerContext NativeRelationLockEdge SessionProgressContext ActivityWait ActivityCounters RequestResourceCounters LockWait RetainedActualPlanRequest
     ReadConnectionAttempt ReadConnectionOutcome ReadConnectionPhase ReadConnectionStage ReadConnectionUse ReadConnectionWork
     ReadQueryMetrics ReadStopCount
     SampleHistoryDescription Session SessionActionOutcome SessionActionTarget SessionResourceUsage SessionStatementContext
@@ -95,7 +95,7 @@ PROTOCOL = frozenset(name + ".ts" for name in """
     OutboxCaptureState OutboxLimits OutboxRecovery OutboxReplay RecoveredQuarantine SourceWorkState
     protocol/CapturedRead protocol/CollectionDescription protocol/Sample protocol/ObservationFrame protocol/Dataset
     protocol/Selection protocol/CollectionRequest protocol/CollectionRead protocol/SourceCompletion
-    CollectionBudget TelemetryStream TelemetrySemantics ConnectionTestKind SourceAdmissionRoute
+    LocalResourceReadScope CollectionBudget TelemetryStream TelemetrySemantics ConnectionTestKind SourceAdmissionRoute
     CollectionAdmissionRecord CollectionAdmissionStatus SavedAdmissionTarget ScanRecoveryRoute ScanRecoveryStatus
     CurrentRecoveryTarget RecoveryLabel RecoveryTransport
     CapturedRange CollectedFile CollectorConnectionOutcome DefinitionContentKind

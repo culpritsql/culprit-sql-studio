@@ -313,7 +313,7 @@ impl YugabyteProvider {
     }
     pub fn read_progress(
         &self,
-        origin: culprit_protocol::request_work::OwnedRequestOrigin,
+        origin: culprit_protocol::request_work::NativeRequestOrigin,
         budget: &culprit_protocol::CollectionBudget,
     ) -> ProgressReader {
         ProgressReader::new(self.connector.clone(), origin, budget)

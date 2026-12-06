@@ -5,7 +5,7 @@ use crate::{
     sql_time::native_time,
     value::Rec,
 };
-use culprit_core::blocking::NativeLockEvidence;
+use culprit_mssql_knowledge::activity::MssqlActivityPoint;
 use culprit_mssql_knowledge::activity::locks::MssqlBlockingSessionPoint;
 use culprit_protocol::activity::NativeBlockingOwnerContext;
 const MAX_COHORT_SESSIONS: usize = MAX_BLOCKING_LOOKUPS as usize + 1;
@@ -57,7 +57,7 @@ fn cohort(focus: &ActivityRequestFocus) -> Result<String> {
     xml.push_str("</cohort>");
     Ok(xml)
 }
-pub(in crate::activity) fn attach(row: &Rec, actor: &mut ActivityObservation) -> Result<()> {
+pub(in crate::activity) fn attach(row: &Rec, actor: &mut MssqlActivityPoint) -> Result<()> {
     if super::super::rows::value(row, "output_context_collected").is_err() || actor.waiting_on_lock != Some(true) {
         return Ok(());
     }
@@ -74,13 +74,15 @@ pub(in crate::activity) fn attach(row: &Rec, actor: &mut ActivityObservation) ->
     if !point.is_valid_for(&actor.key) {
         return Err(invalid_data());
     }
-    let lock = culprit_core::LockWait {
+    let lock = culprit_protocol::activity::LockWait {
         session: actor.key.session.id.clone(),
         mode: None,
         resource: None,
         object: None,
         index: None,
-        native: Some(Box::new(NativeLockEvidence::MssqlBlockingSession(Box::new(point)))),
+        native: Some(Box::new(culprit_mssql_knowledge::activity::locks::MssqlActivityLock::BlockingSession(Box::new(
+            point,
+        )))),
     };
     actor.wait.as_mut().ok_or_else(invalid_data)?.resources.get_or_insert_with(Vec::new).push(lock);
     Ok(())

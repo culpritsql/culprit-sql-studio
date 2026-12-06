@@ -34,3 +34,37 @@ impl MssqlBlockingSessionPoint {
         bounds.contains(&self.observed_at)
     }
 }
+
+impl MssqlBlockingSessionPoint {
+    pub fn matches_lock<Native>(&self, key: &ActivityKey, lock: &culprit_protocol::activity::LockWait<Native>) -> bool {
+        self.is_valid_for(key)
+            && lock.resource.is_none()
+            && lock.mode.is_none()
+            && lock.object.is_none()
+            && lock.index.is_none()
+    }
+}
+
+/// Bounded lock details observed on a SQL Server participant's original frame.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum MssqlActivityLock {
+    BlockingSession(Box<MssqlBlockingSessionPoint>),
+    Object(Box<MssqlObjectLockPoint>),
+}
+
+impl MssqlObjectLockPoint {
+    pub fn matches_lock<Native>(&self, key: &ActivityKey, lock: &culprit_protocol::activity::LockWait<Native>) -> bool {
+        self.is_valid_for(key)
+            && self.resource.as_ref().is_none_or(|_| lock.resource.as_deref() == Some("OBJECT"))
+            && self.requested_mode.as_ref().is_none_or(|mode| lock.mode.as_deref() == Some(mode.native()))
+    }
+}
+
+impl culprit_protocol::activity::ActivityLock for MssqlActivityLock {
+    fn is_valid_for_lock(&self, key: &ActivityKey, lock: &culprit_protocol::activity::LockWait<Self>) -> bool {
+        match self {
+            Self::BlockingSession(point) => point.matches_lock(key, lock),
+            Self::Object(point) => point.matches_lock(key, lock),
+        }
+    }
+}

@@ -1,7 +1,6 @@
 use super::{
-    JobAcquisitionReference, JobExecution, JobExecutionDiagnostics, JobExecutionIdentity, JobExecutionLabel,
-    JobExecutionLabelOrigin, JobExecutionPlacement, JobExecutionTime, Result, TimescaleJobProcedureOrigin,
-    canonical_time, reference, timescale_status,
+    JobAcquisitionReference, JobExecution, JobExecutionDiagnostics, JobExecutionIdentity, JobExecutionPlacement,
+    JobExecutionTime, Result, canonical_time, reference,
 };
 pub(crate) fn entry(row: &crate::Observation, acquisition: &JobAcquisitionReference) -> Result<Option<JobExecution>> {
     let crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(
@@ -24,15 +23,8 @@ pub(crate) fn entry(row: &crate::Observation, acquisition: &JobAcquisitionRefere
     };
     Ok(Some(JobExecution {
         reference: reference(row, acquisition, native),
-        status: timescale_status(point),
-        label: point.procedure.as_ref().map(|procedure| JobExecutionLabel {
-            text: format!("{}.{}", procedure.label.schema, procedure.label.name),
-            origin: match procedure.origin {
-                TimescaleJobProcedureOrigin::Stored => JobExecutionLabelOrigin::Stored,
-                TimescaleJobProcedureOrigin::StoredOrCurrent => JobExecutionLabelOrigin::StoredOrCurrent,
-                TimescaleJobProcedureOrigin::Unknown => JobExecutionLabelOrigin::Unknown,
-            },
-        }),
+        status: point.execution_status(),
+        label: point.execution_label(),
         time: JobExecutionTime::Utc { started_at: point.started_at.clone(), reported_until: point.finished_at.clone() },
         diagnostics: JobExecutionDiagnostics::Postgres { sql_state: point.sql_state.clone() },
         placement: if point.native_run_id.is_some() {

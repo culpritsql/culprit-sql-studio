@@ -185,36 +185,7 @@ impl JobExecutionReference {
             && self.native.is_valid()
     }
 }
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub enum JobExecutionStatus {
-    Failed,
-    Succeeded,
-    Retry,
-    Cancelled,
-    InProgress,
-    Unknown,
-}
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub enum JobExecutionLabelOrigin {
-    Stored,
-    StoredOrCurrent,
-    CurrentDefinition,
-    Unknown,
-}
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub struct JobExecutionLabel {
-    pub text: String,
-    pub origin: JobExecutionLabelOrigin,
-}
+pub use culprit_model::{JobExecutionLabel, JobExecutionLabelOrigin, JobExecutionStatus};
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 #[ts(export)]

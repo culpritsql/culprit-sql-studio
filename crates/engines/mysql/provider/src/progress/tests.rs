@@ -5,7 +5,15 @@ use mysql_async::Value;
 use test_support::*;
 
 async fn collect(reader: &mut Read, focus: Option<&ActivityRequestFocus>) -> Result<Captured> {
-    capture_from(reader, &connector(), 7, focus, &bounded_budget(&CollectionBudget::default()), PlanRead::None).await
+    capture_from(
+        reader,
+        &connector(),
+        7,
+        focus.map(checked_native_origin).transpose()?,
+        &bounded_budget(&CollectionBudget::default()),
+        PlanRead::None,
+    )
+    .await
 }
 fn after() -> Vec<Result<Vec<Rec>>> {
     bound(AFTER, "8.4.0", Some(UUID), false, 100, true)
@@ -257,7 +265,7 @@ async fn retained_frozen_pages_reuse_the_completed_source_and_never_inspect_a_pl
     let reader = Reader {
         io,
         connector: connector(),
-        focus: Box::new(original_focus()),
+        focus: checked_native_origin(&original_focus()).unwrap().into_owned(),
         budget: request.budget.clone(),
         verified: None,
         generation: None,

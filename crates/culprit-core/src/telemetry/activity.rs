@@ -8,10 +8,9 @@ pub use culprit_protocol::{
 
 use super::{
     ActivityClient, ActivityFrameEvidence, CollectionDescription, CollectionStop, DefinitionPayload, Deserialize,
-    NativeIdentity, PageServerReadStatistics, Result, Serialize, TS,
+    NativeIdentity, Result, Serialize, TS,
 };
-mod request_resources;
-pub use request_resources::RequestResourceCounters;
+pub use culprit_protocol::activity::{ActivityCounters, RequestResourceCounters};
 use std::collections::{BTreeMap, BTreeSet};
 #[cfg(test)]
 mod context;
@@ -25,81 +24,9 @@ pub use culprit_protocol::collector_fleet::ActivityPolicy;
 
 pub use culprit_model::{ActivityKey, NativeActivityIdentity};
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, Default)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub struct ActivityCounters {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub resources: Option<Box<RequestResourceCounters>>,
-    pub cpu_ms: Option<String>,
-    pub logical_reads: Option<String>,
-    pub physical_reads: Option<String>,
-    pub writes: Option<String>,
-    /// Native request-lifetime page-server reads. No statement attribution, elapsed time or cache-miss inference.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub page_server_reads: Option<String>,
-}
-impl ActivityCounters {
-    fn is_valid(&self) -> bool {
-        self.resources.as_ref().is_none_or(|work| work.is_valid())
-            && [&self.cpu_ms, &self.logical_reads, &self.physical_reads, &self.writes]
-                .into_iter()
-                .all(|value| value.as_deref().is_none_or(counter))
-            && self
-                .page_server_reads
-                .as_deref()
-                .is_none_or(|value| PageServerReadStatistics::native_count(value).is_some())
-    }
-    pub fn progress(&self, before: &Self) -> ActivityProgress {
-        let native = self
-            .resources
-            .as_deref()
-            .zip(before.resources.as_deref())
-            .into_iter()
-            .flat_map(|(now, previous)| now.cumulative_pairs(previous));
-        let common = [
-            (&self.cpu_ms, &before.cpu_ms),
-            (&self.logical_reads, &before.logical_reads),
-            (&self.physical_reads, &before.physical_reads),
-            (&self.writes, &before.writes),
-            (&self.page_server_reads, &before.page_server_reads),
-        ]
-        .into_iter()
-        .filter_map(|(now, earlier)| now.as_deref().zip(earlier.as_deref()));
-        let mut progress = ActivityProgress::Unknown;
-        for (now, earlier) in common.chain(native) {
-            match now.parse::<u64>().ok().zip(earlier.parse::<u64>().ok()) {
-                Some((now, earlier)) if now > earlier => progress = ActivityProgress::ChangedCounters,
-                Some((now, earlier)) if now == earlier => {
-                    if progress == ActivityProgress::Unknown {
-                        progress = ActivityProgress::NoObservedCounterChange;
-                    }
-                }
-                Some(_) => return ActivityProgress::Unknown,
-                None => continue,
-            }
-        }
-        progress
-    }
-}
-
 pub use culprit_protocol::activity::MAX_ACTIVITY_LOCK_RESOURCES;
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub struct ActivityWait {
-    pub class: Option<ActivityWaitClass>,
-    /// Identified wait targets only. An empty list does not establish absence of resource contention.
-    pub identified_resources: Vec<crate::ObservedWaitResource>,
-    pub native_type: Option<String>,
-    pub elapsed_ms: Option<String>,
-    pub owners: Vec<ActivityWaitOwner>,
-    /// None is uncollected lock detail, distinct from an observed empty set.
-    pub resources: Option<Vec<crate::LockWait>>,
-}
+pub type ActivityWait = culprit_protocol::activity::ActivityWait<crate::blocking::NativeLockEvidence>;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
@@ -169,6 +96,35 @@ impl culprit_mssql::request_work::participant::RequestObservation for ActivityOb
 }
 
 impl ActivityObservation {
+    pub(crate) fn from_point<Session, Lock>(
+        point: culprit_protocol::activity::ActivityPoint<Session, Lock>,
+        session: impl FnOnce(Session) -> Option<Box<ActivitySessionContext>>,
+        lock: impl FnMut(Lock) -> crate::blocking::NativeLockEvidence,
+    ) -> Self {
+        Self {
+            session_context: session(point.session),
+            blocking_status: point.blocking_status,
+            waiting_on_lock: point.waiting_on_lock,
+            key: point.key,
+            idle: point.idle,
+            scope: point.scope,
+            state: point.state,
+            database: point.database,
+            command: point.command,
+            last_request_age_ms: point.last_request_age_ms,
+            open_transactions: point.open_transactions,
+            elapsed_ms: point.elapsed_ms,
+            transaction_age_ms: point.transaction_age_ms,
+            session_counters: point.session_counters,
+            request_counters: point.request_counters,
+            wait: point.wait.map(|wait| wait.map_native(lock)),
+            query_hash: point.query_hash,
+            statement_identity: point.statement_identity,
+            client: point.client,
+            statement: point.statement,
+        }
+    }
+
     /// Recorded prelogin/pool-reset context withdraws the source's native generation contract. Unacquired
     /// metadata adds no authority and preserves other sources' existing identity validation.
     pub fn has_session_generation_authority(&self) -> bool {
@@ -199,6 +155,10 @@ impl ActivityObservation {
             state: &self.state,
             database: self.database.as_deref(),
             command: self.command.as_deref(),
+            last_request_age_ms: self.last_request_age_ms.as_deref(),
+            transaction_age_ms: self.transaction_age_ms.as_deref(),
+            session_counters: &self.session_counters,
+            request_counters: self.request_counters.as_ref(),
             elapsed_ms: self.elapsed_ms.as_deref(),
             query_hash: self.query_hash.as_deref(),
             statement_identity: self.statement_identity.as_ref(),
@@ -207,39 +167,7 @@ impl ActivityObservation {
         }
         .is_valid()
             && self.session_context.as_deref().is_none_or(|context| context.is_valid_for(&self.key, self.idle))
-            && self.last_request_age_ms.as_deref().is_none_or(counter)
-            && self.transaction_age_ms.as_deref().is_none_or(counter)
-            && self.session_counters.is_valid()
-            && self.request_counters.as_ref().is_none_or(ActivityCounters::is_valid)
-            && (self.request_counters.is_some() == self.key.request.is_some())
-            && self.wait.as_ref().is_none_or(|wait| {
-                wait.native_type.as_deref().is_none_or(identifier)
-                    && wait.elapsed_ms.as_deref().is_none_or(counter)
-                    && wait.identified_resources.len() <= crate::wait_resources::MAX_IDENTIFIED_WAIT_RESOURCES
-                    && wait.identified_resources.iter().all(crate::ObservedWaitResource::is_valid)
-                    && wait.identified_resources.iter().collect::<std::collections::HashSet<_>>().len()
-                        == wait.identified_resources.len()
-                    && wait.owners.len() <= 64
-                    && wait.owners.iter().all(ActivityWaitOwner::is_valid)
-                    && wait.resources.as_ref().is_none_or(|resources| {
-                        resources.len() <= MAX_ACTIVITY_LOCK_RESOURCES
-                            && resources.iter().all(|resource| {
-                                resource.session == self.key.session.id
-                                    && resource
-                                        .native
-                                        .as_deref()
-                                        .is_none_or(|native| native.is_valid_for_lock(&self.key, resource))
-                                    && [&resource.mode, &resource.resource]
-                                        .into_iter()
-                                        .flatten()
-                                        .all(|value| identifier(value))
-                                    && [&resource.object, &resource.index]
-                                        .into_iter()
-                                        .flatten()
-                                        .all(|value| value.len() <= 2048)
-                            })
-                    })
-            })
+            && self.wait.as_ref().is_none_or(|wait| wait.is_valid_for(&self.key))
     }
     /// Canonical publication and retained frames use the same source/clock guard for optional native points.
     pub(crate) fn native_locks_fit_source(&self, source: &CollectionDescription) -> bool {
@@ -465,9 +393,6 @@ impl culprit_protocol::activity::ActivityFrameParticipant for ActivityObservatio
         ActivityObservation::has_session_generation_authority(self)
     }
 }
-
-pub(super) use culprit_model::identity::valid_activity_label as identifier;
-pub(super) use culprit_protocol::activity::valid_activity_counter as counter;
 
 #[cfg(test)]
 mod baseline_tests;

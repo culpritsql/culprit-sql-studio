@@ -10,12 +10,12 @@ pub(super) struct Frame {
 pub(super) async fn root<R: QueryRead>(
     reader: &mut R,
     meta: &Metadata,
-    focus: &ActivityRequestFocus,
+    focus: RequestOrigin<'_>,
     instrumented: bool,
     max_sql: usize,
-    grammar: &culprit_core::dialect::GrammarProfile,
+    grammar: &culprit_model::GrammarProfile,
 ) -> Result<Frame> {
-    let id = session_id(&focus.original.key.session.id)?;
+    let id = session_id(&focus.actor.session.id)?;
     let sql = native::activity::selected_request_query(native::activity::payload::COLUMNS, 2);
     decode(
         reader
@@ -54,7 +54,7 @@ pub(super) async fn selected_with_statements<R: QueryRead>(
     meta: &Metadata,
     ids: &[u64],
     max_sql: usize,
-    grammar: &culprit_core::dialect::GrammarProfile,
+    grammar: &culprit_model::GrammarProfile,
 ) -> Result<Frame> {
     let columns = native::activity::payload::current_participant_columns();
     let sql = native::activity::selected_participants_query(&columns, ids.len(), ids.len() + 1)?;
@@ -75,7 +75,7 @@ fn decode(
     raw: Vec<Rec>,
     meta: &Metadata,
     instrumented: bool,
-    sql: Option<(usize, &culprit_core::dialect::GrammarProfile)>,
+    sql: Option<(usize, &culprit_model::GrammarProfile)>,
     limit: usize,
 ) -> Result<Frame> {
     if raw.len() > limit + 1 {
@@ -103,11 +103,11 @@ fn decode(
     ActivityIndex::new(&rows)?;
     Ok(Frame { rows, at: at.unwrap_or(canonical_time(&meta.connection.at)?), limited })
 }
-pub(super) fn same_request(row: &BlockingParticipant, focus: &ActivityRequestFocus) -> bool {
-    row.point.key == focus.original.key && row.point.statement_identity.as_ref() == Some(&focus.statement_identity)
+pub(super) fn same_request(row: &BlockingParticipant, focus: RequestOrigin<'_>) -> bool {
+    row.point.key == *focus.actor && row.point.statement_identity.as_ref() == Some(focus.statement_identity)
 }
-pub(super) fn request_state(frame: &Frame, focus: &ActivityRequestFocus) -> BlockingRequestState {
-    match frame.rows.iter().find(|row| row.point.key.session.id == focus.original.key.session.id) {
+pub(super) fn request_state(frame: &Frame, focus: RequestOrigin<'_>) -> BlockingRequestState {
+    match frame.rows.iter().find(|row| row.point.key.session.id == focus.actor.session.id) {
         None => BlockingRequestState::Missing,
         Some(row) if same_request(row, focus) => BlockingRequestState::SameStatement,
         Some(_) => BlockingRequestState::Changed,
