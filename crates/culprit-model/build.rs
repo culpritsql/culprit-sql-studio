@@ -195,11 +195,12 @@ fn write_storage_wire(manifest: &Path, target: &Path) {
         serde_json::from_value(schema["classes"].take()).expect("storage code classes and numbers");
     let namespace = schema["namespace"].as_str().expect("storage code namespace");
     let label = schema["label"].as_str().expect("storage code label");
+    let diagnostic_key = schema["diagnostic_key"].as_str().expect("storage diagnostic key");
     assert!(!namespace.is_empty() && namespace != "os" && !label.is_empty(), "invalid native storage namespace");
     assert!(!classes.is_empty(), "missing native storage codes");
 
     let mut rust = format!(
-        "const NATIVE_STORAGE: StorageWire = StorageWire {{\n    namespace: {namespace:?},\n    label: {label:?},\n    classes: &[\n"
+        "const NATIVE_STORAGE: StorageWire = StorageWire {{\n    namespace: {namespace:?},\n    label: {label:?},\n    diagnostic_key: {diagnostic_key:?},\n    classes: &[\n"
     );
     let mut seen = BTreeSet::new();
     for (kind, codes) in classes {

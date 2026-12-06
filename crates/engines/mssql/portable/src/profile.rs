@@ -43,6 +43,7 @@ pub const PRIMARY_PRODUCT: ProductDescriptor = ProductDescriptor {
 static PRODUCTS: &[ProductDescriptor] = &[PRIMARY_PRODUCT];
 
 static CONNECTION: ConnectionProfile = ConnectionProfile {
+    display: culprit_model::profile::ConnectionDisplay::STANDARD,
     selection_aliases: &[],
     connection_options: &[],
     default_database: "master",

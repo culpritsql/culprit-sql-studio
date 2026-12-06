@@ -97,6 +97,7 @@ const PRESERVES_INDEX_NAME_CASE: bool = false;
 const REQUIRES_SHARDING_FOR_INDEX_CATALOG: bool = false;
 
 pub(crate) static CONNECTION: ConnectionProfile = ConnectionProfile {
+    display: culprit_model::profile::ConnectionDisplay::STANDARD,
     selection_aliases: &[],
     connection_options: &[("culpritaggregatefreshness", TIMESCALE_FRESHNESS_OPTION)],
     default_database: "postgres",

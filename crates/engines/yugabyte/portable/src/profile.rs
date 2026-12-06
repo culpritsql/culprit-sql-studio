@@ -44,6 +44,7 @@ const PRESERVES_INDEX_NAME_CASE: bool = false;
 const REQUIRES_SHARDING_FOR_INDEX_CATALOG: bool = true;
 
 pub(crate) static CONNECTION: ConnectionProfile = ConnectionProfile {
+    display: culprit_model::profile::ConnectionDisplay::STANDARD,
     selection_aliases: crate::ALIASES,
     connection_options: &[],
     default_database: "yugabyte",

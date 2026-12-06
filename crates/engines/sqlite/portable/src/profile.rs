@@ -41,6 +41,14 @@ const PRIMARY_PRODUCT: ProductDescriptor = ProductDescriptor {
 static PRODUCTS: &[ProductDescriptor] = &[PRIMARY_PRODUCT];
 
 static CONNECTION: ConnectionProfile = ConnectionProfile {
+    display: culprit_model::profile::ConnectionDisplay {
+        check_family: None,
+        saved_product: None,
+        #[cfg(feature = "native-profile")]
+        external_history_hint: Some(key!("cli.connections.sqlite_history")),
+        #[cfg(not(feature = "native-profile"))]
+        external_history_hint: None,
+    },
     selection_aliases: &[],
     connection_options: &[],
     default_database: "main",

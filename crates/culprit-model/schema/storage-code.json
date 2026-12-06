@@ -1,6 +1,7 @@
 {
   "namespace": "sqlite",
   "label": "SQLite",
+  "diagnostic_key": "cli.error.sqlite_code",
   "classes": [
     ["NotFound", [5898]],
     ["Permission", [3, 7178]],
