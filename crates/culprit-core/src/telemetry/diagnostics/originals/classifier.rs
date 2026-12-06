@@ -32,7 +32,7 @@ impl<'a> OriginalCaptureClassifier<'a> {
             }
             DiagnosticSourceKind::TaskSpace => {
                 CaptureContext::TemporaryAllocations(ActivityEvidence::observed_session_generation_refusals(
-                    rows.iter().filter_map(|row| super::mssql::task_space_request(row.record)),
+                    rows.iter().filter_map(|row| row.record.operational()?.body.task_allocation()?.request.as_ref()),
                 )?)
             }
             _ => CaptureContext::IndependentRows,

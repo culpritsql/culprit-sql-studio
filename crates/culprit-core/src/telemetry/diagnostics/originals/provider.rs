@@ -405,8 +405,11 @@ impl ProviderIncident {
                     ended_at: point.ended_at.clone(),
                 }
             }
-            _ => mssql::from_operational_record(family, header, row)
-                .or_else(|| mysql::from_operational_record(family, header, row))?,
+            (ProviderIncidentSource::AgentJobs, _) => {
+                let run = header.agent_original()?.failed_run(row)?;
+                Self::AgentJobFailed { job: run.job.into(), run: run.run.into() }
+            }
+            _ => mysql::from_operational_record(family, header, row)?,
         };
         incident.valid().then_some(incident)
     }

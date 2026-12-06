@@ -38,50 +38,6 @@ pub(super) fn condition_from_record(
                 transaction: boundary.transaction.clone(),
             })
         }
-        (
-            DiagnosticSourceKind::TaskSpace,
-            TelemetryRecord::Operational(crate::Observation {
-                body:
-                    crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::TaskSpace(row))),
-                ..
-            }),
-        ) if source.target.engine() == crate::engine_ids::MSSQL
-            && row.request_context() == TaskRequestContext::CheckedAtBounds
-            && retained_temporary_pages(row).is_some_and(|pages| pages > 0) =>
-        {
-            let request = row.request.as_ref()?;
-            if !request.has_session_generation_authority() {
-                return None;
-            }
-            // The same original row and both native checks must retain the same statement token.
-            let statement = row.statement_identity.as_ref()?;
-            if request.statement_identity.as_ref() != Some(statement) {
-                return None;
-            }
-            Some(DiagnosticOriginalCondition::MssqlTemporarySpace {
-                request: request.key.clone(),
-                statement_identity: statement.clone(),
-            })
-        }
         _ => None,
     }
-}
-
-fn retained_temporary_pages(row: &TaskSpaceObservation) -> Option<u64> {
-    let remaining = |allocated: &Option<String>, released: &Option<String>| {
-        allocated.as_deref()?.parse::<u64>().ok()?.checked_sub(released.as_deref()?.parse::<u64>().ok()?)
-    };
-    remaining(&row.user_allocated_pages, &row.user_deallocated_pages)?
-        .checked_add(remaining(&row.internal_allocated_pages, &row.internal_deallocated_pages)?)
-}
-
-pub(super) fn task_space_request(record: &TelemetryRecord) -> Option<&ActivityObservation> {
-    let TelemetryRecord::Operational(crate::Observation {
-        body: crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::TaskSpace(task))),
-        ..
-    }) = record
-    else {
-        return None;
-    };
-    task.request.as_ref()
 }

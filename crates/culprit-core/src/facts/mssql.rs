@@ -1,5 +1,6 @@
 //! SQL Server native facts (`MssqlFact`).
 
+mod agent_incident;
 mod investigations;
 mod replication;
 pub use investigations::PageWaitTargetCapture;
@@ -666,6 +667,34 @@ impl crate::Observation {
 }
 
 impl crate::ObservationBody {
+    pub(crate) fn task_allocation(&self) -> Option<&TaskSpaceObservation> {
+        let Self::Engine(EngineFact::Mssql(MssqlFact::TaskSpace(point))) = self else { return None };
+        Some(point)
+    }
+
+    pub(crate) fn retaining_task_request(&self, owner: &crate::EngineId) -> Option<(&ActivityKey, &NativeIdentity)> {
+        use culprit_mssql::operations::task_incidents::{RetainedTaskAllocation, TaskRequest};
+
+        let task = self.task_allocation()?;
+        let request = task.request.as_ref()?;
+        RetainedTaskAllocation {
+            user_allocated: task.user_allocated_pages.as_deref(),
+            user_released: task.user_deallocated_pages.as_deref(),
+            internal_allocated: task.internal_allocated_pages.as_deref(),
+            internal_released: task.internal_deallocated_pages.as_deref(),
+            checked_at_both_bounds: task.request_context() == TaskRequestContext::CheckedAtBounds,
+            statement: task.statement_identity.as_ref(),
+        }
+        .retaining_request(
+            owner,
+            TaskRequest {
+                key: &request.key,
+                statement: request.statement_identity.as_ref(),
+                session_generation_known: request.has_session_generation_authority(),
+            },
+        )
+    }
+
     pub(crate) fn database_file(&self) -> Option<&MssqlDatabaseFile> {
         let Self::Engine(EngineFact::Mssql(MssqlFact::MssqlDatabaseFile(file))) = self else { return None };
         Some(file)

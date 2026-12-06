@@ -278,6 +278,10 @@ impl DiagnosticOriginalCondition {
             (DiagnosticSourceKind::ClickHouseOperational, TelemetryRecord::Operational(row)) => {
                 Self::ClickHouse(source.qualified_columnar_point(row).ok()?.incident()?)
             }
+            (DiagnosticSourceKind::TaskSpace, TelemetryRecord::Operational(row)) => {
+                let (request, statement) = row.body.retaining_task_request(&source.target.engine())?;
+                Self::MssqlTemporarySpace { request: request.clone(), statement_identity: statement.clone() }
+            }
             _ => mssql::condition_from_record(source_kind, source, record)?,
         };
         condition.is_valid().then_some(condition)
@@ -291,6 +295,56 @@ fn known_generation(identity: &NativeActivityIdentity) -> bool {
 mod tests {
     use super::*;
     use crate::evidence::test_support::{DiagnosticOriginalCase, diagnostic_original_evidence};
+
+    #[test]
+    fn task_space_incidents_require_observed_positive_pages_in_the_checked_request() {
+        use DiagnosticOriginalCase as Case;
+
+        for (case, expected) in [(Case::Temporary, true), (Case::TemporaryZero, false), (Case::TemporaryUnknown, false)]
+        {
+            let (source, rows) = diagnostic_original_evidence(case);
+            assert_eq!(diagnostic_original_source_kind(&source), Some(DiagnosticSourceKind::TaskSpace));
+            let retained = serde_json::from_slice::<Vec<TelemetryRecord>>(&serde_json::to_vec(&rows).unwrap()).unwrap();
+            let qualifies = |rows: &[TelemetryRecord]| {
+                rows.iter().any(|row| {
+                    matches!(
+                        DiagnosticOriginalCondition::from_record(&source, row),
+                        Some(DiagnosticOriginalCondition::MssqlTemporarySpace { .. })
+                    )
+                })
+            };
+            assert_eq!(qualifies(&rows), expected);
+            assert_eq!(qualifies(&retained), expected);
+        }
+    }
+
+    #[test]
+    fn agent_history_reports_only_failed_run_summaries_with_the_original_key() {
+        use crate::evidence::test_support::{MssqlAgentJobsCase as Case, mssql_agent_jobs_evidence};
+
+        for (case, expected) in
+            [(Case::Failed, true), (Case::Retry, false), (Case::InProgress, false), (Case::Denied, false)]
+        {
+            let (source, rows) = mssql_agent_jobs_evidence(case);
+            let mut retained =
+                serde_json::from_slice::<Vec<TelemetryRecord>>(&serde_json::to_vec(&rows).unwrap()).unwrap();
+            let condition = |row: &TelemetryRecord| DiagnosticOriginalCondition::from_record(&source, row);
+            let incidents = |rows: &[TelemetryRecord]| rows.iter().filter_map(condition).collect::<Vec<_>>();
+            let live = incidents(&rows);
+            assert_eq!(live.len(), usize::from(expected));
+            assert_eq!(incidents(&retained), live);
+            for record in &mut retained {
+                if matches!(
+                    condition(record),
+                    Some(DiagnosticOriginalCondition::Provider { incident: ProviderIncident::AgentJobFailed { .. } })
+                ) {
+                    let TelemetryRecord::Operational(point) = record else { panic!() };
+                    point.key = digest(b"unrelated run");
+                }
+            }
+            assert!(incidents(&retained).is_empty());
+        }
+    }
 
     #[test]
     fn columnar_incident_requires_the_exact_native_point_and_its_original_scope() {
