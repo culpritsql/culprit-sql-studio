@@ -843,11 +843,15 @@ fn event_log_abi_merges_partial_limits_from_model_defaults_and_refuses_unknown_o
     let defaults = NativeLogLimits::portable_events();
     assert_eq!(decode_event_limits("null").unwrap(), defaults);
     assert_eq!(decode_event_limits("{}").unwrap(), defaults);
+    assert_eq!(decode_event_limits(r#"{"records":null}"#).unwrap(), defaults);
     assert_eq!(decode_event_limits(r#"{"records":2}"#).unwrap(), NativeLogLimits { records: 2, ..defaults });
     assert_eq!(decode_event_limits(r#"{"unknown":1}"#).unwrap_err().code, ErrorCode::InvalidInput);
 
     let full = response(parse_xel(SAMPLE_XEL, "{}"));
     assert_eq!(full["Ok"]["records"].as_array().unwrap().len(), 4);
+
+    let null_records_xel = response(parse_xel(SAMPLE_XEL, r#"{"records":null}"#));
+    assert_eq!(null_records_xel["Ok"]["records"].as_array().unwrap().len(), 4);
 
     let capped = response(parse_xel(SAMPLE_XEL, r#"{"records":2}"#));
     assert_eq!(capped["Ok"]["stopped"]["kind"], "record-limit");
@@ -863,6 +867,16 @@ fn event_log_abi_merges_partial_limits_from_model_defaults_and_refuses_unknown_o
     let xml_capped = response(parse_extended_events_xml(xml, r#"{"records":1}"#));
     assert_eq!(xml_capped["Ok"]["stopped"]["kind"], "record-limit");
     assert_eq!(xml_capped["Ok"]["records"].as_array().unwrap().len(), 1);
+
+    let null_records_xml = response(parse_extended_events_xml(xml, r#"{"records":null}"#));
+    assert_eq!(null_records_xml["Ok"]["records"].as_array().unwrap().len(), 2);
+
+    for over_limit in [r#"{"records":4097}"#, r#"{"input_bytes":8388609}"#] {
+        let xel_refused = response(parse_xel(SAMPLE_XEL, over_limit));
+        assert_eq!(xel_refused["Err"]["code"], "invalid_input", "parse_xel {over_limit}");
+        let xml_refused = response(parse_extended_events_xml(xml, over_limit));
+        assert_eq!(xml_refused["Err"]["code"], "invalid_input", "parse_extended_events_xml {over_limit}");
+    }
 }
 
 #[test]
