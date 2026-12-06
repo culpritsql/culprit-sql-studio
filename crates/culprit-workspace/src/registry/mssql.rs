@@ -520,6 +520,15 @@ impl TelemetryProvider for MssqlBinding {
                     bind_source_metrics,
                 )?))
             }
+            MssqlCollectionPlan::Frozen(MssqlFrozenKind::TableMemory, request) => {
+                let target = culprit_core::facts::mssql::table_memory_target(&request)?.clone();
+                let native = self.0.open_table_memory(target, &request.budget)?;
+                Ok(Box::new(culprit_core::facts::mssql::bind_table_memory_capture(
+                    native,
+                    &request,
+                    bind_source_metrics,
+                )?))
+            }
             MssqlCollectionPlan::Frozen(MssqlFrozenKind::CacheEntryMemory, request) => {
                 self.cache_entry_source(&request, None)
             }

@@ -506,6 +506,13 @@ impl MssqlProvider {
             guard,
         )
     }
+    pub fn open_table_memory(
+        &self,
+        target: culprit_mssql_portable::plan::MssqlObjectIdentity,
+        budget: &culprit_protocol::CollectionBudget,
+    ) -> Result<telemetry::TableMemoryCapture> {
+        telemetry::open_table_memory(self.pool.clone(), target, budget, self.endpoint_host.clone(), self.endpoint_port)
+    }
     pub fn open_missing_indexes(&self, budget: &culprit_protocol::CollectionBudget) -> Result<MissingIndexCapture> {
         telemetry::open_missing_indexes(self.pool.clone(), budget, self.endpoint_host.clone(), self.endpoint_port)
     }

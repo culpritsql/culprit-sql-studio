@@ -31,6 +31,7 @@ pub enum MssqlCollectionPlan {
 
 #[derive(Clone, Copy)]
 pub enum MssqlFrozenKind {
+    TableMemory,
     MissingIndexes,
     CacheEntryMemory,
     QueryPlan(crate::QueryPlanPoint),
@@ -447,10 +448,10 @@ const REGISTRATIONS: &[Registration] = &[
     .on_editions(&[2, 3, 4, 5, 8])
     .baseline()
     .version(5),
-    Registration::database(
+    Registration::new(
         "mssql.table-memory",
         RecipeSelector::Focused(FocusedRecipeKind::Mssql(MssqlFocusedRecipeKind::TableMemory)),
-        |pool, request, host, port| Ok(Box::new(table_memory::TableMemorySource::new(pool, request, host, port)?)),
+        Constructor::Frozen(MssqlFrozenKind::TableMemory),
     )
     .bounded(table_memory::bounded_budget)
     .version(2),
@@ -773,6 +774,15 @@ pub(super) fn open(
         MssqlCollectionPlan::Frozen(MssqlFrozenKind::MissingIndexes, request) => {
             let native = missing_indexes::open(pool, &request.budget, host, port)?;
             Ok(Box::new(culprit_core::facts::mssql::bind_missing_index_capture(
+                native,
+                &request,
+                culprit_core::facts::mssql::bind_reader_work,
+            )?))
+        }
+        MssqlCollectionPlan::Frozen(MssqlFrozenKind::TableMemory, request) => {
+            let target = culprit_core::facts::mssql::table_memory_target(&request)?.clone();
+            let native = table_memory::open(pool, target, &request.budget, host, port)?;
+            Ok(Box::new(culprit_core::facts::mssql::bind_table_memory_capture(
                 native,
                 &request,
                 culprit_core::facts::mssql::bind_reader_work,

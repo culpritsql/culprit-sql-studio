@@ -55,6 +55,8 @@ mod query_store_definitions;
 pub use query_plan_capture::bind_query_plan_capture;
 mod tuning_capture;
 pub use tuning_capture::bind_tuning_row;
+mod table_memory_capture;
+pub use table_memory_capture::{bind_table_memory_capture, table_memory_target};
 mod cache_entry_capture;
 pub use cache_entry_capture::{bind_cache_entry_capture, cache_entry_focus};
 mod cache_capture;

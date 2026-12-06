@@ -73,6 +73,8 @@ pub(crate) use streamed::cache::open as open_cache;
 pub use streamed::catalog::CatalogCapture;
 pub(crate) use streamed::catalog::open as open_catalog;
 mod table_memory;
+pub use table_memory::TableMemoryCapture;
+pub(crate) use table_memory::open as open_table_memory;
 mod task_space;
 pub use task_space::TaskSpaceCapture;
 pub(crate) use task_space::open as open_task_space;
