@@ -1134,8 +1134,6 @@ class NativeSelection(unittest.TestCase):
                 self.assertEqual(run_tests.call_args.kwargs["skip"], [
                     "telemetry::native_tests::replication::",
                     "telemetry::native_tests::replication_movement::",
-                    "telemetry::native_tests::group_replication::",
-                    "telemetry::native_tests::galera::",
                 ])
 
     def test_explicit_topology_selection_runs_only_that_topology(self):
@@ -1144,21 +1142,16 @@ class NativeSelection(unittest.TestCase):
         with patch.object(smoke, "run_tests") as run_tests:
             database.test("culprit-mysql-provider", "telemetry::native_tests::replication_movement::")
         self.assertEqual(run_tests.call_args.kwargs["skip"], [
-            "telemetry::native_tests::replication::", "telemetry::native_tests::group_replication::", "telemetry::native_tests::galera::",
+            "telemetry::native_tests::replication::",
         ])
 
-    def test_explicit_group_replication_selection_keeps_both_native_cases_admitted(self):
-        database = smoke.Database(smoke.FIXTURES[1])
-        database.test_environment = Mock(return_value={})
-        for selection in (
-            "telemetry::native_tests::group_replication::",
-            "telemetry::native_tests::group_replication::owned_plain_mysql_preserves_qualified_unavailable_group_sources_instead_of_healthy_empty",
-        ):
-            with patch.object(smoke, "run_tests") as run_tests:
-                database.test("culprit-mysql-provider", selection)
-            self.assertEqual(run_tests.call_args.kwargs["skip"], [
-                "telemetry::native_tests::replication::", "telemetry::native_tests::replication_movement::", "telemetry::native_tests::galera::",
-            ])
+    def test_explicit_group_replication_selection_enables_the_host_fixture(self):
+        from mysql_group_replication_fixture import NEGATIVE_SELECTION, POSITIVE_SELECTION
+        database = smoke.Database(next(fixture for fixture in smoke.FIXTURES if fixture.name == "mysql"))
+        for selection in (POSITIVE_SELECTION, NEGATIVE_SELECTION):
+            with self.subTest(selection=selection), patch.object(database, "test") as run:
+                database.verify([("culprit-workspace", selection)])
+            run.assert_called_once_with("culprit-workspace", selection, test_features=("mysql-native-tests",))
 
     def test_postgres_selections_admit_only_requested_optional_modules(self):
         optional = {
@@ -1532,7 +1525,7 @@ class GaleraSupervisor(unittest.TestCase):
         self.assertEqual(database.sql.call_count, 2)
         self.assertTrue(all(call.kwargs["timeout"] == 5 for call in database.sql.call_args_list))
         self.assertTrue(all(call.args[0].startswith("/* culprit */ SELECT VERSION(),@@hostname,") for call in database.sql.call_args_list))
-        self.assertEqual(database.test.call_args.args, ("culprit-mysql-provider", NATIVE_SELECTION))
+        self.assertEqual(database.test.call_args.args, ("culprit-workspace", NATIVE_SELECTION))
         self.assertEqual(database.test.call_args.kwargs["environment"]["CULPRIT_MARIADB_GALERA_SINGLE_NODE"], "1")
 
     def test_foreign_container_fails_before_metadata_sql_and_closes_the_same_owner(self):
@@ -1558,17 +1551,11 @@ class GaleraSupervisor(unittest.TestCase):
                 self.assertEqual(database.sql.call_count, 2)
                 database.test.assert_called_once()
 
-    def test_generic_native_selection_skips_galera_but_its_exact_selector_is_never_skipped(self):
+    def test_exact_native_galera_selection_enables_the_host_fixture(self):
         from mariadb_galera_fixture import NATIVE_SELECTION
-        database = smoke.Database(smoke.FIXTURES[1])
-        database.test_environment = Mock(return_value={})
-        for selection in ["telemetry::native_tests::", NATIVE_SELECTION]:
-            with self.subTest(selection=selection), patch.object(smoke, "run_tests") as run_tests:
-                database.test("culprit-mysql-provider", selection)
-                skips = run_tests.call_args.kwargs["skip"]
-                self.assertEqual(any("telemetry::native_tests::galera::" == skip for skip in skips), selection != NATIVE_SELECTION)
-
-
+        database = self.database()
+        database.verify([("culprit-workspace", NATIVE_SELECTION)])
+        database.test.assert_called_once_with("culprit-workspace", NATIVE_SELECTION, test_features=("mysql-native-tests",))
 
 
 class MySqlNativeAcceptance(unittest.TestCase):

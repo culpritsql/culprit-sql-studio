@@ -46,3 +46,5 @@ fn invalid() -> culprit_core::Error {
 }
 
 mod operational;
+
+mod replication;

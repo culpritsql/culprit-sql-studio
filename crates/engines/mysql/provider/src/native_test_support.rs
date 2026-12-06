@@ -2,6 +2,7 @@
 //! No ordinary provider/desktop/MCP build enables this feature.
 mod actor;
 mod metadata_context;
+mod replication;
 use crate::connect::Connector;
 #[cfg(debug_assertions)]
 pub use crate::connect::{parsed_tls_mode, parsed_tls_uses_configured_ca, parsed_tls_verification};
@@ -11,6 +12,7 @@ use culprit_model::Result;
 use culprit_protocol::{CollectionStop, connection::ConnectionSpec};
 use culprit_read::cancellation::CollectionCancellation;
 use futures_util::{FutureExt, future::LocalBoxFuture};
+pub use replication::{ClusterWitness, galera_witness, group_replication_witness};
 use std::{panic::AssertUnwindSafe, path::PathBuf, sync::Arc, time::Duration};
 
 const CASE_TIMEOUT: Duration = Duration::from_secs(180);

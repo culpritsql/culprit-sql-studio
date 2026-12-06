@@ -97,7 +97,6 @@ OPTIONAL_NATIVE_MODULES = {
     ),
     "culprit-mysql-provider": (
         "telemetry::native_tests::replication::", "telemetry::native_tests::replication_movement::",
-        "telemetry::native_tests::group_replication::", "telemetry::native_tests::galera::",
     ),
     "culprit-mssql-provider": (
         "conn::native_tests::refused_connection::",
@@ -585,7 +584,7 @@ SELECT 1;"""
     def verify(self, selected_tests=None):
         if selected_tests:
             for crate, selection in selected_tests:
-                if crate == "culprit-workspace" and selection.startswith(MYSQL_OPERATIONAL_TESTS):
+                if crate == "culprit-workspace" and selection.startswith("registry::mysql_fixture::"):
                     self.test(crate, selection, test_features=("mysql-native-tests",))
                 else:
                     self.test(crate, selection, library=crate != "culprit-workspace",

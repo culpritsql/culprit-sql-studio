@@ -1090,10 +1090,6 @@ async fn session_memory_actor_ready(reader: &mut ReadSession, actor_id: &str, no
     }
 }
 
-mod group_replication;
-
-mod galera;
-
 #[test]
 fn digest_definition_without_text_has_unknown_origin_and_no_template() {
     use mysql_async::Value;

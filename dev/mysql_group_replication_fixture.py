@@ -7,11 +7,11 @@ from uuid import UUID, uuid4
 
 
 POSITIVE_SELECTION = (
-    "telemetry::native_tests::group_replication::"
+    "registry::mysql_fixture::replication::group_replication::"
     "owned_group_replication_factory_outbox_preserves_real_member_roles_and_native_transaction_statistics"
 )
 NEGATIVE_SELECTION = (
-    "telemetry::native_tests::group_replication::"
+    "registry::mysql_fixture::replication::group_replication::"
     "owned_plain_mysql_preserves_qualified_unavailable_group_sources_instead_of_healthy_empty"
 )
 
@@ -224,5 +224,8 @@ class MySqlGroupReplication:
             f"statements {self.sql_statements}/{self.MAX_SQL_STATEMENTS}; "
             f"owner checks {self.owner_checks}; native observations {self.online_observations}", flush=True,
         )
-        for crate, selection in selected_tests or [("culprit-mysql-provider", POSITIVE_SELECTION)]:
-            self.database.test(crate, selection, library=crate != "culprit-workspace", environment=environment)
+        for crate, selection in selected_tests or [("culprit-workspace", POSITIVE_SELECTION)]:
+            if crate == "culprit-workspace" and selection.startswith("registry::mysql_fixture::"):
+                self.database.test(crate, selection, test_features=("mysql-native-tests",), environment=environment)
+            else:
+                self.database.test(crate, selection, library=crate != "culprit-workspace", environment=environment)
