@@ -1,5 +1,6 @@
 //! Native YSQL activity layouts for held local reads and bounded live observations.
 
+pub mod local;
 use crate::family::activity::{self, ActivityRow};
 use culprit_model::{Counter, ErrorDetail, Result, message, plan::ActivityClient};
 use culprit_protocol::{CollectionBudget, CollectionStop, NativeRow};

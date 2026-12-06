@@ -34,7 +34,14 @@ impl Route {
     }
     fn open(self, connector: Connector, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
         match self {
-            Self::Activity => activity::source(connector, request),
+            Self::Activity => {
+                let reader = culprit_core::read_adapter::BoundFrozenReader::new(
+                    Box::new(activity::ActivityReader::new(connector, &request.budget)),
+                    culprit_core::read_adapter::bind_yugabyte_activity,
+                    Into::into,
+                );
+                Ok(Box::new(culprit_core::read_adapter::FrozenSource::new(reader, request)?))
+            }
             Self::MaintenanceProgress => crate::progress::source(connector, request),
             Self::Operational => operational::source(connector, request),
             Self::Snapshot(recipe) => snapshot_source(connector, request, recipe),

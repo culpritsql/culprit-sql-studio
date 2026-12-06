@@ -1,6 +1,7 @@
 use super::*;
 use crate::probe::{self, Probe};
-use culprit_core::DatabaseIdentity;
+use culprit_model::{DatabaseIdentity, plan::digest, time::canonical_time};
+use culprit_protocol::{CollectionStop, NativeReadContext, SourcePartition};
 pub(crate) struct Metadata {
     pub probe: Probe,
     pub node: String,
@@ -52,7 +53,7 @@ pub(crate) async fn from_probe(reader: &mut impl QueryRead, host: &str, port: u1
         return Err(invalid());
     }
     Ok(Metadata {
-        database: DatabaseIdentity::server(culprit_core::engine_ids::YUGABYTE, &probe.database, host, port, None),
+        database: DatabaseIdentity::server(culprit_yugabyte_portable::ID, &probe.database, host, port, None),
         probe,
         node,
         backend,

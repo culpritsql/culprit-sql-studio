@@ -1,9 +1,9 @@
 //! One held local YSQL reader brackets actor, progress and native member/process metadata.
 use super::index;
 use crate::native::{self, metadata};
-use culprit_core::telemetry::family_activity as activity;
 use culprit_core::{Error, ErrorCode, Result, telemetry::*};
 use culprit_pgwire_host::NoticeRead;
+use culprit_yugabyte_knowledge::{activity::local, family::activity_point::BackendPoint};
 
 pub(super) async fn capture(
     reader: &mut impl NoticeRead,
@@ -97,33 +97,25 @@ async fn actor(
     metadata: &metadata::Metadata,
     pid: u32,
     budget: &CollectionBudget,
-) -> Result<Option<ActivityObservation>> {
+) -> Result<Option<BackendPoint>> {
     let sql = culprit_yugabyte_knowledge::activity::target_query(pid);
     let read_session = &mut *reader;
-    let frame = activity::observe_complete(
+    let frame = local::acquire(
         &metadata.probe.oid.to_string(),
+        &metadata.node,
         budget.max_snapshot_rows as usize,
         |cap| async move { read_session.query(&sql, cap).await },
     )
     .await?;
-    let Some(record) = frame.records.first() else { return Ok(None) };
-    let mut row = record
-        .facts
-        .clone()
-        .ok_or_else(|| Error::new(ErrorCode::PermissionDenied, culprit_core::t!("collection.invalid_source")))?;
-    row.key.session.id = format!("{}/{}", metadata.node, row.key.session.id);
-    row.blocking_status = ActivityBlockingStatus::Unknown;
-    if let Some(statement) = &mut row.statement_identity {
-        statement.qualifiers.insert("node".into(), metadata.node.clone());
-    }
-    Ok(Some(row))
+    let Some(row) = frame.require_complete()?.rows.into_iter().next() else { return Ok(None) };
+    row.map(Some).ok_or_else(|| Error::new(ErrorCode::PermissionDenied, culprit_model::t!("collection.invalid_source")))
 }
 
-fn matches_actor(row: &ActivityObservation, focus: &ActivityRequestFocus) -> bool {
+fn matches_actor(row: &BackendPoint, focus: &ActivityRequestFocus) -> bool {
     row.key == focus.original.key && row.statement_identity.as_ref() == Some(&focus.statement_identity)
 }
 
-fn same_actor(first: Option<&ActivityObservation>, last: Option<&ActivityObservation>) -> bool {
+fn same_actor(first: Option<&BackendPoint>, last: Option<&BackendPoint>) -> bool {
     match (first, last) {
         (None, None) => true,
         (Some(first), Some(last)) => first.key == last.key && first.statement_identity == last.statement_identity,
