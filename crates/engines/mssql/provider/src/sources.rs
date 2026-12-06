@@ -633,7 +633,7 @@ mod archive_sources_tests {
             culprit_core::source_id::CURRENT_EXECUTION_PROFILE,
             culprit_core::source_id::DEADLOCKS,
             culprit_core::source_id::READABLE_SECONDARY_RECOVERY,
-            culprit_core::source_id::SESSIONS,
+            culprit_protocol::activity::ACTIVITY_SESSIONS_SOURCE,
             culprit_core::source_id::WORKLOAD,
         ]);
         expected.extend(culprit_core::source_id::ARCHIVE_FRAMEWORK_SOURCES);

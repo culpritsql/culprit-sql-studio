@@ -31,9 +31,17 @@ use crate::{
     read::{NativeRead, Parameter, ReadError, ReadSession, integer, invalid_data, stops_remaining_reads, text},
     value::Rec,
 };
-use culprit_core::{DatabaseIdentity, Error, ErrorCode, Result, telemetry::*};
+#[cfg(test)]
+use culprit_core::telemetry::*;
+use culprit_model::{
+    ActivityKey, DatabaseIdentity, Error, ErrorCode, Result, StateSourceCoverage,
+    plan::{DefinitionPayload, PayloadUnavailable},
+    time::canonical_time,
+};
 use culprit_mssql_knowledge::activity::MssqlActivityPoint;
+use culprit_protocol::activity::{ActivityDetailStatus, ActivityWaitOwner};
 use culprit_protocol::activity::{ActivityFrameParticipant, ActivityIndex as NativeActivityIndex};
+use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown};
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::Arc,
@@ -181,9 +189,6 @@ impl ActivityRecord {
     pub(crate) fn observation(&self) -> ActivityObservation {
         culprit_core::facts::mssql::bind_activity_point(self.facts.clone())
     }
-    pub(crate) fn into_redacted_observation(self) -> ActivityObservation {
-        culprit_core::facts::mssql::bind_activity_point(self.into_redacted_point())
-    }
     pub(crate) fn into_redacted_point(self) -> MssqlActivityPoint {
         let mut observation = self.facts;
         observation.statement = match self.current_sql {
@@ -299,6 +304,7 @@ impl<R: NativeRead> ActivityReader<R> {
     pub(crate) fn source_metrics(&self) -> Option<crate::SourceReadMetrics> {
         self.io.source_metrics()
     }
+    #[cfg(any(test, feature = "native-test-support"))]
     pub(crate) fn read_metrics(&self) -> Option<culprit_core::telemetry::ReadWorkMetrics> {
         self.io.read_metrics()
     }
@@ -407,7 +413,7 @@ impl<R: NativeRead> ActivityReader<R> {
         let limited = native_rows > limit;
         let complete = database_wide && represented && !limited;
         let mut coverage = StateSourceCoverage::observed(
-            culprit_core::source_id::SESSIONS.into(),
+            culprit_protocol::activity::ACTIVITY_SESSIONS_SOURCE.into(),
             frame.records.len() as u32,
             complete,
         );
