@@ -18,6 +18,12 @@ fn export_engine_declarations() {
     PostgresSettingsAcquisition::export(&config).unwrap();
     PostgresSettingsAcquisitionGap::export(&config).unwrap();
     PostgresSettingsAdviceLimit::export(&config).unwrap();
+    crate::transaction_metadata::TransactionMetadataWait::export(&config).unwrap();
+    crate::transaction_metadata::PostgresSlruChange::export(&config).unwrap();
+    crate::transaction_metadata::PostgresSlruChangeGap::export(&config).unwrap();
+    crate::transaction_metadata::PostgresSlruCounterChange::export(&config).unwrap();
+    crate::transaction_metadata::PostgresSlruCounters::export(&config).unwrap();
+    crate::transaction_metadata::PostgresSlruKind::export(&config).unwrap();
     crate::transaction_metadata::PostgresTransactionMetadata::<()>::export(&config).unwrap();
     crate::transaction_metadata::PostgresSubtransactionCache::<()>::export(&config).unwrap();
     crate::timescale::jobs::evidence::TimescaleJobsSnapshot::<()>::export(&config).unwrap();

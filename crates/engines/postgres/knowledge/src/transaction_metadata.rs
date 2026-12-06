@@ -15,6 +15,35 @@ use family_knowledge::{activity::metadata_query, iso_micros};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+mod slru_comparison;
+use culprit_protocol::ActivityWaitClass;
+pub use slru_comparison::{PostgresSlruChange, PostgresSlruChangeGap, PostgresSlruCounterChange, SlruEndpoint};
+
+/// Native wait-family semantics supplied by the provider, never inferred from arbitrary lock counts or SQL.
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
+pub enum TransactionMetadataWait {
+    Subtransaction,
+    MultiXact,
+}
+impl TransactionMetadataWait {
+    pub fn from_class(class: ActivityWaitClass) -> Option<Self> {
+        match class {
+            ActivityWaitClass::SubtransactionMetadata => Some(Self::Subtransaction),
+            ActivityWaitClass::MultiTransactionMetadata => Some(Self::MultiXact),
+            _ => None,
+        }
+    }
+    pub const fn class(self) -> ActivityWaitClass {
+        match self {
+            Self::Subtransaction => ActivityWaitClass::SubtransactionMetadata,
+            Self::MultiXact => ActivityWaitClass::MultiTransactionMetadata,
+        }
+    }
+}
+
 pub const POSTGRES_TRANSACTION_METADATA_SOURCE: &str = "postgres-transaction-metadata";
 pub const MAX_TRANSACTION_METADATA_BACKENDS: usize = 32;
 

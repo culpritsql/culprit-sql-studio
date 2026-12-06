@@ -172,8 +172,7 @@ PostgresCopyWorkObservation.ts PostgresErrorInterval.ts
 PostgresErrorReading.ts
 PostgresPrerequisite.ts
 PostgresSessionContext.ts
-PostgresSlruChange.ts
-PostgresSlruChangeGap.ts PostgresSlruCounterChange.ts PostgresSlruCounters.ts PostgresSlruKind.ts
+
 PostureSnapshot.ts PresentationAspect.ts Pressure.ts ProbeOutcome.ts
 ProcessCpuIntervalReport.ts ProcessCpuPopulationReport.ts ProcessCpuReport.ts
 ProviderAcquisitionReport.ts ProviderAcquisitionSummary.ts ProviderFactoryOutcome.ts ProviderFactorySpan.ts
@@ -249,7 +248,7 @@ TimescaleJobStatistics.ts TimescaleJobTimestamp.ts TimescaleJobViewCapability.ts
 TimescaleJobViewState.ts TimescaleJobsMetadata.ts TimescaleMaterialization.ts
 TimescaleMaterializationObjective.ts TimescaleRelationLabel.ts TimescaleReportedJobProcedure.ts
 TimescaleReportedJobState.ts TransactionActivity.ts TransactionMetadataAnswer.ts
-TransactionMetadataContinuation.ts TransactionMetadataReport.ts TransactionMetadataWait.ts
+TransactionMetadataContinuation.ts TransactionMetadataReport.ts
 TuningAdvice.ts TuningExplanation.ts TuningFact.ts TuningObservation.ts
 TuningRecommendation.ts TuningReport.ts Verification.ts
 VerificationBasis.ts VerifiedFinding.ts VerifyStatus.ts WaitClass.ts
