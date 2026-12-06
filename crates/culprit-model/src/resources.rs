@@ -1,6 +1,10 @@
 //! Normalized snapshot resource measurements. Exact native observations remain beside these values.
 
+mod connection_outcomes;
 mod file_io;
+pub use connection_outcomes::{
+    ConnectionOutcomeAvailability, ConnectionOutcomeMetricKind, ConnectionOutcomeMetricSpec, ConnectionOutcomeProfile,
+};
 pub use file_io::FileIoCounters;
 
 use std::collections::BTreeMap;

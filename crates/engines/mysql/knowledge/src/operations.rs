@@ -2,7 +2,14 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use culprit_model::{Counter, EngineOwners, MeasurementScope, Result, UtcInstant};
+use culprit_model::{
+    Counter, EngineOwners, MeasurementScope, Result, UtcInstant,
+    native_counters::NativeCounterSet,
+    resources::{
+        ConnectionOutcomeAvailability, ConnectionOutcomeMetricKind, ConnectionOutcomeMetricSpec,
+        ConnectionOutcomeProfile,
+    },
+};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -110,31 +117,31 @@ pub struct Status {
     pub name: &'static str,
     pub unit: CounterUnit,
     pub nature: CounterNature,
-    pub connection_outcome: bool,
+    pub connection_outcome: Option<ConnectionOutcomeMetricKind>,
 }
 macro_rules! status {
     ($name:literal, $unit:ident, $nature:ident) => {
-        Status { name: $name, unit: CounterUnit::$unit, nature: CounterNature::$nature, connection_outcome: false }
+        Status { name: $name, unit: CounterUnit::$unit, nature: CounterNature::$nature, connection_outcome: None }
     };
-    ($name:literal, $unit:ident, $nature:ident, Connection) => {
-        Status { connection_outcome: true, ..status!($name, $unit, $nature) }
+    ($name:literal, $unit:ident, $nature:ident, $kind:ident) => {
+        Status { connection_outcome: Some(ConnectionOutcomeMetricKind::$kind), ..status!($name, $unit, $nature) }
     };
 }
 pub const STATUS: &[Status] = &[
     status!("Uptime", Seconds, Gauge),
     status!("Uptime_since_flush_status", Seconds, Gauge),
-    status!("Connections", Count, Cumulative, Connection),
-    status!("Aborted_connects", Count, Cumulative, Connection),
-    status!("Aborted_clients", Count, Cumulative, Connection),
-    status!("Connection_errors_accept", Count, Cumulative, Connection),
-    status!("Connection_errors_internal", Count, Cumulative, Connection),
-    status!("Connection_errors_max_connections", Count, Cumulative, Connection),
-    status!("Connection_errors_peer_address", Count, Cumulative, Connection),
-    status!("Connection_errors_select", Count, Cumulative, Connection),
-    status!("Connection_errors_tcpwrap", Count, Cumulative, Connection),
-    status!("Threads_created", Count, Cumulative, Connection),
-    status!("Threads_running", Count, Gauge, Connection),
-    status!("Threads_connected", Count, Gauge, Connection),
+    status!("Connections", Count, Cumulative, ConnectionAttempts),
+    status!("Aborted_connects", Count, Cumulative, FailedConnectionAttempts),
+    status!("Aborted_clients", Count, Cumulative, AbortedClientConnections),
+    status!("Connection_errors_accept", Count, Cumulative, ConnectionErrorsAccept),
+    status!("Connection_errors_internal", Count, Cumulative, ConnectionErrorsInternal),
+    status!("Connection_errors_max_connections", Count, Cumulative, ConnectionErrorsMaxConnections),
+    status!("Connection_errors_peer_address", Count, Cumulative, ConnectionErrorsPeerAddress),
+    status!("Connection_errors_select", Count, Cumulative, ConnectionErrorsSelect),
+    status!("Connection_errors_tcpwrap", Count, Cumulative, ConnectionErrorsTcpwrap),
+    status!("Threads_created", Count, Cumulative, ThreadsCreated),
+    status!("Threads_running", Count, Gauge, ThreadsRunning),
+    status!("Threads_connected", Count, Gauge, ThreadsConnected),
     status!("Max_used_connections", Count, Gauge),
     status!("Questions", Count, Cumulative),
     status!("Slow_queries", Count, Cumulative),
@@ -159,6 +166,28 @@ pub const STATUS: &[Status] = &[
     status!("Innodb_deadlocks", Count, Cumulative),
     status!("Innodb_history_list_length", Count, Gauge),
 ];
+fn status_spec(name: &str) -> Option<&'static Status> {
+    STATUS.iter().find(|spec| spec.name.eq_ignore_ascii_case(name))
+}
+
+/// The global status read has no native observation clock. Keep it independent of other captures.
+pub fn connection_outcome_profile(source: &str, counters: &NativeCounterSet) -> Option<ConnectionOutcomeProfile> {
+    if source != GLOBAL_STATUS {
+        return None;
+    }
+    let status = status_spec(&counters.identity.id)?;
+    let kind = status.connection_outcome?;
+    Some(ConnectionOutcomeProfile {
+        scope: MeasurementScope::Server,
+        metrics: vec![ConnectionOutcomeMetricSpec {
+            native_key: status.name,
+            kind,
+            availability: ConnectionOutcomeAvailability::Supported,
+        }],
+        observed_at: None,
+    })
+}
+
 pub const WAITS_QUERY: &str =
     "SELECT w.EVENT_NAME AS event, w.COUNT_STAR AS tasks, w.SUM_TIMER_WAIT AS wait_ps, i.TIMED AS timed
     FROM performance_schema.events_waits_summary_global_by_event_name w
@@ -213,7 +242,7 @@ pub const TRANSACTIONS_QUERY: &str =
 /// Decode the native spelling and optional counter independently of host publication.
 pub fn decode_status(row: &impl crate::reads::NativeEvidenceRow) -> Result<(String, &'static Status, Option<Counter>)> {
     let name = row.native_text("variable_name")?.filter(|value| !value.is_empty()).ok_or_else(invalid)?;
-    let spec = STATUS.iter().find(|spec| spec.name.eq_ignore_ascii_case(&name)).ok_or_else(invalid)?;
+    let spec = status_spec(&name).ok_or_else(invalid)?;
     Ok((name, spec, row.unsigned("value")?.map(Counter::new)))
 }
 
@@ -226,7 +255,7 @@ pub fn status_counter_set(
     use culprit_model::{
         NativeIdentity,
         measurement::CounterUnit as MeasurementUnit,
-        native_counters::{CounterNature as MeasurementNature, NativeCounterSample, NativeCounterSet},
+        native_counters::{CounterNature as MeasurementNature, NativeCounterSample},
     };
 
     let (name, spec, value) = decode_status(row)?;
@@ -275,7 +304,7 @@ pub struct StatusRow {
 }
 impl StatusRow {
     pub fn spec(&self) -> Option<&'static Status> {
-        STATUS.iter().find(|status| status.name.eq_ignore_ascii_case(&self.name))
+        status_spec(&self.name)
     }
     pub fn scope(&self) -> MeasurementScope {
         MeasurementScope::Server

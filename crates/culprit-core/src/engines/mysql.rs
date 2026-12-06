@@ -6,7 +6,8 @@ use super::{
 };
 use crate::retained_synthesis::collected_evidence::catalogs;
 
-mod connection_outcomes;
+#[cfg(test)]
+mod connection_outcome_tests;
 use culprit_mysql_portable as portable;
 
 pub(super) struct Mysql;
@@ -176,7 +177,7 @@ impl NativeEngineSpec for Mysql {
         source: &str,
         counters: &crate::telemetry::NativeCounterSet,
     ) -> Option<crate::ConnectionOutcomeProfile> {
-        connection_outcomes::profile(source, counters)
+        culprit_mysql_knowledge::operations::connection_outcome_profile(source, counters)
     }
 
     fn modify_existing_index(&self, change: &ExistingIndexChange<'_>) -> ExistingIndexAdvice {

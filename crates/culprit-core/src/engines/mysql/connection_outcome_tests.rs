@@ -1,5 +1,7 @@
-use super::{ConnectionOutcomeAvailability, ConnectionOutcomeMetricKind, MeasurementScope, NativeCounterSet};
-use crate::{ConnectionOutcomeObservation, ConnectionOutcomeSnapshot, DatabaseIdentity, ResetMarker, telemetry::*};
+use crate::{
+    ConnectionOutcomeAvailability, ConnectionOutcomeMetricKind, ConnectionOutcomeObservation,
+    ConnectionOutcomeSnapshot, DatabaseIdentity, MeasurementScope, ResetMarker, telemetry::*,
+};
 use std::time::{Duration, SystemTime};
 
 fn row(name: &str, value: u64, nature: CounterNature) -> NativeCounterSet {
@@ -22,9 +24,15 @@ fn attempted_failed_and_aborted_established_connections_are_distinct_server_popu
         ("Connections", ConnectionOutcomeMetricKind::ConnectionAttempts),
         ("Aborted_connects", ConnectionOutcomeMetricKind::FailedConnectionAttempts),
         ("Aborted_clients", ConnectionOutcomeMetricKind::AbortedClientConnections),
+        ("Connection_errors_accept", ConnectionOutcomeMetricKind::ConnectionErrorsAccept),
+        ("Connection_errors_internal", ConnectionOutcomeMetricKind::ConnectionErrorsInternal),
+        ("Connection_errors_max_connections", ConnectionOutcomeMetricKind::ConnectionErrorsMaxConnections),
+        ("Connection_errors_peer_address", ConnectionOutcomeMetricKind::ConnectionErrorsPeerAddress),
         ("Connection_errors_select", ConnectionOutcomeMetricKind::ConnectionErrorsSelect),
+        ("Connection_errors_tcpwrap", ConnectionOutcomeMetricKind::ConnectionErrorsTcpwrap),
+        ("Threads_created", ConnectionOutcomeMetricKind::ThreadsCreated),
     ] {
-        let native = row(name, 1, CounterNature::Cumulative);
+        let native = row(&name.to_ascii_lowercase(), 1, CounterNature::Cumulative);
         let policy = crate::engines::native_spec_for_id(&crate::engine_ids::MYSQL)
             .connection_outcome_profile("global-status", &native)
             .unwrap();

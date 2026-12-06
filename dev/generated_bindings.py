@@ -72,7 +72,8 @@ MODEL = PLAN_MODEL | frozenset(name + ".ts" for name in """
     FileIo FileReference FileScope FileWriteOperation FileIoContext IoAccounting SequenceCapacity CleanupHorizon
     CleanupBoundary CleanupExplanation CleanupMechanism CleanupReference CleanupReport
     StorageField StorageFileSummary
-    OperationalCounter OperationalCounterKind ConnectionOutcomeRate CompilationMemory
+    OperationalCounter OperationalCounterKind ConnectionOutcomeAvailability ConnectionOutcomeMetricKind
+    ConnectionOutcomeRate CompilationMemory
     ResourceLimitBasis ResourceMetricSample ResourceStatistic ResourceUnit
     ActivityCategory ActivityQuery ActivityReport WaitCategory WaitMechanismSummary WaitQuery WaitsReport
     DatabaseFailure ErrorDiagnostic FailureClass HttpFailure IoFailure StorageCode

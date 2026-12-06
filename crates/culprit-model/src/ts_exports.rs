@@ -59,6 +59,8 @@ pub fn write_typescript(directory: &Path) -> Result<(), ExportError> {
     crate::resources::SequenceCapacity::export(&config)?;
     crate::resources::OperationalCounter::export(&config)?;
     crate::resources::OperationalCounterKind::export(&config)?;
+    crate::resources::ConnectionOutcomeAvailability::export(&config)?;
+    crate::resources::ConnectionOutcomeMetricKind::export(&config)?;
     crate::resources::ConnectionOutcomeRate::export(&config)?;
     crate::resources::CompilationMemory::export(&config)?;
     crate::ActivityScopeBasis::export(&config)?;
