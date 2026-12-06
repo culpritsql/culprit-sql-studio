@@ -158,7 +158,12 @@ impl TelemetryProvider for MysqlBinding {
         &self,
         request: &culprit_core::telemetry::ResourceDiscoveryRequest,
     ) -> Result<Vec<culprit_core::telemetry::CollectionResource>> {
-        self.0.discover_resources(request).await
+        use culprit_core::read_adapter::{bind_mysql_instance, mysql_instance_discovery_budget};
+        self.0
+            .discover_instance(mysql_instance_discovery_budget(request)?, |instance| {
+                bind_mysql_instance(request, instance)
+            })
+            .await
     }
 }
 
