@@ -15,6 +15,8 @@ pub(crate) mod owned_page;
 #[cfg(feature = "native-test-support")]
 pub(crate) mod parallel_operator_profile;
 #[cfg(feature = "native-test-support")]
+mod parallel_tasks;
+#[cfg(feature = "native-test-support")]
 pub(crate) mod serial_input_profile;
 #[cfg(test)]
 mod shared_tempdb;
