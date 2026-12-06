@@ -54,6 +54,25 @@ pub(crate) use native::native_spec_for_id;
 pub use native::recorded_capability_label;
 pub(crate) use native::retained_settings_product_id;
 pub use native::{NativeEngineSpec, native_spec};
+
+static BUILTIN_ANALYSIS_POLICIES: std::sync::OnceLock<culprit_check_kit::engine_policy::AnalysisPolicies> =
+    std::sync::OnceLock::new();
+
+/// Open registry of built-in engine plan-analysis and brief policies. Callers with out-of-tree engines
+/// can extend this set with [`culprit_check_kit::engine_policy::AnalysisPolicies::with_entry`] or build their own.
+pub fn builtin_analysis_policies() -> &'static culprit_check_kit::engine_policy::AnalysisPolicies {
+    BUILTIN_ANALYSIS_POLICIES.get_or_init(|| {
+        culprit_check_kit::engine_policy::AnalysisPolicies::new([
+            &mssql::ANALYSIS_POLICY as &'static dyn culprit_check_kit::engine_policy::EngineAnalysisPolicyProvider,
+            &postgres::ANALYSIS_POLICY,
+            &yugabyte::ANALYSIS_POLICY,
+            &mysql::ANALYSIS_POLICY,
+            &sqlite::ANALYSIS_POLICY,
+            &clickhouse::ANALYSIS_POLICY,
+        ])
+        .expect("built-in engine analysis policies must have unique ids")
+    })
+}
 pub use postgres::activity_statement_identity as postgres_activity_statement_identity;
 pub use yugabyte::node_member as ysql_node_member;
 pub use yugabyte::session_target as ysql_session_target;

@@ -12,6 +12,7 @@ pub use culprit_check_kit::evidence::requirements::{
     Observation, PostureMeasure, QueryMeasure, TableMeasure, source_failed,
 };
 
+// bridge(core-cut): concrete Core alias specializing `Requirement` to `SnapshotDraft` for `check!` and `assess_in`
 pub type Requirement<'a> = culprit_check_kit::evidence::requirements::Requirement<'a, Snapshot>;
 
 struct NativeEvidence(&'static dyn crate::engines::NativeEngineSpec);
