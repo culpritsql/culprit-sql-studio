@@ -550,3 +550,123 @@ fn browser_rejects_an_overdeep_portable_operand_before_either_owner() {
         assert_eq!(serde_json::to_value(error).unwrap(), expected);
     }
 }
+
+fn six_engine_plans() -> Vec<(&'static str, BuiltinPlan)> {
+    let inputs = [
+        (
+            "postgres",
+            r#"[{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders","Schema":"public","Startup Cost":0.0,"Total Cost":420.5,"Plan Rows":500,"Plan Width":8,"Filter":"(status = 'open')","Rows Removed by Filter":20000,"Actual Rows":500,"Actual Loops":1,"Actual Total Time":12.5}}]"#,
+        ),
+        (
+            "yugabyte",
+            r#"[{"Plan":{"Node Type":"Index Scan","Index Name":"orders_created_idx","Relation Name":"orders","Schema":"public","Startup Cost":48.17,"Total Cost":48.47,"Plan Rows":1,"Plan Width":123,"Actual Rows":1,"Actual Loops":1,"Actual Total Time":2.5,"Index Cond":"(created_at = '2026-10-14'::date)","Storage Table Read Requests":1},"Planning Time":10.9,"Execution Time":3.8,"Storage Read Requests":2,"Peak Memory Usage":89}]"#,
+        ),
+        (
+            "mysql",
+            r#"{"query_block":{"select_id":1,"cost_info":{"query_cost":"450.25"},"table":{"table_name":"orders","access_type":"ALL","rows_examined_per_scan":50000,"rows_produced_per_join":50,"filtered":"0.10","cost_info":{"read_cost":"400.00","eval_cost":"50.25","prefix_cost":"450.25","data_read_per_join":"8M"},"attached_condition":"(`shop`.`orders`.`status` = 'open')"}}}"#,
+        ),
+        (
+            "mssql",
+            r#"<ShowPlanXML xmlns="http://schemas.microsoft.com/sqlserver/2004/07/showplan"><BatchSequence><Batch><Statements><StmtSimple StatementType="SELECT" StatementText="SELECT id FROM dbo.orders WHERE status = 'open'" StatementSubTreeCost="12.5" StatementEstRows="100"><QueryPlan><RelOp NodeId="0" PhysicalOp="Clustered Index Scan" LogicalOp="Clustered Index Scan" EstimateRows="100" EstimateCPU="0.1" EstimateIO="12.4" AvgRowSize="32" EstimatedTotalSubtreeCost="12.5" TableCardinality="50000"><IndexScan><Object Database="[shop]" Schema="[dbo]" Table="[orders]" Index="[PK_orders]"/><Predicate><ScalarOperator ScalarString="[shop].[dbo].[orders].[status]=N'open'"/></Predicate></IndexScan></RelOp></QueryPlan></StmtSimple></Statements></Batch></BatchSequence></ShowPlanXML>"#,
+        ),
+        ("sqlite", "QUERY PLAN\n`--SCAN orders USING AUTOMATIC COVERING INDEX (customer_id=?)"),
+        (
+            "clickhouse",
+            r#"[{"Plan":{"Node Type":"Sorting","Node Id":"Sorting_6","Description":"Sorting for ORDER BY","Plans":[{"Node Type":"ReadFromMergeTree","Node Id":"ReadFromMergeTree_0","Description":"default.orders"}]}}]"#,
+        ),
+    ];
+    inputs
+        .into_iter()
+        .map(|(engine, raw)| {
+            let id = EngineId::from_static(engine);
+            let parsed = culprit_plans::read_plan_in(
+                raw,
+                PlanSource::Hint(&id),
+                true,
+                plan_scope(PLAN_REGISTRATIONS),
+                |_, _| {},
+            )
+            .unwrap_or_else(|error| panic!("{engine} fixture failed to parse: {error:?}"));
+            assert_eq!(parsed.engine_id().as_str(), engine);
+            (engine, parsed)
+        })
+        .collect()
+}
+
+#[test]
+fn compare_in_redacts_literals_for_all_six_engines() {
+    for (engine, base) in six_engine_plans() {
+        let mut before = base.clone();
+        before
+            .edit_portable(|plan| {
+                plan.facts.compiled_parameters = Some("@p1 = 'secret-before-canary'".into());
+                plan.root.warnings.push(culprit_model::plan::PlanWarning::ImplicitConversion);
+                plan.root.predicate =
+                    Some("CONVERT_IMPLICIT(nvarchar(64),[dbo].[orders].[status],0)='secret-pred-canary'".into());
+                Ok(())
+            })
+            .unwrap();
+        let mut after = base.clone();
+        after
+            .edit_portable(|plan| {
+                plan.facts.compiled_parameters = Some("@p1 = 'secret-after-canary'".into());
+                Ok(())
+            })
+            .unwrap();
+        let diff = compare_fixture(&before, "before", &after, "after");
+        let wire = serde_json::to_string(&diff).unwrap();
+        for canary in ["secret-before-canary", "secret-after-canary", "secret-pred-canary"] {
+            assert!(!wire.contains(canary), "{engine} compare_in leaked {canary}: {wire}");
+        }
+    }
+}
+
+#[test]
+fn clearing_display_props_leaves_insights_views_and_comparisons_identical_for_all_six_engines() {
+    fn clear_node_props(node: &mut culprit_model::plan::PlanNode) {
+        node.props.clear();
+        for child in &mut node.children {
+            clear_node_props(child);
+        }
+    }
+    let scope = plan_scope(PLAN_REGISTRATIONS);
+    let empty_context = || culprit_model::plan::PlanViewContext { measurement: None, runs: None, insights: None };
+    for (engine, mut with_props) in six_engine_plans() {
+        with_props
+            .edit_portable(|plan| {
+                plan.props.insert("Synthetic Display Prop".into(), "ignored".into());
+                plan.root.props.insert("Synthetic Node Prop".into(), "ignored".into());
+                Ok(())
+            })
+            .unwrap();
+        let mut without_props = with_props.clone();
+        without_props
+            .edit_portable(|plan| {
+                plan.props.clear();
+                clear_node_props(&mut plan.root);
+                Ok(())
+            })
+            .unwrap();
+        let insights_with = culprit_plans::insights_in(&with_props, &empty_context(), scope).unwrap();
+        let insights_without = culprit_plans::insights_in(&without_props, &empty_context(), scope).unwrap();
+        assert_eq!(
+            serde_json::to_value(&insights_with).unwrap(),
+            serde_json::to_value(&insights_without).unwrap(),
+            "{engine} insights depended on display props"
+        );
+        let view_with = culprit_plans::view::project_in(&with_props, empty_context(), scope).unwrap();
+        let view_without = culprit_plans::view::project_in(&without_props, empty_context(), scope).unwrap();
+        assert_eq!(
+            serde_json::to_value(&view_with).unwrap(),
+            serde_json::to_value(&view_without).unwrap(),
+            "{engine} view depended on display props"
+        );
+        let diff_with = compare_fixture(&with_props, "a", &with_props, "b");
+        let diff_without = compare_fixture(&without_props, "a", &without_props, "b");
+        assert_eq!(
+            serde_json::to_value(&diff_with).unwrap(),
+            serde_json::to_value(&diff_without).unwrap(),
+            "{engine} compare_in depended on display props"
+        );
+    }
+}

@@ -326,7 +326,14 @@ pub fn export_diff_in<F: NativePlanFacts, E: EngineOwners<EngineId> + 'static>(
     let before_name = share_title(before_name, before.policy(), options.redact);
     let after_name = share_title(after_name, after.policy(), options.redact);
     let difference = if options.redact {
-        crate::compare::compare_redacted_in(before, &before_name, after, &after_name, native)
+        crate::compare::compare_redacted_in(
+            before,
+            &before_name,
+            after,
+            &after_name,
+            crate::plan_compare::ScenarioCatalogs::default(),
+            native,
+        )
     } else {
         let mut diff = crate::plan_diff::diff_for_admitted_pair(before, &before_name, after, &after_name, catalogs);
         if let Some(pair) = native {
