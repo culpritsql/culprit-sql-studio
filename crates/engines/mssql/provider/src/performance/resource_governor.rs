@@ -8,30 +8,6 @@ use crate::{
 use culprit_core::telemetry::*;
 use std::collections::BTreeMap;
 
-pub(super) const FROM: &str = r#"FROM sys.dm_os_performance_counters AS c
- CROSS JOIN sys.dm_os_sys_info AS i
- LEFT JOIN sys.dm_resource_governor_workload_groups AS w
-  ON RIGHT(RTRIM(c.object_name),LEN(N':Workload Group Stats'))=N':Workload Group Stats'
-   AND CONVERT(varbinary(256),RTRIM(c.instance_name))=CONVERT(varbinary(256),w.name)
- LEFT JOIN sys.dm_resource_governor_resource_pools AS p
-  ON RIGHT(RTRIM(c.object_name),LEN(N':Resource Pool Stats'))=N':Resource Pool Stats'
-   AND CONVERT(varbinary(256),RTRIM(c.instance_name))=CONVERT(varbinary(256),p.name)"#;
-
-pub(super) fn columns() -> String {
-    format!(
-        r#",
- {},w.group_id AS rg_group_id,
- CASE WHEN RIGHT(RTRIM(c.object_name),LEN(N':Workload Group Stats'))=N':Workload Group Stats'
-  THEN w.pool_id ELSE p.pool_id END AS rg_pool_id,
- CASE WHEN RIGHT(RTRIM(c.object_name),LEN(N':Workload Group Stats'))=N':Workload Group Stats'
-  THEN w.name ELSE p.name END AS rg_name,
- CASE WHEN RIGHT(RTRIM(c.object_name),LEN(N':Workload Group Stats'))=N':Workload Group Stats'
-  THEN CONVERT(varchar(40),CAST(w.statistics_start_time AS datetime2),126)
-  ELSE CONVERT(varchar(40),CAST(p.statistics_start_time AS datetime2),126) END AS rg_statistics_started_without_offset"#,
-        instance::point_columns(instance::PointClock::PerformanceRead)
-    )
-}
-
 pub(crate) async fn read<R: NativeRead>(
     reader: &mut R,
     limit: usize,
@@ -42,7 +18,8 @@ pub(crate) async fn read<R: NativeRead>(
         return Err(CollectionStop::RowLimit.error());
     }
     let profile = &PROFILE;
-    let rows = reader.query(&query(true), vec![], limit + 1).await.map_err(ReadError::into_error)?;
+    let rows =
+        reader.query(&counter_query(CounterRead::Instance), vec![], limit + 1).await.map_err(ReadError::into_error)?;
     if rows.len() > limit {
         return Err(CollectionStop::RowLimit.error());
     }
@@ -157,7 +134,8 @@ pub(crate) async fn read_pool<R: NativeRead>(
     if limit == 0 {
         return Err(CollectionStop::RowLimit.error());
     }
-    let rows = reader.query(&pool_query(), vec![], limit + 1).await.map_err(ReadError::into_error)?;
+    let rows =
+        reader.query(&counter_query(CounterRead::Pool), vec![], limit + 1).await.map_err(ReadError::into_error)?;
     if rows.len() > limit {
         return Err(CollectionStop::RowLimit.error());
     }

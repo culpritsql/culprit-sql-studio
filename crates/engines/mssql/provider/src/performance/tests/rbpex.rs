@@ -121,7 +121,7 @@ async fn native_profile_and_same_read_clock_are_required_without_a_probe_or_role
 
 #[test]
 fn exact_fixed_selector_adds_no_object_family_guess_limit_or_extra_query() {
-    let sql = sql();
+    let sql = counter_query(CounterRead::Shared);
     assert_eq!(sql.matches("FROM sys.dm_os_performance_counters").count(), 1);
     assert!(sql.contains("(N'RBPEX cache hit ratio',CONVERT(nvarchar(64),NULL),"));
     assert!(sql.contains("(N'RBPEX cache hit ratio base',CONVERT(nvarchar(64),NULL),"));

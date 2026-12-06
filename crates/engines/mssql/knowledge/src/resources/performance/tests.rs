@@ -1,6 +1,22 @@
 use super::*;
 
 #[test]
+fn counter_queries_keep_default_scope_separate_from_governed_reads() {
+    let shared = counter_query(CounterRead::Shared);
+    let instance = counter_query(CounterRead::Instance);
+    let pool = counter_query(CounterRead::Pool);
+    assert!(!shared.contains("sys.dm_resource_governor_workload_groups"));
+    assert!(instance.contains("sys.dm_resource_governor_workload_groups"));
+    assert!(instance.contains("CONVERT(varchar(40),@counter_observed_at,127)+'Z' AS observed_at"));
+    assert!(!instance.contains("AS updateability"));
+    assert!(pool.contains("AS updateability,"));
+    assert_eq!(
+        pool.replace(",CONVERT(nvarchar(60),DATABASEPROPERTYEX(DB_NAME(),N'Updateability')) AS updateability", ""),
+        instance
+    );
+}
+
+#[test]
 fn fixed_inventory_fits_the_native_row_ceiling() {
     let profile = profile_for_owner(&culprit_mssql_portable::PROFILE).unwrap();
     assert_eq!(profile.fields.len(), 34);

@@ -51,7 +51,7 @@ async fn all_fixed_native_fields_use_one_query_without_entering_the_original_app
     let read = read(&mut reader, MAX_COUNTERS).await.unwrap();
     assert_eq!(reader.calls.len(), 1);
     assert_eq!(reader.calls[0].limit, MAX_COUNTERS + 1);
-    assert_eq!(reader.calls[0].sql, sql());
+    assert_eq!(reader.calls[0].sql, counter_query(CounterRead::Shared));
     assert_eq!(read.native_rows, 59);
     assert_eq!(application(&read.sample.counters).len(), 6);
     assert!(read.sample.counters.iter().all(|counter| counter.value.integer() == Some(9_007_199_254_740_993)));
@@ -69,7 +69,7 @@ async fn fixed_instances_refuse_foreign_databases_and_unbounded_cache_labels_wit
         assert!(read(&mut reader, MAX_COUNTERS).await.is_err());
         assert_eq!(reader.calls.len(), 1);
     }
-    let statement = sql();
+    let statement = counter_query(CounterRead::Shared);
     assert!(statement.contains("N'Temporary Tables & Table Variables'"));
     let group = statement.split_once("(N'Log Bytes Flushed/sec',N'%Databases%',").unwrap().1.split(')').next().unwrap();
     assert!(statement.contains(&format!("(sel.instance_group={group} AND RTRIM(instance_name) IN (N'_Total'))")));
@@ -107,7 +107,7 @@ async fn cache_pairs_never_cross_native_instances_and_metadata_changes_refuse_th
 #[test]
 fn shared_counter_lookup_has_one_row_per_native_name() {
     let mut names = BTreeSet::new();
-    let sql = sql();
+    let sql = counter_query(CounterRead::Shared);
     assert!(sql.contains("ON counter_name=sel.wanted"));
     for field in specs() {
         assert!(names.insert(field.native_name.to_lowercase()), "duplicate lookup name {}", field.native_name);
