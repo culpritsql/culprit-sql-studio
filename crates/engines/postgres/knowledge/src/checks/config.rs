@@ -886,7 +886,7 @@ mod tests {
             mechanism: None,
             category: Some(WaitClass::Io),
             wait_type: Some("DataFileRead".into()),
-            wait_ms: Some(50_000.0),
+            wait_ms: Some(70_000.0),
             tasks: None,
         });
         let base_io = SnapshotBase::assemble(fields, culprit_model::Coverage::default()).unwrap();
