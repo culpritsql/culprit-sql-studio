@@ -120,7 +120,7 @@ pub(crate) fn query_store_account(outcome: &mut Outcome, probe: &Probe) {
                 culprit_model::message!("provider.mssql.capability.query_store_requires"),
             );
             outcome.lacking(
-                Capability::QueryStore,
+                Capability::IntervalHistory,
                 culprit_model::message!("provider.mssql.capability.query_store_missing"),
                 None,
             );
@@ -139,7 +139,7 @@ pub(crate) fn query_store_account(outcome: &mut Outcome, probe: &Probe) {
                 qs.unavailable_message(),
             );
             outcome.missing_capability(MissingCapability::sql(
-                Capability::QueryStore,
+                Capability::IntervalHistory,
                 qs.limited_history_message(),
                 "ALTER DATABASE CURRENT SET QUERY_STORE = ON (OPERATION_MODE = READ_WRITE);",
             ));
@@ -217,7 +217,7 @@ async fn collect_workload<R: NativeRead>(
                 if error.code == culprit_model::ErrorCode::PermissionDenied { error.with_hint(grant()) } else { error }
             }),
         ) {
-            part.accept(&sources::QUERY_STORE, Capability::QueryStore, result);
+            part.accept(&sources::QUERY_STORE, Capability::IntervalHistory, result);
             let participants = part.participants();
             if !participants.is_empty() {
                 pending = Some(signals::read_compilations(&mut reader, &participants).await);
@@ -863,7 +863,7 @@ mod tests {
     fn fully_collected_workload_results_keep_success_and_do_not_invent_missing_plan_notes() {
         for (source, capability) in [
             (&crate::sources::PLAN_CACHE, culprit_model::Capability::PlanCache),
-            (&crate::sources::QUERY_STORE, culprit_model::Capability::QueryStore),
+            (&crate::sources::QUERY_STORE, culprit_model::Capability::IntervalHistory),
         ] {
             let mut part = super::WorkloadPart::default();
             let result = part.outcome.read(source, Ok(cache_result(Default::default(), 0))).unwrap();

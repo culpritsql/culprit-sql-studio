@@ -2,7 +2,7 @@
 pub mod recorded;
 pub mod workload;
 
-use crate::family::{CULPRIT_TAG, iso_micros, iso_seconds, quote_ident_for, statements as family};
+use crate::family::{CULPRIT_TAG, QuotedRelation, iso_micros, iso_seconds, quote_ident_for, statements as family};
 use crate::instance::{Metadata, StatementCatalog};
 use crate::row_helpers::{integer, invalid, number as opt_number, opt_text, text};
 use crate::scan::pressure::statements_io_column;
@@ -573,14 +573,14 @@ pub fn scan_identity_group(layout: &Layout) -> String {
     keys.join(", ")
 }
 
-pub fn statements_base(relation: &str, version_num: u32, parallel_workers: bool) -> String {
+pub fn statements_base(relation: &QuotedRelation, version_num: u32, parallel_workers: bool) -> String {
     let mut layout = Layout::for_version(version_num);
     layout.parallel_workers = parallel_workers;
-    aggregated_base(relation, &layout)
+    aggregated_base(relation.as_str(), &layout)
 }
 
-pub fn statements_base_legacy(relation: &str) -> String {
-    aggregated_base(relation, &Layout::legacy())
+pub fn statements_base_legacy(relation: &QuotedRelation) -> String {
+    aggregated_base(relation.as_str(), &Layout::legacy())
 }
 
 fn ranked_sql(base: &str, requested: u32) -> String {
@@ -657,7 +657,7 @@ fn costs_scope(toplevel: bool) -> String {
 
 /// Query per-statement planning, WAL, and JIT costs for query IDs bound as `$1::bigint[]`.
 pub fn statement_costs_sql(
-    relation: &str,
+    relation: &QuotedRelation,
     version_num: u32,
     toplevel: bool,
     identity_projection: &str,
@@ -674,7 +674,7 @@ pub fn statement_costs_sql(
     ))
 }
 
-pub fn total_wal_sql(relation: &str, version_num: u32, toplevel: bool) -> Option<String> {
+pub fn total_wal_sql(relation: &QuotedRelation, version_num: u32, toplevel: bool) -> Option<String> {
     (version_num >= 170_000).then(|| {
         let scope = costs_scope(toplevel);
         format!(

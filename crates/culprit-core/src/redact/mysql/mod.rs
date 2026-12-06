@@ -1,6 +1,6 @@
 //! MySQL and MariaDB snapshot observation withdrawal and sharing redaction.
 
-use super::{FactShareDisposition, redact_native_identity, redact_resource_identity};
+use super::FactShareDisposition;
 use crate::facts::MysqlFact;
 use crate::telemetry::{MYSQL_SCHEDULED_EVENTS_SOURCE, RecordedOperationalRead};
 
@@ -34,17 +34,11 @@ pub(crate) fn redact_for_sharing(
             FactShareDisposition::DropAndRecordUnavailable { order: 2, source: MYSQL_SCHEDULED_EVENTS_SOURCE, message }
         }
         MysqlFact::ErrorLog(evidence) => {
-            evidence.redact_for_sharing();
-            if let Some(resource) = &mut evidence.resource {
-                redact_resource_identity(resource, lookup);
-            }
+            culprit_mysql_knowledge::redact::redact_error_log(evidence, lookup);
             FactShareDisposition::Keep
         }
         MysqlFact::SessionMemorySnapshot(evidence) => {
-            redact_resource_identity(&mut evidence.resource, lookup);
-            for row in &mut evidence.observations {
-                redact_native_identity(&mut row.identity, lookup);
-            }
+            culprit_mysql_knowledge::redact::redact_session_memory(evidence, lookup);
             FactShareDisposition::Keep
         }
         _ => FactShareDisposition::Keep,

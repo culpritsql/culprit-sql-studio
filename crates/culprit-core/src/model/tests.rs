@@ -27,11 +27,11 @@ fn a_scan_without_query_history_says_why() {
         serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
     assert_eq!(snapshot.no_workload_reason(), None);
     snapshot.workload = None;
-    snapshot.server.missing.retain(|m| m.capability != Capability::QueryStore);
+    snapshot.server.missing.retain(|m| m.capability != Capability::IntervalHistory);
     assert_eq!(snapshot.no_workload_reason().as_deref(), Some("This scan has no query history."));
     snapshot.server.missing.push(MissingCapability {
         action: None,
-        capability: Capability::QueryStore,
+        capability: Capability::IntervalHistory,
         reason: crate::LocalizedText::raw("Query Store is OFF on this database."),
         fix: None,
     });
@@ -204,7 +204,7 @@ fn how_often_never_extrapolates_a_short_window() {
         counter_set: None,
         history_inputs: Vec::new(),
         source: "Query Store".into(),
-        kind: Some(WorkloadKind::QueryStore),
+        kind: Some(WorkloadKind::IntervalHistory),
         windowed,
         window_start: None,
         window_end: None,
@@ -363,7 +363,7 @@ fn six_days_in_buckets() -> Workload {
     let start = crate::format::epoch_seconds("2026-10-11T06:00:00Z").unwrap();
     let starts: Vec<String> = (0..72).map(|i| crate::format::iso_from_epoch(start + i as f64 * 7200.0)).collect();
     w.timeline = Some(Timeline {
-        source: TimelineSource::QueryStore,
+        source: TimelineSource::IntervalHistory,
         time_ms: vec![Some(1000.0); starts.len()],
         executions: vec![Some(1000.0); starts.len()],
         starts,

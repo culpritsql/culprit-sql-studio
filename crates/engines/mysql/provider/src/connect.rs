@@ -58,6 +58,21 @@ pub(crate) const SESSION_SETUP: [(&str, bool); 4] = [
 
 pub use culprit_mysql_knowledge::reads::Flavor;
 
+pub(crate) fn session_timeout_sql(flavor: Flavor, timeout: Duration) -> String {
+    match flavor {
+        Flavor::Mysql => format!("SET SESSION max_execution_time = {}", timeout.as_millis().max(1)),
+        Flavor::Mariadb => format!("SET SESSION max_statement_time = {}", timeout.as_secs_f64().max(0.001)),
+    }
+}
+
+/// Lifts the timeout for a statement the person chose to run as a change: MySQL never limited it.
+pub(crate) fn lift_session_timeout_sql(flavor: Flavor) -> Option<&'static str> {
+    match flavor {
+        Flavor::Mysql => None,
+        Flavor::Mariadb => Some("SET SESSION max_statement_time = 0"),
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tls {
     Disabled,
@@ -313,7 +328,7 @@ impl Connector {
                 self.record_version(version.unwrap_or_default())
             }
         };
-        let timeout = flavor.timeout_for(DEFAULT_STATEMENT_TIMEOUT);
+        let timeout = session_timeout_sql(flavor, DEFAULT_STATEMENT_TIMEOUT);
         for (statement, required) in SESSION_SETUP.into_iter().chain([(timeout.as_str(), false)]) {
             let result = conn.query_drop(format!("{statement} {TAG}")).await;
             if required {
@@ -842,8 +857,8 @@ mod tests {
         assert_eq!(Flavor::of_version("11.8.9-MariaDB-ubu2404"), Flavor::Mariadb);
         assert_eq!(Flavor::of_version("5.5.5-10.11.6-MariaDB-log"), Flavor::Mariadb);
         assert_eq!(Flavor::of_version("8.4.3"), Flavor::Mysql);
-        assert_eq!(Flavor::Mariadb.no_timeout(), Some("SET SESSION max_statement_time = 0"));
-        assert_eq!(Flavor::Mysql.no_timeout(), None);
+        assert_eq!(lift_session_timeout_sql(Flavor::Mariadb), Some("SET SESSION max_statement_time = 0"));
+        assert_eq!(lift_session_timeout_sql(Flavor::Mysql), None);
     }
 
     #[test]

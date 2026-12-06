@@ -8,10 +8,14 @@ use culprit_model::{
 };
 
 use crate::{
+    galera::MARIADB_GALERA_FIELDS,
     invalid,
-    operations::{GlobalVariable, global_variables},
+    operations::{GlobalVariable, STATUS, all_setting_names, global_variables},
     reads::{Flavor, NativeEvidenceRow, ScanRow},
 };
+
+const EXTRA_CONFIGURATION_NAMES: &[&str] = &["read_only", "thread_cache_size", "wsrep_on"];
+const EXTRA_STATUS_NAMES: &[&str] = &["Innodb_row_lock_time_avg", "Performance_schema_digest_lost"];
 
 pub const SOURCE: &str = "global-variables";
 pub const NAMESPACE: &str = "global";
@@ -31,16 +35,38 @@ impl VariableSet {
         }
     }
 
-    /// Build a `SHOW GLOBAL VARIABLES/STATUS WHERE Variable_name IN (...)` statement with safely quoted literals.
-    pub fn query(self, names: &[&str]) -> String {
-        debug_assert!(!names.is_empty());
+    fn allowed_name(self, requested: &str) -> Result<&'static str> {
+        match self {
+            Self::Configuration => all_setting_names()
+                .chain(EXTRA_CONFIGURATION_NAMES.iter().copied())
+                .find(|candidate| candidate.eq_ignore_ascii_case(requested))
+                .ok_or_else(invalid),
+            Self::Status => STATUS
+                .iter()
+                .map(|spec| spec.name)
+                .chain(MARIADB_GALERA_FIELDS.iter().copied())
+                .chain(EXTRA_STATUS_NAMES.iter().copied())
+                .find(|candidate| candidate.eq_ignore_ascii_case(requested))
+                .ok_or_else(invalid),
+        }
+    }
+
+    /// Build a `SHOW GLOBAL VARIABLES/STATUS WHERE Variable_name IN (...)` statement after checking every requested
+    /// name at runtime against the closed static allowlist for this variable set.
+    pub fn query(self, names: &[&str]) -> Result<String> {
+        if names.is_empty() {
+            return Err(invalid());
+        }
         let kind = match self {
             Self::Configuration => "VARIABLES",
             Self::Status => "STATUS",
         };
-        let list =
-            names.iter().map(|name| culprit_mysql_portable::quote_string_literal(name)).collect::<Vec<_>>().join(", ");
-        format!("SHOW GLOBAL {kind} WHERE Variable_name IN ({list})")
+        let list = names
+            .iter()
+            .map(|name| self.allowed_name(name).map(culprit_mysql_portable::quote_string_literal))
+            .collect::<Result<Vec<_>>>()?
+            .join(", ");
+        Ok(format!("SHOW GLOBAL {kind} WHERE Variable_name IN ({list})"))
     }
 }
 
@@ -201,10 +227,23 @@ mod tests {
     use super::*;
 
     #[test]
-    fn variable_set_query_escapes_backslashes_and_quotes() {
+    fn variable_set_query_enforces_closed_allowlist_at_runtime() {
         assert_eq!(
-            VariableSet::Configuration.query(&[r"var\", "a'b"]),
-            r"SHOW GLOBAL VARIABLES WHERE Variable_name IN ('var\\', 'a''b')"
+            VariableSet::Configuration.query(&["innodb_buffer_pool_size", "wsrep_on"]).unwrap(),
+            "SHOW GLOBAL VARIABLES WHERE Variable_name IN ('innodb_buffer_pool_size', 'wsrep_on')"
         );
+        assert_eq!(
+            VariableSet::Status.query(&["Uptime", "Performance_schema_digest_lost", "wsrep_ready"]).unwrap(),
+            "SHOW GLOBAL STATUS WHERE Variable_name IN ('Uptime', 'Performance_schema_digest_lost', 'wsrep_ready')"
+        );
+        for set in [VariableSet::Configuration, VariableSet::Status] {
+            assert!(set.query(&[]).is_err());
+            for forbidden in ["", "password", "init_connect", r"var\", "a'b", "' OR 1=1 --"] {
+                assert!(set.query(&[forbidden]).is_err(), "{forbidden} must be rejected at runtime");
+            }
+        }
+        // Status-only names cannot be queried as configuration variables and vice versa.
+        assert!(VariableSet::Configuration.query(&["Uptime"]).is_err());
+        assert!(VariableSet::Status.query(&["innodb_buffer_pool_size"]).is_err());
     }
 }

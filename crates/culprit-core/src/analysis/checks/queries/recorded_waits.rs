@@ -8,7 +8,7 @@ use culprit_check_kit::recorded_waits::{LockTotal, RecordedLocks};
 pub(super) fn wait_source(snapshot: &Snapshot) -> WaitSource {
     WaitSource::from_interval_history(matches!(
         snapshot.workload.as_ref().and_then(|workload| workload.kind()),
-        Some(crate::WorkloadKind::QueryStore)
+        Some(crate::WorkloadKind::IntervalHistory)
     ))
 }
 

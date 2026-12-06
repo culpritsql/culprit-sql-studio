@@ -40,6 +40,7 @@ pub mod publication_references;
 pub mod query_store;
 pub mod read_contract;
 pub mod read_sources;
+pub mod redact;
 pub mod replica;
 pub mod replication;
 pub mod request_work;

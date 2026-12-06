@@ -35,7 +35,7 @@ pub fn decode_totals(row: Option<&impl NativeRow>) -> (f64, f64, f64, f64) {
     .unwrap_or_default()
 }
 
-pub fn dealloc_sql(info_relation: &str) -> String {
+pub fn dealloc_sql(info_relation: &crate::family::QuotedRelation) -> String {
     format!("SELECT dealloc FROM {info_relation}")
 }
 
@@ -294,7 +294,10 @@ mod tests {
 
     #[test]
     fn one_row_per_native_entry_keeps_roles_and_lifetimes_separate() {
-        let base = statements_base("public.pg_stat_statements", 160_000, false);
+        let profile = &culprit_postgres_portable::PROFILE;
+        let public_pgss = crate::probe::statements_relation("public", profile);
+        let schema_pgss = crate::probe::statements_relation("s", profile);
+        let base = statements_base(&public_pgss, 160_000, false);
         assert!(base.contains("GROUP BY queryid, userid, dbid, toplevel"), "{base}");
         assert!(base.contains("sum(calls) AS calls") && base.contains("sum(total_exec_time) AS total_ms"));
         assert!(base.contains("max(max_exec_time) AS max_ms") && base.contains("min(min_exec_time) AS min_ms"));
@@ -307,15 +310,15 @@ mod tests {
             "{base}"
         );
         assert!(!base.contains("regrole"), "{base}");
-        let old = statements_base("public.pg_stat_statements", 120_000, false);
+        let old = statements_base(&public_pgss, 120_000, false);
         assert!(
             old.contains("sum(total_time)") && !old.contains("toplevel") && old.contains("NULL::text AS stats_since")
         );
-        let recent = statements_base("s.pg_stat_statements", 170_000, false);
+        let recent = statements_base(&schema_pgss, 170_000, false);
         assert!(recent.contains("GROUP BY queryid, userid, dbid, toplevel, stats_since"));
         assert!(recent.contains("bool_and(minmax_stats_since = stats_since)"));
         assert!(!recent.contains("AS first_seen"));
-        assert!(statements_base_legacy("s.pg_stat_statements").contains("GROUP BY queryid"));
+        assert!(statements_base_legacy(&schema_pgss).contains("GROUP BY queryid"));
     }
 
     #[test]

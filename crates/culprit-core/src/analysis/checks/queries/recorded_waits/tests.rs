@@ -63,7 +63,7 @@ fn source_wording_requires_the_declared_workload_kind() {
     let mut snapshot = crate::analysis::waits::snapshot_with(crate::engine_ids::MSSQL);
     snapshot.workload.as_mut().unwrap().kind = None;
     assert_eq!(wait_source(&snapshot), WaitSource::Engine);
-    snapshot.workload.as_mut().unwrap().kind = Some(WorkloadKind::QueryStore);
+    snapshot.workload.as_mut().unwrap().kind = Some(WorkloadKind::IntervalHistory);
     assert_eq!(wait_source(&snapshot), WaitSource::IntervalHistory);
     snapshot.server.engine = crate::engine_ids::POSTGRES;
     assert_eq!(wait_source(&snapshot), WaitSource::IntervalHistory);

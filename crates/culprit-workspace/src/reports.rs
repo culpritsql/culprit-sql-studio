@@ -1368,7 +1368,7 @@ mod tests {
         if let Some(at) = id_epoch(id) {
             report.snapshot.taken_at = culprit_core::format::iso_from_epoch(at);
         }
-        report.snapshot.options = Some(SnapshotOptions::default().with_window_minutes(window_minutes));
+        report.snapshot.options = Some(SnapshotOptions::default().with_window_minutes(window_minutes).unwrap());
         report
     }
 

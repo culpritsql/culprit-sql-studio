@@ -33,9 +33,9 @@ fn population_labels_for_ui(catalog: &mut culprit_core::RuntimePopulationCatalog
         population.label = culprit_core::i18n::Message::Text { text: population.label.render() };
     }
 }
-/// The workload window the app asked for, in minutes, within what a scan reads.
-pub(crate) fn requested_window(window_minutes: Option<u32>) -> Option<u32> {
-    culprit_workspace::window::bound_optional_minutes(window_minutes)
+/// The workload window the app asked for, in minutes, rejecting zero or above 90 days.
+pub(crate) fn requested_window(window_minutes: Option<u32>) -> Result<Option<u32>> {
+    culprit_workspace::window::validate_optional_minutes(window_minutes)
 }
 #[tauri::command]
 pub(crate) async fn latest_report(
@@ -46,7 +46,7 @@ pub(crate) async fn latest_report(
     population: Option<culprit_core::telemetry::NativeIdentity>,
 ) -> Result<Option<Report>> {
     blocking_workspace(ws.inner().clone(), lang.current(), move |ws| {
-        Ok(ws.latest_population_report(&name, requested_window(window_minutes), population.as_ref())?.map(for_ui))
+        Ok(ws.latest_population_report(&name, requested_window(window_minutes)?, population.as_ref())?.map(for_ui))
     })
     .await
 }
@@ -76,8 +76,13 @@ pub(super) async fn scan_report(
     retry: Option<&culprit_workspace::ScanRecoveryRoute>,
 ) -> DesktopResult<DesktopAttempt<culprit_core::ObservedScanAttempt>> {
     let defaults = SnapshotOptions::default();
-    let window = requested_window(window_minutes).unwrap_or(defaults.window_in_minutes());
-    let options = SnapshotOptions { workload_population: population, ..defaults.with_window_minutes(window) };
+    let window = requested_window(window_minutes)
+        .map_err(DesktopError::for_call(asked_for))?
+        .unwrap_or(defaults.window_in_minutes());
+    let options = SnapshotOptions {
+        workload_population: population,
+        ..defaults.with_window_minutes(window).map_err(DesktopError::for_call(asked_for))?
+    };
     let (attempt, route) =
         ws.observed_scan_with_recovery(name, &options, None, retry).await.map_err(DesktopError::for_call(asked_for))?;
     let attempt = match attempt {
@@ -179,7 +184,7 @@ pub(crate) async fn dashboard(
     report_id: Option<String>,
 ) -> Result<(culprit_core::Dashboard, Option<String>)> {
     blocking_workspace(ws.inner().clone(), lang.current(), move |ws| {
-        ws.select_dashboard(&name, requested_window(window_minutes), report_id.as_deref())
+        ws.select_dashboard(&name, requested_window(window_minutes)?, report_id.as_deref())
     })
     .await
 }
@@ -250,13 +255,13 @@ mod report_projection_tests {
     fn requested_window_enforces_the_shared_one_minute_to_ninety_day_bounds() {
         for (input, expected) in [
             (None, None),
-            (Some(0), Some(1)),
             (Some(1), Some(1)),
             (Some(culprit_core::MAX_WINDOW_MINUTES), Some(culprit_core::MAX_WINDOW_MINUTES)),
-            (Some(culprit_core::MAX_WINDOW_MINUTES + 1), Some(culprit_core::MAX_WINDOW_MINUTES)),
-            (Some(u32::MAX), Some(culprit_core::MAX_WINDOW_MINUTES)),
         ] {
-            assert_eq!(requested_window(input), expected, "input={input:?}");
+            assert_eq!(requested_window(input).unwrap(), expected, "input={input:?}");
+        }
+        for rejected in [Some(0), Some(culprit_core::MAX_WINDOW_MINUTES + 1), Some(u32::MAX)] {
+            assert!(requested_window(rejected).is_err(), "input={rejected:?}");
         }
     }
 

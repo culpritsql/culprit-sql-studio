@@ -620,17 +620,11 @@ impl MssqlHostFact for MssqlFact {
     fn redact_maintenance_statement(&mut self, _redact_fn: &dyn Fn(&mut NativeIdentity)) {}
 
     fn visit_sensitive(&self, visit: &mut dyn FnMut(culprit_model::SensitiveKind, &str)) {
-        use crate::redact::visit::{
-            visit_native_qualifiers, visit_page_target, visit_partition, visit_read_context, visit_resource_identity,
-            visit_target,
-        };
+        use crate::redact::visit::{visit_native_qualifiers, visit_partition, visit_read_context, visit_target};
         use culprit_model::SensitiveKind;
+        use culprit_mssql::redact as mssql_redact;
         match self {
-            Self::MemoryFailures(evidence) => {
-                if let Some(resource) = &evidence.resource {
-                    visit_resource_identity(resource, visit);
-                }
-            }
+            Self::MemoryFailures(evidence) => mssql_redact::visit_memory_failures(evidence, visit),
             Self::CachedRuntime(read) => {
                 visit_target(&read.description.target, visit);
                 visit_partition(&read.description.partition, visit);
@@ -650,11 +644,7 @@ impl MssqlHostFact for MssqlFact {
                     }
                 }
             }
-            Self::ExtendedEvents(evidence) => {
-                if let Some(resource) = &evidence.resource {
-                    visit_resource_identity(resource, visit);
-                }
-            }
+            Self::ExtendedEvents(evidence) => mssql_redact::visit_extended_events(evidence, visit),
             Self::CompilerAdmission(evidence) => {
                 if let Some(context) = &evidence.context {
                     visit_read_context(context, visit);
@@ -668,7 +658,7 @@ impl MssqlHostFact for MssqlFact {
             Self::PageWaits(evidence) => {
                 for observation in &evidence.observations {
                     if let Some(target) = &observation.target {
-                        visit_page_target(target, visit);
+                        mssql_redact::visit_page_target(target, visit);
                     }
                     if let Some(PageIndexOperations::Observed { object: Some(object), .. }) =
                         &observation.index_operations
@@ -682,40 +672,9 @@ impl MssqlHostFact for MssqlFact {
     }
 
     fn visit_replication_sensitive(&self, visit: &mut dyn FnMut(culprit_model::SensitiveKind, &str)) {
-        use culprit_model::SensitiveKind;
         match self {
-            Self::AvailabilityGroup(sample) => {
-                if let Some(name) = &sample.database_name {
-                    visit(SensitiveKind::DatabaseName, name);
-                }
-                if let Some(name) = &sample.native_name {
-                    visit(SensitiveKind::Replica, name);
-                }
-                if let Some(group) = &sample.group {
-                    if let Some(name) = &group.name {
-                        visit(SensitiveKind::AvailabilityGroup, name);
-                    }
-                    if let Some(primary) = &group.primary_replica {
-                        visit(SensitiveKind::Replica, primary);
-                    }
-                }
-                if let Some(replica) = &sample.replica {
-                    for url in [&replica.endpoint_url, &replica.read_only_routing_url, &replica.read_write_routing_url]
-                        .into_iter()
-                        .flatten()
-                    {
-                        visit(SensitiveKind::EndpointUrl, url);
-                    }
-                }
-            }
-            Self::GeoLink(sample) => {
-                if let Some(server) = &sample.partner_server {
-                    visit(SensitiveKind::HostEndpoint, server);
-                }
-                if let Some(database) = &sample.partner_database {
-                    visit(SensitiveKind::DatabaseName, database);
-                }
-            }
+            Self::AvailabilityGroup(sample) => culprit_mssql::redact::visit_availability_replica(sample, visit),
+            Self::GeoLink(sample) => culprit_mssql::redact::visit_geo_link(sample, visit),
             _ => {}
         }
     }

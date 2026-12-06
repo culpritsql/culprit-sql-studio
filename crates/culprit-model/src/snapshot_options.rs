@@ -102,22 +102,62 @@ impl SnapshotOptions {
         self.window_minutes.max(1)
     }
 
-    /// These options with a window of `minutes` (a minute at least).
-    pub fn with_window_minutes(self, minutes: u32) -> Self {
-        SnapshotOptions { window_minutes: minutes.max(1), ..self }
+    /// These options with a bounded workload history window (`MIN_WINDOW_MINUTES..=MAX_WINDOW_MINUTES`).
+    /// Rejects zero, negative, and above-ceiling values with [`ErrorCode::InvalidInput`] instead of clamping.
+    pub fn with_window_minutes(self, minutes: impl TryInto<i128> + std::fmt::Display) -> Result<Self> {
+        let label = format!("{minutes}m");
+        let value =
+            minutes.try_into().map_err(|_| Error::invalid(crate::t!("model.window_input.too_long", text = &label)))?;
+        if value < 0 {
+            return Err(Error::invalid(crate::t!("model.window_input.invalid", text = &label)));
+        }
+        if value < i128::from(crate::window::MIN_WINDOW_MINUTES) {
+            return Err(Error::invalid(crate::t!("model.window_input.empty", text = &label)));
+        }
+        if value > i128::from(crate::window::MAX_WINDOW_MINUTES) {
+            return Err(Error::invalid(crate::t!("model.window_input.too_long", text = &label)));
+        }
+        Ok(SnapshotOptions { window_minutes: value as u32, ..self })
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{SnapshotOptions, TS};
+    use super::{ErrorCode, SnapshotOptions, TS};
+
+    #[test]
+    fn with_window_minutes_enforces_one_minute_to_ninety_days_without_clamping() {
+        for minutes in [crate::window::MIN_WINDOW_MINUTES, 360, crate::window::MAX_WINDOW_MINUTES] {
+            let options = SnapshotOptions::default().with_window_minutes(minutes).unwrap();
+            assert_eq!(options.window_minutes, minutes, "minutes={minutes}");
+        }
+        let zero = SnapshotOptions::default().with_window_minutes(0u32).unwrap_err();
+        assert_eq!(zero.code, ErrorCode::InvalidInput);
+        assert!(zero.message.contains("empty window"), "{zero:?}");
+
+        for negative in [-1i32, -60, i32::MIN] {
+            let err = SnapshotOptions::default().with_window_minutes(negative).unwrap_err();
+            assert_eq!(err.code, ErrorCode::InvalidInput, "negative={negative}");
+            assert!(err.message.contains("isn't a window"), "{err:?}");
+        }
+        assert_eq!(SnapshotOptions::default().with_window_minutes(i64::MIN).unwrap_err().code, ErrorCode::InvalidInput);
+
+        for too_long in [u64::from(crate::window::MAX_WINDOW_MINUTES) + 1, u64::from(u32::MAX), u64::MAX] {
+            let err = SnapshotOptions::default().with_window_minutes(too_long).unwrap_err();
+            assert_eq!(err.code, ErrorCode::InvalidInput, "too_long={too_long}");
+            assert!(err.message.contains("longer than the 90 days"), "{err:?}");
+        }
+        assert_eq!(
+            SnapshotOptions::default().with_window_minutes(u128::MAX).unwrap_err().code,
+            ErrorCode::InvalidInput
+        );
+    }
 
     #[test]
     fn a_window_is_kept_in_minutes_a_minute_at_least() {
-        let six_hours = SnapshotOptions::default().with_window_minutes(360);
+        let six_hours = SnapshotOptions::default().with_window_minutes(360).unwrap();
         assert_eq!(six_hours.window_minutes, 360);
         assert_eq!(SnapshotOptions::default().window_in_minutes(), 7 * crate::window::MINUTES_PER_DAY);
-        assert_eq!(SnapshotOptions::default().with_window_minutes(0).window_in_minutes(), 1);
         assert_eq!(SnapshotOptions { window_minutes: 0, ..Default::default() }.window_in_minutes(), 1);
     }
     #[test]
@@ -129,7 +169,7 @@ mod tests {
         let mut request = request;
         request["collect_shared_resources"] = true.into();
         let options: SnapshotOptions = serde_json::from_value(request).unwrap();
-        assert!(options.with_window_minutes(90).collect_shared_resources);
+        assert!(options.with_window_minutes(90).unwrap().collect_shared_resources);
         assert!(SnapshotOptions::decl(&ts_rs::Config::default()).contains("collect_shared_resources?: boolean"));
     }
     #[test]
@@ -141,7 +181,7 @@ mod tests {
         request["collect_request_memory"] = true.into();
         let options: SnapshotOptions = serde_json::from_value(request).unwrap();
         assert!(!options.collect_shared_resources);
-        assert!(options.with_window_minutes(90).collect_request_memory);
+        assert!(options.with_window_minutes(90).unwrap().collect_request_memory);
         assert!(SnapshotOptions::decl(&ts_rs::Config::default()).contains("collect_request_memory?: boolean"));
     }
     #[test]
@@ -155,7 +195,7 @@ mod tests {
         assert!(!options.collect_memory_failures, "other opt-ins do not enable another native source");
         request["collect_memory_failures"] = true.into();
         let options: SnapshotOptions = serde_json::from_value(request).unwrap();
-        assert!(options.with_window_minutes(90).collect_memory_failures);
+        assert!(options.with_window_minutes(90).unwrap().collect_memory_failures);
         assert!(SnapshotOptions::decl(&ts_rs::Config::default()).contains("collect_memory_failures?: boolean"));
     }
 }

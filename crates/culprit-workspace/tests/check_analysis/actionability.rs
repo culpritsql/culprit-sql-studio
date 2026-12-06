@@ -13,7 +13,7 @@ fn snapshot(engine: EngineId) -> Snapshot {
     }
     s.taken_at = "2026-10-18T12:00:00Z".into();
     s.server.started_at = Some("2026-10-01T00:00:00Z".into());
-    s.options = Some(culprit_core::SnapshotOptions::default().with_window_minutes(120));
+    s.options = Some(culprit_core::SnapshotOptions::default().with_window_minutes(120).unwrap());
     if let Some(w) = &mut s.workload {
         w.window_end = Some(s.taken_at.clone());
         w.window_start = None;
@@ -225,11 +225,11 @@ fn timed_lock_counters_distinguish_current_history_missing_and_reset() {
     };
     assert!(!culprit_core::analysis::gone_after_rescan(&r, r.findings.iter().find(|f| f.check == "hot-rows").unwrap()));
     for minutes in [1440, 7 * 1440, 30 * 1440] {
-        s.options = Some(culprit_core::SnapshotOptions::default().with_window_minutes(minutes));
+        s.options = Some(culprit_core::SnapshotOptions::default().with_window_minutes(minutes).unwrap());
         assert_eq!(classify(s.clone()).actionability, Actionability::NeedsAttention);
     }
     // The same growth over a period extending outside the selected window is undated context.
-    s.options = Some(culprit_core::SnapshotOptions::default().with_window_minutes(60));
+    s.options = Some(culprit_core::SnapshotOptions::default().with_window_minutes(60).unwrap());
     assert_eq!(classify(s.clone()).actionability, Actionability::Information);
     s.contention_before.as_mut().unwrap().indexes.values_mut().for_each(|c| c.waits = 1000.0);
     assert!(s.contention_before.as_ref().unwrap().since(&s.indexes[0]).is_none());
@@ -296,7 +296,8 @@ fn selected_window_changes_the_amount_behind_index_advice() {
     ] {
         for (hours, actionable) in [(1.0, true), (24.0, true), (168.0, false), (720.0, false)] {
             let mut s = snapshot(engine.clone());
-            s.options = Some(culprit_core::SnapshotOptions::default().with_window_minutes((hours * 60.0) as u32));
+            s.options =
+                Some(culprit_core::SnapshotOptions::default().with_window_minutes((hours * 60.0) as u32).unwrap());
             let w = s.workload.as_mut().unwrap();
             crate::check_analysis::last_hours(w, hours);
             w.timeline = None;
@@ -349,7 +350,7 @@ fn an_old_index_request_is_context_even_when_its_query_still_runs() {
     for (hours, actionable) in [(1.0, false), (24.0, true)] {
         let mut s = snapshot(culprit_core::engine_ids::MSSQL);
         s.taken_at = "2026-10-18T12:00:00Z".into();
-        s.options = Some(culprit_core::SnapshotOptions::default().with_window_minutes((hours * 60.0) as u32));
+        s.options = Some(culprit_core::SnapshotOptions::default().with_window_minutes((hours * 60.0) as u32).unwrap());
         s.indexes.retain(|i| i.table != "support_tickets" || i.is_primary_key);
         s.missing_indexes = vec![culprit_core::MissingIndex {
             schema: "shop".into(),

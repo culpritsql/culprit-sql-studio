@@ -466,7 +466,7 @@ fn split_waits(values: Vec<crate::WaitStat>) -> (Vec<portable_waits::WaitStat>, 
         .into_iter()
         .enumerate()
         .map(|(i, value)| {
-            let category = portable_waits::WaitClass::from_recorded_category(&value.category);
+            let category = portable_waits::WaitClass::from_label(&value.category);
             if category.is_none_or(|class| class.category() != value.category) {
                 native.insert(i, value.category);
             }
@@ -601,5 +601,51 @@ mod tests {
             let base = SnapshotBase::assemble(fields, culprit_model::Coverage::default()).unwrap();
             assert!(Snapshot::from_parts(base, checked.native).is_err());
         }
+    }
+
+    #[test]
+    fn split_waits_classifies_recorded_engine_labels_into_snapshot_base_and_preserves_wire_spellings() {
+        use culprit_model::waits::WaitClass;
+
+        let mut draft = demo();
+        let wait = |category: &str| crate::WaitStat {
+            mechanism: None,
+            category: category.into(),
+            wait_type: Some("native-wait".into()),
+            wait_ms: Some(12.5),
+            tasks: Some(1.0),
+        };
+        let cases = [
+            ("Lock", Some(WaitClass::Lock)),
+            ("Table IO", Some(WaitClass::Rows)),
+            ("Buffer IO", Some(WaitClass::Io)),
+            ("LWLock", Some(WaitClass::Latch)),
+            ("Tran Log IO", Some(WaitClass::Log)),
+            ("Worker Thread", Some(WaitClass::Workers)),
+            ("Client", Some(WaitClass::Network)),
+            ("CustomNativeWait", None),
+        ];
+        draft.waits = cases.iter().map(|(label, _)| wait(label)).collect();
+        draft.workload.as_mut().unwrap().queries[0].waits = cases.iter().map(|(label, _)| wait(label)).collect();
+
+        let checked = Snapshot::try_from(draft).unwrap();
+        let base_waits: Vec<Option<WaitClass>> = checked.base().fields().waits.iter().map(|w| w.category).collect();
+        let query_waits: Vec<Option<WaitClass>> =
+            checked.base().fields().workload.as_ref().unwrap().queries[0].waits.iter().map(|w| w.category).collect();
+        let expected_classes: Vec<Option<WaitClass>> = cases.iter().map(|(_, class)| *class).collect();
+        assert_eq!(base_waits, expected_classes);
+        assert_eq!(query_waits, expected_classes);
+
+        let rejoined = checked.into_draft().unwrap();
+        let expected_labels: Vec<&str> = cases.iter().map(|(label, _)| *label).collect();
+        assert_eq!(rejoined.waits.iter().map(|w| w.category.as_str()).collect::<Vec<_>>(), expected_labels);
+        assert_eq!(
+            rejoined.workload.as_ref().unwrap().queries[0]
+                .waits
+                .iter()
+                .map(|w| w.category.as_str())
+                .collect::<Vec<_>>(),
+            expected_labels
+        );
     }
 }

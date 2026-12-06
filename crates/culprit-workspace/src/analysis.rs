@@ -339,7 +339,7 @@ fn share_input(mut input: Input, redacted: Snapshot) -> Input {
     input.retained.recorded_changes.clear();
     let database = input.snapshot.database_identity();
     for reference in &mut input.retained.baselines {
-        culprit_core::redact::redact_baseline_with(reference, &fallback);
+        culprit_model::redact::redact_baseline_with(reference, &fallback);
     }
     // Unstamped detached inputs cannot prove baseline identity after redaction; drop uncomparable entries
     // rather than failing after the unredacted baselines already passed validation.

@@ -64,6 +64,9 @@ fn archive_settings_use_the_selected_read_registrations_without_credentials() {
     for (store, recovery) in [("fixture_recovery", "fixture-recovery"), ("fixture-reader", "absent")] {
         assert!(runtime.archive_settings(&config(store, recovery)).is_err());
     }
+    let mut bad_credential = config("fixture-reader", "fixture-recovery");
+    bad_credential.recovery.credential = String::new();
+    assert!(runtime.archive_settings(&bad_credential).is_err());
 }
 
 #[cfg(all(feature = "warehouse-adx", feature = "warehouse-clickhouse"))]

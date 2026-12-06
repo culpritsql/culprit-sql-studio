@@ -170,7 +170,7 @@ fn new_native_failure_collection_is_independent_of_other_opt_ins_and_windows() {
         ..options
     };
     assert!(!options.collect_native_failures);
-    let enabled = crate::SnapshotOptions { collect_native_failures: true, ..options }.with_window_minutes(90);
+    let enabled = crate::SnapshotOptions { collect_native_failures: true, ..options }.with_window_minutes(90).unwrap();
     assert!(enabled.collect_native_failures);
     assert_eq!(enabled.window_minutes, 90);
     let mut snap: crate::SnapshotDraft =

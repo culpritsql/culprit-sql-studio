@@ -214,7 +214,7 @@ fn selecting_any_timespan_window_after_a_recent_scan_keeps_escalations_in_that_w
     scan_0605.id = "20261023T060500.000Z".into();
     scan_0605.taken_at = "2026-10-23T06:05:00Z".into();
     scan_0605.server.started_at = Some(started.into());
-    scan_0605.options = Some(SnapshotOptions::default().with_window_minutes(7 * 24 * 60));
+    scan_0605.options = Some(SnapshotOptions::default().with_window_minutes(7 * 24 * 60).unwrap());
     let roster = ws.roster();
     let owner = roster.require(&engine_ids::MSSQL).unwrap();
     let r_0605 = culprit_core::analysis::analyze_admitted(scan_0605, &[], roster, owner).unwrap();
@@ -225,7 +225,7 @@ fn selecting_any_timespan_window_after_a_recent_scan_keeps_escalations_in_that_w
         selected.id = format!("20261023T060600.{window_minutes:05}Z");
         selected.taken_at = "2026-10-23T06:06:00Z".into();
         selected.server.started_at = Some(started.into());
-        selected.options = Some(SnapshotOptions::default().with_window_minutes(window_minutes));
+        selected.options = Some(SnapshotOptions::default().with_window_minutes(window_minutes).unwrap());
         let path = reports_dir.join(format!("selected-{window_minutes}.json"));
         std::fs::write(&path, serde_json::to_vec(&selected).unwrap()).unwrap();
         let loaded = ws.analyze_file(&path).unwrap();
@@ -244,7 +244,7 @@ fn selecting_any_timespan_window_after_a_recent_scan_keeps_escalations_in_that_w
     scan_10h_ago.id = "20261022T200000.000Z".into();
     scan_10h_ago.taken_at = "2026-10-22T20:00:00Z".into();
     scan_10h_ago.server.started_at = Some(started.into());
-    scan_10h_ago.options = Some(SnapshotOptions::default().with_window_minutes(7 * 24 * 60));
+    scan_10h_ago.options = Some(SnapshotOptions::default().with_window_minutes(7 * 24 * 60).unwrap());
     let r_10h_ago = culprit_core::analysis::analyze_admitted(scan_10h_ago, &[], roster, owner).unwrap();
     std::fs::write(reports_dir.join("20261022T200000.000Z.json"), serde_json::to_vec(&r_10h_ago).unwrap()).unwrap();
 
@@ -253,7 +253,7 @@ fn selecting_any_timespan_window_after_a_recent_scan_keeps_escalations_in_that_w
         selected.id = format!("20261023T060600.{window_minutes:05}Z");
         selected.taken_at = "2026-10-23T06:06:00Z".into();
         selected.server.started_at = Some(started.into());
-        selected.options = Some(SnapshotOptions::default().with_window_minutes(window_minutes));
+        selected.options = Some(SnapshotOptions::default().with_window_minutes(window_minutes).unwrap());
         let path = reports_dir.join(format!("selected-10h-{window_minutes}.json"));
         std::fs::write(&path, serde_json::to_vec(&selected).unwrap()).unwrap();
         let loaded = ws.analyze_file(&path).unwrap();
@@ -274,7 +274,7 @@ fn selecting_any_timespan_window_after_a_recent_scan_keeps_escalations_in_that_w
     scan_12h_ago.id = "20261022T180000.000Z".into();
     scan_12h_ago.taken_at = "2026-10-22T18:00:00Z".into();
     scan_12h_ago.server.started_at = Some(started.into());
-    scan_12h_ago.options = Some(SnapshotOptions::default().with_window_minutes(7 * 24 * 60));
+    scan_12h_ago.options = Some(SnapshotOptions::default().with_window_minutes(7 * 24 * 60).unwrap());
     let r_12h_ago = culprit_core::analysis::analyze_admitted(scan_12h_ago, &[], roster, owner).unwrap();
     std::fs::write(reports_dir.join("20261022T180000.000Z.json"), serde_json::to_vec(&r_12h_ago).unwrap()).unwrap();
 
@@ -283,7 +283,7 @@ fn selecting_any_timespan_window_after_a_recent_scan_keeps_escalations_in_that_w
         selected.id = format!("20261023T060600.{window_minutes:05}Z");
         selected.taken_at = "2026-10-23T06:06:00Z".into();
         selected.server.started_at = Some(started.into());
-        selected.options = Some(SnapshotOptions::default().with_window_minutes(window_minutes));
+        selected.options = Some(SnapshotOptions::default().with_window_minutes(window_minutes).unwrap());
         let path = reports_dir.join(format!("selected-12h-{window_minutes}.json"));
         std::fs::write(&path, serde_json::to_vec(&selected).unwrap()).unwrap();
         let loaded = ws.analyze_file(&path).unwrap();
@@ -314,7 +314,7 @@ fn daily_ci_digest_compares_workload_windows_without_inventing_escalation_counte
     let mut day1_snap = demo(2);
     day1_snap.taken_at = "2026-10-22T06:00:00Z".into();
     day1_snap.server.started_at = Some(started.into());
-    day1_snap.options = Some(SnapshotOptions::default().with_window_minutes(7 * 24 * 60));
+    day1_snap.options = Some(SnapshotOptions::default().with_window_minutes(7 * 24 * 60).unwrap());
     day1_snap.workload.as_mut().unwrap().window_hours = Some(24.0);
     day1_snap.workload.as_mut().unwrap().window_start = Some("2026-10-21T06:00:00Z".into());
     day1_snap.workload.as_mut().unwrap().window_end = Some("2026-10-22T06:00:00Z".into());
@@ -327,7 +327,7 @@ fn daily_ci_digest_compares_workload_windows_without_inventing_escalation_counte
     let mut day2_snap = demo(6);
     day2_snap.taken_at = "2026-10-23T06:01:00Z".into();
     day2_snap.server.started_at = Some(started.into());
-    day2_snap.options = Some(SnapshotOptions::default().with_window_minutes(7 * 24 * 60));
+    day2_snap.options = Some(SnapshotOptions::default().with_window_minutes(7 * 24 * 60).unwrap());
     day2_snap.workload.as_mut().unwrap().window_hours = Some(48.0);
     day2_snap.workload.as_mut().unwrap().window_start = Some("2026-10-21T06:01:00Z".into());
     day2_snap.workload.as_mut().unwrap().window_end = Some("2026-10-23T06:01:00Z".into());
@@ -339,7 +339,7 @@ fn daily_ci_digest_compares_workload_windows_without_inventing_escalation_counte
 
     // Cron jitter does not prevent workload comparison, and does not establish missing index-counter authority.
     let mut day1_24h = day1_snap.clone();
-    day1_24h.options = Some(SnapshotOptions::default().with_window_minutes(24 * 60));
+    day1_24h.options = Some(SnapshotOptions::default().with_window_minutes(24 * 60).unwrap());
     day1_24h.bind_identity(day1_24h.database_identity());
     let day1_24h_path = write("day1-24h.json", serde_json::to_vec(&day1_24h).unwrap());
     let day1_24h_digest = ws.digest(None, Some(&day1_24h_path), None, 10, 5).unwrap();
@@ -347,7 +347,7 @@ fn daily_ci_digest_compares_workload_windows_without_inventing_escalation_counte
 
     let mut day2_24h = day2_snap.clone();
     day2_24h.taken_at = "2026-10-23T06:05:00Z".into();
-    day2_24h.options = Some(SnapshotOptions::default().with_window_minutes(24 * 60));
+    day2_24h.options = Some(SnapshotOptions::default().with_window_minutes(24 * 60).unwrap());
     day2_24h.workload.as_mut().unwrap().window_hours = Some(24.0);
     day2_24h.workload.as_mut().unwrap().window_start = Some("2026-10-22T06:05:00Z".into());
     day2_24h.workload.as_mut().unwrap().window_end = Some("2026-10-23T06:05:00Z".into());
@@ -367,7 +367,7 @@ fn server_scan(taken_at: &str, escalations: u32) -> Snapshot {
     let mut s = demo(escalations);
     s.taken_at = taken_at.into();
     s.server.started_at = Some("2026-10-19T12:41:00Z".into());
-    s.options = Some(SnapshotOptions::default().with_window_minutes(2 * 24 * 60));
+    s.options = Some(SnapshotOptions::default().with_window_minutes(2 * 24 * 60).unwrap());
     let workload = s.workload.as_mut().expect("a workload");
     workload.window_hours = Some(48.0);
     workload.window_start = Some(start.to_rfc3339_opts(chrono::SecondsFormat::Secs, true));

@@ -2,8 +2,12 @@
 //! the MySQL slow log). Kept in minutes, so a window can be hours (`6h`) as well as days (`7d`).
 
 pub const MINUTES_PER_DAY: u32 = 24 * 60;
+/// The shortest window a scan reads: 1 minute.
+pub const MIN_WINDOW_MINUTES: u32 = 1;
+/// The longest window a scan reads, in whole days: 90 days.
+pub const MAX_WINDOW_DAYS: u32 = 90;
 /// The longest window a scan reads: 90 days.
-pub const MAX_WINDOW_MINUTES: u32 = 90 * MINUTES_PER_DAY;
+pub const MAX_WINDOW_MINUTES: u32 = MAX_WINDOW_DAYS * MINUTES_PER_DAY;
 
 /// Reads a window written as days, hours and minutes, each at most once and in that order: `6h`, `90m`, `2d`, `1d12h`.
 /// Returns the window in minutes, or a sentence saying what's wrong with it.

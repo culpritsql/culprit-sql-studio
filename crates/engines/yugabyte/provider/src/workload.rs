@@ -127,7 +127,7 @@ async fn observed_epochs(
 async fn statement_rows(
     session: &mut impl NoticeRead,
     probe: &Probe,
-    relation: &str,
+    relation: &culprit_yugabyte_knowledge::family::QuotedRelation,
     top: u32,
 ) -> culprit_model::Result<(Vec<Row>, bool)> {
     let columns = crate::native::statements::columns(session, relation).await?;

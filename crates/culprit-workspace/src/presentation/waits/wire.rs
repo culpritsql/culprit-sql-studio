@@ -326,8 +326,8 @@ pub fn write_retained(
         match detail {
             WaitDetail::Compilation(compilation) => response[key] = compilation_value(compilation, policy)?,
             WaitDetail::CompilerAdmission(admission) => response[key] = compiler_admission_value(admission),
-            WaitDetail::PageWaits(pages) => response[key] = page_waits_value(pages),
-            WaitDetail::TaskSpace(tasks) => response[key] = task_space_value(tasks),
+            WaitDetail::PageWaits(pages) => response[key] = page_waits_value_in(pages, policy.allows_original()),
+            WaitDetail::TaskSpace(tasks) => response[key] = task_space_value_in(tasks, policy.allows_original()),
             WaitDetail::Cleanup(cleanup) => response[key] = cleanup_value(cleanup),
         }
     }
@@ -382,26 +382,34 @@ pub fn compiler_admission_value(admission: &culprit_core::CompilerAdmissionRepor
 }
 
 pub fn page_waits_value(pages: &culprit_core::PageWaitReport) -> Value {
+    page_waits_value_in(pages, false)
+}
+
+fn page_waits_value_in(pages: &culprit_core::PageWaitReport, disclose_client: bool) -> Value {
     json!({
         "title": pages.title,
         "summary": pages.summary,
         "source_state": pages.source_state,
         "source_reason": pages.source_reason,
-        "recorded_incident": pages.recorded_incident.as_ref().map(page_waits::recorded_incident),
+        "recorded_incident": pages.recorded_incident.as_ref().map(|incident| page_waits::recorded_incident(incident, disclose_client)),
         "entries_retained": pages.entries.len(),
-        "entries": pages.entries.iter().take(PARTICIPANT_ENTRIES).map(page_waits::entry).collect::<Vec<_>>(),
+        "entries": pages.entries.iter().take(PARTICIPANT_ENTRIES).map(|entry| page_waits::entry(entry, disclose_client)).collect::<Vec<_>>(),
         "limitations": pages.limitations,
     })
 }
 
 pub fn task_space_value(tasks: &culprit_core::TaskSpaceReport) -> Value {
+    task_space_value_in(tasks, false)
+}
+
+fn task_space_value_in(tasks: &culprit_core::TaskSpaceReport, disclose_client: bool) -> Value {
     json!({
         "title": tasks.title,
         "summary": tasks.summary,
         "source_state": tasks.source_state,
         "source_reason": tasks.source_reason,
         "entries_retained": tasks.entries.len(),
-        "entries": tasks.entries.iter().take(PARTICIPANT_ENTRIES).map(task_space::entry).collect::<Vec<_>>(),
+        "entries": tasks.entries.iter().take(PARTICIPANT_ENTRIES).map(|entry| task_space::entry_in(entry, disclose_client)).collect::<Vec<_>>(),
         "limitations": tasks.limitations,
     })
 }

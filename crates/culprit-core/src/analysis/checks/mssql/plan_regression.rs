@@ -10,7 +10,7 @@ pub fn plan_regression_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
         title: t!("check.plan_regression.info.title"),
         category: Category::Queries,
         engines: vec![crate::engine_ids::MSSQL],
-        requires: vec![Capability::QueryStore],
+        requires: vec![Capability::IntervalHistory],
         description: t!("check.plan_regression.info.description"),
     }
 }

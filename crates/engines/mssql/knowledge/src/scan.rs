@@ -74,7 +74,7 @@ pub struct WorkloadRead {
 impl WorkloadRead {
     /// Connected-member wait totals cannot stand in for a selected Query Store group's missing or empty waits.
     pub fn replaces_shared_waits(&self, options: &SnapshotOptions) -> bool {
-        self.workload.as_ref().is_some_and(|workload| workload.kind == Some(WorkloadKind::QueryStore))
+        self.workload.as_ref().is_some_and(|workload| workload.kind == Some(WorkloadKind::IntervalHistory))
             || options.workload_population.is_some()
             || !self.waits.is_empty()
     }
@@ -216,7 +216,7 @@ mod tests {
             population_catalog: None,
             source: "Query Store".into(),
             kind,
-            windowed: kind == Some(WorkloadKind::QueryStore),
+            windowed: kind == Some(WorkloadKind::IntervalHistory),
             log: None,
             window_start: None,
             window_end: None,
@@ -248,7 +248,7 @@ mod tests {
             database_size_bytes: None,
             started_at: None,
             read_only_session: true,
-            capabilities: vec![Capability::QueryStore, Capability::TableStats],
+            capabilities: vec![Capability::IntervalHistory, Capability::TableStats],
             missing: vec![MissingCapability::new(Capability::TableStats, culprit_model::message!("old reason"))],
         };
         server
@@ -277,7 +277,7 @@ mod tests {
             SnapshotOptions { workload_population: Some(NativeIdentity::new("7")), ..SnapshotOptions::default() };
 
         let query_store = WorkloadRead {
-            workload: Some(workload_with(Some(WorkloadKind::QueryStore))),
+            workload: Some(workload_with(Some(WorkloadKind::IntervalHistory))),
             waits: Vec::new(),
             coverage: Coverage::default(),
         };
@@ -322,7 +322,7 @@ mod tests {
             1,
             "moved capabilities deduplicate any prior missing entry"
         );
-        assert!(limited.server.missing.iter().any(|entry| entry.capability == Capability::QueryStore));
+        assert!(limited.server.missing.iter().any(|entry| entry.capability == Capability::IntervalHistory));
         assert!(limited.server.missing.iter().any(|entry| entry.capability == Capability::EstimatedPlans));
         assert!(limited.sources.iter().all(|source| source.state == SourceState::Unavailable));
         assert!(limited.sources.iter().any(|source| source.source == crate::query_store::QUERY_STORE.name));

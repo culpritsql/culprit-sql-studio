@@ -90,6 +90,7 @@ impl<A: WarehouseReplay<EvidenceReader, Arc<dyn ObjectReadTransport>, Contract>>
     pub fn archive_settings(&self, config: &EvidenceConfig) -> Result<(Value, Value)> {
         let store = &config.warehouse;
         let recovery = &config.recovery;
+        recovery.validate()?;
         let warehouse = self.stores.provider(&store.provider)?.archive_settings(&store.options, &store.credential)?;
         let recovery = self
             .recovery

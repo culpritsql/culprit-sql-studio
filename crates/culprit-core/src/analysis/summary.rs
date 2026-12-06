@@ -52,7 +52,7 @@ mod window_tests {
     #[test]
     fn the_headline_names_the_window_asked_for_and_the_rounding() {
         let mut snapshot = snapshot_with(crate::engine_ids::MSSQL);
-        snapshot.options = Some(crate::SnapshotOptions::default().with_window_minutes(360));
+        snapshot.options = Some(crate::SnapshotOptions::default().with_window_minutes(360).unwrap());
         let workload = snapshot.workload.as_mut().expect("fixture has a workload");
         workload.windowed = true;
         workload.window_hours = Some(6.9);
