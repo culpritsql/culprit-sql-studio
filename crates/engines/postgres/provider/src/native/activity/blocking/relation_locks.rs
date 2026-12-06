@@ -1,8 +1,11 @@
 //! One bounded focused projection reuses the native activity owner and does not change baseline/Live lock SQL.
 use super::*;
-use culprit_core::blocking::{
-    MAX_FOCUSED_LOCK_SNAPSHOT_ROWS, MAX_NATIVE_RELATION_LOCK_MODES, NativeBlockingOwnerContext, NativeLockEvidence,
-    PostgresLockBlocker, PostgresLockPoint, PostgresRelationLockMode, PostgresRelationLockTag,
+use culprit_postgres_knowledge::{
+    relation_locks::{PostgresLockBlocker, PostgresLockPoint},
+    secondary_recovery::{PostgresRelationLockMode, PostgresRelationLockTag},
+};
+use culprit_protocol::{
+    MAX_FOCUSED_LOCK_SNAPSHOT_ROWS, MAX_NATIVE_RELATION_LOCK_MODES, activity::NativeBlockingOwnerContext,
 };
 use serde::Deserialize;
 mod sql;
@@ -95,7 +98,7 @@ pub(super) async fn read<R: QueryRead>(
                         (Some(kind), None) => Some(kind.clone()),
                         _ => None,
                     };
-                    Ok::<_, culprit_core::Error>(NativeBlockingOwnerContext {
+                    Ok::<_, culprit_model::Error>(NativeBlockingOwnerContext {
                         owner: owner_identity.clone(),
                         actor: Some(key.clone()),
                         statement: original.statement_identity.clone(),
@@ -132,13 +135,13 @@ pub(super) async fn read<R: QueryRead>(
         if !point.is_valid_for(&expected) {
             return Err(invalid());
         }
-        let resource = culprit_core::LockWait {
+        let resource = culprit_protocol::activity::LockWait {
             session: id.to_string(),
             mode: row.text("mode"),
             resource: row.text("locktype"),
             object: row.text("object"),
             index: row.text("index_name"),
-            native: Some(Box::new(NativeLockEvidence::Postgres(Box::new(point)))),
+            native: Some(Box::new(point)),
         };
         if let Some(wait) = frame.records[index].facts.as_mut().and_then(|facts| facts.wait.as_mut()) {
             wait.elapsed_ms = optional_counter(&row, "elapsed_ms")?;

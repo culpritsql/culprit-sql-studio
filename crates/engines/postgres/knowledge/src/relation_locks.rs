@@ -146,3 +146,9 @@ fn postgres_actor(key: &ActivityKey) -> bool {
 
 #[cfg(test)]
 mod tests;
+
+impl culprit_protocol::activity::ActivityLock for PostgresLockPoint {
+    fn is_valid_for_lock(&self, key: &ActivityKey, lock: &culprit_protocol::activity::LockWait<Self>) -> bool {
+        self.matches_lock_resource(key, lock.resource.as_deref(), lock.mode.as_deref())
+    }
+}

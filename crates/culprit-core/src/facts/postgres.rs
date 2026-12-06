@@ -876,3 +876,55 @@ pub fn bind_timescale_job_read(
     })?;
     Ok(snapshot)
 }
+
+pub fn bind_backend_lock(
+    lock: culprit_protocol::activity::LockWait<culprit_postgres_knowledge::relation_locks::PostgresLockPoint>,
+) -> crate::LockWait {
+    lock.map_native(|point| crate::blocking::NativeLockEvidence::Postgres(Box::new(point)))
+}
+
+pub fn bind_backend_cache(
+    cache: culprit_postgres_knowledge::transaction_metadata::PostgresSubtransactionCache<
+        culprit_postgres_knowledge::backend_activity::BackendPoint,
+    >,
+) -> crate::telemetry::PostgresSubtransactionCache {
+    crate::telemetry::PostgresSubtransactionCache {
+        actor: crate::telemetry::family_activity::bind_locked_point(cache.actor),
+        backend_id: cache.backend_id,
+        transaction_started_at: cache.transaction_started_at,
+        cached_subxids: cache.cached_subxids,
+        overflowed: cache.overflowed,
+    }
+}
+
+pub fn bind_sessions(
+    owner: culprit_model::ResolvedEngine,
+    read: culprit_postgres_knowledge::backend_activity::LiveSessions,
+) -> crate::LiveState {
+    let mut waits: Vec<crate::WaitStat> = Vec::new();
+    for session in read.sessions.iter().filter(|s| s.state == "active") {
+        let category = session.wait.as_deref().and_then(|w| w.split(':').next()).unwrap_or("CPU").to_string();
+        let wait_type = session.wait.as_deref().and_then(|w| w.split_once(": ")).map(|(_, e)| e.to_string());
+        match waits.iter_mut().find(|w| w.category == category && w.wait_type == wait_type) {
+            Some(existing) => existing.tasks = Some(existing.tasks.unwrap_or(0.0) + 1.0),
+            None => {
+                waits.push(crate::WaitStat { mechanism: None, category, wait_type, wait_ms: None, tasks: Some(1.0) })
+            }
+        }
+    }
+    waits.sort_by(|a, b| b.tasks.unwrap_or(0.0).total_cmp(&a.tasks.unwrap_or(0.0)));
+    let locks = read.locks.into_iter().map(bind_backend_lock).collect::<Vec<_>>();
+    let blocking = crate::blocking::analyze_in(owner.spec(), &read.sessions, &locks, &read.unqualified_owners);
+    crate::LiveState {
+        taken_at: read.taken_at,
+        sessions: read.sessions,
+        waits,
+        blocking,
+        session_actions: read.session_actions,
+        session_action_route: None,
+        session_actions_note: None,
+        notes: vec![],
+        session_census: None,
+        activity_census: None,
+    }
+}

@@ -43,7 +43,7 @@ mod wire;
 mod workload;
 
 use async_trait::async_trait;
-use culprit_core::{LiveState, Session, SessionActionOutcome, SessionActionTarget, SnapshotOptions, WaitStat};
+use culprit_model::snapshot_options::SnapshotOptions;
 use culprit_model::{
     ComponentVersion, Environment, Error, ResolvedEngine, Result, Roster, ServerInfo, SessionAction,
     interactive::{ExplainMode, ResultSet},
@@ -51,6 +51,8 @@ use culprit_model::{
     t,
 };
 use culprit_pgwire_host::{COLLECTOR, Connector, INTERACTIVE, SqlExecutor};
+use culprit_postgres_knowledge::backend_activity::LiveSessions;
+use culprit_protocol::{Session, SessionActionOutcome, SessionActionTarget};
 use culprit_protocol::{SourceShutdown, connection::ConnectionSpec};
 pub use workload::{leading_keyword, plannable};
 
@@ -279,7 +281,7 @@ impl PostgresProvider {
         Ok((read, plan))
     }
 
-    pub async fn live(&self) -> Result<LiveState> {
+    pub async fn live(&self) -> Result<LiveSessions> {
         let budget = culprit_protocol::CollectionBudget {
             total_timeout_ms: OBSERVE_TIMEOUT.as_millis() as u32,
             ..Default::default()
@@ -334,37 +336,9 @@ impl PostgresProvider {
                 })
                 .filter(|row| row.application.as_deref() != Some("culprit"))
                 .collect();
-            let mut waits: Vec<WaitStat> = Vec::new();
-            for session in sessions.iter().filter(|s| s.state == "active") {
-                let category = session.wait.as_deref().and_then(|w| w.split(':').next()).unwrap_or("CPU").to_string();
-                let wait_type = session.wait.as_deref().and_then(|w| w.split_once(": ")).map(|(_, e)| e.to_string());
-                match waits.iter_mut().find(|w| w.category == category && w.wait_type == wait_type) {
-                    Some(existing) => existing.tasks = Some(existing.tasks.unwrap_or(0.0) + 1.0),
-                    None => {
-                        waits.push(WaitStat { mechanism: None, category, wait_type, wait_ms: None, tasks: Some(1.0) })
-                    }
-                }
-            }
-            waits.sort_by(|a, b| b.tasks.unwrap_or(0.0).total_cmp(&a.tasks.unwrap_or(0.0)));
-            let blocking = culprit_core::blocking::analyze_in(
-                self.connector.owner().spec(),
-                &sessions,
-                &frame.locks,
-                &crate::native::activity::unqualified_owner_ids(&frame),
-            );
+            let unqualified_owners = crate::native::activity::unqualified_owner_ids(&frame);
             let session_actions = sessions::offered_actions(&sessions, self.environment, self.connector.owner().spec());
-            Ok(LiveState {
-                activity_census: None,
-                session_census: None,
-                notes: Vec::new(),
-                taken_at: now,
-                sessions,
-                waits,
-                session_actions,
-                session_actions_note: None,
-                session_action_route: None,
-                blocking,
-            })
+            Ok(LiveSessions { taken_at: now, sessions, unqualified_owners, locks: frame.locks, session_actions })
         }
         .await;
         reader.finish(result).await

@@ -301,7 +301,7 @@ async fn lock_resources<R: QueryRead>(
     for row in reader.query(&sql, visited.len()).await? {
         let pid = pid(&row)?;
         let index = *by_pid.get(&pid).filter(|index| visited.contains(index)).ok_or_else(invalid)?;
-        let resource = culprit_core::LockWait {
+        let resource = culprit_protocol::activity::LockWait {
             session: pid.to_string(),
             mode: row.text("mode"),
             resource: row.text("locktype"),

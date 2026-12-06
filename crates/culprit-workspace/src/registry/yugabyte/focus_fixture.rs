@@ -139,8 +139,13 @@ pub(crate) fn original_source() -> CollectionDescription {
     }
 }
 pub(crate) fn original_focus() -> ActivityRequestFocus {
-    let mut original =
-        culprit_core::telemetry::family_activity::decode_row(actor(BACKEND, REQUEST), "16384").unwrap().facts.unwrap();
+    let mut original = culprit_core::telemetry::family_activity::bind_point(
+        culprit_yugabyte_knowledge::family::activity::ActivityRow::decode(&actor(BACKEND, REQUEST), "16384")
+            .unwrap()
+            .unwrap()
+            .into_point()
+            .unwrap(),
+    );
     original.key.session.id = format!("{NODE}/42");
     original.blocking_status = ActivityBlockingStatus::Unknown;
     original.statement_identity.as_mut().unwrap().qualifiers.insert("node".into(), NODE.into());

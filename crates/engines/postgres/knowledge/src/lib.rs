@@ -11,6 +11,7 @@ pub use family_knowledge as family;
 pub mod settings;
 pub mod statements;
 
+pub mod backend_activity;
 pub mod checkpoint_pressure;
 pub mod checks;
 pub mod dead_rows;

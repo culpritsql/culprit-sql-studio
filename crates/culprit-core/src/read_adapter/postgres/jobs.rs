@@ -1,5 +1,5 @@
 //! Bind one original PostgreSQL scheduler read to the retained job stream.
-use super::FrozenObservation;
+use crate::read_adapter::FrozenObservation;
 use crate::{Result, telemetry::*};
 use culprit_postgres_knowledge::timescale::jobs::acquisition::JobRead;
 pub fn bind_postgres_jobs(read: JobRead, request: &CollectionRequest) -> Result<FrozenObservation> {

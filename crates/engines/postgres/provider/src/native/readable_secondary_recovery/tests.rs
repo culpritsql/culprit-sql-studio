@@ -51,7 +51,9 @@ pub(crate) async fn request_and_metadata() -> (ActivityRequestFocus, Metadata) {
             coverage: StateSourceCoverage::collected("pg_stat_activity".into(), 1),
         }),
     };
-    let actor = super::super::activity::decode_row(actor_row(), "16384").unwrap().facts.unwrap();
+    let actor = culprit_core::telemetry::family_activity::bind_locked_point(
+        super::super::activity::decode_row(actor_row(), "16384").unwrap().facts.unwrap(),
+    );
     (fixture::focus_from(&source, actor), metadata)
 }
 

@@ -121,7 +121,11 @@ fn participant(focus: &SourceReadFocus) -> Result<(&ActivityKey, &NativeIdentity
     }
     Ok((key, statement_identity))
 }
-fn same_request(actor: &ActivityObservation, key: &ActivityKey, statement: &NativeIdentity) -> bool {
+fn same_request(
+    actor: &culprit_postgres_knowledge::backend_activity::BackendPoint,
+    key: &ActivityKey,
+    statement: &NativeIdentity,
+) -> bool {
     actor.key == *key && actor.statement_identity.as_ref() == Some(statement)
 }
 async fn actor<R: QueryRead>(
@@ -140,7 +144,9 @@ async fn actor<R: QueryRead>(
     native_activity::transaction_metadata::classify(&mut frame);
     Ok(frame)
 }
-fn current(frame: &native_activity::ActivityFrame) -> Result<Option<&ActivityObservation>> {
+fn current(
+    frame: &native_activity::ActivityFrame,
+) -> Result<Option<&culprit_postgres_knowledge::backend_activity::BackendPoint>> {
     if frame.records.len() > 1 {
         return Err(native::invalid());
     }
@@ -302,7 +308,7 @@ async fn observe_point<R: QueryRead>(
         database: meta.database.database.clone(),
         focus: key.clone(),
         request_end,
-        caches: reading.caches,
+        caches: reading.caches.into_iter().map(culprit_core::facts::postgres::bind_backend_cache).collect(),
         cache_rows: reading.native_rows,
         cache_limited: reading.limited,
         slrus: reading.slrus,

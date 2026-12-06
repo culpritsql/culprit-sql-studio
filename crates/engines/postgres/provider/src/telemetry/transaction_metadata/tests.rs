@@ -100,7 +100,7 @@ async fn original_at(at: &str) -> (CollectionDescription, ActivityObservation) {
             coverage: StateSourceCoverage::collected("postgres-activity".into(), 1),
         }),
     };
-    (source, original)
+    (source, culprit_core::telemetry::family_activity::bind_locked_point(original))
 }
 async fn request() -> CollectionRequest {
     let (source, original) = original_at(AT).await;

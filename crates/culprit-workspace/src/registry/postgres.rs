@@ -107,7 +107,7 @@ impl Provider for PostgresBinding {
     }
 
     async fn live(&self) -> Result<LiveState> {
-        self.0.live().await
+        self.0.live().await.map(|read| culprit_core::facts::postgres::bind_sessions(self.0.engine(), read))
     }
 
     async fn run(&self, sql: &str, limit: usize) -> Result<ResultSet> {

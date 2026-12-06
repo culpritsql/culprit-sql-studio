@@ -193,3 +193,6 @@ fn bind_row(
         )),
     }
 }
+
+mod jobs;
+pub use jobs::bind_postgres_jobs;

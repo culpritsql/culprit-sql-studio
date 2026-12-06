@@ -1,6 +1,12 @@
 //! One selected status snapshot shares the ordinary activity projection and decoder.
 use super::*;
-use culprit_core::telemetry::{PostgresSlruCounters, PostgresSubtransactionCache};
+use culprit_model::ObservationBounds;
+use culprit_postgres_knowledge::{
+    backend_activity::BackendPoint,
+    transaction_metadata::{MAX_TRANSACTION_METADATA_BACKENDS, PostgresSlruCounters},
+};
+type PostgresSubtransactionCache =
+    culprit_postgres_knowledge::transaction_metadata::PostgresSubtransactionCache<BackendPoint>;
 use culprit_postgres_knowledge::transaction_metadata::{NativeBackendCache, decode_slrus, query};
 
 #[cfg(test)]

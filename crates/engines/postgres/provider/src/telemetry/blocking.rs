@@ -252,6 +252,8 @@ async fn capture_with_profile<R: NativeRead>(
     if let Err(mismatch) = description.matches_request(request) {
         return Err(CollectionStop::SourceChanged.error().with_diagnostic_from(&mismatch));
     }
+    let observations =
+        observations.into_iter().map(culprit_core::telemetry::family_activity::bind_locked_point).collect::<Vec<_>>();
     let rows =
         observations.iter().map(|row| ActivityFrameRow { observation: row, reference: None }).collect::<Vec<_>>();
     let evidence = ActivityFrameEvidence::new(&description, &rows, true)?;
@@ -282,13 +284,16 @@ fn validate_original(focus: &ActivityRequestFocus, current: &NativeReadContext) 
     }
     Ok(())
 }
-fn same_request(row: &ActivityObservation, focus: &ActivityRequestFocus) -> bool {
+fn same_request(
+    row: &culprit_postgres_knowledge::backend_activity::BackendPoint,
+    focus: &ActivityRequestFocus,
+) -> bool {
     row.key == focus.original.key && row.statement_identity.as_ref() == Some(&focus.statement_identity)
 }
 fn binding(
     focus: &ActivityRequestFocus,
     current: &NativeReadContext,
-    actor: Option<&ActivityObservation>,
+    actor: Option<&culprit_postgres_knowledge::backend_activity::BackendPoint>,
 ) -> FocusedRequestBinding {
     if !focused_request_original_scope_matches(focus, current) {
         return FocusedRequestBinding::UnverifiedOriginalScope;
@@ -313,7 +318,9 @@ async fn actor<R: NativeRead>(
     )
     .await
 }
-fn visible_actor(frame: &native_activity::ActivityFrame) -> Result<Option<&ActivityObservation>> {
+fn visible_actor(
+    frame: &native_activity::ActivityFrame,
+) -> Result<Option<&culprit_postgres_knowledge::backend_activity::BackendPoint>> {
     frame
         .records
         .first()
