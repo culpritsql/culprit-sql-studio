@@ -6,7 +6,12 @@ use crate::{
     local_source::process,
     read::{NativeRead, Parameter, ReadError, integer, invalid_data, text},
 };
-use culprit_core::{Result, telemetry::*};
+use culprit_model::{NativeIdentity, Result, time::canonical_time};
+use culprit_mssql_knowledge::resources::pool::{
+    MAX_MSSQL_POOL_MEMBERS, MssqlPoolCurrentAuthority, MssqlPoolNativeAuthority, MssqlPoolNativeLimitation,
+    MssqlPoolNativeMember, MssqlPoolNativeScope, MssqlPoolScopeQualification, operational_qualification,
+};
+use culprit_protocol::CollectionStop;
 
 const MEMBERS: &str = r#"SELECT /* culprit */ TOP (@P1) g.database_id,g.database_name,g.server_name,
  CONVERT(varchar(36),g.logical_database_guid) AS logical_database_guid,

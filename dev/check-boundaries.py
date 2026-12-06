@@ -1287,10 +1287,80 @@ def installed_streamed_datasets(root, engine, rust, family):
     return datasets
 
 
+def rust_function_body(syntax, name):
+    declaration = re.search(rf"\bfn {re.escape(name)}\s*(?:<[^;{{}}]+?>)?\s*\([^;{{}}]*?\)[^;{{}}]*\{{", syntax)
+    if not declaration:
+        return ""
+    end = after_balanced(syntax, declaration.end(), BRACES, "{")
+    return syntax[declaration.end():end - 1]
+
+
+def installed_frozen_datasets(root, engine, rust):
+    """Credit a registered snapshot only when Workspace binds the frame acquired by its native reader."""
+    provider = root / "crates/engines" / engine / "provider/src"
+    workspace = root / "crates/culprit-workspace/src/registry"
+    owners = root / "crates/culprit-core/src/facts" / engine
+
+    def syntax(path):
+        return mask_tokens(rust.read(path).code, literals=True) if path.is_file() else ""
+
+    recipes = syntax(provider / "telemetry/recipes.rs")
+    table = re.search(r"\bconst REGISTRATIONS\s*:[^=]+?=\s*&\[", recipes)
+    if not table or not re.search(rf"\bculprit_{engine}_provider::telemetry_recipes\s*\(", syntax(workspace.with_suffix(".rs"))):
+        return set()
+    end = after_balanced(recipes, table.end(), BRACKETS, "[")
+    declarations = recipes[table.end():end - 1]
+    if not re.search(r"Constructor::Frozen\(kind\)\s*=>\s*\w+::Frozen\(kind,\s*bounded\)", recipes):
+        return set()
+    adapter = syntax(workspace / f"{engine}.rs")
+    dispatch = rust_function_body(adapter, "telemetry_source")
+    if not re.search(r"\bmatch (?:\w+::)*plan_collection\(request\)\?\s*\{", dispatch):
+        return set()
+    readers = syntax(provider / "lib.rs")
+    exports = syntax(provider / "telemetry/mod.rs")
+    projections = [syntax(path) for path in owners.glob("*_capture.rs")]
+    found = set()
+    for entry in re.finditer(r"\bRegistration::new\(", declarations):
+        end = after_balanced(declarations, entry.end(), PARENTHESES, "(")
+        args = [v.strip() for _, v in comma_separated(declarations[entry.end():end - 1])]
+        if len(args) < 3 or not (route := re.fullmatch(r"Constructor::Frozen\((\w+FrozenKind::\w+)\)", args[2])):
+            continue
+        selected = re.fullmatch(r"RecipeSelector::Focused\(FocusedRecipeKind::(\w+)\)", args[1]) or re.fullmatch(
+            r"RecipeSelector::Collection\(TelemetryCollection::Snapshot\(SnapshotDataset::(\w+)\)\)", args[1]
+        )
+        delegate = re.search(rf"::Frozen\({route[1]},\s*request\)\s*=>\s*\{{?\s*self\.(\w+)\(&request", dispatch)
+        if not delegate or not selected:
+            continue
+        body = rust_function_body(adapter, delegate[1])
+        opening = re.search(r"let reader\s*=\s*self\.0\.(open_\w+)\(", body)
+        binding = re.search(r"\b(bind_\w+)\(reader,\s*request,", body)
+        if not opening or not binding:
+            continue
+        native = re.search(r"telemetry::(open_\w+)\(\s*self\.pool\.clone\(\)", rust_function_body(readers, opening[1]))
+        module = native and re.search(rf"\buse (\w+)::open as {native[1]}\s*;", exports)
+        if not module:
+            continue
+        reader = syntax(provider / "telemetry" / f"{module[1]}.rs")
+        frame = re.search(r"\bNativeFrozenCapture for (\w+)[^{;]*\{\s*type Frame\s*=\s*(\w+)", reader)
+        if not frame or not re.search(rf"\bBox::new\({frame[1]}\s*\{{", rust_function_body(reader, "open")):
+            continue
+        if not re.search(r"\bself\.\w+\.\w+\([^;]*?\.await\b", rust_function_body(reader, "observe")):
+            continue
+        for projection in projections:
+            publish = rust_function_body(projection, binding[1])
+            mapping = re.search(r"BoundFrozenReader::new\(reader,\s*(\w+),", publish)
+            signature = rf"\bfn {binding[1]}(?:<[^;{{}}]+?>)?\s*\(\s*reader:\s*Box<dyn (?:\w+::)*NativeFrozenCapture<Frame\s*=\s*{frame[2]}\b"
+            if (mapping and re.search(signature, projection)
+                    and selected[1] in DATASET_EMISSION.findall(rust_function_body(projection, mapping[1]))):
+                found.add(selected[1])
+    return found
+
+
 def registered_capture_datasets(root, engine, provider_files, rust):
     """Follow a registered native selector through its production host dataset binding."""
     binding = root / "crates/culprit-core/src/read_adapter" / f"{engine}.rs"
     streamed = set().union(*(installed_streamed_datasets(root, engine, rust, family) for family in ("catalog", "cache")))
+    streamed.update(installed_frozen_datasets(root, engine, rust))
     if not binding.is_file():
         return streamed
     modules = [rust.read(path).code for path in provider_files]

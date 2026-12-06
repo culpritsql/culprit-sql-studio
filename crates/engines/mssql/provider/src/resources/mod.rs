@@ -14,7 +14,8 @@ use crate::{
 };
 pub(crate) use admission::{admit_pool_resources, admit_resources};
 use chrono::{DateTime, Utc};
-use culprit_core::{Result, telemetry::*};
+use culprit_model::{Result, resources::DataIoAccounting, time::canonical_time};
+use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown};
 pub(crate) use instance_admission::{InstancePressurePoint, read_instance_pressure};
 pub(crate) use inventory::Inventory;
 pub(crate) use sample::SAMPLE_PERIOD_MS;

@@ -4117,6 +4117,39 @@ class SemanticBoundaryTests(unittest.TestCase):
                 with patch.object(rust, "read", side_effect=modified):
                     self.assertNotIn("CheckConstraints", datasets())
 
+    def test_focused_work_requires_the_registered_reader_and_its_host_projection(self):
+        root = BOUNDARIES.ROOT
+        rust = BOUNDARIES.RustSources(root)
+        native = "crates/engines/mssql/provider/src/"
+        host = "crates/culprit-workspace/src/registry/mssql.rs"
+        projection = "crates/culprit-core/src/facts/mssql/current_work_capture.rs"
+        def acquired():
+            return BOUNDARIES.installed_frozen_datasets(root, "mssql", rust)
+
+        self.assertIn("CurrentRequestWork", acquired())
+        for relative, old, new in (
+            (native + "telemetry/recipes.rs", "Constructor::Frozen(MssqlFrozenKind::CurrentRequestWork)",
+             "Constructor::Frozen(MssqlFrozenKind::Other)"),
+            (host, "self.current_work_source(&request", "self.other_source(&request"),
+            (host, "self.0.open_current_work(", "self.0.unused("),
+            (native + "telemetry/mod.rs", "current_request_work::open as open_current_work",
+             "other::open as open_current_work"),
+            (native + "telemetry/current_request_work.rs", "type Frame = NativeCurrentWorkRead",
+             "type Frame = OtherRead"),
+            (projection, "BoundFrozenReader::new(reader, bind_current_work_read",
+             "BoundFrozenReader::new(reader, bind_other_read"),
+            (projection, "dataset: SnapshotDataset::CurrentRequestWork", "dataset: SnapshotDataset::Other"),
+        ):
+            with self.subTest(relative=relative, change=old):
+                path = root / relative
+                original = rust.read(path)
+                self.assertIn(old, original.code)
+                read = rust.read
+                with patch.object(rust, "read", side_effect=lambda p: (
+                    original._replace(code=original.code.replace(old, new)) if p == path else read(p)
+                )):
+                    self.assertNotIn("CurrentRequestWork", acquired())
+
     def test_retained_plan_source_needs_the_installed_cache_binding_and_its_imported_native_reader(self):
         root = BOUNDARIES.ROOT
         rust = BOUNDARIES.RustSources(root)
