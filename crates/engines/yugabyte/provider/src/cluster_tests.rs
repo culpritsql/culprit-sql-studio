@@ -7,6 +7,7 @@ use culprit_core::{CounterScope, Coverage, SourceState};
 use culprit_pgwire::rows::tagged;
 use culprit_pgwire_host::{BorrowedRead, COLLECTOR};
 use culprit_pgwire_host::{INTERACTIVE, query_one};
+use culprit_yugabyte_knowledge::scan::YugabyteWorkload;
 use std::collections::BTreeSet;
 
 static CLUSTER: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
@@ -130,7 +131,7 @@ async fn reader() -> culprit_pgwire::ObservedSession {
     .unwrap()
 }
 
-async fn workload(session: &culprit_pgwire::ObservedSession) -> culprit_core::Workload {
+async fn workload(session: &culprit_pgwire::ObservedSession) -> YugabyteWorkload {
     let p = probe::read(session.fixture_client()).await.unwrap();
     assert!(p.cluster && p.global);
     let mut coverage = Coverage::default();
@@ -198,7 +199,7 @@ async fn live_cluster_aggregation_resets_resources_and_pooled_session_guards() {
         Endpoint::First.port(),
         None,
     );
-    let measurement = |w: &culprit_core::Workload| {
+    let measurement = |w: &YugabyteWorkload| {
         culprit_core::MeasurementContext::workload(identity.clone(), w, w.window_end.as_deref().unwrap(), None)
     };
     assert_eq!(measurement(&before).counter_transition(&measurement(&after)), culprit_core::CounterTransition::Reset);
