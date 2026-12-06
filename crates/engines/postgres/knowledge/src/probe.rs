@@ -42,7 +42,7 @@ pub struct Probe {
 }
 
 pub enum StatementsAccess {
-    Usable { relation: String, info: Option<String>, parallel_workers: bool },
+    Usable { relation: String, info_relation: String, info: Option<String>, parallel_workers: bool },
     NotInstalled,
     NotLoaded(String),
     Failed(String),
@@ -249,17 +249,17 @@ pub fn statements_relation(schema: &str, profile: &Profile) -> String {
     format!("{}.pg_stat_statements", quote_ident_for(profile, schema))
 }
 
+pub fn statements_info_relation(schema: &str, profile: &Profile) -> String {
+    format!("{}.pg_stat_statements_info", quote_ident_for(profile, schema))
+}
+
 pub fn statements_access_sql(relation: &str) -> String {
     format!("SELECT 1 FROM {relation} LIMIT 1")
 }
 
 pub fn statements_info_reset_sql(schema: &str, version_num: u32, profile: &Profile) -> Option<String> {
     (version_num >= MIN_STATEMENTS_INFO_VERSION).then(|| {
-        format!(
-            "SELECT {} AS reset FROM {}.pg_stat_statements_info",
-            iso_seconds("stats_reset"),
-            quote_ident_for(profile, schema)
-        )
+        format!("SELECT {} AS reset FROM {}", iso_seconds("stats_reset"), statements_info_relation(schema, profile))
     })
 }
 
@@ -474,7 +474,8 @@ mod tests {
             )
         );
         let mut old = probe(StatementsAccess::Usable {
-            relation: "public.pg_stat_statements".into(),
+            relation: "\"public\".pg_stat_statements".into(),
+            info_relation: "\"public\".pg_stat_statements_info".into(),
             info: None,
             parallel_workers: false,
         });

@@ -40,6 +40,7 @@ async fn statements_access(
     profile: &culprit_model::Profile,
 ) -> StatementsAccess {
     let relation = culprit_postgres_knowledge::probe::statements_relation(schema, profile);
+    let info_relation = culprit_postgres_knowledge::probe::statements_info_relation(schema, profile);
     if let Err(e) =
         client.query_with_state(&culprit_postgres_knowledge::probe::statements_access_sql(&relation), 1).await
     {
@@ -49,9 +50,11 @@ async fn statements_access(
     if let Some(sql) = culprit_postgres_knowledge::probe::statements_info_reset_sql(schema, version_num, profile)
         && let Ok(Some(row)) = query_one(client, &sql).await
     {
-        info = row.text("reset");
+        info = row
+            .text("reset")
+            .and_then(|value| culprit_postgres_knowledge::statements::workload::validated_reset(&value).ok());
     }
-    StatementsAccess::Usable { relation, info, parallel_workers }
+    StatementsAccess::Usable { relation, info_relation, info, parallel_workers }
 }
 
 fn statement_access_failure(failure: crate::read::NativeReadFailure) -> StatementsAccess {
