@@ -1,5 +1,4 @@
 //! Preserve the requested SQL Server workload and each separately admitted replica group within one report budget.
-use super::MssqlScanBindings;
 use crate::{MissingCapability, PopulationAcquisition, Result, Snapshot, SnapshotAcquisition, SnapshotNative};
 use culprit_model::{Coverage, SnapshotBase, SnapshotBaseFields, WorkloadKind, snapshot_options::SnapshotOptions};
 use culprit_mssql::scan::{MssqlAcquisition, PopulationWorkloads, WorkloadRead, database_fields, serialized_size};
@@ -17,11 +16,10 @@ impl SharedScan {
     fn from_readings(
         mut base: SnapshotBaseFields,
         originals: culprit_mssql::scan::MssqlScanOriginals,
-        bindings: MssqlScanBindings,
         followup: Vec<Coverage>,
     ) -> Self {
         let mut native = SnapshotNative::empty(base.server.engine.clone());
-        let storage = native.bind_mssql_scan(&mut base, originals, bindings);
+        let storage = native.bind_mssql_scan(&mut base, originals);
         let mut scan = Self { base, native };
         scan.apply_coverage(storage);
         for coverage in followup {
@@ -54,12 +52,8 @@ impl SharedScan {
 }
 
 impl SnapshotAcquisition {
-    pub fn from_mssql_readings(
-        input: MssqlAcquisition,
-        bindings: MssqlScanBindings,
-        options: &SnapshotOptions,
-    ) -> Result<Self> {
-        let mut shared = SharedScan::from_readings(input.base, input.originals, bindings, input.followup_coverage);
+    pub fn from_mssql_readings(input: MssqlAcquisition, options: &SnapshotOptions) -> Result<Self> {
+        let mut shared = SharedScan::from_readings(input.base, input.originals, input.followup_coverage);
         shared.base.runtime_populations = input.workloads.catalog;
         shared.apply_workload(input.workloads.requested, options)?;
         Self::from_mssql(shared.finish(options)?)
@@ -67,12 +61,8 @@ impl SnapshotAcquisition {
 }
 
 impl PopulationAcquisition {
-    pub fn from_mssql_readings(
-        input: MssqlAcquisition,
-        bindings: MssqlScanBindings,
-        options: &SnapshotOptions,
-    ) -> Result<Self> {
-        let shared = SharedScan::from_readings(input.base, input.originals, bindings, input.followup_coverage);
+    pub fn from_mssql_readings(input: MssqlAcquisition, options: &SnapshotOptions) -> Result<Self> {
+        let shared = SharedScan::from_readings(input.base, input.originals, input.followup_coverage);
         project_with_limit(shared, input.workloads, options, MAX_POPULATION_SNAPSHOT_BYTES)
     }
 

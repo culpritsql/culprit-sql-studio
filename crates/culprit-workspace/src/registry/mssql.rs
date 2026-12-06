@@ -215,13 +215,13 @@ impl Provider for MssqlBinding {
     }
 
     async fn acquire(&self, connection: &str, options: &SnapshotOptions) -> Result<SnapshotAcquisition> {
-        let (input, bindings) = self.0.read_snapshot(connection, options).await?;
-        SnapshotAcquisition::from_mssql_readings(input, bindings, options)
+        let input = self.0.read_snapshot(connection, options).await?;
+        SnapshotAcquisition::from_mssql_readings(input, options)
     }
 
     async fn acquire_populations(&self, connection: &str, options: &SnapshotOptions) -> Result<PopulationAcquisition> {
-        let (input, bindings) = self.0.read_populations(connection, options).await?;
-        PopulationAcquisition::from_mssql_readings(input, bindings, options)
+        let input = self.0.read_populations(connection, options).await?;
+        PopulationAcquisition::from_mssql_readings(input, options)
     }
 
     async fn explain(&self, sql: &str, mode: ExplainMode) -> Result<Plan> {
