@@ -12,7 +12,8 @@ use culprit_mssql_knowledge::plan_capture as mssql;
 use culprit_mssql_knowledge::request_work::progress::{CommandCompletion, MssqlProgress, node_progress};
 use culprit_protocol::CollectionStop;
 use std::sync::Arc;
-pub(crate) mod operators;
+#[cfg(test)]
+mod operator_tests;
 pub(crate) mod selected;
 mod sql;
 #[cfg(test)]

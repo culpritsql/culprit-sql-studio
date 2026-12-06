@@ -1,14 +1,18 @@
-use super::*;
 use crate::activity::current_execution_profile::tests as native;
-use culprit_core::engine_ids;
+use culprit_model::plan::DefinitionPayload;
+use culprit_mssql_knowledge::request_work::{
+    execution_profile::{
+        MssqlExecutionOperators, MssqlExecutionOperatorsUnavailable, MssqlOperatorThreadProfile, projection::selected,
+    },
+    original::MssqlCurrentRequestPlan,
+};
 
 fn plan(xml: &str) -> MssqlCurrentRequestPlan {
-    let roster = culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap();
     MssqlCurrentRequestPlan::Observed {
         observed_from: "2020-01-01T06:00:00.2Z".into(),
         observed_until: "2020-01-01T06:00:00.7Z".into(),
         context: Box::new(crate::cached_statements::context(&native::cache("2020-01-01T06:00:00.2Z", 4)).unwrap()),
-        plan: culprit_core::telemetry::plan_in(xml, roster.require(&engine_ids::MSSQL).unwrap().plan_policy()),
+        plan: culprit_core::telemetry::plan_in(xml, crate::conn::standalone_owner().plan_policy()),
     }
 }
 fn rows() -> Vec<MssqlOperatorThreadProfile> {
@@ -32,7 +36,7 @@ fn selected_parser_supplies_typed_node_context_without_copying_cached_runtime_or
     let MssqlExecutionOperators::Observed { context, plan_sha256, nodes } = result else { panic!() };
     assert_eq!(context.identity.plan_generation, "4");
     assert_eq!(nodes.len(), 1);
-    assert_eq!(nodes[0].kind, culprit_core::NodeKind::Scan);
+    assert_eq!(nodes[0].kind, culprit_model::plan::NodeKind::Scan);
     assert_eq!(nodes[0].parallel, Some(true));
     let MssqlCurrentRequestPlan::Observed { plan: DefinitionPayload::Available { sha256, .. }, .. } = native else {
         panic!()
@@ -43,7 +47,7 @@ fn selected_parser_supplies_typed_node_context_without_copying_cached_runtime_or
     assert!(!encoded.contains("ActualCPUms"));
     assert!(
         nodes[0].relational_input.is_none_or(|input| {
-            input.qualified_kind() != culprit_core::plan_facts::RelationalInputKind::TableValuedParameter
+            input.qualified_kind() != culprit_model::plan_facts::RelationalInputKind::TableValuedParameter
         }),
         "a current module/type binding was not acquired"
     );
