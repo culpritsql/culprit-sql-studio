@@ -92,7 +92,7 @@ impl Layout {
             .join(",")
     }
 
-    pub(super) fn decode(&self, row: &Rec, grant: &mut ExecutionGrantObservation) -> Result<()> {
+    pub(super) fn decode(&self, row: &Rec, grant: &mut NativeExecutionGrant) -> Result<()> {
         if !self.available {
             return Ok(());
         }
@@ -129,7 +129,7 @@ impl Layout {
     }
 }
 
-fn record_column(grant: &mut ExecutionGrantObservation, name: &str, null: bool) {
+fn record_column(grant: &mut NativeExecutionGrant, name: &str, null: bool) {
     fields::record_column(grant, inventory_name(name), null);
 }
 

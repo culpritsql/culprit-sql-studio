@@ -34,6 +34,8 @@ pub(crate) use blocking::open as open_blocking;
 pub use recipes::{MssqlCollectionPlan, MssqlFrozenKind, RegisteredCollection, plan_collection};
 mod replication;
 mod request_memory;
+pub use request_memory::GrantCapture;
+pub(crate) use request_memory::open as open_request_memory;
 mod retained_definitions;
 mod streamed;
 mod table_memory;
@@ -153,13 +155,12 @@ pub(crate) fn safety_source(
         | RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Mssql(
             MssqlDataset::CurrentRequestMemory,
         ))) => {
-            if request_memory::bounded_budget(&request.budget) != request.budget {
-                return Err(crate::read::invalid_data());
-            }
             let guard = SourceProfileGuard::new(request, profile)?;
-            let options = ReadOptions { budget: request.budget.clone(), identity: IdentityDetail::Endpoint };
-            let reader = ActivityReader::open_profiled_collection(pool, options, host, port, guard.native_guard())?;
-            let inner = request_memory::MemorySource::from_reader(reader, request)?;
+            let lookup = culprit_core::facts::mssql::grant_request(request)?;
+            let reader = request_memory::open(pool, lookup, &request.budget, host, port, Some(guard.native_guard()))?;
+            let inner = culprit_core::facts::mssql::bind_grant_capture(reader, request, |work| {
+                culprit_core::telemetry::ReadWorkMetrics::from_mssql_session(work.client, work.session)
+            })?;
             Ok(Box::new(GuardedTelemetrySource::new(inner, guard)))
         }
         RecipeSelector::Focused(

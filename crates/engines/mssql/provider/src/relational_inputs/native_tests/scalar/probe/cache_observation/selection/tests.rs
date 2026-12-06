@@ -7,6 +7,7 @@ use crate::{
     test_support::owned_case,
     value::{Rec, Val},
 };
+use culprit_protocol::SourceShutdown;
 use culprit_read::cancellation::CollectionCancellation;
 
 fn original() -> (CachedStatementContext, i64) {

@@ -95,7 +95,7 @@ mod task_space;
 mod telemetry;
 pub use activity::ActivityApproval;
 pub use telemetry::{
-    ActivityCensusCapture, BackupHistoryCapture, BlockingCapture, MssqlCollectionPlan, MssqlFrozenKind,
+    ActivityCensusCapture, BackupHistoryCapture, BlockingCapture, GrantCapture, MssqlCollectionPlan, MssqlFrozenKind,
     RegisteredCollection, plan_collection,
 };
 mod tempdb_metadata_memory;
@@ -236,6 +236,22 @@ impl MssqlProvider {
         profile: Option<ActivityApproval>,
     ) -> Result<BlockingCapture> {
         telemetry::open_blocking(
+            self.pool.clone(),
+            lookup,
+            budget,
+            self.endpoint_host.clone(),
+            self.endpoint_port,
+            profile,
+        )
+    }
+
+    pub fn open_request_memory(
+        &self,
+        lookup: Option<culprit_mssql_knowledge::request_work::memory::capture::GrantLookup>,
+        budget: &culprit_protocol::CollectionBudget,
+        profile: Option<culprit_read::NativeProfileGuard>,
+    ) -> Result<GrantCapture> {
+        telemetry::open_request_memory(
             self.pool.clone(),
             lookup,
             budget,

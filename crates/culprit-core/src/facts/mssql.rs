@@ -5,6 +5,8 @@ mod backup_history;
 pub use backup_history::{bind_backup_history, bind_backup_history_capture};
 mod blocking;
 pub use blocking::{bind_blocking, bind_blocking_capture, blocking_lookup, blocking_request};
+mod grant_capture;
+pub use grant_capture::{bind_grant_capture, bind_grant_participants, grant_lookup, grant_request};
 mod census;
 mod investigations;
 pub use census::{
@@ -17,7 +19,8 @@ pub use investigations::PageWaitTargetCapture;
 mod populations;
 mod scan;
 pub use scan::{
-    MssqlPressureBindings, MssqlScanBindings, bind_pressure, bind_wait_counters, database_resource_measurement,
+    MssqlPressureBindings, MssqlScanBindings, bind_execution_grant, bind_pressure, bind_statement_grants,
+    bind_wait_counters, database_resource_measurement,
 };
 mod snapshot;
 mod storage;

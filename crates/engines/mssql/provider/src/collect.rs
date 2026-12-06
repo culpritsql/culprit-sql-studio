@@ -489,7 +489,7 @@ async fn collect_misc(
     .await;
     part.outcome.merge(request_coverage);
     if let Some(grants) = request_memory {
-        part.pressure.get_or_insert_with(Default::default).contexts.request_memory = Some(grants);
+        part.pressure.get_or_insert_with(Default::default).readings.request_memory = Some(grants);
     }
     if dmv {
         // The index advisor and tuning checks: each adds detail, and a failure is a note.

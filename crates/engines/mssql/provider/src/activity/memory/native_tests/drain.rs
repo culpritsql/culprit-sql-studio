@@ -127,7 +127,7 @@ mod tests {
         let mut reader = crate::activity::memory::tests::successful();
         let captured = reader.capture_memory().await.unwrap();
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
-        captured.observations.into_iter().next().unwrap()
+        culprit_core::facts::mssql::bind_execution_grant(captured.observations.into_iter().next().unwrap())
     }
 
     #[tokio::test]
@@ -221,7 +221,12 @@ mod tests {
         ]);
         let frame = reader.observe_memory().await.unwrap();
         let context = frame.owner.completed(&frame.owner).unwrap();
-        let observations = frame.into_observations().unwrap();
+        let observations = frame
+            .into_observations()
+            .unwrap()
+            .into_iter()
+            .map(culprit_core::facts::mssql::bind_execution_grant)
+            .collect::<Vec<_>>();
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
         let waiter = observations.iter().find(|row| row.state == ExecutionGrantState::Waiting).unwrap();
         let rows = observations.iter().collect::<Vec<_>>();

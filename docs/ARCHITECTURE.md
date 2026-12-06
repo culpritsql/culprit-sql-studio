@@ -451,8 +451,8 @@ caches, single-flight refresh, rotating assertion reads, fixed identity endpoint
 
 `culprit_model::Secret` implements none of `Debug`, `Display`, `Serialize` or `Clone`. Rust rejects a derive
 that needs one of those traits on a stored secret. The boundary check also rejects hand-written formatting and
-serialization on the holders it can reach. The secret holder graph does not follow trait objects, procedural
-macros or `include!`. Borrowing the plaintext requires `expose_secret`, and making another protected owner
+serialization on the holders it can reach. This includes an erased `NativeFrozenCapture` or `NativePagedCapture`,
+which can retain an authenticated reader. Other trait objects, procedural macros and `include!` are outside the check. Borrowing the plaintext requires `expose_secret`, and making another protected owner
 requires `copy_secret`. Each crate has a separate production call-site ceiling for each method.
 
 `collector_service` selects named credential profiles independently for source access, recovery storage, warehouse

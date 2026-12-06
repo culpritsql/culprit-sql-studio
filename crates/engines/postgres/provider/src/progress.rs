@@ -7,8 +7,7 @@ use culprit_postgres_knowledge::request_work::acquisition::ProgressRead;
 use culprit_postgres_knowledge::request_work::progress::{copy_text, no_operator_progress};
 
 use crate::connect::Connector;
-use crate::read::NativeRead;
-use crate::{native, read::ReadSession};
+use crate::read::{NativeRead, ReadSession};
 use culprit_protocol::{
     CollectionBudget, CollectionStop, SourceShutdown, request_work::MAX_CURRENT_REQUEST_WORK_SQL_BYTES,
 };

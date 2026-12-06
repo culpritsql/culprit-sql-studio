@@ -11,7 +11,6 @@ pub use crate::{
     telemetry::activity::reader::capture as capture_activity,
     trust::begin,
     wire::connector,
-    workload::collect_workload,
 };
 pub mod metadata {
     pub use crate::native::metadata::{Metadata, activity, read};
@@ -75,4 +74,12 @@ pub mod live_blocking {
         blocking::{BlockingReadOptions, LockProjection, blockers, observe_blocking, unqualified_owner_ids},
         enrich, observe, observe_limited, project,
     };
+}
+
+pub async fn collect_workload(
+    client: &mut impl culprit_pgwire_host::QueryRead,
+    probe: &crate::probe::Probe,
+    options: &culprit_model::snapshot_options::SnapshotOptions,
+) -> culprit_model::Result<Option<culprit_postgres_knowledge::scan::PostgresWorkload>> {
+    Ok(crate::workload::collect_workload(client, probe, options).await?.map(|read| read.workload))
 }

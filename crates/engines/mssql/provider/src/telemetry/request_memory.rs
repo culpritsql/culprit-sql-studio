@@ -1,148 +1,88 @@
-//! Frozen paging and capture ownership stay generic; native grant/request reading is shared with explicit scans.
+//! Held request-memory readers keep generation checks, guarded enrichment and the final authority read on one session.
 use crate::{
+    SourceReadMetrics,
     activity::{ActivityReader, IdentityDetail, ReadOptions},
     conn::Pool,
-    read::{NativeRead, ReadSession},
-    sources,
+    read::{NativeRead, ReadSession, invalid_data},
 };
-use culprit_core::{Result, telemetry::*};
-use culprit_mssql_knowledge::dataset::MssqlDataset;
-use culprit_mssql_knowledge::source_read::MssqlQuestion;
+use culprit_model::{ObservationBounds, Result};
+use culprit_mssql_knowledge::request_work::memory::capture::{GrantLookup, GrantRead};
+use culprit_protocol::{CollectionBudget, CollectionStop, LocalResourceReadScope, NativeReadContext, SourceShutdown};
+use culprit_read::{NativeFrozenCapture, NativeProfileGuard};
 use std::sync::Arc;
 
-pub(super) struct MemorySource<R: NativeRead = ReadSession> {
-    inner: culprit_core::read_adapter::FrozenSource<MemoryObservationReader<R>>,
-}
-struct MemoryObservationReader<R: NativeRead> {
-    reader: ActivityReader<R>,
-    context: Option<crate::local_source::Context>,
-}
+pub type GrantCapture = Box<dyn NativeFrozenCapture<Frame = GrantRead, Work = SourceReadMetrics>>;
 pub(super) fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
     ReadSession::budget_including_setup(requested, crate::request_memory::bounded_budget(requested))
 }
-impl MemorySource {
-    pub fn new(pool: Arc<Pool>, request: &CollectionRequest, host: String, port: u16) -> Result<Self> {
-        Self::from_reader(ActivityReader::open_collection(pool, read_options(request), host, port)?, request)
-    }
+fn read_options(requested: &CollectionBudget) -> ReadOptions {
+    ReadOptions { budget: bounded_budget(requested), identity: IdentityDetail::Endpoint }
 }
-fn read_options(request: &CollectionRequest) -> ReadOptions {
-    ReadOptions { budget: bounded_budget(&request.budget), identity: IdentityDetail::Endpoint }
+
+pub(crate) fn open(
+    pool: Arc<Pool>,
+    lookup: Option<GrantLookup>,
+    requested: &CollectionBudget,
+    host: String,
+    port: u16,
+    profile: Option<NativeProfileGuard>,
+) -> Result<GrantCapture> {
+    let options = read_options(requested);
+    let reader = if let Some(guard) = profile {
+        if options.budget != *requested {
+            return Err(invalid_data());
+        }
+        ActivityReader::open_profiled_collection(pool, options, host, port, guard)?
+    } else {
+        ActivityReader::open_collection(pool, options, host, port)?
+    };
+    Ok(Box::new(GrantReader::new(reader, lookup)))
 }
-impl<R: NativeRead> MemorySource<R> {
-    pub(super) fn from_reader(reader: ActivityReader<R>, request: &CollectionRequest) -> Result<Self> {
-        request.subject.require_database()?;
-        if !matches!(
-            request.selection,
-            CollectionSelection::Snapshot {
-                dataset: SnapshotDataset::Mssql(MssqlDataset::CurrentRequestMemory),
-                source: None,
-                focus: None | Some(SnapshotSelectionFocus::Request(_)),
-                target: None,
-                partition: None,
-            } | CollectionSelection::SourceRead { .. }
-        ) {
-            return Err(crate::read::invalid_data());
-        }
-        if let CollectionSelection::SourceRead { focus, execution } = &request.selection
-            && (focus.output_request().is_none()
-                || !execution.accepts_question(SourceReadQuestion::Mssql(MssqlQuestion::OutputGrantRetention))
-                || !execution.matches_target(&focus.target))
-        {
-            return Err(crate::read::invalid_data());
-        }
-        Ok(Self {
-            inner: culprit_core::read_adapter::FrozenSource::new(
-                MemoryObservationReader { reader, context: None },
-                request,
-            )?,
-        })
+
+struct GrantReader<R> {
+    reader: ActivityReader<R>,
+    lookup: Option<GrantLookup>,
+    owner: Option<crate::local_source::Context>,
+    output_context: Option<NativeReadContext>,
+}
+impl<R> GrantReader<R> {
+    fn new(reader: ActivityReader<R>, lookup: Option<GrantLookup>) -> Self {
+        Self { reader, lookup, owner: None, output_context: None }
     }
 }
 #[async_trait::async_trait]
-impl<R: NativeRead> culprit_core::read_adapter::ObservationReader for MemoryObservationReader<R> {
-    async fn observe(&mut self, request: &CollectionRequest) -> Result<culprit_core::read_adapter::FrozenObservation> {
-        let (captured, focused) = match &request.selection {
-            CollectionSelection::SourceRead { focus, execution } => {
-                let request = focus.output_request().ok_or_else(crate::read::invalid_data)?;
-                let observed = Box::pin(self.reader.capture_output_memory(request, execution)).await?;
-                (observed.capture, Some(observed.result))
+impl<R: NativeRead> NativeFrozenCapture for GrantReader<R> {
+    type Frame = GrantRead;
+    type Work = SourceReadMetrics;
+    async fn observe(&mut self) -> Result<GrantRead> {
+        let (captured, participants) = match &self.lookup {
+            Some(lookup) => {
+                let (capture, selected) = Box::pin(self.reader.capture_grant_participants(lookup)).await?;
+                (capture, Some(selected))
             }
-            CollectionSelection::Snapshot {
-                dataset: SnapshotDataset::Mssql(MssqlDataset::CurrentRequestMemory),
-                source: None,
-                focus: Some(SnapshotSelectionFocus::Request(focus)),
-                target: None,
-                partition: None,
-            } => {
-                let observed = self.reader.capture_focused_memory(focus).await?;
-                (observed.capture, Some(observed.result))
-            }
-            _ => (self.reader.capture_memory().await?, None),
+            None => (self.reader.capture_memory().await?, None),
         };
-        let at = captured.context.at.clone();
-        let records = captured
-            .observations
-            .into_iter()
-            .map(|grant| {
-                Ok(TelemetryRecord::Operational(culprit_core::Observation::engine_sample(
-                    sources::CURRENT_REQUEST_MEMORY.name,
-                    grant.key()?,
-                    culprit_core::facts::MssqlFact::ExecutionGrant(Box::new(grant)).into(),
-                )))
-            })
-            .collect::<Result<Vec<_>>>()?;
-        let snapshot = StateSnapshotDescription {
-            dataset: SnapshotDataset::Mssql(MssqlDataset::CurrentRequestMemory),
-            observed_from: focused.as_ref().map_or_else(|| at.clone(), |result| result.observed_from.clone()),
-            observed_until: at,
-            records: records.len() as u32,
-            sources: vec![StateSourceCoverage::observed(
-                sources::CURRENT_REQUEST_MEMORY.name.into(),
-                records.len() as u32,
-                captured.complete_scope,
-            )],
-        };
-        let description = CollectionDescription {
-            partition: if matches!(request.selection, CollectionSelection::SourceRead { .. }) {
-                SourcePartition::Target
-            } else {
-                captured.owner.source_partition()?
-            },
+        let observed_from =
+            if participants.is_some() { captured.owner.activity.at.clone() } else { captured.context.at.clone() };
+        let context = NativeReadContext {
             target: captured.owner.activity.database.clone().into(),
-            source: sources::CURRENT_REQUEST_MEMORY.name.into(),
-            continuity: SourceContinuity::Unverified,
-            observation: match (&request.selection, focused) {
-                (CollectionSelection::SourceRead { focus, .. }, Some(_)) => {
-                    let execution = Box::new(NativeReadContext {
-                        target: captured.owner.activity.database.clone().into(),
-                        partition: captured.owner.source_partition()?,
-                        database_writable: captured.owner.activity.writable,
-                        observed_from: snapshot.observed_from.clone(),
-                        observed_until: snapshot.observed_until.clone(),
-                    });
-                    SourceObservation::source_read(snapshot, focus.question, focus.key()?, execution)
-                }
-                (_, Some(result)) => SourceObservation::focused_request_memory(snapshot, Box::new(result)),
-                (_, None) => SourceObservation::plain_snapshot(snapshot),
-            },
+            partition: captured.owner.source_partition()?,
+            database_writable: captured.owner.activity.writable,
+            observed_from,
+            observed_until: captured.context.at,
         };
-        self.context = Some(captured.owner);
-        Ok(culprit_core::read_adapter::FrozenObservation { description, records })
+        if self.lookup.as_ref().is_some_and(|lookup| lookup.execution.is_some()) {
+            self.output_context = Some(context.clone());
+        }
+        self.owner = Some(captured.owner);
+        Ok(GrantRead { context, complete_scope: captured.complete_scope, participants, grants: captured.observations })
     }
-    async fn verify(&mut self, source: &CollectionDescription) -> Result<bool> {
-        match self.reader.verify_memory_context(self.context.as_ref().ok_or_else(crate::read::invalid_data)?).await {
-            Ok(current) => match &source.observation {
-                SourceObservation::Snapshot {
-                    snapshot,
-                    header: Some(SnapshotCaptureHeader::SourceRead(header)),
-                    ..
-                } => Ok(SourceReadExecutionScope::from_context(
-                    SourceReadQuestion::Mssql(MssqlQuestion::OutputGrantRetention),
-                    &header.execution,
-                )?
-                .matches_context(&current)
-                    && ObservationBounds::new(&snapshot.observed_until, &current.observed_until).is_some()),
-                _ => Ok(true),
+    async fn verify(&mut self) -> Result<bool> {
+        match self.reader.verify_memory_context(self.owner.as_ref().ok_or_else(invalid_data)?).await {
+            Ok(current) => match &self.output_context {
+                Some(original) => Ok(LocalResourceReadScope::from_context(original)?.matches_context(&current)
+                    && ObservationBounds::new(&original.observed_until, &current.observed_until).is_some()),
+                None => Ok(true),
             },
             Err(error) if CollectionStop::from_error(&error) == CollectionStop::SourceChanged => Ok(false),
             Err(error) => Err(error),
@@ -151,33 +91,30 @@ impl<R: NativeRead> culprit_core::read_adapter::ObservationReader for MemoryObse
     fn query_count(&self) -> u32 {
         self.reader.query_count()
     }
-    fn read_metrics(&self) -> Option<ReadWorkMetrics> {
-        self.reader.read_metrics()
+    fn read_metrics(&self) -> Option<SourceReadMetrics> {
+        self.reader.source_metrics()
     }
     async fn close(&mut self) -> SourceShutdown {
         self.reader.close().await
     }
 }
-#[async_trait::async_trait]
-impl<R: NativeRead> TelemetrySource for MemorySource<R> {
-    async fn describe(&mut self) -> Result<CollectionDescription> {
-        self.inner.describe().await
-    }
-    fn query_count(&self) -> u32 {
-        self.inner.query_count()
-    }
-    fn read_metrics(&self) -> Option<ReadWorkMetrics> {
-        self.inner.read_metrics()
-    }
-    async fn read_page(&mut self, stream: TelemetryStream, cursor: Option<&str>) -> Result<CollectionRead> {
-        self.inner.read_page(stream, cursor).await
-    }
-    async fn finish(&mut self) -> Result<SourceCompletion> {
-        self.inner.finish().await
-    }
-    async fn close(&mut self) -> SourceShutdown {
-        self.inner.close().await
-    }
+
+#[cfg(test)]
+use culprit_core::telemetry::*;
+#[cfg(test)]
+type MemorySource = culprit_core::read_adapter::FrozenSource<
+    culprit_core::read_adapter::BoundFrozenReader<GrantRead, SourceReadMetrics>,
+>;
+#[cfg(test)]
+fn from_reader<R: NativeRead + 'static>(
+    reader: ActivityReader<R>,
+    request: &CollectionRequest,
+) -> Result<MemorySource> {
+    let lookup = culprit_core::facts::mssql::grant_request(request)?;
+    let native = Box::new(GrantReader::new(reader, lookup));
+    culprit_core::facts::mssql::bind_grant_capture(native, request, |work| {
+        ReadWorkMetrics::from_mssql_session(work.client, work.session)
+    })
 }
 
 #[cfg(test)]

@@ -2969,14 +2969,29 @@ class SecretBoundaryTests(unittest.TestCase):
             self.verify()
 
     def test_postgres_jobs_reader_and_frozen_source_hold_the_resolved_session(self):
-        from boundary_secret_types import Type
+        from boundary_secret_types import Type, variable
         root = BOUNDARIES.ROOT
         holders = BOUNDARIES.verify_secret_holders(root, BOUNDARIES.RustSources(root, strict=True))
         session = Type((root / "crates/culprit-pgwire-host/src/lib.rs", "read", "ReadSession"))
-        reader = Type((root / "crates/engines/postgres/provider/src/lib.rs", "jobs", "Reader"), (session,))
-        frozen = Type((root / "crates/culprit-core/src/lib.rs", "read_adapter", "frozen", "FrozenSource"), (reader,))
+        reader = Type((root / "crates/engines/postgres/provider/src/lib.rs", "jobs", "JobReader"), (session,))
+        adapter = (root / "crates/culprit-core/src/lib.rs", "read_adapter", "frozen")
+        bound = Type((*adapter, "BoundFrozenReader"), (variable("F"), variable("W")))
         self.assertIn(reader, holders)
-        self.assertIn(frozen, holders)
+        self.assertIn(bound, holders)
+        self.assertIn(Type((*adapter, "FrozenSource"), (bound,)), holders)
+
+    def test_erased_native_capture_handles_reject_formatting(self):
+        self.wire.write_text("")
+        read = self.root / "crates/culprit-read"
+        (read / "src").mkdir(parents=True)
+        (read / "Cargo.toml").write_text('[package]\nname="culprit-read"\nversion="0.1.0"\n')
+        source = read / "src/lib.rs"
+        interfaces = "pub trait NativeFrozenCapture {} pub trait NativePagedCapture {}"
+        for interface in ("NativeFrozenCapture", "NativePagedCapture"):
+            with self.subTest(interface=interface):
+                source.write_text(f"{interfaces} struct Session(Box<dyn {interface}>); impl std::fmt::Debug for Session {{}}")
+                with self.assertRaisesRegex(RuntimeError, r"secret holder Session implements Debug"):
+                    self.verify()
 
     def test_native_example_connection_input_requires_protection(self):
         self.wire.write_text("")
@@ -4037,6 +4052,39 @@ class SemanticBoundaryTests(unittest.TestCase):
                         BOUNDARIES.verify_dataset_owners(root)
             write("crates/engines/mysql/provider/src/lib.rs", reader + "\n" + reads)
             BOUNDARIES.verify_dataset_owners(root)
+
+    def test_installed_route_follows_only_the_imported_reader_and_its_driver(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            def write(relative, text):
+                path = root / relative
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(text)
+            registry = "crates/culprit-workspace/src/registry"
+            write(registry + ".rs", "postgres::recipes::declarations()")
+            write(registry + "/postgres.rs", "mod telemetry; impl Adapter { fn source() { recipes::open(driver, request) } }")
+            write(registry + "/postgres/recipes.rs",
+                  "use super::telemetry::{progress as bound}; "
+                  "Registration { route: Route::Progress } Registration { route: Route::Work } "
+                  "Self::Progress => TelemetryCollection::Snapshot(SnapshotDataset::MaintenanceProgress), "
+                  "Self::Work => { TelemetryCollection::Snapshot(SnapshotDataset::CurrentRequestWork) }, "
+                  "Self::Progress | Self::Work => bound::source(driver, request),")
+            write(registry + "/postgres/telemetry.rs", "mod progress;")
+            module = registry + "/postgres/telemetry/progress.rs"
+            delegated = ("fn source(driver: &Driver) { open(driver, request) } "
+                         "fn open(driver: &Driver) { driver.read_focused(selection) }")
+            native = "pub fn read_focused<Q>(&self, question: Q) {}"
+            def acquired():
+                return BOUNDARIES.installed_dataset_routes(root, "postgres", native, BOUNDARIES.RustSources(root))[1]
+            for body in (delegated.replace("open(driver, request)", "unused(driver, request)"),
+                         delegated.replace("driver.read_focused", "driver.read_other"),
+                         delegated.replace("fn open", "#[cfg(test)] fn open")):
+                write(module, body)
+                self.assertFalse(acquired())
+            write(module, delegated)
+            self.assertEqual(acquired(), {"MaintenanceProgress", "CurrentRequestWork"})
+            write(registry + "/postgres/telemetry.rs", "#[cfg(test)] mod progress;")
+            self.assertFalse(acquired())
 
     def test_direct_capture_route_requires_both_registration_and_native_dispatch(self):
         describe = "Self::Progress => TelemetryCollection::Snapshot(SnapshotDataset::MaintenanceProgress)"
