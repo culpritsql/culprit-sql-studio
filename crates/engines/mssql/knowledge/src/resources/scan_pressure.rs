@@ -7,6 +7,7 @@ use culprit_protocol::ObservationReadContext;
 #[derive(Default)]
 pub struct PressureReadings {
     pub base: Pressure,
+    pub grants: Vec<crate::plan_cache::grants::StatementGrantRead>,
     pub request_memory: Option<crate::request_work::memory::NativeRequestMemory>,
     pub instance_resources: Option<Box<InstanceResourceRead>>,
     pub configured_log_rates: Option<Box<ConfiguredLogRateRead>>,

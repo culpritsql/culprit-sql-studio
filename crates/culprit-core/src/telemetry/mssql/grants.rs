@@ -4,7 +4,7 @@ use crate::telemetry::MssqlDataset;
 use crate::telemetry::valid_key;
 use crate::telemetry::{SourceObservation, StateSnapshotDescription, digest};
 use culprit_model::CaptureIdentity;
-use culprit_protocol::{CollectionBudget, CollectionStop, SourcePartition, canonical_time};
+use culprit_protocol::{CollectionStop, SourcePartition, canonical_time};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -35,15 +35,8 @@ impl StatementGrantSnapshot {
     /// supplied independently; a complete read still requires exact membership counts.
     pub fn is_valid_read(&self, read_complete: bool) -> bool {
         let Some(snapshot) = self.snapshot() else { return false };
-        let mut identities = std::collections::BTreeSet::new();
         self.valid_description()
-            && self.observations.len() <= CollectionBudget::upper_limits().max_snapshot_rows as usize
-            && self.observations.len() <= snapshot.records as usize
-            && (!read_complete || snapshot.records as usize == self.observations.len())
-            && self
-                .observations
-                .iter()
-                .all(|row| row.is_valid() && row.context.identity.key().is_ok_and(|key| identities.insert(key)))
+            && culprit_mssql::plan_cache::grants::valid_entries(&self.observations, snapshot.records, read_complete)
     }
 
     /// Exact read reference. Display language and changing metric values do not determine this key.

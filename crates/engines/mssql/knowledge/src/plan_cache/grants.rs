@@ -9,6 +9,51 @@ use culprit_model::{
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+/// A hash-selected statement-cache read retains its own capture identity, original authority and coverage.
+#[derive(Debug)]
+pub struct StatementGrantRead {
+    pub capture: culprit_model::CaptureIdentity,
+    pub context: culprit_protocol::NativeReadContext,
+    pub coverage: culprit_model::StateSourceCoverage,
+    pub observations: Vec<StatementGrantStatistics>,
+}
+impl StatementGrantRead {
+    pub fn from_selected(
+        capture: culprit_model::CaptureIdentity,
+        context: culprit_protocol::NativeReadContext,
+        rows: Option<Vec<StatementGrantStatistics>>,
+    ) -> culprit_model::Result<Self> {
+        let source = crate::read_sources::activity::STATEMENT_GRANTS.id.to_owned();
+        let coverage = match &rows {
+            // Hash-selected entries can never exhaust the entire plan cache.
+            Some(rows) => culprit_model::StateSourceCoverage::observed(
+                source,
+                u32::try_from(rows.len()).map_err(|_| crate::row::invalid_data())?,
+                false,
+            ),
+            None => culprit_model::StateSourceCoverage::not_applicable(source),
+        };
+        let observations = rows.unwrap_or_default();
+        if !valid_key(&capture.observation_id)
+            || !context.is_valid()
+            || !matches!(context.partition, culprit_protocol::SourcePartition::InstanceLocal { .. })
+            || !coverage.is_valid()
+            || !valid_entries(&observations, coverage.records, true)
+        {
+            return Err(crate::row::invalid_data());
+        }
+        Ok(Self { capture, context, coverage, observations })
+    }
+}
+/// A partial archive may have fewer decoded entries than the immutable capture descriptor.
+pub fn valid_entries(rows: &[StatementGrantStatistics], records: u32, read_complete: bool) -> bool {
+    let mut identities = std::collections::BTreeSet::new();
+    rows.len() <= culprit_protocol::CollectionBudget::upper_limits().max_snapshot_rows as usize
+        && rows.len() <= records as usize
+        && (!read_complete || records as usize == rows.len())
+        && rows.iter().all(|row| row.is_valid() && row.context.identity.key().is_ok_and(|key| identities.insert(key)))
+}
+
 fn valid_counter(value: &str) -> bool {
     Counter::from_native_decimal(value).is_some()
 }
