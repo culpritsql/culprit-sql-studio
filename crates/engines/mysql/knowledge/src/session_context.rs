@@ -12,7 +12,7 @@ const MAX_NATIVE_DATABASE_NAME_BYTES: usize = 512;
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[derive(culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = crate::ID)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId, validate = Self::validate_admission_context)]
 pub struct MysqlSessionContext {
     #[serde(deserialize_with = "Option::deserialize")]
     pub default_database: Option<String>,
@@ -27,6 +27,13 @@ pub struct MysqlSessionContext {
     pub thread_name: Option<String>,
 }
 impl MysqlSessionContext {
+    fn validate_admission_context(
+        &self,
+        visitor: &mut culprit_model::engine_owners::OwnerVisitor<'_, culprit_model::EngineId>,
+    ) -> culprit_model::engine_owners::OwnerWalkResult {
+        visitor.check_or_claim_owner(&crate::ID)
+    }
+
     pub fn from_native(row: &impl NativeEvidenceRow, current_request: bool) -> Result<Self> {
         let request_schema = row.native_text("request_db")?;
         Ok(Self {
