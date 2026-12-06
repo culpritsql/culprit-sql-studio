@@ -9,6 +9,7 @@ pub type MssqlActivityPoint = culprit_protocol::activity::ActivityPoint<
 pub mod blocking;
 pub mod live;
 pub mod locks;
+pub mod profile;
 pub mod session_context;
 pub mod waits;
 

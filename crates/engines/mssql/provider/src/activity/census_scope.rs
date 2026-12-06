@@ -10,6 +10,7 @@ pub(crate) enum CensusScope {
 }
 impl CensusScope {
     pub(crate) fn from_subject(subject: &CollectionSubject) -> Result<Self> {
+        subject.validate()?;
         match subject {
             CollectionSubject::Database => Ok(Self::Database),
             CollectionSubject::Shared { resource }

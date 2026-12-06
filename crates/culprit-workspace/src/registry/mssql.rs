@@ -5,7 +5,10 @@ use culprit_core::{
     SessionActionTarget, SnapshotAcquisition, SnapshotOptions, TelemetryProvider, WaitSample,
     changes::{Period, PeriodData},
     facts::mssql::bind_plan,
-    telemetry::{RetainedActualPlan, RetainedActualPlanRequest},
+    telemetry::{
+        CollectionRequest, FocusedRecipeKind, RecipeSelector, RetainedActualPlan, RetainedActualPlanRequest,
+        SourceProfileAdmission, TelemetryCollection, TelemetrySource,
+    },
 };
 use culprit_core::{ProviderReadContext, ProviderReadGap, telemetry::ReadWorkMetrics};
 use culprit_model::{ComponentVersion, DatabaseIdentity, NativeIdentity};
@@ -35,6 +38,43 @@ impl MssqlBinding {
         context.complete_reader_coverage();
         Ok(Self(driver))
     }
+
+    fn census_source(
+        &self,
+        request: &CollectionRequest,
+        admission: Option<&SourceProfileAdmission>,
+    ) -> Result<Box<dyn TelemetrySource>> {
+        culprit_core::facts::mssql::require_census_selection(request)?;
+        let profile = activity_approval(request, admission)?;
+        let reader = self.0.open_activity_census(&request.subject, &request.budget, profile)?;
+        Ok(Box::new(culprit_core::facts::mssql::bind_census_capture(reader, request, bind_source_metrics)?))
+    }
+
+    fn blocking_source(
+        &self,
+        request: &CollectionRequest,
+        admission: Option<&SourceProfileAdmission>,
+    ) -> Result<Box<dyn TelemetrySource>> {
+        let lookup = culprit_core::facts::mssql::blocking_request(request)?;
+        let profile = activity_approval(request, admission)?;
+        let reader = self.0.open_blocking(lookup, &request.budget, profile)?;
+        Ok(Box::new(culprit_core::facts::mssql::bind_blocking_capture(reader, request, bind_source_metrics)?))
+    }
+}
+
+fn activity_approval(
+    request: &CollectionRequest,
+    admission: Option<&SourceProfileAdmission>,
+) -> Result<Option<culprit_mssql_provider::ActivityApproval>> {
+    admission
+        .map(|admission| {
+            culprit_core::facts::mssql::activity_read_approval(
+                request,
+                admission,
+                culprit_mssql_provider::verify_builtin_safety,
+            )
+        })
+        .transpose()
 }
 
 fn bind_source_metrics(work: culprit_mssql_provider::SourceReadMetrics) -> ReadWorkMetrics {
@@ -205,15 +245,8 @@ impl TelemetryProvider for MssqlBinding {
                     bind_source_metrics,
                 )?))
             }
-            MssqlCollectionPlan::Frozen(MssqlFrozenKind::Census, request) => {
-                let reader = self.0.open_activity_census(&request.subject, &request.budget)?;
-                Ok(Box::new(culprit_core::facts::mssql::bind_census_capture(reader, &request, bind_source_metrics)?))
-            }
-            MssqlCollectionPlan::Frozen(MssqlFrozenKind::Blocking, request) => {
-                let lookup = culprit_core::facts::mssql::blocking_request(&request)?;
-                let reader = self.0.open_blocking(lookup, &request.budget)?;
-                Ok(Box::new(culprit_core::facts::mssql::bind_blocking_capture(reader, &request, bind_source_metrics)?))
-            }
+            MssqlCollectionPlan::Frozen(MssqlFrozenKind::Census, request) => self.census_source(&request, None),
+            MssqlCollectionPlan::Frozen(MssqlFrozenKind::Blocking, request) => self.blocking_source(&request, None),
             MssqlCollectionPlan::Registered(read) => self.0.open_registered_collection(read),
         }
     }
@@ -222,14 +255,22 @@ impl TelemetryProvider for MssqlBinding {
         request: &culprit_core::telemetry::CollectionRequest,
         profile: &culprit_core::telemetry::SourceProfileAdmission,
     ) -> Result<Box<dyn culprit_core::telemetry::TelemetrySource>> {
-        self.0.telemetry_source_for_safety(request, profile)
+        profile.builtin_policy().ok_or_else(|| culprit_protocol::CollectionStop::SourceChanged.error())?;
+        match profile.selector() {
+            RecipeSelector::Collection(TelemetryCollection::Activity) => self.census_source(request, Some(profile)),
+            RecipeSelector::Focused(FocusedRecipeKind::Blocking) => self.blocking_source(request, Some(profile)),
+            _ => self.0.telemetry_source_for_safety(request, profile),
+        }
     }
     fn telemetry_source_for_profile(
         &self,
         request: &culprit_core::telemetry::CollectionRequest,
         profile: &culprit_core::telemetry::SourceProfileAdmission,
     ) -> Result<Box<dyn culprit_core::telemetry::TelemetrySource>> {
-        self.0.telemetry_source_for_profile(request, profile)
+        match profile.selector() {
+            RecipeSelector::Collection(TelemetryCollection::Activity) => self.census_source(request, Some(profile)),
+            _ => self.0.telemetry_source_for_profile(request, profile),
+        }
     }
     async fn telemetry_intervals(
         &self,

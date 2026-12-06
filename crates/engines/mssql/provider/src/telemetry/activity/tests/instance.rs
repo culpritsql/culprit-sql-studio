@@ -279,7 +279,7 @@ async fn constructor_refuses_foreign_engine_node_or_pool_before_any_native_sourc
             _ => unreachable!(),
         }
         let pool = std::sync::Arc::new(crate::conn::Pool::new(tiberius::Config::new(), None));
-        assert!(open(pool, &request.subject, &request.budget, "fixture.invalid".into(), 9).is_err(), "{case}");
+        assert!(open(pool, &request.subject, &request.budget, "fixture.invalid".into(), 9, None).is_err(), "{case}");
     }
 }
 
