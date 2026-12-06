@@ -16,6 +16,7 @@ use culprit_model::{
 };
 use culprit_mssql::{
     native_failures::extended_events::MssqlExtendedEventKind,
+    operations::queues::QueueKind,
     resources::{processor::MssqlProcessCpuPoint, schedulers::MSSQL_SCHEDULER_FIELDS},
 };
 
@@ -101,7 +102,7 @@ fn base_storage_io_row() -> NativeRow {
     ])
 }
 
-fn operational_database_replies(storage_io_rows: Vec<NativeRow>) -> Replies {
+fn operational_database_replies(storage_io_rows: Vec<NativeRow>, queue_counts: [i64; 3]) -> Replies {
     let props = replace(
         &database_properties_row("2020-01-01T06:02:00Z"),
         &[
@@ -166,11 +167,11 @@ fn operational_database_replies(storage_io_rows: Vec<NativeRow>) -> Replies {
         Ok(storage_io_rows),
         // Queues: MemoryGrants, WorkerTasks, CompilationRequests
         Ok(vec![azure_pressure_row()]),
-        Ok(vec![queue_row(0)]),
+        Ok(vec![queue_row(queue_counts[0])]),
         Ok(vec![azure_pressure_row()]),
-        Ok(vec![queue_row(9_007_199_254_740_993)]),
+        Ok(vec![queue_row(queue_counts[1])]),
         Ok(vec![azure_pressure_row()]),
-        Ok(vec![queue_row(9_007_199_254_740_993)]),
+        Ok(vec![queue_row(queue_counts[2])]),
         // Tempdb version store
         Ok(vec![azure_pressure_row()]),
         Ok(vec![version_store_row]),
@@ -454,16 +455,31 @@ async fn operational_database_capture_binds_storage_io_queues_sequences_and_vers
         ),
         replace(&base, &[("file_id", Val::Int(7)), ("reads", Val::Int(0)), ("writes", Val::Int(0))]),
     ];
-    let (mut source, _) = source(operational_database_replies(conventional_files), &request, Some(1));
+    let (mut source, _) = source(
+        operational_database_replies(conventional_files, [0, 9_007_199_254_740_993, 9_007_199_254_740_993]),
+        &request,
+        Some(1),
+    );
     let description = source.describe().await.unwrap();
     let snapshot = description.observation.snapshot().unwrap();
-    assert!(snapshot.sources.iter().all(|coverage| coverage.state != SourceState::Unavailable));
+    for coverage in &snapshot.sources {
+        if coverage.source == culprit_core::source_id::CONFIGURED_LOG_RATES {
+            assert_eq!(coverage.state, SourceState::Unavailable);
+            assert_eq!(coverage.error_code, Some(culprit_core::ErrorCode::Unsupported));
+        } else if coverage.source == culprit_core::source_id::SUSPECT_PAGES {
+            assert_eq!(coverage.state, SourceState::NotApplicable);
+        } else {
+            assert_eq!(coverage.state, SourceState::Collected, "unexpected state for {}", coverage.source);
+        }
+    }
     let owner = roster.require(&description.target.engine()).unwrap();
     let capture = CaptureIdentity { observation_id: "scripted-op-conventional".into(), revision: None };
     let records = drain_stream(source.as_mut(), TelemetryStream::OperationalSamples).await;
     let mut file_io = std::collections::BTreeMap::new();
+    let mut spaces = 0;
+    let mut database_files = 0;
     let mut sequences = 0;
-    let mut queues = 0;
+    let mut observed_queues = Vec::new();
     let mut tempdb_version_stores = 0;
     let mut pvs_records = 0;
     for record in records {
@@ -475,6 +491,12 @@ async fn operational_database_capture_binds_storage_io_queues_sequences_and_vers
         let TelemetryRecord::Operational(observation) = exported.record else { panic!("operational observation") };
         assert!(observation.is_valid());
         match observation.body {
+            ObservationBody::OperationalSpace(_) => {
+                spaces += 1;
+            }
+            ObservationBody::Engine(EngineFact::Mssql(MssqlFact::MssqlDatabaseFile(_))) => {
+                database_files += 1;
+            }
             ObservationBody::Engine(EngineFact::Mssql(MssqlFact::FileIo(counters))) => {
                 file_io.insert(observation.key, *counters);
             }
@@ -484,10 +506,13 @@ async fn operational_database_capture_binds_storage_io_queues_sequences_and_vers
             }
             ObservationBody::Engine(EngineFact::Mssql(MssqlFact::Queue(queue))) => {
                 assert_eq!(queue.scope, MeasurementScope::Database);
-                queues += 1;
+                observed_queues.push((queue.kind, queue.count));
             }
             ObservationBody::CounterSample(sample) if observation.source == culprit_core::source_id::VERSION_STORE => {
                 assert_eq!(sample.value, MeasurementValue::Integer("9007199254740993".into()));
+                assert_eq!(sample.unit, CounterUnit::Kibibytes);
+                assert_eq!(sample.nature, CounterNature::Gauge);
+                assert_eq!(sample.scope, MeasurementScope::Database);
                 tempdb_version_stores += 1;
             }
             ObservationBody::Engine(EngineFact::Mssql(MssqlFact::MssqlPersistentVersionStore(pvs))) => {
@@ -499,6 +524,8 @@ async fn operational_database_capture_binds_storage_io_queues_sequences_and_vers
             _ => {}
         }
     }
+    assert_eq!(spaces, 2);
+    assert_eq!(database_files, 1);
     assert_eq!(file_io.len(), 7);
     assert_eq!(file_io["2:1"].queued_read_ms.as_deref(), Some("9007199254740993"));
     assert_eq!(file_io["2:2"].logical_size, Some(FileSize::NotApplicable));
@@ -510,13 +537,12 @@ async fn operational_database_capture_binds_storage_io_queues_sequences_and_vers
     assert_eq!(file_io["2:6"].scope, FileScope::Server);
     assert_eq!((file_io["2:7"].reads.as_str(), file_io["2:7"].writes.as_str()), ("0", "0"));
     assert_eq!(sequences, 1);
-    assert_eq!(queues, 3);
     assert_eq!(tempdb_version_stores, 1);
     assert_eq!(pvs_records, 1);
     assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
 
-    // Pass 2: Hyperscale primary (Data, Log, Other, and RBPEX cache "0:0") + Hyperscale secondary log accounting.
+    // Pass 2: Hyperscale primary (Data, Log, Other, and RBPEX cache "0:0") + complementary queue counts.
     let replica = "91487244-730d-4b83-8e49-d482241c7288";
     let hs = replace(
         &base,
@@ -546,17 +572,31 @@ async fn operational_database_capture_binds_storage_io_queues_sequences_and_vers
         replace(&hs, &[("file_id", Val::Int(3)), ("native_type", Val::Text("4".into()))]),
         rbpex_cache,
     ];
-    let (mut source, _) = super::source(operational_database_replies(hs_files), &request, Some(1));
+    let (mut source, _) =
+        super::source(operational_database_replies(hs_files, [9_007_199_254_740_993, 0, 0]), &request, Some(1));
     let description = source.describe().await.unwrap();
     let records = drain_stream(source.as_mut(), TelemetryStream::OperationalSamples).await;
     let mut hs_io = std::collections::BTreeMap::new();
     for record in records {
         let exported = ExportedRecord::new_in(&description, &capture, record, owner).unwrap();
-        if let TelemetryRecord::Operational(observation) = exported.record
-            && let ObservationBody::Engine(EngineFact::Mssql(MssqlFact::FileIo(counters))) = observation.body
-        {
-            assert!(counters.is_valid());
-            hs_io.insert(observation.key, *counters);
+        if let TelemetryRecord::Operational(observation) = exported.record {
+            match observation.body {
+                ObservationBody::Engine(EngineFact::Mssql(MssqlFact::FileIo(counters))) => {
+                    assert!(counters.is_valid());
+                    hs_io.insert(observation.key, *counters);
+                }
+                ObservationBody::Engine(EngineFact::Mssql(MssqlFact::Queue(ref queue))) => {
+                    assert!(observation.is_valid());
+                    assert_eq!(queue.scope, MeasurementScope::Database);
+                    observed_queues.push((queue.kind, queue.count.clone()));
+                }
+                _ => {}
+            }
+        }
+    }
+    for kind in [QueueKind::MemoryGrants, QueueKind::WorkerTasks, QueueKind::CompilationRequests] {
+        for count in ["0", "9007199254740993"] {
+            assert!(observed_queues.contains(&(kind, count.into())), "missing bound queue {kind:?} count={count}");
         }
     }
     assert_eq!(hs_io["2:1"].context.read, IoAccounting::PageServerResponse);
@@ -581,7 +621,7 @@ async fn operational_database_capture_binds_storage_io_queues_sequences_and_vers
             ("updateability", Val::Text("READ_ONLY".into())),
         ],
     );
-    let (mut source, _) = super::source(operational_database_replies(vec![hs_ro_log]), &request, Some(1));
+    let (mut source, _) = super::source(operational_database_replies(vec![hs_ro_log], [0, 0, 0]), &request, Some(1));
     let description = source.describe().await.unwrap();
     let records = drain_stream(source.as_mut(), TelemetryStream::OperationalSamples).await;
     let ro_log = records

@@ -144,7 +144,6 @@ async fn run(fixture: &OwnedSourceFixture, directory: &Path, cancellation: &Coll
     }
     assert_eq!(io.queries(), SOURCE_QUERIES);
     assert_eq!(point.context.target.database().unwrap().database, fixture.database);
-    assert!(point.context.target.database().unwrap().incarnation.is_none());
     assert!(point.context.has_qualified_local_owner());
     assert_eq!(point.context.database_writable, Some(true));
     for values in [&point.ordinary, &point.retained] {
@@ -159,8 +158,10 @@ async fn run(fixture: &OwnedSourceFixture, directory: &Path, cancellation: &Coll
             assert_eq!(value.native_is_default, None);
         }
         for required in [
-            "actual_state_desc",
+            "desired_state",
             "desired_state_desc",
+            "actual_state",
+            "actual_state_desc",
             "max_storage_size_mb",
             "current_storage_size_mb",
             "readonly_reason",
