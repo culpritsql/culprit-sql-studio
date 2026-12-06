@@ -36,7 +36,7 @@ impl Host {
                 name: "local-evidence".into(),
                 input: input.into(),
                 engine: Some(engine),
-                auth: Some(AuthKind::None),
+                auth: Some(AuthKind::NONE),
                 ..Default::default()
             })
             .unwrap();
@@ -297,7 +297,7 @@ async fn excluded_local_capture_routes_have_the_same_complete_reply_as_a_hidden_
                         name: ALIAS.into(),
                         input: "mssql://reader@replacement.example.test/orders".into(),
                         engine: Some(culprit_core::engine_ids::MSSQL),
-                        auth: Some(AuthKind::None),
+                        auth: Some(AuthKind::NONE),
                         ..Default::default()
                     })
                     .unwrap();
@@ -319,7 +319,7 @@ async fn excluded_local_capture_routes_have_the_same_complete_reply_as_a_hidden_
                     name: ALIAS.into(),
                     input: "mssql://reader@replacement.example.test/orders".into(),
                     engine: Some(culprit_core::engine_ids::MSSQL),
-                    auth: Some(AuthKind::None),
+                    auth: Some(AuthKind::NONE),
                     ..Default::default()
                 })
                 .unwrap();

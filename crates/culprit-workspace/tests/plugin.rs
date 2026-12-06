@@ -48,7 +48,7 @@ fn a_runtime_provider_lists_its_own_recipes_without_a_compiled_provider_or_facto
         .add_connection(NewConnection {
             name: "external".into(),
             input: "postgres://reader@unreachable.invalid/catalog".into(),
-            auth: Some(AuthKind::None),
+            auth: Some(AuthKind::NONE),
             ..Default::default()
         })
         .unwrap();
@@ -73,7 +73,7 @@ async fn retained_native_plans_open_offline_without_borrowing_current_catalog_or
     ws.add_connection(NewConnection {
         name: "native-cache".into(),
         input: "yugabyte://reader@unavailable.invalid:5433/demo".into(),
-        auth: Some(AuthKind::None),
+        auth: Some(AuthKind::NONE),
         ..Default::default()
     })
     .unwrap();
@@ -127,7 +127,7 @@ async fn completion_uses_the_registered_catalog_and_retains_columns_when_a_suppl
         .add_connection(NewConnection {
             name: "catalog".into(),
             input: "postgres://reader@replay.invalid:5432/demo".into(),
-            auth: Some(AuthKind::None),
+            auth: Some(AuthKind::NONE),
             ..Default::default()
         })
         .unwrap();
@@ -359,7 +359,7 @@ async fn a_plugin_hands_the_engines_plan_text_to_the_built_in_parser() {
     ws.add_connection(NewConnection {
         name: "wrapped".into(),
         input: "postgres://reader@replay.invalid:5432/demo".into(),
-        auth: Some(AuthKind::None),
+        auth: Some(AuthKind::NONE),
         ..Default::default()
     })
     .expect("save connection");
@@ -504,7 +504,7 @@ async fn scan_shared_resource_replay(engine: EngineId, evidence: SharedResourceE
         .add_connection(NewConnection {
             name: "shop".into(),
             input: format!("{}://reader@fixture.invalid/shop", culprit_core::wire_name(&engine)).into(),
-            auth: Some(AuthKind::None),
+            auth: Some(AuthKind::NONE),
             environment: Environment::Local,
             ..Default::default()
         })
@@ -586,7 +586,7 @@ async fn testing_an_unsaved_connection_uses_its_provider_without_persisting_it()
     let new = NewConnection {
         name: "unsaved".into(),
         input: "postgres://reader@replay.invalid:5432/demo".into(),
-        auth: Some(AuthKind::None),
+        auth: Some(AuthKind::NONE),
         ..Default::default()
     };
     assert_eq!(
@@ -629,7 +629,7 @@ async fn a_plugged_in_provider_serves_a_full_scan() {
     ws.add_connection(NewConnection {
         name: "replayed".into(),
         input: "postgres://reader@replay.invalid:5432/demo".into(),
-        auth: Some(AuthKind::None),
+        auth: Some(AuthKind::NONE),
         ..Default::default()
     })
     .expect("save connection");
@@ -673,7 +673,7 @@ async fn a_plan_opened_from_a_report_reads_with_the_reports_catalog() {
     ws.add_connection(NewConnection {
         name: "replayed".into(),
         input: "postgres://reader@replay.invalid:5432/demo".into(),
-        auth: Some(AuthKind::None),
+        auth: Some(AuthKind::NONE),
         ..Default::default()
     })
     .expect("save connection");
@@ -712,7 +712,7 @@ async fn advice_and_fetched_plans_follow_the_selected_report_not_the_latest_poin
     ws.add_connection(NewConnection {
         name: "replayed".into(),
         input: "postgres://reader@replay.invalid:5432/demo".into(),
-        auth: Some(AuthKind::None),
+        auth: Some(AuthKind::NONE),
         ..Default::default()
     })
     .unwrap();
@@ -770,7 +770,7 @@ async fn reads_run_freely_and_production_writes_need_confirmation() {
         ws.add_connection(NewConnection {
             name: name.into(),
             input: "postgres://reader@replay.invalid:5432/demo".into(),
-            auth: Some(AuthKind::None),
+            auth: Some(AuthKind::NONE),
             environment,
             ..Default::default()
         })
@@ -831,7 +831,7 @@ async fn verify_index_compares_baseline_and_hypothetical_plans_and_validates_ddl
     ws.add_connection(NewConnection {
         name: "replayed".into(),
         input: "postgres://reader@replay.invalid:5432/demo".into(),
-        auth: Some(AuthKind::None),
+        auth: Some(AuthKind::NONE),
         ..Default::default()
     })
     .unwrap();
@@ -937,7 +937,7 @@ async fn recorded_request(query_log: bool) {
     ws.add_connection(NewConnection {
         name: "recorded".into(),
         input: "postgres://reader@replay.invalid:5432/demo".into(),
-        auth: Some(AuthKind::None),
+        auth: Some(AuthKind::NONE),
         ..Default::default()
     })
     .unwrap();
@@ -1043,7 +1043,7 @@ async fn plugged_in_posture_provider_merges_with_db_posture_and_never_fails_scan
     ws.add_connection(NewConnection {
         name: "cloud-prod".into(),
         input: "postgres://reader@orders.posture.invalid:5432/demo".into(),
-        auth: Some(AuthKind::None),
+        auth: Some(AuthKind::NONE),
         environment: Environment::Production,
         ..Default::default()
     })
@@ -1078,7 +1078,7 @@ async fn plugged_in_posture_provider_merges_with_db_posture_and_never_fails_scan
         .add_connection(NewConnection {
             name: "cloud-denied".into(),
             input: "postgres://reader@orders.posture.invalid:5432/demo".into(),
-            auth: Some(AuthKind::None),
+            auth: Some(AuthKind::NONE),
             environment: Environment::Production,
             ..Default::default()
         })

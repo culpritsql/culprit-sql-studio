@@ -208,7 +208,7 @@ async fn settled_production_write_does_not_deliver_or_rotate_a_lost_route_approv
                 ws.replace_connection_in(NewConnection {
                     name: "pilot".into(),
                     input: "postgres://reader@replacement.example.test/orders".into(),
-                    auth: Some(AuthKind::None),
+                    auth: Some(AuthKind::NONE),
                     ..Default::default()
                 })
                 .unwrap();
@@ -313,7 +313,7 @@ fn add_pilot(workspace: &Workspace) {
         .add_connection(NewConnection {
             name: "pilot".into(),
             input: "postgres://reader@fixture.invalid/demo".into(),
-            auth: Some(AuthKind::None),
+            auth: Some(AuthKind::NONE),
             ..Default::default()
         })
         .unwrap();
@@ -327,7 +327,7 @@ async fn historical_plan_keeps_catalog_marks_without_borrowing_workload_timing()
     ws.add_connection(NewConnection {
         name: "history".into(),
         input: "mssql://reader@fixture.invalid/orders".into(),
-        auth: Some(AuthKind::None),
+        auth: Some(AuthKind::NONE),
         ..Default::default()
     })
     .unwrap();
@@ -518,7 +518,7 @@ async fn replacing_a_development_alias_while_waiting_to_write_refuses_the_change
         .replace_connection(NewConnection {
             name: "pilot".into(),
             input: "postgres://reader@replacement.invalid/orders".into(),
-            auth: Some(AuthKind::None),
+            auth: Some(AuthKind::NONE),
             environment: culprit_core::Environment::Production,
             ..Default::default()
         })
@@ -555,7 +555,7 @@ async fn admitted_discovery_times_out_on_an_occupied_permit_without_authenticati
     #[async_trait]
     impl culprit_auth::DatabaseAuthentication for NoAuthentication {
         fn auth_kind(&self) -> AuthKind {
-            AuthKind::Entra
+            AuthKind::ENTRA
         }
         async fn credential(
             &self,
@@ -573,7 +573,7 @@ async fn admitted_discovery_times_out_on_an_occupied_permit_without_authenticati
     workspace
         .store
         .update("pilot", |stored| {
-            stored.auth = AuthKind::Entra;
+            stored.auth = AuthKind::ENTRA;
             stored.host = "fixture.postgres.database.azure.com".into();
         })
         .unwrap();
@@ -1078,7 +1078,7 @@ async fn scan_does_not_open_a_replacement_while_queued() {
         .replace_connection_in(NewConnection {
             name: "pilot".into(),
             input: "postgres://reader@replacement.example.test/demo".into(),
-            auth: Some(AuthKind::None),
+            auth: Some(AuthKind::NONE),
             ..Default::default()
         })
         .unwrap();
@@ -1343,7 +1343,7 @@ async fn stale_plan_grant_does_not_open_the_replacement_provider() {
     ws.replace_connection_in(NewConnection {
         name: "pilot".into(),
         input: "postgres://reader@replacement.example.test/demo".into(),
-        auth: Some(AuthKind::None),
+        auth: Some(AuthKind::NONE),
         ..Default::default()
     })
     .unwrap();
@@ -1371,7 +1371,7 @@ async fn linking_a_discovered_log_supplies_the_scan_successor_but_a_later_edit_r
             name: "orders".into(),
             input: file.to_string_lossy().into_owned().into(),
             engine: Some(engine_ids::SQLITE),
-            auth: Some(AuthKind::None),
+            auth: Some(AuthKind::NONE),
             ..Default::default()
         })
         .unwrap();
@@ -1493,7 +1493,7 @@ async fn captured_tool_reads_refuse_changed_and_reassigned_rows() {
             ws.replace_connection_in(NewConnection {
                 name: "pilot".into(),
                 input: "postgres://reader@replacement.example.test/demo".into(),
-                auth: Some(AuthKind::None),
+                auth: Some(AuthKind::NONE),
                 ..Default::default()
             })
             .unwrap();
@@ -1539,7 +1539,7 @@ async fn scan_and_verify_return_a_grant_for_the_exact_query_log_successor() {
             name: "orders".into(),
             input: path.to_string_lossy().into_owned().into(),
             engine: Some(engine_ids::SQLITE),
-            auth: Some(AuthKind::None),
+            auth: Some(AuthKind::NONE),
             ..Default::default()
         })
         .unwrap();
@@ -1829,7 +1829,7 @@ async fn saved_route_debt_survives_rename_and_reopen_without_fencing_another_rou
     ws.add_connection(NewConnection {
         name: "other".into(),
         input: "postgres://reader@other.example.test/shop".into(),
-        auth: Some(AuthKind::None),
+        auth: Some(AuthKind::NONE),
         ..Default::default()
     })
     .unwrap();
@@ -1898,7 +1898,7 @@ async fn scan_recovery_selects_its_own_debt_and_refuses_retry_after_alias_reuse(
     ws.add_connection(NewConnection {
         name: "orders".into(),
         input: "postgres://reader@fixture.invalid/orders".into(),
-        auth: Some(AuthKind::None),
+        auth: Some(AuthKind::NONE),
         ..Default::default()
     })
     .unwrap();
@@ -1941,7 +1941,7 @@ async fn scan_recovery_selects_its_own_debt_and_refuses_retry_after_alias_reuse(
     ws.add_connection(NewConnection {
         name: "orders".into(),
         input: "postgres://reader@fixture.invalid/other".into(),
-        auth: Some(AuthKind::None),
+        auth: Some(AuthKind::NONE),
         ..Default::default()
     })
     .unwrap();
@@ -2069,7 +2069,7 @@ async fn file_route_recovery_records_the_database_without_inventing_a_host() {
     ws.add_connection(NewConnection {
         name: "local".into(),
         input: "sqlite:orders.db".into(),
-        auth: Some(AuthKind::None),
+        auth: Some(AuthKind::NONE),
         ..Default::default()
     })
     .unwrap();
@@ -2109,7 +2109,7 @@ async fn opaque_database_names_reach_the_provider_and_stay_masked_on_reopen() {
             name: name.into(),
             input: "postgres://reader@fixture.invalid:5432".into(),
             database: Some(database.into()),
-            auth: Some(AuthKind::None),
+            auth: Some(AuthKind::NONE),
             ..Default::default()
         })
         .unwrap();
@@ -2207,7 +2207,7 @@ async fn a_fenced_saved_route_cannot_run_scheduled_discovery_but_another_route_c
     ws.add_connection(NewConnection {
         name: "other".into(),
         input: "postgres://reader@other.example.test/shop".into(),
-        auth: Some(AuthKind::None),
+        auth: Some(AuthKind::NONE),
         ..Default::default()
     })
     .unwrap();
@@ -2253,7 +2253,7 @@ async fn draft_probes_share_a_fence_without_blocking_a_saved_read() {
     let draft = NewConnection {
         name: "draft".into(),
         input: "postgres://reader@draft.example.test/shop".into(),
-        auth: Some(AuthKind::None),
+        auth: Some(AuthKind::NONE),
         ..Default::default()
     };
     let error = ws.test_connection_in(&draft, next.operation().unwrap()).await.err().unwrap();

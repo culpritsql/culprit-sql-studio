@@ -194,7 +194,7 @@ fn password_env_name(connection_name: &str) -> String {
 }
 
 fn stored_connection_from_onboarded(conn: &OnboardedConnection) -> StoredConnection {
-    let password_env = (conn.auth == AuthKind::Password).then(|| password_env_name(&conn.name));
+    let password_env = (conn.auth == AuthKind::PASSWORD).then(|| password_env_name(&conn.name));
     StoredConnection {
         id: String::new(),
         generation: String::new(),
@@ -204,7 +204,7 @@ fn stored_connection_from_onboarded(conn: &OnboardedConnection) -> StoredConnect
         port: conn.port,
         database: conn.database.clone(),
         user: conn.user.clone(),
-        auth: conn.auth,
+        auth: conn.auth.clone(),
         password_env,
         password_account: None,
         options: conn.options.clone(),
@@ -222,8 +222,8 @@ fn build_credentials_and_bindings(
 ) -> (Map<String, Value>, BTreeMap<String, String>) {
     let mut credentials = Map::new();
     let mut source_credentials = BTreeMap::new();
-    let needs_entra = shard.connections.values().any(|c| c.auth == AuthKind::Entra);
-    let needs_aws_iam = shard.connections.values().any(|c| c.auth == AuthKind::AwsIam);
+    let needs_entra = shard.connections.values().any(|c| c.auth == AuthKind::ENTRA);
+    let needs_aws_iam = shard.connections.values().any(|c| c.auth == AuthKind::AWS_IAM);
 
     let azure_profile = match target {
         OnboardingTargetSpec::AzureAdx { tenant_id: Some(tid), client_id: Some(cid), .. } => json!({
@@ -264,14 +264,14 @@ fn build_credentials_and_bindings(
                 credentials.insert("aws-source".into(), aws_profile_val);
             }
             for conn in shard.connections.values() {
-                match conn.auth {
-                    AuthKind::Entra => {
+                match conn.auth.as_str() {
+                    "entra" => {
                         source_credentials.insert(conn.name.clone(), "source".into());
                     }
-                    AuthKind::AwsIam => {
+                    "aws-iam" => {
                         source_credentials.insert(conn.name.clone(), "aws-source".into());
                     }
-                    AuthKind::Password | AuthKind::None => {}
+                    _ => {}
                 }
             }
         }
@@ -290,14 +290,14 @@ fn build_credentials_and_bindings(
                 credentials.insert("azure-source".into(), azure_profile);
             }
             for conn in shard.connections.values() {
-                match conn.auth {
-                    AuthKind::AwsIam => {
+                match conn.auth.as_str() {
+                    "aws-iam" => {
                         source_credentials.insert(conn.name.clone(), "source".into());
                     }
-                    AuthKind::Entra => {
+                    "entra" => {
                         source_credentials.insert(conn.name.clone(), "azure-source".into());
                     }
-                    AuthKind::Password | AuthKind::None => {}
+                    _ => {}
                 }
             }
         }
@@ -642,7 +642,7 @@ mod tests {
                     port: Some(1433),
                     user: None,
                     region: None,
-                    auth: AuthKind::Entra,
+                    auth: AuthKind::ENTRA,
                     saved_as: None,
                     review: None,
                     candidate_id: None,
@@ -661,7 +661,7 @@ mod tests {
                     port: Some(1433),
                     user: None,
                     region: None,
-                    auth: AuthKind::Entra,
+                    auth: AuthKind::ENTRA,
                     saved_as: None,
                     review: None,
                     candidate_id: None,
@@ -680,7 +680,7 @@ mod tests {
                     port: Some(5432),
                     user: Some("pgadmin".into()),
                     region: None,
-                    auth: AuthKind::Password,
+                    auth: AuthKind::PASSWORD,
                     saved_as: None,
                     review: None,
                     candidate_id: None,
@@ -1046,7 +1046,7 @@ mod tests {
                 port: Some(5432),
                 user: Some("culprit_reader".into()),
                 region: Some("us-east-1".into()),
-                auth: AuthKind::AwsIam,
+                auth: AuthKind::AWS_IAM,
                 saved_as: None,
                 review: None,
                 candidate_id: None,
@@ -1136,21 +1136,21 @@ mod tests {
             port: None,
             user: Some("reader".into()),
             region: Some("us-east-1".into()),
-            auth: AuthKind::AwsIam,
+            auth: AuthKind::AWS_IAM,
             saved_as: None,
             review: None,
             candidate_id: None,
         };
         let pg = candidate_from_discovered(&base).unwrap();
-        assert_eq!((pg.port, pg.auth), (Some(5432), AuthKind::AwsIam));
+        assert_eq!((pg.port, pg.auth), (Some(5432), AuthKind::AWS_IAM));
         assert_eq!(pg.options.get("sslrootcert").map(String::as_str), Some(aws::RDS_CA));
 
         let my = candidate_from_discovered(&DiscoveredDatabase { engine: engine_ids::MYSQL, ..base.clone() }).unwrap();
-        assert_eq!((my.port, my.auth), (Some(3306), AuthKind::AwsIam));
+        assert_eq!((my.port, my.auth), (Some(3306), AuthKind::AWS_IAM));
         assert_eq!(my.options.get("ssl-ca").map(String::as_str), Some(aws::RDS_CA));
 
         let ms = candidate_from_discovered(&DiscoveredDatabase { engine: engine_ids::MSSQL, ..base.clone() }).unwrap();
-        assert_eq!((ms.port, ms.auth), (Some(1433), AuthKind::Password));
+        assert_eq!((ms.port, ms.auth), (Some(1433), AuthKind::PASSWORD));
         assert_eq!(ms.options.get("trustServerCertificateCA").map(String::as_str), Some(aws::RDS_CA));
 
         for cloud in [Cloud::Aws, Cloud::Azure] {

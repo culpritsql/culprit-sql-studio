@@ -52,7 +52,7 @@ fn connection(name: &str, input: &str, environment: Environment) -> NewConnectio
         name: name.into(),
         input: input.into(),
         environment,
-        auth: Some(AuthKind::None),
+        auth: Some(AuthKind::NONE),
         ..Default::default()
     }
 }
@@ -228,7 +228,7 @@ fn files_that_dont_read_say_what_they_said() {
     let mut hostless = found[0].clone();
     hostless.host = " ".into();
     let mut entra = found[1].clone();
-    entra.auth = AuthKind::Entra;
+    entra.auth = AuthKind::ENTRA;
     out.push(said(dir, "import without a host", ws.import_connections(&[hostless])));
     out.push(said(dir, "import entra elsewhere", ws.import_connections(&[entra])));
     pin("errors-files", &out.join("\n"));

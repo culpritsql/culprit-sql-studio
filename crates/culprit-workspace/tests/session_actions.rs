@@ -136,7 +136,7 @@ fn add(workspace: &Workspace, environment: Environment, auth: AuthKind) {
     workspace
         .add_connection(NewConnection {
             name: "pilot".into(),
-            input: if auth == AuthKind::Entra {
+            input: if auth == AuthKind::ENTRA {
                 "postgres://reader@fixture.postgres.database.azure.com:5432/shop"
             } else {
                 "postgres://reader@action.fixture.invalid:5432/shop"
@@ -170,7 +170,7 @@ struct Credentials {
 #[async_trait]
 impl culprit_auth::DatabaseAuthentication for Credentials {
     fn auth_kind(&self) -> AuthKind {
-        AuthKind::Entra
+        AuthKind::ENTRA
     }
     async fn credential(
         &self,
@@ -191,7 +191,7 @@ async fn a_frozen_live_target_reaches_one_provider_attempt_and_reports_only_sign
     let directory = tempfile::tempdir().unwrap();
     let state = Arc::new(State::default());
     let workspace = workspace(directory.path(), &state);
-    add(&workspace, Environment::Development, AuthKind::None);
+    add(&workspace, Environment::Development, AuthKind::NONE);
     let request = request(&workspace, SessionAction::Cancel).await;
     assert_eq!(workspace.interrupt_session(&request).await.unwrap(), SessionActionOutcome::SignalSent);
     assert_eq!(*state.received.lock().unwrap(), vec![(request.target, SessionAction::Cancel)]);
@@ -208,7 +208,7 @@ async fn invalid_or_unbound_requests_do_not_construct_a_provider_or_start_source
     let directory = tempfile::tempdir().unwrap();
     let state = Arc::new(State::default());
     let workspace = workspace(directory.path(), &state);
-    add(&workspace, Environment::Development, AuthKind::None);
+    add(&workspace, Environment::Development, AuthKind::NONE);
     let mut invalid = support::unbound_request("pilot", SessionAction::Cancel);
     invalid.target.activity.request = None;
     assert_eq!(workspace.interrupt_session(&invalid).await.unwrap_err().code, ErrorCode::Unsupported);
@@ -225,7 +225,7 @@ async fn production_refuses_before_target_validation_or_any_factory_work() {
     let directory = tempfile::tempdir().unwrap();
     let state = Arc::new(State::default());
     let workspace = workspace(directory.path(), &state);
-    add(&workspace, Environment::Production, AuthKind::None);
+    add(&workspace, Environment::Production, AuthKind::NONE);
     let mut request = support::unbound_request("pilot", SessionAction::Cancel);
     request.route.revision.clear();
     request.target.activity.session.generation.clear();
@@ -242,7 +242,7 @@ async fn a_saved_route_change_refuses_before_credentials_factory_or_new_admissio
     let state = Arc::new(State::default());
     let credentials = Arc::new(Credentials::default());
     let workspace = workspace(directory.path(), &state).with_authentication_provider(credentials.clone());
-    add(&workspace, Environment::Development, AuthKind::Entra);
+    add(&workspace, Environment::Development, AuthKind::ENTRA);
     let request = request(&workspace, SessionAction::Cancel).await;
     let factories = state.factories.load(Ordering::SeqCst);
     let authenticated = credentials.calls.load(Ordering::SeqCst);
@@ -262,7 +262,7 @@ async fn a_route_replaced_during_credential_acquisition_cannot_reach_a_provider_
     let state = Arc::new(State::default());
     let credentials = Arc::new(Credentials::default());
     let workspace = Arc::new(workspace(directory.path(), &state).with_authentication_provider(credentials.clone()));
-    add(&workspace, Environment::Development, AuthKind::Entra);
+    add(&workspace, Environment::Development, AuthKind::ENTRA);
     let request = request(&workspace, SessionAction::Cancel).await;
     let factories = state.factories.load(Ordering::SeqCst);
     credentials.hold.store(true, Ordering::Release);
@@ -285,7 +285,7 @@ async fn changed_native_source_session_request_or_statement_cannot_be_replaced_b
         let directory = tempfile::tempdir().unwrap();
         let state = Arc::new(State::default());
         let workspace = workspace(directory.path(), &state);
-        add(&workspace, Environment::Development, AuthKind::None);
+        add(&workspace, Environment::Development, AuthKind::NONE);
         let request = request(&workspace, SessionAction::Cancel).await;
         {
             let mut current = state.current.lock().unwrap();
@@ -323,7 +323,7 @@ async fn whole_session_termination_does_not_cancel_the_replacement_request_by_su
     let directory = tempfile::tempdir().unwrap();
     let state = Arc::new(State::default());
     let workspace = workspace(directory.path(), &state);
-    add(&workspace, Environment::Development, AuthKind::None);
+    add(&workspace, Environment::Development, AuthKind::NONE);
     let request = request(&workspace, SessionAction::Terminate).await;
     state.current.lock().unwrap().activity.request.as_mut().unwrap().generation = "next-native-request".into();
     assert_eq!(workspace.interrupt_session(&request).await.unwrap(), SessionActionOutcome::SignalSent);
@@ -337,7 +337,7 @@ async fn unsupported_and_self_targets_send_no_signal_and_settle_their_owned_sour
         let directory = tempfile::tempdir().unwrap();
         let state = Arc::new(State::default());
         let workspace = workspace(directory.path(), &state);
-        add(&workspace, Environment::Development, AuthKind::None);
+        add(&workspace, Environment::Development, AuthKind::NONE);
         let request = request(&workspace, SessionAction::Cancel).await;
         state.supported.store(own, Ordering::Release);
         state.own_actor.store(own, Ordering::Release);
@@ -354,7 +354,7 @@ async fn a_quiet_failed_attempt_can_be_followed_by_a_new_explicit_action_without
     let directory = tempfile::tempdir().unwrap();
     let state = Arc::new(State::default());
     let workspace = workspace(directory.path(), &state);
-    add(&workspace, Environment::Development, AuthKind::None);
+    add(&workspace, Environment::Development, AuthKind::NONE);
     let request = request(&workspace, SessionAction::Cancel).await;
     state.fail_before_signal.store(true, Ordering::Release);
     assert_eq!(workspace.interrupt_session(&request).await.unwrap_err().code, ErrorCode::QueryFailed);
@@ -372,7 +372,7 @@ async fn unconfirmed_shutdown_cannot_return_success_retry_or_release_native_debt
     let directory = tempfile::tempdir().unwrap();
     let state = Arc::new(State::default());
     let first = workspace(directory.path(), &state);
-    add(&first, Environment::Development, AuthKind::None);
+    add(&first, Environment::Development, AuthKind::NONE);
     let request = request(&first, SessionAction::Cancel).await;
     state.uncertain_after_signal.store(true, Ordering::Release);
     let error = first.interrupt_session(&request).await.unwrap_err();
@@ -394,7 +394,7 @@ async fn dropping_an_action_future_retains_ownership_and_cannot_start_a_replacem
     let directory = tempfile::tempdir().unwrap();
     let state = Arc::new(State::default());
     let workspace = Arc::new(workspace(directory.path(), &state));
-    add(&workspace, Environment::Development, AuthKind::None);
+    add(&workspace, Environment::Development, AuthKind::NONE);
     let request = request(&workspace, SessionAction::Cancel).await;
     state.hold_action.store(true, Ordering::Release);
     let active = workspace.clone();

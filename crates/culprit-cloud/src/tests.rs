@@ -120,7 +120,7 @@ async fn scoped_cloud_services_filter_extension_rows_before_returning_them() {
                         port: None,
                         user: None,
                         region: None,
-                        auth: culprit_core::AuthKind::Password,
+                        auth: culprit_core::AuthKind::PASSWORD,
                         saved_as: None,
                         review: None,
                         candidate_id: None,

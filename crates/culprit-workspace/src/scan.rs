@@ -472,7 +472,7 @@ mod tests {
             .add_connection_in(crate::NewConnection {
                 name: "orders".into(),
                 input: "postgres://reader@fixture.example.test/orders".into(),
-                auth: Some(AuthKind::None),
+                auth: Some(AuthKind::NONE),
                 ..Default::default()
             })
             .unwrap();

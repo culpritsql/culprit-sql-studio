@@ -160,7 +160,7 @@ fn fixture_configured(
             name: name.into(),
             input: "Server=localhost,14333;Database=culprit_demo".into(),
             engine: Some(culprit_core::engine_ids::MSSQL),
-            auth: Some(AuthKind::None),
+            auth: Some(AuthKind::NONE),
             ..Default::default()
         })
         .unwrap();

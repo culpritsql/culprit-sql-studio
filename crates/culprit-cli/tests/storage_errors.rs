@@ -348,7 +348,7 @@ async fn configured_stdio_starts_for_a_hidden_row_and_agent_init_keeps_owner_val
     ws.add_connection(culprit_workspace::NewConnection {
         name: CONFIGURED.into(),
         input: "postgres://reader@fixture.invalid/orders".into(),
-        auth: Some(culprit_core::AuthKind::None),
+        auth: Some(culprit_core::AuthKind::NONE),
         ..Default::default()
     })
     .unwrap();
@@ -412,7 +412,7 @@ fn saved_json_alias(home: &Path) -> culprit_workspace::Workspace {
     ws.add_connection(NewConnection {
         name: JSON_ALIAS.into(),
         input: "postgres://reader@example.invalid/shop".into(),
-        auth: Some(AuthKind::None),
+        auth: Some(AuthKind::NONE),
         ..Default::default()
     })
     .unwrap();

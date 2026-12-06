@@ -168,7 +168,7 @@ fn fixture_collection_route(workspace: &Workspace) -> crate::connection::SavedRo
         .add_connection_in(crate::NewConnection {
             name: name.into(),
             input: "mssql://reader@fixture.example.test/orders".into(),
-            auth: Some(culprit_core::AuthKind::None),
+            auth: Some(culprit_core::AuthKind::NONE),
             ..Default::default()
         })
         .unwrap();

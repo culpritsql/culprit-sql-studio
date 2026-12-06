@@ -275,7 +275,7 @@ async fn excluded_blocking_owner_is_rejected_before_a_corrupt_body_is_read() {
         name: name.into(),
         input: "postgres://reader@fixture.example.test/orders".into(),
         engine: Some(engine.clone()),
-        auth: Some(culprit_core::AuthKind::None),
+        auth: Some(culprit_core::AuthKind::NONE),
         ..Default::default()
     })
     .unwrap();

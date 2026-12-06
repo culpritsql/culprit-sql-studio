@@ -280,7 +280,7 @@ mod tests {
         let connection = |host| NewConnection {
             name: "shop.json".into(),
             input: format!("postgres://reader@{host}/orders").into(),
-            auth: Some(AuthKind::None),
+            auth: Some(AuthKind::NONE),
             ..Default::default()
         };
         ws.add_connection(connection("original.invalid")).unwrap();

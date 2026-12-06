@@ -326,7 +326,7 @@ async fn azure_sql(transport: &impl AzureTransport, search: &mut Search<'_>) -> 
                 port: engine.spec().default_port(),
                 user: None,
                 region: None,
-                auth: AuthKind::Entra,
+                auth: AuthKind::ENTRA,
                 saved_as: None,
                 review: None,
                 candidate_id: None,

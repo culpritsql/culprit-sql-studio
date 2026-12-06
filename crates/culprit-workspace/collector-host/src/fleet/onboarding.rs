@@ -244,7 +244,7 @@ fn plan_inventory_with(
             port: candidate.port,
             database,
             user: candidate.user.clone().filter(|u| !u.trim().is_empty()),
-            auth: candidate.auth,
+            auth: candidate.auth.clone(),
             options: candidate.options.clone(),
             shard: shard.clone(),
             admission_group: admission_group.clone(),
@@ -298,7 +298,7 @@ mod tests {
             port: Some(1433),
             database: db.into(),
             user: None,
-            auth: AuthKind::Entra,
+            auth: AuthKind::ENTRA,
             options: BTreeMap::from([("encrypt".into(), "True".into())]),
         }
     }

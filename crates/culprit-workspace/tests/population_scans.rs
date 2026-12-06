@@ -236,7 +236,7 @@ fn workspace(
         .add_connection_in(NewConnection {
             name: "shop".into(),
             input: format!("{}://reader@fixture.invalid/shop", id.as_str()).into(),
-            auth: Some(AuthKind::None),
+            auth: Some(AuthKind::NONE),
             ..Default::default()
         })
         .unwrap();

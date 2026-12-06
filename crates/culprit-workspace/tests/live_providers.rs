@@ -219,7 +219,7 @@ async fn live_registered_provider_accounts_for_each_opt_in_from_collector_outcom
             database: spec.database,
             user: spec.user,
             password: spec.password,
-            auth: Some(AuthKind::Password),
+            auth: Some(AuthKind::PASSWORD),
             environment: Environment::Local,
             ..Default::default()
         })
@@ -240,7 +240,7 @@ async fn sqlite_scans_account_for_each_opt_in_from_collector_outcomes() {
         .add_connection(NewConnection {
             name: "opt-ins".into(),
             input: format!("sqlite://{}", path.display()).into(),
-            auth: Some(AuthKind::None),
+            auth: Some(AuthKind::NONE),
             ..Default::default()
         })
         .unwrap();
@@ -271,7 +271,7 @@ async fn sqlite_scan_and_replay_preserve_the_saved_report() {
         .add_connection(NewConnection {
             name: "opt-ins".into(),
             input: format!("sqlite://{}", path.display()).into(),
-            auth: Some(AuthKind::None),
+            auth: Some(AuthKind::NONE),
             ..Default::default()
         })
         .unwrap();
@@ -316,7 +316,7 @@ async fn sqlite_scan_and_replay_preserve_the_saved_report() {
         .add_connection(NewConnection {
             name: "opt-ins".into(),
             input: format!("sqlite://{}", path.display()).into(),
-            auth: Some(AuthKind::None),
+            auth: Some(AuthKind::NONE),
             ..Default::default()
         })
         .unwrap();
@@ -452,7 +452,7 @@ async fn scan_admits_an_engine_without_a_driver_as_a_distinct_refusal() {
         .add_connection(NewConnection {
             name: "no-driver".into(),
             input: "postgres://127.0.0.1/orders".into(),
-            auth: Some(AuthKind::None),
+            auth: Some(AuthKind::NONE),
             ..Default::default()
         })
         .unwrap();
@@ -584,7 +584,7 @@ async fn telemetry_roundtrip(spec: ConnectionSpec, activity: bool) {
         .add_connection(NewConnection {
             name: "native".into(),
             input: input.into(),
-            auth: Some(AuthKind::None),
+            auth: Some(AuthKind::NONE),
             ..Default::default()
         })
         .unwrap();

@@ -91,7 +91,7 @@ async fn workspace_fleet_reports_the_rule_from_an_incomplete_native_capture() {
             name: "fixture".into(),
             input: "mysql://reader@fixture.invalid:3306/db".into(),
             engine: Some(engine_ids::MYSQL),
-            auth: Some(AuthKind::None),
+            auth: Some(AuthKind::NONE),
             ..Default::default()
         })
         .unwrap();

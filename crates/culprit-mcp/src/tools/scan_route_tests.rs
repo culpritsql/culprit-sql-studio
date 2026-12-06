@@ -110,7 +110,7 @@ impl Fixture {
                 .add_connection(NewConnection {
                     name: name.into(),
                     input: database.to_string_lossy().into_owned().into(),
-                    auth: Some(AuthKind::None),
+                    auth: Some(AuthKind::NONE),
                     engine: Some(culprit_core::engine_ids::SQLITE),
                     ..Default::default()
                 })

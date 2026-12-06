@@ -36,7 +36,7 @@ fn saved(workspace: &Workspace, engine: EngineId) {
         .add_connection(NewConnection {
             name: "metadata".into(),
             input: "postgres://reader@fixture.invalid/shop".into(),
-            auth: Some(AuthKind::None),
+            auth: Some(AuthKind::NONE),
             ..Default::default()
         })
         .unwrap();

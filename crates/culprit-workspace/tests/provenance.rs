@@ -193,7 +193,7 @@ async fn scan_keeps_provider_counters_before_history_and_does_not_invent_a_runti
     ws.add_connection(NewConnection {
         name: "replayed".into(),
         input: "postgres://reader@replay.invalid:5432/demo".into(),
-        auth: Some(AuthKind::None),
+        auth: Some(AuthKind::NONE),
         ..Default::default()
     })
     .unwrap();

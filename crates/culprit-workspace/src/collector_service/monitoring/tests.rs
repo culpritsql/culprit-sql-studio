@@ -184,7 +184,7 @@ fn setup(
         .with_provider(engine_ids::MSSQL, registration(fixture, native.clone(), profile_intake));
     let workspace = runtime.workspace(&config.workspace);
     let mut stored = workspace.store.get("fixture").unwrap();
-    stored.auth = AuthKind::None;
+    stored.auth = AuthKind::NONE;
     workspace.store.put("fixture", stored).unwrap();
     config.validate().unwrap();
     (config, runtime, workspace, native)
@@ -313,7 +313,7 @@ async fn a_measured_catalog_copy_without_the_original_issued_binding_cannot_enro
         .add_connection(NewConnection {
             name: "fixture".into(),
             input: "mssql://reader@fixture.invalid/sample".into(),
-            auth: Some(AuthKind::None),
+            auth: Some(AuthKind::NONE),
             ..Default::default()
         })
         .unwrap();
@@ -361,7 +361,7 @@ async fn the_same_proved_native_member_cannot_spend_independent_configured_admis
         .add_connection(NewConnection {
             name: "peer".into(),
             input: "mssql://reader@fixture.invalid/sample".into(),
-            auth: Some(AuthKind::None),
+            auth: Some(AuthKind::NONE),
             ..Default::default()
         })
         .unwrap();
@@ -661,7 +661,7 @@ fn builtin_pg_workspace(root: &Path) -> (CollectorConfig, Workspace, Arc<AtomicU
     let workspace = runtime.workspace(&config.workspace);
     let mut stored = workspace.store.get("fixture").unwrap();
     stored.engine = engine_ids::POSTGRES;
-    stored.auth = AuthKind::None;
+    stored.auth = AuthKind::NONE;
     workspace.store.put("fixture", stored).unwrap();
     (config, workspace, calls)
 }
@@ -804,7 +804,7 @@ fn standard_builtin_mssql_enrollment_needs_no_operator_receipt_and_never_constru
     let workspace = runtime.workspace(&config.workspace);
     let mut stored = workspace.store.get("fixture").unwrap();
     stored.engine = engine_ids::MSSQL;
-    stored.auth = AuthKind::None;
+    stored.auth = AuthKind::NONE;
     workspace.store.put("fixture", stored).unwrap();
 
     let plan = Enrollment::resolve(&workspace, &config).unwrap();
@@ -898,7 +898,7 @@ fn standard_builtin_pg_profile_selectors_enroll_activity_settings_and_text_disab
     let workspace = runtime.workspace(&config.workspace);
     let mut stored = workspace.store.get("fixture").unwrap();
     stored.engine = engine_ids::POSTGRES;
-    stored.auth = AuthKind::None;
+    stored.auth = AuthKind::NONE;
     workspace.store.put("fixture", stored).unwrap();
 
     let plan = Enrollment::resolve(&workspace, &config).unwrap();

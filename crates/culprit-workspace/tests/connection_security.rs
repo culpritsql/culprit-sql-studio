@@ -122,7 +122,7 @@ async fn incompatible_structured_options_refuse_test_and_save_for_new_and_saved_
     ws.add_connection_in(NewConnection {
         name: "saved".into(),
         input: input.into(),
-        auth: Some(AuthKind::None),
+        auth: Some(AuthKind::NONE),
         ..Default::default()
     })
     .unwrap();
@@ -136,7 +136,7 @@ async fn incompatible_structured_options_refuse_test_and_save_for_new_and_saved_
     let new = NewConnection {
         name: "draft".into(),
         input: input.into(),
-        auth: Some(AuthKind::None),
+        auth: Some(AuthKind::NONE),
         security: Some(security.clone()),
         ..Default::default()
     };
@@ -194,7 +194,7 @@ async fn absent_security_keeps_supported_legacy_and_blank_tls_options_in_test_an
         ws.add_connection_in(NewConnection {
             name: "saved".into(),
             input: "mysql://reader@db.example/orders".into(),
-            auth: Some(AuthKind::None),
+            auth: Some(AuthKind::NONE),
             environment: Environment::Production,
             ..Default::default()
         })
@@ -398,7 +398,7 @@ async fn cancellation_releases_the_draft_provider_without_saving() {
     ws.add_connection_in(NewConnection {
         name: "saved".into(),
         input: "postgres://reader@db.example/orders".into(),
-        auth: Some(AuthKind::None),
+        auth: Some(AuthKind::NONE),
         ..Default::default()
     })
     .unwrap();
@@ -435,7 +435,7 @@ fn rejected_security_changes_leave_all_saved_metadata_untouched() {
     ws.add_connection_in(NewConnection {
         name: "cloud".into(),
         input: "mysql://reader@service.mysql.database.azure.com/orders".into(),
-        auth: Some(AuthKind::Entra),
+        auth: Some(AuthKind::ENTRA),
         ..Default::default()
     })
     .unwrap();

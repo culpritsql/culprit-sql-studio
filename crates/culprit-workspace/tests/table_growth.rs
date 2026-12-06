@@ -81,7 +81,7 @@ async fn each_scan_keeps_the_sizes_a_scan_a_day_before_read() {
     ws.add_connection(NewConnection {
         name: "shop".into(),
         input: "mssql://reader@replay.invalid:1433/culprit_demo".into(),
-        auth: Some(AuthKind::None),
+        auth: Some(AuthKind::NONE),
         ..Default::default()
     })
     .expect("save connection");

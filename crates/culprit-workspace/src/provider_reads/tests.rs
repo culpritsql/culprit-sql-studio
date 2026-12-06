@@ -173,7 +173,7 @@ fn input() -> NewConnection {
     NewConnection {
         name: "unsaved-display-label".into(),
         input: "postgres://reader@fixture.invalid/demo".into(),
-        auth: Some(AuthKind::None),
+        auth: Some(AuthKind::NONE),
         ..Default::default()
     }
 }
@@ -713,7 +713,7 @@ async fn dashboard_presents_yugabyte_census_with_its_postgres_format() {
         name: "pilot".into(),
         input: "yugabyte://reader@fixture.invalid:5432/db".into(),
         engine: Some(engine_ids::YUGABYTE),
-        auth: Some(AuthKind::None),
+        auth: Some(AuthKind::NONE),
         ..Default::default()
     })
     .unwrap();
@@ -832,7 +832,7 @@ async fn live_census_uses_the_native_database_identity_for_sql_server() {
             name: "pilot".into(),
             input: "Server=fixture.invalid,1433;Database=orders".into(),
             engine: Some(engine_ids::MSSQL),
-            auth: Some(AuthKind::None),
+            auth: Some(AuthKind::NONE),
             ..Default::default()
         })
         .unwrap();

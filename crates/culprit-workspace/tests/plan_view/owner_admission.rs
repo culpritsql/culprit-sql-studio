@@ -103,7 +103,7 @@ fn workspace(path: &std::path::Path, roster: Roster, provider: PlanSource, input
         .add_connection(NewConnection {
             name: "sample".into(),
             input: input.into(),
-            auth: Some(culprit_core::AuthKind::None),
+            auth: Some(culprit_core::AuthKind::NONE),
             environment: culprit_core::Environment::Development,
             ..Default::default()
         })

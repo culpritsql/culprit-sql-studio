@@ -22,18 +22,18 @@ pub(crate) fn resolve_cloud_target_in(
     let default_port = profile.default_port();
     let (auth, user) = match d.cloud {
         discover::Cloud::Azure => match d.engine.as_str() {
-            "mssql" => (AuthKind::Entra, None),
+            "mssql" => (AuthKind::ENTRA, None),
             "postgres" | "mysql" => {
-                let auth = if d.auth == AuthKind::Entra
+                let auth = if d.auth == AuthKind::ENTRA
                     && culprit_core::connection::entra_host_allowed_for_suffixes(
                         &d.host,
                         profile.entra_allowed_host_suffixes(),
                     ) {
-                    AuthKind::Entra
+                    AuthKind::ENTRA
                 } else {
-                    AuthKind::Password
+                    AuthKind::PASSWORD
                 };
-                let user = if auth == AuthKind::Entra { None } else { d.user.clone() };
+                let user = if auth == AuthKind::ENTRA { None } else { d.user.clone() };
                 (auth, user)
             }
             "yugabyte" => return Err(Error::invalid(t!("engine.connection.yugabyte_not_azure"))),
@@ -45,10 +45,10 @@ pub(crate) fn resolve_cloud_target_in(
             if let Some(region) = d.region.as_deref().filter(|r| aws::valid_region(r)) {
                 options.insert("region".into(), region.to_string());
             }
-            let iam_allowed = d.auth == AuthKind::AwsIam
+            let iam_allowed = d.auth == AuthKind::AWS_IAM
                 && matches!(d.engine.as_str(), "postgres" | "mysql")
                 && culprit_core::aws_iam_host_allowed(&d.host);
-            let auth = if iam_allowed { AuthKind::AwsIam } else { AuthKind::Password };
+            let auth = if iam_allowed { AuthKind::AWS_IAM } else { AuthKind::PASSWORD };
             match d.engine.as_str() {
                 "postgres" | "mysql" | "mssql" => {}
                 "yugabyte" => return Err(Error::invalid(t!("engine.connection.yugabyte_not_rds"))),
@@ -293,7 +293,7 @@ mod tests {
             ] {
                 let alias = format!("{cloud:?}-{engine}");
                 let (host, auth) = match cloud {
-                    discover::Cloud::Aws => ("orders.abc123.us-east-1.rds.amazonaws.com".into(), AuthKind::AwsIam),
+                    discover::Cloud::Aws => ("orders.abc123.us-east-1.rds.amazonaws.com".into(), AuthKind::AWS_IAM),
                     discover::Cloud::Azure => {
                         let suffix = match engine.as_str() {
                             "mssql" => "database.windows.net",
@@ -301,7 +301,7 @@ mod tests {
                             "mysql" => "mysql.database.azure.com",
                             _ => unreachable!(),
                         };
-                        (format!("orders.{suffix}"), AuthKind::Entra)
+                        (format!("orders.{suffix}"), AuthKind::ENTRA)
                     }
                 };
                 let mut candidate = DiscoveredDatabase {
@@ -431,7 +431,7 @@ mod preview_tests {
         let current = rds_preview(&ws);
         ws.add_reviewed_discoveries(&[select(&current, "confirmed")]).unwrap();
         let stored = ws.store.get("confirmed").unwrap();
-        assert_eq!((stored.host, stored.port, stored.auth), (current.host.clone(), Some(5432), AuthKind::AwsIam));
+        assert_eq!((stored.host, stored.port, stored.auth), (current.host.clone(), Some(5432), AuthKind::AWS_IAM));
         assert_eq!(stored.options["sslrootcert"], "rds");
         assert_eq!(stored.options["sslmode"], "verify-full");
         assert_eq!(stored.options["region"], "us-west-2");

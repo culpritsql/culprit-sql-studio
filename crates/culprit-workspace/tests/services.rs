@@ -71,7 +71,7 @@ async fn live_native_workspace_session_progress_and_cancel() {
         name: "native-session-test".into(),
         input: format!("yugabyte://yugabyte@127.0.0.1:{port}/culprit_yugabyte?sslmode=disable").into(),
         environment: Environment::Local,
-        auth: Some(AuthKind::None),
+        auth: Some(AuthKind::NONE),
         ..Default::default()
     })
     .unwrap();
@@ -255,7 +255,7 @@ fn add(ws: &Workspace, name: &str, password: Option<&str>) {
         name: name.into(),
         input: "mssql://reader@service.invalid:1433/shop".into(),
         environment: Environment::Production,
-        auth: Some(if password.is_some() { AuthKind::Password } else { AuthKind::None }),
+        auth: Some(if password.is_some() { AuthKind::PASSWORD } else { AuthKind::NONE }),
         password: password.map(Into::into),
         ..Default::default()
     })
@@ -345,7 +345,7 @@ async fn session_and_optional_event_authentication_failures_invalidate_only_the_
             name: "first".into(),
             input: "mssql://reader@service.invalid:1433/shop".into(),
             environment: Environment::Development,
-            auth: Some(AuthKind::Password),
+            auth: Some(AuthKind::PASSWORD),
             password: Some("first-test-secret".into()),
             ..Default::default()
         })
@@ -536,7 +536,7 @@ async fn cloud_posture_success_and_failure_publish_registered_scan_outcomes() {
         ws.add_connection(NewConnection {
             name: "cloud".into(),
             input: "postgres://reader@orders.posture.invalid/demo".into(),
-            auth: Some(AuthKind::None),
+            auth: Some(AuthKind::NONE),
             ..Default::default()
         })
         .unwrap();

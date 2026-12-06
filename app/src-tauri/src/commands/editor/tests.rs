@@ -46,7 +46,7 @@ fn production(host: &str) -> NewConnection {
         name: "orders".into(),
         input: format!("postgres://reader@{host}/orders").into(),
         environment: Environment::Production,
-        auth: Some(AuthKind::None),
+        auth: Some(AuthKind::NONE),
         ..Default::default()
     }
 }

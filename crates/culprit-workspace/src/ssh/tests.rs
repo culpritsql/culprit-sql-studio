@@ -89,7 +89,7 @@ impl culprit_auth::SecretStore for ListingCredentials {
 #[async_trait::async_trait]
 impl culprit_auth::DatabaseTokenProvider for ListingCredentials {
     fn auth_kind(&self) -> culprit_core::AuthKind {
-        culprit_core::AuthKind::Entra
+        culprit_core::AuthKind::ENTRA
     }
     async fn database_token(
         &self,
@@ -101,7 +101,7 @@ impl culprit_auth::DatabaseTokenProvider for ListingCredentials {
 #[async_trait::async_trait]
 impl culprit_auth::DatabaseAuthentication for ListingCredentials {
     fn auth_kind(&self) -> culprit_core::AuthKind {
-        culprit_core::AuthKind::Entra
+        culprit_core::AuthKind::ENTRA
     }
     async fn credential(
         &self,
@@ -134,7 +134,7 @@ fn static_recipe_listing_never_touches_saved_secrets_tokens_ssh_or_the_provider_
         .add_connection(crate::NewConnection {
             name: "catalog".into(),
             input: "postgres://reader@fixture.internal/shop".into(),
-            auth: Some(AuthKind::None),
+            auth: Some(AuthKind::NONE),
             ..Default::default()
         })
         .unwrap();
@@ -152,7 +152,7 @@ fn static_recipe_listing_never_touches_saved_secrets_tokens_ssh_or_the_provider_
         }),
         ..Manager::default()
     };
-    for auth in [AuthKind::None, AuthKind::Password, AuthKind::Entra, AuthKind::AwsIam] {
+    for auth in [AuthKind::NONE, AuthKind::PASSWORD, AuthKind::ENTRA, AuthKind::AWS_IAM] {
         let mut stored = workspace.store.get("catalog").unwrap();
         stored.auth = auth;
         stored.ssh = Some(ssh("blocked-bastion"));
@@ -443,7 +443,7 @@ fn editing_ssh_preserves_cloud_authentication_and_credentials_and_failed_edits_d
         .add_connection(crate::NewConnection {
             name: "cloud".into(),
             input: "postgres://app@shop.abc.us-east-1.rds.amazonaws.com/shop".into(),
-            auth: Some(culprit_core::AuthKind::AwsIam),
+            auth: Some(culprit_core::AuthKind::AWS_IAM),
             ..Default::default()
         })
         .unwrap();
@@ -513,7 +513,7 @@ async fn recovery_records_the_jump_actually_used_by_a_saved_connection_probe() {
     ws.add_connection(crate::NewConnection {
         name: "shop".into(),
         input: "postgres://reader@localhost:5432/orders".into(),
-        auth: Some(culprit_core::AuthKind::None),
+        auth: Some(culprit_core::AuthKind::NONE),
         ssh: Some(ssh("saved-private-login@saved-jump.fixture.invalid:2222")),
         ..Default::default()
     })
