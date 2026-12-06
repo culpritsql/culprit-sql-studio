@@ -1,5 +1,6 @@
 use super::*;
 use crate::{resources::test_support::replace, value::Val};
+use culprit_model::workload::StatementOrigin;
 
 pub(crate) fn spill_columns() -> Vec<Rec> {
     STATISTICS.map(|statistic| Rec::of(&[("name", Val::Text(format!("{statistic}_spills")))])).into()

@@ -57,9 +57,11 @@ pub(super) fn profile_source(
     let lookup = culprit_core::facts::mssql::blocking_request(request)?;
     let profile = culprit_core::facts::mssql::activity_read_approval(request, admission, crate::verify_builtin_safety)?;
     let reader = open(pool, lookup, &request.budget, host, port, Some(profile))?;
-    Ok(Box::new(culprit_core::facts::mssql::bind_blocking_capture(reader, request, |work| {
-        ReadWorkMetrics::from_mssql_session(work.client, work.session)
-    })?))
+    Ok(Box::new(culprit_core::facts::mssql::bind_blocking_capture(
+        reader,
+        request,
+        culprit_core::facts::mssql::bind_reader_work,
+    )?))
 }
 #[cfg(test)]
 fn from_reader<R: NativeRead + 'static>(
@@ -77,9 +79,11 @@ fn from_reader_with_profile<R: NativeRead + 'static>(
 ) -> Result<BlockingSource> {
     let lookup = culprit_core::facts::mssql::blocking_request(request)?;
     let native = BlockingReader { reader, lookup, original: None, profile };
-    culprit_core::facts::mssql::bind_blocking_capture(Box::new(native), request, |work| {
-        ReadWorkMetrics::from_mssql_session(work.client, work.session)
-    })
+    culprit_core::facts::mssql::bind_blocking_capture(
+        Box::new(native),
+        request,
+        culprit_core::facts::mssql::bind_reader_work,
+    )
 }
 
 struct BlockingReader<R> {

@@ -61,9 +61,12 @@ pub(super) fn with_io<D: CatalogRecipe>(recipe: D, io: StreamingRead, request: &
     let mut request = request.clone();
     request.budget = catalog_budget(&request.budget);
     let native = CatalogReader::new(recipe, io, request.budget.clone(), "fixture.invalid".into(), 1433);
-    culprit_core::facts::mssql::bind_catalog_capture(native, &request, D::READ, |work| {
-        ReadWorkMetrics::from_mssql_session(work.client, work.session)
-    })
+    culprit_core::facts::mssql::bind_catalog_capture(
+        native,
+        &request,
+        D::READ,
+        culprit_core::facts::mssql::bind_reader_work,
+    )
     .unwrap()
 }
 

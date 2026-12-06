@@ -2,12 +2,25 @@
 use super::*;
 use crate::{
     resources::test_support::{FakeRead, latest_row, replace},
-    value::Val,
+    value::{Rec, Val},
 };
 use culprit_core::engine_ids;
 use culprit_core::telemetry::*;
 mod boxed;
 mod page_server;
+
+pub(super) type HistorySource<R> = culprit_core::facts::mssql::QueryStoreSource<super::query_history::HistoryReader<R>>;
+pub(super) fn history_source<R: crate::read::NativeRead>(
+    session: R,
+    request: &CollectionRequest,
+    host: String,
+    port: u16,
+) -> Result<HistorySource<R>> {
+    request.validate()?;
+    let native =
+        super::query_history::HistoryReader::with_io(session, super::recipes::history_selection(request)?, host, port);
+    Ok(culprit_core::facts::mssql::QueryStoreSource::new(native, culprit_core::facts::mssql::bind_reader_work))
+}
 
 #[test]
 fn runtime_distributions_are_unsupported_at_the_provider_boundary_without_native_work() {
@@ -129,7 +142,7 @@ async fn readable_secondary_exports_exact_native_history_without_claiming_local_
         replies[5] = Ok(vec![crate::query_store::replicas::tests::row(7, 2, None)]);
         replies[6] = Ok(vec![Rec::of(&[("plan_id", Val::Int(4))])]);
         replies.extend([Ok(vec![pressure()]), Ok(vec![crate::query_store::tests::runtime_row(3000)])]);
-        let mut source = Source::with_io(FakeRead::new(replies), &request(), "fixture.invalid".into(), 1433).unwrap();
+        let mut source = history_source(FakeRead::new(replies), &request(), "fixture.invalid".into(), 1433).unwrap();
         assert_eq!(source.query_count(), 0);
         let description = source.describe().await.unwrap();
         assert_eq!(description.partition, SourcePartition::Target);
@@ -210,7 +223,7 @@ async fn native_group_binding_reuses_the_catalog_read_and_keeps_query_runtime_an
         Ok(vec![pressure()]),
         Ok(vec![identified_wait(1, 7), identified_wait(7, 90)]),
     ]);
-    let mut source = Source::with_io(FakeRead::new(replies), &request(), "fixture.invalid".into(), 1433).unwrap();
+    let mut source = history_source(FakeRead::new(replies), &request(), "fixture.invalid".into(), 1433).unwrap();
     let description = source.describe().await.unwrap();
     assert_eq!(source.query_count(), 7, "binding is computed from the existing native catalog observation");
     let history = description.query_history().unwrap();
@@ -250,16 +263,28 @@ async fn native_group_binding_reuses_the_catalog_read_and_keeps_query_runtime_an
     assert_eq!(runtime[0].measurement_key().unwrap().references, runtime[1].measurement_key().unwrap().references);
     assert_eq!(source.query_count(), 11, "description plus the existing two bounded pressure/page pairs");
     assert_eq!(
-        source.session.calls.iter().filter(|call| call.sql == crate::query_store::catalog_sql::REPLICAS).count(),
+        source
+            .native()
+            .session
+            .calls
+            .iter()
+            .filter(|call| call.sql == crate::query_store::catalog_sql::REPLICAS)
+            .count(),
         1
     );
     assert_eq!(
-        source.session.calls[8].sql,
-        crate::query_store::catalog_sql::runtime(None, &source.description.as_ref().unwrap().history.settings.layout)
+        source.native().session.calls[8].sql,
+        crate::query_store::catalog_sql::runtime(
+            None,
+            &source.native().description.as_ref().unwrap().history.settings.layout
+        )
     );
     assert_eq!(
-        source.session.calls[10].sql,
-        crate::query_store::catalog_sql::waits(None, &source.description.as_ref().unwrap().history.settings.layout)
+        source.native().session.calls[10].sql,
+        crate::query_store::catalog_sql::waits(
+            None,
+            &source.native().description.as_ref().unwrap().history.settings.layout
+        )
     );
     assert!(source.finish().await.is_err(), "unread definitions still cannot establish a complete capture");
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
@@ -270,7 +295,7 @@ async fn an_undeclared_native_group_stops_before_other_pages_instead_of_becoming
     let mut replies = description_rows();
     replies[6] = Ok(vec![Rec::of(&[("plan_id", Val::Int(4))])]);
     replies.extend([Ok(vec![pressure()]), Ok(vec![identified_runtime(8, 1_000)])]);
-    let mut source = Source::with_io(FakeRead::new(replies), &request(), "fixture.invalid".into(), 1433).unwrap();
+    let mut source = history_source(FakeRead::new(replies), &request(), "fixture.invalid".into(), 1433).unwrap();
     let description = source.describe().await.unwrap();
     assert!(description.query_history().unwrap().is_valid());
     assert!(matches!(
@@ -285,7 +310,7 @@ async fn an_undeclared_native_group_stops_before_other_pages_instead_of_becoming
 #[tokio::test]
 async fn query_history_never_verifies_unread_streams_and_closed_sources_cannot_reopen() {
     let mut source =
-        Source::with_io(FakeRead::new(description_rows()), &request(), "fixture.invalid".into(), 1433).unwrap();
+        history_source(FakeRead::new(description_rows()), &request(), "fixture.invalid".into(), 1433).unwrap();
     assert!(source.finish().await.is_err());
     assert_eq!(source.query_count(), 0);
     source.describe().await.unwrap();
@@ -305,7 +330,7 @@ async fn retiring_query_description_or_native_page_cannot_authorize_another_read
         replies.push(Ok(vec![pressure()]));
         let mut io = FakeRead::new(replies).pause_on_query(pause_at);
         io.shutdown = SourceShutdown::Unconfirmed;
-        let mut source = Source::with_io(io, &request(), "fixture.invalid".into(), 1433).unwrap();
+        let mut source = history_source(io, &request(), "fixture.invalid".into(), 1433).unwrap();
         let timeout = std::time::Duration::from_millis(1);
         if pause_at == 1 {
             assert!(tokio::time::timeout(timeout, source.describe()).await.is_err());
@@ -349,7 +374,7 @@ async fn query_history_freezes_native_wait_semantics_without_an_additional_read(
                 ])]),
             ]);
         }
-        let mut source = Source::with_io(FakeRead::new(replies), &request(), "fixture.invalid".into(), 1433).unwrap();
+        let mut source = history_source(FakeRead::new(replies), &request(), "fixture.invalid".into(), 1433).unwrap();
         let description = source.describe().await.unwrap();
         let semantics = description.query_history().unwrap().waits.as_ref().unwrap();
         assert_eq!(semantics, &crate::query_store::waits::semantics(capture));
@@ -380,7 +405,7 @@ async fn unrecognized_or_timed_out_wait_settings_cannot_become_disabled_or_read_
             let Ok(rows) = &mut replies[3] else { panic!("native settings") };
             rows[0] = replace(&rows[0], &[("wait_stats_capture_mode_desc", Val::Text("UNKNOWN".into()))]);
         }
-        let mut source = Source::with_io(FakeRead::new(replies), &request(), "fixture.invalid".into(), 1433).unwrap();
+        let mut source = history_source(FakeRead::new(replies), &request(), "fixture.invalid".into(), 1433).unwrap();
         let error = source.describe().await.unwrap_err();
         if timeout {
             assert_eq!(CollectionStop::from_error(&error), CollectionStop::TimedOut);
@@ -408,7 +433,7 @@ async fn a_wait_capture_change_prevents_empty_native_streams_from_verifying_comp
     let Ok(settings) = &mut closing[0] else { panic!("native settings") };
     settings[0] = replace(&settings[0], &[("wait_stats_capture_mode_desc", Val::Text("OFF".into()))]);
     replies.extend(closing);
-    let mut source = Source::with_io(FakeRead::new(replies), &request(), "fixture.invalid".into(), 1433).unwrap();
+    let mut source = history_source(FakeRead::new(replies), &request(), "fixture.invalid".into(), 1433).unwrap();
     source.describe().await.unwrap();
     for stream in [
         TelemetryStream::QueryRuntime,

@@ -1,7 +1,8 @@
 //! Original native session identification and independent samples shared by qualification and owned controls.
 use super::*;
 use crate::{activity::IdentityDetail, local_source};
-use culprit_core::telemetry::*;
+use culprit_model::time::canonical_time;
+use culprit_protocol::NativeReadContext;
 
 #[derive(Clone)]
 pub(super) struct SessionIdentity {

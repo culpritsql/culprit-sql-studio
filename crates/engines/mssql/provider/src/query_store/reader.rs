@@ -8,10 +8,8 @@ use crate::{
     read::{NativeRead, Parameter, ReadError, ReadSession, integer, invalid_data},
     value::Rec,
 };
-use culprit_core::{
-    Result, RuntimePopulationCatalog,
-    telemetry::{CollectionBudget, CollectionStop, NativeIdentity, SourceShutdown},
-};
+use culprit_model::{NativeIdentity, Result, workload::RuntimePopulationCatalog};
+use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown};
 use std::sync::Arc;
 mod batch;
 mod summaries;
@@ -559,6 +557,9 @@ impl<R: NativeRead> NativeRead for Reader<R> {
     }
     fn queries(&self) -> u32 {
         self.io.queries()
+    }
+    fn source_metrics(&self) -> Option<crate::SourceReadMetrics> {
+        self.io.source_metrics()
     }
     fn read_metrics(&self) -> Option<culprit_core::telemetry::ReadWorkMetrics> {
         self.io.read_metrics()

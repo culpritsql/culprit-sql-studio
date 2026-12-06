@@ -1,5 +1,10 @@
 use super::super::participants::CheckedParticipant;
 use super::*;
+use culprit_mssql_knowledge::{
+    activity::MssqlActivityPoint,
+    request_work::page_waits::holders::{MssqlPageTaskHolder, MssqlPageTaskHolderPoint},
+};
+type NativeHolderPoint = MssqlPageTaskHolderPoint<MssqlActivityPoint>;
 use crate::{
     read::{boolean, optional_counter, optional_text},
     value::{Rec, Val},
@@ -19,7 +24,7 @@ pub(super) struct HolderRead {
 impl HolderRead {
     pub fn decode(
         rows: &[Rec],
-        focus: &PageTaskHolderFocus,
+        focus: &HolderLookup,
         host: &str,
         port: u16,
         identity: crate::activity::IdentityDetail,
@@ -54,15 +59,7 @@ impl HolderRead {
                         let expected: &CheckedParticipant = previous;
                         let previous_record: &Option<ActivityRecord> = previous_record;
                         if expected.request.selector() != checked.request.selector()
-                            || expected.recheck_observation(
-                                &focus.participant.original,
-                                &focus.task.resource,
-                                Some(&focus.task),
-                            ) != checked.recheck_observation(
-                                &focus.participant.original,
-                                &focus.task.resource,
-                                Some(&focus.task),
-                            )
+                            || expected.recheck_holder(focus) != checked.recheck_holder(focus)
                             || previous_record.as_ref().map(|record| &record.facts)
                                 != record.as_ref().map(|record| &record.facts)
                             || !same_task_sample(previous_task, &task)
@@ -128,20 +125,15 @@ impl HolderRead {
         })
     }
 
-    pub fn recheck(&self, focus: &PageTaskHolderFocus) -> PageWaitRecheck {
-        let mut checked =
-            self.checked.recheck_observation(&focus.participant.original, &focus.task.resource, Some(&focus.task));
+    pub fn recheck(&self, focus: &HolderLookup) -> PageWaitRecheck {
+        let mut checked = self.checked.recheck_holder(focus);
         if !self.visible {
             checked.wait = PageWaitRelation::Unqualified;
         }
         checked
     }
 
-    pub fn model_for_page(
-        &self,
-        focus: &PageTaskHolderFocus,
-        page: Option<&PageWaitObservation>,
-    ) -> Result<MssqlPageTaskHolderPoint> {
+    pub fn model_for_page(&self, focus: &HolderLookup, page: Option<&NativePageWait>) -> Result<NativeHolderPoint> {
         let mut point = self.model(focus)?;
         if page.is_none() {
             point.holder = MssqlPageTaskHolder {
@@ -154,7 +146,7 @@ impl HolderRead {
         Ok(point)
     }
 
-    pub fn model(&self, focus: &PageTaskHolderFocus) -> Result<MssqlPageTaskHolderPoint> {
+    pub fn model(&self, focus: &HolderLookup) -> Result<NativeHolderPoint> {
         let checked = self.recheck(focus);
         let relation = self.relation(&checked);
         let retain_task = matches!(
@@ -185,7 +177,7 @@ impl HolderRead {
                 },
                 task: retain_task.then(|| self.owner_task.clone()).flatten(),
                 request: retain_owner
-                    .then(|| self.owner.clone().map(|record| Box::new(record.into_redacted_observation())))
+                    .then(|| self.owner.clone().map(|record| Box::new(record.into_redacted_point())))
                     .flatten(),
             },
         };
@@ -238,7 +230,7 @@ fn same_task_sample(previous: &Option<MssqlPageTaskWait>, current: &Option<Mssql
         return true;
     }
     let (Some(previous), Some(current)) = (previous, current) else { return false };
-    if !culprit_core::telemetry::same_sql_server_page(&previous.resource, &current.resource) {
+    if !culprit_mssql_knowledge::request_work::page_waits::same_sql_server_page(&previous.resource, &current.resource) {
         return false;
     }
     let mut comparable = current.clone();

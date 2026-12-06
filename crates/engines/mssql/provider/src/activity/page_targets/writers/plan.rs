@@ -1,13 +1,11 @@
 //! Bind a selected original native plan to the checked catalog object/index before XML privacy removes its
 //! database namespace. This proves planned write access, never a physical page/partition contribution or owner.
-use culprit_core::{
-    Result,
-    sql::identifier_parts,
-    telemetry::{
-        CollectionStop, MAX_PAGE_WAIT_WRITE_ACCESSES, MappedPageTarget, MssqlPageWriteAccess, NativeReadContext,
-        PageWriteOperation, PageWriterRelation,
-    },
+use culprit_model::{Result, sql::identifier_parts};
+use culprit_mssql_knowledge::request_work::page_waits::{
+    MappedPageTarget,
+    writers::{MAX_PAGE_WAIT_WRITE_ACCESSES, MssqlPageWriteAccess, PageWriteOperation, PageWriterRelation},
 };
+use culprit_protocol::{CollectionStop, NativeReadContext};
 use roxmltree::Node;
 use std::collections::BTreeSet;
 

@@ -8,7 +8,7 @@
 //! CULPRIT_MSSQL_ADO="Server=127.0.0.1,14333;Database=culprit_demo;User Id=sa;Password=…;TrustServerCertificate=true" \
 //!   cargo run -p culprit-mssql-provider --example classifier_diff -- [batches] [seed]
 
-use culprit_core::sql;
+use culprit_model::sql;
 use culprit_mssql_provider::{MssqlProvider, parse_ado};
 
 /// Reads the classifier must keep accepting.
@@ -167,7 +167,7 @@ fn batch(rng: &mut Rng) -> String {
 
 #[tokio::main]
 async fn main() {
-    let ado = std::env::var("CULPRIT_MSSQL_ADO").map(culprit_core::Secret::from).expect("set CULPRIT_MSSQL_ADO");
+    let ado = std::env::var("CULPRIT_MSSQL_ADO").map(culprit_model::Secret::from).expect("set CULPRIT_MSSQL_ADO");
     let mut args = std::env::args().skip(1);
     let batches: usize = args.next().and_then(|n| n.parse().ok()).unwrap_or(5_000);
     let seed: u64 = args.next().and_then(|n| n.parse().ok()).unwrap_or(0x5eed_c0de);

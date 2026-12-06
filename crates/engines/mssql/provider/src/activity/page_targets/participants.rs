@@ -5,10 +5,8 @@ use crate::{
     read::{optional_counter, optional_text},
     value::Rec,
 };
-use culprit_core::{
-    ObservedWaitResource,
-    telemetry::{ActivityObservation, PageWaitRecheck, PageWaitRelation, PageWaitRequestState},
-};
+use culprit_model::wait_resources::ObservedWaitResource;
+use culprit_mssql_knowledge::request_work::page_waits::{PageWaitRecheck, PageWaitRelation, PageWaitRequestState};
 
 pub(super) struct CheckedParticipant {
     pub request: Check,
@@ -101,13 +99,16 @@ impl CheckedParticipant {
         self.task_recheck(self.request.recheck_request(state, wait_type, resource), task)
     }
 
-    pub(super) fn recheck_observation(
+    pub(super) fn recheck_holder(
         &self,
-        original: &ActivityObservation,
-        resource: &ObservedWaitResource,
-        task: Option<&MssqlPageTaskWait>,
+        lookup: &culprit_mssql_knowledge::request_work::page_waits::holders::HolderLookup,
     ) -> PageWaitRecheck {
-        self.task_recheck(self.request.recheck_observation(original, resource), task)
+        let origin = lookup.origin.as_origin();
+        let state =
+            self.request.verified_state(origin.actor, Some(origin.statement_identity), lookup.query_hash.as_deref());
+        let checked =
+            self.request.recheck_request(state, lookup.participant_wait_type.as_deref(), &lookup.task.resource);
+        self.task_recheck(checked, Some(&lookup.task))
     }
 
     fn task_recheck(&self, mut checked: PageWaitRecheck, task: Option<&MssqlPageTaskWait>) -> PageWaitRecheck {
@@ -186,18 +187,6 @@ impl Check {
         let origin = lookup.origin.as_origin();
         let state = self.verified_state(origin.actor, Some(origin.statement_identity), lookup.query_hash.as_deref());
         self.recheck_request(state, Some(&lookup.wait_type), &lookup.resource)
-    }
-
-    pub(super) fn recheck_observation(
-        &self,
-        original: &ActivityObservation,
-        resource: &ObservedWaitResource,
-    ) -> PageWaitRecheck {
-        self.recheck_request(
-            self.observation_state(original),
-            original.wait.as_ref().and_then(|wait| wait.native_type.as_deref()),
-            resource,
-        )
     }
 
     fn recheck_request(

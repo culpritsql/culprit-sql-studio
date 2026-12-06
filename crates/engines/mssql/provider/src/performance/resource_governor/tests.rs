@@ -4,6 +4,7 @@ use crate::{
     value::Val,
 };
 use culprit_model::native_counters::CounterUnit;
+use culprit_mssql_knowledge::resources::performance::resource_governor_requested_rows;
 
 fn expected() -> instance::Context {
     instance::observation(&instance::test_support::metadata())

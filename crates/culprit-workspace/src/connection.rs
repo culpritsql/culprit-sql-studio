@@ -202,16 +202,6 @@ impl Connections<'_> {
         route::revision(&self.store.get(name)?)
     }
 
-    #[cfg(all(feature = "collector", test))]
-    pub(crate) fn profile_registration(
-        &self,
-        name: &str,
-        request: &culprit_core::telemetry::CollectionRequest,
-        profile: &culprit_core::telemetry::SourceProfileAdmission,
-    ) -> Result<ProviderRegistration> {
-        self.profile_registration_in(name, request, profile, &culprit_portable_roster::builtin_roster())
-    }
-
     #[cfg(feature = "collector")]
     pub(crate) fn profile_registration_in(
         &self,

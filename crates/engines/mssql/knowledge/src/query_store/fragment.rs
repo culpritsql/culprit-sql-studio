@@ -17,6 +17,21 @@ pub enum QueryStoreFragment {
     QueryWaits(WaitMeasurement),
 }
 
+impl QueryStoreFragment {
+    pub fn key_mut(&mut self) -> &mut NativeMeasurementKey {
+        match self {
+            Self::QueryRuntime(row) => &mut row.key,
+            Self::QueryWaits(row) => &mut row.key,
+        }
+    }
+
+    pub fn is_valid(&self) -> bool {
+        match self {
+            Self::QueryRuntime(row) => row.is_valid(),
+            Self::QueryWaits(row) => row.is_valid(),
+        }
+    }
+}
 pub fn decode(row: &NativeRow, stream: TelemetryStream, references: StatementReferences) -> Result<QueryStoreFragment> {
     let outcome: u8 = integer(row, "execution_type")?.try_into().map_err(|_| malformed())?;
     let mut native = NativeIdentity::new(integer(row, "row_id")?.to_string())

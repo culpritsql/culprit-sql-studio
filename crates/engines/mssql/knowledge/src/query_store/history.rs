@@ -5,7 +5,7 @@ use culprit_model::{Result, time::TelemetryInterval};
 use culprit_protocol::{
     NativeReadContext, runtime_population::NativeRuntimePopulationCatalog, wait_semantics::WaitCaptureState,
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone)]
 pub struct HistoryMetadata {
@@ -51,5 +51,46 @@ impl HistorySettings {
             (PageServerReadAvailability::PROPERTY.into(), self.layout.page_server_reads.native_property().into()),
         ]
         .into()
+    }
+}
+
+/// Native definitions stay attached to their measurements while the host assigns archive IDs.
+pub enum HistoryRow {
+    Fragment { measurement: super::fragment::QueryStoreFragment, referent: super::definitions::ReferencedPlan },
+    Definition(super::definitions::StoredDefinition),
+}
+
+pub type HistoryPage = culprit_protocol::CollectionReadFields<HistoryRow, String>;
+
+/// Reobserved metadata is compared with the original capture before drained runtime groups can add membership.
+pub struct HistoryRecheck {
+    pub metadata: HistoryMetadata,
+    pub observed_groups: Option<ObservedGroups>,
+}
+
+pub struct ObservedGroups {
+    pub runtime: BTreeSet<i64>,
+    pub waits: BTreeSet<i64>,
+}
+
+impl HistoryRecheck {
+    pub fn complete_membership(mut self) -> Result<Option<HistoryMetadata>> {
+        let Some(groups) = self.observed_groups.filter(|groups| !groups.runtime.is_empty()) else {
+            return Ok(Some(self.metadata));
+        };
+        if !groups.waits.is_subset(&groups.runtime) {
+            return Ok(None);
+        }
+        let interval = &self.metadata.interval;
+        let catalog = super::replicas::observed_catalog(
+            groups.runtime.into_iter().map(super::population::Population::ReplicaGroup),
+            &interval.from,
+            &interval.until,
+        )?;
+        let catalog = super::replicas::native_catalog(&catalog)?;
+        self.metadata.replica_group_ids =
+            catalog.populations.iter().map(|population| population.identity.id.clone()).collect();
+        self.metadata.population_catalog = Some(catalog);
+        Ok(Some(self.metadata))
     }
 }

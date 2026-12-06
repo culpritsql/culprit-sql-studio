@@ -1,6 +1,7 @@
 //! Bind the SQL Server driver's settled results at native provider registration.
 mod cache;
 mod catalog;
+use culprit_core::facts::mssql::bind_reader_work as bind_source_metrics;
 use culprit_core::{
     ChangeEvent, DeadlockReport, EngineAccess, ExplainMode, LiveState, LockWait, Plan, PopulationAcquisition, Provider,
     QueryProgress, ResolvedEngine, Result, ResultSet, ServerInfo, ServerStatement, SessionAction, SessionActionOutcome,
@@ -78,6 +79,54 @@ impl MssqlBinding {
         let reader = self.0.open_cleanup(&request.budget, activity_approval(request, admission)?)?;
         Ok(Box::new(culprit_core::facts::mssql::bind_cleanup_capture(reader, request, bind_source_metrics)?))
     }
+    fn page_writers_source(
+        &self,
+        request: &CollectionRequest,
+        admission: Option<&SourceProfileAdmission>,
+    ) -> Result<Box<dyn TelemetrySource>> {
+        use culprit_core::{
+            facts::mssql::{bind_writer_capture, writer_request, writer_wire_size},
+            read_adapter::{GuardedTelemetrySource, SourceProfileGuard},
+        };
+        let guard = builtin_guard(request, admission)?;
+        let lookup = writer_request(request)?;
+        let reader = self.0.open_page_writers(
+            lookup,
+            &request.budget,
+            writer_wire_size,
+            guard.as_ref().map(SourceProfileGuard::native_guard),
+        )?;
+        let source = bind_writer_capture(reader, request, bind_source_metrics)?;
+        match guard {
+            Some(guard) => Ok(Box::new(GuardedTelemetrySource::new(source, guard))),
+            None => Ok(Box::new(source)),
+        }
+    }
+
+    fn page_holders_source(
+        &self,
+        request: &CollectionRequest,
+        admission: Option<&SourceProfileAdmission>,
+    ) -> Result<Box<dyn TelemetrySource>> {
+        use culprit_core::{
+            facts::mssql::{bind_holder_capture, holder_request, holder_wire_size},
+            read_adapter::{GuardedTelemetrySource, SourceProfileGuard},
+        };
+        let guard = builtin_guard(request, admission)?;
+        let lookup = holder_request(request)?;
+        let reader = self.0.open_page_holders(
+            lookup,
+            &request.budget,
+            holder_wire_size,
+            guard.as_ref().map(SourceProfileGuard::native_guard),
+        )?;
+        let source = bind_holder_capture(reader, request, bind_source_metrics)?;
+        match guard {
+            Some(guard) => Ok(Box::new(GuardedTelemetrySource::new(source, guard))),
+            None => Ok(Box::new(source)),
+        }
+    }
+
     fn page_population_source(
         &self,
         request: &CollectionRequest,
@@ -196,10 +245,6 @@ fn activity_approval(
         .transpose()
 }
 
-fn bind_source_metrics(work: culprit_mssql_provider::SourceReadMetrics) -> ReadWorkMetrics {
-    ReadWorkMetrics::from_mssql_session(work.client, work.session)
-}
-
 struct ReadObservation(ProviderReadContext);
 
 impl ReaderObserver<ReaderWork> for ReadObservation {
@@ -209,10 +254,7 @@ impl ReaderObserver<ReaderWork> for ReadObservation {
         ReaderObservation {
             checkpoint: Arc::new(move |queries, work| {
                 let (source, setup) = work.map(|work: ReaderWork| (work.source, work.setup)).unwrap_or_default();
-                observer.checkpoint(
-                    queries,
-                    source.map(|work| ReadWorkMetrics::from_mssql_session(work.client, work.session)),
-                );
+                observer.checkpoint(queries, source.map(bind_source_metrics));
                 if let Some((queries, metrics)) = setup {
                     observer.setup_checkpoint(queries, metrics.map(Into::into));
                 }
@@ -358,6 +400,10 @@ impl TelemetryProvider for MssqlBinding {
     ) -> Result<Box<dyn culprit_core::telemetry::TelemetrySource>> {
         use culprit_mssql_provider::{MssqlCollectionPlan, MssqlFrozenKind};
         match culprit_mssql_provider::plan_collection(request)? {
+            MssqlCollectionPlan::QueryHistory(selection) => {
+                let reader = self.0.open_query_history(selection)?;
+                Ok(Box::new(culprit_core::facts::mssql::QueryStoreSource::new(reader, bind_source_metrics)))
+            }
             MssqlCollectionPlan::Cache(read, request) => self.cache_source(read, &request, None),
             MssqlCollectionPlan::Catalog(read, request) => self.catalog_source(read, &request),
             MssqlCollectionPlan::Frozen(MssqlFrozenKind::QueryPlan(point), request) => {
@@ -385,6 +431,12 @@ impl TelemetryProvider for MssqlBinding {
                 Ok(Box::new(culprit_core::facts::mssql::bind_agent_capture(reader, &request, bind_source_metrics)?))
             }
             MssqlCollectionPlan::Frozen(MssqlFrozenKind::Cleanup, request) => self.cleanup_source(&request, None),
+            MssqlCollectionPlan::Frozen(MssqlFrozenKind::PageWriters, request) => {
+                self.page_writers_source(&request, None)
+            }
+            MssqlCollectionPlan::Frozen(MssqlFrozenKind::PageHolders, request) => {
+                self.page_holders_source(&request, None)
+            }
             MssqlCollectionPlan::Frozen(MssqlFrozenKind::PagePopulation, request) => {
                 self.page_population_source(&request, None)
             }
@@ -439,6 +491,12 @@ impl TelemetryProvider for MssqlBinding {
             RecipeSelector::Collection(TelemetryCollection::Snapshot(
                 culprit_core::telemetry::SnapshotDataset::Mssql(culprit_core::telemetry::MssqlDataset::TaskSpace),
             )) => self.task_space_source(request, Some(profile)),
+            RecipeSelector::Focused(FocusedRecipeKind::Mssql(
+                culprit_core::telemetry::MssqlFocusedRecipeKind::PageWaitWriters,
+            )) => self.page_writers_source(request, Some(profile)),
+            RecipeSelector::Focused(FocusedRecipeKind::Mssql(
+                culprit_core::telemetry::MssqlFocusedRecipeKind::PageTaskHolders,
+            )) => self.page_holders_source(request, Some(profile)),
             RecipeSelector::Focused(FocusedRecipeKind::Mssql(
                 culprit_core::telemetry::MssqlFocusedRecipeKind::PageWaitTasks
                 | culprit_core::telemetry::MssqlFocusedRecipeKind::PageWait,

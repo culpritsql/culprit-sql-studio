@@ -43,7 +43,7 @@ mod instance;
 mod jobs;
 pub use culprit_mssql_knowledge::query_store::snapshot::QueryPlanPoint;
 pub use jobs::AgentJobsCapture;
-pub use telemetry::{CleanupCapture, PagePopulationCapture, QueryPlanCapture};
+pub use telemetry::{CleanupCapture, PageHolderCapture, PagePopulationCapture, PageWriterCapture, QueryPlanCapture};
 mod live;
 mod local_source;
 mod qualification;
@@ -103,8 +103,8 @@ pub use culprit_mssql_knowledge::{
 };
 pub use telemetry::{
     ActivityCensusCapture, BackupHistoryCapture, BlockingCapture, CacheCapture, CatalogCapture, CompilerCapture,
-    GrantCapture, MssqlCollectionPlan, MssqlFrozenKind, RegisteredCollection, TaskSpaceCapture, WorkerCapture,
-    plan_collection, require_retained_cache_budget,
+    GrantCapture, HistorySelection, MssqlCollectionPlan, MssqlFrozenKind, RegisteredCollection, TaskSpaceCapture,
+    WorkerCapture, plan_collection, require_retained_cache_budget,
 };
 mod tempdb_metadata_memory;
 #[cfg(any(test, feature = "native-test-support"))]
@@ -221,6 +221,20 @@ impl MssqlProvider {
         read.open(self.pool.clone(), self.endpoint_host.clone(), self.endpoint_port)
     }
 
+    pub fn open_query_history(
+        &self,
+        selection: HistorySelection,
+    ) -> Result<
+        impl culprit_read::NativeHistoryCapture<
+            Header = culprit_mssql_knowledge::query_store::history::HistoryMetadata,
+            Row = culprit_mssql_knowledge::query_store::history::HistoryRow,
+            Completion = culprit_mssql_knowledge::query_store::history::HistoryRecheck,
+            Work = SourceReadMetrics,
+        > + use<>,
+    > {
+        telemetry::open_query_history(self.pool.clone(), selection, self.endpoint_host.clone(), self.endpoint_port)
+    }
+
     pub fn open_activity_census(
         &self,
         subject: &culprit_protocol::CollectionSubject,
@@ -247,6 +261,42 @@ impl MssqlProvider {
             self.pool.clone(),
             lookup,
             budget,
+            self.endpoint_host.clone(),
+            self.endpoint_port,
+            profile,
+        )
+    }
+
+    pub fn open_page_writers(
+        &self,
+        lookup: culprit_mssql_knowledge::request_work::page_waits::writers::WriterLookup,
+        budget: &culprit_protocol::CollectionBudget,
+        size: culprit_mssql_knowledge::request_work::page_waits::writers::WriterWireSize,
+        profile: Option<culprit_read::NativeProfileGuard>,
+    ) -> Result<PageWriterCapture> {
+        telemetry::open_page_writers(
+            self.pool.clone(),
+            lookup,
+            budget,
+            size,
+            self.endpoint_host.clone(),
+            self.endpoint_port,
+            profile,
+        )
+    }
+
+    pub fn open_page_holders(
+        &self,
+        lookup: culprit_mssql_knowledge::request_work::page_waits::holders::HolderLookup,
+        budget: &culprit_protocol::CollectionBudget,
+        size: culprit_mssql_knowledge::request_work::page_waits::holders::HolderWireSize,
+        profile: Option<culprit_read::NativeProfileGuard>,
+    ) -> Result<PageHolderCapture> {
+        telemetry::open_page_holders(
+            self.pool.clone(),
+            lookup,
+            budget,
+            size,
             self.endpoint_host.clone(),
             self.endpoint_port,
             profile,

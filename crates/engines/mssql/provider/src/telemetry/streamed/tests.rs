@@ -210,9 +210,7 @@ type BoundCache<D> =
     SnapshotSource<BoundPagedReader<CacheReader<D, StreamingRead>, CacheBinding<crate::SourceReadMetrics>>>;
 
 fn cache_with_io<D: CacheRecipe>(io: StreamingRead, request: &CollectionRequest, recipe: D) -> Result<BoundCache<D>> {
-    let (binding, focus) = CacheBinding::admit(request, D::READ, |work: crate::SourceReadMetrics| {
-        ReadWorkMetrics::from_mssql_session(work.client, work.session)
-    })?;
+    let (binding, focus) = CacheBinding::admit(request, D::READ, culprit_core::facts::mssql::bind_reader_work)?;
     let native = CacheReader::new(recipe, io, request.budget.clone(), focus, "fixture.invalid".into(), 1433);
     binding.bind(native, request)
 }

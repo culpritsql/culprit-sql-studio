@@ -4,6 +4,28 @@ use super::writers::PageWriterTargetState;
 use super::*;
 use culprit_model::valid_digest;
 
+pub struct HolderLookup {
+    pub origin: culprit_protocol::request_work::NativeRequestOrigin,
+    pub epoch: String,
+    pub query_hash: Option<String>,
+    pub participant_wait_type: Option<String>,
+    pub key: String,
+    pub address: PageWaitAddress,
+    pub task: MssqlPageTaskWait,
+    pub target: Box<MappedPageTarget>,
+    pub original_observed_until: String,
+}
+
+pub type NativeHolderObservation = PageTaskHolderObservation<crate::activity::MssqlActivityPoint>;
+pub type HolderWireSize = fn(&NativeHolderObservation, usize) -> Result<usize>;
+
+pub struct HolderRead {
+    pub context: culprit_protocol::NativeReadContext,
+    pub observation: NativeHolderObservation,
+    pub task_visibility_unavailable: bool,
+    pub optional_sql_error: Option<culprit_model::ErrorCode>,
+}
+
 /// A selected native task address has at most one owner. Two returned rows mean ambiguity, never permission
 /// to choose a representative. The source stops retaining owner candidates at this bound.
 pub const MAX_PAGE_TASK_HOLDER_ROWS: u32 = 2;
@@ -208,6 +230,35 @@ pub struct PageTaskHolderObservation<Request> {
     /// The final task row is a distinct native observation, not a rewritten first point.
     pub after_task: Option<MssqlPageTaskWait>,
     pub after: MssqlPageTaskHolderPoint<Request>,
+}
+
+impl<Request> PageTaskHolderObservation<Request> {
+    pub fn map_requests<Bound>(self, mut bind: impl FnMut(Request) -> Bound) -> PageTaskHolderObservation<Bound> {
+        let page = self.page.map(|page| Box::new(page.map_request(&mut bind)));
+        let mut bind_point = |point: MssqlPageTaskHolderPoint<Request>| MssqlPageTaskHolderPoint {
+            observed_at: point.observed_at,
+            database_writable: point.database_writable,
+            request: point.request,
+            wait: point.wait,
+            holder: MssqlPageTaskHolder {
+                relation: point.holder.relation,
+                matching_owner_rows: point.holder.matching_owner_rows,
+                task: point.holder.task,
+                request: point.holder.request.map(|row| Box::new(bind(*row))),
+            },
+        };
+        PageTaskHolderObservation {
+            observed_from: self.observed_from,
+            observed_until: self.observed_until,
+            focus_key: self.focus_key,
+            target_state: self.target_state,
+            page,
+            final_target: self.final_target,
+            before: bind_point(self.before),
+            after_task: self.after_task,
+            after: bind_point(self.after),
+        }
+    }
 }
 
 impl<Request: PageWaitRequest> PageTaskHolderObservation<Request> {
