@@ -2,7 +2,14 @@ use super::*;
 use culprit_core::{SnapshotDraft as Snapshot, coverage::CoverageExt as _, telemetry::TelemetryRecord};
 
 async fn collect_into_fixture(reader: &mut FakeRead, edition: i64, grant_hint: &str, snapshot: &mut Snapshot) {
-    let coverage = collect_from(reader, edition, grant_hint, &mut snapshot.settings, &mut snapshot.pressure).await;
+    let mut pressure = snapshot.pressure.take().map(|previous| {
+        let mut capture = PressureReading::default();
+        capture.readings.base = previous.base;
+        capture
+    });
+    let coverage = collect_from(reader, edition, grant_hint, &mut snapshot.settings, &mut pressure).await;
+    snapshot.pressure =
+        pressure.map(|capture| culprit_core::facts::mssql::bind_pressure(capture.readings, capture.contexts));
     coverage.append_to(snapshot);
 }
 
@@ -193,7 +200,7 @@ async fn geo_commit_and_read_access_are_available_on_secondary_without_primary_l
 fn scan_snapshot() -> Snapshot {
     let mut snapshot: Snapshot =
         serde_json::from_str(include_str!("../../../../../../../fixtures/mssql-demo.json")).unwrap();
-    snapshot.pressure = Some(Pressure::default());
+    snapshot.pressure = Some(culprit_core::Pressure::default());
     snapshot.settings.clear();
     snapshot.sources.clear();
     snapshot.notes.clear();

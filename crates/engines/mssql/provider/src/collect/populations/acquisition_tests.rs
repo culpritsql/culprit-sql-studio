@@ -113,7 +113,9 @@ async fn compiler_policy_is_read_once_on_workload_owner_then_published_only_afte
         let mut snapshot: FixtureSnapshot =
             serde_json::from_str(include_str!("../../../../../../../fixtures/mssql-demo.json")).unwrap();
         let mut coverage = Coverage::default();
-        let compilation = workloads.take_compilation().attach(&mut snapshot.pressure, &mut coverage);
+        let compilation = workloads
+            .take_compilation()
+            .attach(&mut snapshot.pressure.get_or_insert_with(Default::default).base, &mut coverage);
         culprit_core::facts::mssql::set_query_compilation(&mut snapshot, compilation);
         assert_eq!(native.closed, 1);
         assert_eq!(
@@ -181,7 +183,9 @@ async fn completed_query_store_identity_replaces_endpoint_only_snapshot_identity
     assert!(workloads.database_identity("another-database", "saved-alias.invalid", 1433).is_err());
     snapshot.bind_identity(identity.clone());
     let mut coverage = Coverage::default();
-    let compilation = workloads.take_compilation().attach(&mut snapshot.pressure, &mut coverage);
+    let compilation = workloads
+        .take_compilation()
+        .attach(&mut snapshot.pressure.get_or_insert_with(Default::default).base, &mut coverage);
     culprit_core::facts::mssql::set_query_compilation(&mut snapshot, compilation);
     let raw = culprit_core::facts::mssql::query_compilation(&snapshot).unwrap();
     assert_eq!(raw.context, context);
@@ -378,7 +382,9 @@ async fn empty_duplicate_or_malformed_final_authority_keeps_its_original_failure
         let mut snapshot: FixtureSnapshot =
             serde_json::from_str(include_str!("../../../../../../../fixtures/mssql-demo.json")).unwrap();
         let mut coverage = Coverage::default();
-        let compilation = workloads.take_compilation().attach(&mut snapshot.pressure, &mut coverage);
+        let compilation = workloads
+            .take_compilation()
+            .attach(&mut snapshot.pressure.get_or_insert_with(Default::default).base, &mut coverage);
         culprit_core::facts::mssql::set_query_compilation(&mut snapshot, compilation);
         assert!(culprit_core::facts::mssql::query_compilation(&snapshot).is_none());
         let outcomes = coverage.outcomes();
