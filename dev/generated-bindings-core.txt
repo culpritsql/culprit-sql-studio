@@ -5,7 +5,7 @@ ActivityCensusRead.ts ActivityCompilationAdmissionFocusResult.ts ActivityConditi
 ActivityDetailStatus.ts ActivityEvent.ts ActivityHistory.ts ActivityMonitorEvent.ts ActivityMonitorOptions.ts
 ActivityMonitorSummary.ts ActivityObservation.ts ActivityPeriod.ts ActivityPopulation.ts ActivityProgress.ts
 ActivityReferenceCoverage.ts ActivityRequestFocus.ts ActivityRequestMemoryFocusResult.ts
-ActivityRequestSelector.ts ActivitySessionContext.ts ActivitySnapshotDescription.ts
+ActivityRequestSelector.ts ActivitySnapshotDescription.ts
 ActivityWait.ts ActivityWaitClass.ts ActivityWaitFocus.ts ActivityWaitFocusResult.ts ActivityWaitOwner.ts
 AdviceDisposition.ts AdviceFacts.ts AdviceQuery.ts AnalysisExtension.ts AnalysisOrigin.ts AnalysisProvenance.ts
 AnalysisStage.ts ApplicationAdvice.ts AutomaticTuningOption.ts
@@ -130,7 +130,6 @@ MssqlBlockingSessionPoint.ts
 MssqlCaptureAnalysis.ts
 MssqlDiagnosticFocus.ts
 MssqlFocusedRecipeKind.ts
-MssqlIdleSessionConnection.ts
 MssqlLockTransaction.ts
 MssqlNumaNodeKind.ts MssqlObjectLockAvailability.ts MssqlObjectLockBlocker.ts MssqlObjectLockMode.ts
 MssqlObjectLockPoint.ts MssqlObjectLockResource.ts MssqlObjectLockWaitEdge.ts
@@ -138,8 +137,6 @@ MssqlPoolOperationalRead.ts
 MssqlPrerequisite.ts MssqlQualificationReadWork.ts
 MssqlReadableSecondaryRecoveryPoint.ts
 MssqlRecoveryEndpoint.ts MssqlRedoRequest.ts
-MssqlSessionContext.ts
-MssqlSessionTimeTokens.ts
 MysqlCaptureAnalysis.ts
 NamedRule.ts NativeBlockingOwnerContext.ts
 NativeCatalogCounters.ts NativeCatalogDefinition.ts

@@ -83,7 +83,7 @@ MODEL = PLAN_MODEL | frozenset(name + ".ts" for name in """
 """.split())
 
 PROTOCOL = frozenset(name + ".ts" for name in """
-    ConnectionSpec SshConfig
+    ConnectionSpec SshConfig ActivitySessionContext
     ReadConnectionAttempt ReadConnectionOutcome ReadConnectionPhase ReadConnectionStage ReadConnectionUse ReadConnectionWork
     ReadQueryMetrics ReadStopCount
     SampleHistoryDescription Session SessionActionOutcome SessionActionTarget SessionResourceUsage SessionStatementContext
@@ -262,6 +262,7 @@ def binding_owners():
             MssqlFullTextPopulationTarget MssqlPersistentVersionStore MssqlTableMemory MssqlTableMemoryMetadata MssqlVersionCleanupSweep
             TableMemoryOrigin TableMemoryReport
             QueueKind QueueSample
+            MssqlSessionContext MssqlSessionTimeTokens MssqlIdleSessionConnection
             PageServerReadAvailability PageServerReadStatistics PageServerReadSummary
             IndexContention MssqlIndexExt MssqlTableExt
             DefaultGenerator MssqlCatalogObject MssqlCheckConstraint MssqlColumnDefinition MssqlColumnstoreColumn

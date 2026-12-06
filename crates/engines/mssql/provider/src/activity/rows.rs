@@ -77,7 +77,8 @@ pub(super) fn record_in(row: &Rec, engine: culprit_core::ResolvedEngine) -> Resu
         transaction: if request.is_none() { optional_counter(row, "transaction_id")? } else { None },
         request: request.clone(),
     };
-    let session_context = super::session_context::decode(row, &key, idle, no_current_request)?;
+    let session_context = super::session_context::decode(row, &key, idle, no_current_request)?
+        .map(|context| Box::new(context.map_native(SessionNativeContext::Mssql)));
     let mut observation = ActivityObservation {
         session_context,
         waiting_on_lock,
