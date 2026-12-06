@@ -302,12 +302,12 @@ use crate::query_store::replicas::Population;
 use crate::read::{Parameter, ReadError, ReadSession as Session};
 use crate::{conn::Pool, value::Rec};
 use async_trait::async_trait;
+use culprit_core::facts::mssql::{bind_query_store_history, bind_query_store_source};
 use culprit_core::{
     Result,
     telemetry::{
-        CollectionDescription, CollectionRead, CollectionRequest, CollectionStop, QueryHistoryPopulationBinding,
-        QueryHistoryPopulationBindingEntry, ReadWorkMetrics, SourceObservation, TelemetryRecord, TelemetrySource,
-        TelemetryStream,
+        CollectionDescription, CollectionRead, CollectionRequest, CollectionStop, ReadWorkMetrics, TelemetryRecord,
+        TelemetrySource, TelemetryStream,
     },
 };
 use cursor::{Cursor, PlanRange};
@@ -372,19 +372,32 @@ impl<R: crate::read::NativeRead> Source<R> {
         if matches!(stream, TelemetryStream::QueryDefinitions | TelemetryStream::PlanDefinitions) {
             self.admitted().await?;
             let description = self.description.as_ref().ok_or_else(decode::malformed)?;
-            let interval = &description.value.query_history().ok_or_else(decode::malformed)?.interval.native_id;
+            let interval = &description.history.interval.native_id;
             let native = self
                 .definitions
-                .page(&mut self.session, interval, &self.request.budget, stream, token, description.layout)
+                .page(
+                    &mut self.session,
+                    interval,
+                    &self.request.budget,
+                    stream,
+                    token,
+                    description.history.settings.layout,
+                )
                 .await?;
-            return culprit_core::facts::mssql::bind_query_store_definitions(native, &description.value)
-                .map_err(ReadError::Source);
+            return culprit_core::facts::mssql::bind_query_store_definitions(
+                native,
+                &bind_query_store_source(&description.history),
+            )
+            .map_err(ReadError::Source);
         }
         if self.definitions.is_frozen() {
             return Err(decode::malformed().into());
         }
         let description = self.description.as_ref().ok_or_else(decode::malformed)?;
-        if stream == TelemetryStream::QueryWaits && !description.waits_supported() {
+        if stream == TelemetryStream::QueryWaits
+            && description.history.settings.wait_capture
+                == culprit_protocol::wait_semantics::WaitCaptureState::Unavailable
+        {
             return Ok(CollectionRead::Stopped(CollectionStop::SourceUnavailable));
         }
         let Some(query) = self.prepare_page(stream, token)? else {
@@ -397,24 +410,13 @@ impl<R: crate::read::NativeRead> Source<R> {
 
     fn prepare_page(&self, stream: TelemetryStream, token: Option<&str>) -> Result<Option<PageQuery>> {
         let description = self.description.as_ref().ok_or_else(decode::malformed)?;
-        let interval = description
-            .value
-            .query_history()
-            .ok_or_else(decode::malformed)?
-            .interval
-            .native_id
-            .parse()
-            .map_err(|_| decode::malformed())?;
+        let interval = description.history.interval.native_id.parse().map_err(|_| decode::malformed())?;
         let mut parameters =
             vec![Parameter::Integer(i64::from(self.request.budget.page_rows) + 1), Parameter::Integer(interval)];
         let range = if let Some(token) = token {
-            let mut cursor = Cursor::parse(
-                token,
-                stream,
-                &description.value.query_history().ok_or_else(decode::malformed)?.interval.native_id,
-            )?;
+            let mut cursor = Cursor::parse(token, stream, &description.history.interval.native_id)?;
             match cursor.next_range(
-                &description.replica_group_ids,
+                &description.history.replica_group_ids,
                 description.plan_upper_bound,
                 description.range_population(),
             )? {
@@ -432,8 +434,8 @@ impl<R: crate::read::NativeRead> Source<R> {
         };
         let selected = range.as_ref().map(|(_, population, _)| *population);
         let sql = match stream {
-            TelemetryStream::QueryRuntime => sql::runtime(selected, &description.layout),
-            TelemetryStream::QueryWaits => sql::waits(selected, &description.layout),
+            TelemetryStream::QueryRuntime => sql::runtime(selected, &description.history.settings.layout),
+            TelemetryStream::QueryWaits => sql::waits(selected, &description.history.settings.layout),
             _ => return Err(decode::malformed()),
         };
         Ok(Some(PageQuery { sql, parameters, range }))
@@ -456,7 +458,7 @@ impl<R: crate::read::NativeRead> Source<R> {
             }
             None if overflow => Some(Cursor::new(
                 stream,
-                description.value.query_history().ok_or_else(decode::malformed)?.interval.native_id.clone(),
+                description.history.interval.native_id.clone(),
                 description.range_population(),
             )),
             None => None,
@@ -467,10 +469,11 @@ impl<R: crate::read::NativeRead> Source<R> {
                 next_cursor: cursor.map(|cursor| cursor.encode()).transpose()?,
             });
         }
+        let source = bind_query_store_source(&description.history);
         let mut records = Vec::with_capacity(rows.len());
         for row in &rows {
             let population = Population::from_row(row)?;
-            if description.layout.partitioned != matches!(population, Population::ReplicaGroup(_)) {
+            if description.history.settings.layout.partitioned != matches!(population, Population::ReplicaGroup(_)) {
                 return Ok(CollectionRead::Stopped(CollectionStop::SourceChanged));
             }
             if let Some((selected, range)) = &selected {
@@ -482,13 +485,13 @@ impl<R: crate::read::NativeRead> Source<R> {
                     return Ok(CollectionRead::Stopped(CollectionStop::SourceChanged));
                 }
             }
-            let definition = self.definitions.reference(row, |plan| {
-                culprit_core::facts::mssql::bind_query_store_reference(plan, &description.value)
-            })?;
+            let definition = self
+                .definitions
+                .reference(row, |plan| culprit_core::facts::mssql::bind_query_store_reference(plan, &source))?;
             let record =
                 TelemetryRecord::from(culprit_mssql_knowledge::query_store::fragment::decode(row, stream, definition)?);
             if matches!(&record, TelemetryRecord::QueryRuntime(runtime)
-                if runtime.page_server_reads.as_ref().is_none_or(|statistics| statistics.availability != description.layout.page_server_reads))
+                if runtime.page_server_reads.as_ref().is_none_or(|statistics| statistics.availability != description.history.settings.layout.page_server_reads))
             {
                 return Ok(CollectionRead::Stopped(CollectionStop::SourceChanged));
             }
@@ -499,7 +502,7 @@ impl<R: crate::read::NativeRead> Source<R> {
         }
         if records.iter().any(|record| {
             record.measurement_key().is_none_or(|key| {
-                !description.value.accepts_measurement(key)
+                !source.accepts_measurement(key)
                     || !key
                         .native
                         .qualifiers
@@ -532,7 +535,7 @@ impl<R: crate::read::NativeRead> Source<R> {
             let mut remaining = cursor.clone();
             remaining
                 .next_range(
-                    &description.replica_group_ids,
+                    &description.history.replica_group_ids,
                     description.plan_upper_bound,
                     description.range_population(),
                 )?
@@ -552,8 +555,8 @@ impl<R: crate::read::NativeRead> TelemetrySource for Source<R> {
         let acquisition =
             database_acquisition::DatabaseAcquisition::read(&mut self.session, &self.host, self.port).await?;
         acquisition.admit(&mut self.session).await?;
-        let description = description::read(&mut self.session, &self.request, acquisition).await?;
-        let value = description.value.clone();
+        let description = description::read(&mut self.session, self.request.bounds()?, acquisition).await?;
+        let value = bind_query_store_source(&description.history);
         self.description = Some(description);
         self.progress.described();
         Ok(value)
@@ -583,19 +586,16 @@ impl<R: crate::read::NativeRead> TelemetrySource for Source<R> {
         self.progress.verifying()?;
         self.admitted().await.map_err(ReadError::into_error)?;
         let before = self.description.as_ref().ok_or_else(decode::malformed)?;
-        let mut current = description::read(&mut self.session, &self.request, before.acquisition.clone()).await?;
+        let mut current =
+            description::read(&mut self.session, self.request.bounds()?, before.acquisition.clone()).await?;
         let after = before.acquisition.recheck(&mut self.session, &self.host, self.port).await?;
-        let owner = before.acquisition.completed(&after)?;
-        let SourceObservation::QueryHistory(history) = &mut current.value.observation else {
-            return Err(decode::malformed());
-        };
-        history.acquisition_owner = Some(Box::new(owner));
+        current.history.owner = before.acquisition.completed(&after)?;
+        let history = bind_query_store_history(&current.history);
         // Revalidate every original native metadata fact before deriving membership from already drained rows.
         if !history.is_valid() {
             return Err(decode::malformed());
         }
-        if before
-            .value
+        if bind_query_store_source(&before.history)
             .completed(culprit_core::telemetry::SourceCompletion::QueryHistory(Box::new(history.clone())))
             .is_err()
         {
@@ -611,24 +611,14 @@ impl<R: crate::read::NativeRead> TelemetrySource for Source<R> {
                 &history.interval.until,
             )?;
             let catalog = crate::query_store::replicas::native_catalog(&catalog)?;
-            history.population_binding = QueryHistoryPopulationBinding::Dimensions {
-                bindings: catalog
-                    .populations
-                    .iter()
-                    .map(|population| QueryHistoryPopulationBindingEntry {
-                        population: population.identity.clone(),
-                        qualifiers: [("replica_group_id".into(), population.identity.id.clone())].into(),
-                    })
-                    .collect(),
-            };
-            history.dimensions.insert(
-                "replica_group_id".into(),
-                catalog.populations.iter().map(|population| population.identity.id.clone()).collect(),
-            );
-            history.population_catalog = Some(catalog);
+            current.history.replica_group_ids =
+                catalog.populations.iter().map(|population| population.identity.id.clone()).collect();
+            current.history.population_catalog = Some(catalog);
         }
         self.progress.verified();
-        Ok(culprit_core::telemetry::SourceCompletion::QueryHistory(Box::new(history.clone())))
+        Ok(culprit_core::telemetry::SourceCompletion::QueryHistory(Box::new(bind_query_store_history(
+            &current.history,
+        ))))
     }
     async fn close(&mut self) -> culprit_protocol::SourceShutdown {
         self.progress.close();

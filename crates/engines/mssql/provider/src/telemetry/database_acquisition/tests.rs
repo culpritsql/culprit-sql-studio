@@ -5,6 +5,7 @@ use crate::{
     telemetry::history_tests::{authority, native_platform, pressure},
     value::{Rec, Val},
 };
+use culprit_protocol::SourceShutdown;
 use std::sync::{
     Arc,
     atomic::{AtomicU64, Ordering},

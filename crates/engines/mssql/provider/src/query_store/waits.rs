@@ -2,8 +2,11 @@
 use super::window_sql::IntervalFilter;
 pub(crate) use culprit_mssql_knowledge::query_store::{
     sql::WAIT_RELATION as RELATION,
-    waits::{Summary, capture_state, coverage, fold, semantics},
+    waits::{Summary, coverage, fold},
 };
+
+#[cfg(test)]
+pub(crate) use culprit_mssql_knowledge::query_store::waits::semantics;
 
 pub(super) fn summary_sql(by_plan: bool, population: super::replicas::Population, window: &IntervalFilter) -> String {
     summary_query(by_plan, by_plan, population == super::replicas::Population::AllGroups, population, window)
