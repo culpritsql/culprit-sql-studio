@@ -4,11 +4,8 @@
 mod clickhouse;
 #[cfg(feature = "mssql")]
 mod mssql;
-#[cfg(all(test, feature = "mysql-native-tests"))]
-pub(crate) mod mysql_fixture;
-
 #[cfg(feature = "mysql")]
-mod mysql;
+pub(crate) mod mysql;
 #[cfg(any(feature = "postgres", feature = "yugabyte"))]
 mod pgwire;
 #[cfg(feature = "postgres")]

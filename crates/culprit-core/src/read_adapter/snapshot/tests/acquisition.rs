@@ -1,9 +1,9 @@
 use super::{
-    CollectionBudget, CollectionDescription, CollectionRead, CollectionRequest, CollectionSelection, CollectionSubject,
-    DatabaseIdentity, FROM, MeasurementScope, NativeIdentity, PagedSnapshotDescription, ReadBatch, ReadWorkMetrics,
-    Reader, Result, Row, SnapshotDataset, SnapshotReader, SnapshotRecheck, SnapshotRecord, SnapshotSource,
-    SourceCompletion, SourceObservation, SourcePartition, SourceShutdown, TelemetryRecord, TelemetrySource,
-    TelemetryStream, UNTIL, batch,
+    CollectionBudget, CollectionDescription, CollectionRead, CollectionRequest, CollectionSelection, CollectionStop,
+    CollectionSubject, DatabaseIdentity, FROM, MeasurementScope, NativeIdentity, PagedSnapshotDescription, ReadBatch,
+    ReadWorkMetrics, Reader, Result, Row, SnapshotDataset, SnapshotReader, SnapshotRecheck, SnapshotRecord,
+    SnapshotSource, SourceCompletion, SourceObservation, SourcePartition, SourceShutdown, TelemetryRecord,
+    TelemetrySource, TelemetryStream, UNTIL, batch,
 };
 use crate::engine_ids;
 use crate::telemetry::{
@@ -17,6 +17,7 @@ struct Acquired {
     execution: NativeReadContext,
     final_owner: Option<NativeReadContext>,
     final_settings: Option<NativeSettingsContext>,
+    value: Option<String>,
 }
 fn execution() -> NativeReadContext {
     NativeReadContext {
@@ -68,7 +69,7 @@ impl SnapshotReader for Acquired {
                 scope: MeasurementScope::Server,
                 nature: SettingNature::Configuration,
                 value: None,
-                value_in_use: Some(row.value.to_string()),
+                value_in_use: self.value.clone().or_else(|| Some(row.value.to_string())),
                 value_for_secondary: None,
                 unit: None,
                 native_context: None,
@@ -109,6 +110,7 @@ async fn same_snapshot_pager_requires_typed_final_owner_and_keeps_data_namespace
             inner: Reader::new([batch(&[1], true)]),
             execution: initial,
             final_owner: (case != "missing").then_some(final_owner),
+            value: None,
             final_settings: (case != "missing-format").then(|| NativeSettingsContext {
                 format: NativeSettingsFormat::PostgresSettings,
                 version: if case == "changed-format" { "180007" } else { "180006" }.into(),
@@ -141,4 +143,34 @@ async fn same_snapshot_pager_requires_typed_final_owner_and_keeps_data_namespace
         }
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
     }
+}
+
+#[tokio::test]
+async fn oversized_setting_cannot_seal_or_trigger_final_native_work() {
+    let reader = Acquired {
+        inner: Reader::new([batch(&[1], true)]),
+        execution: execution(),
+        final_owner: None,
+        final_settings: None,
+        value: Some("x".repeat(8192)),
+    };
+    let request = CollectionRequest {
+        subject: CollectionSubject::Database,
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Settings),
+        budget: CollectionBudget {
+            page_bytes: 2048,
+            total_bytes: 4096,
+            max_sql_bytes: 2048,
+            max_plan_bytes: 2048,
+            ..Default::default()
+        },
+    };
+    let calls = reader.inner.calls.clone();
+    let mut source = SnapshotSource::new(reader, &request).unwrap();
+    source.describe().await.unwrap();
+    let error = source.read_page(TelemetryStream::SettingObservations, None).await.unwrap_err();
+    assert_eq!(CollectionStop::from_error(&error), CollectionStop::ByteLimit);
+    assert!(source.finish().await.is_err());
+    assert_eq!(source.close().await, SourceShutdown::Quiescent);
+    assert_eq!(*calls.lock().unwrap(), ["describe", "begin", "next", "close"]);
 }

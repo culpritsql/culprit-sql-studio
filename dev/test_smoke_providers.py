@@ -1135,7 +1135,7 @@ class NativeSelection(unittest.TestCase):
 
     def test_explicit_replication_movement_selection_enables_the_host_fixture(self):
         database = smoke.Database(next(fixture for fixture in smoke.FIXTURES if fixture.name == "mysql"))
-        selection = "registry::mysql_fixture::replication_movement::"
+        selection = "registry::mysql::fixture::replication_movement::"
         with patch.object(database, "test") as run:
             database.verify([("culprit-workspace", selection)])
         run.assert_called_once_with("culprit-workspace", selection, test_features=("mysql-native-tests",))

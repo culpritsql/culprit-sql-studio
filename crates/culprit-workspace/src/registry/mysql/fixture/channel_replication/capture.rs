@@ -5,7 +5,7 @@ use culprit_collector_host::capture::collect_once;
 use culprit_read::cancellation::CollectionCancellation;
 use std::path::Path;
 
-pub(in crate::registry::mysql_fixture) fn request(budget: CollectionBudget) -> CollectionRequest {
+pub(in crate::registry::mysql::fixture) fn request(budget: CollectionBudget) -> CollectionRequest {
     CollectionRequest {
         subject: CollectionSubject::Database,
         selection: CollectionSelection::plain_snapshot(SnapshotDataset::Replication),
@@ -89,7 +89,7 @@ async fn attempt(
     result
 }
 
-pub(in crate::registry::mysql_fixture) fn show_work<'a>(
+pub(in crate::registry::mysql::fixture) fn show_work<'a>(
     metrics: &'a ReadWorkMetrics,
     flavor: Flavor,
     version: &str,
@@ -105,7 +105,7 @@ pub(in crate::registry::mysql_fixture) fn show_work<'a>(
     metric
 }
 
-pub(in crate::registry::mysql_fixture) fn samples(rows: &[ExportedRecord]) -> Vec<&NativeReplicationSample> {
+pub(in crate::registry::mysql::fixture) fn samples(rows: &[ExportedRecord]) -> Vec<&NativeReplicationSample> {
     rows.iter()
         .map(|row| {
             let TelemetryRecord::Replication(point) = &row.record else { panic!("native replication stream") };
