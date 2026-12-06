@@ -151,26 +151,24 @@ fn observe_throttling(
     )
 }
 
+/// Built-in notification sink registrations enabled by this host's Cargo features.
+const BUILTIN_SINKS: &[culprit_notify::SinkRegistration] = &[
+    #[cfg(feature = "notify-slack")]
+    culprit_notify_slack::REGISTRATION,
+    #[cfg(feature = "notify-teams")]
+    culprit_notify_teams::REGISTRATION,
+    #[cfg(feature = "notify-pagerduty")]
+    culprit_notify_pagerduty::REGISTRATION,
+    #[cfg(feature = "notify-webhook")]
+    culprit_notify_webhook::REGISTRATION,
+    #[cfg(feature = "notify-github")]
+    culprit_notify_github::REGISTRATION,
+];
+
 /// Construct a `Notifier` pre-populated with all compiled built-in sink adapters.
 /// Embedders can register additional custom sinks via `.with_sink(Arc::new(MySink))`.
 pub fn builtin_notifier() -> Notifier {
-    builtin_sinks().into_iter().fold(Notifier::new(), Notifier::with_sink)
-}
-
-fn builtin_sinks() -> impl IntoIterator<Item = Arc<dyn NotificationSink>> {
-    let sinks: [Arc<dyn NotificationSink>; _] = [
-        #[cfg(feature = "notify-slack")]
-        Arc::new(culprit_notify_slack::SlackSink::new()),
-        #[cfg(feature = "notify-teams")]
-        Arc::new(culprit_notify_teams::TeamsSink::new()),
-        #[cfg(feature = "notify-pagerduty")]
-        Arc::new(culprit_notify_pagerduty::PagerDutySink::new()),
-        #[cfg(feature = "notify-webhook")]
-        Arc::new(culprit_notify_webhook::WebhookSink::new()),
-        #[cfg(feature = "notify-github")]
-        Arc::new(culprit_notify_github::GitHubIssueSink::new()),
-    ];
-    sinks
+    Notifier::new().with_registrations(BUILTIN_SINKS)
 }
 
 #[derive(Serialize, Deserialize)]
@@ -323,12 +321,15 @@ fn built_in_kinds_match_catalog() {
         #[cfg(feature = "notify-webhook")]
         "webhook",
     ];
-    let mut kinds: Vec<_> = builtin_sinks().into_iter().map(|sink| sink.kind()).collect();
+    let mut kinds: Vec<_> = BUILTIN_SINKS.iter().map(|entry| entry.kind).collect();
     let count = kinds.len();
     kinds.sort_unstable();
     kinds.dedup();
     assert_eq!(kinds.len(), count, "built-in notification sink kinds must be unique");
     assert_eq!(kinds, expected);
+    for entry in BUILTIN_SINKS {
+        assert_eq!((entry.build)().kind(), entry.kind);
+    }
     let notifier = builtin_notifier();
     assert_eq!(notifier.sink_kinds(), expected);
     for kind in expected {

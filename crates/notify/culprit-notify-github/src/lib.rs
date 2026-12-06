@@ -6,15 +6,17 @@ use async_trait::async_trait;
 use culprit_auth::{CredentialResolver, https_origin};
 use culprit_model::{Error, Result, t};
 use culprit_notify::{
-    NotificationSink, NotificationTransport, SanitizedAlertEvent, SinkDeliveryReceipt, markdown_text,
+    NotificationSink, NotificationTransport, SanitizedAlertEvent, SinkDeliveryReceipt, SinkRegistration, markdown_text,
 };
 use culprit_read::cancellation::CollectionCancellation;
 use issues::{ALERT_LABEL, GitHubIssues};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::borrow::Cow;
+use std::{borrow::Cow, sync::Arc};
 
 const SINK_KIND: &str = "github-issues";
+
+pub const REGISTRATION: SinkRegistration = SinkRegistration::new(SINK_KIND, || Arc::new(GitHubIssueSink::new()));
 
 #[derive(Default)]
 pub struct GitHubIssueSink;
@@ -122,39 +124,40 @@ impl GitHubIssueSink {
             String::new(),
             markdown_paragraph(&event.summary),
             String::new(),
-            format!("- **Resource:** {}", code_span(&event.resource_alias)),
-            format!("- **Category:** `{}`", event.category.slug()),
-            format!("- **Severity:** `{}`", event.severity.label()),
-            format!("- **Observed:** {}", code_span(&event.observed_at)),
-            format!("- **Correlation key:** {}", code_span(&event.dedup_key)),
+            format!("- **{}:** {}", t!("notify.event.field_resource"), code_span(&event.resource_alias)),
+            format!("- **{}:** `{}`", t!("notify.event.field_category"), event.category.slug()),
+            format!("- **{}:** `{}`", t!("notify.event.field_severity"), event.severity.label()),
+            format!("- **{}:** {}", t!("notify.event.field_observed"), code_span(&event.observed_at)),
+            format!("- **{}:** {}", t!("notify.event.field_correlation_key"), code_span(&event.dedup_key)),
         ];
         if let Some(env) = &event.environment {
-            lines.push(format!("- **Environment:** {}", code_span(env)));
+            lines.push(format!("- **{}:** {}", t!("notify.event.field_environment"), code_span(env)));
         }
         if let Some(sql) = &event.culprit_query {
             lines.push(String::new());
-            lines.push("**Redacted SQL:**".into());
+            lines.push(format!("**{}:**", t!("notify.event.field_redacted_sql")));
             let fence = backtick_delimiter(sql, 3);
             lines.push(format!("{fence}sql\n{sql}\n{fence}"));
         }
         if let Some(fix) = &event.developer_action {
             lines.push(String::new());
-            lines.push(format!("**Recommended action:** {}", markdown_text(fix)));
+            lines.push(format!("**{}:** {}", t!("notify.event.field_recommended_action"), markdown_text(fix)));
         }
         if let Some(verify) = &event.verification {
             lines.push(String::new());
-            lines.push(format!("**Verification:** {}", markdown_text(verify)));
+            lines.push(format!("**{}:** {}", t!("notify.event.field_verification"), markdown_text(verify)));
         }
         if !event.proximity_marks.is_empty() {
             lines.push(String::new());
             lines.push(format!(
-                "_Nearby timeline marks (proximity only, not proof):_ {}",
+                "_{}:_ {}",
+                t!("notify.event.field_nearby_timeline_marks"),
                 markdown_text(&event.proximity_marks.join(", "))
             ));
         }
         if let Some(link) = &event.deep_link {
             lines.push(String::new());
-            lines.push(format!("[Inspect in Culprit]({})", markdown_destination(link)));
+            lines.push(format!("[{}]({})", t!("notify.event.inspect_action"), markdown_destination(link)));
         }
         lines.join("\n")
     }
@@ -224,32 +227,17 @@ mod tests {
     mod lookup;
 
     use super::*;
-    use culprit_auth::{BearerTokenProvider, DatabaseTokenProvider, PasswordCredential};
     use culprit_notify::{
         AlertCategory, AlertSeverity, AlertTransition, HttpMethod, OutboundHttpResponse, RecordedTransport,
-        RedactedAlertEvent,
+        RedactedAlertEvent, test_support::StaticSecretCredentials,
     };
-    use std::sync::Arc;
 
-    struct Creds(culprit_model::Secret);
-    fn user_credentials() -> Creds {
-        Creds("ghp_testtoken".into())
+    fn creds(token: &str) -> StaticSecretCredentials {
+        StaticSecretCredentials::single("gh_bot", token)
     }
 
-    impl CredentialResolver for Creds {
-        fn bearer(&self, _: &str) -> Result<Arc<dyn BearerTokenProvider>> {
-            Err(Error::invalid("no"))
-        }
-        fn database(&self, _: &str) -> Result<Arc<dyn DatabaseTokenProvider>> {
-            Err(Error::invalid("no"))
-        }
-        fn validate_password(&self, profile: &str) -> Result<()> {
-            (profile == "gh_bot").then_some(()).ok_or_else(|| Error::invalid("missing"))
-        }
-        fn password(&self, profile: &str) -> Result<PasswordCredential> {
-            self.validate_password(profile)?;
-            Ok(PasswordCredential { username: "bot".into(), password: self.0.copy_secret() })
-        }
+    fn user_credentials() -> StaticSecretCredentials {
+        creds("ghp_testtoken")
     }
 
     fn config() -> Value {

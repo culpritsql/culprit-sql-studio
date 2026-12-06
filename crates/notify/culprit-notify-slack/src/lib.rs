@@ -4,12 +4,17 @@ use async_trait::async_trait;
 use culprit_auth::{CredentialResolver, https_origin};
 use culprit_model::{Error, Result, t};
 use culprit_notify::{
-    HttpMethod, MAX_ALERT_RESPONSE_BYTES, NotificationSink, NotificationTransport, OutboundHttpRequest,
-    SanitizedAlertEvent, SinkDeliveryReceipt, resolve_secret_endpoint,
+    NotificationSink, NotificationTransport, SanitizedAlertEvent, SinkDeliveryReceipt, SinkRegistration,
+    WebhookAcknowledgement, deliver_webhook_json,
 };
 use culprit_read::cancellation::CollectionCancellation;
 use serde::Deserialize;
 use serde_json::{Value, json};
+use std::sync::Arc;
+
+const SINK_KIND: &str = "slack";
+
+pub const REGISTRATION: SinkRegistration = SinkRegistration::new(SINK_KIND, || Arc::new(SlackSink::new()));
 
 #[derive(Default)]
 pub struct SlackSink;
@@ -48,16 +53,20 @@ impl SlackSink {
     }
 
     pub fn format_payload(event: &SanitizedAlertEvent, channel: Option<&str>) -> Value {
-        let prefix = if event.transition.is_resolution() { "RESOLVED" } else { event.severity.label() };
+        let prefix = if event.transition.is_resolution() {
+            t!("notify.event.badge_resolved")
+        } else {
+            event.severity.label().into()
+        };
         let header_text = format!("[{}] {}: {}", prefix.to_ascii_uppercase(), event.resource_alias, event.headline);
         let mut fields = vec![
-            labelled_text("Resource", &event.resource_alias, "`", FIELD_LIMIT),
-            labelled_text("Category", event.category.slug(), "`", FIELD_LIMIT),
-            labelled_text("Observed", &event.observed_at, "`", FIELD_LIMIT),
-            labelled_text("Correlation", &event.dedup_key, "`", FIELD_LIMIT),
+            labelled_text(&t!("notify.event.field_resource"), &event.resource_alias, "`", FIELD_LIMIT),
+            labelled_text(&t!("notify.event.field_category"), event.category.slug(), "`", FIELD_LIMIT),
+            labelled_text(&t!("notify.event.field_observed"), &event.observed_at, "`", FIELD_LIMIT),
+            labelled_text(&t!("notify.event.field_correlation"), &event.dedup_key, "`", FIELD_LIMIT),
         ];
         if let Some(env) = &event.environment {
-            fields.push(labelled_text("Environment", env, "`", FIELD_LIMIT));
+            fields.push(labelled_text(&t!("notify.event.field_environment"), env, "`", FIELD_LIMIT));
         }
         let mut blocks = vec![
             json!({ "type": "header", "text": plain_text(&header_text, HEADER_LIMIT) }),
@@ -68,17 +77,20 @@ impl SlackSink {
             let query: String = query.chars().take(1500).collect();
             blocks.push(json!({
                 "type": "section",
-                "text": labelled_text("Redacted culprit SQL", &query, "```", TEXT_LIMIT)
+                "text": labelled_text(&t!("notify.event.field_redacted_culprit_sql"), &query, "```", TEXT_LIMIT)
             }));
         }
         if let Some(action) = &event.developer_action {
-            blocks.push(json!({ "type": "section", "text": labelled_text("Fix", action, "", TEXT_LIMIT) }));
+            blocks.push(json!({
+                "type": "section",
+                "text": labelled_text(&t!("notify.event.field_fix"), action, "", TEXT_LIMIT)
+            }));
         }
         if !event.proximity_marks.is_empty() {
             let marks = event.proximity_marks.join(", ");
             blocks.push(json!({
                 "type": "context",
-                "elements": [plain_text(&format!("Nearby timeline marks (proximity, not proof): {marks}"), TEXT_LIMIT)]
+                "elements": [plain_text(&t!("notify.event.proximity_marks_slack", marks = marks), TEXT_LIMIT)]
             }));
         }
         if let Some(link) = &event.deep_link {
@@ -86,7 +98,7 @@ impl SlackSink {
                 "type": "actions",
                 "elements": [{
                     "type": "button",
-                    "text": { "type": "plain_text", "text": "Inspect in Culprit" },
+                    "text": { "type": "plain_text", "text": t!("notify.event.inspect_action") },
                     "url": link
                 }]
             }));
@@ -147,7 +159,7 @@ fn slack_text(value: &str, mut remaining: usize) -> String {
 #[async_trait]
 impl NotificationSink for SlackSink {
     fn kind(&self) -> &'static str {
-        "slack"
+        SINK_KIND
     }
 
     fn validate_config(&self, config: &Value, credentials: &dyn CredentialResolver) -> Result<()> {
@@ -164,63 +176,42 @@ impl NotificationSink for SlackSink {
         cancellation: &CollectionCancellation,
     ) -> Result<SinkDeliveryReceipt> {
         let cfg = Self::parse_config(config)?;
-        let secret = credentials.secret(&cfg.credential)?;
-        let url = resolve_secret_endpoint(&cfg.origin, &secret)?;
         let payload = Self::format_payload(event, cfg.channel.as_deref());
-        let body = serde_json::to_vec(&payload).map_err(|_| Error::internal(t!("notify.delivery.encode_failed")))?;
-        let response = transport
-            .send_http_observed(
-                OutboundHttpRequest {
-                    method: HttpMethod::Post,
-                    url,
-                    headers: vec![("Content-Type", "application/json".into())],
-                    body: Some(culprit_model::Secret::new(body)),
-                    max_response_bytes: MAX_ALERT_RESPONSE_BYTES,
-                },
-                cancellation,
-            )
-            .await?;
         // Incoming webhooks define 200 as success and other statuses as failures.
         // https://docs.slack.dev/changelog/2016-05-17-changes-to-errors-for-incoming-webhooks/#how-to-prepare
-        let status_code = response.delivery_status_for_acknowledgement(self.kind(), 200)?;
-        Ok(SinkDeliveryReceipt { sink_kind: self.kind().into(), status_code, external_id: None, warning: None })
+        deliver_webhook_json(
+            self.kind(),
+            &cfg.origin,
+            &cfg.credential,
+            &payload,
+            WebhookAcknowledgement::Exact(200),
+            credentials,
+            transport,
+            cancellation,
+        )
+        .await
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use culprit_auth::{BearerTokenProvider, DatabaseTokenProvider, PasswordCredential};
     use culprit_notify::{
         AlertCategory, AlertSeverity, AlertTransition, ObservedHttpResponse, RecordedTransport, RedactedAlertEvent,
-        ResponseBodyError,
+        ResponseBodyError, test_support::StaticSecretCredentials,
     };
-    use std::sync::Arc;
 
-    struct Creds;
-    impl CredentialResolver for Creds {
-        fn bearer(&self, _: &str) -> Result<Arc<dyn BearerTokenProvider>> {
-            Err(Error::invalid("no"))
-        }
-        fn database(&self, _: &str) -> Result<Arc<dyn DatabaseTokenProvider>> {
-            Err(Error::invalid("no"))
-        }
-        fn validate_password(&self, profile: &str) -> Result<()> {
-            (profile == "slack_ops").then_some(()).ok_or_else(|| Error::invalid("missing"))
-        }
-        fn password(&self, profile: &str) -> Result<PasswordCredential> {
-            self.validate_password(profile)?;
-            Ok(PasswordCredential { username: "slack".into(), password: "/services/T1/B2/SEC".into() })
-        }
+    fn creds() -> StaticSecretCredentials {
+        StaticSecretCredentials::single("slack_ops", "/services/T1/B2/SEC")
     }
 
     #[tokio::test]
     async fn slack_sink_validates_origin_formats_block_kit_and_dispatches_via_injected_transport() {
         let sink = SlackSink::new();
         let cfg = json!({ "origin": "https://hooks.slack.com", "credential": "slack_ops", "channel": "#db-alerts" });
-        sink.validate_config(&cfg, &Creds).unwrap();
+        sink.validate_config(&cfg, &creds()).unwrap();
         assert!(
-            sink.validate_config(&json!({ "origin": "http://hooks.slack.com", "credential": "slack_ops" }), &Creds)
+            sink.validate_config(&json!({ "origin": "http://hooks.slack.com", "credential": "slack_ops" }), &creds())
                 .is_err()
         );
 
@@ -245,7 +236,8 @@ mod tests {
         }
         .sanitized_in(&culprit_portable_roster::builtin_roster());
         let transport = RecordedTransport::default();
-        let receipt = sink.deliver(&event, &cfg, &Creds, &transport, &CollectionCancellation::default()).await.unwrap();
+        let receipt =
+            sink.deliver(&event, &cfg, &creds(), &transport, &CollectionCancellation::default()).await.unwrap();
         assert_eq!(receipt.status_code, 200);
         let calls = transport.calls();
         assert_eq!(calls.len(), 1);
@@ -281,7 +273,7 @@ mod tests {
             .deliver(
                 &event.sanitized_in(&culprit_portable_roster::builtin_roster()),
                 &config,
-                &Creds,
+                &creds(),
                 &transport,
                 &CollectionCancellation::default(),
             )

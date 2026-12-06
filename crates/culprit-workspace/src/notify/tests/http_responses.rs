@@ -101,7 +101,8 @@ async fn dispatch_replies(
 
 #[tokio::test]
 async fn rejected_alerts_keep_the_whole_error_free_of_request_header_and_body_data() {
-    for sink in builtin_sinks() {
+    for entry in BUILTIN_SINKS {
+        let sink = (entry.build)();
         let mut reply = ureq::http::Response::builder()
             .status(429)
             .header("Retry-After", HEADER_MARKER)
@@ -125,7 +126,8 @@ async fn rejected_alerts_keep_the_whole_error_free_of_request_header_and_body_da
 
 #[tokio::test]
 async fn only_documented_statuses_clear_pending_alerts_with_unreadable_bodies() {
-    for sink in builtin_sinks() {
+    for entry in BUILTIN_SINKS {
+        let sink = (entry.build)();
         let accepted = match sink.kind() {
             "slack" => [true, false, false],
             "pagerduty" => [false, true, false],
@@ -147,7 +149,8 @@ async fn only_documented_statuses_clear_pending_alerts_with_unreadable_bodies() 
 }
 
 fn sink(kind: &str) -> Arc<dyn NotificationSink> {
-    builtin_sinks().into_iter().find(|sink| sink.kind() == kind).unwrap()
+    let entry = BUILTIN_SINKS.iter().find(|entry| entry.kind == kind).unwrap();
+    (entry.build)()
 }
 
 fn reply(status: u16, body: &[u8]) -> ObservedHttpResponse {
