@@ -197,7 +197,29 @@ fn a_deadline_uses_the_source_clock_and_the_exact_materialization_and_objective(
     assert!(aggregate.behind_objective().is_none() && !aggregate.is_valid());
     aggregate.materialized_only = true;
     row.key = subject;
-    assert!(timescale_freshness_point(&source, &row).is_some());
+    assert!(source.timescale_original().unwrap().freshness(&row).is_some());
+    let healthy = TelemetryRecord::Operational(row.clone());
+    assert!(ProviderIncidentSource::TimescaleJobs.observes_healthy(&source, &healthy));
+    assert!(DiagnosticOriginalCondition::from_record(&source, &healthy).is_none());
+    let crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(
+        crate::facts::PostgresFact::TimescaleContinuousAggregate(aggregate),
+    )) = &mut row.body
+    else {
+        panic!()
+    };
+    aggregate.materialization.as_mut().unwrap().boundary = "2020-01-02T11:00:00.499999Z".into();
+    let late = TelemetryRecord::Operational(row.clone());
+    let replay: TelemetryRecord = serde_json::from_slice(&serde_json::to_vec(&late).unwrap()).unwrap();
+    for record in [&late, &replay] {
+        let Some(DiagnosticOriginalCondition::Provider { incident }) =
+            DiagnosticOriginalCondition::from_record(&source, record)
+        else {
+            panic!("missing qualified materialization incident");
+        };
+        assert!(matches!(incident, ProviderIncident::TimescaleMaterializationLate { max_lag_minutes: 60, .. }));
+        assert!(incident.original_detail(&source, record).is_some());
+        assert!(!ProviderIncidentSource::TimescaleJobs.observes_healthy(&source, record));
+    }
     let mut foreign = source.clone();
     let SourceObservation::Snapshot {
         header: None,
@@ -208,5 +230,7 @@ fn a_deadline_uses_the_source_clock_and_the_exact_materialization_and_objective(
         panic!()
     };
     metadata.extension.as_mut().unwrap().qualifiers.insert("version".into(), "2.32.0".into());
-    assert!(timescale_freshness_point(&foreign, &row).is_none());
+    assert!(foreign.timescale_original().and_then(|original| original.freshness(&row)).is_none());
+    assert!(DiagnosticOriginalCondition::from_record(&foreign, &replay).is_none());
+    assert!(!ProviderIncidentSource::TimescaleJobs.observes_healthy(&foreign, &replay));
 }

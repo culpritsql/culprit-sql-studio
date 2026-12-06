@@ -22,52 +22,6 @@ pub(super) fn from_operational_record(
             ProviderIncidentSource::PostgresDatabase | ProviderIncidentSource::PostgresArchiver,
             crate::ObservationBody::CounterSet(point),
         ) => ProviderIncident::postgres_event(family, header, row, point),
-        (
-            ProviderIncidentSource::TimescaleJobs,
-            crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(
-                crate::facts::PostgresFact::TimescaleContinuousAggregate(_),
-            )),
-        ) => {
-            let point = timescale_freshness_point(header, row)?;
-            if !point.behind_objective()? {
-                return None;
-            }
-            Some(ProviderIncident::TimescaleMaterializationLate {
-                view: point.view.clone(),
-                max_lag_minutes: point.objective()?.max_lag_minutes,
-            })
-        }
-        (
-            ProviderIncidentSource::TimescaleJobs,
-            crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(
-                crate::facts::PostgresFact::TimescaleJobRun(run),
-            )),
-        ) => {
-            let SourceObservation::Snapshot {
-                snapshot,
-                header: None,
-                scope:
-                    Some(crate::facts::EngineFact::Postgres(crate::facts::PostgresFact::TimescaleJobsScope { metadata })),
-            } = &header.observation
-            else {
-                return None;
-            };
-            if !timescale_metadata_accepts(metadata, snapshot, row)
-                || row.key != run.key().ok()?
-                || run.succeeded != Some(false)
-                || ObservationBounds::new(run.finished_at.as_deref()?, &run.observed_at).is_none()
-            {
-                return None;
-            }
-            Some(ProviderIncident::TimescaleJobFailed {
-                job: run.job_id.clone(),
-                started_at: run.started_at.clone(),
-                finished_at: run.finished_at.clone()?,
-                sql_state: run.sql_state.clone(),
-                native_run_id: run.native_run_id.clone(),
-                extension: metadata.extension.as_ref()?.key().ok()?,
-            })
-        }
         _ => None,
     }
 }
@@ -85,37 +39,6 @@ fn allocation_capacity(row: &crate::Observation, point: &NativeCatalogCounters) 
         sequence: sequence.name,
         remaining_steps: std::num::NonZeroU16::new(steps),
     })
-}
-
-pub(super) fn observes_healthy_operational(
-    family: ProviderIncidentSource,
-    header: &CollectionDescription,
-    row: &crate::Observation,
-) -> bool {
-    matches!(
-        (family, &row.body),
-        (
-            ProviderIncidentSource::TimescaleJobs,
-            crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(
-                crate::facts::PostgresFact::TimescaleContinuousAggregate(_)
-            ))
-        ) if timescale_freshness_point(header, row)
-            .and_then(|point| point.behind_objective())
-            == Some(false)
-    )
-}
-
-pub(super) fn classify_engine_snapshot(source: &CollectionDescription) -> Option<ProviderIncidentSource> {
-    match &source.observation {
-        SourceObservation::Snapshot {
-            snapshot,
-            header: None,
-            scope: Some(crate::facts::EngineFact::Postgres(crate::facts::PostgresFact::TimescaleJobsScope { metadata })),
-        } if timescale_metadata_matches_source(metadata, source, snapshot) => {
-            Some(ProviderIncidentSource::TimescaleJobs)
-        }
-        _ => None,
-    }
 }
 
 impl ProviderIncident {

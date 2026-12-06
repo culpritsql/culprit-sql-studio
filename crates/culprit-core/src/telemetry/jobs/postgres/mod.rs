@@ -1,5 +1,6 @@
 //! Bind Timescale scheduler points to the host's checked capture.
 use super::*;
+use culprit_postgres_knowledge::timescale::jobs::evidence::{TimescaleOriginal, TimescaleOriginalSource};
 
 pub use culprit_postgres_knowledge::timescale::jobs::evidence::{
     MAX_TIMESCALE_CONTINUOUS_AGGREGATE_ROWS, MAX_TIMESCALE_JOB_LABEL_BYTES, MAX_TIMESCALE_JOB_OBSERVATIONS,
@@ -11,8 +12,20 @@ pub use culprit_postgres_knowledge::timescale::jobs::evidence::{
     TimescaleMaterialization, TimescaleMaterializationObjective, TimescaleRelationLabel, TimescaleReportedJobProcedure,
     TimescaleReportedJobState,
 };
-mod freshness;
-pub use freshness::timescale_freshness_point;
+
+impl CollectionDescription {
+    pub(crate) fn timescale_original(&self) -> Option<TimescaleOriginal<'_>> {
+        let SourceObservation::Snapshot {
+            snapshot,
+            header: None,
+            scope: Some(crate::facts::EngineFact::Postgres(crate::facts::PostgresFact::TimescaleJobsScope { metadata })),
+        } = &self.observation
+        else {
+            return None;
+        };
+        scheduler_original(metadata, self, snapshot)
+    }
+}
 
 fn timescale_row_point(row: &crate::Observation) -> Option<TimescaleJobPoint<'_>> {
     use crate::facts::{EngineFact, PostgresFact};
@@ -52,12 +65,26 @@ pub(crate) fn timescale_metadata_matches_source(
     source: &CollectionDescription,
     snapshot: &StateSnapshotDescription,
 ) -> bool {
-    timescale_metadata_matches_snapshot(metadata, snapshot)
-        && source.source == TIMESCALE_JOBS_SOURCE
-        && source.target.engine() == crate::engine_ids::POSTGRES
-        && source.target.database().is_some()
-        && source.partition.is_valid_for(&source.target)
-        && matches!(source.partition, SourcePartition::Target)
+    scheduler_original(metadata, source, snapshot).is_some()
+}
+
+fn scheduler_original<'a>(
+    metadata: &'a TimescaleJobsMetadata,
+    source: &'a CollectionDescription,
+    snapshot: &'a StateSnapshotDescription,
+) -> Option<TimescaleOriginal<'a>> {
+    if snapshot.dataset != SnapshotDataset::Jobs || !snapshot.is_valid() {
+        return None;
+    }
+    metadata.original(TimescaleOriginalSource {
+        source: &source.source,
+        target: &source.target,
+        partition: &source.partition,
+        observed_from: &snapshot.observed_from,
+        observed_until: &snapshot.observed_until,
+        records: snapshot.records,
+        coverage: &snapshot.sources,
+    })
 }
 
 pub type TimescaleJobsSnapshot =

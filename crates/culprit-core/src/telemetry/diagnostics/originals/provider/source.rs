@@ -95,8 +95,8 @@ impl ProviderIncidentSource {
             {
                 Self::AvailabilityGroups
             }
-            _ => super::postgres::classify_engine_snapshot(source)
-                .or_else(|| super::mssql::classify_engine_snapshot(source))
+            _ if source.timescale_original().is_some() => Self::TimescaleJobs,
+            _ => super::mssql::classify_engine_snapshot(source)
                 .or_else(|| super::mysql::classify_engine_snapshot(source))?,
         };
         (family.accepts(&source.target, &source.partition, &source.source)

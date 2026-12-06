@@ -11,6 +11,7 @@ use crate::{EngineId, MeasurementScope, TerminationReason};
 use culprit_mysql_knowledge::{
     innodb_purge::InnodbPurgeBacklog, innodb_waits::InnodbWaitInterval, operations::INNODB_METRICS,
 };
+use culprit_postgres_knowledge::timescale::jobs::evidence::SchedulerIncident;
 pub use postgres::PostgresCleanupPin;
 pub(in crate::telemetry) use postgres::PostgresCleanupRoster;
 pub use replication::{MysqlPurgedGtids, ReplicationIncident};
@@ -296,6 +297,19 @@ impl ProviderIncident {
                 }
                 Self::ThreadPoolGroupStalled { group: point.group }
             }
+            (ProviderIncidentSource::TimescaleJobs, _) => match header.timescale_original()?.incident(row)? {
+                SchedulerIncident::MaterializationLate { point, max_lag_minutes } => {
+                    Self::TimescaleMaterializationLate { view: point.view.clone(), max_lag_minutes }
+                }
+                SchedulerIncident::JobFailed { run, extension, finished_at } => Self::TimescaleJobFailed {
+                    job: run.job_id.clone(),
+                    started_at: run.started_at.clone(),
+                    finished_at: finished_at.into(),
+                    sql_state: run.sql_state.clone(),
+                    extension,
+                    native_run_id: run.native_run_id.clone(),
+                },
+            },
             _ => postgres::from_operational_record(family, header, row)
                 .or_else(|| mssql::from_operational_record(family, header, row))
                 .or_else(|| yugabyte::from_operational_record(family, header, row))
