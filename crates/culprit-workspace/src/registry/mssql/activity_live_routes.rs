@@ -99,11 +99,11 @@ pub(self) async fn census_request_focus(
 ) -> (CollectionDescription, ExportedRecord, ActivityRequestFocus) {
     let role = if writable { "READ_WRITE" } else { "READ_ONLY" };
     let replies = vec![
-        Ok(vec![instance_metadata()]),
+        Ok(vec![replace(&instance_metadata(), &[("observed_at", Val::Text("2020-01-01T05:59:58.4Z".into()))])]),
         Ok(vec![instance_epoch(100)]),
         Ok(vec![authority("2020-01-01T05:59:58.5Z", Some(role))]),
         Ok(vec![active_census_row(writable, begin, wait_type)]),
-        Ok(vec![instance_metadata()]),
+        Ok(vec![replace(&instance_metadata(), &[("observed_at", Val::Text("2020-01-01T05:59:58.9Z".into()))])]),
         Ok(vec![instance_epoch(100)]),
         Ok(vec![authority("2020-01-01T05:59:59Z", Some(role))]),
     ];
@@ -144,7 +144,7 @@ pub(self) async fn census_request_focus(
         database_writable: snapshot.database_writable,
         source: description.source.clone(),
         epoch: snapshot.epoch.clone().unwrap(),
-        original_observed_at: snapshot.observed_until.clone(),
+        original_observed_at: snapshot.at.clone(),
         statement_identity: original.statement_identity.clone().unwrap(),
         original: *original,
     };

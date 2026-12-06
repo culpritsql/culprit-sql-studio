@@ -196,7 +196,7 @@ async fn held_current_request_counts_and_cache_generation_keep_exact_native_owne
     assert_eq!(read.observations.len(), 1);
     assert_eq!(read.outcome.binding, FocusedRequestBinding::Matched);
     assert_eq!(read.outcome.membership, FocusedRequestMembership::Observed);
-    assert_eq!(read.coverage.state, SourceState::Partial);
+    assert_eq!(read.coverage.state, SourceState::Collected);
     assert_eq!(reader.query_count(), 10);
     let native = work(&read);
     assert_eq!(native.reads.as_deref(), Some("9007199254740993"));
