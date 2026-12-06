@@ -3,7 +3,7 @@ use crate::{
     native::activity::test_support::{consumers, row, row_with},
     read::{OwnedRead, test_support::Read},
 };
-use culprit_core::telemetry::*;
+use culprit_protocol::{CollectionStop, SourcePartition, SourceShutdown};
 
 const UUID: &str = "f54a461c-0001-4000-8000-000000000001";
 const MARIADB_UID: &str = "q83hHHfky00d9QAi5bwmy+JVlfE=";
@@ -13,7 +13,7 @@ const EXTRA: &str = "NULL AS ms,NULL AS progress,NULL AS stage,NULL AS max_stage
 
 fn connector() -> Arc<Connector> {
     Arc::new(
-        Connector::new(&culprit_core::ConnectionSpec {
+        Connector::new(&culprit_protocol::connection::ConnectionSpec {
             host: "fixture.invalid".into(),
             database: Some("shop".into()),
             user: Some("unused".into()),
@@ -201,7 +201,7 @@ async fn live_offers_only_actions_supported_by_the_original_retained_generations
 
 #[tokio::test]
 async fn unavailable_instrumentation_preserves_diagnostics_and_terminal_errors_do_not_start_a_fallback() {
-    let denied = culprit_core::Error::new(culprit_core::ErrorCode::PermissionDenied, "fixture denied");
+    let denied = culprit_model::Error::new(culprit_model::ErrorCode::PermissionDenied, "fixture denied");
     let mut reader = Read::with(vec![Err(denied), Ok(vec![row(7, "Query", true)])]);
     let live = live_rows(&mut reader, &connector(), false, EXTRA).await.unwrap();
     assert_eq!(live.rows.len(), 1);
@@ -252,7 +252,7 @@ async fn unsupported_or_denied_mariadb_uid_keeps_diagnostics_without_action_auth
             source_context(AT, version, Rec::from_values(vec![("server_uid", MARIADB_UID.into())]), false, 100);
         replies.truncate(1);
         if uid_denied {
-            replies.push(Err(culprit_core::Error::new(culprit_core::ErrorCode::PermissionDenied, "fixture denied")));
+            replies.push(Err(culprit_model::Error::new(culprit_model::ErrorCode::PermissionDenied, "fixture denied")));
         }
         replies.push(Ok(vec![row(7, "Query", true)]));
         let mut reader = Read::with(replies);

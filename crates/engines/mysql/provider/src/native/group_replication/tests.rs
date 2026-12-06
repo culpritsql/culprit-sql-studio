@@ -143,7 +143,7 @@ async fn disabled_or_unobserved_layout_is_unavailable_without_querying_native_ta
     let observed = super::read(&mut reader, &context, 128).await.unwrap();
     assert!(observed.rows.is_empty());
     assert!(reader.queries.is_empty());
-    assert!(observed.coverage.iter().all(|source| source.state == culprit_core::SourceState::Unavailable));
+    assert!(observed.coverage.iter().all(|source| source.state == culprit_model::SourceState::Unavailable));
 }
 #[tokio::test]
 async fn statistics_select_denial_keeps_native_members_but_transport_timeout_and_unconfirmed_work_are_terminal() {
@@ -151,8 +151,8 @@ async fn statistics_select_denial_keeps_native_members_but_transport_timeout_and
     let mut reader = Read::with(vec![Ok(vec![member()]), Err(Error::new(ErrorCode::PermissionDenied, "denied"))]);
     let observed = super::read(&mut reader, &context, 128).await.unwrap();
     assert_eq!(observed.rows.len(), 1);
-    assert_eq!(observed.coverage[0].state, culprit_core::SourceState::Collected);
-    assert_eq!(observed.coverage[1].state, culprit_core::SourceState::Unavailable);
+    assert_eq!(observed.coverage[0].state, culprit_model::SourceState::Collected);
+    assert_eq!(observed.coverage[1].state, culprit_model::SourceState::Unavailable);
     for error in [CollectionStop::TimedOut.error(), CollectionStop::CancellationUnconfirmed.error()] {
         let mut reader = Read::with(vec![Ok(vec![member()]), Err(error)]);
         assert!(super::read(&mut reader, &context, 128).await.is_err());
@@ -170,7 +170,7 @@ async fn bounded_native_table_lookahead_marks_each_retained_prefix_partial_witho
     ]);
     let observed = super::read(&mut reader, &context, 1).await.unwrap();
     assert_eq!(observed.rows.len(), 2);
-    assert!(observed.coverage.iter().all(|source| source.state == culprit_core::SourceState::Partial
+    assert!(observed.coverage.iter().all(|source| source.state == culprit_model::SourceState::Partial
         && !source.complete_scope
         && source.records == 1));
     assert!(reader.queries.iter().all(|(_, parameters, limit)| *limit == 2 && parameters == &vec![Value::UInt(2)]));

@@ -1,7 +1,8 @@
 //! These tests run only inside dev/smoke-providers.py's owned loopback fixture.
 use super::*;
 use culprit_core::telemetry::*;
-use culprit_core::{ConnectionSpec, SnapshotDraft, SnapshotOptions};
+use culprit_core::{SnapshotDraft, SnapshotOptions};
+use culprit_protocol::connection::ConnectionSpec;
 
 fn connector() -> Arc<Connector> {
     connector_for(None)
@@ -13,7 +14,7 @@ fn connector_for(database: Option<String>) -> Arc<Connector> {
 
 fn connection_spec(database: Option<String>) -> ConnectionSpec {
     ConnectionSpec {
-        engine: Some(culprit_core::engine_ids::MYSQL),
+        engine: Some(culprit_mysql_knowledge::ID),
         host: "127.0.0.1".into(),
         database,
         port: Some(std::env::var("CULPRIT_MYSQL_TEST_PORT").expect("use the owned MySQL fixture").parse().unwrap()),
@@ -132,7 +133,7 @@ async fn catalog_resolves_the_selected_schema_and_measures_only_its_table_and_pa
     assert_eq!(plain.last_analyze.as_deref(), Some(expected_analyzed.as_str()));
 
     let lowercase_partitions =
-        probe.flavor == crate::connect::Flavor::Mysql && culprit_core::version_at_least(&probe.version, [8, 0, 19]);
+        probe.flavor == crate::connect::Flavor::Mysql && culprit_model::version_at_least(&probe.version, [8, 0, 19]);
     let physical_parent = if mode == 0 { "PartCatalog" } else { "partcatalog" };
     let logical_parent = if mode == 1 { "partcatalog" } else { "PartCatalog" };
     let suffixes = if lowercase_partitions {
@@ -210,8 +211,8 @@ async fn exact_index_bytes(connection: &mut impl QueryRead, schema: &str, key: &
 }
 
 enum CatalogFault {
-    Topology(culprit_core::Error),
-    Dictionary(culprit_core::Error),
+    Topology(culprit_model::Error),
+    Dictionary(culprit_model::Error),
     IncompleteDictionary,
 }
 
@@ -299,7 +300,7 @@ async fn catalog_scan_keeps_definitions_and_usage_when_topology_is_denied_or_bou
     let options = SnapshotOptions { plans: 0, ..Default::default() };
     for error in [
         CollectionStop::RowLimit.error(),
-        culprit_core::Error::new(culprit_core::ErrorCode::PermissionDenied, "fixture topology denied"),
+        culprit_model::Error::new(culprit_model::ErrorCode::PermissionDenied, "fixture topology denied"),
     ] {
         let mut attempted = false;
         let reader = CatalogReadWithFault {
@@ -314,7 +315,7 @@ async fn catalog_scan_keeps_definitions_and_usage_when_topology_is_denied_or_bou
             .unwrap();
         assert!(attempted);
         assert!(limited.sources.iter().any(|source| source.source == crate::sources::INDEXES.name
-            && source.state == culprit_core::SourceState::Collected));
+            && source.state == culprit_model::SourceState::Collected));
         for original in &primaries {
             let retained = limited
                 .indexes
@@ -345,8 +346,8 @@ async fn catalog_scan_withholds_only_unproven_statistics_when_dictionary_is_deni
     assert!(ordinary.size_bytes.is_some() && partitioned.size_bytes.is_some());
 
     for fault in [
-        CatalogFault::Dictionary(culprit_core::Error::new(
-            culprit_core::ErrorCode::PermissionDenied,
+        CatalogFault::Dictionary(culprit_model::Error::new(
+            culprit_model::ErrorCode::PermissionDenied,
             "fixture dictionary denied",
         )),
         CatalogFault::Dictionary(CollectionStop::RowLimit.error()),
@@ -366,7 +367,7 @@ async fn catalog_scan_withholds_only_unproven_statistics_when_dictionary_is_deni
             .unwrap();
         assert!(attempted);
         assert!(limited.sources.iter().any(|source| source.source == crate::sources::INDEXES.name
-            && source.state == culprit_core::SourceState::Collected));
+            && source.state == culprit_model::SourceState::Collected));
         for original in [ordinary, partitioned] {
             let retained = limited
                 .indexes

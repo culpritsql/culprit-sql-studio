@@ -1,7 +1,8 @@
 //! Scripted native ownership for source recipes; every unexpected read is a test failure.
 use super::{OwnedRead, QueryRead};
 use crate::rows::Rec;
-use culprit_core::{Result, telemetry::*};
+use culprit_model::Result;
+use culprit_protocol::{CollectionStop, SourceShutdown};
 use mysql_async::Value;
 use std::collections::VecDeque;
 

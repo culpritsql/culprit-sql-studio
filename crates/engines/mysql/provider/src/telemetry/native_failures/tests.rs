@@ -43,7 +43,7 @@ fn bound(mut reader: Reader<Read>, request: &CollectionRequest) -> impl Telemetr
 
 fn connector() -> Arc<Connector> {
     Arc::new(
-        Connector::new(&culprit_core::ConnectionSpec {
+        Connector::new(&culprit_protocol::connection::ConnectionSpec {
             engine: Some(engine_ids::MYSQL),
             host: "127.0.0.1".into(),
             port: Some(1),

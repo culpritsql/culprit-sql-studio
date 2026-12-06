@@ -122,7 +122,7 @@ async fn index_measurements_keep_case_distinct_tables_and_unambiguous_partitions
     assert!(dictionary_query.contains("information_schema.INNODB_TABLES"));
     assert!(dictionary_query.contains("SUBSTRING_INDEX(NAME, '/', 1) = CAST(? AS BINARY)"));
     assert_eq!(parameters, &[Value::from("shop")]);
-    assert_eq!(*limit, culprit_core::limits::MAX_RESULT_ROWS);
+    assert_eq!(*limit, culprit_model::limits::MAX_RESULT_ROWS);
     assert!(read.replies.is_empty());
 }
 

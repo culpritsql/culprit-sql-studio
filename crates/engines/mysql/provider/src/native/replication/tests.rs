@@ -147,7 +147,7 @@ fn maria_parallel_context_retains_totals_without_claiming_counter_reset_or_curre
     ] {
         let counter = counter(&point, key);
         assert_eq!(counter.nature, CounterNature::Cumulative);
-        assert_eq!(counter.reset, culprit_core::ResetMarker::Unknown);
+        assert_eq!(counter.reset, culprit_model::ResetMarker::Unknown);
     }
     assert_eq!(counter(&point, "ddl-groups").value.integer(), Some(9_007_199_254_740_993));
     assert_eq!(counter(&point, "non-transactional-groups").value.integer(), Some(0));
@@ -216,7 +216,7 @@ async fn both_native_products_use_one_bounded_show_for_every_channel_without_opt
         assert_eq!(points.len(), 2);
         assert_ne!(points[0].key().unwrap(), points[1].key().unwrap());
         assert_eq!(reader.queries.len(), 1);
-        assert_eq!(reader.queries[0], (command.into(), vec![], culprit_core::limits::MAX_RESULT_ROWS));
+        assert_eq!(reader.queries[0], (command.into(), vec![], culprit_model::limits::MAX_RESULT_ROWS));
         assert!(reader.replies.is_empty());
         assert_eq!(reader.closed, 0, "the borrowed outer reader retains native lifecycle ownership");
     }
@@ -233,7 +233,7 @@ async fn failure_empty_and_duplicate_channels_preserve_the_native_read_result_wi
         let mut reader = Read::with(vec![Err(stop.error())]);
         assert_eq!(
             read(&mut reader, Flavor::Mysql, "8.4.11").await.unwrap_err().detail,
-            Some(culprit_core::ErrorDetail::CollectionStopped(stop))
+            Some(culprit_model::ErrorDetail::CollectionStopped(stop))
         );
         assert_eq!(reader.queries.len(), 1);
     }

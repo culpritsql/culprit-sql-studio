@@ -1,6 +1,6 @@
 use super::*;
 use crate::read::test_support::Read;
-use culprit_core::telemetry::CollectionStop;
+use culprit_protocol::CollectionStop;
 pub(crate) fn ticket(address: u64, session: u64, mode: &str, status: &str) -> Rec {
     Rec::from_values(vec![
         ("kind", "ticket".into()),

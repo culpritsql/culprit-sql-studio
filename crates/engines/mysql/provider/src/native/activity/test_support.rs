@@ -3,12 +3,12 @@ use crate::{
     connect::Flavor,
     native::metadata::{ConnectionContext, Metadata},
 };
-use culprit_core::DatabaseIdentity;
+use culprit_model::DatabaseIdentity;
 
 pub(crate) fn metadata() -> Metadata {
     Metadata {
         connection: ConnectionContext {
-            database: DatabaseIdentity::server(culprit_core::engine_ids::MYSQL, "shop", "fixture.invalid", 3306, None),
+            database: DatabaseIdentity::server(culprit_mysql_knowledge::ID, "shop", "fixture.invalid", 3306, None),
             database_name: "shop".into(),
             server_id: 1,
             server_name: "fixture".into(),
