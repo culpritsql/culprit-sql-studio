@@ -299,10 +299,7 @@ impl Family {
                     return Ok(ReadOutcome::NotApplicable);
                 };
                 let complete_scope = kind.has_complete_attribution(&layout.plan_scope(), &facts);
-                let values = facts
-                    .into_iter()
-                    .map(|fact| TelemetryRecord::Tuning(TuningObservation { source: kind.source().name.into(), fact }))
-                    .collect();
+                let values = facts.into_iter().map(culprit_core::facts::mssql::bind_tuning_row).collect();
                 return Ok(ReadOutcome::Observed(Records {
                     values,
                     complete_scope,

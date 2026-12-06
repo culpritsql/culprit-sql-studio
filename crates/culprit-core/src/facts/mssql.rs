@@ -25,6 +25,8 @@ mod grant_capture;
 pub use grant_capture::{bind_grant_capture, bind_grant_participants, grant_lookup, grant_request};
 mod query_store_definitions;
 pub use query_store_definitions::{bind_query_store_definitions, bind_query_store_reference};
+mod tuning_capture;
+pub use tuning_capture::bind_tuning_row;
 mod cache_capture;
 pub use cache_capture::{CacheBinding, cache_dataset};
 mod cache_definitions;

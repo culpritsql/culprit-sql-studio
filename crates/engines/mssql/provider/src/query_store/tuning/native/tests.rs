@@ -3,6 +3,8 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::Val,
 };
+use culprit_mssql_knowledge::workload_advice::QueryStoreScope;
+use culprit_protocol::SourceShutdown;
 
 pub(crate) fn layout_row() -> Rec {
     Rec::of(&[
@@ -94,14 +96,9 @@ fn layout() -> Layout {
 async fn bigint_failures_keep_precision_and_null_or_malformed_values_never_become_zero() {
     let mut reader = FakeRead::new(vec![Ok(vec![forced_row()])]);
     let facts = read_kind(&mut reader, Kind::ForcedPlans, &layout(), 3).await.unwrap().unwrap();
-    let TuningFact::Engine(culprit_core::facts::EngineFact::Mssql(
-        culprit_core::facts::MssqlFact::MssqlTuningForcedPlan(value),
-    )) = &facts[0]
-    else {
-        panic!("forced plan")
-    };
+    let TuningRow::ForcedPlan(value) = &facts[0] else { panic!("forced plan") };
     assert_eq!(value.failures, "9007199254740993");
-    assert_eq!(value.reset, culprit_core::ResetMarker::Unknown);
+    assert_eq!(value.reset, culprit_model::ResetMarker::Unknown);
     for invalid in [
         replace(&forced_row(), &[("force_failure_count", Val::Null)]),
         replace(&forced_row(), &[("force_failure_count", Val::Int(-1))]),
@@ -113,18 +110,13 @@ async fn bigint_failures_keep_precision_and_null_or_malformed_values_never_becom
 async fn recommendation_time_cpu_and_aborted_counts_drive_the_same_app_projection_without_losing_native_evidence() {
     let mut reader = FakeRead::new(vec![Ok(vec![recommendation_row()])]);
     let facts = read_kind(&mut reader, Kind::Recommendations, &layout(), 3).await.unwrap().unwrap();
-    let TuningFact::Engine(culprit_core::facts::EngineFact::Mssql(
-        culprit_core::facts::MssqlFact::MssqlTuningRecommendation(value),
-    )) = &facts[0]
-    else {
-        panic!("recommendation")
-    };
+    let TuningRow::Recommendation(value) = &facts[0] else { panic!("recommendation") };
     assert_eq!(value.regressed.executions.as_deref(), Some("9007199254740993"));
     assert_eq!(value.regressed.stdev_cpu_us, None);
     assert_eq!(value.valid_since_without_offset.as_deref(), Some("2020-01-01T00:00:00.1533333"));
     assert_eq!(value.valid_since_utc_estimate.as_deref(), Some("2019-12-31T22:00:00.000000000Z"));
     let mut advice = culprit_mssql_knowledge::workload_advice::TuningAdvice::default();
-    super::super::projection::append_application(&mut advice, facts.into_iter().next().unwrap());
+    facts.into_iter().next().unwrap().append_to(&mut advice);
     assert!(advice.recommendations[0].error_prone, "integer comparison must happen before display rounding");
     assert!((advice.recommendations[0].estimated_gain.unwrap() - 8.0 / 10.5).abs() < 1e-12);
     let sql = recommendations_sql();
@@ -149,7 +141,7 @@ async fn absent_features_do_not_execute_queries_and_failed_or_oversized_sources_
     assert!(reader.calls.is_empty());
     missing.metadata_visible = false;
     let error = read_kind(&mut reader, Kind::Hints, &missing, 3).await.err().unwrap();
-    assert_eq!(error.code, culprit_core::ErrorCode::PermissionDenied);
+    assert_eq!(error.code, culprit_model::ErrorCode::PermissionDenied);
     assert!(error.hint.as_ref().is_some_and(|hint| hint.contains("VIEW DEFINITION")));
     assert!(reader.calls.is_empty(), "hidden metadata must not establish feature absence");
     for reply in [Err(ReadError::Stopped(CollectionStop::TimedOut)), Ok(vec![forced_row(), forced_row()])] {
@@ -174,16 +166,11 @@ async fn hints_keep_replica_identity_and_hide_oversized_payloads_before_fetching
     ]);
     let mut reader = FakeRead::new(vec![Ok(vec![row.clone(), replace(&row, &[("replica_group_id", Val::Int(2))])])]);
     let facts = read_kind(&mut reader, Kind::Hints, &layout(), 3).await.unwrap().unwrap();
-    assert_ne!(facts[0].key(), facts[1].key());
-    let TuningFact::Engine(culprit_core::facts::EngineFact::Mssql(
-        culprit_core::facts::MssqlFact::MssqlTuningQueryHint(value),
-    )) = &facts[0]
-    else {
-        panic!("hint")
-    };
+    assert_ne!(facts[0].evidence().key(), facts[1].evidence().key());
+    let TuningRow::Hint(value) = &facts[0] else { panic!("hint") };
     assert_eq!(value.failures, "9007199254740993");
     assert_eq!(value.native_source, Some(-1), "unknown native enum codes remain facts");
-    assert_eq!(value.scope, culprit_core::QueryStoreScope::ReplicaGroup { id: "1".into() });
+    assert_eq!(value.scope, QueryStoreScope::ReplicaGroup { id: "1".into() });
     assert!(matches!(&value.hint,DefinitionPayload::Available{text,..} if text==hint));
     let mut redacted = facts[0].clone();
     redacted.redact_for_grammar(crate::conn::standalone_owner().grammar());
@@ -194,9 +181,7 @@ async fn hints_keep_replica_identity_and_hide_oversized_payloads_before_fetching
         read_kind(&mut FakeRead::new(vec![Ok(vec![oversized])]), Kind::Hints, &layout(), 3).await.unwrap().unwrap();
     assert!(matches!(
         &facts[0],
-        TuningFact::Engine(culprit_core::facts::EngineFact::Mssql(
-            culprit_core::facts::MssqlFact::MssqlTuningQueryHint(value)
-        )) if matches!(value.hint, DefinitionPayload::Unavailable { reason: PayloadUnavailable::Oversized })
+        TuningRow::Hint(value) if matches!(value.hint, DefinitionPayload::Unavailable { reason: PayloadUnavailable::Oversized })
     ));
     assert!(hints_sql(&layout()).contains("DATALENGTH(query_hint_text)<=@P2"));
     let null_scope = replace(&row, &[("replica_group_id", Val::Null)]);
@@ -206,9 +191,7 @@ async fn hints_keep_replica_identity_and_hide_oversized_payloads_before_fetching
         .unwrap();
     assert!(matches!(
         &facts[0],
-        TuningFact::Engine(culprit_core::facts::EngineFact::Mssql(
-            culprit_core::facts::MssqlFact::MssqlTuningQueryHint(value)
-        )) if value.scope == culprit_core::QueryStoreScope::Unknown
+        TuningRow::Hint(value) if value.scope == QueryStoreScope::Unknown
     ));
     let mut local_layout = layout();
     local_layout.hint_replica = false;
@@ -219,9 +202,7 @@ async fn hints_keep_replica_identity_and_hide_oversized_payloads_before_fetching
         .unwrap();
     assert!(matches!(
         &facts[0],
-        TuningFact::Engine(culprit_core::facts::EngineFact::Mssql(
-            culprit_core::facts::MssqlFact::MssqlTuningQueryHint(value)
-        )) if value.scope == culprit_core::QueryStoreScope::Local
+        TuningRow::Hint(value) if value.scope == QueryStoreScope::Local
     ));
     local_layout.metadata_visible = false;
     let facts = read_kind(&mut FakeRead::new(vec![Ok(vec![null_scope])]), Kind::Hints, &local_layout, 3)
@@ -230,9 +211,7 @@ async fn hints_keep_replica_identity_and_hide_oversized_payloads_before_fetching
         .unwrap();
     assert!(matches!(
         &facts[0],
-        TuningFact::Engine(culprit_core::facts::EngineFact::Mssql(
-            culprit_core::facts::MssqlFact::MssqlTuningQueryHint(value)
-        )) if value.scope == culprit_core::QueryStoreScope::Unknown
+        TuningRow::Hint(value) if value.scope == QueryStoreScope::Unknown
     ));
 }
 
@@ -242,8 +221,8 @@ async fn application_tuning_keeps_successful_siblings_and_discards_all_results_i
         vec![
             Ok(vec![layout_row()]),
             Ok(vec![option_row()]),
-            Err(ReadError::Source(culprit_core::Error::new(
-                culprit_core::ErrorCode::PermissionDenied,
+            Err(ReadError::Source(culprit_model::Error::new(
+                culprit_model::ErrorCode::PermissionDenied,
                 "fixture denied",
             ))),
             Ok(vec![forced_row()]),
@@ -251,32 +230,31 @@ async fn application_tuning_keeps_successful_siblings_and_discards_all_results_i
         ]
     }
     let collected = super::super::read(&mut FakeRead::new(replies())).await;
-    let mut coverage = culprit_core::Coverage::default();
+    let mut coverage = culprit_model::Coverage::default();
     let advice = collected.finish(&mut coverage, "fixture grant hint", SourceShutdown::Quiescent, true).unwrap();
     assert_eq!(advice.automatic_tuning.len(), 1);
     assert_eq!(advice.forced_plans.len(), 1);
     assert!(advice.recommendations.is_empty());
     assert!(coverage.outcomes().iter().any(|outcome| outcome.source == crate::sources::TUNING_RECOMMENDATIONS.name
-        && outcome.state == culprit_core::SourceState::Unavailable));
+        && outcome.state == culprit_model::SourceState::Unavailable));
     assert!(
         coverage.outcomes().iter().any(|outcome| outcome.source == crate::sources::TUNING.name
-            && outcome.state == culprit_core::SourceState::Partial)
+            && outcome.state == culprit_model::SourceState::Partial)
     );
     let collected = super::super::read(&mut FakeRead::new(replies())).await;
-    let mut coverage = culprit_core::Coverage::default();
+    let mut coverage = culprit_model::Coverage::default();
     assert!(collected.finish(&mut coverage, "fixture grant hint", SourceShutdown::Unconfirmed, true).is_none());
     assert!(
         coverage
             .outcomes()
             .iter()
             .filter(|outcome| outcome.source != crate::sources::TUNING.name)
-            .all(|outcome| outcome.state == culprit_core::SourceState::Unavailable)
+            .all(|outcome| outcome.state == culprit_model::SourceState::Unavailable)
     );
 }
 
 #[tokio::test]
 async fn application_plan_scope_requires_visible_positively_unpartitioned_native_layout() {
-    use culprit_core::QueryStoreScope;
     for (metadata, partitioned, expected) in [
         (true, false, QueryStoreScope::Local),
         (true, true, QueryStoreScope::Unknown),
@@ -295,7 +273,7 @@ async fn application_plan_scope_requires_visible_positively_unpartitioned_native
         ]);
         let collected = super::super::read(&mut reader).await;
         let advice = collected
-            .finish(&mut culprit_core::Coverage::default(), "fixture grant", SourceShutdown::Quiescent, true)
+            .finish(&mut culprit_model::Coverage::default(), "fixture grant", SourceShutdown::Quiescent, true)
             .unwrap();
         assert_eq!(advice.plan_scope, expected);
         assert_eq!(advice.recommendations.len(), 1);
@@ -317,12 +295,7 @@ async fn shared_recommendation_interpretation_requires_finite_means_and_exact_na
             .await
             .unwrap()
             .unwrap();
-    let TuningFact::Engine(culprit_core::facts::EngineFact::Mssql(
-        culprit_core::facts::MssqlFact::MssqlTuningRecommendation(native),
-    )) = &facts[0]
-    else {
-        panic!("native recommendation")
-    };
+    let TuningRow::Recommendation(native) = &facts[0] else { panic!("native recommendation") };
     for (bad, good, expected) in [
         (Some(10.0), Some(2.5), Some(0.75)),
         (Some(10.0), Some(20.0), Some(0.0)),

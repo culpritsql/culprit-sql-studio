@@ -246,8 +246,7 @@ pub const PLAN_CACHE_USE: Source = Source {
     delivers: &[],
 };
 /// Automatic tuning's recommendations and forced plans.
-pub const TUNING: Source =
-    Source { name: source_id::TUNING, reads: culprit_model::key!("provider.mssql.source.tuning"), delivers: &[] };
+pub use culprit_mssql_knowledge::workload_advice::capture::TUNING;
 /// Database, scoped and server settings.
 pub const SETTINGS: Source =
     Source { name: source_id::SETTINGS, reads: culprit_model::key!("provider.mssql.source.settings"), delivers: &[] };
@@ -356,26 +355,10 @@ pub const WAIT_TOTALS: Source = Source {
     reads: culprit_model::key!("provider.mssql.source.wait_totals"),
     delivers: &[],
 };
-pub const TUNING_OPTIONS: Source = Source {
-    name: source_id::TUNING_OPTIONS,
-    reads: culprit_model::key!("provider.mssql.source.tuning_options"),
-    delivers: &[],
-};
-pub const TUNING_RECOMMENDATIONS: Source = Source {
-    name: source_id::TUNING_RECOMMENDATIONS,
-    reads: culprit_model::key!("provider.mssql.source.tuning_recommendations"),
-    delivers: &[],
-};
-pub const FORCED_PLANS: Source = Source {
-    name: source_id::FORCED_PLANS,
-    reads: culprit_model::key!("provider.mssql.source.forced_plans"),
-    delivers: &[],
-};
-pub const QUERY_HINTS: Source = Source {
-    name: source_id::QUERY_HINTS,
-    reads: culprit_model::key!("provider.mssql.source.query_hints"),
-    delivers: &[],
-};
+pub use culprit_mssql_knowledge::workload_advice::capture::FORCED_PLANS;
+pub use culprit_mssql_knowledge::workload_advice::capture::QUERY_HINTS;
+pub use culprit_mssql_knowledge::workload_advice::capture::TUNING_OPTIONS;
+pub use culprit_mssql_knowledge::workload_advice::capture::TUNING_RECOMMENDATIONS;
 /// Memory granted and used per cached query.
 pub const GRANTS: Source = Source {
     name: read_sources::activity::STATEMENT_GRANTS.id,

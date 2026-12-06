@@ -60,7 +60,7 @@ pub mod source_id {
 
     pub const MISSING_INDEXES: &str = "missing_indexes";
     pub const FORWARDED_FETCHES: &str = "forwarded_fetches";
-    pub const TUNING: &str = "tuning";
+    pub const TUNING: &str = culprit_mssql::workload_advice::capture::TUNING.name;
     pub const MSSQL_AGENT_JOBS: &str = culprit_mssql::read_sources::agent_jobs::JOBS.id;
     pub const MSSQL_AGENT_STEPS: &str = culprit_mssql::read_sources::agent_jobs::STEPS.id;
     pub const MSSQL_AGENT_HISTORY: &str = culprit_mssql::read_sources::agent_jobs::HISTORY.id;
@@ -124,10 +124,10 @@ pub mod source_id {
     pub const COMPILATION_GATEWAYS: &str = "compilation gateways";
     pub const VERSION_STORE: &str = "version store";
     pub const PERSISTENT_VERSION_STORE: &str = "persistent version store";
-    pub const TUNING_OPTIONS: &str = "automatic tuning options";
-    pub const TUNING_RECOMMENDATIONS: &str = "tuning recommendations";
-    pub const FORCED_PLANS: &str = "forced plans";
-    pub const QUERY_HINTS: &str = "query hints";
+    pub const TUNING_OPTIONS: &str = culprit_mssql::workload_advice::capture::TUNING_OPTIONS.name;
+    pub const TUNING_RECOMMENDATIONS: &str = culprit_mssql::workload_advice::capture::TUNING_RECOMMENDATIONS.name;
+    pub const FORCED_PLANS: &str = culprit_mssql::workload_advice::capture::FORCED_PLANS.name;
+    pub const QUERY_HINTS: &str = culprit_mssql::workload_advice::capture::QUERY_HINTS.name;
     pub const GRANTS: &str = culprit_mssql::read_sources::activity::STATEMENT_GRANTS.id;
     pub const FILE_LATENCY: &str = culprit_mssql::read_sources::resources::FILE_LATENCY.id;
     pub const SESSIONS: &str = "sessions";
