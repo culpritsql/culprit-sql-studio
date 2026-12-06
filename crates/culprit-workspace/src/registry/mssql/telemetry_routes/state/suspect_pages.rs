@@ -1,12 +1,8 @@
 use super::super::*;
 use super::fixtures::*;
-use culprit_core::{Environment, SNAPSHOT_FORMAT, ServerInfo, SnapshotDraft as Snapshot};
-use culprit_model::{Counter, UtcInstant};
-use culprit_mssql::{
-    read_contract,
-    suspect_pages::{self, READ, SuspectPageRow, SuspectPagesRead, SuspectPagesScope},
-};
-use culprit_protocol::{CapturedReadFields, CollectionDescriptionFields, ObservationFrame};
+use culprit_core::{SnapshotAcquisition, SnapshotOptions};
+use culprit_mssql::suspect_pages;
+use culprit_mssql_provider::native_test_support::suspect_pages_scan;
 
 fn request() -> CollectionRequest {
     CollectionRequest {
@@ -32,105 +28,6 @@ fn replies() -> Replies {
     ]
 }
 
-fn scan_snapshot(native_error: i64, active: u64, total: u64, taken_at: &str, target: CollectionTarget) -> Snapshot {
-    let observed = UtcInstant::parse("2020-01-01T06:00:00.5000000Z").unwrap();
-    let mut coverage = culprit_model::Coverage::default();
-    let (source, rows, database_writable) = if native_error == 0 {
-        let row = SuspectPageRow {
-            database: "shop".into(),
-            native_database_id: 7,
-            database_writable: Some(true),
-            active_rows: Counter::new(active),
-            retained_rows: Counter::new(total),
-            last_reported_time_without_offset: (active != 0).then(|| "2019-12-30T15:00:00.123".into()),
-        };
-        let point = suspect_pages::sample(row, observed.clone()).unwrap();
-        coverage.completed(&READ.source, 1);
-        (StateSourceCoverage::collected(READ.source.name.into(), 1), vec![point], Some(true))
-    } else {
-        let error = Error::new(ErrorCode::PermissionDenied, culprit_model::t!("view.suspect_pages.unavailable"));
-        coverage.source_failed(&READ.source, &error);
-        (
-            StateSourceCoverage::unavailable(
-                READ.source.name.into(),
-                ErrorCode::PermissionDenied,
-                Some(CollectionStop::SourceUnavailable),
-            ),
-            vec![],
-            None,
-        )
-    };
-    let read: SuspectPagesRead = CapturedReadFields {
-        description: CollectionDescriptionFields {
-            target: read_contract::target(&target).unwrap(),
-            partition: SourcePartition::Target,
-            source: READ.source_id(),
-            continuity: SourceContinuity::Unverified,
-            observation: ObservationFrame::Snapshot {
-                observed_from: observed.clone(),
-                observed_until: observed,
-                records: source.records,
-                sources: vec![source.clone()],
-            },
-            scope: SuspectPagesScope::Scan { database_writable },
-        },
-        rows,
-        read_complete: true,
-    };
-    let identity = target.database().cloned();
-    Snapshot {
-        observations: vec![],
-        suspect_pages: Some(read),
-        format: SNAPSHOT_FORMAT,
-        id: "scripted-suspect-pages-scan".into(),
-        connection: "scripted".into(),
-        environment: Environment::Local,
-        taken_at: taken_at.into(),
-        duration_ms: 0.0,
-        server: ServerInfo {
-            engine: engine_ids::MSSQL,
-            product: "scripted".into(),
-            version: "16".into(),
-            edition: None,
-            cloud: None,
-            platform: None,
-            database: "shop".into(),
-            database_size_bytes: None,
-            started_at: None,
-            read_only_session: false,
-            capabilities: vec![],
-            missing: vec![],
-        },
-        runtime_populations: None,
-        workload: None,
-        tables: vec![],
-        indexes: vec![],
-        columns: vec![],
-        foreign_keys: vec![],
-        missing_indexes: vec![],
-        statistics: vec![],
-        waits: vec![],
-        resources: vec![],
-        settings: vec![],
-        notes: vec![],
-        pressure: None,
-        options: None,
-        query_families: vec![],
-        plan_cache: None,
-        tuning: None,
-        deadlocks: None,
-        constraints: vec![],
-        histograms: None,
-        escalations_before: None,
-        compilations_before: None,
-        contention_before: None,
-        evictions_before: None,
-        sizes_before: None,
-        sources: coverage.outcomes(),
-        identity,
-    }
-}
-
 #[tokio::test]
 async fn selected_suspect_pages_compose_retained_view_and_refuse_changed_generation() {
     let request = request();
@@ -149,6 +46,18 @@ async fn selected_suspect_pages_compose_retained_view_and_refuse_changed_generat
     assert_eq!(source.query_count(), 11);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
     assert_eq!(trace.close_count(), 1);
+
+    let mut denied = replies();
+    denied[6] = Ok(vec![replace(&suspect_page_row(0, 0), &[("native_error", Val::Int(229))])]);
+    let (mut denied_src, _) = super::super::source(denied, &request, Some(1));
+    let description = denied_src.describe().await.unwrap();
+    let coverage = &description.observation.snapshot().unwrap().sources[0];
+    assert_eq!(coverage.state, SourceState::Unavailable);
+    assert_eq!(coverage.error_code, Some(ErrorCode::PermissionDenied));
+    assert!(drain_stream(denied_src.as_mut(), TelemetryStream::OperationalSamples).await.is_empty());
+    assert_eq!(denied_src.finish().await.unwrap(), SourceCompletion::Verified);
+    assert_eq!(denied_src.query_count(), 11);
+    assert_eq!(denied_src.close().await, SourceShutdown::Quiescent);
 
     let mut final_changed = replies();
     final_changed[10] = Ok(vec![replace(
@@ -189,7 +98,7 @@ async fn suspect_pages_scan_and_selected_replay_agree_on_positive_zero_and_denia
     for (native_error, active, total) in [(0, 2, 4), (0, 0, 0), (229, 0, 0)] {
         let batch = replace(&suspect_page_row(active, total), &[("native_error", Val::Int(native_error))]);
         let mut data = replies();
-        data[6] = Ok(vec![batch]);
+        data[6] = Ok(vec![batch.clone()]);
         let (mut session, _) = source(data, &request(), Some(1));
         let description = session.describe().await.unwrap();
         let pages = drain_stream(session.as_mut(), TelemetryStream::OperationalSamples).await;
@@ -222,13 +131,13 @@ async fn suspect_pages_scan_and_selected_replay_agree_on_positive_zero_and_denia
         let observations = originals.iter().map(|original| original.record.operational().unwrap()).collect::<Vec<_>>();
         let retained = retained_suspect_pages(&description, &observations, true).unwrap();
 
-        let snapshot = scan_snapshot(
-            native_error,
-            active as u64,
-            total as u64,
-            "2020-01-01T06:00:02Z",
-            description.target.clone(),
-        );
+        let acquisition =
+            suspect_pages_scan::operational_scan_acquisition("2020-01-01T06:00:02Z", description.target.clone(), batch)
+                .await;
+        let snapshot = SnapshotAcquisition::from_mssql_readings(acquisition, &SnapshotOptions::default())
+            .unwrap()
+            .compose(owner, &roster)
+            .unwrap();
         let scan = snapshot.mssql_suspect_pages().unwrap();
         assert_eq!(scan.rows, retained.rows);
         assert_eq!(scan.rows.len(), usize::from(native_error == 0));

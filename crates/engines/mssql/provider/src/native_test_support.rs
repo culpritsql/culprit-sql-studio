@@ -30,7 +30,7 @@ pub mod scripted {
     }
 
     pub use crate::read::ReadError as ScriptError;
-    pub use crate::read::scripted::provider;
+    pub use crate::read::scripted::{provider, stream_provider};
     pub use crate::read::scripted_input::{Call, traced::ReadTrace};
 }
 
@@ -101,6 +101,8 @@ pub use crate::test_support::owned_case::{finish_case, require_active, until_can
 pub use crate::test_support::plan_inspection;
 pub use crate::test_support::query_store_probes::seed_closed_interval;
 pub use crate::test_support::scan_inspection;
+#[cfg(debug_assertions)]
+pub use crate::test_support::suspect_pages_scan;
 pub use crate::test_support::{FileOracle, ReplicaWorkload, TableMemoryControl, with_replica_workload};
 pub use crate::test_support::{SUSPECT_HISTORY_CONTROL_QUERIES, SuspectHistoryControl, SuspectHistorySettlement};
 pub use crate::test_support::{receipt_directory, save_cost_receipt, shutdown_state};
