@@ -1,9 +1,13 @@
 //! One controlled native corpus feeds the actual controller and source-free consumer controls.
+#[cfg(test)]
+use super::DiagnosticAnalysisIssue;
+#[cfg(test)]
+use super::DiagnosticAnalysisStatus;
 use super::{
-    CleanupCase, CollectionDescription, DIAGNOSTIC_CONTROLLER_VERSION, DIAGNOSTICS_SOURCE, DiagnosticAnalysisIssue,
-    DiagnosticAnalysisStatus, DiagnosticCaptureDescription, DiagnosticCaptureRef, DiagnosticCheckpointPart,
-    DiagnosticEvidenceRef, DiagnosticOriginalRow, DiagnosticRevision, ExportedRecord, MssqlAnswer, NativeReadContext,
-    SourceContinuity, SourceObservation, SourcePartition, SourceReadAnswer, SourceReadExecutionScope, SourceReadFocus,
+    CleanupCase, CollectionDescription, DIAGNOSTIC_CONTROLLER_VERSION, DIAGNOSTICS_SOURCE,
+    DiagnosticCaptureDescription, DiagnosticCaptureRef, DiagnosticCheckpointPart, DiagnosticEvidenceRef,
+    DiagnosticOriginalRow, DiagnosticRevision, ExportedRecord, MssqlAnswer, NativeReadContext, SourceContinuity,
+    SourceObservation, SourcePartition, SourceReadAnswer, SourceReadExecutionScope, SourceReadFocus,
     SourceReadQuestion, SourceReadStageState, TelemetryRecord, TemporaryResourceAnswer, cleanup_evidence, digest,
     fixture, observe_diagnostic_original, task_space_evidence_cases,
 };

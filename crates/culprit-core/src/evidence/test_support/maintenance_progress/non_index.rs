@@ -1,19 +1,24 @@
 //! Real native field layouts with controlled exact integer boundary values; no live database or inferred owner.
+#[cfg(test)]
+use super::SourcePartition;
 use super::{
     ActivityRequestFocus, ActivityScopeBasis, CollectionBudget, CollectionDescription, CollectionRequest,
     CollectionSelection, CollectionSubject, DefinitionPayload, DiagnosticEvidenceRef, ExportedRecord,
     FocusedRequestBinding, FocusedRequestMembership, FocusedRequestResult, MaintenanceCommand, NativeIdentity,
     PostgresMaintenanceProgressObservation, PostgresMaintenanceWork, SnapshotDataset, SourceContinuity,
-    SourceObservation, SourcePartition, StateSnapshotDescription, StateSourceCoverage, TelemetryRecord,
-    activity_observation, bind_postgres_maintenance, digest, fixture, original_source,
+    SourceObservation, StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, activity_observation,
+    bind_postgres_maintenance, digest, fixture, original_source,
 };
 use crate::evidence::test_support::Recovery;
-use crate::telemetry::{
-    ActivityCounters, FocusedSnapshotHeader, PostgresAnalyzeProgress, PostgresClusterProgress, PostgresVacuumProgress,
-    SnapshotCaptureHeader,
-};
+#[cfg(test)]
+use crate::telemetry::FocusedSnapshotHeader;
+#[cfg(test)]
+use crate::telemetry::SnapshotCaptureHeader;
+use crate::telemetry::{ActivityCounters, PostgresAnalyzeProgress, PostgresClusterProgress, PostgresVacuumProgress};
 use culprit_model::{ActivityKey, NativeActivityIdentity};
-use culprit_protocol::{CollectionStop, CollectionTarget};
+use culprit_protocol::CollectionStop;
+#[cfg(test)]
+use culprit_protocol::CollectionTarget;
 
 const ORIGINAL_AT: &str = "2020-01-01T12:00:00Z";
 const POINT_AT: &str = "2020-01-01T12:00:01Z";

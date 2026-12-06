@@ -1,10 +1,13 @@
 //! A single consistent Activity→Work→selected-profile corpus; only canonical readers produce authenticated handles.
+#[cfg(test)]
+use super::CurrentExecutionProfileEvidence;
+#[cfg(test)]
+use super::ExportedRecord;
 use super::{
-    CollectionDescription, CurrentExecutionProfileEvidence, DefinitionPayload, ExecutionProfileCase,
-    ExecutionProfileFixture, ExportedRecord, MssqlCurrentRequestPlan, MssqlExecutionOperator, MssqlExecutionOperators,
-    MssqlExecutionOperatorsUnavailable, MssqlExecutionProfiles, NodeKind, PayloadUnavailable, SourceReadExecutionScope,
-    SourceReadFocus, TelemetryRecord, basis_with_exchange_wait, current_execution_profile_result, digest,
-    fixture_from_basis,
+    CollectionDescription, DefinitionPayload, ExecutionProfileCase, ExecutionProfileFixture, MssqlCurrentRequestPlan,
+    MssqlExecutionOperator, MssqlExecutionOperators, MssqlExecutionOperatorsUnavailable, MssqlExecutionProfiles,
+    NodeKind, PayloadUnavailable, SourceReadExecutionScope, SourceReadFocus, TelemetryRecord, basis_with_exchange_wait,
+    current_execution_profile_result, digest, fixture_from_basis,
 };
 use crate::plan_facts::{RelationalInput, RelationalInputKind, RelationalInputProvenance};
 use crate::telemetry::{

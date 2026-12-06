@@ -1,15 +1,21 @@
 //! Canonical native-shaped ticket cohorts, not actual engine execution or native-work qualification.
+#[cfg(test)]
+use super::MysqlPrerequisite;
+#[cfg(test)]
+use super::NativeIdentity;
+#[cfg(test)]
+use super::SourceReadPrerequisite;
 use super::{
     ActivityBlockingFocusResult, ActivityClient, ActivityCounters, ActivityFrameEvidence, ActivityFrameRow,
     ActivityKey, ActivityObservation, ActivityPolicy, ActivityPopulation, ActivityScopeBasis, ActivitySessionContext,
     ActivitySnapshotDescription, ActivityWait, BlockingClosureDescription, BlockingClosureStatus, BlockingRequestState,
     CollectionDescription, DefinitionPayload, DiagnosticActivityRow, DiagnosticEpisode, DiagnosticEvidenceRef,
     DiagnosticSignal, ExportedRecord, FocusedRequestBinding, FocusedRequestMembership, MAX_BLOCKING_LOOKUPS,
-    MAX_BLOCKING_PARTICIPANTS, MetadataLockContextDescription, MetadataLockContextReceipt, MysqlPrerequisite,
-    MysqlSessionContext, NativeActivityIdentity, NativeIdentity, NativeReadContext, PayloadUnavailable, Recovery,
-    SessionCensusCase, SessionNativeContext, SourceContinuity, SourceObservation, SourceReadExecutionScope,
-    SourceReadFocus, SourceReadPrerequisite, SourceReadQuestion, StateSourceCoverage, TelemetryRecord,
-    activity_observation, digest, observe_diagnostic_activity, session_census_evidence,
+    MAX_BLOCKING_PARTICIPANTS, MetadataLockContextDescription, MetadataLockContextReceipt, MysqlSessionContext,
+    NativeActivityIdentity, NativeReadContext, PayloadUnavailable, Recovery, SessionCensusCase, SessionNativeContext,
+    SourceContinuity, SourceObservation, SourceReadExecutionScope, SourceReadFocus, SourceReadQuestion,
+    StateSourceCoverage, TelemetryRecord, activity_observation, digest, observe_diagnostic_activity,
+    session_census_evidence,
 };
 use crate::telemetry::MysqlQuestion;
 use crate::{LockWait, blocking::*};

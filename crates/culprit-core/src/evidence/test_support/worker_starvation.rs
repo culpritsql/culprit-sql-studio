@@ -1,13 +1,15 @@
 //! Controlled native-shaped corpus shared by controller and canonical EOF consumer controls. No cost proof.
+#[cfg(test)]
+use super::CollectionTarget;
 use super::{
     ActivityScopeBasis, ActivityWait, ActivityWaitClass, ActivityWaitOwner, CaptureIdentity, CaptureRevision,
-    CollectionDescription, CollectionTarget, DefinitionPayload, DiagnosticEvidenceRef, ExportedRecord,
-    MSSQL_SCHEDULER_FIELDS, MSSQL_SCHEDULER_OBJECT, MeasurementValue, MssqlNativeFieldKind, MssqlPrerequisite,
-    MssqlWorkerBinding, MssqlWorkerRequest, MssqlWorkerStarvationPoint, MssqlWorkerTask, MssqlWorkerWait,
-    NativeCounterSample, NativeCounterSet, NativeIdentity, NativeReadContext, SnapshotDataset, SourceContinuity,
-    SourceObservation, SourcePartition, SourceReadExecutionScope, SourceReadFocus, SourceReadPrerequisite,
-    SourceReadQuestion, StateSnapshotDescription, StateSourceCoverage, TaskRequestCheck, TaskRequestState,
-    TelemetryRecord, activity_observation, digest, request_memory_investigation_fixture, shared_investigation_fixture,
+    CollectionDescription, DefinitionPayload, DiagnosticEvidenceRef, ExportedRecord, MSSQL_SCHEDULER_FIELDS,
+    MSSQL_SCHEDULER_OBJECT, MeasurementValue, MssqlNativeFieldKind, MssqlPrerequisite, MssqlWorkerBinding,
+    MssqlWorkerRequest, MssqlWorkerStarvationPoint, MssqlWorkerTask, MssqlWorkerWait, NativeCounterSample,
+    NativeCounterSet, NativeIdentity, NativeReadContext, SnapshotDataset, SourceContinuity, SourceObservation,
+    SourcePartition, SourceReadExecutionScope, SourceReadFocus, SourceReadPrerequisite, SourceReadQuestion,
+    StateSnapshotDescription, StateSourceCoverage, TaskRequestCheck, TaskRequestState, TelemetryRecord,
+    activity_observation, digest, request_memory_investigation_fixture, shared_investigation_fixture,
 };
 use crate::telemetry::MssqlDataset;
 use crate::telemetry::MssqlQuestion;
