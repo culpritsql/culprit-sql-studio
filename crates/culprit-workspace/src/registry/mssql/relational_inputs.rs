@@ -1,10 +1,17 @@
 //! A source-owned proof may honestly lack runtime values. Its canonical XML preserves attribute presence
 //! after value redaction; STATISTICS XML from another acquisition never fills those absent attributes.
+use culprit_collector_host::{
+    analytical::test_support::LocalCaptureFixture,
+    outbox::{CompletedCaptureBudget, CompletedCaptureLookup},
+};
 use culprit_core::{
+    Plan, Result,
     evidence::test_support::{TvpLoopCase, tvp_loop_evidence},
+    limits::OperationGuard,
     plan_facts::{PlanParameterComparison, PlanParameterValueState},
     telemetry::*,
 };
+use std::time::Duration;
 
 #[derive(Clone, Copy)]
 enum NativeValues {
@@ -70,10 +77,54 @@ fn original(values: NativeValues) -> (CollectionDescription, MssqlRetainedPlanDe
     (source, definition)
 }
 
-#[test]
-fn absent_retained_runtime_stays_unavailable_through_canonical_payload_and_safe_proof_restore() {
+async fn seal(source: &CollectionDescription, definition: &MssqlRetainedPlanDefinition) -> LocalCaptureFixture {
+    let record = ObjectDefinitionRecord::new(
+        "native-object-definitions".into(),
+        ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::MssqlRetainedPlan(Box::new(definition.clone())),
+        )),
+    )
+    .unwrap();
+    LocalCaptureFixture::snapshot(source.clone(), vec![TelemetryRecord::ObjectDefinition(record)]).await
+}
+
+async fn replay(fixture: &LocalCaptureFixture) -> Result<Plan> {
+    let operation = OperationGuard::new(Duration::from_secs(5))?;
+    fixture
+        .outbox
+        .as_ref()
+        .unwrap()
+        .delivery()
+        .with_completed_snapshot(
+            CompletedCaptureLookup {
+                connection_id: "local-evidence",
+                observation_id: &fixture.manifest.capture.observation_id,
+            },
+            SnapshotDataset::RetainedPlans,
+            CompletedCaptureBudget::default(),
+            operation.handle(),
+            (),
+            |original| {
+                let [row] = original.records() else { panic!("one sealed definition") };
+                original.reference(0)?.validate_canonical_record(original.source(), &row.record)?;
+                let TelemetryRecord::ObjectDefinition(record) = &row.record else { panic!("sealed definition") };
+                let ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
+                    culprit_core::facts::MssqlFact::MssqlRetainedPlan(definition),
+                )) = &record.fact
+                else {
+                    panic!("SQL Server native definition")
+                };
+                culprit_core::analysis::mssql_plan_capture::parse_retained_definition(definition, original.source())
+            },
+        )
+        .await
+}
+
+#[tokio::test]
+async fn absent_retained_runtime_stays_unavailable_through_canonical_payload_and_safe_proof_restore() {
     let (source, definition) = original(NativeValues::CompiledOnly);
-    let plan = culprit_core::analysis::mssql_plan_capture::parse_retained_definition(&definition, &source).unwrap();
+    let fixture = seal(&source, &definition).await;
+    let plan = replay(&fixture).await.unwrap();
     let context = plan.facts().parameter_context.as_ref().unwrap();
     assert_eq!(context, &definition.parameter_context_proof.as_ref().unwrap().context);
     let [parameter] = context.parameters.as_slice() else { panic!("one checked statement parameter") };
@@ -81,19 +132,23 @@ fn absent_retained_runtime_stays_unavailable_through_canonical_payload_and_safe_
     assert_eq!(parameter.runtime, PlanParameterValueState::NotRecorded);
     assert_eq!(parameter.comparison, PlanParameterComparison::Unavailable);
     assert_eq!(parameter.integer_values_equal, None);
-    let again = culprit_core::analysis::mssql_plan_capture::parse_retained_definition(&definition, &source).unwrap();
+    let again = replay(&fixture).await.unwrap();
     assert_eq!(plan.facts().parameter_context, again.facts().parameter_context);
 }
-#[test]
-fn retained_runtime_present_preserves_its_own_comparison_without_an_executed_companion() {
+#[tokio::test]
+async fn retained_runtime_present_preserves_its_own_comparison_without_an_executed_companion() {
     let (source, definition) = original(NativeValues::Both);
-    let plan = culprit_core::analysis::mssql_plan_capture::parse_retained_definition(&definition, &source).unwrap();
+    let fixture = seal(&source, &definition).await;
+    let plan = replay(&fixture).await.unwrap();
     let context = plan.facts().parameter_context.as_ref().unwrap();
     assert_eq!(context, &definition.parameter_context_proof.as_ref().unwrap().context);
     let [parameter] = context.parameters.as_slice() else { panic!("one checked statement parameter") };
     assert_eq!(parameter.runtime, PlanParameterValueState::Recorded);
     assert_eq!(parameter.comparison, PlanParameterComparison::DifferentRepresentation);
     assert_eq!(parameter.integer_values_equal, Some(false));
+    let file = fixture.manifest.files.iter().find(|file| file.stream == TelemetryStream::ObjectDefinitions).unwrap();
+    std::fs::remove_file(fixture.capture_directory.join(&file.file)).unwrap();
+    assert!(replay(&fixture).await.is_err(), "a previous successful replay supplies no substitute original");
 }
 #[test]
 fn borrowed_runtime_claim_is_refused_even_if_a_structural_proof_digest_is_recomputed() {
