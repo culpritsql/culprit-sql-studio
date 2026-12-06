@@ -371,6 +371,7 @@ impl NotificationTransport for CrashBeforeSend {
 }
 
 #[tokio::test]
+#[allow(clippy::disallowed_types, reason = "test fixture spawns a child process")]
 async fn crash_after_upgrade_exposes_the_discard_before_the_first_send() {
     const CHILD: &str = "CULPRIT_NOTIFY_UPGRADE_CRASH_DIRECTORY";
     if let Some(directory) = std::env::var_os(CHILD) {
@@ -408,6 +409,7 @@ async fn crash_after_upgrade_exposes_the_discard_before_the_first_send() {
 }
 
 #[tokio::test]
+#[allow(clippy::disallowed_types, reason = "test fixture spawns a child process")]
 async fn crash_after_save_replays_all_4097_clearances_in_order() {
     const CHILD: &str = "CULPRIT_NOTIFY_CRASH_DIRECTORY";
     let mut batch = regression_batch(0);

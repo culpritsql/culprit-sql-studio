@@ -12,11 +12,82 @@ use process_wrap::tokio::JobObject;
 use process_wrap::tokio::ProcessGroup;
 use process_wrap::tokio::{ChildWrapper, CommandWrap, KillOnDrop};
 use std::ffi::{OsStr, OsString};
-use std::process::{ExitStatus, Output, Stdio};
+use std::path::Path;
+use std::process::{CommandArgs, CommandEnvs, ExitStatus, Output, Stdio};
 use std::time::Duration;
 use tokio::io::AsyncReadExt;
 
-pub use tokio::process::Command;
+/// A child-process command guaranteed to start with a cleared environment and explicit allow-list.
+#[allow(clippy::disallowed_types, reason = "culprit-process is the sole child-process spawn wrapper")]
+pub struct Command(tokio::process::Command);
+
+impl Command {
+    pub fn arg(&mut self, arg: impl AsRef<OsStr>) -> &mut Self {
+        self.0.arg(arg);
+        self
+    }
+
+    pub fn args<I, S>(&mut self, args: I) -> &mut Self
+    where
+        I: IntoIterator<Item = S>,
+        S: AsRef<OsStr>,
+    {
+        self.0.args(args);
+        self
+    }
+
+    pub fn env(&mut self, key: impl AsRef<OsStr>, val: impl AsRef<OsStr>) -> &mut Self {
+        self.0.env(key, val);
+        self
+    }
+
+    pub fn envs<I, K, V>(&mut self, vars: I) -> &mut Self
+    where
+        I: IntoIterator<Item = (K, V)>,
+        K: AsRef<OsStr>,
+        V: AsRef<OsStr>,
+    {
+        self.0.envs(vars);
+        self
+    }
+
+    pub fn env_remove(&mut self, key: impl AsRef<OsStr>) -> &mut Self {
+        self.0.env_remove(key);
+        self
+    }
+
+    pub fn current_dir(&mut self, dir: impl AsRef<Path>) -> &mut Self {
+        self.0.current_dir(dir);
+        self
+    }
+
+    pub fn stdin(&mut self, cfg: impl Into<Stdio>) -> &mut Self {
+        self.0.stdin(cfg);
+        self
+    }
+
+    pub fn stdout(&mut self, cfg: impl Into<Stdio>) -> &mut Self {
+        self.0.stdout(cfg);
+        self
+    }
+
+    pub fn stderr(&mut self, cfg: impl Into<Stdio>) -> &mut Self {
+        self.0.stderr(cfg);
+        self
+    }
+
+    pub fn get_program(&self) -> &OsStr {
+        self.0.as_std().get_program()
+    }
+
+    pub fn get_args(&self) -> CommandArgs<'_> {
+        self.0.as_std().get_args()
+    }
+
+    pub fn get_envs(&self) -> CommandEnvs<'_> {
+        self.0.as_std().get_envs()
+    }
+}
 
 /// The most stdout bytes a bounded child process call may return.
 pub const MAX_OUTPUT: usize = 2 * 1024 * 1024;
@@ -104,8 +175,9 @@ pub fn command(program: impl AsRef<OsStr>, allow_inherited_env: &[&str]) -> Comm
 }
 
 /// Build a command with a cleared environment containing only parent variables from the given allow-list sets.
+#[allow(clippy::disallowed_types, reason = "culprit-process is the sole child-process spawn wrapper")]
 pub fn command_with_env_sets(program: impl AsRef<OsStr>, allow_inherited_env: &[&[&str]]) -> Command {
-    let mut command = Command::new(program);
+    let mut command = tokio::process::Command::new(program);
     command.env_clear();
     for set in allow_inherited_env {
         for &name in *set {
@@ -114,7 +186,7 @@ pub fn command_with_env_sets(program: impl AsRef<OsStr>, allow_inherited_env: &[
             }
         }
     }
-    command
+    Command(command)
 }
 
 fn invalid_proxy_error() -> Error {
@@ -193,7 +265,9 @@ pub struct OwnedChild {
 }
 
 impl OwnedChild {
+    #[allow(clippy::disallowed_types, reason = "culprit-process is the sole child-process spawn wrapper")]
     pub fn spawn(command: Command) -> std::io::Result<Self> {
+        let command = command.0;
         #[cfg(windows)]
         let command = {
             let mut command = command;
@@ -378,7 +452,7 @@ mod tests {
                 println!("CLI stdin reached EOF");
             }
             Ok("wrapper") => {
-                let mut cmd = test_child("tests::child_fixture").into_std();
+                let mut cmd = test_child("tests::child_fixture").0.into_std();
                 cmd.env("CULPRIT_TEST_PROCESS_CHILD", "wait");
                 if let Some(marker) = std::env::var_os("CULPRIT_TEST_PROCESS_MARKER") {
                     cmd.env("CULPRIT_TEST_PROCESS_MARKER", marker);
@@ -498,7 +572,7 @@ mod tests {
         assert!(!stdout.contains("top-secret-parent-credential"));
         // Verify direct constructor clears env by default.
         let bare = command("example-binary", &[]);
-        assert!(bare.as_std().get_envs().next().is_none());
+        assert!(bare.get_envs().next().is_none());
     }
 
     #[tokio::test]
@@ -537,7 +611,6 @@ mod tests {
         })
         .unwrap();
         let forwarded: Vec<_> = cmd
-            .as_std()
             .get_envs()
             .map(|(k, v)| (k.to_string_lossy().into_owned(), v.map(|v| v.to_string_lossy().into_owned())))
             .collect();

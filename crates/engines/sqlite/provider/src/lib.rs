@@ -348,6 +348,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[allow(clippy::disallowed_types, reason = "test fixture spawns a child process")]
     async fn run_refuses_to_explain_a_pragma_without_changing_temp_directory() {
         use rusqlite::OptionalExtension;
 

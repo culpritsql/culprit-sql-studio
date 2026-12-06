@@ -102,8 +102,9 @@ DATABASE_DRIVERS = {"tiberius", "tokio-postgres", "postgres-protocol", "postgres
                     "rusqlite", "libsqlite3-sys"}
 NATIVE_IO = {"tokio", "tokio-util", "reqwest", "hyper", "object_store", "azure_core", "aws-config",
              "aws-sdk-s3", "ssh2", "openssh", "libssh2-sys"}
+PROCESS_HELPER_CRATES = {"duct", "xshell", "async-process", "cmd_lib"}
 PORTABLE_FORBIDDEN = (FLEET | SOURCES | PGWIRE_SHARED | AUTHENTICATION | CLOUD | NOTIFICATIONS | LOCAL_DATABASE_FILES |
-                      DATABASE_DRIVERS | NATIVE_IO |
+                      DATABASE_DRIVERS | NATIVE_IO | PROCESS_HELPER_CRATES |
                       {"culprit-core", "culprit-auth", "culprit-http", "culprit-process", "process-wrap", "culprit-read", "culprit-admission", "culprit-evidence", "culprit-synthesis", "culprit-warehouse", "culprit-workspace", "culprit-checks"})
 WASM_MODEL_ROOTS = {"Plan", "PlanDiff", "Deadlock", "Engine", "CompareContext", "ExportFile", "ExportFormat",
                     "ExportOptions", "ExtendedEventsBatch", "ExtendedEventsFormat", "NativeLogLimits", "Error",
@@ -241,7 +242,7 @@ def default_rules():
     rules.update({package: FLEET | CLOUD | SOURCES | PGWIRE_SHARED | NOTIFICATIONS | {"roxmltree", "culprit-process", "process-wrap"} | lower_than_synthesis for package in AUTHENTICATION})
     rules.update({package: FLEET | SOURCES | PGWIRE_SHARED | AUTHENTICATION | CLOUD | NOTIFICATIONS | {"roxmltree", "culprit-process", "process-wrap"} | lower_than_synthesis
                   for package in ["culprit-read"]})
-    rules["culprit-core"] = FLEET | SOURCES | PGWIRE_SHARED | AUTHENTICATION | CLOUD | NOTIFICATIONS | {"roxmltree"} | lower_than_synthesis
+    rules["culprit-core"] = FLEET | SOURCES | PGWIRE_SHARED | AUTHENTICATION | CLOUD | NOTIFICATIONS | {"roxmltree", "culprit-process", "process-wrap"} | lower_than_synthesis
     rules["culprit-checks"] = (
         FLEET | SOURCES | PGWIRE_SHARED | AUTHENTICATION | CLOUD | NOTIFICATIONS | lower_than_synthesis
         | {"culprit-core", "culprit-mssql", "culprit-process", "process-wrap"}
@@ -266,6 +267,8 @@ def default_rules():
     for package in NOTIFICATIONS:
         sibling_sinks = NOTIFICATIONS - {"culprit-notify", package}
         rules[package] = notify_forbidden | sibling_sinks
+    for package in list(rules):
+        rules[package] = rules[package] | PROCESS_HELPER_CRATES
     return rules
 
 
@@ -3234,7 +3237,23 @@ COLLECTOR_HOST_MODULE_CYCLE_CEILING = 0
 # 1. crates/culprit-cli/src/conn_cmd/password.rs: synchronous TTY `stty` inside Drop
 # 2. app/src-tauri/src/sign_in_page.rs: synchronous desktop browser opener (`open`/`explorer`/`xdg-open`)
 RAW_PROCESS_SPAWN_CEILING = 2
-RAW_PROCESS_CALL = re.compile(r"\bCommand\s*::\s*new\b|\btokio\s*::\s*process\b")
+LIBC_PROCESS_FNS = (
+    "fork", "vfork", "posix_spawn", "posix_spawnp", "execve", "execv", "execvp",
+    "execvpe", "execl", "execlp", "execle", "fexecve", "system", "popen",
+)
+LIBC_PROCESS_SET = frozenset(LIBC_PROCESS_FNS)
+RAW_PROCESS_CALL = re.compile(
+    r"\bCommand\s*::\s*new\b|\btokio\s*::\s*process\b"
+    r"|\btype\s+[A-Za-z_]\w*[^;]*\b(?:std|tokio)\s*::\s*process\s*::\s*Command\b"
+    rf"|\blibc\s*::\s*(?:{'|'.join(LIBC_PROCESS_FNS)})\b"
+)
+REQUIRED_CLIPPY_DISALLOWED_TYPES = frozenset({"std::process::Command", "tokio::process::Command"})
+REQUIRED_CLIPPY_DISALLOWED_METHODS = frozenset(f"libc::{name}" for name in LIBC_PROCESS_FNS)
+ALLOWED_PROCESS_DISALLOW_PATHS = frozenset({
+    "crates/culprit-cli/src/conn_cmd/password.rs",
+    "app/src-tauri/src/sign_in_page.rs",
+})
+DISALLOWED_PROCESS_ALLOW_ATTR = re.compile(r"\bclippy\s*::\s*disallowed_(?:types|methods)\b")
 CORE_CUT_BRIDGE_CEILING = 72
 CORE_CUT_BRIDGE = re.compile(r"\bbridge\s*\(\s*core-cut\s*\)")
 
@@ -3317,17 +3336,77 @@ def raw_process_spawn_sites(root, rust):
             end = syntax.find(";", decl.end())
             if end < 0:
                 continue
+            is_pub = bool(decl[1])
             for parts, alias in import_paths(syntax[decl.end():end]):
                 if (
                     parts[:2] == ("tokio", "process")
-                    or (parts == ("std", "process") and alias != "process")
-                    or (parts == ("std", "process", "Command") and alias != "Command")
+                    or (parts == ("std", "process") and (alias != "process" or is_pub))
+                    or (parts == ("std", "process", "Command") and (alias != "Command" or is_pub))
+                    or (parts[:2] == ("std", "process") and parts[-1] == "*")
+                    or (parts[:1] == ("libc",) and len(parts) >= 2 and (parts[1] in LIBC_PROCESS_SET or parts[-1] == "*"))
                 ):
                     line = code.count("\n", 0, decl.start()) + 1
                     if line not in seen_lines:
                         seen_lines.add(line)
                         sites.append(location(rel, code, decl.start(), f"use {'::'.join(parts)} as {alias}"))
     return sites
+
+
+def verify_process_spawn_boundary(root, rust):
+    clippy_toml = root / "clippy.toml"
+    if clippy_toml.is_file():
+        data = tomllib.loads(clippy_toml.read_text(encoding="utf-8"))
+        types = {entry["path"] if isinstance(entry, dict) else entry for entry in data.get("disallowed-types", ())}
+        methods = {entry["path"] if isinstance(entry, dict) else entry for entry in data.get("disallowed-methods", ())}
+        if missing_types := sorted(REQUIRED_CLIPPY_DISALLOWED_TYPES - types):
+            raise RuntimeError(f"clippy.toml missing disallowed-types entries: {', '.join(missing_types)}")
+        if missing_methods := sorted(REQUIRED_CLIPPY_DISALLOWED_METHODS - methods):
+            raise RuntimeError(f"clippy.toml missing disallowed-methods entries: {', '.join(missing_methods)}")
+    elif rust.strict:
+        raise RuntimeError("missing workspace clippy.toml enforcing disallowed-types/disallowed-methods")
+
+    manifests = []
+    if (root / "Cargo.toml").is_file():
+        manifests.append(root / "Cargo.toml")
+    if (root / "crates").is_dir():
+        manifests.extend(sorted((root / "crates").rglob("Cargo.toml")))
+    if (root / "app/src-tauri/Cargo.toml").is_file():
+        manifests.append(root / "app/src-tauri/Cargo.toml")
+    for manifest_path in manifests:
+        if "target" in manifest_path.parts or "node_modules" in manifest_path.parts:
+            continue
+        rel = manifest_path.relative_to(root).as_posix()
+        manifest = tomllib.loads(manifest_path.read_text(encoding="utf-8"))
+        for site, _, alias, spec in dependency_entries(manifest):
+            pkg = spec.get("package", alias) if isinstance(spec, dict) else alias
+            if pkg in PROCESS_HELPER_CRATES:
+                raise RuntimeError(f"{rel} [{site}]: forbidden process helper crate {pkg!r}")
+            if pkg == "tokio" and alias != "tokio":
+                raise RuntimeError(f"{rel} [{site}]: renamed tokio dependency {alias!r} cannot bypass process boundary")
+            if rel == "crates/culprit-core/Cargo.toml" and pkg in {"culprit-process", "process-wrap"}:
+                raise RuntimeError(f"{rel} [{site}]: culprit-core cannot depend on {pkg!r}")
+        for alias, spec in manifest.get("workspace", {}).get("dependencies", {}).items():
+            pkg = spec.get("package", alias) if isinstance(spec, dict) else alias
+            if pkg in PROCESS_HELPER_CRATES:
+                raise RuntimeError(f"{rel} [workspace.dependencies.{alias}]: forbidden process helper crate {pkg!r}")
+            if pkg == "tokio" and alias != "tokio":
+                raise RuntimeError(f"{rel} [workspace.dependencies.{alias}]: renamed tokio dependency {alias!r}")
+
+    for path in workspace_production_rust_paths(root, rust):
+        rel = path.relative_to(root)
+        rel_posix = rel.as_posix()
+        if rel_posix.startswith("crates/culprit-process/src/") or rel_posix in ALLOWED_PROCESS_DISALLOW_PATHS:
+            continue
+        code = rust.read(path).code
+        syntax = mask_tokens(code, literals=True)
+        for attr in ATTR.finditer(syntax):
+            end = after_balanced(syntax, attr.end(), BRACKETS, "[")
+            body = syntax[attr.end():end - 1]
+            if re.search(r"\ballow\s*\(", body) and DISALLOWED_PROCESS_ALLOW_ATTR.search(body):
+                raise RuntimeError(
+                    location(rel, code, attr.start(),
+                             "production #[allow(clippy::disallowed_types|methods)] is reserved for culprit-process and justified sites")
+                )
 
 
 def core_cut_bridge_sites(root):
@@ -4795,6 +4874,7 @@ def verify_semantic_boundaries(root=ROOT, *, strict=None):
     verify_native_failure_text(root, rust)
     verify_retired_engine_entries(root)
     verify_front_door_ownership(root, rust)
+    verify_process_spawn_boundary(root, rust)
     verify_http_agent_boundary(root, rust)
     verify_mcp_single_route_admission(root, rust)
     verify_ui_component_layer(root)
