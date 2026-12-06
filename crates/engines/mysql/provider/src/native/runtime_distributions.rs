@@ -3,11 +3,11 @@
 //! statement clock nor retained positive bins establishes an atomic or continuous execution population.
 //! https://dev.mysql.com/doc/refman/8.4/en/performance-schema-statement-histogram-summary-tables.html
 use crate::{read::QueryRead, rows::Rec};
-use culprit_core::{
+use culprit_model::workload::{
     DistributionPopulation, MAX_RUNTIME_HISTOGRAM_BUCKETS, RuntimeDistribution, RuntimeDistributionIssue,
     RuntimeDistributionOrigin, RuntimeDuration, RuntimeHistogramBucket, RuntimeQuantile,
 };
-use culprit_model::{Counter, UtcInstant};
+use culprit_model::{Counter, NativeIdentity, Result, UtcInstant, error_detail::CollectionStop, time::canonical_time};
 use culprit_mysql_knowledge::workload::{HistogramRow, SummaryRow};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -50,7 +50,7 @@ pub(crate) fn summary(row: &Rec) -> Option<RuntimeDistribution> {
     Some(observed)
 }
 
-pub(crate) fn retained_summary(row: &Rec, database: &str) -> culprit_core::Result<SummaryRow> {
+pub(crate) fn retained_summary(row: &Rec, database: &str) -> Result<SummaryRow> {
     let identity = identity(row, database)?;
     let p95 = row.unsigned("quantile_95");
     let p99 = row.unsigned("quantile_99");
@@ -64,7 +64,7 @@ pub(crate) fn retained_summary(row: &Rec, database: &str) -> culprit_core::Resul
     })
 }
 
-fn histogram_row(row: &Rec) -> culprit_core::Result<HistogramRow> {
+fn histogram_row(row: &Rec) -> Result<HistogramRow> {
     Ok(HistogramRow {
         schema: super::text(row, "schema_name")?,
         digest: super::text(row, "digest")?,
@@ -75,7 +75,7 @@ fn histogram_row(row: &Rec) -> culprit_core::Result<HistogramRow> {
     })
 }
 
-fn bucket(row: &Rec) -> culprit_core::Result<RuntimeHistogramBucket> {
+fn bucket(row: &Rec) -> Result<RuntimeHistogramBucket> {
     Ok(RuntimeHistogramBucket {
         lower: RuntimeDuration::Picoseconds { value: Counter::new(crate::native::integer(row, "low_ps")?) },
         upper: RuntimeDuration::Picoseconds { value: Counter::new(crate::native::integer(row, "high_ps")?) },
@@ -145,7 +145,7 @@ pub(crate) async fn read_histograms<R: QueryRead>(
     database: &str,
     digests: &[String],
     max_bins: usize,
-) -> culprit_core::Result<Vec<HistogramObservation>> {
+) -> Result<Vec<HistogramObservation>> {
     if digests.is_empty() {
         return Ok(Vec::new());
     }
@@ -154,7 +154,7 @@ pub(crate) async fn read_histograms<R: QueryRead>(
     parameters.extend(digests.iter().map(|digest| mysql_async::Value::from(digest.as_str())));
     let rows = reader.read(&sql, parameters, max_bins + 1).await?;
     if rows.len() > max_bins {
-        return Err(culprit_core::telemetry::CollectionStop::RowLimit.error());
+        return Err(CollectionStop::RowLimit.error());
     }
     let mut clocks = BTreeMap::new();
     let mut population_sizes = BTreeMap::<String, usize>::new();
@@ -165,14 +165,12 @@ pub(crate) async fn read_histograms<R: QueryRead>(
         let digest = super::text(row, "digest")?;
         *population_sizes.entry(digest.clone()).or_default() += 1;
         let at = super::text(row, "observed_at")?;
-        if culprit_core::telemetry::canonical_time(&at).is_err()
-            || clocks.insert(digest, at.clone()).is_some_and(|previous| previous != at)
-        {
+        if canonical_time(&at).is_err() || clocks.insert(digest, at.clone()).is_some_and(|previous| previous != at) {
             return Err(super::invalid());
         }
     }
     if population_sizes.values().all(|count| *count <= MAX_RUNTIME_HISTOGRAM_BUCKETS)
-        && let Ok(typed) = rows.iter().map(histogram_row).collect::<culprit_core::Result<Vec<_>>>()
+        && let Ok(typed) = rows.iter().map(histogram_row).collect::<Result<Vec<_>>>()
         && typed.iter().all(|row| row.valid_for(database))
     {
         let points = culprit_mysql_knowledge::workload::histogram_observations(&typed, database, digests, max_bins)?;
@@ -201,12 +199,12 @@ pub(crate) async fn read_summary<R: QueryRead>(
     database: &str,
     columns: &BTreeSet<String>,
     max_digests: usize,
-) -> culprit_core::Result<Vec<Rec>> {
+) -> Result<Vec<Rec>> {
     let sql = culprit_mysql_knowledge::workload::summary_query(columns, max_digests)?;
     reader.read(&sql, vec![mysql_async::Value::from(database)], max_digests + 1).await
 }
 
-pub(crate) fn identity(row: &Rec, database: &str) -> culprit_core::Result<culprit_core::telemetry::NativeIdentity> {
+pub(crate) fn identity(row: &Rec, database: &str) -> Result<NativeIdentity> {
     if super::text(row, "schema_name")? != database {
         return Err(super::invalid());
     }
@@ -214,7 +212,7 @@ pub(crate) fn identity(row: &Rec, database: &str) -> culprit_core::Result<culpri
     if !native_digest(&digest) {
         return Err(super::invalid());
     }
-    Ok(culprit_core::telemetry::NativeIdentity::new(digest).qualified("schema", database))
+    Ok(NativeIdentity::new(digest).qualified("schema", database))
 }
 
 pub(crate) fn valid_observation(distribution: RuntimeDistribution) -> RuntimeDistribution {

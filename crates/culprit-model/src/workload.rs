@@ -14,10 +14,12 @@ use ts_rs::TS;
 
 mod distribution;
 mod population;
+mod statement_distribution;
 mod values;
 
 pub use distribution::*;
 pub use population::*;
+pub use statement_distribution::StatementRuntimeDistribution;
 pub use values::*;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]

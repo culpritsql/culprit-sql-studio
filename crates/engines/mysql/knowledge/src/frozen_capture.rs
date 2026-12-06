@@ -5,8 +5,11 @@ use crate::{
     group_replication::{MysqlGroupReplicationMetadata, MysqlGroupReplicationPoint},
     native_failures::error_log::MysqlErrorLogSnapshot,
     session_memory::SessionMemorySnapshot,
+    thread_pool::MariadbThreadGroup,
 };
-use culprit_model::{SharedResourceIdentity, StateSourceCoverage};
+use culprit_model::{
+    DatabaseIdentity, SharedResourceIdentity, StateSourceCoverage, workload::StatementRuntimeDistribution,
+};
 
 pub enum FrozenCapture {
     ErrorLog {
@@ -27,6 +30,18 @@ pub enum FrozenCapture {
         owner: InstanceCapture,
         metadata: MysqlGroupReplicationMetadata,
         points: Vec<MysqlGroupReplicationPoint>,
+        coverage: Vec<StateSourceCoverage>,
+    },
+    ThreadPool {
+        owner: InstanceCapture,
+        groups: Vec<MariadbThreadGroup>,
+        coverage: StateSourceCoverage,
+    },
+    RuntimeDistributions {
+        database: DatabaseIdentity,
+        observed_from: String,
+        observed_until: String,
+        points: Vec<StatementRuntimeDistribution>,
         coverage: Vec<StateSourceCoverage>,
     },
 }

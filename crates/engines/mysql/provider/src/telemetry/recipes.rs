@@ -73,7 +73,10 @@ impl Acquisition {
         open: fn(Arc<Connector>, SharedResourceIdentity, &CollectionBudget) -> FrozenReader,
     ) -> Result<MysqlSource> {
         let expected = shared_instance(request, dataset)?.clone();
-        Ok(MysqlSource::Frozen { request: request.clone(), reader: open(connector, expected, &request.budget) })
+        Ok(MysqlSource::Frozen {
+            request: Box::new(request.clone()),
+            reader: open(connector, expected, &request.budget),
+        })
     }
 
     fn open(self, connector: Arc<Connector>, request: &CollectionRequest) -> Result<MysqlSource> {
@@ -82,7 +85,18 @@ impl Acquisition {
             Self::Blocking => blocking::source(connector, request),
             Self::MetadataLocks => blocking::metadata_source(connector, request),
             Self::Deadlocks => events::source(connector, request),
-            Self::RuntimeDistributions => runtime_distributions::source(connector, request),
+            Self::RuntimeDistributions => {
+                request.subject.require_database()?;
+                if request.selection
+                    != CollectionSelection::plain_snapshot(SnapshotDataset::Mysql(MysqlDataset::RuntimeDistributions))
+                {
+                    return Err(native::invalid());
+                }
+                return Ok(MysqlSource::Frozen {
+                    request: Box::new(request.clone()),
+                    reader: runtime_distributions::source(connector, &request.budget),
+                });
+            }
             Self::NativeFailures => {
                 return Self::frozen(connector, request, SnapshotDataset::NativeFailures, native_failures::source);
             }
@@ -103,7 +117,13 @@ impl Acquisition {
                     crate::group_replication::source,
                 );
             }
-            Self::ThreadPool => thread_pool::source(connector, request),
+            Self::ThreadPool => {
+                let expected = shared_instance(request, SnapshotDataset::Operational)?.clone();
+                return Ok(MysqlSource::Frozen {
+                    request: Box::new(request.clone()),
+                    reader: thread_pool::source(connector, expected, &request.budget)?,
+                });
+            }
             Self::Galera => {
                 return Self::frozen(
                     connector,

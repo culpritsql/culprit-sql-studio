@@ -135,7 +135,7 @@ pub type FrozenReader = Box<
 >;
 
 pub enum MysqlSource {
-    Frozen { request: CollectionRequest, reader: FrozenReader },
+    Frozen { request: Box<CollectionRequest>, reader: FrozenReader },
     Framed(Box<dyn TelemetrySource>),
 }
 
