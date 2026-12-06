@@ -16,6 +16,7 @@ mod request_memory;
 mod resources;
 mod state;
 mod task_space;
+mod worker_starvation;
 
 use super::MssqlBinding;
 use culprit_core::{
