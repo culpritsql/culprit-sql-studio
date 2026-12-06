@@ -5,7 +5,9 @@ use tokio_postgres::Client;
 mod tests;
 
 pub(crate) use culprit_yugabyte_knowledge::activity::node_id;
-pub use culprit_yugabyte_knowledge::probe::{Probe, timestamp};
+pub use culprit_yugabyte_knowledge::probe::Probe;
+#[cfg(feature = "native-test-support")]
+pub use culprit_yugabyte_knowledge::probe::timestamp;
 
 pub(crate) async fn require_all_stats_from(reader: &mut impl culprit_pgwire_host::QueryRead) -> Result<()> {
     if crate::read::query_one(reader, &culprit_yugabyte_knowledge::probe::require_all_stats_sql())

@@ -8,10 +8,6 @@ use std::collections::HashMap;
 mod actions;
 pub(crate) use actions::interrupt;
 
-pub(crate) fn literal(s: &str) -> String {
-    format!("'{}'", s.replace('\'', "''"))
-}
-
 pub(crate) async fn live(connector: &Connector, environment: Environment) -> Result<YsqlSessions> {
     let mut observed = crate::read::interactive_observe(connector.clone(), culprit_model::limits::OBSERVE_TIMEOUT);
     let result = read_live(&mut observed, connector, environment).await;
