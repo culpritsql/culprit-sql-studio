@@ -5,6 +5,7 @@ use std::ops::Range;
 
 use super::parameter_types;
 use culprit_model::GrammarProfile;
+use culprit_model::plan::MAX_PLAN_BYTES;
 use culprit_model::sql::{redact_sql_for_grammar, strip_database};
 
 use super::xml::MAX_DEPTH as MAX_XML_DEPTH;
@@ -18,6 +19,185 @@ const SHOWPLAN_TEXT: &[&str] = &[
     "ConstValue",
     "ParameterizedText",
     "Expression",
+    "RemoteQuery",
+    "RemoteObject",
+];
+
+/// Structural, schema-object, and numeric-metric Showplan XML attributes safe to preserve verbatim.
+/// Every other attribute fails closed so unrecognized or future value-carrying attributes never leak.
+const SHOWPLAN_METADATA_ATTRS: &[&str] = &[
+    "Version",
+    "Build",
+    "StatementId",
+    "StatementCompId",
+    "StatementType",
+    "StatementSubTreeCost",
+    "StatementEstRows",
+    "StatementOptmLevel",
+    "StatementOptmEarlyAbortReason",
+    "StatementParameterizationType",
+    "StatementSqlHandle",
+    "BatchSqlHandle",
+    "QueryHash",
+    "QueryPlanHash",
+    "QueryVariantID",
+    "RetrievedFromCache",
+    "CardinalityEstimationModelVersion",
+    "DatabaseContextSettingsId",
+    "ParentObjectId",
+    "SecurityPolicyApplied",
+    "BatchModeOnRowStoreUsed",
+    "ContainsInlineScalarTsqlUdfs",
+    "NonParallelPlanReason",
+    "CachedPlanSize",
+    "CompileTime",
+    "CompileCPU",
+    "CompileMemory",
+    "DegreeOfParallelism",
+    "EffectiveDOP",
+    "MemoryGrant",
+    "MaxQueryMemory",
+    "MaxCompileMemory",
+    "EstimatedAvailableMemoryGrant",
+    "EstimatedPagesCached",
+    "EstimatedAvailableDegreeOfParallelism",
+    "SerialRequiredMemory",
+    "SerialDesiredMemory",
+    "RequiredMemory",
+    "DesiredMemory",
+    "RequestedMemory",
+    "GrantedMemory",
+    "MaxUsedMemory",
+    "GrantWaitTime",
+    "LastRequestedMemory",
+    "IsMemoryGrantFeedbackAdjusted",
+    "InputMemoryGrant",
+    "OutputMemoryGrant",
+    "UsedMemoryGrant",
+    "GrantedMemoryKb",
+    "UsedMemoryKb",
+    "GrantWarningKind",
+    "CpuTime",
+    "ElapsedTime",
+    "UdfCpuTime",
+    "UdfElapsedTime",
+    "Branches",
+    "UsedThreads",
+    "ReservedThreads",
+    "WaitType",
+    "WaitTimeMs",
+    "WaitCount",
+    "SpillLevel",
+    "SpilledThreadCount",
+    "ReadsFromTempDb",
+    "WritesToTempDb",
+    "Work",
+    "ANSI_NULLS",
+    "ANSI_PADDING",
+    "ANSI_WARNINGS",
+    "ARITHABORT",
+    "CONCAT_NULL_YIELDS_NULL",
+    "NUMERIC_ROUNDABORT",
+    "QUOTED_IDENTIFIER",
+    "NodeId",
+    "PhysicalOp",
+    "LogicalOp",
+    "EstimateRows",
+    "EstimateRowsWithoutRowGoal",
+    "EstimatedRowsRead",
+    "EstimateIO",
+    "EstimateCPU",
+    "AvgRowSize",
+    "EstimatedTotalSubtreeCost",
+    "TableCardinality",
+    "Parallel",
+    "EstimateRebinds",
+    "EstimateRewinds",
+    "EstimatedExecutionMode",
+    "ActualExecutionMode",
+    "IsAdaptive",
+    "AdaptiveThresholdRows",
+    "EstimatedJoinType",
+    "Partitioned",
+    "PartitioningType",
+    "Ordered",
+    "ScanDirection",
+    "ScanType",
+    "ForceScan",
+    "ForceSeek",
+    "ForcedIndex",
+    "NoExpandHint",
+    "Lookup",
+    "Storage",
+    "WithOrderedPrefetch",
+    "WithUnorderedPrefetch",
+    "BitmapCreator",
+    "ManyToMany",
+    "NoJoinPredicate",
+    "Distinct",
+    "DMLRequestSort",
+    "StartupExpression",
+    "WithTies",
+    "IsPercent",
+    "AggType",
+    "CompareOp",
+    "Implicit",
+    "Optimized",
+    "Operation",
+    "Style",
+    "Kind",
+    "Rows",
+    "RowCount",
+    "Batches",
+    "Length",
+    "DataType",
+    "ConvertIssue",
+    "ObjectID",
+    "Impact",
+    "Usage",
+    "Ascending",
+    "Name",
+    "IndexKind",
+    "FunctionName",
+    "ProcName",
+    "MAX_GRANT_PERCENT",
+    "MIN_GRANT_PERCENT",
+    "Input",
+    "Output",
+    "Schema",
+    "Table",
+    "Index",
+    "Alias",
+    "Column",
+    "ColumnId",
+    "TableReferenceId",
+    "Statistics",
+    "ModificationCount",
+    "SamplingPercent",
+    "LastUpdate",
+    "Filtered",
+    "CloneAccessScope",
+    "Thread",
+    "ActualRows",
+    "ActualRowsRead",
+    "ActualExecutions",
+    "ActualEndOfScans",
+    "ActualRebinds",
+    "ActualRewinds",
+    "ActualLogicalReads",
+    "ActualPhysicalReads",
+    "ActualReadAheads",
+    "ActualLobLogicalReads",
+    "ActualLobPhysicalReads",
+    "ActualLobReadAheads",
+    "ActualPageServerReads",
+    "ActualPageServerReadAheads",
+    "ActualLobPageServerReads",
+    "ActualLobPageServerReadAheads",
+    "ActualScans",
+    "ActualElapsedms",
+    "ActualCPUms",
+    "ActualLocallyAggregatedRows",
 ];
 
 /// True iff `xml` is a well-formed, DTD-free, PI-free XML 1.0 document bounded by `MAX_XML_DEPTH` whose single root
@@ -47,6 +227,9 @@ pub fn test_xml_element_text(xml: &str, element: &str) -> Option<String> {
 }
 
 pub fn redact_showplan(xml: &str, grammar: &GrammarProfile) -> String {
+    if xml.len() > MAX_PLAN_BYTES {
+        return redaction_failed();
+    }
     let Some(offset) = skip_optional_xml_decl(xml) else { return redaction_failed() };
     // Fragment mode matches wrapping inside `<culprit>...</culprit>`, leaving `MAX_XML_DEPTH - 1` inner levels.
     let mut scanner = XmlScanner::new(&xml[offset..], MAX_XML_DEPTH - 1, false);
@@ -275,23 +458,29 @@ impl<'a> XmlScanner<'a> {
                         if self.inspect {
                             self.observed_attrs.push((local_xml_name(tag), local_xml_name(attr_name), decoded.clone()));
                         }
+                        let local_attr = local_xml_name(attr_name);
                         if matches!(local_xml_name(tag), "StmtSimple" | "StmtCond")
-                            && attr_name == "StatementSubTreeCost"
+                            && local_attr == "StatementSubTreeCost"
                         {
                             statement_cost = decoded.parse().unwrap_or(0.0);
                         }
                         let Some(grammar) = grammar else { continue };
-                        let replacement = match attr_name {
-                            "Database" => Some("[database]".to_string()),
-                            "Server" => Some("[server]".to_string()),
-                            "LowBoundary" | "HighBoundary" => Some("?".to_string()),
-                            "ParameterDataType" => {
-                                Some(xml_escape(&parameter_types::redact(&decoded).unwrap_or_default()))
+                        let replacement = if attr_name == "xmlns" || attr_name.starts_with("xmlns:") {
+                            None
+                        } else {
+                            match local_attr {
+                                "Database" => Some("[database]".to_string()),
+                                "Server" | "RemoteSource" => Some("[server]".to_string()),
+                                "LowBoundary" | "HighBoundary" => Some("?".to_string()),
+                                "ParameterDataType" => {
+                                    Some(xml_escape(&parameter_types::redact(&decoded).unwrap_or_default()))
+                                }
+                                name if SHOWPLAN_TEXT.contains(&name) => {
+                                    Some(xml_escape(&strip_database(&redact_sql_for_grammar(&decoded, grammar))))
+                                }
+                                name if SHOWPLAN_METADATA_ATTRS.contains(&name) => None,
+                                _ => Some("…".to_string()),
                             }
-                            name if SHOWPLAN_TEXT.contains(&name) => {
-                                Some(xml_escape(&strip_database(&redact_sql_for_grammar(&decoded, grammar))))
-                            }
-                            _ => None,
                         };
                         if let Some(replacement) = replacement {
                             replacements.push((val_start..val_end, replacement));

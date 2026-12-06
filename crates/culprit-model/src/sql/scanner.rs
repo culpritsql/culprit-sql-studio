@@ -191,11 +191,7 @@ pub fn scan_spanned<'a>(
 
         // Block comments (`/* ... */`).
         if b == b'/' && next == Some(b'*') {
-            let nests = grammar.nested_block_comments;
-            let (end, closed) = match block_comment_end(bytes, i, nests) {
-                Ok(end) => (end, true),
-                Err(_) => (bytes.len(), false),
-            };
+            let (end, closed) = scan_block_comment_end(grammar, text, i, default_backslash, options.double_quote);
             let body_end = if closed { end - 2 } else { end };
             prev_word_is_e = false;
             if !visit(i, end, RawSpan::BlockComment { raw: &text[i..end], body: &text[i + 2..body_end], closed }) {
@@ -474,6 +470,109 @@ pub fn scan_spanned<'a>(
     }
 }
 
+fn is_executable_comment_start(bytes: &[u8], start: usize) -> Option<usize> {
+    if bytes.get(start..start + 2) != Some(b"/*") {
+        return None;
+    }
+    match bytes.get(start + 2) {
+        Some(b'!') => Some(start + 3),
+        Some(b'M' | b'm') if bytes.get(start + 3) == Some(&b'!') => Some(start + 4),
+        _ => None,
+    }
+}
+
+fn executable_comment_end(
+    grammar: &GrammarProfile,
+    text: &str,
+    body_start: usize,
+    backslash: bool,
+    double_quote: DoubleQuote,
+) -> (usize, bool) {
+    let bytes = text.as_bytes();
+    let mut i = body_start;
+    while i < bytes.len() {
+        if bytes[i] == b'*' && bytes.get(i + 1) == Some(&b'/') {
+            return (i + 2, true);
+        }
+        if let Some((_, len)) = grammar.line_comment(&text[i..], grammar.span_dash_comment) {
+            i += len;
+        } else if bytes[i] == b'/' && bytes.get(i + 1) == Some(&b'*') {
+            match block_comment_end(bytes, i, grammar.nested_block_comments) {
+                Ok(end) => i = end,
+                Err(_) => return (bytes.len(), false),
+            }
+        } else if bytes[i] == b'\'' {
+            let (end, closed) = skip_quoted_closed_bytes(text, i, b'\'', backslash);
+            if !closed {
+                return (bytes.len(), false);
+            }
+            i = end;
+        } else if bytes[i] == b'"' {
+            let dq_backslash = if double_quote == DoubleQuote::Identifier {
+                grammar.double_quoted_identifier_backslash_escapes
+            } else {
+                backslash
+            };
+            let (end, closed) = skip_quoted_closed_bytes(text, i, b'"', dq_backslash);
+            if !closed {
+                return (bytes.len(), false);
+            }
+            i = end;
+        } else if bytes[i] == b'`' && grammar.accept_backtick_identifiers {
+            let (end, closed) = skip_quoted_closed_bytes(text, i, b'`', grammar.backtick_identifier_backslash_escapes);
+            if !closed {
+                return (bytes.len(), false);
+            }
+            i = end;
+        } else if bytes[i] == b'[' && grammar.accept_bracket_identifiers {
+            let (end, closed) = skip_quoted_closed_bytes(text, i, b']', false);
+            if !closed {
+                return (bytes.len(), false);
+            }
+            i = end;
+        } else {
+            i += text[i..].chars().next().map_or(1, char::len_utf8);
+        }
+    }
+    (bytes.len(), false)
+}
+
+fn scan_block_comment_end(
+    grammar: &GrammarProfile,
+    text: &str,
+    start: usize,
+    default_backslash: bool,
+    double_quote: DoubleQuote,
+) -> (usize, bool) {
+    let bytes = text.as_bytes();
+    let plain = match block_comment_end(bytes, start, grammar.nested_block_comments) {
+        Ok(end) => (end, true),
+        Err(_) => (bytes.len(), false),
+    };
+    let Some(body_start) = grammar.executable_comments.then(|| is_executable_comment_start(bytes, start)).flatten()
+    else {
+        return plain;
+    };
+    if !plain.1 {
+        return (bytes.len(), false);
+    }
+    let exec = executable_comment_end(grammar, text, body_start, default_backslash, double_quote);
+    if !exec.1 || exec.0 != plain.0 {
+        return (bytes.len(), false);
+    }
+    // If the grammar also models double quotes as strings, check that reading too so an embedded
+    // `*/` inside a backslash-escaped double-quoted string cannot desync quote parity across modes.
+    if double_quote == DoubleQuote::Identifier
+        && grammar.modes.iter().any(|mode| mode.double_quote == DoubleQuote::String)
+    {
+        let alt = executable_comment_end(grammar, text, body_start, default_backslash, DoubleQuote::String);
+        if !alt.1 || alt.0 != plain.0 {
+            return (bytes.len(), false);
+        }
+    }
+    plain
+}
+
 fn word_before(text: &str, byte_idx: usize) -> bool {
     text[..byte_idx].chars().next_back().is_some_and(|c| c.is_alphanumeric() || c == '_')
 }
@@ -599,7 +698,11 @@ fn quotes_clean_from_bytes(
             if i < other_quote_end {
                 return QuoteSuffix::ContestedComment;
             }
-            i = block_comment_end(bytes, i, grammar.nested_block_comments).unwrap_or(bytes.len());
+            let (end, closed) = scan_block_comment_end(grammar, text, i, backslash, lookahead.double_quote);
+            if !closed {
+                return QuoteSuffix::Invalid;
+            }
+            i = end;
         } else if lookahead.sql_tokens
             && !bytes[i].is_ascii()
             && let Some((_, len, closed)) = grammar.unicode_quote(&text[i..])

@@ -39,7 +39,7 @@ pub const SIZED_TYPES: &[&str] = &[
     "interval",
 ];
 
-fn double_quote_for(grammar: &GrammarProfile, ansi_quotes: bool) -> DoubleQuote {
+pub(crate) fn double_quote_for(grammar: &GrammarProfile, ansi_quotes: bool) -> DoubleQuote {
     if grammar.ansi_quotes_sql_mode && ansi_quotes {
         DoubleQuote::Identifier
     } else if grammar.modes.iter().any(|mode| mode.double_quote == DoubleQuote::String) {
@@ -308,7 +308,7 @@ struct RedactedRun {
     pieces: Vec<(usize, usize, usize, usize)>,
 }
 
-fn redact_backslash_modes(grammar: &GrammarProfile) -> [Option<Backslash>; 2] {
+pub(crate) fn redact_backslash_modes(grammar: &GrammarProfile) -> [Option<Backslash>; 2] {
     let default = if grammar.default_string_backslash_escapes { Backslash::Escapes } else { Backslash::Literal };
     let other = match default {
         Backslash::Escapes => Backslash::Literal,
