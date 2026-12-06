@@ -1,4 +1,6 @@
 //! Bind the SQL Server driver's settled results at native provider registration.
+#[cfg(all(test, debug_assertions))]
+mod activity_routes;
 pub(crate) mod builtin_safety;
 mod cache;
 mod catalog;
