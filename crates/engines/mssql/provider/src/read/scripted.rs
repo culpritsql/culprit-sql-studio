@@ -138,8 +138,17 @@ impl Session {
     }
 
     pub(super) async fn close(&mut self) -> SourceShutdown {
-        if let Some(mut reader) = self.reader.take().or_else(|| self.retired_reader.take()) {
-            self.shutdown = Some(reader.close().await);
+        if let Some(reader) = self.reader.take() {
+            self.retired_reader = Some(reader);
+        }
+        if let Some(reader) = self.retired_reader.as_mut() {
+            let shutdown = reader.close().await;
+            self.shutdown = Some(match (self.shutdown, shutdown) {
+                (Some(SourceShutdown::Unconfirmed), _) | (_, SourceShutdown::Unconfirmed) => {
+                    SourceShutdown::Unconfirmed
+                }
+                _ => shutdown,
+            });
             self.pending = false;
         }
         self.shutdown.unwrap_or(SourceShutdown::Quiescent)
@@ -677,5 +686,7 @@ mod tests {
         assert_eq!(trace.stream_count(), 1);
         assert_eq!(session.close().await, SourceShutdown::Unconfirmed);
         assert_eq!(trace.close_count(), 1);
+        assert_eq!(session.close().await, SourceShutdown::Unconfirmed);
+        assert_eq!(trace.close_count(), 2);
     }
 }
