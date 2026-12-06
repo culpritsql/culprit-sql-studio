@@ -2451,21 +2451,47 @@ RETIRED_RENDERER_DIRECTORIES = (
 )
 
 
-def verify_front_door_ownership(root):
+FRONT_DOOR_NATIVE_NAME = re.compile(
+    alternatives(ENGINE_NAMES | PRODUCT_NAMES | {"SQL Server", "CockroachDB", "Percona", "Aurora", "HypoPG", "Kusto"}),
+    re.IGNORECASE,
+)
+
+
+def verify_front_door_ownership(root, rust=None):
     for relative in RETIRED_RENDERER_DIRECTORIES:
         if (root / relative).exists():
             raise RuntimeError(f"{relative}: native report sections belong in the shared presentation module")
     engines = root / "crates/engines"
-    packages = {tomllib.loads(file.read_text())["package"]["name"]
-                for layer in ("portable", "knowledge", "provider") for file in engines.glob(f"*/{layer}/Cargo.toml")}
+    concrete = {file: "native engine" for layer in ("portable", "knowledge", "provider")
+                for file in engines.glob(f"*/{layer}/Cargo.toml")}
+    for area, pattern in (("authentication", "culprit-auth-*"), ("telemetry", "culprit-store-*"),
+                          ("recovery", "culprit-blob-*"), ("notify", "culprit-notify-*")):
+        concrete.update({file: "concrete adapter" for file in (root / "crates" / area).glob(f"{pattern}/Cargo.toml")})
+    packages = {tomllib.loads(file.read_text())["package"]["name"]: kind for file, kind in concrete.items()}
+    roots = {file.parent.resolve(): kind for file, kind in concrete.items()}
+    rust = rust or RustSources(root)
     for relative in FRONT_DOOR_MANIFESTS:
         manifest = root / relative
         if not manifest.is_file():
+            if rust.strict:
+                raise RuntimeError(f"{relative}: missing front-door manifest")
             continue
         for location, kind, _, package, _, path in resolved_dependency_entries(root, manifest):
-            if kind != "dev-dependencies" and (package in packages or path and path.is_relative_to(engines)):
-                raise RuntimeError(f"{relative}: {location} directly depends on native engine package {package}; "
+            owner = packages.get(package) or roots.get(path)
+            if path and path.is_relative_to(engines):
+                owner = "native engine"
+            if kind != "dev-dependencies" and owner:
+                raise RuntimeError(f"{relative}: {location} directly depends on {owner} package {package}; "
                                    "use the composition root or shared presentation")
+        rust.load_crate(manifest.parent)
+        paths = {module.path for (owner, _), modules in rust.target_modules.items()
+                 if owner == manifest.parent for module in modules}
+        for path in sorted(paths):
+            code = without_doc_attributes(rust.read(path).code)
+            if match := FRONT_DOOR_NATIVE_NAME.search(code):
+                line = code.count("\n", 0, match.start()) + 1
+                raise RuntimeError(f"{path.resolve().relative_to(root.resolve())}:{line}: front door names native engine or product "
+                                   f"{match[0]!r}; use the admitted profile or shared presentation")
 
 
 LOWER_TRANSPORT = {"culprit-protocol", "culprit-read", "culprit-admission", "culprit-pgwire"}
@@ -3618,7 +3644,7 @@ def verify_semantic_boundaries(root=ROOT, *, strict=None):
     verify_error_locators(root, rust=rust)
     verify_native_failure_text(root, rust)
     verify_retired_engine_entries(root)
-    verify_front_door_ownership(root)
+    verify_front_door_ownership(root, rust)
     verify_engine_owner_implementations(root, rust)
     native_selector = verify_native_spec_boundary(root, rust)
     if rust.strict or (root / ROSTER_PATH / "engines.toml").is_file():

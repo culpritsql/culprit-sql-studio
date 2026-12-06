@@ -3147,6 +3147,34 @@ class SemanticBoundaryTests(unittest.TestCase):
                 renderer.unlink()
                 renderer.parent.rmdir()
 
+    def test_archive_adapter_alias_and_feature_gated_desktop_product_are_refused(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            adapter = root / "crates/telemetry/culprit-store-example"
+            adapter.mkdir(parents=True)
+            (adapter / "Cargo.toml").write_text('[package]\nname = "culprit-store-example"\n')
+            (root / "Cargo.toml").write_text('[workspace.dependencies]\n'
+                'example = { package = "culprit-store-example", path = "crates/telemetry/culprit-store-example" }\n')
+            viewer = root / "crates/culprit-archive-web/Cargo.toml"
+            viewer.parent.mkdir(parents=True)
+            viewer.write_text("[target.'cfg(unix)'.build-dependencies]\nexample.workspace = true\n")
+            with self.assertRaisesRegex(RuntimeError, "directly depends on concrete adapter package culprit-store-example"):
+                BOUNDARIES.verify_front_door_ownership(root)
+            viewer.write_text('[dev-dependencies]\nexample.workspace = true\n')
+
+            desktop = root / "app/src-tauri"
+            (desktop / "src").mkdir(parents=True)
+            (desktop / "Cargo.toml").write_text('[package]\nname = "desktop"\n')
+            (desktop / "src/lib.rs").write_text('#[cfg(feature = "native")]\n#[path = "../menu.rs"] mod menu;\n')
+            menu = desktop / "menu.rs"
+            menu.write_text('#[cfg(test)] mod tests { const LABEL: &str = "MariaDB"; }\n'
+                            '/// PostgreSQL in documentation.\npub fn menu() {}\n')
+            BOUNDARIES.verify_front_door_ownership(root)
+            with menu.open("a") as out:
+                out.write('const LABEL: &str = "MariaDB";\n')
+            with self.assertRaisesRegex(RuntimeError, "menu.rs:4: front door names native engine or product"):
+                BOUNDARIES.verify_front_door_ownership(root)
+
     def test_collection_contracts_have_one_production_owner(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
