@@ -44,6 +44,11 @@ pub(super) fn configure(
     target.write_options().configure_target(credentials, validation)
 }
 
+/// Installed write targets, in configuration order. The first is the default deployment.
+pub fn installed_store_kinds() -> impl Iterator<Item = &'static str> {
+    WRITERS.iter().map(|provider| provider.name())
+}
+
 /// Resolve deployment assets without opening a store or resolving credentials.
 pub fn deployment_assets(kind: &culprit_model::StoreKind, replicated: bool) -> Result<(serde_json::Value, String)> {
     let provider = WRITERS
