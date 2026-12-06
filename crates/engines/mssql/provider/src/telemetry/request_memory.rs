@@ -112,9 +112,7 @@ fn from_reader<R: NativeRead + 'static>(
 ) -> Result<MemorySource> {
     let lookup = culprit_core::facts::mssql::grant_request(request)?;
     let native = Box::new(GrantReader::new(reader, lookup));
-    culprit_core::facts::mssql::bind_grant_capture(native, request, |work| {
-        ReadWorkMetrics::from_mssql_session(work.client, work.session)
-    })
+    culprit_core::facts::mssql::bind_grant_capture(native, request, culprit_core::facts::mssql::bind_reader_work)
 }
 
 #[cfg(test)]

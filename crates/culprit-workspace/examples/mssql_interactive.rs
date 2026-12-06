@@ -1,21 +1,25 @@
 //! Exercises the provider's interactive calls against `CULPRIT_MSSQL_ADO`. Development aid.
 //!
-//! cargo run -p culprit-mssql-provider --example dev -- probe
-//! cargo run -p culprit-mssql-provider --example dev -- run "SELECT TOP 5 name FROM sys.tables"
-//! cargo run -p culprit-mssql-provider --example dev -- explain "SELECT …"
-//! cargo run -p culprit-mssql-provider --example dev -- analyze "SELECT …"
-//! cargo run -p culprit-mssql-provider --example dev -- live
+//! cargo run -p culprit-workspace --example mssql_interactive -- probe
+//! cargo run -p culprit-workspace --example mssql_interactive -- run "SELECT TOP 5 name FROM sys.tables"
+//! cargo run -p culprit-workspace --example mssql_interactive -- explain "SELECT …"
+//! cargo run -p culprit-workspace --example mssql_interactive -- analyze "SELECT …"
+//! cargo run -p culprit-workspace --example mssql_interactive -- live
 
 use culprit_core::ExplainMode;
-use culprit_mssql_provider::{MssqlProvider, parse_ado};
+use culprit_workspace::{connstr, registry};
 
 #[tokio::main]
 async fn main() {
-    let ado = std::env::var("CULPRIT_MSSQL_ADO").map(culprit_core::Secret::from).expect("set CULPRIT_MSSQL_ADO");
+    let ado = std::env::var("CULPRIT_MSSQL_ADO").map(culprit_model::Secret::from).expect("set CULPRIT_MSSQL_ADO");
     let mut args = std::env::args().skip(1);
     let command = args.next().unwrap_or_else(|| "probe".into());
     let sql = args.next().unwrap_or_default();
-    let provider = MssqlProvider::new(&parse_ado(ado.expose_secret()).expect("valid ADO string")).expect("valid spec");
+    let id = culprit_core::engine_ids::MSSQL;
+    let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&id))
+        .expect("the installed roster includes SQL Server");
+    let (spec, _) = connstr::parse_secret_in(&ado, Some(id), &roster).expect("valid ADO string");
+    let provider = registry::provider(&spec).expect("valid spec");
     let output = match command.as_str() {
         "probe" => provider.probe().await.map(|v| serde_json::to_value(v).unwrap()),
         "run" => provider.run(&sql, 200).await.map(|v| serde_json::to_value(v).unwrap()),

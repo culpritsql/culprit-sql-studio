@@ -81,9 +81,7 @@ fn bound_source(io: Reader, request: &CollectionRequest, approval: Option<Activi
     let mut request = request.clone();
     request.budget = bounded_budget(&request.budget);
     let native = from_reader(io, "fixture.invalid".into(), 1433, request.budget.max_snapshot_rows, approval);
-    culprit_core::facts::mssql::bind_cleanup_capture(native, &request, |work| {
-        ReadWorkMetrics::from_mssql_session(work.client, work.session)
-    })
+    culprit_core::facts::mssql::bind_cleanup_capture(native, &request, culprit_core::facts::mssql::bind_reader_work)
 }
 
 fn source(replies: Vec<ReadResult<Vec<Rec>>>, request: &CollectionRequest) -> (TestSource, Arc<Trace>) {

@@ -9,9 +9,11 @@ fn with_io<R: NativeRead + 'static>(io: R, request: &CollectionRequest, host: St
     request.budget = bounded_budget(&request.budget);
     let options = ReadOptions { budget: request.budget.clone(), identity: IdentityDetail::Endpoint };
     let reader = TaskSpaceReader::new(ActivityReader::new(io, options, host, port), scope);
-    culprit_core::facts::mssql::bind_task_space_capture(Box::new(reader), &request, |work| {
-        ReadWorkMetrics::from_mssql_session(work.client, work.session)
-    })
+    culprit_core::facts::mssql::bind_task_space_capture(
+        Box::new(reader),
+        &request,
+        culprit_core::facts::mssql::bind_reader_work,
+    )
 }
 use crate::{
     activity::{page_targets::tests::participant, tempdb::tests::task, tests::details},

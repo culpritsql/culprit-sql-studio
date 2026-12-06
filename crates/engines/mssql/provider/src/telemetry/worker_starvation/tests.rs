@@ -19,7 +19,7 @@ fn with_io(io: FakeRead, request: &CollectionRequest, host: String, port: u16) -
     let options = ReadOptions { budget: request.budget.clone(), identity: IdentityDetail::Endpoint };
     let reader = ActivityReader::new(io, options, host, port);
     let native = Box::new(WorkerReader { reader, expected, observation: None });
-    bind_worker_capture(native, &request, |work| ReadWorkMetrics::from_mssql_session(work.client, work.session))
+    bind_worker_capture(native, &request, culprit_core::facts::mssql::bind_reader_work)
 }
 
 fn open_request(pool: Arc<Pool>, request: &CollectionRequest) -> Result<WorkerCapture> {

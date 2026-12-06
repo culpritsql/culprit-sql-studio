@@ -34,7 +34,7 @@ async fn same_native_page_retains_all_statistics_and_distinct_original_availabil
         let mut replies = description(code);
         replies[6] = Ok(vec![Rec::of(&[("plan_id", Val::Int(4))])]);
         replies.extend([Ok(vec![pressure()]), Ok(vec![runtime(code)])]);
-        let mut source = Source::with_io(FakeRead::new(replies), &request(), "fixture.invalid".into(), 1433).unwrap();
+        let mut source = history_source(FakeRead::new(replies), &request(), "fixture.invalid".into(), 1433).unwrap();
         let original = source.describe().await.unwrap();
         assert_eq!(
             original.query_history().unwrap().native_properties[PageServerReadAvailability::PROPERTY],
@@ -68,7 +68,7 @@ async fn profile_change_during_page_read_is_source_changed_and_cannot_retry_unde
     let mut replies = description(1);
     replies[6] = Ok(vec![Rec::of(&[("plan_id", Val::Int(4))])]);
     replies.extend([Ok(vec![pressure()]), Ok(vec![runtime(2)])]);
-    let mut source = Source::with_io(FakeRead::new(replies), &request(), "fixture.invalid".into(), 1433).unwrap();
+    let mut source = history_source(FakeRead::new(replies), &request(), "fixture.invalid".into(), 1433).unwrap();
     source.describe().await.unwrap();
     assert!(matches!(
         source.read_page(TelemetryStream::QueryRuntime, None).await.unwrap(),
@@ -93,7 +93,7 @@ async fn original_capability_is_rechecked_even_for_empty_native_rows_without_cla
         Ok(vec![pressure()]),
     ]);
     replies.extend(closing_rows(3));
-    let mut source = Source::with_io(FakeRead::new(replies), &request(), "fixture.invalid".into(), 1433).unwrap();
+    let mut source = history_source(FakeRead::new(replies), &request(), "fixture.invalid".into(), 1433).unwrap();
     source.describe().await.unwrap();
     for stream in [
         TelemetryStream::QueryRuntime,
@@ -125,7 +125,7 @@ async fn stopped_runtime_projection_never_falls_back_or_loses_unconfirmed_shutdo
         if stop == CollectionStop::CancellationUnconfirmed {
             io.shutdown = SourceShutdown::Unconfirmed;
         }
-        let mut source = Source::with_io(io, &request(), "fixture.invalid".into(), 1433).unwrap();
+        let mut source = history_source(io, &request(), "fixture.invalid".into(), 1433).unwrap();
         source.describe().await.unwrap();
         assert!(
             matches!(source.read_page(TelemetryStream::QueryRuntime, None).await.unwrap(), CollectionRead::Stopped(actual) if actual==stop)

@@ -3,7 +3,6 @@ use super::*;
 use crate::activity::memory::native_tests::fixture::Fixture;
 use crate::relational_inputs::native_tests::scalar::grant_control::{settled_scalar_outcome, start_scalar_probe};
 use serde_json::json;
-use std::time::Duration;
 
 /// Diagnostic only: either fully observed final selection outcome is useful. Neither closes G3 grant acceptance.
 pub(crate) async fn cache_without_collection(fixture: &mut Fixture) -> culprit_core::Result<()> {

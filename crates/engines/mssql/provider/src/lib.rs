@@ -105,8 +105,8 @@ pub use culprit_mssql_knowledge::{
 };
 pub use telemetry::{
     ActivityCensusCapture, BackupHistoryCapture, BlockingCapture, CacheCapture, CatalogCapture, CompilerCapture,
-    GrantCapture, MssqlCollectionPlan, MssqlFrozenKind, RegisteredCollection, TaskSpaceCapture, WorkerCapture,
-    plan_collection, require_retained_cache_budget,
+    GrantCapture, HistorySelection, MssqlCollectionPlan, MssqlFrozenKind, RegisteredCollection, TaskSpaceCapture,
+    WorkerCapture, plan_collection, require_retained_cache_budget,
 };
 mod tempdb_metadata_memory;
 #[cfg(any(test, feature = "native-test-support"))]
@@ -221,6 +221,20 @@ impl MssqlProvider {
         read: RegisteredCollection,
     ) -> Result<Box<dyn culprit_core::telemetry::TelemetrySource>> {
         read.open(self.pool.clone(), self.endpoint_host.clone(), self.endpoint_port)
+    }
+
+    pub fn open_query_history(
+        &self,
+        selection: HistorySelection,
+    ) -> Result<
+        impl culprit_read::NativeHistoryCapture<
+            Header = culprit_mssql_knowledge::query_store::history::HistoryMetadata,
+            Row = culprit_mssql_knowledge::query_store::history::HistoryRow,
+            Completion = culprit_mssql_knowledge::query_store::history::HistoryRecheck,
+            Work = SourceReadMetrics,
+        > + use<>,
+    > {
+        telemetry::open_query_history(self.pool.clone(), selection, self.endpoint_host.clone(), self.endpoint_port)
     }
 
     pub fn open_activity_census(

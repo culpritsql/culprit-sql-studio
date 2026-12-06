@@ -1,6 +1,7 @@
 //! Bind the SQL Server driver's settled results at native provider registration.
 mod cache;
 mod catalog;
+use culprit_core::facts::mssql::bind_reader_work as bind_source_metrics;
 use culprit_core::{
     ChangeEvent, DeadlockReport, EngineAccess, ExplainMode, LiveState, LockWait, Plan, PopulationAcquisition, Provider,
     QueryProgress, ResolvedEngine, Result, ResultSet, ServerInfo, ServerStatement, SessionAction, SessionActionOutcome,
@@ -287,10 +288,6 @@ fn activity_approval(
         .transpose()
 }
 
-fn bind_source_metrics(work: culprit_mssql_provider::SourceReadMetrics) -> ReadWorkMetrics {
-    ReadWorkMetrics::from_mssql_session(work.client, work.session)
-}
-
 struct ReadObservation(ProviderReadContext);
 
 impl ReaderObserver<ReaderWork> for ReadObservation {
@@ -300,10 +297,7 @@ impl ReaderObserver<ReaderWork> for ReadObservation {
         ReaderObservation {
             checkpoint: Arc::new(move |queries, work| {
                 let (source, setup) = work.map(|work: ReaderWork| (work.source, work.setup)).unwrap_or_default();
-                observer.checkpoint(
-                    queries,
-                    source.map(|work| ReadWorkMetrics::from_mssql_session(work.client, work.session)),
-                );
+                observer.checkpoint(queries, source.map(bind_source_metrics));
                 if let Some((queries, metrics)) = setup {
                     observer.setup_checkpoint(queries, metrics.map(Into::into));
                 }
@@ -449,6 +443,10 @@ impl TelemetryProvider for MssqlBinding {
     ) -> Result<Box<dyn culprit_core::telemetry::TelemetrySource>> {
         use culprit_mssql_provider::{MssqlCollectionPlan, MssqlFrozenKind};
         match culprit_mssql_provider::plan_collection(request)? {
+            MssqlCollectionPlan::QueryHistory(selection) => {
+                let reader = self.0.open_query_history(selection)?;
+                Ok(Box::new(culprit_core::facts::mssql::QueryStoreSource::new(reader, bind_source_metrics)))
+            }
             MssqlCollectionPlan::Cache(read, request) => self.cache_source(read, &request, None),
             MssqlCollectionPlan::Catalog(read, request) => self.catalog_source(read, &request),
             MssqlCollectionPlan::Frozen(MssqlFrozenKind::BackupHistory, request) => {

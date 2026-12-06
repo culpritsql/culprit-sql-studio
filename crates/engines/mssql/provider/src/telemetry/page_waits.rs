@@ -165,9 +165,11 @@ impl PageWaitSource {
         ) {
             let population = culprit_core::facts::mssql::page_population_request(request)?;
             let native = super::page_population::from_reader(reader, population);
-            let source = culprit_core::facts::mssql::bind_page_population_capture(native, request, |work| {
-                ReadWorkMetrics::from_mssql_session(work.client, work.session)
-            })?;
+            let source = culprit_core::facts::mssql::bind_page_population_capture(
+                native,
+                request,
+                culprit_core::facts::mssql::bind_reader_work,
+            )?;
             return Ok(Self { inner: Box::new(source) });
         }
         #[cfg(test)]
