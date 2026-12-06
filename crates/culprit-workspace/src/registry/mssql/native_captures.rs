@@ -23,6 +23,7 @@ mod page_wait;
 mod pool_operational;
 mod readable_member;
 mod replica_workload;
+mod rowgroups;
 mod schema_queue;
 mod scripted;
 mod state;

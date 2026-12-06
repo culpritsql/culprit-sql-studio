@@ -14,7 +14,7 @@ pub(crate) mod idle_census;
 #[cfg(test)]
 pub(crate) mod idle_sessions;
 pub(crate) mod owned_case;
-#[cfg(test)]
+#[cfg(any(test, feature = "native-test-support"))]
 pub(crate) mod owned_control;
 mod owned_source;
 #[cfg(feature = "native-test-support")]

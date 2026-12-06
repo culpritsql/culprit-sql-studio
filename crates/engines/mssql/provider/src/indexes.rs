@@ -180,5 +180,7 @@ impl NativeIndex {
 #[cfg(test)]
 pub(crate) mod tests;
 
-#[cfg(test)]
+#[cfg(any(test, feature = "native-test-support"))]
 mod native_tests;
+#[cfg(feature = "native-test-support")]
+pub use native_tests::{RowgroupFixture, with_rowgroup_fixture};

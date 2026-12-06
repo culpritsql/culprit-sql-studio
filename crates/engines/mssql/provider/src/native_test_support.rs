@@ -25,6 +25,7 @@ pub use crate::activity::page_targets::native_tests::worker_starvation_native::{
     save_worker_starvation_receipt,
 };
 pub use crate::conn::{configured_ca_extends_system_roots, parsed_tls_mode, parsed_tls_verification};
+pub use crate::indexes::{RowgroupFixture, with_rowgroup_fixture};
 pub use crate::jobs::native_tests::cdc::{Fixture as CdcFixture, PRIVATE_PAYLOAD};
 
 pub use crate::relational_inputs::native_tests::psp::{
