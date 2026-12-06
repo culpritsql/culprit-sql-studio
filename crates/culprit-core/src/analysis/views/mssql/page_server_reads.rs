@@ -1,29 +1,30 @@
-//! Exact native fragment facts and explicitly derived plan statistics share one explanation policy.
+//! Bind Query Store archive receipts and workload plans to the owner's pure page-server-reads interpreter.
+use std::collections::BTreeSet;
+
 use super::query_store_definitions::{
-    QueryStoreDefinitionEvidence, QueryStoreDefinitions, QueryStoreStatementScope, runtime_query_identity,
+    QueryStoreDefinitionBinding, QueryStoreDefinitionEvidence, QueryStoreDefinitions, QueryStoreStatementScope,
+    runtime_query_identity,
 };
 use crate::{
-    SourceOutcome, SourceState, Workload,
+    SourceOutcome, Workload,
     page_server_read_report::*,
     telemetry::{
         CapturedReadRef, CapturedRecordReference, CollectionDescription, CollectionTarget, PageServerReadAvailability,
-        PageServerReadStatistics, PageServerReadSummary, ReferenceCoverage, RuntimeMeasurement, SourcePartition,
-        TelemetryRecord,
+        ReferenceCoverage, RuntimeMeasurement, SourcePartition, TelemetryRecord,
     },
 };
-use culprit_model::{Result, format, locate_error, t};
+use culprit_model::{Result, locate_error};
 use culprit_mssql::query_store::page_server_reads::report::{
-    self as owner, availability_qualification, common_limitations, invalid,
+    self as owner, ArchiveEntryInput, ArchiveRenderInput, MAX_DETAIL_ENTRIES, MAX_RETAINED_ROWS,
+    PageServerReadEntryData, PageServerReadEntryIdentityData, PageServerReadReportData, StatementBindingInput,
+    WorkloadPlanInput, invalid,
 };
-use std::collections::BTreeSet;
-mod definitions;
+
+// bridge(core-cut): removed by the Core re-export sweep
+pub use owner::{explain_request, explain_statistics};
+
 mod snapshot;
 pub use snapshot::explain_snapshot;
-mod request;
-pub use request::explain_request;
-
-const MAX_RETAINED_ROWS: usize = 100_000;
-const MAX_DETAIL_ENTRIES: usize = 256;
 
 pub struct RuntimeEvidence<'a> {
     pub reference: CapturedRecordReference,
@@ -84,199 +85,113 @@ pub fn explain_archive(input: PageServerReadEvidence<'_>) -> Result<PageServerRe
             .map(|definitions| {
                 let recorded_id =
                     row.runtime.key.references.query.as_ref().and_then(|query| query.definition_id.as_deref());
-                definitions.resolve(identity.as_ref(), recorded_id).map(self::definitions::statement)
+                definitions.resolve(identity.as_ref(), recorded_id).map(|binding| {
+                    let state = binding.state();
+                    let definition = match binding {
+                        QueryStoreDefinitionBinding::Captured(row) | QueryStoreDefinitionBinding::Matched(row) => {
+                            Some((
+                                &row.definition.sql,
+                                row.definition.origin,
+                                row.definition.monitoring_template_id.as_deref(),
+                                &row.reference,
+                            ))
+                        }
+                        _ => None,
+                    };
+                    owner::render_statement(StatementBindingInput { binding: state, definition })
+                })
             })
             .transpose()?;
-        let mut explanation = match row.runtime.page_server_reads.as_deref() {
-            Some(statistics) => explain_statistics(statistics, None)?,
-            None => explain_statistics(&PageServerReadStatistics::default(), None)?,
-        };
-        if row.reference.is_informational() {
-            explanation.limitations.push(t!("view.page_server_reads.limit.identity"));
-        }
-        entries.push(PageServerReadEntry {
-            identity: PageServerReadEntryIdentity::RuntimeFragment {
-                reference: Box::new(row.reference.clone()),
-                native: Box::new(row.runtime.key.clone()),
-            },
-            executions: row.runtime.executions.clone(),
-            explanation,
+        entries.push(ArchiveEntryInput {
+            informational_reference: row.reference.is_informational(),
+            reference: row.reference.clone(),
+            native: row.runtime.key.clone(),
+            executions: &row.runtime.executions,
+            statistics: row.runtime.page_server_reads.as_deref(),
             statement,
         });
     }
-    let state = if !read_complete || !reference_coverage.complete {
-        SourceState::Partial
-    } else if rows.is_empty() {
-        SourceState::Empty
-    } else {
-        SourceState::Collected
-    };
-    let mut limitations = common_limitations();
-    if !reference_coverage.complete {
-        limitations.push(t!("view.page_server_reads.limit.references"));
-    }
-    if let Some(qualification) = availability_qualification(availability) {
-        limitations.push(qualification);
-    }
-    let definition_read = definitions.as_ref().map(|definitions| Box::new(definitions.report()));
-    if let Some(read) = &definition_read {
-        self::definitions::append_limitations(
-            read,
-            definitions.as_ref().is_some_and(QueryStoreDefinitions::shares_original_capture),
-            &mut limitations,
-        );
-    }
-    let presentation_limited = rows.len() > MAX_DETAIL_ENTRIES;
-    if presentation_limited {
-        limitations.push(t!(
-            "view.page_server_reads.limit.presentation",
-            displayed = format::digits(entries.len().to_string())
-        ));
-    }
-    if !read_complete {
-        limitations.push(t!("view.page_server_reads.limit.read"));
-    }
-    Ok(PageServerReadReport {
+    let data = owner::render_archive(ArchiveRenderInput {
         source: source.source.clone(),
         availability,
+        reference_coverage: reference_coverage.clone(),
+        selected_rows,
+        observed_rows: rows.len(),
         read_complete,
-        selected_rows: Some(selected_rows),
-        observed_rows: rows.len() as u32,
-        presentation_limited,
-        source_state: Some(state),
-        source_reason: None,
-        title: t!("view.page_server_reads.title"),
-        summary: t!(
-            "view.page_server_reads.summary.archive",
-            observed = format::digits(rows.len().to_string()),
-            selected = format::digits(selected_rows.to_string())
-        ),
-        limitations,
         entries,
-        runtime_read: Some(Box::new(read.clone())),
-        reference_coverage: Some(Box::new(reference_coverage.clone())),
-        definition_read,
-    })
+        definition_read: definitions.as_ref().map(QueryStoreDefinitions::report),
+        definition_same_capture: definitions.as_ref().is_some_and(QueryStoreDefinitions::shares_original_capture),
+    })?;
+    Ok(into_report(data, Some(Box::new(read.clone()))))
 }
 
 pub fn explain_workload(workload: &Workload, source: Option<&SourceOutcome>) -> Result<PageServerReadReport> {
-    let mut entries = Vec::new();
-    let mut observed_rows = 0;
-    let mut availability = None;
-    let mut mixed_availability = false;
-    for query in &workload.queries {
-        for plan in &query.plans {
-            let Some(summary) = plan.page_server_reads.as_deref() else { continue };
-            if !summary.is_valid()
-                || plan.native_identity.as_ref().is_some_and(|identity| !identity.is_valid())
-                || query
-                    .native_identity
-                    .as_ref()
-                    .zip(plan.native_identity.as_ref())
-                    .is_some_and(|(query, plan)| query != &plan.query)
-            {
-                return Err(locate_error!(invalid()));
-            }
-            observed_rows += 1;
-            match availability {
-                None => availability = Some(summary.statistics().availability),
-                Some(previous) if previous != summary.statistics().availability => mixed_availability = true,
-                _ => (),
-            }
-            if observed_rows > MAX_RETAINED_ROWS {
-                return Err(locate_error!(invalid()));
-            }
-            let (native_fragment, native_fragments, execution_type, derived) = match summary {
-                PageServerReadSummary::NativeFragment { native, .. } => {
-                    if native.as_ref().is_some_and(|native| {
-                        plan.native_identity
-                            .as_ref()
-                            .is_none_or(|plan| native.qualifiers.get("plan_id") != Some(&plan.plan_id))
-                    }) {
-                        return Err(locate_error!(invalid()));
-                    }
-                    (
-                        native.clone(),
-                        "1".into(),
-                        native.as_ref().and_then(|native| native.qualifiers.get("execution_type").cloned()),
-                        None,
-                    )
-                }
-                PageServerReadSummary::Derived { native_fragments, execution_type, .. } => (
-                    None,
-                    native_fragments.clone(),
-                    execution_type.clone(),
-                    Some((native_fragments.as_str(), execution_type.is_some())),
-                ),
-            };
-            if entries.len() == MAX_DETAIL_ENTRIES {
-                continue;
-            }
-            entries.push(PageServerReadEntry {
-                identity: PageServerReadEntryIdentity::RecordedPlan {
-                    query_label: query.id.clone(),
-                    plan_label: plan.id.clone(),
-                    native_plan: plan.native_identity.clone().map(Box::new),
-                    native_fragment: native_fragment.map(Box::new),
-                    native_fragments,
-                    execution_type,
-                },
-                executions: summary.executions().into(),
-                explanation: explain_statistics(summary.statistics(), derived)?,
-                statement: None,
-            });
-        }
-    }
-    let read_complete = matches!(source.map(|source| source.state), Some(SourceState::Collected | SourceState::Empty));
-    let mut limitations = common_limitations();
-    let availability = if mixed_availability { None } else { availability };
-    if let Some(qualification) = availability_qualification(availability) {
-        limitations.push(qualification);
-    }
-    let presentation_limited = observed_rows > MAX_DETAIL_ENTRIES;
-    if presentation_limited {
-        limitations.push(t!(
-            "view.page_server_reads.limit.presentation",
-            displayed = format::digits(entries.len().to_string())
-        ));
-    }
-    limitations.push(t!("view.page_server_reads.limit.scan"));
-    if !read_complete {
-        limitations.push(t!("view.page_server_reads.limit.read"));
-    }
-    Ok(PageServerReadReport {
-        source: workload.source.clone(),
-        availability,
-        read_complete,
-        selected_rows: None,
-        observed_rows: observed_rows as u32,
-        presentation_limited,
-        source_state: source.map(|source| source.state),
-        source_reason: source.and_then(|source| source.reason_text().map(str::to_owned)),
-        title: t!("view.page_server_reads.title"),
-        summary: t!("view.page_server_reads.summary.plans", observed = format::digits(observed_rows.to_string())),
-        limitations,
-        entries,
-        runtime_read: None,
-        reference_coverage: None,
-        definition_read: None,
-    })
+    let plans = workload.queries.iter().flat_map(|query| {
+        query.plans.iter().filter_map(move |plan| {
+            let summary = plan.page_server_reads.as_deref()?;
+            Some(WorkloadPlanInput {
+                query_id: &query.id,
+                query_native_identity: query.native_identity.as_ref(),
+                plan_id: &plan.id,
+                plan_native_identity: plan.native_identity.as_ref(),
+                summary,
+            })
+        })
+    });
+    owner::explain_workload_plans::<CapturedRecordReference>(&workload.source, plans, source)
+        .map(|data| into_report(data, None))
 }
 
-pub(crate) fn explain_statistics(
-    statistics: &PageServerReadStatistics,
-    derived: Option<(&str, bool)>,
-) -> Result<PageServerReadExplanation> {
-    let presentation = owner::explain_statistics(statistics, derived)?;
-    Ok(PageServerReadExplanation {
-        availability: presentation.availability,
-        title: presentation.title,
-        summary: presentation.summary,
-        metrics: presentation.metrics,
-        limitations: presentation.limitations,
-        investigate: presentation.investigate,
-        verify: presentation.verify,
-    })
+fn into_report(
+    data: PageServerReadReportData<CapturedRecordReference>,
+    runtime_read: Option<Box<CapturedReadRef>>,
+) -> PageServerReadReport {
+    PageServerReadReport {
+        source: data.source,
+        availability: data.availability,
+        read_complete: data.read_complete,
+        selected_rows: data.selected_rows,
+        observed_rows: data.observed_rows,
+        presentation_limited: data.presentation_limited,
+        source_state: data.source_state,
+        source_reason: data.source_reason,
+        title: data.title,
+        summary: data.summary,
+        limitations: data.limitations,
+        entries: data.entries.into_iter().map(into_entry).collect(),
+        runtime_read,
+        reference_coverage: data.reference_coverage,
+        definition_read: data.definition_read,
+    }
+}
+
+fn into_entry(entry: PageServerReadEntryData<CapturedRecordReference>) -> PageServerReadEntry {
+    let identity = match entry.identity {
+        PageServerReadEntryIdentityData::RuntimeFragment { reference, native } => {
+            PageServerReadEntryIdentity::RuntimeFragment { reference, native }
+        }
+        PageServerReadEntryIdentityData::RecordedPlan {
+            query_label,
+            plan_label,
+            native_plan,
+            native_fragment,
+            native_fragments,
+            execution_type,
+        } => PageServerReadEntryIdentity::RecordedPlan {
+            query_label,
+            plan_label,
+            native_plan,
+            native_fragment,
+            native_fragments,
+            execution_type,
+        },
+    };
+    PageServerReadEntry {
+        identity,
+        executions: entry.executions,
+        explanation: entry.explanation,
+        statement: entry.statement,
+    }
 }
 
 #[cfg(test)]
