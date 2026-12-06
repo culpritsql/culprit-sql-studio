@@ -395,6 +395,17 @@ pub fn resources_sql(limit: u32) -> String {
         metrics->>'tserver_root_memory_soft_limit' AS soft_limit FROM pg_catalog.yb_servers_metrics() ORDER BY uuid LIMIT {limit}")
 }
 
+impl TerminationReason {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::TempFileLimit => "Temporary-file limit exceeded",
+            Self::Sigkill => "Backend terminated by SIGKILL",
+            Self::Sigsegv => "Backend terminated by SIGSEGV",
+            Self::Other => "Other native termination",
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -451,16 +462,5 @@ mod tests {
         assert_eq!(index_reads(&row, 1, true), Some(Counter::new(0)));
         assert!(index_usage_sql(false, 10).is_none());
         assert!(plan_history_sql(false, Visibility::OwnRole(10), 20, 2).is_err());
-    }
-}
-
-impl TerminationReason {
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::TempFileLimit => "Temporary-file limit exceeded",
-            Self::Sigkill => "Backend terminated by SIGKILL",
-            Self::Sigsegv => "Backend terminated by SIGSEGV",
-            Self::Other => "Other native termination",
-        }
     }
 }
