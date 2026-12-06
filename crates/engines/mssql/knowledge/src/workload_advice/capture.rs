@@ -48,6 +48,14 @@ impl TuningRow {
             Self::Hint(v) => TuningEvidence::Hint(v),
         }
     }
+
+    pub fn redact_for_grammar(&mut self, grammar: &culprit_model::GrammarProfile) {
+        match self {
+            Self::Recommendation(v) => v.redact_for_grammar(grammar),
+            Self::Hint(v) => v.redact_for_grammar(grammar),
+            Self::Option(_) | Self::ForcedPlan(_) => {}
+        }
+    }
 }
 #[derive(Clone, Copy)]
 pub enum TuningEvidence<'a> {

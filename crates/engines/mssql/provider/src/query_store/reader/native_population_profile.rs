@@ -70,7 +70,7 @@ async fn run(fixture: &OwnedSourceFixture, directory: &Path, cancellation: &Coll
         64,
         ProbePolicy::Collector,
         "population-profile-setup",
-        super::native_read_metrics,
+        std::convert::identity,
     )
     .await?;
     let original = originals.values().next().ok_or_else(invalid_data)?;
@@ -154,7 +154,12 @@ async fn run(fixture: &OwnedSourceFixture, directory: &Path, cancellation: &Coll
         Ok(()) => {
             written?;
             assert_eq!(owner.queries(), SOURCE_DISPATCHES, "no follow-up discovery or retry");
-            assert!(!super::has_unconfirmed_work(&owner.source_metrics().ok_or_else(invalid_data)?));
+            assert!(
+                !owner
+                    .source_metrics()
+                    .ok_or_else(invalid_data)?
+                    .has_unconfirmed_work(culprit_read::ClientReadMetrics::has_unconfirmed_work)
+            );
             Ok(())
         }
     }

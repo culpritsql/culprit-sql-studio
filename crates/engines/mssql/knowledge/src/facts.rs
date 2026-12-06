@@ -584,13 +584,10 @@ impl<
         self.tuning_evidence().is_some_and(TuningEvidence::is_valid)
     }
     pub fn redact_tuning(&mut self, grammar: &culprit_model::GrammarProfile) {
-        let payload = match self {
-            Self::MssqlTuningRecommendation(v) => &mut v.script,
-            Self::MssqlTuningQueryHint(v) => &mut v.hint,
-            _ => return,
-        };
-        if let DefinitionPayload::Available { text, .. } = payload {
-            *payload = DefinitionPayload::sql_with_grammar(text, grammar);
+        match self {
+            Self::MssqlTuningRecommendation(v) => v.redact_for_grammar(grammar),
+            Self::MssqlTuningQueryHint(v) => v.redact_for_grammar(grammar),
+            _ => {}
         }
     }
 }

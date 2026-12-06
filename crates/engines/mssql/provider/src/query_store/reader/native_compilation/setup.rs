@@ -14,7 +14,7 @@ pub(super) async fn seed(
         64,
         ProbePolicy::Collector,
         "compilation-native-setup",
-        super::super::native_read_metrics,
+        std::convert::identity,
     )
     .await
 }

@@ -74,6 +74,10 @@ impl NativeTuningRecommendation {
             .zip(self.recommended.aborted.as_deref().and_then(|value| value.parse::<u64>().ok()))
             .is_some_and(|(bad, good)| bad > good)
     }
+
+    pub fn redact_for_grammar(&mut self, grammar: &culprit_model::GrammarProfile) {
+        redact_payload(&mut self.script, grammar);
+    }
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
@@ -101,6 +105,18 @@ pub struct NativeQueryHint {
     pub native_source: Option<i32>,
     pub native_source_name: Option<String>,
     pub reset: culprit_model::ResetMarker,
+}
+
+impl NativeQueryHint {
+    pub fn redact_for_grammar(&mut self, grammar: &culprit_model::GrammarProfile) {
+        redact_payload(&mut self.hint, grammar);
+    }
+}
+
+fn redact_payload(payload: &mut DefinitionPayload, grammar: &culprit_model::GrammarProfile) {
+    if let DefinitionPayload::Available { text, .. } = payload {
+        *payload = DefinitionPayload::sql_with_grammar(text, grammar);
+    }
 }
 
 pub fn tuning_scoped_key(key: &str, scope: &QueryStoreScope) -> String {
