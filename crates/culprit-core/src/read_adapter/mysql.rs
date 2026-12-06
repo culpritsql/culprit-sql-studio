@@ -7,17 +7,233 @@ use crate::{
     telemetry::{
         ActivityRequestFocus, CollectionDescription, CollectionRequest, CollectionSelection, CollectionStop,
         CollectionTarget, MARIADB_GALERA_SOURCE, MARIADB_THREAD_POOL_GROUPS, MYSQL_GROUP_REPLICATION_SOURCE,
-        MYSQL_SCHEDULED_EVENTS_SOURCE, MysqlDataset, SnapshotDataset, SourceContinuity, SourceObservation,
+        MYSQL_SCHEDULED_EVENTS_SOURCE, MysqlDataset, NativeCatalogCounters, NativeCatalogDefinition,
+        ObjectDefinitionFact, ObjectDefinitionRecord, SnapshotDataset, SourceContinuity, SourceObservation,
         SourcePartition, StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, bind_event_acquisition,
         bind_mariadb_thread_group, check_mysql_event_wire_size, galera_context, galera_point_fits_source,
         group_replication_context,
     },
 };
 use culprit_mysql_knowledge::{
+    catalog::RetainedCatalogRow,
+    digest_history::{DigestCounters, DigestDefinition},
     frozen_capture::{FrozenCapture, InstanceCapture},
+    paged_capture::{MysqlPagedHeader, MysqlSettingsFrame, MysqlSnapshotKind, MysqlSnapshotRow},
     reads::sources,
-    request_work::{MysqlCurrentRequestRead, valid_current_request_read},
+    request_work::{MysqlCurrentRequestRead, MysqlProgress, valid_current_request_read},
 };
+use culprit_read::{ClientReadMetrics, NativePagedCapture, SnapshotRecord};
+
+pub struct MysqlPageBinding;
+
+impl<R> super::PageBinding<R> for MysqlPageBinding
+where
+    R: NativePagedCapture<
+            Header = MysqlPagedHeader,
+            Row = SnapshotRecord<MysqlSnapshotRow>,
+            Settings = MysqlSettingsFrame,
+            Work = ClientReadMetrics,
+        >,
+{
+    fn description(&self, header: &MysqlPagedHeader) -> Result<CollectionDescription> {
+        let native_source = header.sources.first().ok_or_else(culprit_read::invalid_source)?;
+        let snapshot = crate::telemetry::PagedSnapshotDescription {
+            dataset: mysql_snapshot_dataset(header.kind),
+            observed_from: header.observed_from.clone(),
+            sources: header.sources.iter().map(|source| (*source).into()).collect(),
+        };
+        let partition = header
+            .execution
+            .as_ref()
+            .filter(|_| snapshot.dataset != SnapshotDataset::Settings)
+            .map_or(SourcePartition::Target, |owner| owner.partition.clone());
+        let observation = match &header.execution {
+            Some(execution) => SourceObservation::paged_acquisition(
+                snapshot,
+                execution.clone(),
+                header.settings.clone().map(mysql_settings_context),
+            ),
+            None => SourceObservation::paged(snapshot),
+        };
+        Ok(CollectionDescription {
+            target: header.database.clone().into(),
+            partition,
+            source: crate::telemetry::mysql_telemetry_source(native_source),
+            continuity: SourceContinuity::Unverified,
+            observation,
+        })
+    }
+
+    fn record(
+        &self,
+        row: &SnapshotRecord<MysqlSnapshotRow>,
+        _: &MysqlPagedHeader,
+        description: &CollectionDescription,
+    ) -> Result<super::SnapshotRecord> {
+        Ok(super::SnapshotRecord {
+            source: row.source.clone(),
+            record: bind_mysql_snapshot_row(row.record.clone(), &row.source, description)?,
+            complete_scope: row.complete_scope,
+        })
+    }
+
+    fn settings(&self, settings: MysqlSettingsFrame) -> Result<crate::telemetry::NativeSettingsContext> {
+        Ok(mysql_settings_context(settings))
+    }
+
+    fn work(&self, work: ClientReadMetrics) -> crate::telemetry::ReadWorkMetrics {
+        work.into()
+    }
+}
+
+fn mysql_settings_context(settings: MysqlSettingsFrame) -> crate::telemetry::NativeSettingsContext {
+    crate::telemetry::NativeSettingsContext {
+        format: crate::telemetry::NativeSettingsFormat::from(settings.flavor),
+        version: settings.version,
+    }
+}
+
+pub fn mysql_snapshot_dataset(kind: MysqlSnapshotKind) -> SnapshotDataset {
+    use culprit_mysql_knowledge::catalog::Kind;
+    match kind {
+        MysqlSnapshotKind::Settings => SnapshotDataset::Settings,
+        MysqlSnapshotKind::StatementCounters => SnapshotDataset::StatementCounters,
+        MysqlSnapshotKind::StatementDefinitions => SnapshotDataset::StatementDefinitions,
+        MysqlSnapshotKind::Replication => SnapshotDataset::Replication,
+        MysqlSnapshotKind::Cleanup => SnapshotDataset::Cleanup,
+        MysqlSnapshotKind::Operational => SnapshotDataset::Operational,
+        MysqlSnapshotKind::Catalog(kind) => match kind {
+            Kind::Tables => SnapshotDataset::Tables,
+            Kind::Indexes => SnapshotDataset::Indexes,
+            Kind::Columns => SnapshotDataset::Columns,
+            Kind::ForeignKeys => SnapshotDataset::ForeignKeys,
+            Kind::Checks => SnapshotDataset::CheckConstraints,
+            Kind::Objects => SnapshotDataset::Objects,
+            Kind::Triggers => SnapshotDataset::Triggers,
+            Kind::Partitions => SnapshotDataset::Partitions,
+            Kind::Statistics | Kind::Histograms => SnapshotDataset::Statistics,
+            Kind::Sequences => SnapshotDataset::Sequences,
+        },
+    }
+}
+
+pub fn bind_mysql_snapshot_row(
+    row: MysqlSnapshotRow,
+    source: &str,
+    description: &CollectionDescription,
+) -> Result<TelemetryRecord> {
+    use crate::{
+        ObservationBody,
+        telemetry::{SettingObservation, mysql_channel_observation},
+    };
+
+    match row {
+        MysqlSnapshotRow::Catalog(row) => bind_mysql_catalog(row),
+        MysqlSnapshotRow::Replication(row) => mysql_channel_observation(row).map(TelemetryRecord::Replication),
+        MysqlSnapshotRow::Operational(row) => Ok(TelemetryRecord::Operational(Observation::sample(
+            source,
+            row.key()?,
+            ObservationBody::CounterSet(Box::new(row)),
+        ))),
+        MysqlSnapshotRow::StatementCounters(row) => {
+            let sample = bind_mysql_digest_counters(row)?;
+            Ok(TelemetryRecord::Operational(Observation::sample(
+                source,
+                sample.key()?,
+                ObservationBody::StatementCounters(Box::new(sample)),
+            )))
+        }
+        MysqlSnapshotRow::StatementDefinition(row) => {
+            Ok(TelemetryRecord::ObjectDefinition(ObjectDefinitionRecord::new(
+                source.into(),
+                ObjectDefinitionFact::Statement(Box::new(bind_mysql_digest_definition(row, description)?)),
+            )?))
+        }
+        MysqlSnapshotRow::Setting(row) => SettingObservation::from_mysql_global_variable(row)
+            .map(TelemetryRecord::Setting)
+            .ok_or_else(|| CollectionStop::InvalidPage.error()),
+    }
+}
+
+pub fn bind_mysql_digest_counters(row: DigestCounters) -> Result<crate::telemetry::StatementCounterSample> {
+    let sample = crate::telemetry::StatementCounterSample {
+        member: None,
+        scope: crate::MeasurementScope::Database,
+        identity: row.identity,
+        observed_at: row.observed_at,
+        reset: crate::ResetMarker::Unknown,
+        totals: row.totals,
+        distributions: vec![],
+    };
+    sample.is_valid().then_some(sample).ok_or_else(|| CollectionStop::InvalidPage.error())
+}
+
+pub fn bind_mysql_digest_definition(
+    row: DigestDefinition,
+    source: &CollectionDescription,
+) -> Result<crate::telemetry::QueryDefinition> {
+    use crate::telemetry::{NativeQueryIdentityExt, QueryDefinition, StatementOrigin};
+
+    Ok(QueryDefinition {
+        id: row.identity.definition_id(source)?,
+        identity: row.identity,
+        sql: row.sql,
+        // Normalization merges sessions and removes comments. A digest cannot establish its owner.
+        origin: StatementOrigin::Unknown,
+        monitoring_template_id: None,
+        variant_family: None,
+        context: Default::default(),
+        context_available: false,
+        source_text_bytes: row.source_text_bytes,
+    })
+}
+
+pub fn bind_mysql_progress(read: MysqlProgress) -> Result<crate::QueryProgress> {
+    let mut progress = crate::QueryProgress::unobserved(&read.session, culprit_mysql_knowledge::ID, read.taken_at);
+    progress.running = read.running;
+    progress.state = read.state;
+    progress.wait = read.wait;
+    progress.elapsed_ms = read.elapsed_ms;
+    progress.rows_examined = read.rows_examined;
+    progress.statement = read.statement;
+    progress.plan = read.plan.map(|plan| crate::Plan::new(plan.into_parts().0)).transpose()?;
+    progress.nodes = read.nodes;
+    progress.phase = read.phase;
+    progress.phase_percent = read.phase_percent;
+    progress.note = read.note;
+    progress.current_work =
+        read.current_work.map(|work| bind_mysql_current_request(*work, None).map(Box::new)).transpose()?;
+    progress.session_context = read.session_context;
+    Ok(progress)
+}
+
+pub fn bind_mysql_catalog(row: RetainedCatalogRow) -> Result<TelemetryRecord> {
+    let catalog = NativeCatalogDefinition {
+        identity: row.identity,
+        object_type: row.kind.object_type().into(),
+        properties: row.properties,
+        definition: None,
+        predicate: None,
+    };
+    let source = row.kind.source();
+    match row.counters {
+        Some(counters) => {
+            let record = NativeCatalogCounters { catalog, counters };
+            if !record.is_valid() {
+                return Err(CollectionStop::InvalidPage.error());
+            }
+            Ok(TelemetryRecord::Operational(Observation::sample(
+                source,
+                record.catalog.key()?,
+                crate::ObservationBody::CatalogCounters(Box::new(record)),
+            )))
+        }
+        None => Ok(TelemetryRecord::ObjectDefinition(ObjectDefinitionRecord::new(
+            source.into(),
+            ObjectDefinitionFact::NativeCatalog(Box::new(catalog)),
+        )?)),
+    }
+}
 
 pub fn bind_mysql_activity_point(
     point: culprit_protocol::activity::ActivityPoint<culprit_mysql_knowledge::session_context::MysqlSessionContext>,

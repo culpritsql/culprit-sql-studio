@@ -1,6 +1,6 @@
 use super::{
     CollectionDescription, MeasurementValue, NativeQueryIdentity, NativeReadContext, RuntimeMetricKey,
-    RuntimeMetricUnit, SharedResourceIdentity, SharedResourceKind, SnapshotDataset, SourceObservation, SourcePartition,
+    SharedResourceIdentity, SharedResourceKind, SnapshotDataset, SourceObservation, SourcePartition,
     StateSourceCoverage, StatementCounter, StatementCounterSample, StatementCounterSnapshot,
 };
 use crate::telemetry::StatementCounterEvidence as _;
@@ -9,6 +9,7 @@ use crate::telemetry::{
     TelemetryRecord,
 };
 use crate::{DatabaseIdentity, MeasurementScope, ResetMarker, SourceState};
+use culprit_model::runtime_measurement::RuntimeMetricUnit;
 use culprit_model::{CaptureIdentity, NativeIdentity, SourceContinuity};
 
 fn sample(errors: Option<&str>, warnings: Option<&str>) -> StatementCounterSample {

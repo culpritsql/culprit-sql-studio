@@ -19,6 +19,10 @@ impl<R: NativePagedCapture, B: PageBinding<R>> BoundPagedReader<R, B> {
     pub fn new(native: R, binding: B) -> Self {
         Self { native, binding, header: None }
     }
+
+    pub fn native(&self) -> &R {
+        &self.native
+    }
 }
 #[async_trait::async_trait]
 impl<R: NativePagedCapture, B: PageBinding<R>> SnapshotReader for BoundPagedReader<R, B> {

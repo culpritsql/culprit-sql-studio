@@ -106,7 +106,10 @@ impl Provider for MssqlBinding {
     }
 
     async fn lock_waits(&self) -> Result<Vec<LockWait>> {
-        self.0.lock_waits().await
+        self.0
+            .lock_waits()
+            .await
+            .map(|waits| waits.into_iter().map(|wait| wait.map_native(|never| match never {})).collect())
     }
 
     async fn deadlocks_in(&self, since_hours: f64, _engine: EngineAccess) -> Result<DeadlockReport> {
@@ -114,7 +117,10 @@ impl Provider for MssqlBinding {
     }
 
     async fn recorded_changes_in(&self, since: &str, _engine: EngineAccess) -> Result<Vec<ChangeEvent>> {
-        self.0.recorded_changes(since).await
+        self.0
+            .recorded_changes(since)
+            .await
+            .map(|changes| changes.into_iter().map(culprit_core::facts::mssql::bind_catalog_change).collect())
     }
 
     async fn wait_sample(&self, seconds: u32) -> Result<WaitSample> {
@@ -178,6 +184,39 @@ mod tests {
         ProviderReadCoverage, ProviderReadDisposition, ProviderReadKind, ProviderReadObservation,
         ProviderReaderDisposition, ProviderSetupAccounting,
     };
+
+    #[test]
+    fn catalog_change_binds_the_original_trigger_time_and_parent_table() {
+        use culprit_mssql::catalog::{
+            changes::{CatalogChange, CatalogChangeAction},
+            objects::MssqlCatalogObject,
+        };
+        let change = CatalogChange {
+            object: MssqlCatalogObject {
+                identity: culprit_mssql_portable::plan::MssqlObjectIdentity {
+                    database_id: 7,
+                    object_id: 21,
+                    created_without_offset: "2020-01-01T04:00:00.0000000".into(),
+                },
+                schema: "dbo".into(),
+                name: "OrderAudit".into(),
+                native_type: "TR".into(),
+                modified_without_offset: "2020-02-02T18:00:00.0000000".into(),
+                parent_object_id: Some(19),
+                parent_schema: Some("sales".into()),
+                parent_name: Some("Orders".into()),
+            },
+            action: CatalogChangeAction::Changed,
+            at: "2020-02-02T15:00:00Z".into(),
+        };
+        let event = culprit_core::facts::mssql::bind_catalog_change(change);
+        assert_eq!(event.id, "code:dbo.orderaudit:2020-02-02T15:00:00Z");
+        assert_eq!(event.source, culprit_core::EventSource::Database);
+        assert_eq!(event.action, Some(culprit_core::EventAction::Changed));
+        assert_eq!(event.table.as_deref(), Some("sales.Orders"));
+        assert_eq!(event.object.as_deref(), Some("dbo.OrderAudit"));
+        assert_eq!(event.title.text(), "Trigger OrderAudit on sales.Orders was altered");
+    }
 
     #[test]
     fn separate_setup_and_source_checkpoints_follow_the_original_reader_settlement() {

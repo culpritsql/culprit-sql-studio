@@ -6,7 +6,7 @@ pub(super) fn points(
     frame: &ActivityFrame,
     first: &Snapshot,
     last: &Snapshot,
-) -> Result<BTreeMap<usize, Vec<LockWait>>> {
+) -> Result<BTreeMap<usize, Vec<LockWait<MssqlObjectLockPoint>>>> {
     let mut result = BTreeMap::new();
     for (ordinal, row) in frame.records.iter().enumerate().filter(|(_, row)| row.facts.waiting_on_lock == Some(true)) {
         let existing = row.facts.wait.as_ref().and_then(|wait| wait.resources.as_ref()).map_or(0, Vec::len);
@@ -26,7 +26,7 @@ pub(super) fn points(
                     resource: None,
                     object: None,
                     index: None,
-                    native: Some(Box::new(NativeLockEvidence::MssqlObject(Box::new(point)))),
+                    native: Some(Box::new(point)),
                 }],
             );
             continue;
@@ -48,7 +48,7 @@ pub(super) fn points(
                     resource: None,
                     object: None,
                     index: None,
-                    native: Some(Box::new(NativeLockEvidence::MssqlObject(Box::new(point)))),
+                    native: Some(Box::new(point)),
                 }],
             );
             continue;
@@ -62,7 +62,7 @@ pub(super) fn points(
                 resource: Some("OBJECT".into()),
                 object: lock.object_label.clone(),
                 index: None,
-                native: Some(Box::new(NativeLockEvidence::MssqlObject(Box::new(point)))),
+                native: Some(Box::new(point)),
             });
         }
         if !recorded.is_empty() {

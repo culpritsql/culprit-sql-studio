@@ -8,11 +8,13 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 mod blocking;
-pub use blocking::{NativeBlockingOwnerContext, NativeRelationLockEdge};
+pub use blocking::{LockWait, NativeBlockingOwnerContext, NativeRelationLockEdge};
 mod index;
 pub use index::{ActivityFrameParticipant, ActivityIndex};
 mod session;
+mod session_progress;
 pub use session::{ActivitySessionContext, NativeSessionDetails};
+pub use session_progress::SessionProgressContext;
 mod point;
 pub use point::{ActivityIdentity, ActivityPoint, ActivitySession, ActivityWaitPoint, valid_activity_counter};
 

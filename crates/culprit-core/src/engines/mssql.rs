@@ -357,68 +357,15 @@ impl NativeEngineSpec for Mssql {
     }
 
     fn client_result_output_wait_type(&self) -> Option<&'static str> {
-        // https://learn.microsoft.com/troubleshoot/sql/database-engine/performance/troubleshoot-query-async-network-io
-        Some("ASYNC_NETWORK_IO")
+        Some(culprit_mssql::activity::waits::CLIENT_RESULT_OUTPUT_WAIT)
     }
 
     fn native_wait_mechanism(&self, native_type: &str) -> Option<crate::telemetry::WaitMechanism> {
-        use crate::telemetry::{LogRateGovernanceReason as Reason, WaitMechanism};
-        if self.client_result_output_wait_type() == Some(native_type) {
-            return Some(WaitMechanism::ClientResultOutput);
-        }
-        // Native role mapping, not translated role_desc. Keep DESTAGE (long-term log storage) separate from
-        // LOCALDESTAGE (log service). https://learn.microsoft.com/sql/relational-databases/system-functions/sys-dm-hs-database-log-rate
-        let reason = match native_type {
-            "RBIO_RG_STORAGE" => Reason::PageServerLogApply,
-            "RBIO_RG_REPLICA" => Reason::ReplicaLogApply,
-            "RBIO_RG_LOCALDESTAGE" => Reason::LogServiceDestage,
-            "RBIO_RG_DESTAGE" => Reason::LogStorageDestage,
-            "RBIO_RG_GEOREPLICA" => Reason::GeoReplicaLogApply,
-            "RBIO_RG_STORAGE_CHECKPOINT" => Reason::PageServerCheckpoint,
-            "RBIO_RG_MIGRATION_TARGET" => Reason::MigrationTargetLogApply,
-            _ => return None,
-        };
-        Some(WaitMechanism::LogRateGovernance(reason))
+        culprit_mssql::activity::waits::mechanism(native_type)
     }
 
     fn native_wait_class(&self, native_type: &str) -> Option<crate::telemetry::WaitClass> {
-        use crate::telemetry::{WaitClass, mssql_lock_wait_type};
-        if let Some(mechanism) = self.native_wait_mechanism(native_type) {
-            return Some(mechanism.class());
-        }
-        let upper = native_type.to_ascii_uppercase();
-        Some(match upper.as_str() {
-            "ASYNC_IO_COMPLETION" | "IO_COMPLETION" => WaitClass::Io,
-            "WRITELOG" => WaitClass::Log,
-            "THREADPOOL" => WaitClass::Workers,
-            "SOS_SCHEDULER_YIELD" => WaitClass::Cpu,
-            // Only the exact compiler wait takes precedence over the memory semaphore family.
-            "RESOURCE_SEMAPHORE_QUERY_COMPILE" | "WAIT_ON_SYNC_STATISTICS_REFRESH" => WaitClass::Compilation,
-            "CMEMTHREAD" => WaitClass::Memory,
-            "ASYNC_NETWORK_IO" => WaitClass::Network,
-            wait if mssql_lock_wait_type(wait) => WaitClass::Lock,
-            wait if wait.starts_with("PAGEIOLATCH") || wait.starts_with("BACKUPIO") => WaitClass::Io,
-            wait if wait.starts_with("PAGELATCH") || wait.starts_with("LATCH_") => WaitClass::Latch,
-            wait if wait.contains("LOG_RATE_GOVERNOR")
-                || wait.starts_with("LOGBUFFER")
-                || wait.starts_with("HADR_SYNC_COMMIT") =>
-            {
-                WaitClass::Log
-            }
-            // Resource Governor uses an idle consumer to enforce the pool's CPU cap.
-            "RESOURCE_GOVERNOR" | "RESOURCE_GOVERNOR_IDLE" => WaitClass::Cpu,
-            "HTBUILD" | "HTBUILD_AGG" | "HTBUILD_JOIN" | "HTDELETE" | "HTDELETE_AGG" | "HTDELETE_JOIN" | "HTMEMO"
-            | "HTREINIT" | "HTREPARTITION" => WaitClass::Parallelism,
-            wait if ["CXPACKET", "CXCONSUMER", "CXSYNC", "EXCHANGE", "BMP"]
-                .iter()
-                .any(|prefix| wait.starts_with(prefix)) =>
-            {
-                WaitClass::Parallelism
-            }
-            wait if wait.starts_with("RESOURCE_SEMAPHORE") => WaitClass::Memory,
-            wait if wait.starts_with("NET_") => WaitClass::Network,
-            _ => return None,
-        })
+        culprit_mssql::activity::waits::native_class(native_type)
     }
 
     fn requires_local_catalog_owner_without_incarnation(&self) -> bool {

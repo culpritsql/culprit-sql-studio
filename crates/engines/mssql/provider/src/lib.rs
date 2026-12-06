@@ -284,7 +284,7 @@ impl MssqlProvider {
         Ok((live, Some(database)))
     }
 
-    pub async fn lock_waits(&self) -> Result<Vec<culprit_core::LockWait>> {
+    pub async fn lock_waits(&self) -> Result<Vec<culprit_protocol::activity::LockWait<std::convert::Infallible>>> {
         self.pool.observe(|c| Box::pin(deadlocks::lock_waits(c))).await
     }
 
@@ -298,7 +298,10 @@ impl MssqlProvider {
         result
     }
 
-    pub async fn recorded_changes(&self, since: &str) -> Result<Vec<culprit_core::ChangeEvent>> {
+    pub async fn recorded_changes(
+        &self,
+        since: &str,
+    ) -> Result<Vec<culprit_mssql_knowledge::catalog::changes::CatalogChange>> {
         let since = since.to_string();
         self.pool
             .observe(move |c| {

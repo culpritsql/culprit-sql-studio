@@ -33,23 +33,7 @@ pub use output_retention::{
     output_blocking, output_blocking_in,
 };
 
-/// The lock a waiting session asked for and didn't get.
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, Default)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub struct LockWait {
-    /// The waiting session.
-    pub session: String,
-    /// The lock mode it asked for, as the engine names it: `X`, `U`, `S`, `ShareLock`, `X,REC_NOT_GAP`.
-    pub mode: Option<String>,
-    /// What is locked: `KEY`, `PAGE`, `OBJECT`, `transactionid`, `RECORD`, `TABLE`.
-    pub resource: Option<String>,
-    /// `schema.table`, when the engine can tell.
-    pub object: Option<String>,
-    pub index: Option<String>,
-    /// Original native lock point, independent of object labels and of the SQL that acquired a holder's lock.
-    pub native: Option<Box<NativeLockEvidence>>,
-}
+pub type LockWait = culprit_protocol::activity::LockWait<NativeLockEvidence>;
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]

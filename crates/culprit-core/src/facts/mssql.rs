@@ -582,3 +582,21 @@ impl From<MssqlExtendedEventsSnapshot> for EngineFact {
         MssqlFact::ExtendedEvents(Box::new(snapshot)).into()
     }
 }
+
+/// Publish only the database-dated catalog changes selected by the SQL Server reader.
+pub fn bind_catalog_change(change: culprit_mssql::catalog::changes::CatalogChange) -> crate::ChangeEvent {
+    use crate::{ChangeEvent, EventAction, EventKind, EventSource};
+    use culprit_mssql::catalog::changes::CatalogChangeAction;
+    let name = change.qualified_name();
+    let action = match change.action {
+        CatalogChangeAction::Created => EventAction::Created,
+        CatalogChangeAction::Changed => EventAction::Changed,
+    };
+    let kind = if change.object.native_type == "U" { EventKind::Table } else { EventKind::Code };
+    let event = ChangeEvent::new(kind, EventSource::Database, &name, &change.at, change.title()).action(action);
+    match (change.object.native_type.as_str(), change.parent_table()) {
+        ("U", _) => event.table(name),
+        ("TR", Some(table)) => event.table(table).object(name),
+        _ => event.object(name),
+    }
+}

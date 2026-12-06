@@ -15,6 +15,7 @@ pub const SOURCE: &str = "global-variables";
 pub const NAMESPACE: &str = "global";
 pub const MAX_ROWS: u32 = 23;
 
+#[derive(Clone)]
 pub struct GlobalVariableReading {
     field: GlobalVariable,
     effective: Option<String>,

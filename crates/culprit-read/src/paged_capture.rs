@@ -21,3 +21,43 @@ pub trait NativePagedCapture: Send {
     fn read_metrics(&self) -> Option<Self::Work>;
     async fn close(&mut self) -> SourceShutdown;
 }
+
+#[async_trait::async_trait]
+impl<T: NativePagedCapture + ?Sized> NativePagedCapture for Box<T> {
+    type Header = T::Header;
+    type Row = T::Row;
+    type Settings = T::Settings;
+    type Work = T::Work;
+
+    async fn describe(&mut self) -> Result<Self::Header> {
+        (**self).describe().await
+    }
+
+    async fn begin(&mut self) -> Result<()> {
+        (**self).begin().await
+    }
+
+    async fn next_batch(&mut self) -> Result<ReadBatch<Self::Row>> {
+        (**self).next_batch().await
+    }
+
+    async fn recheck(&mut self) -> Result<SnapshotRecheck<Self::Settings>> {
+        (**self).recheck().await
+    }
+
+    fn check_lifetime(&self) -> Result<()> {
+        (**self).check_lifetime()
+    }
+
+    fn query_count(&self) -> u32 {
+        (**self).query_count()
+    }
+
+    fn read_metrics(&self) -> Option<Self::Work> {
+        (**self).read_metrics()
+    }
+
+    async fn close(&mut self) -> SourceShutdown {
+        (**self).close().await
+    }
+}

@@ -748,13 +748,7 @@ mod telemetry_changes {
         if long { (dated_time(start), dated_time(end)) } else { (short_time(start), short_time(end)) }
     }
 
-    /// `2026-10-11 14:05:00` (UTC) for an ISO 8601 time, to embed in SQL. `None` for anything else, so only a time Culprit
-    /// formatted itself reaches a statement.
-    pub fn sql_timestamp(iso: &str) -> Option<String> {
-        chrono::DateTime::parse_from_rfc3339(iso)
-            .ok()
-            .map(|t| t.with_timezone(&chrono::Utc).format("%Y-%m-%d %H:%M:%S").to_string())
-    }
+    pub use culprit_model::period::sql_timestamp;
 
     #[cfg(test)]
     mod tests {

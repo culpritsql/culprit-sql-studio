@@ -1,10 +1,8 @@
 //! Allowlisted catalog projections. Defaults, histogram values and stored program bodies are never metadata.
 use super::*;
 use crate::connect::Flavor;
-use culprit_core::{MeasurementScope, telemetry::*};
 use culprit_model::Counter;
-use culprit_mysql_knowledge::catalog::CatalogRow;
-use std::collections::BTreeMap;
+use culprit_mysql_knowledge::catalog::{CatalogRow, RetainedCatalogRow};
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Kind {
@@ -21,21 +19,7 @@ pub(crate) enum Kind {
     Sequences,
 }
 impl Kind {
-    pub(crate) fn dataset(self) -> SnapshotDataset {
-        match self {
-            Self::Tables => SnapshotDataset::Tables,
-            Self::Indexes => SnapshotDataset::Indexes,
-            Self::Columns => SnapshotDataset::Columns,
-            Self::ForeignKeys => SnapshotDataset::ForeignKeys,
-            Self::Checks => SnapshotDataset::CheckConstraints,
-            Self::Objects => SnapshotDataset::Objects,
-            Self::Triggers => SnapshotDataset::Triggers,
-            Self::Partitions => SnapshotDataset::Partitions,
-            Self::Statistics | Self::Histograms => SnapshotDataset::Statistics,
-            Self::Sequences => SnapshotDataset::Sequences,
-        }
-    }
-    fn declaration(self) -> culprit_mysql_knowledge::catalog::Kind {
+    pub(crate) fn declaration(self) -> culprit_mysql_knowledge::catalog::Kind {
         use culprit_mysql_knowledge::catalog::Kind as Declared;
         match self {
             Self::Tables => Declared::Tables,
@@ -54,21 +38,6 @@ impl Kind {
 
     pub(crate) fn source(self) -> &'static str {
         self.declaration().source()
-    }
-    fn object_type(self) -> &'static str {
-        match self {
-            Self::Tables => "table",
-            Self::Indexes => "index-column",
-            Self::Columns => "column",
-            Self::ForeignKeys => "foreign-key-column",
-            Self::Checks => "check-constraint",
-            Self::Objects => "routine",
-            Self::Triggers => "trigger",
-            Self::Partitions => "partition",
-            Self::Statistics => "index-column-statistics",
-            Self::Histograms => "column-histogram",
-            Self::Sequences => "auto-increment",
-        }
     }
     pub(crate) fn query(self, flavor: Flavor, version: &str, limit: usize) -> String {
         self.declaration().query(flavor, version, limit)
@@ -175,130 +144,9 @@ impl Kind {
         };
         decoded.valid_for(self.declaration()).then_some(decoded).ok_or_else(invalid)
     }
-    pub(crate) fn decode(self, row: &Rec, database: &str) -> Result<TelemetryRecord> {
+    pub(crate) fn retained(self, row: &Rec, database: &str) -> Result<RetainedCatalogRow> {
         let declared = self.decode_declared(row)?;
-        let keys: &[&str] = match self {
-            Self::Tables => &["name"],
-            Self::Objects => &["name", "routine_type"],
-            Self::Indexes | Self::Statistics => &["table_name", "index_name", "seq"],
-            Self::Columns => &["table_name", "name"],
-            Self::Histograms => &["table_name", "column_name"],
-            Self::ForeignKeys => &["table_name", "name", "column_name"],
-            Self::Checks | Self::Triggers => &["table_name", "name"],
-            Self::Partitions => &["table_name", "name", "subpartition_name"],
-            Self::Sequences => &["name"],
-        };
-        let mut properties = BTreeMap::new();
-        for &name in self.properties() {
-            if let Some(value) = row.native_text(name)? {
-                properties.insert(name.into(), value);
-            }
-        }
-        let identity_parts = keys.iter().map(|key| row.native_text(key)).collect::<Result<Vec<_>>>()?;
-        if identity_parts.iter().all(Option::is_none) {
-            return Err(invalid());
-        }
-        let identity = NativeIdentity::new(serde_json::to_string(&identity_parts).map_err(|_| invalid())?)
-            .qualified("schema", database);
-        let definition = NativeCatalogDefinition {
-            identity: identity.clone(),
-            object_type: self.object_type().into(),
-            properties,
-            definition: None,
-            predicate: None,
-        };
-        if matches!(self, Self::Tables | Self::Indexes | Self::Statistics | Self::Histograms | Self::Sequences) {
-            let counters = self.counters(&declared);
-            let record = NativeCatalogCounters {
-                catalog: definition,
-                counters: NativeCounterSet {
-                    ratios: Vec::new(),
-                    ratio_gaps: Vec::new(),
-                    identity,
-                    scope: MeasurementScope::Database,
-                    counters,
-                    properties: BTreeMap::from([("object_type".into(), self.object_type().into())]),
-                },
-            };
-            if !record.is_valid() {
-                return Err(invalid());
-            }
-            Ok(TelemetryRecord::Operational(culprit_core::Observation::sample(
-                self.source(),
-                record.catalog.key()?,
-                culprit_core::ObservationBody::CatalogCounters(Box::new(record)),
-            )))
-        } else {
-            Ok(TelemetryRecord::ObjectDefinition(ObjectDefinitionRecord::new(
-                self.source().into(),
-                ObjectDefinitionFact::NativeCatalog(Box::new(definition)),
-            )?))
-        }
-    }
-    fn properties(self) -> &'static [&'static str] {
-        match self {
-            Self::Tables => &["name", "engine", "table_type", "has_pk"],
-            Self::Columns => &["table_name", "name", "data_type", "nullable", "extra", "ordinal", "collation_name"],
-            Self::Indexes | Self::Statistics => &[
-                "table_name",
-                "index_name",
-                "non_unique",
-                "seq",
-                "column_name",
-                "collation",
-                "sub_part",
-                "index_type",
-                "visible",
-            ],
-            Self::ForeignKeys => &[
-                "table_name",
-                "name",
-                "column_name",
-                "ref_schema",
-                "ref_table",
-                "ref_column",
-                "delete_rule",
-                "update_rule",
-                "ordinal",
-            ],
-            Self::Checks => &["table_name", "name"],
-            Self::Objects => {
-                &["name", "routine_type", "data_type", "security_type", "is_deterministic", "sql_data_access"]
-            }
-            Self::Triggers => &["table_name", "name", "event", "timing", "action_order"],
-            Self::Partitions => {
-                &["table_name", "name", "subpartition_name", "method", "subpartition_method", "ordinal"]
-            }
-            Self::Sequences => &["name", "table_name", "column_type", "step"],
-            Self::Histograms => &["schema_name", "table_name", "column_name", "kind"],
-        }
-    }
-    fn counters(self, row: &CatalogRow) -> Vec<NativeCounterSample> {
-        use CatalogRow::*;
-        let samples: Vec<(&str, Option<Counter>, CounterUnit)> = match row {
-            Table { row_estimate, data_bytes, index_bytes, .. } => vec![
-                ("row_estimate", *row_estimate, CounterUnit::Count),
-                ("data_bytes", *data_bytes, CounterUnit::Bytes),
-                ("index_bytes", *index_bytes, CounterUnit::Bytes),
-            ],
-            IndexColumn { cardinality, .. } => vec![("cardinality", *cardinality, CounterUnit::Count)],
-            AutoIncrement { next_value, .. } => vec![("next_value", Some(*next_value), CounterUnit::Count)],
-            Histogram { buckets, .. } => vec![("buckets", *buckets, CounterUnit::Count)],
-            _ => Vec::new(),
-        };
-        samples
-            .into_iter()
-            .filter_map(|(name, value, unit)| {
-                Some(NativeCounterSample::gauge(
-                    name,
-                    value?.get(),
-                    unit,
-                    MeasurementScope::Database,
-                    self.source(),
-                    name,
-                ))
-            })
-            .collect()
+        self.declaration().retained_row(database, &declared, |column| row.native_text(column))
     }
 }
 
@@ -310,4 +158,67 @@ pub(crate) fn indexes_query(flavor: Flavor, version: &str, expressions: bool) ->
 }
 pub(crate) fn histogram_query(flavor: Flavor) -> String {
     culprit_mysql_knowledge::catalog::histogram_query(flavor)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use culprit_core::{Observation, ObservationBody, read_adapter::bind_mysql_catalog, telemetry::*};
+    use culprit_model::native_counters::MeasurementValue;
+    use mysql_async::Value;
+
+    #[test]
+    fn retained_catalog_binding_keeps_qualified_identity_and_exact_non_null_gauges() {
+        let row = Rec::from_values(vec![
+            ("name", "orders".into()),
+            ("engine", "InnoDB".into()),
+            ("row_estimate", 9_007_199_254_740_993_u64.into()),
+            ("data_bytes", 0_u64.into()),
+            ("index_bytes", Value::NULL),
+            ("has_pk", "1".into()),
+            ("table_type", "BASE TABLE".into()),
+        ]);
+        let native = Kind::Tables.retained(&row, "warehouse").unwrap();
+        let identity = NativeIdentity::new(r#"["orders"]"#).qualified("schema", "warehouse");
+        assert_eq!(native.identity, identity);
+        assert_eq!(native.properties.get("has_pk").map(String::as_str), Some("1"));
+        let record = bind_mysql_catalog(native).unwrap();
+        assert!(record.is_valid());
+        let TelemetryRecord::Operational(Observation { body: ObservationBody::CatalogCounters(bound), .. }) = record
+        else {
+            panic!("expected native catalog counters")
+        };
+        assert_eq!(bound.catalog.identity, identity);
+        let counters = &bound.counters.counters;
+        assert_eq!(counters.len(), 2);
+        assert_eq!(counters[0].value, MeasurementValue::Integer("9007199254740993".into()));
+        assert_eq!(counters[1].value, MeasurementValue::Integer("0".into()));
+    }
+
+    #[test]
+    fn retained_routine_binding_keeps_native_namespaces_without_definition_text() {
+        let bind = |routine_type| {
+            let row = Rec::from_values(vec![
+                ("name", "summarize_orders".into()),
+                ("routine_type", Value::from(routine_type)),
+                ("data_type", Value::NULL),
+                ("security_type", "INVOKER".into()),
+                ("is_deterministic", "YES".into()),
+                ("sql_data_access", "READS SQL DATA".into()),
+                ("routine_definition", "SELECT 12".into()),
+            ]);
+            let native = Kind::Objects.retained(&row, "warehouse").unwrap();
+            assert!(native.counters.is_none());
+            let TelemetryRecord::ObjectDefinition(record) = bind_mysql_catalog(native).unwrap() else {
+                panic!("expected native routine definition metadata")
+            };
+            let ObjectDefinitionFact::NativeCatalog(catalog) = record.fact else {
+                panic!("expected native catalog identity")
+            };
+            assert!(catalog.definition.is_none());
+            assert!(!catalog.properties.contains_key("routine_definition"));
+            record.key
+        };
+        assert_ne!(bind("PROCEDURE"), bind("FUNCTION"));
+    }
 }

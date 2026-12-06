@@ -145,7 +145,7 @@ impl Acquisition {
                 );
             }
             Self::CurrentRequestWork => return crate::progress::source(connector, request),
-            Self::Snapshot(recipe) => snapshot_source(connector, request, recipe),
+            Self::Snapshot(recipe) => return snapshot_source(connector, request, recipe),
         }?;
         Ok(MysqlSource::Framed(source))
     }

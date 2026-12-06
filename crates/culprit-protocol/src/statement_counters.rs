@@ -3,42 +3,14 @@ use super::{NativeReadContext, SourcePartition};
 use chrono::DateTime;
 use culprit_model::{
     MeasurementScope, NativeQueryIdentity, ResetMarker, Result, SharedResourceIdentity, SharedResourceKind,
-    runtime_measurement::{
-        MAX_STATEMENT_METRICS, MeasurementValue, RuntimeMetric, RuntimeMetricKey, RuntimeMetricUnit,
-    },
+    runtime_measurement::{MAX_STATEMENT_METRICS, RuntimeMetric},
     time::valid_reset,
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[serde(deny_unknown_fields)]
-#[derive(culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
-pub struct StatementCounter {
-    pub key: RuntimeMetricKey,
-    pub unit: RuntimeMetricUnit,
-    pub total: MeasurementValue,
-}
-impl StatementCounter {
-    pub fn is_valid(&self) -> bool {
-        self.key.accepts(self.unit)
-            && self.total.is_valid()
-            && (!matches!(
-                self.key,
-                RuntimeMetricKey::Executions
-                    | RuntimeMetricKey::Errors
-                    | RuntimeMetricKey::Warnings
-                    | RuntimeMetricKey::Rows
-                    | RuntimeMetricKey::TemporaryBlocksRead
-                    | RuntimeMetricKey::TemporaryBlocksWritten
-                    | RuntimeMetricKey::TemporaryTables
-                    | RuntimeMetricKey::TemporaryDiskTables
-                    | RuntimeMetricKey::SortMergePasses
-            ) || matches!(self.total, MeasurementValue::Integer(_)))
-    }
-}
-/// Some sources reset extrema independently from their cumulative mean and variance.
+pub use culprit_model::runtime_measurement::StatementCounter;
+
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
 pub struct StatementDistribution {

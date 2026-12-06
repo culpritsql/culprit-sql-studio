@@ -6,7 +6,7 @@ use super::evidence::{
 use culprit_model::{LocalizedText, Metric, SectionEntry, key, message, t};
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub enum SchedulePriority {
+pub(super) enum SchedulePriority {
     FailedRun,
     LastRunFailed,
     RetainedRun,
@@ -14,7 +14,7 @@ pub enum SchedulePriority {
 }
 
 impl TimescaleJobPoint<'_> {
-    pub fn presentation_priority(self) -> SchedulePriority {
+    pub(super) fn presentation_priority(self) -> SchedulePriority {
         match self {
             Self::Run(run) if run.completed_successfully() == Some(false) => SchedulePriority::FailedRun,
             Self::State(state)
@@ -32,7 +32,7 @@ impl TimescaleJobPoint<'_> {
 }
 
 impl TimescaleJobState {
-    pub fn section_entry(&self, duplicate: bool) -> (SectionEntry, Vec<Metric>) {
+    pub(super) fn section_entry(&self, duplicate: bool) -> (SectionEntry, Vec<Metric>) {
         let mut explanation = match self.statistics.as_ref().and_then(|stats| stats.reported_job_state.as_ref()) {
             Some(TimescaleReportedJobState::Running) => t!("view.jobs.state.running"),
             Some(TimescaleReportedJobState::Scheduled) => t!("view.jobs.state.scheduled"),
@@ -121,7 +121,7 @@ impl TimescaleJobState {
 }
 
 impl TimescaleJobRun {
-    pub fn section_entry(&self) -> (SectionEntry, Vec<Metric>) {
+    pub(super) fn section_entry(&self) -> (SectionEntry, Vec<Metric>) {
         let (title, mut explanation) = match self.completed_successfully() {
             Some(false) => {
                 let mut explanation = t!("view.jobs.run.failed");

@@ -3,10 +3,10 @@
 use std::sync::Arc;
 
 use culprit_core::{
-    ChangeEvent, ConnectionSpec, DeadlockReport, EngineAccess, ExplainMode, LiveState, LockWait, Plan, Provider,
-    ProviderReadContext, ProviderReadGap, QueryProgress, RecordedStatement, ResolvedEngine, Result, ResultSet,
-    ServerInfo, SessionAction, SessionActionOutcome, SessionActionTarget, SnapshotAcquisition, SnapshotOptions,
-    TelemetryProvider, WaitSample, WaitStat,
+    ChangeEvent, ConnectionSpec, DeadlockReport, EngineAccess, EventAction, EventKind, EventSource, ExplainMode,
+    LiveState, LockWait, Plan, Provider, ProviderReadContext, ProviderReadGap, QueryProgress, RecordedStatement,
+    ResolvedEngine, Result, ResultSet, ServerInfo, SessionAction, SessionActionOutcome, SessionActionTarget,
+    SnapshotAcquisition, SnapshotOptions, TelemetryProvider, WaitSample, WaitStat,
     changes::{Period, PeriodData},
 };
 use culprit_model::{ComponentVersion, NativeIdentity};
@@ -100,7 +100,7 @@ impl Provider for MysqlBinding {
     }
 
     async fn recorded_changes_in(&self, since: &str, _engine: EngineAccess) -> Result<Vec<ChangeEvent>> {
-        self.0.recorded_changes(since).await
+        self.0.recorded_changes(since).await.map(|changes| changes.into_iter().map(bind_change).collect())
     }
 
     async fn wait_sample(&self, seconds: u32) -> Result<WaitSample> {
@@ -117,7 +117,7 @@ impl Provider for MysqlBinding {
     }
 
     async fn query_progress(&self, session: &str, with_plan: bool) -> Result<QueryProgress> {
-        self.0.query_progress(session, with_plan).await
+        self.0.query_progress(session, with_plan).await.and_then(culprit_core::read_adapter::bind_mysql_progress)
     }
 
     async fn live(&self) -> Result<LiveState> {
@@ -163,10 +163,15 @@ impl TelemetryProvider for MysqlBinding {
 }
 
 fn bind_source(source: MysqlSource) -> Result<Box<dyn culprit_core::telemetry::TelemetrySource>> {
-    use culprit_core::read_adapter::{BoundFrozenReader, FrozenSource, bind_mysql_frozen};
+    use culprit_core::read_adapter::{
+        BoundFrozenReader, BoundPagedReader, FrozenSource, MysqlPageBinding, SnapshotSource, bind_mysql_frozen,
+    };
     match source {
         MysqlSource::Frozen { request, reader } => {
             Ok(Box::new(FrozenSource::new(BoundFrozenReader::new(reader, bind_mysql_frozen, Into::into), &request)?))
+        }
+        MysqlSource::Paged { request, reader } => {
+            Ok(Box::new(SnapshotSource::new(BoundPagedReader::new(reader, MysqlPageBinding), &request)?))
         }
         MysqlSource::Framed(source) => Ok(source),
     }
@@ -182,6 +187,28 @@ fn bind_plan(owner: ResolvedEngine, plan: MysqlPlan) -> Result<Plan> {
 fn bind_lock(wait: LiveLockWait) -> LockWait {
     let LiveLockWait { session, mode, resource, object, index } = wait;
     LockWait { session, mode, resource, object, index, native: None }
+}
+
+fn bind_change(change: culprit_mysql_knowledge::catalog::CatalogChange) -> ChangeEvent {
+    use culprit_mysql_knowledge::catalog::CatalogChangeKind;
+
+    let name = change.name.as_str();
+    let (kind, action, table, object) = match &change.kind {
+        CatalogChangeKind::Table => (EventKind::Table, EventAction::Changed, Some(name), None),
+        CatalogChangeKind::View => (EventKind::Code, EventAction::Changed, None, Some(name)),
+        CatalogChangeKind::Routine { created, .. } => {
+            let action = if *created { EventAction::Created } else { EventAction::Changed };
+            (EventKind::Code, action, None, Some(name))
+        }
+        CatalogChangeKind::Trigger { table } => {
+            (EventKind::Code, EventAction::Created, Some(table.as_str()), Some(name))
+        }
+        CatalogChangeKind::Setting => (EventKind::Setting, EventAction::Changed, None, Some(name)),
+    };
+    let mut event = ChangeEvent::new(kind, EventSource::Database, name, &change.at, change.title()).action(action);
+    event.table = table.map(str::to_owned);
+    event.object = object.map(str::to_owned);
+    event
 }
 
 fn bind_live(owner: ResolvedEngine, reply: LiveReply) -> LiveState {
@@ -214,11 +241,30 @@ fn bind_live(owner: ResolvedEngine, reply: LiveReply) -> LiveState {
 
 #[cfg(test)]
 mod tests {
-    use super::{LiveLockWait, LiveReply, ReadObservation, ReaderObserver, SourceShutdown, bind_live};
+    use super::{LiveLockWait, LiveReply, ReadObservation, ReaderObserver, SourceShutdown, bind_change, bind_live};
     use culprit_core::{
         ProviderReadCoverage, ProviderReadDisposition, ProviderReadKind, ProviderReadObservation,
         ProviderReaderDisposition, ProviderSetupAccounting,
     };
+
+    #[test]
+    fn catalog_change_binding_keeps_the_native_date_and_trigger_parent() {
+        use culprit_core::{EventAction, EventKind, EventSource};
+        use culprit_mysql_knowledge::catalog::{CatalogChange, CatalogChangeKind};
+
+        let event = bind_change(CatalogChange {
+            kind: CatalogChangeKind::Trigger { table: "sales.Orders".into() },
+            name: "OrderAudit".into(),
+            at: "2020-02-02T15:00:00Z".into(),
+        });
+        assert_eq!(event.id, "code:orderaudit:2020-02-02T15:00:00Z");
+        assert_eq!(event.kind, EventKind::Code);
+        assert_eq!(event.source, EventSource::Database);
+        assert_eq!(event.action, Some(EventAction::Created));
+        assert_eq!(event.table.as_deref(), Some("sales.Orders"));
+        assert_eq!(event.object.as_deref(), Some("OrderAudit"));
+        assert_eq!(event.title.text(), "Trigger OrderAudit on sales.Orders was created");
+    }
 
     #[test]
     fn live_binding_builds_the_blocking_graph_from_the_settled_native_rows() {

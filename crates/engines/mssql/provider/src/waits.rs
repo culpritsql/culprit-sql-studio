@@ -1,14 +1,14 @@
 //! Native cumulative waits. Export keeps nonzero native types; app projections choose relevant categories.
 use crate::read::{NativeRead, ReadResult, invalid_data};
-use culprit_core::{
-    MeasurementScope, ResetMarker, WaitStat, source_id,
-    telemetry::{WaitClass, WaitCounterObservation, WaitMechanism},
-};
+use culprit_core::{WaitStat, telemetry::WaitCounterObservation};
+use culprit_model::{MeasurementScope, ResetMarker, waits::WaitMechanism};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-pub(crate) fn mechanism(wait_type: &str) -> Option<WaitMechanism> {
-    culprit_core::native_spec(crate::native_owner()).native_wait_mechanism(wait_type)
-}
+#[cfg(test)]
+pub(crate) use culprit_mssql_knowledge::activity::waits::COMPILATION_ADMISSION_WAIT;
+pub(crate) use culprit_mssql_knowledge::activity::waits::{
+    BENIGN_WAITS, activity_wait_class, is_lock_wait_type, mechanism, wait_type_category,
+};
 
 pub(crate) type WaitTotals = HashMap<String, (f64, f64, f64)>;
 pub(crate) const MAX_WAIT_TYPES: usize = 4096;
@@ -29,7 +29,7 @@ pub(crate) async fn read<R: NativeRead>(
 ) -> ReadResult<Vec<WaitCounterObservation>> {
     let pool = matches!(scope, Scope::ElasticPool);
     if pool && limit == 0 {
-        return Err(crate::read::ReadError::Stopped(culprit_core::telemetry::CollectionStop::RowLimit));
+        return Err(crate::read::ReadError::Stopped(culprit_protocol::CollectionStop::RowLimit));
     }
     let sql = culprit_mssql_knowledge::activity::waits_sql(scope);
     let (parameters, row_limit) = if pool {
@@ -40,7 +40,7 @@ pub(crate) async fn read<R: NativeRead>(
     };
     let rows = reader.query(&sql, parameters, row_limit).await?;
     if matches!(scope, Scope::ElasticPool) && rows.len() > limit.min(MAX_WAIT_TYPES) {
-        return Err(crate::read::ReadError::Stopped(culprit_core::telemetry::CollectionStop::RowLimit));
+        return Err(crate::read::ReadError::Stopped(culprit_protocol::CollectionStop::RowLimit));
     }
     let mut seen = BTreeSet::new();
     rows.iter()
@@ -48,7 +48,7 @@ pub(crate) async fn read<R: NativeRead>(
             let native = culprit_mssql_knowledge::activity::WaitSample::decode(row)?;
             let observation = WaitCounterObservation {
                 mechanism: mechanism(&native.name),
-                source: source_id::WAITS.into(),
+                source: culprit_mssql_knowledge::read_sources::activity::WAITS.id.into(),
                 wait_type: native.name,
                 scope: measurement(scope),
                 // SQLPERF can reset waits independently of server/database startup; the view exposes no reset generation.
@@ -58,8 +58,7 @@ pub(crate) async fn read<R: NativeRead>(
                 signal_wait_time_ms: native.signal_wait_time_ms.get().to_string(),
                 max_wait_time_ms: native.max_wait_time_ms.get().to_string(),
             };
-            if !observation.is_valid_for(culprit_core::engine_ids::MSSQL) || !seen.insert(observation.wait_type.clone())
-            {
+            if !observation.is_valid_for(culprit_mssql_knowledge::ID) || !seen.insert(observation.wait_type.clone()) {
                 return Err(invalid_data().into());
             }
             Ok(observation)
@@ -83,18 +82,18 @@ pub(crate) fn totals(rows: &[WaitCounterObservation]) -> WaitTotals {
 pub(crate) fn deltas(
     before: &[WaitCounterObservation],
     after: &[WaitCounterObservation],
-) -> culprit_core::Result<WaitTotals> {
+) -> culprit_model::Result<WaitTotals> {
     let by_type: HashMap<_, _> = after.iter().map(|row| (&row.wait_type, row)).collect();
     for previous in before {
         let Some(current) = by_type.get(&previous.wait_type) else {
-            return Err(culprit_core::telemetry::CollectionStop::SourceChanged.error());
+            return Err(culprit_protocol::CollectionStop::SourceChanged.error());
         };
         if previous.scope != current.scope
             || previous.reset != current.reset
             || previous.mechanism != current.mechanism
             || values(previous).into_iter().zip(values(current)).any(|(old, new)| new < old)
         {
-            return Err(culprit_core::telemetry::CollectionStop::SourceChanged.error());
+            return Err(culprit_protocol::CollectionStop::SourceChanged.error());
         }
     }
     let previous: HashMap<_, _> = before.iter().map(|row| (&row.wait_type, values(row))).collect();
@@ -159,121 +158,6 @@ pub(crate) fn categories(totals: &WaitTotals) -> Vec<WaitStat> {
         .collect();
     result.sort_by(|a, b| b.compare_duration(a).then_with(|| a.category.cmp(&b.category)));
     result
-}
-
-/// Waits that accumulate while SQL Server is idle or doing background work; they say nothing about query performance.
-pub(crate) const BENIGN_WAITS: &[&str] = &[
-    "BROKER_EVENTHANDLER",
-    "BROKER_RECEIVE_WAITFOR",
-    "BROKER_TASK_STOP",
-    "BROKER_TO_FLUSH",
-    "BROKER_TRANSMITTER",
-    "CHECKPOINT_QUEUE",
-    "CHKPT",
-    "CLR_AUTO_EVENT",
-    "CLR_MANUAL_EVENT",
-    "CLR_SEMAPHORE",
-    "DBMIRROR_DBM_EVENT",
-    "DBMIRROR_EVENTS_QUEUE",
-    "DBMIRROR_WORKER_QUEUE",
-    "DBMIRRORING_CMD",
-    "DIRTY_PAGE_POLL",
-    "DISPATCHER_QUEUE_SEMAPHORE",
-    "EXECSYNC",
-    "FSAGENT",
-    "FT_IFTS_SCHEDULER_IDLE_WAIT",
-    "FT_IFTSHC_MUTEX",
-    "HADR_CLUSAPI_CALL",
-    "HADR_FILESTREAM_IOMGR_IOCOMPLETION",
-    "HADR_LOGCAPTURE_WAIT",
-    "HADR_NOTIFICATION_DEQUEUE",
-    "HADR_TIMER_TASK",
-    "HADR_WORK_QUEUE",
-    "KSOURCE_WAKEUP",
-    "LAZYWRITER_SLEEP",
-    "LOGMGR_QUEUE",
-    "MEMORY_ALLOCATION_EXT",
-    "ONDEMAND_TASK_QUEUE",
-    "PARALLEL_REDO_DRAIN_WORKER",
-    "PARALLEL_REDO_LOG_CACHE",
-    "PARALLEL_REDO_TRAN_LIST",
-    "PARALLEL_REDO_WORKER_SYNC",
-    "PARALLEL_REDO_WORKER_WAIT_WORK",
-    "PREEMPTIVE_OS_FLUSHFILEBUFFERS",
-    "PREEMPTIVE_XE_GETTARGETSTATE",
-    "PVS_PREALLOCATE",
-    "PWAIT_ALL_COMPONENTS_INITIALIZED",
-    "PWAIT_DIRECTLOGCONSUMER_GETNEXT",
-    "PWAIT_EXTENSIBILITY_CLEANUP_TASK",
-    "QDS_PERSIST_TASK_MAIN_LOOP_SLEEP",
-    "QDS_ASYNC_QUEUE",
-    "QDS_CLEANUP_STALE_QUERIES_TASK_MAIN_LOOP_SLEEP",
-    "QDS_SHUTDOWN_QUEUE",
-    "REDO_THREAD_PENDING_WORK",
-    "REQUEST_FOR_DEADLOCK_SEARCH",
-    "RESOURCE_QUEUE",
-    "SERVER_IDLE_CHECK",
-    "SLEEP_BPOOL_FLUSH",
-    "SLEEP_DBSTARTUP",
-    "SLEEP_DCOMSTARTUP",
-    "SLEEP_MASTERDBREADY",
-    "SLEEP_MASTERMDREADY",
-    "SLEEP_MASTERUPGRADED",
-    "SLEEP_MSDBSTARTUP",
-    "SLEEP_SYSTEMTASK",
-    "SLEEP_TASK",
-    "SLEEP_TEMPDBSTARTUP",
-    "SNI_HTTP_ACCEPT",
-    "SOS_WORK_DISPATCHER",
-    "SP_SERVER_DIAGNOSTICS_SLEEP",
-    "SQLTRACE_BUFFER_FLUSH",
-    "SQLTRACE_INCREMENTAL_FLUSH_SLEEP",
-    "SQLTRACE_WAIT_ENTRIES",
-    "UCS_SESSION_REGISTRATION",
-    "VDI_CLIENT_OTHER",
-    "WAIT_FOR_RESULTS",
-    "WAITFOR",
-    "WAITFOR_TASKSHUTDOWN",
-    "WAIT_XTP_RECOVERY",
-    "WAIT_XTP_HOST_WAIT",
-    "WAIT_XTP_OFFLINE_CKPT_NEW_LOG",
-    "WAIT_XTP_CKPT_CLOSE",
-    "XE_DISPATCHER_JOIN",
-    "XE_DISPATCHER_WAIT",
-    "XE_TIMER_EVENT",
-    "XE_LIVE_TARGET_TVF",
-    "SOS_SCHEDULER_YIELD_IDLE",
-    "BROKER_FORWARDER",
-    "HADR_DATABASE_FLOW_CONTROL_IDLE",
-];
-
-pub(crate) fn is_lock_wait_type(wait_type: &str) -> bool {
-    culprit_core::telemetry::mssql_lock_wait_type(wait_type)
-}
-pub(crate) fn wait_type_category(wait_type: &str) -> &'static str {
-    culprit_core::native_spec(crate::native_owner()).native_wait_class(wait_type).unwrap_or(WaitClass::Other).category()
-}
-
-/// Native execution-grant admission only; compiler gateways and allocator waits have different owners.
-pub(crate) fn is_execution_grant_wait(native: &str) -> bool {
-    native == "RESOURCE_SEMAPHORE"
-}
-
-pub(crate) const COMPILATION_ADMISSION_WAIT: &str = "RESOURCE_SEMAPHORE_QUERY_COMPILE";
-
-pub(crate) fn activity_wait_class(native: &str) -> Option<culprit_core::telemetry::ActivityWaitClass> {
-    use culprit_core::telemetry::ActivityWaitClass;
-    if is_execution_grant_wait(native) {
-        Some(ActivityWaitClass::ExecutionGrant)
-    } else if native == "THREADPOOL" {
-        Some(ActivityWaitClass::WorkerQueue)
-    } else if native == COMPILATION_ADMISSION_WAIT {
-        Some(ActivityWaitClass::CompilationAdmission)
-    } else if native == "LOG_RATE_GOVERNOR" || matches!(mechanism(native), Some(WaitMechanism::LogRateGovernance(_))) {
-        Some(ActivityWaitClass::LogRateGovernance)
-    } else {
-        None
-    }
 }
 
 #[cfg(test)]

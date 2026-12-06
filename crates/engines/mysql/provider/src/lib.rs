@@ -236,7 +236,7 @@ impl MysqlProvider {
     }
 }
 
-pub use telemetry::{FrozenReader, MysqlSource};
+pub use telemetry::{FrozenReader, MysqlSource, PagedReader};
 
 impl MysqlProvider {
     pub fn open_safety_source(
@@ -293,12 +293,17 @@ impl culprit_core::TelemetryProvider for MysqlProvider {
 #[cfg(any(test, feature = "native-test-support"))]
 impl MysqlSource {
     fn into_telemetry(self) -> Result<Box<dyn culprit_core::telemetry::TelemetrySource>> {
-        use culprit_core::read_adapter::{BoundFrozenReader, FrozenSource, bind_mysql_frozen};
+        use culprit_core::read_adapter::{
+            BoundFrozenReader, BoundPagedReader, FrozenSource, MysqlPageBinding, SnapshotSource, bind_mysql_frozen,
+        };
         match self {
             Self::Frozen { request, reader } => Ok(Box::new(FrozenSource::new(
                 BoundFrozenReader::new(reader, bind_mysql_frozen, Into::into),
                 &request,
             )?)),
+            Self::Paged { request, reader } => {
+                Ok(Box::new(SnapshotSource::new(BoundPagedReader::new(reader, MysqlPageBinding), &request)?))
+            }
             Self::Framed(source) => Ok(source),
         }
     }
@@ -381,7 +386,7 @@ impl MysqlProvider {
         conn.finish(out).await
     }
 
-    pub async fn recorded_changes(&self, since: &str) -> Result<Vec<culprit_core::ChangeEvent>> {
+    pub async fn recorded_changes(&self, since: &str) -> Result<Vec<culprit_mysql_knowledge::catalog::CatalogChange>> {
         let Some(database) = self.connector.database.clone() else {
             return Ok(Vec::new());
         };
@@ -430,7 +435,11 @@ impl MysqlProvider {
         conn.finish(result).await
     }
 
-    pub async fn query_progress(&self, session: &str, with_plan: bool) -> Result<culprit_core::QueryProgress> {
+    pub async fn query_progress(
+        &self,
+        session: &str,
+        with_plan: bool,
+    ) -> Result<culprit_mysql_knowledge::request_work::MysqlProgress> {
         progress::query_progress(&self.connector, session, with_plan).await
     }
 
