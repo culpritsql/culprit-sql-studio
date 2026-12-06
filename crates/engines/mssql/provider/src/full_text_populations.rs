@@ -73,7 +73,7 @@ fn validate_target(row: &Rec, target: &MssqlFullTextPopulationTarget) -> Result<
         Some(false) => {
             return Err(Error::new(
                 ErrorCode::PermissionDenied,
-                culprit_core::t!("provider.mssql.columnstore_rowgroups.view_definition"),
+                culprit_model::t!("provider.mssql.columnstore_rowgroups.view_definition"),
             ));
         }
         None => return Err(CollectionStop::SourceUnavailable.error()),

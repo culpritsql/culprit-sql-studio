@@ -41,9 +41,9 @@ impl Layout {
         }
         if columns.is_empty() {
             if crate::read::optional_boolean(row, "metadata_visibility")? != Some(true) {
-                return Err(culprit_core::Error::new(
-                    culprit_core::ErrorCode::PermissionDenied,
-                    culprit_core::t!("provider.mssql.grants.metadata_unavailable"),
+                return Err(culprit_model::Error::new(
+                    culprit_model::ErrorCode::PermissionDenied,
+                    culprit_model::t!("provider.mssql.grants.metadata_unavailable"),
                 )
                 .with_hint("GRANT VIEW DEFINITION TO [<user>];"));
             }
@@ -110,7 +110,7 @@ pub(crate) fn decode(row: &Rec, layout: &Layout) -> Result<StatementGrantStatist
         min_used_kibibytes: counter("min_used_grant_kb")?,
         max_grant_kibibytes: counter("max_grant_kb")?,
         max_used_kibibytes: counter("max_used_grant_kb")?,
-        reset: culprit_core::ResetMarker::Unknown,
+        reset: culprit_model::ResetMarker::Unknown,
     };
     if !value.is_valid() {
         return Err(invalid_data());
@@ -236,17 +236,17 @@ async fn collect_from<R: NativeRead>(
 pub(crate) async fn collect_application(
     provider: &crate::MssqlProvider,
     probe: &crate::probe::Probe,
-    coverage: &mut culprit_core::Coverage,
+    coverage: &mut culprit_model::Coverage,
     hashes: &[String],
 ) -> Option<StatementGrantSnapshot> {
     if hashes.is_empty() {
         coverage.source_failed(
             &crate::sources::GRANTS,
-            &culprit_core::Error::new(
-                culprit_core::ErrorCode::QueryFailed,
-                culprit_core::message!("provider.mssql.grants.no_selectors"),
+            &culprit_model::Error::new(
+                culprit_model::ErrorCode::QueryFailed,
+                culprit_model::message!("provider.mssql.grants.no_selectors"),
             )
-            .with_detail(culprit_core::ErrorDetail::CollectionStopped(CollectionStop::SourceUnavailable)),
+            .with_detail(culprit_model::ErrorDetail::CollectionStopped(CollectionStop::SourceUnavailable)),
         );
         return None;
     }
@@ -260,7 +260,7 @@ pub(crate) async fn collect_application(
     );
     let result = collect_from(&mut reader, hashes, &provider.endpoint_host, provider.endpoint_port).await;
     let result = result.map_err(|error| {
-        if error.code == culprit_core::ErrorCode::PermissionDenied && error.hint.is_none() {
+        if error.code == culprit_model::ErrorCode::PermissionDenied && error.hint.is_none() {
             error.with_hint(probe.grant_hint())
         } else {
             error
@@ -277,16 +277,16 @@ pub(crate) async fn collect_application(
                 coverage.source_failed(&crate::sources::GRANTS, &invalid_data());
                 return None;
             };
-            if state.state == culprit_core::SourceState::NotApplicable {
+            if state.state == culprit_model::SourceState::NotApplicable {
                 coverage.not_applicable(
                     &crate::sources::GRANTS,
-                    culprit_core::message!("provider.mssql.grants.not_applicable"),
+                    culprit_model::message!("provider.mssql.grants.not_applicable"),
                 );
             } else {
                 coverage.completed(&crate::sources::GRANTS, snapshot.observations.len());
             }
-            if state.state == culprit_core::SourceState::Partial {
-                coverage.partial(&crate::sources::GRANTS, culprit_core::message!("provider.mssql.grants.partial"));
+            if state.state == culprit_model::SourceState::Partial {
+                coverage.partial(&crate::sources::GRANTS, culprit_model::message!("provider.mssql.grants.partial"));
             }
             Some(snapshot)
         }

@@ -12,7 +12,7 @@ use culprit_mssql_knowledge::resources::pool::{
 pub(crate) struct Context {
     pub(crate) target: CollectionTarget,
     database: culprit_mssql_knowledge::database_identity::DatabaseAuthority,
-    database_identity: culprit_core::DatabaseIdentity,
+    database_identity: culprit_model::DatabaseIdentity,
     membership: Membership,
     elastic_pool_error: Option<ErrorCode>,
     observed_at: String,
@@ -102,7 +102,7 @@ pub(crate) async fn read(reader: &mut impl NativeRead, owner: &Context, limit: u
         .await
         .map_err(crate::read::ReadError::into_error)?;
     if !supports_pool_settings_layout(rows.iter().map(|row| &**row))? {
-        return Err(Error::new(ErrorCode::Unsupported, culprit_core::t!("collection.unsupported")));
+        return Err(Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.unsupported")));
     }
     let row = one(reader, &pool_current_settings_query()).await?;
     let at = owner.confirm_row(&row)?;

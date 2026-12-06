@@ -6,12 +6,12 @@ use culprit_core::{Result, telemetry::*};
 pub(crate) use native::{Kind, Layout, read_kind};
 
 pub(crate) struct Collected {
-    plan_scope: culprit_core::QueryStoreScope,
+    plan_scope: culprit_mssql_knowledge::workload_advice::QueryStoreScope,
     parts: Vec<(Kind, Result<Option<Vec<TuningFact>>>)>,
 }
 pub(crate) async fn read<R: NativeRead>(reader: &mut R) -> Collected {
     let layout = Layout::read(reader).await;
-    let mut stopped: Option<culprit_core::Error> = None;
+    let mut stopped: Option<culprit_model::Error> = None;
     let mut parts = Vec::new();
     for kind in Kind::ALL {
         let result = match (&layout, &stopped) {
@@ -142,7 +142,7 @@ mod tests {
     #[tokio::test]
     async fn terminal_tuning_failures_stop_siblings_without_retry_or_claiming_feature_absence() {
         use crate::resources::test_support::FakeRead;
-        use culprit_core::{Error, ErrorCode};
+        use culprit_model::{Error, ErrorCode};
         let failures = [CollectionStop::TimedOut, CollectionStop::Cancelled, CollectionStop::Pressure]
             .into_iter()
             .map(CollectionStop::error)
@@ -167,7 +167,7 @@ mod tests {
     #[tokio::test]
     async fn a_completed_tuning_permission_error_keeps_independent_native_sources_available() {
         use crate::resources::test_support::FakeRead;
-        use culprit_core::{Error, ErrorCode};
+        use culprit_model::{Error, ErrorCode};
         let mut reader = FakeRead::new(vec![
             Ok(vec![native::tests::layout_row()]),
             Err(Error::new(ErrorCode::PermissionDenied, "fixture denied").into()),

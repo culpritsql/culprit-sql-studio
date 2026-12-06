@@ -23,8 +23,8 @@ impl<R: NativeRead> Reader<R> {
         if self.empty_replica_catalog {
             let membership = window.start.as_deref().zip(window.end.as_deref()).and_then(|(from, until)| {
                 Some(RuntimePopulationMembership::ObservedWindow {
-                    from: culprit_core::UtcInstant::parse(from).ok()?,
-                    until: culprit_core::UtcInstant::parse(until).ok()?,
+                    from: culprit_model::UtcInstant::parse(from).ok()?,
+                    until: culprit_model::UtcInstant::parse(until).ok()?,
                 })
             });
             if membership.is_none_or(|membership| !membership.is_valid()) {
@@ -134,14 +134,14 @@ impl<R: NativeRead> Reader<R> {
             Some(_) => {
                 return Err(Error::new(
                     ErrorCode::Unsupported,
-                    culprit_core::t!("provider.mssql.query_store.population_missing"),
+                    culprit_model::t!("provider.mssql.query_store.population_missing"),
                 ));
             }
             None if catalog.populations.len() == 1 => &catalog.populations[0].identity,
             None => {
                 return Err(Error::new(
                     ErrorCode::Unsupported,
-                    culprit_core::t!("provider.mssql.query_store.population_required"),
+                    culprit_model::t!("provider.mssql.query_store.population_required"),
                 ));
             }
         };
@@ -158,8 +158,8 @@ impl<R: NativeRead> Reader<R> {
         };
         let catalog = self.population_catalog.as_mut().ok_or_else(unobserved)?;
         catalog.membership = RuntimePopulationMembership::ObservedWindow {
-            from: culprit_core::UtcInstant::parse(from)?,
-            until: culprit_core::UtcInstant::parse(until)?,
+            from: culprit_model::UtcInstant::parse(from)?,
+            until: culprit_model::UtcInstant::parse(until)?,
         };
         if !catalog.is_valid() {
             return Err(self.source_changed());
@@ -169,5 +169,5 @@ impl<R: NativeRead> Reader<R> {
 }
 
 fn unobserved() -> Error {
-    Error::new(ErrorCode::Unsupported, culprit_core::t!("provider.mssql.query_store.population_unobserved"))
+    Error::new(ErrorCode::Unsupported, culprit_model::t!("provider.mssql.query_store.population_unobserved"))
 }

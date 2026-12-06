@@ -22,7 +22,7 @@ pub(crate) async fn read(
                 selection: Selection::AzureLocalState,
                 error: Error::new(
                     ErrorCode::Unsupported,
-                    culprit_core::t!("provider.mssql.replication.native_unavailable"),
+                    culprit_model::t!("provider.mssql.replication.native_unavailable"),
                 ),
             },
             None,

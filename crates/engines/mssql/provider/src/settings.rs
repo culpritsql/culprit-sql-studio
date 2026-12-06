@@ -29,7 +29,7 @@ pub(crate) enum Kind {
 const MAX_SETTINGS_PER_SOURCE: usize = 4096;
 impl Kind {
     pub const ALL: [Self; 4] = [Self::Database, Self::Scoped, Self::Server, Self::QueryStore];
-    pub fn source(self) -> &'static culprit_core::Source {
+    pub fn source(self) -> &'static culprit_model::Source {
         use crate::sources;
         match self {
             Self::Database => &sources::DATABASE_SETTINGS,
@@ -261,38 +261,38 @@ pub(crate) struct CollectedSettings {
 
 pub(crate) async fn collect(
     pool: std::sync::Arc<crate::conn::Pool>,
-    target: culprit_core::telemetry::CollectionTarget,
+    target: culprit_protocol::CollectionTarget,
     azure_sql_database: bool,
     options: &QueryStoreProbe,
-    coverage: &mut culprit_core::Coverage,
+    coverage: &mut culprit_model::Coverage,
     grant: &str,
 ) -> CollectedSettings {
-    let mut reader = crate::read::ReadSession::new(pool, culprit_core::telemetry::CollectionBudget::default());
+    let mut reader = crate::read::ReadSession::new(pool, culprit_protocol::CollectionBudget::default());
     collect_with(&mut reader, target, azure_sql_database, options, coverage, grant).await
 }
 
 async fn collect_with<R: NativeRead>(
     reader: &mut R,
-    target: culprit_core::telemetry::CollectionTarget,
+    target: culprit_protocol::CollectionTarget,
     azure_sql_database: bool,
     options: &QueryStoreProbe,
-    coverage: &mut culprit_core::Coverage,
+    coverage: &mut culprit_model::Coverage,
     grant: &str,
 ) -> CollectedSettings {
     let started = std::time::SystemTime::now();
     let mut settings = Vec::new();
     let mut properties = Err(CollectionStop::InvalidPage.error());
     let mut failed = false;
-    let mut stopped: Option<culprit_core::Error> = None;
+    let mut stopped: Option<culprit_model::Error> = None;
     for kind in Kind::ALL {
         if kind == Kind::Server && azure_sql_database {
-            coverage.not_applicable(kind.source(), culprit_core::message!("provider.mssql.settings.not_applicable"));
+            coverage.not_applicable(kind.source(), culprit_model::message!("provider.mssql.settings.not_applicable"));
             continue;
         }
         let result = match (kind, options) {
             (Kind::QueryStore, QueryStoreProbe::UnsupportedVersion) => {
                 coverage
-                    .not_applicable(kind.source(), culprit_core::message!("provider.mssql.settings.not_applicable"));
+                    .not_applicable(kind.source(), culprit_model::message!("provider.mssql.settings.not_applicable"));
                 continue;
             }
             (Kind::QueryStore, QueryStoreProbe::Failed(error)) => Err(error.clone()),
@@ -322,7 +322,7 @@ async fn collect_with<R: NativeRead>(
             if stopped.is_none() && crate::read::stops_remaining_reads(&error) {
                 stopped = Some(error.clone());
             }
-            if error.code == culprit_core::ErrorCode::PermissionDenied {
+            if error.code == culprit_model::ErrorCode::PermissionDenied {
                 error.with_hint(grant.to_owned())
             } else {
                 error
@@ -333,11 +333,11 @@ async fn collect_with<R: NativeRead>(
             None => failed = true,
         }
     }
-    if reader.close().await == culprit_core::telemetry::SourceShutdown::Unconfirmed {
+    if reader.close().await == culprit_protocol::SourceShutdown::Unconfirmed {
         coverage.source_failed(&crate::sources::SETTINGS, &CollectionStop::CancellationUnconfirmed.error());
         properties = Err(CollectionStop::CancellationUnconfirmed.error());
     } else if failed {
-        coverage.partial(&crate::sources::SETTINGS, culprit_core::message!("provider.mssql.settings.partial"));
+        coverage.partial(&crate::sources::SETTINGS, culprit_model::message!("provider.mssql.settings.partial"));
     } else {
         coverage.completed(&crate::sources::SETTINGS, settings.len());
     }
@@ -346,11 +346,11 @@ async fn collect_with<R: NativeRead>(
 }
 
 fn retain_properties(
-    target: culprit_core::telemetry::CollectionTarget,
+    target: culprit_protocol::CollectionTarget,
     result: Result<culprit_core::telemetry::DatabasePropertiesObservation>,
     started: std::time::SystemTime,
     finished: std::time::SystemTime,
-    coverage: &mut culprit_core::Coverage,
+    coverage: &mut culprit_model::Coverage,
 ) -> Option<Box<culprit_core::telemetry::DatabasePropertiesRead>> {
     use culprit_core::telemetry::*;
     let (source, observation, context) = match result {

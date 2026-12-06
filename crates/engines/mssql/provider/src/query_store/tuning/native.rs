@@ -29,9 +29,14 @@ pub(crate) enum Kind {
 }
 impl Kind {
     pub const ALL: [Self; 4] = [Self::Options, Self::Recommendations, Self::ForcedPlans, Self::Hints];
-    pub fn has_complete_attribution(self, scope: &culprit_core::QueryStoreScope, facts: &[TuningFact]) -> bool {
+    pub fn has_complete_attribution(
+        self,
+        scope: &culprit_mssql_knowledge::workload_advice::QueryStoreScope,
+        facts: &[TuningFact],
+    ) -> bool {
         let plan_scoped = matches!(self, Self::Recommendations | Self::ForcedPlans);
-        (!plan_scoped || scope.is_valid() && *scope != culprit_core::QueryStoreScope::Unknown)
+        (!plan_scoped
+            || scope.is_valid() && *scope != culprit_mssql_knowledge::workload_advice::QueryStoreScope::Unknown)
             && facts.iter().all(TuningFact::attribution_is_complete)
     }
     pub fn source(self) -> &'static Source {
@@ -79,12 +84,12 @@ impl Layout {
             hint_source: flag("hint_source")?,
         })
     }
-    pub fn plan_scope(&self) -> culprit_core::QueryStoreScope {
+    pub fn plan_scope(&self) -> culprit_mssql_knowledge::workload_advice::QueryStoreScope {
         if self.metadata_visible && self.query_store && !self.runtime_replica {
-            culprit_core::QueryStoreScope::Local
+            culprit_mssql_knowledge::workload_advice::QueryStoreScope::Local
         } else {
             // The global is_forced_plan flag does not identify a replica group. No forcing-location read is implied.
-            culprit_core::QueryStoreScope::Unknown
+            culprit_mssql_knowledge::workload_advice::QueryStoreScope::Unknown
         }
     }
     pub fn available(&self, kind: Kind) -> Result<bool> {
@@ -95,9 +100,9 @@ impl Layout {
             Kind::Hints => self.query_store && self.hints,
         };
         if !self.metadata_visible && !supported {
-            return Err(culprit_core::Error::new(
-                culprit_core::ErrorCode::PermissionDenied,
-                culprit_core::t!("provider.mssql.tuning.metadata_unavailable"),
+            return Err(culprit_model::Error::new(
+                culprit_model::ErrorCode::PermissionDenied,
+                culprit_model::t!("provider.mssql.tuning.metadata_unavailable"),
             )
             .with_hint("GRANT VIEW DEFINITION TO [<user>];"));
         }
@@ -175,7 +180,7 @@ fn decode(row: &Rec, kind: Kind, layout: &Layout) -> Result<TuningFact> {
             last_failure_reason: optional_text(row, "last_force_failure_reason_desc")?,
             last_execution_at: instant(row, "last_execution")?,
             forcing: optional_text(row, "forcing")?,
-            reset: culprit_core::ResetMarker::Unknown,
+            reset: culprit_model::ResetMarker::Unknown,
         })),
         Kind::Hints => MssqlFact::MssqlTuningQueryHint(Box::new(NativeQueryHint {
             hint_id: integer(row, "query_hint_id")?.to_string(),
@@ -189,13 +194,13 @@ fn decode(row: &Rec, kind: Kind, layout: &Layout) -> Result<TuningFact> {
                 .transpose()
                 .map_err(|_| invalid_data())?,
             native_source_name: optional_text(row, "native_source_name")?,
-            reset: culprit_core::ResetMarker::Unknown,
+            reset: culprit_model::ResetMarker::Unknown,
         })),
     };
     Ok(TuningFact::Engine(EngineFact::Mssql(fact)))
 }
-fn hint_scope(row: &Rec, layout: &Layout) -> Result<culprit_core::QueryStoreScope> {
-    use culprit_core::QueryStoreScope;
+fn hint_scope(row: &Rec, layout: &Layout) -> Result<culprit_mssql_knowledge::workload_advice::QueryStoreScope> {
+    use culprit_mssql_knowledge::workload_advice::QueryStoreScope;
     Ok(match (layout.hint_replica, optional_integer(row, "replica_group_id")?) {
         (true, Some(id)) => QueryStoreScope::ReplicaGroup { id: id.to_string() },
         (false, Some(_)) => return Err(invalid_data()),

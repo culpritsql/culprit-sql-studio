@@ -33,7 +33,7 @@ pub fn loopback_statement_provider(port: u16) -> crate::MssqlProvider {
     crate::MssqlProvider {
         endpoint_host: host,
         endpoint_port: port,
-        environment: culprit_core::Environment::Development,
+        environment: culprit_model::Environment::Development,
         pool: std::sync::Arc::new(crate::Pool::new(config, None)),
     }
 }

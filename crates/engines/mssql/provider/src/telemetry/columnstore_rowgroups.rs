@@ -87,7 +87,7 @@ fn version(context: &Context) -> SqlServerVersion {
 
 fn require_owner(context: &Context, target: &MssqlColumnstoreTarget) -> Result<()> {
     if !columnstore_rowgroups::available(version(context), ReadRoute::Selected) {
-        return Err(Error::new(ErrorCode::Unsupported, culprit_core::t!("collection.unsupported")));
+        return Err(Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.unsupported")));
     }
     if !context.is_qualified()
         || !context.source_partition()?.is_qualified()

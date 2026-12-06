@@ -358,9 +358,9 @@ impl<R: NativeRead> ActivityReader<R> {
         crate::resources::admit_resources(&mut self.io).await.map_err(|error| {
             let error = error.into_error();
             let reason = match CollectionStop::from_error(&error) {
-                CollectionStop::Pressure => culprit_core::message!("provider.mssql.page_wait_targets.pressure"),
+                CollectionStop::Pressure => culprit_model::message!("provider.mssql.page_wait_targets.pressure"),
                 CollectionStop::PressureUnavailable => {
-                    culprit_core::message!("provider.mssql.page_wait_targets.pressure_unavailable")
+                    culprit_model::message!("provider.mssql.page_wait_targets.pressure_unavailable")
                 }
                 _ => return error,
             };

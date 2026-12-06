@@ -118,10 +118,7 @@ async fn run(directory: &Path, cancellation: &CollectionCancellation) -> Result<
     Ok(())
 }
 
-async fn project(
-    reader: &mut Reader<MeasuredRead>,
-    original: &culprit_core::telemetry::NativeQueryIdentity,
-) -> Result<Value> {
+async fn project(reader: &mut Reader<MeasuredRead>, original: &culprit_model::NativeQueryIdentity) -> Result<Value> {
     let catalog = reader.prepare_population_batch(1, 60).await?;
     if catalog.has_complete_membership()
         || !matches!(catalog.membership, RuntimePopulationMembership::ObservedWindow { .. })
@@ -194,6 +191,6 @@ async fn project(
     )
 }
 
-fn receipt_error(error: &culprit_core::Error) {
+fn receipt_error(error: &culprit_model::Error) {
     eprintln!("owned observed-population receipt unavailable: code={:?},detail={:?}", error.code, error.detail);
 }

@@ -117,12 +117,12 @@ pub(crate) fn signal(sample: &MssqlPersistentVersionStore) -> Option<culprit_cor
     // Storage alone has no universal pressure threshold; this is a measurement, never an independent alarm.
     let mut signal = culprit_core::Signal::new(
         culprit_core::signal_id::PERSISTENT_VERSION_STORE,
-        culprit_core::message!("provider.mssql.persistent_version_store.off_row"),
+        culprit_model::message!("provider.mssql.persistent_version_store.off_row"),
         bytes,
         culprit_core::SignalUnit::Bytes,
         culprit_core::SignalScope::Now,
     );
-    signal.measurement_scope = Some(culprit_core::MeasurementScope::Database);
+    signal.measurement_scope = Some(culprit_model::MeasurementScope::Database);
     Some(signal)
 }
 

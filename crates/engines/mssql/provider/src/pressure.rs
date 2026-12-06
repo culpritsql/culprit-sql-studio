@@ -12,7 +12,7 @@ use crate::sources;
 use crate::waits::{self, WaitTotals};
 use culprit_model::waits::WaitSample;
 
-async fn counters<R: NativeRead>(reader: &mut R) -> culprit_core::Result<crate::performance::PerformanceRead> {
+async fn counters<R: NativeRead>(reader: &mut R) -> culprit_model::Result<crate::performance::PerformanceRead> {
     crate::performance::read(reader, crate::performance::MAX_COUNTERS).await
 }
 
@@ -34,7 +34,7 @@ pub(crate) fn counter_signals(c: &HashMap<String, f64>, azure: bool) -> Vec<Sign
         if let Some(compiles) = compiles {
             let ratio = Signal::new(
                 culprit_core::signal_id::COMPILES_PER_BATCH,
-                culprit_core::message!("provider.mssql.signal.plans_compiled", whole = whole),
+                culprit_model::message!("provider.mssql.signal.plans_compiled", whole = whole),
                 compiles / batches * 100.0,
                 SignalUnit::Percent,
                 SignalScope::Cumulative,
@@ -49,7 +49,7 @@ pub(crate) fn counter_signals(c: &HashMap<String, f64>, azure: bool) -> Vec<Sign
         if let Some(recompiles) = recompiles {
             let recompiled = Signal::new(
                 culprit_core::signal_id::RECOMPILES_PER_BATCH,
-                culprit_core::message!("provider.mssql.signal.plans_recompiled", whole = whole),
+                culprit_model::message!("provider.mssql.signal.plans_recompiled", whole = whole),
                 recompiles / batches * 100.0,
                 SignalUnit::Percent,
                 SignalScope::Cumulative,
@@ -60,7 +60,7 @@ pub(crate) fn counter_signals(c: &HashMap<String, f64>, azure: bool) -> Vec<Sign
     if let Some(ple) = c.get("Page life expectancy") {
         let life = Signal::new(
             culprit_core::signal_id::PAGE_LIFE,
-            culprit_core::message!("provider.mssql.signal.page_life", whole = whole),
+            culprit_model::message!("provider.mssql.signal.page_life", whole = whole),
             *ple,
             SignalUnit::Seconds,
             SignalScope::Now,
@@ -99,7 +99,7 @@ pub(crate) fn resource_signals(summary: &crate::resources::Summary) -> Vec<Signa
             healthy: Some(t!("provider.mssql.signal.memory_use.healthy")),
             ..Signal::new(
                 culprit_core::signal_id::MEMORY_USE,
-                culprit_core::message!("provider.mssql.signal.memory_use"),
+                culprit_model::message!("provider.mssql.signal.memory_use"),
                 memory,
                 SignalUnit::Percent,
                 SignalScope::LastHour,
@@ -152,9 +152,9 @@ pub(crate) async fn collect(pool: std::sync::Arc<crate::conn::Pool>, probe: &Pro
 }
 
 struct HistoryRead {
-    waits: culprit_core::Result<Vec<culprit_mssql_knowledge::activity::WaitSample>>,
-    counters: culprit_core::Result<crate::performance::PerformanceRead>,
-    wait_context: Option<culprit_core::telemetry::ObservationReadContext>,
+    waits: culprit_model::Result<Vec<culprit_mssql_knowledge::activity::WaitSample>>,
+    counters: culprit_model::Result<crate::performance::PerformanceRead>,
+    wait_context: Option<culprit_protocol::ObservationReadContext>,
 }
 
 fn project_history(probe: &Probe, history: HistoryRead) -> CollectedPressure {
@@ -162,8 +162,8 @@ fn project_history(probe: &Probe, history: HistoryRead) -> CollectedPressure {
     // Probe uses another pooled owner. Neither it nor these native rows establishes the counter lifetime.
     let mut p = Pressure::default();
     let mut coverage = Coverage::default();
-    let permission = |error: culprit_core::Error| {
-        if error.code == culprit_core::ErrorCode::PermissionDenied {
+    let permission = |error: culprit_model::Error| {
+        if error.code == culprit_model::ErrorCode::PermissionDenied {
             error.with_hint(probe.grant_hint())
         } else {
             error
@@ -186,7 +186,7 @@ fn project_history(probe: &Probe, history: HistoryRead) -> CollectedPressure {
         p.native.resource_counters = Some(vec![counters.sample]);
     }
     let categories = if let Some(rows) = coverage.read_rows(&sources::WAITS, native_waits.clone()) {
-        coverage.delivered(culprit_core::Capability::WaitStats);
+        coverage.delivered(culprit_model::Capability::WaitStats);
         waits::categories(&waits::totals(&rows)).into_iter().map(WaitStat::from).collect()
     } else {
         Vec::new()
@@ -198,8 +198,8 @@ fn project_history(probe: &Probe, history: HistoryRead) -> CollectedPressure {
 }
 
 fn wait_snapshot(
-    rows: std::result::Result<&Vec<culprit_mssql_knowledge::activity::WaitSample>, &culprit_core::Error>,
-    context: Option<culprit_core::telemetry::ObservationReadContext>,
+    rows: std::result::Result<&Vec<culprit_mssql_knowledge::activity::WaitSample>, &culprit_model::Error>,
+    context: Option<culprit_protocol::ObservationReadContext>,
 ) -> culprit_core::telemetry::WaitCounterSnapshot {
     use culprit_core::telemetry::{CollectionStop, StateSourceCoverage, WaitCounterSnapshot};
     let (source, observations) = match rows {
@@ -221,7 +221,7 @@ fn wait_snapshot(
 
 /// Every projection uses one native wait snapshot, published only after its owner confirms close.
 async fn history(pool: std::sync::Arc<crate::conn::Pool>, azure: bool) -> HistoryRead {
-    let mut reader = ReadSession::new(pool, culprit_core::telemetry::CollectionBudget::default());
+    let mut reader = ReadSession::new(pool, culprit_protocol::CollectionBudget::default());
     history_from(&mut reader, azure).await
 }
 
@@ -231,13 +231,13 @@ async fn history_from<R: NativeRead>(reader: &mut R, azure: bool) -> HistoryRead
     let waits = waits::read(reader, scope, crate::waits::MAX_WAIT_TYPES).await.map_err(ReadError::into_error);
     let until = SystemTime::now();
     // Only acquisition is timed here. No later pooled Probe supplies a native clock, reset or member.
-    let wait_context = culprit_core::telemetry::ObservationReadContext::collector(from, until).ok();
+    let wait_context = culprit_protocol::ObservationReadContext::collector(from, until).ok();
     let counters = match &waits {
         Err(error) if crate::read::stops_remaining_reads(error) => Err(error.clone()),
         _ => counters(reader).await,
     };
-    if reader.close().await == culprit_core::telemetry::SourceShutdown::Unconfirmed {
-        let error = culprit_core::telemetry::CollectionStop::CancellationUnconfirmed.error();
+    if reader.close().await == culprit_protocol::SourceShutdown::Unconfirmed {
+        let error = culprit_protocol::CollectionStop::CancellationUnconfirmed.error();
         return HistoryRead { waits: Err(error.clone()), counters: Err(error), wait_context };
     }
     HistoryRead { waits, counters, wait_context }
@@ -247,7 +247,7 @@ async fn history_from<R: NativeRead>(reader: &mut R, azure: bool) -> HistoryRead
 pub(crate) fn pending_grants_signal(pending: f64) -> Signal {
     Signal::new(
         culprit_core::signal_id::MEMORY_GRANTS_PENDING,
-        culprit_core::message!("provider.mssql.signal.grants_pending"),
+        culprit_model::message!("provider.mssql.signal.grants_pending"),
         pending,
         SignalUnit::Count,
         SignalScope::Now,
@@ -268,7 +268,7 @@ pub(crate) fn wait_total_signals(totals: &WaitTotals, azure: bool) -> Vec<Signal
     // say how much and since when instead of an hourly rate.
     out.push(Signal::new(
         culprit_core::signal_id::THREADPOOL_WAIT_MS,
-        culprit_core::message!(
+        culprit_model::message!(
             "provider.mssql.signal.threadpool_wait_ms",
             whole = if azure { "other" } else { "instance" }
         ),
@@ -280,7 +280,10 @@ pub(crate) fn wait_total_signals(totals: &WaitTotals, azure: bool) -> Vec<Signal
     let grants = totals.get("RESOURCE_SEMAPHORE").map(|t| t.0).unwrap_or(0.0);
     out.push(Signal::new(
         culprit_core::signal_id::GRANT_WAIT_MS,
-        culprit_core::message!("provider.mssql.signal.grant_wait_ms", whole = if azure { "other" } else { "instance" }),
+        culprit_model::message!(
+            "provider.mssql.signal.grant_wait_ms",
+            whole = if azure { "other" } else { "instance" }
+        ),
         grants,
         SignalUnit::Milliseconds,
         SignalScope::Cumulative,
@@ -292,7 +295,7 @@ pub(crate) fn wait_total_signals(totals: &WaitTotals, azure: bool) -> Vec<Signal
 pub(crate) fn threadpool_now_signal(waiting: f64) -> Signal {
     Signal::new(
         culprit_core::signal_id::THREADPOOL_WAITING,
-        culprit_core::message!("provider.mssql.signal.threadpool_waiting"),
+        culprit_model::message!("provider.mssql.signal.threadpool_waiting"),
         waiting,
         SignalUnit::Count,
         SignalScope::Now,
@@ -302,10 +305,10 @@ pub(crate) fn threadpool_now_signal(waiting: f64) -> Signal {
 
 pub(crate) fn compilation_waiting_signal(waiting: f64, minimum_wait_ms: u32) -> Signal {
     Signal {
-        measurement_scope: Some(culprit_core::MeasurementScope::Database),
+        measurement_scope: Some(culprit_model::MeasurementScope::Database),
         ..Signal::new(
             culprit_core::signal_id::COMPILATION_WAITING,
-            culprit_core::message!(
+            culprit_model::message!(
                 "provider.mssql.signal.compilation_waiting",
                 minimum = format::duration(f64::from(minimum_wait_ms))
             ),
@@ -329,7 +332,7 @@ pub(crate) fn compilation_waiting_signal(waiting: f64, minimum_wait_ms: u32) -> 
 pub(crate) fn version_store_signal(bytes: f64) -> Signal {
     Signal::new(
         culprit_core::signal_id::VERSION_STORE,
-        culprit_core::message!("provider.mssql.version_store"),
+        culprit_model::message!("provider.mssql.version_store"),
         bytes,
         SignalUnit::Bytes,
         SignalScope::Now,
@@ -346,7 +349,7 @@ pub(crate) fn version_store_signal(bytes: f64) -> Signal {
 pub(crate) fn oldest_transaction_signal(seconds: f64) -> Signal {
     Signal::new(
         culprit_core::signal_id::OLDEST_TRANSACTION,
-        culprit_core::message!("provider.mssql.signal.oldest_transaction"),
+        culprit_model::message!("provider.mssql.signal.oldest_transaction"),
         seconds,
         SignalUnit::Seconds,
         SignalScope::Now,
@@ -359,7 +362,7 @@ pub(crate) async fn sample<R: NativeRead>(
     reader: &mut R,
     azure: bool,
     seconds: u32,
-) -> culprit_core::Result<WaitSample> {
+) -> culprit_model::Result<WaitSample> {
     let scope = if azure { waits::Scope::Database } else { waits::Scope::Server };
     let started = Instant::now();
     let taken_at = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
@@ -414,7 +417,7 @@ pub(crate) fn sampled_signals(
     if let Some(batches) = rate("Batch Requests/sec") {
         signals.push(Signal::new(
             "batch-requests",
-            culprit_core::message!("provider.mssql.signal.batch_requests", whole = "other"),
+            culprit_model::message!("provider.mssql.signal.batch_requests", whole = "other"),
             batches,
             SignalUnit::PerSecond,
             SignalScope::Sampled,
@@ -427,7 +430,7 @@ pub(crate) fn sampled_signals(
         {
             signals.push(Signal::new(
                 "compiles-per-batch",
-                culprit_core::message!("provider.mssql.signal.plans_compiled", whole = "instance"),
+                culprit_model::message!("provider.mssql.signal.plans_compiled", whole = "instance"),
                 compiles / batches * 100.0,
                 SignalUnit::Percent,
                 SignalScope::Sampled,
@@ -437,7 +440,7 @@ pub(crate) fn sampled_signals(
     if let Some(recompiles) = rate("SQL Re-Compilations/sec") {
         signals.push(Signal::new(
             "recompiles",
-            culprit_core::message!("provider.mssql.signal.recompiles"),
+            culprit_model::message!("provider.mssql.signal.recompiles"),
             recompiles,
             SignalUnit::PerSecond,
             SignalScope::Sampled,
@@ -458,7 +461,7 @@ fn scheduling_share(signal: f64, wait: f64, scope: SignalScope) -> Signal {
         healthy: Some(t!("provider.mssql.signal.scheduling_share.healthy")),
         ..Signal::new(
             culprit_core::signal_id::SIGNAL_WAIT,
-            culprit_core::message!("provider.mssql.signal.scheduling_share"),
+            culprit_model::message!("provider.mssql.signal.scheduling_share"),
             signal / wait * 100.0,
             SignalUnit::Percent,
             scope,
@@ -568,7 +571,7 @@ mod tests {
     #[tokio::test]
     async fn a_failed_counter_read_stops_sampling_without_waiting_or_sending_more_queries() {
         use crate::{read::ReadError, resources::test_support::FakeRead};
-        use culprit_core::telemetry::CollectionStop;
+        use culprit_protocol::CollectionStop;
         for reason in [CollectionStop::TimedOut, CollectionStop::Cancelled, CollectionStop::CancellationUnconfirmed] {
             let mut reader = FakeRead::new(vec![
                 Ok(vec![crate::waits::tests::row("WRITELOG", 10)]),
@@ -582,7 +585,7 @@ mod tests {
     #[tokio::test]
     async fn a_failed_second_counter_read_cannot_publish_a_complete_wait_sample() {
         use crate::{read::ReadError, resources::test_support::FakeRead};
-        use culprit_core::telemetry::CollectionStop;
+        use culprit_protocol::CollectionStop;
         let mut reader = FakeRead::new(vec![
             Ok(vec![crate::waits::tests::row("WRITELOG", 10)]),
             Ok(vec![crate::performance::tests::row()]),

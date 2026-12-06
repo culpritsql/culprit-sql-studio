@@ -147,7 +147,7 @@ async fn collect_with<R: NativeRead>(
         result
     };
     let result = result.map_err(|error| {
-        if error.code == culprit_core::ErrorCode::PermissionDenied { error.with_hint(grant_hint) } else { error }
+        if error.code == culprit_model::ErrorCode::PermissionDenied { error.with_hint(grant_hint) } else { error }
     });
     let oldest = record_application_result(coverage, result.as_ref().map_err(Clone::clone), version_store_bytes);
     let cleanup = result.ok().map(|horizon| CleanupSnapshot {
@@ -169,13 +169,13 @@ fn record_application_result(
     if horizon.oldest_unattributed_versioning.is_some() {
         coverage.partial(
             &crate::sources::OPEN_TRANSACTIONS,
-            culprit_core::message!("provider.mssql.transaction.versioning_scope_unknown"),
+            culprit_model::message!("provider.mssql.transaction.versioning_scope_unknown"),
         );
     }
     if horizon.oldest_confirmed.is_some() && value.is_none() {
         coverage.partial(
             &crate::sources::OPEN_TRANSACTIONS,
-            culprit_core::message!("provider.mssql.transaction.age_unavailable"),
+            culprit_model::message!("provider.mssql.transaction.age_unavailable"),
         );
     }
     value

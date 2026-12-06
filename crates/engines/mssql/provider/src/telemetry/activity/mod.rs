@@ -43,7 +43,7 @@ pub(super) fn for_profile(
 ) -> Result<ActivitySource> {
     let scope = crate::activity::census_scope::CensusScope::from_request(request)?;
     if bounded_budget(&request.budget) != request.budget {
-        return Err(culprit_core::Error::new(ErrorCode::Unsupported, culprit_core::t!("collection.unsupported")));
+        return Err(culprit_model::Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.unsupported")));
     }
     let profile = culprit_core::read_adapter::SourceProfileGuard::new(request, admission)?;
     let options = ReadOptions { budget: request.budget.clone(), identity: IdentityDetail::Endpoint };

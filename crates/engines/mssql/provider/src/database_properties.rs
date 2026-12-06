@@ -161,7 +161,7 @@ fn byte(row: &Rec, name: &str) -> Result<Option<u8>> {
     optional_integer(row, name)?.map(|value| u8::try_from(value).map_err(|_| invalid_data())).transpose()
 }
 fn unavailable(code: ErrorCode) -> Error {
-    Error::new(code, culprit_core::t!("view.database_properties.unavailable"))
+    Error::new(code, culprit_model::t!("view.database_properties.unavailable"))
 }
 
 pub(crate) fn observation(point: DatabasePropertiesObservation) -> Result<culprit_core::Observation> {

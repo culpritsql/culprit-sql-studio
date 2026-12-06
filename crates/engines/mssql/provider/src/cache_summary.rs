@@ -113,7 +113,7 @@ pub(crate) async fn collect(
         result
     };
     let result = result.map_err(|error| {
-        if error.code == culprit_core::ErrorCode::PermissionDenied {
+        if error.code == culprit_model::ErrorCode::PermissionDenied {
             error.with_hint(probe.grant_hint())
         } else {
             error

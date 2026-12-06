@@ -23,7 +23,7 @@ impl Collected {
                 result
             };
             let result = result.map_err(|error| {
-                if error.code == culprit_core::ErrorCode::PermissionDenied && error.hint.is_none() {
+                if error.code == culprit_model::ErrorCode::PermissionDenied && error.hint.is_none() {
                     error.with_hint(grant_hint)
                 } else {
                     error
@@ -31,7 +31,7 @@ impl Collected {
             });
             match result {
                 Ok(None) => coverage
-                    .not_applicable(kind.source(), culprit_core::message!("provider.mssql.tuning.not_applicable")),
+                    .not_applicable(kind.source(), culprit_model::message!("provider.mssql.tuning.not_applicable")),
                 Ok(Some(facts)) => {
                     successful += 1;
                     let facts = coverage.read_rows(kind.source(), Ok(facts)).unwrap_or_default();
@@ -45,7 +45,7 @@ impl Collected {
                             )
                         })
                     {
-                        coverage.partial(kind.source(), culprit_core::message!("provider.mssql.tuning.partial"));
+                        coverage.partial(kind.source(), culprit_model::message!("provider.mssql.tuning.partial"));
                         partial = true;
                     }
                     for fact in facts {
@@ -71,7 +71,7 @@ impl Collected {
             }
         }
         if failed > 0 || partial {
-            coverage.partial(&crate::sources::TUNING, culprit_core::message!("provider.mssql.tuning.partial"));
+            coverage.partial(&crate::sources::TUNING, culprit_model::message!("provider.mssql.tuning.partial"));
         } else {
             coverage.read(&crate::sources::TUNING, Ok(()));
         }

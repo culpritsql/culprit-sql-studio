@@ -27,23 +27,23 @@ use culprit_mssql_knowledge::catalog::{
 use culprit_mssql_knowledge::scan_workload::Workload;
 use evidence::ScanEvidence;
 
-/// What a part of the scan's sources could read: the shared account every provider keeps (`culprit_core::Coverage`).
+/// What a part of the scan's sources could read: the shared account every provider keeps (`culprit_model::Coverage`).
 type Outcome = Coverage;
 
 #[derive(Clone, Default)]
 struct WorkloadPart {
     database: Option<culprit_mssql_knowledge::database_identity::DatabaseAuthority>,
     workload: Option<Workload>,
-    query_identities: std::collections::HashMap<String, culprit_core::telemetry::NativeQueryIdentity>,
+    query_identities: std::collections::HashMap<String, culprit_model::NativeQueryIdentity>,
     compilation_statements: std::collections::HashMap<String, crate::query_store::costs::CompilationStatement>,
     waits: Vec<culprit_model::waits::WaitStat>,
     outcome: Outcome,
-    catalog: Option<culprit_core::RuntimePopulationCatalog>,
+    catalog: Option<culprit_model::workload::RuntimePopulationCatalog>,
     configured_log_rates: Option<Result<Box<culprit_mssql_knowledge::resources::log_rates::ConfiguredLogRateRead>>>,
 }
 
 impl WorkloadPart {
-    fn accept(&mut self, source: &culprit_core::Source, capability: Capability, result: workload::WorkloadResult) {
+    fn accept(&mut self, source: &culprit_model::Source, capability: Capability, result: workload::WorkloadResult) {
         self.outcome.merge(result.coverage);
         self.outcome.completed(source, result.workload.queries.len());
         self.outcome.delivered(capability);
@@ -94,7 +94,7 @@ struct ResourcePart {
 fn resource_part(result: Result<Vec<resources::Sample>>, include_pressure: bool, grant: &str) -> ResourcePart {
     let mut part = ResourcePart::default();
     let result = result.map_err(|error| {
-        if error.code == culprit_core::ErrorCode::PermissionDenied { error.with_hint(grant.to_owned()) } else { error }
+        if error.code == culprit_model::ErrorCode::PermissionDenied { error.with_hint(grant.to_owned()) } else { error }
     });
     if include_pressure {
         part.outcome.read(&sources::RESOURCE_USE, result.as_ref().map(|_| ()).map_err(Clone::clone));
@@ -122,16 +122,16 @@ pub(crate) fn query_store_account(outcome: &mut Outcome, probe: &Probe) {
         QueryStoreProbe::UnsupportedVersion => {
             outcome.not_applicable(
                 &sources::QUERY_STORE,
-                culprit_core::message!("provider.mssql.capability.query_store_requires"),
+                culprit_model::message!("provider.mssql.capability.query_store_requires"),
             );
             outcome.lacking(
                 Capability::QueryStore,
-                culprit_core::message!("provider.mssql.capability.query_store_missing"),
+                culprit_model::message!("provider.mssql.capability.query_store_missing"),
                 None,
             );
         }
         QueryStoreProbe::Failed(error) => {
-            if error.code == culprit_core::ErrorCode::PermissionDenied {
+            if error.code == culprit_model::ErrorCode::PermissionDenied {
                 outcome.source_failed(&sources::QUERY_STORE, &error.clone().with_hint(probe.grant_hint()));
             } else {
                 outcome.source_failed(&sources::QUERY_STORE, error);
@@ -140,7 +140,7 @@ pub(crate) fn query_store_account(outcome: &mut Outcome, probe: &Probe) {
         QueryStoreProbe::Present(qs) if !qs.readable() => {
             outcome.recorded_message(
                 &sources::QUERY_STORE,
-                culprit_core::SourceState::Unavailable,
+                culprit_model::SourceState::Unavailable,
                 qs.unavailable_message(),
             );
             outcome.missing_capability(MissingCapability::sql(
@@ -154,11 +154,11 @@ pub(crate) fn query_store_account(outcome: &mut Outcome, probe: &Probe) {
 }
 
 /// Query Store plans whose XML couldn't be read.
-pub(crate) fn unparsed_plans(count: usize) -> culprit_core::i18n::Message {
-    culprit_core::message!(
+pub(crate) fn unparsed_plans(count: usize) -> culprit_model::i18n::Message {
+    culprit_model::message!(
         "provider.mssql.note.unparsed_plans",
         n = count,
-        count = culprit_core::i18n::MessageValue::Digits(count.to_string())
+        count = culprit_model::i18n::MessageValue::Digits(count.to_string())
     )
 }
 
@@ -166,11 +166,11 @@ pub(crate) fn unparsed_plans(count: usize) -> culprit_core::i18n::Message {
 pub(crate) fn plan_cache_unreadable(outcome: &mut Outcome, probe: &Probe) {
     let missing = probe.missing_dmv_capability(
         Capability::PlanCache,
-        culprit_core::message!("provider.mssql.capability.plan_cache_unreadable"),
+        culprit_model::message!("provider.mssql.capability.plan_cache_unreadable"),
     );
     outcome.recorded_message(
         &sources::PLAN_CACHE,
-        culprit_core::SourceState::Unavailable,
+        culprit_model::SourceState::Unavailable,
         missing.reason.clone().into(),
     );
     outcome.missing_capability(missing);
@@ -180,7 +180,7 @@ pub(crate) fn plan_cache_unreadable(outcome: &mut Outcome, probe: &Probe) {
 pub(crate) fn index_usage_unreadable(outcome: &mut Outcome, probe: &Probe) {
     outcome.missing_capability(probe.missing_dmv_capability(
         Capability::IndexUsage,
-        culprit_core::message!("provider.mssql.capability.index_usage_unreadable"),
+        culprit_model::message!("provider.mssql.capability.index_usage_unreadable"),
     ));
 }
 
@@ -190,7 +190,7 @@ pub(crate) fn server_state_unreadable(outcome: &mut Outcome, probe: &Probe) {
         outcome.missing_capability(
             probe.missing_dmv_capability(
                 capability,
-                culprit_core::message!("provider.mssql.capability.no_server_state"),
+                culprit_model::message!("provider.mssql.capability.no_server_state"),
             ),
         );
     }
@@ -219,7 +219,7 @@ async fn collect_workload<R: NativeRead>(
         if let Some(result) = part.outcome.read(
             &sources::QUERY_STORE,
             result.map_err(|error| {
-                if error.code == culprit_core::ErrorCode::PermissionDenied { error.with_hint(grant()) } else { error }
+                if error.code == culprit_model::ErrorCode::PermissionDenied { error.with_hint(grant()) } else { error }
             }),
         ) {
             part.accept(&sources::QUERY_STORE, Capability::QueryStore, result);
@@ -243,8 +243,8 @@ async fn collect_workload<R: NativeRead>(
             }
         }
         let shutdown = reader.close().await;
-        if shutdown == culprit_core::telemetry::SourceShutdown::Unconfirmed {
-            return Err(culprit_core::telemetry::CollectionStop::CancellationUnconfirmed.error());
+        if shutdown == culprit_protocol::SourceShutdown::Unconfirmed {
+            return Err(culprit_protocol::CollectionStop::CancellationUnconfirmed.error());
         }
         part.configured_log_rates = reader
             .configured_log_rates(shutdown, &provider.endpoint_host, provider.endpoint_port)
@@ -254,7 +254,7 @@ async fn collect_workload<R: NativeRead>(
             let compilation = pending.finish(
                 options.window_in_minutes(),
                 &mut part.participants(),
-                culprit_core::telemetry::SourceShutdown::Quiescent,
+                culprit_protocol::SourceShutdown::Quiescent,
                 reader.compilation_context(&provider.endpoint_host, provider.endpoint_port),
             );
             return Ok((part, compilation));
@@ -284,15 +284,14 @@ async fn collect_plan_cache(
     let plan_cache = workload::from_plan_cache(&mut client, options, probe.supports_current_type_schema()).await;
     let plan_cache = client.finish(plan_cache).await;
     if plan_cache.as_ref().err().is_some_and(|error| {
-        culprit_core::telemetry::CollectionStop::from_error(error)
-            == culprit_core::telemetry::CollectionStop::CancellationUnconfirmed
+        culprit_protocol::CollectionStop::from_error(error) == culprit_protocol::CollectionStop::CancellationUnconfirmed
     }) {
-        return Err(culprit_core::telemetry::CollectionStop::CancellationUnconfirmed.error());
+        return Err(culprit_protocol::CollectionStop::CancellationUnconfirmed.error());
     }
     if let Some(result) = part.outcome.read(
         &sources::PLAN_CACHE,
         plan_cache.map_err(|error| {
-            if error.code == culprit_core::ErrorCode::PermissionDenied {
+            if error.code == culprit_model::ErrorCode::PermissionDenied {
                 error.with_hint(probe.grant_hint())
             } else {
                 error
@@ -341,7 +340,7 @@ async fn collect_index_usage_lifetime(
     let since = match usage_counted_since(client, probe).await {
         Ok(since) => since,
         Err(_) => {
-            outcome.note(sources::INDEXES.name, culprit_core::message!("provider.mssql.index_usage.lifetime_unknown"));
+            outcome.note(sources::INDEXES.name, culprit_model::message!("provider.mssql.index_usage.lifetime_unknown"));
             None
         }
     };
@@ -366,7 +365,7 @@ async fn collect_schema(client: &mut impl NativeRead, probe: &Probe) -> SchemaPa
     if let Some(read) = sources::read(out, &sources::INDEXES, crate::indexes::application(client, dmv).await, grant) {
         out.completed(&sources::INDEXES, read.retained_index_rows);
         if !read.parent_prefix_complete {
-            out.partial(&sources::INDEXES, culprit_core::message!("provider.mssql.indexed_views.parent_prefix"));
+            out.partial(&sources::INDEXES, culprit_model::message!("provider.mssql.indexed_views.parent_prefix"));
         }
         retained_index_rows = Some(read.retained_index_rows as u32);
         parent_prefix_complete = read.parent_prefix_complete;
@@ -390,7 +389,7 @@ async fn collect_schema(client: &mut impl NativeRead, probe: &Probe) -> SchemaPa
     if let Some(read) = sources::read(out, &sources::STATISTICS, crate::statistics::application(client).await, grant) {
         out.completed(&sources::STATISTICS, read.statistics.len());
         if !read.properties_complete {
-            out.partial(&sources::STATISTICS, culprit_core::message!("provider.mssql.statistics.partial_properties"));
+            out.partial(&sources::STATISTICS, culprit_model::message!("provider.mssql.statistics.partial_properties"));
         }
         part.rows.statistics = read.statistics;
         out.delivered(Capability::Statistics);
@@ -414,7 +413,7 @@ async fn collect_schema(client: &mut impl NativeRead, probe: &Probe) -> SchemaPa
         let reason = if probe.can_view_definition.is_none() {
             probe::permission_unknown("VIEW DEFINITION")
         } else {
-            culprit_core::message!("provider.mssql.catalog.partial_metadata")
+            culprit_model::message!("provider.mssql.catalog.partial_metadata")
         };
         restrict_catalog_scope(out, reason);
     }
@@ -423,7 +422,10 @@ async fn collect_schema(client: &mut impl NativeRead, probe: &Probe) -> SchemaPa
             Box::new(MssqlIndexedViewCatalog {
                 parent_prefix_complete: parent_prefix_complete
                     && catalog_complete
-                    && matches!(source.state, culprit_core::SourceState::Collected | culprit_core::SourceState::Empty),
+                    && matches!(
+                        source.state,
+                        culprit_model::SourceState::Collected | culprit_model::SourceState::Empty
+                    ),
                 source,
                 retained_index_rows,
                 indexes: indexed_views,
@@ -432,15 +434,15 @@ async fn collect_schema(client: &mut impl NativeRead, probe: &Probe) -> SchemaPa
     part
 }
 
-fn restrict_catalog_scope(outcome: &mut Outcome, reason: culprit_core::i18n::Message) {
+fn restrict_catalog_scope(outcome: &mut Outcome, reason: culprit_model::i18n::Message) {
     let collected = outcome.outcomes();
     let mut restricted = false;
     for source in sources::SCHEMA {
         if collected.iter().any(|result| {
             result.source == source.name
-                && matches!(result.state, culprit_core::SourceState::Collected | culprit_core::SourceState::Empty)
+                && matches!(result.state, culprit_model::SourceState::Collected | culprit_model::SourceState::Empty)
         }) {
-            outcome.recorded_message(source, culprit_core::SourceState::Partial, reason.clone());
+            outcome.recorded_message(source, culprit_model::SourceState::Partial, reason.clone());
             restricted = true;
         }
     }
@@ -514,7 +516,7 @@ async fn collect_misc(
     }
     let settings = crate::settings::collect(
         provider.pool.clone(),
-        culprit_core::DatabaseIdentity::server(
+        culprit_model::DatabaseIdentity::server(
             engine_ids::MSSQL,
             &probe.database,
             &provider.endpoint_host,
@@ -620,8 +622,8 @@ async fn acquire(
             Some(Err(error)) => outcome.source_failed(&sources::CONFIGURED_LOG_RATES, &error),
             None => outcome.recorded_message(
                 &sources::CONFIGURED_LOG_RATES,
-                culprit_core::SourceState::Unavailable,
-                culprit_core::message!("view.configured_log_rates.unavailable"),
+                culprit_model::SourceState::Unavailable,
+                culprit_model::message!("view.configured_log_rates.unavailable"),
             ),
         }
     }
@@ -677,8 +679,8 @@ async fn acquire(
     .await;
     drop(participants);
     let posture = collect_posture(&mut client, &probe, misc_part.database_properties.as_deref()).await;
-    if client.close().await == culprit_core::telemetry::SourceShutdown::Unconfirmed {
-        return Err(culprit_core::telemetry::CollectionStop::CancellationUnconfirmed.error());
+    if client.close().await == culprit_protocol::SourceShutdown::Unconfirmed {
+        return Err(culprit_protocol::CollectionStop::CancellationUnconfirmed.error());
     }
     if let Some(read) = misc_part.database_properties {
         scan.record(DATABASE_PROPERTIES_SOURCE, MeasurementScope::Database, MssqlFact::DatabasePropertiesRead(read));
@@ -712,7 +714,7 @@ async fn acquire(
     let operations = operations::collect(
         provider.pool.clone(),
         &probe,
-        culprit_core::DatabaseIdentity::server(
+        culprit_model::DatabaseIdentity::server(
             engine_ids::MSSQL,
             &probe.database,
             &provider.endpoint_host,
@@ -857,7 +859,7 @@ mod tests {
         let provider = crate::MssqlProvider {
             endpoint_host: "fixture.invalid".into(),
             endpoint_port: 1,
-            environment: culprit_core::Environment::Development,
+            environment: culprit_model::Environment::Development,
             pool: std::sync::Arc::new(crate::conn::Pool::new(
                 crate::test_support::config(1, &probe.database, "unused", "culprit"),
                 None,
@@ -872,9 +874,9 @@ mod tests {
         assert_outcome(&coverage, &sources::QUERY_STORE_SETTINGS, SourceState::Collected, None);
     }
 
-    fn cache_result(coverage: culprit_core::Coverage, plan_errors: usize) -> crate::workload::WorkloadResult {
+    fn cache_result(coverage: culprit_model::Coverage, plan_errors: usize) -> crate::workload::WorkloadResult {
         let mut workload = crate::workload::demo_workload();
-        workload.kind = Some(culprit_core::WorkloadKind::PlanCache);
+        workload.kind = Some(culprit_model::WorkloadKind::PlanCache);
         assert!(!workload.queries.is_empty(), "the regression must preserve a real populated workload");
         crate::workload::WorkloadResult {
             database: None,
@@ -893,10 +895,10 @@ mod tests {
         // A missing/changed binding and the bounded proof ceiling use the same native payload-coverage outcome.
         // Admission must preserve that state regardless of how many valid runtime rows were decoded.
         for reason in [
-            culprit_core::message!("provider.mssql.plan_cache.partial_payloads"),
-            culprit_core::message!("provider.mssql.plan_cache.partial_statistics"),
+            culprit_model::message!("provider.mssql.plan_cache.partial_payloads"),
+            culprit_model::message!("provider.mssql.plan_cache.partial_statistics"),
         ] {
-            let mut source = culprit_core::Coverage::default();
+            let mut source = culprit_model::Coverage::default();
             source.partial(&crate::sources::PLAN_CACHE, reason.clone());
             let result = cache_result(source, 2);
             let expected_time = result.workload.total_time_ms;
@@ -904,18 +906,18 @@ mod tests {
             let expected_queries = result.workload.queries.len();
             let mut part = super::WorkloadPart::default();
             let result = part.outcome.read(&crate::sources::PLAN_CACHE, Ok(result)).unwrap();
-            part.accept(&crate::sources::PLAN_CACHE, culprit_core::Capability::PlanCache, result);
+            part.accept(&crate::sources::PLAN_CACHE, culprit_model::Capability::PlanCache, result);
             let workload = part.workload.as_ref().unwrap();
             assert_eq!(workload.total_time_ms, expected_time);
             assert_eq!(workload.total_executions, expected_executions);
             assert_eq!(workload.queries.len(), expected_queries);
             let outcomes = part.outcome.outcomes();
             let source = outcomes.iter().find(|source| source.source == crate::sources::PLAN_CACHE.name).unwrap();
-            assert_eq!(source.state, culprit_core::SourceState::Partial);
-            assert_eq!(source.reason.as_ref().and_then(culprit_core::LocalizedText::source), Some(&reason));
-            assert!(part.outcome.has(culprit_core::Capability::PlanCache));
+            assert_eq!(source.state, culprit_model::SourceState::Partial);
+            assert_eq!(source.reason.as_ref().and_then(culprit_model::LocalizedText::source), Some(&reason));
+            assert!(part.outcome.has(culprit_model::Capability::PlanCache));
             assert!(
-                part.outcome.has(culprit_core::Capability::QueryPlans),
+                part.outcome.has(culprit_model::Capability::QueryPlans),
                 "available plans remain useful without claiming complete coverage"
             );
             let (_, _, notes) = part.outcome.finish();
@@ -933,13 +935,13 @@ mod tests {
     #[test]
     fn fully_collected_workload_results_keep_success_and_do_not_invent_missing_plan_notes() {
         for (source, capability) in [
-            (&crate::sources::PLAN_CACHE, culprit_core::Capability::PlanCache),
-            (&crate::sources::QUERY_STORE, culprit_core::Capability::QueryStore),
+            (&crate::sources::PLAN_CACHE, culprit_model::Capability::PlanCache),
+            (&crate::sources::QUERY_STORE, culprit_model::Capability::QueryStore),
         ] {
             let mut part = super::WorkloadPart::default();
             let result = part.outcome.read(source, Ok(cache_result(Default::default(), 0))).unwrap();
             part.accept(source, capability, result);
-            assert_eq!(part.outcome.outcomes()[0].state, culprit_core::SourceState::Collected);
+            assert_eq!(part.outcome.outcomes()[0].state, culprit_model::SourceState::Collected);
             assert!(part.outcome.has(capability));
             assert!(part.outcome.finish().2.is_empty());
         }
@@ -947,7 +949,7 @@ mod tests {
 
     #[test]
     fn limited_catalog_visibility_cannot_turn_empty_sources_into_proven_absence_or_hide_a_failure() {
-        let mut coverage = culprit_core::Coverage::default();
+        let mut coverage = culprit_model::Coverage::default();
         for source in crate::sources::SCHEMA {
             coverage.read(source, Ok(()));
             coverage.completed(source, 0);
@@ -961,12 +963,12 @@ mod tests {
             .reason;
         super::restrict_catalog_scope(&mut coverage, super::probe::permission_unknown("VIEW DEFINITION"));
         for outcome in coverage.outcomes() {
-            assert_eq!(outcome.state, culprit_core::SourceState::Partial, "{}", outcome.source);
+            assert_eq!(outcome.state, culprit_model::SourceState::Partial, "{}", outcome.source);
             if outcome.source == crate::sources::INDEXES.name {
                 assert_eq!(outcome.reason, failed_reason, "limited visibility cannot replace a recorded failure");
             } else {
                 assert_eq!(
-                    outcome.reason.as_ref().and_then(culprit_core::LocalizedText::source),
+                    outcome.reason.as_ref().and_then(culprit_model::LocalizedText::source),
                     Some(&super::probe::permission_unknown("VIEW DEFINITION"))
                 );
             }
@@ -993,7 +995,7 @@ mod tests {
         assert!(!native.calls[0].sql.contains("database_id = DB_ID()"));
         use crate::resources::test_support::replace;
         let server_start = Some("2021-01-01T00:00:00Z");
-        let denied = culprit_core::Error::new(culprit_core::ErrorCode::PermissionDenied, "fixture denied");
+        let denied = culprit_model::Error::new(culprit_model::ErrorCode::PermissionDenied, "fixture denied");
         for (started_at, reply, unknown) in [
             (server_start, Ok(vec![original.clone()]), false),
             (None, Ok(vec![original.clone()]), true),
@@ -1004,7 +1006,7 @@ mod tests {
         ] {
             probe.started_at = started_at.map(str::to_owned);
             let mut native = FakeRead::new(vec![reply]);
-            let mut coverage = culprit_core::Coverage::default();
+            let mut coverage = culprit_model::Coverage::default();
             coverage.completed(&crate::sources::INDEXES, 1);
             let mut catalog = FakeRead::new(vec![Ok(vec![crate::indexes::tests::row()])]);
             let mut indexes = crate::indexes::application(&mut catalog, true).await.unwrap().table_indexes;
@@ -1013,13 +1015,13 @@ mod tests {
             let writes = index.row.writes;
             super::collect_index_usage_lifetime(&mut native, &probe, std::slice::from_mut(index), &mut coverage).await;
             assert_eq!((index.row.reads, index.row.writes, index.row.counters_since.as_ref()), (reads, writes, None));
-            assert_eq!(coverage.outcomes()[0].state, culprit_core::SourceState::Collected);
+            assert_eq!(coverage.outcomes()[0].state, culprit_model::SourceState::Collected);
             let notes = coverage.finish().2;
             assert_eq!(notes.len(), usize::from(unknown));
             if unknown {
                 assert_eq!(
                     notes[0].message.source(),
-                    Some(&culprit_core::message!("provider.mssql.index_usage.lifetime_unknown"))
+                    Some(&culprit_model::message!("provider.mssql.index_usage.lifetime_unknown"))
                 );
             }
             assert_eq!(native.calls.len(), 1);
@@ -1053,28 +1055,28 @@ mod tests {
         assert_eq!(part.samples[0].memory_pct, None);
         assert_eq!(part.signals.len(), 1);
         assert_eq!(part.signals[0].key, culprit_core::signal_id::DATA_IO);
-        assert!(part.outcome.has(culprit_core::Capability::ResourceUsage));
+        assert!(part.outcome.has(culprit_model::Capability::ResourceUsage));
         let outcomes = part.outcome.outcomes();
         assert_eq!(outcomes.len(), 2);
-        assert!(outcomes.iter().all(|outcome| outcome.state == culprit_core::SourceState::Collected));
+        assert!(outcomes.iter().all(|outcome| outcome.state == culprit_model::SourceState::Collected));
         assert_eq!(io.calls.len(), 1);
     }
     #[test]
     fn failed_resource_reads_lock_only_resource_capabilities_and_retain_the_exact_grant() {
         let grant = "GRANT VIEW DATABASE STATE TO [monitor];";
         let part = super::resource_part(
-            Err(culprit_core::Error::new(culprit_core::ErrorCode::PermissionDenied, "fixture denied")),
+            Err(culprit_model::Error::new(culprit_model::ErrorCode::PermissionDenied, "fixture denied")),
             true,
             grant,
         );
         assert!(part.samples.is_empty());
         assert!(part.signals.is_empty());
-        assert!(part.outcome.outcomes().iter().all(|outcome| outcome.state == culprit_core::SourceState::Unavailable));
+        assert!(part.outcome.outcomes().iter().all(|outcome| outcome.state == culprit_model::SourceState::Unavailable));
         let (have, missing, notes) = part.outcome.finish();
         assert!(have.is_empty());
         assert_eq!(missing.len(), 1);
-        assert_eq!(missing[0].capability, culprit_core::Capability::ResourceUsage);
-        assert_eq!(missing[0].fix.as_ref().map(culprit_core::LocalizedText::text), Some(grant));
+        assert_eq!(missing[0].capability, culprit_model::Capability::ResourceUsage);
+        assert_eq!(missing[0].fix.as_ref().map(culprit_model::LocalizedText::text), Some(grant));
         assert_eq!(notes.len(), 2);
     }
 }

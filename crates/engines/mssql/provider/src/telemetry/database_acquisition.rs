@@ -57,7 +57,7 @@ impl DatabaseAcquisition {
             // fields remain source-observed; this profile establishes acquisition authority, not native/cost approval.
             (8, _) => Profile::ManagedInstance,
             // Other boxed native versions retain their separate compatibility boundary.
-            _ => return Err(Error::new(ErrorCode::Unsupported, culprit_core::t!("collection.unsupported"))),
+            _ => return Err(Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.unsupported"))),
         };
         if !context.is_qualified() {
             return Err(CollectionStop::SourceUnavailable.error());

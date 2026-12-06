@@ -87,7 +87,7 @@ pub(crate) async fn read<R: NativeRead>(
                 || query.query_id != query_id.to_string()
                 || plan_id.is_some_and(|selected| native_plan.plan_id != selected.to_string())
             {
-                return Err(culprit_core::telemetry::CollectionStop::SourceChanged.error());
+                return Err(culprit_protocol::CollectionStop::SourceChanged.error());
             }
             plan.query = Some(query);
             plan.native_plan = Some(native_plan);
@@ -113,13 +113,13 @@ pub(crate) async fn read<R: NativeRead>(
     }
     Ok(Read { setting_on, plan })
 }
-fn cache_error(error: culprit_core::Error) -> culprit_core::Error {
-    if error.code == culprit_core::ErrorCode::PermissionDenied { super::cache_unreadable() } else { error }
+fn cache_error(error: culprit_model::Error) -> culprit_model::Error {
+    if error.code == culprit_model::ErrorCode::PermissionDenied { super::cache_unreadable() } else { error }
 }
 pub(crate) async fn setting<R: NativeRead>(reader: &mut R) -> Result<Option<bool>> {
     let rows = match reader.query(super::SETTING_SQL, vec![], 2).await {
         Ok(rows) => rows,
-        Err(ReadError::Source(error)) if error.code == culprit_core::ErrorCode::PermissionDenied => vec![],
+        Err(ReadError::Source(error)) if error.code == culprit_model::ErrorCode::PermissionDenied => vec![],
         Err(error) => return Err(error.into_error()),
     };
     match rows.as_slice() {

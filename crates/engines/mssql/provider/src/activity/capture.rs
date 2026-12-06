@@ -209,7 +209,7 @@ impl PendingActivityFrame {
         let database_wide =
             [&before.context, &after.context].into_iter().flatten().all(|context| context.database_wide);
         if !database_wide || !qualified {
-            baseline.coverage.state = culprit_core::SourceState::Partial;
+            baseline.coverage.state = culprit_model::SourceState::Partial;
             baseline.coverage.complete_scope = false;
             baseline.coverage.error_code = before.error_code.or(after.error_code).or(baseline.coverage.error_code);
             if !database_wide {
@@ -300,7 +300,7 @@ impl AuthorityRead {
                     && !matches!(error.code, ErrorCode::PermissionDenied | ErrorCode::Unsupported)
                     && !matches!(
                         error.detail,
-                        Some(culprit_core::ErrorDetail::CollectionStopped(CollectionStop::SourceUnavailable))
+                        Some(culprit_model::ErrorDetail::CollectionStopped(CollectionStop::SourceUnavailable))
                     ) =>
             {
                 Err(error)
@@ -316,7 +316,7 @@ mod tests {
 
     #[test]
     fn completed_optional_authority_failure_retains_a_partial_baseline_but_not_an_administrative_identity() {
-        let denied = culprit_core::Error::new(ErrorCode::PermissionDenied, "fixture denied");
+        let denied = culprit_model::Error::new(ErrorCode::PermissionDenied, "fixture denied");
         for policy in
             [ActivityAuthorityPolicy::RetainPartialBaseline, ActivityAuthorityPolicy::AdministrativeCandidates]
         {
@@ -345,7 +345,7 @@ mod tests {
                 [ActivityAuthorityPolicy::RetainPartialBaseline, ActivityAuthorityPolicy::AdministrativeCandidates]
             {
                 let refused = AuthorityRead::admit(Err(stop.error()), policy).err().unwrap();
-                assert_eq!(refused.detail, Some(culprit_core::ErrorDetail::CollectionStopped(stop)));
+                assert_eq!(refused.detail, Some(culprit_model::ErrorDetail::CollectionStopped(stop)));
             }
         }
     }

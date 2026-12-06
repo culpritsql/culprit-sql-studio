@@ -311,7 +311,7 @@ pub(super) fn qualify_cache(
     right: CacheReading,
     request_plan: Option<&NativeIdentity>,
     statement: &mut DefinitionPayload,
-    engine: culprit_core::ResolvedEngine,
+    engine: culprit_model::ResolvedEngine,
 ) -> Result<MssqlCurrentRequestPlan> {
     qualify_cache_inputs(left, right, request_plan, statement, engine).map(|(plan, _)| plan)
 }
@@ -320,7 +320,7 @@ pub(super) fn qualify_cache_inputs(
     right: CacheReading,
     request_plan: Option<&NativeIdentity>,
     statement: &mut DefinitionPayload,
-    engine: culprit_core::ResolvedEngine,
+    engine: culprit_model::ResolvedEngine,
 ) -> Result<(MssqlCurrentRequestPlan, Option<Box<OriginalCacheInputs>>)> {
     let (left, right) = match (left, right) {
         (CacheReading::Observed(left), CacheReading::Observed(right)) => (left, right),
@@ -413,7 +413,7 @@ pub(super) fn admit(context: &Context, focus: &ActivityRequestFocus) -> Result<(
     let supported = matches!(context.activity.edition, 2 | 3 | 4 | 8) && context.activity.major >= 16
         || context.activity.edition == 5 && context.activity.major >= 12;
     if !supported {
-        return Err(Error::new(ErrorCode::Unsupported, culprit_core::t!("collection.unsupported")));
+        return Err(Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.unsupported")));
     }
     if !context.is_qualified() || context.connection_generation().is_none_or(|n| n == 0) {
         return Err(CollectionStop::SourceUnavailable.error());

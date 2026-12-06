@@ -177,9 +177,9 @@ pub(super) fn validate_native_profile(authority: &crate::local_source::Context) 
         || authority.activity.writable != Some(true)
         || authority.activity.replica_id.is_some()
     {
-        return Err(culprit_core::Error::new(
-            culprit_core::ErrorCode::Unsupported,
-            culprit_core::t!("collection.unsupported"),
+        return Err(culprit_model::Error::new(
+            culprit_model::ErrorCode::Unsupported,
+            culprit_model::t!("collection.unsupported"),
         ));
     }
     if !authority.is_qualified() || !authority.database_wide {
@@ -223,7 +223,7 @@ fn not_read(keys: BTreeSet<ActivityKey>, max_participants: u32) -> BlockingConte
         },
     }
 }
-fn invalid() -> culprit_core::Error {
+fn invalid() -> culprit_model::Error {
     CollectionStop::InvalidPage.error()
 }
 

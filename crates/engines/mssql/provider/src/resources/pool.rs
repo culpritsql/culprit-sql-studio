@@ -60,7 +60,7 @@ fn decode_known_membership(row: &Rec) -> Result<(Membership, String)> {
     };
     let context = Context {
         identity: SharedResourceIdentity {
-            engine: culprit_core::engine_ids::MSSQL,
+            engine: culprit_mssql_knowledge::ID,
             kind: SharedResourceKind::Pool,
             namespace: NativeIdentity::new(text(row, "server_name")?).qualified("kind", "azure-sql-logical-server"),
             native: NativeIdentity::new(pool_name),
