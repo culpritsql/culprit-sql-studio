@@ -5,32 +5,14 @@ use crate::{
     read::{OwnedRead, ReadSession, confirmed_result},
     sources,
 };
-use culprit_core::read_adapter::{FrozenObservation, FrozenSource, ObservationReader};
-use culprit_core::telemetry::*;
+use culprit_core::telemetry::check_mysql_event_wire_size;
 use culprit_model::{Coverage, Result, SourceState};
-use culprit_mysql_knowledge::jobs::EventAcquisition;
+use culprit_mysql_knowledge::{frozen_capture::FrozenCapture, jobs::EventAcquisition};
+use culprit_protocol::{CollectionBudget, SourceShutdown};
+use culprit_read::{ClientReadMetrics, NativeFrozenCapture};
 use std::sync::Arc;
 
 pub(crate) use culprit_mysql_knowledge::jobs::event_budget as bounded_budget;
-fn description(snapshot: &EventAcquisition) -> CollectionDescription {
-    CollectionDescription {
-        target: snapshot.context.target.clone(),
-        partition: snapshot.context.partition.clone(),
-        source: MYSQL_SCHEDULED_EVENTS_SOURCE.into(),
-        continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::engine_snapshot(
-            StateSnapshotDescription {
-                dataset: SnapshotDataset::Jobs,
-                observed_from: snapshot.context.observed_from.clone(),
-                observed_until: snapshot.context.observed_until.clone(),
-                records: snapshot.observations.len() as u32,
-                sources: snapshot.sources.clone(),
-            },
-            culprit_core::facts::MysqlFact::MysqlEventsScope { metadata: Box::new(snapshot.metadata.clone()) },
-        ),
-    }
-}
-
 pub(crate) async fn collect(connector: Arc<Connector>) -> (Option<EventAcquisition>, Coverage) {
     let budget = bounded_budget(&CollectionBudget::default());
     let mut reader = ReadSession::new(connector.clone(), budget.clone(), Scope::Server);
@@ -42,7 +24,10 @@ pub(crate) async fn collect_from<R: OwnedRead>(
     connector: &Connector,
     budget: &CollectionBudget,
 ) -> (Option<EventAcquisition>, Coverage) {
-    let result = events::capture(reader, connector, budget).await;
+    let result = events::capture(reader, connector, budget).await.and_then(|captured| {
+        check_mysql_event_wire_size(&captured.snapshot, budget)?;
+        Ok(captured)
+    });
     let result = confirmed_result(reader, result).await;
     let mut coverage = Coverage::default();
     let captured = match result {
@@ -54,7 +39,7 @@ pub(crate) async fn collect_from<R: OwnedRead>(
                 coverage.recorded_message(
                     &sources::SCHEDULED_EVENTS,
                     state.state,
-                    culprit_core::message!("provider.mysql.scheduled_events.coverage"),
+                    culprit_model::message!("provider.mysql.scheduled_events.coverage"),
                 );
             }
             Some(captured.snapshot)
@@ -69,47 +54,34 @@ pub(crate) async fn collect_from<R: OwnedRead>(
 struct Reader<R = ReadSession> {
     io: R,
     connector: Arc<Connector>,
-    context: Option<events::Context>,
+    context: Option<(events::Context, String)>,
+    budget: CollectionBudget,
 }
-pub(crate) fn source(connector: Arc<Connector>, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
-    request.validate()?;
-    request.subject.require_database()?;
-    if request.selection != CollectionSelection::plain_snapshot(SnapshotDataset::Jobs) {
-        return Err(native::invalid());
-    }
-    let mut request = request.clone();
-    request.budget = bounded_budget(&request.budget);
-    request.budget.validate()?;
-    let io = ReadSession::new(connector.clone(), request.budget.clone(), Scope::Server);
-    Ok(Box::new(FrozenSource::new(Reader { io, connector, context: None }, &request)?))
+
+pub(crate) fn source(connector: Arc<Connector>, budget: &CollectionBudget) -> crate::telemetry::FrozenReader {
+    let io = ReadSession::new(connector.clone(), budget.clone(), Scope::Server);
+    Box::new(Reader { io, connector, context: None, budget: budget.clone() })
 }
+
 #[async_trait::async_trait]
-impl<R: OwnedRead> ObservationReader for Reader<R> {
-    async fn observe(&mut self, request: &CollectionRequest) -> Result<FrozenObservation> {
-        let captured = events::capture(&mut self.io, &self.connector, &request.budget).await?;
-        let description = description(&captured.snapshot);
-        if let Err(mismatch) = description.matches_request(request) {
-            return Err(native::invalid().with_diagnostic_from(&mismatch));
-        }
-        self.context = Some(captured.context);
-        Ok(FrozenObservation {
-            description,
-            records: bind_event_acquisition(captured.snapshot)
-                .observations
-                .into_iter()
-                .map(TelemetryRecord::Operational)
-                .collect(),
-        })
+impl<R: OwnedRead> NativeFrozenCapture for Reader<R> {
+    type Frame = FrozenCapture;
+
+    async fn observe(&mut self) -> Result<FrozenCapture> {
+        let captured = events::capture(&mut self.io, &self.connector, &self.budget).await?;
+        self.context = Some((captured.context, captured.snapshot.context.observed_until.clone()));
+        Ok(FrozenCapture::ScheduledEvents(Box::new(captured.snapshot)))
     }
-    async fn verify(&mut self, source: &CollectionDescription) -> Result<bool> {
-        let before = self.context.as_ref().ok_or_else(native::invalid)?;
+
+    async fn verify(&mut self) -> Result<bool> {
+        let (before, until) = self.context.as_ref().ok_or_else(native::invalid)?;
         let after = events::Context::read(&mut self.io, &self.connector).await?;
-        Ok(before.verifies(&after, source))
+        Ok(before.verifies(&after, until))
     }
     fn query_count(&self) -> u32 {
         self.io.query_count()
     }
-    fn read_metrics(&self) -> Option<ReadWorkMetrics> {
+    fn read_metrics(&self) -> Option<ClientReadMetrics> {
         self.io.read_metrics()
     }
     async fn close(&mut self) -> SourceShutdown {

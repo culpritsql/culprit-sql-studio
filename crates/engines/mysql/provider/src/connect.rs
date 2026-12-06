@@ -19,6 +19,8 @@ use mysql_async::prelude::Queryable;
 use mysql_async::{Conn, DriverError, IoError, OptsBuilder, SslOpts};
 
 /// Marks Culprit's own statements so workload collection leaves them out of the application's history.
+use crate::native_profile::NativeProfile;
+
 pub const TAG: &str = "/* culprit */";
 const DEFAULT_STATEMENT_TIMEOUT: Duration = Duration::from_secs(10);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
@@ -132,8 +134,8 @@ pub struct Connector {
     pub port: u16,
     pub database: Option<String>,
     pub(crate) fence: culprit_read::ReadFence,
-    pub(crate) observation: Option<Arc<dyn culprit_read::ReaderObserver<culprit_core::telemetry::ReadWorkMetrics>>>,
-    profile: Option<culprit_core::read_adapter::SourceProfileGuard>,
+    pub(crate) observation: Option<Arc<dyn culprit_read::ReaderObserver>>,
+    profile: Option<NativeProfile>,
 }
 
 impl Connector {
@@ -225,7 +227,7 @@ impl Connector {
         })
     }
 
-    pub(crate) fn with_profile(&self, profile: culprit_core::read_adapter::SourceProfileGuard) -> Self {
+    pub(crate) fn with_profile(&self, profile: NativeProfile) -> Self {
         Self {
             owner: self.owner,
             base: self.base.clone(),
@@ -243,7 +245,7 @@ impl Connector {
             profile: Some(profile),
         }
     }
-    pub(crate) fn profile(&self) -> Option<&culprit_core::read_adapter::SourceProfileGuard> {
+    pub(crate) fn profile(&self) -> Option<&NativeProfile> {
         self.profile.as_ref()
     }
     pub(crate) fn check_profile(&self) -> Result<()> {
@@ -309,11 +311,7 @@ impl Connector {
         flavor
     }
 
-    async fn open_connection(
-        &self,
-        bootstrap: Bootstrap,
-        profile: Option<&culprit_core::read_adapter::SourceProfileGuard>,
-    ) -> Result<Conn> {
+    async fn open_connection(&self, bootstrap: Bootstrap, profile: Option<&NativeProfile>) -> Result<Conn> {
         let (base, endpoint) = self.dial_options(profile).await?;
         let base = bootstrap.options(base);
         check_admission(profile)?;
@@ -363,10 +361,7 @@ impl Connector {
             || self.version().is_none_or(|v| culprit_model::version_at_least(v, [8, 0, 18]))
     }
 
-    async fn dial_options(
-        &self,
-        profile: Option<&culprit_core::read_adapter::SourceProfileGuard>,
-    ) -> Result<(OptsBuilder, Option<ConnectionEndpoint>)> {
+    async fn dial_options(&self, profile: Option<&NativeProfile>) -> Result<(OptsBuilder, Option<ConnectionEndpoint>)> {
         check_admission(profile)?;
         let mut base = self.base.clone();
         let endpoint = if let Some(transport) = &self.transport {
@@ -438,8 +433,8 @@ impl Connector {
     }
 }
 
-fn check_admission(profile: Option<&culprit_core::read_adapter::SourceProfileGuard>) -> Result<()> {
-    profile.map_or(Ok(()), culprit_core::read_adapter::SourceProfileGuard::ensure_active)
+fn check_admission(profile: Option<&NativeProfile>) -> Result<()> {
+    profile.map_or(Ok(()), |profile| profile.guard.ensure_active())
 }
 
 fn no_server_tls(error: &mysql_async::Error) -> bool {
@@ -733,8 +728,9 @@ mod tests {
                 move || observed.load(Ordering::SeqCst),
             )
             .unwrap();
-            let connector = connector
-                .with_profile(culprit_core::read_adapter::SourceProfileGuard::new(&request, &admission).unwrap());
+            let connector = connector.with_profile(crate::builtin_safety::native_profile(
+                culprit_core::read_adapter::SourceProfileGuard::new(&request, &admission).unwrap(),
+            ));
             if retired_before_route {
                 active.store(false, Ordering::SeqCst);
             }

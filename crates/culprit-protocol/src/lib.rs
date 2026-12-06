@@ -11,6 +11,8 @@ mod budget;
 mod capture;
 mod capture_files;
 pub mod connection;
+mod event_history;
+pub use event_history::{DeadlockEvent, EventHistoryDescription};
 mod failure_capture;
 pub use failure_capture::NativeFailureWindow;
 pub mod collector_diagnostics;

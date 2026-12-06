@@ -2,6 +2,8 @@
 
 use std::sync::Arc;
 
+use crate::ClientReadMetrics;
+
 use culprit_model::ResolvedEngine;
 use culprit_protocol::SourceShutdown;
 
@@ -17,17 +19,17 @@ pub trait StatementObserver: Send + Sync {
 pub type ReadApproval = Arc<dyn Fn() -> bool + Send + Sync>;
 
 /// Absolute work recorded by one owned native reader. Clones report on the same acquisition.
-pub type ReaderCheckpoint<M> = Arc<dyn Fn(u32, Option<M>) + Send + Sync>;
+pub type ReaderCheckpoint = Arc<dyn Fn(u32, Option<ClientReadMetrics>) + Send + Sync>;
 
-pub struct ReaderObservation<M> {
-    pub checkpoint: ReaderCheckpoint<M>,
+pub struct ReaderObservation {
+    pub checkpoint: ReaderCheckpoint,
     /// A dropped callback leaves the host observation unsettled.
     pub settle: StatementSettlement,
 }
 
-pub trait ReaderObserver<M>: Send + Sync {
+pub trait ReaderObserver: Send + Sync {
     /// The work includes establishing and configuring this reader's own session.
-    fn reader_started(&self, owner: ResolvedEngine) -> ReaderObservation<M>;
+    fn reader_started(&self, owner: ResolvedEngine) -> ReaderObservation;
 
     /// Some interactive enrichment still runs outside an observed reader.
     fn untracked_enrichment(&self);

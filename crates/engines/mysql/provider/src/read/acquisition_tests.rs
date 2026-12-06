@@ -6,14 +6,14 @@ use std::sync::Mutex;
 #[derive(Default)]
 struct CapturedReader {
     started: u32,
-    checkpoints: Vec<(u32, Option<ReadWorkMetrics>)>,
+    checkpoints: Vec<(u32, Option<ClientReadMetrics>)>,
     settlement: Option<SourceShutdown>,
 }
 
 struct Observer(Arc<Mutex<CapturedReader>>);
 
-impl ReaderObserver<ReadWorkMetrics> for Observer {
-    fn reader_started(&self, owner: culprit_model::ResolvedEngine) -> ReaderObservation<ReadWorkMetrics> {
+impl ReaderObserver for Observer {
+    fn reader_started(&self, owner: culprit_model::ResolvedEngine) -> ReaderObservation {
         assert_eq!(owner.id(), culprit_mysql_portable::ID);
         self.0.lock().unwrap().started += 1;
         let checkpoint = self.0.clone();

@@ -185,20 +185,6 @@ async fn mariadb_uses_its_native_uid_and_status_clock_without_requiring_statemen
     let _ = io.close().await;
 }
 #[tokio::test]
-async fn retained_encoded_body_obeys_the_callers_byte_cap_without_publishing_a_prefix() {
-    let mut limit = budget();
-    limit.total_bytes = 1024;
-    limit.page_bytes = 1024;
-    limit.validate().unwrap();
-    let mut io = reader(vec![event("one")]);
-    assert_eq!(
-        CollectionStop::from_error(&capture(&mut io, &connector(), &limit).await.err().unwrap()),
-        CollectionStop::ByteLimit
-    );
-    let _ = io.close().await;
-}
-
-#[tokio::test]
 async fn actual_data_frame_member_socket_role_or_configuration_change_cannot_borrow_matching_endpoints() {
     for (field, value) in [
         ("source_member", Value::from("bbbbbbbb-bbbb-cccc-dddd-eeeeeeeeeeee")),

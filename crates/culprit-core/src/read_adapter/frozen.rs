@@ -16,26 +16,24 @@ pub trait ObservationReader: Send {
     async fn close(&mut self) -> SourceShutdown;
 }
 /// Attach the installed host's wire representation at the boundary of a native capture.
-pub struct BoundFrozenReader<F, W> {
-    native: Box<dyn NativeFrozenCapture<Frame = F, Work = W>>,
-    frame: fn(F) -> Result<FrozenObservation>,
-    work: fn(W) -> ReadWorkMetrics,
+pub struct BoundFrozenReader<F> {
+    native: Box<dyn NativeFrozenCapture<Frame = F>>,
+    frame: fn(F, &CollectionBudget) -> Result<FrozenObservation>,
 }
 
-impl<F: Send, W: Send> BoundFrozenReader<F, W> {
+impl<F: Send> BoundFrozenReader<F> {
     pub fn new(
-        native: Box<dyn NativeFrozenCapture<Frame = F, Work = W>>,
-        frame: fn(F) -> Result<FrozenObservation>,
-        work: fn(W) -> ReadWorkMetrics,
+        native: Box<dyn NativeFrozenCapture<Frame = F>>,
+        frame: fn(F, &CollectionBudget) -> Result<FrozenObservation>,
     ) -> Self {
-        Self { native, frame, work }
+        Self { native, frame }
     }
 }
 
 #[async_trait::async_trait]
-impl<F: Send, W: Send> ObservationReader for BoundFrozenReader<F, W> {
-    async fn observe(&mut self, _: &CollectionRequest) -> Result<FrozenObservation> {
-        (self.frame)(self.native.observe().await?)
+impl<F: Send> ObservationReader for BoundFrozenReader<F> {
+    async fn observe(&mut self, request: &CollectionRequest) -> Result<FrozenObservation> {
+        (self.frame)(self.native.observe().await?, &request.budget)
     }
 
     async fn verify(&mut self, _: &CollectionDescription) -> Result<bool> {
@@ -47,7 +45,7 @@ impl<F: Send, W: Send> ObservationReader for BoundFrozenReader<F, W> {
     }
 
     fn read_metrics(&self) -> Option<ReadWorkMetrics> {
-        self.native.read_metrics().map(self.work)
+        self.native.read_metrics().map(Into::into)
     }
 
     async fn close(&mut self) -> SourceShutdown {

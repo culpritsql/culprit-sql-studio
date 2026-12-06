@@ -5,7 +5,6 @@ use crate::{
     native::{instance, local_context},
     read::{OwnedRead, QueryRead, ReadSession},
 };
-use culprit_core::telemetry::ReadWorkMetrics;
 use culprit_model::{
     Error, ErrorCode, NativeIdentity, ObservationBounds, Result, SharedResourceIdentity, StateSourceCoverage,
 };
@@ -14,7 +13,7 @@ use culprit_mysql_knowledge::{
     galera::MARIADB_SERVER_UID_NAMESPACE,
 };
 use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown};
-use culprit_read::NativeFrozenCapture;
+use culprit_read::{ClientReadMetrics, NativeFrozenCapture};
 use std::{collections::BTreeMap, sync::Arc};
 
 use culprit_mysql_knowledge::thread_pool::{
@@ -126,7 +125,6 @@ struct Reader<R> {
 #[async_trait::async_trait]
 impl<R: OwnedRead> NativeFrozenCapture for Reader<R> {
     type Frame = FrozenCapture;
-    type Work = ReadWorkMetrics;
 
     async fn observe(&mut self) -> Result<FrozenCapture> {
         let (before, from) = Pool::identify(&mut self.io).await?;
@@ -158,7 +156,7 @@ impl<R: OwnedRead> NativeFrozenCapture for Reader<R> {
     fn query_count(&self) -> u32 {
         self.io.query_count()
     }
-    fn read_metrics(&self) -> Option<ReadWorkMetrics> {
+    fn read_metrics(&self) -> Option<ClientReadMetrics> {
         self.io.read_metrics()
     }
     async fn close(&mut self) -> SourceShutdown {

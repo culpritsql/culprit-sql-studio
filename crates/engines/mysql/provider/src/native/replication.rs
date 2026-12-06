@@ -3,7 +3,6 @@
 mod tests;
 use super::*;
 use crate::connect::Flavor;
-use culprit_core::telemetry::{TelemetryRecord, mysql_channel_observation};
 use culprit_model::native_counters::NativeCounterSet;
 use culprit_mysql_knowledge::replication::{ReplicationRow, StatusColumns};
 pub(crate) use culprit_mysql_knowledge::replication_trends::CHANNEL_SOURCE as SOURCE;
@@ -24,11 +23,7 @@ pub(crate) async fn read(reader: &mut impl QueryRead, flavor: Flavor, version: &
         .collect()
 }
 
-pub(crate) fn decode(row: &Rec, flavor: Flavor) -> Result<TelemetryRecord> {
-    mysql_channel_observation(channel(row, flavor)?).map(TelemetryRecord::Replication)
-}
-
-fn channel(row: &Rec, flavor: Flavor) -> Result<NativeCounterSet> {
+pub(crate) fn channel(row: &Rec, flavor: Flavor) -> Result<NativeCounterSet> {
     ReplicationRow::decode(row, flavor)?.into_counter_set()
 }
 
