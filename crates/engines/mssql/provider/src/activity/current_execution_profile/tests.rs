@@ -6,7 +6,6 @@ use crate::{
     resources::test_support::replace,
     value::{Rec, Val},
 };
-use culprit_core::telemetry::MssqlDataset;
 use std::sync::atomic::Ordering;
 
 pub(crate) const SELECTED_SQL: &str = "SELECT id FROM dbo.items WHERE secret='private-profile-literal'";
