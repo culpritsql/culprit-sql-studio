@@ -31,6 +31,7 @@ pub use crate::relational_inputs::native_tests::scalar::grant_archive::{
     ScalarGrantArchive, ScalarGrantComparison, ScalarGrantPoint, ScalarGrantWait, scalar_grant_future_sizes,
 };
 
+pub use crate::test_support::OwnedSourceFixture;
 pub use crate::test_support::owned_case::{finish_case, require_active};
 pub use crate::test_support::{receipt_directory, save_cost_receipt};
 

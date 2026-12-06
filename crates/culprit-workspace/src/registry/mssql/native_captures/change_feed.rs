@@ -1,9 +1,10 @@
-//! Read-only native capability/retained-history acceptance through the existing real factory and sealed Outbox.
-use super::*;
-use crate::test_support::{
-    OwnedSourceFixture, owned_captures::OwnedCaptures, owned_case::finish_case, receipt_directory, save_cost_receipt,
+//! Check the sealed native change-feed snapshots and the distinct coverage of each population.
+use super::{OwnedCaptures, shutdown_state};
+use culprit_core::{Result, telemetry::*};
+use culprit_mssql::row::invalid_data;
+use culprit_mssql_provider::native_test_support::{
+    OwnedSourceFixture, finish_case, receipt_directory, save_cost_receipt,
 };
-use culprit_core::telemetry::MssqlDataset;
 use culprit_read::cancellation::CollectionCancellation;
 use futures_util::FutureExt;
 use serde_json::json;
@@ -30,7 +31,7 @@ async fn owned_change_feed_native_source_keeps_available_populations_independent
     )
     .await;
     save_cost_receipt(&directory,"change-feed-source-outcome",&json!({"completed":!expired&&matches!(&outcome,Ok(Ok(()))),"deadline_exceeded":expired,"cancelled":cancellation.is_cancelled(),
-        "source_shutdown":crate::read::measurement::shutdown_state(fixture.pool.source_shutdown()),"elapsed_ms":started.elapsed().as_secs_f64()*1000.0,
+        "source_shutdown":shutdown_state(fixture.source_shutdown()),"elapsed_ms":started.elapsed().as_secs_f64()*1000.0,
         "fixture_preparation":"existing positively nonce-owned admission; no workload/feature configuration or background actors", "source_total_dispatch_cap":13,
         "native_runtime_progress_proven":false,"native_cpu_io_cost_qualified":false,"production_admission":"unqualified"})).expect("private owned outcome");
     match outcome {
@@ -40,12 +41,9 @@ async fn owned_change_feed_native_source_keeps_available_populations_independent
     assert!(!expired);
 }
 async fn run(fixture: &OwnedSourceFixture, directory: &Path, cancellation: &CollectionCancellation) -> Result<()> {
-    let mut captures = OwnedCaptures::from_pool(fixture.pool.clone(), fixture.port)?;
+    let mut captures = OwnedCaptures::new(fixture.provider())?;
     let capture = captures
-        .capture_with_cancellation(
-            CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::ChangeFeed)),
-            cancellation,
-        )
+        .capture(CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::ChangeFeed)), cancellation)
         .await?;
     let source = capture.source()?;
     let header = source.observation.snapshot().ok_or_else(invalid_data)?;
@@ -98,10 +96,10 @@ async fn run(fixture: &OwnedSourceFixture, directory: &Path, cancellation: &Coll
         )
         || report.entries.len() + 1 != capture.records.len()
         || !rows.iter().all(|row| matches!(&row.body,culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::MssqlChangeFeed(p))) if culprit_core::telemetry::change_feed_point_fits_source(p, source)))
-        || source.target.database().is_none_or(|db| db.database != fixture.database || db.incarnation.is_some())
+        || source.target.database().is_none_or(|db| db.database != fixture.database() || db.incarnation.is_some())
         || !source.is_partition_qualified()
         || source.continuity != SourceContinuity::Unverified
-        || fixture.pool.source_shutdown() != SourceShutdown::Quiescent
+        || fixture.source_shutdown() != SourceShutdown::Quiescent
     {
         return Err(invalid_data());
     }
