@@ -3,8 +3,6 @@ use crate::conn::MsClient;
 use std::time::Duration;
 use tiberius::{AuthMethod, Config, EncryptionLevel};
 #[cfg(any(test, feature = "native-test-support"))]
-pub mod activity_inspection;
-#[cfg(any(test, feature = "native-test-support"))]
 mod actual_plans;
 #[cfg(any(test, feature = "native-test-support"))]
 pub(crate) mod archive_rows;
@@ -33,14 +31,10 @@ pub use owned_source::suspect_pages::{
 pub use owned_source::table_memory::TableMemoryControl;
 #[cfg(any(test, feature = "native-test-support"))]
 pub(crate) mod parameter_variants;
-#[cfg(any(test, all(feature = "native-test-support", debug_assertions)))]
-pub mod plan_inspection;
 #[cfg(any(test, feature = "native-test-support"))]
 pub(crate) mod query_store_probes;
 #[cfg(any(test, feature = "native-test-support"))]
 pub(crate) mod recorded_runtime;
-#[cfg(any(test, feature = "native-test-support"))]
-pub mod scan_inspection;
 #[cfg(any(test, feature = "native-test-support"))]
 pub(crate) use actual_plans::actual_plan_capture;
 #[cfg(any(test, feature = "native-test-support"))]

@@ -1,15 +1,15 @@
-use super::{insights_for, mssql_owner, roster, test_source};
+use super::{bind_retained_row, insights_for, mssql_owner, retained_base_row, roster};
 use culprit_core::{
     ErrorDetail,
     analysis::mssql_plan_capture::{
         CachedInputContext, PlanInputOrigin, original_statement_evidence, parse_cached_statement,
         parse_retained_definition,
     },
-    facts::mssql::{bind_retained_definition, cache_input_origin},
     plan_facts::{PlanParameterComparison as Comparison, PlanParameterIssue as Issue},
     telemetry::*,
 };
-use culprit_mssql_provider::native_test_support::plan_inspection;
+use culprit_mssql::row::{NativeRow, Val};
+use culprit_mssql_provider::native_test_support::scripted::replace;
 
 const SQL: &str = "SELECT customer FROM dbo.orders WHERE customer=@customer";
 const XML: &str = r#"<ShowPlanXML><BatchSequence><Batch><Statements><StmtSimple StatementText="SELECT customer FROM dbo.orders WHERE customer=@customer" QueryHash="0x0123456789ABCDEF" StatementSubTreeCost="1"><QueryPlan>
@@ -21,15 +21,31 @@ const XML: &str = r#"<ShowPlanXML><BatchSequence><Batch><Statements><StmtSimple 
 <RangeExpressions><ScalarOperator ScalarString="[@customer]"><Identifier><ColumnReference Column="@customer"/></Identifier></ScalarOperator></RangeExpressions>
 </Prefix></SeekKeys></SeekPredicateNew></SeekPredicates></IndexScan></RelOp></QueryPlan></StmtSimple></Statements></Batch></BatchSequence></ShowPlanXML>"#;
 
-fn decode(sql: Option<&str>, xml: &str, source: &CollectionDescription) -> MssqlRetainedPlanDefinition {
-    let read = plan_inspection::retained_original_parameter_row(sql, xml, 0, -1, cache_input_origin(source)).unwrap();
-    bind_retained_definition(read, Some(source)).unwrap()
+fn parameter_row(sql: Option<&str>, xml: &str, start_offset: i64, end_offset: i64) -> NativeRow {
+    replace(
+        &retained_base_row(),
+        &[
+            ("query_hash", Val::Text("0x0123456789ABCDEF".into())),
+            ("statement_start_offset", Val::Int(start_offset)),
+            ("statement_end_offset", Val::Int(end_offset)),
+            ("source_text_bytes", sql.map_or(Val::Null, |sql| Val::Int((sql.encode_utf16().count() * 2) as i64))),
+            ("text_prefix", sql.map_or(Val::Null, |sql| Val::Text(sql.into()))),
+            ("text_complete", Val::Int(i64::from(sql.is_some()))),
+            ("plan_bytes", Val::Int((xml.encode_utf16().count() * 2) as i64)),
+            ("query_plan", Val::Text(xml.into())),
+            ("execution_count", Val::Int(9_007_199_254_740_993)),
+        ],
+    )
 }
 
-#[test]
-fn original_scalar_facts_and_node_access_are_identical_interactive_and_offline_without_literal_or_counter_borrowing() {
-    let source = test_source(SnapshotDataset::RetainedPlans);
-    let definition = decode(Some(SQL), XML, &source);
+async fn decode(sql: Option<&str>, xml: &str) -> (CollectionDescription, MssqlRetainedPlanDefinition) {
+    bind_retained_row(parameter_row(sql, xml, 0, -1), CollectionBudget::default()).await.unwrap()
+}
+
+#[tokio::test]
+async fn original_scalar_facts_and_node_access_are_identical_interactive_and_offline_without_literal_or_counter_borrowing()
+ {
+    let (source, definition) = decode(Some(SQL), XML).await;
     let proof = definition.parameter_context_proof.as_ref().unwrap();
     assert!(culprit_core::telemetry::parameter_context_matches_source(proof, &source, &definition));
     assert_eq!(proof.context.parameters[0].comparison, Comparison::DifferentRepresentation);
@@ -60,11 +76,10 @@ fn original_scalar_facts_and_node_access_are_identical_interactive_and_offline_w
     assert!(!encoded.contains("private-compiled-canary") && !encoded.contains("private-runtime-canary"));
 }
 
-#[test]
-fn missing_or_different_original_statement_never_gets_scalar_proof_from_a_matching_query_hash() {
-    let source = test_source(SnapshotDataset::RetainedPlans);
+#[tokio::test]
+async fn missing_or_different_original_statement_never_gets_scalar_proof_from_a_matching_query_hash() {
     for sql in [None, Some("SELECT customer FROM dbo.other_orders WHERE customer=@customer")] {
-        let definition = decode(sql, XML, &source);
+        let (source, definition) = decode(sql, XML).await;
         assert!(definition.parameter_context_proof.is_none());
         let original = parse_cached_statement(
             XML,
@@ -85,17 +100,16 @@ fn missing_or_different_original_statement_never_gets_scalar_proof_from_a_matchi
     }
 }
 
-#[test]
-fn native_statement_ambiguity_and_changed_source_never_choose_a_representative_parameter_context() {
-    let source = test_source(SnapshotDataset::RetainedPlans);
+#[tokio::test]
+async fn native_statement_ambiguity_and_changed_source_never_choose_a_representative_parameter_context() {
     let statement = XML.split("<Statements>").nth(1).unwrap().split("</Statements>").next().unwrap();
     let duplicate = format!(
         "<ShowPlanXML><BatchSequence><Batch><Statements>{statement}{statement}</Statements></Batch></BatchSequence></ShowPlanXML>"
     );
-    let definition = decode(Some(SQL), &duplicate, &source);
+    let (source, definition) = decode(Some(SQL), &duplicate).await;
     assert!(definition.parameter_context_proof.is_none());
     assert!(parse_retained_definition(&definition, &source).is_err());
-    let definition = decode(Some(SQL), XML, &source);
+    let (source, definition) = decode(Some(SQL), XML).await;
     let mut changed = source;
     let SourcePartition::InstanceLocal { epoch, .. } = &mut changed.partition else { panic!() };
     *epoch = Some("different-native-process".into());
@@ -103,10 +117,9 @@ fn native_statement_ambiguity_and_changed_source_never_choose_a_representative_p
     assert_eq!(error.detail, Some(ErrorDetail::Delivery(DeliveryProblem::Integrity)));
 }
 
-#[test]
-fn content_binding_cannot_replace_the_native_access_relationship_even_with_a_recomputed_digest() {
-    let source = test_source(SnapshotDataset::RetainedPlans);
-    let mut definition = decode(Some(SQL), XML, &source);
+#[tokio::test]
+async fn content_binding_cannot_replace_the_native_access_relationship_even_with_a_recomputed_digest() {
+    let (source, mut definition) = decode(Some(SQL), XML).await;
     let mut facts = definition.parameter_context_proof.take().unwrap().context;
     facts.uses[0].node_id = 8;
     definition.parameter_context_proof =
@@ -116,13 +129,12 @@ fn content_binding_cannot_replace_the_native_access_relationship_even_with_a_rec
     assert_eq!(error.detail, Some(ErrorDetail::Delivery(DeliveryProblem::Integrity)));
 }
 
-#[test]
-fn native_xml_attribute_whitespace_keeps_original_parameter_proof_through_canonical_export_and_restore() {
+#[tokio::test]
+async fn native_xml_attribute_whitespace_keeps_original_parameter_proof_through_canonical_export_and_restore() {
     let roster = roster();
-    let source = test_source(SnapshotDataset::RetainedPlans);
     let sql = SQL.replacen("SELECT ", "SELECT\r\n\t", 1);
     let xml = XML.replacen("StatementText=\"SELECT ", "StatementText=\"SELECT&#xD;&#xA;&#x9;", 1);
-    let definition = decode(Some(&sql), &xml, &source);
+    let (source, definition) = decode(Some(&sql), &xml).await;
     let original_proof =
         definition.parameter_context_proof.clone().expect("original native statement is exactly bound");
     assert!(culprit_core::telemetry::parameter_context_matches_source(&original_proof, &source, &definition));
@@ -172,8 +184,8 @@ fn native_xml_attribute_whitespace_keeps_original_parameter_proof_through_canoni
     assert!(!changed.is_valid(), "a canonical body change must still invalidate the original proof");
 }
 
-#[test]
-fn full_batch_scalar_proof_survives_redaction_and_original_payload_restore_without_inventing_operator_uses() {
+#[tokio::test]
+async fn full_batch_scalar_proof_survives_redaction_and_original_payload_restore_without_inventing_operator_uses() {
     const PREFIX: &str = "CREATE PROCEDURE dbo.scalar_probe @bucket int AS ";
     const FRAGMENT: &str =
         "SELECT SUM(CONVERT(bigint,LEN(r.pad))) AS scalar_original_probe FROM dbo.scalar_rows r WHERE r.bucket=@bucket";
@@ -187,16 +199,13 @@ fn full_batch_scalar_proof_survives_redaction_and_original_payload_restore_witho
 <IndexScan><Object Database="[app]" Schema="[dbo]" Table="[scalar_rows]" Alias="[r]" Index="[ix_bucket]"/><Predicate><ScalarOperator><Identifier><ColumnReference Column="@bucket"/></Identifier></ScalarOperator></Predicate></IndexScan>
 </RelOp></QueryPlan></StmtSimple></Statements></Batch></BatchSequence></ShowPlanXML>"#
     );
-    let source = test_source(SnapshotDataset::RetainedPlans);
-    let read = plan_inspection::retained_original_parameter_row(
+    let row = parameter_row(
         Some(&full),
         &native_xml,
         (PREFIX.encode_utf16().count() * 2) as i64,
         (full.encode_utf16().count() * 2 - 2) as i64,
-        cache_input_origin(&source),
-    )
-    .unwrap();
-    let definition = bind_retained_definition(read, Some(&source)).unwrap();
+    );
+    let (source, definition) = bind_retained_row(row, CollectionBudget::default()).await.unwrap();
     let proof = definition.parameter_context_proof.as_ref().unwrap();
     assert!(culprit_core::telemetry::parameter_context_matches_source(proof, &source, &definition));
     assert_eq!(proof.context.parameters[0].integer_values_equal, Some(false));

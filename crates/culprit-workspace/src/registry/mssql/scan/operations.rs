@@ -1,35 +1,112 @@
+use super::super::MssqlBinding;
+use super::harness::{binding, compose, denied, route_probe, scan_options};
 use culprit_core::{
-    DatabaseIdentity, EngineAccess, SectionStatus, SnapshotDraft as Snapshot, SourceState,
+    EngineAccess, ObservationBody, Provider, SectionStatus, SnapshotDraft as Snapshot, SourceState, TelemetryProvider,
     check::CheckEngines,
-    coverage::CoverageExt as _,
     engine_ids,
-    telemetry::{CollectionStop, SourceContinuity},
+    facts::{EngineFact, MssqlFact},
+    telemetry::{
+        CollectionBudget, CollectionRead, CollectionRequest, CollectionSelection, CollectionStop, CollectionSubject,
+        SnapshotDataset, SourceCompletion, SourceContinuity, SourceShutdown, StorageRead, TelemetryRecord,
+        TelemetryStream,
+    },
 };
-use culprit_mssql_provider::native_test_support::scan_inspection;
+use culprit_mssql::row::{NativeRow, Val};
+use culprit_mssql_provider::native_test_support::{
+    OwnedSourceFixture,
+    scripted::{self, ScriptError, file_row, replace, space_row, temp_space_row},
+};
+use std::sync::{
+    Arc,
+    atomic::{AtomicUsize, Ordering},
+};
 
-fn fresh_snapshot(database: &str) -> Snapshot {
-    let mut snapshot: Snapshot =
-        serde_json::from_str(include_str!("../../../../../../fixtures/mssql-demo.json")).unwrap();
-    snapshot.server.database = database.into();
-    snapshot.identity = Some(DatabaseIdentity::server(engine_ids::MSSQL, database, "fixture.invalid", 1433, None));
-    snapshot.observations.clear();
-    snapshot.sources.clear();
-    snapshot
+#[derive(Clone, Copy)]
+enum Mode {
+    Normal,
+    TimedOut,
+    Unconfirmed,
+    DeniedFiles,
+}
+
+fn suspect_pages_row(database: &str, active: i64, retained: i64) -> NativeRow {
+    NativeRow::of(&[
+        ("native_error", Val::Int(0)),
+        ("observed_at", Val::Text("2020-01-01T06:00:00.5000000Z".into())),
+        ("native_database_id", Val::Int(7)),
+        ("database_name", Val::Text(database.into())),
+        ("updateability", Val::Text("READ_WRITE".into())),
+        ("count", Val::Int(active)),
+        ("retained_rows", Val::Int(retained)),
+        ("last_native_at", if active == 0 { Val::Null } else { Val::Text("2019-12-30T15:00:00.123".into()) }),
+    ])
+}
+
+async fn acquire_operations(
+    database: &str,
+    active: i64,
+    retained: i64,
+    mode: Mode,
+) -> (culprit_core::Result<Snapshot>, SourceShutdown, usize) {
+    let database_name = database.to_owned();
+    let op_queries = Arc::new(AtomicUsize::new(0));
+    let op_counter = op_queries.clone();
+    let handler: scripted::ScanHandler = Arc::new(move |sql, _params, _limit| {
+        if let Some(reply) = route_probe(sql, 3, &database_name) {
+            return reply;
+        }
+        if sql.contains("FROM sys.dm_db_log_space_usage") {
+            op_counter.fetch_add(1, Ordering::SeqCst);
+            if matches!(mode, Mode::TimedOut) {
+                return (Err(ScriptError::Stopped(CollectionStop::TimedOut)), None);
+            }
+            return (Ok(vec![replace(&space_row(), &[("database_name", Val::Text(database_name.clone()))])]), None);
+        }
+        if sql.contains("FROM sys.database_files df LEFT JOIN sys.filegroups") {
+            op_counter.fetch_add(1, Ordering::SeqCst);
+            if matches!(mode, Mode::DeniedFiles) {
+                return (denied(), None);
+            }
+            return (
+                Ok(vec![
+                    replace(&space_row(), &[("database_name", Val::Text(database_name.clone()))]),
+                    replace(&file_row(), &[("database_name", Val::Text(database_name.clone()))]),
+                ]),
+                None,
+            );
+        }
+        if sql.contains("FROM tempdb.sys.dm_db_file_space_usage") {
+            op_counter.fetch_add(1, Ordering::SeqCst);
+            return (Ok(vec![temp_space_row()]), None);
+        }
+        if sql.contains("FROM sys.sequences") {
+            op_counter.fetch_add(1, Ordering::SeqCst);
+            return (Ok(vec![]), None);
+        }
+        if sql.contains("FROM msdb.dbo.suspect_pages") {
+            op_counter.fetch_add(1, Ordering::SeqCst);
+            let shutdown = matches!(mode, Mode::Unconfirmed).then_some(SourceShutdown::Unconfirmed);
+            return (Ok(vec![suspect_pages_row(&database_name, active, retained)]), shutdown);
+        }
+        (denied(), None)
+    });
+    let driver = binding("fixture.invalid", handler);
+    let result = driver.acquire(database, &scan_options()).await.map(compose);
+    let shutdown = driver.source_shutdown();
+    (result, shutdown, op_queries.load(Ordering::SeqCst))
 }
 
 async fn scan_snapshot(database: &str, active: i64, retained: i64, taken_at: &str) -> Snapshot {
-    let mut snapshot = fresh_snapshot(database);
+    let (result, shutdown, queries) = acquire_operations(database, active, retained, Mode::Normal).await;
+    assert_eq!(shutdown, SourceShutdown::Quiescent);
+    assert_eq!(queries, 5);
+    let mut snapshot = result.unwrap();
     snapshot.taken_at = taken_at.into();
-    let read = scan_inspection::operational_scan_fixture(database, active, retained, false, false).await;
-    let bound = culprit_core::facts::mssql::bind_operational_scan(&snapshot.server.database, read);
-    snapshot.observations.extend(bound.observations);
-    snapshot.suspect_pages = bound.suspect_pages;
-    bound.coverage.append_to(&mut snapshot);
     snapshot
 }
 
 #[tokio::test]
-async fn operational_scan_binding_preserves_spaces_files_unconfirmed_shutdown_and_partial_permission_denial() {
+async fn operational_scan_binding_preserves_spaces_files_timeouts_unconfirmed_shutdown_and_partial_permission_denial() {
     let snapshot = scan_snapshot("sample", 0, 0, "2026-11-20T06:00:00Z").await;
     assert_eq!(snapshot.spaces().count(), 3);
     let read = culprit_core::facts::mssql::storage_read(&snapshot).unwrap();
@@ -38,32 +115,43 @@ async fn operational_scan_binding_preserves_spaces_files_unconfirmed_shutdown_an
     assert!(read.context.native().is_none());
     assert!(snapshot.spaces().all(|space| space.origin.as_ref().and_then(|reference| read.space(reference)).is_some()));
 
-    let mut unconfirmed = fresh_snapshot("sample");
-    let raw = scan_inspection::operational_scan_fixture("sample", 0, 0, true, false).await;
-    let bound = culprit_core::facts::mssql::bind_operational_scan(&unconfirmed.server.database, raw);
-    unconfirmed.observations.extend(bound.observations);
-    unconfirmed.suspect_pages = bound.suspect_pages;
-    bound.coverage.append_to(&mut unconfirmed);
-    assert!(unconfirmed.spaces().next().is_none());
-    let history = unconfirmed.mssql_suspect_pages().unwrap();
+    let (timed_out, shutdown, queries) = acquire_operations("sample", 0, 0, Mode::TimedOut).await;
+    assert_eq!(shutdown, SourceShutdown::Quiescent);
+    assert_eq!(queries, 1, "terminal timeout must stop remaining operational queries");
+    let timed_out = timed_out.unwrap();
+    assert!(timed_out.spaces().next().is_none());
+    let history = timed_out.mssql_suspect_pages().unwrap();
     assert!(history.rows.is_empty() && !history.read_complete);
-    let read = culprit_core::facts::mssql::storage_read(&unconfirmed).unwrap();
-    assert!(read.observations.is_empty() && !read.read_complete);
-    assert!(read.sources.iter().all(|source| source.state == SourceState::Unavailable
-        && source.stopped == Some(CollectionStop::CancellationUnconfirmed)));
+    let read = culprit_core::facts::mssql::storage_read(&timed_out).unwrap();
+    assert!(read.observations.is_empty());
+    assert!(read.sources.iter().all(|source| source.stopped == Some(CollectionStop::TimedOut)));
 
-    let mut denied = fresh_snapshot("sample");
-    let raw = scan_inspection::operational_scan_fixture("sample", 0, 0, false, true).await;
-    let bound = culprit_core::facts::mssql::bind_operational_scan(&denied.server.database, raw);
-    denied.observations.extend(bound.observations);
-    denied.suspect_pages = bound.suspect_pages;
-    bound.coverage.append_to(&mut denied);
-    let read = culprit_core::facts::mssql::storage_read(&denied).unwrap();
+    let (unconfirmed, shutdown, queries) = acquire_operations("sample", 0, 0, Mode::Unconfirmed).await;
+    assert_eq!(queries, 5);
+    assert_eq!(shutdown, SourceShutdown::Unconfirmed);
+    assert_eq!(CollectionStop::from_error(&unconfirmed.unwrap_err()), CollectionStop::CancellationUnconfirmed);
+
+    let (denied_files, shutdown, queries) = acquire_operations("sample", 0, 0, Mode::DeniedFiles).await;
+    assert_eq!(shutdown, SourceShutdown::Quiescent);
+    assert_eq!(queries, 5);
+    let denied_files = denied_files.unwrap();
+    let read = culprit_core::facts::mssql::storage_read(&denied_files).unwrap();
     assert_eq!(read.observations.len(), 2);
     assert_eq!(
         read.sources.iter().find(|source| source.source == culprit_core::source_id::FILE_CAPACITY).unwrap().state,
         SourceState::Unavailable
     );
+}
+
+#[tokio::test]
+async fn retained_history_statuses_stay_visible_without_becoming_cumulative_checksum_failures() {
+    for (active, total) in [(0, 3), (2, 4)] {
+        let snapshot = scan_snapshot("sample", active, total, "2026-11-20T06:00:00Z").await;
+        let point = &snapshot.mssql_suspect_pages().unwrap().rows[0].row;
+        assert_eq!(point.retained_rows.get(), total as u64);
+        assert_eq!(point.active_rows.get(), active as u64);
+        assert!(snapshot.counters().next().is_none());
+    }
 }
 
 #[tokio::test]
@@ -167,4 +255,70 @@ async fn retained_history_unknown_identity_never_establishes_an_event_interval()
             .iter()
             .any(|limit| limit.to_string() == culprit_core::t!("view.suspect_pages.limit.zero"))
     );
+}
+
+#[tokio::test]
+#[ignore = "requires disposable loopback SQL Server and CULPRIT_MSSQL_SOURCE_TEST_PORT / CULPRIT_MSSQL_SOURCE_TEST_PASSWORD"]
+async fn owned_storage_acquisition_and_operational_source_compose_valid_storage_read() {
+    let fixture = OwnedSourceFixture::open("culprit-storage-source").await.unwrap();
+    let driver = MssqlBinding(fixture.provider());
+    let snapshot = compose(driver.acquire("fixture", &scan_options()).await.unwrap());
+    let scan_read = culprit_core::facts::mssql::storage_read(&snapshot).unwrap();
+    assert!(scan_read.is_valid(), "composed scan StorageRead must be valid: {scan_read:?}");
+    assert!(scan_read.observations.iter().all(|row| row.is_valid()));
+    assert!(
+        scan_read.observations.iter().any(|row| {
+            row.source == culprit_core::source_id::FILE_CAPACITY
+                && matches!(
+                    &row.body,
+                    ObservationBody::Engine(EngineFact::Mssql(MssqlFact::MssqlDatabaseFile(file)))
+                        if file.database == fixture.database() && file.fits_target(&scan_read.target)
+                )
+        }),
+        "composed scan StorageRead must retain owned database files"
+    );
+    assert!(
+        snapshot.spaces().all(|space| space.origin.as_ref().and_then(|reference| scan_read.space(reference)).is_some())
+    );
+
+    let request = CollectionRequest {
+        subject: CollectionSubject::Database,
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Operational),
+        budget: CollectionBudget::default(),
+    };
+    let mut source = driver.telemetry_source(&request).unwrap();
+    let description = source.describe().await.unwrap();
+    let mut cursor = None;
+    let mut observations = Vec::new();
+    loop {
+        let CollectionRead::Page { records, next_cursor } =
+            source.read_page(TelemetryStream::OperationalSamples, cursor.as_deref()).await.unwrap()
+        else {
+            panic!("expected operational sample page");
+        };
+        for record in records {
+            if let TelemetryRecord::Operational(row) = record {
+                assert!(row.is_valid());
+                observations.push(row);
+            }
+        }
+        cursor = next_cursor;
+        if cursor.is_none() {
+            break;
+        }
+    }
+    assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
+    assert_eq!(source.close().await, SourceShutdown::Quiescent);
+    let stream_read = StorageRead::from_source(&description, observations, true).unwrap();
+    assert!(stream_read.is_valid(), "operational stream StorageRead must be valid: {stream_read:?}");
+    assert!(stream_read.context.native().is_some());
+    assert!(stream_read.observations.iter().any(|row| {
+        row.source == culprit_core::source_id::FILE_CAPACITY
+            && matches!(
+                &row.body,
+                ObservationBody::Engine(EngineFact::Mssql(MssqlFact::MssqlDatabaseFile(file)))
+                    if file.database == fixture.database() && file.fits_target(&stream_read.target)
+            )
+    }));
+    assert_eq!(driver.source_shutdown(), SourceShutdown::Quiescent);
 }

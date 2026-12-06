@@ -1,4 +1,4 @@
-use super::{mssql_owner, test_source};
+use super::{mssql_owner, test_read_context, test_source};
 use culprit_core::{
     analysis::mssql_plan_capture::{
         CachedInputContext, PlanInputOrigin, parse_cached_definition, parse_cached_statement,
@@ -6,7 +6,6 @@ use culprit_core::{
     plan_facts::RelationalInputKind,
     telemetry::*,
 };
-use culprit_mssql_provider::native_test_support::plan_inspection;
 
 const SQL: &str = "SELECT COUNT_BIG(*) AS completed FROM @Rows AS r INNER HASH JOIN dbo.Items AS s WITH(READCOMMITTEDLOCK) ON s.id=r.id OPTION(FORCE ORDER,MAXDOP 1,USE HINT('QUERY_PLAN_PROFILE'))";
 const PREFIX: &str = "CREATE PROC dbo.consume @Rows dbo.RowsType READONLY AS ";
@@ -57,7 +56,7 @@ fn stored_payload(text: &str, redact: fn(&str, culprit_core::PlanPolicy) -> Defi
 fn stored_definition(source: &CollectionDescription) -> MssqlCachedDefinition {
     let context = context(SQL);
     let parameters = parameters(&context, SQL);
-    let read = plan_inspection::test_read_context("app");
+    let read = test_read_context("app");
     let original = parse_cached_statement(
         &xml(SQL, "app", "r"),
         CachedInputContext {

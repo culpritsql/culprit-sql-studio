@@ -379,6 +379,10 @@ impl ReadSession {
         parameters: Vec<Parameter>,
         row_limit: usize,
     ) -> ReadResult<()> {
+        #[cfg(all(feature = "native-test-support", debug_assertions))]
+        if self.script.is_some() {
+            return self.scripted_begin_stream(sql, parameters, row_limit);
+        }
         if self.streaming.is_some() {
             return Err(ReadError::Stopped(CollectionStop::CancellationUnconfirmed));
         }
@@ -390,6 +394,10 @@ impl ReadSession {
         Ok(())
     }
     pub(crate) async fn next_batch(&mut self) -> ReadResult<ReadBatch> {
+        #[cfg(all(feature = "native-test-support", debug_assertions))]
+        if self.script.is_some() {
+            return self.scripted_next_batch();
+        }
         culprit_read::next_stream_batch!(
             self.streaming,
             self.finish_active().await.map(|_| ()),
