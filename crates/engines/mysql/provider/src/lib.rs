@@ -35,21 +35,28 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use async_trait::async_trait;
-use culprit_core::{
-    ConnectionSpec, EngineId, Error, ErrorCode, ExplainMode, LiveState, Plan, PlanKind, Result, ResultSet, ServerInfo,
-    Session, SessionAction, SessionActionOutcome, SessionActionTarget, SnapshotOptions, WaitStat, format, t,
+use culprit_core::{LiveState, Session, SessionActionOutcome, SessionActionTarget, WaitStat};
+use culprit_model::{
+    ComponentVersion, EngineId, Environment, Error, ErrorCode, ResolvedEngine, Result, Roster, ServerInfo,
+    SessionAction, format,
+    interactive::{ExplainMode, ResultSet},
+    plan::PlanKind,
+    snapshot_options::SnapshotOptions,
+    t,
 };
+use culprit_protocol::connection::ConnectionSpec;
 use mysql_async::consts::ColumnType;
 use mysql_async::prelude::Queryable;
 use mysql_async::{Conn, Value};
 use serde_json::Value as Json;
 
 use connect::{Connector, Flavor, Scope, map_error};
+pub use native_plan::MysqlPlan;
 use rows::{explain_one, query_one, tagged, value_text};
 
 /// Identity of this crate's collector and native-plan parser, including a build revision when supplied.
-pub fn component_version() -> culprit_core::ComponentVersion {
-    culprit_core::ComponentVersion::package(
+pub fn component_version() -> ComponentVersion {
+    ComponentVersion::package(
         env!("CARGO_PKG_NAME"),
         env!("CARGO_PKG_VERSION"),
         option_env!("CULPRIT_BUILD_REVISION").or(option_env!("GITHUB_SHA")),
@@ -66,26 +73,26 @@ pub fn telemetry_profile_selectors() -> Vec<culprit_core::telemetry::RecipeSelec
     telemetry::profile_selectors()
 }
 
-fn native_roster() -> culprit_core::Roster {
-    culprit_core::Roster::new([&culprit_mysql_portable::PROFILE], &[&culprit_mysql_portable::ID])
+fn native_roster() -> Roster {
+    Roster::new([&culprit_mysql_portable::PROFILE], &[&culprit_mysql_portable::ID])
         .expect("one native profile has one engine id")
 }
 
-fn native_owner() -> culprit_core::ResolvedEngine {
-    static OWNER: std::sync::OnceLock<culprit_core::ResolvedEngine> = std::sync::OnceLock::new();
+fn native_owner() -> ResolvedEngine {
+    static OWNER: std::sync::OnceLock<ResolvedEngine> = std::sync::OnceLock::new();
     *OWNER.get_or_init(|| {
         native_roster().require(&culprit_mysql_portable::ID).expect("the native profile admits its own id")
     })
 }
 
 #[cfg(test)]
-fn fixture_owner() -> culprit_core::ResolvedEngine {
+fn fixture_owner() -> ResolvedEngine {
     native_owner()
 }
 
 pub struct MysqlProvider {
     connector: Arc<Connector>,
-    environment: culprit_core::Environment,
+    environment: Environment,
 }
 
 impl MysqlProvider {
@@ -97,7 +104,7 @@ impl MysqlProvider {
         Self::build(spec, context.admitted_engine())?.with_read_context(context)
     }
 
-    fn build(spec: &ConnectionSpec, owner: Option<culprit_core::ResolvedEngine>) -> Result<Self> {
+    fn build(spec: &ConnectionSpec, owner: Option<ResolvedEngine>) -> Result<Self> {
         if let Some(engine) = &spec.engine
             && engine != &culprit_core::engine_ids::MYSQL
         {
@@ -139,7 +146,7 @@ impl MysqlProvider {
     }
 
     /// The plan, tagged with the server's version so its notes can say what this version can and can't measure.
-    fn versioned(&self, mut plan: Plan) -> Result<Plan> {
+    fn versioned(&self, mut plan: MysqlPlan) -> Result<MysqlPlan> {
         if let Some(version) = self.connector.version() {
             plan.edit_portable(|plan| {
                 plan.facts.server_version = Some(version.to_string());
@@ -152,7 +159,7 @@ impl MysqlProvider {
 }
 
 impl MysqlProvider {
-    async fn explain_statement(&self, sql: &str, mode: ExplainMode) -> Result<Plan> {
+    async fn explain_statement(&self, sql: &str, mode: ExplainMode) -> Result<MysqlPlan> {
         let statement = culprit_core::sql::single_statement_for_grammar(sql, self.connector.owner.grammar())?;
         let schema = self.connector.database.as_deref();
         let mut conn = self.connector.connect(Scope::Database).await?;
@@ -263,7 +270,7 @@ impl culprit_core::TelemetryProvider for MysqlProvider {
 }
 
 impl MysqlProvider {
-    pub fn engine(&self) -> culprit_core::ResolvedEngine {
+    pub fn engine(&self) -> ResolvedEngine {
         self.connector.owner
     }
 
@@ -288,7 +295,7 @@ impl MysqlProvider {
 
     /// A statement the scan recorded is digest text (`COUNT ( * )`, `LIMIT ?`): planned as far as it runs, and when its
     /// placeholders stop it, said so instead of the server's syntax error.
-    pub async fn explain_recorded(&self, statement: &str) -> Result<Plan> {
+    pub async fn explain_recorded(&self, statement: &str) -> Result<MysqlPlan> {
         let text = fingerprint::runnable(statement);
         self.explain(&text, ExplainMode::Estimated).await.map_err(|e| {
             if !fingerprint::has_placeholders(&text)
@@ -300,7 +307,7 @@ impl MysqlProvider {
         })
     }
 
-    pub async fn explain(&self, sql: &str, mode: ExplainMode) -> Result<Plan> {
+    pub async fn explain(&self, sql: &str, mode: ExplainMode) -> Result<MysqlPlan> {
         let mut plan = self.explain_statement(sql, mode).await?;
         if self.connector.flavor() == Flavor::Mariadb {
             plan.edit_portable(|plan| {

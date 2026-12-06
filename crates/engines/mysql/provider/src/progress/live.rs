@@ -1,7 +1,8 @@
 //! Existing interactive display and optional native plan inspection; no application statement is executed.
 use super::*;
+use crate::MysqlPlan;
 use culprit_core::format;
-use culprit_core::{Plan, PlanKind, t};
+use culprit_model::{plan::PlanKind, t};
 
 /// What MySQL can say about a running statement, where it says no more.
 fn no_operator_progress() -> String {
@@ -100,14 +101,14 @@ pub(super) async fn plan<R: QueryRead>(
 
 #[derive(Default)]
 pub(super) struct PlanEvidence {
-    pub(super) plan: Option<Box<Plan>>,
+    pub(super) plan: Option<Box<MysqlPlan>>,
     note: Option<String>,
 }
 
-pub(super) fn project(session: &str, captured: Captured, with_plan: bool) -> QueryProgress {
+pub(super) fn project(session: &str, captured: Captured, with_plan: bool) -> Result<QueryProgress> {
     let Captured { snapshot, point, plan, flavor, running, session: independent } = captured;
     if let Some(independent) = independent {
-        return independent.project(session, snapshot.context);
+        return Ok(independent.project(session, snapshot.context));
     }
     let mut progress =
         QueryProgress::unobserved(session, culprit_core::engine_ids::MYSQL, snapshot.context.observed_until.clone());
@@ -117,7 +118,7 @@ pub(super) fn project(session: &str, captured: Captured, with_plan: bool) -> Que
         if progress.running.is_none() {
             progress.note = Some(t!("provider.mysql.progress.unavailable"));
         }
-        return progress;
+        return Ok(progress);
     };
     let work = &point.observation.work;
     progress.taken_at = point.observation.observed_at.clone();
@@ -148,7 +149,7 @@ pub(super) fn project(session: &str, captured: Captured, with_plan: bool) -> Que
             progress.nodes = crate::native_plan::progress(&plan);
         }
         if with_plan {
-            progress.plan = Some(*plan);
+            progress.plan = Some(culprit_core::Plan::new(plan.into_parts().0)?);
         }
     }
     // A stage's native work estimate is never the completion percentage of the whole statement.
@@ -159,7 +160,7 @@ pub(super) fn project(session: &str, captured: Captured, with_plan: bool) -> Que
             Flavor::Mariadb => mariadb_no_analyze(),
         });
     }
-    progress
+    Ok(progress)
 }
 
 #[cfg(test)]

@@ -1,22 +1,35 @@
-use culprit_core::{Plan, Result};
-use culprit_portable_roster::{AnyNativePlan, ExtendedEventsBatch, PLAN_REGISTRATIONS};
+use culprit_model::{
+    EngineId, EngineRefusal, PlanPolicy, ResolveResult, Result,
+    plan::{NoNativePlanFacts, PlanAdmission, PlanKind, PlanRegistration, PlanWire},
+};
+use culprit_mysql_portable::plan::{CODEC_MYSQL_JSON, CODEC_MYSQL_TREE, DEADLOCK_INNODB_STATUS, PLAN_HOOKS};
+
+pub type MysqlPlan = PlanWire<NoNativePlanFacts>;
 
 struct NativeOwner;
-impl culprit_model::plan::PlanAdmission for NativeOwner {
-    fn admit(&self, id: &culprit_core::EngineId) -> culprit_core::ResolveResult<()> {
-        if id == &culprit_mysql_portable::ID { Ok(()) } else { Err(culprit_core::EngineRefusal::InvalidSource) }
+impl PlanAdmission for NativeOwner {
+    fn admit(&self, id: &EngineId) -> ResolveResult<()> {
+        if id == &culprit_mysql_portable::ID { Ok(()) } else { Err(EngineRefusal::InvalidSource) }
     }
 }
 
-fn scope() -> culprit_plans::PlanScope<'static, AnyNativePlan, ExtendedEventsBatch> {
+static PLAN_REGISTRATIONS: &[PlanRegistration<NoNativePlanFacts, EngineId>] = &[PlanRegistration {
+    id: &culprit_mysql_portable::ID,
+    policy: &culprit_mysql_portable::PLAN_POLICY,
+    codecs: &[CODEC_MYSQL_JSON, CODEC_MYSQL_TREE],
+    deadlocks: &[DEADLOCK_INNODB_STATUS],
+    events: &[],
+    hooks: PLAN_HOOKS,
+}];
+
+fn scope() -> culprit_plans::PlanScope<'static, NoNativePlanFacts, EngineId> {
     culprit_plans::PlanScope { registrations: PLAN_REGISTRATIONS, admission: Some(&NativeOwner) }
 }
 
-fn finish(plan: Plan) -> Result<Plan> {
+fn finish(plan: MysqlPlan) -> Result<MysqlPlan> {
     culprit_plans::finish_in(plan, scope())
 }
 
-use culprit_core::{PlanKind, PlanPolicy};
 pub(crate) use culprit_mysql_portable::plan::deadlocks;
 
 pub(crate) fn parse_in(
@@ -25,20 +38,20 @@ pub(crate) fn parse_in(
     statement: Option<&str>,
     schema: Option<&str>,
     policy: PlanPolicy,
-) -> Result<Plan> {
-    finish(Plan::new(culprit_mysql_portable::plan::parse_json_in(json, kind, statement, schema, policy)?)?)
+) -> Result<MysqlPlan> {
+    finish(MysqlPlan::new(culprit_mysql_portable::plan::parse_json_in(json, kind, statement, schema, policy)?)?)
 }
 
-pub(crate) fn parse_tree(tree: &str, statement: Option<&str>, schema: Option<&str>) -> Result<Plan> {
-    finish(Plan::new(culprit_mysql_portable::plan::parse_tree(tree, statement, schema)?)?)
+pub(crate) fn parse_tree(tree: &str, statement: Option<&str>, schema: Option<&str>) -> Result<MysqlPlan> {
+    finish(MysqlPlan::new(culprit_mysql_portable::plan::parse_tree(tree, statement, schema)?)?)
 }
 
-pub(crate) fn redact(plan: &Plan) -> Result<Plan> {
+pub(crate) fn redact(plan: &MysqlPlan) -> Result<MysqlPlan> {
     culprit_plans::redact_plan_in(plan, scope())
 }
 
-pub(crate) fn progress(plan: &Plan) -> Vec<culprit_core::NodeProgress> {
-    use culprit_core::{NodeProgress, NodeState};
+pub(crate) fn progress(plan: &MysqlPlan) -> Vec<culprit_model::actual::NodeProgress> {
+    use culprit_model::actual::{NodeProgress, NodeState};
     plan.nodes()
         .into_iter()
         .filter(|n| n.props.contains_key("rows"))

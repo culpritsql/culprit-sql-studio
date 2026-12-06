@@ -1,4 +1,5 @@
 //! Statement digests, slow-log fallback, samples and safe estimated plan capture.
+use crate::MysqlPlan;
 use crate::{
     connect::{Connector, Flavor, Scope, TAG},
     fingerprint::{fingerprint, matches_digest},
@@ -7,7 +8,8 @@ use crate::{
     slowlog,
 };
 use culprit_core::i18n::{Message, MessageValue};
-use culprit_core::{Plan, PlanKind, key};
+use culprit_core::key;
+use culprit_model::plan::PlanKind;
 use culprit_model::{
     Result,
     snapshot_options::SnapshotOptions,
@@ -489,11 +491,16 @@ fn sample_plan(
     database: &str,
     digest_text: &str,
     policy: culprit_core::PlanPolicy,
-) -> Result<Plan> {
+) -> Result<MysqlPlan> {
     let plan = crate::native_plan::parse_in(json, PlanKind::Estimated, Some(sample), Some(database), policy)?;
     let mut clean = crate::native_plan::redact(&plan)?;
     clean.edit_portable(|clean| {
-        clean.raw = plan.raw.as_deref().map(|raw| culprit_core::redact::redact_native_in(raw, policy).into());
+        clean.raw = plan.raw.as_deref().map(|raw| {
+            let grammar = policy.grammar();
+            culprit_model::plan::redact_json_plan(raw, grammar)
+                .unwrap_or_else(|| culprit_model::plan::redact_text_plan(raw, grammar))
+                .into()
+        });
         clean.statement = Some(digest_text.to_string());
         if culprit_core::sql::has_limit_for_grammar(digest_text, policy.grammar())
             && culprit_core::sql::limit_count_for_grammar(digest_text, policy.grammar()).is_none()

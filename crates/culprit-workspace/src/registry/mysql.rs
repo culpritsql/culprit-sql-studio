@@ -7,7 +7,7 @@ use culprit_core::{
     changes::{Period, PeriodData},
 };
 use culprit_model::{ComponentVersion, NativeIdentity};
-use culprit_mysql_provider::{MysqlProvider, component_version};
+use culprit_mysql_provider::{MysqlPlan, MysqlProvider, component_version};
 use culprit_protocol::SourceShutdown;
 
 pub(super) struct MysqlBinding(pub(super) MysqlProvider);
@@ -39,11 +39,11 @@ impl Provider for MysqlBinding {
     }
 
     async fn explain_recorded(&self, statement: RecordedStatement<'_>) -> Result<Plan> {
-        self.0.explain_recorded(statement.sql()).await
+        bind_plan(self.engine(), self.0.explain_recorded(statement.sql()).await?)
     }
 
     async fn explain(&self, sql: &str, mode: ExplainMode) -> Result<Plan> {
-        self.0.explain(sql, mode).await
+        bind_plan(self.engine(), self.0.explain(sql, mode).await?)
     }
 
     async fn interrupt_session(
@@ -98,4 +98,11 @@ impl Provider for MysqlBinding {
     async fn execute(&self, sql: &str, limit: usize) -> Result<ResultSet> {
         self.0.execute(sql, limit).await
     }
+}
+
+fn bind_plan(owner: ResolvedEngine, plan: MysqlPlan) -> Result<Plan> {
+    if plan.engine_id() != &owner.id() {
+        return Err(culprit_model::EngineRefusal::InvalidSource.into());
+    }
+    Plan::new(plan.into_parts().0)
 }

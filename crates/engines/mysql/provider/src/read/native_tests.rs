@@ -304,6 +304,7 @@ async fn catalog_scan_keeps_definitions_and_usage_when_topology_is_denied_or_bou
         };
         let limited = crate::collect::acquire_with_reader(&route, spec.environment, "native-catalog", &options, reader)
             .await
+            .map(culprit_core::SnapshotAcquisition::from_mysql)
             .and_then(|input| input.compose(route.owner, &culprit_portable_roster::builtin_roster()))
             .unwrap();
         assert!(attempted);
@@ -355,6 +356,7 @@ async fn catalog_scan_withholds_only_unproven_statistics_when_dictionary_is_deni
         let options = SnapshotOptions { plans: 0, ..Default::default() };
         let limited = crate::collect::acquire_with_reader(&route, spec.environment, "native-catalog", &options, reader)
             .await
+            .map(culprit_core::SnapshotAcquisition::from_mysql)
             .and_then(|input| input.compose(route.owner, &culprit_portable_roster::builtin_roster()))
             .unwrap();
         assert!(attempted);
