@@ -217,7 +217,7 @@ fn require_cleanup_owner(context: &Context) -> Result<()> {
     Ok(())
 }
 
-#[cfg(test)]
-mod native_tests;
+#[cfg(feature = "native-test-support")]
+pub(crate) mod control_fixture;
 #[cfg(test)]
 mod tests;

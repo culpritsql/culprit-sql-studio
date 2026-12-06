@@ -1,10 +1,27 @@
 //! The existing empty OFF/NO POPULATION fixture proves native grammar/empty original capture, not a failed crawl.
-use super::*;
+use super::{Captured, OwnedCaptures};
+use culprit_core::{Result, telemetry::*};
+use culprit_mssql::row::invalid_data;
+use culprit_mssql_provider::native_test_support::{FullTextFixture as Fixture, run_full_text_catalog};
+use culprit_read::cancellation::CollectionCancellation;
+use futures_util::FutureExt;
+use std::panic::AssertUnwindSafe;
+
+#[tokio::test]
+#[ignore = "requires the nonce-owned SQL Server fixture with native IsFullTextInstalled=1"]
+async fn owned_full_text_enabled_and_disabled_rows_match_scan_and_stream_without_starting_a_population() {
+    run_full_text_catalog(true, |fixture| verify(fixture)).await;
+}
+
+#[tokio::test]
+#[ignore = "requires the exact nonce-owned FTS image, fresh receipt directory and supervisor"]
+async fn owned_full_text_runtime_population_retains_original_after_stop_with_supervisor_owned_background() {
+    runtime::run().boxed_local().await;
+}
 
 mod runtime;
-pub(super) use runtime::run as run_runtime;
 
-pub(super) fn verify<'a>(fixture: &'a mut Fixture<'_>) -> futures_util::future::BoxFuture<'a, Result<()>> {
+pub(super) fn verify<'a>(fixture: &'a mut Fixture<'_>) -> futures_util::future::LocalBoxFuture<'a, Result<()>> {
     async move {
         let (_captures, original) = *capture(fixture).await?;
         let SourceObservation::Snapshot {
@@ -16,7 +33,7 @@ pub(super) fn verify<'a>(fixture: &'a mut Fixture<'_>) -> futures_util::future::
                 })),
         } = &original.source()?.observation
         else {
-            return Err(crate::read::invalid_data());
+            return Err(invalid_data());
         };
         assert_eq!(
             snapshot.records, 0,
@@ -27,20 +44,21 @@ pub(super) fn verify<'a>(fixture: &'a mut Fixture<'_>) -> futures_util::future::
         // Native empty-roster/identity/settlement evidence is separate from active/aborted/managed/cost qualification.
         Ok(())
     }
-    .boxed()
+    .boxed_local()
 }
 
 // Both owned cases use the same real source factory, collector, sealed original, native accounting and
 // source-free readback. The independent empty assertion stays in verify(); runtime presence is separate.
-async fn capture(
-    fixture: &mut Fixture<'_>,
-) -> Result<Box<(crate::test_support::owned_captures::OwnedCaptures, crate::test_support::owned_captures::Captured)>> {
+async fn capture(fixture: &mut Fixture<'_>) -> Result<Box<(OwnedCaptures, Captured)>> {
     let target = fixture.population_target();
-    let mut captures = fixture.population_captures()?;
+    let mut captures = OwnedCaptures::new(fixture.population_provider())?;
     fixture.begin_population_capture();
     let original = captures
-        .capture(culprit_core::facts::mssql::full_text_populations_selection(Box::new(target.clone())))
-        .boxed()
+        .capture(
+            culprit_core::facts::mssql::full_text_populations_selection(Box::new(target.clone())),
+            &CollectionCancellation::default(),
+        )
+        .boxed_local()
         .await?;
     fixture.population_capture_settled();
     captures.verify_retained(&original).boxed().await?;
@@ -56,7 +74,7 @@ async fn capture(
         ..
     } = &source.observation
     else {
-        return Err(crate::read::invalid_data());
+        return Err(invalid_data());
     };
     assert_eq!(actual.as_ref(), &target);
     assert!(context.has_qualified_local_owner());

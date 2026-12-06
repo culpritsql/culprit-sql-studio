@@ -1,15 +1,13 @@
 //! A configured forcing episode is independent context, never proof that forcing was applied or caused work.
 use super::*;
-use crate::MssqlProvider;
-use culprit_collector_host::capture::SourceFactory;
 use culprit_core::telemetry::MssqlDataset;
-use culprit_core::{Environment, QueryStoreScope, SourceOutcome, SourceState};
+use culprit_core::{QueryStoreScope, SourceOutcome, SourceState};
 use culprit_plans::{ScenarioKind, plan_compare::NativeRuntimeInputRelation};
 use culprit_read::cancellation::CollectionCancellation;
 use serde_json::{Value, json};
 use std::time::Duration;
 
-mod metadata;
+use culprit_mssql_provider::native_test_support::change_forcing;
 
 const ACTOR_RETIRE_TIMEOUT: Duration = Duration::from_secs(5);
 const SOURCE_DISPATCH_CAP: u32 = 3 * 19 + 12;
@@ -17,22 +15,6 @@ const SOURCE_DISPATCH_CAP: u32 = 3 * 19 + 12;
 // + four actual capture owners12 + original cache metadata10 + selected Query Store metadata3
 // + live/closed actor verification6 + database teardown3 + at most11 stats-session preparations.
 const FIXTURE_DISPATCH_CAP: u32 = 2 + 4 + 9 + 6 + 12 + 10 + 3 + 6 + 3 + 11;
-
-struct Factory(MssqlProvider);
-#[async_trait::async_trait]
-impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for Factory {
-    fn capture_admission(
-        &self,
-    ) -> std::sync::Arc<
-        dyn culprit_collector_host::capture::CaptureAdmission<culprit_core::telemetry::BuiltinCaptureFiles>,
-    > {
-        culprit_collector_host::capture::test_capture_admission()
-    }
-
-    async fn open(&self, request: &CollectionRequest) -> culprit_core::Result<Box<dyn TelemetrySource>> {
-        self.0.telemetry_source(request)
-    }
-}
 
 struct Episode {
     retained: Original,
@@ -43,12 +25,11 @@ struct Episode {
     summary: Value,
 }
 
-async fn capture_tuning(owner: &mut OwnedCaptures, factory: &Factory) -> Captured {
+async fn capture_tuning(owner: &mut OwnedCaptures) -> Captured {
     let capture = owner
-        .capture_with_factory(
+        .capture(
             CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::Tuning)),
             &CollectionCancellation::default(),
-            factory,
         )
         .await
         .unwrap();
@@ -158,46 +139,15 @@ fn tuning_report(capture: &Captured) -> culprit_core::TuningReport {
     report
 }
 
-async fn change_forcing(probe: &mut Probe, plan: &NativePlanIdentity, force: bool) {
-    let procedure = if force { "sys.sp_query_store_force_plan" } else { "sys.sp_query_store_unforce_plan" };
-    let mut query = tiberius::Query::new(format!(
-        "/* culprit */ /* fixture owned Query Store change only */ DECLARE @result int;EXEC @result={procedure} @query_id=@P1,@plan_id=@P2;SELECT @result AS command_return;"
-    ));
-    query.bind(plan.query.query_id.parse::<i64>().unwrap());
-    query.bind(plan.plan_id.parse::<i64>().unwrap());
-    let rows = query
-        .query(&mut probe.application)
-        .await
-        .unwrap()
-        .into_results()
-        .await
-        .unwrap()
-        .into_iter()
-        .flatten()
-        .collect::<Vec<_>>();
-    let [row] = rows.as_slice() else { panic!("one drained owned forcing command outcome") };
-    assert_eq!(row.get::<i32, _>("command_return"), Some(0));
-}
-
 async fn exercise(probe: &mut Probe, fixture: &OwnedSourceFixture, database: &str) -> Box<Episode> {
-    batch(
-        &mut probe.application,
-        "ALTER DATABASE CURRENT SET QUERY_STORE=ON (OPERATION_MODE=READ_WRITE,QUERY_CAPTURE_MODE=ALL)",
-    )
-    .await;
+    probe.edit(ScalarEdit::EnableQueryStore).await;
     let prime = probe.record_native(2, CacheExpectation::New).await;
     prime.operator("Key Lookup");
-    batch(&mut probe.application, "EXEC sys.sp_query_store_flush_db").await;
-    let identity = metadata::read(probe, &prime, None).await;
+    probe.edit(ScalarEdit::FlushQueryStore).await;
+    let identity = probe.selected_query_store_plan(&prime, None).await;
     change_forcing(probe, &identity, true).await;
-    let factory = Factory(MssqlProvider {
-        endpoint_host: "127.0.0.1".into(),
-        endpoint_port: fixture.port,
-        environment: Environment::Development,
-        pool: probe.pool.clone(),
-    });
-    let mut owner = OwnedCaptures::from_pool(probe.pool.clone(), probe.port).unwrap();
-    let configured_before = capture_tuning(&mut owner, &factory).await;
+    let mut owner = OwnedCaptures::new(probe.capture_provider()).unwrap();
+    let configured_before = capture_tuning(&mut owner).await;
     let forcing_scope = forcing(&configured_before, &identity).plan_scope.clone();
     // Do not infer cache reuse from the first execution after a configured change. Warm once, then
     // require the existing full original cache-incarnation checks for the incident execution.
@@ -206,15 +156,15 @@ async fn exercise(probe: &mut Probe, fixture: &OwnedSourceFixture, database: &st
     assert_eq!(original.plan.facts().parameter_context.as_ref().unwrap().retrieved_from_cache, Some(true));
     let mut retained = Original::capture_owned(owner, &original).await;
     verify_actor_present(fixture, database, &probe.actor()).await;
-    let configured_after = capture_tuning(&mut retained.owner, &factory).await;
+    let configured_after = capture_tuning(&mut retained.owner).await;
     assert_eq!(forcing(&configured_after, &identity).plan_scope, forcing_scope);
-    assert_eq!(identity, metadata::read(probe, &prime, Some(&identity)).await);
+    assert_eq!(identity, probe.selected_query_store_plan(&prime, Some(&identity)).await);
     change_forcing(probe, &identity, false).await;
-    batch(&mut probe.application, "EXEC sys.sp_recompile N'dbo.scalar_probe'").await;
+    probe.edit(ScalarEdit::Recompile).await;
     let counterpart = probe.record_native(1, CacheExpectation::New).await;
-    let unforced = capture_tuning(&mut retained.owner, &factory).await;
+    let unforced = capture_tuning(&mut retained.owner).await;
     require_unforced(&unforced, &forcing_scope);
-    assert_eq!(identity, metadata::read(probe, &prime, Some(&identity)).await);
+    assert_eq!(identity, probe.selected_query_store_plan(&prime, Some(&identity)).await);
     assert_eq!(original.result, counterpart.result);
     assert_eq!(prime.plan.statement, original.plan.statement);
     let pair = native_runtime_pair(&original.plan, &counterpart.plan);
@@ -295,7 +245,7 @@ async fn exercise(probe: &mut Probe, fixture: &OwnedSourceFixture, database: &st
         "configured_forcing_plan_scope":forcing_scope,"forcing_location_qualified":forcing_scope==QueryStoreScope::Local,
         "continuous_forcing_between_observations_established":false,"configured_forcing_applied_to_execution_established":false,"forcing_isolated_as_work_cause":false,"exclusive_parameter_cause":false,
         "fresh_compilation_inferred_from_cache_flag":false,"native_work_is_partial_self_observation":true,"native_cost_qualified":false});
-    batch(&mut probe.application, "DROP PROCEDURE dbo.scalar_probe").await;
+    probe.edit(ScalarEdit::DropProcedure).await;
     assert_eq!(factory.0.source_shutdown(), SourceShutdown::Quiescent);
     Box::new(Episode { retained, configured_before, configured_after, unforced, counterpart, summary })
 }
@@ -305,8 +255,7 @@ async fn forced_context(fixture: &OwnedSourceFixture, database: &str) {
     let actor = probe.actor();
     let observed = AssertUnwindSafe(Box::pin(exercise(&mut probe, fixture, database))).catch_unwind().await;
     // No followup actor SQL runs after a failure. Physical retirement is not successful SQL cancellation.
-    let retired =
-        AssertUnwindSafe(tokio::time::timeout(ACTOR_RETIRE_TIMEOUT, probe.application.close())).catch_unwind().await;
+    let retired = AssertUnwindSafe(tokio::time::timeout(ACTOR_RETIRE_TIMEOUT, probe.close())).catch_unwind().await;
     let mut episode = match observed {
         Ok(episode) => episode,
         Err(original) => std::panic::resume_unwind(original),
@@ -336,17 +285,12 @@ async fn forced_context(fixture: &OwnedSourceFixture, database: &str) {
     episode.summary["separately_paid_fixture_dispatch_cap_including_session_preparation"] = json!(FIXTURE_DISPATCH_CAP);
     episode.summary["fixture_caps_are_not_observed_server_work"] = json!(true);
     episode.summary["successful"] = json!(true);
-    crate::test_support::save_cost_receipt(
-        &crate::test_support::receipt_directory(),
-        "scalar-original-forcing-control",
-        &episode.summary,
-    )
-    .unwrap();
+    save_cost_receipt(&receipt_directory(), "scalar-original-forcing-control", &episode.summary).unwrap();
 }
 
 #[tokio::test]
 #[ignore = "requires SQL2022 nonce-owned scalar fixture; Query Store forcing is owned fixture setup only"]
 async fn owned_forcing_context_keeps_original_work_and_native_configuration_after_unforce_without_exclusive_reuse_blame()
  {
-    Box::pin(super::super::super::fixture::run("scalar_forced", forced_context)).await;
+    Box::pin(run_scalar_fixture("scalar_forced", forced_context)).await;
 }

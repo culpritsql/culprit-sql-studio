@@ -12,7 +12,7 @@ pub(super) const MAX_ITERATIONS: u64 = 16_384;
 const RUN_MS: u32 = 4_000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub(in crate::activity::page_targets::native_tests) enum Role {
+pub enum Role {
     Marker,
     Payload,
     TargetReader,
@@ -30,12 +30,12 @@ impl Role {
             Self::OtherTarget => "page-writer-other-target",
         }
     }
-    pub(super) fn from_application(application: &str) -> Option<Self> {
+    pub fn from_application(application: &str) -> Option<Self> {
         [Self::Marker, Self::Payload, Self::TargetReader, Self::UnrelatedReader, Self::OtherTarget]
             .into_iter()
             .find(|role| role.application() == application)
     }
-    pub(super) fn is_target_writer(self) -> bool {
+    pub fn is_target_writer(self) -> bool {
         matches!(self, Self::Marker | Self::Payload)
     }
 }
@@ -48,7 +48,7 @@ pub(in crate::activity::page_targets::native_tests) enum CompletedWriter {
     OtherTarget { updates: u64, lock_timeouts: u64, attempts: u64 },
 }
 
-pub(super) struct CompletionCounts {
+pub struct CompletionCounts {
     pub hot_updates: u64,
     pub other_updates: u64,
     pub other_lock_timeouts: u64,

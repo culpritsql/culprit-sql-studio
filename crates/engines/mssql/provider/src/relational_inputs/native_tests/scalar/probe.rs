@@ -20,21 +20,21 @@ const MARKER: &str = "scalar_original_probe";
 const SOURCE_ROWS: usize = 32_768;
 const COMMON_ROWS: i64 = 24_576;
 const PAYLOAD_BYTES: i64 = 256;
-#[cfg(test)]
+#[cfg(any(test, feature = "native-test-support"))]
 const STATEMENT: &str =
     "SELECT SUM(CONVERT(bigint,LEN(r.pad))) AS scalar_original_probe FROM dbo.scalar_rows r WHERE r.bucket=@bucket";
 // A single same-result aggregation gives the existing scalar input a genuine execution grant. This is
 // nonce-fixture workload only; it changes neither production acquisition nor application advice.
 const GRANT_COUNTED_STATEMENT: &str = "SELECT COUNT_BIG(r.pad) AS scalar_original_probe FROM dbo.scalar_rows r WHERE r.bucket=@bucket GROUP BY r.pad OPTION(HASH GROUP,MAXDOP 1,MIN_GRANT_PERCENT=55,MAX_GRANT_PERCENT=55)";
-#[cfg(test)]
+#[cfg(any(test, feature = "native-test-support"))]
 const COUNTED_STATEMENT: &str =
     "SELECT COUNT_BIG(r.pad) AS scalar_original_probe FROM dbo.scalar_rows r WHERE r.bucket=@bucket";
 
 #[derive(Clone, Copy)]
 enum Projection {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "native-test-support"))]
     PayloadBytes,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "native-test-support"))]
     NonNullRows,
     GrantedGroupedRows,
 }
@@ -42,27 +42,27 @@ enum Projection {
 impl Projection {
     fn statement(self) -> &'static str {
         match self {
-            #[cfg(test)]
+            #[cfg(any(test, feature = "native-test-support"))]
             Self::PayloadBytes => STATEMENT,
-            #[cfg(test)]
+            #[cfg(any(test, feature = "native-test-support"))]
             Self::NonNullRows => COUNTED_STATEMENT,
             Self::GrantedGroupedRows => GRANT_COUNTED_STATEMENT,
         }
     }
     fn payload_nullability(self) -> &'static str {
         match self {
-            #[cfg(test)]
+            #[cfg(any(test, feature = "native-test-support"))]
             Self::PayloadBytes => "NOT NULL",
-            #[cfg(test)]
+            #[cfg(any(test, feature = "native-test-support"))]
             Self::NonNullRows => "NULL",
             Self::GrantedGroupedRows => "NULL",
         }
     }
     fn result_per_row(self) -> i64 {
         match self {
-            #[cfg(test)]
+            #[cfg(any(test, feature = "native-test-support"))]
             Self::PayloadBytes => PAYLOAD_BYTES,
-            #[cfg(test)]
+            #[cfg(any(test, feature = "native-test-support"))]
             Self::NonNullRows => 1,
             Self::GrantedGroupedRows => 1,
         }
@@ -70,20 +70,20 @@ impl Projection {
 }
 
 #[derive(Clone, Copy)]
-pub(super) enum CacheExpectation<'a> {
+pub enum CacheExpectation<'a> {
     New,
     Reused(&'a CachedStatementContext),
 }
 #[derive(Clone, Copy)]
-pub(super) enum IndexCoverage {
-    #[cfg(test)]
+pub enum IndexCoverage {
+    #[cfg(any(test, feature = "native-test-support"))]
     Covering,
     LookupRequired,
 }
-pub(super) struct Probe {
-    pub application: MsClient,
-    pub pool: Arc<Pool>,
-    pub port: u16,
+pub struct Probe {
+    pub(super) application: MsClient,
+    pub(super) pool: Arc<Pool>,
+    port: u16,
     object: i64,
     actor: Actor,
     projection: Projection,
@@ -97,7 +97,7 @@ pub(super) fn test_receipt(work: crate::SourceReadMetrics) -> serde_json::Value 
     serde_json::json!(culprit_core::facts::mssql::bind_reader_work(work))
 }
 impl Probe {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "native-test-support"))]
     pub async fn new(fixture: &OwnedSourceFixture, database: &str, coverage: IndexCoverage) -> Self {
         Self::with_projection(
             fixture,
@@ -110,7 +110,7 @@ impl Probe {
         )
         .await
     }
-    #[cfg(test)]
+    #[cfg(any(test, feature = "native-test-support"))]
     pub async fn counted(fixture: &OwnedSourceFixture, database: &str, coverage: IndexCoverage) -> Self {
         Self::with_projection(
             fixture,
@@ -183,7 +183,7 @@ impl Probe {
                 &cancellation,
                 &mut application,
                 match coverage {
-                    #[cfg(test)]
+                    #[cfg(any(test, feature = "native-test-support"))]
                     IndexCoverage::Covering => "CREATE INDEX ix_scalar_bucket ON dbo.scalar_rows(bucket) INCLUDE(pad)",
                     IndexCoverage::LookupRequired => "CREATE INDEX ix_scalar_bucket ON dbo.scalar_rows(bucket)",
                 },
@@ -237,15 +237,15 @@ impl Probe {
             bind_receipt,
         }
     }
-    #[cfg(test)]
-    pub(super) fn cancellation(&self) -> &CollectionCancellation {
+    #[cfg(any(test, feature = "native-test-support"))]
+    pub fn cancellation(&self) -> &CollectionCancellation {
         &self.cancellation
     }
     pub fn actor(&self) -> Actor {
         self.actor.clone()
     }
     #[cfg(feature = "native-test-support")]
-    pub(super) fn capture_provider(&self) -> crate::MssqlProvider {
+    pub fn capture_provider(&self) -> crate::MssqlProvider {
         crate::MssqlProvider {
             endpoint_host: "127.0.0.1".into(),
             endpoint_port: self.port,

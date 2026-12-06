@@ -1,9 +1,12 @@
 //! Read-only witnesses for a planner refusal, never a second planner or native owner lookup.
-use super::*;
+use crate::{NativeIdentity, telemetry::*};
 use serde::Serialize;
+use std::collections::BTreeMap;
+
+pub const MAX_PLANNER_DIAGNOSTIC_SAMPLES: u32 = 4;
 
 #[derive(Serialize)]
-struct PlannerRefusalReceipt<'a> {
+pub struct PlannerRefusalReceipt<'a> {
     phase: &'static str,
     planner_issue: DiagnosticAnalysisIssue,
     original_read_complete: bool,
@@ -13,9 +16,9 @@ struct PlannerRefusalReceipt<'a> {
     original_observed_from: &'a str,
     original_observed_at: &'a str,
     original_observed_until: &'a str,
-    original_request: Option<OriginalRequestWitness>,
-    raw_current_request_token: TokenComparison,
-    qualified_page_statement_token: TokenComparison,
+    pub original_request: Option<OriginalRequestWitness>,
+    pub raw_current_request_token: TokenComparison,
+    pub qualified_page_statement_token: TokenComparison,
     statement_payload: StatementPayloadWitness,
     page_resolution: PageWaitResolution,
     page_observed_from: &'a str,
@@ -29,16 +32,16 @@ struct PlannerRefusalReceipt<'a> {
 }
 
 #[derive(Serialize)]
-struct OriginalRequestWitness {
-    receipt_present: bool,
+pub struct OriginalRequestWitness {
+    pub receipt_present: bool,
     statement_token_present: bool,
     scope: ActivityScopeBasis,
-    generation_policy: GenerationPolicyWitness,
+    pub generation_policy: GenerationPolicyWitness,
 }
 
 #[derive(Serialize, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
-enum GenerationPolicyWitness {
+pub enum GenerationPolicyWitness {
     RecordedRefusal,
     /// The existing whole-frame policy has no recorded refusal; this is not new establishment proof.
     NoRecordedRefusal,
@@ -46,7 +49,7 @@ enum GenerationPolicyWitness {
 
 #[derive(Serialize, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
-enum TokenComparison {
+pub enum TokenComparison {
     BothAbsent,
     OriginalAbsent,
     CurrentAbsent,
@@ -74,7 +77,7 @@ enum StatementPayloadWitness {
 }
 
 impl<'a> PlannerRefusalReceipt<'a> {
-    fn from_retained(
+    pub fn from_retained(
         frame: &'a ActivityFrameEvidence<'_>,
         page_source: &'a CollectionDescription,
         page: &'a PageWaitObservation,
@@ -119,7 +122,7 @@ impl<'a> PlannerRefusalReceipt<'a> {
         }
     }
 
-    fn count_missing_prerequisites(&self, outcomes: &mut BTreeMap<String, u32>) {
+    pub fn count_missing_prerequisites(&self, outcomes: &mut BTreeMap<String, u32>) {
         let original = self.original_request.as_ref();
         // These are independent observed prerequisites, not a guessed explanation for why the source
         // withheld its qualified token. The original checks and native task remain alongside them.
@@ -149,7 +152,7 @@ impl<'a> PlannerRefusalReceipt<'a> {
     }
 }
 
-pub(super) fn note(
+pub fn note(
     outcomes: &mut BTreeMap<String, u32>,
     frame: &ActivityFrameEvidence<'_>,
     page_source: &CollectionDescription,
@@ -162,7 +165,7 @@ pub(super) fn note(
     eprintln!("{}", serde_json::json!(receipt));
 }
 
-fn next_receipt<'a>(
+pub fn next_receipt<'a>(
     outcomes: &mut BTreeMap<String, u32>,
     frame: &'a ActivityFrameEvidence<'_>,
     page_source: &'a CollectionDescription,
@@ -178,6 +181,3 @@ fn next_receipt<'a>(
     *samples += 1;
     Some(receipt)
 }
-
-#[cfg(test)]
-mod tests;

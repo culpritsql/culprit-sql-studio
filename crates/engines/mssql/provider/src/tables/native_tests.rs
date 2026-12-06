@@ -1,14 +1,23 @@
 //! Owned qualification of the shared table SQL/decoder; the Azure-only telemetry factory is NOT bypassed.
 use super::*;
 use crate::{conn::Pool, read::ReadSession, test_support::OwnedSourceFixture, value::Val};
+#[cfg(test)]
 use culprit_core::telemetry::*;
+use culprit_mssql_knowledge::{
+    catalog::{MssqlCatalogAvailability, tables::MssqlTableFullText},
+    operations::full_text_populations::MssqlFullTextPopulationTarget,
+};
+use culprit_mssql_portable::plan::MssqlObjectIdentity;
+use culprit_protocol::SourceShutdown;
 use futures_util::FutureExt;
 use std::{collections::BTreeMap, panic::AssertUnwindSafe, sync::Arc};
 
 mod fixture;
-mod populations;
+#[cfg(test)]
 mod temporal;
 use fixture::Fixture;
+#[cfg(feature = "native-test-support")]
+pub use fixture::Fixture as FullTextFixture;
 
 type Tables = BTreeMap<String, MssqlTableFullText>;
 
@@ -29,22 +38,13 @@ impl ReadMode {
 #[tokio::test]
 #[ignore = "requires the full nonce-owned loopback SQL fixture and CULPRIT_MSSQL_SOURCE_TEST_PORT/PASSWORD; no native FTS installation required"]
 async fn owned_full_text_catalog_keeps_no_index_and_denied_null_fields_without_losing_ordinary_tables() {
-    run(false).await;
+    run_full_text_catalog(false, |_| Box::pin(async { Ok(()) })).await;
 }
 
-#[tokio::test]
-#[ignore = "requires the full nonce-owned loopback SQL fixture with native IsFullTextInstalled=1; unsupported is a failure, never a skipped positive"]
-async fn owned_full_text_enabled_and_disabled_rows_match_scan_and_stream_without_starting_a_population() {
-    run(true).await;
-}
-
-#[tokio::test]
-#[ignore = "requires the exact nonce-owned FTS image, fresh receipt directory and supervisor; one finite synthetic full-population runtime capture, no status7/aborted/cost guarantee"]
-async fn owned_full_text_runtime_population_retains_original_after_stop_with_supervisor_owned_background() {
-    populations::run_runtime().boxed_local().await;
-}
-
-async fn run(indexed: bool) {
+pub async fn run_full_text_catalog(
+    indexed: bool,
+    verify_population: impl for<'a> FnOnce(&'a mut Fixture<'_>) -> futures_util::future::LocalBoxFuture<'a, Result<()>>,
+) {
     let owned = OwnedSourceFixture::open("culprit-full-text-fixture").await.unwrap();
     let mut fixture = Fixture::new(&owned);
     let body = AssertUnwindSafe(async {
@@ -52,7 +52,7 @@ async fn run(indexed: bool) {
         let enabled = compare_read_modes(&fixture, false).await;
         fixture.assert_available(&enabled, indexed.then_some(true));
         if indexed {
-            populations::verify(&mut fixture).await?;
+            verify_population(&mut fixture).await?;
         }
         let denied = compare_read_modes(&fixture, true).await;
         fixture.assert_denied(&denied);
@@ -67,7 +67,7 @@ async fn run(indexed: bool) {
             assert_eq!(after.catalog_id, before.catalog_id);
             assert_eq!(after.change_tracking, before.change_tracking);
         }
-        Ok::<(), culprit_core::Error>(())
+        Ok::<(), culprit_model::Error>(())
     })
     .catch_unwind()
     .await;
@@ -125,12 +125,12 @@ async fn read_tables(fixture: &Fixture<'_>, mode: ReadMode, denied: bool) -> Tab
             mode.queries() + if denied { 2 } else { 0 },
             "fixture context calls remain accounted"
         );
-        Ok::<_, culprit_core::Error>(tables)
+        Ok::<_, culprit_model::Error>(tables)
     })
     .catch_unwind()
     .await;
     let shutdown = reader.close().await;
-    let metrics = crate::test_support::captured_read_metrics(reader.source_metrics());
+    let metrics = reader.source_metrics();
     drop(reader);
     drop(pool);
     let rows = match work {
@@ -139,8 +139,12 @@ async fn read_tables(fixture: &Fixture<'_>, mode: ReadMode, denied: bool) -> Tab
     };
     assert_eq!(shutdown, SourceShutdown::Quiescent);
     let metrics = metrics.unwrap();
-    assert_eq!(metrics.active_tasks, 0);
-    assert!(!metrics.has_unconfirmed_work());
+    assert_eq!(metrics.client.active_tasks, 0);
+    assert!(!metrics.client.has_unconfirmed_work());
+    assert!(
+        metrics.session.is_none_or(|work| work.settlement
+            != culprit_mssql_knowledge::resources::session_read::NativeReadSettlement::Unconfirmed)
+    );
     let mut tables = BTreeMap::new();
     for (name, state) in rows {
         assert!(
@@ -212,14 +216,20 @@ async fn stream_tables(
                 );
             }
         }
-        let record = TelemetryRecord::Operational(culprit_core::Observation::sample(
-            crate::sources::TABLES.name,
-            table.identity.key()?,
-            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::MssqlTable(Box::new(table.clone())),
-            )),
-        ));
-        assert_eq!(serde_json::from_slice::<TelemetryRecord>(&serde_json::to_vec(&record).unwrap()).unwrap(), record);
+        #[cfg(test)]
+        {
+            let record = TelemetryRecord::Operational(culprit_core::Observation::sample(
+                crate::sources::TABLES.name,
+                table.identity.key()?,
+                culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                    culprit_core::facts::MssqlFact::MssqlTable(Box::new(table.clone())),
+                )),
+            ));
+            assert_eq!(
+                serde_json::from_slice::<TelemetryRecord>(&serde_json::to_vec(&record).unwrap()).unwrap(),
+                record
+            );
+        }
         retained.push((table.name, table.full_text));
     }
     Ok(retained)

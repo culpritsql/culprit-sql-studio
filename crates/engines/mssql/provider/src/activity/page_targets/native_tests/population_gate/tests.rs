@@ -1,5 +1,6 @@
 use super::*;
 use crate::{read::session_work, resources::test_support::FakeRead, value::Val};
+use culprit_mssql_knowledge::resources::session_read::NativeReadWorkIssue;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 struct OriginalRead {

@@ -28,6 +28,9 @@ const SUSTAINED_EXTRA_ACTORS: usize = 4;
 const STAGGERED_WAVES: usize = 8;
 const ACTORS_PER_WAVE: usize = 19;
 const MAX_CONCURRENT_ACTOR_LOGINS: usize = 4;
+const FIRST_WAVE_LOCK_TIMEOUT_MS: u32 = 1_000;
+const LATER_WAVE_LOCK_TIMEOUT_MS: u32 = 3_300;
+const LATER_WAVE_INTERVAL_MS: u32 = 350;
 
 const SEED_PARALLEL_TABLE: &str = "CREATE TABLE dbo.culprit_worker_items(
     id int NOT NULL CONSTRAINT PK_culprit_worker_items PRIMARY KEY CLUSTERED,
@@ -124,7 +127,13 @@ impl WorkerStarvationFixture<'_> {
         let mut wave_clients = Vec::with_capacity(STAGGERED_WAVES * ACTORS_PER_WAVE);
         for wave in 0..STAGGERED_WAVES {
             owned_case::require_active(cancellation)?;
-            let timeout_ms = 750 + (wave as u32) * 350;
+            // Let a few requests release workers so the native capture can run while other work
+            // still queues. The later groups leave time for the complete original authority read.
+            let timeout_ms = if wave == 0 {
+                FIRST_WAVE_LOCK_TIMEOUT_MS
+            } else {
+                LATER_WAVE_LOCK_TIMEOUT_MS + (wave as u32 - 1) * LATER_WAVE_INTERVAL_MS
+            };
             let names = (0..ACTORS_PER_WAVE).map(|slot| format!("mssql-worker-wave-{wave}-{slot}")).collect::<Vec<_>>();
             for batch in names.chunks(MAX_CONCURRENT_ACTOR_LOGINS) {
                 owned_case::require_active(cancellation)?;

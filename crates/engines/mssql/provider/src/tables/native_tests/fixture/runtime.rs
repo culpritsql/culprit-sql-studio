@@ -1,7 +1,7 @@
 //! One finite local full-population start. Native runtime presence and status are observed independently.
 use super::*;
 
-pub(in crate::tables::native_tests) const SYNTHETIC_ROWS: u32 = 512;
+pub const SYNTHETIC_ROWS: u32 = 512;
 const CHARACTERS_PER_ROW: u32 = 1000;
 const SYNTHETIC_TEXT: &str = "culprit synthetic token ";
 const REPETITIONS: u32 = 40;
@@ -15,7 +15,7 @@ fn seed_sql(table: &str) -> String {
     )
 }
 impl Fixture<'_> {
-    pub(in crate::tables::native_tests) async fn start_full_population(&mut self) -> Result<()> {
+    pub async fn start_full_population(&mut self) -> Result<()> {
         assert_eq!(self.population_work, PopulationWork::NotStarted);
         let table = self.indexed_table();
         let seed = seed_sql(&table);
@@ -44,7 +44,7 @@ impl Fixture<'_> {
         self.ids = Some(ids);
         Ok(())
     }
-    pub(in crate::tables::native_tests) async fn stop_original_population(&mut self) {
+    pub async fn stop_original_population(&mut self) {
         assert_eq!(self.population_work, PopulationWork::MayBeRunning);
         assert!(!self.source_capture_unsettled);
         let table = self.indexed_table();
@@ -54,7 +54,7 @@ impl Fixture<'_> {
         .await;
         self.population_work = PopulationWork::StopCommandCompleted;
     }
-    pub(in crate::tables::native_tests) fn runtime_accounting(&self) -> serde_json::Value {
+    pub fn runtime_accounting(&self) -> serde_json::Value {
         serde_json::json!({
             "control":self.control_accounting(),
             "canonical_capture_attempts":self.population_capture_attempts,

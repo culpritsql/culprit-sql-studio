@@ -8,9 +8,6 @@ use crate::{
 };
 #[cfg(test)]
 use crate::{read::ReadResult, test_support::config};
-// Host-oriented retained fixtures in scalar still use the common plan envelope.
-#[cfg(test)]
-use culprit_core::Plan;
 #[cfg(test)]
 use culprit_model::plan::{DefinitionPayload, PayloadUnavailable, RelationalInputKind};
 use culprit_model::plan::{PlanInsights, PlanNode, PlanViewContext};
@@ -44,6 +41,8 @@ const CURRENT_CLOCK_SQL: &str = "SELECT /* culprit */ CONVERT(varchar(40),SYSUTC
 #[cfg(test)]
 mod expressions;
 mod fixture;
+#[cfg(feature = "native-test-support")]
+pub use fixture::{run as run_scalar_fixture, verify_actor_count as verify_scalar_actor_count};
 pub(crate) mod psp;
 #[cfg(test)]
 mod reuse;
@@ -78,7 +77,7 @@ fn reader_budget() -> CollectionBudget {
     }
 }
 
-struct RecordedRun {
+pub struct RecordedRun {
     pub plan: MssqlPlan,
     pub context: CachedStatementContext,
     pub result: i64,
@@ -101,13 +100,13 @@ impl RecordedRun {
     }
 }
 #[derive(Clone)]
-struct Actor {
+pub struct Actor {
     pub id: i64,
     pub generation: String,
 }
 
 impl Actor {
-    fn identity(&self) -> culprit_model::NativeActivityIdentity {
+    pub fn identity(&self) -> culprit_model::NativeActivityIdentity {
         culprit_model::NativeActivityIdentity {
             id: self.id.to_string(),
             generation: crate::sql_time::native_time(&self.generation).unwrap(),
@@ -234,7 +233,7 @@ fn qualified_input(plan: &MssqlPlan) -> bool {
     visit(&plan.root)
 }
 
-fn native_insights(plan: &MssqlPlan) -> PlanInsights {
+pub fn native_insights(plan: &MssqlPlan) -> PlanInsights {
     let context = PlanViewContext { measurement: None, runs: None, insights: None };
     culprit_plans::insights::assess_in(plan, &context, plan_capture::scope()).unwrap().into_insights()
 }
@@ -243,7 +242,7 @@ fn redact_native_plan(plan: &MssqlPlan) -> MssqlPlan {
     culprit_plans::redact_plan_in(plan, plan_capture::scope()).unwrap()
 }
 
-fn native_runtime_pair<'a>(
+pub fn native_runtime_pair<'a>(
     a: &'a MssqlPlan,
     b: &'a MssqlPlan,
 ) -> culprit_plans::plan_compare::NativeRuntimeInputPair<'a> {

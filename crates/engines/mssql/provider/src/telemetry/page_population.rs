@@ -35,7 +35,7 @@ pub(crate) fn open(
     };
     Ok(from_reader(reader, population))
 }
-pub(super) fn from_reader<R: NativeRead + 'static>(
+pub(crate) fn from_reader<R: NativeRead + 'static>(
     reader: ActivityReader<R>,
     population: PagePopulation,
 ) -> PagePopulationCapture {

@@ -82,7 +82,7 @@ async fn owned_system_health_native_failures_roundtrip_scan_and_outbox_without_t
                 budget: CollectionBudget::default(),
             };
             let collector = MssqlBinding(fixture.provider());
-            let factory = InstalledSource(&collector);
+            let factory = InstalledSource { provider: &collector, diagnostic: None };
             let cancellation = CollectionCancellation::default();
             let gate = SourceGate::default();
             let manifest =

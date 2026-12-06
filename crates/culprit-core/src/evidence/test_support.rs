@@ -6,6 +6,9 @@ use culprit_evidence::delivery::evidence::BatchManifest;
 use culprit_evidence::delivery::evidence::RowReceipt;
 
 mod compatible_read;
+pub mod page_holder;
+pub mod page_writer;
+pub mod scalar_plan_diagnostics;
 pub use compatible_read::{require_readable_source, require_successful_reads};
 
 mod collector_connections;

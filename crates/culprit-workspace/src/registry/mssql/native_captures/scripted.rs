@@ -12,9 +12,15 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-struct SingleSource {
+pub(super) struct SingleSource {
     request: CollectionRequest,
     source: Mutex<Option<Box<dyn TelemetrySource>>>,
+}
+
+impl SingleSource {
+    pub(super) fn new(request: CollectionRequest, source: Box<dyn TelemetrySource>) -> Self {
+        Self { request, source: Mutex::new(Some(source)) }
+    }
 }
 
 #[async_trait::async_trait]
@@ -36,7 +42,7 @@ pub(super) async fn capture(
     request: CollectionRequest,
     source: Box<dyn TelemetrySource>,
 ) -> (tempfile::TempDir, Outbox, CollectionManifest, PathBuf) {
-    let factory = SingleSource { request: request.clone(), source: Mutex::new(Some(source)) };
+    let factory = SingleSource::new(request.clone(), source);
     let directory = tempfile::tempdir().unwrap();
     let mut outbox =
         Outbox::create(crate::capture_fixture_roster(), &directory.path().join("outbox"), OutboxLimits::default())

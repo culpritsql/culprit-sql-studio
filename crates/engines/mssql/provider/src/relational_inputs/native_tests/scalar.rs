@@ -4,23 +4,23 @@ use super::*;
 use crate::test_support::{OwnedSourceFixture, verify_owned_source};
 use culprit_model::{Severity, plan::PlanParameterComparison};
 
-#[cfg(test)]
-mod cases;
+#[cfg(feature = "native-test-support")]
+pub(crate) mod archive_control;
 #[cfg(feature = "native-test-support")]
 pub(crate) mod grant_archive;
 mod grant_control;
-mod probe;
+pub(crate) mod probe;
 #[cfg(test)]
 pub(crate) mod retained;
 pub(crate) use probe::SettledScalarActor;
 use probe::{CacheExpectation, IndexCoverage, Probe};
 
 #[derive(Clone, Copy)]
-enum ParameterValues {
+pub enum ParameterValues {
     Same,
     Different,
 }
-fn assert_context(run: &RecordedRun, expected: ParameterValues) {
+pub fn assert_context(run: &RecordedRun, expected: ParameterValues) {
     let different = matches!(expected, ParameterValues::Different);
     let context = run.plan.facts().parameter_context.as_ref().expect("selected actual native parameter context");
     let [parameter] = context.parameters.as_slice() else { panic!("one exact scalar native parameter") };

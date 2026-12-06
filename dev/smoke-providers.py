@@ -86,8 +86,8 @@ MSSQL_QUERY_HISTORY_TEST = ("registry::mssql::native_captures::history::"
 MSSQL_SCALAR_GRANT_TEST = ("registry::mssql::relational_inputs::scalar_grant::"
                            "original_scalar_grant_queue_and_unchanged_work_survive_holder_release_and_retained_recovery")
 MSSQL_FULL_TEXT_TESTS = (
-    "tables::native_tests::owned_full_text_enabled_and_disabled_rows_match_scan_and_stream_without_starting_a_population",
-    "tables::native_tests::owned_full_text_runtime_population_retains_original_after_stop_with_supervisor_owned_background",
+    "registry::mssql::native_captures::full_text::owned_full_text_enabled_and_disabled_rows_match_scan_and_stream_without_starting_a_population",
+    "registry::mssql::native_captures::full_text::owned_full_text_runtime_population_retains_original_after_stop_with_supervisor_owned_background",
 )
 MSSQL_SQL2016_TEST = ("tables::native_tests::temporal::"
                      "owned_sql2016_temporal_retention_columns_remain_unsupported_without_erasing_native_roles")
@@ -104,13 +104,10 @@ OPTIONAL_NATIVE_MODULES = {
         "registry::postgres::telemetry::transaction_metadata::native_tests::",
     ),
     "culprit-mssql-provider": (
-        "activity::native_tests::census::idle_connections::",
         "telemetry::replication::native_tests::",
-        "an_owned_native_page_task_holder_requires_the_reported_pointer_and_exact_current_request",
-        "local_native_writer_plans_keep_targeted_writes_separate_from_readers_and_other_resources",
         "exact_original_scalar_metadata_is_observed_without_memory_collection",
         "exact_original_scalar_metadata_is_observed_between_memory_source_phases",
-        MSSQL_EMPTY_CATALOG_TEST, *MSSQL_FULL_TEXT_TESTS, MSSQL_SQL2016_TEST,
+        MSSQL_EMPTY_CATALOG_TEST, MSSQL_SQL2016_TEST,
     ),
 }
 POSTGRES_OUTPUT_CONSUMER_TEST = ("checks_synthesis::explanations::context_tests::native_output_blocking::"
@@ -129,6 +126,9 @@ MSSQL_WORKER_STARVATION_TEST = (
 MSSQL_REFUSED_CONNECTION = "registry::mssql::refused_connection::"
 MSSQL_RELATIONAL_INPUT_TESTS = "registry::mssql::relational_inputs::"
 MSSQL_NATIVE_CAPTURES = "registry::mssql::native_captures::"
+MSSQL_STRICT_HOLDER = "an_owned_native_page_task_holder_requires_the_reported_pointer_and_exact_current_request"
+MSSQL_STRICT_WRITER = "local_native_writer_plans_keep_targeted_writes_separate_from_readers_and_other_resources"
+MSSQL_MARS_CENSUS = MSSQL_NATIVE_CAPTURES + "mars_census::"
 MSSQL_AGENT_TESTS = MSSQL_NATIVE_CAPTURES + "jobs::"
 MSSQL_CDC_TESTS = MSSQL_NATIVE_CAPTURES + "cdc::"
 MSSQL_INSTANCE_CENSUS = MSSQL_NATIVE_CAPTURES + "census::"
@@ -612,8 +612,8 @@ SELECT 1;"""
         optional = OPTIONAL_NATIVE_MODULES.get(crate, ())
         if self.fixture.engine == "mssql" and crate == "culprit-workspace":
             optional += (MSSQL_SCALAR_GRANT_TEST, MSSQL_REFUSED_CONNECTION, MSSQL_QUERY_HISTORY_TEST,
-                         MSSQL_AGENT_TESTS, MSSQL_CDC_TESTS, MSSQL_INSTANCE_CENSUS, MSSQL_SCHEMA_QUEUE, AG_WORKLOAD_TEST,
-                         MSSQL_DATABASE_COUNTER_TEST)
+                         MSSQL_AGENT_TESTS, MSSQL_CDC_TESTS, MSSQL_INSTANCE_CENSUS, MSSQL_MARS_CENSUS, MSSQL_STRICT_HOLDER, MSSQL_STRICT_WRITER, MSSQL_SCHEMA_QUEUE, AG_WORKLOAD_TEST,
+                         MSSQL_DATABASE_COUNTER_TEST, *MSSQL_FULL_TEXT_TESTS)
         skips += [module for module in optional if module not in selection]
         run_tests(self.commands, crate, selection, self.test_environment() | (environment or {}),
                   library=library, skip=list(dict.fromkeys(skips)), test_features=test_features)
@@ -626,7 +626,7 @@ SELECT 1;"""
                 elif crate == "culprit-workspace" and selection.startswith("registry::mysql::fixture::"):
                     self.test(crate, selection, test_features=("mysql-native-tests",))
                 elif crate == "culprit-workspace" and (selection.startswith((MSSQL_RELATIONAL_INPUT_TESTS, MSSQL_REFUSED_CONNECTION, MSSQL_NATIVE_CAPTURES))
-                                                     or selection == MSSQL_WORKER_STARVATION_TEST):
+                                                     or selection in (MSSQL_WORKER_STARVATION_TEST, MSSQL_STRICT_HOLDER, MSSQL_STRICT_WRITER)):
                     self.test(crate, selection, test_features=("mssql-native-tests",))
                 else:
                     self.test(crate, selection, library=crate != "culprit-workspace",
@@ -852,7 +852,7 @@ MSSQL_DEDICATED_CASES = {
     "mssql-database-counters": (Database, (("culprit-workspace", MSSQL_DATABASE_COUNTER_TEST),)),
     "mssql-query-history": (EmptyCatalogDatabase, (("culprit-workspace", MSSQL_QUERY_HISTORY_TEST),)),
     "mssql-scalar-grant": (ScalarGrantDatabase, (("culprit-workspace", MSSQL_SCALAR_GRANT_TEST),)),
-    "mssql-fulltext": (FullTextDatabase, tuple(("culprit-mssql-provider", case) for case in MSSQL_FULL_TEXT_TESTS)),
+    "mssql-fulltext": (FullTextDatabase, tuple(("culprit-workspace", case) for case in MSSQL_FULL_TEXT_TESTS)),
 }
 
 

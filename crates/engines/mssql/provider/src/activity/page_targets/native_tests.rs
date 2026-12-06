@@ -3,8 +3,6 @@
 pub(crate) mod ag_redo_blocking;
 #[cfg(test)]
 mod contention;
-#[cfg(test)]
-mod durable_capture;
 pub(crate) mod fixture;
 #[cfg(test)]
 mod holders;
@@ -16,17 +14,18 @@ pub(crate) mod owned_page;
 pub(crate) mod parallel_operator_profile;
 #[cfg(feature = "native-test-support")]
 mod parallel_tasks;
+#[cfg(any(test, feature = "native-test-support"))]
+pub(crate) mod population_gate;
 #[cfg(feature = "native-test-support")]
 pub(crate) mod serial_input_profile;
 #[cfg(test)]
 mod shared_tempdb;
-#[cfg(test)]
-mod topology;
+#[cfg(any(test, feature = "native-test-support"))]
+pub(crate) mod topology;
 #[cfg(feature = "native-test-support")]
 pub(crate) mod worker_starvation_native;
 pub(crate) mod workload;
-#[cfg(test)]
-mod writers;
+pub(crate) mod writers;
 #[cfg(test)]
 use super::*;
 #[cfg(test)]

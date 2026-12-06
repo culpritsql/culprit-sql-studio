@@ -5,7 +5,12 @@ use crate::{
     local_source::Context,
     read::{NativeRead, Parameter, ReadError},
 };
-use culprit_core::{Result, telemetry::*};
+use culprit_model::Result;
+use culprit_mssql_knowledge::{
+    catalog::index_operations::{MssqlIndexCounter, MssqlIndexOperations},
+    resources::session_read::NativeReadSettlement,
+};
+use culprit_protocol::{CollectionBudget, CollectionStop, NativeReadContext, SourceShutdown};
 use std::collections::BTreeMap;
 
 const MAX_OWNED_DATABASE_INDEX_ROWS: usize = 256;
@@ -39,36 +44,34 @@ pub(super) struct IndexMeasurement<R: NativeRead> {
     started: Option<Started>,
 }
 
-pub(in crate::activity::page_targets::native_tests) struct IndexWindow {
+pub struct IndexWindow {
     before: Indexes,
     after: Indexes,
     context: NativeReadContext,
     queries: u32,
-    metrics: ReadWorkMetrics,
+    metrics: crate::SourceReadMetrics,
 }
 
 impl IndexWindow {
-    pub(in crate::activity::page_targets::native_tests) fn delta(
-        &self,
-        name: &str,
-        counter: MssqlIndexCounter,
-    ) -> Result<u64> {
+    pub fn delta(&self, name: &str, counter: MssqlIndexCounter) -> Result<u64> {
         counter_delta(&self.before, &self.after, name, counter)
     }
+    #[cfg(test)]
     pub(in crate::activity::page_targets::native_tests) fn before(&self) -> &Indexes {
         &self.before
     }
+    #[cfg(test)]
     pub(in crate::activity::page_targets::native_tests) fn after(&self) -> &Indexes {
         &self.after
     }
-    pub(in crate::activity::page_targets::native_tests) fn context(&self) -> &NativeReadContext {
+    pub fn context(&self) -> &NativeReadContext {
         &self.context
     }
-    pub(in crate::activity::page_targets::native_tests) fn queries(&self) -> u32 {
+    pub fn queries(&self) -> u32 {
         self.queries
     }
-    pub(in crate::activity::page_targets::native_tests) fn metrics(&self) -> &ReadWorkMetrics {
-        &self.metrics
+    pub fn metrics(&self) -> crate::SourceReadMetrics {
+        crate::SourceReadMetrics { client: self.metrics.client.clone(), session: self.metrics.session.clone() }
     }
 }
 
@@ -116,8 +119,7 @@ impl<R: NativeRead> IndexMeasurement<R> {
             return Err(CollectionStop::CancellationUnconfirmed.error());
         }
         let (after, context) = result?;
-        let metrics = crate::test_support::captured_read_metrics(self.reader.source_metrics())
-            .ok_or_else(|| invalid("owned index read accounting was absent"))?;
+        let metrics = self.reader.source_metrics().ok_or_else(|| invalid("owned index read accounting was absent"))?;
         let queries = self.reader.queries();
         qualify_accounting(&metrics, queries)?;
         let before = self.started.as_ref().ok_or_else(|| invalid("owned index baseline was absent"))?.indexes.clone();
@@ -174,16 +176,21 @@ pub(in crate::activity::page_targets::native_tests) fn same_index_target(
         && before.reset == after.reset
 }
 
-fn qualify_accounting(metrics: &ReadWorkMetrics, queries: u32) -> Result<()> {
+fn qualify_accounting(metrics: &crate::SourceReadMetrics, queries: u32) -> Result<()> {
     if queries != ROUND_QUERIES
-        || !metrics.is_valid()
-        || metrics.has_unconfirmed_work()
-        || metrics.untracked_tasks != 0
+        || !metrics.client.is_valid()
+        || metrics.client.has_unconfirmed_work()
         || metrics
+            .session
+            .as_ref()
+            .is_some_and(|work| !work.is_valid(|_| false) || work.settlement == NativeReadSettlement::Unconfirmed)
+        || metrics.client.untracked_tasks != 0
+        || metrics
+            .client
             .templates
             .iter()
             .any(|template| template.failures != 0 || template.timeouts != 0 || template.cancellations != 0)
-        || metrics.templates.iter().map(|template| u64::from(template.completed_tasks)).sum::<u64>()
+        || metrics.client.templates.iter().map(|template| u64::from(template.completed_tasks)).sum::<u64>()
             != u64::from(queries)
     {
         return Err(invalid("owned index window did not settle its exact successful native reads"));
@@ -381,7 +388,10 @@ mod tests {
         assert_eq!(before.sql, after.sql);
         assert_eq!(before.limit, MAX_OWNED_DATABASE_INDEX_ROWS + 1);
         assert!(matches!(&before.parameters[..], [Parameter::Integer(257)]));
-        assert_eq!(window.metrics().templates.iter().map(|task| task.completed_tasks).sum::<u32>(), ROUND_QUERIES);
+        assert_eq!(
+            window.metrics().client.templates.iter().map(|task| task.completed_tasks).sum::<u32>(),
+            ROUND_QUERIES
+        );
     }
 
     #[tokio::test]

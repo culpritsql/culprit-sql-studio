@@ -39,8 +39,6 @@ pub(crate) use actual_plans::actual_plan_capture;
 pub(crate) use actual_plans::actual_plan_capture_admitted;
 #[cfg(test)]
 pub(crate) use actual_plans::actual_plans;
-#[cfg(test)]
-pub(crate) mod owned_captures;
 pub use cost_receipts::receipt_directory;
 pub use cost_receipts::save_cost_receipt;
 #[cfg(any(test, feature = "native-test-support"))]
@@ -69,7 +67,6 @@ pub(crate) fn config(port: u16, database: &str, password: &str, application: &st
     config.command_timeout(Some(Duration::from_secs(40)));
     config
 }
-/// Local fixture setup stays separate from portable measurement and never changes source admission.
 #[cfg(test)]
 pub(crate) async fn measured_read(
     pool: std::sync::Arc<crate::conn::Pool>,
@@ -78,7 +75,8 @@ pub(crate) async fn measured_read(
     database: &str,
     budget: culprit_protocol::CollectionBudget,
 ) -> culprit_model::Result<crate::read::measurement::MeasuredRead> {
-    measured_read_with_receipt(pool, port, password, database, budget, measurement_receipt).await
+    let observer = config(port, database, password, "culprit-cost-observer");
+    measured_read_with_receipt(pool, port, observer, budget, measurement_receipt).await
 }
 
 #[cfg(test)]
@@ -90,15 +88,13 @@ pub(crate) fn measurement_receipt(work: crate::SourceReadMetrics) -> crate::read
 pub(crate) async fn measured_read_with_receipt(
     pool: std::sync::Arc<crate::conn::Pool>,
     port: u16,
-    password: &str,
-    database: &str,
+    observer: Config,
     budget: culprit_protocol::CollectionBudget,
     bind_metrics: crate::read::measurement::BindMetrics,
 ) -> culprit_model::Result<crate::read::measurement::MeasuredRead> {
     budget.validate()?;
     pool.ensure_available()?;
-    let observer_pool =
-        std::sync::Arc::new(crate::conn::Pool::new(config(port, database, password, "culprit-cost-observer"), None));
+    let observer_pool = std::sync::Arc::new(crate::conn::Pool::new(observer, None));
     let observer = crate::read::measurement::HeldObserver::acquire(observer_pool).await?;
     crate::read::measurement::MeasuredRead::open(pool, "127.0.0.1", port, observer, budget, bind_metrics).await
 }

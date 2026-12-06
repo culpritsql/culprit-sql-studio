@@ -11,6 +11,8 @@ pub(crate) mod current_execution_profile;
 pub(crate) mod current_request_work;
 pub(crate) mod database_context;
 mod idle_connections;
+#[cfg(feature = "native-test-support")]
+pub(crate) mod mars_census_fixture;
 pub(crate) mod memory;
 pub(crate) mod page_server_reads;
 pub(crate) mod page_targets;

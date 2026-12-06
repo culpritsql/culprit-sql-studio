@@ -16,10 +16,14 @@ mod catalog;
 mod cdc;
 mod census;
 mod change_feed;
+mod cleanup;
 mod compilation_cost;
 mod current_work;
+mod full_text;
 mod history;
+mod holders;
 mod jobs;
+mod mars_census;
 mod native_failures;
 mod page_wait;
 mod pool_operational;
@@ -27,11 +31,15 @@ mod readable_member;
 mod replica_workload;
 mod request_memory;
 mod rowgroups;
+mod scalar;
 mod schema_queue;
 mod scripted;
+mod source_diagnostics;
 mod state;
 mod table_memory;
 mod task_space;
+mod topology;
+mod writers;
 use native_capture::Captured;
 
 const SAVED_ID: &str = "owned-native-capture-route";
@@ -70,22 +78,45 @@ impl OwnedCaptures {
         cancellation: &CollectionCancellation,
     ) -> Result<Captured> {
         Box::pin(async {
-            let recipe = crate::registry::registration(culprit_core::engine_ids::MSSQL)
-                .unwrap()
-                .telemetry_recipes()
-                .to_vec()
-                .into_iter()
-                .find(|recipe| recipe.accepts(&provisional))
-                .ok_or_else(|| culprit_core::Error::invalid("native fixture recipe not declared"))?;
-            let request = CollectionRequest { budget: provisional.budget.intersection(&recipe.budget), ..provisional };
+            let request = Self::bound_request(provisional)?;
             let provider = &self.provider;
+            let retained_plans =
+                request.selection == CollectionSelection::plain_snapshot(SnapshotDataset::RetainedPlans);
             self.retained
                 .capture_saved(
                     "owned-native-capture-fixture",
                     fixture_capture_route(SAVED_ID),
                     request,
                     cancellation,
-                    |_| InstalledSource(provider),
+                    |capture| InstalledSource { provider, diagnostic: retained_plans.then(|| capture.clone()) },
+                )
+                .await
+        })
+        .await
+    }
+
+    fn bound_request(provisional: CollectionRequest) -> Result<CollectionRequest> {
+        let recipe = crate::registry::mssql::recipes::declarations()
+            .into_iter()
+            .find(|recipe| recipe.accepts(&provisional))
+            .ok_or_else(|| culprit_core::Error::invalid("native fixture recipe not declared"))?;
+        Ok(CollectionRequest { budget: provisional.budget.intersection(&recipe.budget), ..provisional })
+    }
+
+    async fn capture_prepared(
+        &mut self,
+        request: CollectionRequest,
+        source: Box<dyn TelemetrySource>,
+        cancellation: &CollectionCancellation,
+    ) -> Result<Captured> {
+        Box::pin(async {
+            self.retained
+                .capture_saved(
+                    "owned-native-capture-fixture",
+                    fixture_capture_route(SAVED_ID),
+                    request.clone(),
+                    cancellation,
+                    |_| scripted::SingleSource::new(request, source),
                 )
                 .await
         })
@@ -136,7 +167,10 @@ impl OwnedCaptures {
     }
 }
 
-struct InstalledSource<'a>(&'a MssqlBinding);
+struct InstalledSource<'a> {
+    provider: &'a MssqlBinding,
+    diagnostic: Option<CaptureIdentity>,
+}
 
 #[async_trait::async_trait]
 impl SourceFactory<BuiltinCaptureFiles> for InstalledSource<'_> {
@@ -145,9 +179,12 @@ impl SourceFactory<BuiltinCaptureFiles> for InstalledSource<'_> {
     }
 
     async fn open(&self, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
-        let source = self.0.telemetry_source(request)?;
+        let source = self.provider.telemetry_source(request)?;
         assert_eq!(source.query_count(), 0, "native work starts only after the collector owns the source");
-        Ok(source)
+        Ok(match &self.diagnostic {
+            Some(capture) => source_diagnostics::source(source, capture.clone()),
+            None => source,
+        })
     }
 }
 

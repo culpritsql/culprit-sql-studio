@@ -4,12 +4,12 @@ use culprit_model::Result;
 use futures_util::future::LocalBoxFuture;
 use std::time::Instant;
 
-pub use super::workload::{CompletedWorker, WRITER_APPLICATIONS, WRITERS_PER_PATTERN};
+pub use super::workload::{CompletedWorker, HOLDER_INSERTS_PER_WORKER, WRITER_APPLICATIONS, WRITERS_PER_PATTERN};
 mod current_work;
 mod schema_queue;
 pub use schema_queue::{GATE_APP, OTHER_APP, VICTIM_APP};
 
-pub struct PageFixture<'a>(&'a mut Fixture);
+pub struct PageFixture<'a>(pub(super) &'a mut Fixture);
 
 impl PageFixture<'_> {
     pub fn provider(&self) -> Result<crate::MssqlProvider> {
@@ -20,6 +20,35 @@ impl PageFixture<'_> {
             environment: culprit_model::Environment::Development,
             pool: pool.clone(),
         })
+    }
+
+    pub async fn prepare_writer_pages(&mut self) -> Result<()> {
+        self.0.prepare_writer_pages().await
+    }
+
+    pub async fn start_other_target_gate(&mut self) -> Result<()> {
+        self.0.start_other_target_gate().await
+    }
+
+    pub async fn begin_index_measurement(&mut self) -> Result<()> {
+        self.0.begin_index_measurement().await
+    }
+
+    pub async fn finish_index_measurement(&mut self) -> Result<super::fixture::IndexWindow> {
+        self.0.finish_index_measurement().await
+    }
+
+    pub async fn start_writer_workload(&mut self) -> Result<Instant> {
+        self.0.start_writer_workload().await
+    }
+
+    pub fn writer_workload_finished(&self) -> bool {
+        self.0.writer_workload_finished()
+    }
+
+    pub async fn finish_writer_workload(&mut self) -> Result<(usize, super::writers::workload::CompletionCounts)> {
+        let completed = self.0.finish_writer_workload().await?;
+        Ok((completed.len(), super::writers::workload::require_completions(&completed)?))
     }
 
     pub async fn start_holder_gate(&mut self) -> Result<()> {

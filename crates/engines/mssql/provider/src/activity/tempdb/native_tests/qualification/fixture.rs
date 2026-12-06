@@ -48,8 +48,7 @@ impl CostFixture {
         crate::test_support::measured_read_with_receipt(
             self.pool.clone(),
             self.port,
-            self.password.expose_secret(),
-            &self.database,
+            config(self.port, &self.database, self.password.expose_secret(), "culprit-cost-observer"),
             budget,
             self.receipts.read_work,
         )

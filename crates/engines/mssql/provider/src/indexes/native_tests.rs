@@ -7,7 +7,7 @@ use crate::{
 };
 #[cfg(test)]
 use culprit_core::telemetry::*;
-use culprit_mssql_knowledge::catalog::indexes::MssqlColumnstoreConfiguration;
+use culprit_mssql_knowledge::catalog::{MssqlCatalogAvailability, indexes::MssqlColumnstoreConfiguration};
 use culprit_mssql_portable::plan::MssqlObjectIdentity;
 use culprit_protocol::SourceShutdown;
 use futures_util::FutureExt;

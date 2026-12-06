@@ -61,12 +61,10 @@ async fn prove(fixture: &mut WorkerStarvationFixture<'_>, cancellation: &Collect
     let basis = Box::pin(capture_subject(&mut captures, fixture, shared_subject.clone(), op_sel.clone(), cancellation))
         .await
         .inspect_err(|error| report_failure("worker scheduler burst capture", error))?;
-    let (episode, focus, execution, queue_during_burst) = build_worker_question(&basis)
+    let queue_during_burst = worker_queue_count(&basis)?;
+    assert!(queue_during_burst > 0, "the sealed scheduler original must observe native work queued during the burst");
+    let (episode, focus, execution) = build_worker_question(&basis)
         .inspect_err(|error| report_failure("worker bind original scheduler row", error))?;
-    assert!(
-        queue_during_burst > 0,
-        "native scheduler work_queue_count must be positive during saturation: {queue_during_burst}"
-    );
 
     Box::pin(fixture.drain_staggered_burst_waves(cancellation))
         .await
@@ -285,10 +283,7 @@ fn worker_queue_count(op_cap: &Captured) -> Result<u64> {
     Ok(total)
 }
 
-fn build_worker_question(
-    basis: &Captured,
-) -> Result<(DiagnosticEpisode, SourceReadFocus, SourceReadExecutionScope, u64)> {
-    let count = worker_queue_count(basis)?;
+fn build_worker_question(basis: &Captured) -> Result<(DiagnosticEpisode, SourceReadFocus, SourceReadExecutionScope)> {
     let source = basis.source()?;
     let refs = (0..basis.records.len()).map(|i| basis.reference(i)).collect::<Result<Vec<_>>>()?;
     let rows = basis
@@ -309,10 +304,10 @@ fn build_worker_question(
         .find(|ep| {
             ep.source_read_focus(SourceReadQuestion::Mssql(MssqlQuestion::WorkerStarvation)).ok().flatten().is_some()
         })
-        .expect("positive worker-queue count must start MssqlWorkerQueue episode");
+        .ok_or_else(|| culprit_core::Error::invalid("positive native queue could not bind a worker episode"))?;
     let focus = episode.source_read_focus(SourceReadQuestion::Mssql(MssqlQuestion::WorkerStarvation))?.unwrap();
     let execution = SourceReadExecutionScope::from_context(focus.question, &focus.original_context(source)?)?;
-    Ok((episode, focus, execution, count))
+    Ok((episode, focus, execution))
 }
 
 fn build_worker_answer(

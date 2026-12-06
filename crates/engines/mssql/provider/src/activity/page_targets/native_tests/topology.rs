@@ -1,35 +1,46 @@
 //! Native mapping controls only. Granted PAGE locks locate owned pages; they establish no latch wait or holder.
-use super::durable_capture::OwnedCaptures;
-use super::durable_capture::require_readable_capture;
-use super::fixture;
+#[cfg(feature = "native-test-support")]
 use super::fixture::Fixture;
 use super::fixture::invalid;
+#[cfg(feature = "native-test-support")]
+use crate::activity::{IdentityDetail, ReadOptions};
 use crate::{
-    activity::{ActivityReader, IdentityDetail, ReadOptions},
+    activity::ActivityReader,
     read::{Parameter, ReadError, integer, text},
     value::Rec,
 };
-use culprit_core::telemetry::MssqlDataset;
-use culprit_core::{Result, SourceState, telemetry::*};
+use culprit_model::{Result, time::canonical_time};
+#[cfg(test)]
+use culprit_mssql_knowledge::request_work::page_waits::PageHeaderFacts;
+use culprit_mssql_knowledge::request_work::page_waits::{MappedPageTarget, PageWaitTargetKind};
+#[cfg(feature = "native-test-support")]
+use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown};
+#[cfg(feature = "native-test-support")]
 use futures_util::FutureExt;
-use std::{collections::BTreeMap, panic::AssertUnwindSafe, time::Duration};
+use std::collections::BTreeMap;
+#[cfg(feature = "native-test-support")]
+use std::{panic::AssertUnwindSafe, time::Duration};
 
 use super::super::{chronological, context, mapped_target, rows::PageAddress};
 
 mod branch;
-mod reuse;
+pub(crate) mod reuse;
 
 const TREE: &str = "page_fixture_topology_tree";
 const HEAP: &str = "page_fixture_topology_heap";
 const LOCKED_TARGETS: usize = 3;
 const TARGETS: usize = 4;
+#[cfg(feature = "native-test-support")]
 const HEADER_QUERIES: u32 = 10;
 // Boxed authority 3, population 1, capture-end authority 3 and frozen final verification 3.
 // A capture-end point does not replace the delivery owner's independent final verification.
-const QUIET_QUERIES: u32 = 10;
+#[cfg(feature = "native-test-support")]
+pub const QUIET_QUERIES: u32 = 10;
+#[cfg(feature = "native-test-support")]
 const SETUP_TIMEOUT: Duration = Duration::from_secs(5);
 
 // Fixed 129 inserted rows, below 0.2MiB of row payload. This SQL exists only in the nonce-owned fixture.
+#[cfg(feature = "native-test-support")]
 const SETUP: &str = r#"/* culprit fixture topology setup only */
 CREATE TABLE dbo.page_fixture_topology_tree(id int NOT NULL CONSTRAINT PK_page_fixture_topology_tree PRIMARY KEY CLUSTERED,payload binary(1000) NOT NULL);
 WITH digit(v) AS(SELECT v FROM(VALUES(0),(1),(2),(3),(4),(5),(6),(7),(8),(9))d(v)),
@@ -39,6 +50,7 @@ IF @@ROWCOUNT<>128 THROW 51000,'owned tree seed quota incomplete',1;
 CREATE TABLE dbo.page_fixture_topology_heap(id int NOT NULL,payload binary(1000) NOT NULL);
 INSERT dbo.page_fixture_topology_heap VALUES(1,CONVERT(binary(1000),0x01));"#;
 
+#[cfg(feature = "native-test-support")]
 const LOCK_PAGES: &str = r#"/* culprit fixture PAGE locks are locators, never latch owners */
 SET LOCK_TIMEOUT 1000;BEGIN TRANSACTION;DECLARE @owned int;
 SELECT @owned=id FROM dbo.page_fixture_topology_tree WITH(PAGLOCK,XLOCK,HOLDLOCK,FORCESEEK) WHERE id IN(1,128);
@@ -258,7 +270,8 @@ fn require_shapes(targets: &[MappedPageTarget]) -> Result<()> {
     Ok(())
 }
 
-async fn prove(fixture: &mut Fixture) -> Result<()> {
+#[cfg(feature = "native-test-support")]
+async fn map_fixture(fixture: &mut Fixture) -> Result<TopologyMapping> {
     let setup = format!("USE [{}];{SETUP} USE master;", fixture.database_name());
     tokio::time::timeout(SETUP_TIMEOUT, Box::pin(fixture.execute(&setup)))
         .await
@@ -285,7 +298,7 @@ async fn prove(fixture: &mut Fixture) -> Result<()> {
     let result = AssertUnwindSafe(Box::pin(mapping(&mut reader))).catch_unwind().await;
     let shutdown = Box::pin(reader.close()).await;
     let queries = reader.query_count();
-    let metrics = crate::test_support::captured_read_metrics(reader.source_metrics());
+    let metrics = reader.source_metrics();
     drop(reader);
     let targets = match result {
         Err(panic) => std::panic::resume_unwind(panic),
@@ -298,57 +311,21 @@ async fn prove(fixture: &mut Fixture) -> Result<()> {
         return Err(invalid("native header/locator/context accounting changed"));
     }
     require_shapes(&targets)?;
-    let mut outbox = OwnedCaptures::new(fixture)?;
-    let quiet = outbox
-        .capture(CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets)))
-        .await?;
-    require_readable_capture(&quiet)?;
-    let original = quiet.source()?.observation.snapshot().ok_or_else(|| invalid("original page snapshot missing"))?;
-    if !quiet.records.is_empty() || original.records != 0 {
-        return Err(invalid(&format!(
-            "quiet native source published {} rows with {} declared observations; a granted page lock is not an observed latch wait",
-            quiet.records.len(),
-            original.records
-        )));
-    }
-    if quiet.manifest.source_queries != QUIET_QUERIES {
-        return Err(invalid(&format!(
-            "quiet native source used {} queries; expected {QUIET_QUERIES} without header enrichment",
-            quiet.manifest.source_queries
-        )));
-    }
-    if original
-        .sources
-        .iter()
-        .any(|source| source.records != 0 || source.state != SourceState::Partial || source.complete_scope)
-    {
-        return Err(invalid(&format!("quiet native source coverage changed: {:?}", original.sources)));
-    }
-    Box::pin(fixture.release_holder_gate()).await?;
-    outbox.verify_retained(&quiet).await?;
-    crate::test_support::save_cost_receipt(
-        &crate::test_support::receipt_directory(),
-        "owned-page-topology-mapping-controls",
-        &serde_json::json!({
-            "successful":true,"native_targets":targets,"header_owner_queries":queries,"header_read_metrics":metrics,
-            "quiet_original_manifest":quiet.manifest,"quiet_source_queries":QUIET_QUERIES,
-            "extra_fixture_setup_dispatches":1,"extra_fixture_rows":129,
-            "fixture_gate_lock_dispatches":1,"fixture_gate_rollback_dispatches":1,
-            "fixture_gate_connections":1,"fixture_gate_is_not_a_latch_holder":true,
-            "gate_work":"one owned transaction; two exact clustered endpoint keys and one heap row",
-            "native_mapping_only":true,"quiet_source_population_complete":false,"healthy_zero_inferred":false,"actual_page_wait_proved":false,"latch_holder_proved":false,
-            "branch_target_proved":true,"branch_locator_queries":1,"branch_locator_is_not_a_wait_or_holder":true,
-            "physical_io_proved":false,"causal_contribution_proved":false,
-            "continuous_allocation_proved":false,"source_cost_qualified":false,
-        }),
-    )?;
-    Ok(())
+    Ok(TopologyMapping { targets, queries, metrics })
 }
 
-#[tokio::test]
-#[ignore = "requires the existing nonce-owned loopback SQL2019+ fixture; native heap/leaf/branch mapping and quiet-wait refusal only, no latch holder/cause qualification"]
-async fn local_owned_heap_and_leaf_mapping_require_exact_native_roster_without_wait_enrichment() {
-    fixture::run(|fixture| Box::pin(prove(fixture))).await;
+#[cfg(feature = "native-test-support")]
+pub struct TopologyMapping {
+    pub targets: Vec<MappedPageTarget>,
+    pub queries: u32,
+    pub metrics: Option<crate::SourceReadMetrics>,
+}
+
+#[cfg(feature = "native-test-support")]
+impl super::owned_page::PageFixture<'_> {
+    pub async fn map_owned_topology(&mut self) -> Result<TopologyMapping> {
+        map_fixture(self.0).await
+    }
 }
 
 #[cfg(test)]
@@ -507,13 +484,14 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "native-test-support")]
     #[test]
     fn new_native_mapping_futures_remain_bounded_without_constructing_an_admitted_fixture() {
         const MAX_INLINE_FUTURE_BYTES: usize = 4096;
         fn future_bytes<A, F: std::future::Future>(_: impl FnOnce(A) -> F) -> usize {
             std::mem::size_of::<F>()
         }
-        let case = future_bytes(|fixture: &'static mut Fixture| prove(fixture));
+        let case = future_bytes(|fixture: &'static mut Fixture| map_fixture(fixture));
         let mapping = future_bytes(|reader: &'static mut ActivityReader| super::mapping(reader));
         eprintln!("owned topology mapping futures: case={case}; mapping={mapping}");
         assert!(case <= MAX_INLINE_FUTURE_BYTES);

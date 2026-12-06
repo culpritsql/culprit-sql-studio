@@ -1,6 +1,7 @@
 //! Own the real bounded columnstore rowgroup fixture and retire its original control session.
 use super::*;
 use culprit_mssql_knowledge::columnstore_rowgroups::MssqlColumnstoreTarget;
+use culprit_protocol::CollectionStop;
 use futures_util::future::LocalBoxFuture;
 
 pub struct RowgroupFixture<'a>(Fixture<'a>);
