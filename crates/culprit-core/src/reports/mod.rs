@@ -36,7 +36,6 @@ pub mod source_overhead_report;
 pub mod statement_grant_report;
 pub mod statement_work_report;
 pub mod storage_report;
-pub mod table_memory_report;
 pub mod task_space_report;
 pub mod tempdb_metadata_memory_report;
 pub mod tuning_report;

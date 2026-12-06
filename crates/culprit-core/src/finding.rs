@@ -173,7 +173,7 @@ mod telemetry_finding {
         pub tempdb_metadata_memory: Option<Box<crate::TempdbMetadataMemoryReport>>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
-        pub table_memory: Option<Vec<crate::TableMemoryReport>>,
+        pub table_memory: Option<Vec<culprit_mssql::operations::table_memory::TableMemoryReport>>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
         pub group_replication: Option<Vec<crate::GroupReplicationReport>>,

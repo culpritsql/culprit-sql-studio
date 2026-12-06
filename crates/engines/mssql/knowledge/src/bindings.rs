@@ -279,6 +279,8 @@ fn export_engine_declarations() {
     crate::operations::persistent_versions::MssqlPersistentVersionStore::export(&config).unwrap();
     crate::operations::table_memory::MssqlTableMemoryMetadata::export(&config).unwrap();
     crate::operations::table_memory::MssqlTableMemory::export(&config).unwrap();
+    crate::operations::table_memory::TableMemoryOrigin::export(&config).unwrap();
+    crate::operations::table_memory::TableMemoryReport::export(&config).unwrap();
     crate::operations::full_text_populations::MssqlFullTextPopulationMetadata::export(&config).unwrap();
     crate::operations::full_text_populations::MssqlFullTextPopulationTarget::export(&config).unwrap();
     crate::operations::full_text_populations::MssqlFullTextPopulation::export(&config).unwrap();

@@ -226,9 +226,9 @@ pub use mssql::{
     request_memory_acquisition_context, retained_plan_proofs_match, retained_relational_inputs_match,
     retained_suspect_pages, same_sql_server_page, source_supports_parameter_context, source_supports_relational_inputs,
     suspect_page_context, suspect_page_observation, suspect_page_sample, suspect_pages_header_is_valid,
-    table_memory_context, table_memory_header_is_valid, tempdb_metadata_memory_owner_is_qualified,
-    tempdb_metadata_memory_source_is_valid, valid_change_capture_header, worker_point_fits_source,
-    worker_starvation_evidence,
+    table_memory_context, table_memory_from_capture, table_memory_from_original, table_memory_header_is_valid,
+    tempdb_metadata_memory_owner_is_qualified, tempdb_metadata_memory_source_is_valid, valid_change_capture_header,
+    worker_point_fits_source, worker_starvation_evidence,
 };
 pub(crate) use mssql::{
     backup_history_point_fits_source, component_fits_source, component_read, database_file_fits_source,

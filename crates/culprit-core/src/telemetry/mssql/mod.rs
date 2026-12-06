@@ -210,7 +210,7 @@ pub use suspect_pages::{
 pub use table_memory::table_memory_point_fits_source;
 pub use table_memory::{
     MSSQL_TABLE_MEMORY_SOURCE, MssqlTableMemory, MssqlTableMemoryMetadata, table_memory_context,
-    table_memory_header_is_valid,
+    table_memory_from_capture, table_memory_from_original, table_memory_header_is_valid,
 };
 pub use tempdb_metadata_memory::{
     MAX_MSSQL_TEMPDB_METADATA_CONSUMERS, MSSQL_TEMPDB_METADATA_CONSUMER_KIND, MSSQL_TEMPDB_METADATA_CONSUMERS,

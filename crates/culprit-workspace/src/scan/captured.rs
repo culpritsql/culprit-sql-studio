@@ -142,7 +142,7 @@ impl CapturedScanEvidence {
     }
 
     pub(crate) fn table_memory(read: Box<CapturedOperationalRead>) -> Result<Self> {
-        culprit_core::analysis::table_memory::explain_captured(&read)?;
+        culprit_core::telemetry::table_memory_from_capture(&read)?;
         Ok(Self::TableMemory(read))
     }
     pub(crate) fn full_text_populations(read: Box<CapturedOperationalRead>) -> Result<Self> {

@@ -251,6 +251,7 @@ def binding_owners():
             MssqlCdcStatus MssqlChangeFeedAvailability MssqlChangeFeedData MssqlChangeFeedError MssqlChangeFeedObservation
             MssqlChangeFeedScanSession MssqlCleanupHorizon MssqlCleanupTransaction MssqlFullTextPopulation MssqlFullTextPopulationMetadata
             MssqlFullTextPopulationTarget MssqlPersistentVersionStore MssqlTableMemory MssqlTableMemoryMetadata MssqlVersionCleanupSweep
+            TableMemoryOrigin TableMemoryReport
             QueueKind QueueSample
             MssqlIndexExt MssqlTableExt
             DefaultGenerator MssqlCatalogObject MssqlCheckConstraint MssqlColumnDefinition MssqlColumnstoreColumn

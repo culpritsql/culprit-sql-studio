@@ -11,12 +11,7 @@ fn report(case: TableMemoryCase) -> TableMemoryReport {
             row
         })
         .collect::<Vec<_>>();
-    culprit_core::analysis::table_memory::explain(culprit_core::analysis::table_memory::TableMemoryEvidence {
-        source: &source,
-        observations: &rows,
-        read_complete: true,
-    })
-    .unwrap()
+    culprit_core::telemetry::table_memory_from_original(&source, &rows, true).unwrap()
 }
 #[test]
 fn selected_table_memory_human_output_keeps_exact_native_metrics_and_every_original_qualification() {

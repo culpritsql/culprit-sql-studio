@@ -173,7 +173,7 @@ impl MssqlCaptureAnalysis {
             }
             MssqlCaptureAnalysis::ConfiguredLogRates => configured_log_rates(read),
             MssqlCaptureAnalysis::TableMemory => Ok(LocalSnapshotReport::Mssql(MssqlSnapshotReport::TableMemory(
-                Box::new(culprit_core::analysis::table_memory::explain_captured(read)?),
+                Box::new(culprit_core::telemetry::table_memory_from_capture(read)?),
             ))),
             MssqlCaptureAnalysis::ColumnstoreRowgroups => {
                 Ok(LocalSnapshotReport::Mssql(MssqlSnapshotReport::ColumnstoreRowgroups(Box::new(

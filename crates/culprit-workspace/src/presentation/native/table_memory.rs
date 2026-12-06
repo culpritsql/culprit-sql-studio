@@ -2,7 +2,7 @@
 use super::{
     SourceQualification, Summary, append_remaining_limitations, native_metrics, native_work_summary, statement,
 };
-use culprit_core::TableMemoryReport;
+use culprit_core::reports::mssql::TableMemoryReport;
 pub fn table_memory(report: &TableMemoryReport) -> String {
     let target = report.original.as_ref().map(|original| {
         format!("{}.{}", statement::preview(&original.metadata.schema), statement::preview(&original.metadata.name))

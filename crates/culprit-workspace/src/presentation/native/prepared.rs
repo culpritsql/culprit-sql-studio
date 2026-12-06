@@ -2,10 +2,11 @@
 
 use super::*;
 use crate::presentation::query_history::{self, Fragment};
+use culprit_core::reports::mssql::TableMemoryReport;
 use culprit_core::{
     CdcReport, ChangeFeedReport, GaleraReport, GroupReplicationReport, HistoricalSourceOverhead,
     IndexConfigurationReport, IndexedViewsReport, InstanceResourceReport, ManagedInstanceResourceReport,
-    OperationalReports, PerformanceCounterReport, PoolSettingsReport, ProviderAcquisitionReport, TableMemoryReport,
+    OperationalReports, PerformanceCounterReport, PoolSettingsReport, ProviderAcquisitionReport,
 };
 use culprit_model::presentation::section::markdown_text_block;
 

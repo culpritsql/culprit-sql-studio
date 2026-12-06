@@ -1,5 +1,5 @@
 //! Curated canonical historical values, without raw original manifests or native scope/proof payloads.
-use culprit_core::TableMemoryReport;
+use culprit_core::reports::mssql::TableMemoryReport;
 use serde_json::{Value, json};
 pub fn value(report: &TableMemoryReport) -> Value {
     let original = report.original.as_ref();

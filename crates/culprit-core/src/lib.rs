@@ -372,7 +372,6 @@ pub use crate::reports::source_overhead_report::{
 pub use crate::reports::statement_grant_report::{StatementGrantExplanation, StatementGrantRead, StatementGrantReport};
 pub use crate::reports::statement_work_report::{StatementOutcomeCounts, StatementWorkEntry, StatementWorkReport};
 pub use crate::reports::storage_report::{StorageEntry, StorageField, StorageFileSummary, StorageReport};
-pub use crate::reports::table_memory_report::{TableMemoryOrigin, TableMemoryReport};
 pub use crate::reports::task_space_report::{
     TaskAllocationActivity, TaskSpaceCurrentRequest, TaskSpaceExplanation, TaskSpaceReport,
 };

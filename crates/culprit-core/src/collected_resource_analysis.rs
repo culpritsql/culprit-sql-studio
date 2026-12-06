@@ -309,7 +309,7 @@ pub struct CollectedSuspectPageHistoryAnalysis {
 #[ts(export)]
 pub struct CollectedTableMemoryAnalysis {
     pub context: CollectedEvidenceContext,
-    pub report: Box<crate::TableMemoryReport>,
+    pub report: Box<culprit_mssql::operations::table_memory::TableMemoryReport>,
 }
 
 #[derive(Clone, Debug, Serialize, TS)]

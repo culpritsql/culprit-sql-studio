@@ -3,10 +3,11 @@ use super::{
     BackupHistoryReport, CdcReport, ChangeFeedReport, ColumnstoreRowgroupReport, CompilationReport,
     CompletedSpillReport, ConfiguredLogRateReport, FullTextPopulationReport, GenericSection, IndexConfigurationReport,
     IndexedViewsReport, InstanceResourceReport, MemoryParticipantsReport, PerformanceCounterReport,
-    TableFullTextReport, TableMemoryReport, TableTemporalReport, TaskSpaceReport, TempdbMetadataMemoryReport,
+    TableFullTextReport, TableTemporalReport, TaskSpaceReport, TempdbMetadataMemoryReport,
 };
 use crate::telemetry::{MssqlDataset, SnapshotDataset as Dataset};
 use culprit_mssql::catalog::database_properties::DatabasePropertiesReport;
+use culprit_mssql::operations::table_memory::TableMemoryReport;
 native_analyses!(
     MssqlCaptureAnalysis, MssqlSnapshotReport,
     specialized {
