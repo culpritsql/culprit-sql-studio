@@ -105,6 +105,8 @@ pub(crate) fn native_datetime(value: &str, minimum_year: &str, fractional_digits
     (19..=19 + 1 + fractional_digits).contains(&value.len())
         && value.get(..4).is_some_and(|year| year >= minimum_year)
         && value.as_bytes().get(10) == Some(&b'T')
+        // SQL Server's local datetime types represent seconds 00 through 59.
+        && matches!(value.as_bytes().get(17), Some(b'0'..=b'5'))
         && (fraction.is_empty()
             || matches!(fraction, [b'.', digits @ ..] if !digits.is_empty() && digits.iter().all(u8::is_ascii_digit)))
         && UtcInstant::parse(&format!("{value}Z")).is_ok()
