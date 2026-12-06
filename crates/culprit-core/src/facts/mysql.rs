@@ -9,6 +9,31 @@ use crate::{MeasurementScope, Observation, ObservationBody, Result, SnapshotDraf
 pub type MysqlFact =
     culprit_mysql_knowledge::facts::MysqlFact<Observation, RecordedOperationalRead, ActivityBlockingFocusResult>;
 
+impl From<culprit_mysql_knowledge::catalog::CatalogChange> for crate::ChangeEvent {
+    fn from(change: culprit_mysql_knowledge::catalog::CatalogChange) -> Self {
+        use crate::{EventAction, EventKind, EventSource};
+        use culprit_mysql_knowledge::catalog::CatalogChangeKind;
+
+        let name = change.name.as_str();
+        let (kind, action, table, object) = match &change.kind {
+            CatalogChangeKind::Table => (EventKind::Table, EventAction::Changed, Some(name), None),
+            CatalogChangeKind::View => (EventKind::Code, EventAction::Changed, None, Some(name)),
+            CatalogChangeKind::Routine { created, .. } => {
+                let action = if *created { EventAction::Created } else { EventAction::Changed };
+                (EventKind::Code, action, None, Some(name))
+            }
+            CatalogChangeKind::Trigger { table } => {
+                (EventKind::Code, EventAction::Created, Some(table.as_str()), Some(name))
+            }
+            CatalogChangeKind::Setting => (EventKind::Setting, EventAction::Changed, None, Some(name)),
+        };
+        let mut event = Self::new(kind, EventSource::Database, name, &change.at, change.title()).action(action);
+        event.table = table.map(str::to_owned);
+        event.object = object.map(str::to_owned);
+        event
+    }
+}
+
 /// Operations that bind the MySQL catalog to the host's authenticated capture and report unions.
 pub(super) trait MysqlRecords: Sized {
     fn captured_question(&self) -> Option<crate::telemetry::SourceReadQuestion>;
