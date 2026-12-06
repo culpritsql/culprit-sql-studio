@@ -1,6 +1,6 @@
 use super::{
     CollectionDescription, FullTextPopulationReport, MSSQL_FULL_TEXT_POPULATIONS_SOURCE, MssqlFullTextPopulation,
-    MssqlFullTextPopulationMetadata, MssqlFullTextPopulationTarget, NativeReadContext, Result, SnapshotDataset,
+    MssqlFullTextPopulationMetadata, MssqlFullTextPopulationTarget, NativeReadContext, SnapshotDataset,
     SourceContinuity, SourceObservation, StateSnapshotDescription, full_text_populations_from_original,
 };
 use crate::{

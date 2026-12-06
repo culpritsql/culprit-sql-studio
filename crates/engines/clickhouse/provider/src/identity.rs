@@ -2,7 +2,7 @@ use crate::client::{Client, invalid_response};
 use culprit_clickhouse_knowledge::reads::IDENTITY_SQL;
 use culprit_model::{Result, ServerInfo};
 
-pub(crate) use culprit_clickhouse_knowledge::reads::{Identity, instant, parameter};
+pub(crate) use culprit_clickhouse_knowledge::reads::{Identity, parameter};
 
 pub(crate) async fn read(client: &Client) -> Result<Identity> {
     let mut rows: Vec<Identity> = client.rows(IDENTITY_SQL, vec![]).await?;

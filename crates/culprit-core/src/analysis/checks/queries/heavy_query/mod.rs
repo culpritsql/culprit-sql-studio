@@ -239,8 +239,7 @@ pub(crate) fn late_filter_rewrite_in(
     let qualified =
         engine.is_some_and(|access| crate::analysis::evidence::index_catalog_in(snapshot, access).is_none());
     let indexes = snapshot.indexes.iter().cloned().map(Into::into).collect::<Vec<_>>();
-    let catalog =
-        Catalog { database: &snapshot.server.database, indexes: &indexes, qualified, predicate_columns: columns };
+    let catalog = Catalog { database: &snapshot.server.database, indexes: &indexes, qualified, predicate_columns };
     portable::late_filter_rewrite(&catalog, q.rows_handled_per_execution(), input.portable(), kind)
 }
 
