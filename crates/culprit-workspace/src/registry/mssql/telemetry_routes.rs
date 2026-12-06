@@ -15,6 +15,7 @@ mod readable_secondary_recovery;
 mod request_memory;
 mod resources;
 mod state;
+mod task_space;
 
 use super::MssqlBinding;
 use culprit_core::{
