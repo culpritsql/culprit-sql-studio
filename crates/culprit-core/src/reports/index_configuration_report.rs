@@ -1,53 +1,15 @@
 //! Native persisted configuration is informational and keeps every partition as its own observed row.
 use crate::{
     SourceState,
-    telemetry::{
-        MssqlCatalogAvailability, MssqlIndexParentKind, MssqlObjectIdentity, NativeReadContext, SnapshotDataset,
-    },
+    telemetry::{NativeReadContext, SnapshotDataset},
+};
+// bridge(core-cut): removed by the Core re-export sweep
+pub use culprit_mssql::catalog::indexes::configuration_report::{
+    IndexConfigurationEntry, IndexConfigurationField, PartitionConfigurationEntry,
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub struct IndexConfigurationField {
-    pub key: String,
-    pub label: String,
-    pub text: String,
-    pub availability: MssqlCatalogAvailability,
-}
-#[derive(Serialize, Deserialize, TS, Clone, Debug)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub struct PartitionConfigurationEntry {
-    pub partition_id: String,
-    pub partition_number: u32,
-    pub hobt_id: String,
-    pub fields: Vec<IndexConfigurationField>,
-}
-#[derive(Serialize, Deserialize, TS, Clone, Debug)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub struct IndexConfigurationEntry {
-    pub observation_key: Option<String>,
-    pub parent_kind: MssqlIndexParentKind,
-    pub parent_object: MssqlObjectIdentity,
-    pub parent_schema: String,
-    pub parent_name: String,
-    pub parent_modified_without_offset: String,
-    pub index_id: u32,
-    pub index_name: Option<String>,
-    pub type_code: u32,
-    pub fields: Vec<IndexConfigurationField>,
-    pub partition_identity_availability: MssqlCatalogAvailability,
-    pub partitions_complete: bool,
-    pub retained_partitions: u32,
-    pub presented_partitions: u32,
-    pub partitions_limited: bool,
-    pub partitions: Vec<PartitionConfigurationEntry>,
-    pub limitations: Vec<String>,
-}
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
 #[derive(crate::EngineOwners)]
