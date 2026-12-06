@@ -2,6 +2,8 @@
 
 #[cfg(feature = "clickhouse")]
 mod clickhouse;
+#[cfg(feature = "mssql")]
+mod mssql;
 #[cfg(feature = "mysql")]
 mod mysql;
 
@@ -204,11 +206,17 @@ fn profile_intake(registration: ProviderRegistration) -> Result<ProviderRegistra
     Ok(registration)
 }
 
+/// Bind an already constructed SQL Server driver to Workspace's interactive provider contract.
+#[cfg(feature = "mssql")]
+pub fn bind_mssql(driver: culprit_mssql_provider::MssqlProvider) -> Box<dyn Provider> {
+    Box::new(mssql::MssqlBinding(driver))
+}
+
 #[cfg(feature = "mssql")]
 fn mssql_registration() -> Result<ProviderRegistration> {
     let registration = ProviderRegistration::new(
         Arc::new(|spec, context| {
-            Ok(Box::new(culprit_mssql_provider::MssqlProvider::new_with_read_context(spec, context)?))
+            Ok(bind_mssql(culprit_mssql_provider::MssqlProvider::new_with_read_context(spec, context)?))
         }),
         crate::ProviderConstructionPolicy::DeferredNativeWork,
         culprit_mssql_provider::telemetry_recipes(),

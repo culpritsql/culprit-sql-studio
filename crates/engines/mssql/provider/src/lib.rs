@@ -107,10 +107,13 @@ mod words;
 mod workload;
 
 use async_trait::async_trait;
-use culprit_core::{
-    ConnectionSpec, Environment, ExplainMode, LiveState, Plan, Provider, Result, ResultSet, ServerInfo, SessionAction,
-    SessionActionOutcome, SessionActionTarget, SnapshotAcquisition, SnapshotOptions,
+use culprit_core::{LiveState, SnapshotAcquisition};
+use culprit_model::{
+    Environment, Result, ServerInfo, SessionAction,
+    interactive::{ExplainMode, ResultSet},
+    snapshot_options::SnapshotOptions,
 };
+use culprit_protocol::{SessionActionOutcome, SessionActionTarget, connection::ConnectionSpec};
 
 pub use ado::parse_ado;
 use conn::{MsClient, Pool, SessionKind};
@@ -244,35 +247,26 @@ impl culprit_core::TelemetryProvider for MssqlProvider {
     }
 }
 
-#[async_trait]
-impl Provider for MssqlProvider {
-    fn as_telemetry(&self) -> Option<&dyn culprit_core::TelemetryProvider> {
-        Some(self)
-    }
-
-    fn source_shutdown(&self) -> culprit_protocol::SourceShutdown {
+impl MssqlProvider {
+    pub fn source_shutdown(&self) -> culprit_protocol::SourceShutdown {
         self.pool.source_shutdown()
     }
 
-    fn collector_version(&self) -> culprit_model::ComponentVersion {
-        component_version()
-    }
-
-    fn engine(&self) -> culprit_model::ResolvedEngine {
+    pub fn engine(&self) -> culprit_model::ResolvedEngine {
         self.pool.engine()
     }
 
-    async fn probe(&self) -> Result<ServerInfo> {
+    pub async fn probe(&self) -> Result<ServerInfo> {
         let probe = self.pool.observe(|c| Box::pin(probe::run(c))).await?;
         let (have, missing) = probe::expected_capabilities(&probe);
         Ok(probe::server_info(&probe, have, missing, self.pool.engine()))
     }
 
-    async fn acquire(&self, connection: &str, options: &SnapshotOptions) -> Result<SnapshotAcquisition> {
+    pub async fn acquire(&self, connection: &str, options: &SnapshotOptions) -> Result<SnapshotAcquisition> {
         collect::snapshot(self, connection, options).await
     }
 
-    async fn acquire_populations(
+    pub async fn acquire_populations(
         &self,
         connection: &str,
         options: &SnapshotOptions,
@@ -280,20 +274,19 @@ impl Provider for MssqlProvider {
         collect::snapshot_populations(self, connection, options).await
     }
 
-    async fn explain(&self, sql: &str, mode: ExplainMode) -> Result<Plan> {
+    pub async fn explain(&self, sql: &str, mode: ExplainMode) -> Result<mssql::MssqlPlan> {
         let mut client = self.user_session().await?;
-        let plan = match mode {
+        match mode {
             ExplainMode::Estimated => statement::estimated_plan(&mut client, sql).await,
             ExplainMode::Analyze => statement::actual_plan(&mut client, sql).await,
-        }?;
-        culprit_core::facts::mssql::bind_plan(plan)
+        }
     }
 
-    async fn live(&self) -> Result<LiveState> {
+    pub async fn live(&self) -> Result<LiveState> {
         Ok(self.live_with_database().await?.0)
     }
 
-    async fn live_with_database(&self) -> Result<(LiveState, Option<culprit_core::DatabaseIdentity>)> {
+    pub async fn live_with_database(&self) -> Result<(LiveState, Option<culprit_core::DatabaseIdentity>)> {
         let (live, database) = live::collect_with_database(
             self.pool.clone(),
             self.endpoint_host.clone(),
@@ -304,16 +297,12 @@ impl Provider for MssqlProvider {
         Ok((live, Some(database)))
     }
 
-    async fn lock_waits(&self) -> Result<Vec<culprit_core::LockWait>> {
+    pub async fn lock_waits(&self) -> Result<Vec<culprit_core::LockWait>> {
         self.pool.observe(|c| Box::pin(deadlocks::lock_waits(c))).await
     }
 
-    async fn deadlocks_in(
-        &self,
-        since_hours: f64,
-        _engine: culprit_core::EngineAccess,
-    ) -> Result<culprit_core::DeadlockReport> {
-        let budget = culprit_core::telemetry::CollectionBudget { page_bytes: 8 * 1024 * 1024, ..Default::default() };
+    pub async fn deadlocks(&self, since_hours: f64) -> Result<culprit_model::plan::deadlock::DeadlockReport> {
+        let budget = culprit_protocol::CollectionBudget { page_bytes: 8 * 1024 * 1024, ..Default::default() };
         let mut reader = read::ReadSession::new(self.pool.clone(), budget);
         let result = deadlocks::recent(&mut reader, since_hours).await;
         if reader.close().await == culprit_protocol::SourceShutdown::Unconfirmed {
@@ -322,11 +311,7 @@ impl Provider for MssqlProvider {
         result
     }
 
-    async fn recorded_changes_in(
-        &self,
-        since: &str,
-        _engine: culprit_core::EngineAccess,
-    ) -> Result<Vec<culprit_core::ChangeEvent>> {
+    pub async fn recorded_changes(&self, since: &str) -> Result<Vec<culprit_core::ChangeEvent>> {
         let since = since.to_string();
         self.pool
             .observe(move |c| {
@@ -336,13 +321,13 @@ impl Provider for MssqlProvider {
             .await
     }
 
-    async fn wait_sample(&self, seconds: u32) -> Result<culprit_core::WaitSample> {
+    pub async fn wait_sample(&self, seconds: u32) -> Result<culprit_core::WaitSample> {
         let probe = self.pool.observe(|c| Box::pin(probe::run(c))).await?;
         if !probe.can_read_dmvs() {
             return Err(waits_unreadable(probe.grant_hint()));
         }
         let azure = probe.is_azure_sql_database();
-        let budget = culprit_core::telemetry::CollectionBudget {
+        let budget = culprit_protocol::CollectionBudget {
             total_timeout_ms: seconds.saturating_mul(1000).saturating_add(60_000).min(900_000),
             ..Default::default()
         };
@@ -354,7 +339,7 @@ impl Provider for MssqlProvider {
         result
     }
 
-    async fn interrupt_session(
+    pub async fn interrupt_session(
         &self,
         target: &SessionActionTarget,
         action: SessionAction,
@@ -365,12 +350,12 @@ impl Provider for MssqlProvider {
         live::interrupt(&self.pool, &self.endpoint_host, self.endpoint_port, target, action).await
     }
 
-    async fn period_stats(
+    pub async fn period_stats(
         &self,
-        baseline: &culprit_core::changes::Period,
-        recent: &culprit_core::changes::Period,
-        population: Option<&culprit_core::telemetry::NativeIdentity>,
-    ) -> Result<Option<culprit_core::changes::PeriodData>> {
+        baseline: &culprit_model::period::Period,
+        recent: &culprit_model::period::Period,
+        population: Option<&culprit_model::NativeIdentity>,
+    ) -> Result<Option<culprit_model::period::PeriodData>> {
         let mut reader = query_store::Reader::open(self.pool.clone());
         reader.select_population(population)?;
         let result = periods::collect(&mut reader, baseline, recent).await;
@@ -380,7 +365,7 @@ impl Provider for MssqlProvider {
         result
     }
 
-    async fn stored_plan(&self, query_id: &str, plan_id: &str) -> Result<Option<Plan>> {
+    pub async fn stored_plan(&self, query_id: &str, plan_id: &str) -> Result<Option<mssql::MssqlPlan>> {
         let numeric = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_digit());
         if !numeric(query_id) || !numeric(plan_id) {
             return Err(actual::ids_are_numbers());
@@ -398,31 +383,27 @@ impl Provider for MssqlProvider {
         else {
             return Ok(None);
         };
-        definition
-            .payload
-            .text()
-            .map(|xml| mssql::parse(xml).and_then(culprit_core::facts::mssql::bind_plan))
-            .transpose()
+        definition.payload.text().map(mssql::parse).transpose()
     }
 
-    async fn last_actual_plan(
+    pub async fn last_actual_plan(
         &self,
         request: &culprit_core::telemetry::RetainedActualPlanRequest,
     ) -> Result<culprit_core::telemetry::RetainedActualPlan> {
         actual::last_actual_plan(&self.pool, &self.endpoint_host, self.endpoint_port, request).await
     }
 
-    async fn query_progress(&self, session: &str, _with_plan: bool) -> Result<culprit_core::QueryProgress> {
+    pub async fn query_progress(&self, session: &str, _with_plan: bool) -> Result<culprit_core::QueryProgress> {
         actual::query_progress(&self.pool, session).await
     }
 
-    async fn run(&self, sql: &str, limit: usize) -> Result<ResultSet> {
+    pub async fn run(&self, sql: &str, limit: usize) -> Result<ResultSet> {
         let statement = culprit_model::sql::read_only_statement_for_grammar(sql, self.pool.engine())?;
         let mut client = self.user_session().await?;
         statement::run_read_only(&mut client, statement, limit).await
     }
 
-    async fn preview(&self, sql: &str, limit: usize) -> Result<ResultSet> {
+    pub async fn preview(&self, sql: &str, limit: usize) -> Result<ResultSet> {
         let statement = culprit_model::sql::read_only_statement_for_grammar(sql, self.pool.engine())?;
         let mut client = self.user_session().await?;
         let sql = statement.to_owned();
@@ -460,17 +441,14 @@ impl Provider for MssqlProvider {
         result
     }
 
-    async fn statement_types(&self, sql: &str) -> Result<Option<Vec<culprit_core::ServerStatement>>> {
+    pub async fn statement_types(&self, sql: &str) -> Result<Option<Vec<String>>> {
         let mut client = self.user_session().await?;
-        let types = statement::statement_types(&mut client, sql).await?;
-        Ok(types.map(|types| {
-            types.into_iter().map(|label| culprit_core::ServerStatement::for_engine(self.engine(), label)).collect()
-        }))
+        statement::statement_types(&mut client, sql).await
     }
 
     /// SQL Server has no read-only transactions, so reads and writes share one path (autocommit); the Workspace only
     /// sends statements here that the classifier proved read, or that the person confirmed.
-    async fn execute(&self, sql: &str, limit: usize) -> Result<ResultSet> {
+    pub async fn execute(&self, sql: &str, limit: usize) -> Result<ResultSet> {
         let mut client = self.user_session().await?;
         if !statement::returns_rows(sql, self.pool.engine()) {
             // "2 rows changed, committed." — the same words MySQL and PostgreSQL use.

@@ -8,7 +8,7 @@ use culprit_admission::SourceGate;
 use culprit_collector_host::capture::{self, SourceFactory};
 use culprit_core::TelemetryProvider;
 use culprit_core::{
-    Environment, Provider, SnapshotOptions,
+    Environment, SnapshotOptions,
     telemetry::{CollectionStatus, MssqlExtendedEventKind, SharedResourceIdentity},
 };
 use culprit_read::cancellation::CollectionCancellation;
