@@ -173,14 +173,21 @@ pub(crate) fn remove_stale_old() {
     }
 }
 
-fn agent() -> ureq::Agent {
+fn update_client_options() -> culprit_http::HttpClientOptions {
     culprit_http::HttpClientOptions::direct(Duration::from_secs(300))
         .connect_timeout(Duration::from_secs(15))
         .proxy(culprit_http::ProxyPolicy::Ambient)
-        // Release downloads redirect from github.com to GitHub's asset storage. No token is sent with them.
-        .max_redirects(5)
         .user_agent(concat!("culprit/", env!("CARGO_PKG_VERSION")))
-        .build()
+}
+
+/// API metadata calls may carry `GITHUB_TOKEN`, so they never follow redirects.
+fn api_agent() -> ureq::Agent {
+    update_client_options().max_redirects(0).build()
+}
+
+/// Release downloads redirect from github.com to asset storage and never carry any token.
+fn download_agent() -> ureq::Agent {
+    update_client_options().max_redirects(5).build()
 }
 
 /// A request that didn't reach GitHub: `message` says which.
@@ -360,8 +367,7 @@ enum Outcome {
 
 fn update(check_only: bool) -> Result<Outcome> {
     let current = version_of(CURRENT)?;
-    let agent = agent();
-    let tag = latest_tag(&agent)?;
+    let tag = latest_tag(&api_agent())?;
     let latest = version_of(&tag)?;
     if check_only {
         return Ok(Outcome::Checked { current, latest, tag });
@@ -378,7 +384,8 @@ fn update(check_only: bool) -> Result<Outcome> {
     })?;
     let exe = this_binary()?;
 
-    let binary = download_verified_binary(&tag, asset, UPDATER_KEY, |name| download(&agent, &tag, name))?;
+    let downloads = download_agent();
+    let binary = download_verified_binary(&tag, asset, UPDATER_KEY, |name| download(&downloads, &tag, name))?;
     replace_file(&exe, &binary).map_err(|e| {
         let dir = exe.parent().map(|d| d.display().to_string()).unwrap_or_default();
         if e.kind() == io::ErrorKind::PermissionDenied {
@@ -594,5 +601,18 @@ mod tests {
             assert!(!dir.join("culprit.new").exists());
         }
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn token_bearing_api_agent_disables_redirects_while_download_agent_is_https_only() {
+        let api = api_agent();
+        assert_eq!(api.config().max_redirects(), 0);
+        assert!(api.config().https_only());
+        assert_eq!(api.config().redirect_auth_headers(), ureq::config::RedirectAuthHeaders::Never);
+
+        let downloads = download_agent();
+        assert_eq!(downloads.config().max_redirects(), 5);
+        assert!(downloads.config().https_only());
+        assert_eq!(downloads.config().redirect_auth_headers(), ureq::config::RedirectAuthHeaders::Never);
     }
 }

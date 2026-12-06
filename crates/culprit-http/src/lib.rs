@@ -92,7 +92,9 @@ impl HttpClientOptions {
         self
     }
 
-    /// Set the maximum redirect hops (default `0`, capped at [`MAX_REDIRECTS`]). Use only on unauthenticated endpoints such as release downloads.
+    /// Set the maximum redirect hops (default `0`, capped at [`MAX_REDIRECTS`]). Redirects are only honored when
+    /// `https_only` is enabled; non-HTTPS clients always disable redirects, and authorization headers are never
+    /// forwarded across redirects.
     pub fn max_redirects(mut self, max_redirects: u32) -> Self {
         self.max_redirects = max_redirects.min(MAX_REDIRECTS);
         self
@@ -112,9 +114,12 @@ impl HttpClientOptions {
 
     /// Build a `ureq::Agent` enforcing verified TLS and all configured limits.
     pub fn build(&self) -> ureq::Agent {
+        // Non-HTTPS-only agents never follow redirects, and HTTPS-only agents reject any non-HTTPS redirect hop.
+        let effective_max_redirects = if self.https_only { self.max_redirects.min(MAX_REDIRECTS) } else { 0 };
         let mut builder = ureq::Agent::config_builder()
             .https_only(self.https_only)
-            .max_redirects(self.max_redirects)
+            .max_redirects(effective_max_redirects)
+            .redirect_auth_headers(ureq::config::RedirectAuthHeaders::Never)
             .http_status_as_error(false)
             .timeout_connect(self.connect_timeout)
             .timeout_recv_response(self.read_timeout)
