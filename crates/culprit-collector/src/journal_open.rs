@@ -16,6 +16,98 @@ pub const FILE_SINK_JOURNAL_FILENAME: &str = "warehouse.sqlite3";
 pub const RECOVERY_JOURNAL_FILENAME: &str = "recovery.sqlite3";
 pub const SCHEDULE_JOURNAL_FILENAME: &str = "schedule.sqlite3";
 
+const EXPECTED_PAGE_SIZE: i64 = 4096;
+const FULL_SYNCHRONOUS: i64 = 2;
+
+/// Bounded durability and resource settings shared by every collector-owned SQLite WAL journal.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WalJournalConfig {
+    pub max_pages: i64,
+    pub journal_size_limit: i64,
+    pub wal_autocheckpoint: i64,
+    pub cache_size_kib: i64,
+    pub busy_timeout: std::time::Duration,
+}
+
+impl WalJournalConfig {
+    pub const fn bounded(max_pages: i64, journal_size_limit: i64) -> Self {
+        Self {
+            max_pages,
+            journal_size_limit,
+            wal_autocheckpoint: 128,
+            cache_size_kib: 2048,
+            busy_timeout: std::time::Duration::from_millis(250),
+        }
+    }
+}
+
+pub fn open_writer(path: &Path, storage: fn() -> Error) -> Result<Connection> {
+    Connection::open_with_flags(
+        path,
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )
+    .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))
+}
+
+pub fn check_connection(
+    conn: &Connection,
+    max_pages: i64,
+    busy_timeout: std::time::Duration,
+    storage: fn() -> Error,
+    integrity: fn() -> Error,
+) -> Result<()> {
+    conn.busy_timeout(busy_timeout)
+        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
+    let pages: i64 = conn
+        .pragma_query_value(None, "page_count", |row| row.get(0))
+        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
+    if pages > max_pages {
+        return Err(locate_error!(integrity()));
+    }
+    Ok(())
+}
+
+/// Apply the single bounded WAL configuration and verify SQLite accepted durability and size limits.
+pub fn configure_wal(
+    conn: &Connection,
+    config: WalJournalConfig,
+    storage: fn() -> Error,
+    integrity: fn() -> Error,
+) -> Result<()> {
+    check_connection(conn, config.max_pages, config.busy_timeout, storage, integrity)?;
+    conn.execute_batch(
+        "PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON;
+         PRAGMA mmap_size=0; PRAGMA trusted_schema=OFF;",
+    )
+    .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
+    conn.pragma_update(None, "wal_autocheckpoint", config.wal_autocheckpoint)
+        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
+    conn.pragma_update(None, "journal_size_limit", config.journal_size_limit)
+        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
+    conn.pragma_update(None, "cache_size", -config.cache_size_kib)
+        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
+    let limit: i64 = conn
+        .pragma_update_and_check(None, "max_page_count", config.max_pages, |row| row.get(0))
+        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
+    let mode: String = conn
+        .pragma_query_value(None, "journal_mode", |row| row.get(0))
+        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
+    let sync: i64 = conn
+        .pragma_query_value(None, "synchronous", |row| row.get(0))
+        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
+    let page_size: i64 = conn
+        .pragma_query_value(None, "page_size", |row| row.get(0))
+        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
+    if !mode.eq_ignore_ascii_case("wal")
+        || sync != FULL_SYNCHRONOUS
+        || limit != config.max_pages
+        || page_size != EXPECTED_PAGE_SIZE
+    {
+        return Err(locate_error!(storage()));
+    }
+    Ok(())
+}
+
 /// Hold a shared owner lock for an idle inspection. When an owner is active, use SQLite's normal WAL reader.
 pub fn inspection_lock(path: &Path) -> Option<File> {
     if std::fs::symlink_metadata(sidecar(path, "-wal")).is_ok() {
@@ -96,6 +188,31 @@ pub mod tests {
     #[test]
     fn abandoned_journal_child() {
         abandon_if_requested();
+    }
+
+    #[cfg(test)]
+    #[test]
+    fn configure_wal_applies_and_verifies_durability_and_page_bounds() {
+        use culprit_model::error_detail::DeliveryProblem;
+        let storage = || DeliveryProblem::Storage.error();
+        let integrity = || DeliveryProblem::Integrity.error();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("wal.sqlite3");
+        durable_fs::create_file(&path).unwrap().sync_all().unwrap();
+        let conn = open_writer(&path, storage).unwrap();
+        configure_wal(&conn, WalJournalConfig::bounded(64, 1_048_576), storage, integrity).unwrap();
+        let mode: String = conn.pragma_query_value(None, "journal_mode", |row| row.get(0)).unwrap();
+        let sync: i64 = conn.pragma_query_value(None, "synchronous", |row| row.get(0)).unwrap();
+        let fk: i64 = conn.pragma_query_value(None, "foreign_keys", |row| row.get(0)).unwrap();
+        let trusted: i64 = conn.pragma_query_value(None, "trusted_schema", |row| row.get(0)).unwrap();
+        let mmap: i64 = conn.pragma_query_value(None, "mmap_size", |row| row.get(0)).unwrap();
+        let size_limit: i64 = conn.pragma_query_value(None, "journal_size_limit", |row| row.get(0)).unwrap();
+        let max_pages: i64 = conn.pragma_query_value(None, "max_page_count", |row| row.get(0)).unwrap();
+        assert_eq!(mode.to_ascii_lowercase(), "wal");
+        assert_eq!((sync, fk, trusted, mmap, size_limit, max_pages), (2, 1, 0, 0, 1_048_576, 64));
+        conn.execute_batch("CREATE TABLE t(v BLOB); INSERT INTO t VALUES(zeroblob(12000));").unwrap();
+        let err = configure_wal(&conn, WalJournalConfig::bounded(1, 1_048_576), storage, integrity).unwrap_err();
+        assert_eq!(err.detail, Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
     }
 
     pub fn abandon_if_requested() {

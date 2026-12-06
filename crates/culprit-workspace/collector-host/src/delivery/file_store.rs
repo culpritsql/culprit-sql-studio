@@ -70,8 +70,7 @@ impl RecoveryFiles {
             .map_err(|io| io_failure_at(locate_error!(storage()), &io, &journal_path))?
             .sync_all()
             .map_err(|io| io_failure(locate_error!(storage()), &io))?;
-        let journal = Connection::open(journal_path)
-            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
+        let journal = crate::journal_open::open_writer(&journal_path, storage)?;
         configure(&journal)?;
         journal.execute_batch("CREATE TABLE identity(id TEXT PRIMARY KEY,contract TEXT NOT NULL,epoch INTEGER NOT NULL,token TEXT NOT NULL,head TEXT,high_sequence INTEGER NOT NULL,pending TEXT NOT NULL,diagnostic_heads TEXT NOT NULL,original_groups TEXT NOT NULL);
           CREATE TABLE objects(object TEXT PRIMARY KEY,sha TEXT NOT NULL,bytes INTEGER NOT NULL);
@@ -104,8 +103,7 @@ impl RecoveryFiles {
         let journal_path = root.join(crate::journal_open::RECOVERY_JOURNAL_FILENAME);
         durable_fs::regular_file(&journal_path)
             .map_err(|io| io_failure_at(locate_error!(storage()), &io, &journal_path))?;
-        let journal = Connection::open(journal_path)
-            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
+        let journal = crate::journal_open::open_writer(&journal_path, storage)?;
         configure(&journal)?;
         let (id, stored): (String, String) = journal
             .query_row("SELECT id,contract FROM identity", [], |row| Ok((row.get(0)?, row.get(1)?)))
@@ -168,15 +166,13 @@ impl RecoveryFiles {
     }
 }
 fn configure(journal: &Connection) -> Result<()> {
-    journal
-        .execute_batch(
-            "PRAGMA journal_mode=WAL;PRAGMA synchronous=FULL;PRAGMA foreign_keys=ON;PRAGMA trusted_schema=OFF;",
-        )
-        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-    journal
-        .pragma_update(None, "max_page_count", JOURNAL_PAGE_LIMIT)
-        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-    Ok(())
+    const JOURNAL_SIZE_LIMIT: i64 = 2 * 1024 * 1024;
+    crate::journal_open::configure_wal(
+        journal,
+        crate::journal_open::WalJournalConfig::bounded(i64::from(JOURNAL_PAGE_LIMIT), JOURNAL_SIZE_LIMIT),
+        storage,
+        integrity,
+    )
 }
 fn payload_path(root: &Path, batch: &PayloadObject) -> Result<PathBuf> {
     if !valid_digest(&batch.sha256)

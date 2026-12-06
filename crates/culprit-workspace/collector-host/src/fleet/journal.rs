@@ -121,10 +121,15 @@ impl Files {
             }
             Err(io) => return Err(io_failure_at(locate_error!(state_failed()), &io, &path)),
         };
-        let connection = Connection::open_with_flags(&path, rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE)
-            .map_err(|journal_error| journal_failure(locate_error!(state_failed()), &journal_error))?;
-        connection.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA mmap_size=0; PRAGMA max_page_count=16384; PRAGMA journal_size_limit=1048576;")
-            .map_err(|journal_error| journal_failure(locate_error!(state_failed()), &journal_error))?;
+        const FLEET_JOURNAL_PAGES: i64 = 16_384;
+        const FLEET_JOURNAL_SIZE_LIMIT: i64 = 1_048_576;
+        let connection = crate::journal_open::open_writer(&path, state_failed)?;
+        crate::journal_open::configure_wal(
+            &connection,
+            crate::journal_open::WalJournalConfig::bounded(FLEET_JOURNAL_PAGES, FLEET_JOURNAL_SIZE_LIMIT),
+            state_failed,
+            state_failed,
+        )?;
         if created {
             let transaction = connection
                 .unchecked_transaction()
