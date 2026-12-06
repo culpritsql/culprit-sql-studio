@@ -11,8 +11,6 @@ use culprit_mssql::resources::performance::{
 };
 
 mod recorded;
-// bridge(core-cut): removed by the Core re-export sweep
-pub use owner::MAX_PERFORMANCE_COUNTER_ENTRIES;
 pub use recorded::{explain_database_captured, explain_recorded, unavailable};
 
 pub enum PerformanceCounterEvidence<'a> {

@@ -3,9 +3,6 @@ use crate::{SnapshotDraft as Snapshot, query_runtime_report::*, telemetry::*};
 use culprit_model::{Result, locate_error};
 use culprit_mssql::query_store::runtime_fragments::{self as owner, RuntimeFragmentsPresentation};
 
-// bridge(core-cut): removed by the Core re-export sweep
-pub use owner::MAX_QUERY_RUNTIME_DETAIL_ENTRIES;
-
 pub fn explain_recorded(original: &RecordedQueryHistoryRead) -> Result<QueryRuntimeFragmentReport> {
     match original {
         RecordedQueryHistoryRead::Captured { read } => explain(read),
