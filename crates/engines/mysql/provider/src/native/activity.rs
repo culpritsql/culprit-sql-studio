@@ -1,8 +1,16 @@
 //! Current foreground metadata only. No SQL text, transaction scan or lock-manager walk precedes baseline persistence.
 use super::*;
-use culprit_core::{Error, ErrorCode, telemetry::*};
-use culprit_model::{Counter, UtcInstant};
-use culprit_mysql_knowledge::activity::ActivityRow;
+use culprit_model::{
+    ActivityKey, ActivityScopeBasis, Counter, Error, ErrorCode, NativeActivityIdentity, StateSourceCoverage,
+    UtcInstant,
+    plan::{ActivityClient, DefinitionPayload, PayloadUnavailable},
+    time::canonical_time,
+};
+use culprit_mysql_knowledge::{activity::ActivityRow, session_context::MysqlSessionContext};
+use culprit_protocol::{
+    CollectionBudget, CollectionStop,
+    activity::{ActivityFrameParticipant, ActivityIndex, ActivityPoint, ActivityWaitPoint},
+};
 use mysql_async::Value;
 #[cfg(test)]
 pub(crate) mod test_support;
@@ -13,8 +21,10 @@ pub(crate) mod payload;
 pub(crate) use culprit_mysql_knowledge::activity::{
     SOURCE, selected_participants_query, selected_request_query, waiting_on_lock,
 };
+pub(crate) type MysqlActivityPoint = ActivityPoint<MysqlSessionContext>;
+
 pub(crate) struct Frame {
-    pub observations: Vec<ActivityObservation>,
+    pub observations: Vec<MysqlActivityPoint>,
     pub native_rows: u32,
     pub at: String,
     pub coverage: StateSourceCoverage,
@@ -25,7 +35,7 @@ pub(crate) async fn observe<R: QueryRead>(
     budget: &CollectionBudget,
 ) -> Result<Frame> {
     if !meta.connection.performance_schema {
-        return Err(Error::new(ErrorCode::Unsupported, culprit_core::t!("collection.unsupported")));
+        return Err(Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.unsupported")));
     }
     let instrumented = instrumentation_enabled(reader).await?;
     let limit = budget.max_snapshot_rows as usize;
@@ -55,7 +65,7 @@ pub(crate) async fn observe<R: QueryRead>(
             fully_represented = false;
         }
     }
-    ActivityEvidence::validate(&observations)?;
+    ActivityIndex::new(&observations)?;
     let limited = rows.len() > limit;
     let complete = meta.process_wide && instrumented && fully_represented && !limited;
     let mut coverage = StateSourceCoverage::observed(SOURCE.into(), observations.len() as u32, complete);
@@ -72,7 +82,7 @@ pub(crate) async fn observe<R: QueryRead>(
 
 /// The census query has a database bind and thread generation. Selected participant reads use
 /// the same native projection but can observe an unknown or different default database.
-fn validate_census_row(row: &Rec, observation: &ActivityObservation, database: &str, at: &str) -> Result<()> {
+fn validate_census_row(row: &Rec, observation: &MysqlActivityPoint, database: &str, at: &str) -> Result<()> {
     let count = |id: &str| id.parse::<u64>().map(Counter::new).map_err(|_| invalid());
     let request = observation.key.request.as_ref();
     let declared = ActivityRow {
@@ -140,7 +150,7 @@ async fn sessions<R: QueryRead>(reader: &mut R, database: &str, limit: usize) ->
     let sql = culprit_mysql_knowledge::activity::instrumented_query(limit_for_sql);
     reader.read(&sql, vec![Value::from(database)], limit).await
 }
-pub(crate) fn decode(row: &Rec, database: &str, instrumentation_enabled: bool) -> Result<Option<ActivityObservation>> {
+pub(crate) fn decode(row: &Rec, database: &str, instrumentation_enabled: bool) -> Result<Option<MysqlActivityPoint>> {
     let Some(command) = row.native_text("command")?.filter(|value| !value.is_empty()) else {
         return Ok(None);
     };
@@ -182,17 +192,9 @@ pub(crate) fn decode(row: &Rec, database: &str, instrumentation_enabled: bool) -
     let native_context = MysqlSessionContext::from_native(row, request.is_some())?;
     let request_db = native_context.request_schema.clone();
     let default_database = native_context.default_database.clone();
-    let observation = ActivityObservation {
-        session_context: Some(Box::new(ActivitySessionContext {
-            lifecycle: MysqlSessionContext::lifecycle(idle, request.is_some()),
-            login_age_ms: None,
-            last_request_end_age_ms: None,
-            client_library: None,
-            client_process_id: None,
-            native: Some(Box::new(SessionNativeContext::Mysql(native_context))),
-        })),
+    let observation = ActivityPoint {
+        session: native_context,
         waiting_on_lock: request.as_ref().and(lock_wait),
-        blocking_status: ActivityBlockingStatus::Unknown,
         key: ActivityKey { session, request: request.clone(), transaction: None },
         idle,
         scope: if request.is_some() && request_db.as_deref() == Some(database) {
@@ -203,20 +205,8 @@ pub(crate) fn decode(row: &Rec, database: &str, instrumentation_enabled: bool) -
         state: state.clone(),
         database: if request.is_some() { request_db.or(default_database) } else { default_database },
         command: Some(command),
-        last_request_age_ms: None,
-        open_transactions: None,
         elapsed_ms: if request.is_some() { elapsed.map(|value| (value / 1_000_000_000).to_string()) } else { None },
-        transaction_age_ms: None,
-        session_counters: Default::default(),
-        request_counters: request.is_some().then(ActivityCounters::default),
-        wait: lock_wait.map(|_| ActivityWait {
-            class: None,
-            identified_resources: vec![],
-            native_type: Some(state),
-            elapsed_ms: wait_elapsed,
-            owners: vec![],
-            resources: None,
-        }),
+        wait: lock_wait.map(|_| ActivityWaitPoint { native_type: state, elapsed_ms: wait_elapsed }),
         query_hash: row.native_text("query_hash")?,
         statement_identity,
         client: Some(ActivityClient {

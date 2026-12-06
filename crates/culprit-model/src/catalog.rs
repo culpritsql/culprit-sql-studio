@@ -220,6 +220,9 @@ pub struct MissingIndex {
     pub query_hashes: Vec<String>,
 }
 
+/// Maximum retained size of a source-native setting value or its provenance field.
+pub const MAX_NATIVE_SETTING_VALUE_BYTES: usize = 16 * 1024;
+
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, crate::EngineOwners)]
 #[engine_owners(api = crate)]
 pub struct Setting {

@@ -81,7 +81,7 @@ impl Acquisition {
 
     fn open(self, connector: Arc<Connector>, request: &CollectionRequest) -> Result<MysqlSource> {
         let source = match self {
-            Self::Activity => activity::source(connector, request),
+            Self::Activity => return activity::source(connector, request),
             Self::Blocking => blocking::source(connector, request),
             Self::MetadataLocks => blocking::metadata_source(connector, request),
             Self::Deadlocks => return events::source(connector, request),

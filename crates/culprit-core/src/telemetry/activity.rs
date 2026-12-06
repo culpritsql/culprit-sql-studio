@@ -1,10 +1,14 @@
 //! Provider-neutral activity facts and bounded selection of persistent issues and their blocker context.
-pub use culprit_protocol::ActivityReferenceCoverage;
+pub use culprit_protocol::{
+    ActivityBlockingStatus, ActivityCondition, ActivityDetailStatus, ActivityPopulation, ActivityProgress,
+    ActivityReferenceCoverage, ActivitySnapshotDescription, ActivityWaitClass, ActivityWaitOwner, BlockingObservation,
+    TransactionWaitOwner, UnknownWaitOwner,
+};
 
 use super::{
     ActivityClient, ActivityFrameEvidence, BlockingClosureDescription, CollectionDescription, CollectionStop,
-    DefinitionPayload, Deserialize, MAX_BLOCKING_PARTICIPANTS, NativeIdentity, ObservationBounds,
-    PageServerReadStatistics, Result, Serialize, StateSourceCoverage, TS,
+    DefinitionPayload, Deserialize, MAX_BLOCKING_PARTICIPANTS, NativeIdentity, PageServerReadStatistics, Result,
+    Serialize, TS,
 };
 mod request_resources;
 pub use request_resources::RequestResourceCounters;
@@ -19,55 +23,6 @@ pub use session_context::{
 pub use culprit_protocol::collector_fleet::ActivityPolicy;
 
 pub use culprit_model::{ActivityKey, NativeActivityIdentity};
-
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-#[serde(rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub enum TransactionWaitOwner {
-    Active,
-    Prepared,
-    Orphaned,
-    Recovery,
-}
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-#[serde(rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub enum UnknownWaitOwner {
-    LatchTransition,
-    UntrackedLatch,
-    Other,
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-#[serde(tag = "kind", rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub enum ActivityWaitOwner {
-    Session { id: String, generation: Option<String> },
-    Transaction { native_id: String, owner: TransactionWaitOwner },
-    Unknown { native_id: String, reason: UnknownWaitOwner },
-}
-impl ActivityWaitOwner {
-    pub fn is_valid(&self) -> bool {
-        match self {
-            Self::Session { id, generation } => identifier(id) && generation.as_deref().is_none_or(identifier),
-            Self::Transaction { native_id, .. } | Self::Unknown { native_id, .. } => identifier(native_id),
-        }
-    }
-    pub fn is_blocker(&self) -> bool {
-        !matches!(self, Self::Unknown { .. })
-    }
-    pub fn session(&self) -> Option<NativeActivityIdentity> {
-        match self {
-            Self::Session { id, generation: Some(generation) } => {
-                Some(NativeActivityIdentity { id: id.clone(), generation: generation.clone() })
-            }
-            _ => None,
-        }
-    }
-}
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, Default)]
 #[ts(export)]
@@ -129,24 +84,6 @@ impl ActivityCounters {
     }
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub enum ActivityWaitClass {
-    LogRateGovernance,
-    /// A native execution-memory grant wait, distinct from compilation admission and allocator contention.
-    ExecutionGrant,
-    /// A native optimizer admission wait. It identifies an affected request, not a memory holder.
-    CompilationAdmission,
-    /// A source-native Subtrans cache/buffer wait, not proof of a SAVEPOINT workload.
-    SubtransactionMetadata,
-    /// A source-native MultiXact cache/generation/truncation wait, without an attributed row locker.
-    MultiTransactionMetadata,
-    /// Native THREADPOOL wait: affected work waiting to acquire a worker.
-    WorkerQueue,
-}
-
 pub const MAX_ACTIVITY_LOCK_RESOURCES: usize = 64;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
@@ -163,15 +100,6 @@ pub struct ActivityWait {
     pub resources: Option<Vec<crate::LockWait>>,
 }
 
-/// Unknown blocking evidence cannot clear an incident previously established for the same request.
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub enum ActivityBlockingStatus {
-    Known,
-    Unknown,
-}
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
 #[derive(crate::EngineOwners)]
@@ -268,14 +196,21 @@ impl ActivityObservation {
         source.target.database().is_none_or(|database| self.database_context_is_consistent(&database.database))
     }
     pub fn is_valid(&self) -> bool {
-        self.key.is_valid()
+        culprit_protocol::activity::ActivityIdentity {
+            key: &self.key,
+            idle: self.idle,
+            state: &self.state,
+            database: self.database.as_deref(),
+            command: self.command.as_deref(),
+            elapsed_ms: self.elapsed_ms.as_deref(),
+            query_hash: self.query_hash.as_deref(),
+            statement_identity: self.statement_identity.as_ref(),
+            client: self.client.as_ref(),
+            statement: &self.statement,
+        }
+        .is_valid()
             && self.session_context.as_deref().is_none_or(|context| context.is_valid_for(&self.key, self.idle))
-            && (!self.idle || self.key.request.is_none())
-            && identifier(&self.state)
-            && self.database.as_deref().is_none_or(|value| !value.is_empty() && value.len() <= 512)
-            && self.command.as_deref().is_none_or(identifier)
             && self.last_request_age_ms.as_deref().is_none_or(counter)
-            && self.elapsed_ms.as_deref().is_none_or(counter)
             && self.transaction_age_ms.as_deref().is_none_or(counter)
             && self.session_counters.is_valid()
             && self.request_counters.as_ref().is_none_or(ActivityCounters::is_valid)
@@ -308,10 +243,6 @@ impl ActivityObservation {
                             })
                     })
             })
-            && self.query_hash.as_deref().is_none_or(identifier)
-            && self.statement_identity.as_ref().is_none_or(|identity| self.key.request.is_some() && identity.is_valid())
-            && self.client.as_ref().is_none_or(ActivityClient::is_valid)
-            && self.statement.is_valid()
     }
     /// Canonical publication and retained frames use the same source/clock guard for optional native points.
     pub(crate) fn native_locks_fit_source(&self, source: &CollectionDescription) -> bool {
@@ -384,111 +315,6 @@ impl ActivityObservation {
 
 pub use culprit_model::ActivityScopeBasis;
 
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-#[serde(rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub enum ActivityCondition {
-    LongRunning,
-    Blocked,
-    IdleBlocker,
-}
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-#[ts(export)]
-pub enum ActivityProgress {
-    FirstObservation,
-    ChangedCounters,
-    NoObservedCounterChange,
-    Unknown,
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub struct BlockingObservation {
-    pub waiter: ActivityKey,
-    pub owner: ActivityWaitOwner,
-    pub owner_observed: bool,
-}
-impl BlockingObservation {
-    /// Equality of reported session tokens cannot establish which request owns a lock, even when both session
-    /// generations agree. Keep the native relationship without manufacturing a cross-request owner.
-    pub fn reports_waiter_session_id(&self) -> bool {
-        matches!(&self.owner, ActivityWaitOwner::Session { id, .. } if *id == self.waiter.session.id)
-    }
-    pub fn is_valid(&self) -> bool {
-        self.waiter.is_valid()
-            && self.waiter.request.is_some()
-            && self.owner.is_valid()
-            && self.owner.is_blocker()
-            && (!self.owner_observed || self.owner.session().is_some())
-    }
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[serde(tag = "state", rename_all = "kebab-case")]
-#[ts(export)]
-pub enum ActivityDetailStatus {
-    NotNeeded,
-    Collected,
-    Unavailable { code: crate::ErrorCode },
-}
-/// The native root predicate defines what a complete point observation can establish. It is not a claim about
-/// every session, parallel task or distributed component associated with the database.
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub enum ActivityPopulation {
-    InitialQueriesInCurrentDatabase,
-    ClientBackends,
-    ActiveRequestsOpenTransactionsAndBlockers,
-    UserSessionsCurrentRequestsAndBlockers,
-    DefaultDatabaseConnections,
-    NodeClientBackendsAndConnectionWorkers,
-}
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub struct ActivitySnapshotDescription {
-    pub epoch: Option<String>,
-    /// Observed connected database updateability, not login/session permissions or requested routing intent.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub database_writable: Option<bool>,
-    pub observed_from: String,
-    pub observed_until: String,
-    pub at: String,
-    pub scope: crate::MeasurementScope,
-    pub population: ActivityPopulation,
-    pub native_rows: u32,
-    pub observations: u32,
-    pub coverage: StateSourceCoverage,
-}
-impl ActivitySnapshotDescription {
-    pub fn is_valid(&self) -> bool {
-        self.epoch.as_deref().is_none_or(identifier)
-            && (self.epoch.is_some() || !self.coverage.complete_scope)
-            && ObservationBounds::new(&self.observed_from, &self.observed_until)
-                .is_some_and(|bounds| bounds.contains(&self.at))
-            && self.coverage.is_valid()
-            && self.coverage.records == self.observations
-            && (!self.coverage.complete_scope || self.observations == self.native_rows)
-            && (!self.coverage.complete_scope
-                || matches!(
-                    self.scope,
-                    crate::MeasurementScope::Database
-                        | crate::MeasurementScope::Server
-                        | crate::MeasurementScope::Node
-                        | crate::MeasurementScope::Cluster
-                ))
-            && self.observations <= self.native_rows
-            && self.native_rows <= 100_001
-    }
-}
-
 pub struct ActivityEvidence {
     pub observations: Vec<ActivityObservation>,
     pub blocking: Vec<BlockingObservation>,
@@ -516,7 +342,7 @@ impl ActivityEvidence {
     pub fn disqualified_session_generations<'a>(
         rows: impl IntoIterator<Item = &'a ActivityObservation>,
     ) -> Result<BTreeSet<NativeActivityIdentity>> {
-        Ok(ActivityIndex::new(rows)?.disqualified_sessions)
+        Ok(ActivityIndex::new(rows)?.into_disqualified_sessions())
     }
     /// Recorded refusals from borrowed points only. Repeated workers and different observed generations do not
     /// form a complete Activity frame; absence here supplies no positive generation or population authority.
@@ -565,7 +391,7 @@ impl ActivityEvidence {
     fn select_index(index: &ActivityIndex<'_>, policy: &ActivityPolicy, instance_member: bool) -> Result<Self> {
         policy.validate()?;
         let mut conditions: BTreeMap<_, _> = index
-            .by_key
+            .by_key()
             .values()
             .filter(|row| index.has_session_generation_authority(&row.key.session))
             .filter_map(|row| {
@@ -580,7 +406,7 @@ impl ActivityEvidence {
             .collect();
         let blocked_context = context::all_observed(&blocked_roots, index);
         for key in &blocked_context {
-            let row = index.by_key[key];
+            let row = index.by_key()[key];
             if index.has_session_generation_authority(&row.key.session)
                 && row.scope_allows_diagnosis(instance_member)
                 && row.idle
@@ -592,14 +418,14 @@ impl ActivityEvidence {
             }
         }
         let uncertain: BTreeSet<_> = index
-            .by_key
+            .by_key()
             .values()
             .filter(|row| row.blocking_uncertain_in_frame(policy, instance_member))
             .map(|row| row.key.clone())
             .collect();
         let roots = conditions.keys().chain(uncertain.iter()).cloned().collect::<Vec<_>>();
         let selected = context::all_observed(&roots, index);
-        let observations: Vec<_> = selected.iter().map(|key| (*index.by_key[key]).clone()).collect();
+        let observations: Vec<_> = selected.iter().map(|key| (*index.by_key()[key]).clone()).collect();
         let blocking = blocking_observations(index, &observations);
         Ok(Self { observations, blocking, conditions, uncertain })
     }
@@ -630,47 +456,24 @@ pub struct BlockingContextSelection {
     pub closure: BlockingClosureDescription,
 }
 
-pub(super) struct ActivityIndex<'a> {
-    pub(super) by_key: BTreeMap<ActivityKey, &'a ActivityObservation>,
-    pub(super) by_session: BTreeMap<NativeActivityIdentity, Vec<&'a ActivityObservation>>,
-    disqualified_sessions: BTreeSet<NativeActivityIdentity>,
-}
-impl<'a> ActivityIndex<'a> {
-    pub(super) fn new(rows: impl IntoIterator<Item = &'a ActivityObservation>) -> Result<Self> {
-        let mut by_key = BTreeMap::new();
-        let mut by_session: BTreeMap<NativeActivityIdentity, Vec<&ActivityObservation>> = BTreeMap::new();
-        let mut generations = BTreeMap::new();
-        let mut disqualified_sessions = BTreeSet::new();
-        for row in rows {
-            if !row.is_valid() || by_key.insert(row.key.clone(), row).is_some() {
-                return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
-            }
-            if generations
-                .insert(row.key.session.id.clone(), row.key.session.generation.clone())
-                .is_some_and(|before| before != row.key.session.generation)
-            {
-                return Err(CollectionStop::SourceChanged.error());
-            }
-            by_session.entry(row.key.session.clone()).or_default().push(row);
-            disqualified_sessions.extend(recorded_generation_refusal(row).cloned());
-        }
-        Ok(Self { by_key, by_session, disqualified_sessions })
+pub(super) type ActivityIndex<'a> = culprit_protocol::activity::ActivityIndex<'a, ActivityObservation>;
+
+impl culprit_protocol::activity::ActivityFrameParticipant for ActivityObservation {
+    fn activity_key(&self) -> &ActivityKey {
+        &self.key
     }
-    pub(super) fn has_session_generation_authority(&self, identity: &NativeActivityIdentity) -> bool {
-        self.by_session.contains_key(identity) && !self.session_generation_is_disqualified(identity)
+
+    fn is_valid(&self) -> bool {
+        ActivityObservation::is_valid(self)
     }
-    pub(super) fn session_generation_is_disqualified(&self, identity: &NativeActivityIdentity) -> bool {
-        self.disqualified_sessions.contains(identity)
+
+    fn has_session_generation_authority(&self) -> bool {
+        ActivityObservation::has_session_generation_authority(self)
     }
 }
 
 pub(super) use culprit_model::identity::valid_activity_label as identifier;
-pub(super) fn counter(value: &str) -> bool {
-    !value.is_empty()
-        && value.len() <= 20
-        && value.bytes().all(|byte| byte.is_ascii_digit())
-        && value.parse::<u64>().is_ok()
-}
+pub(super) use culprit_protocol::activity::valid_activity_counter as counter;
 
 #[cfg(test)]
 mod baseline_tests;

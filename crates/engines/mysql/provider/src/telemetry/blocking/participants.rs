@@ -90,6 +90,7 @@ fn decode(
         }
         at = Some(stamp);
         let mut actor = native::activity::decode(row, &meta.connection.database_name, instrumented)?
+            .map(culprit_core::read_adapter::bind_mysql_activity_point)
             .ok_or_else(|| CollectionStop::SourceUnavailable.error())?;
         if let Some((max_sql, grammar)) = sql.filter(|_| actor.key.request.is_some()) {
             actor.statement = native::activity::payload::decode(row, max_sql, grammar)?.0;
