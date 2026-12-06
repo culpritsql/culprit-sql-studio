@@ -337,4 +337,5 @@ pub async fn buffered(
 }
 
 #[cfg(test)]
+#[path = "scheduled_events/tests.rs"]
 mod tests;
