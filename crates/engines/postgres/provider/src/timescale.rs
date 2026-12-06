@@ -130,7 +130,7 @@ mod tests {
     #[ignore = "requires dev/timescale and CULPRIT_TIMESCALE_TEST_PORT"]
     async fn live_disappeared_relations_leave_measurements_unknown_and_collection_succeeds() {
         let roster = crate::native_roster();
-        use culprit_core::{ConnectionSpec, Provider, SnapshotOptions};
+        use culprit_core::{ConnectionSpec, SnapshotOptions};
         let spec = ConnectionSpec {
             engine: Some(engine_ids::POSTGRES),
             host: "127.0.0.1".into(),

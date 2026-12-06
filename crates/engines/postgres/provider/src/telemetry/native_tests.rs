@@ -3,9 +3,9 @@ use super::*;
 use culprit_admission::SourceGate;
 use culprit_collector_host::capture::SourceFactory;
 use culprit_collector_host::capture::collect_once;
+use culprit_core::ConnectionSpec;
 use culprit_core::TelemetryProvider;
 use culprit_core::telemetry::MssqlDataset;
-use culprit_core::{ConnectionSpec, Provider};
 use culprit_read::cancellation::CollectionCancellation;
 
 mod caller_context;

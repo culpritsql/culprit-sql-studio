@@ -5,7 +5,7 @@ use culprit_collector_host::capture::SourceFactory;
 use culprit_collector_host::capture::collect_once;
 use culprit_core::TelemetryProvider;
 use culprit_core::engine_ids;
-use culprit_core::{ConnectionSpec, Provider, SourceState};
+use culprit_core::{ConnectionSpec, SourceState};
 use culprit_read::cancellation::CollectionCancellation;
 use futures_util::{FutureExt, future::LocalBoxFuture};
 use std::{

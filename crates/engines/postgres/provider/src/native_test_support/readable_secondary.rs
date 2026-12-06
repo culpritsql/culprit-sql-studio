@@ -7,7 +7,7 @@ use crate::{
 };
 use culprit_core::TelemetryProvider;
 use culprit_core::engine_ids;
-use culprit_core::{ConnectionSpec, Provider, telemetry::*};
+use culprit_core::{ConnectionSpec, telemetry::*};
 use culprit_read::cancellation::CollectionCancellation;
 use futures_util::{FutureExt, future::LocalBoxFuture};
 use std::{panic::AssertUnwindSafe, time::Duration};

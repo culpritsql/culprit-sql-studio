@@ -421,7 +421,7 @@ async fn late_native_error_and_unconfirmed_shutdown_never_become_a_completed_hea
 }
 #[tokio::test]
 async fn an_actual_retired_profile_refuses_before_authentication_or_the_owned_set_batch() {
-    use culprit_core::{ConnectionSpec, Provider};
+    use culprit_core::ConnectionSpec;
     let request = request();
     let active = Arc::new(AtomicBool::new(true));
     let flag = active.clone();

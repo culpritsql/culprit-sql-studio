@@ -1,7 +1,7 @@
 //! Opt-in YSQL wire execution test against `dev/yugabyte`'s disposable loopback database.
 use crate::YugabyteProvider;
 use culprit_core::engine_ids;
-use culprit_core::{ConnectionSpec, ExplainMode, Provider};
+use culprit_core::{ConnectionSpec, ExplainMode};
 use culprit_pgwire::rows::tagged;
 use culprit_pgwire_host::{INTERACTIVE, query_one};
 

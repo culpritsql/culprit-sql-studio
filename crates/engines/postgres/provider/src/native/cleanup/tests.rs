@@ -202,7 +202,7 @@ fn frozen_qualification_metadata_precedes_even_empty_sources_and_round_trips_wit
 #[ignore = "requires the owned loopback PostgreSQL provider fixture"]
 async fn live_native_cleanup_preserves_lifecycles_and_effective_permissions() {
     use crate::connect::{COLLECTOR, INTERACTIVE};
-    use culprit_core::{ConnectionSpec, Provider, SnapshotOptions};
+    use culprit_core::{ConnectionSpec, SnapshotOptions};
     let specification = ConnectionSpec {
         engine: Some(engine_ids::POSTGRES),
         host: "127.0.0.1".into(),

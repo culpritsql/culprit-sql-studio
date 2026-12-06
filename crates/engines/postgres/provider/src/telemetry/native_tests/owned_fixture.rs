@@ -4,7 +4,7 @@ use culprit_admission::SourceGate;
 use culprit_collector_host::capture::collect;
 use culprit_collector_host::capture::collect_once;
 use culprit_collector_host::outbox::Outbox;
-use culprit_core::{ConnectionSpec, Provider, telemetry::*};
+use culprit_core::{ConnectionSpec, telemetry::*};
 use culprit_read::cancellation::CollectionCancellation;
 
 pub(super) use crate::native_test_support::{owner, specification};

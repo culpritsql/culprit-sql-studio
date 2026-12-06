@@ -216,7 +216,7 @@ async fn native_disconnect_without_ready_poisoning_blocks_the_next_source_withou
         connector: connection.clone(),
         environment: default_spec.environment,
     };
-    assert_eq!(culprit_core::Provider::source_shutdown(&provider), SourceShutdown::Unconfirmed);
+    assert_eq!(provider.source_shutdown(), SourceShutdown::Unconfirmed);
     let mut next = ReadSession::new(connection, CollectionBudget::default());
     assert_eq!(
         CollectionStop::from_error(&next.query("SELECT 42", 1).await.err().unwrap()),

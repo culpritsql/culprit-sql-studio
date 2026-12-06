@@ -8,8 +8,12 @@ mod mssql;
 mod mysql;
 #[cfg(any(feature = "postgres", feature = "yugabyte"))]
 mod pgwire;
+#[cfg(feature = "postgres")]
+mod postgres;
 #[cfg(feature = "sqlite")]
 mod sqlite;
+#[cfg(feature = "yugabyte")]
+mod yugabyte;
 
 use crate::ProviderRegistration;
 #[cfg(test)]
@@ -120,7 +124,7 @@ pub(crate) fn driver_registration(
                     pgwire::observe(&context),
                 )?;
                 context.complete_reader_coverage();
-                Ok(Box::new(driver))
+                Ok(Box::new(yugabyte::YugabyteBinding(driver)))
             }),
             crate::ProviderConstructionPolicy::DeferredNativeWork,
             culprit_yugabyte_provider::telemetry_recipes(),
@@ -190,7 +194,7 @@ fn postgres_registration() -> Result<ProviderRegistration> {
                 pgwire::observe(&context),
             )?;
             context.complete_reader_coverage();
-            Ok(Box::new(driver))
+            Ok(Box::new(postgres::PostgresBinding(driver)))
         }),
         crate::ProviderConstructionPolicy::DeferredNativeWork,
         culprit_postgres_provider::telemetry_recipes(),

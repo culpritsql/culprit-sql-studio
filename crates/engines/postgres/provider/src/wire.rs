@@ -3,7 +3,7 @@ use culprit_pgwire_host::{GenericPlan, PlanPolicy, WirePolicy};
 
 #[cfg(test)]
 mod tests {
-    use culprit_core::{ConnectionSpec, ExplainMode, Provider};
+    use culprit_core::{ConnectionSpec, ExplainMode};
     use culprit_pgwire::rows::tagged;
     use culprit_pgwire_host::{INTERACTIVE, map_error, query_one};
 

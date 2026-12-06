@@ -178,7 +178,7 @@ async fn caller_cancellation_never_turns_unconfirmed_native_work_into_a_successf
 #[ignore = "requires the owned loopback PostgreSQL provider fixture"]
 async fn live_native_shared_allocations_exclude_backend_memory_and_keep_permission_failures_explicit() {
     use crate::read::ReadSession;
-    use culprit_core::{ConnectionSpec, Provider, SnapshotOptions};
+    use culprit_core::{ConnectionSpec, SnapshotOptions};
     let specification = ConnectionSpec {
         engine: Some(culprit_core::engine_ids::POSTGRES),
         host: "127.0.0.1".into(),

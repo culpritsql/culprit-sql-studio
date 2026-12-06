@@ -1,7 +1,7 @@
 //! QPM's independent, evictable plan cache. These are not pg_stat_statements lifetime totals or measured operators.
 use crate::probe::Probe;
 use crate::read::{NoticeRead, query_bounded};
-use culprit_core::{Coverage, Error, Plan, PlanHistory, PlanHistoryKind, PlanKind, PlanVariant, Result, Workload};
+use culprit_core::{Coverage, Error, PlanHistory, PlanHistoryKind, PlanKind, PlanVariant, Result, Workload};
 use culprit_yugabyte_knowledge::DocdbRead;
 use std::collections::BTreeMap;
 
@@ -229,7 +229,7 @@ pub(crate) async fn capture(
             );
             break;
         }
-        match decode_stored(&raw) {
+        match decode_stored(&raw).and_then(culprit_core::facts::yugabyte::bind_plan) {
             Ok(plan) => {
                 bodies.insert((row.string("query"), row.string("id")), plan);
             }
@@ -249,7 +249,7 @@ pub(crate) async fn capture(
     }
 }
 
-fn decode_stored(raw: &str) -> Result<Plan> {
+fn decode_stored(raw: &str) -> Result<crate::YugabytePlan> {
     let mut plan = crate::native_plan::parse(raw, PlanKind::Estimated, None).map_err(|cause| {
         let next_step = culprit_core::message!("provider.yugabyte.error.retained_plan_unreadable_hint");
         let hint = match cause.hint_source() {
@@ -262,7 +262,7 @@ fn decode_stored(raw: &str) -> Result<Plan> {
         crate::native_plan::redacted_constants(plan);
         Ok(())
     })?;
-    culprit_core::facts::yugabyte::bind_plan(plan)
+    Ok(plan)
 }
 
 pub(crate) async fn stored(
@@ -270,7 +270,7 @@ pub(crate) async fn stored(
     probe: &Probe,
     query: &str,
     id: &str,
-) -> Result<Option<Plan>> {
+) -> Result<Option<crate::YugabytePlan>> {
     authorize(probe)?;
     let query =
         query.parse::<i64>().map_err(|_| Error::invalid(culprit_core::message!("provider.yugabyte.error.query_id")))?;

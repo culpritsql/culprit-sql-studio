@@ -2,7 +2,7 @@ use super::*;
 use culprit_core::TelemetryProvider;
 use culprit_core::engine_ids;
 use culprit_core::telemetry::MssqlDataset;
-use culprit_core::{ConnectionSpec, Environment, MeasurementScope, Provider};
+use culprit_core::{ConnectionSpec, Environment, MeasurementScope};
 fn spec() -> ConnectionSpec {
     let mut spec = ConnectionSpec {
         engine: Some(engine_ids::YUGABYTE),

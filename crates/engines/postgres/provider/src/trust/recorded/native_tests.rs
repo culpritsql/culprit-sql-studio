@@ -4,7 +4,7 @@ use crate::{
     native_test_support::{self, case},
     read::{ApplicationReadScope, ReadSession},
 };
-use culprit_core::{Provider, RecordedStatement, SnapshotOptions, telemetry::*};
+use culprit_core::{RecordedStatement, SnapshotOptions, telemetry::*};
 use culprit_read::cancellation::CollectionCancellation;
 use std::time::Duration;
 

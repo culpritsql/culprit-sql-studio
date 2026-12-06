@@ -41,8 +41,8 @@ use async_trait::async_trait;
 use culprit_core::engine_ids;
 use culprit_core::limits::OBSERVE_TIMEOUT;
 use culprit_core::{
-    AuthKind, ConnectionSpec, Error, ExplainMode, LiveState, Plan, Provider, Result, ResultSet, ServerInfo,
-    SnapshotAcquisition, SnapshotOptions, t,
+    AuthKind, ConnectionSpec, Error, ExplainMode, LiveState, Result, ResultSet, ServerInfo, SnapshotAcquisition,
+    SnapshotOptions, t,
 };
 use culprit_pgwire_host::{Connector, INTERACTIVE, SqlExecutor, query_one};
 
@@ -186,30 +186,27 @@ impl culprit_core::TelemetryProvider for YugabyteProvider {
     }
 }
 
-#[async_trait]
-impl Provider for YugabyteProvider {
-    fn as_telemetry(&self) -> Option<&dyn culprit_core::TelemetryProvider> {
-        Some(self)
-    }
-    fn engine(&self) -> culprit_core::ResolvedEngine {
+impl YugabyteProvider {
+    pub fn engine(&self) -> culprit_core::ResolvedEngine {
         self.connector.owner()
     }
-    fn collector_version(&self) -> culprit_core::ComponentVersion {
-        component_version()
-    }
-    fn source_shutdown(&self) -> culprit_core::telemetry::SourceShutdown {
+
+    pub fn source_shutdown(&self) -> culprit_core::telemetry::SourceShutdown {
         self.connector.source_shutdown()
     }
-    async fn probe(&self) -> Result<ServerInfo> {
+
+    pub async fn probe(&self) -> Result<ServerInfo> {
         let mut io = read::interactive_observe(self.connector.clone(), OBSERVE_TIMEOUT);
         let result = probe::read_from(&mut io).await.map(|probe| probe.server());
         io.finish(result).await
     }
-    async fn acquire(&self, connection: &str, options: &SnapshotOptions) -> Result<SnapshotAcquisition> {
+
+    pub async fn acquire(&self, connection: &str, options: &SnapshotOptions) -> Result<SnapshotAcquisition> {
         options.require_default_workload_population()?;
         collect::snapshot(self, connection, options).await
     }
-    async fn explain(&self, sql: &str, mode: ExplainMode) -> Result<Plan> {
+
+    pub async fn explain(&self, sql: &str, mode: ExplainMode) -> Result<YugabytePlan> {
         if mode == ExplainMode::Analyze
             && self.environment.is_production()
             && !culprit_core::sql::reads_only_for_grammar(sql, self.connector.owner())
@@ -219,12 +216,14 @@ impl Provider for YugabyteProvider {
                 t!("provider.yugabyte.error.production_analyze"),
             ));
         }
-        self.explain_ysql(sql, mode).await.and_then(culprit_core::facts::yugabyte::bind_plan)
+        self.explain_ysql(sql, mode).await
     }
-    async fn explain_hypothetical(&self, sql: &str, indexes: &[String]) -> Result<Plan> {
-        self.hypothetical_ysql(sql, indexes).await.and_then(culprit_core::facts::yugabyte::bind_plan)
+
+    pub async fn explain_hypothetical(&self, sql: &str, indexes: &[String]) -> Result<YugabytePlan> {
+        self.hypothetical_ysql(sql, indexes).await
     }
-    async fn explain_recorded(&self, statement: culprit_core::RecordedStatement<'_>) -> Result<Plan> {
+
+    pub async fn explain_recorded(&self, statement: culprit_core::RecordedStatement<'_>) -> Result<YugabytePlan> {
         let mut session = read::interactive_observe(self.connector.clone(), OBSERVE_TIMEOUT);
         let result: Result<String> = async {
             let probe = probe::read_from(&mut session).await?;
@@ -245,7 +244,8 @@ impl Provider for YugabyteProvider {
         let text = session.finish(result).await?;
         self.explain(&text, ExplainMode::Estimated).await
     }
-    async fn stored_plan(&self, query_id: &str, plan_id: &str) -> Result<Option<Plan>> {
+
+    pub async fn stored_plan(&self, query_id: &str, plan_id: &str) -> Result<Option<YugabytePlan>> {
         if query_id.parse::<i64>().is_err() || plan_id.parse::<i64>().is_err() {
             return Err(Error::invalid(t!("provider.yugabyte.error.plan_ids")));
         }
@@ -257,32 +257,42 @@ impl Provider for YugabyteProvider {
         .await;
         session.finish(result).await
     }
-    async fn run(&self, sql: &str, limit: usize) -> Result<ResultSet> {
+
+    pub async fn run(&self, sql: &str, limit: usize) -> Result<ResultSet> {
         if !culprit_core::sql::reads_only_for_grammar(sql, self.connector.owner()) {
             return Err(Error::invalid(t!("provider.yugabyte.error.run_not_read_only")));
         }
         self.execution.run(sql, limit).await
     }
-    async fn preview(&self, sql: &str, limit: usize) -> Result<ResultSet> {
+
+    pub async fn preview(&self, sql: &str, limit: usize) -> Result<ResultSet> {
         if !culprit_core::sql::reads_only_for_grammar(sql, self.connector.owner()) {
             return Err(Error::invalid(t!("provider.yugabyte.error.preview_not_read_only")));
         }
         self.execution.preview(sql, limit).await
     }
-    async fn execute(&self, sql: &str, limit: usize) -> Result<ResultSet> {
+
+    pub async fn execute(&self, sql: &str, limit: usize) -> Result<ResultSet> {
         self.execution.execute(sql, limit).await
     }
-    async fn live(&self) -> Result<LiveState> {
+
+    pub async fn live(&self) -> Result<LiveState> {
         sessions::live(&self.connector, self.environment).await
     }
-    async fn wait_sample(&self, seconds: u32) -> Result<culprit_core::WaitSample> {
+
+    pub async fn wait_sample(&self, seconds: u32) -> Result<culprit_core::WaitSample> {
         waits::sample(&self.connector, seconds).await
     }
-    async fn query_progress(&self, id: &str, with_plan: bool) -> Result<culprit_core::QueryProgress> {
+
+    pub async fn query_progress(&self, id: &str, with_plan: bool) -> Result<culprit_core::QueryProgress> {
         let (mut progress, allowed) = progress::read(&self.connector, id, with_plan).await?;
         if allowed && progress.phase.is_none() {
             if let Some(statement) = &progress.statement {
-                match self.explain(statement, ExplainMode::Estimated).await {
+                match self
+                    .explain(statement, ExplainMode::Estimated)
+                    .await
+                    .and_then(culprit_core::facts::yugabyte::bind_plan)
+                {
                     Ok(plan) => progress.plan = Some(plan),
                     Err(_) => {
                         let unplanned = t!("provider.yugabyte.progress.unplanned");
@@ -296,7 +306,8 @@ impl Provider for YugabyteProvider {
         }
         Ok(progress)
     }
-    async fn interrupt_session(
+
+    pub async fn interrupt_session(
         &self,
         target: &culprit_core::SessionActionTarget,
         action: culprit_core::SessionAction,

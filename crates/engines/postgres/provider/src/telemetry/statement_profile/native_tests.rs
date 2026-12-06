@@ -6,7 +6,7 @@ use culprit_collector_host::{
     capture::{self},
     outbox::Outbox,
 };
-use culprit_core::Provider;
+
 use culprit_core::TelemetryProvider;
 use culprit_read::cancellation::CollectionCancellation;
 use std::{

@@ -2,7 +2,7 @@
 use super::{case, specification};
 use crate::{PostgresProvider, native_test_support::actor::Actor, rows::quote_ident};
 use culprit_core::engine_ids;
-use culprit_core::{ConnectionSpec, Provider, Result, SnapshotOptions, telemetry::SourceShutdown};
+use culprit_core::{ConnectionSpec, Result, SnapshotOptions, telemetry::SourceShutdown};
 use culprit_read::cancellation::CollectionCancellation;
 use futures_util::FutureExt;
 use std::{panic::AssertUnwindSafe, time::Duration};
@@ -32,7 +32,7 @@ pub(super) async fn run() {
     )
     .await;
     // The body is joined on cancellation. Panic/error also reach the same original actors before returning.
-    let source_shutdown = fixture.provider.as_ref().map(Provider::source_shutdown);
+    let source_shutdown = fixture.provider.as_ref().map(PostgresProvider::source_shutdown);
     let cleaned = Box::pin(fixture.close()).await;
     let queries = fixture.queries();
     eprintln!(

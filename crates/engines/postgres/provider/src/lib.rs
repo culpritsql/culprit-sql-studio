@@ -45,9 +45,9 @@ mod workload;
 use async_trait::async_trait;
 use culprit_core::engine_ids;
 use culprit_core::{
-    ConnectionSpec, Error, ExplainMode, LiveState, Plan, Provider, Result, ResultSet, ServerInfo, Session,
-    SessionAction, SessionActionOutcome, SessionActionTarget, SnapshotAcquisition, SnapshotOptions, WaitStat,
-    limits::OBSERVE_TIMEOUT, t,
+    ConnectionSpec, Error, ExplainMode, LiveState, Result, ResultSet, ServerInfo, Session, SessionAction,
+    SessionActionOutcome, SessionActionTarget, SnapshotAcquisition, SnapshotOptions, WaitStat, limits::OBSERVE_TIMEOUT,
+    t,
 };
 use culprit_pgwire_host::{COLLECTOR, Connector, INTERACTIVE, SqlExecutor};
 pub use workload::{leading_keyword, plannable};
@@ -169,25 +169,16 @@ impl culprit_core::TelemetryProvider for PostgresProvider {
     }
 }
 
-#[async_trait]
-impl Provider for PostgresProvider {
-    fn as_telemetry(&self) -> Option<&dyn culprit_core::TelemetryProvider> {
-        Some(self)
-    }
-
-    fn source_shutdown(&self) -> culprit_core::telemetry::SourceShutdown {
+impl PostgresProvider {
+    pub fn source_shutdown(&self) -> culprit_core::telemetry::SourceShutdown {
         self.connector.source_shutdown()
     }
 
-    fn collector_version(&self) -> culprit_core::ComponentVersion {
-        component_version()
-    }
-
-    fn engine(&self) -> culprit_core::ResolvedEngine {
+    pub fn engine(&self) -> culprit_core::ResolvedEngine {
         self.connector.owner()
     }
 
-    async fn probe(&self) -> Result<ServerInfo> {
+    pub async fn probe(&self) -> Result<ServerInfo> {
         let scope = read::ApplicationReadScope::until(tokio::time::Instant::now() + OBSERVE_TIMEOUT);
         let mut reader = read::ReadSession::application(self.connector.clone(), COLLECTOR, scope);
         let result = probe::probe(&mut reader, &self.connector.host, self.connector.owner())
@@ -196,22 +187,22 @@ impl Provider for PostgresProvider {
         reader.finish(result).await
     }
 
-    async fn acquire(&self, connection: &str, options: &SnapshotOptions) -> Result<SnapshotAcquisition> {
+    pub async fn acquire(&self, connection: &str, options: &SnapshotOptions) -> Result<SnapshotAcquisition> {
         options.require_default_workload_population()?;
         collect::snapshot(&self.connector, self.environment, connection, options, &self.freshness).await
     }
 
-    async fn explain(&self, sql: &str, mode: ExplainMode) -> Result<Plan> {
+    pub async fn explain(&self, sql: &str, mode: ExplainMode) -> Result<PostgresPlan> {
         let (mut plan, session) = self.executor.explain(sql, mode, wire::decode_plan).await?;
         if let Some(session) = session {
             let client = session.client();
             tables::fill(&mut &*client, &mut plan).await;
-            return session.finish(Ok(plan)).await.and_then(culprit_core::facts::postgres::bind_plan);
+            return session.finish(Ok(plan)).await;
         }
-        culprit_core::facts::postgres::bind_plan(plan)
+        Ok(plan)
     }
 
-    async fn interrupt_session(
+    pub async fn interrupt_session(
         &self,
         target: &SessionActionTarget,
         action: SessionAction,
@@ -222,47 +213,39 @@ impl Provider for PostgresProvider {
         sessions::interrupt(&self.connector, target, action).await
     }
 
-    async fn lock_waits(&self) -> Result<Vec<culprit_core::LockWait>> {
+    pub async fn lock_waits(&self) -> Result<Vec<culprit_core::LockWait>> {
         let session = self.connector.connect_settled(INTERACTIVE).await?;
         let outcome = deadlocks::lock_waits(session.client()).await;
         session.finish(outcome).await
     }
 
-    async fn deadlocks_in(
-        &self,
-        since_hours: f64,
-        _engine: culprit_core::EngineAccess,
-    ) -> Result<culprit_core::DeadlockReport> {
+    pub async fn deadlocks(&self, since_hours: f64) -> Result<culprit_core::DeadlockReport> {
         let scope = read::ApplicationReadScope::until(tokio::time::Instant::now() + OBSERVE_TIMEOUT);
         let mut reader = read::ReadSession::application(self.connector.clone(), INTERACTIVE, scope);
         let result = deadlocks::recent(&mut reader, since_hours).await;
         reader.finish(result).await
     }
 
-    async fn recorded_changes_in(
-        &self,
-        since: &str,
-        _engine: culprit_core::EngineAccess,
-    ) -> Result<Vec<culprit_core::ChangeEvent>> {
+    pub async fn recorded_changes(&self, since: &str) -> Result<Vec<culprit_core::ChangeEvent>> {
         let scope = read::ApplicationReadScope::until(tokio::time::Instant::now() + OBSERVE_TIMEOUT);
         let mut reader = read::ReadSession::application(self.connector.clone(), INTERACTIVE, scope);
         let result = recorded::changes(&mut reader, since).await;
         reader.finish(result).await
     }
 
-    async fn wait_sample(&self, seconds: u32) -> Result<culprit_core::WaitSample> {
+    pub async fn wait_sample(&self, seconds: u32) -> Result<culprit_core::WaitSample> {
         let session = self.connector.connect_settled(INTERACTIVE).await?;
         let client = session.client();
         let outcome = crate::pressure::sample(&mut &*client, seconds).await;
         session.finish(outcome).await
     }
 
-    async fn explain_recorded(&self, statement: culprit_core::RecordedStatement<'_>) -> Result<Plan> {
+    pub async fn explain_recorded(&self, statement: culprit_core::RecordedStatement<'_>) -> Result<PostgresPlan> {
         let text = self.recorded_text(statement).await?;
         self.explain(&text, ExplainMode::Estimated).await
     }
 
-    async fn explain_hypothetical(&self, sql: &str, indexes: &[String]) -> Result<Plan> {
+    pub async fn explain_hypothetical(&self, sql: &str, indexes: &[String]) -> Result<PostgresPlan> {
         let session = self.connector.connect_settled(INTERACTIVE).await?;
         let outcome = async {
             let client = session.client();
@@ -274,10 +257,10 @@ impl Provider for PostgresProvider {
             Ok(plan)
         }
         .await;
-        session.finish(outcome).await.and_then(culprit_core::facts::postgres::bind_plan)
+        session.finish(outcome).await
     }
 
-    async fn query_progress(&self, session: &str, with_plan: bool) -> Result<culprit_core::QueryProgress> {
+    pub async fn query_progress(&self, session: &str, with_plan: bool) -> Result<culprit_core::QueryProgress> {
         let mut progress = progress::query_progress(&self.connector, session).await?;
         if with_plan
             && progress.running == Some(true)
@@ -300,7 +283,10 @@ impl Provider for PostgresProvider {
                 conn.finish(outcome).await
             };
             let planned = match own_or_plain.await {
-                Ok(true) => self.explain(&statement, ExplainMode::Estimated).await,
+                Ok(true) => self
+                    .explain(&statement, ExplainMode::Estimated)
+                    .await
+                    .and_then(culprit_core::facts::postgres::bind_plan),
                 Ok(false) => Err(trust::not_its_own()),
                 Err(e) => Err(e),
             };
@@ -322,7 +308,7 @@ impl Provider for PostgresProvider {
         Ok(progress)
     }
 
-    async fn live(&self) -> Result<LiveState> {
+    pub async fn live(&self) -> Result<LiveState> {
         let budget = culprit_core::telemetry::CollectionBudget {
             total_timeout_ms: culprit_core::limits::OBSERVE_TIMEOUT.as_millis() as u32,
             ..Default::default()
@@ -413,17 +399,17 @@ impl Provider for PostgresProvider {
         reader.finish(result).await
     }
 
-    async fn run(&self, sql: &str, limit: usize) -> Result<ResultSet> {
+    pub async fn run(&self, sql: &str, limit: usize) -> Result<ResultSet> {
         let statement = culprit_core::sql::read_only_statement_for_grammar(sql, self.connector.owner())?;
         self.executor.run(statement, limit).await
     }
 
-    async fn preview(&self, sql: &str, limit: usize) -> Result<ResultSet> {
+    pub async fn preview(&self, sql: &str, limit: usize) -> Result<ResultSet> {
         let statement = culprit_core::sql::read_only_statement_for_grammar(sql, self.connector.owner())?;
         self.executor.preview(statement, limit).await
     }
 
-    async fn execute(&self, sql: &str, limit: usize) -> Result<ResultSet> {
+    pub async fn execute(&self, sql: &str, limit: usize) -> Result<ResultSet> {
         self.executor.execute(sql, limit).await
     }
 }
