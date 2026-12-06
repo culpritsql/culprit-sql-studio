@@ -200,16 +200,7 @@ fn agent(secure: bool) -> &'static ureq::Agent {
     static AZURE: OnceLock<ureq::Agent> = OnceLock::new();
     static EMULATOR: OnceLock<ureq::Agent> = OnceLock::new();
     let agent = if secure { &AZURE } else { &EMULATOR };
-    agent.get_or_init(|| {
-        ureq::Agent::config_builder()
-            .https_only(secure)
-            .max_redirects(0)
-            .proxy(None)
-            .http_status_as_error(false)
-            .timeout_global(Some(REQUEST_TIMEOUT))
-            .build()
-            .into()
-    })
+    agent.get_or_init(|| culprit_http::direct_agent(secure, REQUEST_TIMEOUT))
 }
 
 #[cfg(all(test, feature = "write"))]

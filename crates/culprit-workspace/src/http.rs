@@ -18,14 +18,10 @@ static INVENTORY_HTTP: tokio::sync::Semaphore = tokio::sync::Semaphore::const_ne
 fn agent() -> &'static ureq::Agent {
     static AGENT: OnceLock<ureq::Agent> = OnceLock::new();
     AGENT.get_or_init(|| {
-        ureq::Agent::config_builder()
-            .https_only(true)
-            .max_redirects(0)
-            .http_status_as_error(false)
-            .timeout_global(Some(TIMEOUT))
+        culprit_http::HttpClientOptions::direct(TIMEOUT)
+            .proxy(culprit_http::ProxyPolicy::Ambient)
             .user_agent(concat!("culprit/", env!("CARGO_PKG_VERSION")))
             .build()
-            .into()
     })
 }
 
@@ -140,12 +136,7 @@ mod tests {
             request
         });
 
-        let loopback: ureq::Agent = ureq::Agent::config_builder()
-            .http_status_as_error(false)
-            .proxy(None)
-            .timeout_global(Some(TIMEOUT))
-            .build()
-            .into();
+        let loopback = culprit_http::direct_agent(false, TIMEOUT);
         let error = request_inventory(&loopback, &url, &"fixture".into(), 64).err().unwrap();
         let request = fixture.join().unwrap();
         assert!(request.starts_with(&format!("GET /databases?cursor={REQUEST_MARKER} ")));

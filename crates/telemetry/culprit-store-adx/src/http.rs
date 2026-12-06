@@ -6,10 +6,7 @@ use crate::response;
 use crate::response::Column;
 use crate::response::QueryTable;
 use culprit_model::{Result, error_detail::DeliveryProblem};
-use culprit_model::{
-    error::{FailureClass, HttpFailure},
-    locate_error,
-};
+use culprit_model::{error::FailureClass, locate_error};
 use ring::rand::SecureRandom;
 use serde_json::Value;
 use std::sync::Arc;
@@ -207,23 +204,12 @@ pub(crate) fn query(
 }
 
 pub(crate) fn rejection_class(response: &ureq::http::Response<ureq::Body>) -> FailureClass {
-    let received_at = chrono::Utc::now();
-    let retry_after = response.headers().get("Retry-After").and_then(|value| value.to_str().ok());
-    FailureClass::Http(HttpFailure::classify(response.status().as_u16(), retry_after, received_at))
+    culprit_http::rejection_class(response, chrono::Utc::now())
 }
 pub(crate) fn agent(origin: &str) -> &'static ureq::Agent {
     static CLOUD: OnceLock<ureq::Agent> = OnceLock::new();
     static LOOPBACK: OnceLock<ureq::Agent> = OnceLock::new();
     let loopback_fixture = cfg!(any(test, feature = "conformance-tests")) && origin.starts_with("http://127.0.0.1:");
     let cell = if loopback_fixture { &LOOPBACK } else { &CLOUD };
-    cell.get_or_init(|| {
-        ureq::Agent::config_builder()
-            .https_only(!loopback_fixture)
-            .proxy(None)
-            .max_redirects(0)
-            .http_status_as_error(false)
-            .timeout_global(Some(HTTP_TIMEOUT))
-            .build()
-            .into()
-    })
+    cell.get_or_init(|| culprit_http::direct_agent(!loopback_fixture, HTTP_TIMEOUT))
 }

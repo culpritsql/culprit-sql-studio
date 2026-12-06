@@ -25,14 +25,10 @@ static NOTIFY_HTTP_PERMITS: tokio::sync::Semaphore = tokio::sync::Semaphore::con
 fn http_agent() -> &'static ureq::Agent {
     static AGENT: OnceLock<ureq::Agent> = OnceLock::new();
     AGENT.get_or_init(|| {
-        ureq::Agent::config_builder()
-            .https_only(true)
-            .max_redirects(0)
-            .http_status_as_error(false)
-            .timeout_global(Some(HTTP_TIMEOUT))
+        culprit_http::HttpClientOptions::direct(HTTP_TIMEOUT)
+            .proxy(culprit_http::ProxyPolicy::Ambient)
             .user_agent(concat!("culprit-notify/", env!("CARGO_PKG_VERSION")))
             .build()
-            .into()
     })
 }
 

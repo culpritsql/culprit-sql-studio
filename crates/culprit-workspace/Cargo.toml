@@ -16,7 +16,7 @@ doctest = false
 default = ["mssql", "postgres", "yugabyte", "mysql", "sqlite", "clickhouse", "auth-aws", "auth-azure"]
 # Built-in authentication and cloud composition; embedders can supply the existing interfaces independently.
 auth-aws = ["dep:culprit-auth-aws", "culprit-warehouse?/auth-aws"]
-auth-azure = ["dep:culprit-auth-azure", "dep:ureq", "culprit-warehouse?/auth-azure"]
+auth-azure = ["dep:culprit-auth-azure", "dep:culprit-http", "dep:ureq", "culprit-warehouse?/auth-azure"]
 mssql = ["dep:culprit-mssql-provider"]
 postgres = ["dep:culprit-postgres-provider", "dep:culprit-pgwire-host"]
 yugabyte = ["dep:culprit-yugabyte-provider", "dep:culprit-pgwire-host"]
@@ -44,7 +44,7 @@ store-adx = ["analytical-delivery", "culprit-store-registry/store-adx", "warehou
 store-clickhouse = ["analytical-delivery", "culprit-store-registry/store-clickhouse", "warehouse-clickhouse", "culprit-store-clickhouse/write"]
 recovery-azure = ["collector", "evidence-azure", "culprit-blob-azure/write"]
 recovery-s3 = ["collector", "evidence-s3", "culprit-blob-s3/write"]
-notify = ["evidence", "dep:culprit-notify", "dep:ureq"]
+notify = ["evidence", "dep:culprit-notify", "dep:culprit-http", "dep:ureq"]
 notify-slack = ["notify", "dep:culprit-notify-slack"]
 notify-teams = ["notify", "dep:culprit-notify-teams"]
 notify-pagerduty = ["notify", "dep:culprit-notify-pagerduty"]
@@ -53,7 +53,7 @@ notify-github = ["notify", "dep:culprit-notify-github"]
 adapter-conformance = [
     "store-adx", "store-clickhouse", "recovery-azure", "recovery-s3",
     "culprit-store-adx/conformance-tests", "culprit-blob-azure/conformance-tests", "culprit-blob-s3/conformance-tests",
-    "dep:ureq",
+    "dep:culprit-http", "dep:ureq",
 ]
 notify-all = ["notify-slack", "notify-teams", "notify-pagerduty", "notify-webhook", "notify-github"]
 
@@ -93,6 +93,7 @@ async-trait.workspace = true
 culprit-core = { workspace = true, features = ["native-plan-codecs"] }
 culprit-collector-host = { workspace = true, optional = true }
 culprit-evidence.workspace = true
+culprit-http = { workspace = true, optional = true }
 culprit-synthesis = { workspace = true, optional = true }
 culprit-warehouse = { workspace = true, optional = true }
 culprit-store-adx = { workspace = true, optional = true, default-features = false }

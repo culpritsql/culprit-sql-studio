@@ -111,19 +111,14 @@ impl Client {
             return Err(invalid());
         }
         let port = spec.port.or_else(|| engine.spec().default_port()).ok_or_else(invalid)?;
-        let mut builder = ureq::Agent::config_builder()
-            .max_redirects(0)
-            .proxy(None)
-            .http_status_as_error(false)
-            .timeout_global(Some(limits::OBSERVE_TIMEOUT + Duration::from_secs(2)));
+        let mut options = culprit_http::HttpClientOptions::direct(limits::OBSERVE_TIMEOUT + Duration::from_secs(2))
+            .https_only(scheme == "https");
         let ca = option(spec, &security.ca_aliases.iter().map(String::as_str).collect::<Vec<_>>());
         if let Some(path) = ca {
             let certs = load_ca_certificates(&expand_home(&path))?;
-            builder = builder.tls_config(
-                ureq::tls::TlsConfig::builder().root_certs(ureq::tls::RootCerts::Specific(Arc::new(certs))).build(),
-            );
+            options = options.root_certs(Arc::new(certs));
         }
-        let agent = builder.build().into();
+        let agent = options.build();
         let endpoint_labels = spec.options.get("culprit_endpoints").cloned().unwrap_or_default();
         if !endpoint_labels.is_empty()
             && (endpoint_labels.split(',').count() > 32

@@ -78,14 +78,7 @@ impl RemoteSource {
 }
 
 fn agent(https: bool, timeout: Duration) -> ureq::Agent {
-    ureq::Agent::config_builder()
-        .https_only(https)
-        .proxy(None)
-        .max_redirects(0)
-        .http_status_as_error(false)
-        .timeout_global(Some(timeout))
-        .build()
-        .into()
+    culprit_http::direct_agent(https, timeout)
 }
 
 #[derive(Deserialize)]

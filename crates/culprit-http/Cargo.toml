@@ -1,0 +1,15 @@
+[package]
+name = "culprit-http"
+description = "Shared bounded HTTP client policy for native adapters, providers, and host utilities"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+doctest = false
+
+[dependencies]
+chrono.workspace = true
+culprit-model = { path = "../culprit-model", default-features = false }
+ureq.workspace = true

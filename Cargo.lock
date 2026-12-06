@@ -1018,6 +1018,7 @@ dependencies = [
  "async-trait",
  "chrono",
  "culprit-auth",
+ "culprit-http",
  "culprit-model",
  "culprit-portable-roster",
  "form_urlencoded",
@@ -1038,6 +1039,7 @@ dependencies = [
  "async-trait",
  "base64 0.23.1",
  "culprit-auth",
+ "culprit-http",
  "culprit-model",
  "culprit-portable-roster",
  "serde",
@@ -1057,6 +1059,7 @@ dependencies = [
  "chrono",
  "culprit-auth",
  "culprit-evidence",
+ "culprit-http",
  "culprit-model",
  "ring",
  "serde",
@@ -1074,6 +1077,7 @@ dependencies = [
  "chrono",
  "culprit-auth",
  "culprit-evidence",
+ "culprit-http",
  "culprit-model",
  "ring",
  "serde",
@@ -1117,6 +1121,7 @@ dependencies = [
  "culprit-collector-host",
  "culprit-core",
  "culprit-evidence",
+ "culprit-http",
  "culprit-mcp",
  "culprit-model",
  "culprit-notify",
@@ -1166,6 +1171,7 @@ dependencies = [
  "chrono",
  "culprit-clickhouse-knowledge",
  "culprit-clickhouse-portable",
+ "culprit-http",
  "culprit-model",
  "culprit-protocol",
  "culprit-read",
@@ -1296,6 +1302,14 @@ dependencies = [
  "serde_json",
  "sha2 0.11.1",
  "tokio",
+]
+
+[[package]]
+name = "culprit-http"
+version = "0.6.5"
+dependencies = [
+ "chrono",
+ "culprit-model",
  "ureq",
 ]
 
@@ -1741,6 +1755,7 @@ dependencies = [
  "chrono",
  "culprit-auth",
  "culprit-evidence",
+ "culprit-http",
  "culprit-model",
  "culprit-protocol",
  "ring",
@@ -1761,6 +1776,7 @@ dependencies = [
  "chrono",
  "culprit-auth",
  "culprit-evidence",
+ "culprit-http",
  "culprit-model",
  "culprit-protocol",
  "ring",
@@ -1848,6 +1864,7 @@ dependencies = [
  "culprit-collector-host",
  "culprit-core",
  "culprit-evidence",
+ "culprit-http",
  "culprit-model",
  "culprit-mssql",
  "culprit-mssql-portable",

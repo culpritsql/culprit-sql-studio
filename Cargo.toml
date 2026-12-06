@@ -68,6 +68,7 @@ culprit-collector = { path = "crates/culprit-collector" }
 culprit-store-registry = { path = "crates/culprit-workspace/store-registry", default-features = false }
 culprit-collector-host = { path = "crates/culprit-workspace/collector-host" }
 culprit-evidence = { path = "crates/culprit-evidence" }
+culprit-http = { path = "crates/culprit-http" }
 culprit-synthesis = { path = "crates/culprit-synthesis" }
 culprit-warehouse = { path = "crates/culprit-warehouse", default-features = false }
 culprit-checks = { path = "crates/culprit-checks" }

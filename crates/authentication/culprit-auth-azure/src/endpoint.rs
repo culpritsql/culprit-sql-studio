@@ -104,16 +104,7 @@ fn agent(metadata: bool) -> &'static ureq::Agent {
     static LOGIN: OnceLock<ureq::Agent> = OnceLock::new();
     static METADATA: OnceLock<ureq::Agent> = OnceLock::new();
     let agent = if metadata { &METADATA } else { &LOGIN };
-    agent.get_or_init(|| {
-        ureq::Agent::config_builder()
-            .https_only(!metadata)
-            .proxy(None)
-            .max_redirects(0)
-            .http_status_as_error(false)
-            .timeout_global(Some(IDENTITY_TIMEOUT))
-            .build()
-            .into()
-    })
+    agent.get_or_init(|| culprit_http::direct_agent(!metadata, IDENTITY_TIMEOUT))
 }
 // Projected Kubernetes tokens rotate by replacing a symlink. Reopen on every refresh, with a complete bounded read.
 pub(super) fn read_assertion(path: &std::path::Path) -> Result<Secret> {

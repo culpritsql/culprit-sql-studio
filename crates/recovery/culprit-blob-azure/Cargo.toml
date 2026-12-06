@@ -19,6 +19,7 @@ base64 = { workspace = true, optional = true }
 ring = { workspace = true, optional = true }
 culprit-evidence.workspace = true
 culprit-auth.workspace = true
+culprit-http.workspace = true
 culprit-model = { path = "../../culprit-model", default-features = false }
 async-trait.workspace = true
 chrono.workspace = true
