@@ -340,6 +340,12 @@ fn decode(
     Ok(context)
 }
 
+#[cfg(all(feature = "native-test-support", debug_assertions))]
+pub(crate) fn scripted_azure_context(row: &Rec) -> Result<NativeReadContext> {
+    let original = decode(row, "fixture.invalid", 1433, IdentityDetail::AzureDatabase, None, None)?;
+    original.completed(&original)
+}
+
 #[cfg(test)]
 pub(crate) fn test_azure_authority(row: &Rec) -> Result<Context> {
     decode(&crate::activity::tests::authority(row), "fixture.invalid", 1433, IdentityDetail::AzureDatabase, None, None)

@@ -317,6 +317,8 @@ fn changed() -> SnapshotRecheck<Infallible> {
 }
 #[cfg(any(test, feature = "native-test-support"))]
 mod compilation_fixture;
+#[cfg(all(feature = "native-test-support", debug_assertions))]
+pub mod compilation_script;
 #[cfg(any(test, feature = "native-test-support"))]
 mod fixture_stream;
 #[cfg(feature = "native-test-support")]

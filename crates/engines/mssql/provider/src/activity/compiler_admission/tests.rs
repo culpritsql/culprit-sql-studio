@@ -6,7 +6,7 @@ use crate::{
             focus::tests::original_focus,
             tests::{context, reader_with_identity},
         },
-        tests::{details, metadata},
+        tests::details,
     },
     resources::test_support::replace,
     value::Val,
@@ -14,15 +14,7 @@ use crate::{
 use culprit_core::facts::mssql::compiler_lookup;
 use culprit_core::telemetry::*;
 
-pub(crate) fn waiter_row() -> Rec {
-    replace(
-        &metadata(42),
-        &[
-            ("wait_type", Val::Text(crate::waits::COMPILATION_ADMISSION_WAIT.into())),
-            ("blocking_session_id", Val::Int(0)),
-        ],
-    )
-}
+pub(crate) use crate::activity::fixture_metadata::waiter_row;
 pub(crate) fn focus() -> ActivityRequestFocus {
     let roster = crate::native_roster();
     let mut focus = original_focus();
