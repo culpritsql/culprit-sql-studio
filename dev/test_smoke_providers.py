@@ -895,17 +895,23 @@ class MssqlNativePrerequisites(unittest.TestCase):
         self.assertIn(smoke.MSSQL_DATABASE_COUNTER_TEST, run.call_args.kwargs["skip"])
 
     def test_full_text_install_is_owned_version_matched_and_verified_after_the_existing_restart(self):
+        ordinary = self.fixture(smoke.Database, "mssql")
         database = self.fixture(smoke.FullTextDatabase, "mssql-fulltext")
+        self.assertEqual(database.fixture.image, smoke.MSSQL_FULL_TEXT_IMAGE)
+        self.assertEqual(database.fixture.image, "mcr.microsoft.com/mssql/server:2022-CU27-ubuntu-22.04")
+        self.assertEqual(ordinary.fixture.image, "mcr.microsoft.com/mssql/server:2022-latest")
+        for other_type in (smoke.EmptyCatalogDatabase, smoke.ScalarGrantDatabase, smoke.AgentDatabase, smoke.HadrDatabase):
+            self.assertEqual(self.fixture(other_type, "mssql-other").fixture.image, "mcr.microsoft.com/mssql/server:2022-latest")
         database.owns_container = Mock(return_value=True)
         database.commands = Mock()
         database.restart = Mock()
-        database.sql = Mock(side_effect=[(0, "16.0.4325.4\n"), (0, "1\n")])
+        database.sql = Mock(side_effect=[(0, "16.0.4295.3\n"), (0, "1\n")])
         with patch.object(smoke.Database, "start") as start:
             database.start()
         start.assert_called_once_with()
         command = database.commands.run.call_args.args[0]
         self.assertEqual(command[:8], ["docker", "exec", "--user", "0", "-i", database.name, "sh", "-ec"])
-        self.assertEqual(command[-2:], ["fts-install", "16.0.4325.4"])
+        self.assertEqual(command[-2:], ["fts-install", "16.0.4295.3"])
         self.assertIn('"mssql-server-fts=${server_version}-*"', command[8])
         self.assertIn("Dir::Etc::sourcelist=/etc/apt/sources.list.d/mssql-server-2022.list", command[8])
         self.assertIn("Dir::Etc::sourceparts=-", command[8])
@@ -1142,6 +1148,37 @@ class NativeSelection(unittest.TestCase):
                     limits.assert_called_once_with(smoke.resource.RLIMIT_NOFILE, (expected, hard))
                     raise RuntimeError("fixture failed")
                 self.assertEqual(limits.call_args.args, (smoke.resource.RLIMIT_NOFILE, (256, hard)))
+
+    def test_any_registry_mssql_workspace_selection_routes_to_the_mssql_library_without_changing_other_engines(self):
+        database = smoke.Database(next(fixture for fixture in smoke.FIXTURES if fixture.name == "mssql"))
+        for selection in (
+            "registry::mssql::scan::full_scan",
+            "registry::mssql::telemetry_routes::",
+            "registry::mssql::activity_routes::",
+            "registry::mssql::domain_routes::",
+            "registry::mssql::",
+        ):
+            with self.subTest(selection=selection), patch.object(database, "test") as run:
+                database.verify([("culprit-workspace", selection)])
+                run.assert_called_once_with("culprit-workspace", selection, test_features=("mssql-native-tests",))
+        with patch.object(database, "test") as run:
+            database.verify([
+                ("culprit-workspace", "registry::postgres::scan::memory::live_"),
+                ("culprit-workspace", "registry::mysql::fixture::operational::"),
+                ("culprit-workspace", "live_providers::live_registered_provider"),
+            ])
+            self.assertEqual(run.call_args_list[0].args, ("culprit-workspace", "registry::postgres::scan::memory::live_"))
+            self.assertEqual(run.call_args_list[0].kwargs, {"test_features": ("postgres-native-tests",)})
+            self.assertEqual(run.call_args_list[1].args, ("culprit-workspace", "registry::mysql::fixture::operational::"))
+            self.assertEqual(run.call_args_list[1].kwargs, {"test_features": ("mysql-native-tests",)})
+            self.assertEqual(run.call_args_list[2].args, ("culprit-workspace", "live_providers::live_registered_provider"))
+            self.assertEqual(run.call_args_list[2].kwargs, {"library": False, "skip": None})
+        database.test_environment = Mock(return_value={})
+        with patch.object(smoke, "run_tests") as run_tests:
+            database.verify([("culprit-workspace", "registry::mssql::scan::full_scan")])
+            self.assertTrue(run_tests.call_args.kwargs["library"])
+            self.assertEqual(run_tests.call_args.kwargs["test_features"], ("mssql-native-tests",))
+            self.assertIn(smoke.MSSQL_SCALAR_GRANT_TEST, run_tests.call_args.kwargs["skip"])
 
     def test_selected_sql_worker_case_uses_the_installed_workspace_library(self):
         database = smoke.Database(next(fixture for fixture in smoke.FIXTURES if fixture.name == "mssql"))
