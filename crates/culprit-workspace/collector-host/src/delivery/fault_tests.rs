@@ -150,9 +150,6 @@ impl TelemetrySink<NativeRange> for CrashSink {
     async fn publication_visible(&self, publication: &Publication, range: &CommittedRange) -> Result<bool> {
         self.inner.publication_visible(publication, range).await
     }
-    async fn poll_updates(&self, cursor: Option<&str>, limit: u32) -> Result<DeliveryUpdates> {
-        self.inner.poll_updates(cursor, limit).await
-    }
 }
 #[test]
 fn crash_child() {
@@ -247,39 +244,6 @@ async fn process_death_across_delivery_boundaries_preserves_ids_and_cold_recover
         }
     }
 }
-#[tokio::test]
-async fn notification_cursor_and_expiry_reconciliation_are_atomic_and_bounded() {
-    let root = tempfile::TempDir::new().unwrap();
-    let first = prepared(root.path(), 1);
-    let second = prepared(root.path(), 2);
-    let journal = DeliveryJournal::create(&root.path().join("delivery"), contract()).unwrap();
-    journal.register(&first).await.unwrap();
-    journal.register(&second).await.unwrap();
-    let bad = DeliveryUpdates {
-        updates: vec![
-            DeliveryUpdate::Retry { range_id: first.manifest().range_id.clone() },
-            DeliveryUpdate::Retry { range_id: "invalid".into() },
-        ],
-        next_cursor: "must-not-commit".into(),
-        expired: false,
-    };
-    assert_eq!(problem(journal.apply_updates(bad).await.err().unwrap()), DeliveryProblem::Integrity);
-    assert!(journal.poll_cursor().await.unwrap().is_none());
-    assert!(!journal.load::<NativeRange>(&first.manifest().range_id).await.unwrap().state.reconcile);
-    journal
-        .apply_updates(DeliveryUpdates { updates: vec![], next_cursor: "fresh".into(), expired: true })
-        .await
-        .unwrap();
-    assert_eq!(journal.reconcile_expired(1).await.unwrap(), 1);
-    drop(journal);
-    let journal = DeliveryJournal::open(&root.path().join("delivery"), contract()).unwrap();
-    assert_eq!(journal.poll_cursor().await.unwrap().as_deref(), Some("fresh"));
-    assert!(journal.load::<NativeRange>(&first.manifest().range_id).await.unwrap().state.reconcile);
-    assert!(!journal.load::<NativeRange>(&second.manifest().range_id).await.unwrap().state.reconcile);
-    assert_eq!(journal.reconcile_expired(1).await.unwrap(), 1);
-    assert!(journal.load::<NativeRange>(&second.manifest().range_id).await.unwrap().state.reconcile);
-    assert_eq!(journal.reconcile_expired(1).await.unwrap(), 0);
-}
 
 struct DelayedSink<'a> {
     inner: &'a FileTelemetrySink<NativeRange>,
@@ -316,9 +280,6 @@ impl TelemetrySink<NativeRange> for DelayedSink<'_> {
             return Ok(false);
         }
         self.inner.publication_visible(publication, range).await
-    }
-    async fn poll_updates(&self, cursor: Option<&str>, limit: u32) -> Result<DeliveryUpdates> {
-        self.inner.poll_updates(cursor, limit).await
     }
 }
 #[tokio::test]

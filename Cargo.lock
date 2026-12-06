@@ -1204,19 +1204,16 @@ dependencies = [
  "async-trait",
  "chrono",
  "culprit-admission",
- "culprit-auth",
  "culprit-evidence",
  "culprit-model",
  "culprit-protocol",
  "culprit-read",
- "ring",
  "rusqlite",
  "serde",
  "serde_json",
  "sha2 0.11.1",
  "tempfile",
  "tokio",
- "zeroize",
 ]
 
 [[package]]

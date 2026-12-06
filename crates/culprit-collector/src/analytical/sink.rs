@@ -101,15 +101,4 @@ impl<D: EvidenceDomain> TelemetrySink<D> for AnalyticalSink<D> {
         self.validate_range(range)?;
         self.control.visible(publication, range).await
     }
-    async fn poll_updates(&self, cursor: Option<&str>, limit: u32) -> Result<DeliveryUpdates> {
-        if limit == 0 || limit > 128 {
-            return Err(locate_error!(DeliveryProblem::Capacity.error()));
-        }
-        let mode = self.store.polling_mode();
-        Ok(DeliveryUpdates {
-            updates: vec![],
-            next_cursor: mode.into(),
-            expired: cursor.is_some_and(|cursor| cursor != mode),
-        })
-    }
 }
