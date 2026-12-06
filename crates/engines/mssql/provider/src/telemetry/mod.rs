@@ -122,6 +122,8 @@ mod foreign_keys;
 mod point;
 mod resource_rows;
 mod resources;
+#[cfg(feature = "native-test-support")]
+pub use resources::readonly_history_fixture;
 pub use resources::{
     ManagedInstanceCapture, ManagedInstanceSelection, ResourceHistoryCapture, ResourceHistorySelection,
 };
@@ -129,6 +131,8 @@ pub(crate) use resources::{discover_resources, open as open_resource_history, op
 mod state;
 pub use state::OperationalCapture;
 pub(crate) use state::open as open_operational;
+#[cfg(feature = "native-test-support")]
+pub use state::pool_operational_fixture;
 mod statistics;
 mod subject;
 mod tables;

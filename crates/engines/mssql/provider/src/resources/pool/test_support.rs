@@ -46,6 +46,7 @@ pub(crate) fn settings_member(at: &str) -> Rec {
         ],
     )
 }
+#[cfg(test)]
 pub(crate) fn settings_point(at: &str) -> Rec {
     let extra = [
         ("selected_database_id", Val::Int(7)),
@@ -65,6 +66,7 @@ pub(crate) fn settings_point(at: &str) -> Rec {
             .collect::<Vec<_>>(),
     )
 }
+#[cfg(test)]
 pub(crate) fn settings_layout() -> Vec<Rec> {
     culprit_core::telemetry::MSSQL_POOL_SETTING_NAMES
         .into_iter()

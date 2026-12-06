@@ -1,71 +1,32 @@
-use super::*;
-use crate::{
-    MssqlProvider,
-    deadlocks::system_health::tests::owned_fixture,
-    test_support::{config, save_cost_receipt},
-};
+//! Exercise the installed SQL Server snapshot and canonical collector writer on the same owned event fixture.
+use super::{InstalledSource, MssqlBinding};
 use culprit_admission::SourceGate;
-use culprit_collector_host::capture::{self, SourceFactory};
-use culprit_core::{
-    Environment, SnapshotOptions,
-    telemetry::{
-        CollectionRequest, CollectionSelection, CollectionStatus, MSSQL_SYSTEM_HEALTH_EVENTS_SOURCE,
-        MssqlExtendedEventKind, SharedResourceIdentity, SnapshotDataset, TelemetrySource,
-    },
-};
+use culprit_collector_host::capture;
+use culprit_core::{Provider, SnapshotOptions, SourceState, TelemetryProvider, telemetry::*};
+use culprit_mssql::read_sources::native_failures::NATIVE_FAILURES;
+use culprit_mssql_provider::native_test_support::{receipt_directory, run_system_health_fixture, save_cost_receipt};
 use culprit_read::cancellation::CollectionCancellation;
 use serde_json::json;
-
-fn provider(port: u16, database: &str, password: &str) -> MssqlProvider {
-    MssqlProvider {
-        endpoint_host: "127.0.0.1".into(),
-        endpoint_port: port,
-        environment: Environment::Development,
-        pool: Arc::new(Pool::new(config(port, database, password, "culprit"), None)),
-    }
-}
-
-struct ProviderFactory {
-    provider: MssqlProvider,
-}
-
-#[async_trait::async_trait]
-impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for ProviderFactory {
-    fn capture_admission(
-        &self,
-    ) -> std::sync::Arc<
-        dyn culprit_collector_host::capture::CaptureAdmission<culprit_core::telemetry::BuiltinCaptureFiles>,
-    > {
-        culprit_collector_host::capture::test_capture_admission()
-    }
-
-    async fn open(&self, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
-        self.provider.telemetry_source(request)
-    }
-}
 
 #[tokio::test]
 #[ignore = "requires nonce-owned loopback SQL Server and private native receipts; non-flushing system_health read only"]
 async fn owned_system_health_native_failures_roundtrip_scan_and_outbox_without_target_flushing() {
     // 1. Relative configured filename on stock system_health is refused cleanly without target-data fallback.
-    owned_fixture::run("native-failures-relative-path", false, |fixture| {
+    run_system_health_fixture("native-failures-relative-path", false, |fixture| {
         Box::pin(async move {
-            let db_provider = provider(
-                fixture.admitted.port,
-                &fixture.admitted.database,
-                fixture.admitted.password().expose_secret(),
-            );
+            let db_provider = MssqlBinding(fixture.provider());
+            let roster = culprit_portable_roster::builtin_roster();
             let scan = db_provider
                 .acquire(
                     "native-failures-relative",
                     &SnapshotOptions { collect_native_failures: true, ..Default::default() },
                 )
                 .await
-                .and_then(|input| input.compose(db_provider.engine(), &crate::native_roster()))?;
+                .and_then(|input| input.compose(db_provider.engine(), &roster))?;
             assert!(culprit_core::facts::mssql::extended_events(&scan).is_none());
-            let outcome = scan.sources.iter().find(|entry| entry.source == sources::NATIVE_FAILURES.name).unwrap();
-            assert_eq!(outcome.state, culprit_core::SourceState::Unavailable);
-            assert_eq!(db_provider.source_shutdown(), SourceShutdown::Quiescent);
+            let outcome = scan.sources.iter().find(|entry| entry.source == NATIVE_FAILURES.name).unwrap();
+            assert_eq!(outcome.state, SourceState::Unavailable);
+            assert_eq!(db_provider.0.source_shutdown(), SourceShutdown::Quiescent);
             Ok(())
         })
     })
@@ -73,13 +34,10 @@ async fn owned_system_health_native_failures_roundtrip_scan_and_outbox_without_t
     .unwrap();
 
     // 2. Owned absolute system_health .xel file with a real planted deadlock decodes identically across scan and collector.
-    owned_fixture::run("native-failures-system-health", true, |fixture| {
+    run_system_health_fixture("native-failures-system-health", true, |fixture| {
         Box::pin(async move {
-            let db_provider = provider(
-                fixture.admitted.port,
-                &fixture.admitted.database,
-                fixture.admitted.password().expose_secret(),
-            );
+            let db_provider = MssqlBinding(fixture.provider());
+            let roster = culprit_portable_roster::builtin_roster();
             let discovered = db_provider
                 .telemetry_resources(&culprit_core::telemetry::ResourceDiscoveryRequest {
                     kind: SharedResourceKind::Instance,
@@ -100,7 +58,7 @@ async fn owned_system_health_native_failures_roundtrip_scan_and_outbox_without_t
                     &SnapshotOptions { collect_native_failures: true, ..Default::default() },
                 )
                 .await
-                .and_then(|input| input.compose(db_provider.engine(), &crate::native_roster()))?;
+                .and_then(|input| input.compose(db_provider.engine(), &roster))?;
             let scan_failures =
                 culprit_core::facts::mssql::extended_events(&scan).expect("system_health native failures snapshot");
             assert_eq!(scan_failures.resource.as_ref(), Some(&instance));
@@ -110,10 +68,10 @@ async fn owned_system_health_native_failures_roundtrip_scan_and_outbox_without_t
                 }),
                 "real planted deadlock must decode from SQL Server 2022 system_health .xel file"
             );
-            let outcome = scan.sources.iter().find(|entry| entry.source == sources::NATIVE_FAILURES.name).unwrap();
+            let outcome = scan.sources.iter().find(|entry| entry.source == NATIVE_FAILURES.name).unwrap();
             assert_eq!(
                 outcome.state,
-                culprit_core::SourceState::Partial,
+                SourceState::Partial,
                 "default system_health predicates error_reported and must stay Partial rather than complete history"
             );
 
@@ -123,13 +81,8 @@ async fn owned_system_health_native_failures_roundtrip_scan_and_outbox_without_t
                 selection: CollectionSelection::plain_snapshot(SnapshotDataset::NativeFailures),
                 budget: CollectionBudget::default(),
             };
-            let factory = ProviderFactory {
-                provider: provider(
-                    fixture.admitted.port,
-                    &fixture.admitted.database,
-                    fixture.admitted.password().expose_secret(),
-                ),
-            };
+            let collector = MssqlBinding(fixture.provider());
+            let factory = InstalledSource(&collector);
             let cancellation = CollectionCancellation::default();
             let gate = SourceGate::default();
             let manifest =
@@ -145,10 +98,10 @@ async fn owned_system_health_native_failures_roundtrip_scan_and_outbox_without_t
                     source: culprit_core::telemetry::DiagnosticSourceKind::NativeFailures,
                 }
             );
-            assert_eq!(db_provider.source_shutdown(), SourceShutdown::Quiescent);
-            assert_eq!(factory.provider.source_shutdown(), SourceShutdown::Quiescent);
+            assert_eq!(db_provider.0.source_shutdown(), SourceShutdown::Quiescent);
+            assert_eq!(collector.0.source_shutdown(), SourceShutdown::Quiescent);
 
-            let receipt_dir = crate::test_support::receipt_directory();
+            let receipt_dir = receipt_directory();
             save_cost_receipt(
                 &receipt_dir,
                 "system-health-native-failures",

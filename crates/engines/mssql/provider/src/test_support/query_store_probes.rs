@@ -7,7 +7,8 @@ use crate::{
     read::{NativeRead, Parameter, ReadError, ReadResult, ReadSession, invalid_data},
     test_support::shutdown_state,
 };
-use culprit_core::{Result, telemetry::*};
+use culprit_model::{NativeQueryIdentity, Result, time::canonical_time, workload::StatementOrigin};
+use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown};
 use culprit_read::cancellation::CollectionCancellation;
 use futures_util::FutureExt;
 use serde_json::json;
@@ -61,13 +62,14 @@ const EMPTY_LOOKUP_INVENTORY_SQL: &str = r#"SELECT /* culprit */ COUNT_BIG(*) AS
 FROM sys.query_store_query q
 LEFT JOIN sys.query_store_query_text t ON t.query_text_id=q.query_text_id
 OPTION(MAXDOP 1)"#;
-pub(crate) async fn seed(
+pub(crate) async fn seed<M: serde::Serialize>(
     fixture: &OwnedSourceFixture,
     directory: &Path,
     cancellation: &CollectionCancellation,
     count: usize,
     policy: ProbePolicy,
     receipt_name: &str,
+    bind_metrics: fn(crate::SourceReadMetrics) -> M,
 ) -> Result<BTreeMap<String, NativeQueryIdentity>> {
     validate_count(count)?;
     let mut owner = ReadSession::new(
@@ -92,7 +94,7 @@ pub(crate) async fn seed(
         directory,
         receipt_name,
         &json!({
-            "queries":owner.queries(),"read_metrics":crate::test_support::captured_read_metrics(owner.source_metrics()),"client_elapsed_ms":started.elapsed().as_secs_f64()*1000.0,
+            "queries":owner.queries(),"read_metrics":owner.source_metrics().map(bind_metrics),"client_elapsed_ms":started.elapsed().as_secs_f64()*1000.0,
             "error":result.as_ref().ok().and_then(|result|result.as_ref().err()).map(|error|error.code),
             "error_detail":result.as_ref().ok().and_then(|result|result.as_ref().err()).and_then(|error|error.detail),
             "panicked":result.is_err(),"shutdown":shutdown_state(shutdown),"probe_policy":policy,
@@ -375,7 +377,7 @@ impl SetupProgress {
         })
     }
 
-    fn reject(&mut self, failure: SetupFailure) -> culprit_core::Error {
+    fn reject(&mut self, failure: SetupFailure) -> culprit_model::Error {
         self.failure = Some(failure);
         invalid_data()
     }
@@ -385,8 +387,8 @@ impl SetupProgress {
 struct EmptyLookupInventory {
     complete: bool,
     counts: Option<QueryStoreInventoryCounts>,
-    error: Option<culprit_core::ErrorCode>,
-    error_detail: Option<culprit_core::ErrorDetail>,
+    error: Option<culprit_model::ErrorCode>,
+    error_detail: Option<culprit_model::ErrorDetail>,
 }
 
 /// Same-point Query Store rows, including any unrelated setup/observer queries. These are not execution counts

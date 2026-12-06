@@ -51,5 +51,5 @@ pub(crate) async fn read<R: NativeRead>(reader: &mut R, limit: usize) -> Result<
 mod native_tests;
 #[cfg(test)]
 pub(crate) mod tests;
-#[cfg(test)]
+#[cfg(any(test, feature = "native-test-support"))]
 pub(crate) use fields::all_columns as fixture_columns;

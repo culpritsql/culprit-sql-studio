@@ -55,6 +55,7 @@ async fn run(directory: &Path, cancellation: &CollectionCancellation) -> Result<
         1,
         ProbePolicy::OwnedApplication,
         "observed-populations-setup",
+        culprit_core::facts::mssql::bind_reader_work,
     )
     .await?;
     if originals.len() != 1 {

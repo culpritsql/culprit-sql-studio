@@ -122,5 +122,9 @@ async fn read_family(
     }
 }
 
+#[cfg(any(test, feature = "native-test-support"))]
+mod archive_fixture;
+#[cfg(feature = "native-test-support")]
+pub use archive_fixture::pool_operational_fixture;
 #[cfg(test)]
 mod tests;

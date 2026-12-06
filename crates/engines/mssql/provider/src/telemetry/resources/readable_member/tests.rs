@@ -1,14 +1,11 @@
 //! Native-shaped replies exercise the production scope/pager. They are not native cost or grant qualification.
-use super::*;
+use super::{replay_fixture::*, *};
 use crate::{
     read::ReadResult,
-    resources::test_support::{FakeRead, inventory_row, replace, row},
+    resources::test_support::{FakeRead, replace},
     value::{Rec, Val},
 };
 use culprit_core::telemetry::*;
-const LOGICAL: &str = "11111111-1111-1111-1111-111111111111";
-const PHYSICAL: &str = "22222222-2222-2222-2222-222222222222";
-const REPLICA: &str = "91487244-730d-4b83-8e49-d482241c7288";
 fn request() -> CollectionRequest {
     CollectionRequest {
         subject: CollectionSubject::Database,
@@ -18,51 +15,6 @@ fn request() -> CollectionRequest {
         },
         budget: CollectionBudget::default(),
     }
-}
-fn governance() -> Rec {
-    Rec::of(&[
-        ("database_name", Val::Text("shop".into())),
-        ("incarnation", Val::Text(LOGICAL.into())),
-        ("physical_incarnation", Val::Text(PHYSICAL.into())),
-        ("updateability", Val::Text("READ_ONLY".into())),
-    ])
-}
-fn authority(at: &str) -> Rec {
-    replace(
-        &crate::activity::database_context::tests::row(5),
-        &[
-            ("incarnation", Val::Text(LOGICAL.into())),
-            ("physical_incarnation", Val::Text(PHYSICAL.into())),
-            ("updateability", Val::Text("READ_ONLY".into())),
-            ("observed_at", Val::Text(at.into())),
-        ],
-    )
-}
-fn inventory(role: i64) -> Rec {
-    replace(&inventory_row(), &[("replica_role", Val::Int(role))])
-}
-fn sample(at: &str, role: i64) -> Rec {
-    replace(
-        &row(at),
-        &[
-            ("database_edition", Val::Text("Hyperscale".into())),
-            ("replica_id", Val::Text(REPLICA.into())),
-            ("replica_role", Val::Int(role)),
-        ],
-    )
-}
-fn replies(role: i64) -> Vec<ReadResult<Vec<Rec>>> {
-    vec![
-        Ok(vec![Rec::of(&[("edition", Val::Int(5))])]),
-        Ok(vec![governance()]),
-        Ok(vec![authority("2020-01-01T06:02:00Z")]),
-        Ok(vec![inventory(role)]),
-        Ok(vec![authority("2020-01-01T06:02:01Z")]),
-        Ok(vec![sample("2020-01-01T06:00:15Z", role), sample("2020-01-01T06:00:30Z", role)]),
-        Ok(vec![authority("2020-01-01T06:02:02Z")]),
-        Ok(vec![authority("2020-01-01T06:02:03Z")]),
-        Ok(vec![inventory(role)]),
-    ]
 }
 fn scripted_source(replies: Vec<ReadResult<Vec<Rec>>>) -> fixtures::Source {
     configured(replies, &request(), |io| io)
@@ -367,8 +319,6 @@ async fn native_failures_cancellation_and_tighter_query_caps_stop_without_a_post
     assert_eq!(source.query_count(), 3);
     assert_eq!(source.close().await, SourceShutdown::Unconfirmed);
 }
-
-mod original;
 
 #[tokio::test]
 async fn paged_readable_history_keeps_native_lookahead_and_one_cursor_owner_across_both_pages() {

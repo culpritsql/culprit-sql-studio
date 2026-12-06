@@ -12,14 +12,24 @@ use std::sync::Arc;
 
 mod backup_history;
 mod blocking;
+mod catalog;
+mod cdc;
 mod census;
 mod change_feed;
 mod current_work;
 mod history;
 mod jobs;
+mod native_failures;
+mod page_wait;
+mod pool_operational;
+mod readable_member;
 mod replica_workload;
 mod request_memory;
+mod rowgroups;
 mod schema_queue;
+mod scripted;
+mod state;
+mod table_memory;
 use native_capture::Captured;
 
 const SAVED_ID: &str = "owned-native-capture-route";
@@ -39,8 +49,16 @@ impl OwnedCaptures {
         selection: CollectionSelection,
         cancellation: &CollectionCancellation,
     ) -> Result<Captured> {
-        let request =
-            CollectionRequest { subject: CollectionSubject::Database, selection, budget: CollectionBudget::default() };
+        self.capture_on_subject(selection, CollectionSubject::Database, cancellation).await
+    }
+
+    async fn capture_on_subject(
+        &mut self,
+        selection: CollectionSelection,
+        subject: CollectionSubject,
+        cancellation: &CollectionCancellation,
+    ) -> Result<Captured> {
+        let request = CollectionRequest { subject, selection, budget: CollectionBudget::default() };
         self.capture_request(request, cancellation).await
     }
 
@@ -137,6 +155,6 @@ fn require_readable_capture(capture: &Captured) -> Result<()> {
         .read_metrics
         .as_ref()
         .ok_or_else(|| culprit_core::Error::invalid("native source accounting absent"))?;
-    culprit_mssql_provider::native_test_support::require_successful_reads(metrics)?;
-    culprit_mssql_provider::native_test_support::require_readable_source(capture.source()?)
+    culprit_core::evidence::test_support::require_successful_reads(metrics)?;
+    culprit_core::evidence::test_support::require_readable_source(capture.source()?)
 }
