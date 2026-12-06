@@ -231,7 +231,7 @@ fn template_fingerprint() -> String {
         include_str!("telemetry/streamed/cache.rs"),
         include_str!("telemetry/state.rs"),
         include_str!("telemetry/state/local_operational.rs"),
-        include_str!("telemetry/state/settings.rs"),
+        include_str!("telemetry/settings.rs"),
         include_str!("telemetry/state/wait_counters.rs"),
         include_str!("telemetry/subject.rs"),
         include_str!("telemetry/point.rs"),
@@ -264,16 +264,6 @@ pub fn verify(policy: &BuiltinRecipeSafety) -> Result<bool> {
 pub(crate) fn verify_activity(policy: &BuiltinRecipeSafety, edition: i64, major: u32) -> Result<()> {
     let supported = culprit_mssql_knowledge::activity::profile::supports_builtin_census(edition, major);
     if !supported || !verify(policy)? {
-        return Err(CollectionStop::SourceChanged.error());
-    }
-    Ok(())
-}
-
-pub(crate) fn verify_settings(policy: &BuiltinRecipeSafety, owner: &crate::local_source::Context) -> Result<()> {
-    let supported = (matches!(owner.activity.edition, 2..=4) && owner.activity.major == 16)
-        || (owner.activity.edition == crate::probe::ENGINE_EDITION_MANAGED_INSTANCE
-            && (12..=17).contains(&owner.activity.major));
-    if !supported || !owner.is_qualified() || owner.activity.writable != Some(true) || !verify(policy)? {
         return Err(CollectionStop::SourceChanged.error());
     }
     Ok(())

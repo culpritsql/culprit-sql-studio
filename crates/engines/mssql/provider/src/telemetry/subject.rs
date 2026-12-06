@@ -145,15 +145,9 @@ impl DatabaseAuthority {
         }
         if !matches!(
             dataset,
-            SnapshotDataset::Settings
-                | SnapshotDataset::Mssql(MssqlDataset::DatabasePerformanceCounters)
+            SnapshotDataset::Mssql(MssqlDataset::DatabasePerformanceCounters)
                 | SnapshotDataset::Mssql(MssqlDataset::SuspectPages)
         ) {
-            return Ok(Self::AzureOnly);
-        }
-        if matches!(subject, CollectionSubject::Shared { resource } if resource.kind == SharedResourceKind::Pool)
-            && dataset == SnapshotDataset::Settings
-        {
             return Ok(Self::AzureOnly);
         }
         subject.require_database()?;
@@ -251,7 +245,6 @@ pub(super) fn validate_dataset(subject: &CollectionSubject, dataset: SnapshotDat
         && !matches!(
             dataset,
             SnapshotDataset::Mssql(MssqlDataset::MemoryFailures)
-                | SnapshotDataset::Settings
                 | SnapshotDataset::Mssql(MssqlDataset::WaitCounters)
                 | SnapshotDataset::Operational
         ))

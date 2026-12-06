@@ -33,6 +33,7 @@ pub enum MssqlCollectionPlan {
 
 #[derive(Clone, Copy)]
 pub enum MssqlFrozenKind {
+    Settings,
     ColumnstoreRowgroups,
     FullTextPopulations,
     TableMemory,
@@ -583,7 +584,14 @@ const REGISTRATIONS: &[Registration] = &[
     .bounded(replication::bounded_budget)
     .baseline()
     .version(read_sources::replication::REPLICATION_RECIPE.version),
-    state!("mssql.settings", SnapshotDataset::Settings).bounded(state::settings_budget).baseline().version(8),
+    Registration::new(
+        "mssql.settings",
+        RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Settings)),
+        Constructor::Frozen(MssqlFrozenKind::Settings),
+    )
+    .bounded(culprit_mssql_knowledge::catalog::settings::bounded_budget)
+    .baseline()
+    .version(8),
     Registration::new(
         "mssql.resource-pool-settings",
         culprit_core::facts::mssql::resource_pool_settings_selector(),
@@ -788,6 +796,14 @@ pub(super) fn open(
                 native,
                 &request,
                 read,
+                culprit_core::facts::mssql::bind_reader_work,
+            )?))
+        }
+        MssqlCollectionPlan::Frozen(MssqlFrozenKind::Settings, request) => {
+            let native = settings::open(pool, &request.budget, host, port, None)?;
+            Ok(Box::new(culprit_core::facts::mssql::bind_settings_capture(
+                native,
+                &request,
                 culprit_core::facts::mssql::bind_reader_work,
             )?))
         }

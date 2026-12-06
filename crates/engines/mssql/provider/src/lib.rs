@@ -46,7 +46,7 @@ pub use jobs::AgentJobsCapture;
 pub use telemetry::{
     CacheEntryCapture, CleanupCapture, CurrentWorkCapture, ExecutionProfileCapture, MissingIndexCapture,
     PageHolderCapture, PagePopulationCapture, PageWriterCapture, PoolSettingsCapture, QueryPlanCapture,
-    RecoveryCapture,
+    RecoveryCapture, SettingsCapture,
 };
 pub use telemetry::{
     DeadlockCapture, DeadlockSelection, collections_for as shared_resource_collections, deadlock_selection,
@@ -526,6 +526,14 @@ impl MssqlProvider {
             guard,
         )
     }
+    pub fn open_settings(
+        &self,
+        budget: &culprit_protocol::CollectionBudget,
+        profile: Option<ActivityApproval>,
+    ) -> Result<SettingsCapture> {
+        telemetry::open_settings(self.pool.clone(), budget, self.endpoint_host.clone(), self.endpoint_port, profile)
+    }
+
     pub fn open_columnstore(
         &self,
         target: culprit_mssql_knowledge::columnstore_rowgroups::MssqlColumnstoreTarget,

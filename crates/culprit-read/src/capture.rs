@@ -101,6 +101,10 @@ pub trait NativeFrozenCapture: Send {
     type Frame: Send;
     type Work: Send;
 
+    /// Recheck the held reader before releasing a buffered page.
+    fn check_lifetime(&self) -> Result<()> {
+        Ok(())
+    }
     async fn observe(&mut self) -> Result<Self::Frame>;
     async fn verify(&mut self) -> Result<bool>;
     fn query_count(&self) -> u32;

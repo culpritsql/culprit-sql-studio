@@ -11,6 +11,9 @@ mod change_capture;
 mod check_constraints;
 mod cleanup;
 mod database_observation;
+mod settings;
+pub use settings::SettingsCapture;
+pub(crate) use settings::open as open_settings;
 mod pool_settings;
 pub use pool_settings::PoolSettingsCapture;
 pub(crate) use pool_settings::open as open_pool_settings;
@@ -158,9 +161,18 @@ pub(crate) fn profile_source(
                 culprit_core::facts::mssql::bind_reader_work,
             )))
         }
+        RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Settings)) => {
+            let approval =
+                culprit_core::facts::mssql::activity_read_approval(request, profile, crate::verify_builtin_safety)?;
+            let native = settings::open(pool, &request.budget, host, port, Some(approval))?;
+            Ok(Box::new(culprit_core::facts::mssql::bind_settings_capture(
+                native,
+                request,
+                culprit_core::facts::mssql::bind_reader_work,
+            )?))
+        }
         RecipeSelector::Collection(TelemetryCollection::Snapshot(
-            SnapshotDataset::Settings
-            | SnapshotDataset::Operational
+            SnapshotDataset::Operational
             | SnapshotDataset::Mssql(MssqlDataset::MemoryFailures)
             | SnapshotDataset::Mssql(MssqlDataset::WaitCounters),
         )) => state::profile_source(pool, request, host, port, profile),

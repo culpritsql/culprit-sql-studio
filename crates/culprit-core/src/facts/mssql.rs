@@ -48,6 +48,10 @@ mod reader_work;
 pub use reader_work::{admit_qualification_phase, bind_reader_work};
 mod query_store_source;
 pub use query_store_source::QueryStoreSource;
+const STATE_RECORD_ENVELOPE: culprit_read::RecordEnvelope =
+    culprit_read::RecordEnvelope::new(culprit_mssql::read_sources::STATE_RECORD_ENVELOPE_BYTES);
+mod settings_capture;
+pub use settings_capture::bind_settings_capture;
 mod pool_settings_capture;
 pub use pool_settings_capture::bind_pool_settings_capture;
 mod missing_index_capture;
