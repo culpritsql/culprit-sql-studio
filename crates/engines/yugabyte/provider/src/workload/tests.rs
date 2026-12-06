@@ -89,13 +89,13 @@ fn statement(changes: &[(&str, Option<&str>)]) -> Row {
 }
 
 struct Reader {
-    replies: VecDeque<culprit_core::Result<Vec<Row>>>,
+    replies: VecDeque<culprit_model::Result<Vec<Row>>>,
     calls: Vec<String>,
     notice_on: Option<usize>,
 }
 #[async_trait::async_trait]
 impl QueryRead for Reader {
-    async fn query(&mut self, sql: &str, _: usize) -> culprit_core::Result<Vec<Row>> {
+    async fn query(&mut self, sql: &str, _: usize) -> culprit_model::Result<Vec<Row>> {
         self.calls.push(sql.into());
         self.replies.pop_front().expect("no additional native acquisition for temporary-work evidence")
     }
@@ -132,8 +132,8 @@ async fn local_single_native_row_reuses_the_existing_four_reads_and_preserves_ex
     assert_eq!(identity.qualifiers["userid"], "10");
     assert_eq!(identity.qualifiers["toplevel"], "true");
     assert_eq!(
-        culprit_core::native_spec(crate::native_owner()).statement_counter_member(identity),
-        culprit_core::engines::ysql_node_member(NODE)
+        culprit_yugabyte_knowledge::statements::counter_member(identity),
+        culprit_yugabyte_knowledge::statements::node_member(NODE)
     );
     let StatementTemporaryWork::BlockIo { read_blocks, written_blocks, read_time_ms, write_time_ms, .. } =
         query.temporary_work.as_ref().unwrap()
@@ -182,13 +182,9 @@ async fn malformed_temporary_work_withdraws_only_that_projection_and_records_par
     let result = read(&mut reader, &probe(), 5, &mut coverage, crate::fixture_owner().spec()).await.unwrap();
     assert_eq!(result.queries[0].executions, 2.0);
     assert!(result.queries[0].temporary_work.is_none());
-    assert!(
-        coverage
-            .outcomes()
-            .iter()
-            .any(|outcome| outcome.source == sources::WORKLOAD.name
-                && outcome.state == culprit_core::SourceState::Partial)
-    );
+    assert!(coverage.outcomes().iter().any(
+        |outcome| outcome.source == sources::WORKLOAD.name && outcome.state == culprit_model::SourceState::Partial
+    ));
 }
 
 #[tokio::test]
@@ -267,9 +263,10 @@ async fn legacy_layout_and_restricted_optional_reset_metadata_keep_qualified_nat
         assert!(workload.window_start.is_none());
         assert_eq!(workload.window_hours, None);
         assert!(!workload.counter_set.as_ref().unwrap().epochs_known());
-        assert!(coverage.outcomes().iter().any(
-            |outcome| outcome.source == sources::EPOCHS.name && outcome.state == culprit_core::SourceState::Partial
-        ));
+        assert!(
+            coverage.outcomes().iter().any(|outcome| outcome.source == sources::EPOCHS.name
+                && outcome.state == culprit_model::SourceState::Partial)
+        );
     }
 }
 
@@ -296,7 +293,7 @@ async fn absent_reset_metadata_never_bypasses_either_native_member_or_process_gu
 
 #[tokio::test]
 async fn typed_terminal_stops_cannot_trigger_optional_reset_fallback_or_followup_native_work() {
-    use culprit_core::telemetry::CollectionStop;
+    use culprit_protocol::CollectionStop;
     for info_available in [false, true] {
         for at in 0..4 {
             for stop in [
@@ -361,8 +358,8 @@ async fn scan_and_native_points_follow_the_same_instruments_without_extra_reads(
             let meta = crate::native::metadata::Metadata {
                 node: NODE.into(),
                 backend: 42,
-                database: culprit_core::DatabaseIdentity::server(
-                    culprit_core::engine_ids::YUGABYTE,
+                database: culprit_model::DatabaseIdentity::server(
+                    culprit_yugabyte_portable::ID,
                     "shop",
                     "localhost",
                     5433,

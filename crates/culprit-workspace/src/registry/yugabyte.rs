@@ -98,3 +98,12 @@ mod native_tests;
 
 #[cfg(test)]
 mod focus_fixture;
+
+#[cfg(test)]
+mod cluster_tests;
+#[cfg(test)]
+mod database_tests;
+#[cfg(test)]
+mod maintenance_progress;
+#[cfg(test)]
+mod progress_source;

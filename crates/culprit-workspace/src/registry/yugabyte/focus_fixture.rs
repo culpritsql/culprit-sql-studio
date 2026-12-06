@@ -1,11 +1,36 @@
-use culprit_core::telemetry::*;
+use culprit_core::{Result, telemetry::*};
 use culprit_pgwire::rows::Row;
+use culprit_pgwire_host::NativeRead;
+use culprit_pgwire_host::QueryRead;
+use std::collections::VecDeque;
+
 pub(crate) const NODE: &str = "0123456789abcdef0123456789abcdef";
 pub(crate) const BACKEND: &str = "2026-11-15T08:00:00.000001Z";
 pub(crate) const REQUEST: &str = "2026-11-15T09:00:00.000002Z";
 pub(crate) const AT: &str = "2026-11-15T10:00:00.000003Z";
 pub(crate) fn row(fields: &[(&str, Option<&str>)]) -> Row {
     Row::from_fields(fields.iter().map(|(name, value)| ((*name).into(), value.map(str::to_owned))))
+}
+pub(crate) fn metadata(started: &str) -> Row {
+    row(&[
+        ("version", Some("PostgreSQL 15.2-YB-2025.2.0.0")),
+        ("compatibility", Some("150002")),
+        ("database", Some("shop")),
+        ("oid", Some("16384")),
+        ("now", Some(AT)),
+        ("started", Some(started)),
+        ("global_views", Some("on")),
+        ("cluster_statements", Some("t")),
+        ("statement_schema", None),
+        ("statement_info", Some("f")),
+        ("metrics", Some("off")),
+        ("rpc_metrics", Some("off")),
+        ("role_oid", Some("10")),
+        ("all_stats", Some("t")),
+    ])
+}
+pub(crate) fn node(node: &str) -> Row {
+    row(&[("node", Some(node))])
 }
 pub(crate) fn actor(backend: &str, query: &str) -> Row {
     row(&[
@@ -19,6 +44,72 @@ pub(crate) fn actor(backend: &str, query: &str) -> Row {
         ("state", Some("active")),
         ("elapsed_ms", Some("2000")),
     ])
+}
+pub(crate) fn progress() -> Row {
+    row(&[
+        ("pid", Some("42")),
+        ("backend_start", Some(BACKEND)),
+        ("query_start", Some(REQUEST)),
+        ("observed_at", Some(AT)),
+        ("database_oid", Some("16384")),
+        ("relation_oid", Some("16420")),
+        ("index_oid", Some("16421")),
+        ("command", Some("CREATE INDEX CONCURRENTLY")),
+        ("phase", Some("backfilling")),
+        ("tuples_done", Some("9007199254740993")),
+        ("tuples_total", Some("42")),
+    ])
+}
+#[derive(Default)]
+pub(crate) struct Reader {
+    pub replies: VecDeque<Result<Vec<Row>>>,
+    pub calls: Vec<String>,
+    pub closed: bool,
+    pub unconfirmed: bool,
+    pub notices: u64,
+}
+#[async_trait::async_trait]
+impl QueryRead for Reader {
+    async fn query(&mut self, sql: &str, _: usize) -> Result<Vec<Row>> {
+        assert!(!self.closed);
+        self.calls.push(sql.into());
+        self.replies.pop_front().expect("unexpected native maintenance read")
+    }
+}
+impl culprit_pgwire_host::NoticeRead for Reader {
+    fn notices(&self) -> u64 {
+        self.notices
+    }
+}
+#[async_trait::async_trait]
+impl NativeRead for Reader {
+    fn queries(&self) -> u32 {
+        self.calls.len() as u32
+    }
+    fn metrics(&self) -> Option<culprit_read::ClientReadMetrics> {
+        None
+    }
+    async fn close(&mut self) -> SourceShutdown {
+        self.closed = true;
+        if self.unconfirmed { SourceShutdown::Unconfirmed } else { SourceShutdown::Quiescent }
+    }
+}
+pub(crate) fn scripted_reader() -> Reader {
+    Reader {
+        replies: [
+            Ok(vec![metadata("2026-11-14T00:00:00Z")]),
+            Ok(vec![node(NODE)]),
+            Ok(vec![row(&[("backend", Some("99"))])]),
+            Ok(vec![actor(BACKEND, REQUEST)]),
+            Ok(vec![progress()]),
+            Ok(vec![actor(BACKEND, REQUEST)]),
+            Ok(vec![metadata("2026-11-14T00:00:00Z")]),
+            Ok(vec![node(NODE)]),
+            Ok(vec![row(&[("backend", Some("99"))])]),
+        ]
+        .into(),
+        ..Default::default()
+    }
 }
 pub(crate) fn original_source() -> CollectionDescription {
     CollectionDescription {

@@ -1,8 +1,6 @@
 //! Native YSQL catalogs and DocDB measurements, sharing only PostgreSQL wire transport and SQL execution.
 mod ash;
 mod catalog;
-#[cfg(test)]
-mod cluster_tests;
 mod collect;
 mod global;
 mod history;
@@ -69,7 +67,7 @@ fn native_owner() -> ResolvedEngine {
     })
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "native-test-support"))]
 fn fixture_owner() -> ResolvedEngine {
     native_owner()
 }
@@ -322,5 +320,14 @@ impl YugabyteProvider {
     }
     pub fn read_operational(&self, budget: &culprit_protocol::CollectionBudget) -> OperationalReader {
         OperationalReader::new(self.connector.clone(), budget)
+    }
+}
+
+#[cfg(feature = "native-test-support")]
+pub mod native_test_support;
+#[cfg(feature = "native-test-support")]
+impl YugabyteProvider {
+    pub fn fixture_connector(&self) -> &Connector {
+        &self.connector
     }
 }

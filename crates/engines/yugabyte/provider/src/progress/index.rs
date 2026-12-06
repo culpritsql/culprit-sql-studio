@@ -81,7 +81,7 @@ fn decode(row: &Row, database: u32, node: &str, expected: &ActivityKey) -> Resul
     Ok(point)
 }
 
-pub(super) fn work(row: &Row) -> Result<YsqlIndexBuildProgress> {
+pub fn work(row: &Row) -> Result<YsqlIndexBuildProgress> {
     Ok(YsqlIndexBuildProgress {
         tuples_done: row.unsigned_text("tuples_done")?,
         tuples_total_estimate: row.unsigned_text("tuples_total")?,

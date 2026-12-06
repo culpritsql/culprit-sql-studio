@@ -1,9 +1,9 @@
 //! Unexpected backend terminations are an evictable record set, not an error rate or a complete SQL error log.
 use crate::{global, probe::Probe};
 use culprit_model::{Coverage, Error, Result, snapshot_options::SnapshotOptions, workload::CounterScope};
-#[cfg(test)]
+#[cfg(any(test, feature = "native-test-support"))]
 use culprit_pgwire::ObservedSession;
-#[cfg(test)]
+#[cfg(any(test, feature = "native-test-support"))]
 use culprit_pgwire_host::BorrowedRead;
 use culprit_pgwire_host::NoticeRead;
 use culprit_yugabyte_knowledge::evidence::{QueryTermination, TerminationHistory};
@@ -37,8 +37,8 @@ pub(crate) async fn collect(
     Some(history)
 }
 
-#[cfg(test)]
-pub(crate) async fn read(
+#[cfg(any(test, feature = "native-test-support"))]
+pub async fn read(
     session: &ObservedSession,
     probe: &Probe,
     options: &SnapshotOptions,

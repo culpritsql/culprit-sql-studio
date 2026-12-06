@@ -26,7 +26,7 @@ pub(crate) async fn tables(client: &mut impl QueryRead) -> Result<Vec<TableStat>
         .collect()
 }
 
-pub(crate) async fn indexes(client: &mut impl QueryRead) -> Result<Vec<IndexStat>> {
+pub async fn indexes(client: &mut impl QueryRead) -> Result<Vec<IndexStat>> {
     query(client, &catalog_scan::indexes_sql())
         .await?
         .iter()
