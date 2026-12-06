@@ -1,14 +1,14 @@
 //! A recorded leaf link establishes position, never physical continuity, a split, a writer or a latch holder.
-use crate::telemetry::{MappedPageTarget, PageWaitTargetKind};
+use super::super::{MappedPageTarget, PageWaitTargetKind};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum LeafPosition {
+pub enum LeafPosition {
     End,
     Followed,
 }
 
 impl LeafPosition {
-    pub(super) fn from_target(target: &MappedPageTarget) -> Option<Self> {
+    pub fn from_target(target: &MappedPageTarget) -> Option<Self> {
         if !target.is_valid() || target.kind != PageWaitTargetKind::IndexLeaf || target.header.level != Some(0) {
             return None;
         }

@@ -8,6 +8,9 @@ fn authority(at: &str, role: Option<&str>) -> NativeRow {
     replace(
         &database_context(3),
         &[
+            ("incarnation", Val::Null),
+            ("physical_incarnation", Val::Null),
+            ("replica_id", Val::Null),
             ("observed_at", Val::Text(at.into())),
             ("updateability", role.map(|value| Val::Text(value.into())).unwrap_or(Val::Null)),
         ],

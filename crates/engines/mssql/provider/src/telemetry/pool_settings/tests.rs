@@ -149,7 +149,7 @@ async fn current_row_clock_outside_original_capture_or_changed_selected_database
     for change in ["clock", "database"] {
         let mut rows = replies();
         rows[5] = Ok(vec![if change == "clock" {
-            settings_point(MEMBER)
+            settings_point("2020-01-01T05:59:59Z")
         } else {
             replace(&settings_point(POINT), &[("selected_database_id", Val::Int(8))])
         }]);

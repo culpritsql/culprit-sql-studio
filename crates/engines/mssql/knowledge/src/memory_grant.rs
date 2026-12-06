@@ -35,6 +35,20 @@ pub struct GrantCounters {
     pub max_used_kibibytes: Option<String>,
 }
 
+pub fn grant_counters(row: &crate::plan_cache::grants::StatementGrantStatistics) -> GrantCounters {
+    GrantCounters {
+        executions: row.executions.clone(),
+        total_grant_kibibytes: row.total_grant_kibibytes.clone(),
+        total_used_kibibytes: row.total_used_kibibytes.clone(),
+        last_grant_kibibytes: row.last_grant_kibibytes.clone(),
+        last_used_kibibytes: row.last_used_kibibytes.clone(),
+        min_grant_kibibytes: row.min_grant_kibibytes.clone(),
+        min_used_kibibytes: row.min_used_kibibytes.clone(),
+        max_grant_kibibytes: row.max_grant_kibibytes.clone(),
+        max_used_kibibytes: row.max_used_kibibytes.clone(),
+    }
+}
+
 #[derive(Clone, culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model)]
 pub struct RetainedEntry {
