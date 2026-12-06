@@ -27,6 +27,14 @@ impl<R: QueryRead> QueryRead for Admitted<'_, R> {
     async fn query(&mut self, sql: &str, limit: usize) -> Result<Vec<Row>> {
         case::admitted(self.cancellation, self.reader.query(sql, limit)).await
     }
+    async fn query_array_rows(
+        &mut self,
+        sql: &str,
+        values: culprit_pgwire_host::ArrayParameter,
+        limit: usize,
+    ) -> Result<Vec<Row>> {
+        case::admitted(self.cancellation, self.reader.query_array_rows(sql, values, limit)).await
+    }
 }
 struct Phase {
     name: &'static str,

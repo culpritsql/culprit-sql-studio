@@ -14,7 +14,7 @@ pub fn plan_statistics(plan: &PortablePlan) -> Vec<PlanStatistic> {
     plan_statistics_from_raw(plan.raw.as_deref())
 }
 
-pub fn plan_statistics_from_raw(raw: Option<&str>) -> Vec<PlanStatistic> {
+fn plan_statistics_from_raw(raw: Option<&str>) -> Vec<PlanStatistic> {
     let Some(raw) = raw else { return Vec::new() };
     let attr = |tag: &str, key: &str| -> Option<String> {
         let at = tag.find(&format!(" {key}=\""))? + key.len() + 3;

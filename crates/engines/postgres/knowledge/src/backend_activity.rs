@@ -92,7 +92,7 @@ pub async fn enrich_for<R, F>(
     max_sql_bytes: usize,
     include_idle: bool,
     grammar: &GrammarProfile,
-    query: impl FnOnce(String, usize) -> F,
+    query: impl FnOnce(String, Vec<String>, usize) -> F,
 ) -> Result<ActivityDetailStatus>
 where
     R: NativeRow,
@@ -219,6 +219,52 @@ pub struct BlockingRead {
     pub request_end: culprit_model::identity::BlockingRequestState,
     pub closure: culprit_protocol::activity::BlockingClosureDescription,
     pub maintenance: Option<Box<crate::maintenance_progress::PostgresMaintenanceProgressObservation>>,
+}
+
+pub fn blocking_edges_sql() -> String {
+    format!(
+        "WITH {} SELECT a.pid::text AS pid,pg_catalog.array_to_json(pg_catalog.pg_blocking_pids(a.pid))::text AS owners FROM targets t JOIN pg_catalog.pg_stat_activity a ON a.pid=t.pid AND a.backend_start=t.backend_start AND a.query_start IS NOT DISTINCT FROM t.query_start WHERE a.wait_event_type='Lock'",
+        crate::family::activity::BOUND_TARGETS_CTE
+    )
+}
+
+pub fn blocking_owner_context_sql(version: u32, owners: &std::collections::BTreeSet<u32>) -> String {
+    let ids = owners.iter().map(u32::to_string).collect::<Vec<_>>().join(",");
+    let ctes = format!(
+        "{},
+         native_owners AS MATERIALIZED (
+            SELECT a.pid AS waiter_pid,unnest(pg_catalog.pg_blocking_pids(a.pid)) AS owner_pid
+            FROM targets t JOIN pg_catalog.pg_stat_activity a
+            ON a.pid=t.pid AND a.backend_start=t.backend_start AND a.query_start IS NOT DISTINCT FROM t.query_start
+            WHERE a.wait_event_type='Lock'),
+         owner_context AS (SELECT owner_pid,array_agg(DISTINCT waiter_pid) AS blocking_waiters
+            FROM native_owners WHERE owner_pid IN ({ids}) GROUP BY owner_pid),",
+        crate::family::activity::BOUND_TARGETS_CTE
+    );
+    crate::family::activity::metadata_query(
+        version >= 140_000,
+        ",pg_catalog.array_to_json(a.blocking_waiters)::text AS blocking_waiters",
+        "SELECT a.*,c.blocking_waiters FROM pg_catalog.pg_stat_activity a JOIN owner_context c ON c.owner_pid=a.pid WHERE a.pid<>pg_catalog.pg_backend_pid()",
+        owners.len() + 1,
+        &ctes,
+    )
+}
+
+/// One global lock snapshot per troubled poll, never one scan per waiter. Healthy polls do not read pg_locks.
+pub fn blocking_lock_resources_sql() -> String {
+    format!(
+        "WITH {},
+        current_waiters AS MATERIALIZED (SELECT a.pid FROM targets t JOIN pg_catalog.pg_stat_activity a ON a.pid=t.pid AND a.backend_start=t.backend_start AND a.query_start IS NOT DISTINCT FROM t.query_start WHERE a.wait_event_type='Lock'),
+        waits AS MATERIALIZED (SELECT w.pid,w.waitstart,w.mode,w.locktype,w.relation,w.database FROM pg_catalog.pg_locks w WHERE NOT w.granted AND w.pid IN (SELECT pid FROM current_waiters)),
+        stamp AS (SELECT pg_catalog.clock_timestamp() AS at)
+        SELECT w.pid::text AS pid,CASE WHEN stamp.at>=w.waitstart THEN floor(extract(epoch FROM stamp.at-w.waitstart)*1000)::text END AS elapsed_ms,
+        w.mode,w.locktype,n.nspname||'.'||o.relname AS object,CASE WHEN c.relkind IN ('i','I') THEN c.relname END AS index_name
+        FROM waits w CROSS JOIN stamp
+        LEFT JOIN pg_catalog.pg_class c ON c.oid=w.relation AND (w.database=0 OR w.database=(SELECT oid FROM pg_catalog.pg_database WHERE datname=pg_catalog.current_database()))
+        LEFT JOIN pg_catalog.pg_index ix ON ix.indexrelid=c.oid LEFT JOIN pg_catalog.pg_class o ON o.oid=coalesce(ix.indrelid,c.oid)
+        LEFT JOIN pg_catalog.pg_namespace n ON n.oid=o.relnamespace",
+        crate::family::activity::BOUND_TARGETS_CTE
+    )
 }
 
 #[cfg(test)]

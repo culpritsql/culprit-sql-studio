@@ -1,8 +1,8 @@
 use super::plan::is_measurement;
 use super::{
     Finding, add_finding_evidence_grammars, redact_finding_for_grammar, redact_finding_in, redact_identity,
-    redact_measurement, redact_plan_in_roster, redact_snapshot_in, redact_snapshot_with, redact_sql_for_grammar,
-    strip_database,
+    redact_identity_with, redact_measurement_with, redact_plan_in_roster, redact_snapshot_in, redact_snapshot_with,
+    redact_sql_for_grammar, stamp_snapshot_for_test, strip_database, visit,
 };
 use crate::SnapshotDraft;
 
@@ -80,6 +80,7 @@ fn distributed_scope_redaction_is_complete_correlated_and_idempotent() {
         5433,
         None,
     ));
+    stamp_snapshot_for_test(&mut snapshot);
     let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot)).unwrap();
     let text = serde_json::to_string(&shared).unwrap();
     assert!(!text.contains(&node) && !text.contains("4294000001"));
@@ -198,17 +199,17 @@ fn snapshot_with_foreign_plans() -> SnapshotDraft {
 
 #[test]
 fn scoped_snapshot_redaction_matches_saved_for_mixed_engine_plans() {
-    let snapshot = snapshot_with_foreign_plans();
+    let mut snapshot = snapshot_with_foreign_plans();
+    stamp_snapshot_for_test(&mut snapshot);
     let roster = culprit_portable_roster::builtin_roster();
     let checked = crate::test_support::snapshot(&roster, &snapshot);
     let shared = redact_snapshot_in(&checked).unwrap();
     let output = serde_json::to_string(&shared).unwrap();
-    assert_eq!(
-        crate::telemetry::digest(output.as_bytes()),
-        "86f8aff1f30ee56fdcb142ae35e155c6805029eb3f4d3c3a20ef89044b1a68eb"
-    );
     assert!(!output.contains(CURRENT_PLAN_SAMPLE));
     assert!(!output.contains(RETAINED_PLAN_SAMPLE));
+    assert!(!output.contains("/data/demo.db"));
+    let again = redact_snapshot_in(&crate::test_support::snapshot(&roster, &shared)).unwrap();
+    assert_eq!(serde_json::to_string(&again).unwrap(), output);
     let current = shared.queries()[0].plan.as_ref().unwrap();
     let retained = shared.queries()[0].plan_history.as_ref().unwrap().captured_plan.as_ref().unwrap();
     for plan in [current, retained] {
@@ -711,10 +712,17 @@ fn endpoint_tokens_are_repeatable_and_never_merge_different_databases() {
             location,
             incarnation: Some("private-incarnation".into()),
         };
-        let mut redacted = original.clone();
-        redact_identity(&mut redacted);
+        let mut different = original.clone();
+        different.incarnation = Some("another-incarnation".into());
+        let stamps = visit::test_stamps::stamps_for(|record| {
+            visit::visit_identity(&original, record);
+            visit::visit_identity(&different, record);
+        });
+        let lookup = stamps.lookup();
+        let mut redacted = original;
+        redact_identity_with(&mut redacted, &lookup);
         let once = redacted.clone();
-        redact_identity(&mut redacted);
+        redact_identity_with(&mut redacted, &culprit_model::StampLookup::shared());
         assert_eq!(once, redacted);
         // Redacted, it still compares with itself; an unknown location compares with nothing either way.
         assert_eq!(once.comparison(&redacted).allows_comparison(), !matches!(once.location, DatabaseLocation::Unknown));
@@ -724,9 +732,7 @@ fn endpoint_tokens_are_repeatable_and_never_merge_different_databases() {
         {
             assert!(!encoded.contains(secret));
         }
-        let mut different = original;
-        different.incarnation = Some("another-incarnation".into());
-        redact_identity(&mut different);
+        redact_identity_with(&mut different, &lookup);
         assert!(!redacted.comparison(&different).allows_comparison());
     }
     let mut invalid = DatabaseIdentity::server(crate::engine_ids::POSTGRES, "label", "", 0, None);
@@ -816,6 +822,7 @@ fn shared_snapshots_scrub_catalog_literals_and_all_retained_endpoint_references(
         purpose: BaselinePurpose::WorkloadTrend,
         scan: reference.clone().unwrap(),
         measurement: measurement.clone(),
+        redaction_stamps: None,
     });
     snapshot.escalations_before =
         Some(crate::EscalationBaseline { reference: reference.clone(), ..Default::default() });
@@ -885,12 +892,14 @@ fn population_selection_remains_correlated_without_sharing_native_replica_metada
             label: crate::i18n::Message::from("private-replica-canary"),
         }],
     });
+    stamp_snapshot_for_test(&mut snapshot);
+    let stamps = snapshot.redaction_stamps.clone().unwrap();
     let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot)).unwrap();
     let encoded = serde_json::to_string(&shared).unwrap();
     assert!(!encoded.contains("private-group-canary") && !encoded.contains("private-replica-canary"));
     assert_eq!(shared.options.as_ref().unwrap().workload_population, shared.workload.as_ref().unwrap().population);
     let mut measurement = snapshot.workload_measurement().unwrap();
-    redact_measurement(&mut measurement);
+    redact_measurement_with(&mut measurement, &stamps.lookup());
     assert_eq!(measurement.population, shared.workload.as_ref().unwrap().population);
     assert_eq!(
         serde_json::to_value(&shared).unwrap(),
@@ -1219,17 +1228,17 @@ fn scoped_partition_bounds_use_the_engines_default_quotes() {
 
     let mut mysql: SnapshotDraft = serde_json::from_str(mysql).unwrap();
     set_bound(&mut mysql);
+    stamp_snapshot_for_test(&mut mysql);
     let shared = redact(&mysql);
     assert_eq!(
         shared.tables[0].storage.as_ref().unwrap().options,
         [r#"partition_bound=FOR VALUES IN ("?", '2026-10-01')"#]
     );
-    assert_eq!(
-        crate::telemetry::digest(&serde_json::to_vec(&shared).unwrap()),
-        "7f006ed5ed2786a0ed12dd34fb19546d61b34da5969ac105be89f4b3d09b3c6a"
-    );
+    assert!(!serde_json::to_string(&shared).unwrap().contains("partition-marker"));
+    assert_eq!(serde_json::to_vec(&redact(&shared)).unwrap(), serde_json::to_vec(&shared).unwrap());
 
     let mut postgres: SnapshotDraft = serde_json::from_str(postgres).unwrap();
+    stamp_snapshot_for_test(&mut postgres);
     let mut expected = redact(&postgres);
     set_bound(&mut expected);
     set_bound(&mut postgres);

@@ -3,7 +3,7 @@
 use culprit_check_kit::statement_handle::query_handle;
 use culprit_check_kit::storage::{STORAGE_MIN_OPERATIONS, same_storage_population};
 use culprit_model::{
-    Capability, Profile, ServerInfo, Severity,
+    Capability, MetricKey, Profile, ServerInfo, Severity,
     file_kind::FileKind,
     format, i18n,
     resources::{
@@ -245,9 +245,9 @@ pub struct ConnectionsTileInput<'a> {
 }
 
 pub fn connections(input: ConnectionsTileInput<'_>) -> TileOutput {
-    let find_signal = |key: &str| input.signals.and_then(|s| s.iter().find(|sig| sig.key == key));
-    let rate = find_signal(signal_id::NEW_CONNECTIONS);
-    let used = find_signal(signal_id::CONNECTIONS);
+    let find_signal = |key: &MetricKey| input.signals.and_then(|s| s.iter().find(|sig| sig.key == key.as_str()));
+    let rate = find_signal(&MetricKey::from_static(signal_id::NEW_CONNECTIONS));
+    let used = find_signal(&MetricKey::from_static(signal_id::CONNECTIONS));
     if rate.is_none() && used.is_none() {
         let why = input.profile.missing_connection_signal_reason(input.server_version);
         let mut tile = TileOutput::new(TileKeyOutput::Connections, TileStatusOutput::Unavailable, why);
@@ -294,7 +294,7 @@ pub fn connections(input: ConnectionsTileInput<'_>) -> TileOutput {
         tile.items.push(item);
     }
     for key in input.detail_signal_keys {
-        if let Some(sig) = find_signal(key) {
+        if let Some(sig) = MetricKey::parse(key).ok().and_then(|key| find_signal(&key)) {
             tile.items.push(signal_item(sig));
         }
     }

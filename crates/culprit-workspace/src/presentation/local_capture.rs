@@ -81,12 +81,34 @@ pub fn participant(
     observed_at: &str,
     qualified_statement: Option<&DefinitionPayload>,
 ) -> Value {
-    let qualified_statement =
-        qualified_statement.filter(|_| row.key.request.is_some() && row.has_session_generation_authority());
+    participant_with_authority(row, observed_at, qualified_statement, row.has_session_generation_authority())
+}
+
+pub fn participant_for(
+    row: &ActivityObservation,
+    observed_at: &str,
+    qualified_statement: Option<&DefinitionPayload>,
+    engine: &culprit_core::EngineId,
+) -> Value {
+    participant_with_authority(
+        row,
+        observed_at,
+        qualified_statement,
+        row.has_session_generation_authority_for_engine(engine),
+    )
+}
+
+fn participant_with_authority(
+    row: &ActivityObservation,
+    observed_at: &str,
+    qualified_statement: Option<&DefinitionPayload>,
+    session_authority: bool,
+) -> Value {
+    let qualified_statement = qualified_statement.filter(|_| row.key.request.is_some() && session_authority);
     json!({
         "actor":row.key, "observed_at":observed_at, "scope":row.scope,
         "state":row.state, "command":row.command, "client":row.client,"database":row.database,
-        "idle":row.idle,"session_generation_disqualified":!row.has_session_generation_authority(),
+        "idle":row.idle,"session_generation_disqualified":!session_authority,
         "statement":qualified_statement.map(statement),
     })
 }
@@ -111,7 +133,12 @@ pub fn focused_original(source: &CollectionDescription) -> Option<Value> {
     } else {
         return None;
     };
-    Some(participant(&focus.original, &focus.original_observed_at, Some(&focus.original.statement)))
+    Some(participant_for(
+        &focus.original,
+        &focus.original_observed_at,
+        Some(&focus.original.statement),
+        &focus.target.engine(),
+    ))
 }
 
 /// These report families already require one declared source and unique original observation keys.

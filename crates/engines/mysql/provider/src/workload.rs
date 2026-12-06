@@ -166,16 +166,13 @@ fn digests_full(ms: f64) -> Message {
 /// Statement time performance_schema couldn't keep per digest once its table was full: the row with no digest. It is
 /// the whole server's (it has no schema). `None` when there is none, or it can't be read.
 async fn untracked_ms(conn: &mut impl crate::read::QueryRead) -> Option<f64> {
-    query_one(
-        conn,
-        "SELECT SUM_TIMER_WAIT AS total_ps FROM performance_schema.events_statements_summary_by_digest WHERE DIGEST IS NULL",
-    )
-    .await
-    .ok()
-    .flatten()
-    .and_then(|r| r.number("total_ps"))
-    .map(|ps| ps / PICOS_PER_MS)
-    .filter(|ms| *ms > 0.0)
+    query_one(conn, culprit_mysql_knowledge::workload::UNTRACKED_TIME_SQL)
+        .await
+        .ok()
+        .flatten()
+        .and_then(|r| r.number("total_ps"))
+        .map(|ps| ps / PICOS_PER_MS)
+        .filter(|ms| *ms > 0.0)
 }
 
 /// Statements recorded in the slow query log table over the scan window, grouped by shape.
@@ -409,7 +406,7 @@ async fn attach_plans(
     let mut outcome = PlanOutcome::default();
     let mut conn = crate::read::ReadSession::application(connector.clone(), Scope::Database);
     // Initializes/version-checks inside the native owner before selecting flavor-specific setup.
-    if let Err(error) = query_one(&mut conn, "SELECT VERSION() AS version").await {
+    if let Err(error) = query_one(&mut conn, culprit_mysql_knowledge::lock_capture::VERSION_SQL).await {
         let shutdown = conn.close().await;
         outcome.error = Some(if shutdown == culprit_protocol::SourceShutdown::Unconfirmed {
             culprit_protocol::CollectionStop::CancellationUnconfirmed.error().message
@@ -435,7 +432,7 @@ async fn attach_plans(
             }
             continue;
         };
-        let sql = format!("EXPLAIN FORMAT=JSON {sample}");
+        let sql = culprit_mysql_knowledge::workload::explain_estimated_sql(sample);
         match explain_one(&mut conn, &sql).await {
             Ok(Some(row)) => {
                 let json = row.text("explain").or_else(|| row.first_text()).unwrap_or_default();
@@ -528,14 +525,9 @@ async fn attach_samples(
     let wanted = |d: &Digest| reads_shape(&d.stat.text) && !d.sample.as_deref().is_some_and(plannable);
     let digests: Vec<String> = kept.iter().filter(|d| wanted(d)).filter_map(|d| d.stat.query_hash.clone()).collect();
     if !digests.is_empty() {
-        let marks = vec!["?"; digests.len()].join(", ");
         let mut found: HashMap<String, String> = HashMap::new();
-        for table in ["events_statements_history_long", "events_statements_history", "events_statements_current"] {
-            let sql = format!(
-                "SELECT DIGEST AS digest, SQL_TEXT AS sql_text FROM performance_schema.{table}
-                  WHERE CURRENT_SCHEMA = ? AND DIGEST IN ({marks}) AND SQL_TEXT IS NOT NULL
-                  ORDER BY TIMER_START DESC"
-            );
+        for table in culprit_mysql_knowledge::workload::SAMPLE_HISTORY_TABLES {
+            let sql = culprit_mysql_knowledge::workload::sample_history_sql(table, digests.len());
             let mut params = vec![Value::from(probe.database.clone())];
             params.extend(digests.iter().cloned().map(Value::from));
             for r in query_with(conn, &sql, params).await.unwrap_or_default() {
@@ -580,17 +572,13 @@ async fn no_plans_reason(
     sample_text: bool,
 ) -> (Message, Option<Message>) {
     // The history tables fill only under the current-statement consumer.
-    let off: Vec<String> = query(
-        conn,
-        "SELECT NAME AS name FROM performance_schema.setup_consumers
-          WHERE NAME IN ('events_statements_current', 'events_statements_history_long') AND ENABLED = 'NO'",
-    )
-    .await
-    .unwrap_or_default()
-    .into_iter()
-    .map(|r| r.string("name"))
-    .collect();
-    no_plans_words(probe.flavor, sample_text, !off.is_empty())
+    let off: Vec<String> = query(conn, culprit_mysql_knowledge::workload::DISABLED_STATEMENT_CONSUMERS_SQL)
+        .await
+        .unwrap_or_default()
+        .into_iter()
+        .map(|r| r.string("name"))
+        .collect();
+    culprit_mysql_knowledge::workload::no_plans_words(probe.flavor, sample_text, !off.is_empty())
 }
 
 /// Why no logged statement could be planned.
@@ -598,39 +586,8 @@ fn no_logged_plans() -> Message {
     culprit_model::message!("provider.mysql.plans.none_logged")
 }
 
-/// [`no_plans_reason`] in words: `consumers_off`, the consumers that keep the latest statements are off.
-fn no_plans_words(flavor: Flavor, sample_text: bool, consumers_off: bool) -> (Message, Option<Message>) {
-    if !sample_text && consumers_off {
-        let names = ["events_statements_current", "events_statements_history_long"];
-        let settings: Vec<String> = names.iter().map(|n| format!("performance_schema_consumer_{n} = ON")).collect();
-        // MySQL 8.0 keeps a sample statement per digest; MariaDB never does.
-        let why = match flavor {
-            Flavor::Mariadb => culprit_model::message!("provider.mysql.plans.no_text.mariadb"),
-            Flavor::Mysql => culprit_model::message!("provider.mysql.plans.no_text.mysql"),
-        };
-        return (
-            why,
-            Some(culprit_model::message!(
-                "provider.mysql.plans.no_text_fix",
-                sql = format!(
-                    "UPDATE performance_schema.setup_consumers SET ENABLED = 'YES' WHERE NAME IN ({});",
-                    names.map(|n| format!("'{n}'")).join(", ")
-                ),
-                config = Message::list(settings.into_iter().map(Message::from).collect())
-            )),
-        );
-    }
-    (
-        culprit_model::message!("provider.mysql.plans.none_planned"),
-        (!sample_text).then(|| {
-            culprit_model::message!(
-                "provider.mysql.plans.history_only_hint",
-                server = flavor.name(),
-                sql = "SET GLOBAL slow_query_log = ON, GLOBAL log_output = 'FILE,TABLE';"
-            )
-        }),
-    )
-}
+#[cfg(test)]
+use culprit_mysql_knowledge::workload::no_plans_words;
 
 /// Hours between two RFC 3339 UTC timestamps.
 fn hours_between(start: &str, end: &str) -> Option<f64> {

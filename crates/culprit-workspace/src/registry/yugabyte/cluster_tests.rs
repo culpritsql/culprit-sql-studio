@@ -247,6 +247,7 @@ async fn live_cluster_aggregation_resets_resources_and_pooled_session_guards() {
 struct PausedNode(String);
 
 impl Drop for PausedNode {
+    #[allow(clippy::disallowed_types, reason = "test fixture spawns a child process")]
     fn drop(&mut self) {
         // Resume this fixture even if an assertion unwinds. Never select containers by a loose name prefix.
         let result = std::process::Command::new("docker").args(["unpause", &self.0]).output();
@@ -256,6 +257,7 @@ impl Drop for PausedNode {
     }
 }
 
+#[allow(clippy::disallowed_types, reason = "test fixture spawns a child process")]
 fn pause_fixture_node() -> PausedNode {
     let project = std::env::var("CULPRIT_YSQL_CLUSTER_PROJECT").unwrap_or_else(|_| "culprit-yugabyte-cluster".into());
     let mut command = std::process::Command::new("docker");

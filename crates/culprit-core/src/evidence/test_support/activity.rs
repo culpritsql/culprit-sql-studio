@@ -15,7 +15,7 @@ pub fn activity_observation(statement: DefinitionPayload) -> ActivityObservation
         blocking_status: ActivityBlockingStatus::Known,
         waiting_on_lock: None,
         key: ActivityKey {
-            session: NativeActivityIdentity { id: "61".into(), generation: "native-login-generation".into() },
+            session: NativeActivityIdentity { id: "61".into(), generation: "2020-01-01T07:00:00.1533333".into() },
             request: Some(NativeActivityIdentity { id: "0".into(), generation: "native-request-generation".into() }),
             transaction: None,
         },

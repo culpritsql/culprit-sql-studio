@@ -10,7 +10,11 @@ pub async fn read<R: crate::read::QueryRead>(
     meta: &Metadata,
     focus: &ActivityKey,
 ) -> Result<Box<RecoveryEndpoint>> {
-    let rows = reader.query(&sql::query(meta, focus)?, MAX_RECOVERY_PROCESSES + 3).await?;
+    let (query, params) = sql::query(meta, focus)?;
+    let rows = reader
+        .query_array_rows(&query, culprit_pgwire_host::ArrayParameter::Text(params), MAX_RECOVERY_PROCESSES + 3)
+        .await?;
+    let database_oid = meta.database_oid_string();
     let mut counters = None;
     let mut replay = None;
     let mut processes = Vec::new();
@@ -20,13 +24,13 @@ pub async fn read<R: crate::read::QueryRead>(
     for row in rows {
         match text(&row, "native_source")?.as_str() {
             "pg_stat_database_conflicts" => {
-                if counters.is_some() || text(&row, "native_id")? != meta.database_oid {
+                if counters.is_some() || text(&row, "native_id")? != database_oid {
                     return Err(invalid());
                 }
                 let value: serde_json::Value =
                     serde_json::from_str(&text(&row, "native_values")?).map_err(|_| invalid())?;
                 // Native oid values in to_jsonb(composite) are strings, not JSON numbers.
-                if json_oid(&value, "datid")? != meta.database_oid.as_str() {
+                if json_oid(&value, "datid")? != database_oid.as_str() {
                     return Err(invalid());
                 }
                 let scalar =
@@ -38,7 +42,7 @@ pub async fn read<R: crate::read::QueryRead>(
                     "pg_stat_database_conflicts",
                     value,
                     operational::CounterReadContext {
-                        database_oid: &meta.database_oid,
+                        database_oid: &database_oid,
                         started_at: &meta.started_at,
                         block_bytes: meta.block_bytes,
                         version: meta.version,
@@ -78,7 +82,7 @@ pub async fn read<R: crate::read::QueryRead>(
     processes.truncate(MAX_RECOVERY_PROCESSES);
     let point = Box::new(RecoveryEndpoint {
         observed_at: at.ok_or_else(invalid)?,
-        database_oid: meta.database_oid.clone(),
+        database_oid,
         postmaster_started_at: started.ok_or_else(invalid)?,
         stats_fetch_consistency: mode.ok_or_else(invalid)?,
         conflicts: counters.ok_or_else(invalid)?,

@@ -2,50 +2,9 @@
 
 use culprit_core::{Report, ResolvedReport, Result};
 use culprit_model::disclosure::SqlDisclosure;
-use culprit_workspace::presentation::findings::{self, FixSql};
 
 pub(super) fn report(source: &ResolvedReport<'_>) -> Result<Report> {
-    let policy = SqlDisclosure::redacted(source.snapshot().engine().grammar());
-    let mut report = source.wire().clone();
-    report.snapshot = culprit_core::redact::redact_snapshot_in(source.snapshot())?;
-    if let Some(workload) = &mut report.snapshot.workload {
-        for query in &mut workload.queries {
-            query.text = policy.sql(&query.text).into_owned();
-            query.parameters = query.parameters.as_ref().map(|_| "?".into());
-            for plan in &mut query.plans {
-                plan.compiled = None;
-            }
-        }
-    }
-    for column in &mut report.snapshot.columns {
-        column.default = column.default.as_deref().map(|sql| policy.sql(sql).into_owned());
-    }
-    for index in &mut report.snapshot.indexes {
-        index.filter = index.filter.as_deref().map(|sql| policy.sql(sql).into_owned());
-    }
-    for finding in &mut report.findings {
-        findings::project(finding, policy, FixSql::ReportGrammar);
-    }
-    for section in report.sections.iter_mut().flatten() {
-        section.header.withhold_database_identity();
-    }
-    if let Some(section) = &mut report.job_section {
-        section.header.withhold_database_identity();
-    }
-    // The owner-qualified Jobs section already carries the public rows.
-    report.jobs = None;
-    report.summary.headline = policy.opaque(&report.summary.headline).into();
-    report.summary.headline_message = None;
-    report.summary.takeaway = report.summary.takeaway.as_deref().map(|text| policy.opaque(text).into());
-    report.summary.takeaway_message = None;
-    for ddl in &mut report.summary.table_ddls {
-        ddl.text = policy.sql(&ddl.text).into_owned();
-        for item in &mut ddl.items {
-            item.sql = item.sql.as_deref().map(|sql| policy.sql(sql).into_owned());
-            item.note = None;
-        }
-    }
-    Ok(report)
+    culprit_workspace::presentation::disclosure::report(source)
 }
 
 pub(super) fn drift(source: &culprit_core::Drift) -> Result<culprit_core::Drift> {

@@ -3,11 +3,9 @@
 use crate::waits::category_info_in;
 use crate::{ActivityReport, SnapshotDraft as Snapshot, WaitsReport};
 use culprit_check_kit::Scan;
-// bridge(core-cut): removed by the Core re-export sweep
-pub use culprit_checks::views::waits::WaitBasis;
 #[cfg(test)]
 use culprit_checks::views::waits::mean_recorded_ms;
-use culprit_checks::views::waits::{WaitReading, WaitsInput};
+use culprit_checks::views::waits::{WaitBasis, WaitReading, WaitsInput};
 use culprit_model::waits::{WaitClass, WaitMechanism};
 #[cfg(test)]
 use culprit_model::{WaitScope, t};
@@ -40,8 +38,11 @@ pub(crate) fn explain_with(
     profile: &crate::Profile,
 ) -> Option<WaitsReport> {
     let spec = crate::native_spec(engine);
-    let pending_memory_grants =
-        snapshot.pressure.as_ref().and_then(|p| p.signal(crate::signal_id::MEMORY_GRANTS_PENDING)).map(|s| s.value);
+    let pending_memory_grants = snapshot
+        .pressure
+        .as_ref()
+        .and_then(|p| p.signal(&culprit_model::MetricKey::from_static(crate::signal_id::MEMORY_GRANTS_PENDING)))
+        .map(|s| s.value);
     culprit_checks::views::waits::explain(WaitsInput {
         engine,
         profile,

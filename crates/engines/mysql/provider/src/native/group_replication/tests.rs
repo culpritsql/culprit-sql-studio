@@ -1,5 +1,11 @@
 use super::*;
-use crate::{native::error_log::context::tests as instance_rows, read::test_support::Read};
+use crate::{native::error_log::context::tests as instance_rows, read::test_support::Read, rows::Rec};
+use culprit_model::Error;
+use culprit_mysql_knowledge::operations::GroupCounter;
+
+fn decode(kind: GroupKind, row: &Rec, context: &Context) -> Result<MysqlGroupReplicationPoint> {
+    decode_point(kind, row, context.metadata.group_id.as_deref(), &context.instance.resource.native.id)
+}
 pub(crate) const GROUP: &str = "aaaaaaaa-0000-4000-8000-000000000001";
 pub(crate) fn layout() -> Vec<Rec> {
     let mut fields = vec![

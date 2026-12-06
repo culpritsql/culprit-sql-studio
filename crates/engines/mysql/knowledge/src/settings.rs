@@ -1,5 +1,7 @@
 //! Native SHOW GLOBAL VARIABLES metadata and projection for live and retained reads.
 
+use std::collections::HashMap;
+
 use culprit_model::{
     MeasurementScope, Result,
     catalog::{MAX_NATIVE_SETTING_VALUE_BYTES, Setting},
@@ -8,12 +10,60 @@ use culprit_model::{
 use crate::{
     invalid,
     operations::{GlobalVariable, global_variables},
-    reads::{Flavor, NativeEvidenceRow},
+    reads::{Flavor, NativeEvidenceRow, ScanRow},
 };
 
 pub const SOURCE: &str = "global-variables";
 pub const NAMESPACE: &str = "global";
 pub const MAX_ROWS: u32 = 23;
+
+#[derive(Clone, Copy)]
+pub enum VariableSet {
+    Configuration,
+    Status,
+}
+
+impl VariableSet {
+    pub fn source(self) -> &'static str {
+        match self {
+            Self::Configuration => "global-variables",
+            Self::Status => "global-status",
+        }
+    }
+
+    /// Build a `SHOW GLOBAL VARIABLES/STATUS WHERE Variable_name IN (...)` statement with safely quoted literals.
+    pub fn query(self, names: &[&str]) -> String {
+        debug_assert!(!names.is_empty());
+        let kind = match self {
+            Self::Configuration => "VARIABLES",
+            Self::Status => "STATUS",
+        };
+        let list =
+            names.iter().map(|name| culprit_mysql_portable::quote_string_literal(name)).collect::<Vec<_>>().join(", ");
+        format!("SHOW GLOBAL {kind} WHERE Variable_name IN ({list})")
+    }
+}
+
+pub fn decode_variables(rows: &[impl NativeEvidenceRow]) -> Result<Vec<(String, String)>> {
+    let mut values = Vec::new();
+    for row in rows {
+        if let (Some(name), Some(value)) = (row.native_text("variable_name")?, row.native_text("value")?) {
+            values.push((name.to_ascii_lowercase(), value));
+        }
+    }
+    Ok(values)
+}
+
+pub fn decode_status(rows: &[impl ScanRow], names: &[&str]) -> HashMap<String, f64> {
+    rows.iter()
+        .filter_map(|row| {
+            let name = row.text("variable_name")?;
+            let value = row.text("value")?;
+            let canonical = names.iter().find(|n| n.eq_ignore_ascii_case(&name))?;
+            Some(((*canonical).to_string(), value.trim().parse::<f64>().ok()?))
+        })
+        .collect()
+}
 
 #[derive(Clone)]
 pub struct GlobalVariableReading {
@@ -143,5 +193,18 @@ pub fn normalize_version(flavor: Flavor, raw_version: &str) -> Option<String> {
             }
             Some(version.into())
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn variable_set_query_escapes_backslashes_and_quotes() {
+        assert_eq!(
+            VariableSet::Configuration.query(&[r"var\", "a'b"]),
+            r"SHOW GLOBAL VARIABLES WHERE Variable_name IN ('var\\', 'a''b')"
+        );
     }
 }

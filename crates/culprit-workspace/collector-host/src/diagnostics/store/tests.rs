@@ -18,7 +18,7 @@ pub(super) fn activity(id: &str) -> ActivityObservation {
     ActivityObservation {
         session_context: None,
         key: ActivityKey {
-            session: NativeActivityIdentity { id: id.into(), generation: "login-1".into() },
+            session: NativeActivityIdentity { id: id.into(), generation: "2020-01-01T07:00:00.1533333".into() },
             request: Some(NativeActivityIdentity { id: "0".into(), generation: "request-1".into() }),
             transaction: None,
         },

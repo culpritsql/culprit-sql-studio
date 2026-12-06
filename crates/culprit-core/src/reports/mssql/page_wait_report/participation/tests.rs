@@ -33,7 +33,10 @@ impl Fixture {
             class: None,
             native_type: Some("PAGELATCH_EX".into()),
             elapsed_ms: Some("1".into()),
-            owners: vec![ActivityWaitOwner::Session { id: "57".into(), generation: Some("login-1".into()) }],
+            owners: vec![ActivityWaitOwner::Session {
+                id: "57".into(),
+                generation: Some(waiter.key.session.generation.clone()),
+            }],
             identified_resources: vec![resource.clone()],
             resources: None,
         });

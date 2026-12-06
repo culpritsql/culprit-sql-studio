@@ -130,6 +130,7 @@ fn registration(
     let ordinary = fixture.clone();
     let calls = native.clone();
     let mut registration = ProviderRegistration::new(
+        engine_ids::MSSQL,
         Arc::new(move |_, _context| {
             calls.factories.fetch_add(1, Ordering::SeqCst);
             Ok(Box::new(NativeProvider { fixture: ordinary.clone() }))
@@ -181,10 +182,11 @@ fn setup(
     config.monitoring = MonitoringPolicy::Standard { budget: fixture.request().budget };
     let native = native_state(fixture);
     let runtime = CollectorRuntime::empty(std::sync::Arc::new(culprit_portable_roster::builtin_roster()))
-        .with_provider(engine_ids::MSSQL, registration(fixture, native.clone(), profile_intake));
+        .with_provider(engine_ids::MSSQL, registration(fixture, native.clone(), profile_intake))
+        .unwrap();
     let workspace = runtime.workspace(&config.workspace);
     let mut stored = workspace.store.get("fixture").unwrap();
-    stored.auth = AuthKind::None;
+    stored.auth = AuthKind::NONE;
     workspace.store.put("fixture", stored).unwrap();
     config.validate().unwrap();
     (config, runtime, workspace, native)
@@ -308,12 +310,13 @@ async fn a_measured_catalog_copy_without_the_original_issued_binding_cannot_enro
     config.workspace = other_root.path().join("workspace");
     let other = runtime
         .workspace(&config.workspace)
-        .with_provider(engine_ids::MSSQL, registration(&copied, native.clone(), true));
+        .with_provider(engine_ids::MSSQL, registration(&copied, native.clone(), true))
+        .unwrap();
     other
         .add_connection(NewConnection {
             name: "fixture".into(),
             input: "mssql://reader@fixture.invalid/sample".into(),
-            auth: Some(AuthKind::None),
+            auth: Some(AuthKind::NONE),
             ..Default::default()
         })
         .unwrap();
@@ -361,7 +364,7 @@ async fn the_same_proved_native_member_cannot_spend_independent_configured_admis
         .add_connection(NewConnection {
             name: "peer".into(),
             input: "mssql://reader@fixture.invalid/sample".into(),
-            auth: Some(AuthKind::None),
+            auth: Some(AuthKind::NONE),
             ..Default::default()
         })
         .unwrap();
@@ -557,6 +560,7 @@ async fn caller_created_liveness_cannot_resurrect_an_approval_after_its_original
 fn standard_native_intake_cannot_be_declared_for_an_eager_or_unverified_factory_or_an_unregistered_selector() {
     let fixture = QualificationFixture::baseline(QualificationFixtureCase::Approve);
     let unverified = ProviderRegistration::new(
+        engine_ids::MSSQL,
         Arc::new(|_, _| panic!("metadata validation must not invoke factory")),
         ProviderConstructionPolicy::Unverified,
         vec![fixture.recipe.clone()],
@@ -638,6 +642,7 @@ fn builtin_pg_workspace(root: &Path) -> (CollectorConfig, Workspace, Arc<AtomicU
     let calls = Arc::new(AtomicUsize::new(0));
     let count = calls.clone();
     let registration = ProviderRegistration::new(
+        engine_ids::POSTGRES,
         Arc::new(move |_, _| {
             count.fetch_add(1, Ordering::SeqCst);
             panic!("metadata-only enrollment cannot open a provider")
@@ -657,11 +662,12 @@ fn builtin_pg_workspace(root: &Path) -> (CollectorConfig, Workspace, Arc<AtomicU
     )
     .unwrap();
     let runtime = CollectorRuntime::empty(std::sync::Arc::new(culprit_portable_roster::builtin_roster()))
-        .with_provider(engine_ids::POSTGRES, registration);
+        .with_provider(engine_ids::POSTGRES, registration)
+        .unwrap();
     let workspace = runtime.workspace(&config.workspace);
     let mut stored = workspace.store.get("fixture").unwrap();
     stored.engine = engine_ids::POSTGRES;
-    stored.auth = AuthKind::None;
+    stored.auth = AuthKind::NONE;
     workspace.store.put("fixture", stored).unwrap();
     (config, workspace, calls)
 }
@@ -781,6 +787,7 @@ fn standard_builtin_mssql_enrollment_needs_no_operator_receipt_and_never_constru
     let calls = Arc::new(AtomicUsize::new(0));
     let count = calls.clone();
     let registration = ProviderRegistration::new(
+        engine_ids::MSSQL,
         Arc::new(move |_, _| {
             count.fetch_add(1, Ordering::SeqCst);
             panic!("metadata-only enrollment cannot open a provider")
@@ -800,11 +807,12 @@ fn standard_builtin_mssql_enrollment_needs_no_operator_receipt_and_never_constru
     )
     .unwrap();
     let runtime = CollectorRuntime::empty(std::sync::Arc::new(culprit_portable_roster::builtin_roster()))
-        .with_provider(engine_ids::MSSQL, registration);
+        .with_provider(engine_ids::MSSQL, registration)
+        .unwrap();
     let workspace = runtime.workspace(&config.workspace);
     let mut stored = workspace.store.get("fixture").unwrap();
     stored.engine = engine_ids::MSSQL;
-    stored.auth = AuthKind::None;
+    stored.auth = AuthKind::NONE;
     workspace.store.put("fixture", stored).unwrap();
 
     let plan = Enrollment::resolve(&workspace, &config).unwrap();
@@ -875,6 +883,7 @@ fn standard_builtin_pg_profile_selectors_enroll_activity_settings_and_text_disab
     let calls = Arc::new(AtomicUsize::new(0));
     let count = calls.clone();
     let registration = ProviderRegistration::new(
+        engine_ids::POSTGRES,
         Arc::new(move |_, _| {
             count.fetch_add(1, Ordering::SeqCst);
             panic!("metadata-only enrollment cannot open a provider")
@@ -894,11 +903,12 @@ fn standard_builtin_pg_profile_selectors_enroll_activity_settings_and_text_disab
     )
     .unwrap();
     let runtime = CollectorRuntime::empty(std::sync::Arc::new(culprit_portable_roster::builtin_roster()))
-        .with_provider(engine_ids::POSTGRES, registration);
+        .with_provider(engine_ids::POSTGRES, registration)
+        .unwrap();
     let workspace = runtime.workspace(&config.workspace);
     let mut stored = workspace.store.get("fixture").unwrap();
     stored.engine = engine_ids::POSTGRES;
-    stored.auth = AuthKind::None;
+    stored.auth = AuthKind::NONE;
     workspace.store.put("fixture", stored).unwrap();
 
     let plan = Enrollment::resolve(&workspace, &config).unwrap();

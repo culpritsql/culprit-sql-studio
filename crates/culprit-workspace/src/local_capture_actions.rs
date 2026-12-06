@@ -3,20 +3,65 @@ use crate::{LocalCaptureReader, LocalCaptureRequest, LocalCapturedAnalysis, Loca
 use culprit_core::{Report, Result, SnapshotOptions, telemetry::DeliveryProblem};
 use std::path::Path;
 
+/// Typed captured local evidence attached after the ordinary native scan settles.
+pub enum CapturedEvidenceInput {
+    SourceOverhead(crate::LocalSourceOverhead),
+    DatabasePerformanceCounters(crate::LocalSnapshotAnalysis),
+    HyperscaleLogComponents(crate::LocalHyperscaleLogComponents),
+    TableMemory(crate::LocalSnapshotAnalysis),
+    FullTextPopulations(crate::LocalSnapshotAnalysis),
+    TempdbMetadataMemory(crate::LocalSnapshotAnalysis),
+    MemoryClerks(LocalMemoryClerks),
+    GroupReplication(crate::LocalSnapshotAnalysis),
+    Galera(crate::LocalSnapshotAnalysis),
+}
+
+impl CapturedEvidenceInput {
+    fn into_evidence(self, name: &str, roster: &culprit_core::Roster) -> Result<crate::scan::CapturedScanEvidence> {
+        use crate::scan::CapturedScanEvidence as Evidence;
+        use crate::scan::captured::{mssql, mysql};
+
+        match self {
+            Self::SourceOverhead(captured) => {
+                if captured.connection() != name {
+                    return Err(DeliveryProblem::InvalidContract.error());
+                }
+                Evidence::source_acquisition(captured.into_saved()?)
+            }
+            Self::DatabasePerformanceCounters(captured) => mssql::database_performance_counters(captured, name, roster),
+            Self::HyperscaleLogComponents(captured) => {
+                if captured.original().connection() != name {
+                    return Err(DeliveryProblem::InvalidContract.error());
+                }
+                Evidence::hyperscale_log_components(captured.into_read())
+            }
+            Self::TableMemory(captured) => mssql::table_memory(captured, name),
+            Self::FullTextPopulations(captured) => mssql::full_text_populations(captured, name),
+            Self::TempdbMetadataMemory(captured) => mssql::tempdb_metadata_memory(captured, name),
+            Self::MemoryClerks(captured) => {
+                if captured.original().connection() != name {
+                    return Err(DeliveryProblem::InvalidContract.error());
+                }
+                Evidence::memory_clerks(captured.into_read())
+            }
+            Self::GroupReplication(captured) => mysql::group_replication(captured, name),
+            Self::Galera(captured) => mysql::galera(captured, name),
+        }
+    }
+}
+
 impl Workspace {
-    /// Attach sealed sanitized history after normal scan settlement. No current database/member is borrowed.
-    pub async fn scan_with_captured_source_overhead(
+    /// Attach one authenticated local capture after normal scan settlement. No current database, member,
+    /// role, or clock is borrowed from the ordinary scan.
+    pub async fn scan_with_captured_evidence(
         &self,
         name: &str,
         options: &SnapshotOptions,
         query_log: Option<&Path>,
-        captured: crate::LocalSourceOverhead,
+        captured: CapturedEvidenceInput,
         observation: culprit_core::ProviderOperationObservation,
     ) -> Result<culprit_core::ProviderCall<Box<Report>>> {
-        if captured.connection() != name {
-            return Err(DeliveryProblem::InvalidContract.error());
-        }
-        let evidence = crate::scan::CapturedScanEvidence::source_acquisition(captured.into_saved()?)?;
+        let evidence = captured.into_evidence(name, self.roster())?;
         Box::pin(self.scan_observation(name, options, query_log, Some(evidence), observation))
             .await
             .map(crate::provider_reads::requested_call)
@@ -48,10 +93,6 @@ impl Workspace {
     }
 }
 
-mod mssql;
-
-mod mysql;
-
 /// The original capture a scan may attach. A report-only analysis cannot enter this route.
 #[cfg(feature = "collector")]
 #[derive(Clone, Copy, Debug)]
@@ -62,6 +103,13 @@ pub struct ScanAttachment {
 
 #[cfg(feature = "collector")]
 impl ScanAttachment {
+    pub(crate) const fn new(
+        analysis: crate::LocalCaptureAnalysisKind,
+        evidence: fn(LocalCapturedAnalysis) -> Result<crate::scan::CapturedScanEvidence>,
+    ) -> Self {
+        Self { analysis, evidence }
+    }
+
     pub fn analysis(self) -> crate::LocalCaptureAnalysisKind {
         self.analysis
     }

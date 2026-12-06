@@ -1,0 +1,469 @@
+//! Server identity, flavor, capabilities and source availability queries and interpretation.
+
+use culprit_model::i18n::Message;
+use culprit_model::{Capability, Error, MissingCapability, Platform, Profile, Result, ServerInfo, t};
+
+use crate::{
+    catalog::RESOLVE_SCHEMA,
+    reads::{Flavor, NativeEvidenceRow, ScanRow},
+};
+
+/// Single-row server identity, clock, and logging configuration probe. Bind the requested database name.
+pub fn probe_sql() -> String {
+    format!(
+        "SELECT ({RESOLVE_SCHEMA}) AS database_name, VERSION() AS version, @@version_comment AS comment, @@basedir AS basedir,
+                CURRENT_USER() AS user_name, @@performance_schema AS ps,
+                DATE_FORMAT(UTC_TIMESTAMP(), '%Y-%m-%dT%H:%i:%sZ') AS now,
+                @@log_output AS log_output, @@slow_query_log AS slow_log, @@long_query_time AS long_query_time,
+                @@read_only AS read_only"
+    )
+}
+
+/// Bind the resolved database name.
+pub const DATABASE_SIZE_SQL: &str = "SELECT SUM(DATA_LENGTH + INDEX_LENGTH) AS size FROM information_schema.TABLES WHERE TABLE_SCHEMA=CAST(? AS BINARY)";
+
+/// Bind server uptime in whole seconds (`u64`).
+pub const STARTED_AT_SQL: &str =
+    "SELECT DATE_FORMAT(UTC_TIMESTAMP() - INTERVAL ? SECOND, '%Y-%m-%dT%H:%i:%sZ') AS started";
+
+pub const USERSTAT_SQL: &str = "SELECT @@userstat AS userstat";
+pub const INNODB_READ_ONLY_SQL: &str = "SELECT @@innodb_read_only AS v";
+pub const AURORA_VERSION_SQL: &str = "SELECT AURORA_VERSION() AS v";
+
+/// What the probe learned about the server, shared by every collector.
+pub struct Probe {
+    pub version: String,
+    pub comment: String,
+    pub database: String,
+    pub size_bytes: Option<f64>,
+    pub started_at: Option<String>,
+    pub now: String,
+    pub user: String,
+    pub platform: Option<Platform>,
+    pub performance_schema: bool,
+    pub flavor: Flavor,
+    /// Where the slow query log goes (`FILE`, `TABLE`, `FILE,TABLE`, `NONE`), whether it is on, and its threshold.
+    pub log_output: String,
+    pub slow_query_log: bool,
+    pub long_query_time: Option<f64>,
+    /// MariaDB's (and Percona's) per-table and per-index read counters; `None` where the server has no such setting.
+    pub userstat: Option<bool>,
+    /// `read_only` or `innodb_read_only` is on: how replicas (and Aurora's readers) are usually set up.
+    pub read_only: bool,
+}
+
+enum TableLogging {
+    Enabled,
+    SetOutput(&'static str),
+}
+
+impl TableLogging {
+    fn from_destinations(value: &str) -> Option<Self> {
+        let (mut file, mut table, mut none) = (false, false, false);
+        for destination in value.to_ascii_uppercase().split(',') {
+            match destination.trim() {
+                "FILE" => file = true,
+                "TABLE" => table = true,
+                "NONE" => none = true,
+                _ => return None,
+            }
+        }
+        // NONE overrides the other destinations. Keep any selected file when enabling table logging.
+        Some(if table && !none {
+            Self::Enabled
+        } else if file {
+            Self::SetOutput("FILE,TABLE")
+        } else {
+            Self::SetOutput("TABLE")
+        })
+    }
+}
+
+impl Probe {
+    pub fn product(&self) -> String {
+        let short = self.version.split('-').next().unwrap_or(&self.version);
+        format!("{} {short}", self.flavor.name())
+    }
+
+    pub fn grant_target(&self) -> String {
+        match self.user.rsplit_once('@') {
+            Some((user, host)) => format!(
+                "{}@{}",
+                culprit_mysql_portable::quote_string_literal(user),
+                culprit_mysql_portable::quote_string_literal(host),
+            ),
+            None => culprit_mysql_portable::quote_string_literal(&self.user),
+        }
+    }
+
+    /// The slow query log is written to `mysql.slow_log`, where Culprit can read it.
+    pub fn slow_log_table(&self) -> bool {
+        matches!(TableLogging::from_destinations(&self.log_output), Some(TableLogging::Enabled))
+    }
+
+    /// The one statement that starts recording statements without a restart: the slow query log, into the table, at
+    /// 100 ms (and, on MariaDB, per-index counters). Requires known destinations and at least one change.
+    fn unlock_statement(&self) -> Option<String> {
+        let mut parts: Vec<String> = Vec::new();
+        if self.userstat == Some(false) {
+            parts.push("GLOBAL userstat = ON".into());
+        }
+        if !self.slow_query_log {
+            parts.push("GLOBAL slow_query_log = ON".into());
+        }
+        if let TableLogging::SetOutput(output) = TableLogging::from_destinations(&self.log_output)? {
+            parts.push(format!("GLOBAL log_output = '{output}'"));
+        }
+        if self.long_query_time.is_none_or(|t| t > 1.0) {
+            parts.push("GLOBAL long_query_time = 0.1".into());
+        }
+        (!parts.is_empty()).then(|| format!("SET {};", parts.join(", ")))
+    }
+
+    fn performance_schema_restart(&self) -> Message {
+        culprit_model::message!("provider.mysql.probe.performance_schema_restart", server = self.flavor.name())
+    }
+
+    /// How to get statement statistics when performance_schema is off: the no-restart path first.
+    fn statements_fix(&self) -> Message {
+        match self.unlock_statement() {
+            Some(sql) => Message::paragraph(vec![
+                culprit_model::message!("provider.mysql.probe.slow_log_now", sql = sql, server = self.flavor.name()),
+                self.performance_schema_restart(),
+            ]),
+            None => self.performance_schema_restart(),
+        }
+    }
+
+    fn statements_missing(&self, reason: Message) -> MissingCapability {
+        let missing = MissingCapability::new(Capability::PerformanceSchema, reason).with_fix(self.statements_fix());
+        match self.unlock_statement() {
+            Some(sql) => missing.with_action(
+                sql,
+                Some(Message::paragraph(vec![
+                    culprit_model::message!("provider.mysql.probe.slow_log_detail", server = self.flavor.name()),
+                    self.performance_schema_restart(),
+                ])),
+            ),
+            None => missing,
+        }
+    }
+
+    pub fn server_info(&self, profile: &Profile) -> ServerInfo {
+        let mut capabilities = vec![Capability::TableStats, Capability::Sessions, Capability::EstimatedPlans];
+        let mut missing = Vec::new();
+        if self.performance_schema {
+            capabilities.extend([Capability::PerformanceSchema, Capability::IndexUsage, Capability::QueryPlans]);
+        } else {
+            // MariaDB ships with performance_schema off; MySQL with it on, so off there is someone's choice.
+            let reason = match self.flavor {
+                Flavor::Mariadb => culprit_model::message!("provider.mysql.probe.no_statements.mariadb"),
+                Flavor::Mysql => culprit_model::message!("provider.mysql.probe.no_statements.mysql"),
+            };
+            missing.push(self.statements_missing(reason));
+            if self.userstat == Some(true) {
+                capabilities.push(Capability::IndexUsage);
+            } else {
+                // MariaDB also counts index reads with userstat, which needs no restart; MySQL has no such setting.
+                let (reason, fix) = match self.flavor {
+                    Flavor::Mariadb => (
+                        culprit_model::message!("provider.mysql.probe.no_index_usage.mariadb"),
+                        culprit_model::message!(
+                            "provider.mysql.probe.no_index_usage.mariadb_fix",
+                            sql = "SET GLOBAL userstat = ON;"
+                        ),
+                    ),
+                    Flavor::Mysql => (
+                        culprit_model::message!("provider.mysql.probe.no_index_usage.mysql"),
+                        culprit_model::message!("provider.mysql.probe.no_index_usage.mysql_fix"),
+                    ),
+                };
+                missing.push(MissingCapability::new(Capability::IndexUsage, reason).with_fix(fix));
+            }
+            if self.slow_query_log && self.slow_log_table() {
+                capabilities.push(Capability::QueryPlans);
+            } else {
+                missing.push(MissingCapability::new(
+                    Capability::QueryPlans,
+                    culprit_model::message!("provider.mysql.probe.no_recorded_statements"),
+                ));
+            }
+        }
+        // Logged statements are a workload of their own without performance_schema, and samples to plan with it.
+        if self.slow_query_log && self.slow_log_table() {
+            capabilities.push(Capability::SlowLog);
+        }
+        ServerInfo {
+            engine: crate::ID,
+            product: self.product(),
+            version: self.version.clone(),
+            edition: Some(self.comment.clone()).filter(|c| !c.is_empty()),
+            cloud: self.platform.map(|p| p.label_in(profile).to_string()),
+            platform: self.platform,
+            database: self.database.clone(),
+            database_size_bytes: self.size_bytes,
+            started_at: self.started_at.clone(),
+            read_only_session: true,
+            capabilities,
+            missing,
+        }
+    }
+}
+
+pub fn needs_database_error() -> Error {
+    Error::invalid(t!("provider.mysql.probe.needs_database")).with_hint(t!("provider.mysql.probe.needs_database_hint"))
+}
+
+pub fn no_server_information_error() -> Error {
+    Error::internal(t!("provider.mysql.probe.no_server_information"))
+}
+
+pub fn resolved_database(row: &impl NativeEvidenceRow, requested: &str) -> Result<String> {
+    row.native_text("database_name")?
+        .ok_or_else(|| Error::not_found(t!("provider.mysql.probe.no_such_database", database = requested)))
+}
+
+/// Platform classification from endpoint hostname alone, before probing Aurora.
+pub fn platform_from_host(host: &str) -> Option<Platform> {
+    let host = host.to_ascii_lowercase();
+    if host.ends_with(".mysql.database.azure.com") || host.ends_with(".mariadb.database.azure.com") {
+        return Some(Platform::AzureDatabase);
+    }
+    if host.contains(".skysql.") || host.ends_with(".mariadb.com") {
+        return Some(Platform::MariaDbCloud);
+    }
+    None
+}
+
+/// Platform classification after an optional Aurora version probe on MySQL.
+pub fn detect_platform(host: &str, basedir: &str, comment: &str, is_aurora: bool) -> Option<Platform> {
+    if let Some(platform) = platform_from_host(host) {
+        return Some(platform);
+    }
+    if is_aurora {
+        return Some(Platform::AmazonAurora);
+    }
+    let host = host.to_ascii_lowercase();
+    if host.contains(".rds.amazonaws.com") || basedir.contains("/rdsdbbin/") {
+        return Some(Platform::AmazonRds);
+    }
+    if comment.to_ascii_lowercase().contains("google") || basedir.contains("/cloudsql") {
+        return Some(Platform::GoogleCloudSql);
+    }
+    None
+}
+
+pub fn decode_probe(
+    row: &impl ScanRow,
+    database: String,
+    size_bytes: Option<f64>,
+    started_at: Option<String>,
+    platform: Option<Platform>,
+    userstat: Option<bool>,
+    innodb_read_only: bool,
+) -> Probe {
+    let version = row.string("version");
+    let comment = row.string("comment");
+    let flavor = Flavor::of_version(&version);
+    Probe {
+        flavor,
+        log_output: row.string("log_output"),
+        slow_query_log: row.flag("slow_log"),
+        long_query_time: row.number("long_query_time"),
+        userstat,
+        version,
+        comment,
+        database,
+        size_bytes,
+        started_at,
+        now: row.string("now"),
+        user: row.string("user_name"),
+        platform,
+        performance_schema: row.flag("ps"),
+        read_only: row.flag("read_only") || innodb_read_only,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn fixture(flavor: Flavor, performance_schema: bool) -> Probe {
+        Probe {
+            version: "10.11.6-MariaDB".into(),
+            comment: String::new(),
+            database: "shop".into(),
+            size_bytes: None,
+            started_at: None,
+            now: "2026-10-11T12:00:00Z".into(),
+            user: "app@%".into(),
+            platform: None,
+            performance_schema,
+            flavor,
+            log_output: "FILE".into(),
+            slow_query_log: false,
+            long_query_time: Some(10.0),
+            userstat: (flavor == Flavor::Mariadb).then_some(false),
+            read_only: false,
+        }
+    }
+
+    #[test]
+    fn unlock_advice_requires_recognized_log_destinations() {
+        let mut p = fixture(Flavor::Mysql, false);
+        for invalid in ["file's", "TABLE,file's", "", "FILE,"] {
+            p.log_output = invalid.into();
+            let missing = p
+                .server_info(&culprit_mysql_portable::PROFILE)
+                .missing
+                .into_iter()
+                .find(|m| m.capability == Capability::PerformanceSchema)
+                .unwrap();
+            assert!(missing.action.is_none(), "{invalid}");
+            assert_eq!(missing.fix.unwrap().text(), p.performance_schema_restart().render());
+            assert!(!p.slow_log_table());
+        }
+        for (current, assignment) in [("none", "'TABLE'"), ("FILE,NONE", "'FILE,TABLE'"), ("TABLE,NONE", "'TABLE'")] {
+            p.log_output = current.into();
+            assert!(!p.slow_log_table());
+            assert!(p.unlock_statement().unwrap().contains(&format!("GLOBAL log_output = {assignment}")));
+        }
+    }
+
+    #[test]
+    fn without_performance_schema_the_no_restart_path_comes_first() {
+        let p = fixture(Flavor::Mariadb, false);
+        assert_eq!(
+            p.unlock_statement().as_deref(),
+            Some(
+                "SET GLOBAL userstat = ON, GLOBAL slow_query_log = ON, GLOBAL log_output = 'FILE,TABLE', GLOBAL long_query_time = 0.1;"
+            )
+        );
+        let info = p.server_info(&culprit_mysql_portable::PROFILE);
+        assert_eq!(info.product, "MariaDB 10.11.6");
+        let ps = info.missing.iter().find(|m| m.capability == Capability::PerformanceSchema).unwrap();
+        let fix = ps.fix.as_ref().map(culprit_model::LocalizedText::text).unwrap();
+        assert!(fix.starts_with("Run SET GLOBAL userstat = ON"), "{fix}");
+        assert!(fix.contains("no restart needed") && fix.ends_with("restart MariaDB."), "{fix}");
+        // Once the log goes to the table, only the restart remains.
+        let logging = Probe {
+            slow_query_log: true,
+            log_output: "FILE,TABLE".into(),
+            long_query_time: Some(0.1),
+            userstat: Some(true),
+            ..p
+        };
+        assert_eq!(logging.unlock_statement(), None);
+        let info = logging.server_info(&culprit_mysql_portable::PROFILE);
+        assert!(info.has(Capability::SlowLog) && info.has(Capability::QueryPlans) && info.has(Capability::IndexUsage));
+        let mysql = fixture(Flavor::Mysql, false);
+        assert!(!mysql.unlock_statement().unwrap().contains("userstat"), "MySQL has no userstat");
+    }
+
+    /// Why each capability is missing, and its fix, as a person reads them.
+    fn missing(p: &Probe) -> Vec<(Capability, String, Option<String>)> {
+        p.server_info(&culprit_mysql_portable::PROFILE)
+            .missing
+            .into_iter()
+            .map(|m| (m.capability, m.reason.to_string(), m.fix.as_ref().map(ToString::to_string)))
+            .collect()
+    }
+
+    // Why a capability is locked and how to unlock it, word for word: its messages come from locales/en.json.
+    #[test]
+    fn locked_capabilities_say_why_in_english() {
+        assert_eq!(
+            missing(&fixture(Flavor::Mariadb, false)),
+            [
+                (
+                    Capability::PerformanceSchema,
+                    "performance_schema is off (MariaDB's default), so the server keeps no statement statistics.".into(),
+                    Some(
+                        "Run SET GLOBAL userstat = ON, GLOBAL slow_query_log = ON, GLOBAL log_output = 'FILE,TABLE', \
+                         GLOBAL long_query_time = 0.1; MariaDB then logs statements slower than long_query_time to \
+                         mysql.slow_log, which Culprit reads: no restart needed. Connections opened earlier keep the old \
+                         threshold until they reconnect, and the settings last until the next restart unless they are \
+                         also added to the server configuration. For statistics on every statement (not only slow \
+                         ones) and waits, set performance_schema = ON in the server configuration and restart MariaDB."
+                            .into()
+                    )
+                ),
+                (
+                    Capability::IndexUsage,
+                    "MariaDB counts index reads only with performance_schema or userstat on.".into(),
+                    Some(
+                        "Run SET GLOBAL userstat = ON; to start counting (no restart needed), then scan again once the \
+                         application has run for a while."
+                            .into()
+                    )
+                ),
+                (
+                    Capability::QueryPlans,
+                    "Plans come from the statements the server recorded, and it records none.".into(),
+                    None
+                ),
+            ]
+        );
+        assert_eq!(
+            missing(&fixture(Flavor::Mysql, false)),
+            [
+                (
+                    Capability::PerformanceSchema,
+                    "performance_schema is off, so MySQL keeps no statement statistics.".into(),
+                    Some(
+                        "Run SET GLOBAL slow_query_log = ON, GLOBAL log_output = 'FILE,TABLE', GLOBAL long_query_time \
+                         = 0.1; MySQL then logs statements slower than long_query_time to mysql.slow_log, which Culprit \
+                         reads: no restart needed. Connections opened earlier keep the old threshold until they \
+                         reconnect, and the settings last until the next restart unless they are also added to the \
+                         server configuration. For statistics on every statement (not only slow ones) and waits, set \
+                         performance_schema = ON in the server configuration and restart MySQL."
+                            .into()
+                    )
+                ),
+                (
+                    Capability::IndexUsage,
+                    "performance_schema is off, so MySQL counts no index use.".into(),
+                    Some("Set performance_schema = ON in the server configuration and restart MySQL.".into())
+                ),
+                (
+                    Capability::QueryPlans,
+                    "Plans come from the statements the server recorded, and it records none.".into(),
+                    None
+                ),
+            ]
+        );
+        // With the slow query log already in the table, only the restart is left to say.
+        let logging = Probe {
+            slow_query_log: true,
+            log_output: "TABLE".into(),
+            long_query_time: Some(0.5),
+            ..fixture(Flavor::Mysql, false)
+        };
+        assert_eq!(
+            missing(&logging)[0].2.as_deref(),
+            Some(
+                "For statistics on every statement (not only slow ones) and waits, set performance_schema = ON in the \
+                 server configuration and restart MySQL."
+            )
+        );
+        assert!(missing(&fixture(Flavor::Mysql, true)).is_empty());
+    }
+
+    #[test]
+    fn started_at_sql_binds_uptime_seconds() {
+        assert!(STARTED_AT_SQL.contains("INTERVAL ? SECOND"));
+    }
+
+    #[test]
+    fn grant_target_escapes_backslashes_and_quotes_in_user_and_host() {
+        let mut probe = fixture(Flavor::Mysql, true);
+        probe.user = r"app\@host\".into();
+        assert_eq!(probe.grant_target(), r"'app\\'@'host\\'");
+
+        probe.user = r"o'brien\@10.0.0.1\".into();
+        assert_eq!(probe.grant_target(), r"'o''brien\\'@'10.0.0.1\\'");
+
+        probe.user = r"service\".into();
+        assert_eq!(probe.grant_target(), r"'service\\'");
+    }
+}

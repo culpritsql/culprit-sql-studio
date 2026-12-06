@@ -18,7 +18,7 @@ pub fn explain_in(
             EngineAccess::admitted(owner).require_owner(id)?;
             Ok(owner)
         },
-        ActivityEvidence::blocking_observations,
+        |rows| ActivityEvidence::blocking_observations_for_engine(rows, &source.target.engine()),
     )
 }
 
@@ -40,7 +40,7 @@ pub fn explain_in_roster(
             }
             roster.require(&id)
         },
-        ActivityEvidence::blocking_observations,
+        |rows| ActivityEvidence::blocking_observations_for_engine(rows, &source.target.engine()),
     )
 }
 

@@ -11,11 +11,19 @@ const AT: &str = "2026-11-15T10:00:00.000003Z";
 struct Reader {
     replies: VecDeque<Result<Vec<Row>>>,
     calls: Vec<String>,
+    bound_params: Vec<Vec<String>>,
 }
 #[async_trait::async_trait]
 impl QueryRead for Reader {
     async fn query(&mut self, sql: &str, _: usize) -> Result<Vec<Row>> {
         self.calls.push(sql.into());
+        self.replies.pop_front().expect("unexpected native action read")
+    }
+    async fn query_array_rows(&mut self, sql: &str, values: ArrayParameter, _: usize) -> Result<Vec<Row>> {
+        self.calls.push(sql.into());
+        if let ArrayParameter::Text(params) = values {
+            self.bound_params.push(params);
+        }
         self.replies.pop_front().expect("unexpected native action read")
     }
 }
@@ -96,7 +104,7 @@ async fn original() -> SessionActionTarget {
     let frame = native::activity::observe_rows(
         &mut reader,
         &native::activity::target_query(true, 42, "'client backend'", ""),
-        &meta.database_oid,
+        &meta.database_oid_string(),
         &CollectionBudget::default(),
     )
     .await
@@ -132,6 +140,7 @@ async fn original_native_generations_are_rechecked_and_success_only_acknowledges
     assert!(sql.contains("pg_cancel_backend(a.pid)"));
     assert!(sql.contains("a.backend_start=") && sql.contains("a.query_start="));
     assert!(sql.contains("backend_type='client backend'") && sql.contains("a.pid<>pg_catalog.pg_backend_pid()"));
+    assert_eq!(reader.bound_params, vec![vec!["42".to_owned(), BACKEND.to_owned(), REQUEST.to_owned()]]);
     assert!(reader.calls[2].contains("WHERE pid=42"));
 }
 

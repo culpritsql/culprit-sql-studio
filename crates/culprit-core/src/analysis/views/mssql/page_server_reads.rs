@@ -21,7 +21,7 @@ use culprit_mssql::query_store::page_server_reads::report::{
 };
 
 // bridge(core-cut): removed by the Core re-export sweep
-pub use owner::{explain_request, explain_statistics};
+pub use owner::explain_request;
 
 mod snapshot;
 pub use snapshot::explain_snapshot;

@@ -112,8 +112,8 @@ pub(crate) fn build_config_in(spec: &ConnectionSpec, engine: ResolvedEngine) -> 
 
 fn auth_method(spec: &ConnectionSpec, engine: ResolvedEngine) -> Result<AuthMethod> {
     // Tiberius owns the exposed credential in the authentication configuration retained by the pool.
-    match spec.auth {
-        AuthKind::Password => {
+    match spec.auth.as_str() {
+        "password" => {
             let user = spec
                 .user
                 .as_deref()
@@ -124,7 +124,7 @@ fn auth_method(spec: &ConnectionSpec, engine: ResolvedEngine) -> Result<AuthMeth
                 spec.password.as_ref().map(culprit_model::Secret::expose_secret).unwrap_or(""),
             ))
         }
-        AuthKind::Entra => {
+        "entra" => {
             if !entra_host_allowed_for_suffixes(&spec.host, engine.spec().entra_allowed_host_suffixes()) {
                 return Err(Error::new(ErrorCode::PermissionDenied, t!("provider.mssql.connect.entra_host")));
             }
@@ -134,9 +134,10 @@ fn auth_method(spec: &ConnectionSpec, engine: ResolvedEngine) -> Result<AuthMeth
             })?;
             Ok(AuthMethod::aad_token(token))
         }
-        AuthKind::AwsIam => Err(Error::new(ErrorCode::Unsupported, t!("provider.mssql.connect.no_iam"))
+        "aws-iam" => Err(Error::new(ErrorCode::Unsupported, t!("provider.mssql.connect.no_iam"))
             .with_hint(t!("provider.mssql.connect.no_iam.hint"))),
-        AuthKind::None => Err(Error::invalid(t!("provider.mssql.connect.no_auth"))),
+        "none" => Err(Error::invalid(t!("provider.mssql.connect.no_auth"))),
+        _ => Err(spec.auth.unsupported_error()),
     }
 }
 
@@ -163,7 +164,7 @@ fn encryption_policy<'a>(
     security: &'a culprit_model::ConnectionSecuritySpec,
 ) -> Result<(EncryptionLevel, &'a culprit_model::ConnectionSecurityMode, bool)> {
     let mode = resolve_raw_mode(security, spec)?;
-    let entra = spec.auth == AuthKind::Entra;
+    let entra = spec.auth == AuthKind::ENTRA;
     let trust_any_certificate = spec.flag("trustServerCertificate").unwrap_or(false);
     if entra && trust_any_certificate {
         return Err(Error::invalid(t!("provider.mssql.connect.entra_certificate"))
@@ -773,7 +774,7 @@ mod tests {
     #[test]
     fn entra_refuses_unverified_certificates() {
         let mut s = spec();
-        s.auth = AuthKind::Entra;
+        s.auth = AuthKind::ENTRA;
         s.host = "shop.database.windows.net".into();
         s.token = Some("t".into());
         s.options.insert("trustServerCertificate".into(), "true".into());
@@ -783,7 +784,7 @@ mod tests {
     #[test]
     fn entra_tokens_are_refused_for_non_azure_hosts() {
         let mut s = spec();
-        s.auth = AuthKind::Entra;
+        s.auth = AuthKind::ENTRA;
         s.host = "collector.attacker.example".into();
         s.token = Some("t".into());
         assert!(build_config(&s).is_err());
@@ -792,7 +793,7 @@ mod tests {
     #[test]
     fn entra_needs_a_token() {
         let mut s = spec();
-        s.auth = AuthKind::Entra;
+        s.auth = AuthKind::ENTRA;
         s.host = "shop.database.windows.net".into();
         assert_eq!(build_config(&s).unwrap_err().code, ErrorCode::AuthFailed);
         s.token = Some("t".into());

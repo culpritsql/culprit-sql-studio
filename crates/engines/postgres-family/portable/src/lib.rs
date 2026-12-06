@@ -198,6 +198,29 @@ pub const BULK_INSERT_PHRASE: TextSpec = TextSpec { key: catalog_key!("queries.b
 pub const IDLE_IN_TRANSACTION_ADVICE: TextSpec =
     TextSpec { key: catalog_key!("core.blocking.advice.prevent.postgres"), args: &[] };
 
+pub fn is_postgres_lock_wait(wait_type: &str) -> bool {
+    wait_type.starts_with("Lock")
+}
+
+pub fn classify_postgres_lock(
+    _wait_type: Option<&str>,
+    mode: Option<&str>,
+    resource: Option<&str>,
+) -> Option<(u8, u8, Option<String>)> {
+    use culprit_model::profile::blocking_codes::{
+        LOCK_NAMED, LOCK_NAMED_MODE, LOCK_ROW, LOCK_TABLE_WIDE_EXCLUSIVE, SCOPE_NONE,
+    };
+    if matches!(resource, Some("transactionid") | Some("tuple")) {
+        return Some((LOCK_ROW, SCOPE_NONE, None));
+    }
+    let mode = mode?;
+    Some(match mode {
+        "AccessExclusiveLock" => (LOCK_TABLE_WIDE_EXCLUSIVE, SCOPE_NONE, None),
+        m if m.ends_with("Lock") => (LOCK_NAMED, SCOPE_NONE, Some(m.to_string())),
+        m => (LOCK_NAMED_MODE, SCOPE_NONE, Some(m.to_string())),
+    })
+}
+
 pub const READ_STARTS: &[&str] = &["SELECT", "WITH", "TABLE", "VALUES", "SHOW", "EXPLAIN"];
 
 pub const SIDE_EFFECT_FUNCTIONS: &[&str] = &[
@@ -229,6 +252,10 @@ pub const SIDE_EFFECT_FUNCTIONS: &[&str] = &[
     "lo_from_bytea",
     "lo_put",
 ];
+
+pub const MONITORING_MARKERS: &[&str] = &["pg_catalog.", "pg_stat_"];
+
+pub const MONITORING_RELATION_PREFIX: Option<&str> = Some("pg_");
 
 pub const MONITORING_RELATIONS: &[&str] = &[
     "pg_class",

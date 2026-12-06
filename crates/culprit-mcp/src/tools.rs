@@ -194,14 +194,16 @@ macro_rules! with_window {
 
 /// The window a tool reads, in minutes: `window` ("6h", "90m", "2d"), else `window_days`, else none.
 fn window_minutes(window: Option<&str>, window_days: Option<u32>) -> ToolResult<Option<u32>> {
-    match (window, window_days) {
-        (Some(_), Some(_)) => {
-            Err(ToolFailure::InvalidArguments(Error::invalid(culprit_core::t!("mcp.error.window_conflict"))))
-        }
-        (Some(text), None) => validate_argument(culprit_core::parse_window(text)).map(Some),
-        (None, Some(days)) => Ok(Some(days.clamp(1, 90).saturating_mul(culprit_core::MINUTES_PER_DAY))),
-        (None, None) => Ok(None),
-    }
+    use culprit_workspace::window::{WindowMinutes, WindowResolutionError};
+
+    culprit_workspace::window::resolve_window(window, window_days)
+        .map(|resolved| resolved.map(WindowMinutes::minutes))
+        .map_err(|error| match error {
+            WindowResolutionError::Conflict => {
+                ToolFailure::InvalidArguments(Error::invalid(culprit_core::t!("mcp.error.window_conflict")))
+            }
+            WindowResolutionError::Invalid(message) => ToolFailure::InvalidArguments(Error::invalid(message)),
+        })
 }
 
 fn optional_choice_schema(choices: impl serde::Serialize) -> schemars::Schema {
@@ -1503,6 +1505,19 @@ mod tests {
         assert_eq!(window_minutes(None, None).expect("none"), None);
         assert!(window_minutes(Some("6h"), Some(2)).is_err());
         assert!(window_minutes(Some("six hours"), None).is_err());
+        for (days, expected) in [
+            (0, culprit_core::MINUTES_PER_DAY),
+            (1, culprit_core::MINUTES_PER_DAY),
+            (90, culprit_core::MAX_WINDOW_MINUTES),
+            (91, culprit_core::MAX_WINDOW_MINUTES),
+            (u32::MAX, culprit_core::MAX_WINDOW_MINUTES),
+        ] {
+            assert_eq!(window_minutes(None, Some(days)).expect("days"), Some(expected), "days={days}");
+        }
+        assert_eq!(window_minutes(Some("90d"), None).expect("90d"), Some(culprit_core::MAX_WINDOW_MINUTES));
+        for rejected in ["0m", "90d1m", "999999d"] {
+            assert!(window_minutes(Some(rejected), None).is_err(), "window={rejected}");
+        }
     }
 
     #[test]

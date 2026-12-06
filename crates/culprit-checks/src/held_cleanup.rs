@@ -199,7 +199,10 @@ fn decide_holder(
             Holding::Snapshot { idle: t.activity == TransactionActivity::IdleInTransaction }
         }
         (CleanupEvidence::SharedUndoReadViews, _) => Holding::SharedUndo {
-            history: pressure.signal("history-length").map(|signal| signal.value).filter(|h| *h > 0.0),
+            history: pressure
+                .signal(&MetricKey::from_static("history-length"))
+                .map(|signal| signal.value)
+                .filter(|h| *h > 0.0),
             other_database: t.database.as_ref().filter(|d| !d.eq_ignore_ascii_case(&server.database)).cloned(),
         },
         (CleanupEvidence::FileLock, _) => Holding::FileLock,

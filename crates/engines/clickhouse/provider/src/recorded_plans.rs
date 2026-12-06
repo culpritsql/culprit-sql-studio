@@ -5,18 +5,10 @@ use culprit_clickhouse_knowledge::evidence::{
     ClickHouseExecution, ClickHousePlanComparison, ClickHouseRequestIdentity,
 };
 use culprit_clickhouse_knowledge::reads::{
-    DeclaredRead, Identity, MAX_SAMPLE_PLAN_BYTES, PlanComparison, TerminalPlanRow, compare_terminal_plans,
-    recorded_plan_parameters, select_terminal_plan,
+    DeclaredRead, Identity, MAX_SAMPLE_PLAN_BYTES, PlanAvailabilityRow, PlanComparison, TerminalPlanRow,
+    compare_terminal_plans, recorded_plan_parameters, select_terminal_plan,
 };
 use culprit_model::ErrorCode;
-use serde::Deserialize;
-
-#[derive(Deserialize)]
-struct PlanSource {
-    #[serde(flatten)]
-    owner: Identity,
-    present: u64,
-}
 
 pub(super) async fn sample_examples(
     provider: &ClickHouseProvider,
@@ -35,7 +27,8 @@ pub(super) async fn sample_examples(
     }
     examples.sort_by_key(|e| std::cmp::Reverse(e.query_duration_ms));
     let client = &provider.client;
-    let Some(mut sources) = optional_rows::<PlanSource>(client, PlanComparison::READ.statements[0], vec![]).await?
+    let Some(mut sources) =
+        optional_rows::<PlanAvailabilityRow>(client, PlanComparison::READ.statements[0], vec![]).await?
     else {
         return Ok(None);
     };

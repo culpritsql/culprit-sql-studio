@@ -20,7 +20,7 @@ struct Tokens {
 #[async_trait::async_trait]
 impl DatabaseTokenProvider for Tokens {
     fn auth_kind(&self) -> AuthKind {
-        self.kind
+        self.kind.clone()
     }
     async fn database_token(&self, request: DatabaseTokenRequest<'_>) -> Result<DatabaseCredential> {
         self.requests.lock().unwrap().push(ObservedRequest {
@@ -36,11 +36,11 @@ impl DatabaseTokenProvider for Tokens {
 #[tokio::test]
 async fn workspace_uses_the_same_credential_interface_for_entra_and_iam_without_serializing_tokens() {
     for (kind, host, user, principal) in [
-        (AuthKind::Entra, "fixture.postgres.database.azure.com", None, "token-principal"),
-        (AuthKind::AwsIam, "fixture.abc.eu-central-1.rds.amazonaws.com", Some("explicit-user"), "explicit-user"),
+        (AuthKind::ENTRA, "fixture.postgres.database.azure.com", None, "token-principal"),
+        (AuthKind::AWS_IAM, "fixture.abc.eu-central-1.rds.amazonaws.com", Some("explicit-user"), "explicit-user"),
     ] {
         let directory = tempfile::tempdir().unwrap();
-        let tokens = Arc::new(Tokens { kind, requests: Mutex::new(vec![]) });
+        let tokens = Arc::new(Tokens { kind: kind.clone(), requests: Mutex::new(vec![]) });
         let captured = Arc::new(Mutex::new(None));
         let observed = captured.clone();
         let workspace =
@@ -49,6 +49,7 @@ async fn workspace_uses_the_same_credential_interface_for_entra_and_iam_without_
                 .with_provider(
                     engine_ids::POSTGRES,
                     crate::ProviderRegistration::new(
+                        engine_ids::POSTGRES,
                         Arc::new(move |spec, _context| {
                             *observed.lock().unwrap() = Some((
                                 spec.token.as_ref().is_some_and(|value| value.expose_secret() == "owned-token-canary"),
@@ -60,7 +61,8 @@ async fn workspace_uses_the_same_credential_interface_for_entra_and_iam_without_
                         Vec::new(),
                     )
                     .unwrap(),
-                );
+                )
+                .unwrap();
         workspace
             .add_connection(NewConnection {
                 name: "fixture".into(),
@@ -93,7 +95,7 @@ async fn workspace_uses_the_same_credential_interface_for_entra_and_iam_without_
 #[tokio::test]
 async fn an_injected_provider_for_another_authentication_mode_is_rejected_before_acquisition() {
     let directory = tempfile::tempdir().unwrap();
-    let tokens = Arc::new(Tokens { kind: AuthKind::AwsIam, requests: Mutex::new(vec![]) });
+    let tokens = Arc::new(Tokens { kind: AuthKind::AWS_IAM, requests: Mutex::new(vec![]) });
     let workspace =
         Workspace::open_in(directory.path(), std::sync::Arc::new(culprit_portable_roster::builtin_roster()))
             .with_database_tokens(tokens.clone());
@@ -102,7 +104,7 @@ async fn an_injected_provider_for_another_authentication_mode_is_rejected_before
             name: "fixture".into(),
             input: "host=fixture.postgres.database.azure.com dbname=fixture".into(),
             engine: Some(engine_ids::POSTGRES),
-            auth: Some(AuthKind::Entra),
+            auth: Some(AuthKind::ENTRA),
             ..Default::default()
         })
         .unwrap();
@@ -116,7 +118,7 @@ struct AuthenticationLifecycle(Mutex<Vec<&'static str>>);
 #[async_trait::async_trait]
 impl culprit_auth::DatabaseAuthentication for AuthenticationLifecycle {
     fn auth_kind(&self) -> AuthKind {
-        AuthKind::Entra
+        AuthKind::ENTRA
     }
     async fn credential(
         &self,
@@ -154,6 +156,7 @@ async fn authentication_plugins_own_credential_acquisition_and_the_entire_intera
             .with_provider(
                 engine_ids::POSTGRES,
                 crate::ProviderRegistration::new(
+                    engine_ids::POSTGRES,
                     Arc::new(|spec, _context| {
                         assert_eq!(spec.token.as_ref().map(culprit_core::Secret::expose_secret), Some("plugin-token"));
                         assert_eq!(spec.user.as_deref(), Some("plugin-user"));
@@ -163,13 +166,14 @@ async fn authentication_plugins_own_credential_acquisition_and_the_entire_intera
                     Vec::new(),
                 )
                 .unwrap(),
-            );
+            )
+            .unwrap();
     workspace
         .add_connection(NewConnection {
             name: "fixture".into(),
             input: "host=fixture.postgres.database.azure.com dbname=fixture".into(),
             engine: Some(engine_ids::POSTGRES),
-            auth: Some(AuthKind::Entra),
+            auth: Some(AuthKind::ENTRA),
             ..Default::default()
         })
         .unwrap();

@@ -12,6 +12,7 @@ fn recorded_live(lifecycle: SessionLifecycle) -> LiveState {
     census.source.partition = context.partition;
     let mut head = census.observations.remove(0);
     head.key.session.id = "42".into();
+    head.key.session.generation = "2020-01-01T11:50:00.000000Z".into();
     head.key.transaction = Some("native-transaction".into());
     head.open_transactions = Some(1);
     head.database = Some("shop".into());
@@ -74,7 +75,7 @@ async fn live_blocking_keeps_census_rows_but_cannot_borrow_an_unestablished_sess
         let original = recorded_live(lifecycle);
         *state.live_override.lock().unwrap() = Some(original.clone());
         let workspace = workspace(directory.path(), &state);
-        add(&workspace, Environment::Development, AuthKind::None);
+        add(&workspace, Environment::Development, AuthKind::NONE);
         let live = workspace.live("pilot").await.unwrap();
         assert_eq!(live.activity_census, original.activity_census);
         let mut expected_sessions = original.sessions.clone();

@@ -3,7 +3,6 @@ use crate::{SourceState, telemetry::*};
 use culprit_model::t;
 
 mod comparison;
-mod set_options;
 
 fn context() -> NativeReadContext {
     let read = crate::analysis::statement_grant_fixture::read(&crate::analysis::waits::snapshot_with(

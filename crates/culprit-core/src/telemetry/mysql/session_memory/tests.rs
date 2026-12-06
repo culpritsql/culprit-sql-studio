@@ -182,6 +182,7 @@ fn sharing_session_allocations_sanitizes_physical_identity_in_both_resource_and_
         serde_json::from_str(include_str!("../../../../../../fixtures/mysql-demo.json")).unwrap();
     let evidence = snapshot();
     crate::facts::mysql::set_session_memory(&mut original, Some(evidence.clone()));
+    crate::redact::stamp_snapshot_for_test(&mut original);
     let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &original)).unwrap();
     let serialized = serde_json::to_string(&shared).unwrap();
     assert!(!serialized.contains(INSTANCE_UUID), "a row qualifier must not republish the sanitized hosting UUID");

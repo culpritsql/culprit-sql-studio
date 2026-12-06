@@ -18,7 +18,7 @@ use ts_rs::TS;
 
 use super::{
     MssqlQueryCompilation,
-    baseline::{CompilationBaseline, CompilationCounterPoint},
+    baseline::{CompilationBaseline, CompilationCounterPoint, MAX_QUERY_COMPILATION_OBSERVATIONS},
     compilation_namespace,
     view::{
         RepeatedRecompile, coverage, invalid, recompile_statement, repeated_recompile,
@@ -29,8 +29,9 @@ use crate::query_store::statement_report::{
     QueryStoreDefinitionNamespace, QueryStoreDefinitionRead, QueryStoreStatementBinding,
     QueryStoreStatementExplanation, StatementEvidence,
 };
+use culprit_model::coverage::consistent_source;
 
-pub mod elapsed_work;
+mod elapsed_work;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
@@ -133,6 +134,45 @@ pub enum BoundStatement<'a> {
     Unmatched(QueryStoreStatementBinding),
 }
 
+pub struct CompilationRow<'a> {
+    pub source: &'a str,
+    pub key: &'a str,
+    pub native: &'a MssqlQueryCompilation,
+    pub binding: Option<BoundStatement<'a>>,
+}
+
+pub fn check_row_limit(row_count: usize) -> Result<()> {
+    if row_count > MAX_QUERY_COMPILATION_OBSERVATIONS {
+        return Err(locate_error!(invalid()));
+    }
+    Ok(())
+}
+
+pub fn bind_cases<'a>(
+    rows: Vec<CompilationRow<'a>>,
+    source: Option<&SourceOutcome>,
+) -> Result<Vec<BoundCompilationCase<'a>>> {
+    check_row_limit(rows.len())?;
+    if !consistent_source(source, rows.iter().map(|row| row.source)) {
+        return Err(locate_error!(invalid()));
+    }
+    let mut keys = BTreeSet::new();
+    rows.into_iter()
+        .map(|row| {
+            if !keys.insert(row.key) {
+                return Err(locate_error!(invalid()));
+            }
+            Ok(BoundCompilationCase {
+                observation_key: row.key,
+                native: row.native,
+                count: row.native.compilations.parse().map_err(|_| locate_error!(invalid()))?,
+                first_compile_at: row.native.first_compile_at().map_err(|_| locate_error!(invalid()))?,
+                binding: row.binding,
+            })
+        })
+        .collect()
+}
+
 pub struct BoundCompilationCase<'a> {
     pub observation_key: &'a str,
     pub native: &'a MssqlQueryCompilation,
@@ -141,19 +181,19 @@ pub struct BoundCompilationCase<'a> {
     pub binding: Option<BoundStatement<'a>>,
 }
 
-pub struct InterpretedStatement<'a> {
-    pub payload: &'a DefinitionPayload,
-    pub origin: StatementOrigin,
-    pub report: Option<Box<QueryStoreStatementExplanation>>,
+struct InterpretedStatement<'a> {
+    payload: &'a DefinitionPayload,
+    origin: StatementOrigin,
+    report: Option<Box<QueryStoreStatementExplanation>>,
 }
 
-pub struct InterpretedCompilation<'a> {
-    pub observation_key: &'a str,
-    pub native: &'a MssqlQueryCompilation,
-    pub count: u64,
-    pub first_compile_at: String,
-    pub recompile: Option<RepeatedRecompile<'a>>,
-    pub statement: InterpretedStatement<'a>,
+struct InterpretedCompilation<'a> {
+    observation_key: &'a str,
+    native: &'a MssqlQueryCompilation,
+    count: u64,
+    first_compile_at: String,
+    recompile: Option<RepeatedRecompile<'a>>,
+    statement: InterpretedStatement<'a>,
 }
 
 pub fn validate_context(context: Option<&NativeReadContext>) -> Result<()> {
@@ -184,7 +224,7 @@ pub fn validate_bound_definition(
     Ok(())
 }
 
-pub fn append_definition_limitations(read: &QueryStoreDefinitionRead, limitations: &mut Vec<String>) {
+fn append_definition_limitations(read: &QueryStoreDefinitionRead, limitations: &mut Vec<String>) {
     limitations.push(t!("view.compilation.statement.limit.selection"));
     limitations.push(t!("view.compilation.statement.limit.continuity"));
     match read.namespace {
@@ -197,7 +237,7 @@ pub fn append_definition_limitations(read: &QueryStoreDefinitionRead, limitation
     }
 }
 
-pub fn interpret<'a>(case: BoundCompilationCase<'a>, grammar: &GrammarProfile) -> InterpretedCompilation<'a> {
+fn interpret<'a>(case: BoundCompilationCase<'a>, grammar: &GrammarProfile) -> InterpretedCompilation<'a> {
     let BoundCompilationCase { observation_key, native, count, first_compile_at, binding } = case;
     let (statement, recompile) = match binding {
         Some(binding) => {
@@ -251,7 +291,7 @@ pub fn explain_cases(
     }
 }
 
-pub fn render_entry(case: InterpretedCompilation<'_>) -> CompilationExplanation {
+fn render_entry(case: InterpretedCompilation<'_>) -> CompilationExplanation {
     let row = case.native;
     let count = format::digits(row.compilations.clone());
     let mut explanation = vec![match case.count {

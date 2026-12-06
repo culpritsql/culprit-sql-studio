@@ -18,7 +18,9 @@ use culprit_workspace::{
 };
 
 fn home(tag: &str) -> PathBuf {
-    std::env::temp_dir().join(format!("culprit-services-{tag}-{}", std::process::id()))
+    let dir = std::env::temp_dir().join(format!("culprit-services-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    dir
 }
 
 #[cfg(all(feature = "postgres", feature = "yugabyte"))]
@@ -66,12 +68,12 @@ async fn live_native_workspace_session_progress_and_cancel() {
     let original_id = format!("{}/{}/{}", row.string("node"), row.string("pid"), row.string("started"));
     let (node, pid, generation) = culprit_core::ysql_session_target(&original_id).unwrap();
     let id = owner.spec().live_session_id(&format!("{node}/{pid}"), &generation);
-    let ws = Workspace::open_in(&dir, Arc::new(roster)).with_secrets(Arc::new(Memory::default()));
+    let ws = Workspace::create_in(&dir, Arc::new(roster), Arc::new(Memory::default())).unwrap();
     ws.add_connection(NewConnection {
         name: "native-session-test".into(),
         input: format!("yugabyte://yugabyte@127.0.0.1:{port}/culprit_yugabyte?sslmode=disable").into(),
         environment: Environment::Local,
-        auth: Some(AuthKind::None),
+        auth: Some(AuthKind::NONE),
         ..Default::default()
     })
     .unwrap();
@@ -207,15 +209,23 @@ fn workspace(tag: &str, types: &[&str], reject_read: bool) -> (Workspace, Parser
         period_population: Arc::new(Mutex::new(None)),
     };
     let replay = provider.clone();
-    let ws = Workspace::open_in(&dir, std::sync::Arc::new(culprit_portable_roster::builtin_roster())).with_provider(
+    let ws = Workspace::create_in(
+        &dir,
+        std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
+        Arc::new(Memory::default()),
+    )
+    .unwrap()
+    .with_provider(
         engine_ids::MSSQL,
         culprit_workspace::ProviderRegistration::new(
+            engine_ids::MSSQL,
             Arc::new(move |_, _context| Ok(Box::new(replay.clone()) as Box<dyn Provider>)),
             culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
             Vec::new(),
         )
         .unwrap(),
-    );
+    )
+    .unwrap();
     (ws, provider, dir)
 }
 
@@ -255,7 +265,7 @@ fn add(ws: &Workspace, name: &str, password: Option<&str>) {
         name: name.into(),
         input: "mssql://reader@service.invalid:1433/shop".into(),
         environment: Environment::Production,
-        auth: Some(if password.is_some() { AuthKind::Password } else { AuthKind::None }),
+        auth: Some(if password.is_some() { AuthKind::PASSWORD } else { AuthKind::NONE }),
         password: password.map(Into::into),
         ..Default::default()
     })
@@ -345,7 +355,7 @@ async fn session_and_optional_event_authentication_failures_invalidate_only_the_
             name: "first".into(),
             input: "mssql://reader@service.invalid:1433/shop".into(),
             environment: Environment::Development,
-            auth: Some(AuthKind::Password),
+            auth: Some(AuthKind::PASSWORD),
             password: Some("first-test-secret".into()),
             ..Default::default()
         })
@@ -525,18 +535,25 @@ async fn cloud_posture_success_and_failure_publish_registered_scan_outcomes() {
     for (fail, state) in [(false, SourceState::Collected), (true, SourceState::Unavailable)] {
         let home = tempfile::tempdir().unwrap();
         let replay = culprit_workspace::ProviderRegistration::new(
+            engine_ids::POSTGRES,
             Arc::new(|_, _| Ok(Box::new(Replay))),
             culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
             vec![],
         )
         .unwrap();
-        let ws = Workspace::open_in(home.path(), std::sync::Arc::new(culprit_portable_roster::builtin_roster()))
-            .with_provider(engine_ids::POSTGRES, replay)
-            .with_posture_provider(Arc::new(CloudPostureStub { fail }));
+        let ws = Workspace::create_in(
+            home.path().join("workspace"),
+            std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
+            Arc::new(Memory::default()),
+        )
+        .unwrap()
+        .with_provider(engine_ids::POSTGRES, replay)
+        .unwrap()
+        .with_posture_provider(Arc::new(CloudPostureStub { fail }));
         ws.add_connection(NewConnection {
             name: "cloud".into(),
             input: "postgres://reader@orders.posture.invalid/demo".into(),
-            auth: Some(AuthKind::None),
+            auth: Some(AuthKind::NONE),
             ..Default::default()
         })
         .unwrap();

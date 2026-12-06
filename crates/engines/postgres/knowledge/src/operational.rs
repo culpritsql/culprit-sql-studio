@@ -1,0 +1,424 @@
+//! Current native PostgreSQL operational counters, database session outcomes and replication error queries.
+//! Shared server views stay explicitly server-scoped.
+use crate::family::{iso_micros, quote_ident_for};
+use crate::instance::{Metadata, endpoint, endpoint_json_sql};
+use crate::memory::{self, Access as MemoryAccess};
+use crate::replication_errors::PostgresReplicationError;
+use crate::row_helpers::{invalid, json_oid, text};
+use culprit_model::{
+    MeasurementScope, NativeIdentity, Profile, ResetMarker, Result,
+    measurement::CounterUnit,
+    native_counters::{CounterNature, MeasurementValue, NativeCounterSample, NativeCounterSet},
+    resources::ConnectionOutcomeObservation,
+    time::canonical_time,
+};
+use culprit_protocol::{CollectionStop, NativeRow};
+use serde_json::Value;
+use std::collections::BTreeMap;
+
+pub const SESSIONS_SOURCE: &str = "pg_stat_database";
+pub const CONFLICTS_SOURCE: &str = "pg_stat_database_conflicts";
+pub const SUBSCRIPTIONS_SOURCE: &str = "pg_stat_subscription_stats";
+
+pub fn sessions_values_sql(alias: &str) -> String {
+    format!(
+        "pg_catalog.to_jsonb({alias}) || pg_catalog.jsonb_build_object('counter_observed_at',{},'native_postmaster_started_at',{},'native_server_version_num',pg_catalog.current_setting('server_version_num'),'native_block_bytes',pg_catalog.current_setting('block_size'))",
+        iso_micros("pg_catalog.clock_timestamp()"),
+        iso_micros("pg_catalog.pg_postmaster_start_time()")
+    )
+}
+
+pub fn sessions_query() -> String {
+    format!(
+        "SELECT '{SESSIONS_SOURCE}'::text AS native_source, ({})::text AS native_values FROM pg_catalog.pg_stat_database s WHERE s.datid=(SELECT oid FROM pg_catalog.pg_database WHERE datname=pg_catalog.current_database()) LIMIT 2",
+        sessions_values_sql("s")
+    )
+}
+
+pub fn decode_session_outcomes(row: &impl NativeRow, database: &str) -> Result<ConnectionOutcomeObservation> {
+    if text(row, "native_source")? != SESSIONS_SOURCE {
+        return Err(invalid());
+    }
+    let values: Value = serde_json::from_str(&text(row, "native_values")?).map_err(|_| invalid())?;
+    if values.get("datname").and_then(Value::as_str) != Some(database) {
+        return Err(CollectionStop::SourceChanged.error());
+    }
+    let database_oid = json_oid(&values, "datid")?.to_owned();
+    let started_at = values.get("native_postmaster_started_at").and_then(Value::as_str).ok_or_else(invalid)?;
+    let started_at = canonical_time(started_at)?;
+    let version = values
+        .get("native_server_version_num")
+        .and_then(Value::as_str)
+        .and_then(|version| version.parse::<u32>().ok())
+        .ok_or_else(invalid)?;
+    let block_bytes = values
+        .get("native_block_bytes")
+        .and_then(Value::as_str)
+        .and_then(|bytes| bytes.parse::<u32>().ok())
+        .filter(|bytes| *bytes > 0)
+        .ok_or_else(invalid)?;
+    let counters = decode_values(
+        SESSIONS_SOURCE,
+        values,
+        CounterReadContext { database_oid: &database_oid, started_at: &started_at, block_bytes, version },
+    )?;
+    Ok(ConnectionOutcomeObservation { source: SESSIONS_SOURCE.into(), counters })
+}
+
+pub fn sources(meta: &Metadata) -> Vec<&'static str> {
+    let mut sources = vec![SESSIONS_SOURCE, "pg_stat_archiver", "pg_stat_bgwriter", "pg_database", CONFLICTS_SOURCE];
+    if meta.statements.as_ref().is_some_and(|catalog| catalog.info) {
+        sources.push("pg_stat_statements_info");
+    }
+    if meta.version >= 140_000 {
+        sources.push("pg_stat_wal");
+    }
+    if memory::supported(meta.version) {
+        sources.push(memory::SOURCE_NAME);
+    }
+    if meta.version >= 150_000 {
+        sources.push(SUBSCRIPTIONS_SOURCE);
+    }
+    if meta.version >= 160_000 {
+        sources.push("pg_stat_io");
+    }
+    if meta.version >= 170_000 {
+        sources.push("pg_stat_checkpointer");
+    }
+    sources
+}
+
+#[derive(Clone, Copy)]
+pub enum Selection {
+    Database,
+    Instance,
+}
+
+impl Selection {
+    pub fn includes(self, source: &str) -> bool {
+        match self {
+            Self::Database => source_scope(source) == MeasurementScope::Database,
+            Self::Instance => source_scope(source) == MeasurementScope::Server,
+        }
+    }
+}
+
+pub fn selected_sources(meta: &Metadata, selection: Selection) -> Vec<&'static str> {
+    sources(meta).into_iter().filter(|source| selection.includes(source)).collect()
+}
+
+pub fn source_scope(source: &str) -> MeasurementScope {
+    if matches!(source, SESSIONS_SOURCE | CONFLICTS_SOURCE | "pg_database" | SUBSCRIPTIONS_SOURCE) {
+        MeasurementScope::Database
+    } else {
+        MeasurementScope::Server
+    }
+}
+
+pub fn selected_query(
+    meta: &Metadata,
+    limit: usize,
+    selection: Selection,
+    memory_access: MemoryAccess,
+    profile: &Profile,
+) -> String {
+    let branches = selected_sources(meta, selection)
+        .into_iter()
+        .filter(|name| *name != memory::SOURCE_NAME || memory_access == MemoryAccess::Available)
+        .map(|name| branch(name, meta, profile))
+        .collect::<Vec<_>>();
+    let query = format!("SELECT * FROM ({}) native_health LIMIT {limit}", branches.join(" UNION ALL "));
+    if matches!(selection, Selection::Database) {
+        let member =
+            if meta.counter_member_access { endpoint_json_sql() } else { "SELECT NULL::jsonb AS member".into() };
+        format!("WITH counter_owner AS ({member}) {query}")
+    } else {
+        query
+    }
+}
+
+fn branch(name: &str, meta: &Metadata, profile: &Profile) -> String {
+    if name == memory::SOURCE_NAME {
+        return memory::branch_sql();
+    }
+    let values = match name {
+        "pg_database" => "pg_catalog.jsonb_build_object('datname',s.datname,'xid_age',pg_catalog.age(s.datfrozenxid),'mxid_age',pg_catalog.mxid_age(s.datminmxid))".into(),
+        SESSIONS_SOURCE => sessions_values_sql("s"),
+        CONFLICTS_SOURCE => conflict_values(meta.version),
+        SUBSCRIPTIONS_SOURCE => subscription_values(),
+        _ => "pg_catalog.to_jsonb(s)".into(),
+    };
+    let filter = match name {
+        SESSIONS_SOURCE | CONFLICTS_SOURCE => format!(" WHERE s.datid={}", meta.database_oid),
+        "pg_database" => format!(" WHERE s.oid={}", meta.database_oid),
+        SUBSCRIPTIONS_SOURCE => format!(
+            " WHERE s.subid IN (SELECT oid FROM pg_catalog.pg_subscription WHERE subdbid={})",
+            meta.database_oid
+        ),
+        _ => String::new(),
+    };
+    let namespace = if name == "pg_stat_statements_info" {
+        quote_ident_for(profile, &meta.statements.as_ref().expect("declared statistics source").schema)
+    } else {
+        "pg_catalog".into()
+    };
+    format!(
+        "SELECT '{name}'::text AS native_source, ({values})::text AS native_values FROM {namespace}.{name} s{filter}"
+    )
+}
+
+fn subscription_values() -> String {
+    // The native composite contains both error totals and their subscription-specific reset.
+    format!("pg_catalog.to_jsonb(s) || {}", sampling_context())
+}
+
+fn conflict_values(version: u32) -> String {
+    // PostgreSQL 15+ cache and snapshot modes fetch the conflicts and the reset from the same DB statistics entry.
+    // With uncached statistics the reset could change between the reads; retain the totals without that epoch.
+    let reset = if version >= 150_000 {
+        "CASE WHEN pg_catalog.current_setting('stats_fetch_consistency') IN ('cache','snapshot') THEN pg_catalog.pg_stat_get_db_stat_reset_time(s.datid) END"
+    } else {
+        // The pre-shared-memory statistics collector takes a stable snapshot on first use in this transaction.
+        "pg_catalog.pg_stat_get_db_stat_reset_time(s.datid)"
+    };
+    format!("pg_catalog.to_jsonb(s) || {} || pg_catalog.jsonb_build_object('stats_reset',{reset})", sampling_context())
+}
+
+fn sampling_context() -> String {
+    let observed = iso_micros("pg_catalog.clock_timestamp()");
+    format!(
+        "pg_catalog.jsonb_build_object('counter_observed_at',{observed},'in_recovery',pg_catalog.pg_is_in_recovery(),'counter_member',(SELECT member FROM counter_owner))"
+    )
+}
+
+fn retain_context(values: &Value, properties: &mut BTreeMap<String, String>) -> Result<()> {
+    if let Some(member) = values.get("counter_member").filter(|v| !v.is_null()) {
+        let field = |key: &str| member.get(key).and_then(Value::as_str).ok_or_else(invalid);
+        let owner = endpoint(field("address")?, field("port")?, field("system_identifier")?)?;
+        properties.insert("counter_member".into(), owner.telemetry_id()?);
+    }
+    if let Some(at) = values.get("counter_observed_at") {
+        properties.insert("counter_observed_at".into(), canonical_time(at.as_str().ok_or_else(invalid)?)?);
+    }
+    if let Some(role) = values.get("in_recovery") {
+        properties.insert("in_recovery".into(), role.as_bool().ok_or_else(invalid)?.to_string());
+    }
+    Ok(())
+}
+
+pub fn decode(row: &impl NativeRow, meta: &Metadata, selection: Selection) -> Result<(String, NativeCounterSet)> {
+    let source = text(row, "native_source")?;
+    if !sources(meta).contains(&source.as_str()) || !selection.includes(&source) {
+        return Err(invalid());
+    }
+    if source == memory::SOURCE_NAME {
+        let counters = memory::decode_values(&text(row, "native_values")?, &meta.started_at)?;
+        return Ok((source, counters));
+    }
+    let values: Value = serde_json::from_str(&text(row, "native_values")?).map_err(|_| invalid())?;
+    let database_oid = meta.database_oid.to_string();
+    decode_values(
+        &source,
+        values,
+        CounterReadContext {
+            database_oid: &database_oid,
+            started_at: &meta.started_at,
+            block_bytes: meta.block_bytes,
+            version: meta.version,
+        },
+    )
+    .map(|set| (source, set))
+}
+
+pub struct CounterReadContext<'a> {
+    pub database_oid: &'a str,
+    pub started_at: &'a str,
+    pub block_bytes: u32,
+    pub version: u32,
+}
+
+pub fn decode_values(source: &str, values: Value, meta: CounterReadContext<'_>) -> Result<NativeCounterSet> {
+    let fields = values.as_object().ok_or_else(invalid)?;
+    let scope = source_scope(source);
+    let reset = values
+        .get("stats_reset")
+        .and_then(Value::as_str)
+        .map(|value| canonical_time(value).map(ResetMarker::At))
+        .transpose()?
+        .unwrap_or(ResetMarker::Unknown);
+    let mut identity = NativeIdentity::new(source).qualified("postmaster_started_at", canonical_time(meta.started_at)?);
+    let mut properties = BTreeMap::new();
+    if matches!(source, CONFLICTS_SOURCE | SUBSCRIPTIONS_SOURCE) {
+        retain_context(&values, &mut properties)?;
+    }
+    if source == SESSIONS_SOURCE {
+        properties.insert("server_version_num".into(), meta.version.to_string());
+        for key in [
+            "sessions",
+            "sessions_abandoned",
+            "sessions_fatal",
+            "sessions_killed",
+            "session_time",
+            "active_time",
+            "idle_in_transaction_time",
+        ] {
+            properties.insert(format!("has_{key}"), fields.contains_key(key).to_string());
+        }
+        if let Some(at) = values.get("counter_observed_at").and_then(Value::as_str) {
+            properties.insert("counter_observed_at".into(), canonical_time(at)?);
+        }
+    }
+    for name in [
+        "datname",
+        "backend_type",
+        "object",
+        "context",
+        "subname",
+        "last_archived_wal",
+        "last_failed_wal",
+        "last_archived_time",
+        "last_failed_time",
+        "checksum_last_failure",
+    ] {
+        if let Some(value) = values.get(name).and_then(Value::as_str) {
+            properties.insert(name.into(), value.into());
+            if matches!(name, "backend_type" | "object" | "context") {
+                identity = identity.qualified(name, value);
+            }
+        }
+    }
+    if scope == MeasurementScope::Database {
+        identity = identity.qualified("dbid", meta.database_oid);
+    }
+    if source == SUBSCRIPTIONS_SOURCE {
+        identity = identity.qualified("subid", json_oid(&values, "subid")?);
+    }
+    let mut counters = vec![];
+    for (name, value) in fields {
+        let Some((mut unit, nature)) = spec(source, name) else { continue };
+        if matches!(
+            name.as_str(),
+            "blks_read"
+                | "blks_hit"
+                | "buffers_checkpoint"
+                | "buffers_clean"
+                | "buffers_backend"
+                | "buffers_alloc"
+                | "buffers_written"
+        ) {
+            unit = CounterUnit::Pages { bytes_per_page: meta.block_bytes };
+        }
+        if value.is_null() {
+            continue;
+        }
+        let value = if let Some(value) = value.as_u64() {
+            MeasurementValue::Integer(value.to_string())
+        } else if let Some(value) = value.as_str() {
+            MeasurementValue::Integer(value.parse::<u64>().map_err(|_| invalid())?.to_string())
+        } else {
+            MeasurementValue::Real(
+                value.as_f64().filter(|value| value.is_finite() && *value >= 0.0).ok_or_else(invalid)?,
+            )
+        };
+        counters.push(NativeCounterSample {
+            key: name.clone(),
+            value,
+            unit,
+            nature,
+            scope,
+            reset: if nature == CounterNature::Cumulative { reset.clone() } else { ResetMarker::Unknown },
+            native_object: source.to_owned(),
+            native_name: name.clone(),
+            native_instance: None,
+            native_type: None,
+        });
+    }
+    let set = NativeCounterSet { ratios: Vec::new(), ratio_gaps: Vec::new(), identity, scope, counters, properties };
+    set.is_valid().then_some(set).ok_or_else(invalid)
+}
+
+fn spec(source: &str, name: &str) -> Option<(CounterUnit, CounterNature)> {
+    use CounterNature::{Cumulative, Gauge};
+    use CounterUnit::{Bytes, Count, Milliseconds};
+    if matches!(name, "numbackends" | "op_bytes" | "xid_age" | "mxid_age") {
+        return Some((if name == "op_bytes" { Bytes } else { Count }, Gauge));
+    }
+    if matches!(name, "temp_bytes" | "wal_bytes" | "read_bytes" | "write_bytes" | "extend_bytes") {
+        return Some((Bytes, Cumulative));
+    }
+    if matches!(
+        name,
+        "blk_read_time"
+            | "blk_write_time"
+            | "session_time"
+            | "active_time"
+            | "idle_in_transaction_time"
+            | "wal_write_time"
+            | "wal_sync_time"
+            | "read_time"
+            | "write_time"
+            | "writeback_time"
+            | "extend_time"
+            | "fsync_time"
+            | "sync_time"
+            | "checkpoint_write_time"
+            | "checkpoint_sync_time"
+    ) {
+        return Some((Milliseconds, Cumulative));
+    }
+    let count = match source {
+        "pg_database" => false,
+        "pg_stat_statements_info" => name == "dealloc",
+        CONFLICTS_SOURCE | SUBSCRIPTIONS_SOURCE => PostgresReplicationError::accepts_counter(source, name),
+        SESSIONS_SOURCE => matches!(
+            name,
+            "xact_commit"
+                | "xact_rollback"
+                | "blks_read"
+                | "blks_hit"
+                | "tup_returned"
+                | "tup_fetched"
+                | "tup_inserted"
+                | "tup_updated"
+                | "tup_deleted"
+                | "conflicts"
+                | "temp_files"
+                | "deadlocks"
+                | "checksum_failures"
+                | "sessions"
+                | "sessions_abandoned"
+                | "sessions_fatal"
+                | "sessions_killed"
+                | "parallel_workers_to_launch"
+                | "parallel_workers_launched"
+        ),
+        "pg_stat_archiver" => matches!(name, "archived_count" | "failed_count"),
+        "pg_stat_wal" => matches!(name, "wal_records" | "wal_fpi" | "wal_buffers_full" | "wal_write" | "wal_sync"),
+        "pg_stat_bgwriter" => matches!(
+            name,
+            "checkpoints_timed"
+                | "checkpoints_req"
+                | "buffers_checkpoint"
+                | "buffers_clean"
+                | "maxwritten_clean"
+                | "buffers_backend"
+                | "buffers_backend_fsync"
+                | "buffers_alloc"
+        ),
+        "pg_stat_checkpointer" => matches!(
+            name,
+            "num_timed"
+                | "num_requested"
+                | "num_done"
+                | "restartpoints_timed"
+                | "restartpoints_req"
+                | "restartpoints_done"
+                | "buffers_written"
+        ),
+        "pg_stat_io" => {
+            matches!(name, "reads" | "writes" | "writebacks" | "extends" | "hits" | "evictions" | "reuses" | "fsyncs")
+        }
+        _ => false,
+    };
+    count.then_some((Count, Cumulative))
+}

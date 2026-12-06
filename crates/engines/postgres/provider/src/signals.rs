@@ -1,27 +1,16 @@
-//! Signals beyond time and reads: planning, JIT and WAL per statement (pg_stat_statements); I/O latency (pg_stat_io,
-//! pg_stat_database, pg_stat_wal); sessions opened and abandoned; replicas, standby lag and replication slots; HOT
-//! updates, fillfactor and estimated bloat per table; constraints not yet validated; the settings their advice depends
-//! on (wal_compression, constraint_exclusion, max_slot_wal_keep_size). PostgreSQL keeps no per-statement error count.
-//! Each read is independent and cheap; a failure becomes a note, never a failed scan.
-
-use culprit_postgres_knowledge::maintenance::{ColumnLayout, bloat_bytes, bloat_sql};
+//! Driver execution for PostgreSQL secondary scan signals; SQL and decoders live in Knowledge.
 use std::collections::HashMap;
 
-use crate::read::QueryRead;
-use culprit_model::catalog::TableStorage;
-use culprit_model::{
-    Coverage, FileKind,
-    catalog::{ConstraintIssue, Setting},
-    resources::{FileIo, Signal, SignalUnit},
-    waits::SignalScope,
-};
+use crate::probe::{Probe, StatementsAccess};
+use crate::read::{QueryRead, query, query_one};
+use crate::sources;
+use culprit_model::catalog::{ConstraintIssue, Setting, TableStorage};
+use culprit_model::{Coverage, resources::FileIo};
+use culprit_pgwire_host::read::ArrayParameter;
+use culprit_postgres_knowledge::maintenance;
 use culprit_postgres_knowledge::scan::pressure::ScanPressure as Pressure;
 use culprit_postgres_knowledge::scan::{PostgresStatement as QueryStat, PostgresWorkload as Workload, ScanCatalog};
-
-use crate::probe::{Probe, StatementsAccess};
-use crate::read::{query, query_one};
-use crate::rows::{Row, iso};
-use crate::sources;
+use culprit_postgres_knowledge::statements as pg_statements;
 
 /// Read additional catalog, workload and pressure measurements under their original coverage.
 pub async fn collect(
@@ -88,171 +77,57 @@ pub async fn collect(
     coverage
 }
 
-// ── per statement ──────────────────────────────────────────────────────────────────────────────────
-
-/// The pg_stat_statements columns each version has: planning (13+), WAL (13+), JIT (15+, deform 17+).
-fn costs_columns(version_num: u32) -> Vec<&'static str> {
-    let mut columns = Vec::new();
-    if version_num >= 130_000 {
-        columns.extend([
-            "sum(total_plan_time) AS plan_ms",
-            "sum(plans) AS plans",
-            "sum(wal_bytes) AS wal_bytes",
-            "sum(wal_fpi) AS wal_fpi",
-            "sum(wal_records) AS wal_records",
-        ]);
-    }
-    if version_num >= 170_000 {
-        columns.push(
-            "sum(jit_generation_time + jit_inlining_time + jit_optimization_time + jit_emission_time + jit_deform_time) AS jit_ms",
-        );
-        columns.push("sum(jit_functions) AS jit_functions");
-    } else if version_num >= 150_000 {
-        columns
-            .push("sum(jit_generation_time + jit_inlining_time + jit_optimization_time + jit_emission_time) AS jit_ms");
-        columns.push("sum(jit_functions) AS jit_functions");
-    }
-    columns
-}
-
 async fn attach_costs(
     client: &mut impl QueryRead,
     relation: &str,
     version_num: u32,
     queries: &mut [QueryStat],
 ) -> culprit_model::Result<()> {
-    let columns = costs_columns(version_num);
-    let ids: Vec<&str> = queries
+    let ids: Vec<i64> = queries
         .iter()
         .filter_map(|query| query.native_identity.as_ref())
-        .map(|identity| identity.query_id.as_str())
-        // Numeric native ids alone may enter SQL. Full native identity is checked again after the read.
-        .filter(|id| id.parse::<i64>().is_ok())
+        .filter_map(|identity| identity.query_id.parse::<i64>().ok())
         .collect();
-    if columns.is_empty() || ids.is_empty() {
+    if ids.is_empty() {
         return Ok(());
     }
     let layout = crate::native::statements::Layout::for_version(version_num);
-    let scope = format!(
-        "dbid = (SELECT oid FROM pg_database WHERE datname = current_database()){}",
-        if layout.toplevel { " AND toplevel" } else { "" }
-    );
-    let sql = format!(
-        "SELECT {}, {} FROM {relation} WHERE {scope} AND queryid IN ({}) GROUP BY {}",
-        crate::native::statements::scan_identity_projection(&layout),
-        columns.join(", "),
-        ids.join(", "),
-        crate::native::statements::scan_identity_group(&layout),
-    );
-    let rows = query(client, &sql).await?;
-    let total_wal = if version_num >= 170_000 {
-        query_one(client, &format!(
-            "SELECT sum(wal_bytes) AS wal, {} AS reset_from, {} AS reset_until, count(*) FILTER (WHERE stats_since IS NULL) AS unknown_reset FROM {relation} WHERE {scope}",
-            crate::rows::iso("min(stats_since)"),
-            crate::rows::iso("max(stats_since)"),
-        ))
-        .await
-        .ok()
-        .flatten()
-    } else {
-        None
+    let Some(sql) = pg_statements::statement_costs_sql(
+        relation,
+        version_num,
+        layout.toplevel,
+        &crate::native::statements::scan_identity_projection(&layout),
+        &crate::native::statements::scan_identity_group(&layout),
+    ) else {
+        return Ok(());
     };
-    attach_cost_rows(queries, &rows, total_wal.as_ref())?;
+    let rows =
+        client.query_array_rows(&sql, ArrayParameter::Signed(ids), culprit_model::limits::MAX_RESULT_ROWS).await?;
+    let total_wal = match pg_statements::total_wal_sql(relation, version_num, layout.toplevel) {
+        Some(sql) => query_one(client, &sql).await.ok().flatten(),
+        None => None,
+    };
+    pg_statements::attach_cost_rows(queries, &rows, total_wal.as_ref())?;
     Ok(())
 }
 
-/// Optional cost enrichment cannot repair a changed or missing native entry. Different user/reset/process rows
-/// remain independent even when their numeric queryid or representative SQL text happens to match.
-fn attach_cost_rows(queries: &mut [QueryStat], rows: &[Row], total_wal: Option<&Row>) -> culprit_model::Result<()> {
-    let mut by_identity = HashMap::new();
-    for row in rows {
-        let identity = crate::native::statements::scan_identity(row)?;
-        if by_identity.insert(identity.native().key()?, row).is_some() {
-            return Err(culprit_protocol::CollectionStop::InvalidPage.error());
-        }
-    }
-    for query in queries {
-        let Some(identity) = &query.native_identity else { continue };
-        let Some(row) = by_identity.get(&identity.native().key()?) else { continue };
-        let denominator = total_wal.and_then(|total| {
-            let since = identity.qualifiers.get("stats_since")?;
-            let canonical = |name| total.text(name).and_then(|value| culprit_model::time::canonical_time(&value).ok());
-            (total.number("unknown_reset") == Some(0.0)
-                && canonical("reset_from").as_ref() == Some(since)
-                && canonical("reset_until").as_ref() == Some(since))
-            .then(|| {
-                total
-                    .number("wal")
-                    .filter(|value| *value > 0.0 && row.number("wal_bytes").is_some_and(|own| own <= *value))
-            })
-            .flatten()
-        });
-        let costs = statement_costs(query.costs.take().unwrap_or_default(), |name| row.number(name), denominator);
-        query.costs = (!costs.is_empty()).then_some(costs);
-    }
-    Ok(())
-}
-
-// Preserve measured zeroes: no JIT or WAL is evidence too. Missing columns on older versions stay unknown.
-fn statement_costs(
-    mut costs: culprit_model::workload::QueryCosts,
-    number: impl Fn(&str) -> Option<f64>,
-    total_wal: Option<f64>,
-) -> culprit_model::workload::QueryCosts {
-    // Zero plans means track_planning is off, not free planning.
-    costs.plans = number("plans").filter(|n| *n > 0.0);
-    costs.plan_ms = costs.plans.and(number("plan_ms"));
-    costs.log_bytes = number("wal_bytes");
-    costs.log_share = match (costs.log_bytes, total_wal) {
-        (Some(own), Some(all)) if all > 0.0 => Some((own / all).min(1.0)),
-        _ => None,
-    };
-    costs.log_full_pages = costs.log_bytes.and(number("wal_fpi"));
-    costs.jit_functions = number("jit_functions");
-    costs.jit_ms = costs.jit_functions.and(number("jit_ms"));
-    costs
-}
-
-// ── per table ──────────────────────────────────────────────────────────────────────────────────────
-
-/// HOT and new-page updates and fillfactor per table, how long its counters have counted and the planner's row count,
-/// plus a bloat estimate for tables over 10 MB.
 async fn storage(
     client: &mut impl QueryRead,
     version_num: u32,
 ) -> culprit_model::Result<HashMap<(String, String), TableStorage>> {
-    let sql = culprit_postgres_knowledge::maintenance::heap_storage_sql(version_num);
+    let sql = maintenance::heap_storage_sql(version_num);
     let mut out: HashMap<(String, String), TableStorage> = query(client, &sql)
         .await?
         .iter()
-        .map(|r| {
-            let native = heap_storage(r)?;
-            let mut options = native.options;
-            if let Some(bound) = native.partition_bound {
-                options.push(format!("partition_bound={bound}"));
-            }
-            options.extend(native.triggers.into_iter().map(|trigger| format!("trigger={trigger}")));
-            Ok((
-                (native.schema_name, native.table_name),
-                TableStorage {
-                    hot_updates: native.hot_updates.map(|count| count.get() as f64),
-                    new_page_updates: native.new_page_updates.map(|count| count.get() as f64),
-                    fillfactor: Some(native.fillfactor.unwrap_or(100.0)),
-                    bloat_bytes: None,
-                    counter_hours: native.counter_hours,
-                    planner_rows: native.planner_rows,
-                    options,
-                },
-            ))
-        })
+        .map(|row| maintenance::decode_heap_storage(row).map(maintenance::project_table_storage))
         .collect::<culprit_model::Result<_>>()?;
     // The estimate is a bonus: without it the update footprint still stands.
     let limit = culprit_model::limits::MAX_RESULT_ROWS;
-    let sql = bloat_sql(u32::try_from(limit + 1).unwrap_or(u32::MAX));
+    let sql = maintenance::bloat_sql(u32::try_from(limit + 1).unwrap_or(u32::MAX));
     if let Ok(rows) = query(client, &sql).await
         && rows.len() < limit
     {
-        for (key, bloat) in bloat_estimates(&rows) {
+        for (key, bloat) in maintenance::bloat_estimates(&rows) {
             if let Some(entry) = out.get_mut(&key) {
                 entry.bloat_bytes = Some(bloat);
             }
@@ -261,83 +136,6 @@ async fn storage(
     Ok(out)
 }
 
-fn heap_storage(row: &Row) -> culprit_model::Result<culprit_postgres_knowledge::maintenance::HeapStorage> {
-    use culprit_model::Counter;
-    use culprit_pgwire_host::helpers::{integer, invalid, text};
-    let optional = |alias| row.value(alias).ok_or_else(invalid);
-    let count = |alias| optional(alias)?.map(Counter::parse).transpose();
-    let real = |alias| {
-        optional(alias)?
-            .map(|value| value.parse::<f64>().ok().filter(|value| value.is_finite()).ok_or_else(invalid))
-            .transpose()
-    };
-    Ok(culprit_postgres_knowledge::maintenance::HeapStorage {
-        relation_oid: u32::try_from(integer(row, "relation_oid")?).map_err(|_| invalid())?,
-        schema_name: text(row, "schema_name")?,
-        table_name: text(row, "table_name")?,
-        hot_updates: count("hot")?,
-        new_page_updates: count("new_page")?,
-        // The scan's storage enrichment does not establish these maintenance observations.
-        dead_rows: None,
-        planner_rows: real("planner_rows")?,
-        fillfactor: real("fillfactor")?,
-        counter_hours: row.number("counter_hours").filter(|hours| *hours > 0.0),
-        // Storage parameters hold no commas; their values are numbers and booleans.
-        options: row
-            .text("options")
-            .map(|options| {
-                options.split(',').map(str::trim).filter(|option| !option.is_empty()).map(str::to_owned).collect()
-            })
-            .unwrap_or_default(),
-        partition_bound: row.text("partition_bound").filter(|value| !value.is_empty()),
-        triggers: row.list("triggers").into_iter().filter(|value| !value.is_empty()).collect(),
-        last_autovacuum: None,
-        bloat_bytes: None,
-    })
-}
-
-/// One table's pages, rows, block size, fillfactor and column layouts, keyed by relation name.
-type BloatTable = ((String, String), [f64; 4], Vec<Option<ColumnLayout>>);
-
-/// The bloat estimate of every table in the declared bloat read, by (schema, table).
-fn bloat_estimates(rows: &[Row]) -> HashMap<(String, String), f64> {
-    let mut tables: Vec<BloatTable> = Vec::new();
-    for r in rows {
-        let key = (r.string("schema_name"), r.string("table_name"));
-        if tables.last().is_none_or(|t| t.0 != key) {
-            let number = |c: &str| r.number(c).unwrap_or(0.0);
-            tables.push((
-                key,
-                [number("relpages"), number("reltuples"), number("bs"), number("fillfactor")],
-                Vec::new(),
-            ));
-        }
-        let align = match r.text("typalign").as_deref() {
-            Some("d") => 8.0,
-            Some("i") => 4.0,
-            Some("s") => 2.0,
-            _ => 1.0,
-        };
-        let column = r.number("avg_width").map(|avg_width| ColumnLayout {
-            typlen: r.number("typlen").unwrap_or(-1.0),
-            align,
-            avg_width,
-            null_frac: r.number("null_frac").unwrap_or(0.0),
-        });
-        if let Some(t) = tables.last_mut() {
-            t.2.push(column);
-        }
-    }
-    tables
-        .into_iter()
-        .filter_map(|(key, [pages, rows, block, fill], columns)| {
-            Some((key, bloat_bytes(pages, rows, block, fill, &columns)?))
-        })
-        .collect()
-}
-
-/// CHECK constraints added NOT VALID, and whether their table is a legacy inheritance child: the one place the
-/// planner reads CHECK constraints by default (constraint exclusion), and only validated ones.
 async fn constraints(client: &mut impl QueryRead) -> culprit_model::Result<Vec<ConstraintIssue>> {
     use culprit_postgres_knowledge::family::catalog::{DefinitionKind, DefinitionRead, DefinitionText};
 
@@ -350,8 +148,6 @@ async fn constraints(client: &mut impl QueryRead) -> culprit_model::Result<Vec<C
         .collect())
 }
 
-/// Settings the signals' advice depends on, as pg_settings has them (absent on versions without them): whether WAL
-/// full-page images are already compressed, where the planner reads CHECK constraints, and what caps a slot's WAL.
 async fn advice_settings(client: &mut impl QueryRead) -> culprit_model::Result<Vec<Setting>> {
     use crate::native::settings::parameter;
     use culprit_postgres_knowledge::settings::cohort::{PostgresSettingRow, project};
@@ -361,200 +157,34 @@ async fn advice_settings(client: &mut impl QueryRead) -> culprit_model::Result<V
     rows.into_iter().map(|row| project(row.postgres_setting_fields()).ok_or_else(crate::native::invalid)).collect()
 }
 
-// ── per server ─────────────────────────────────────────────────────────────────────────────────────
-
-/// Read and write latency since statistics were reset. PostgreSQL 16+ splits I/O by object (pg_stat_io); older
-/// servers have database-wide read time. Times exist only with track_io_timing (and track_wal_io_timing for WAL).
 async fn files(client: &mut impl QueryRead, version_num: u32) -> culprit_model::Result<Vec<FileIo>> {
-    let timing = query_one(client, "SELECT current_setting('track_io_timing') = 'on' AS io")
-        .await?
-        .is_some_and(|r| r.flag("io"));
+    let timing = query_one(client, maintenance::TRACK_IO_TIMING_SQL).await?.is_some_and(|r| r.flag("io"));
     let mut out = Vec::new();
     if version_num >= 160_000 {
-        let sql = culprit_postgres_knowledge::maintenance::file_io_sql(version_num);
-        for r in query(client, &sql).await? {
-            let object = r.string("object");
-            let (name, kind) = match object.as_str() {
-                "relation" => ("Tables and indexes", FileKind::Data),
-                "temp relation" => ("Temporary tables", FileKind::Temp),
-                "wal" => ("WAL", FileKind::Log),
-                _ => continue,
-            };
-            // WAL commits wait on fsync; data writes on the write itself.
-            let (writes, write_ms) = if kind == FileKind::Log {
-                (r.number("fsyncs").unwrap_or(0.0), r.number("fsync_ms"))
-            } else {
-                (r.number("writes").unwrap_or(0.0), r.number("write_ms"))
-            };
-            let reads = r.number("reads").unwrap_or(0.0);
-            if reads + writes <= 0.0 {
-                continue;
+        let sql = maintenance::file_io_sql(version_num);
+        for row in query(client, &sql).await? {
+            if let Some(file) = maintenance::decode_file_io_row(&row, timing) {
+                out.push(file);
             }
-            let timed =
-                |ms: Option<f64>| if kind == FileKind::Log { ms.filter(|m| *m > 0.0) } else { ms.filter(|_| timing) };
-            out.push(FileIo {
-                name_token: None,
-                context: culprit_model::resources::FileIoContext::STORAGE,
-                name: name.into(),
-                kind,
-                database: None,
-                reads,
-                read_ms: timed(r.number("read_ms")),
-                read_bytes: r.number("read_bytes"),
-                writes,
-                write_ms: timed(write_ms),
-                write_bytes: r.number("write_bytes"),
-                scope: Some(culprit_model::resources::FileScope::Server),
-                stats_reset: r.text("stats_reset"),
-                queued_read_ms: None,
-                queued_write_ms: None,
-                logical_size: None,
-                maximum_size: None,
-                write_operation: (kind == FileKind::Log).then_some(culprit_model::resources::FileWriteOperation::Flush),
-            });
         }
-    } else {
-        let sql = format!(
-            "SELECT blks_read, blk_read_time, {} AS stats_reset, current_setting('block_size')::float8 AS bs
-                     FROM pg_stat_database WHERE datname = current_database()",
-            iso("stats_reset")
-        );
-        if let Some(r) = query_one(client, &sql).await?
-            && let Some(reads) = r.number("blks_read").filter(|n| *n > 0.0)
-        {
-            out.push(FileIo {
-                context: culprit_model::resources::FileIoContext::STORAGE,
-                name: "Tables and indexes".into(),
-                name_token: None,
-                kind: FileKind::Data,
-                database: None,
-                reads,
-                read_ms: r.number("blk_read_time").filter(|_| timing),
-                read_bytes: r.number("bs").map(|bs| bs * reads),
-                writes: 0.0,
-                write_ms: None,
-                write_bytes: None,
-                scope: Some(culprit_model::resources::FileScope::Database),
-                stats_reset: r.text("stats_reset"),
-                queued_read_ms: None,
-                queued_write_ms: None,
-                logical_size: None,
-                maximum_size: None,
-                write_operation: None,
-            });
-        }
-    }
-    if let Some(sql) = culprit_postgres_knowledge::maintenance::wal_flush_sql(version_num)
-        && let Some(r) = query_one(client, &sql).await?
-        && let Some(syncs) = r.number("wal_sync").filter(|n| *n > 0.0)
+    } else if let Some(row) = query_one(client, &maintenance::legacy_file_io_sql()).await?
+        && let Some(file) = maintenance::decode_legacy_file_io_row(&row, timing)
     {
-        out.push(FileIo {
-            context: culprit_model::resources::FileIoContext::STORAGE,
-            name: "WAL".into(),
-            name_token: None,
-            kind: FileKind::Log,
-            database: None,
-            reads: 0.0,
-            read_ms: None,
-            read_bytes: None,
-            writes: syncs,
-            write_ms: r.number("wal_sync_time").filter(|ms| *ms > 0.0),
-            write_bytes: r.number("wal_bytes"),
-            scope: Some(culprit_model::resources::FileScope::Server),
-            stats_reset: r.text("stats_reset"),
-            queued_read_ms: None,
-            queued_write_ms: None,
-            logical_size: None,
-            maximum_size: None,
-            write_operation: Some(culprit_model::resources::FileWriteOperation::Flush),
-        });
+        out.push(file);
+    }
+    if let Some(sql) = maintenance::wal_flush_sql(version_num)
+        && let Some(row) = query_one(client, &sql).await?
+        && let Some(file) = maintenance::decode_wal_flush_row(&row)
+    {
+        out.push(file);
     }
     Ok(out)
 }
 
-/// Only a same-read native reset and clock qualify the rate. Raw session time is not completed-session latency.
-pub(crate) fn session_signals(read: &culprit_postgres_knowledge::connection_outcomes::DatabaseOutcomes) -> Vec<Signal> {
-    let mut out = Vec::new();
-    if let Some(rate) = read
-        .originals()
-        .rates(culprit_postgres_knowledge::connection_outcomes::database_profile)
-        .get(&culprit_model::resources::ConnectionOutcomeMetricKind::SessionsEstablished)
-    {
-        out.push(Signal::new(
-            culprit_model::resources::signal_id::NEW_CONNECTIONS,
-            culprit_model::message!("provider.postgres.signal.new_connections"),
-            rate.per_second,
-            SignalUnit::PerSecond,
-            SignalScope::Cumulative,
-        ));
-    }
-    let Some(row) = read.observation.as_ref() else { return out };
-    let integer = |key: &str| {
-        row.counters.counters.iter().find(|counter| counter.key == key).and_then(|counter| counter.value.integer())
-    };
-    if let (Some(sessions), Some(abandoned)) =
-        (integer("sessions").filter(|value| *value > 0), integer("sessions_abandoned"))
-    {
-        out.push(Signal::new(
-            culprit_model::resources::signal_id::SESSIONS_ABANDONED,
-            culprit_model::message!("view.connection_outcomes.metric.sessions_lost_client"),
-            abandoned as f64 / sessions as f64 * 100.0,
-            SignalUnit::Percent,
-            SignalScope::Cumulative,
-        ));
-    }
-    out
-}
-
 #[cfg(test)]
 mod tests {
-    use super::*;
-
-    #[test]
-    fn measured_zero_costs_survive_but_unsupported_costs_remain_unknown() {
-        let costs = statement_costs(Default::default(), |_| Some(0.0), Some(500.0));
-        assert_eq!(costs.log_bytes, Some(0.0));
-        assert_eq!(costs.log_share, Some(0.0));
-        assert_eq!(costs.log_full_pages, Some(0.0));
-        assert_eq!(costs.jit_functions, Some(0.0));
-        assert_eq!(costs.jit_ms, Some(0.0));
-        assert_eq!(costs.plan_ms, None, "disabled planning instrumentation is still unknown");
-        assert!(!costs.is_empty());
-        let unavailable = statement_costs(costs, |_| None, None);
-        assert!(unavailable.is_empty(), "a missing column must not inherit an older measurement");
-        let no_wal = statement_costs(Default::default(), |_| Some(0.0), Some(0.0));
-        assert_eq!(no_wal.log_share, None, "zero total WAL has no defined share");
-    }
-
-    fn column(typlen: f64, align: f64, avg_width: f64) -> Option<ColumnLayout> {
-        Some(ColumnLayout { typlen, align, avg_width, null_frac: 0.0 })
-    }
-
-    // The false flag: ten (boolean, timestamptz) pairs take 184 bytes a row with their padding, and adding only the
-    // widths (113) made a table with no empty space a third empty. Laid out column by column there is none.
-    #[test]
-    fn bloat_counts_the_padding_before_aligned_columns() {
-        let pairs: Vec<Option<ColumnLayout>> =
-            (0..10).flat_map(|_| [column(1.0, 1.0, 1.0), column(8.0, 8.0, 8.0)]).collect();
-        // 8 KB pages hold 43 rows of 184 + 4 bytes: a million rows fill 23,256 pages.
-        assert_eq!(bloat_bytes(23_256.0, 1_000_000.0, 8_192.0, 100.0, &pairs), Some(0.0));
-        // A third more pages than the rows need is a third empty.
-        let bloat = bloat_bytes(31_008.0, 1_000_000.0, 8_192.0, 100.0, &pairs).unwrap();
-        assert!((bloat / (31_008.0 * 8_192.0) - 0.25).abs() < 0.01, "{bloat}");
-        // Short text isn't aligned; a column without statistics leaves the table out.
-        let text = [column(4.0, 4.0, 4.0), column(-1.0, 4.0, 11.0), column(-1.0, 4.0, 11.0)];
-        assert!(bloat_bytes(1_280.0, 100_000.0, 8_192.0, 100.0, &text).is_some());
-        assert_eq!(bloat_bytes(1_280.0, 100_000.0, 8_192.0, 100.0, &[column(4.0, 4.0, 4.0), None]), None);
-    }
-
-    #[test]
-    fn cost_columns_follow_the_version() {
-        assert!(costs_columns(120_000).is_empty());
-        assert!(costs_columns(130_000).iter().any(|c| c.contains("total_plan_time")));
-        assert!(!costs_columns(140_000).iter().any(|c| c.contains("jit")));
-        assert!(costs_columns(150_000).iter().any(|c| c.contains("jit_emission_time")));
-        assert!(costs_columns(170_000).iter().any(|c| c.contains("jit_deform_time")));
-    }
+    use culprit_model::waits::SignalScope;
+    use culprit_postgres_knowledge::scan::pressure::session_signals;
 
     // Without stats_reset (PostgreSQL 15+ until the first reset) how long the counts ran is unknown: no rate, but the
     // shares that need no time stay.

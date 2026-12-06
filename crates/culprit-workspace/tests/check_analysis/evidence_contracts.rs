@@ -1185,7 +1185,7 @@ fn detached_report_entry_points_clear_tokens_from_both_replay_copies() {
     ws.add_connection(NewConnection {
         name: name.into(),
         input: "postgres://localhost/demo".into(),
-        auth: Some(culprit_core::AuthKind::None),
+        auth: Some(culprit_core::AuthKind::NONE),
         ..Default::default()
     })
     .unwrap();

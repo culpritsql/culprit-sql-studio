@@ -55,7 +55,7 @@ def comma_separated(body):
 def cfg_without_tests(expr):
     """Three-valued cfg evaluation: platform and ordinary feature predicates may be true or false."""
     expr = expr.strip()
-    if expr == "test" or re.fullmatch(r'feature\s*=\s*"test-support"', expr):
+    if expr == "test" or re.fullmatch(r'feature\s*=\s*"(?:native-)?test-support"', expr):
         return False
     group = re.fullmatch(r"(any|all|not)\s*\((.*)\)", expr, re.S)
     if not group:

@@ -40,13 +40,13 @@ pub fn category_info_in(class: WaitClass, profile: &Profile) -> (String, String)
             (t!("core.waits.category.other.label"), t!("core.waits.category.other.meaning", engine = name))
         }
     };
-    let meaning = profile.unavailable_wait_categories().map(|reason| crate::i18n::t(reason, &[])).unwrap_or(meaning);
+    let meaning = profile.unavailable_wait_categories().unwrap_or(meaning);
     (label, meaning)
 }
 
 pub fn category_gist_in(class: WaitClass, profile: &Profile) -> String {
     if let Some(reason) = profile.unavailable_wait_categories() {
-        return crate::i18n::t(reason, &[]);
+        return reason;
     }
     match class {
         WaitClass::Rpc => t!("core.waits.category.rpc.gist"),

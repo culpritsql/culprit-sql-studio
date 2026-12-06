@@ -24,3 +24,9 @@ pub use signal_rules::SIGNAL_RULES;
 pub use sql_helpers::{has_mssql_recompile_hint, mssql_statistics_target};
 
 pub const ID: EngineId = EngineId::from_static("mssql");
+
+/// SQL Server datetime2 projection without offset (at most seven fractional digits),
+/// excluding the 1900-01-01 prelogin sentinel.
+pub fn is_established_login_time(value: &str) -> bool {
+    (19..=27).contains(&value.len()) && culprit_model::time::valid_local_time(value) && !value.starts_with("1900-01-01")
+}

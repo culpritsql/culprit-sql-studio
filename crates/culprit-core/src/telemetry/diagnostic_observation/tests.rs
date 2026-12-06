@@ -38,7 +38,7 @@ fn actor() -> ActivityObservation {
         blocking_status: ActivityBlockingStatus::Known,
         waiting_on_lock: None,
         key: ActivityKey {
-            session: NativeActivityIdentity { id: "51".into(), generation: "session-generation".into() },
+            session: NativeActivityIdentity { id: "51".into(), generation: "2020-01-01T07:00:00.1533333".into() },
             request: Some(NativeActivityIdentity { id: "0".into(), generation: "request-generation".into() }),
             transaction: None,
         },
@@ -170,6 +170,9 @@ fn client_output_episode_uses_the_producer_source_owner() {
 
 fn client_output_episode(engine: EngineId, port: u16, native_wait: &str) -> DiagnosticEpisode {
     let mut row = actor();
+    if engine == crate::engine_ids::POSTGRES {
+        row.key.session.generation = "2020-01-01T11:50:00.000001Z".into();
+    }
     let wait = row.wait.as_mut().unwrap();
     wait.native_type = Some(native_wait.into());
     wait.identified_resources.clear();
@@ -363,7 +366,7 @@ fn a_visible_actor_with_unknown_lock_details_cannot_resolve_a_prior_blocking_inc
         .as_mut()
         .unwrap()
         .owners
-        .push(ActivityWaitOwner::Session { id: "52".into(), generation: Some("owner-generation".into()) });
+        .push(ActivityWaitOwner::Session { id: "52".into(), generation: Some("2020-01-01T07:02:00.1533333".into()) });
     blocked.wait.as_mut().unwrap().elapsed_ms = Some("120000".into());
     let first = observe(&frame(1, vec![blocked.clone()], true), None);
     assert!(first.checkpoint.episodes.iter().any(|episode| matches!(

@@ -327,8 +327,8 @@ fn invalid_original_rows_are_withheld_before_masking_and_the_explicit_gap_surviv
 fn private_source_label_masking_collisions_withhold_the_carrier_instead_of_overwriting_a_point() {
     let roster = culprit_portable_roster::builtin_roster();
     let mut read = read();
-    let original_label = "private-cache-source-collision";
-    let masked_label = format!("redacted-{}", digest(original_label.as_bytes()));
+    let original_label = "private-cache-source-collision-a";
+    let colliding_label = "private-cache-source-collision-b";
     let SourceObservation::Snapshot { snapshot: header, header: None, scope: None } = &mut read.description.observation
     else {
         panic!()
@@ -336,14 +336,19 @@ fn private_source_label_masking_collisions_withhold_the_carrier_instead_of_overw
     header.records = 2;
     header.sources = vec![
         StateSourceCoverage::observed(original_label.into(), 1, true),
-        StateSourceCoverage::observed(masked_label.clone(), 1, true),
+        StateSourceCoverage::observed(colliding_label.into(), 1, true),
     ];
     read.observations[0].source = original_label.into();
     let mut second = read.observations[0].clone();
-    second.source = masked_label.into();
+    second.source = colliding_label.into();
     read.observations.push(second);
     assert!(read.is_valid(), "independent original native namespaces remain distinct before sharing");
-    let original = snapshot(read);
+    let mut original = snapshot(read);
+    let shared_token = culprit_model::RedactionToken::parse(&format!("redacted-{}", "a".repeat(64))).unwrap();
+    original.redaction_stamps = Some(culprit_model::RedactionStamps::from_entries(std::collections::BTreeMap::from([
+        ((culprit_model::SensitiveKind::SourceName, original_label.to_owned()), shared_token.clone()),
+        ((culprit_model::SensitiveKind::SourceName, colliding_label.to_owned()), shared_token),
+    ])));
     let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &original)).unwrap();
     assert!(crate::facts::mssql::cached_runtime(&shared).is_none());
     assert!(
@@ -352,6 +357,7 @@ fn private_source_label_masking_collisions_withhold_the_carrier_instead_of_overw
         )
     );
     assert!(!serde_json::to_string(&shared).unwrap().contains(original_label));
+    assert!(!serde_json::to_string(&shared).unwrap().contains(colliding_label));
     assert_eq!(crate::facts::mssql::cached_runtime(&original).unwrap().observations.len(), 2);
 }
 

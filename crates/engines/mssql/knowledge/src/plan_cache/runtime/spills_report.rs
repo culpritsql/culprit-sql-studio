@@ -115,7 +115,7 @@ impl CompletedSpillReference {
         }
     }
 
-    pub fn position_key(&self) -> &str {
+    fn position_key(&self) -> &str {
         match self {
             Self::NativeRead { observation_key, .. } => observation_key,
             Self::Captured { reference } => &reference.record_id,

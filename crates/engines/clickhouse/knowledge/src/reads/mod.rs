@@ -29,8 +29,8 @@ pub use recorded::{
     recorded_plan_parameters, required_queries, select_terminal_plan,
 };
 pub use rows::{
-    ColumnRow, ExampleRow, ExecutionRow, FamilyRow, LiveProcessRow, ProcessRow, ServerVersionRow, TableRow,
-    TerminalPlanRow, TimelineRow,
+    ColumnRow, ExampleRow, ExecutionRow, FamilyRow, LiveProcessRow, PlanAvailabilityRow, ProcessRow, ServerVersionRow,
+    TableRow, TerminalPlanRow, TimelineRow,
 };
 pub use validation::{
     CheckedCapture, ClickHouseDataset, NativeRow, Operational, QualifiedOperationalPoint, ReadScope, check_capture,
@@ -52,6 +52,11 @@ pub const PLAN_AVAILABILITY_SQL: &str = concat!(
 /// Render the estimate command for a statement already admitted by the host.
 pub fn explain_statement(statement: &str) -> String {
     format!("EXPLAIN PLAN json=1, indexes=1 {statement}")
+}
+
+/// ClickHouse 25.9+ accepts the pruning-plan HTTP output setting when explaining a query.
+pub fn supports_pruning_plan_output(version: &str) -> bool {
+    culprit_model::version_at_least(version, [25, 9, 0])
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

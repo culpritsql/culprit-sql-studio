@@ -50,6 +50,9 @@ pub(super) fn attachment(kind: Analysis, dataset: Option<SnapshotDataset>) -> Re
         Analysis::HyperscaleLogComponents => {
             |captured, _| CapturedScanEvidence::hyperscale_log_components(Box::new(captured.into_operational_read()?))
         }
+        Analysis::TempdbMetadataMemory => {
+            |captured, _| CapturedScanEvidence::tempdb_metadata_memory(Box::new(captured.into_operational_read()?))
+        }
         _ => return Err(unsupported()),
     };
     Ok(Attachment::Snapshot { dataset, decode })

@@ -1,9 +1,15 @@
 use super::{
     CollectionStop, ConnectionOutcomeSnapshot, CounterNature, CounterUnit, MeasurementValue, NativeCounterSample,
-    NativeCounterSet, NativeIdentity, ObservationReadContext, ResetMarker, StateSourceCoverage, opaque, redact,
+    NativeCounterSet, NativeIdentity, ObservationReadContext, ResetMarker, StateSourceCoverage, redact,
 };
+use crate::redact::visit;
 use crate::{ConnectionOutcomeMetricKind, ConnectionOutcomeObservation, DatabaseIdentity, MeasurementScope};
+use culprit_model::{RedactionStamps, RedactionToken, SensitiveKind, StampLookup};
 use std::collections::BTreeMap;
+
+fn stamp(read: &ConnectionOutcomeSnapshot) -> RedactionStamps {
+    visit::test_stamps::stamps_for(|record| visit::visit_connection_outcomes(read, record))
+}
 
 fn sample() -> Box<ConnectionOutcomeSnapshot> {
     let row = ConnectionOutcomeObservation {
@@ -57,7 +63,8 @@ fn sample() -> Box<ConnectionOutcomeSnapshot> {
 fn sharing_preserves_native_semantics_and_rates_without_physical_identity_or_private_metadata() {
     let read = sample();
     let before = read.rate(ConnectionOutcomeMetricKind::SessionsEstablished);
-    let redacted = redact(read).unwrap();
+    let stamps = stamp(&read);
+    let redacted = redact(read, &stamps.lookup()).unwrap();
     assert_eq!(redacted.rate(ConnectionOutcomeMetricKind::SessionsEstablished), before);
     let json = serde_json::to_string(&redacted).unwrap();
     for private in
@@ -65,7 +72,7 @@ fn sharing_preserves_native_semantics_and_rates_without_physical_identity_or_pri
     {
         assert!(!json.contains(private), "{private}");
     }
-    assert_eq!(serde_json::to_string(&redact(redacted).unwrap()).unwrap(), json);
+    assert_eq!(serde_json::to_string(&redact(redacted, &StampLookup::shared()).unwrap()).unwrap(), json);
 }
 
 #[test]
@@ -189,7 +196,9 @@ fn mapped_and_unmapped_labels_are_masked_without_changing_exact_measurements_or_
             })
             .collect::<Vec<_>>()
     };
-    let redacted = redact(read.clone()).unwrap();
+    let stamps = stamp(&read);
+    let lookup = stamps.lookup();
+    let redacted = redact(read.clone(), &lookup).unwrap();
     assert!(redacted.is_valid());
     assert_eq!(measurements(&redacted), measurements(&read));
     assert_eq!(redacted.rate(ConnectionOutcomeMetricKind::SessionsEstablished), Some(rate));
@@ -207,7 +216,8 @@ fn mapped_and_unmapped_labels_are_masked_without_changing_exact_measurements_or_
         assert_eq!(mapped.counters.properties.get(key), read.observations[0].counters.properties.get(key));
     }
     let unmapped = &redacted.observations[1];
-    assert_eq!(unmapped.source, opaque("private-native-source/path"));
+    assert_eq!(unmapped.source, lookup.mask(SensitiveKind::SourceName, "private-native-source/path"));
+    assert!(unmapped.source.starts_with("redacted-"));
     assert_eq!(redacted.sources[1].source, unmapped.source);
     assert!(redacted.profile(unmapped).is_none());
     let json = serde_json::to_string(&redacted).unwrap();
@@ -215,7 +225,7 @@ fn mapped_and_unmapped_labels_are_masked_without_changing_exact_measurements_or_
     assert!(!json.contains("user:secret"));
     assert!(json.contains("9007199254740993") && json.contains("18446744073709551615"));
     assert_eq!(
-        serde_json::to_value(redact(redacted).unwrap()).unwrap(),
+        serde_json::to_value(redact(redacted, &StampLookup::shared()).unwrap()).unwrap(),
         serde_json::from_str::<serde_json::Value>(&json).unwrap()
     );
     assert_eq!(serde_json::to_value(read).unwrap(), original);
@@ -226,7 +236,8 @@ fn an_unmapped_row_does_not_hide_a_source_positively_recognized_in_another_row()
     let mut read = sample();
     add_row(&mut read, unmapped_row("pg_stat_database", "private-unrecognized-schema"));
     assert!(read.is_valid());
-    let redacted = redact(read).unwrap();
+    let stamps = stamp(&read);
+    let redacted = redact(read, &stamps.lookup()).unwrap();
     assert_eq!(redacted.sources[0].source, "pg_stat_database");
     assert_eq!(redacted.sources[0].records, 2);
     assert!(redacted.observations.iter().all(|row| row.source == "pg_stat_database"));
@@ -235,56 +246,73 @@ fn an_unmapped_row_does_not_hide_a_source_positively_recognized_in_another_row()
     assert!(!serde_json::to_string(&redacted).unwrap().contains("private"));
 }
 
-fn colliding_read(kind: &str) -> Box<ConnectionOutcomeSnapshot> {
+fn colliding_read(kind: &str) -> (Box<ConnectionOutcomeSnapshot>, RedactionStamps) {
     let mut read = sample();
-    let private = "private-collision-label";
-    let masked = opaque(private);
-    match kind {
+    let private_a = "private-collision-label-a";
+    let private_b = "private-collision-label-b";
+    let collision_kind = match kind {
         "property" => {
             let properties = &mut read.observations[0].counters.properties;
-            properties.insert(private.into(), "value-one".into());
-            properties.insert(masked, "value-two".into());
+            properties.insert(private_a.into(), "value-one".into());
+            properties.insert(private_b.into(), "value-two".into());
+            SensitiveKind::PropertyKey
         }
         "qualifier" => {
             let qualifiers = &mut read.observations[0].counters.identity.qualifiers;
-            qualifiers.insert(private.into(), "value-one".into());
-            qualifiers.insert(masked, "value-two".into());
+            qualifiers.insert(private_a.into(), "value-one".into());
+            qualifiers.insert(private_b.into(), "value-two".into());
+            SensitiveKind::NativeQualifierKey
         }
         "counter" => {
             let mut first = read.observations[0].counters.counters[0].clone();
-            first.key = private.into();
+            first.key = private_a.into();
             let mut second = first.clone();
-            second.key = masked;
+            second.key = private_b.into();
             read.observations[0].counters.counters.extend([first, second]);
+            SensitiveKind::CounterKey
         }
         "source" => {
-            add_row(&mut read, unmapped_row(private, "native-one"));
-            add_row(&mut read, unmapped_row(&masked, "native-two"));
+            add_row(&mut read, unmapped_row(private_a, "native-one"));
+            add_row(&mut read, unmapped_row(private_b, "native-two"));
+            SensitiveKind::SourceName
         }
         "identity" => {
-            add_row(&mut read, unmapped_row("pg_stat_database", private));
-            add_row(&mut read, unmapped_row("pg_stat_database", &masked));
+            add_row(&mut read, unmapped_row("pg_stat_database", private_a));
+            add_row(&mut read, unmapped_row("pg_stat_database", private_b));
+            SensitiveKind::NativeIdentity
         }
         _ => panic!("unknown controlled collision"),
-    }
+    };
     assert!(read.is_valid(), "the original {kind} labels are distinct");
-    read
+    let mut entries = BTreeMap::new();
+    let mut next = 0u64;
+    visit::visit_connection_outcomes(&read, &mut |k, raw| {
+        entries.entry((k, raw.to_owned())).or_insert_with(|| {
+            next += 1;
+            RedactionToken::parse(&format!("redacted-{next:064x}")).unwrap()
+        });
+    });
+    let shared_token = RedactionToken::parse(&format!("redacted-{}", "f".repeat(64))).unwrap();
+    entries.insert((collision_kind, private_a.into()), shared_token.clone());
+    entries.insert((collision_kind, private_b.into()), shared_token);
+    (read, RedactionStamps::from_entries(entries))
 }
 
 #[test]
 fn masking_collisions_withhold_the_carrier_without_overwriting_evidence_and_keep_an_explicit_gap() {
     let roster = culprit_portable_roster::builtin_roster();
     for kind in ["property", "qualifier", "counter", "source", "identity"] {
-        let read = colliding_read(kind);
+        let (read, stamps) = colliding_read(kind);
         let original = serde_json::to_value(&read).unwrap();
         assert_eq!(
-            redact(read.clone()).unwrap_err().detail,
+            redact(read.clone(), &stamps.lookup()).unwrap_err().detail,
             Some(crate::ErrorDetail::CollectionStopped(CollectionStop::InvalidPage)),
             "{kind}"
         );
         let mut snapshot: crate::SnapshotDraft =
             serde_json::from_str(include_str!("../../../../../fixtures/mssql-demo.json")).unwrap();
         snapshot.pressure.get_or_insert_default().native.connection_outcomes = Some(read);
+        snapshot.redaction_stamps = Some(stamps);
         let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot)).unwrap();
         assert!(shared.pressure.as_ref().unwrap().native.connection_outcomes.is_none(), "{kind}");
         let source = shared.sources.iter().find(|source| source.source == crate::source_id::SESSIONS).unwrap();

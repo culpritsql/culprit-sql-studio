@@ -124,7 +124,15 @@ async fn opaque_component_result_allows_a_known_native_alias_but_not_a_foreign_c
     let (_home, workspace, state) = workspace(batch, SourceShutdown::Quiescent);
     let original = analyze(&captured).await;
     let report = crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
-        workspace.scan_with_captured_hyperscale_log_components("shop", &options(), None, original, operation).await
+        workspace
+            .scan_with_captured_evidence(
+                "shop",
+                &options(),
+                None,
+                culprit_workspace::CapturedEvidenceInput::HyperscaleLogComponents(original),
+                operation,
+            )
+            .await
     })
     .await
     .unwrap();
@@ -132,7 +140,13 @@ async fn opaque_component_result_allows_a_known_native_alias_but_not_a_foreign_c
     let original = analyze(&captured).await;
     assert!(
         crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| workspace
-            .scan_with_captured_hyperscale_log_components("another-connection", &options(), None, original, operation)
+            .scan_with_captured_evidence(
+                "another-connection",
+                &options(),
+                None,
+                culprit_workspace::CapturedEvidenceInput::HyperscaleLogComponents(original),
+                operation
+            )
             .await)
         .await
         .is_err()

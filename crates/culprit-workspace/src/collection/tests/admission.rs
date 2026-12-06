@@ -31,7 +31,7 @@ impl From<&ConnectionSpec> for SavedRoute {
             port: spec.port,
             database: spec.database.clone(),
             user: spec.user.clone(),
-            auth: spec.auth,
+            auth: spec.auth.clone(),
             options: spec.options.clone(),
             ssh: spec.ssh.clone(),
         }
@@ -95,7 +95,7 @@ struct Credentials(Arc<Boundaries>);
 #[async_trait::async_trait]
 impl DatabaseAuthentication for Credentials {
     fn auth_kind(&self) -> AuthKind {
-        AuthKind::Entra
+        AuthKind::ENTRA
     }
     async fn credential(
         &self,
@@ -210,6 +210,7 @@ fn configured(path: &Path, state: &Arc<Boundaries>) -> Workspace {
         .with_provider(
             engine_ids::POSTGRES,
             ProviderRegistration::new(
+                engine_ids::POSTGRES,
                 Arc::new(move |spec, _context| {
                     factories.factories.fetch_add(1, Ordering::SeqCst);
                     factories.constructed.lock().unwrap().push(SavedRoute::from(spec));
@@ -220,13 +221,14 @@ fn configured(path: &Path, state: &Arc<Boundaries>) -> Workspace {
                 vec![],
             )
             .unwrap(),
-        );
+        )
+        .unwrap();
     workspace
         .add_connection(NewConnection {
             name: "pilot".into(),
             input: "host=fixture.postgres.database.azure.com port=5432 dbname=orders user=reader".into(),
             engine: Some(engine_ids::POSTGRES),
-            auth: Some(AuthKind::Entra),
+            auth: Some(AuthKind::ENTRA),
             ..Default::default()
         })
         .unwrap();
@@ -338,7 +340,7 @@ fn native_route_revision_reads_only_saved_metadata_with_hostile_authentication_a
             Ok(())
         })
         .unwrap();
-    for auth in [AuthKind::Password, AuthKind::Entra, AuthKind::AwsIam, AuthKind::None] {
+    for auth in [AuthKind::PASSWORD, AuthKind::ENTRA, AuthKind::AWS_IAM, AuthKind::NONE] {
         workspace
             .store
             .update("pilot", |saved| {
@@ -403,7 +405,7 @@ async fn admitted_authentication_keeps_the_captured_route_and_never_opens_after_
         host: original.host.clone(),
         port: original.port,
         user: original.user.clone(),
-        auth: original.auth,
+        auth: original.auth.clone(),
         region: original.option("region").map(str::to_string),
         tenant: original.option("entra-tenant").map(str::to_string),
         client_id: original.option("entra-client-id").map(str::to_string),
@@ -420,7 +422,7 @@ async fn admitted_authentication_keeps_the_captured_route_and_never_opens_after_
             saved.port = Some(6543);
             saved.database = Some("replacement".into());
             saved.user = Some("replacement-user".into());
-            saved.auth = AuthKind::None;
+            saved.auth = AuthKind::NONE;
             saved.environment = Environment::Development;
             saved.options.insert("application_name".into(), "replacement".into());
             saved.ssh = Some(SshConfig {

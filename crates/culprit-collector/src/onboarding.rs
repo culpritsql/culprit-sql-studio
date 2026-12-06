@@ -239,7 +239,7 @@ fn plan_inventory_with(
             port: candidate.port,
             database,
             user: candidate.user.clone().filter(|u| !u.trim().is_empty()),
-            auth: candidate.auth,
+            auth: candidate.auth.clone(),
             options: candidate.options.clone(),
             shard: shard.clone(),
             admission_group: admission_group.clone(),

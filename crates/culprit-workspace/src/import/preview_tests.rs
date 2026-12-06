@@ -61,11 +61,11 @@ fn preview_and_save_keep_entra_logins_for_postgres_and_mysql() {
     assert_eq!(candidates.len(), 2);
     for candidate in &candidates {
         let review = candidate.review.as_ref().unwrap();
-        assert_eq!(review.auth, AuthKind::Entra);
+        assert_eq!(review.auth, AuthKind::ENTRA);
         assert_eq!(review.user.as_deref(), Some("owner_role"));
         assert!(!serde_json::to_string(review).unwrap().contains("discard-this-password"));
         let stored = import_and_read(&ws, candidate, &candidate.alias);
-        assert_eq!(stored.auth, AuthKind::Entra);
+        assert_eq!(stored.auth, AuthKind::ENTRA);
         assert_eq!(stored.user.as_deref(), Some("owner_role"));
     }
 }
@@ -594,7 +594,7 @@ fn token_routes_store_and_review_the_connector_policy() {
     assert_eq!(rows.len(), 4);
     for row in &rows {
         let review = row.review.as_ref().unwrap();
-        assert_eq!(review.auth, AuthKind::Entra);
+        assert_eq!(review.auth, AuthKind::ENTRA);
         assert!(review.source_tls_not_imported);
         assert!(!review.weaker_than_default);
         assert_eq!(review.trust_server_certificate, None);
@@ -612,7 +612,7 @@ fn token_routes_store_and_review_the_connector_policy() {
             import_and_read(&ws, row, &row.alias)
         };
         assert_eq!(stored.options, BTreeMap::from([(key.into(), mode.into())]));
-        assert_eq!(stored.auth, AuthKind::Entra);
+        assert_eq!(stored.auth, AuthKind::ENTRA);
     }
 }
 

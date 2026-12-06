@@ -193,11 +193,12 @@ fn findings_tile(report: &Report) -> Tile {
     let active = report.findings.iter().filter(|f| f.is_actionable());
     let touched_share = top_findings_share(&report.snapshot, active.clone()).unwrap_or(0.0);
     let top_cost = crate::analysis::support::top_findings_cost(&report.snapshot, active);
-    let stopped_by_first_scan = report.snapshot.workload.as_ref().is_some_and(|w| {
-        report.findings.iter().filter(|f| f.inactive).all(|f| {
-            f.last_seen.as_deref().is_some_and(|last| crate::analysis::refine::last_ran_by_first_scan(w, last))
-        })
-    });
+    let stopped_by_first_scan =
+        report.snapshot.workload.as_ref().is_some_and(|w| {
+            report.findings.iter().filter(|f| f.inactive).all(|f| {
+                f.last_seen.as_deref().is_some_and(|last| culprit_checks::refine::last_ran_by_first_scan(w, last))
+            })
+        });
     map_tile(portable_findings::findings(portable_findings::FindingsTileInput {
         findings: &bases,
         window_phrase: report.snapshot.workload.as_ref().map(window_phrase),
@@ -213,7 +214,7 @@ fn top_queries_tile(s: &Snapshot, profile: &Profile) -> Tile {
             query: q,
             is_history: crate::analysis::query_is_history(s, q),
             stopped: crate::analysis::query_stopped(s, q).is_some(),
-            ran_once: crate::analysis::ran_once(q),
+            ran_once: culprit_check_kit::evidence::ran_once(q),
         })
         .collect();
     map_tile(portable_top_queries::top_queries(s.workload.as_ref(), candidates))

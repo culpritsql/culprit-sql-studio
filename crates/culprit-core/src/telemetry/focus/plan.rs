@@ -69,7 +69,7 @@ impl DiagnosticEpisode {
             return Err(crate::locate_error!(invalid()));
         }
         let (Some(epoch), Some(statement)) = (&native.epoch, &original.statement_identity) else { return Ok(None) };
-        if !original.has_session_generation_authority()
+        if !original.has_session_generation_authority_for_engine(&source.target.engine())
             || !scope.partition.is_qualified()
             || !matches!(original.scope, ActivityScopeBasis::RequestDatabase | ActivityScopeBasis::SessionDatabase)
         {
@@ -131,7 +131,7 @@ impl DiagnosticEpisode {
         let (Some(epoch), Some(statement)) = (&native.epoch, &original.statement_identity) else {
             return Ok(PageWaitFocusPlan::Unavailable(DiagnosticAnalysisIssue::MissingNativeIdentity));
         };
-        if !original.has_session_generation_authority()
+        if !original.has_session_generation_authority_for_engine(&source.target.engine())
             || self.scope.native_epoch.is_none()
             || !scope.partition.is_qualified()
             || statement_identity.is_none()

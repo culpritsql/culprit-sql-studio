@@ -86,7 +86,7 @@ pub fn setting_names(flavor: Flavor) -> impl Iterator<Item = &'static str> {
 }
 
 fn show_global(kind: &str, names: impl Iterator<Item = &'static str>) -> String {
-    let names = names.map(|name| format!("'{name}'")).collect::<Vec<_>>().join(", ");
+    let names = names.map(culprit_mysql_portable::quote_string_literal).collect::<Vec<_>>().join(", ");
     format!("/* culprit */ SHOW GLOBAL {kind} WHERE Variable_name IN ({names})")
 }
 
@@ -601,14 +601,58 @@ pub fn redo_counter(
     }
 }
 
+/// Aggregate label for combined InnoDB redo log files.
+pub fn merged_redo_log_label(name: &str) -> Option<&'static str> {
+    (name.contains("ib_redo") || name.contains("ib_logfile")).then_some("redo log")
+}
+
 #[cfg(test)]
 mod redo_tests {
-    use super::{RedoCounter, redo_counter};
+    use super::{RedoCounter, merged_redo_log_label, redo_counter};
     use culprit_model::{
-        MeasurementScope,
+        FileKind, MeasurementScope,
         measurement::CounterUnit,
         native_counters::{CounterNature, NativeCounterSample},
+        resources::{FileIo, FileIoContext, merged_from},
+        signals::merge_logs_with,
     };
+
+    #[test]
+    fn redo_files_add_up_to_one_log() {
+        let file = |name: &str, kind: FileKind, writes: f64, write_ms: f64| FileIo {
+            context: FileIoContext::STORAGE,
+            name: name.into(),
+            name_token: None,
+            kind,
+            database: None,
+            reads: 0.0,
+            read_ms: None,
+            read_bytes: None,
+            writes,
+            write_ms: Some(write_ms),
+            write_bytes: None,
+            scope: None,
+            stats_reset: None,
+            queued_read_ms: None,
+            queued_write_ms: None,
+            logical_size: None,
+            maximum_size: None,
+            write_operation: None,
+        };
+        let files = vec![
+            file("#ib_redo10", FileKind::Log, 600.0, 3.0),
+            file("#ib_redo11", FileKind::Log, 900.0, 6.0),
+            file("shop/orders.ibd", FileKind::Data, 10.0, 1.0),
+        ];
+        let merged = merge_logs_with(&files, merged_redo_log_label);
+        let log = merged.iter().find(|f| f.kind == FileKind::Log).unwrap();
+        assert_eq!((log.name.as_str(), log.writes, log.write_ms), ("redo log", 1_500.0, Some(9.0)));
+        assert_eq!(merged.len(), 2);
+        // What it was made of, by the names the snapshot gives them.
+        assert_eq!(merged_from(log, &files), [files[0].reference(), files[1].reference()]);
+        let data = merged.iter().find(|f| f.kind == FileKind::Data).unwrap();
+        assert_eq!(merged_from(data, &files), [data.reference()]);
+    }
 
     #[test]
     fn redo_totals_require_the_native_source_counter_name_unit_and_nature() {

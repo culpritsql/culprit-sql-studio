@@ -36,7 +36,10 @@ impl<'a> ActivityFrameEvidence<'a> {
         context_error: fn() -> Error,
     ) -> Result<Self> {
         let native = validate_header(source, rows.len(), read_complete)?;
-        let index = ActivityIndex::new(rows.iter().map(|row| row.observation))?;
+        let engine = source.target.engine();
+        let index = ActivityIndex::with_authority(rows.iter().map(|row| row.observation), |row| {
+            row.has_session_generation_authority_for_engine(&engine)
+        })?;
         let references = validate_reference_shape(native, rows)?;
 
         let context = source.activity_read_context().map_err(|_| crate::locate_error!(context_error()))?;

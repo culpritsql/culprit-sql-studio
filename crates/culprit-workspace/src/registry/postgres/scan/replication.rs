@@ -18,6 +18,14 @@ impl QueryRead for Reader {
         self.calls.push(sql.into());
         self.replies.pop_front().expect("unexpected replication query")
     }
+    async fn query_array_rows(
+        &mut self,
+        sql: &str,
+        _: culprit_pgwire_host::ArrayParameter,
+        limit: usize,
+    ) -> Result<Vec<Row>> {
+        self.query(sql, limit).await
+    }
 }
 fn context(standby: bool, full_visibility: bool) -> Row {
     context_with_pause(standby, full_visibility, ReplayPauseAccess { requested: true, state: true })

@@ -109,20 +109,23 @@ fn structured_security_replaces_raw_options_before_validation() {
 #[tokio::test]
 async fn incompatible_structured_options_refuse_test_and_save_for_new_and_saved_connections() {
     let home = tempfile::tempdir().unwrap();
-    let ws = Workspace::open_in(home.path(), Arc::new(culprit_portable_roster::builtin_roster())).with_provider(
-        engine_ids::MYSQL,
-        culprit_workspace::ProviderRegistration::new(
-            Arc::new(|_, _| panic!("incompatible settings must be refused before constructing a provider")),
-            culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
-            Vec::new(),
+    let ws = Workspace::open_in(home.path(), Arc::new(culprit_portable_roster::builtin_roster()))
+        .with_provider(
+            engine_ids::MYSQL,
+            culprit_workspace::ProviderRegistration::new(
+                engine_ids::MYSQL,
+                Arc::new(|_, _| panic!("incompatible settings must be refused before constructing a provider")),
+                culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
+                Vec::new(),
+            )
+            .unwrap(),
         )
-        .unwrap(),
-    );
+        .unwrap();
     let input = "mysql://reader@db.example/orders";
     ws.add_connection_in(NewConnection {
         name: "saved".into(),
         input: input.into(),
-        auth: Some(AuthKind::None),
+        auth: Some(AuthKind::NONE),
         ..Default::default()
     })
     .unwrap();
@@ -136,7 +139,7 @@ async fn incompatible_structured_options_refuse_test_and_save_for_new_and_saved_
     let new = NewConnection {
         name: "draft".into(),
         input: input.into(),
-        auth: Some(AuthKind::None),
+        auth: Some(AuthKind::NONE),
         security: Some(security.clone()),
         ..Default::default()
     };
@@ -174,27 +177,30 @@ async fn absent_security_keeps_supported_legacy_and_blank_tls_options_in_test_an
             options.insert("SSL-CA".into(), "legacy-ca.pem".into());
         }
         let expected = options.clone();
-        let ws = Workspace::open_in(home.path(), Arc::new(culprit_portable_roster::builtin_roster())).with_provider(
-            engine_ids::MYSQL,
-            culprit_workspace::ProviderRegistration::new(
-                Arc::new(move |spec, _| {
-                    assert_eq!(spec.options, expected);
-                    assert_eq!(spec.environment, Environment::Staging);
-                    Ok(Box::new(Probe {
-                        engine: engine_ids::MYSQL,
-                        started: None,
-                        released: Arc::new(AtomicUsize::new(0)),
-                    }))
-                }),
-                culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
-                Vec::new(),
+        let ws = Workspace::open_in(home.path(), Arc::new(culprit_portable_roster::builtin_roster()))
+            .with_provider(
+                engine_ids::MYSQL,
+                culprit_workspace::ProviderRegistration::new(
+                    engine_ids::MYSQL,
+                    Arc::new(move |spec, _| {
+                        assert_eq!(spec.options, expected);
+                        assert_eq!(spec.environment, Environment::Staging);
+                        Ok(Box::new(Probe {
+                            engine: engine_ids::MYSQL,
+                            started: None,
+                            released: Arc::new(AtomicUsize::new(0)),
+                        }))
+                    }),
+                    culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
+                    Vec::new(),
+                )
+                .unwrap(),
             )
-            .unwrap(),
-        );
+            .unwrap();
         ws.add_connection_in(NewConnection {
             name: "saved".into(),
             input: "mysql://reader@db.example/orders".into(),
-            auth: Some(AuthKind::None),
+            auth: Some(AuthKind::NONE),
             environment: Environment::Production,
             ..Default::default()
         })
@@ -290,6 +296,7 @@ async fn draft_tests_use_saved_secrets_and_never_persist_even_when_the_provider_
         .with_provider(
             engine_ids::MYSQL,
             culprit_workspace::ProviderRegistration::new(
+                engine_ids::MYSQL,
                 Arc::new(|spec, _context| {
                     assert_eq!(spec.password.as_ref().map(Secret::expose_secret), Some("saved-secret"));
                     assert_eq!(spec.option("ssl-mode"), Some("DISABLED"));
@@ -299,7 +306,8 @@ async fn draft_tests_use_saved_secrets_and_never_persist_even_when_the_provider_
                 Vec::new(),
             )
             .unwrap(),
-        );
+        )
+        .unwrap();
     ws.add_connection_in(NewConnection {
         name: "imported".into(),
         input: "mariadb://reader@db.example/orders?sslmode=VERIFY_IDENTITY".into(),
@@ -334,6 +342,7 @@ async fn new_connections_test_and_save_the_same_explicit_override() {
         .with_provider(
             engine_ids::POSTGRES,
             culprit_workspace::ProviderRegistration::new(
+                engine_ids::POSTGRES,
                 Arc::new(move |spec, _context| {
                     assert_eq!(spec.option("sslmode"), Some("disable"));
                     assert_eq!(spec.password.as_ref().map(Secret::expose_secret), Some("draft-secret"));
@@ -343,7 +352,8 @@ async fn new_connections_test_and_save_the_same_explicit_override() {
                 Vec::new(),
             )
             .unwrap(),
-        );
+        )
+        .unwrap();
     let new = NewConnection {
         name: "new".into(),
         input: "postgres://reader@db.example/orders?sslmode=verify-full".into(),
@@ -382,6 +392,7 @@ async fn cancellation_releases_the_draft_provider_without_saving() {
             .with_provider(
                 engine_ids::POSTGRES,
                 culprit_workspace::ProviderRegistration::new(
+                    engine_ids::POSTGRES,
                     Arc::new(move |_, _context| {
                         Ok(Box::new(Probe {
                             engine: engine_ids::POSTGRES,
@@ -393,12 +404,13 @@ async fn cancellation_releases_the_draft_provider_without_saving() {
                     Vec::new(),
                 )
                 .unwrap(),
-            ),
+            )
+            .unwrap(),
     );
     ws.add_connection_in(NewConnection {
         name: "saved".into(),
         input: "postgres://reader@db.example/orders".into(),
-        auth: Some(AuthKind::None),
+        auth: Some(AuthKind::NONE),
         ..Default::default()
     })
     .unwrap();
@@ -435,7 +447,7 @@ fn rejected_security_changes_leave_all_saved_metadata_untouched() {
     ws.add_connection_in(NewConnection {
         name: "cloud".into(),
         input: "mysql://reader@service.mysql.database.azure.com/orders".into(),
-        auth: Some(AuthKind::Entra),
+        auth: Some(AuthKind::ENTRA),
         ..Default::default()
     })
     .unwrap();
@@ -554,6 +566,7 @@ async fn assert_raw_tls_refusal(engine: EngineId, input: &str) {
         .with_provider(
             engine.clone(),
             culprit_workspace::ProviderRegistration::new(
+                engine.clone(),
                 Arc::new(move |_, _| {
                     observed.fetch_add(1, Ordering::SeqCst);
                     Ok(Box::new(Probe {
@@ -566,7 +579,8 @@ async fn assert_raw_tls_refusal(engine: EngineId, input: &str) {
                 Vec::new(),
             )
             .unwrap(),
-        );
+        )
+        .unwrap();
     let new = NewConnection { name: "draft".into(), input: input.into(), ..Default::default() };
     let parsed = ws.parse_connection_in(input, None, false);
     let parsed_with_ssh = ws.parse_connection_in(input, None, true);
@@ -604,15 +618,18 @@ fn public_raw_save_refuses_the_system_ca_without_identity_verification() {
 #[tokio::test]
 async fn saved_settings_with_no_object_refuse_incompatible_certificates_without_a_write() {
     let home = tempfile::tempdir().unwrap();
-    let ws = Workspace::open_in(home.path(), Arc::new(culprit_portable_roster::builtin_roster())).with_provider(
-        engine_ids::POSTGRES,
-        culprit_workspace::ProviderRegistration::new(
-            Arc::new(|_, _| Err(Error::new(ErrorCode::ConnectionFailed, "unexpected provider construction"))),
-            culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
-            Vec::new(),
+    let ws = Workspace::open_in(home.path(), Arc::new(culprit_portable_roster::builtin_roster()))
+        .with_provider(
+            engine_ids::POSTGRES,
+            culprit_workspace::ProviderRegistration::new(
+                engine_ids::POSTGRES,
+                Arc::new(|_, _| Err(Error::new(ErrorCode::ConnectionFailed, "unexpected provider construction"))),
+                culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
+                Vec::new(),
+            )
+            .unwrap(),
         )
-        .unwrap(),
-    );
+        .unwrap();
     ws.add_connection_in(NewConnection {
         name: "legacy".into(),
         input: "postgres://reader@orders.example.test/orders".into(),
@@ -667,23 +684,26 @@ async fn supported_raw_tls_options_parse_save_and_reach_the_connector() {
     let home = tempfile::tempdir().unwrap();
     let mut ws = Workspace::open_in(home.path(), Arc::new(culprit_portable_roster::builtin_roster()));
     for id in [engine_ids::POSTGRES, engine_ids::MSSQL] {
-        ws = ws.with_provider(
-            id,
-            culprit_workspace::ProviderRegistration::new(
-                Arc::new(|spec, _| {
-                    // Validate the real connector's configuration before returning a local probe result.
-                    let connector = culprit_workspace::registry::provider(spec)?;
-                    Ok(Box::new(Probe {
-                        engine: connector.engine().id(),
-                        started: None,
-                        released: Arc::new(AtomicUsize::new(0)),
-                    }))
-                }),
-                culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
-                Vec::new(),
+        ws = ws
+            .with_provider(
+                id.clone(),
+                culprit_workspace::ProviderRegistration::new(
+                    id,
+                    Arc::new(|spec, _| {
+                        // Validate the real connector's configuration before returning a local probe result.
+                        let connector = culprit_workspace::registry::provider(spec)?;
+                        Ok(Box::new(Probe {
+                            engine: connector.engine().id(),
+                            started: None,
+                            released: Arc::new(AtomicUsize::new(0)),
+                        }))
+                    }),
+                    culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
+                    Vec::new(),
+                )
+                .unwrap(),
             )
-            .unwrap(),
-        );
+            .unwrap();
     }
     let ca = concat!(env!("CARGO_MANIFEST_DIR"), "/../authentication/culprit-auth-aws/certs/rds-global-bundle.pem");
     for (name, input, mode, trust_override, ca) in [
@@ -719,22 +739,25 @@ async fn supported_raw_tls_options_parse_save_and_reach_the_connector() {
 #[tokio::test]
 async fn legacy_sql_server_tls_spellings_parse_test_save_and_reopen_with_the_override() {
     let home = tempfile::tempdir().unwrap();
-    let ws = Workspace::open_in(home.path(), Arc::new(culprit_portable_roster::builtin_roster())).with_provider(
-        engine_ids::MSSQL,
-        culprit_workspace::ProviderRegistration::new(
-            Arc::new(|spec, _| {
-                culprit_mssql_provider::MssqlProvider::new(spec)?;
-                Ok(Box::new(Probe {
-                    engine: engine_ids::MSSQL,
-                    started: None,
-                    released: Arc::new(AtomicUsize::new(0)),
-                }))
-            }),
-            culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
-            Vec::new(),
+    let ws = Workspace::open_in(home.path(), Arc::new(culprit_portable_roster::builtin_roster()))
+        .with_provider(
+            engine_ids::MSSQL,
+            culprit_workspace::ProviderRegistration::new(
+                engine_ids::MSSQL,
+                Arc::new(|spec, _| {
+                    culprit_mssql_provider::MssqlProvider::new(spec)?;
+                    Ok(Box::new(Probe {
+                        engine: engine_ids::MSSQL,
+                        started: None,
+                        released: Arc::new(AtomicUsize::new(0)),
+                    }))
+                }),
+                culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
+                Vec::new(),
+            )
+            .unwrap(),
         )
-        .unwrap(),
-    );
+        .unwrap();
     for (spelling, canonical) in [("yes", "true"), ("1", "true"), ("no", "false"), ("0", "false")] {
         let input = format!("mssql://reader@db.example/orders?encrypt={spelling}&trustServerCertificate=true");
         let draft = NewConnection { name: spelling.into(), input: input.as_str().into(), ..Default::default() };
@@ -834,22 +857,25 @@ async fn misspelled_sql_server_mode_is_refused_before_test_or_save_with_or_witho
     let home = tempfile::tempdir().unwrap();
     let constructions = Arc::new(AtomicUsize::new(0));
     let observed = constructions.clone();
-    let ws = Workspace::open_in(home.path(), Arc::new(culprit_portable_roster::builtin_roster())).with_provider(
-        engine_ids::MSSQL,
-        culprit_workspace::ProviderRegistration::new(
-            Arc::new(move |_, _| {
-                observed.fetch_add(1, Ordering::SeqCst);
-                Ok(Box::new(Probe {
-                    engine: engine_ids::MSSQL,
-                    started: None,
-                    released: Arc::new(AtomicUsize::new(0)),
-                }))
-            }),
-            culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
-            Vec::new(),
+    let ws = Workspace::open_in(home.path(), Arc::new(culprit_portable_roster::builtin_roster()))
+        .with_provider(
+            engine_ids::MSSQL,
+            culprit_workspace::ProviderRegistration::new(
+                engine_ids::MSSQL,
+                Arc::new(move |_, _| {
+                    observed.fetch_add(1, Ordering::SeqCst);
+                    Ok(Box::new(Probe {
+                        engine: engine_ids::MSSQL,
+                        started: None,
+                        released: Arc::new(AtomicUsize::new(0)),
+                    }))
+                }),
+                culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
+                Vec::new(),
+            )
+            .unwrap(),
         )
-        .unwrap(),
-    );
+        .unwrap();
     let mut outcomes = Vec::new();
     for (name, suffix) in [("plain", ""), ("override", "&trustServerCertificate=true")] {
         let input = format!("mssql://reader@db.example/orders?encrypt=st_rict{suffix}");
@@ -976,4 +1002,215 @@ fn scoped_import_preserves_file_preview_and_refuses_a_required_excluded_save() {
     assert_eq!(refused.message, "Can't tell which database engine this is");
     assert_eq!(refused.hint.as_deref(), Some("postgres"));
     assert!(full.connections_in().unwrap().is_empty());
+}
+
+struct CountingSecrets {
+    inner: Memory,
+    reads: Arc<AtomicUsize>,
+}
+
+impl SecretStore for CountingSecrets {
+    fn get(&self, account: &str) -> Result<Option<Secret>> {
+        self.reads.fetch_add(1, Ordering::SeqCst);
+        self.inner.get(account)
+    }
+    fn set(&self, account: &str, secret: &Secret) -> Result<()> {
+        self.inner.set(account, secret)
+    }
+    fn delete(&self, account: &str) -> Result<()> {
+        self.inner.delete(account)
+    }
+}
+
+struct CountingTokens {
+    kind: AuthKind,
+    calls: Arc<AtomicUsize>,
+}
+
+#[async_trait]
+impl culprit_auth::DatabaseTokenProvider for CountingTokens {
+    fn auth_kind(&self) -> AuthKind {
+        self.kind.clone()
+    }
+    async fn database_token(
+        &self,
+        _: culprit_auth::DatabaseTokenRequest<'_>,
+    ) -> Result<culprit_auth::DatabaseCredential> {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        Err(Error::internal("token provider must not be called before driver admission"))
+    }
+}
+
+struct CountingAuth {
+    kind: AuthKind,
+    calls: Arc<AtomicUsize>,
+}
+
+#[async_trait]
+impl culprit_auth::DatabaseAuthentication for CountingAuth {
+    fn auth_kind(&self) -> AuthKind {
+        self.kind.clone()
+    }
+    async fn credential(
+        &self,
+        _: culprit_auth::AuthenticationInput<'_>,
+        _: &dyn SecretStore,
+    ) -> Result<culprit_auth::DatabaseCredential> {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        Err(Error::internal("authentication provider must not be called before driver admission"))
+    }
+}
+
+fn assert_refusal_redacts_connection(error: &Error) {
+    let encoded = serde_json::to_string(error).unwrap();
+    for canary in
+        ["canary-db-host.invalid", "canary_secret_user", "canary-pw-secret", "canary-bastion.invalid", "postgres://"]
+    {
+        assert!(!encoded.contains(canary), "refusal leaked {canary}: {encoded}");
+    }
+}
+
+#[tokio::test]
+async fn excluded_engine_refuses_metadata_and_connection_paths_before_secrets_or_tokens() {
+    let dir = tempfile::tempdir().unwrap();
+    let full = Workspace::open_in(dir.path(), Arc::new(culprit_portable_roster::builtin_roster()))
+        .with_secrets(Arc::new(Memory::default()));
+    full.add_connection_in(NewConnection {
+        name: "pg-password".into(),
+        input: "postgres://canary_secret_user:canary-pw-secret@canary-db-host.invalid:5432/orders".into(),
+        auth: Some(AuthKind::PASSWORD),
+        ..Default::default()
+    })
+    .unwrap();
+    full.add_connection_in(NewConnection {
+        name: "pg-entra".into(),
+        input: "postgres://canary_secret_user@canary-db-host.invalid:5432/orders".into(),
+        auth: Some(AuthKind::ENTRA),
+        ..Default::default()
+    })
+    .unwrap();
+
+    let secret_reads = Arc::new(AtomicUsize::new(0));
+    let token_calls = Arc::new(AtomicUsize::new(0));
+    let auth_calls = Arc::new(AtomicUsize::new(0));
+    let restricted = Workspace::open_in(
+        dir.path(),
+        Arc::new(culprit_portable_roster::builtin_subset(&[engine_ids::SQLITE]).unwrap()),
+    )
+    .with_secrets(Arc::new(CountingSecrets { inner: Memory::default(), reads: secret_reads.clone() }))
+    .with_database_tokens(Arc::new(CountingTokens { kind: AuthKind::ENTRA, calls: token_calls.clone() }))
+    .with_authentication_provider(Arc::new(CountingAuth { kind: AuthKind::ENTRA, calls: auth_calls.clone() }));
+
+    for name in ["pg-password", "pg-entra"] {
+        let recipes_err = restricted.telemetry_recipes(name).unwrap_err();
+        assert_refusal_redacts_connection(&recipes_err);
+        let qual_err = restricted.telemetry_qualification_component(name).unwrap_err();
+        assert_refusal_redacts_connection(&qual_err);
+
+        let probe_err = probe_saved(&restricted, name).await.unwrap_err();
+        assert_refusal_redacts_connection(&probe_err);
+
+        let settings_err = crate::observed::run(&restricted, culprit_core::ProviderReadKind::Probe, async |op| {
+            restricted
+                .test_connection_settings_in(
+                    name,
+                    &ConnectionSettings { environment: Environment::Production, security: None },
+                    op,
+                )
+                .await
+        })
+        .await
+        .unwrap_err();
+        assert_refusal_redacts_connection(&settings_err);
+
+        let ssh_err = crate::observed::run(&restricted, culprit_core::ProviderReadKind::Probe, async |op| {
+            restricted
+                .test_ssh_in(
+                    name,
+                    Some(culprit_core::SshConfig {
+                        destination: "canary-bastion.invalid".into(),
+                        port: None,
+                        identity_file: None,
+                    }),
+                    op,
+                )
+                .await
+        })
+        .await
+        .unwrap_err();
+        assert_refusal_redacts_connection(&ssh_err);
+
+        let scan_err = crate::observed::run(&restricted, culprit_core::ProviderReadKind::Scan, async |op| {
+            restricted.scan(name, &SnapshotOptions::default(), op).await
+        })
+        .await
+        .unwrap_err();
+        assert_refusal_redacts_connection(&scan_err);
+    }
+
+    let draft_err = probe_draft(
+        &restricted,
+        &NewConnection {
+            name: "draft-pg".into(),
+            input: "postgres://canary_secret_user@canary-db-host.invalid:5432/orders".into(),
+            auth: Some(AuthKind::ENTRA),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap_err();
+    assert_refusal_redacts_connection(&draft_err);
+
+    assert_eq!(secret_reads.load(Ordering::SeqCst), 0, "excluded engine must not read SecretStore");
+    assert_eq!(token_calls.load(Ordering::SeqCst), 0, "excluded engine must not mint database tokens");
+    assert_eq!(auth_calls.load(Ordering::SeqCst), 0, "excluded engine must not invoke auth providers");
+}
+
+#[test]
+fn with_provider_rejects_engine_mismatch_and_excluded_roster_engines() {
+    let dir = tempfile::tempdir().unwrap();
+    let full_roster = Arc::new(culprit_portable_roster::builtin_roster());
+    let mssql_reg = culprit_workspace::ProviderRegistration::new(
+        engine_ids::MSSQL,
+        Arc::new(|_, _| panic!("mismatched driver factory must never run")),
+        culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
+        vec![],
+    )
+    .unwrap();
+    let mismatch = Workspace::open_in(dir.path(), full_roster.clone())
+        .with_provider(engine_ids::POSTGRES, mssql_reg.clone())
+        .err()
+        .expect("with_provider(POSTGRES, mssql_reg) must fail closed");
+    assert_eq!(mismatch.code, ErrorCode::InvalidInput);
+    assert_eq!(mismatch.message, culprit_core::t!("collection.invalid_source"));
+
+    let subset_roster = Arc::new(culprit_portable_roster::builtin_subset(&[engine_ids::SQLITE]).unwrap());
+    let pg_reg = culprit_workspace::ProviderRegistration::new(
+        engine_ids::POSTGRES,
+        Arc::new(|_, _| panic!("excluded driver factory must never run")),
+        culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
+        vec![],
+    )
+    .unwrap();
+    let excluded = Workspace::open_in(dir.path(), subset_roster.clone())
+        .with_provider(engine_ids::POSTGRES, pg_reg.clone())
+        .err()
+        .expect("with_provider(excluded_engine, reg) must fail against a subset roster");
+    assert_eq!(excluded.code, ErrorCode::InvalidInput);
+    assert_eq!(excluded.hint.as_deref(), Some("postgres"));
+
+    #[cfg(feature = "collector")]
+    {
+        let rt_mismatch = culprit_workspace::collector_service::CollectorRuntime::empty(full_roster)
+            .with_provider(engine_ids::POSTGRES, mssql_reg)
+            .err()
+            .expect("CollectorRuntime::with_provider must reject engine mismatch");
+        assert_eq!(rt_mismatch.code, ErrorCode::InvalidInput);
+        let rt_excluded = culprit_workspace::collector_service::CollectorRuntime::empty(subset_roster)
+            .with_provider(engine_ids::POSTGRES, pg_reg)
+            .err()
+            .expect("CollectorRuntime::with_provider must reject excluded roster engine");
+        assert_eq!(rt_excluded.code, ErrorCode::InvalidInput);
+        assert_eq!(rt_excluded.hint.as_deref(), Some("postgres"));
+    }
 }

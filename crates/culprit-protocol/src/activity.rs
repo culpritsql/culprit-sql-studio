@@ -20,7 +20,7 @@ pub use counters::{ActivityCounters, RequestResourceCounters};
 mod context;
 pub use context::{
     BlockingClosureDescription, BlockingClosureStatus, BlockingContextSelection, MAX_BLOCKING_DEPTH, all_observed,
-    bounded_context_for,
+    bounded_context_for, bounded_context_for_index,
 };
 mod index;
 pub use index::{ActivityFrameParticipant, ActivityIndex};

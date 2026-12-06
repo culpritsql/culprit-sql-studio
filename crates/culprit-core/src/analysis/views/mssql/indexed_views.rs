@@ -3,8 +3,6 @@ use super::table_catalog::MssqlCatalogEvidence;
 use crate::{SnapshotDraft as Snapshot, source_id, telemetry::*};
 use culprit_model::{Result, locate_error};
 use culprit_mssql::catalog::indexes::indexed_views_report::{self as owner, IndexedViewsReport, invalid};
-// bridge(core-cut): removed by the Core re-export sweep
-pub use owner::unavailable;
 
 pub fn explain_snapshot(snapshot: &Snapshot) -> Result<Option<IndexedViewsReport>> {
     let Some(catalog) = crate::facts::mssql::indexed_views(snapshot) else { return Ok(None) };
@@ -61,7 +59,7 @@ pub fn explain_captured(read: &CapturedOperationalRead) -> Result<IndexedViewsRe
 pub fn explain_recorded(original: &RecordedOperationalRead) -> Result<IndexedViewsReport> {
     match original {
         RecordedOperationalRead::Captured { read } => explain_captured(read),
-        RecordedOperationalRead::Unavailable { reason } => Ok(unavailable(reason)),
+        RecordedOperationalRead::Unavailable { reason } => Ok(owner::unavailable(reason)),
     }
 }
 

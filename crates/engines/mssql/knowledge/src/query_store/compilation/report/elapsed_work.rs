@@ -16,14 +16,14 @@ const ROUNDING_OPERATIONS: f64 = 8.0;
 const MAX_RELATIVE_ROUNDING_ERROR: f64 = 0.001;
 const MIN_DISPLAYABLE_MICROSECONDS: f64 = 1.0;
 
-pub struct CompileWork {
+pub(super) struct CompileWork {
     microseconds: f64,
     bracket_seconds: f64,
     rate: Option<AdmittedCounterRate>,
     material: bool,
 }
 
-pub fn from_endpoints(
+pub(super) fn from_endpoints(
     before: &NativeReadContext,
     after: &NativeReadContext,
     baseline: &CompilationCounterPoint,
@@ -90,16 +90,19 @@ fn admitted_rate(
 }
 
 impl CompileWork {
-    pub fn milliseconds(&self) -> f64 {
+    pub(super) fn milliseconds(&self) -> f64 {
         self.microseconds / 1000.0
     }
-    pub fn bracket_milliseconds(&self) -> f64 {
+    pub(super) fn bracket_milliseconds(&self) -> f64 {
         self.bracket_seconds * 1000.0
     }
-    pub fn hourly_rate(&self) -> Option<f64> {
+    pub(super) fn hourly_rate(&self) -> Option<f64> {
         self.rate.map(|rate| rate.per_second() * 3600.0)
     }
-    pub fn is_material(&self) -> bool {
+    pub(super) fn is_material(&self) -> bool {
         self.material
     }
 }
+
+#[cfg(test)]
+mod tests;

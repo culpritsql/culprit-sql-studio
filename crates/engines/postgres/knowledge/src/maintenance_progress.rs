@@ -396,3 +396,316 @@ impl PostgresMaintenanceProgressObservation {
         })
     }
 }
+
+pub const INDEX_PROGRESS_SOURCE: &str = "pg_stat_progress_create_index";
+pub const VACUUM_PROGRESS_SOURCE: &str = "pg_stat_progress_vacuum";
+pub const ANALYZE_PROGRESS_SOURCE: &str = "pg_stat_progress_analyze";
+pub const CLUSTER_PROGRESS_SOURCE: &str = "pg_stat_progress_cluster";
+
+pub fn live_current_sql_projection(max_sql_bytes: u32) -> String {
+    format!(",CASE WHEN pg_catalog.octet_length(a.query)<={max_sql_bytes} THEN a.query END AS current_sql")
+}
+
+/// Parameterized progress query carrying its SQL template and bound text-array arguments.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BoundProgressSql {
+    pub sql: String,
+    pub params: Vec<String>,
+}
+
+impl std::ops::Deref for BoundProgressSql {
+    type Target = str;
+
+    fn deref(&self) -> &str {
+        &self.sql
+    }
+}
+
+pub fn selected_sql(view: &str, columns: &str, database_oid: &str, actor: &ActivityKey) -> Result<BoundProgressSql> {
+    let (predicate, params) = selected_predicate(database_oid, actor)?;
+    Ok(BoundProgressSql {
+        sql: format!(
+            "SELECT p.pid::text AS pid,p.datid::text AS database_oid,p.relid::text AS relation_oid,\
+             {columns},{backend_start} AS backend_start,{query_start} AS query_start,{at} AS observed_at \
+             FROM pg_catalog.{view} p JOIN pg_catalog.pg_stat_activity a ON a.pid=p.pid AND a.datid=p.datid \
+             WHERE {predicate} LIMIT 2",
+            backend_start = crate::family::iso_micros("a.backend_start"),
+            query_start = crate::family::iso_micros("a.query_start"),
+            at = crate::family::iso_micros("pg_catalog.clock_timestamp()")
+        ),
+        params,
+    })
+}
+
+pub fn selected_predicate(database_oid: &str, actor: &ActivityKey) -> Result<(String, Vec<String>)> {
+    use crate::row_helpers::invalid;
+    let pid =
+        actor.session.id.parse::<u32>().ok().filter(|pid| *pid > 0 && *pid <= i32::MAX as u32).ok_or_else(invalid)?;
+    let database = database_oid.parse::<u32>().ok().filter(|oid| *oid > 0).ok_or_else(invalid)?;
+    let backend = crate::family::activity::generation_timestamp(&actor.session.generation)?;
+    let request = actor.request.as_ref().ok_or_else(invalid)?;
+    let query = crate::family::activity::generation_timestamp(&request.generation)?;
+    Ok((
+        format!(
+            "p.pid={pid} AND p.datid={database} AND a.backend_start=(($1::text[])[1])::timestamptz \
+             AND a.query_start=(($1::text[])[2])::timestamptz AND a.state='active' AND a.backend_type='client backend'"
+        ),
+        vec![backend, query],
+    ))
+}
+
+/// An unsupported-version projection supplies an explicit SQL NULL. An absent alias is a malformed reply.
+pub fn optional_text(row: &impl culprit_protocol::NativeRow, field: &str) -> Result<Option<String>> {
+    row.value(field).map(|value| value.map(str::to_owned)).ok_or_else(crate::row_helpers::invalid)
+}
+
+fn unsigned_text(row: &impl culprit_protocol::NativeRow, column: &str) -> Result<Option<String>> {
+    match row.value(column) {
+        Some(Some(value)) => value
+            .parse::<u64>()
+            .ok()
+            .filter(|parsed| parsed.to_string() == value)
+            .map(|_| Some(value.to_owned()))
+            .ok_or_else(crate::row_helpers::invalid),
+        Some(None) => Ok(None),
+        None => Err(crate::row_helpers::invalid()),
+    }
+}
+
+/// The same native projection and exact selected request guard serves maintenance and current work.
+pub fn decode_selected_actor(
+    row: &impl culprit_protocol::NativeRow,
+    database_oid: &str,
+    expected: &ActivityKey,
+) -> Result<ActivityKey> {
+    use crate::row_helpers::text;
+    let pid = text(row, "pid")?;
+    let backend = text(row, "backend_start")?;
+    let query = text(row, "query_start")?;
+    let actor = ActivityKey {
+        session: culprit_model::NativeActivityIdentity { id: pid, generation: backend },
+        request: Some(culprit_model::NativeActivityIdentity { id: "statement".into(), generation: query }),
+        transaction: None,
+    };
+    if &actor != expected || text(row, "database_oid")? != database_oid {
+        return Err(culprit_protocol::CollectionStop::SourceChanged.error());
+    }
+    Ok(actor)
+}
+
+pub fn decode_selected_observation(
+    row: &impl culprit_protocol::NativeRow,
+    database_oid: &str,
+    expected: &ActivityKey,
+    command: MaintenanceCommand,
+    index_oid: Option<String>,
+    work: PostgresMaintenanceWork,
+) -> Result<PostgresMaintenanceProgressObservation> {
+    use crate::row_helpers::{invalid, text};
+    let actor = decode_selected_actor(row, database_oid, expected)?;
+    let statement = crate::family::activity::statement_identity(
+        &actor.session.id,
+        &actor.session.generation,
+        &actor.request.as_ref().ok_or_else(invalid)?.generation,
+    );
+    let observation = PostgresMaintenanceProgressObservation {
+        observed_at: culprit_model::time::canonical_time(&text(row, "observed_at")?)?,
+        actor,
+        statement: Some(statement),
+        database_oid: database_oid.into(),
+        relation_oid: text(row, "relation_oid")?,
+        index_oid,
+        command,
+        phase: text(row, "phase")?,
+        work,
+    };
+    if !observation.is_valid() {
+        return Err(invalid());
+    }
+    Ok(observation)
+}
+
+pub fn index_progress_sql(database_oid: &str, actor: &ActivityKey) -> Result<BoundProgressSql> {
+    selected_sql(
+        INDEX_PROGRESS_SOURCE,
+        "p.phase,p.index_relid::text AS index_oid,p.command,p.blocks_total::text AS blocks_total,p.blocks_done::text AS blocks_done,\
+         p.tuples_total::text AS tuples_total,p.tuples_done::text AS tuples_done,\
+         p.lockers_total::text AS lockers_total,p.lockers_done::text AS lockers_done,p.current_locker_pid::text AS current_locker_pid",
+        database_oid,
+        actor,
+    )
+}
+
+pub fn decode_index_progress(
+    row: &impl culprit_protocol::NativeRow,
+    database_oid: &str,
+    expected: &ActivityKey,
+) -> Result<PostgresMaintenanceProgressObservation> {
+    use crate::row_helpers::{invalid, text};
+    let command = MaintenanceCommand::from_native(&text(row, "command")?).ok_or_else(invalid)?;
+    if !matches!(
+        command,
+        MaintenanceCommand::CreateIndex
+            | MaintenanceCommand::CreateIndexConcurrently
+            | MaintenanceCommand::Reindex
+            | MaintenanceCommand::ReindexConcurrently
+    ) {
+        return Err(invalid());
+    }
+    decode_selected_observation(
+        row,
+        database_oid,
+        expected,
+        command,
+        Some(text(row, "index_oid")?),
+        PostgresMaintenanceWork::IndexBuild {
+            progress: Box::new(PostgresIndexBuildProgress {
+                blocks_total: unsigned_text(row, "blocks_total")?,
+                blocks_done: unsigned_text(row, "blocks_done")?,
+                tuples_total: unsigned_text(row, "tuples_total")?,
+                tuples_done: unsigned_text(row, "tuples_done")?,
+                lockers_total: unsigned_text(row, "lockers_total")?,
+                lockers_done: unsigned_text(row, "lockers_done")?,
+                current_locker_pid: unsigned_text(row, "current_locker_pid")?,
+            }),
+        },
+    )
+}
+
+pub fn vacuum_progress_sql(database_oid: &str, actor: &ActivityKey, version: u32) -> Result<BoundProgressSql> {
+    // PostgreSQL 17 replaced tuple-capacity counters with dead-item byte/item counters.
+    // https://www.postgresql.org/docs/17/progress-reporting.html#VACUUM-PROGRESS-REPORTING
+    let dead_items = if version >= 170_000 {
+        "NULL::text AS max_dead_tuples,NULL::text AS num_dead_tuples,\
+         p.max_dead_tuple_bytes::text AS max_dead_tuple_bytes,p.dead_tuple_bytes::text AS dead_tuple_bytes,\
+         p.num_dead_item_ids::text AS num_dead_item_ids,p.indexes_total::text AS indexes_total,\
+         p.indexes_processed::text AS indexes_processed"
+    } else {
+        "p.max_dead_tuples::text AS max_dead_tuples,p.num_dead_tuples::text AS num_dead_tuples,\
+         NULL::text AS max_dead_tuple_bytes,NULL::text AS dead_tuple_bytes,NULL::text AS num_dead_item_ids,\
+         NULL::text AS indexes_total,NULL::text AS indexes_processed"
+    };
+    let delay = if version >= 180_000 { "p.delay_time::text" } else { "NULL::text" };
+    selected_sql(
+        VACUUM_PROGRESS_SOURCE,
+        &format!(
+            "p.phase,p.heap_blks_total::text AS heap_blks_total,p.heap_blks_scanned::text AS heap_blks_scanned,\
+             p.heap_blks_vacuumed::text AS heap_blks_vacuumed,p.index_vacuum_count::text AS index_vacuum_count,\
+             {dead_items},{delay} AS cost_delay_ms"
+        ),
+        database_oid,
+        actor,
+    )
+}
+
+pub fn decode_vacuum_progress(
+    row: &impl culprit_protocol::NativeRow,
+    database_oid: &str,
+    actor: &ActivityKey,
+) -> Result<PostgresMaintenanceProgressObservation> {
+    decode_selected_observation(
+        row,
+        database_oid,
+        actor,
+        MaintenanceCommand::Vacuum,
+        None,
+        PostgresMaintenanceWork::Vacuum {
+            progress: Box::new(PostgresVacuumProgress {
+                heap_blks_total: unsigned_text(row, "heap_blks_total")?,
+                heap_blks_scanned: unsigned_text(row, "heap_blks_scanned")?,
+                heap_blks_vacuumed: unsigned_text(row, "heap_blks_vacuumed")?,
+                index_vacuum_count: unsigned_text(row, "index_vacuum_count")?,
+                max_dead_tuples: unsigned_text(row, "max_dead_tuples")?,
+                num_dead_tuples: unsigned_text(row, "num_dead_tuples")?,
+                max_dead_tuple_bytes: unsigned_text(row, "max_dead_tuple_bytes")?,
+                dead_tuple_bytes: unsigned_text(row, "dead_tuple_bytes")?,
+                num_dead_item_ids: unsigned_text(row, "num_dead_item_ids")?,
+                indexes_total: unsigned_text(row, "indexes_total")?,
+                indexes_processed: unsigned_text(row, "indexes_processed")?,
+                cost_delay_ms: optional_text(row, "cost_delay_ms")?,
+            }),
+        },
+    )
+}
+
+pub fn analyze_progress_sql(database_oid: &str, actor: &ActivityKey, version: u32) -> Result<BoundProgressSql> {
+    let delay = if version >= 180_000 { "p.delay_time::text" } else { "NULL::text" };
+    selected_sql(
+        ANALYZE_PROGRESS_SOURCE,
+        &format!(
+            "p.phase,p.sample_blks_total::text AS sample_blks_total,p.sample_blks_scanned::text AS sample_blks_scanned,\
+             p.ext_stats_total::text AS ext_stats_total,p.ext_stats_computed::text AS ext_stats_computed,\
+             p.child_tables_total::text AS child_tables_total,p.child_tables_done::text AS child_tables_done,\
+             p.current_child_table_relid::text AS current_child_table_relid,{delay} AS cost_delay_ms"
+        ),
+        database_oid,
+        actor,
+    )
+}
+
+pub fn decode_analyze_progress(
+    row: &impl culprit_protocol::NativeRow,
+    database_oid: &str,
+    actor: &ActivityKey,
+) -> Result<PostgresMaintenanceProgressObservation> {
+    decode_selected_observation(
+        row,
+        database_oid,
+        actor,
+        MaintenanceCommand::Analyze,
+        None,
+        PostgresMaintenanceWork::Analyze {
+            progress: Box::new(PostgresAnalyzeProgress {
+                sample_blks_total: unsigned_text(row, "sample_blks_total")?,
+                sample_blks_scanned: unsigned_text(row, "sample_blks_scanned")?,
+                ext_stats_total: unsigned_text(row, "ext_stats_total")?,
+                ext_stats_computed: unsigned_text(row, "ext_stats_computed")?,
+                child_tables_total: unsigned_text(row, "child_tables_total")?,
+                child_tables_done: unsigned_text(row, "child_tables_done")?,
+                current_child_table_relid: unsigned_text(row, "current_child_table_relid")?,
+                cost_delay_ms: optional_text(row, "cost_delay_ms")?,
+            }),
+        },
+    )
+}
+
+pub fn cluster_progress_sql(database_oid: &str, actor: &ActivityKey) -> Result<BoundProgressSql> {
+    selected_sql(
+        CLUSTER_PROGRESS_SOURCE,
+        "p.phase,p.command,p.cluster_index_relid::text AS index_oid,\
+         p.heap_tuples_scanned::text AS heap_tuples_scanned,p.heap_tuples_written::text AS heap_tuples_written,\
+         p.heap_blks_total::text AS heap_blks_total,p.heap_blks_scanned::text AS heap_blks_scanned,\
+         p.index_rebuild_count::text AS index_rebuild_count",
+        database_oid,
+        actor,
+    )
+}
+
+pub fn decode_cluster_progress(
+    row: &impl culprit_protocol::NativeRow,
+    database_oid: &str,
+    actor: &ActivityKey,
+) -> Result<PostgresMaintenanceProgressObservation> {
+    use crate::row_helpers::{invalid, text};
+    let command = match text(row, "command")?.as_str() {
+        "CLUSTER" => MaintenanceCommand::Cluster,
+        "VACUUM FULL" => MaintenanceCommand::VacuumFull,
+        _ => return Err(invalid()),
+    };
+    decode_selected_observation(
+        row,
+        database_oid,
+        actor,
+        command,
+        Some(text(row, "index_oid")?),
+        PostgresMaintenanceWork::Cluster {
+            progress: Box::new(PostgresClusterProgress {
+                heap_tuples_scanned: unsigned_text(row, "heap_tuples_scanned")?,
+                heap_tuples_written: unsigned_text(row, "heap_tuples_written")?,
+                heap_blks_total: unsigned_text(row, "heap_blks_total")?,
+                heap_blks_scanned: unsigned_text(row, "heap_blks_scanned")?,
+                index_rebuild_count: unsigned_text(row, "index_rebuild_count")?,
+            }),
+        },
+    )
+}

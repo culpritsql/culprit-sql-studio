@@ -408,7 +408,8 @@ async fn initialize(
         phase.optional_setup(client, setting).await?;
     }
     if let (Scope::Database, Some(database)) = (scope, &connector.database) {
-        phase.setup(client, format!("USE `{}`", database.replace('`', "``"))).await?;
+        let quoted = culprit_mysql_portable::PROFILE.grammar().quote_strict(database);
+        phase.setup(client, format!("USE {quoted}")).await?;
     }
     Ok(())
 }

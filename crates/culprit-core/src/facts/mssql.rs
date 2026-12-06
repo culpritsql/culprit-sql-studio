@@ -215,9 +215,10 @@ pub(crate) trait MssqlHostFact {
         grammar: &crate::dialect::GrammarProfile,
         obs_source: &mut crate::SourceId,
         sources: &mut [crate::SourceOutcome],
+        lookup: &culprit_model::StampLookup<'_>,
     ) -> crate::redact::FactShareDisposition;
     fn is_withheld_replication_fact(&self) -> bool;
-    fn redact_replication_for_sharing(&mut self) -> crate::Result<()>;
+    fn redact_replication_for_sharing(&mut self, lookup: &culprit_model::StampLookup<'_>) -> crate::Result<()>;
     fn fits_current_request_work_source(&self, source: &CollectionDescription) -> bool;
     fn matches_current_request_work_snapshot(
         &self,
@@ -232,7 +233,9 @@ pub(crate) trait MssqlHostFact {
         _context: &NativeReadContext,
         _result: &FocusedRequestResult,
     ) -> bool;
-    fn redact_maintenance_statement(&mut self, _redact_fn: fn(&mut NativeIdentity));
+    fn redact_maintenance_statement(&mut self, _redact_fn: &dyn Fn(&mut NativeIdentity));
+    fn visit_sensitive(&self, visit: &mut dyn FnMut(culprit_model::SensitiveKind, &str));
+    fn visit_replication_sensitive(&self, visit: &mut dyn FnMut(culprit_model::SensitiveKind, &str));
 }
 
 impl MssqlHostFact for MssqlFact {
@@ -563,16 +566,17 @@ impl MssqlHostFact for MssqlFact {
         grammar: &crate::dialect::GrammarProfile,
         obs_source: &mut crate::SourceId,
         sources: &mut [crate::SourceOutcome],
+        lookup: &culprit_model::StampLookup<'_>,
     ) -> crate::redact::FactShareDisposition {
-        crate::redact::mssql::snapshot::redact_for_sharing(self, grammar, obs_source, sources)
+        crate::redact::mssql::snapshot::redact_for_sharing(self, grammar, obs_source, sources, lookup)
     }
 
     fn is_withheld_replication_fact(&self) -> bool {
         crate::redact::mssql::replication::is_withheld_fact(self)
     }
 
-    fn redact_replication_for_sharing(&mut self) -> crate::Result<()> {
-        crate::redact::mssql::replication::redact_fact(self)
+    fn redact_replication_for_sharing(&mut self, lookup: &culprit_model::StampLookup<'_>) -> crate::Result<()> {
+        crate::redact::mssql::replication::redact_fact(self, lookup)
     }
 
     fn fits_current_request_work_source(&self, source: &CollectionDescription) -> bool {
@@ -613,7 +617,108 @@ impl MssqlHostFact for MssqlFact {
         false
     }
 
-    fn redact_maintenance_statement(&mut self, _redact_fn: fn(&mut NativeIdentity)) {}
+    fn redact_maintenance_statement(&mut self, _redact_fn: &dyn Fn(&mut NativeIdentity)) {}
+
+    fn visit_sensitive(&self, visit: &mut dyn FnMut(culprit_model::SensitiveKind, &str)) {
+        use crate::redact::visit::{
+            visit_native_qualifiers, visit_page_target, visit_partition, visit_read_context, visit_resource_identity,
+            visit_target,
+        };
+        use culprit_model::SensitiveKind;
+        match self {
+            Self::MemoryFailures(evidence) => {
+                if let Some(resource) = &evidence.resource {
+                    visit_resource_identity(resource, visit);
+                }
+            }
+            Self::CachedRuntime(read) => {
+                visit_target(&read.description.target, visit);
+                visit_partition(&read.description.partition, visit);
+                visit(SensitiveKind::SourceName, &read.description.source);
+                if let Some(header) = read.description.observation.snapshot() {
+                    for source in &header.sources {
+                        visit(SensitiveKind::SourceName, &source.source);
+                    }
+                }
+                for row in &read.observations {
+                    visit(SensitiveKind::SourceName, row.source.as_str());
+                    if let crate::ObservationBody::Engine(EngineFact::Mssql(Self::MssqlCachedRuntime(runtime))) =
+                        &row.body
+                        && let crate::ResetMarker::Generation(generation) = &runtime.reset
+                    {
+                        visit(SensitiveKind::ResetGeneration, generation);
+                    }
+                }
+            }
+            Self::ExtendedEvents(evidence) => {
+                if let Some(resource) = &evidence.resource {
+                    visit_resource_identity(resource, visit);
+                }
+            }
+            Self::CompilerAdmission(evidence) => {
+                if let Some(context) = &evidence.context {
+                    visit_read_context(context, visit);
+                }
+            }
+            Self::QueryCompilation(read) => {
+                if let Some(context) = &read.context {
+                    visit_read_context(context, visit);
+                }
+            }
+            Self::PageWaits(evidence) => {
+                for observation in &evidence.observations {
+                    if let Some(target) = &observation.target {
+                        visit_page_target(target, visit);
+                    }
+                    if let Some(PageIndexOperations::Observed { object: Some(object), .. }) =
+                        &observation.index_operations
+                    {
+                        visit_native_qualifiers(object, visit);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn visit_replication_sensitive(&self, visit: &mut dyn FnMut(culprit_model::SensitiveKind, &str)) {
+        use culprit_model::SensitiveKind;
+        match self {
+            Self::AvailabilityGroup(sample) => {
+                if let Some(name) = &sample.database_name {
+                    visit(SensitiveKind::DatabaseName, name);
+                }
+                if let Some(name) = &sample.native_name {
+                    visit(SensitiveKind::Replica, name);
+                }
+                if let Some(group) = &sample.group {
+                    if let Some(name) = &group.name {
+                        visit(SensitiveKind::AvailabilityGroup, name);
+                    }
+                    if let Some(primary) = &group.primary_replica {
+                        visit(SensitiveKind::Replica, primary);
+                    }
+                }
+                if let Some(replica) = &sample.replica {
+                    for url in [&replica.endpoint_url, &replica.read_only_routing_url, &replica.read_write_routing_url]
+                        .into_iter()
+                        .flatten()
+                    {
+                        visit(SensitiveKind::EndpointUrl, url);
+                    }
+                }
+            }
+            Self::GeoLink(sample) => {
+                if let Some(server) = &sample.partner_server {
+                    visit(SensitiveKind::HostEndpoint, server);
+                }
+                if let Some(database) = &sample.partner_database {
+                    visit(SensitiveKind::DatabaseName, database);
+                }
+            }
+            _ => {}
+        }
+    }
 }
 
 impl From<crate::telemetry::MssqlQuestion> for EngineFact {
@@ -662,7 +767,8 @@ impl crate::ObservationBody {
             TaskRequest {
                 key: &request.key,
                 statement: request.statement_identity.as_ref(),
-                session_generation_known: request.has_session_generation_authority(),
+                session_generation_known: request
+                    .has_session_generation_authority_for_profile(crate::engines::native_policy::mssql()),
             },
         )
     }

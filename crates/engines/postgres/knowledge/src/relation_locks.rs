@@ -152,3 +152,135 @@ impl culprit_protocol::activity::ActivityLock for PostgresLockPoint {
         self.matches_lock_resource(key, lock.resource.as_deref(), lock.mode.as_deref())
     }
 }
+
+/// Filtered/capped retention is not a bound on pg_locks or pg_blocking_pids internal lock-manager work.
+pub fn focused_locks_query<R: culprit_protocol::NativeRow>(
+    frame: &crate::backend_activity::ActivityFrame<R>,
+    by_pid: &std::collections::BTreeMap<u32, usize>,
+    visited: &std::collections::BTreeSet<usize>,
+) -> culprit_model::Result<(String, Vec<String>)> {
+    use culprit_protocol::{
+        CollectionStop, MAX_BLOCKING_LOOKUPS, MAX_BLOCKING_PARTICIPANTS, MAX_FOCUSED_LOCK_SNAPSHOT_ROWS,
+    };
+    if by_pid.len() > MAX_BLOCKING_PARTICIPANTS as usize || visited.len() > MAX_BLOCKING_LOOKUPS as usize {
+        return Err(CollectionStop::RowLimit.error());
+    }
+    let mut params = Vec::with_capacity(by_pid.len() * 6);
+    for index in by_pid.values() {
+        push_focused_lock_target(&frame.records[*index], visited.contains(index), &mut params)?;
+    }
+    let limit = MAX_FOCUSED_LOCK_SNAPSHOT_ROWS;
+    let lookahead = limit + 1;
+    let owners = MAX_BLOCKING_LOOKUPS;
+    let actor_limit = MAX_BLOCKING_PARTICIPANTS;
+    let actor_lookahead = actor_limit + 1;
+    let at = crate::family::iso_micros("stamp.at");
+    let sql = format!(
+        "WITH targets(pid,backend_start,query_start,xact_start,active,selected) AS (SELECT (($1::text[])[i])::int4,(($1::text[])[i+1])::timestamptz,NULLIF(($1::text[])[i+2],'')::timestamptz,NULLIF(($1::text[])[i+3],'')::timestamptz,(($1::text[])[i+4])::bool,(($1::text[])[i+5])::bool FROM pg_catalog.generate_series(1,COALESCE(pg_catalog.array_length($1::text[],1),0),6) AS i),
+relevant_activity AS MATERIALIZED (
+ SELECT a.pid,a.leader_pid,a.backend_start,a.query_start,a.xact_start,a.state,a.wait_event_type,a.wait_event
+ FROM pg_catalog.pg_stat_activity a WHERE a.pid IN (SELECT pid FROM targets) OR a.leader_pid IN (SELECT pid FROM targets)
+ LIMIT {actor_lookahead}),
+actor_size AS (SELECT count(*) AS rows FROM relevant_activity),
+current_actors AS MATERIALIZED (
+ SELECT a.pid,a.wait_event_type,a.wait_event,(a.state IN ('active','fastpath function call')) AS active,(a.leader_pid IS NULL AND actor_size.rows<={actor_limit}
+ AND NOT EXISTS(SELECT 1 FROM relevant_activity worker WHERE worker.leader_pid=a.pid)) AS single_backend
+ FROM targets t JOIN relevant_activity a ON a.pid=t.pid AND a.backend_start=t.backend_start
+ AND a.query_start IS NOT DISTINCT FROM t.query_start AND a.xact_start IS NOT DISTINCT FROM t.xact_start
+ AND (a.state IN ('active','fastpath function call'))=t.active CROSS JOIN actor_size),
+current_waiters AS MATERIALIZED (SELECT a.* FROM current_actors a JOIN targets t USING(pid) WHERE t.selected AND a.wait_event_type='Lock'),
+native_edges AS MATERIALIZED (SELECT pid,pg_catalog.pg_blocking_pids(pid) AS owners FROM current_waiters),
+owner_ids AS MATERIALIZED (SELECT DISTINCT e.pid AS waiter,unnest(e.owners) AS owner FROM native_edges e),
+lock_snapshot AS MATERIALIZED (
+ SELECT l.pid,l.locktype,l.database,l.relation,l.mode,l.granted,l.waitstart FROM pg_catalog.pg_locks l
+ WHERE l.pid IN (SELECT pid FROM current_actors) LIMIT {lookahead}),
+snapshot_size AS (SELECT count(*) AS rows FROM lock_snapshot),
+retained_locks AS MATERIALIZED (SELECT * FROM lock_snapshot LIMIT {limit}),
+waits AS MATERIALIZED (SELECT l.* FROM retained_locks l WHERE NOT l.granted AND l.pid IN (SELECT pid FROM current_waiters)),
+lock_modes AS MATERIALIZED (
+ SELECT pid,database,relation,array_agg(DISTINCT mode ORDER BY mode) FILTER(WHERE granted) AS granted,
+ array_agg(DISTINCT mode ORDER BY mode) FILTER(WHERE NOT granted) AS waiting
+ FROM retained_locks WHERE locktype='relation' GROUP BY pid,database,relation),
+stamp AS (SELECT pg_catalog.clock_timestamp() AS at)
+SELECT t.pid::text AS pid,{at} AS observed_at,(a.pid IS NOT NULL)::text AS waiter_matches,
+ snapshot_size.rows::text AS snapshot_rows,actor_size.rows::text AS actor_rows,COALESCE(a.single_backend,false)::text AS single_backend,((SELECT count(*) FROM owner_ids o WHERE o.waiter=t.pid)<={owners})::text AS blockers_complete,
+ w.mode,w.locktype,w.database::text AS database_oid,w.relation::text AS relation_oid,
+ CASE WHEN stamp.at>=w.waitstart THEN floor(extract(epoch FROM stamp.at-w.waitstart)*1000)::text END AS elapsed_ms,
+ n.nspname||'.'||o.relname AS object,CASE WHEN c.relkind IN ('i','I') THEN c.relname END AS index_name,
+ COALESCE((SELECT jsonb_agg(jsonb_build_object('pid',x.owner::text,'actor_matches',oa.pid IS NOT NULL,'single_backend',COALESCE(oa.single_backend,false),'active',COALESCE(oa.active,false),'wait_event_type',oa.wait_event_type,'wait_event',oa.wait_event,
+ 'granted',COALESCE(to_jsonb(m.granted),'[]'::jsonb),'waiting',COALESCE(to_jsonb(m.waiting),'[]'::jsonb)) ORDER BY x.owner)
+ FROM (SELECT owner FROM owner_ids WHERE waiter=t.pid ORDER BY owner LIMIT {owners}) x
+ LEFT JOIN current_actors oa ON oa.pid=x.owner
+ LEFT JOIN lock_modes m ON m.pid=x.owner AND m.database=w.database AND m.relation=w.relation),'[]'::jsonb)::text AS owners
+FROM targets t CROSS JOIN stamp CROSS JOIN snapshot_size CROSS JOIN actor_size
+LEFT JOIN current_actors a ON a.pid=t.pid LEFT JOIN waits w ON w.pid=t.pid
+LEFT JOIN pg_catalog.pg_class c ON c.oid=w.relation AND (w.database=0 OR w.database=(SELECT oid FROM pg_catalog.pg_database WHERE datname=pg_catalog.current_database()))
+LEFT JOIN pg_catalog.pg_index ix ON ix.indexrelid=c.oid LEFT JOIN pg_catalog.pg_class o ON o.oid=COALESCE(ix.indrelid,c.oid)
+LEFT JOIN pg_catalog.pg_namespace n ON n.oid=o.relnamespace
+WHERE t.selected ORDER BY t.pid"
+    );
+    Ok((sql, params))
+}
+
+fn push_focused_lock_target<R: culprit_protocol::NativeRow>(
+    record: &crate::backend_activity::ActivityRecord<R>,
+    selected: bool,
+    params: &mut Vec<String>,
+) -> culprit_model::Result<()> {
+    use crate::row_helpers::{invalid, text};
+    let facts = record.facts.as_ref().ok_or_else(invalid)?;
+    let pid: u32 = text(&record.row, "pid")?.parse().map_err(|_| invalid())?;
+    let started = canonical_time(&facts.key.session.generation)?;
+    let clock = |name: &str| -> culprit_model::Result<String> {
+        record.native_text(name).map(|raw| canonical_time(&raw)).transpose().map(Option::unwrap_or_default)
+    };
+    let query = clock("query_start")?;
+    let transaction = clock("transaction_start")?;
+    let active = !facts.idle;
+    params.push(pid.to_string());
+    params.push(started);
+    params.push(query);
+    params.push(transaction);
+    params.push(active.to_string());
+    params.push(selected.to_string());
+    Ok(())
+}
+
+#[cfg(test)]
+mod blocking_wording_tests {
+    use culprit_protocol::activity::LockWait;
+    use culprit_protocol::blocking::{lock_kind_in, lock_phrase_in};
+
+    #[test]
+    fn postgres_lock_names_and_row_locks_read_as_words() {
+        let profile = &culprit_postgres_portable::PROFILE;
+        let ddl: LockWait<()> = LockWait {
+            session: "1".into(),
+            mode: Some("AccessExclusiveLock".into()),
+            resource: Some("relation".into()),
+            object: Some("public.orders".into()),
+            index: None,
+            native: None,
+        };
+        assert_eq!(lock_phrase_in(profile, None, Some(&ddl)).unwrap(), "a table-wide exclusive lock on public.orders");
+        let row: LockWait<()> = LockWait {
+            session: "9".into(),
+            mode: Some("ShareLock".into()),
+            resource: Some("transactionid".into()),
+            object: Some("public.orders".into()),
+            index: None,
+            native: None,
+        };
+        assert_eq!(
+            lock_phrase_in(profile, Some("Lock: transactionid"), Some(&row)).unwrap(),
+            "a row lock on public.orders"
+        );
+        let tuple = LockWait { resource: Some("tuple".into()), ..row.clone() };
+        assert_eq!(lock_kind_in(profile, None, Some(&tuple)).unwrap(), "a row lock");
+        let row_excl =
+            LockWait { mode: Some("RowExclusiveLock".into()), resource: Some("relation".into()), ..ddl.clone() };
+        assert_eq!(lock_kind_in(profile, None, Some(&row_excl)).unwrap(), "a RowExclusiveLock");
+        let siread = LockWait { mode: Some("SIREAD".into()), resource: Some("relation".into()), ..ddl };
+        assert_eq!(lock_kind_in(profile, None, Some(&siread)).unwrap(), "a SIREAD lock");
+    }
+}

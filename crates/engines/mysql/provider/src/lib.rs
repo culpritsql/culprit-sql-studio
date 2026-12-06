@@ -173,21 +173,24 @@ impl MysqlProvider {
                 if flavor == Flavor::Mysql {
                     let _ = conn.query_drop(tagged("SET SESSION explain_json_format_version = 1")).await;
                 }
-                let row = match explain_one(&mut conn, &format!("EXPLAIN FORMAT=JSON {statement}")).await {
-                    // Culprit's sessions are read-only (EXPLAIN can evaluate stored functions), and the server refuses
-                    // to plan a write inside one. Nothing would have been written: say what happened instead.
-                    Err(e)
-                        if WRITES.contains(&verb.as_str())
-                            && e.diagnostic().and_then(|d| d.native_code()).is_some_and(|code| {
-                                code == culprit_model::error::DatabaseCode::Number(
-                                    connect::READ_ONLY_TRANSACTION.into(),
-                                )
-                            }) =>
+                let row =
+                    match explain_one(&mut conn, &culprit_mysql_knowledge::workload::explain_estimated_sql(statement))
+                        .await
                     {
-                        return Err(no_plan_for_write(flavor, &verb, lower_starts_values(statement)));
-                    }
-                    result => result?.ok_or_else(|| no_plan(PlanCommand::Explain))?,
-                };
+                        // Culprit's sessions are read-only (EXPLAIN can evaluate stored functions), and the server refuses
+                        // to plan a write inside one. Nothing would have been written: say what happened instead.
+                        Err(e)
+                            if WRITES.contains(&verb.as_str())
+                                && e.diagnostic().and_then(|d| d.native_code()).is_some_and(|code| {
+                                    code == culprit_model::error::DatabaseCode::Number(
+                                        connect::READ_ONLY_TRANSACTION.into(),
+                                    )
+                                }) =>
+                        {
+                            return Err(no_plan_for_write(flavor, &verb, lower_starts_values(statement)));
+                        }
+                        result => result?.ok_or_else(|| no_plan(PlanCommand::Explain))?,
+                    };
                 let json = row.text("explain").ok_or_else(|| no_plan(PlanCommand::Explain))?;
                 crate::native_plan::parse_in(
                     &json,
@@ -205,11 +208,7 @@ impl MysqlProvider {
                 if !culprit_model::sql::reads_only_for_grammar(statement, self.connector.owner) {
                     return Err(analyze_reads_only());
                 }
-                // MySQL's EXPLAIN ANALYZE prints a tree; MariaDB's ANALYZE prints the EXPLAIN JSON with measurements.
-                let sql = match flavor {
-                    Flavor::Mysql => format!("EXPLAIN ANALYZE {statement}"),
-                    Flavor::Mariadb => format!("ANALYZE FORMAT=JSON {statement}"),
-                };
+                let sql = culprit_mysql_knowledge::workload::explain_analyze_sql(flavor, statement);
                 conn.query_drop(tagged("START TRANSACTION READ ONLY")).await.map_err(map_error)?;
                 let result = explain_one(&mut conn, &sql).await;
                 let rollback = conn.query_drop(tagged("ROLLBACK")).await;
@@ -344,7 +343,7 @@ impl MysqlProvider {
     pub async fn lock_waits(&self) -> Result<Vec<LiveLockWait>> {
         let mut conn = crate::read::ReadSession::application(self.connector.clone(), Scope::Server);
         let out = async {
-            query_one(&mut conn, "SELECT VERSION() AS version").await?;
+            query_one(&mut conn, culprit_mysql_knowledge::lock_capture::VERSION_SQL).await?;
             deadlocks::lock_waits(&mut conn, self.connector.flavor()).await
         }
         .await;
@@ -420,19 +419,13 @@ impl MysqlProvider {
     pub async fn live(&self) -> Result<LiveReply> {
         let mut conn = crate::read::ReadSession::application(self.connector.clone(), Scope::Server);
         let acquired = async {
-            let now = query_one(&mut conn, "SELECT DATE_FORMAT(UTC_TIMESTAMP(), '%Y-%m-%dT%H:%i:%sZ') AS now")
+            let now = query_one(&mut conn, culprit_mysql_knowledge::scan::pressure::NOW_SQL)
                 .await?
                 .map(|row| row.string("now"))
                 .unwrap_or_default();
             let flavor = self.connector.flavor();
-            // MariaDB's process list also has the time in milliseconds and progress for ALTER TABLE, LOAD DATA and others.
-            let extra = match flavor {
-                Flavor::Mariadb => {
-                    "p.TIME_MS AS ms, p.PROGRESS AS progress, p.STAGE AS stage, p.MAX_STAGE AS max_stage"
-                }
-                Flavor::Mysql => "NULL AS ms, NULL AS progress, NULL AS stage, NULL AS max_stage",
-            };
-            let rows = sessions::live_rows(&mut conn, &self.connector, self.environment.is_production(), extra).await?;
+            let rows =
+                sessions::live_rows(&mut conn, &self.connector, self.environment.is_production(), flavor).await?;
             let blocking = deadlocks::blocking_evidence(&mut conn, flavor).await;
             let last_statements = deadlocks::last_statements(&mut conn, self.connector.owner.grammar()).await;
             Ok((now, rows, blocking, last_statements))

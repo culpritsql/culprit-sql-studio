@@ -10,14 +10,13 @@ use culprit_model::{
 use culprit_pgwire::ObservedSession;
 #[cfg(any(test, feature = "native-test-support"))]
 use culprit_pgwire_host::BorrowedRead;
-use culprit_pgwire_host::NoticeRead;
+use culprit_pgwire_host::{ArrayParameter, NoticeRead};
 use culprit_yugabyte_knowledge::{
     DocdbRead, YugabyteRow,
-    docdb::{NodeId, Population, Visibility, Window, activity_sql},
+    docdb::{NodeId, Population, Visibility, Window, activity_bounds_sql, activity_sql},
+    storage_wait::RequestWaits,
 };
 use std::collections::{BTreeMap, BTreeSet};
-
-mod request_waits;
 
 const MAX_SAMPLES: usize = 10_000;
 
@@ -95,9 +94,9 @@ async fn read_history(
     let visibility = probe.statement_role.map_or(Visibility::AllStatistics, Visibility::OwnRole);
     let bounds = Window::from_epoch_seconds(start, end)?;
     let collect_requests = include_requests && probe.ash_request_ids && !probe.global && probe.node.is_some();
-    let mut request_waits = request_waits::RequestWaits::default();
-    let sql = activity_sql(population, visibility, probe.oid, &bounds, collect_requests, limit as u32);
-    let rows = session.query(&sql, limit + 1).await?;
+    let mut request_waits = RequestWaits::default();
+    let (sql, params) = activity_sql(population, visibility, probe.oid, &bounds, collect_requests, limit as u32);
+    let rows = session.query_array_rows(&sql, ArrayParameter::Text(params), limit + 1).await?;
     let truncated = rows.len() > limit;
     let rows = rows.into_iter().take(limit);
     let mut partial = truncated;
@@ -170,16 +169,9 @@ async fn read_history(
         probe.node.iter().cloned().collect()
     };
     partial |= session.notices() != before;
+    let (bounds_sql, bounds_params) = activity_bounds_sql(&bounds);
     let window = session
-        .query(
-            &format!(
-                "SELECT {} AS start,{} AS end,{} AS all_stats",
-                crate::probe::timestamp(&format!("to_timestamp({start})")),
-                crate::probe::timestamp(&format!("to_timestamp({end})")),
-                crate::probe::ALL_STATS
-            ),
-            2,
-        )
+        .query_array_rows(&bounds_sql, ArrayParameter::Text(bounds_params), 2)
         .await?
         .into_iter()
         .next()

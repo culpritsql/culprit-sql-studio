@@ -109,6 +109,3 @@ pub fn statement_handle(text: &str) -> String {
 pub fn statement_handle_of(text: &str) -> Handle {
     culprit_check_kit::statement_handle::statement_handle_of_with(text, culprit_mssql::statistics_maintenance_table)
 }
-
-// bridge(core-cut): removed by the Core re-export sweep
-pub(crate) use culprit_mssql::statistics_maintenance_table;

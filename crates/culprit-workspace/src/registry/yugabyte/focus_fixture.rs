@@ -75,6 +75,14 @@ impl QueryRead for Reader {
         self.calls.push(sql.into());
         self.replies.pop_front().expect("unexpected native maintenance read")
     }
+    async fn query_array_rows(
+        &mut self,
+        sql: &str,
+        _: culprit_pgwire_host::ArrayParameter,
+        limit: usize,
+    ) -> Result<Vec<Row>> {
+        self.query(sql, limit).await
+    }
 }
 impl culprit_pgwire_host::NoticeRead for Reader {
     fn notices(&self) -> u64 {

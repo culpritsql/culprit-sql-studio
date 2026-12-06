@@ -76,6 +76,7 @@ impl TelemetrySource for InvalidCursorSource {
 async fn workspace_fleet_reports_the_rule_from_an_incomplete_native_capture() {
     let root = tempfile::tempdir().unwrap();
     let provider = ProviderRegistration::new(
+        engine_ids::MYSQL,
         Arc::new(|_, _| Ok(Box::new(CursorProvider))),
         ProviderConstructionPolicy::DeferredNativeWork,
         vec![],
@@ -85,13 +86,14 @@ async fn workspace_fleet_reports_the_rule_from_an_incomplete_native_capture() {
         root.path().join("workspace"),
         std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
     )
-    .with_provider(engine_ids::MYSQL, provider);
+    .with_provider(engine_ids::MYSQL, provider)
+    .unwrap();
     workspace
         .add_connection(NewConnection {
             name: "fixture".into(),
             input: "mysql://reader@fixture.invalid:3306/db".into(),
             engine: Some(engine_ids::MYSQL),
-            auth: Some(AuthKind::None),
+            auth: Some(AuthKind::NONE),
             ..Default::default()
         })
         .unwrap();

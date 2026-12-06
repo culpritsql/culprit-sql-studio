@@ -2,18 +2,50 @@
 
 use std::collections::BTreeMap;
 
-use culprit_model::Result;
+use culprit_model::{Error, ErrorCode, Result};
 use culprit_protocol::CollectionStop;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::invalid;
+use crate::{
+    invalid,
+    reads::{Availability, AvailabilityRule, Flavor, NativeEvidenceRow, ServerFeatures, row_text},
+};
 
 mod observation;
 pub use crate::reads::GALERA_SOURCE as MARIADB_GALERA_SOURCE;
 pub(crate) use observation::is_galera_member;
 pub use observation::{MariadbGaleraMetadata, MariadbGaleraPoint};
 pub const MARIADB_SERVER_UID_NAMESPACE: &str = "mariadb-server-uid";
+
+pub const CONTEXT_SQL: &str = "SELECT @@GLOBAL.server_uid AS server_uid,
+        (SELECT VARIABLE_VALUE FROM information_schema.GLOBAL_VARIABLES WHERE VARIABLE_NAME='WSREP_ON') AS wsrep_on,
+        DATE_FORMAT(UTC_TIMESTAMP(6), '%Y-%m-%dT%H:%i:%s.%fZ') AS observed_at";
+
+pub fn supported(flavor: Flavor, version: &str) -> bool {
+    AvailabilityRule::Galera.available(ServerFeatures {
+        flavor,
+        version,
+        performance_schema: false,
+        slow_log_table: false,
+        quantile_columns: false,
+    }) == Availability::Available
+}
+
+pub fn unsupported() -> Error {
+    Error::new(ErrorCode::Unsupported, culprit_model::message!("provider.mysql.galera.unsupported"))
+}
+
+pub fn decode_metadata(row: &impl NativeEvidenceRow) -> Result<MariadbGaleraMetadata> {
+    let metadata = MariadbGaleraMetadata {
+        observed_at: row_text(row, "observed_at")?,
+        enabled: flag(row.native_text("wsrep_on")?.as_deref())?,
+    };
+    if !metadata.is_valid() {
+        return Err(invalid());
+    }
+    Ok(metadata)
+}
 
 pub fn describes_population(records: u32, sources: &[culprit_model::StateSourceCoverage]) -> bool {
     records <= 1 && matches!(sources, [source] if source.source == MARIADB_GALERA_SOURCE && source.records == records)
@@ -61,7 +93,12 @@ impl GaleraRead {
     }
 
     pub fn query(self) -> String {
-        let names = self.fields().iter().map(|name| format!("'{name}'")).collect::<Vec<_>>().join(", ");
+        let names = self
+            .fields()
+            .iter()
+            .map(|name| culprit_mysql_portable::quote_string_literal(name))
+            .collect::<Vec<_>>()
+            .join(", ");
         format!("SHOW GLOBAL STATUS WHERE Variable_name IN ({names})")
     }
 }

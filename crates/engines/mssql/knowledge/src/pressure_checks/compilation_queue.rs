@@ -26,7 +26,9 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
             .fields()
             .pressure
             .as_ref()
-            .and_then(|pressure| pressure.signal(signal_id::COMPILATION_WAITING))
+            .and_then(|pressure| {
+                pressure.signal(&culprit_model::MetricKey::from_static(signal_id::COMPILATION_WAITING))
+            })
             .is_some()
     })];
     declaration.graded_signal =
@@ -82,8 +84,12 @@ impl Diagnosis for CompilationQueueDiagnosis {
 
     fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>> {
         let candidates = scan.contribution(&self.evidence)?;
-        let Some(signal) =
-            scan.base().fields().pressure.as_ref().and_then(|p| p.signal(signal_id::COMPILATION_WAITING))
+        let Some(signal) = scan
+            .base()
+            .fields()
+            .pressure
+            .as_ref()
+            .and_then(|p| p.signal(&culprit_model::MetricKey::from_static(signal_id::COMPILATION_WAITING)))
         else {
             return Ok(Vec::new());
         };

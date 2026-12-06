@@ -17,6 +17,29 @@ pub fn target_query(pid: u32) -> String {
     activity::target_query(false, pid, "'client backend'", "")
 }
 
+/// Guarded local backend signal. Bound `$1::text[]` carries `[backend_start, node]` for Terminate
+/// and `[backend_start, node, query_start]` for Cancel.
+pub fn signal_backend_sql(action: culprit_model::SessionAction, database_oid: u32, pid: u32) -> String {
+    let function = match action {
+        culprit_model::SessionAction::Cancel => "pg_cancel_backend",
+        culprit_model::SessionAction::Terminate => "pg_terminate_backend",
+    };
+    let request = match action {
+        culprit_model::SessionAction::Cancel => {
+            " AND a.state IN ('active','fastpath function call') AND a.query_start=(($1::text[])[3])::timestamptz"
+        }
+        culprit_model::SessionAction::Terminate => "",
+    };
+    // The native function signals a PID, not a generation. These predicates narrow the race but are not atomic CAS.
+    format!(
+        "SELECT pg_catalog.{function}(a.pid) AS signalled FROM pg_catalog.pg_stat_activity a
+        WHERE a.pid={pid} AND a.datid={database_oid} AND a.backend_start=(($1::text[])[1])::timestamptz
+          AND a.backend_type='client backend' AND a.pid<>pg_catalog.pg_backend_pid()
+          AND COALESCE(a.application_name,'')<>'culprit'
+          AND pg_catalog.replace(pg_catalog.yb_get_local_tserver_uuid()::text,'-','')=($1::text[])[2]{request}"
+    )
+}
+
 /// The same native UUID can arrive with dashes in one view and without them in another.
 pub fn node_id(value: &str) -> Option<String> {
     let value = value.replace('-', "").to_ascii_lowercase();
@@ -187,18 +210,17 @@ pub fn wait_category(kind: &str, event: &str) -> &'static str {
     wait_class(kind, event).category()
 }
 
-/// Native DocDB lock projection. No key bytes or SQL bodies.
-pub fn lock_query(database: u32, transaction: Option<&str>, limit: usize) -> Result<String> {
+/// Native DocDB lock projection. No key bytes or SQL bodies. Binds `[transaction_uuid_or_empty]` via `$1::text[]`.
+pub fn lock_query(database: u32, transaction: Option<&str>, limit: usize) -> Result<(String, Vec<String>)> {
     let transaction = match transaction {
-        None => "NULL".into(),
-        Some(value) if value.len() == 32 && value.bytes().all(|b| b.is_ascii_hexdigit()) => {
-            format!("'{value}'::uuid")
-        }
+        None => String::new(),
+        Some(value) if value.len() == 32 && value.bytes().all(|b| b.is_ascii_hexdigit()) => value.to_owned(),
         _ => return Err(CollectionStop::InvalidPage.error()),
     };
-    Ok(format!(
-        "SELECT l.node,l.pid::text AS pid,l.transaction_id::text AS transaction,l.blocked_by::text,l.mode::text,l.granted,l.locktype,n.nspname||'.'||c.relname AS object,CASE WHEN l.waitstart IS NOT NULL AND clock_timestamp()>=l.waitstart THEN floor(extract(epoch FROM clock_timestamp()-l.waitstart)*1000)::text END AS wait_ms FROM pg_catalog.yb_lock_status(NULL,{transaction}) l LEFT JOIN pg_catalog.pg_class c ON c.oid=l.relation LEFT JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace WHERE l.database={database} AND NOT l.granted LIMIT {limit}"
-    ))
+    let sql = format!(
+        "SELECT l.node,l.pid::text AS pid,l.transaction_id::text AS transaction,l.blocked_by::text,l.mode::text,l.granted,l.locktype,n.nspname||'.'||c.relname AS object,CASE WHEN l.waitstart IS NOT NULL AND clock_timestamp()>=l.waitstart THEN floor(extract(epoch FROM clock_timestamp()-l.waitstart)*1000)::text END AS wait_ms FROM pg_catalog.yb_lock_status(NULL,NULLIF(($1::text[])[1],'')::uuid) l LEFT JOIN pg_catalog.pg_class c ON c.oid=l.relation LEFT JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace WHERE l.database={database} AND NOT l.granted LIMIT {limit}"
+    );
+    Ok((sql, vec![transaction]))
 }
 
 pub fn wait_samples_sql(database_oid: u32, cluster: bool) -> String {
@@ -304,5 +326,36 @@ mod tests {
             std::future::ready(Err(CollectionStop::Cancelled.error()))
         }));
         assert_eq!(CollectionStop::from_error(&failed.err().unwrap()), CollectionStop::Cancelled);
+    }
+
+    #[test]
+    fn yugabyte_blocking_classifier_uses_postgres_family_lock_spellings() {
+        use culprit_protocol::activity::LockWait;
+        use culprit_protocol::blocking::lock_phrase_in;
+
+        let profile = &culprit_yugabyte_portable::PROFILE;
+        let row: LockWait<()> = LockWait {
+            session: "9".into(),
+            mode: Some("ShareLock".into()),
+            resource: Some("transactionid".into()),
+            object: Some("public.orders".into()),
+            index: None,
+            native: None,
+        };
+        assert_eq!(
+            lock_phrase_in(profile, Some("Lock: transactionid"), Some(&row)).unwrap(),
+            "a row lock on public.orders"
+        );
+    }
+
+    #[test]
+    fn lock_query_binds_optional_transaction_uuid() {
+        let (sql, none_params) = lock_query(42, None, 100).unwrap();
+        assert!(sql.contains("yb_lock_status(NULL,NULLIF(($1::text[])[1],'')::uuid)"));
+        assert_eq!(none_params, [""]);
+        let (sql, some_params) = lock_query(42, Some(NODE), 100).unwrap();
+        assert!(!sql.contains(NODE));
+        assert_eq!(some_params, [NODE]);
+        assert!(lock_query(42, Some("not-a-uuid"), 100).is_err());
     }
 }

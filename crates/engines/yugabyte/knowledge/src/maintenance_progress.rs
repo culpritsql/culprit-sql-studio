@@ -97,3 +97,117 @@ impl YsqlMaintenanceProgressObservation {
 }
 
 use crate::family::maintenance_command::MaintenanceCommand;
+use crate::{
+    activity::node_id,
+    family::activity as family_activity,
+    probe::timestamp,
+    row::{Columns, invalid},
+};
+use culprit_model::{NativeActivityIdentity, time::canonical_time};
+use culprit_protocol::{CollectionStop, NativeRow};
+
+pub const INDEX_PROGRESS_SOURCE: &str = "pg_stat_progress_create_index";
+
+/// Strictly validated scalars (`database > 0`, `pid > 0`, 32-hex `node`, canonical timestamps).
+/// Binds `[backend_start, query_start, node]` via `$1::text[]`.
+pub fn index_progress_sql(database: u32, node: &str, actor: &ActivityKey) -> Result<(String, Vec<String>)> {
+    let (actor_node, pid) = actor.session.id.split_once('/').ok_or_else(invalid)?;
+    if actor_node != node || node_id(node).as_deref() != Some(node) || database == 0 {
+        return Err(invalid());
+    }
+    let pid = pid.parse::<i32>().ok().filter(|pid| *pid > 0).ok_or_else(invalid)?;
+    let backend = family_activity::generation_timestamp(&actor.session.generation)?;
+    let request = family_activity::generation_timestamp(&actor.request.as_ref().ok_or_else(invalid)?.generation)?;
+    let sql = format!(
+        "SELECT p.pid::text AS pid,p.datid::text AS database_oid,p.relid::text AS relation_oid,p.index_relid::text AS index_oid,\
+         p.command,p.phase,p.tuples_done::text AS tuples_done,p.tuples_total::text AS tuples_total,\
+         {backend_start} AS backend_start,{query_start} AS query_start,{at} AS observed_at \
+         FROM pg_catalog.pg_stat_progress_create_index p JOIN pg_catalog.pg_stat_activity a ON a.pid=p.pid AND a.datid=p.datid \
+         WHERE p.pid={pid} AND p.datid={database} AND a.backend_start=(($1::text[])[1])::timestamptz \
+         AND a.query_start=(($1::text[])[2])::timestamptz AND a.state='active' \
+         AND replace(yb_get_local_tserver_uuid()::text,'-','')=(($1::text[])[3]) LIMIT 2",
+        backend_start = timestamp("a.backend_start"),
+        query_start = timestamp("a.query_start"),
+        at = timestamp("clock_timestamp()"),
+    );
+    Ok((sql, vec![backend, request, node.to_owned()]))
+}
+
+fn unsigned_text(row: &impl NativeRow, column: &str) -> Result<Option<String>> {
+    match row.value(column).ok_or_else(invalid)? {
+        Some(value) => {
+            Counter::parse(value).map_err(|_| invalid())?;
+            Ok(Some(value.to_owned()))
+        }
+        None => Ok(None),
+    }
+}
+
+pub fn decode_index_work(row: &impl NativeRow) -> Result<YsqlIndexBuildProgress> {
+    Ok(YsqlIndexBuildProgress {
+        tuples_done: unsigned_text(row, "tuples_done")?,
+        tuples_total_estimate: unsigned_text(row, "tuples_total")?,
+    })
+}
+
+pub fn decode_index_progress(
+    row: &impl NativeRow,
+    database: u32,
+    node: &str,
+    expected: &ActivityKey,
+) -> Result<YsqlMaintenanceProgressObservation> {
+    let cols = Columns(row);
+    let pid = cols.text("pid")?.to_owned();
+    let backend = cols.text("backend_start")?.to_owned();
+    let request = cols.text("query_start")?.to_owned();
+    let actor = ActivityKey {
+        session: NativeActivityIdentity { id: format!("{node}/{pid}"), generation: backend.clone() },
+        request: Some(NativeActivityIdentity { id: "statement".into(), generation: request.clone() }),
+        transaction: None,
+    };
+    if &actor != expected || cols.text("database_oid")? != database.to_string() {
+        return Err(CollectionStop::SourceChanged.error());
+    }
+    let point = YsqlMaintenanceProgressObservation {
+        observed_at: canonical_time(cols.text("observed_at")?)?,
+        actor,
+        statement: Some(family_activity::statement_identity(&pid, &backend, &request).qualified("node", node)),
+        database_oid: database.to_string(),
+        relation_oid: cols.text("relation_oid")?.to_owned(),
+        index_oid: Some(cols.text("index_oid")?.to_owned()),
+        command: MaintenanceCommand::from_native(cols.text("command")?).ok_or_else(invalid)?,
+        phase: cols.text("phase")?.to_owned(),
+        progress: Box::new(decode_index_work(row)?),
+    };
+    if !point.is_valid() {
+        return Err(invalid());
+    }
+    Ok(point)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn index_progress_sql_binds_timestamps_and_node_id() {
+        let node = "3d2d9e10555b4ae2a683a8402505e416";
+        let actor = ActivityKey {
+            session: NativeActivityIdentity {
+                id: format!("{node}/42"),
+                generation: "2026-02-01T09:00:00.000001Z".into(),
+            },
+            request: Some(NativeActivityIdentity {
+                id: "statement".into(),
+                generation: "2026-02-01T10:00:00.000005Z".into(),
+            }),
+            transaction: None,
+        };
+        let (sql, params) = index_progress_sql(16384, node, &actor).unwrap();
+        assert!(sql.contains("a.backend_start=(($1::text[])[1])::timestamptz"));
+        assert!(sql.contains("a.query_start=(($1::text[])[2])::timestamptz"));
+        assert!(sql.contains("replace(yb_get_local_tserver_uuid()::text,'-','')=(($1::text[])[3])"));
+        assert!(!sql.contains(node));
+        assert_eq!(params, ["2026-02-01T09:00:00.000001Z", "2026-02-01T10:00:00.000005Z", node]);
+    }
+}

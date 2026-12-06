@@ -1,22 +1,25 @@
 //! One installed-view acquisition for scans and retained job diagnostics. No job or policy is executed.
-use super::{QueryRead, Row, flag, invalid, iso, metadata, text};
+#[cfg(test)]
+use super::Row;
+use super::{QueryRead, invalid, metadata};
 use crate::read::NativeRead;
-use culprit_model::{ErrorCode, NativeIdentity, Result, StateSourceCoverage, plan::digest, time::canonical_time};
+use culprit_model::{ErrorCode, Result, StateSourceCoverage};
 #[cfg(test)]
 use culprit_postgres_knowledge::timescale::jobs::evidence::{
-    SchedulerRow, TimescaleJobPoint, TimescaleJobProcedure, TimescaleJobState, TimescaleJobTimestamp,
+    SchedulerRow, TimescaleJobPoint, TimescaleJobProcedure, TimescaleJobProcedureOrigin, TimescaleJobRunVisibility,
+    TimescaleJobState, TimescaleJobTimestamp, TimescaleJobViewCapability,
 };
 use culprit_postgres_knowledge::timescale::jobs::{
     acquisition::{JobRead, JobRow, JobValue},
     evidence::{
         self, MAX_TIMESCALE_CONTINUOUS_AGGREGATE_ROWS, MAX_TIMESCALE_JOB_OBSERVATIONS,
         TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE, TIMESCALE_JOB_RUNS_SOURCE, TIMESCALE_JOBS_SOURCE,
-        TimescaleJobProcedureOrigin, TimescaleJobRunVisibility, TimescaleJobRunWindow, TimescaleJobViewCapability,
-        TimescaleJobViewKind, TimescaleJobViewState, TimescaleJobsMetadata, TimescaleMaterializationObjective,
+        TimescaleJobRunWindow, TimescaleJobViewKind, TimescaleJobViewState, TimescaleMaterializationObjective,
     },
 };
 use culprit_protocol::{CollectionBudget, CollectionStop, NativeReadContext, SourcePartition};
 
+#[cfg(test)]
 use std::collections::BTreeMap;
 mod continuous_aggregates;
 use culprit_postgres_knowledge::timescale::jobs::evidence::decode;
@@ -58,7 +61,8 @@ pub(crate) async fn capture_with_objectives<R: NativeRead>(
 ) -> Result<JobRead> {
     budget.validate()?;
     let before = metadata::activity(reader, host, port).await?;
-    let (catalog, materialization_catalog) = discovery::read(reader, &before.database_oid, &before.at).await?;
+    let database_oid = before.database_oid_string();
+    let (catalog, materialization_catalog) = discovery::read(reader, &database_oid, &before.at).await?;
     let mut observations = Vec::new();
     let mut sources = Vec::new();
     let state_limit = budget.max_snapshot_rows.min(MAX_JOB_STATE_ROWS);
@@ -86,8 +90,7 @@ pub(crate) async fn capture_with_objectives<R: NativeRead>(
     if !before.same_activity_source(&after) || before.full_visibility != after.full_visibility {
         return Err(CollectionStop::SourceChanged.error());
     }
-    let (final_catalog, final_materialization_catalog) =
-        discovery::read(reader, &before.database_oid, &before.at).await?;
+    let (final_catalog, final_materialization_catalog) = discovery::read(reader, &database_oid, &before.at).await?;
     if catalog != final_catalog {
         return Err(CollectionStop::SourceChanged.error());
     }

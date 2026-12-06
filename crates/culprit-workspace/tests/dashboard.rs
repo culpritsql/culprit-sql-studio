@@ -92,25 +92,28 @@ fn fixture_in(
     let reads = Arc::new(AtomicUsize::new(0));
     let factories = Arc::new(AtomicUsize::new(0));
     let reader = Reader { reads: reads.clone(), response, locks };
-    let ws = Workspace::open_in(&home, Arc::new(roster)).with_provider(
-        engine_ids::POSTGRES,
-        culprit_workspace::ProviderRegistration::new(
-            Arc::new({
-                let factories = factories.clone();
-                move |_, _context| {
-                    factories.fetch_add(1, Ordering::SeqCst);
-                    Ok(Box::new(reader.clone()))
-                }
-            }),
-            culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
-            Vec::new(),
+    let ws = Workspace::open_in(&home, Arc::new(roster))
+        .with_provider(
+            engine_ids::POSTGRES,
+            culprit_workspace::ProviderRegistration::new(
+                engine_ids::POSTGRES,
+                Arc::new({
+                    let factories = factories.clone();
+                    move |_, _context| {
+                        factories.fetch_add(1, Ordering::SeqCst);
+                        Ok(Box::new(reader.clone()))
+                    }
+                }),
+                culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
+                Vec::new(),
+            )
+            .unwrap(),
         )
-        .unwrap(),
-    );
+        .unwrap();
     ws.add_connection(NewConnection {
         name: "replayed".into(),
         input: format!("postgres://reader@{REPLAY_HOST}/{REPLAY_DATABASE}").into(),
-        auth: Some(AuthKind::None),
+        auth: Some(AuthKind::NONE),
         ..Default::default()
     })
     .unwrap();
@@ -311,7 +314,7 @@ async fn reassigned_alias_cannot_refresh_an_older_dashboard() {
     f.ws.add_connection(NewConnection {
         name: "replayed".into(),
         input: "postgres://reader@replacement.example.test/demo".into(),
-        auth: Some(AuthKind::None),
+        auth: Some(AuthKind::NONE),
         ..Default::default()
     })
     .unwrap();
@@ -368,7 +371,7 @@ async fn a_dashboard_is_pinned_to_the_displayed_report_when_another_window_finis
     f.ws.add_connection(NewConnection {
         name: "windowed".into(),
         input: "mssql://reader@replay.invalid/culprit_demo".into(),
-        auth: Some(AuthKind::None),
+        auth: Some(AuthKind::NONE),
         ..Default::default()
     })
     .unwrap();

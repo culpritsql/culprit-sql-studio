@@ -1,0 +1,325 @@
+//! Portable finding text redaction and catalog-corroborated display-name masking.
+//! The original finding and its reference keys stay untouched; only shareable copies are masked.
+
+use culprit_model::REDACTED_PLACEHOLDER;
+use culprit_model::dialect::GrammarProfile;
+use culprit_model::finding::{CatalogObjectRef, Finding, FindingFacts, Subject, SubjectKind};
+use culprit_model::sql::{
+    redact_finding_label_for_grammar, redact_prose_for_grammar, redact_sql_for_grammar, redact_strings_for_grammar,
+};
+
+/// Borrowed catalog names from an admitted scan used to corroborate display names on a shared finding.
+pub struct CatalogNameEvidence<'a> {
+    pub database: &'a str,
+    pub query_ids: Vec<&'a str>,
+    pub tables: Vec<(&'a str, &'a str)>,
+    pub columns: Vec<(&'a str, &'a str, &'a str)>,
+    pub indexes: Vec<(&'a str, &'a str, &'a str)>,
+    pub settings: Vec<&'a str>,
+    pub sequences: Vec<&'a str>,
+}
+
+/// Redact every portable text field, display name, and storage-file label on a finding.
+pub fn redact_finding_fields<F>(
+    finding: &mut Finding<F>,
+    base_facts: impl FnOnce(&mut F) -> &mut FindingFacts,
+    grammars: &[&GrammarProfile],
+    display_grammars: &[&GrammarProfile],
+    evidence: Option<&CatalogNameEvidence<'_>>,
+) {
+    let prose = |text: &str| mask_finding_text(text, grammars, redact_prose_for_grammar).unwrap_or_else(|| "…".into());
+    let sql = |text: &str| mask_finding_text(text, grammars, redact_sql_for_grammar);
+    let redact_label = |text: &mut String| {
+        if display_grammars.iter().any(|grammar| redact_finding_label_for_grammar(text, grammar) != *text) {
+            *text = "…".into();
+        }
+    };
+    let facts = base_facts(&mut finding.facts);
+    // Original editor locations authorize edits only in the original private document.
+    facts.statement = None;
+    for file in &mut facts.storage_files {
+        file.name =
+            file.name_token.as_ref().map_or_else(|| REDACTED_PLACEHOLDER.to_owned(), |token| token.as_str().to_owned());
+    }
+    finding.title = prose(&finding.title);
+    finding.summary = prose(&finding.summary);
+    finding.caveats = finding.caveats.iter().map(|c| prose(c)).collect();
+    finding.verify = finding.verify.iter().map(|v| prose(v)).collect();
+    redact_label(&mut finding.impact.label);
+    for m in &mut finding.metrics {
+        redact_label(&mut m.label);
+        m.text = m.text.as_deref().map(prose);
+    }
+    for q in &mut finding.queries {
+        q.note = q.note.as_deref().map(prose);
+    }
+    if let Some(fix) = &mut finding.fix {
+        fix.summary = prose(&fix.summary);
+        fix.cost = fix.cost.as_deref().map(prose);
+        fix.sql = fix.sql.as_deref().and_then(sql);
+    }
+    redact_display_names(&mut finding.subject, facts, evidence, display_grammars);
+}
+
+pub fn mask_finding_text(
+    text: &str,
+    grammars: &[&GrammarProfile],
+    redact: fn(&str, &GrammarProfile) -> String,
+) -> Option<String> {
+    let mut masked = None;
+    for grammar in grammars {
+        let candidate = redact(text, grammar);
+        if candidate == text {
+            continue;
+        }
+        // Every reader sees the original bytes. If two masks disagree, withhold the field
+        // so an earlier substitution cannot hide a literal from another reader.
+        if masked.as_ref().is_some_and(|previous| previous != &candidate) {
+            return None;
+        }
+        masked = Some(candidate);
+    }
+    Some(masked.unwrap_or_else(|| text.to_owned()))
+}
+
+pub fn redact_display_names(
+    subject: &mut Subject,
+    facts: &mut FindingFacts,
+    catalog: Option<&CatalogNameEvidence<'_>>,
+    grammars: &[&GrammarProfile],
+) {
+    let kind = subject.kind;
+    let subject_name = subject.name.as_str();
+    let evidence = catalog.map(|catalog| NameEvidence {
+        catalog,
+        refs: &facts.catalog_refs,
+        table_name: facts.table.as_deref().or((kind == SubjectKind::Table).then_some(subject_name)),
+        index_name: (kind == SubjectKind::Index).then_some(subject_name),
+    });
+    for name in facts.histogram_columns.iter_mut().chain(&mut facts.index_keys) {
+        mask(name, grammars, |name| evidence.as_ref().is_some_and(|evidence| evidence.column(name)));
+    }
+    let mask_subject = needs_mask(subject_name, grammars)
+        && !evidence.as_ref().is_some_and(|evidence| evidence.subject(kind, subject_name));
+    let mask_table = facts.table.as_deref().is_some_and(|name| {
+        needs_mask(name, grammars) && !evidence.as_ref().is_some_and(|evidence| evidence.table(name))
+    });
+    if mask_subject {
+        subject.name = "…".into();
+    }
+    if mask_table {
+        facts.table = Some("…".into());
+    }
+}
+
+fn mask(name: &mut String, grammars: &[&GrammarProfile], corroborated: impl FnOnce(&str) -> bool) {
+    if needs_mask(name, grammars) && !corroborated(name) {
+        *name = "…".into();
+    }
+}
+
+fn needs_mask(name: &str, grammars: &[&GrammarProfile]) -> bool {
+    grammars.iter().any(|grammar| {
+        redact_strings_for_grammar(name, grammar) != name || redact_prose_for_grammar(name, grammar) != name
+    })
+}
+
+struct NameEvidence<'a> {
+    catalog: &'a CatalogNameEvidence<'a>,
+    refs: &'a [CatalogObjectRef],
+    table_name: Option<&'a str>,
+    index_name: Option<&'a str>,
+}
+
+impl NameEvidence<'_> {
+    fn subject(&self, kind: SubjectKind, name: &str) -> bool {
+        match kind {
+            SubjectKind::Query => self.catalog.query_ids.contains(&name),
+            SubjectKind::Database => self.catalog.database == name || self.linked_sequence(name),
+            SubjectKind::Setting => self.catalog.settings.contains(&name),
+            SubjectKind::Table => self.table(name),
+            SubjectKind::Index => self.index(name),
+        }
+    }
+
+    fn table(&self, name: &str) -> bool {
+        self.catalog.tables.iter().any(|&(schema, table)| name == table || name == format!("{schema}.{table}"))
+    }
+
+    fn linked_sequence(&self, name: &str) -> bool {
+        // Sequence findings use the database subject on the wire and carry an exact sequence link.
+        self.refs
+            .iter()
+            .any(|reference| matches!(reference, CatalogObjectRef::Sequence { name: linked } if linked == name))
+            && self.catalog.sequences.contains(&name)
+    }
+
+    fn column(&self, name: &str) -> bool {
+        self.catalog.columns.iter().any(|&(schema, table, col)| {
+            name == col
+                && self.bound_object(schema, table, name, |reference| match reference {
+                    CatalogObjectRef::Column { schema, table, column } => Some((schema, table, column)),
+                    _ => None,
+                })
+        })
+    }
+
+    fn index(&self, name: &str) -> bool {
+        self.catalog.indexes.iter().any(|&(schema, table, index)| {
+            index_name_matches(name, schema, table, index)
+                && self.bound_object(schema, table, index, |reference| match reference {
+                    CatalogObjectRef::Index { schema, table, index } => Some((schema, table, index)),
+                    _ => None,
+                })
+        })
+    }
+
+    fn bound_object(
+        &self,
+        schema: &str,
+        table: &str,
+        name: &str,
+        object: impl Fn(&CatalogObjectRef) -> Option<(&String, &String, &String)>,
+    ) -> bool {
+        let mut bindings = self.refs.iter().filter_map(object).peekable();
+        (bindings.peek().is_none()
+            || bindings.any(|(s, t, n)| (s.as_str(), t.as_str(), n.as_str()) == (schema, table, name)))
+            && self.bound_relation(schema, table)
+    }
+
+    fn bound_relation(&self, schema: &str, table: &str) -> bool {
+        // A table link anchors an identified subject or affected table. A link to a different
+        // object may supply supporting evidence without binding the display name to that object.
+        let mut tables = self
+            .refs
+            .iter()
+            .filter_map(|reference| match reference {
+                CatalogObjectRef::Table { schema, table }
+                    if self.table_name.is_some_and(|name| name == table || name == format!("{schema}.{table}")) =>
+                {
+                    Some((schema, table))
+                }
+                _ => None,
+            })
+            .peekable();
+        let matches = |(s, t): (&String, &String)| {
+            (s.as_str(), t.as_str()) == (schema, table)
+                && self.catalog.tables.iter().any(|&(row_s, row_t)| row_s == *s && row_t == *t)
+        };
+        if tables.peek().is_some() {
+            return tables.any(matches);
+        }
+        let mut indexes = self
+            .refs
+            .iter()
+            .filter_map(|reference| match reference {
+                CatalogObjectRef::Index { schema, table, index }
+                    if self.index_name.is_some_and(|name| index_name_matches(name, schema, table, index)) =>
+                {
+                    Some((schema, table, index))
+                }
+                _ => None,
+            })
+            .peekable();
+        indexes.peek().is_none()
+            || indexes.any(|(s, t, name)| {
+                (s.as_str(), t.as_str()) == (schema, table)
+                    && self
+                        .catalog
+                        .indexes
+                        .iter()
+                        .any(|&(row_s, row_t, row_name)| row_s == *s && row_t == *t && row_name == *name)
+            })
+    }
+}
+
+fn index_name_matches(name: &str, schema: &str, table: &str, index: &str) -> bool {
+    name == index || name == format!("{schema}.{table}.{index}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use culprit_model::dialect::{
+        Backslash, DashCommentRule, DollarQuote, DoubleQuote, HashLineComment, IdentifierQuote, LineCommentEnd,
+        PredicateCase, PreviewLimit, SettingTextLiteral, SqlMode,
+    };
+
+    static TEST_GRAMMAR: GrammarProfile = GrammarProfile {
+        editor_batch_word: None,
+        editor_configuration_section: None,
+        strict_identifier_quote: IdentifierQuote::DoubleQuoteDoubling,
+        modes: &[
+            SqlMode { backslash: Backslash::Literal, double_quote: DoubleQuote::Identifier },
+            SqlMode { backslash: Backslash::Literal, double_quote: DoubleQuote::String },
+        ],
+        default_double_quote: DoubleQuote::Identifier,
+        default_string_backslash_escapes: false,
+        ansi_quotes_sql_mode: false,
+        accept_bracket_identifiers: false,
+        accept_backtick_identifiers: false,
+        unambiguous_double_quoted_identifiers: true,
+        backtick_identifier_backslash_escapes: false,
+        double_quoted_identifier_backslash_escapes: false,
+        reject_identifier_backslashes_for_catalog_lookup: false,
+        lowercase_bare_catalog_identifiers: false,
+        catalog_identifier_case_may_be_ambiguous: false,
+        statement_word_extra_continue: b"",
+        predicate_case: PredicateCase::FoldAll,
+        bare_predicate_keywords: &[],
+        reserved_identifiers: &[],
+        dollar_quote: DollarQuote::Disabled,
+        unicode_quotes: None,
+        parenthesized_parameter_prefixes: b"",
+        e_prefixed_string_escapes: false,
+        escape_string_continuation_space: b"",
+        hash_line_comment: HashLineComment::Disabled,
+        slash_line_comments: false,
+        line_comment_end: LineCommentEnd::Lf,
+        read_dash_comment: DashCommentRule::Always,
+        span_dash_comment: DashCommentRule::Always,
+        nested_block_comments: false,
+        executable_comments: false,
+        unclosed_quote_after_separator_is_error: false,
+        fingerprint_named_parameters: b"",
+        fingerprint_dollar_number_parameters: false,
+        fingerprint_fold_unary_sign: true,
+        fingerprint_interval_unit_prefix: None,
+        insert_format_has_raw_payload: false,
+        setting_text_literal: SettingTextLiteral::DoubledQuote,
+        preview_limit: PreviewLimit::TrailingLimit,
+        limit_offset_comma: false,
+        counter_update_last_insert_id: false,
+        implicit_statement_boundary: None,
+        maintenance: None,
+    };
+
+    #[test]
+    fn uncorroborated_quoted_subject_and_table_names_are_masked_while_catalog_names_survive() {
+        let mut subject = Subject { kind: SubjectKind::Table, name: "app.'uncorroborated'".into() };
+        let mut facts = FindingFacts {
+            table: Some("app.'uncorroborated'".into()),
+            index_keys: vec!["'secret_col'".into()],
+            ..Default::default()
+        };
+        redact_display_names(&mut subject, &mut facts, None, &[&TEST_GRAMMAR]);
+        assert_eq!(subject.name, "…");
+        assert_eq!(facts.table.as_deref(), Some("…"));
+        assert_eq!(facts.index_keys, ["…"]);
+
+        let catalog = CatalogNameEvidence {
+            database: "shop",
+            query_ids: vec![],
+            tables: vec![("app", "'real_table'")],
+            columns: vec![],
+            indexes: vec![],
+            settings: vec![],
+            sequences: vec![],
+        };
+        let mut verified_subject = Subject { kind: SubjectKind::Table, name: "app.'real_table'".into() };
+        let mut verified_facts = FindingFacts { table: Some("app.'real_table'".into()), ..Default::default() };
+        redact_display_names(&mut verified_subject, &mut verified_facts, Some(&catalog), &[&TEST_GRAMMAR]);
+        assert_eq!(verified_subject.name, "app.'real_table'");
+        assert_eq!(verified_facts.table.as_deref(), Some("app.'real_table'"));
+    }
+}

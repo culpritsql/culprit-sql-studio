@@ -202,5 +202,6 @@ fn empty_scan() -> culprit_core::SnapshotDraft {
         sizes_before: None,
         sources: vec![],
         identity: None,
+        redaction_stamps: None,
     }
 }

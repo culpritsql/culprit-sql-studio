@@ -22,7 +22,7 @@ impl culprit_mssql::request_work::workers::WorkerRequestObservation for Activity
     type BlockingOwner = ActivityWaitOwner;
 
     fn has_session_generation_authority(&self) -> bool {
-        self.has_session_generation_authority()
+        self.has_session_generation_authority_for_profile(crate::engines::native_policy::mssql())
     }
 
     fn is_worker_queue_wait(&self) -> bool {
@@ -44,7 +44,11 @@ impl culprit_mssql::request_work::workers::WorkerRequestObservation for Activity
 
 pub fn worker_starvation_evidence(point: &MssqlWorkerStarvationPoint) -> Result<WorkerStarvationEvidence> {
     WorkerStarvationEvidence::from_point(point, || {
-        let index = crate::telemetry::activity::ActivityIndex::new(point.requests.iter().map(|row| &row.observation))?;
+        let mssql = crate::engines::native_policy::mssql();
+        let index = crate::telemetry::activity::ActivityIndex::with_authority(
+            point.requests.iter().map(|row| &row.observation),
+            |row| row.has_session_generation_authority_for_profile(mssql),
+        )?;
         Ok(move |session: &NativeActivityIdentity| index.has_session_generation_authority(session))
     })
 }
@@ -96,7 +100,7 @@ pub(in crate::telemetry) fn original_worker_queue_matches(
 ) -> bool {
     match row {
         TelemetryRecord::Activity(request) => {
-            request.has_session_generation_authority()
+            request.has_session_generation_authority_for_engine(&source.target.engine())
                 && request.statement_identity.is_some()
                 && request.scope == ActivityScopeBasis::RequestDatabase
                 && request.wait.as_ref().is_some_and(|wait| wait.class == Some(ActivityWaitClass::WorkerQueue))

@@ -12,7 +12,7 @@ impl BearerTokenProvider for NoAcquisition {
 #[async_trait::async_trait]
 impl DatabaseTokenProvider for NoAcquisition {
     fn auth_kind(&self) -> culprit_core::AuthKind {
-        culprit_core::AuthKind::Entra
+        culprit_core::AuthKind::ENTRA
     }
     async fn database_token(
         &self,

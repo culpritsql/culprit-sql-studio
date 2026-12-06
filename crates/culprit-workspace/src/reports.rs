@@ -668,6 +668,7 @@ impl CounterBaselineSnapshot {
             contention_before: None,
             evictions_before: None,
             sizes_before: None,
+            redaction_stamps: None,
             observations: self.observations,
         })
     }
@@ -900,6 +901,21 @@ pub(crate) fn load_analysis_input(path: &Path) -> Result<crate::analysis::Input>
 
 pub(crate) fn load_analysis_input_in(path: &Path, roster: Option<&Roster>) -> Result<crate::analysis::Input> {
     read_analysis_input(path, roster, storage::ReplayPurpose::Analyze)
+}
+
+pub(crate) fn load_saved_input_in(
+    path: &Path,
+    row: Option<&crate::store::StoredConnection>,
+    roster: Option<&Roster>,
+) -> Result<(crate::analysis::Input, bool)> {
+    let bytes = fs::read(path).map_err(|e| Error::not_found(format!("{}: {e}", path.display())))?;
+    let value = analysis_json(path, &bytes)?;
+    let owned = match (row, value.get(storage::OWNER_KEY).and_then(serde_json::Value::as_str)) {
+        (Some(row), Some(owner)) if culprit_core::telemetry::valid_digest(owner) => owner == report_route(row)?,
+        _ => false,
+    };
+    let input = decode_analysis_input(path, value, roster, storage::ReplayPurpose::Analyze)?;
+    Ok((input, owned))
 }
 
 pub(crate) fn load_selection_input(path: &Path, roster: &Roster) -> Result<crate::analysis::Input> {

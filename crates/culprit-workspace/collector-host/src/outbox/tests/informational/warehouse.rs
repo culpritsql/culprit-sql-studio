@@ -72,9 +72,6 @@ impl AnalyticalReadStore for Warehouse {
 }
 #[async_trait::async_trait]
 impl AnalyticalStore for Warehouse {
-    fn polling_mode(&self) -> &'static str {
-        "informational-fixture"
-    }
     async fn dispatch(
         &self,
         range: &dyn RangeProof,

@@ -10,8 +10,6 @@ use culprit_model::{Result, locate_error};
 use culprit_mssql::resources::memory_clerks::report::{
     self as owner, MemoryClerkReport, explain_captured_samples, explain_snapshot_samples,
 };
-// bridge(core-cut): removed by the Core re-export sweep
-pub use owner::MAX_MEMORY_CLERK_ENTRIES;
 
 /// Acquisition domains remain explicit; a saved snapshot cannot invent original read clocks or counts.
 pub enum MemoryClerkEvidence<'a> {

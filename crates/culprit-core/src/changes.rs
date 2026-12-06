@@ -366,10 +366,19 @@ mod telemetry_changes {
                 }
             }
             // The whole workload, with each source's coverage and each trend.
-            for source in [TimelineSource::QueryStore, TimelineSource::Scans, TimelineSource::SlowLog] {
+            for (engine, source) in [
+                (crate::engine_ids::MSSQL, TimelineSource::QueryStore),
+                (crate::engine_ids::POSTGRES, TimelineSource::Scans),
+                (crate::engine_ids::MYSQL, TimelineSource::SlowLog),
+            ] {
                 let mut d = data(vec![query("q", Some(stats(100.0, 1.0)), Some(stats(100.0, 3.0)))], 0.4);
                 d.source = source;
-                let c = crate::changes::compare_in("shop", postgres, d, &CompareOptions::default());
+                let c = crate::changes::compare_in(
+                    "shop",
+                    crate::test_support::engine(&roster, &engine),
+                    d,
+                    &CompareOptions::default(),
+                );
                 out.push(format!("{source:?}: {} | {}", c.summary, c.notes.join(" | ")));
             }
             let mut d = data(vec![], 1.0);

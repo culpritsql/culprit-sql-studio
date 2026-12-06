@@ -511,6 +511,19 @@ impl culprit_pgwire_host::read::QueryRead for ProfiledBlockingRead {
         }
         result
     }
+    async fn query_array_rows(
+        &mut self,
+        sql: &str,
+        values: culprit_pgwire_host::ArrayParameter,
+        limit: usize,
+    ) -> Result<Vec<Row>> {
+        self.guard.check_connection(Some(1))?;
+        let result = self.native.query_array_rows(sql, values, limit).await;
+        if self.retire_after == Some(self.native.calls.len()) {
+            self.active.store(false, std::sync::atomic::Ordering::Release);
+        }
+        result
+    }
 }
 #[async_trait::async_trait]
 impl culprit_pgwire_host::read::NativeRead for ProfiledBlockingRead {

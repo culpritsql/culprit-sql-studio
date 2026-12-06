@@ -1,0 +1,238 @@
+//! YugabyteDB YSQL session identity, capability probes and configured global-view discovery.
+
+use std::collections::BTreeSet;
+
+use culprit_model::{Capability, Error, ErrorCode, Result, ServerInfo, t};
+use culprit_protocol::{CollectionStop, GenericExplain, NativeRow};
+
+use crate::activity::node_id;
+use crate::family::generic_explain_mode;
+
+pub const ALL_STATS: &str = "(EXISTS(SELECT 1 FROM pg_roles WHERE rolname=current_user AND rolsuper) OR pg_has_role(current_user,'pg_read_all_stats','USAGE'))";
+
+// Capability, not a server-version heuristic: an older extension can retain temporary blocks without this view.
+// Only the extension-owned native C function/view with access for this login can supply reset evidence.
+const STATEMENT_INFO: &str = "EXISTS(
+    SELECT 1 FROM pg_catalog.pg_extension e
+    JOIN pg_catalog.pg_class c ON c.relnamespace=e.extnamespace AND c.relname='pg_stat_statements_info' AND c.relkind='v'
+    JOIN pg_catalog.pg_depend cd ON cd.classid='pg_catalog.pg_class'::regclass AND cd.objid=c.oid
+      AND cd.refclassid='pg_catalog.pg_extension'::regclass AND cd.refobjid=e.oid AND cd.deptype='e'
+    JOIN pg_catalog.pg_roles cr ON cr.oid=c.relowner AND cr.rolsuper
+    JOIN pg_catalog.pg_proc p ON p.pronamespace=e.extnamespace AND p.proname='pg_stat_statements_info'
+      AND p.pronargs=0 AND NOT p.prosecdef
+    JOIN pg_catalog.pg_language l ON l.oid=p.prolang AND l.lanname='c'
+    JOIN pg_catalog.pg_depend pd ON pd.classid='pg_catalog.pg_proc'::regclass AND pd.objid=p.oid
+      AND pd.refclassid='pg_catalog.pg_extension'::regclass AND pd.refobjid=e.oid AND pd.deptype='e'
+    JOIN pg_catalog.pg_roles pr ON pr.oid=p.proowner AND pr.rolsuper
+    JOIN pg_catalog.pg_rewrite r ON r.ev_class=c.oid
+    JOIN pg_catalog.pg_depend rd ON rd.classid='pg_catalog.pg_rewrite'::regclass AND rd.objid=r.oid
+      AND rd.refclassid='pg_catalog.pg_proc'::regclass AND rd.refobjid=p.oid
+    WHERE e.extname='pg_stat_statements'
+      AND pg_catalog.has_schema_privilege(e.extnamespace,'USAGE')
+      AND pg_catalog.has_table_privilege(c.oid,'SELECT')
+      AND pg_catalog.has_function_privilege(p.oid,'EXECUTE'))";
+
+pub const LOCAL_NODE_SQL: &str = "SELECT yb_get_local_tserver_uuid()::text AS node";
+pub const BACKEND_PID_SQL: &str = "SELECT pg_catalog.pg_backend_pid()::text AS backend";
+pub const BACKEND_TYPE_SQL: &str =
+    "SELECT backend_type FROM pg_catalog.pg_stat_activity WHERE pid=pg_catalog.pg_backend_pid()";
+pub const SERVER_NODES_SQL: &str = "SELECT uuid::text AS node FROM yb_servers()";
+pub const MAX_FANOUT_NODES: usize = 16;
+
+/// Bound `$1::text[]` carries `[base_relation_name]`.
+pub const CONFIGURED_GLOBAL_VIEW_SQL: &str = "SELECT n.nspname::text AS schema,c.relname::text AS name FROM pg_class c
+    JOIN pg_namespace n ON n.oid=c.relnamespace JOIN pg_foreign_table f ON f.ftrelid=c.oid
+    JOIN pg_foreign_server s ON s.oid=f.ftserver JOIN pg_roles r ON r.oid=c.relowner
+    WHERE c.relname=('gv$' || ($1::text[])[1]) AND s.srvname='yb_global_views_server' AND r.rolsuper
+    ORDER BY n.nspname LIMIT 1";
+
+pub fn timestamp(expression: &str) -> String {
+    format!("to_char(({expression}) AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"')")
+}
+
+pub fn require_all_stats_sql() -> String {
+    format!("SELECT {ALL_STATS} AS allowed")
+}
+
+pub fn nodes_sql() -> String {
+    format!("SELECT uuid::text AS node FROM pg_catalog.yb_servers() LIMIT {}", MAX_FANOUT_NODES + 1)
+}
+
+/// The initial probe is deliberately independent of all PostgreSQL/DocDB size and heap APIs.
+pub fn probe_sql() -> String {
+    format!(
+        "SELECT version() AS version, current_setting('server_version_num') AS compatibility,
+        current_database() AS database, (SELECT oid::text FROM pg_database WHERE datname=current_database()) AS oid,
+        {} AS now, {} AS started, current_setting('yb_enable_global_views',true) AS global_views,
+        (SELECT n.nspname FROM pg_extension e JOIN pg_namespace n ON n.oid=e.extnamespace
+          WHERE e.extname='pg_stat_statements') AS statement_schema,
+        {STATEMENT_INFO} AS statement_info,
+        (SELECT count(*)=2 FROM pg_catalog.pg_attribute WHERE attrelid=pg_catalog.to_regclass('pg_catalog.yb_active_session_history')
+            AND attname IN ('root_request_id','top_level_node_id') AND attnum>0 AND NOT attisdropped) AS ash_request_ids,
+        to_regclass('pg_catalog.\"gv$pg_stat_statements\"') IS NOT NULL AS cluster_statements,
+        current_setting('yb_enable_pg_stat_statements_docdb_metrics',true) AS metrics,
+        current_setting('yb_enable_pg_stat_statements_rpc_stats',true) AS rpc_metrics,
+        (SELECT oid::text FROM pg_roles WHERE rolname=current_user) AS role_oid,
+        {ALL_STATS} AS all_stats",
+        timestamp("clock_timestamp()"),
+        timestamp("pg_postmaster_start_time()")
+    )
+}
+
+pub fn generic_plan(version: u32) -> Result<GenericExplain> {
+    generic_explain_mode(version).ok_or_else(|| {
+        Error::new(ErrorCode::Unsupported, t!("collection.unsupported"))
+            .with_hint(t!("provider.pgwire.error.generic_old_version_hint"))
+    })
+}
+
+#[derive(Clone)]
+pub struct Probe {
+    pub now: String,
+    pub started: Option<String>,
+    pub version: String,
+    pub compatibility: u32,
+    pub database: String,
+    pub oid: u32,
+    pub node: Option<String>,
+    pub cluster: bool,
+    pub global: bool,
+    pub statements: bool,
+    pub statement_schema: Option<String>,
+    pub statement_info: bool,
+    pub metrics: bool,
+    pub rpc_metrics: bool,
+    pub ash_request_ids: bool,
+    pub statement_role: Option<u32>,
+}
+
+impl Probe {
+    pub fn server(&self) -> ServerInfo {
+        ServerInfo {
+            engine: culprit_yugabyte_portable::ID,
+            product: crate::family::yugabyte_product_label(&self.version, self.compatibility),
+            version: self.version.clone(),
+            edition: None,
+            cloud: None,
+            platform: None,
+            database: self.database.clone(),
+            database_size_bytes: None,
+            started_at: self.started.clone(),
+            read_only_session: true,
+            capabilities: vec![Capability::TableStats, Capability::Statistics],
+            missing: vec![],
+        }
+    }
+}
+
+fn flag(row: &impl NativeRow, name: &str) -> bool {
+    matches!(row.value(name).flatten(), Some("t" | "true" | "on" | "1"))
+}
+
+fn text(row: &impl NativeRow, name: &str) -> Option<String> {
+    row.value(name).flatten().map(str::to_owned)
+}
+
+fn string(row: &impl NativeRow, name: &str) -> String {
+    text(row, name).unwrap_or_default()
+}
+
+pub fn decode_probe(row: &impl NativeRow, node: Option<String>) -> Result<Probe> {
+    let raw_version = string(row, "version");
+    let version = crate::family::require_member(crate::family::FamilyMember::Yugabyte, &raw_version)?
+        .expect("YugabyteDB classification yields a version")
+        .to_string();
+    let statement_info = decode_statement_info(row)?;
+    let statement_schema = text(row, "statement_schema");
+    let global = flag(row, "global_views");
+    Ok(Probe {
+        ash_request_ids: flag(row, "ash_request_ids"),
+        now: string(row, "now"),
+        started: text(row, "started"),
+        version,
+        compatibility: string(row, "compatibility")
+            .parse()
+            .map_err(|_| Error::invalid(t!("provider.yugabyte.error.invalid_compatibility")))?,
+        database: string(row, "database"),
+        oid: string(row, "oid").parse().map_err(|_| Error::invalid(t!("provider.yugabyte.error.invalid_oid")))?,
+        node,
+        cluster: global && flag(row, "cluster_statements"),
+        global,
+        statements: statement_schema.is_some(),
+        statement_schema,
+        statement_info,
+        metrics: flag(row, "metrics"),
+        rpc_metrics: flag(row, "rpc_metrics"),
+        statement_role: if flag(row, "all_stats") {
+            None
+        } else {
+            Some(string(row, "role_oid").parse().map_err(|_| Error::invalid(t!("provider.yugabyte.error.no_role")))?)
+        },
+    })
+}
+
+pub fn decode_statement_info(row: &impl NativeRow) -> Result<bool> {
+    match row.value("statement_info") {
+        Some(Some("t" | "true")) => Ok(true),
+        Some(Some("f" | "false")) => Ok(false),
+        _ => Err(Error::invalid(t!("collection.invalid_source"))),
+    }
+}
+
+pub fn decode_local_node(row: &impl NativeRow) -> Option<String> {
+    node_id(&string(row, "node"))
+}
+
+pub fn decode_backend_pid(row: &impl NativeRow) -> Result<u64> {
+    let backend: u64 = crate::row::Columns(row).required("backend")?;
+    if backend == 0 {
+        return Err(CollectionStop::InvalidPage.error());
+    }
+    Ok(backend)
+}
+
+pub fn decode_is_client_backend(row: Option<&impl NativeRow>) -> bool {
+    row.and_then(|row| text(row, "backend_type")).as_deref() == Some("client backend")
+}
+
+pub fn decode_configured_global_view(row: &impl NativeRow) -> (String, String) {
+    (string(row, "schema"), string(row, "name"))
+}
+
+pub fn decode_nodes(rows: &[impl NativeRow]) -> Option<BTreeSet<String>> {
+    rows.iter().map(|row| node_id(&string(row, "node"))).collect::<Option<BTreeSet<_>>>().filter(|ids| !ids.is_empty())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn probe_sql_keeps_extension_ownership_and_access_guards() {
+        let sql = probe_sql();
+        for guard in [
+            "cd.refobjid=e.oid AND cd.deptype='e'",
+            "pd.refobjid=e.oid AND pd.deptype='e'",
+            "rd.refclassid='pg_catalog.pg_proc'::regclass AND rd.refobjid=p.oid",
+            "cr.rolsuper",
+            "pr.rolsuper",
+            "p.pronargs=0 AND NOT p.prosecdef",
+            "l.lanname='c'",
+            "has_schema_privilege(e.extnamespace,'USAGE')",
+            "has_table_privilege(c.oid,'SELECT')",
+            "has_function_privilege(p.oid,'EXECUTE')",
+        ] {
+            assert!(sql.contains(guard), "missing guard {guard}");
+        }
+        assert!(CONFIGURED_GLOBAL_VIEW_SQL.contains("($1::text[])[1]"));
+        assert!(nodes_sql().ends_with("LIMIT 17"));
+    }
+
+    #[test]
+    fn generic_plan_follows_compatibility_version_boundaries() {
+        assert!(generic_plan(110_002).is_err());
+        assert_eq!(generic_plan(120_000).unwrap(), GenericExplain::PreparedFallback);
+        assert_eq!(generic_plan(150_002).unwrap(), GenericExplain::PreparedFallback);
+        assert_eq!(generic_plan(160_000).unwrap(), GenericExplain::Native);
+    }
+}

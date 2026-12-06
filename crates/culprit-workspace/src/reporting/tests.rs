@@ -34,6 +34,10 @@ fn save(paths: &Paths, at: &str, population: Option<NativeIdentity>) -> (PathBuf
     report.snapshot.options =
         Some(SnapshotOptions { workload_population: population.clone(), ..SnapshotOptions::default() });
     report.snapshot.workload.as_mut().unwrap().population = population;
+    let ingress =
+        crate::redaction_ingress::RedactionIngress::from_test_secret(&culprit_core::Secret::new("7".repeat(64)))
+            .unwrap();
+    crate::redaction_ingress::stamp_snapshot_with(&mut report.snapshot, &ingress);
     let directory = paths.reports_dir("shop");
     reports::save(&directory, &report).unwrap();
     (directory.join(format!("{}.json", report.snapshot.id)), report)
@@ -273,20 +277,21 @@ fn digest_with_a_prior_report_or_digest_preserves_details_and_plan_wording() {
     let top = 100;
     let top_queries = 5;
 
-    let mut input = load(&path);
-    let redacted =
+    let input = load(&path);
+    let mut redacted =
         culprit_core::redact::redact_snapshot_in(&crate::fixture_admission::admit_snapshot(&input.snapshot)).unwrap();
-    input.snapshot.escalations_before = prior
+    redacted.escalations_before = prior
         .snapshot
         .report_comparison(&redacted)
         .allows_comparison()
         .then(|| culprit_core::EscalationBaseline::from_scan(&prior.snapshot, &redacted))
         .flatten();
-    if input.snapshot.evictions_before.is_none() {
-        input.snapshot.evictions_before =
+    if redacted.evictions_before.is_none() {
+        redacted.evictions_before =
             culprit_core::CountBaseline::from_setting(&prior.snapshot, &redacted, trends::EVICTIONS_SETTING);
     }
-    let report = fixture_shared(input);
+    let (owner, roster) = fixture_scope(&input.snapshot);
+    let report = analysis::admitted_shared(input, redacted, &[], roster, owner).unwrap();
     let expected = fixture_digest_details(&report, fixture_digest(&report, Some(&prior), top, top_queries));
     let actual = service.digest(None, Some(&path), Some(&prior_path), top, top_queries).unwrap();
     assert_eq!(serde_json::to_vec(&actual).unwrap(), serde_json::to_vec(&expected).unwrap());
@@ -337,6 +342,7 @@ fn report_selection_never_returns_unadmitted_provenance_after_selecting() {
             )),
         },
         measurement: None,
+        redaction_stamps: None,
     });
     let directory = paths.reports_dir("shop");
     reports::save(&directory, &report).unwrap();
@@ -677,6 +683,7 @@ fn replay_keeps_authentic_collection_history_and_changes_byte_for_byte() {
         purpose: BaselinePurpose::IndexAge,
         scan: ScanReference { id: Some("previous".into()), taken_at: at.into(), database: collected.identity.clone() },
         measurement: None,
+        redaction_stamps: None,
     };
     let mut superseded = baseline.clone();
     superseded.purpose = BaselinePurpose::WorkloadTrend;

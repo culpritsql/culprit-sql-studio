@@ -194,6 +194,9 @@ fn export_engine_declarations() {
     crate::query_store::compilation::MssqlCompilationTimings::export(&config).unwrap();
     crate::query_store::compilation::MssqlQueryCompilation::export(&config).unwrap();
     crate::plan_cache::grants::StatementGrantStatistics::export(&config).unwrap();
+    crate::plan_cache::grants_report::StatementGrantExplanation::export(&config).unwrap();
+    crate::plan_cache::grants_report::StatementGrantRead::export(&config).unwrap();
+    crate::plan_cache::grants_report::StatementGrantReport::export(&config).unwrap();
     crate::plan_cache::memory::CacheEntryMemoryFocus::export(&config).unwrap();
     crate::plan_cache::memory::CacheEntryStatement::export(&config).unwrap();
     crate::plan_cache::memory::CacheKeyAttribute::export(&config).unwrap();
@@ -215,6 +218,8 @@ fn export_engine_declarations() {
     crate::resources::performance::PerformanceCounterFamily::export(&config).unwrap();
     crate::resources::performance::MssqlResourceGovernorCounterContext::export(&config).unwrap();
     crate::resources::performance::MssqlResourceGovernorCounterKind::export(&config).unwrap();
+    crate::resources::performance::report::CounterRatioEntry::export(&config).unwrap();
+    crate::resources::performance::report::CounterRatioReport::export(&config).unwrap();
     crate::resources::files::MssqlDatabaseFile::export(&config).unwrap();
     crate::resources::space::OperationalSpace::export(&config).unwrap();
     crate::resources::space::SpaceAllocation::export(&config).unwrap();
@@ -297,6 +302,8 @@ fn export_engine_declarations() {
     crate::catalog::triggers::MssqlDmlTrigger::export(&config).unwrap();
     crate::catalog::defaults::DefaultGenerator::export(&config).unwrap();
     crate::catalog::index_operations::contention::IndexContention::export(&config).unwrap();
+    crate::catalog::index_operations::contention::IndexLockCounts::export(&config).unwrap();
+    crate::catalog::index_operations::contention::IndexEscalationCounts::export(&config).unwrap();
     crate::catalog::projection::MssqlIndexExt::export(&config).unwrap();
     crate::catalog::projection::MssqlTableExt::export(&config).unwrap();
     crate::operations::queues::QueueKind::export(&config).unwrap();

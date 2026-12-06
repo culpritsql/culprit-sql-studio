@@ -3,9 +3,6 @@ use crate::{SnapshotDraft as Snapshot, StorageReport, telemetry::*};
 use culprit_model::{Result, locate_error};
 use culprit_mssql::resources::space::report::{self as owner, StorageObservationRow, StorageRow};
 
-// bridge(core-cut): removed by the Core re-export sweep
-pub use owner::MAX_STORAGE_ENTRIES;
-
 mod allocations;
 #[cfg(test)]
 mod tempdb_log;

@@ -8,10 +8,26 @@ pub enum LockProjection {
     FocusedRelations,
 }
 
-pub struct BlockingReadOptions<'a> {
+pub trait DatabaseOid {
+    fn to_oid_string(&self) -> String;
+}
+
+impl DatabaseOid for u32 {
+    fn to_oid_string(&self) -> String {
+        self.to_string()
+    }
+}
+
+impl DatabaseOid for str {
+    fn to_oid_string(&self) -> String {
+        self.to_owned()
+    }
+}
+
+pub struct BlockingReadOptions<'a, D: ?Sized = str> {
     pub minimum_request_age_ms: u32,
     pub version: u32,
-    pub database_oid: &'a str,
+    pub database_oid: &'a D,
     pub max_snapshot_rows: usize,
     pub lock_projection: LockProjection,
 }
@@ -44,7 +60,7 @@ pub fn unqualified_owner_ids(frame: &ActivityFrame) -> Vec<String> {
 }
 
 impl Closure {
-    fn new(frame: &ActivityFrame, options: &BlockingReadOptions<'_>) -> Result<Self> {
+    fn new<D: ?Sized>(frame: &ActivityFrame, options: &BlockingReadOptions<'_, D>) -> Result<Self> {
         let mut by_pid = BTreeMap::new();
         let mut pending = BTreeSet::new();
         for (index, row) in frame.records.iter().enumerate() {
@@ -128,20 +144,20 @@ impl Closure {
     }
 }
 
-pub async fn blockers<R: QueryRead>(
+pub async fn blockers<R: QueryRead, D: DatabaseOid + ?Sized>(
     reader: &mut R,
     frame: &mut ActivityFrame,
-    options: BlockingReadOptions<'_>,
+    options: BlockingReadOptions<'_, D>,
 ) -> Result<()> {
     let closure = observe_blocking(reader, frame, options).await?;
     if closure.is_limited() { Err(CollectionStop::RowLimit.error()) } else { Ok(()) }
 }
 
 /// The same native traversal can retain a bounded positive prefix; native read failures still abort it.
-pub async fn observe_blocking<R: QueryRead>(
+pub async fn observe_blocking<R: QueryRead, D: DatabaseOid + ?Sized>(
     reader: &mut R,
     frame: &mut ActivityFrame,
-    options: BlockingReadOptions<'_>,
+    options: BlockingReadOptions<'_, D>,
 ) -> Result<BlockingClosureStatus> {
     let mut closure = Closure::new(frame, &options)?;
     let mut status = BlockingClosureStatus::Observed;
@@ -161,10 +177,13 @@ pub async fn observe_blocking<R: QueryRead>(
                 facts.blocking_status = ActivityBlockingStatus::Unknown;
             }
         }
-        let sql = format!(
-            "WITH targets(pid,backend_start,query_start) AS (VALUES {targets}) SELECT a.pid::text AS pid,pg_catalog.array_to_json(pg_catalog.pg_blocking_pids(a.pid))::text AS owners FROM targets t JOIN pg_catalog.pg_stat_activity a ON a.pid=t.pid AND a.backend_start=t.backend_start AND a.query_start IS NOT DISTINCT FROM t.query_start WHERE a.wait_event_type='Lock'"
-        );
-        let edges = decode_edges(reader.query(&sql, expected.len()).await?, &expected)?;
+        let sql = culprit_postgres_knowledge::backend_activity::blocking_edges_sql();
+        let edges = decode_edges(
+            reader
+                .query_array_rows(&sql, culprit_pgwire_host::ArrayParameter::Text(targets.clone()), expected.len())
+                .await?,
+            &expected,
+        )?;
         let owners = edges.values().flatten().copied().filter(|id| *id != 0).collect::<BTreeSet<_>>();
         closure.looked_up.extend(&owners);
         if closure.looked_up.len() > MAX_BLOCKING_LOOKUPS as usize {
@@ -214,9 +233,9 @@ pub async fn observe_blocking<R: QueryRead>(
 fn pid(row: &Row) -> Result<u32> {
     text(row, "pid")?.parse().map_err(|_| invalid())
 }
-fn selectors(frame: &ActivityFrame, indices: &BTreeSet<usize>) -> Result<String> {
+fn selectors(frame: &ActivityFrame, indices: &BTreeSet<usize>) -> Result<Vec<String>> {
     let rows = indices.iter().map(|index| selector(&frame.records[*index])).collect::<Result<Vec<_>>>()?;
-    Ok(rows.iter().map(|row| row.sql()).collect::<Vec<_>>().join(","))
+    Ok(culprit_postgres_knowledge::family::activity::target_params(&rows))
 }
 fn decode_edges(rows: Vec<Row>, expected: &BTreeSet<u32>) -> Result<Edges> {
     let mut edges = BTreeMap::new();
@@ -232,36 +251,27 @@ fn decode_edges(rows: Vec<Row>, expected: &BTreeSet<u32>) -> Result<Edges> {
     }
     Ok(edges)
 }
-async fn owner_context<R: QueryRead>(
+async fn owner_context<R: QueryRead, D: DatabaseOid + ?Sized>(
     reader: &mut R,
     frame: &ActivityFrame,
-    targets: &str,
+    targets: &[String],
     edges: &Edges,
     owners: &BTreeSet<u32>,
-    options: &BlockingReadOptions<'_>,
+    options: &BlockingReadOptions<'_, D>,
 ) -> Result<BTreeMap<u32, OwnerContext>> {
     if owners.is_empty() {
         return Ok(BTreeMap::new());
     }
-    let ids = owners.iter().map(u32::to_string).collect::<Vec<_>>().join(",");
-    let ctes = format!(
-        "targets(pid,backend_start,query_start) AS (VALUES {targets}),
-         native_owners AS MATERIALIZED (
-            SELECT a.pid AS waiter_pid,unnest(pg_catalog.pg_blocking_pids(a.pid)) AS owner_pid
-            FROM targets t JOIN pg_catalog.pg_stat_activity a
-            ON a.pid=t.pid AND a.backend_start=t.backend_start AND a.query_start IS NOT DISTINCT FROM t.query_start
-            WHERE a.wait_event_type='Lock'),
-         owner_context AS (SELECT owner_pid,array_agg(DISTINCT waiter_pid) AS blocking_waiters
-            FROM native_owners WHERE owner_pid IN ({ids}) GROUP BY owner_pid),"
-    );
-    let sql = culprit_postgres_knowledge::family::activity::metadata_query(
-        options.version >= 140_000,
-        ",pg_catalog.array_to_json(a.blocking_waiters)::text AS blocking_waiters",
-        "SELECT a.*,c.blocking_waiters FROM pg_catalog.pg_stat_activity a JOIN owner_context c ON c.owner_pid=a.pid WHERE a.pid<>pg_catalog.pg_backend_pid()",
-        owners.len() + 1,
-        &ctes,
-    );
-    let observed = observe_limited(reader, &sql, options.database_oid, owners.len()).await?;
+    let sql = culprit_postgres_knowledge::backend_activity::blocking_owner_context_sql(options.version, owners);
+    let database_oid = options.database_oid.to_oid_string();
+    let observed = observe_limited_array(
+        reader,
+        &sql,
+        culprit_pgwire_host::ArrayParameter::Text(targets.to_vec()),
+        &database_oid,
+        owners.len(),
+    )
+    .await?;
     if canonical_time(&observed.at)? < canonical_time(&frame.at)? {
         return Err(CollectionStop::SourceChanged.error());
     }
@@ -288,18 +298,10 @@ async fn lock_resources<R: QueryRead>(
     visited: &BTreeSet<usize>,
 ) -> Result<()> {
     let lock_targets = selectors(frame, visited)?;
-    // One global lock snapshot per troubled poll, never one scan per waiter. Healthy polls do not read pg_locks.
-    let sql = format!("WITH targets(pid,backend_start,query_start) AS (VALUES {lock_targets}),
-        current_waiters AS MATERIALIZED (SELECT a.pid FROM targets t JOIN pg_catalog.pg_stat_activity a ON a.pid=t.pid AND a.backend_start=t.backend_start AND a.query_start IS NOT DISTINCT FROM t.query_start WHERE a.wait_event_type='Lock'),
-        waits AS MATERIALIZED (SELECT w.pid,w.waitstart,w.mode,w.locktype,w.relation,w.database FROM pg_catalog.pg_locks w WHERE NOT w.granted AND w.pid IN (SELECT pid FROM current_waiters)),
-        stamp AS (SELECT pg_catalog.clock_timestamp() AS at)
-        SELECT w.pid::text AS pid,CASE WHEN stamp.at>=w.waitstart THEN floor(extract(epoch FROM stamp.at-w.waitstart)*1000)::text END AS elapsed_ms,
-        w.mode,w.locktype,n.nspname||'.'||o.relname AS object,CASE WHEN c.relkind IN ('i','I') THEN c.relname END AS index_name
-        FROM waits w CROSS JOIN stamp
-        LEFT JOIN pg_catalog.pg_class c ON c.oid=w.relation AND (w.database=0 OR w.database=(SELECT oid FROM pg_catalog.pg_database WHERE datname=pg_catalog.current_database()))
-        LEFT JOIN pg_catalog.pg_index ix ON ix.indexrelid=c.oid LEFT JOIN pg_catalog.pg_class o ON o.oid=coalesce(ix.indrelid,c.oid)
-        LEFT JOIN pg_catalog.pg_namespace n ON n.oid=o.relnamespace");
-    for row in reader.query(&sql, visited.len()).await? {
+    let sql = culprit_postgres_knowledge::backend_activity::blocking_lock_resources_sql();
+    for row in
+        reader.query_array_rows(&sql, culprit_pgwire_host::ArrayParameter::Text(lock_targets), visited.len()).await?
+    {
         let pid = pid(&row)?;
         let index = *by_pid.get(&pid).filter(|index| visited.contains(index)).ok_or_else(invalid)?;
         let resource = culprit_protocol::activity::LockWait {

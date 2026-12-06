@@ -37,6 +37,7 @@ fn hiding_filter_literals_preserves_equality_and_statement_coverage() {
             q
         })
         .collect();
+    crate::redact::stamp_snapshot_for_test(&mut s);
     let shared = {
         let snapshot: &crate::SnapshotDraft = &s;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
