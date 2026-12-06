@@ -655,6 +655,16 @@ impl EngineFact {
     }
 }
 
+impl crate::Observation {
+    pub(crate) fn cleanup_boundary(&self) -> Option<(&str, &MssqlCleanupHorizon)> {
+        let crate::ObservationBody::Engine(EngineFact::Mssql(MssqlFact::MssqlCleanupHorizon(boundary))) = &self.body
+        else {
+            return None;
+        };
+        Some((&self.source, boundary))
+    }
+}
+
 mod report_projection;
 
 pub(crate) use report_projection::MssqlReportFact;

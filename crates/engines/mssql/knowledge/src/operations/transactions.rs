@@ -1,7 +1,8 @@
 //! SQL Server's oldest qualifying cleanup holder is one current statistic, not a history of all transactions.
 use super::valid_counter;
 use culprit_model::{
-    NativeActivityIdentity, ids::valid_evidence_key as valid_key, resources::CLEANUP_ATTENTION_AGE_SECONDS,
+    EngineId, NativeActivityIdentity, SourceState, StateSourceCoverage, ids::valid_evidence_key as valid_key,
+    resources::CLEANUP_ATTENTION_AGE_SECONDS,
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -88,5 +89,53 @@ impl MssqlCleanupHorizon {
                 .oldest_unattributed_versioning
                 .as_ref()
                 .is_none_or(|row| row.is_valid() && row.row_version_participant && !row.has_database_evidence())
+    }
+}
+
+/// One complete native observation of an empty boundary can clear the recorded retainer.
+/// Missing bodies, partial coverage and another oldest transaction cannot clear it.
+pub fn cleared_boundary<'a>(
+    engine: &EngineId,
+    coverage: &[StateSourceCoverage],
+    mut points: impl Iterator<Item = (&'a str, &'a MssqlCleanupHorizon)>,
+) -> Option<&'a str> {
+    let (source, boundary) = points.next()?;
+    (engine == &crate::ID
+        && points.next().is_none()
+        && boundary.oldest_confirmed.is_none()
+        && coverage.iter().any(|entry| {
+            entry.source == source
+                && entry.records == 1
+                && entry.complete_scope
+                && entry.state == SourceState::Collected
+                && entry.error_code.is_none()
+                && entry.stopped.is_none()
+        }))
+    .then_some(source)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clearing_a_boundary_requires_one_complete_observed_empty_point() {
+        let empty = MssqlCleanupHorizon { oldest_confirmed: None, oldest_unattributed_versioning: None };
+        let source = "cleanup_transactions";
+        let complete = StateSourceCoverage::collected(source.into(), 1);
+        let point = (source, &empty);
+        assert_eq!(cleared_boundary(&crate::ID, std::slice::from_ref(&complete), [point].into_iter()), Some(source));
+
+        for unavailable in [
+            StateSourceCoverage::observed(source.into(), 1, false),
+            StateSourceCoverage::collected(source.into(), 0),
+            StateSourceCoverage::unavailable(source.into(), culprit_model::ErrorCode::PermissionDenied, None),
+        ] {
+            assert_eq!(cleared_boundary(&crate::ID, &[unavailable], [point].into_iter()), None);
+        }
+        let foreign = EngineId::from_static("test-extension");
+        assert_eq!(cleared_boundary(&foreign, std::slice::from_ref(&complete), [point].into_iter()), None);
+        assert_eq!(cleared_boundary(&crate::ID, std::slice::from_ref(&complete), std::iter::empty()), None);
+        assert_eq!(cleared_boundary(&crate::ID, &[complete], [point, point].into_iter()), None);
     }
 }

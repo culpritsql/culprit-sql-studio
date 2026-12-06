@@ -31,6 +31,21 @@ struct OriginalGroup {
     signal: DiagnosticSignal,
     references: Vec<DiagnosticEvidenceRef>,
 }
+
+fn cleared_boundary_source(
+    kind: DiagnosticSourceKind,
+    source: &CollectionDescription,
+    rows: &[DiagnosticOriginalRow<'_>],
+) -> Option<String> {
+    if kind != DiagnosticSourceKind::Cleanup || !rows.iter().all(|row| row.record.operational().is_some()) {
+        return None;
+    }
+    let snapshot = source.observation.snapshot()?;
+    let points = rows.iter().filter_map(|row| row.record.operational()?.cleanup_boundary());
+    culprit_mssql::operations::transactions::cleared_boundary(&source.target.engine(), &snapshot.sources, points)
+        .map(str::to_owned)
+}
+
 impl DiagnosticOriginalEvidence {
     pub fn new(
         source: &CollectionDescription,
@@ -76,9 +91,7 @@ impl DiagnosticOriginalEvidence {
         Ok(Self {
             parent: input.clone(),
             source: source.clone(),
-            cleared_boundary_source: (kind == DiagnosticSourceKind::Cleanup)
-                .then(|| super::mssql::cleared_boundary_source(source, rows))
-                .flatten(),
+            cleared_boundary_source: cleared_boundary_source(kind, source, rows),
             healthy_subjects,
             pressure: ReplicationPressureFrame::from_verified(source, rows)?,
             counter_history: CounterIncidentFrame::from_verified(source, rows)?,
