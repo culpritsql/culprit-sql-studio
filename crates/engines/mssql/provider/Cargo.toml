@@ -17,11 +17,11 @@ native-test-support = []
 [dependencies]
 culprit-admission.workspace = true
 culprit-mssql-portable = { path = "../portable", default-features = false, features = ["native-profile", "plan-codecs"] }
-culprit-mssql-knowledge = { package = "culprit-mssql", path = "../knowledge" }
+culprit-mssql-knowledge = { package = "culprit-mssql", path = "../knowledge", features = ["plan-codecs"] }
 culprit-model.workspace = true
 culprit-protocol.workspace = true
 culprit-plans.workspace = true
-culprit-core = { workspace = true, features = ["native-plan-codecs"] }
+culprit-core.workspace = true
 culprit-read.workspace = true
 async-trait.workspace = true
 chrono.workspace = true
@@ -35,7 +35,7 @@ tokio.workspace = true
 tokio-util.workspace = true
 
 [dev-dependencies]
-culprit-core = { workspace = true, features = ["test-support"] }
+culprit-core = { workspace = true, features = ["native-plan-codecs", "test-support"] }
 culprit-portable-roster = { path = "../../../culprit-portable-roster", default-features = false }
 culprit-evidence = { workspace = true, features = ["test-support"] }
 culprit-collector-host = { workspace = true, features = ["test-support"] }

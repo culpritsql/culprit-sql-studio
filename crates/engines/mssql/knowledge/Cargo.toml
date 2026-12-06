@@ -9,7 +9,11 @@ publish.workspace = true
 [lib]
 doctest = false
 
+[features]
+plan-codecs = ["culprit-mssql-portable/plan-codecs", "dep:culprit-plans"]
+
 [dependencies]
+culprit-plans = { workspace = true, optional = true }
 chrono.workspace = true
 culprit-check-kit.workspace = true
 culprit-model.workspace = true

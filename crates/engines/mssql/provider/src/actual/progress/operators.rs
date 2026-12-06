@@ -1,6 +1,6 @@
 //! The existing selected-statement parser owns XML/semantic decisions. No runtime from cached XML is copied.
-use culprit_core::analysis::mssql_plan_capture as mssql;
 use culprit_core::{PlanNode, dialect::GrammarProfile, telemetry::*};
+use culprit_mssql_knowledge::plan_capture as mssql;
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(crate) fn selected(
@@ -31,7 +31,7 @@ pub(crate) fn selected(
     project(&plan, context, sha256, profiles, grammar)
 }
 fn project(
-    plan: &culprit_core::Plan,
+    plan: &culprit_model::plan::PortablePlan,
     context: &CachedStatementContext,
     sha256: &str,
     profiles: &[MssqlOperatorThreadProfile],

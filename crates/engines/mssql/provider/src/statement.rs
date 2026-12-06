@@ -1,14 +1,14 @@
 use std::time::Instant;
 
-use culprit_core::Plan;
 use culprit_model::{Error, ErrorCode, Result, format, interactive::ResultSet, t};
+use culprit_mssql_knowledge::plan_capture::MssqlPlan;
 use futures_util::TryStreamExt;
 use tiberius::QueryItem;
 
 use crate::conn::{MsClient, execute, map_error};
 use crate::statement_origin::OWN_QUERY_MARKER;
 use crate::value::to_json;
-use culprit_core::analysis::mssql_plan_capture as mssql;
+use culprit_mssql_knowledge::plan_capture as mssql;
 
 /// Column name SQL Server gives the XML plan returned by SET SHOWPLAN_XML / SET STATISTICS XML.
 const SHOWPLAN_COLUMN_MARKER: &str = "Showplan";
@@ -27,7 +27,7 @@ fn unmarked(xml: String) -> (String, bool) {
     if xml.contains(&added) { (xml.replace(&added, ""), false) } else { (xml, true) }
 }
 
-pub(crate) async fn estimated_plan(client: &mut MsClient, sql: &str) -> Result<Plan> {
+pub(crate) async fn estimated_plan(client: &mut MsClient, sql: &str) -> Result<MssqlPlan> {
     execute(client, "SET SHOWPLAN_XML ON").await.map_err(map_error)?;
     let documents = collect_plans(client, sql).await;
     let reset = execute(client, "SET SHOWPLAN_XML OFF").await;
@@ -58,7 +58,7 @@ pub(crate) async fn statement_types(client: &mut MsClient, sql: &str) -> Result<
 /// Runs the statement to measure it. SQL Server has no read-only transactions, so it always runs inside one that is
 /// rolled back: a write measured on a non-production connection changes nothing (the Workspace never lets a write
 /// reach here on production).
-pub(crate) async fn actual_plan(client: &mut MsClient, sql: &str) -> Result<Plan> {
+pub(crate) async fn actual_plan(client: &mut MsClient, sql: &str) -> Result<MssqlPlan> {
     execute(client, "SET STATISTICS XML ON").await.map_err(map_error)?;
     let documents = collect_plans(client, &measured_batch(&marked(sql))).await;
     let rollback = execute(client, "IF @@TRANCOUNT > 0 ROLLBACK TRANSACTION").await;
@@ -145,11 +145,11 @@ async fn collect_plans(client: &mut MsClient, sql: &str) -> Result<Vec<String>> 
     Ok(documents)
 }
 
-pub(crate) fn best_plan(documents: &[String]) -> Result<Plan> {
+pub(crate) fn best_plan(documents: &[String]) -> Result<MssqlPlan> {
     best_plan_documents(documents.iter().map(|xml| (xml.as_str(), true)))
 }
 
-fn best_plan_documents<'a>(documents: impl Iterator<Item = (&'a str, bool)>) -> Result<Plan> {
+fn best_plan_documents<'a>(documents: impl Iterator<Item = (&'a str, bool)>) -> Result<MssqlPlan> {
     let mut first_failure = None;
     let mut first_parser_failure = None;
     let best = documents

@@ -7,12 +7,12 @@ use crate::{
     read::{NativeRead, Parameter, ReadError, boolean, integer, invalid_data, optional_text, text},
     value::Rec,
 };
-use culprit_core::analysis::mssql_plan_capture as mssql;
 use culprit_core::engine_ids;
 use culprit_core::{
     QueryProgress, Result, session_number, t,
     telemetry::{CollectionStop, NativeIdentity, ObservationBounds, canonical_time},
 };
+use culprit_mssql_knowledge::plan_capture as mssql;
 use std::sync::Arc;
 pub(crate) mod operators;
 pub(crate) mod selected;
@@ -229,7 +229,11 @@ fn present(session: &str, reading: Reading) -> Result<QueryProgress> {
     }
     progress.page_server_reads = crate::activity::page_server_reads::count(row)?;
     let hash = point.check.query_hash().map(|hash| format!("0x{hash}"));
-    let parse = |field| row.str(field).and_then(|xml| mssql::parse_native_statement(&xml, hash.as_deref()).ok());
+    let parse = |field| {
+        row.str(field).and_then(|xml| {
+            mssql::parse_native_statement(&xml, hash.as_deref()).and_then(culprit_core::facts::mssql::bind_plan).ok()
+        })
+    };
     progress.plan = parse("live_plan")
         .or_else(|| parse("cached_plan"))
         .map(|mut plan| {
