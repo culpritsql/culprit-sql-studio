@@ -155,14 +155,16 @@ async fn boxed_and_managed_instance_files_keep_local_only_owner_and_one_existing
         ));
         let rows = drain(&mut source).await;
         let mut baseline = FakeRead::new(vec![Ok(file_rows())]);
-        let expected = crate::operations::native::read(&mut baseline, crate::operations::native::Kind::Filegroups, 500)
-            .await
-            .unwrap()
-            .observations(crate::operations::native::Kind::Filegroups)
-            .unwrap()
-            .into_iter()
-            .map(TelemetryRecord::Operational)
-            .collect::<Vec<_>>();
+        let expected = culprit_core::facts::mssql::bind_operational_rows(
+            crate::operations::native::Kind::Filegroups.source().name,
+            crate::operations::native::read(&mut baseline, crate::operations::native::Kind::Filegroups, 500)
+                .await
+                .unwrap(),
+        )
+        .unwrap()
+        .into_iter()
+        .map(TelemetryRecord::Operational)
+        .collect::<Vec<_>>();
         assert_eq!(rows, expected, "qualification must not replace the normal file decoder");
         let capture = CaptureIdentity { observation_id: format!("local-file-{edition}-{writable}"), revision: None };
         for row in &rows {

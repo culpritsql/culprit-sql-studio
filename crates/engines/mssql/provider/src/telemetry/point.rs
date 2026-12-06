@@ -408,12 +408,13 @@ impl Family {
                 };
                 values.into_iter().map(TelemetryRecord::Setting).collect()
             }
-            Self::Operation(kind) => native::read(reader, kind, limit)
-                .await?
-                .observations(kind)?
-                .into_iter()
-                .map(TelemetryRecord::Operational)
-                .collect(),
+            Self::Operation(kind) => culprit_core::facts::mssql::bind_operational_rows(
+                kind.source().name,
+                native::read(reader, kind, limit).await?,
+            )?
+            .into_iter()
+            .map(TelemetryRecord::Operational)
+            .collect(),
             Self::FileIo => {
                 let facts = crate::storage_io::read(reader, crate::storage_io::Selection::Database, limit).await?;
                 crate::storage_io::observations(facts).into_iter().map(TelemetryRecord::Operational).collect()

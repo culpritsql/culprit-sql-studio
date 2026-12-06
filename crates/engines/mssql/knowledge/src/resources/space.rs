@@ -17,13 +17,16 @@ pub enum StoragePopulation {
 }
 impl StoragePopulation {
     pub fn matches(self, kind: FileKind, scope: FileScope) -> bool {
-        matches!(
-            (self, kind, scope),
-            (Self::DatabaseTransactionLog, FileKind::Log, FileScope::Database)
-                | (Self::WritableOnlineDataFilegroups, FileKind::Data, FileScope::Database)
-                | (Self::SharedTempdbDataFiles, FileKind::Temp, FileScope::Server)
-                | (Self::SharedTempdbTransactionLog, FileKind::Log, FileScope::Server)
-        )
+        self.kind_and_scope() == (kind, scope)
+    }
+
+    fn kind_and_scope(self) -> (FileKind, FileScope) {
+        match self {
+            Self::DatabaseTransactionLog => (FileKind::Log, FileScope::Database),
+            Self::WritableOnlineDataFilegroups => (FileKind::Data, FileScope::Database),
+            Self::SharedTempdbDataFiles => (FileKind::Temp, FileScope::Server),
+            Self::SharedTempdbTransactionLog => (FileKind::Log, FileScope::Server),
+        }
     }
 }
 
@@ -88,5 +91,58 @@ impl OperationalSpace {
 
     pub fn has_shared_tempdb_log_owner(&self, context: Option<&NativeReadContext>) -> bool {
         context.is_some_and(|context| owns_shared_tempdb_log(context, self.database.is_some(), !self.parts.is_empty()))
+    }
+}
+
+#[derive(Clone)]
+pub struct SpaceReading {
+    pub key: String,
+    pub space: OperationalSpace,
+}
+
+impl SpaceReading {
+    pub fn decode(row: &crate::row::NativeRow, population: StoragePopulation) -> culprit_model::Result<Self> {
+        use crate::row::{integer, optional_boolean, optional_counter, optional_text, text};
+        if population == StoragePopulation::SharedTempdbTransactionLog
+            && (integer(row, "database_id")? != 2 || optional_text(row, "database_name")?.is_some())
+        {
+            return Err(culprit_protocol::CollectionStop::SourceChanged.error());
+        }
+        let temp_data = population == StoragePopulation::SharedTempdbDataFiles;
+        let mut parts = Vec::new();
+        if temp_data {
+            for (kind, column) in [
+                (SpaceAllocationKind::UserObjects, "users"),
+                (SpaceAllocationKind::InternalObjects, "internals"),
+                (SpaceAllocationKind::VersionStore, "versions"),
+            ] {
+                parts.push(SpaceAllocation { kind, bytes: optional_counter(row, column)? });
+            }
+        }
+        let observed_at = text(row, "observed_at")?;
+        culprit_model::time::canonical_time(&observed_at)?;
+        let database = optional_text(row, "database_name")?;
+        let key = match population {
+            StoragePopulation::DatabaseTransactionLog => "database".into(),
+            StoragePopulation::SharedTempdbDataFiles => "shared-tempdb".into(),
+            StoragePopulation::SharedTempdbTransactionLog => "shared-tempdb-log".into(),
+            StoragePopulation::WritableOnlineDataFilegroups => format!("filegroup:{}", integer(row, "native_id")?),
+        };
+        let (kind, scope) = population.kind_and_scope();
+        let space = OperationalSpace {
+            kind,
+            scope,
+            population,
+            observed_at,
+            database,
+            native_name: row.str("name"),
+            total_bytes: optional_counter(row, "total")?,
+            used_bytes: optional_counter(row, "used")?,
+            limit_bytes: if temp_data { None } else { optional_counter(row, "max_bytes")? },
+            growth_enabled: if temp_data { None } else { optional_boolean(row, "can_grow")? },
+            reuse_wait: row.str("reuse_wait"),
+            parts,
+        };
+        Ok(Self { key, space })
     }
 }

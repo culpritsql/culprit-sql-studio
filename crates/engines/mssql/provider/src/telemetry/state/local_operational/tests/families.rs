@@ -128,11 +128,11 @@ async fn boxed_and_mi_log_io_and_version_families_share_the_existing_native_read
             Ok(vec![Rec::of(&[("adr", Val::Int(1))])]),
             Ok(vec![crate::version_store::persistent::tests::row()]),
         ]);
-        let log = crate::operations::native::read(&mut ordinary, crate::operations::native::Kind::Log, 500)
-            .await
-            .unwrap()
-            .observations(crate::operations::native::Kind::Log)
-            .unwrap();
+        let log = culprit_core::facts::mssql::bind_operational_rows(
+            crate::operations::native::Kind::Log.source().name,
+            crate::operations::native::read(&mut ordinary, crate::operations::native::Kind::Log, 500).await.unwrap(),
+        )
+        .unwrap();
         let io = crate::storage_io::observations(
             crate::storage_io::read(&mut ordinary, crate::storage_io::Selection::Database, 500).await.unwrap(),
         );

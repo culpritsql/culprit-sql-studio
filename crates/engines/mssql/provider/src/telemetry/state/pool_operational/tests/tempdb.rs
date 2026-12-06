@@ -30,7 +30,11 @@ async fn pool_allocation_reuses_the_exact_native_sql_and_decoder_without_selecte
     assert_eq!(space.used_bytes.as_deref(), Some("327680"));
     assert_eq!(space.parts.len(), 3);
     let mut native = FakeRead::new(vec![Ok(vec![tempdb_row()])]);
-    let expected = native::read(&mut native, Kind::Temp, 10).await.unwrap().observations(Kind::Temp).unwrap();
+    let expected = culprit_core::facts::mssql::bind_operational_rows(
+        Kind::Temp.source().name,
+        native::read(&mut native, Kind::Temp, 10).await.unwrap(),
+    )
+    .unwrap();
     let captured = rows
         .iter()
         .find_map(|row| match row {

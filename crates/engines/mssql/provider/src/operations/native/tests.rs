@@ -3,6 +3,7 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::Val,
 };
+use culprit_model::FileKind;
 use test_support::*;
 #[tokio::test]
 async fn exact_native_integer_quantities_never_pass_through_a_float_and_all_files_keep_separate_meanings() {
@@ -18,7 +19,11 @@ async fn exact_native_integer_quantities_never_pass_through_a_float_and_all_file
         ],
     );
     let mut io = FakeRead::new(vec![Ok(vec![group, readonly])]);
-    let rows = read(&mut io, Kind::Filegroups, 10).await.unwrap().observations(Kind::Filegroups).unwrap();
+    let rows = culprit_core::facts::mssql::bind_operational_rows(
+        Kind::Filegroups.source().name,
+        read(&mut io, Kind::Filegroups, 10).await.unwrap(),
+    )
+    .unwrap();
     let culprit_core::ObservationBody::OperationalSpace(space) = &rows[0].body else { panic!() };
     assert_eq!(space.total_bytes.as_deref(), Some("9007199254740993"));
     assert_eq!(space.used_bytes.as_deref(), Some("0"));
