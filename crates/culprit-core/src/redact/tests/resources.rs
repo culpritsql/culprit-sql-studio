@@ -192,7 +192,14 @@ fn sharing_withdraws_the_native_managed_instance_original_and_its_receipt() {
     let roster = culprit_portable_roster::builtin_roster();
     let (source, mut records) = crate::evidence::test_support::managed_instance_resource_evidence();
     let owner = roster.require(&source.target.engine()).unwrap();
-    let capture = CaptureIdentity { observation_id: "native-resource-sharing".into(), revision: None };
+    let capture = CaptureIdentity {
+        observation_id: "native-resource-sharing".into(),
+        revision: Some(CaptureRevision {
+            outbox_id: "resource-archive".into(),
+            owner_epoch: "1".into(),
+            sequence: "1".into(),
+        }),
+    };
     let record = ExportedRecord::new_in(&source, &capture, records.pop().unwrap(), owner).unwrap();
     let TelemetryRecord::ResourceSample(ResourceSampleRecord::ManagedInstance(sample)) = &record.record else {
         panic!()

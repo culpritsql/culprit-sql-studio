@@ -324,9 +324,11 @@ mod tests {
     #[test]
     fn separate_setup_and_source_checkpoints_follow_the_original_reader_settlement() {
         let engine = culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap();
-        for (finish, disposition) in
-            [(true, ProviderReaderDisposition::Quiescent), (false, ProviderReaderDisposition::Abandoned)]
-        {
+        for (measured, disposition) in [
+            (true, ProviderReaderDisposition::Quiescent),
+            (false, ProviderReaderDisposition::Quiescent),
+            (true, ProviderReaderDisposition::Abandoned),
+        ] {
             let read =
                 ProviderReadObservation::begin("0123456789abcdef0123456789abcdef".into(), ProviderReadKind::Probe)
                     .unwrap();
@@ -334,8 +336,12 @@ mod tests {
             let context = operation.context();
             context.complete_reader_coverage();
             let observer = ReadObservation(context).reader_started(engine);
-            (observer.checkpoint)(0, Some(ReaderWork { source: None, setup: Some((0, None)) }));
-            if finish {
+            let metrics =
+                measured.then(|| culprit_read::ReadMetricsRecorder::with_grammar(engine.grammar()).snapshot().unwrap());
+            let source =
+                metrics.clone().map(|client| culprit_mssql_provider::SourceReadMetrics { client, session: None });
+            (observer.checkpoint)(0, Some(ReaderWork { source, setup: Some((0, metrics)) }));
+            if disposition == ProviderReaderDisposition::Quiescent {
                 (observer.settle)(SourceShutdown::Quiescent);
             } else {
                 drop(observer);
@@ -353,9 +359,16 @@ mod tests {
             assert_eq!(reader.setup_queries, Some(0));
             assert_eq!(reader.setup_accounting, ProviderSetupAccounting::Separate);
             assert_eq!(reader.disposition, disposition);
-            if finish {
-                assert_eq!(summary.coverage, ProviderReadCoverage::Complete);
-            }
+            let expected = match (measured, disposition) {
+                (false, _) => ProviderReadCoverage::Partial {
+                    gaps: vec![ProviderReadGap::MissingReaderSnapshot, ProviderReadGap::MissingSetupSnapshot],
+                },
+                (_, ProviderReaderDisposition::Abandoned) => {
+                    ProviderReadCoverage::Partial { gaps: vec![ProviderReadGap::ReaderAbandoned] }
+                }
+                _ => ProviderReadCoverage::Complete,
+            };
+            assert_eq!(summary.coverage, expected);
         }
     }
 }
