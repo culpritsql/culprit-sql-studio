@@ -191,7 +191,16 @@ impl TelemetryProvider for MssqlBinding {
         &self,
         request: &culprit_core::telemetry::CollectionRequest,
     ) -> Result<Box<dyn culprit_core::telemetry::TelemetrySource>> {
-        self.0.telemetry_source(request)
+        use culprit_mssql_provider::MssqlCollectionPlan;
+        match culprit_mssql_provider::plan_collection(request)? {
+            MssqlCollectionPlan::BackupHistory(request) => {
+                let reader = self.0.open_backup_history(&request.budget)?;
+                Ok(Box::new(culprit_core::facts::mssql::bind_backup_history_capture(reader, &request, |work| {
+                    ReadWorkMetrics::from_mssql_session(work.client, work.session)
+                })?))
+            }
+            MssqlCollectionPlan::Registered(read) => self.0.open_registered_collection(read),
+        }
     }
     fn telemetry_source_for_safety(
         &self,

@@ -352,6 +352,7 @@ fn export_engine_declarations() {
     MemoryFailureSnapshot::export(&config).unwrap();
     MssqlOutOfMemoryObservation::export(&config).unwrap();
     MssqlDataset::export(&config).unwrap();
+    crate::focused_recipe::MssqlFocusedRecipeKind::export(&config).unwrap();
     MssqlQuestion::export(&config).unwrap();
     SharedResourceReadScope::export(&config).unwrap();
     MssqlExtendedEventsSnapshot::export(&config).unwrap();

@@ -38,7 +38,7 @@ async fn writer_source_is_lazy_and_catalog_envelope_preserves_each_stricter_call
     assert_eq!(
         recipe.selector,
         RecipeSelector::Focused(FocusedRecipeKind::Mssql(
-            culprit_core::telemetry::MssqlFocusedRecipeKind::PageWaitWriters
+            culprit_mssql_knowledge::focused_recipe::MssqlFocusedRecipeKind::PageWaitWriters
         ))
     );
     assert_eq!(recipe.purpose, RecipePurpose::Investigation);
