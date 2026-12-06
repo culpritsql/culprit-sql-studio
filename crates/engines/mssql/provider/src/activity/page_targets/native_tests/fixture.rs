@@ -247,7 +247,7 @@ impl Fixture {
     }
 
     #[cfg(test)]
-    pub async fn reset(&self) -> Result<()> {
+    pub async fn reset(&mut self) -> Result<()> {
         if self.index_measurement.is_some() || self.has_workers() {
             return Err(invalid("owned fixture reset cannot change an active measurement or workload"));
         }
