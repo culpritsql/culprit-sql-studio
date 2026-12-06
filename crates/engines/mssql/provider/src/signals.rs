@@ -78,7 +78,8 @@ pub(crate) async fn collect(
             pressure.files = files;
         }
     }
-    crate::replication::collect(pool, probe, snapshot).await;
+    let replication = crate::replication::collect(pool, probe, &mut snapshot.settings, &mut snapshot.pressure).await;
+    replication.append_to(snapshot);
     coverage.append_to(snapshot);
 }
 

@@ -3,9 +3,8 @@ use crate::{
     read::{NativeRead, ReadError, integer, invalid_data, optional_integer, optional_text, text},
     value::Rec,
 };
-use culprit_core::coverage::CoverageExt as _;
 use culprit_core::{
-    Coverage, Pressure, Replica, ReplicaCondition, ReplicaRole, Result, SnapshotDraft as Snapshot,
+    Coverage, Pressure, Replica, Result, Setting,
     telemetry::{AvailabilityReplicaSample, CollectionStop, GeoReplicationSample, ReplicationFact, canonical_time},
 };
 use std::collections::BTreeSet;
@@ -126,87 +125,20 @@ fn counter(row: &Rec, name: &str) -> Result<Option<String>> {
     Ok(optional_integer(row, name)?.map(|value| value.to_string()))
 }
 pub(crate) fn application(fact: &ReplicationFact) -> Option<Replica> {
+    use culprit_core::facts::{EngineFact, MssqlFact};
     match fact {
-        ReplicationFact::Native(_)
-        | ReplicationFact::Engine(culprit_core::facts::EngineFact::Mssql(
-            culprit_core::facts::MssqlFact::HyperscaleReplica(_),
-        ))
-        | ReplicationFact::Engine(culprit_core::facts::EngineFact::Mssql(
-            culprit_core::facts::MssqlFact::AzureReplicaState(_),
-        )) => None,
-        ReplicationFact::Engine(culprit_core::facts::EngineFact::Mssql(
-            culprit_core::facts::MssqlFact::AvailabilityGroup(row),
-        )) => {
-            let (local, primary) = (row.is_local?, row.progress.is_primary?);
-            if local && primary {
-                return None;
-            }
-            let sync = match row.progress.mode {
-                Some(0) => Some(culprit_core::t!("provider.mssql.replication.asynchronous_commit")),
-                Some(1) => Some(culprit_core::t!("provider.mssql.replication.synchronous_commit")),
-                _ => row.progress.native_mode.clone(),
-            };
-            Some(Replica {
-                condition: if row.progress.state == Some(0) {
-                    ReplicaCondition::Stopped
-                } else {
-                    ReplicaCondition::Reported
-                },
-                state: row.progress.native_state.clone(),
-                sync,
-                lag_seconds: number(&row.progress.secondary_lag_seconds),
-                lag_bytes: bytes(&row.progress.redo_queue_kb),
-                unsent_bytes: bytes(&row.progress.log_send_queue_kb),
-                ..Replica::new(
-                    row.native_name.as_deref().unwrap_or(&row.replica_id),
-                    if local { ReplicaRole::ThisServer } else { ReplicaRole::Replica },
-                )
-            })
-        }
-        ReplicationFact::Engine(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::GeoLink(
-            row,
-        ))) => {
-            let role = match row.role {
-                Some(0) => ReplicaRole::Replica,
-                Some(1) => ReplicaRole::ThisServer,
-                _ => return None,
-            };
-            let name = match (&row.partner_server, &row.partner_database) {
-                (Some(server), Some(database)) => format!("{server}/{database}"),
-                _ => row.link_id.clone(),
-            };
-            Some(Replica {
-                state: row.native_state.clone(),
-                sync: Some(culprit_core::t!("provider.mssql.replication.asynchronous")),
-                lag_seconds: number(&row.lag_seconds),
-                ..Replica::new(name, role)
-            })
-        }
-        ReplicationFact::Engine(_) => None,
+        ReplicationFact::Engine(EngineFact::Mssql(MssqlFact::AvailabilityGroup(row))) => row.scan_summary(),
+        ReplicationFact::Engine(EngineFact::Mssql(MssqlFact::GeoLink(row))) => row.scan_summary(),
+        _ => None,
     }
 }
-fn number(value: &Option<String>) -> Option<f64> {
-    value.as_ref()?.parse::<u64>().ok().map(|value| value as f64)
-}
-fn bytes(value: &Option<String>) -> Option<f64> {
-    value.as_ref()?.parse::<u64>().ok()?.checked_mul(1024).map(|value| value as f64)
-}
+
 fn direction_known(fact: &ReplicationFact) -> bool {
+    use culprit_core::facts::{EngineFact, MssqlFact};
     match fact {
-        ReplicationFact::Native(_)
-        | ReplicationFact::Engine(culprit_core::facts::EngineFact::Mssql(
-            culprit_core::facts::MssqlFact::HyperscaleReplica(_),
-        ))
-        | ReplicationFact::Engine(culprit_core::facts::EngineFact::Mssql(
-            culprit_core::facts::MssqlFact::AzureReplicaState(_),
-        )) => false,
-        ReplicationFact::Engine(culprit_core::facts::EngineFact::Mssql(
-            culprit_core::facts::MssqlFact::AvailabilityGroup(row),
-        )) => row.is_local.is_some() && row.progress.is_primary.is_some(),
-        ReplicationFact::Engine(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::GeoLink(
-            row,
-        ))) => matches!(row.role, Some(0 | 1)),
-        ReplicationFact::Engine(_) => false,
+        ReplicationFact::Engine(EngineFact::Mssql(MssqlFact::AvailabilityGroup(row))) => row.direction_observed(),
+        ReplicationFact::Engine(EngineFact::Mssql(MssqlFact::GeoLink(row))) => row.direction_observed(),
+        _ => false,
     }
 }
 fn record_application_result(coverage: &mut Coverage, result: Result<Vec<ReplicationFact>>) -> Vec<Replica> {
@@ -220,21 +152,11 @@ fn record_application_result(coverage: &mut Coverage, result: Result<Vec<Replica
     rows.iter().filter_map(application).collect()
 }
 fn record_local_role(settings: &mut Vec<culprit_core::Setting>, facts: &[ReplicationFact]) {
+    use culprit_core::facts::{EngineFact, MssqlFact};
     let secondary = facts.iter().any(|fact| match fact {
-        ReplicationFact::Native(_)
-        | ReplicationFact::Engine(culprit_core::facts::EngineFact::Mssql(
-            culprit_core::facts::MssqlFact::HyperscaleReplica(_),
-        ))
-        | ReplicationFact::Engine(culprit_core::facts::EngineFact::Mssql(
-            culprit_core::facts::MssqlFact::AzureReplicaState(_),
-        )) => false,
-        ReplicationFact::Engine(culprit_core::facts::EngineFact::Mssql(
-            culprit_core::facts::MssqlFact::AvailabilityGroup(row),
-        )) => row.is_local == Some(true) && row.progress.is_primary == Some(false),
-        ReplicationFact::Engine(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::GeoLink(
-            row,
-        ))) => row.role == Some(1),
-        ReplicationFact::Engine(_) => false,
+        ReplicationFact::Engine(EngineFact::Mssql(MssqlFact::AvailabilityGroup(row))) => row.is_local_secondary(),
+        ReplicationFact::Engine(EngineFact::Mssql(MssqlFact::GeoLink(row))) => row.is_local_secondary(),
+        _ => false,
     });
     if secondary && !settings.iter().any(|value| value.name == culprit_core::REPLICA_SETTING) {
         settings.push(culprit_core::Setting {
@@ -248,13 +170,20 @@ fn record_local_role(settings: &mut Vec<culprit_core::Setting>, facts: &[Replica
 pub(crate) async fn collect(
     pool: std::sync::Arc<crate::conn::Pool>,
     probe: &crate::probe::Probe,
-    snapshot: &mut Snapshot,
-) {
+    settings: &mut Vec<Setting>,
+    pressure: &mut Option<Pressure>,
+) -> Coverage {
     let mut reader = crate::read::ReadSession::new(pool, culprit_core::telemetry::CollectionBudget::default());
-    collect_from(&mut reader, probe.engine_edition, &probe.grant_hint(), snapshot).await;
+    collect_from(&mut reader, probe.engine_edition, &probe.grant_hint(), settings, pressure).await
 }
 
-async fn collect_from<R: NativeRead>(reader: &mut R, edition: i64, grant_hint: &str, snapshot: &mut Snapshot) {
+async fn collect_from<R: NativeRead>(
+    reader: &mut R,
+    edition: i64,
+    grant_hint: &str,
+    settings: &mut Vec<Setting>,
+    pressure: &mut Option<Pressure>,
+) -> Coverage {
     use culprit_core::telemetry::{ObservationReadContext, ReplicationSnapshot, SourceShutdown};
     let from = std::time::SystemTime::now();
     let result = read_selected(reader, edition, MAX_REPLICAS).await;
@@ -271,8 +200,7 @@ async fn collect_from<R: NativeRead>(reader: &mut R, edition: i64, grant_hint: &
             }
         }
         coverage.source_failed(&crate::sources::REPLICATION, &CollectionStop::CancellationUnconfirmed.error());
-        coverage.append_to(snapshot);
-        return;
+        return coverage;
     }
     let completed = result.and_then(|read| {
         let context = ObservationReadContext::collector(from, until)?;
@@ -305,10 +233,9 @@ async fn collect_from<R: NativeRead>(reader: &mut R, edition: i64, grant_hint: &
                         .collect::<Vec<_>>())
                 };
                 if let Ok(facts) = &rows {
-                    record_local_role(&mut snapshot.settings, facts);
+                    record_local_role(settings, facts);
                 }
-                snapshot
-                    .pressure
+                pressure
                     .get_or_insert_with(Pressure::default)
                     .replicas
                     .extend(record_application_result(&mut coverage, rows));
@@ -319,11 +246,11 @@ async fn collect_from<R: NativeRead>(reader: &mut R, edition: i64, grant_hint: &
                     );
                 }
             }
-            snapshot.pressure.get_or_insert_with(Pressure::default).native.replication = Some(Box::new(raw));
+            pressure.get_or_insert_with(Pressure::default).native.replication = Some(Box::new(raw));
         }
         Err(error) => coverage.source_failed(&crate::sources::REPLICATION, &error),
     }
-    coverage.append_to(snapshot);
+    coverage
 }
 
 #[cfg(test)]
