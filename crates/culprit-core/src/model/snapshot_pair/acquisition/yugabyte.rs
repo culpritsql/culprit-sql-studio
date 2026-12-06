@@ -140,7 +140,7 @@ fn split_statement(
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{Result, split_workload, workload_rows};
     use culprit_model::plan::PlanKind;
     use culprit_model::workload::{PlanHistory, QueryEvidence};
     use culprit_yugabyte_knowledge::{plan_capture, statement_metrics::DocdbStatementMetrics};

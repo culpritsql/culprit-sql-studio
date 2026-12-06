@@ -1,9 +1,22 @@
 //! The existing selected-statement parser owns XML/semantic decisions. No runtime from cached XML is copied.
-use culprit_core::{PlanNode, dialect::GrammarProfile, telemetry::*};
-use culprit_mssql_knowledge::plan_capture as mssql;
+use super::{
+    ExecutionFocus, MAX_EXECUTION_PROFILE_PREDICATE_BYTES, MssqlCurrentExecutionProfilePoint, MssqlExecutionOperator,
+    MssqlExecutionOperators, MssqlExecutionOperatorsUnavailable, MssqlExecutionProfiles,
+    MssqlExecutionRelationalInputs, MssqlOperatorThreadProfile, bind_execution_relational_inputs,
+};
+use crate::{
+    plan_cache::{definitions::MssqlModuleParameters, runtime::CachedStatementContext},
+    plan_capture as mssql,
+    request_work::original::MssqlCurrentRequestPlan,
+};
+use culprit_model::{
+    dialect::GrammarProfile,
+    plan::{DefinitionPayload, PayloadUnavailable, PlanNode, digest},
+    workload::StatementOrigin,
+};
 use std::collections::{BTreeMap, BTreeSet};
 
-pub(crate) fn selected(
+pub fn selected(
     plan: &MssqlCurrentRequestPlan,
     request_query_hash: Option<&str>,
     profiles: &[MssqlOperatorThreadProfile],
@@ -77,7 +90,7 @@ fn collect(
     }
     node.children.iter().all(|child| collect(child, Some(node.id), selected, result, grammar))
 }
-pub(crate) fn original_context_matches(context: &CachedStatementContext, request_hash: Option<&str>) -> bool {
+pub fn original_context_matches(context: &CachedStatementContext, request_hash: Option<&str>) -> bool {
     context.is_valid()
         && context.origin == StatementOrigin::Application
         && request_hash.zip(context.query_hash.as_deref()).is_some_and(|(request, cached)| same_hash(request, cached))
@@ -103,6 +116,12 @@ fn unavailable(reason: MssqlExecutionOperatorsUnavailable) -> MssqlExecutionOper
     MssqlExecutionOperators::Unavailable { reason }
 }
 mod original;
-pub(crate) use original::from_point;
-#[cfg(test)]
-mod tests;
+pub use original::from_point;
+
+/// Original bounded inputs remain private until the completed native owner can bind their classification.
+pub struct OriginalCacheInputs {
+    pub context: CachedStatementContext,
+    pub module_parameters: Option<MssqlModuleParameters>,
+    pub statement: String,
+    pub plan: String,
+}

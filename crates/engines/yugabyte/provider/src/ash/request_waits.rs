@@ -1,6 +1,6 @@
 //! Correlate sampled RPC and storage-layer tasks only within the same originating request and node.
-use culprit_core::telemetry::{YsqlStorageOperation, YsqlStorageRequest, YsqlStorageWaitEvidence};
 use culprit_yugabyte_knowledge::docdb::ActivityRow;
+use culprit_yugabyte_knowledge::storage_wait::{YsqlStorageOperation, YsqlStorageRequest, YsqlStorageWaitEvidence};
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Default)]
@@ -42,7 +42,7 @@ impl RequestWaits {
         database_oid: u32,
         from: &str,
         until: &str,
-    ) -> Vec<culprit_core::Observation> {
+    ) -> Vec<culprit_model::native_counters::NativeCounterSet> {
         let mut records = vec![];
         for ((query_id, request_id), samples) in self.requests {
             for (operation, times) in samples.operations {
@@ -57,7 +57,7 @@ impl RequestWaits {
                 // different request, or parallel tasks at one instant, cannot strengthen the explanation.
                 let evidence = |times, transaction_conflict| {
                     YsqlStorageWaitEvidence { request: request.clone(), samples: times, transaction_conflict }
-                        .observation(from, until)
+                        .counters(from, until)
                 };
                 let confirmed = witness(times.intersection(&samples.conflicts)).and_then(|ticks| evidence(ticks, true));
                 if let Some(point) =
@@ -121,8 +121,7 @@ mod tests {
                 sample(&mut waits, root, query, origin, at, true);
             }
             let rows = waits.observations(NODE, 1, "2026-11-28T12:00:00Z", "2026-11-28T12:01:00Z");
-            let [row] = &rows[..] else { panic!("expected one qualified request") };
-            let culprit_core::ObservationBody::CounterSet(point) = &row.body else { panic!() };
+            let [point] = &rows[..] else { panic!("expected one qualified request") };
             assert_eq!(point.properties.contains_key("coincident-tserver-event"), expected);
         }
         let mut waits = RequestWaits::default();

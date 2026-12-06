@@ -87,7 +87,7 @@ PROTOCOL = frozenset(name + ".ts" for name in """
     ActivityBlockingStatus ActivityCondition ActivityDetailStatus ActivityPopulation ActivityProgress ActivitySnapshotDescription
     ActivityWaitClass ActivityWaitOwner BlockingObservation TransactionWaitOwner UnknownWaitOwner
     BlockingClosureDescription BlockingClosureStatus
-    ConnectionSpec SshConfig ActivitySessionContext NativeBlockingOwnerContext NativeRelationLockEdge SessionProgressContext LockWait
+    ConnectionSpec SshConfig ActivitySessionContext NativeBlockingOwnerContext NativeRelationLockEdge SessionProgressContext ActivityWait ActivityCounters RequestResourceCounters LockWait RetainedActualPlanRequest
     ReadConnectionAttempt ReadConnectionOutcome ReadConnectionPhase ReadConnectionStage ReadConnectionUse ReadConnectionWork
     ReadQueryMetrics ReadStopCount
     SampleHistoryDescription Session SessionActionOutcome SessionActionTarget SessionResourceUsage SessionStatementContext
@@ -215,7 +215,7 @@ def binding_owners():
         "yugabyte-knowledge": frozenset(name + ".ts" for name in """
             DocdbIndex DocdbTable DocdbStatementMetrics MemoryLimit NodeResource NodeResources ProcessMemory QueryTermination
             TerminationHistory TerminationReason YsqlIndexBuildProgress YsqlMaintenanceProgressObservation
-            YsqlTerminationObservation YugabyteFact
+            YsqlStorageOperation YsqlStorageRequest YsqlTerminationObservation YugabyteFact
         """.split()),
         "clickhouse-knowledge": frozenset(name + ".ts" for name in """
             ClickHouseActivityMinute ClickHouseAsyncInsert ClickHouseCurrentRequestWorkObservation
@@ -232,7 +232,7 @@ def binding_owners():
         """.split()),
         "mssql-knowledge": frozenset(name + ".ts" for name in """
             TableFullTextEntry TableFullTextReport TableTemporalField TableTemporalEntry TableTemporalReport CacheEntryMemoryReport CacheEntryPopulationComparison CacheEntryRetainedChange CacheEntryMemoryExplanation CacheEntryContextDifference
-            MssqlCachedDefinition MssqlCachedPayload MssqlModuleParameters MssqlParameterContextProof MssqlRelationalInputBinding MssqlRelationalInputProof MssqlRetainedPlanDefinition
+            RetainedPlanProvenance MssqlCachedDefinition MssqlCachedPayload MssqlModuleParameters MssqlParameterContextProof MssqlRelationalInputBinding MssqlRelationalInputProof MssqlRetainedPlanDefinition
             ExecutionGrantObservation ExecutionGrantQueue ExecutionGrantResourceObservation ExecutionGrantState GrantStatementRelationship MssqlStoredTempdbDataLimits MssqlWorkloadGroupTempdbObservation RequestGrantAssociation RequestMemorySnapshot
             TaskRequestCheck TaskRequestContext TaskRequestState TaskSpaceIdentity TaskSpaceObservation TaskSpaceSnapshot
             MssqlWorkerRequest MssqlWorkerStarvationPoint MssqlWorkerBinding MssqlWorkerTask MssqlWorkerWait WorkerContribution WorkerContributionKind WorkerBlockingContribution WorkerStarvationEvidence

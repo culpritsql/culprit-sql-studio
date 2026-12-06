@@ -4,12 +4,13 @@
 use std::collections::HashMap;
 use std::time::{Duration, Instant, SystemTime};
 
-use culprit_core::{Coverage, Pressure, Signal, SignalScope, SignalUnit, WaitSample, WaitStat, format, t};
+use culprit_core::{Coverage, Pressure, Signal, SignalScope, SignalUnit, WaitStat, format, t};
 
 use crate::probe::Probe;
 use crate::read::{NativeRead, ReadError, ReadSession};
 use crate::sources;
 use crate::waits::{self, WaitTotals};
+use culprit_model::waits::WaitSample;
 
 async fn counters<R: NativeRead>(reader: &mut R) -> culprit_core::Result<crate::performance::PerformanceRead> {
     crate::performance::read(reader, crate::performance::MAX_COUNTERS).await
@@ -151,7 +152,7 @@ pub(crate) async fn collect(pool: std::sync::Arc<crate::conn::Pool>, probe: &Pro
 }
 
 struct HistoryRead {
-    waits: culprit_core::Result<Vec<culprit_core::telemetry::WaitCounterObservation>>,
+    waits: culprit_core::Result<Vec<culprit_mssql_knowledge::activity::WaitSample>>,
     counters: culprit_core::Result<crate::performance::PerformanceRead>,
     wait_context: Option<culprit_core::telemetry::ObservationReadContext>,
 }
@@ -186,7 +187,7 @@ fn project_history(probe: &Probe, history: HistoryRead) -> CollectedPressure {
     }
     let categories = if let Some(rows) = coverage.read_rows(&sources::WAITS, native_waits.clone()) {
         coverage.delivered(culprit_core::Capability::WaitStats);
-        waits::categories(&waits::totals(&rows))
+        waits::categories(&waits::totals(&rows)).into_iter().map(WaitStat::from).collect()
     } else {
         Vec::new()
     };
@@ -197,14 +198,15 @@ fn project_history(probe: &Probe, history: HistoryRead) -> CollectedPressure {
 }
 
 fn wait_snapshot(
-    rows: std::result::Result<&Vec<culprit_core::telemetry::WaitCounterObservation>, &culprit_core::Error>,
+    rows: std::result::Result<&Vec<culprit_mssql_knowledge::activity::WaitSample>, &culprit_core::Error>,
     context: Option<culprit_core::telemetry::ObservationReadContext>,
 ) -> culprit_core::telemetry::WaitCounterSnapshot {
     use culprit_core::telemetry::{CollectionStop, StateSourceCoverage, WaitCounterSnapshot};
     let (source, observations) = match rows {
-        Ok(rows) => {
-            (StateSourceCoverage::collected(culprit_core::source_id::WAITS.into(), rows.len() as u32), rows.clone())
-        }
+        Ok(rows) => (
+            StateSourceCoverage::collected(culprit_core::source_id::WAITS.into(), rows.len() as u32),
+            rows.iter().cloned().map(Into::into).collect(),
+        ),
         Err(error) => (
             StateSourceCoverage::unavailable(
                 culprit_core::source_id::WAITS.into(),
@@ -379,7 +381,7 @@ pub(crate) async fn sample<R: NativeRead>(
     let signals = sampled_signals(rate, signal_total, wait_total, azure);
     let view = if azure { "sys.dm_db_wait_stats" } else { "sys.dm_os_wait_stats" };
     Ok(WaitSample {
-        engine: culprit_core::engine_ids::MSSQL,
+        engine: culprit_mssql_knowledge::ID,
         taken_at,
         seconds: elapsed,
         method: sample_method(view, seconds),

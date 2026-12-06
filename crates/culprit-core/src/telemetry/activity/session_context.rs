@@ -1,7 +1,6 @@
 //! Session metadata is context. Its lifetimes, client claims and connection tokens do not identify a request owner.
 use super::{ActivityKey, Deserialize, Serialize, TS};
 
-const MAX_NATIVE_DATABASE_NAME_BYTES: usize = 512;
 pub use culprit_mssql::activity::session_context::{
     MssqlIdleSessionConnection, MssqlSessionContext, MssqlSessionTimeTokens,
 };

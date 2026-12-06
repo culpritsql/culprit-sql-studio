@@ -60,6 +60,8 @@ async fn quiet_user_sessions_keep_library_lifetimes_and_exact_counters_without_a
     let point = &read.observations[0];
     assert!(point.idle && point.conditions(&ActivityPolicy::default()).is_empty());
     assert_eq!(point.session_counters.logical_reads.as_deref(), Some("9007199254740993"));
+    assert!(point.request_counters.is_none());
+    assert_eq!(point.blocking_status, ActivityBlockingStatus::Known);
     let context = point.session_context.as_ref().unwrap();
     assert_eq!(context.lifecycle, SessionLifecycle::Idle);
     assert_eq!(context.client_library.as_deref(), Some("owned driver library"));

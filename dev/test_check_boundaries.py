@@ -3914,6 +3914,24 @@ class SemanticBoundaryTests(unittest.TestCase):
             )
             BOUNDARIES.verify_dataset_owners(root)
 
+    def test_native_paged_dataset_needs_the_registered_original_and_its_host_binding(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            model = root / "crates/culprit-core/src/telemetry/state.rs"
+            other = root / "crates/engines/mssql/provider/src/read.rs"
+            routes = root / "crates/engines/yugabyte/provider/src/telemetry/recipes.rs"
+            binding = root / "crates/culprit-core/src/read_adapter/yugabyte.rs"
+            for path in (model, other, routes, binding):
+                path.parent.mkdir(parents=True)
+            model.write_text("pub enum SnapshotDataset { RetainedPlans }")
+            other.write_text("StateSnapshotDescription { dataset: SnapshotDataset::RetainedPlans }")
+            binding.write_text("PageRead::Plans => SnapshotDataset::RetainedPlans,")
+            routes.write_text('Registration::snapshot("yugabyte.other", Recipe::Definitions)')
+            with self.assertRaisesRegex(RuntimeError, "RetainedPlans needs two provider owners"):
+                BOUNDARIES.verify_dataset_owners(root)
+            routes.write_text('Registration::snapshot("yugabyte.retained-plans", Recipe::Plans)')
+            BOUNDARIES.verify_dataset_owners(root)
+
     def test_actual_repository_passes_semantic_boundaries(self):
         with redirect_stdout(StringIO()):
             BOUNDARIES.verify_semantic_boundaries(BOUNDARIES.ROOT)

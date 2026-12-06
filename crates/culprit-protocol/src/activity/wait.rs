@@ -1,0 +1,72 @@
+//! A participant's wait and original native lock measurements in the same frame.
+use super::{ActivityWaitClass, ActivityWaitOwner, LockWait, MAX_ACTIVITY_LOCK_RESOURCES, valid_activity_counter};
+use culprit_model::{ActivityKey, identity::valid_activity_label, wait_resources::ObservedWaitResource};
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
+const MAX_WAIT_OWNERS: usize = 64;
+const MAX_LOCK_OBJECT_BYTES: usize = 2048;
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
+pub struct ActivityWait<Native> {
+    pub class: Option<ActivityWaitClass>,
+    /// Identified wait targets only. An empty list does not establish absence of resource contention.
+    pub identified_resources: Vec<ObservedWaitResource>,
+    pub native_type: Option<String>,
+    pub elapsed_ms: Option<String>,
+    pub owners: Vec<ActivityWaitOwner>,
+    /// None is uncollected lock detail, distinct from an observed empty set.
+    pub resources: Option<Vec<LockWait<Native>>>,
+}
+
+pub trait ActivityLock: Sized {
+    fn is_valid_for_lock(&self, key: &ActivityKey, lock: &LockWait<Self>) -> bool;
+}
+
+impl ActivityLock for std::convert::Infallible {
+    fn is_valid_for_lock(&self, _: &ActivityKey, _: &LockWait<Self>) -> bool {
+        match *self {}
+    }
+}
+
+impl<Native: ActivityLock> ActivityWait<Native> {
+    pub fn is_valid_for(&self, key: &ActivityKey) -> bool {
+        self.native_type.as_deref().is_none_or(valid_activity_label)
+            && self.elapsed_ms.as_deref().is_none_or(valid_activity_counter)
+            && self.identified_resources.len() <= culprit_model::wait_resources::MAX_IDENTIFIED_WAIT_RESOURCES
+            && self.identified_resources.iter().all(ObservedWaitResource::is_valid)
+            && self.identified_resources.iter().collect::<std::collections::HashSet<_>>().len()
+                == self.identified_resources.len()
+            && self.owners.len() <= MAX_WAIT_OWNERS
+            && self.owners.iter().all(ActivityWaitOwner::is_valid)
+            && self.resources.as_ref().is_none_or(|resources| {
+                resources.len() <= MAX_ACTIVITY_LOCK_RESOURCES
+                    && resources.iter().all(|resource| {
+                        resource.session == key.session.id
+                            && resource.native.as_deref().is_none_or(|native| native.is_valid_for_lock(key, resource))
+                            && [&resource.mode, &resource.resource]
+                                .into_iter()
+                                .flatten()
+                                .all(|value| valid_activity_label(value))
+                            && [&resource.object, &resource.index]
+                                .into_iter()
+                                .flatten()
+                                .all(|value| value.len() <= MAX_LOCK_OBJECT_BYTES)
+                    })
+            })
+    }
+}
+
+impl<Native> ActivityWait<Native> {
+    pub fn map_native<Bound>(self, mut bind: impl FnMut(Native) -> Bound) -> ActivityWait<Bound> {
+        ActivityWait {
+            class: self.class,
+            identified_resources: self.identified_resources,
+            native_type: self.native_type,
+            elapsed_ms: self.elapsed_ms,
+            owners: self.owners,
+            resources: self.resources.map(|locks| locks.into_iter().map(|lock| lock.map_native(&mut bind)).collect()),
+        }
+    }
+}

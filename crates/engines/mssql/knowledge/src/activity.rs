@@ -1,5 +1,11 @@
 //! Native request, wait and guarded SQL payloads.
 
+/// A census participant with its original session context and optional native blocking-session point.
+pub type MssqlActivityPoint = culprit_protocol::activity::ActivityPoint<
+    Option<Box<culprit_protocol::activity::ActivitySessionContext<session_context::MssqlSessionContext>>>,
+    locks::MssqlBlockingSessionPoint,
+>;
+
 pub mod locks;
 pub mod session_context;
 pub mod waits;
@@ -96,8 +102,10 @@ WHERE waiting_tasks_count > 0 OR wait_time_ms > 0 OR signal_wait_time_ms > 0 OR 
     )
 }
 
+#[derive(Clone, Debug)]
 pub struct WaitSample {
     pub name: String,
+    pub scope: culprit_model::MeasurementScope,
     pub waiting_tasks_count: culprit_model::Counter,
     pub wait_time_ms: culprit_model::Counter,
     pub signal_wait_time_ms: culprit_model::Counter,
@@ -105,16 +113,35 @@ pub struct WaitSample {
 }
 
 impl WaitSample {
-    pub fn decode(row: &crate::row::NativeRow) -> culprit_model::Result<Self> {
-        use crate::row::{integer, text};
+    pub fn decode(row: &crate::row::NativeRow, scope: WaitScope) -> culprit_model::Result<Self> {
+        use crate::row::{integer, invalid_data, text};
+        use culprit_model::MeasurementScope;
+        let name = text(row, "wait_type")?;
+        if !culprit_model::ids::valid_evidence_key(&name) {
+            return Err(invalid_data());
+        }
         let count = |column| integer(row, column).map(|value| culprit_model::Counter::new(value as u64));
         Ok(Self {
-            name: text(row, "wait_type")?,
+            name,
+            scope: match scope {
+                WaitScope::Database => MeasurementScope::Database,
+                WaitScope::Server => MeasurementScope::Server,
+                WaitScope::ElasticPool => MeasurementScope::Pool,
+            },
             waiting_tasks_count: count("waiting_tasks_count")?,
             wait_time_ms: count("wait_time_ms")?,
             signal_wait_time_ms: count("signal_wait_time_ms")?,
             max_wait_time_ms: count("max_wait_time_ms")?,
         })
+    }
+
+    pub fn counts(&self) -> [u64; 4] {
+        [
+            self.waiting_tasks_count.get(),
+            self.wait_time_ms.get(),
+            self.signal_wait_time_ms.get(),
+            self.max_wait_time_ms.get(),
+        ]
     }
 }
 

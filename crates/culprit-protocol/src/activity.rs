@@ -9,6 +9,8 @@ use ts_rs::TS;
 
 mod blocking;
 pub use blocking::{LockWait, MAX_ACTIVITY_LOCK_RESOURCES, NativeBlockingOwnerContext, NativeRelationLockEdge};
+mod counters;
+pub use counters::{ActivityCounters, RequestResourceCounters};
 mod context;
 pub use context::{
     BlockingClosureDescription, BlockingClosureStatus, BlockingContextSelection, MAX_BLOCKING_DEPTH, all_observed,
@@ -20,8 +22,10 @@ mod session;
 mod session_progress;
 pub use session::{ActivitySessionContext, NativeSessionDetails};
 pub use session_progress::SessionProgressContext;
+mod wait;
+pub use wait::{ActivityLock, ActivityWait};
 mod point;
-pub use point::{ActivityIdentity, ActivityPoint, ActivitySession, ActivityWaitPoint, valid_activity_counter};
+pub use point::{ActivityIdentity, ActivityPoint, ActivitySession, valid_activity_counter};
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[serde(rename_all = "kebab-case")]

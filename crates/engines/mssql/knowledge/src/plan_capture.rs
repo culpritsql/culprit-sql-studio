@@ -14,6 +14,11 @@ pub use statement::{native_statement_from_prefix, statement_from_prefix};
 
 pub type MssqlPlan = PlanWire<MssqlPlanFacts>;
 
+pub struct RetainedActualPlan {
+    pub plan: MssqlPlan,
+    pub provenance: crate::plan_cache::retained::RetainedPlanProvenance,
+}
+
 pub fn finish(parsed: ParsedPlan<MssqlPlanFacts>) -> Result<MssqlPlan> {
     static REGISTRATION: &[PlanRegistration<MssqlPlanFacts, ExtendedEventsBatch>] = &[PlanRegistration {
         id: &crate::ID,

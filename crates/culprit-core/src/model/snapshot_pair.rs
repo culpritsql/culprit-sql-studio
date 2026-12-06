@@ -478,20 +478,25 @@ fn split_waits(values: Vec<crate::WaitStat>) -> (Vec<portable_waits::WaitStat>, 
     (portable, native)
 }
 
+impl From<portable_waits::WaitStat> for crate::WaitStat {
+    fn from(value: portable_waits::WaitStat) -> Self {
+        bind_wait(value, None)
+    }
+}
+
+fn bind_wait(value: portable_waits::WaitStat, native_category: Option<String>) -> crate::WaitStat {
+    crate::WaitStat {
+        category: native_category
+            .unwrap_or_else(|| value.category.map_or_else(String::new, |category| category.category().into())),
+        mechanism: value.mechanism,
+        wait_type: value.wait_type,
+        wait_ms: value.wait_ms,
+        tasks: value.tasks,
+    }
+}
+
 fn join_waits(values: Vec<portable_waits::WaitStat>, mut native: BTreeMap<usize, String>) -> Vec<crate::WaitStat> {
-    values
-        .into_iter()
-        .enumerate()
-        .map(|(i, value)| crate::WaitStat {
-            category: native
-                .remove(&i)
-                .unwrap_or_else(|| value.category.map_or_else(String::new, |category| category.category().into())),
-            mechanism: value.mechanism,
-            wait_type: value.wait_type,
-            wait_ms: value.wait_ms,
-            tasks: value.tasks,
-        })
-        .collect()
+    values.into_iter().enumerate().map(|(i, value)| bind_wait(value, native.remove(&i))).collect()
 }
 
 #[cfg(test)]

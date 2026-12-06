@@ -1,6 +1,7 @@
 use super::*;
 use culprit_core::engine_ids;
 use culprit_pgwire::rows::Row;
+use culprit_protocol::CollectionStop;
 use std::collections::VecDeque;
 
 const NODE: &str = "3d2d9e10555b4ae2a683a8402505e416";

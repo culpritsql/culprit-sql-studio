@@ -1,20 +1,19 @@
 //! One current request, its selected statement and its operator rows share an owned native reader. No current
 //! point establishes the original Live row or a cross-capture member/process identity.
-use super::{Availability, Layout, no_profiling, own_estimate};
+use super::{Availability, Layout, no_profiling};
 use crate::{
     activity::{established_login, participants::Check},
     conn::Pool,
     read::{NativeRead, Parameter, ReadError, boolean, integer, invalid_data, optional_text, text},
     value::Rec,
 };
-use culprit_core::engine_ids;
-use culprit_core::{
-    QueryProgress, Result, session_number, t,
-    telemetry::{CollectionStop, NativeIdentity, ObservationBounds, canonical_time},
-};
+use culprit_model::{NativeIdentity, ObservationBounds, Result, session_number, t, time::canonical_time};
 use culprit_mssql_knowledge::plan_capture as mssql;
+use culprit_mssql_knowledge::request_work::progress::{CommandCompletion, MssqlProgress, node_progress};
+use culprit_protocol::CollectionStop;
 use std::sync::Arc;
-pub(crate) mod operators;
+#[cfg(test)]
+mod operator_tests;
 pub(crate) mod selected;
 mod sql;
 #[cfg(test)]
@@ -68,7 +67,7 @@ enum Reading {
     Observed { point: Box<Point>, profiles: Vec<Rec>, verified: bool },
 }
 
-pub(crate) async fn query_progress(pool: &Arc<Pool>, session: &str) -> Result<QueryProgress> {
+pub(crate) async fn query_progress(pool: &Arc<Pool>, session: &str) -> Result<MssqlProgress> {
     let id = session_number(session)?;
     if id == 0 || id > i16::MAX as u64 || id.to_string() != session {
         return Err(invalid_data());
@@ -197,24 +196,24 @@ fn finish(point: Box<Point>, rows: Vec<Rec>) -> Result<Reading> {
     Ok(Reading::Observed { point, profiles, verified })
 }
 
-fn present(session: &str, reading: Reading) -> Result<QueryProgress> {
+fn present(session: &str, reading: Reading) -> Result<MssqlProgress> {
     let (point, profiles, verified) = match reading {
         Reading::Unknown { at, ambiguous } => {
-            let mut progress = QueryProgress::unobserved(session, engine_ids::MSSQL, at);
+            let mut progress = MssqlProgress::unobserved(session, at);
             if ambiguous {
                 progress.note = Some(t!("provider.mssql.progress.ambiguous_request"));
             }
             return Ok(progress);
         }
         Reading::Changed { at } => {
-            let mut progress = QueryProgress::unobserved(session, engine_ids::MSSQL, at);
+            let mut progress = MssqlProgress::unobserved(session, at);
             progress.note = Some(t!("provider.mssql.progress.changed_request"));
             return Ok(progress);
         }
         Reading::Observed { point, profiles, verified } => (point, profiles, verified),
     };
     let row = &point.row;
-    let mut progress = QueryProgress::unobserved(session, engine_ids::MSSQL, point.check.at.clone());
+    let mut progress = MssqlProgress::unobserved(session, point.check.at.clone());
     progress.running = Some(true);
     progress.state = row.str("status");
     progress.wait = row.str("wait_type");
@@ -229,11 +228,7 @@ fn present(session: &str, reading: Reading) -> Result<QueryProgress> {
     }
     progress.page_server_reads = crate::activity::page_server_reads::count(row)?;
     let hash = point.check.query_hash().map(|hash| format!("0x{hash}"));
-    let parse = |field| {
-        row.str(field).and_then(|xml| {
-            mssql::parse_native_statement(&xml, hash.as_deref()).and_then(culprit_core::facts::mssql::bind_plan).ok()
-        })
-    };
+    let parse = |field| row.str(field).and_then(|xml| mssql::parse_native_statement(&xml, hash.as_deref()).ok());
     progress.plan = parse("live_plan")
         .or_else(|| parse("cached_plan"))
         .map(|mut plan| {
@@ -241,27 +236,16 @@ fn present(session: &str, reading: Reading) -> Result<QueryProgress> {
                 plan.raw = None;
                 Ok(())
             })?;
-            Ok::<_, culprit_core::Error>(plan)
+            Ok::<_, culprit_model::Error>(plan)
         })
         .transpose()?;
     if let Some(plan) = &progress.plan {
         let ids = plan.nodes().into_iter().map(|node| node.id).collect::<std::collections::BTreeSet<_>>();
         if profiles.iter().all(|row| row.f64("node_id").is_some_and(|id| ids.contains(&(id as u32)))) {
-            progress.nodes = super::node_progress(&profiles, Some(plan))?;
+            progress.nodes = node_progress(profiles.iter().map(|row| &**row), Some(plan.portable()))?;
         }
     }
-    match row.f64("percent_complete").filter(|value| value.is_finite() && *value > 0.0 && *value <= 100.0) {
-        Some(value) => {
-            progress.percent = Some(value / 100.0);
-            progress.percent_basis = Some(own_estimate(row.string("command").trim()));
-            let percent = progress.percent;
-            let basis = progress.percent_basis.clone();
-            progress.summarize_nodes();
-            progress.percent = percent;
-            progress.percent_basis = basis;
-        }
-        None => progress.summarize_nodes(),
-    }
+    progress.command_completion = CommandCompletion::from_row(row);
     if progress.nodes.is_empty() {
         progress.note = Some(if progress.plan.is_none() || !profiles.is_empty() {
             t!("provider.mssql.progress.unverified_request")
@@ -269,7 +253,5 @@ fn present(session: &str, reading: Reading) -> Result<QueryProgress> {
             no_profiling()
         });
     }
-    // Reader connection identity is not native compute/process authority. No cross-poll plan cache key is issued.
-    progress.request_key = None;
     Ok(progress)
 }

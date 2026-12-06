@@ -1,12 +1,17 @@
-//! A node-qualified YSQL metadata baseline. DocDB lock RPCs and SQL text are separate investigations.
-use super::*;
-use culprit_core::MeasurementScope;
-use culprit_core::read_adapter::{FrozenObservation, FrozenSource, ObservationReader};
-use culprit_core::telemetry::family_activity as sql_activity;
-use culprit_pgwire_host::NativeRead;
+//! A node-qualified YSQL metadata baseline. SQL text and lock RPCs have separate acquisition.
+use crate::native::{self, metadata};
+use culprit_model::{ErrorCode, MeasurementScope, Result, StateSourceCoverage, time::canonical_time};
+use culprit_pgwire_host::{Connector, NativeRead, NoticeRead, ReadSession};
+use culprit_protocol::{
+    CollectionBudget, CollectionStop, NativeReadContext, SourcePartition, SourceShutdown,
+    activity::{ActivityFrame, ActivityPopulation, ActivitySnapshotDescription},
+};
+use culprit_read::{ClientReadMetrics, NativeFrozenCapture};
+use culprit_yugabyte_knowledge::{activity::local, family::activity_point::BackendPoint};
+
 const MAX_BASELINE_ROWS: u32 = 500;
 const MAX_BASELINE_QUERIES: u32 = 8; // Three metadata reads at either bound, one local frame and owned setup.
-pub(super) fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
+pub fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
     let mut budget = requested.clone();
     budget.max_snapshot_rows = budget.max_snapshot_rows.min(MAX_BASELINE_ROWS);
     budget.page_rows = budget.page_rows.min(MAX_BASELINE_ROWS);
@@ -15,64 +20,61 @@ pub(super) fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
     budget.total_timeout_ms = budget.total_timeout_ms.min(5_000);
     budget
 }
-struct ActivityReader<R = ReadSession> {
-    io: R,
+pub struct ActivityReader {
+    io: ReadSession,
     host: String,
     port: u16,
-    verified: Option<CollectionDescription>,
+    budget: CollectionBudget,
+    observed: bool,
 }
-pub(super) fn source(connector: Connector, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
-    request.validate()?;
-    request.subject.require_database()?;
-    if request.collection() != TelemetryCollection::Activity {
-        return Err(native::invalid());
-    }
-    let mut request = request.clone();
-    request.budget = bounded_budget(&request.budget);
-    Ok(Box::new(FrozenSource::new(
-        ActivityReader {
+impl ActivityReader {
+    pub(crate) fn new(connector: Connector, budget: &CollectionBudget) -> Self {
+        let budget = bounded_budget(budget);
+        Self {
             host: connector.host.clone(),
             port: connector.port,
-            io: ReadSession::new(connector, request.budget.clone()),
-            verified: None,
-        },
-        &request,
-    )?))
+            io: ReadSession::new(connector, budget.clone()),
+            budget,
+            observed: false,
+        }
+    }
 }
 #[async_trait::async_trait]
-impl<R: NativeRead + culprit_pgwire_host::NoticeRead> ObservationReader for ActivityReader<R> {
-    async fn observe(&mut self, request: &CollectionRequest) -> Result<FrozenObservation> {
-        let capture = capture(&mut self.io, &self.host, self.port, request).await?;
-        self.verified = Some(capture.description.clone());
-        Ok(capture)
+impl NativeFrozenCapture for ActivityReader {
+    type Frame = ActivityFrame<BackendPoint>;
+    type Work = ClientReadMetrics;
+    async fn observe(&mut self) -> Result<Self::Frame> {
+        let frame = capture(&mut self.io, &self.host, self.port, &self.budget).await?;
+        self.observed = true;
+        Ok(frame)
     }
-    async fn verify(&mut self, description: &CollectionDescription) -> Result<bool> {
-        Ok(self.verified.as_ref() == Some(description))
+    async fn verify(&mut self) -> Result<bool> {
+        Ok(self.observed)
     }
     fn query_count(&self) -> u32 {
         self.io.queries()
     }
-    fn read_metrics(&self) -> Option<ReadWorkMetrics> {
-        self.io.metrics().map(Into::into)
+    fn read_metrics(&self) -> Option<ClientReadMetrics> {
+        self.io.metrics()
     }
     async fn close(&mut self) -> SourceShutdown {
         self.io.close().await
     }
 }
-
-async fn capture<R: culprit_pgwire_host::NoticeRead>(
+async fn capture<R: NoticeRead>(
     reader: &mut R,
     host: &str,
     port: u16,
-    request: &CollectionRequest,
-) -> Result<FrozenObservation> {
+    budget: &CollectionBudget,
+) -> Result<ActivityFrame<BackendPoint>> {
     let before = metadata::read(reader, host, port).await?;
     let notices = reader.notices();
-    let sql = culprit_yugabyte_knowledge::activity::selected_query(request.budget.max_snapshot_rows as usize + 1);
+    let sql = culprit_yugabyte_knowledge::activity::selected_query(budget.max_snapshot_rows as usize + 1);
     let read_session = &mut *reader;
-    let read = sql_activity::observe(
+    let read = local::acquire(
         &before.probe.oid.to_string(),
-        request.budget.max_snapshot_rows as usize,
+        &before.node,
+        budget.max_snapshot_rows as usize,
         |cap| async move { read_session.query(&sql, cap).await },
     )
     .await?;
@@ -80,20 +82,10 @@ async fn capture<R: culprit_pgwire_host::NoticeRead>(
     if !before.same_activity_source(&after) {
         return Err(CollectionStop::SourceChanged.error());
     }
-    let visible = before.probe.statement_role.is_none()
-        && after.probe.statement_role.is_none()
-        && read.frame.fully_visible_for(&before.probe.oid.to_string());
+    let visible = before.probe.statement_role.is_none() && after.probe.statement_role.is_none() && read.fully_visible;
     let complete = visible && !read.limited && reader.notices() == notices;
     let source = format!("ysql-activity-{}", before.node);
-    let mut observations = read.frame.observations();
-    for row in &mut observations {
-        row.key.session.id = format!("{}/{}", before.node, row.key.session.id);
-        row.blocking_status = ActivityBlockingStatus::Unknown;
-        if let Some(identity) = &mut row.statement_identity {
-            identity.qualifiers.insert("node".into(), before.node.clone());
-        }
-    }
-    ActivityEvidence::validate(&observations)?;
+    let observations: Vec<_> = read.rows.into_iter().flatten().collect();
     let mut coverage = StateSourceCoverage::observed(source.clone(), observations.len() as u32, complete);
     if before.probe.statement_role.is_some() || after.probe.statement_role.is_some() {
         coverage.error_code = Some(ErrorCode::PermissionDenied);
@@ -103,26 +95,27 @@ async fn capture<R: culprit_pgwire_host::NoticeRead>(
     } else if !complete {
         coverage.stopped = Some(CollectionStop::SourceUnavailable);
     }
-    let description = CollectionDescription {
-        partition: culprit_core::telemetry::SourcePartition::Target,
+    let context = NativeReadContext {
         target: before.database.clone().into(),
-        source,
-        continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::plain_activity(ActivitySnapshotDescription {
-            database_writable: None,
-            epoch: Some(before.activity_epoch().ok_or_else(native::invalid)?),
-            observed_from: canonical_time(&before.probe.now)?,
-            observed_until: canonical_time(&after.probe.now)?,
-            at: read.frame.at,
-            scope: MeasurementScope::Node,
-            population: ActivityPopulation::NodeClientBackendsAndConnectionWorkers,
-            native_rows: read.native_rows,
-            observations: observations.len() as u32,
-            coverage,
-        }),
+        partition: SourcePartition::Target,
+        database_writable: None,
+        observed_from: canonical_time(&before.probe.now)?,
+        observed_until: canonical_time(&after.probe.now)?,
     };
-    if !description.observation.activity().is_some_and(ActivitySnapshotDescription::is_valid) {
+    let snapshot = ActivitySnapshotDescription {
+        database_writable: None,
+        epoch: Some(before.activity_epoch().ok_or_else(native::invalid)?),
+        observed_from: context.observed_from.clone(),
+        observed_until: context.observed_until.clone(),
+        at: read.at,
+        scope: MeasurementScope::Node,
+        population: ActivityPopulation::NodeClientBackendsAndConnectionWorkers,
+        native_rows: read.native_rows,
+        observations: observations.len() as u32,
+        coverage,
+    };
+    if !snapshot.is_valid() {
         return Err(CollectionStop::SourceChanged.error());
     }
-    Ok(FrozenObservation { description, records: observations.into_iter().map(TelemetryRecord::from).collect() })
+    Ok(ActivityFrame { context, snapshot, rows: observations })
 }

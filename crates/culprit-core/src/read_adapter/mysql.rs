@@ -300,49 +300,22 @@ pub fn bind_mysql_catalog(row: RetainedCatalogRow) -> Result<TelemetryRecord> {
 pub fn bind_mysql_activity_point(
     point: culprit_protocol::activity::ActivityPoint<culprit_mysql_knowledge::session_context::MysqlSessionContext>,
 ) -> crate::telemetry::ActivityObservation {
-    use crate::telemetry::{
-        ActivityBlockingStatus, ActivityCounters, ActivityObservation, ActivitySessionContext, ActivityWait,
-        MysqlSessionContext, SessionNativeContext,
-    };
-
+    use crate::telemetry::{ActivityObservation, ActivitySessionContext, MysqlSessionContext, SessionNativeContext};
     let lifecycle = MysqlSessionContext::lifecycle(point.idle, point.key.request.is_some());
-    let request_counters = point.key.request.is_some().then(ActivityCounters::default);
-    ActivityObservation {
-        session_context: Some(Box::new(ActivitySessionContext {
-            lifecycle,
-            login_age_ms: None,
-            last_request_end_age_ms: None,
-            client_library: None,
-            client_process_id: None,
-            native: Some(Box::new(SessionNativeContext::Mysql(point.session))),
-        })),
-        blocking_status: ActivityBlockingStatus::Unknown,
-        waiting_on_lock: point.waiting_on_lock,
-        key: point.key,
-        idle: point.idle,
-        scope: point.scope,
-        state: point.state,
-        database: point.database,
-        command: point.command,
-        last_request_age_ms: None,
-        open_transactions: None,
-        elapsed_ms: point.elapsed_ms,
-        transaction_age_ms: None,
-        session_counters: ActivityCounters::default(),
-        request_counters,
-        wait: point.wait.map(|wait| ActivityWait {
-            class: None,
-            identified_resources: vec![],
-            native_type: Some(wait.native_type),
-            elapsed_ms: wait.elapsed_ms,
-            owners: vec![],
-            resources: None,
-        }),
-        query_hash: point.query_hash,
-        statement_identity: point.statement_identity,
-        client: point.client,
-        statement: point.statement,
-    }
+    ActivityObservation::from_point(
+        point,
+        |native| {
+            Some(Box::new(ActivitySessionContext {
+                lifecycle,
+                login_age_ms: None,
+                last_request_end_age_ms: None,
+                client_library: None,
+                client_process_id: None,
+                native: Some(Box::new(SessionNativeContext::Mysql(native))),
+            }))
+        },
+        |never| match never {},
+    )
 }
 
 pub fn bind_mysql_current_request(

@@ -1,10 +1,14 @@
 use super::literal;
 use crate::{native, probe, read};
-use culprit_core::engine_ids;
-use culprit_core::telemetry::family_activity as activity;
-use culprit_core::{Result, SessionAction, SessionActionOutcome, SessionActionTarget, telemetry::*};
+use culprit_model::{ActivityScopeBasis, Environment, Profile, Result, SessionAction, time::canonical_time};
 use culprit_pgwire_host::{Connector, QueryRead};
-use culprit_yugabyte_knowledge::{activity as ysql_activity, family::activity::ActivityRow};
+use culprit_protocol::{
+    CollectionBudget, NativeReadContext, Session, SessionActionOutcome, SessionActionTarget, SourcePartition,
+};
+use culprit_yugabyte_knowledge::{
+    activity::{self as ysql_activity, local},
+    family::{activity::ActivityRow, activity_point::BackendPoint},
+};
 
 const ACTION_QUERIES: u32 = 9; // Setup, three identity reads at each bound, one exact backend and one signal.
 
@@ -15,7 +19,7 @@ pub(crate) async fn interrupt(
 ) -> Result<SessionActionOutcome> {
     let budget = CollectionBudget {
         max_queries: ACTION_QUERIES,
-        total_timeout_ms: culprit_core::limits::OBSERVE_TIMEOUT.as_millis() as u32,
+        total_timeout_ms: culprit_model::limits::OBSERVE_TIMEOUT.as_millis() as u32,
         ..Default::default()
     };
     let mut reader = culprit_pgwire_host::ReadSession::new(connector.clone(), budget.clone());
@@ -31,7 +35,7 @@ async fn interrupt_from<R: QueryRead>(
     action: SessionAction,
     budget: &CollectionBudget,
 ) -> Result<SessionActionOutcome> {
-    if !target.is_valid_for(action) || target.context.target.engine() != engine_ids::YUGABYTE {
+    if !target.is_valid_for(action) || target.context.target.engine() != culprit_yugabyte_portable::ID {
         return Err(SessionActionTarget::unavailable());
     }
     canonical_time(&target.activity.session.generation).map_err(|_| SessionActionTarget::changed())?;
@@ -60,16 +64,15 @@ async fn interrupt_from<R: QueryRead>(
     let sql = ysql_activity::target_query(pid);
     let read_session = &mut *reader;
     let frame =
-        activity::observe_complete(&after.probe.oid.to_string(), budget.max_snapshot_rows as usize, |cap| async move {
+        local::acquire(&after.probe.oid.to_string(), &node, budget.max_snapshot_rows as usize, |cap| async move {
             read_session.query(&sql, cap).await
         })
-        .await?;
-    let record = frame.records.first().ok_or_else(SessionActionTarget::changed)?;
-    let mut original = record.facts.clone().ok_or_else(SessionActionTarget::changed)?;
+        .await?
+        .require_complete()?;
+    let original = frame.rows.into_iter().next().flatten().ok_or_else(SessionActionTarget::changed)?;
     if original.client.as_ref().and_then(|client| client.application.as_deref()) == Some("culprit") {
         return Err(SessionActionTarget::unavailable());
     }
-    qualify(&mut original, &node);
     context.observed_until = canonical_time(&frame.at)?;
     let current = SessionActionTarget { context, activity: original.key, statement: original.statement_identity };
     target.require_current(&current, action)?;
@@ -106,27 +109,18 @@ async fn interrupt_from<R: QueryRead>(
     Ok(SessionActionOutcome::SignalSent)
 }
 
-pub(super) fn qualify(row: &mut ActivityObservation, node: &str) {
-    row.key.session.id = format!("{node}/{}", row.key.session.id);
-    if let Some(identity) = &mut row.statement_identity {
-        identity.qualifiers.insert("node".into(), node.into());
-    }
-}
-
-/// A live row uses the same canonical native fields as a selected activity observation.
-pub(super) fn original(actor: ActivityRow, node: &str) -> Option<ActivityObservation> {
-    let mut original = activity::bind_actor(actor).ok()?;
-    qualify(&mut original, node);
-    Some(original)
+pub(super) fn original(actor: ActivityRow, node: &str) -> Option<BackendPoint> {
+    local::qualify(actor, node).ok()
 }
 
 pub(super) fn target(
-    original: &ActivityObservation,
+    original: &BackendPoint,
     context: Option<&NativeReadContext>,
     node: &str,
 ) -> Option<SessionActionTarget> {
     let context = context?;
-    if PostgresSessionContext::client_database_oid(original).is_none()
+    if original.session.database_oid.is_none()
+        || original.session.backend_type.as_deref() != Some("client backend")
         || original.scope != ActivityScopeBasis::SessionDatabase
     {
         return None;
@@ -143,11 +137,7 @@ pub(super) fn target(
     target.is_valid_for(SessionAction::Terminate).then_some(target)
 }
 
-pub(super) fn offered(
-    sessions: &[culprit_core::Session],
-    environment: culprit_core::Environment,
-    profile: &culprit_core::Profile,
-) -> Vec<SessionAction> {
+pub(super) fn offered(sessions: &[Session], environment: Environment, profile: &Profile) -> Vec<SessionAction> {
     if environment.is_production() {
         return vec![];
     }

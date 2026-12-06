@@ -9,6 +9,7 @@ use crate::{
     read::{NativeRead, invalid_data},
 };
 use culprit_core::{Result, telemetry::*};
+use culprit_mssql_knowledge::request_work::execution_profile::projection::{self, OriginalCacheInputs};
 
 struct Detail {
     work: Box<MssqlCurrentRequestWork>,
@@ -16,7 +17,7 @@ struct Detail {
     workers_before: Option<MssqlSelectedWorkerPoint>,
     workers_after: Option<MssqlSelectedWorkerPoint>,
     profiles: MssqlExecutionProfiles,
-    original_inputs: Option<Box<request_work::OriginalCacheInputs>>,
+    original_inputs: Option<Box<OriginalCacheInputs>>,
     request_query_hash: Option<String>,
 }
 struct SelectedDetail {
@@ -82,12 +83,8 @@ impl<R: NativeRead> ActivityReader<R> {
             profiles,
             relational_inputs: None,
         });
-        let (operators, inputs) = progress::operators::from_point(
-            &point,
-            request_query_hash.as_deref(),
-            original_inputs,
-            self.io.engine().grammar(),
-        );
+        let (operators, inputs) =
+            projection::from_point(&point, request_query_hash.as_deref(), original_inputs, self.io.engine().grammar());
         point.relational_inputs = inputs;
         if let MssqlExecutionProfiles::Observed { operators: selected, .. } = &mut point.profiles {
             *selected = operators;
@@ -185,7 +182,7 @@ impl<R: NativeRead> ActivityReader<R> {
         )?;
         work.current_plan = current_plan;
         let original_inputs = original_inputs
-            .filter(|input| progress::operators::original_context_matches(&input.context, first.check.query_hash()));
+            .filter(|input| projection::original_context_matches(&input.context, first.check.query_hash()));
         if let Some(original) = &original_inputs {
             let mut bindings = crate::relational_inputs::Bindings::default();
             if !bindings.admit(&original.context)? {

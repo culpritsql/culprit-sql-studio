@@ -1,5 +1,4 @@
 use culprit_clickhouse_portable::plan::ClickHousePlanFacts;
-use culprit_model::plan::NativePlanFacts;
 use culprit_model::{Error, Result, t};
 use culprit_mssql_portable::plan::{MssqlCurrentTypeSchema, MssqlPlanFacts};
 use culprit_yugabyte_portable::plan::YugabytePlanFacts;
@@ -40,9 +39,7 @@ impl BuiltinPlanExt for BuiltinPlan {
         if self.engine_id() != &culprit_mssql_portable::ID {
             return Err(Error::invalid(t!("collection.invalid_source")));
         }
-        let mut facts = self.mssql_facts().cloned().unwrap_or_default();
-        facts.current_type_schema = schema;
-        let attachment = AnyNativePlan::Mssql(Box::new(facts));
-        self.set_native((!attachment.is_empty()).then_some(attachment))
+        let facts = MssqlPlanFacts::with_current_type_schema(self.mssql_facts(), schema);
+        self.set_native(facts.map(|facts| AnyNativePlan::Mssql(Box::new(facts))))
     }
 }

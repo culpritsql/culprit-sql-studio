@@ -1070,6 +1070,14 @@ def verify_dataset_owners(root, rust=None):
             for name in DATASET_EMISSION.findall(re.sub(r"//[^\n]*", "", rust.read(path).raw)):
                 if name in owners:
                     owners[name].add(engine)
+    # The YSQL driver registers original page reads. The host maps those selected reads to shared datasets.
+    registrations = root / "crates/engines/yugabyte/provider/src/telemetry/recipes.rs"
+    binding = root / "crates/culprit-core/src/read_adapter/yugabyte.rs"
+    if registrations.is_file() and binding.is_file():
+        routes = set(re.findall(r'Registration::snapshot\(\s*"[^"]+",\s*Recipe::(\w+)\)', rust.read(registrations).raw))
+        for route, dataset in re.findall(r"PageRead::(\w+)\s*=>\s*SnapshotDataset::(\w+)", rust.read(binding).raw):
+            if route in routes and dataset in owners:
+                owners[dataset].add("yugabyte")
     for name, engines in sorted(owners.items()):
         if len(engines) < 2:
             raise RuntimeError(f"shared SnapshotDataset::{name} needs two provider owners, found {sorted(engines)}")

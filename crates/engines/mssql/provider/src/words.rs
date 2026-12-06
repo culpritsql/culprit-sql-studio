@@ -197,7 +197,10 @@ fn actual_plans_progress_and_sessions() {
         said(&no_matching_plan()),
         "No matching retained actual plan is available for this query right now | The plan may have left the cache, or SQL Server may not expose a reliable link to this Query Store entry."
     );
-    assert_eq!(own_estimate("BACKUP DATABASE"), "SQL Server's own estimate for BACKUP DATABASE");
+    assert_eq!(
+        culprit_mssql_knowledge::request_work::progress::CommandCompletion::basis("BACKUP DATABASE"),
+        "SQL Server's own estimate for BACKUP DATABASE"
+    );
     assert_eq!(
         no_profiling(),
         "Per-operator progress needs lightweight query profiling: on by default since SQL Server 2019 \

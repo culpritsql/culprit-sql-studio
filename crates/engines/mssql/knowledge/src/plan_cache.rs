@@ -3,6 +3,7 @@
 pub mod definitions;
 pub mod grants;
 pub mod memory;
+pub mod retained;
 pub mod runtime;
 
 use culprit_check_kit::{

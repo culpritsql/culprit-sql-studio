@@ -124,7 +124,7 @@ impl Provider for MssqlBinding {
     }
 
     async fn wait_sample(&self, seconds: u32) -> Result<WaitSample> {
-        self.0.wait_sample(seconds).await
+        self.0.wait_sample(seconds).await.map(WaitSample::from)
     }
 
     async fn period_stats(
@@ -137,7 +137,7 @@ impl Provider for MssqlBinding {
     }
 
     async fn query_progress(&self, session: &str, with_plan: bool) -> Result<QueryProgress> {
-        self.0.query_progress(session, with_plan).await
+        self.0.query_progress(session, with_plan).await.and_then(culprit_core::facts::mssql::bind_progress)
     }
 
     async fn live(&self) -> Result<LiveState> {
@@ -165,7 +165,8 @@ impl Provider for MssqlBinding {
     }
 
     async fn last_actual_plan(&self, request: &RetainedActualPlanRequest) -> Result<RetainedActualPlan> {
-        self.0.last_actual_plan(request).await
+        let retained = self.0.last_actual_plan(request).await?;
+        Ok(RetainedActualPlan { plan: bind_plan(retained.plan)?, provenance: retained.provenance })
     }
 
     async fn statement_types(&self, sql: &str) -> Result<Option<Vec<ServerStatement>>> {

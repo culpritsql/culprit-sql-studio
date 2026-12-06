@@ -9,6 +9,7 @@ use crate::{
     query_store::payload::Payload,
     read::{optional_counter, optional_signed_integer},
 };
+use culprit_mssql_knowledge::request_work::execution_profile::projection::OriginalCacheInputs;
 
 pub(crate) const SOURCE: &str = culprit_core::source_id::MSSQL_CURRENT_REQUEST_WORK;
 pub(super) struct Point {
@@ -43,14 +44,6 @@ impl ModuleRead {
         Ok(if native_module.iter().all(Option::is_none) { Self::Observed(None) } else { Self::Unavailable })
     }
 }
-/// Original bounded inputs remain private until the completed native owner can bind their classification.
-pub(crate) struct OriginalCacheInputs {
-    pub context: CachedStatementContext,
-    pub module_parameters: Option<MssqlModuleParameters>,
-    pub statement: String,
-    pub plan: String,
-}
-
 impl<R: NativeRead> ActivityReader<R> {
     pub(crate) async fn capture_current_request_work(
         &mut self,

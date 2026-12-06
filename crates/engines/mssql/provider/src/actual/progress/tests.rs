@@ -177,8 +177,8 @@ fn profile(node: i64) -> Rec {
         ("closed", Val::Int(0)),
     ])
 }
-async fn observe(reader: &mut FakeRead) -> Result<QueryProgress> {
-    present("42", read(reader, 42).await?)
+async fn observe(reader: &mut FakeRead) -> Result<culprit_core::QueryProgress> {
+    present("42", read(reader, 42).await?).and_then(culprit_core::facts::mssql::bind_progress)
 }
 
 #[tokio::test]
@@ -369,7 +369,7 @@ async fn a_replaced_native_reader_is_not_a_request_or_compute_generation() {
         let mut reader = Reconnected { inner, generation: 1, change_at };
         let result = read(&mut reader, 42).await;
         if change_at == 0 {
-            let progress = present("42", result.unwrap()).unwrap();
+            let progress = present("42", result.unwrap()).and_then(culprit_core::facts::mssql::bind_progress).unwrap();
             assert!(progress.plan.is_some());
             assert!(progress.request_key.is_none());
         } else {
