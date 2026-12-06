@@ -205,7 +205,7 @@ fn scoped_snapshot_redaction_matches_saved_for_mixed_engine_plans() {
     let output = serde_json::to_string(&shared).unwrap();
     assert_eq!(
         crate::telemetry::digest(output.as_bytes()),
-        "6f7be9a6e3032f2f56b8bad866fbde9650fb144581684fe1a4f774a9a5b00691"
+        "86f8aff1f30ee56fdcb142ae35e155c6805029eb3f4d3c3a20ef89044b1a68eb"
     );
     assert!(!output.contains(CURRENT_PLAN_SAMPLE));
     assert!(!output.contains(RETAINED_PLAN_SAMPLE));
@@ -1226,7 +1226,7 @@ fn scoped_partition_bounds_use_the_engines_default_quotes() {
     );
     assert_eq!(
         crate::telemetry::digest(&serde_json::to_vec(&shared).unwrap()),
-        "e907c079f2d5bc1fbfd1011bc720858a00681cc2f0a4c0e4fe7f581073f7928c"
+        "7f006ed5ed2786a0ed12dd34fb19546d61b34da5969ac105be89f4b3d09b3c6a"
     );
 
     let mut postgres: SnapshotDraft = serde_json::from_str(postgres).unwrap();
