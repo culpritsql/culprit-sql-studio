@@ -268,7 +268,7 @@ async fn settle_observation<T: serde::Serialize + Debug>(
             "phase":phase,"comparison":comparison,
             "metadata_queries":reader.queries(),"metadata_query_cap":query_cap,
             "metadata_reader_session_setup_dispatch_cap":1,
-            "metadata_read_metrics":reader.read_metrics(),"shutdown":format!("{shutdown:?}"),
+            "metadata_read_metrics":crate::test_support::captured_read_metrics(reader.source_metrics()),"shutdown":format!("{shutdown:?}"),
             "driver_connection_generation_bookkeeping":reader.connection_generation(),
             "driver_generation_is_native_session_identity":false,
             "error":outcome.as_ref().ok().and_then(|result|result.as_ref().err()).map(|error|error.code),

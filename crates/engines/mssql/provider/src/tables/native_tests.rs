@@ -130,7 +130,7 @@ async fn read_tables(fixture: &Fixture<'_>, mode: ReadMode, denied: bool) -> Tab
     .catch_unwind()
     .await;
     let shutdown = reader.close().await;
-    let metrics = reader.read_metrics();
+    let metrics = crate::test_support::captured_read_metrics(reader.source_metrics());
     drop(reader);
     drop(pool);
     let rows = match work {

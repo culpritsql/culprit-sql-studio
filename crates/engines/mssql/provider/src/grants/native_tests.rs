@@ -98,7 +98,7 @@ async fn native_cache_grants_share_exact_rows_with_app_observations_and_preserve
     let workload = crate::workload::from_plan_cache(&mut workload_reader, &options, true).await;
     // Settle this original owner before inspecting a native error, result or accounting assertion.
     let workload_shutdown = workload_reader.close().await;
-    let workload_metrics = workload_reader.read_metrics();
+    let workload_metrics = crate::test_support::captured_read_metrics(workload_reader.source_metrics());
     let summary = workload_metrics.as_ref().map(|metrics| metrics.summary(None)).transpose();
     eprintln!(
         "{}",

@@ -299,9 +299,6 @@ impl<R: NativeRead> ActivityReader<R> {
     pub(crate) fn source_metrics(&self) -> Option<crate::SourceReadMetrics> {
         self.io.source_metrics()
     }
-    pub(crate) fn read_metrics(&self) -> Option<culprit_core::telemetry::ReadWorkMetrics> {
-        self.io.read_metrics()
-    }
     pub(crate) fn connection_generation(&self) -> Option<u64> {
         self.io.connection_generation()
     }

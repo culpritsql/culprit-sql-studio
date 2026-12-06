@@ -109,7 +109,7 @@ impl<R: NativeRead> ObservationReader for Reader<R> {
         self.activity.query_count()
     }
     fn read_metrics(&self) -> Option<ReadWorkMetrics> {
-        self.activity.read_metrics()
+        self.activity.source_metrics().map(culprit_core::facts::mssql::bind_reader_work)
     }
     async fn close(&mut self) -> SourceShutdown {
         self.activity.close().await

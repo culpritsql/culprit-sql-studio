@@ -200,10 +200,10 @@ impl MeasuredRead {
     pub(crate) fn report(&self) -> Value {
         json!({
             "preparation":self.preparation,
-            "source_read_metrics":self.owner.read_metrics(),
+            "source_read_metrics":crate::test_support::captured_read_metrics(self.owner.source_metrics()),
             "source_queries":self.owner.queries(),
             "phases":self.phases,
-            "observer":{"setup_client_elapsed_ms":self.observer.connection.setup_elapsed_ms,"queries":self.observer.connection.owner.queries(),"attempts_including_scope":self.observer.queries,"client_elapsed_ms":self.observer.elapsed_ms,"charged_value_bytes":self.observer.charged_bytes.to_string(),"scope":self.observer.connection.scope,"read_metrics":self.observer.connection.owner.read_metrics()},
+            "observer":{"setup_client_elapsed_ms":self.observer.connection.setup_elapsed_ms,"queries":self.observer.connection.owner.queries(),"attempts_including_scope":self.observer.queries,"client_elapsed_ms":self.observer.elapsed_ms,"charged_value_bytes":self.observer.charged_bytes.to_string(),"scope":self.observer.connection.scope,"read_metrics":crate::test_support::captured_read_metrics(self.observer.connection.owner.source_metrics())},
             "grant_evidence":"sampled-current-grants-only; missed samples do not establish no grant or a peak",
             "measurement_errors":self.errors,
             "measurement_complete":self.measurement_complete(),
@@ -217,7 +217,7 @@ impl MeasuredRead {
             && self.errors.is_empty()
             && self.phase.is_none()
             && self.phases.len() == self.owner.queries() as usize
-            && self.owner.read_metrics().is_some_and(|metrics| {
+            && crate::test_support::captured_read_metrics(self.owner.source_metrics()).is_some_and(|metrics| {
                 metrics.is_valid()
                     && metrics.active_tasks == 0
                     && metrics.untracked_tasks == 0
@@ -361,7 +361,7 @@ impl ReadSession {
     // connection generation and uncertainty fence remain owned; active or uncertain work cannot be reset.
     fn measurement_window(&mut self, budget: CollectionBudget) -> culprit_model::Result<()> {
         budget.validate()?;
-        let settled = self.read_metrics().is_some_and(|metrics| {
+        let settled = crate::test_support::captured_read_metrics(self.source_metrics()).is_some_and(|metrics| {
             !metrics.has_unconfirmed_work()
                 && metrics.untracked_tasks == 0
                 && metrics.templates.iter().all(|phase| phase.failures == 0)
@@ -426,9 +426,6 @@ impl NativeRead for MeasuredRead {
     }
     fn source_metrics(&self) -> Option<crate::SourceReadMetrics> {
         self.owner.source_metrics()
-    }
-    fn read_metrics(&self) -> Option<ReadWorkMetrics> {
-        self.owner.read_metrics()
     }
     async fn close(&mut self) -> SourceShutdown {
         self.closing = true;
@@ -527,21 +524,19 @@ impl Observer {
         }
         self.queries += 1;
         let started = Instant::now();
-        let before_bytes = self.connection.owner.read_metrics().and_then(|metrics| {
-            metrics
-                .templates
-                .iter()
-                .try_fold(0u64, |sum, metric| sum.checked_add(metric.charged_value_bytes.parse::<u64>().ok()?))
-        });
+        let before_bytes =
+            crate::test_support::captured_read_metrics(self.connection.owner.source_metrics()).and_then(|metrics| {
+                metrics
+                    .templates
+                    .iter()
+                    .try_fold(0u64, |sum, metric| sum.checked_add(metric.charged_value_bytes.parse::<u64>().ok()?))
+            });
         let attempted = observed_session::sample(&mut self.connection.owner, &self.identity).await;
         self.elapsed_ms += started.elapsed().as_secs_f64() * 1000.0;
         match attempted {
             Ok(sample) => {
                 // Decoded byte charges come from the same reader's retained original metrics.
-                let after_bytes = self
-                    .connection
-                    .owner
-                    .read_metrics()
+                let after_bytes = crate::test_support::captured_read_metrics(self.connection.owner.source_metrics())
                     .map(|metrics| {
                         metrics
                             .templates
@@ -639,7 +634,7 @@ async fn prepare<R: NativeRead>(owner: &mut R, host: &str, port: u16) -> culprit
     let preparation = json!({
         "client_elapsed_ms":started.elapsed().as_secs_f64()*1000.0,
         "queries":owner.queries(),
-        "read_metrics":owner.read_metrics(),
+        "read_metrics":crate::test_support::captured_read_metrics(owner.source_metrics()),
         "scope":context,
         "session_id":identity.id,
         "login_time":identity.login,

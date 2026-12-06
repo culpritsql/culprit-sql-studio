@@ -134,7 +134,7 @@ async fn run(directory: &Path, cancellation: &CollectionCancellation) -> Result<
     if !quiet? {
         return Err(CollectionStop::CancellationUnconfirmed.error());
     }
-    let metrics = reader.read_metrics().ok_or_else(invalid_data)?;
+    let metrics = crate::test_support::captured_read_metrics(reader.source_metrics()).ok_or_else(invalid_data)?;
     let metadata_template =
         digest(sql::metadata(IdentityDetail::Endpoint, reader.request_page_server_read_capability).as_bytes());
     if !metrics.templates.iter().any(|template| {

@@ -73,7 +73,7 @@ fn observing_collections_never_changes_the_caller_setup_reservation_or_interacti
     .unwrap();
     assert_eq!(source.budget.max_queries, 1);
     assert!(source.connection_work.is_some());
-    assert!(source.read_metrics().unwrap().connection_work.is_none());
+    assert!(crate::test_support::captured_read_metrics(source.source_metrics()).unwrap().connection_work.is_none());
     let application = crate::read::ReadSession::application(pool);
     assert!(application.connection_work.is_none());
     assert_eq!(source.queries(), 0);

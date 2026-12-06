@@ -285,7 +285,7 @@ async fn prove(fixture: &mut Fixture) -> Result<()> {
     let result = AssertUnwindSafe(Box::pin(mapping(&mut reader))).catch_unwind().await;
     let shutdown = Box::pin(reader.close()).await;
     let queries = reader.query_count();
-    let metrics = reader.read_metrics();
+    let metrics = crate::test_support::captured_read_metrics(reader.source_metrics());
     drop(reader);
     let targets = match result {
         Err(panic) => std::panic::resume_unwind(panic),

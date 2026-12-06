@@ -217,7 +217,7 @@ async fn prove(fixture: &mut Fixture) -> Result<()> {
         &serde_json::json!({
             "body_error":result.as_ref().ok().and_then(|outcome|outcome.as_ref().err()),"panicked":result.is_err(),
             "source_reader_queries":queries,"source_reader_total_allowance_including_setup":TOTAL_QUERIES,
-            "reader_metrics":reader.read_metrics(),"reader_shutdown":crate::read::measurement::shutdown_state(shutdown),
+            "reader_metrics":crate::test_support::captured_read_metrics(reader.source_metrics()),"reader_shutdown":crate::read::measurement::shutdown_state(shutdown),
         "quiet_canonical_capture_cap":1,"quiet_capture_total_dispatch_cap_including_setup":quiet_total_cap,
         "fixture_dispatch_cap_including_all_session_setup_and_database_cleanup":FIXTURE_DISPATCH_CAP,
         "combined_dispatch_cap":TOTAL_QUERIES + quiet_total_cap + FIXTURE_DISPATCH_CAP,

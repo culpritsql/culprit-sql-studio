@@ -273,7 +273,7 @@ impl Fixture {
         )?;
         let captured = reader.capture_page_wait_targets().await;
         let shutdown = reader.close().await;
-        let metrics = reader.read_metrics();
+        let metrics = crate::test_support::captured_read_metrics(reader.source_metrics());
         if captured.is_err() || shutdown != SourceShutdown::Quiescent {
             eprintln!(
                 "owned page capture failure: error={:?},shutdown={shutdown:?},metrics={}",
