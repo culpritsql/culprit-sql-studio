@@ -93,6 +93,9 @@ pub(super) mod observed {
         }
         async fn close(&mut self) -> SourceShutdown {
             self.trace.closed.fetch_add(1, Ordering::SeqCst);
+            if self.trace.unconfirmed.load(Ordering::SeqCst) {
+                self.io.native.shutdown = SourceShutdown::Unconfirmed;
+            }
             self.io.close().await
         }
     }
