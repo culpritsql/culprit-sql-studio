@@ -18,15 +18,15 @@ fn request() -> CollectionRequest {
     }
 }
 
-fn source(replies: Vec<Vec<Rec>>) -> MemorySource<FakeRead> {
+fn source(replies: Vec<Vec<Rec>>) -> MemorySource {
     let request = request();
     let reader = ActivityReader::new(
         FakeRead::new(replies.into_iter().map(Ok).collect()),
-        read_options(&request),
+        read_options(&request.budget),
         "fixture.invalid".into(),
         1433,
     );
-    MemorySource::from_reader(reader, &request).unwrap()
+    from_reader(reader, &request).unwrap()
 }
 
 fn azure_replies(native: Rec, final_context: Rec) -> Vec<Vec<Rec>> {
@@ -40,7 +40,7 @@ fn azure_replies(native: Rec, final_context: Rec) -> Vec<Vec<Rec>> {
     ]
 }
 
-async fn grant(source: &mut MemorySource<FakeRead>, description: &CollectionDescription) -> ExecutionGrantObservation {
+async fn grant(source: &mut MemorySource, description: &CollectionDescription) -> ExecutionGrantObservation {
     let roster = culprit_portable_roster::builtin_roster();
     let CollectionRead::Page { records, next_cursor } =
         source.read_page(TelemetryStream::OperationalSamples, None).await.unwrap()

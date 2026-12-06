@@ -4,7 +4,7 @@ use crate::{
         memory::tests::{columns, context, reader_with_identity, row},
         tests::details,
     },
-    resources::test_support::{FakeRead, replace},
+    resources::test_support::replace,
     value::Val,
 };
 use culprit_core::telemetry::MssqlDataset;
@@ -20,12 +20,12 @@ fn request() -> CollectionRequest {
 #[tokio::test]
 async fn constructing_the_profile_does_not_open_a_connection_or_query() {
     let pool = Arc::new(Pool::new(crate::test_support::config(1, "never-opened", "unused", "culprit"), None));
-    let mut source = MemorySource::new(pool, &request(), "unused.invalid".into(), 1).unwrap();
+    let mut source = super::super::recipes::open(pool, &request(), "unused.invalid".into(), 1).unwrap();
     assert_eq!(source.query_count(), 0);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
     assert_eq!(source.query_count(), 0);
 }
-fn source(final_context: crate::value::Rec) -> MemorySource<FakeRead> {
+fn source(final_context: crate::value::Rec) -> MemorySource {
     let other = replace(
         &row(),
         &[
@@ -47,7 +47,7 @@ fn source(final_context: crate::value::Rec) -> MemorySource<FakeRead> {
         ],
         IdentityDetail::AzureDatabase,
     );
-    MemorySource::from_reader(reader, &request()).unwrap()
+    from_reader(reader, &request()).unwrap()
 }
 
 #[tokio::test]
@@ -140,7 +140,7 @@ async fn non_azure_database_profiles_keep_their_original_refusal_before_grant_re
         ],
         IdentityDetail::AzureDatabase,
     );
-    let mut source = MemorySource::from_reader(reader, &request()).unwrap();
+    let mut source = from_reader(reader, &request()).unwrap();
     assert_eq!(source.describe().await.unwrap_err().code, culprit_core::ErrorCode::Unsupported);
     assert_eq!(source.query_count(), 3);
     assert!(source.describe().await.is_err());

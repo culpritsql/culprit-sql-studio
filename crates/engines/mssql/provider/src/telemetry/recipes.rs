@@ -21,6 +21,7 @@ pub enum MssqlCollectionPlan {
 #[derive(Clone, Copy)]
 pub enum MssqlFrozenKind {
     BackupHistory,
+    RequestMemory,
     Census,
     Blocking,
 }
@@ -359,12 +360,12 @@ const REGISTRATIONS: &[Registration] = &[
     .shared(&[RecipeSubject::Shared(SharedResourceKind::Instance)])
     .bounded(compiler_admission::focused_budget)
     .version(4),
-    Registration::database(
+    Registration::new(
         "mssql.current-request-memory",
         RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Mssql(
             MssqlDataset::CurrentRequestMemory,
         ))),
-        |pool, request, host, port| Ok(Box::new(request_memory::MemorySource::new(pool, request, host, port)?)),
+        Constructor::Frozen(MssqlFrozenKind::RequestMemory),
     )
     .bounded(request_memory::bounded_budget)
     .version(7),
@@ -375,10 +376,10 @@ const REGISTRATIONS: &[Registration] = &[
     )
     .bounded(current_request_work::bounded_budget)
     .version(2),
-    Registration::database(
+    Registration::new(
         "mssql.focused-request-memory",
         RecipeSelector::Focused(FocusedRecipeKind::Mssql(MssqlFocusedRecipeKind::RequestMemory)),
-        |pool, request, host, port| Ok(Box::new(request_memory::MemorySource::new(pool, request, host, port)?)),
+        Constructor::Frozen(MssqlFrozenKind::RequestMemory),
     )
     .bounded(request_memory::bounded_budget)
     .version(7),
@@ -696,6 +697,13 @@ pub(super) fn open(
         MssqlCollectionPlan::Frozen(MssqlFrozenKind::BackupHistory, request) => {
             let native = backup_history::open(pool, &request.budget, host, port)?;
             Ok(Box::new(culprit_core::facts::mssql::bind_backup_history_capture(native, &request, |work| {
+                ReadWorkMetrics::from_mssql_session(work.client, work.session)
+            })?))
+        }
+        MssqlCollectionPlan::Frozen(MssqlFrozenKind::RequestMemory, request) => {
+            let lookup = culprit_core::facts::mssql::grant_request(&request)?;
+            let reader = request_memory::open(pool, lookup, &request.budget, host, port, None)?;
+            Ok(Box::new(culprit_core::facts::mssql::bind_grant_capture(reader, &request, |work| {
                 ReadWorkMetrics::from_mssql_session(work.client, work.session)
             })?))
         }

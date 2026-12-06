@@ -6,6 +6,27 @@ use crate::{
     value::Val,
 };
 
+struct FocusedCapture {
+    capture: MemoryCapture,
+    result: ActivityRequestMemoryFocusResult,
+}
+
+async fn capture(
+    reader: &mut ActivityReader<crate::resources::test_support::FakeRead>,
+    focus: &ActivityRequestFocus,
+) -> Result<FocusedCapture> {
+    let lookup = culprit_core::facts::mssql::grant_lookup(focus, None)?;
+    let (capture, participants) = reader.capture_grant_participants(&lookup).await?;
+    let result = culprit_core::facts::mssql::bind_grant_participants(
+        focus,
+        &capture.owner.activity.at,
+        &capture.context.at,
+        participants,
+        &capture.observations,
+    )?;
+    Ok(FocusedCapture { capture, result })
+}
+
 pub(crate) fn native_row() -> Rec {
     replace(
         &row(),
@@ -102,7 +123,7 @@ async fn the_original_generation_and_statement_are_filtered_before_sql_enrichmen
     let original = original_focus();
     let other = replace(&native_row(), &[("session_id", Val::Int(43)), ("grant_session_id", Val::Int(43))]);
     let mut reader = reader_with_identity(replies(vec![native_row(), other], true), IdentityDetail::AzureDatabase);
-    let focused = reader.capture_focused_memory(&original).await.unwrap();
+    let focused = capture(&mut reader, &original).await.unwrap();
     assert_eq!(focused.result.focus, original);
     assert_eq!(focused.result.membership, RequestMemoryMembership::Observed);
     assert_eq!(focused.capture.observations.len(), 2);
@@ -131,7 +152,7 @@ async fn a_recycled_request_changed_statement_or_unverified_handle_never_gets_re
     ] {
         let mut reader =
             reader_with_identity(replies(vec![replace(&native_row(), &changes)], false), IdentityDetail::AzureDatabase);
-        let focused = reader.capture_focused_memory(&original_focus()).await.unwrap();
+        let focused = capture(&mut reader, &original_focus()).await.unwrap();
         assert_eq!(focused.result.membership, RequestMemoryMembership::Unverified);
         assert!(focused.capture.observations.is_empty());
         assert_eq!(reader.query_count(), 4, "no SQL detail read for an unqualified replacement");
@@ -144,7 +165,7 @@ async fn a_recycled_request_changed_statement_or_unverified_handle_never_gets_re
 async fn an_absent_grant_is_not_a_missing_request_or_permission_to_enrich_another_participant() {
     let other = replace(&native_row(), &[("session_id", Val::Int(43)), ("grant_session_id", Val::Int(43))]);
     let mut reader = reader_with_identity(replies(vec![other], false), IdentityDetail::AzureDatabase);
-    let focused = reader.capture_focused_memory(&original_focus()).await.unwrap();
+    let focused = capture(&mut reader, &original_focus()).await.unwrap();
     assert_eq!(focused.result.membership, RequestMemoryMembership::NotObserved);
     assert!(focused.capture.observations.is_empty());
     assert_eq!(reader.query_count(), 4);
@@ -165,7 +186,7 @@ async fn a_changed_native_owner_or_unknown_parent_role_stops_before_grant_column
             vec![Ok(vec![crate::grants::tests::platform()]), Ok(vec![observed])],
             IdentityDetail::AzureDatabase,
         );
-        let error = reader.capture_focused_memory(&focus).await.err().unwrap();
+        let error = capture(&mut reader, &focus).await.err().unwrap();
         assert_eq!(
             CollectionStop::from_error(&error),
             if unknown_role { CollectionStop::SourceUnavailable } else { CollectionStop::SourceChanged }
@@ -196,7 +217,7 @@ async fn only_verified_same_resource_peers_survive_and_masked_resources_never_ga
             replies(vec![original, peer, other_resource, changed, foreign], true),
             IdentityDetail::AzureDatabase,
         );
-        let focused = reader.capture_focused_memory(&original_focus()).await.unwrap();
+        let focused = capture(&mut reader, &original_focus()).await.unwrap();
         assert!(!focused.capture.complete_scope, "unverified grants still count against population coverage");
         assert_eq!(focused.capture.observations.len(), if masked { 1 } else { 2 });
         assert_eq!(focused.result.peers.len(), usize::from(!masked));
@@ -216,7 +237,7 @@ async fn one_row_cost_approval_cannot_read_or_publish_a_larger_native_set_by_fil
         identity: IdentityDetail::AzureDatabase,
     };
     let mut reader = crate::activity::memory::tests::reader_with_options(io, options);
-    let error = reader.capture_focused_memory(&original_focus()).await.err().unwrap();
+    let error = capture(&mut reader, &original_focus()).await.err().unwrap();
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::RowLimit);
     assert_eq!(reader.query_count(), 4, "the limit applies before selection and SQL enrichment");
     assert_eq!(reader.io.calls[3].limit, 2, "one native allowance plus its overflow sentinel");

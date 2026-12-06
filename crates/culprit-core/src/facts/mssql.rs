@@ -5,6 +5,8 @@ mod backup_history;
 pub use backup_history::{bind_backup_history, bind_backup_history_capture};
 mod blocking;
 pub use blocking::{bind_blocking, bind_blocking_capture, blocking_lookup, blocking_request};
+mod grant_capture;
+pub use grant_capture::{bind_grant_capture, bind_grant_participants, grant_lookup, grant_request};
 mod census;
 mod investigations;
 pub use census::{
