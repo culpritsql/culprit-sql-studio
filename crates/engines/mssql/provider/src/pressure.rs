@@ -479,7 +479,7 @@ fn scheduling_share(signal: f64, wait: f64, scope: SignalScope) -> Signal {
 
 #[cfg(test)]
 mod tests {
-    use culprit_core::SignalStatus;
+    use culprit_model::resources::{DataIoAccounting, SignalStatus};
 
     use super::*;
     mod lifetimes;
@@ -547,7 +547,7 @@ mod tests {
     #[test]
     fn aggregate_resource_counters_need_individual_samples_before_a_pressure_verdict() {
         let calm = resource_signals(&crate::resources::Summary {
-            data_io_accounting: culprit_core::telemetry::DataIoAccounting::DataFiles,
+            data_io_accounting: DataIoAccounting::DataFiles,
             data_io: Some(0.0),
             data_io_peak: Some(3.0),
             memory: Some(0.4),
@@ -558,7 +558,7 @@ mod tests {
         assert_eq!(
             signal(
                 &resource_signals(&crate::resources::Summary {
-                    data_io_accounting: culprit_core::telemetry::DataIoAccounting::DataFiles,
+                    data_io_accounting: DataIoAccounting::DataFiles,
                     data_io: Some(85.0),
                     data_io_peak: Some(100.0),
                     memory: Some(90.0)
