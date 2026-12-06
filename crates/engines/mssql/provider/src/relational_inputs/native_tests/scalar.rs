@@ -12,8 +12,10 @@ mod grant_control;
 pub(crate) mod probe;
 #[cfg(test)]
 pub(crate) mod retained;
+#[cfg(feature = "native-test-support")]
+use probe::CacheExpectation;
 pub(crate) use probe::SettledScalarActor;
-use probe::{CacheExpectation, IndexCoverage, Probe};
+use probe::{IndexCoverage, Probe};
 
 #[derive(Clone, Copy)]
 pub enum ParameterValues {
