@@ -3,6 +3,7 @@
 use crate::{
     galera::{MariadbGaleraMetadata, MariadbGaleraPoint},
     group_replication::{MysqlGroupReplicationMetadata, MysqlGroupReplicationPoint},
+    jobs::EventAcquisition,
     native_failures::error_log::MysqlErrorLogSnapshot,
     session_memory::SessionMemorySnapshot,
     thread_pool::MariadbThreadGroup,
@@ -37,6 +38,7 @@ pub enum FrozenCapture {
         groups: Vec<MariadbThreadGroup>,
         coverage: StateSourceCoverage,
     },
+    ScheduledEvents(Box<EventAcquisition>),
     RuntimeDistributions {
         database: DatabaseIdentity,
         observed_from: String,

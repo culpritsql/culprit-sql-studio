@@ -18,14 +18,14 @@ pub trait ObservationReader: Send {
 /// Attach the installed host's wire representation at the boundary of a native capture.
 pub struct BoundFrozenReader<F, W> {
     native: Box<dyn NativeFrozenCapture<Frame = F, Work = W>>,
-    frame: fn(F) -> Result<FrozenObservation>,
+    frame: fn(F, &CollectionBudget) -> Result<FrozenObservation>,
     work: fn(W) -> ReadWorkMetrics,
 }
 
 impl<F: Send, W: Send> BoundFrozenReader<F, W> {
     pub fn new(
         native: Box<dyn NativeFrozenCapture<Frame = F, Work = W>>,
-        frame: fn(F) -> Result<FrozenObservation>,
+        frame: fn(F, &CollectionBudget) -> Result<FrozenObservation>,
         work: fn(W) -> ReadWorkMetrics,
     ) -> Self {
         Self { native, frame, work }
@@ -34,8 +34,8 @@ impl<F: Send, W: Send> BoundFrozenReader<F, W> {
 
 #[async_trait::async_trait]
 impl<F: Send, W: Send> ObservationReader for BoundFrozenReader<F, W> {
-    async fn observe(&mut self, _: &CollectionRequest) -> Result<FrozenObservation> {
-        (self.frame)(self.native.observe().await?)
+    async fn observe(&mut self, request: &CollectionRequest) -> Result<FrozenObservation> {
+        (self.frame)(self.native.observe().await?, &request.budget)
     }
 
     async fn verify(&mut self, _: &CollectionDescription) -> Result<bool> {

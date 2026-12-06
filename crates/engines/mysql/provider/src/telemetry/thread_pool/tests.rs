@@ -44,7 +44,7 @@ async fn frozen_capture_uses_one_group_read_and_verifies_ownership_and_configura
     replies.extend(owner("pool-of-threads", 2, true));
     replies.extend(owner("pool-of-threads", 3, true));
     let mut reader = reader(replies);
-    let frame = bind_mysql_frozen(reader.observe().await.unwrap()).unwrap();
+    let frame = bind_mysql_frozen(reader.observe().await.unwrap(), &budget()).unwrap();
     let snapshot = frame.description.observation.snapshot().unwrap();
     assert_eq!(snapshot.records, 2);
     assert!(snapshot.sources[0].complete_scope);
@@ -76,13 +76,13 @@ async fn resource_cap_permission_and_inactive_pool_preserve_native_coverage() {
             replies.push(Ok(vec![group(0)]));
         }
         replies.extend(owner(mode, groups, visible));
-        let frame = bind_mysql_frozen(reader(replies).observe().await.unwrap()).unwrap();
+        let frame = bind_mysql_frozen(reader(replies).observe().await.unwrap(), &budget()).unwrap();
         assert_eq!(frame.description.observation.snapshot().unwrap().sources[0].state, state);
     }
     let mut replies = owner("pool-of-threads", 1, true);
     replies.push(Err(culprit_core::Error::new(ErrorCode::PermissionDenied, "denied")));
     replies.extend(owner("pool-of-threads", 1, true));
-    let frame = bind_mysql_frozen(reader(replies).observe().await.unwrap()).unwrap();
+    let frame = bind_mysql_frozen(reader(replies).observe().await.unwrap(), &budget()).unwrap();
     assert_eq!(
         frame.description.observation.snapshot().unwrap().sources[0].error_code,
         Some(ErrorCode::PermissionDenied)
