@@ -1,7 +1,8 @@
 use super::{
-    MeasurementValue, NativeIdentity, NativeMeasurementKey, RuntimeMeasurement, RuntimeMetric, RuntimeMetricKey,
-    RuntimeMetricUnit, StatementReferences, WaitMeasurement,
+    MeasurementValue, NativeMeasurementKey, RuntimeMeasurement, RuntimeMetric, RuntimeMetricKey, RuntimeMetricUnit,
+    WaitMeasurement,
 };
+use culprit_model::{NativeIdentity, runtime_measurement::StatementReferences};
 
 fn key() -> NativeMeasurementKey {
     NativeMeasurementKey {

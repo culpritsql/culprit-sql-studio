@@ -48,6 +48,7 @@ pub mod redaction_token;
 #[cfg(not(culprit_browser_catalog))]
 pub mod resources;
 pub mod roster;
+pub mod runtime_measurement;
 mod secret;
 #[cfg(not(culprit_browser_catalog))]
 pub mod sections;

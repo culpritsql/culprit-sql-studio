@@ -1,11 +1,12 @@
 use crate::value::Rec;
-use culprit_core::{
-    Result,
-    telemetry::{
-        MeasurementValue, NativeIdentity, NativeMeasurementKey, RuntimeMeasurement, RuntimeMetric, RuntimeMetricUnit,
-        StatementReferences, TelemetryRecord, TelemetryStream, WaitMeasurement,
+use culprit_core::telemetry::{RuntimeMeasurement, TelemetryRecord};
+use culprit_model::{
+    NativeIdentity, Result,
+    runtime_measurement::{
+        MeasurementValue, NativeMeasurementKey, RuntimeMetric, RuntimeMetricUnit, StatementReferences, WaitMeasurement,
     },
 };
+use culprit_protocol::TelemetryStream;
 
 pub(crate) use crate::read::{integer, invalid_data as malformed, text};
 

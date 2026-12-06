@@ -523,7 +523,9 @@ pub use native_failures::{
     PostgresLogFailureObservation, PostgresLogFailuresSnapshot, PostgresLogFormat, is_incident_event,
     owns_database_events, permits_unidentified_member,
 };
-pub use native_identity::{MAX_NATIVE_QUALIFIERS, NativeDefinitionReference, NativeIdentity, StatementReferences};
+pub use native_identity::{
+    MAX_NATIVE_QUALIFIERS, NativeDefinitionReference, NativeIdentity, StatementReferences, StatementReferencesExt,
+};
 pub use observation::{
     ActivityCaptureHeader, CollectionDescription, CollectionSelection, DiagnosticCaptureDescription,
     FocusedSnapshotHeader, MAX_QUERY_HISTORY_DIMENSION_VALUES, PagedCaptureHeader, QueryHistoryDescription,

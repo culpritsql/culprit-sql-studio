@@ -143,8 +143,8 @@ MssqlSessionTimeTokens.ts
 MysqlCaptureAnalysis.ts
 NamedRule.ts NativeBlockingOwnerContext.ts
 NativeCatalogCounters.ts NativeCatalogDefinition.ts
-NativeDefinitionReference.ts NativeLockEvidence.ts NativeLogAnalysis.ts
-NativeLogArtifact.ts NativeLogFormat.ts NativeMeasurementKey.ts
+NativeLockEvidence.ts NativeLogAnalysis.ts
+NativeLogArtifact.ts NativeLogFormat.ts
 NativeRecordIdentity.ts NativeRelationLockEdge.ts NativeReplicationSample.ts NativeResourceReplicaRole.ts
 NativeRetainedPlan.ts NativeRuntimePopulation.ts NativeRuntimePopulationCatalog.ts
 NativeSessionReadWork.ts NativeSettingsContext.ts
@@ -219,8 +219,8 @@ RetainedActualPlan.ts RetainedActualPlanRequest.ts
 RetainedFailureReport.ts RetainedPlanProvenance.ts
 ReviewedTlsMode.ts RunsSaid.ts RuntimeDistribution.ts
 RuntimeDistributionExplanation.ts RuntimeDistributionIssue.ts RuntimeDistributionOrigin.ts
-RuntimeDistributionReport.ts RuntimeDuration.ts RuntimeHistogramBucket.ts RuntimeMeasurement.ts RuntimeMetric.ts
-RuntimeMetricKey.ts RuntimeMetricUnit.ts RuntimePopulation.ts RuntimePopulationCatalog.ts
+RuntimeDistributionReport.ts RuntimeDuration.ts RuntimeHistogramBucket.ts RuntimeMeasurement.ts
+RuntimePopulation.ts RuntimePopulationCatalog.ts
 RuntimePopulationMembership.ts RuntimeQuantile.ts SampleHistoryHeader.ts
 SaveWarehouseConnection.ts SchedulerEntry.ts SchedulerField.ts SchedulerFieldAvailability.ts SchedulerReport.ts
 SchedulerUnqualifiedValue.ts SessionActionRequest.ts
@@ -240,7 +240,7 @@ StateSnapshotDescription.ts StatementCounter.ts StatementCounterSample.ts
 StatementCounterSnapshot.ts StatementDistribution.ts StatementEvidence.ts StatementGrantExplanation.ts
 StatementGrantRead.ts StatementGrantReference.ts StatementGrantReport.ts StatementGrantSnapshot.ts
 StatementOutcomeCounts.ts StatementProblem.ts StatementQuote.ts
-StatementReferences.ts StatementRetryCounts.ts StatementRuntimeDistribution.ts StatementTemporaryWork.ts
+StatementRetryCounts.ts StatementRuntimeDistribution.ts StatementTemporaryWork.ts
 StatementWorkBaseline.ts StatementWorkEntry.ts StatementWorkReport.ts StorageEntry.ts
 StoragePointRef.ts StoragePopulation.ts StorageRead.ts
 StorageReport.ts Subject.ts SubjectKind.ts Summary.ts SuspectPageRow.ts SuspectPagesScope.ts
@@ -264,7 +264,7 @@ TransactionWaitOwner.ts TuningAdvice.ts TuningExplanation.ts TuningFact.ts Tunin
 TuningRecommendation.ts TuningReport.ts UnknownWaitOwner.ts Verification.ts
 VerificationBasis.ts VerifiedFinding.ts VerifyStatus.ts WaitCaptureCoverage.ts WaitCaptureState.ts WaitClass.ts
 WaitCounterEntry.ts WaitCounterIssue.ts WaitCounterObservation.ts WaitCounterReport.ts WaitCounterSnapshot.ts
-WaitDisposition.ts WaitMeasurement.ts WaitMechanism.ts WaitSample.ts WaitStat.ts
+WaitDisposition.ts WaitMechanism.ts WaitSample.ts WaitStat.ts
 WarehouseAnalysisLimitations.ts WarehouseAwsProfile.ts WarehouseAzureProfile.ts WarehouseConnectionInfo.ts
 WarehouseConnectionRef.ts WarehouseConnectionSettings.ts WarehouseEndpoint.ts WarehouseIncidentView.ts
 WarehouseRecovery.ts WindowActivityPoint.ts WindowJobsPoint.ts

@@ -1,6 +1,5 @@
-use super::{
-    MeasurementValue, NativeIdentity, NativeMeasurementKey, RuntimeMetricUnit, StatementReferences, WaitMeasurement,
-};
+use super::{MeasurementValue, NativeMeasurementKey, RuntimeMetricUnit, WaitMeasurement};
+use culprit_model::{NativeIdentity, runtime_measurement::StatementReferences};
 
 fn fragment() -> WaitMeasurement {
     WaitMeasurement {
