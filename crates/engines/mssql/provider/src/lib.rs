@@ -42,9 +42,9 @@ mod jobs;
 pub use culprit_mssql_knowledge::query_store::snapshot::QueryPlanPoint;
 pub use jobs::AgentJobsCapture;
 pub use telemetry::{
-    CacheEntryCapture, CleanupCapture, CurrentWorkCapture, ExecutionProfileCapture, MissingIndexCapture,
-    PageHolderCapture, PagePopulationCapture, PageWriterCapture, PoolSettingsCapture, QueryPlanCapture,
-    RecoveryCapture, SettingsCapture,
+    CacheEntryCapture, CleanupCapture, CounterCapture, CurrentWorkCapture, ExecutionProfileCapture, LocalPointCapture,
+    MissingIndexCapture, OperationalCapture, PageHolderCapture, PagePopulationCapture, PageWriterCapture,
+    PoolSettingsCapture, ProcessorCapture, QueryPlanCapture, RecoveryCapture, SettingsCapture,
 };
 pub use telemetry::{DeadlockCapture, DeadlockSelection};
 mod live;
@@ -233,13 +233,6 @@ impl MssqlProvider {
         budget: &culprit_protocol::CollectionBudget,
     ) -> Result<Option<culprit_mssql_knowledge::resources::DiscoveredResource>> {
         telemetry::discover_resources(self.pool.clone(), kind, budget).await
-    }
-
-    pub fn open_state(
-        &self,
-        request: &culprit_core::telemetry::CollectionRequest,
-    ) -> Result<Box<dyn culprit_core::telemetry::TelemetrySource>> {
-        telemetry::state_source(self.pool.clone(), request, self.endpoint_host.clone(), self.endpoint_port)
     }
 
     pub fn open_managed_instance(&self, selection: ManagedInstanceSelection) -> Result<ManagedInstanceCapture> {
@@ -532,6 +525,53 @@ impl MssqlProvider {
             guard,
         )
     }
+    pub fn open_operational(
+        &self,
+        subject: &culprit_protocol::CollectionSubject,
+        budget: &culprit_protocol::CollectionBudget,
+        profile: Option<ActivityApproval>,
+    ) -> Result<OperationalCapture> {
+        telemetry::open_operational(
+            self.pool.clone(),
+            subject,
+            budget,
+            self.endpoint_host.clone(),
+            self.endpoint_port,
+            profile,
+        )
+    }
+    pub fn open_counter_capture(
+        &self,
+        point: culprit_mssql_knowledge::resources::counter_capture::CounterRead,
+        subject: &culprit_protocol::CollectionSubject,
+        budget: &culprit_protocol::CollectionBudget,
+        profile: Option<ActivityApproval>,
+    ) -> Result<CounterCapture> {
+        telemetry::open_counter_capture(
+            self.pool.clone(),
+            point,
+            subject,
+            budget,
+            self.endpoint_host.clone(),
+            self.endpoint_port,
+            profile,
+        )
+    }
+    pub fn open_processor_capture(
+        &self,
+        point: culprit_mssql_knowledge::resources::processor_capture::ProcessorRead,
+        subject: &culprit_protocol::CollectionSubject,
+        budget: &culprit_protocol::CollectionBudget,
+    ) -> Result<ProcessorCapture> {
+        telemetry::open_processor_capture(self.pool.clone(), point, subject, budget)
+    }
+    pub fn open_local_point(
+        &self,
+        point: culprit_mssql_knowledge::local_point::LocalPoint,
+        budget: &culprit_protocol::CollectionBudget,
+    ) -> Result<LocalPointCapture> {
+        telemetry::open_local_point(self.pool.clone(), point, budget, self.endpoint_host.clone(), self.endpoint_port)
+    }
     pub fn open_settings(
         &self,
         budget: &culprit_protocol::CollectionBudget,
@@ -614,19 +654,6 @@ impl MssqlProvider {
         telemetry::open_backup_history(self.pool.clone(), budget, self.endpoint_host.clone(), self.endpoint_port)
     }
 
-    pub fn telemetry_source_for_profile(
-        &self,
-        request: &culprit_core::telemetry::CollectionRequest,
-        profile: &culprit_core::telemetry::SourceProfileAdmission,
-        verify_builtin: fn(&culprit_core::telemetry::BuiltinRecipeSafety) -> Result<bool>,
-    ) -> Result<Box<dyn culprit_core::telemetry::TelemetrySource>> {
-        if let Some(policy) = profile.builtin_policy()
-            && !verify_builtin(policy)?
-        {
-            return Err(culprit_protocol::CollectionStop::SourceChanged.error());
-        }
-        telemetry::profile_source(self.pool.clone(), request, self.endpoint_host.clone(), self.endpoint_port, profile)
-    }
     pub async fn telemetry_intervals(
         &self,
         request: &culprit_protocol::collector_fleet::IntervalDiscoveryRequest,

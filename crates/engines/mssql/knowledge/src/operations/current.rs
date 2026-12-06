@@ -1,0 +1,114 @@
+//! Native families sampled for an operational snapshot. Each batch retains the original DMV's population.
+use super::{queues::QueueSample, storage::OperationalRows};
+use crate::{
+    catalog::database_properties::DatabasePropertiesObservation,
+    cleanup::capture::CleanupRow,
+    request_work::compiler::GatewaySample,
+    resources::{
+        instance::MssqlInstanceResourceObservation, log_rates::ConfiguredLogRateLimits,
+        pool::MssqlPoolCurrentAuthority, processor::Topology,
+    },
+};
+use culprit_model::{ErrorCode, StateSourceCoverage, native_counters::NativeCounterSet, resources::FileIoCounters};
+use culprit_protocol::NativeReadContext;
+
+pub enum OperationalPopulation {
+    Storage(Box<OperationalRows>),
+    Files(Vec<FileIoCounters>),
+    Counters(Vec<NativeCounterSet>),
+    Queue(QueueSample),
+    Cleanup(Box<CleanupRow>),
+    Topology(Box<Topology>),
+    Gateways(Vec<GatewaySample>),
+    InstanceResources(Box<MssqlInstanceResourceObservation>),
+    DatabaseProperties(Box<DatabasePropertiesObservation>),
+    ConfiguredLogRates(Box<ConfiguredLogRateLimits>),
+}
+impl OperationalPopulation {
+    pub fn record_count(&self) -> usize {
+        match self {
+            Self::Storage(rows) => rows.row_count(),
+            Self::Files(rows) => rows.len(),
+            Self::Counters(rows) => rows.len(),
+            Self::Gateways(rows) => rows.len(),
+            Self::Topology(row) => row.record_count(),
+            Self::Queue(_)
+            | Self::Cleanup(_)
+            | Self::InstanceResources(_)
+            | Self::DatabaseProperties(_)
+            | Self::ConfiguredLogRates(_) => 1,
+        }
+    }
+}
+pub struct OperationalBatch {
+    pub source: &'static str,
+    pub population: OperationalPopulation,
+    pub complete_scope: bool,
+    pub error_code: Option<ErrorCode>,
+}
+impl OperationalBatch {
+    /// Recheck fallible native keys and source semantics before a family spends more of the caller's budget.
+    pub fn validate(&self) -> culprit_model::Result<()> {
+        use crate::resources::counter_samples::{counter_set_has_valid_payload, counter_set_matches_source};
+        use culprit_model::ids::valid_evidence_key;
+        match &self.population {
+            OperationalPopulation::Counters(rows) => {
+                for row in rows {
+                    let key = row.key()?;
+                    if !valid_evidence_key(&key)
+                        || !counter_set_has_valid_payload(row)
+                        || !counter_set_matches_source(row, self.source)
+                    {
+                        return Err(culprit_protocol::CollectionStop::InvalidPage.error());
+                    }
+                }
+            }
+            OperationalPopulation::Storage(rows) => {
+                let spaces = match rows.as_ref() {
+                    OperationalRows::Files { spaces, files } => {
+                        for file in files {
+                            file.key()?;
+                        }
+                        spaces
+                    }
+                    OperationalRows::Spaces(spaces) => spaces,
+                    OperationalRows::Sequences(_) => return Ok(()),
+                    OperationalRows::SuspectPages(_) => return Err(crate::row::invalid_data()),
+                };
+                if !spaces.iter().all(|row| {
+                    valid_evidence_key(&row.key) && row.space.is_valid() && row.space.matches_sample_source(self.source)
+                }) {
+                    return Err(crate::row::invalid_data());
+                }
+            }
+            OperationalPopulation::InstanceResources(row) => {
+                row.key()?;
+            }
+            OperationalPopulation::DatabaseProperties(row) => {
+                row.key()?;
+            }
+            OperationalPopulation::ConfiguredLogRates(row) => {
+                row.key()?;
+            }
+            OperationalPopulation::Topology(row) => {
+                if let Some(cpu) = row.cpu_counters() {
+                    cpu.key()?;
+                }
+            }
+            OperationalPopulation::Files(_)
+            | OperationalPopulation::Queue(_)
+            | OperationalPopulation::Gateways(_)
+            | OperationalPopulation::Cleanup(_) => {}
+        }
+        Ok(())
+    }
+    pub fn new(source: &'static str, population: OperationalPopulation, complete_scope: bool) -> Self {
+        Self { source, population, complete_scope, error_code: None }
+    }
+}
+pub struct OperationalFrame {
+    pub context: NativeReadContext,
+    pub pool: Option<MssqlPoolCurrentAuthority>,
+    pub batches: Vec<OperationalBatch>,
+    pub sources: Vec<StateSourceCoverage>,
+}

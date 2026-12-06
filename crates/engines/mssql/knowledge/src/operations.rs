@@ -6,6 +6,7 @@ pub mod cdc;
 pub mod change_capture;
 pub mod change_feed;
 pub mod compiler_receipts;
+pub mod current;
 pub mod full_text_populations;
 pub mod persistent_versions;
 pub mod queues;

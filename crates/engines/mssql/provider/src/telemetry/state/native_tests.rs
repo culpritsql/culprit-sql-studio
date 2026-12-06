@@ -87,11 +87,8 @@ async fn shared_instance_capture_and_scan_use_the_same_native_memory_and_schedul
     let description = source.describe().await.unwrap();
     assert_eq!(description.target, CollectionTarget::Shared(identity));
     let snapshot = description.observation.snapshot().unwrap();
-    let expected_sources = point::shared_families(SnapshotDataset::Operational)
-        .unwrap()
-        .into_iter()
-        .map(|family| family.source().name)
-        .collect::<BTreeSet<_>>();
+    let expected_sources =
+        point::shared_families().into_iter().map(|family| family.source().name).collect::<BTreeSet<_>>();
     assert_eq!(snapshot.sources.len(), expected_sources.len(), "each registered family appears once");
     assert_eq!(snapshot.sources.iter().map(|source| source.source.as_str()).collect::<BTreeSet<_>>(), expected_sources);
     for name in [crate::sources::MEMORY_CLERKS.name, crate::sources::SCHEDULERS.name, crate::sources::LOG_CAPACITY.name]
@@ -445,7 +442,7 @@ async fn owned_selected_database_performance_counters_use_the_real_factory_and_s
             assert!(set.ratios.is_empty());
             assert!(
                 captured.manifest.source_queries
-                    <= local_point_budget(&CollectionBudget::upper_limits()).max_queries
+                    <= culprit_mssql_knowledge::local_point::database_counter_budget(&CollectionBudget::upper_limits()).max_queries
             );
             originals.verify_retained(&captured).await?;
             assert_eq!(factory.0.source_shutdown(), SourceShutdown::Quiescent);

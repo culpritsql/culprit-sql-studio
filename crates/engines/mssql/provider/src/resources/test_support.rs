@@ -5,6 +5,7 @@ use crate::{
 };
 use culprit_protocol::SourceShutdown;
 use std::collections::VecDeque;
+#[derive(Clone)]
 pub(crate) struct Call {
     pub sql: String,
     pub parameters: Vec<Parameter>,

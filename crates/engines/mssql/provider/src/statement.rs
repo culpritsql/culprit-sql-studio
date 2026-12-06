@@ -297,7 +297,6 @@ mod changes_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use culprit_core::engine_ids;
 
     #[tokio::test]
     #[ignore = "requires a disposable SQL Server and CULPRIT_PREVIEW_MSSQL_PORT / PASSWORD"]
@@ -368,15 +367,13 @@ mod tests {
 
     #[test]
     fn measuring_always_rolls_back() {
-        let roster = crate::native_roster();
         let batch = measured_batch("UPDATE shop.orders SET note = '' WHERE id = 1");
         assert!(batch.starts_with("SET XACT_ABORT ON; BEGIN TRANSACTION;"));
         assert!(batch.contains("\nUPDATE shop.orders SET note = '' WHERE id = 1\n"));
         assert!(batch.ends_with("IF @@TRANCOUNT > 0 ROLLBACK TRANSACTION;"));
         assert_eq!(measured_batch(&batch), batch, "wrapping is idempotent");
         let error =
-            culprit_model::sql::read_only_statement_for_grammar(&batch, roster.require(&engine_ids::MSSQL).unwrap())
-                .unwrap_err();
+            culprit_model::sql::read_only_statement_for_grammar(&batch, crate::conn::standalone_owner()).unwrap_err();
         assert_eq!(
             error.detail,
             Some(culprit_model::ErrorDetail::Statement(culprit_model::error_detail::StatementProblem::Multiple))

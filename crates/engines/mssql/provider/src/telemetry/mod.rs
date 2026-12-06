@@ -1,5 +1,4 @@
 //! Native collection adapters over bounded statistics readers and stable parameterized queries.
-use culprit_mssql_knowledge::dataset::MssqlDataset;
 mod backup_history;
 mod blocking;
 pub mod budgets;
@@ -13,9 +12,18 @@ pub use change_capture::ChangeCapture;
 pub(crate) use change_capture::open as open_change_capture;
 mod check_constraints;
 mod cleanup;
+mod counter_capture;
 mod database_observation;
 #[cfg(test)]
 mod scripted_profile;
+pub use counter_capture::CounterCapture;
+pub(crate) use counter_capture::open as open_counter_capture;
+mod processor_capture;
+pub use processor_capture::ProcessorCapture;
+pub(crate) use processor_capture::open as open_processor_capture;
+mod local_point;
+pub use local_point::LocalPointCapture;
+pub(crate) use local_point::open as open_local_point;
 mod settings;
 pub use settings::SettingsCapture;
 pub(crate) use settings::open as open_settings;
@@ -120,38 +128,11 @@ pub use resources::{
 };
 pub(crate) use resources::{discover_resources, open as open_resource_history, open_managed_instance};
 mod state;
+pub use state::OperationalCapture;
+pub(crate) use state::open as open_operational;
 mod statistics;
 mod subject;
 mod tables;
-
-pub(crate) fn state_source(
-    pool: Arc<Pool>,
-    request: &CollectionRequest,
-    host: String,
-    port: u16,
-) -> Result<Box<dyn TelemetrySource>> {
-    Ok(Box::new(state::StateSource::new(pool, request, host, port)?))
-}
-pub(crate) fn profile_source(
-    pool: Arc<Pool>,
-    request: &CollectionRequest,
-    host: String,
-    port: u16,
-    profile: &culprit_core::telemetry::SourceProfileAdmission,
-) -> Result<Box<dyn TelemetrySource>> {
-    use culprit_core::telemetry::{RecipeSelector, SnapshotDataset, TelemetryCollection};
-    match profile.selector() {
-        RecipeSelector::Collection(TelemetryCollection::Snapshot(
-            SnapshotDataset::Operational
-            | SnapshotDataset::Mssql(MssqlDataset::MemoryFailures)
-            | SnapshotDataset::Mssql(MssqlDataset::WaitCounters),
-        )) => state::profile_source(pool, request, host, port, profile),
-        _ => Err(culprit_model::Error::new(
-            culprit_model::ErrorCode::Unsupported,
-            culprit_model::t!("collection.unsupported"),
-        )),
-    }
-}
 
 #[cfg(test)]
 pub(crate) fn page_wait_source_from_reader<R: crate::read::NativeRead + 'static>(
@@ -162,12 +143,12 @@ pub(crate) fn page_wait_source_from_reader<R: crate::read::NativeRead + 'static>
 }
 
 mod query_history;
-use crate::conn::Pool;
+#[cfg(test)]
 use culprit_core::telemetry::{CollectionRequest, TelemetrySource};
+#[cfg(test)]
 use culprit_model::Result;
 pub use query_history::HistorySelection;
 pub(crate) use query_history::open as open_query_history;
-use std::sync::Arc;
 
 #[cfg(test)]
 pub(crate) mod history_tests;

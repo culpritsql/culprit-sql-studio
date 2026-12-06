@@ -212,10 +212,10 @@ async fn boxed_settings_reuse_four_native_families_with_local_authority_and_exac
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
     assert_eq!(source.trace.closed.load(std::sync::atomic::Ordering::SeqCst), 1);
     assert_eq!(
-        source.trace.sql.lock().unwrap().iter().filter(|call| call.contains("AS culprit_settings_frame")).count(),
+        source.trace.calls.lock().unwrap().iter().filter(|call| call.sql.contains("AS culprit_settings_frame")).count(),
         4
     );
-    assert!(source.trace.sql.lock().unwrap().iter().all(|call| !call.contains("dm_user_db_resource_governance")));
+    assert!(source.trace.calls.lock().unwrap().iter().all(|call| !call.sql.contains("dm_user_db_resource_governance")));
 }
 
 #[tokio::test]
@@ -373,21 +373,18 @@ async fn operational_uses_its_own_local_file_owner_while_unrelated_plan_cache_re
     for dataset in [SnapshotDataset::Operational, SnapshotDataset::Mssql(MssqlDataset::PlanCacheSummary)] {
         let mut request = request();
         request.selection = CollectionSelection::plain_snapshot(dataset);
-        let authority = subject::DatabaseAuthority::for_source(dataset, &request.subject).unwrap();
         let mut replies = vec![Ok(vec![Rec::of(&[("edition", Val::Int(3))])])];
         let (expected, queries) = if dataset == SnapshotDataset::Operational {
-            assert!(matches!(authority, subject::DatabaseAuthority::LocalFiles));
             replies
                 .push(Err(ReadError::Source(Error::new(ErrorCode::PermissionDenied, "fixture native owner denied"))));
             (ErrorCode::PermissionDenied, 2)
         } else {
-            assert!(matches!(authority, subject::DatabaseAuthority::AzureOnly));
             (ErrorCode::Unsupported, 1)
         };
         let (reader, trace) =
             FakeRead::new(replies).with_generation(1).with_query_limit(native_budget(&request).max_queries).traced();
         let mut source: Box<dyn TelemetrySource> = if dataset == SnapshotDataset::Operational {
-            Box::new(StateSource::with_io(reader, &request, "fixture.invalid".into(), 1433).unwrap())
+            Box::new(fixtures::bind(reader, &request, "fixture.invalid".into(), 1433).unwrap())
         } else {
             let point = crate::QueryPlanPoint::CacheSummary;
             let native = crate::telemetry::query_plan::from_reader(
@@ -411,7 +408,7 @@ async fn operational_uses_its_own_local_file_owner_while_unrelated_plan_cache_re
         assert_eq!(source.query_count(), queries);
         assert!(source.finish().await.is_err(), "no failed owner can verify a Settings or file census");
         assert_eq!(source.query_count(), queries, "failed ownership adds no population or final dispatch");
-        assert!(trace.sql.lock().unwrap().iter().all(|call| !call.contains("culprit_settings_frame")));
+        assert!(trace.calls.lock().unwrap().iter().all(|call| !call.sql.contains("culprit_settings_frame")));
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
     }
 }
@@ -584,10 +581,13 @@ async fn profiled_azure_sql_settings_and_waits_bind_the_same_database_and_verify
         Ok(vec![super::super::tests::clock(false, "2020-01-01T06:02:01Z")]),
         Ok(vec![azure_identity]),
     ];
-    let mut waits_src =
-        StateSource::with_io(FakeRead::new(waits_rows).with_generation(1), &waits_req, "fixture.invalid".into(), 1433)
-            .unwrap();
-    waits_src.profile = Some(approval);
+    let mut waits_src = crate::telemetry::counter_capture::fixtures::capture(
+        FakeRead::new(waits_rows).with_generation(1),
+        culprit_mssql_knowledge::resources::counter_capture::CounterRead::Waits,
+        &waits_req,
+        Some(approval),
+    )
+    .unwrap();
     let waits_desc = waits_src.describe().await.unwrap();
     assert_eq!(waits_desc.target, desc.target);
     assert_eq!(waits_desc.partition, SourcePartition::Target);

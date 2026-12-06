@@ -1,7 +1,7 @@
 //! Source-owned CPU populations retain process, instance, capacity and sample clocks separately.
 use culprit_model::{
     Error, MeasurementScope, ResetMarker, Result,
-    native_counters::{CounterNature, CounterUnit, MeasurementValue, NativeCounterSet},
+    native_counters::{CounterNature, CounterUnit, MeasurementValue, NativeCounterSample, NativeCounterSet},
     time::{canonical_time, valid_local_time},
     valid_digest,
 };
@@ -14,6 +14,53 @@ pub const MSSQL_PROCESS_CPU_OBJECT: &str = "sys.dm_os_sys_info";
 pub const MSSQL_PROCESS_CPU_KIND: &str = "sql-server-process-cpu";
 pub const MSSQL_PROCESS_CPU_COUNTERS: [&str; 2] = ["process_user_time_ms", "process_kernel_time_ms"];
 pub const MAX_MSSQL_PROCESSOR_OBSERVATIONS: u32 = 4;
+
+/// The host, scheduler and node counts and any CPU totals from the same native row.
+pub struct Topology {
+    host_processors: u64,
+    online_schedulers: u64,
+    numa_nodes: u64,
+    cpu: Option<NativeCounterSet>,
+}
+impl Topology {
+    const GAUGE_COUNT: usize = 3;
+    pub fn record_count(&self) -> usize {
+        Self::GAUGE_COUNT + usize::from(self.cpu.is_some())
+    }
+    pub fn new(
+        host_processors: u64,
+        online_schedulers: u64,
+        numa_nodes: u64,
+        cpu: Option<NativeCounterSet>,
+    ) -> Result<Self> {
+        if host_processors == 0 || numa_nodes > online_schedulers {
+            return Err(crate::row::invalid_data());
+        }
+        Ok(Self { host_processors, online_schedulers, numa_nodes, cpu })
+    }
+    pub fn application(&self) -> (Option<f64>, Option<f64>) {
+        (
+            (self.online_schedulers > 0).then_some(self.online_schedulers as f64),
+            (self.numa_nodes > 0).then_some(self.numa_nodes as f64),
+        )
+    }
+    pub fn gauges(&self) -> [NativeCounterSample; Self::GAUGE_COUNT] {
+        [
+            ("host-logical-processors", "sys.dm_os_sys_info", "cpu_count", self.host_processors),
+            ("visible-online-user-schedulers", "sys.dm_os_schedulers", "online_schedulers", self.online_schedulers),
+            ("visible-online-numa-nodes", "sys.dm_os_schedulers", "numa_nodes", self.numa_nodes),
+        ]
+        .map(|(key, object, name, value)| {
+            NativeCounterSample::gauge(key, value, CounterUnit::Count, MeasurementScope::Server, object, name)
+        })
+    }
+    pub fn cpu_counters(&self) -> Option<&NativeCounterSet> {
+        self.cpu.as_ref()
+    }
+    pub fn into_cpu_counters(self) -> Option<NativeCounterSet> {
+        self.cpu
+    }
+}
 
 pub struct MssqlProcessCpuPoint<'a> {
     sample: &'a NativeCounterSet,

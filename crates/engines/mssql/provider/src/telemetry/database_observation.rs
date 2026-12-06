@@ -21,6 +21,9 @@ impl DatabaseObservation {
         port: u16,
     ) -> Result<Self> {
         let owner = authority.read(reader, host, port, GovernanceProjection::Identity).await?.identity;
+        Self::with_owner(owner, reader).await
+    }
+    pub async fn with_owner<R: NativeRead>(owner: Identity, reader: &mut R) -> Result<Self> {
         let (from, metadata_visible) = native_clock::clock(reader).await?;
         Ok(Self { owner, from, metadata_visible })
     }

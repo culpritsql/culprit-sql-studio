@@ -7,7 +7,7 @@ use culprit_collector_host::{
 };
 use culprit_read::cancellation::CollectionCancellation;
 use std::sync::Mutex;
-struct Factory(Mutex<Option<StateSource<FakeRead>>>);
+struct Factory(Mutex<Option<BoundOperational>>);
 #[async_trait::async_trait]
 impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for Factory {
     fn capture_admission(
@@ -23,7 +23,7 @@ impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for Factory {
         if source.request != *request {
             return Err(invalid_data());
         }
-        Ok(Box::new(source))
+        Ok(Box::new(source.source))
     }
 }
 #[tokio::test]
@@ -136,7 +136,7 @@ async fn caller_twenty_or_twenty_one_never_commits_a_complete_pool_original_with
     }
 }
 
-async fn capture_source(source: StateSource<FakeRead>) -> (tempfile::TempDir, Outbox, CollectionManifest, Factory) {
+async fn capture_source(source: BoundOperational) -> (tempfile::TempDir, Outbox, CollectionManifest, Factory) {
     let request = source.request.clone();
     let factory = Factory(Mutex::new(Some(source)));
     let directory = tempfile::tempdir().unwrap();
@@ -158,8 +158,8 @@ async fn capture_source(source: StateSource<FakeRead>) -> (tempfile::TempDir, Ou
 }
 #[tokio::test]
 async fn unconfirmed_native_shutdown_keeps_failed_bytes_sealed_and_never_publishes_a_pool_original() {
-    let mut source = scripted_source(replies(), 22);
-    source.io.shutdown = SourceShutdown::Unconfirmed;
+    let source = scripted_source(replies(), 22);
+    source.trace.unconfirmed_shutdown();
     let (_directory, outbox, manifest, _) = capture_source(source).await;
     assert_eq!(manifest.status, CollectionStatus::Incomplete(CollectionStop::CancellationUnconfirmed));
     let attempt = outbox.attempt_receipt(&manifest.capture, None).await.unwrap();
