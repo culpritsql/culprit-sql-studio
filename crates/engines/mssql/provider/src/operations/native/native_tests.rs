@@ -113,7 +113,7 @@ async fn run(directory: &Path, cancellation: &CollectionCancellation) -> Result<
     if !read.is_valid() || io.queries() != SOURCE_KINDS.len() as u32 || io.report()["measurement_complete"] != true {
         return Err(invalid_data());
     }
-    let metrics = io.read_metrics().ok_or_else(invalid_data)?;
+    let metrics = crate::test_support::captured_read_metrics(io.source_metrics()).ok_or_else(invalid_data)?;
     for kind in SOURCE_KINDS {
         let template = digest(kind.sql().as_bytes());
         if !metrics

@@ -116,7 +116,8 @@ impl<R: NativeRead> IndexMeasurement<R> {
             return Err(CollectionStop::CancellationUnconfirmed.error());
         }
         let (after, context) = result?;
-        let metrics = self.reader.read_metrics().ok_or_else(|| invalid("owned index read accounting was absent"))?;
+        let metrics = crate::test_support::captured_read_metrics(self.reader.source_metrics())
+            .ok_or_else(|| invalid("owned index read accounting was absent"))?;
         let queries = self.reader.queries();
         qualify_accounting(&metrics, queries)?;
         let before = self.started.as_ref().ok_or_else(|| invalid("owned index baseline was absent"))?.indexes.clone();
@@ -267,7 +268,7 @@ mod tests {
         generation: Option<u64>,
         reconnect_at: Option<usize>,
         metrics: Metrics,
-        edit_metrics: Option<fn(&mut ReadWorkMetrics)>,
+        edit_metrics: Option<fn(&mut culprit_read::ClientReadMetrics)>,
         omit_metrics: bool,
         pause_close: bool,
     }
@@ -307,15 +308,15 @@ mod tests {
                 generation + u64::from(self.reconnect_at.is_some_and(|at| self.inner.calls.len() >= at))
             })
         }
-        fn read_metrics(&self) -> Option<ReadWorkMetrics> {
+        fn source_metrics(&self) -> Option<crate::SourceReadMetrics> {
             if self.omit_metrics {
                 return None;
             }
-            let mut metrics = ReadWorkMetrics::from(self.metrics.snapshot()?);
+            let mut metrics = self.metrics.snapshot()?;
             if let Some(edit) = self.edit_metrics {
                 edit(&mut metrics);
             }
-            Some(metrics)
+            Some(crate::SourceReadMetrics::unqualified(metrics, None))
         }
         async fn close(&mut self) -> SourceShutdown {
             if self.pause_close {
@@ -513,14 +514,17 @@ mod tests {
     async fn missing_failed_active_or_untracked_accounting_cannot_authorize_success() {
         for edit in [
             None,
-            Some((|metrics: &mut ReadWorkMetrics| metrics.active_tasks = 1) as fn(&mut ReadWorkMetrics)),
-            Some(|metrics: &mut ReadWorkMetrics| metrics.untracked_tasks = 1),
-            Some(|metrics: &mut ReadWorkMetrics| metrics.templates[0].failures = 1),
-            Some(|metrics: &mut ReadWorkMetrics| {
+            Some(
+                (|metrics: &mut culprit_read::ClientReadMetrics| metrics.active_tasks = 1)
+                    as fn(&mut culprit_read::ClientReadMetrics),
+            ),
+            Some(|metrics: &mut culprit_read::ClientReadMetrics| metrics.untracked_tasks = 1),
+            Some(|metrics: &mut culprit_read::ClientReadMetrics| metrics.templates[0].failures = 1),
+            Some(|metrics: &mut culprit_read::ClientReadMetrics| {
                 metrics.templates[0].failures = 1;
                 metrics.templates[0].timeouts = 1;
             }),
-            Some(|metrics: &mut ReadWorkMetrics| metrics.templates[0].completed_tasks += 1),
+            Some(|metrics: &mut culprit_read::ClientReadMetrics| metrics.templates[0].completed_tasks += 1),
         ] {
             let mut reader = Reader::new(replies());
             reader.omit_metrics = edit.is_none();

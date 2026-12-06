@@ -248,7 +248,7 @@ pub(super) fn run<'a>(
             None => Ok(()),
         };
         let shutdown = Box::pin(control.close()).await;
-        let metrics = control.read_metrics();
+        let metrics = crate::test_support::captured_read_metrics(control.source_metrics());
         let saved = crate::test_support::save_cost_receipt(
             &crate::test_support::receipt_directory(),
             "suspect-page-manufactured-history-control",

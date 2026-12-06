@@ -173,6 +173,7 @@ async fn acquisition_read(
         result,
         shutdown,
         queries: reader.queries(),
-        metrics: reader.read_metrics().ok_or_else(crate::read::invalid_data)?,
+        metrics: crate::test_support::captured_read_metrics(reader.source_metrics())
+            .ok_or_else(crate::read::invalid_data)?,
     })
 }

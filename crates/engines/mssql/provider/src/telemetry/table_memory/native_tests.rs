@@ -63,7 +63,7 @@ INSERT dbo.[{table}] VALUES(1,10),(2,20);
     }).await;
     // Same command client is always retired before assertions, including cancellation and intermediate source failure.
     let shutdown = command.close().await;
-    let metrics = command.read_metrics();
+    let metrics = crate::test_support::captured_read_metrics(command.source_metrics());
     let (original, later) =
         result.expect("real selected XTP observations and immutable original after object recreation");
     assert!(!expired);

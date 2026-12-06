@@ -422,7 +422,7 @@ async fn cancelling_close_preserves_the_native_join_barrier_and_unconfirmed_outc
     assert_eq!(session.close().await, SourceShutdown::Unconfirmed);
     assert_eq!(body(&session.native_work).settlement, NativeReadSettlement::Unconfirmed);
     assert_eq!(measured(&session.native_work), None);
-    assert!(session.read_metrics().unwrap().has_unconfirmed_work());
+    assert!(crate::test_support::captured_read_metrics(session.source_metrics()).unwrap().has_unconfirmed_work());
 }
 
 #[tokio::test]

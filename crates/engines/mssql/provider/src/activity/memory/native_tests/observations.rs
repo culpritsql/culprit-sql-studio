@@ -143,7 +143,7 @@ pub(super) async fn capture(
     let queries = reader.query_count();
     // Keep and await this same native owner even when the borrowed read was cancelled or panicked.
     let shutdown = reader.close().await;
-    let metrics = reader.read_metrics();
+    let metrics = crate::test_support::captured_read_metrics(reader.source_metrics());
     let description = outcome.as_ref().ok().and_then(|result| result.as_ref().ok()).map(|point| &point.1);
     let summary = metrics.as_ref().map(|metrics| metrics.summary(description)).transpose();
     let accounting = reader.io.report();

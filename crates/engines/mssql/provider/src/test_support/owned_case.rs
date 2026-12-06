@@ -87,9 +87,6 @@ impl<R: crate::read::NativeRead> crate::read::NativeRead for AdmittedRead<'_, R>
     fn connection_generation(&self) -> Option<u64> {
         self.reader.connection_generation()
     }
-    fn read_metrics(&self) -> Option<culprit_core::telemetry::ReadWorkMetrics> {
-        self.reader.read_metrics()
-    }
     fn observe_session_work(&mut self, observation: crate::read::session_work::Observation) {
         self.reader.observe_session_work(observation);
     }

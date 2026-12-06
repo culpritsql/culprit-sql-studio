@@ -323,7 +323,7 @@ impl<R: NativeRead> TelemetrySource for EventSource<R> {
         Ok(value)
     }
     fn read_metrics(&self) -> Option<ReadWorkMetrics> {
-        self.io.read_metrics()
+        self.io.source_metrics().map(culprit_core::facts::mssql::bind_reader_work)
     }
     fn query_count(&self) -> u32 {
         self.io.queries()

@@ -180,9 +180,7 @@ impl<S: NativeRead, O: NativeRead> NativeRead for PhaseRead<'_, S, O> {
         let result = self.source.query(sql, parameters, limit).await;
         let ordinal = self.source.queries();
         let template_id = crate::statement_origin::template_id(sql);
-        let redacted_template = self
-            .source
-            .read_metrics()
+        let redacted_template = crate::test_support::captured_read_metrics(self.source.source_metrics())
             .and_then(|metrics| metrics.templates.into_iter().find(|template| template.template_id == template_id))
             .map(|template| template.statement);
         let mut point = QueryObservation {
@@ -244,8 +242,8 @@ impl<S: NativeRead, O: NativeRead> NativeRead for PhaseRead<'_, S, O> {
     fn connection_generation(&self) -> Option<u64> {
         self.source.connection_generation()
     }
-    fn read_metrics(&self) -> Option<ReadWorkMetrics> {
-        self.source.read_metrics()
+    fn source_metrics(&self) -> Option<crate::SourceReadMetrics> {
+        self.source.source_metrics()
     }
     fn observe_session_work(&mut self, observation: crate::read::session_work::Observation) {
         self.source.observe_session_work(observation);
@@ -356,7 +354,7 @@ impl Probe {
                     "panicked":outcome.is_err() || post_close.is_err(),
                     "diagnostic_stop_injected_after_native_completion":trace.diagnostic_stop_injected,
                     "observer_queries":trace.observer.queries(),"observer_query_cap":observer_cap,
-                    "source_read_metrics":trace.source.read_metrics(),"observer_read_metrics":trace.observer.read_metrics(),
+                    "source_read_metrics":crate::test_support::captured_read_metrics(trace.source.source_metrics()),"observer_read_metrics":crate::test_support::captured_read_metrics(trace.observer.source_metrics()),
                     "source_shutdown":trace.source_shutdown.map(|value|format!("{value:?}")),
                     "observer_shutdown":trace.observer_shutdown.map(|value|format!("{value:?}")),
                     "combined_shutdown":format!("{shutdown:?}"),

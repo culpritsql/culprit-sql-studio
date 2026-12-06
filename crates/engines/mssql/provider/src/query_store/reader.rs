@@ -561,9 +561,6 @@ impl<R: NativeRead> NativeRead for Reader<R> {
     fn source_metrics(&self) -> Option<crate::SourceReadMetrics> {
         self.io.source_metrics()
     }
-    fn read_metrics(&self) -> Option<culprit_core::telemetry::ReadWorkMetrics> {
-        self.io.read_metrics()
-    }
     async fn close(&mut self) -> SourceShutdown {
         self.io.close().await
     }

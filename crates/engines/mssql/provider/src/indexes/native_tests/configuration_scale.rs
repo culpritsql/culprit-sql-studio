@@ -202,7 +202,7 @@ async fn observe(
     .await;
     let shutdown = Box::pin(reader.close()).await;
     let quiet = Box::pin(reader.is_quiet()).await;
-    let metrics = reader.read_metrics();
+    let metrics = crate::test_support::captured_read_metrics(reader.source_metrics());
     let accounting = reader.report();
     Box::pin(assert_no_followup(&mut reader)).await;
     if shutdown != SourceShutdown::Quiescent || quiet.as_ref().ok() != Some(&true) {

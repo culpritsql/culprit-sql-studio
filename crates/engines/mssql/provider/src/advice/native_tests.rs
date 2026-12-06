@@ -136,7 +136,7 @@ async fn native_family_bytes_count_exclusive_adhoc_objects_once_and_preserve_sha
     let read = query_families(&mut reader, 60, None::<&mut crate::query_store::Reader<ReadSession>>).await.unwrap();
     assert!(read.cache_failure.is_none());
     assert_eq!(reader.queries(), 1, "family metadata and object accounting use one native statement");
-    let metrics = reader.read_metrics().unwrap();
+    let metrics = crate::test_support::captured_read_metrics(reader.source_metrics()).unwrap();
     assert_eq!(metrics.templates.len(), 1);
     let elapsed = metrics.templates[0].client_elapsed_ms;
     let native = entries(&mut reader).await;

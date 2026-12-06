@@ -190,7 +190,7 @@ async fn native_query_store_wait_ids_semantics_and_scan_totals_agree_without_his
         assert!(scan_query.observed_wait_ms(WaitClass::Lock).is_some_and(|total|total>0.0),"disabling capture does not erase observed historical waits");
         assert!(scan_query.measured_wait_ms(WaitClass::Lock).is_none());
         assert!(!scan_query.waits_coverage.as_ref().unwrap().complete);
-        let metrics = disabled.read_metrics().unwrap();
+        let metrics = crate::test_support::captured_read_metrics(disabled.source_metrics()).unwrap();
         eprintln!("owned Query Store waits: {} bounded source queries, {:.3} client milliseconds; native lock subtotal={} ms; historical capture unverified",
             disabled.queries(),metrics.templates.iter().map(|metric|metric.client_elapsed_ms).sum::<f64>(),raw_totals[&3]);
         assert_eq!(disabled.close().await,SourceShutdown::Quiescent);

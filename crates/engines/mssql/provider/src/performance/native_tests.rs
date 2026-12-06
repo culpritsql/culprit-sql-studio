@@ -92,7 +92,7 @@ async fn experiment(kind: Experiment) {
             "full_experiment_client_elapsed_ms": started.elapsed().as_secs_f64()*1000.0,
             "fixture_admission_client_elapsed_ms": fixture.admission_elapsed_ms,
             "population_released": cleanup.is_ok(), "population_setup_and_release": population.accounting(),
-            "population_observer_metrics": observer.read_metrics(),
+            "population_observer_metrics": crate::test_support::captured_read_metrics(observer.source_metrics()),
             "population_observer_shutdown": shutdown_state(observer_shutdown),
             "source_shutdown": shutdown_state(source_shutdown),
             "remaining_source_cases_withheld": source_shutdown == SourceShutdown::Unconfirmed,
@@ -187,7 +187,7 @@ async fn settle(reader: &mut MeasuredRead) -> Settlement {
         shutdown,
         quiet,
         queries: reader.queries(),
-        metrics: reader.read_metrics(),
+        metrics: crate::test_support::captured_read_metrics(reader.source_metrics()),
         accounting: reader.report(),
     };
     assert_no_followup(reader).await;

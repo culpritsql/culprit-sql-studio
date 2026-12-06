@@ -27,7 +27,7 @@ async fn native_streaming_reuses_the_owned_decoder_and_drains_late_errors_or_can
     let first = reader.next_batch().await.unwrap();
     assert_eq!(first.rows.len(), 2);
     assert!(!first.complete);
-    assert!(reader.read_metrics().unwrap().active_tasks > 0);
+    assert!(crate::test_support::captured_read_metrics(reader.source_metrics()).unwrap().active_tasks > 0);
     assert!(matches!(
         reader.query("SELECT 999", vec![], 1).await,
         Err(ReadError::Stopped(CollectionStop::CancellationUnconfirmed))
@@ -47,7 +47,7 @@ async fn native_streaming_reuses_the_owned_decoder_and_drains_late_errors_or_can
         .map(|row| crate::read::integer(&row, "n").unwrap())
         .collect();
     assert_eq!(values, vec![1, 2, 3, 4, 5]);
-    assert_eq!(reader.read_metrics().unwrap().active_tasks, 0);
+    assert_eq!(crate::test_support::captured_read_metrics(reader.source_metrics()).unwrap().active_tasks, 0);
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
 
     let mut reader = ReadSession::new(pool.clone(), budget.clone());
@@ -63,7 +63,7 @@ async fn native_streaming_reuses_the_owned_decoder_and_drains_late_errors_or_can
         assert!(!batch.complete, "native late errors must prevent the final successful batch");
     }
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
-    let metrics = reader.read_metrics().unwrap();
+    let metrics = crate::test_support::captured_read_metrics(reader.source_metrics()).unwrap();
     assert_eq!(metrics.active_tasks, 0);
     assert_eq!(metrics.templates.iter().map(|m| m.failures).sum::<u32>(), 1);
 
@@ -72,7 +72,7 @@ async fn native_streaming_reuses_the_owned_decoder_and_drains_late_errors_or_can
     let first = reader.next_batch().await.unwrap();
     assert!(!first.complete);
     assert_eq!(tokio::time::timeout(Duration::from_secs(3), reader.close()).await.unwrap(), SourceShutdown::Quiescent);
-    assert!(!reader.read_metrics().unwrap().has_unconfirmed_work());
+    assert!(!crate::test_support::captured_read_metrics(reader.source_metrics()).unwrap().has_unconfirmed_work());
 
     for sql in [
         "SELECT TOP(1000) REPLICATE(CAST('x' AS varchar(max)),512) AS payload FROM sys.all_objects OPTION(MAXDOP 1)",
@@ -83,7 +83,7 @@ async fn native_streaming_reuses_the_owned_decoder_and_drains_late_errors_or_can
         let first = reader.next_batch().await.unwrap();
         assert!(!first.complete);
         let shutdown = tokio::time::timeout(Duration::from_secs(3), reader.close()).await.unwrap();
-        let metrics = reader.read_metrics().unwrap();
+        let metrics = crate::test_support::captured_read_metrics(reader.source_metrics()).unwrap();
         assert_eq!(metrics.active_tasks, 0);
         // A byte count is not a deadline guarantee. Both buffered responses can exceed bounded decoder drain
         // under load. Uncertainty must remain visible and prohibit replacement work.
@@ -289,7 +289,9 @@ async fn native_query_store_fragments_definitions_and_interactive_projections_ag
     if let Err(error) = &native_counters {
         // Preserve the original rejection and await this same owner; no retry or replacement repairs Attention.
         let shutdown = operations.close().await;
-        let summary = operations.read_metrics().map(|metrics| metrics.summary(None)).transpose();
+        let summary = crate::test_support::captured_read_metrics(operations.source_metrics())
+            .map(|metrics| metrics.summary(None))
+            .transpose();
         eprintln!(
             "{}",
             serde_json::json!({
@@ -452,7 +454,7 @@ async fn owned_read_metrics_cover_bound_commands_and_timeout_without_persisting_
         CollectionStop::TimedOut | CollectionStop::CancellationUnconfirmed
     ));
     let _ = reader.close().await;
-    let metrics = reader.read_metrics().unwrap();
+    let metrics = crate::test_support::captured_read_metrics(reader.source_metrics()).unwrap();
     assert!(metrics.is_valid());
     assert_eq!(metrics.active_tasks, 0);
     assert_eq!(metrics.untracked_tasks, 0);
@@ -497,7 +499,7 @@ async fn interrupted_owned_read_cannot_be_replaced_before_the_old_task_is_settle
     ));
     assert_eq!(reader.queries(), 1);
     let shutdown = reader.close().await;
-    let metrics = reader.read_metrics().unwrap();
+    let metrics = crate::test_support::captured_read_metrics(reader.source_metrics()).unwrap();
     assert_eq!(metrics.active_tasks, 0);
     assert_eq!(metrics.templates.iter().map(|row| row.cancellations).sum::<u32>(), 1);
     if shutdown == SourceShutdown::Unconfirmed {

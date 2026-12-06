@@ -389,7 +389,7 @@ impl Probe {
                     &serde_json::json!({
                         "phase":phase,"transition":transition,"metadata_queries":original_reader.queries(),
                         "metadata_query_cap":metadata_query_cap,
-                        "metadata_read_metrics":original_reader.read_metrics(),
+                        "metadata_read_metrics":crate::test_support::captured_read_metrics(original_reader.source_metrics()),
                         "shutdown":format!("{shutdown:?}"),"same_original_read_session_owner":true,
                         "current_metadata_is_a_fallback":false,"original_source_unavailable_preserved":true,
                         "cache_transition_cause_established":false,"native_cost_approved":false,

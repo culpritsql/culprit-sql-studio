@@ -19,14 +19,16 @@ impl NativeRead for OriginalRead {
     fn connection_generation(&self) -> Option<u64> {
         Some(17)
     }
-    fn read_metrics(&self) -> Option<ReadWorkMetrics> {
-        Some(ReadWorkMetrics {
-            connection_work: None,
-            active_tasks: 0,
-            untracked_tasks: 0,
-            templates: vec![],
-            native_session_work: None,
-        })
+    fn source_metrics(&self) -> Option<crate::SourceReadMetrics> {
+        Some(crate::SourceReadMetrics::unqualified(
+            culprit_read::ClientReadMetrics {
+                connection_work: None,
+                active_tasks: 0,
+                untracked_tasks: 0,
+                templates: vec![],
+            },
+            None,
+        ))
     }
     fn observe_session_work(&mut self, _: Observation) {
         self.observations += 1;
@@ -70,7 +72,7 @@ async fn the_original_next_query_waits_for_release_and_preserves_read_ownership(
     reader.query("original authority", vec![], 2).await.unwrap();
     preparation_point(&mut reader);
     let calls = reader.inner.calls.clone();
-    let metrics = reader.read_metrics();
+    let metrics = crate::test_support::captured_read_metrics(reader.source_metrics());
     let (result, ()) =
         tokio::join!(reader.query("original task population", vec![Parameter::Integer(41)], 17), async {
             control.ready.await.unwrap();
@@ -80,7 +82,7 @@ async fn the_original_next_query_waits_for_release_and_preserves_read_ownership(
     result.unwrap();
     assert_eq!(reader.queries(), 2);
     assert_eq!(reader.connection_generation(), Some(17));
-    assert_eq!(reader.read_metrics(), metrics);
+    assert_eq!(crate::test_support::captured_read_metrics(reader.source_metrics()), metrics);
     assert_eq!(reader.inner.observations, 2);
     let call = &reader.inner.io.calls[1];
     assert_eq!(call.sql, "original task population");
