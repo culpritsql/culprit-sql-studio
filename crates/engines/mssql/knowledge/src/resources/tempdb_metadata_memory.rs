@@ -1,7 +1,8 @@
 //! Tempdb XTP consumers are original shared-instance gauges, never application database or query allocations.
-use super::{NativeCounterSet, NativeReadContext, Result, SharedResourceKind};
-use crate::telemetry::{CounterNature, CounterUnit, MeasurementValue, valid_utc_instant};
+use culprit_model::native_counters::{CounterNature, CounterUnit, MeasurementValue, NativeCounterSet};
+use culprit_model::{Error, MeasurementScope, ResetMarker, Result, SharedResourceKind};
 use culprit_model::{ObservationBounds, StateSourceCoverage};
+use culprit_protocol::NativeReadContext;
 use culprit_protocol::{CollectionStop, CollectionTarget, SourcePartition};
 use std::collections::BTreeMap;
 
@@ -13,7 +14,7 @@ pub const MAX_MSSQL_TEMPDB_METADATA_CONSUMERS: usize = 64;
 pub const MSSQL_TEMPDB_METADATA_EDITIONS: &[i64] = &[2, 3, 4];
 
 pub fn tempdb_metadata_memory_source_is_valid(source: &StateSourceCoverage) -> bool {
-    source.source == crate::source_id::TEMPDB_METADATA_MEMORY
+    source.source == crate::read_sources::resources::TEMPDB_METADATA_MEMORY.id
         && source.is_valid()
         && source.records as usize <= MAX_MSSQL_TEMPDB_METADATA_CONSUMERS + 1
 }
@@ -22,7 +23,7 @@ pub fn tempdb_metadata_memory_owner_is_qualified(context: &NativeReadContext) ->
     context.has_qualified_local_owner()
         && matches!((&context.target, &context.partition),
             (CollectionTarget::Shared(owner), SourcePartition::InstanceLocal { member: Some(member), epoch: Some(_) })
-            if owner == member && owner.engine == crate::engine_ids::MSSQL && owner.kind == SharedResourceKind::Instance)
+            if owner == member && owner.engine == crate::ID && owner.kind == SharedResourceKind::Instance)
 }
 
 /// The native feature point is independent from the later consumer point and from source/body completeness.
@@ -39,13 +40,13 @@ impl<'a> TempdbMetadataFeature<'a> {
             || sample.identity.qualifiers.get("native_property").map(String::as_str)
                 != Some("IsTempDbMetadataMemoryOptimized")
         {
-            return Err(crate::locate_error!(invalid()));
+            return Err(culprit_model::locate_error!(invalid()));
         }
         let enabled = match sample.properties.get("metadata_enabled").map(String::as_str) {
             Some("0") if !sample.properties.contains_key("metadata_enabled_state") => Some(false),
             Some("1") if !sample.properties.contains_key("metadata_enabled_state") => Some(true),
             None if sample.properties.get("metadata_enabled_state").map(String::as_str) == Some("native-null") => None,
-            _ => return Err(crate::locate_error!(invalid())),
+            _ => return Err(culprit_model::locate_error!(invalid())),
         };
         Ok(Self { sample, observed_at, enabled })
     }
@@ -72,16 +73,17 @@ impl<'a> TempdbMetadataConsumer<'a> {
     pub fn from_original(sample: &'a NativeCounterSet, context: &NativeReadContext) -> Result<Self> {
         let observed_at =
             header(sample, context, MSSQL_TEMPDB_METADATA_CONSUMER_KIND, MSSQL_TEMPDB_METADATA_CONSUMERS, 4)?;
-        let consumer_id = sample.identity.id.parse::<i64>().map_err(|_| crate::locate_error!(invalid()))?;
-        let native_type =
-            property(sample, "memory_consumer_type")?.parse::<i32>().map_err(|_| crate::locate_error!(invalid()))?;
+        let consumer_id = sample.identity.id.parse::<i64>().map_err(|_| culprit_model::locate_error!(invalid()))?;
+        let native_type = property(sample, "memory_consumer_type")?
+            .parse::<i32>()
+            .map_err(|_| culprit_model::locate_error!(invalid()))?;
         if consumer_id.to_string() != sample.identity.id
             || property(sample, "metadata_enabled")? != "1"
             || sample.properties.contains_key("metadata_enabled_state")
             || native_type <= 0
             || native_type.to_string() != property(sample, "memory_consumer_type")?
         {
-            return Err(crate::locate_error!(invalid()));
+            return Err(culprit_model::locate_error!(invalid()));
         }
         let description = property(sample, "memory_consumer_type_desc")?;
         let expected = match native_type {
@@ -94,24 +96,26 @@ impl<'a> TempdbMetadataConsumer<'a> {
             || expected.is_some_and(|expected| expected != description)
             || sample.properties.get("memory_consumer_desc").is_some_and(|value| value.encode_utf16().count() > 64)
         {
-            return Err(crate::locate_error!(invalid()));
+            return Err(culprit_model::locate_error!(invalid()));
         }
         let mut counters = BTreeMap::new();
         for counter in &sample.counters {
-            let MeasurementValue::Integer(value) = &counter.value else { return Err(crate::locate_error!(invalid())) };
+            let MeasurementValue::Integer(value) = &counter.value else {
+                return Err(culprit_model::locate_error!(invalid()));
+            };
             if !matches!(counter.key.as_str(), "allocated_bytes" | "used_bytes")
                 || counter.native_name != counter.key
                 || counter.native_object != MSSQL_TEMPDB_METADATA_CONSUMERS
                 || counter.unit != CounterUnit::Bytes
                 || counter.nature != CounterNature::Gauge
-                || counter.scope != crate::MeasurementScope::Server
-                || counter.reset != crate::ResetMarker::Unknown
+                || counter.scope != MeasurementScope::Server
+                || counter.reset != ResetMarker::Unknown
                 || counter.native_instance.is_some()
                 || counter.native_type.is_some()
                 || !value.parse::<i64>().is_ok_and(|number| number >= 0 && number.to_string() == *value)
                 || counters.insert(counter.key.as_str(), value.as_str()).is_some()
             {
-                return Err(crate::locate_error!(invalid()));
+                return Err(culprit_model::locate_error!(invalid()));
             }
         }
         let used = counters.get("used_bytes").copied();
@@ -127,7 +131,7 @@ impl<'a> TempdbMetadataConsumer<'a> {
                     || !value.parse::<i64>().is_ok_and(|number| number >= 0 && number.to_string() == *value)
             })
         {
-            return Err(crate::locate_error!(invalid()));
+            return Err(culprit_model::locate_error!(invalid()));
         }
         Ok(Self { sample, observed_at, native_type, allocated: counters.get("allocated_bytes").copied(), used })
     }
@@ -162,37 +166,39 @@ fn header<'a>(
     qualifiers: usize,
 ) -> Result<&'a str> {
     let identity = &sample.identity;
-    let major = property(sample, "native_major")?.parse::<u32>().map_err(|_| crate::locate_error!(invalid()))?;
-    let edition = property(sample, "native_edition")?.parse::<i64>().map_err(|_| crate::locate_error!(invalid()))?;
+    let major =
+        property(sample, "native_major")?.parse::<u32>().map_err(|_| culprit_model::locate_error!(invalid()))?;
+    let edition =
+        property(sample, "native_edition")?.parse::<i64>().map_err(|_| culprit_model::locate_error!(invalid()))?;
     let observed_at = property(sample, "observed_at")?;
     if !sample.is_valid()
         || !tempdb_metadata_memory_owner_is_qualified(context)
-        || sample.scope != crate::MeasurementScope::Server
+        || sample.scope != MeasurementScope::Server
         || identity.qualifiers.get("kind").map(String::as_str) != Some(kind)
         || identity.qualifiers.get("native_object").map(String::as_str) != Some(object)
         || identity.qualifiers.get("database_id").map(String::as_str) != Some("2")
         || !identity
             .qualifiers
             .get("database_created")
-            .is_some_and(|created| crate::telemetry::catalog::local_time(created))
+            .is_some_and(|created| culprit_model::time::valid_local_time(created))
         || identity.qualifiers.len() != qualifiers
         || major < MSSQL_TEMPDB_METADATA_MIN_MAJOR
         || !MSSQL_TEMPDB_METADATA_EDITIONS.contains(&edition)
         || major.to_string() != property(sample, "native_major")?
         || edition.to_string() != property(sample, "native_edition")?
-        || !valid_utc_instant(observed_at)
+        || culprit_model::parse_utc_instant(observed_at).is_err()
         || !ObservationBounds::new(&context.observed_from, &context.observed_until)
             .is_some_and(|bounds| bounds.contains(observed_at))
         || !sample.ratios.is_empty()
         || !sample.ratio_gaps.is_empty()
     {
-        return Err(crate::locate_error!(invalid()));
+        return Err(culprit_model::locate_error!(invalid()));
     }
     Ok(observed_at)
 }
 fn property<'a>(sample: &'a NativeCounterSet, name: &str) -> Result<&'a str> {
-    sample.properties.get(name).map(String::as_str).ok_or_else(|| crate::locate_error!(invalid()))
+    sample.properties.get(name).map(String::as_str).ok_or_else(|| culprit_model::locate_error!(invalid()))
 }
-fn invalid() -> crate::Error {
+fn invalid() -> Error {
     CollectionStop::InvalidPage.error()
 }

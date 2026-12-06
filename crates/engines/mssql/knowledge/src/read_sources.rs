@@ -143,6 +143,9 @@ pub mod agent_jobs {
 }
 
 pub mod resources {
+    pub const TEMPDB_METADATA_MEMORY: super::SourceDeclaration =
+        source!("tempdb metadata memory", culprit_model::catalog_key!("provider.mssql.source.tempdb_metadata_memory"));
+
     pub const MEMORY_CLERKS: super::SourceDeclaration =
         source!("memory clerks", culprit_model::catalog_key!("provider.mssql.source.memory_clerks"));
 

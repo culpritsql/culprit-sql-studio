@@ -16,6 +16,7 @@ pub mod processor;
 pub mod readable_history;
 pub mod session_read;
 pub mod space;
+pub mod tempdb_metadata_memory;
 
 pub struct HistoryTable {
     relation: &'static str,
