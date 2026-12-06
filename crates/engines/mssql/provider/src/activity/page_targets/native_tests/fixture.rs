@@ -122,12 +122,9 @@ impl Fixture {
         self.setup_elapsed_ms = self.setup_started.elapsed().as_secs_f64() * 1000.0;
         Ok(())
     }
-    pub async fn client(&self, application: &str) -> Result<MsClient> {
-        crate::test_support::connect(
-            &config(self.port, &self.name, self.password.expose_secret(), application),
-            SessionKind::User,
-        )
-        .await
+    pub fn client(&self, application: &str) -> impl Future<Output = Result<MsClient>> + Send + use<> {
+        let config = config(self.port, &self.name, self.password.expose_secret(), application);
+        async move { crate::test_support::connect(&config, SessionKind::User).await }
     }
     #[cfg(feature = "native-test-support")]
     pub(super) fn isolated_pool(&self, application: &str) -> Arc<Pool> {
