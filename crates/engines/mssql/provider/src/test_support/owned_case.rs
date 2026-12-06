@@ -62,6 +62,10 @@ impl<'a, R> AdmittedRead<'a, R> {
 #[cfg(any(test, feature = "native-test-support"))]
 #[async_trait::async_trait]
 impl<R: crate::read::NativeRead> crate::read::NativeRead for AdmittedRead<'_, R> {
+    fn engine(&self) -> culprit_model::ResolvedEngine {
+        self.reader.engine()
+    }
+
     async fn query(
         &mut self,
         sql: &str,

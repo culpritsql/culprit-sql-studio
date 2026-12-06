@@ -2,6 +2,7 @@
 use super::*;
 use crate::activity::memory::native_tests::fixture::Fixture;
 use culprit_model::Result;
+#[cfg(test)]
 use culprit_protocol::CollectionStop;
 use std::time::Duration;
 
