@@ -77,6 +77,7 @@ pub(crate) async fn capture<R: crate::read::NativeRead>(
     ))
 }
 
+#[cfg(test)]
 pub(crate) fn export_observations(records: Vec<crate::activity::ActivityRecord>) -> Vec<ActivityObservation> {
     crate::activity::census::redacted_points(records)
         .into_iter()

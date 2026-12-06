@@ -11,7 +11,7 @@ use culprit_protocol::activity::NativeBlockingOwnerContext;
 const MAX_COHORT_SESSIONS: usize = MAX_BLOCKING_LOOKUPS as usize + 1;
 
 pub(in crate::activity) fn query(
-    focus: &ActivityRequestFocus,
+    focus: &BlockingLookup,
     identity: super::super::IdentityDetail,
     availability: super::super::page_server_reads::Availability,
 ) -> Result<(String, String)> {
@@ -34,13 +34,9 @@ pub(in crate::activity) fn query(
     );
     Ok((sql, cohort))
 }
-fn cohort(focus: &ActivityRequestFocus) -> Result<String> {
-    let mut sessions = BTreeSet::from([focus.original.key.session.clone()]);
-    for owner in focus.original.wait.iter().flat_map(|wait| &wait.owners) {
-        if let Some(session) = owner.session() {
-            sessions.insert(session);
-        }
-    }
+fn cohort(focus: &BlockingLookup) -> Result<String> {
+    let mut sessions = BTreeSet::from([focus.origin.as_origin().actor.session.clone()]);
+    sessions.extend(focus.owner_sessions.iter().cloned());
     if sessions.len() > MAX_COHORT_SESSIONS {
         return Err(CollectionStop::RowLimit.error());
     }
