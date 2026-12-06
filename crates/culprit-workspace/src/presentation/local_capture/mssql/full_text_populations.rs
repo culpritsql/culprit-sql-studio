@@ -1,6 +1,6 @@
 //! Bounded historical context; no native ownership/proof payload or current catalog enrichment.
 use crate::LocalSnapshotAnalysis;
-use culprit_core::FullTextPopulationReport;
+use culprit_core::reports::mssql::FullTextPopulationReport;
 use serde_json::{Value, json};
 
 pub(super) fn value(analysis: &LocalSnapshotAnalysis, report: &FullTextPopulationReport) -> Value {

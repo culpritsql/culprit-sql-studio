@@ -96,8 +96,7 @@ Finding.ts FindingBloat.ts FindingCause.ts FindingFacts.ts FindingLargeRows.ts
 FindingLockWait.ts FindingLogWrite.ts FindingPlanChange.ts FindingPlanRecommendation.ts FindingRole.ts
 FindingRuntimeVariation.ts FixActionKind.ts FixWithholdingBasis.ts FocusSourceState.ts FocusedRecipeKind.ts
 FocusedRequestResult.ts FocusedSnapshotHeader.ts
-ForcedPlan.ts ForeignKeyIndex.ts FullTextPopulationEntry.ts FullTextPopulationOrigin.ts
-FullTextPopulationReport.ts
+ForcedPlan.ts ForeignKeyIndex.ts
 HeadKind.ts
 HistoricalSourceOverhead.ts HistoryBasis.ts
 HyperscaleLogComponentRead.ts Impact.ts

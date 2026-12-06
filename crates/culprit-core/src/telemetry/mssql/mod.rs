@@ -147,7 +147,7 @@ pub use full_text_populations::full_text_point_fits_source;
 pub use full_text_populations::{
     MAX_FULL_TEXT_POPULATIONS, MSSQL_FULL_TEXT_POPULATIONS_SOURCE, MssqlFullTextPopulation,
     MssqlFullTextPopulationMetadata, MssqlFullTextPopulationTarget, full_text_population_context,
-    full_text_population_header_is_valid,
+    full_text_population_header_is_valid, full_text_populations_from_capture, full_text_populations_from_original,
 };
 pub use hyperscale_log_components::{
     HYPERSCALE_LOG_COMPONENTS_SOURCE, HyperscaleLogComponent, HyperscaleLogComponentRead,

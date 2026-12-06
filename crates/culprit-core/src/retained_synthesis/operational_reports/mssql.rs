@@ -182,7 +182,7 @@ impl MssqlCaptureAnalysis {
             }
             MssqlCaptureAnalysis::FullTextPopulations => {
                 Ok(LocalSnapshotReport::Mssql(MssqlSnapshotReport::FullTextPopulations(Box::new(
-                    culprit_core::analysis::full_text_populations::explain_captured(read)?,
+                    culprit_core::telemetry::full_text_populations_from_capture(read)?,
                 ))))
             }
             MssqlCaptureAnalysis::BackupHistory => Ok(LocalSnapshotReport::Mssql(MssqlSnapshotReport::BackupHistory(

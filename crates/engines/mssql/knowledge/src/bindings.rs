@@ -287,6 +287,9 @@ fn export_engine_declarations() {
     crate::operations::full_text_populations::MssqlFullTextPopulationMetadata::export(&config).unwrap();
     crate::operations::full_text_populations::MssqlFullTextPopulationTarget::export(&config).unwrap();
     crate::operations::full_text_populations::MssqlFullTextPopulation::export(&config).unwrap();
+    crate::operations::full_text_populations::FullTextPopulationEntry::export(&config).unwrap();
+    crate::operations::full_text_populations::FullTextPopulationOrigin::export(&config).unwrap();
+    crate::operations::full_text_populations::FullTextPopulationReport::export(&config).unwrap();
     crate::operations::cdc::MssqlCdcPermission::export(&config).unwrap();
     crate::operations::cdc::MssqlCdcStatus::export(&config).unwrap();
     crate::operations::cdc::MssqlCdcScanSession::export(&config).unwrap();

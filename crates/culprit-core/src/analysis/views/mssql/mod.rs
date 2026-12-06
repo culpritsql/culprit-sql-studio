@@ -12,7 +12,6 @@ pub mod compilation;
 pub mod compiler_admission;
 pub mod completed_spills;
 pub(crate) mod file_summary;
-pub mod full_text_populations;
 pub mod hyperscale_log_components;
 pub mod index_configuration;
 pub mod indexed_views;

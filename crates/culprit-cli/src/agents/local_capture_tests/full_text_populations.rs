@@ -49,14 +49,7 @@ async fn actual_local_mcp_full_text_population_route_keeps_the_same_original_can
                 row
             })
             .collect::<Vec<_>>();
-        let canonical = culprit_core::analysis::full_text_populations::explain(
-            culprit_core::analysis::full_text_populations::FullTextPopulationEvidence {
-                source: &source,
-                observations: &rows,
-                read_complete: true,
-            },
-        )
-        .unwrap();
+        let canonical = culprit_core::telemetry::full_text_populations_from_original(&source, &rows, true).unwrap();
         assert_eq!(report["summary"], canonical.summary);
         assert_eq!(report["limitations"], json!(canonical.limitations));
         if let Some(entry) = canonical.entries.first() {

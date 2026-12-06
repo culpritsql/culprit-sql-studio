@@ -6,4 +6,5 @@ pub use culprit_mssql::operations::{
     cdc::CdcReport,
     change_capture::{ChangeCaptureHistory, ChangeCaptureReports},
     change_feed::ChangeFeedReport,
+    full_text_populations::FullTextPopulationReport,
 };

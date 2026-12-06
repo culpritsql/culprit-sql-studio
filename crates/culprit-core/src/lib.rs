@@ -308,9 +308,6 @@ pub use crate::reports::connection_outcome_report::{
 };
 pub use crate::reports::counter_ratio_report::{CounterRatioEntry, CounterRatioReport};
 pub use crate::reports::current_request_work_report::{CurrentRequestWorkEntry, CurrentRequestWorkReport};
-pub use crate::reports::full_text_population_report::{
-    FullTextPopulationEntry, FullTextPopulationOrigin, FullTextPopulationReport,
-};
 pub use crate::reports::incident_history_report::{
     IncidentHistoryEntry, IncidentHistoryEvidence, IncidentHistoryProvenance, IncidentHistoryReport,
     MAX_INCIDENT_HISTORY_REVISIONS,

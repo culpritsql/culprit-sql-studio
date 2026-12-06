@@ -1,12 +1,18 @@
 use super::{
-    CollectionDescription, FullTextPopulationEvidence, FullTextPopulationReport, MSSQL_FULL_TEXT_POPULATIONS_SOURCE,
-    MssqlFullTextPopulation, MssqlFullTextPopulationMetadata, MssqlFullTextPopulationTarget, MssqlObjectIdentity,
-    NativeIdentity, NativeReadContext, RecordedOperationalRead, SharedResourceIdentity, SharedResourceKind,
-    SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition, SourceState, StateSnapshotDescription,
-    StateSourceCoverage, TelemetryRecord, explain, explain_recorded, t,
+    CollectionDescription, FullTextPopulationReport, MSSQL_FULL_TEXT_POPULATIONS_SOURCE, MssqlFullTextPopulation,
+    MssqlFullTextPopulationMetadata, MssqlFullTextPopulationTarget, NativeReadContext, Result, SnapshotDataset,
+    SourceContinuity, SourceObservation, StateSnapshotDescription, full_text_populations_from_original,
 };
-use crate::telemetry::MssqlDataset;
-use culprit_model::{DatabaseIdentity, ErrorCode};
+use crate::{
+    t,
+    telemetry::{MssqlDataset, TelemetryRecord},
+};
+use culprit_model::{
+    DatabaseIdentity, ErrorCode, NativeIdentity, SharedResourceIdentity, SharedResourceKind, SourceState,
+    StateSourceCoverage,
+};
+use culprit_mssql_portable::plan::MssqlObjectIdentity;
+use culprit_protocol::SourcePartition;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FullTextPopulationCase {
@@ -146,8 +152,7 @@ fn report(case: FullTextPopulationCase, complete: bool) -> FullTextPopulationRep
             row
         })
         .collect::<Vec<_>>();
-    explain(FullTextPopulationEvidence { source: &source, observations: &observations, read_complete: complete })
-        .unwrap()
+    full_text_populations_from_original(&source, &observations, complete).unwrap()
 }
 #[test]
 fn native_processing_stopped_aborted_and_unknown_states_remain_informational_original_observations() {
@@ -219,22 +224,17 @@ fn incomplete_body_and_duplicate_foreign_or_changed_original_points_do_not_borro
     point.target.catalog_id += 1;
     foreign.key = point.key().unwrap();
     for observations in [vec![row, row], vec![&foreign]] {
-        assert!(
-            explain(FullTextPopulationEvidence { source: &source, observations: &observations, read_complete: true })
-                .is_err()
-        );
+        assert!(full_text_populations_from_original(&source, &observations, true).is_err());
     }
-    let output =
-        explain(FullTextPopulationEvidence { source: &source, observations: &[], read_complete: false }).unwrap();
+    let output = full_text_populations_from_original(&source, &[], false).unwrap();
     assert_eq!(output.source.state, SourceState::Unavailable);
     assert_eq!(output.native_rows, Some(1));
     assert_eq!(output.observed_rows, 0);
 }
 #[test]
 fn sharing_or_invalid_originals_withdraw_context_and_keep_explicit_unavailability_without_a_fake_zero_point() {
-    let marker =
-        RecordedOperationalRead::Unavailable { reason: crate::message!("view.full_text_populations.sharing_withheld") };
-    let report = explain_recorded(&marker).unwrap();
+    let reason = crate::message!("view.full_text_populations.sharing_withheld");
+    let report = culprit_mssql::operations::full_text_populations::unavailable(&reason);
     assert!(report.original.is_none());
     assert!(report.native_rows.is_none());
     assert_eq!(report.source.state, SourceState::Unavailable);
