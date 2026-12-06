@@ -49,7 +49,8 @@ impl Recipe {
             Self::Definitions => SnapshotDataset::StatementDefinitions,
             Self::Replication => SnapshotDataset::Replication,
             Self::Catalog(kind) => kind.dataset(),
-            Self::Operational(kind) => kind.dataset(),
+            Self::Operational(native::operational::Kind::Transactions) => SnapshotDataset::Cleanup,
+            Self::Operational(_) => SnapshotDataset::Operational,
         }
     }
     fn source(self) -> &'static str {
@@ -96,9 +97,16 @@ impl Recipe {
     ) -> Result<TelemetryRecord> {
         match self {
             Self::Catalog(kind) => kind.decode(row, &meta.connection.database_name),
-            Self::Replication => native::replication::decode(row, meta.connection.flavor),
+            Self::Replication => mysql_channel_observation(native::replication::channel(row, meta.connection.flavor)?)
+                .map(TelemetryRecord::Replication),
             Self::Operational(kind) => {
-                kind.decode(row, &meta.connection.database_name, meta.connection.flavor, meta.member.as_ref())
+                let counters =
+                    kind.decode(row, &meta.connection.database_name, meta.connection.flavor, meta.member.as_ref())?;
+                Ok(TelemetryRecord::Operational(culprit_core::Observation::sample(
+                    kind.source(),
+                    counters.key()?,
+                    culprit_core::ObservationBody::CounterSet(Box::new(counters)),
+                )))
             }
             Self::Statements => {
                 let sample = native::statements::counters(

@@ -6,7 +6,7 @@ use culprit_mysql_knowledge::{
     operations::{INNODB_HISTORY_LENGTH, INNODB_PURGE_LIMIT},
 };
 
-pub(super) fn observation(row: &Rec, flavor: Flavor) -> Result<culprit_core::Observation> {
+pub(super) fn counter_point(row: &Rec, flavor: Flavor) -> Result<NativeCounterSet> {
     let name = text(row, "name")?;
     let enabled = text(row, "enabled")?;
     let mut properties =
@@ -36,7 +36,7 @@ pub(super) fn observation(row: &Rec, flavor: Flavor) -> Result<culprit_core::Obs
         }
         _ => return Err(invalid()),
     };
-    super::observation(Kind::InnoDb, NativeIdentity::new(name), MeasurementScope::Server, counters, properties)
+    super::validated_counter_set(NativeIdentity::new(name), MeasurementScope::Server, counters, properties)
 }
 
 fn metric(name: &str, value: u64, nature: CounterNature) -> NativeCounterSample {
@@ -102,9 +102,7 @@ mod tests {
     }
 
     fn read(row: &Rec, flavor: Flavor) -> NativeCounterSet {
-        let observation = observation(row, flavor).unwrap();
-        let culprit_core::ObservationBody::CounterSet(set) = observation.body else { panic!("counter row") };
-        *set
+        counter_point(row, flavor).unwrap()
     }
 
     #[test]

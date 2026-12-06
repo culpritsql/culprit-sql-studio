@@ -1,8 +1,11 @@
 //! Server totals, InnoDB trouble and native I/O. Shared scope and reset uncertainty remain explicit.
 use super::*;
 use crate::connect::Flavor;
-use culprit_core::{MeasurementScope, ResetMarker, telemetry::*};
-use culprit_model::Counter;
+use culprit_model::{
+    Counter, MeasurementScope, NativeIdentity, ObservationBounds, ResetMarker, SharedResourceIdentity,
+    native_counters::{CounterNature, CounterUnit, NativeCounterSample, NativeCounterSet},
+    time::canonical_time,
+};
 use culprit_mysql_knowledge::{
     operations as owner,
     reads::{self, DeclaredRead, Read},
@@ -23,9 +26,6 @@ pub(crate) enum Kind {
 }
 pub(crate) const ALL: &[Kind] = &[Kind::Status, Kind::InnoDb, Kind::Waits, Kind::Files, Kind::Tables];
 impl Kind {
-    pub(crate) fn dataset(self) -> SnapshotDataset {
-        if matches!(self, Self::Transactions) { SnapshotDataset::Cleanup } else { SnapshotDataset::Operational }
-    }
     pub(crate) fn declaration(self) -> Read {
         match self {
             Self::Status => reads::Status::READ,
@@ -63,13 +63,13 @@ impl Kind {
         database: &str,
         flavor: Flavor,
         member: Option<&SharedResourceIdentity>,
-    ) -> Result<TelemetryRecord> {
+    ) -> Result<NativeCounterSet> {
         let scope = if self.database_scoped() { MeasurementScope::Database } else { MeasurementScope::Server };
         let mut properties = BTreeMap::new();
         let mut counters = vec![];
         let id = match self {
-            Self::Status => return status_observation(row, member).map(TelemetryRecord::Operational),
-            Self::InnoDb => return innodb::observation(row, flavor).map(TelemetryRecord::Operational),
+            Self::Status => return owner::status_counter_set(row, member),
+            Self::InnoDb => return innodb::counter_point(row, flavor),
             Self::Waits => {
                 let timed = row.native_text("timed")?;
                 let measured = owner::WaitRow {
@@ -208,35 +208,18 @@ impl Kind {
         if self.database_scoped() {
             identity = identity.qualified("schema", database);
         }
-        observation(self, identity, scope, counters, properties).map(TelemetryRecord::Operational)
+        validated_counter_set(identity, scope, counters, properties)
     }
 }
 
-fn status_observation(row: &Rec, member: Option<&SharedResourceIdentity>) -> Result<culprit_core::Observation> {
-    let set = owner::status_counter_set(row, member)?;
-    Ok(culprit_core::Observation::sample(
-        Kind::Status.source(),
-        set.key()?,
-        culprit_core::ObservationBody::CounterSet(Box::new(set)),
-    ))
-}
-
-fn observation(
-    kind: Kind,
+fn validated_counter_set(
     identity: NativeIdentity,
     scope: MeasurementScope,
     counters: Vec<NativeCounterSample>,
     properties: BTreeMap<String, String>,
-) -> Result<culprit_core::Observation> {
+) -> Result<NativeCounterSet> {
     let set = NativeCounterSet { ratios: Vec::new(), ratio_gaps: Vec::new(), identity, scope, counters, properties };
-    if !set.is_valid() {
-        return Err(invalid());
-    }
-    Ok(culprit_core::Observation::sample(
-        kind.source(),
-        set.key()?,
-        culprit_core::ObservationBody::CounterSet(Box::new(set)),
-    ))
+    set.is_valid().then_some(set).ok_or_else(invalid)
 }
 
 fn counter(
