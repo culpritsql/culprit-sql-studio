@@ -72,37 +72,40 @@ impl NotificationTransport for EngineNotificationTransport {
         let permit =
             NOTIFY_HTTP_PERMITS.acquire().await.map_err(|_| Error::internal(t!("engine.http.readers_unavailable")))?;
         let cancel_clone = cancellation.clone();
+        let language = culprit_core::i18n::LanguageContext::current();
         tokio::task::spawn_blocking(move || {
-            let _permit = permit;
-            if cancel_clone.is_cancelled() {
-                return Err(CollectionStop::Cancelled.error());
-            }
-            let mut response = match method {
-                HttpMethod::Get => {
-                    let mut req = http_agent().get(url.expose_secret());
-                    for (k, v) in &headers {
-                        req = req.header(k, v.expose_secret());
-                    }
-                    req.call()
+            language.run(move || {
+                let _permit = permit;
+                if cancel_clone.is_cancelled() {
+                    return Err(CollectionStop::Cancelled.error());
                 }
-                HttpMethod::Post => {
-                    let mut req = http_agent().post(url.expose_secret());
-                    for (k, v) in &headers {
-                        req = req.header(k, v.expose_secret());
+                let mut response = match method {
+                    HttpMethod::Get => {
+                        let mut req = http_agent().get(url.expose_secret());
+                        for (k, v) in &headers {
+                            req = req.header(k, v.expose_secret());
+                        }
+                        req.call()
                     }
-                    req.send(body_bytes.as_ref().map(|b| b.expose_secret()).unwrap_or(&[]))
-                }
-                HttpMethod::Patch => {
-                    let mut req = http_agent().patch(url.expose_secret());
-                    for (k, v) in &headers {
-                        req = req.header(k, v.expose_secret());
+                    HttpMethod::Post => {
+                        let mut req = http_agent().post(url.expose_secret());
+                        for (k, v) in &headers {
+                            req = req.header(k, v.expose_secret());
+                        }
+                        req.send(body_bytes.as_ref().map(|b| b.expose_secret()).unwrap_or(&[]))
                     }
-                    req.send(body_bytes.as_ref().map(|b| b.expose_secret()).unwrap_or(&[]))
+                    HttpMethod::Patch => {
+                        let mut req = http_agent().patch(url.expose_secret());
+                        for (k, v) in &headers {
+                            req = req.header(k, v.expose_secret());
+                        }
+                        req.send(body_bytes.as_ref().map(|b| b.expose_secret()).unwrap_or(&[]))
+                    }
                 }
-            }
-            .map_err(|_| Error::new(ErrorCode::ConnectionFailed, t!("notify.delivery.transport_failed")))?;
+                .map_err(|_| Error::new(ErrorCode::ConnectionFailed, t!("notify.delivery.transport_failed")))?;
 
-            Ok(observe_notification_response(&mut response, max_bytes, chrono::Utc::now()))
+                Ok(observe_notification_response(&mut response, max_bytes, chrono::Utc::now()))
+            })
         })
         .await
         .map_err(|_| Error::internal(t!("engine.http.reader_stopped")))?

@@ -13011,7 +13011,6 @@
   "view.pool_settings.verify": "Read the same selected member again and verify its native membership. Compare the settings and their own observation clocks without inferring when they changed.",
   "view.pool_waits.original": "The native membership and visibility points bracket this acquisition. Earlier pool membership, compute/process continuity and the counters’ reset times remain unknown.",
   "view.pool_waits.scope": "These cumulative wait counters describe the anchor database’s {tier} elastic pool. Attribution to an individual database is unavailable.",
-  "view.pool_waits.scope_unqualified": "Native tier evidence does not establish whole-pool wait scope.",
   "view.pool_waits.tier_unqualified": "The observed native tier is {tier}. Culprit cannot establish whole-pool wait scope for this tier, so pool wait counters remain unavailable.",
   "view.pool_waits.visibility_unavailable": "The anchor’s server-performance visibility was not established. Pool wait counters remain unavailable; this does not establish an empty pool.",
   "view.process_cpu.field.average_percent": "Observed interval average CPU (%)",

@@ -25,14 +25,7 @@ use crate::{
     SourceOutcome,
 };
 
-/// UTC bounds during which an [`Observation`] was read.
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub struct ObservationWindow {
-    pub observed_from: String,
-    pub observed_until: String,
-}
+pub use culprit_model::ObservationWindow;
 
 /// Provider-registered source identifier on an [`Observation`].
 #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]

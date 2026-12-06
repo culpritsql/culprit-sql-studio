@@ -3,12 +3,13 @@ import type { MeasurementScope } from "./MeasurementScope";
 import type { NativeIdentity } from "./NativeIdentity";
 import type { ResetMarker } from "./ResetMarker";
 import type { RuntimeDistribution } from "./RuntimeDistribution";
+import type { UtcInstant } from "./UtcInstant";
 
 export type StatementRuntimeDistribution = { 
 /**
  * A provider-owned statement identifier. Qualifiers are opaque to common analysis.
  */
-identity: NativeIdentity, scope: MeasurementScope, observed_at: string, 
+identity: NativeIdentity, scope: MeasurementScope, observed_at: UtcInstant, 
 /**
  * No continuity with another distribution or cumulative statement point is implied.
  */

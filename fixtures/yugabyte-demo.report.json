@@ -3835,6 +3835,19 @@
     "pressure": null,
     "query_families": [],
     "resources": [],
+    "scan_request": {
+      "collect_memory_failures": false,
+      "collect_native_failures": false,
+      "collect_page_wait_targets": false,
+      "collect_request_memory": false,
+      "collect_session_memory": false,
+      "collect_shared_resources": false,
+      "collect_task_space": false,
+      "plans": 25,
+      "population": "default",
+      "top_queries": 60,
+      "window_minutes": 10080
+    },
     "server": {
       "capabilities": [
         "statement-stats",
@@ -5516,7 +5529,6 @@
           "parameters": null,
           "physical_reads": null,
           "plan": {
-            "plan_version": 1,
             "engine": "yugabyte",
             "facts": {
               "changed_columns": [],
@@ -5532,6 +5544,7 @@
               "scan_context": true
             },
             "kind": "generic",
+            "plan_version": 1,
             "props": {
               "Generic Plan": "Planned without parameter values: = $n is estimated from statistics as an average value of the column, a range or pattern on $n by a fixed guess, ANY($n) by a guessed array length; partitions are pruned only when it runs.",
               "Query Identifier": "-6941871051585356349"
@@ -5595,6 +5608,12 @@
                       "id": 2,
                       "index": null,
                       "kind": "scan",
+                      "names": {
+                        "relation": {
+                          "relation": "orders",
+                          "schema": "public"
+                        }
+                      },
                       "object": "public.orders",
                       "op": "Seq Scan",
                       "predicate": "(orders.created_at >= $1)",
@@ -5615,13 +5634,7 @@
                       "self_cost": 1586.7,
                       "subtree_cost": 1586.7,
                       "table_rows": 20000.0,
-                      "warnings": [],
-                      "names": {
-                        "relation": {
-                          "schema": "public",
-                          "relation": "orders"
-                        }
-                      }
+                      "warnings": []
                     }
                   ],
                   "detail": "sort key: orders.created_at",
@@ -5793,7 +5806,6 @@
           },
           "plan_history": {
             "captured_plan": {
-              "plan_version": 1,
               "engine": "yugabyte",
               "facts": {
                 "changed_columns": [],
@@ -5809,6 +5821,7 @@
                 "scan_context": true
               },
               "kind": "estimated",
+              "plan_version": 1,
               "props": {},
               "raw": "[\n  {\n    \"Plan\": {\n      \"Node Type\": \"Limit\",\n      \"Parallel Aware\": false,\n      \"Async Capable\": false,\n      \"Plans\": [\n        {\n          \"Node Type\": \"Sort\",\n          \"Parent Relationship\": \"Outer\",\n          \"Parallel Aware\": false,\n          \"Async Capable\": false,\n          \"Sort Key\": [\"created_at\"],\n          \"Plans\": [\n            {\n              \"Node Type\": \"Seq Scan\",\n              \"Parent Relationship\": \"Outer\",\n              \"Parallel Aware\": false,\n              \"Async Capable\": false,\n              \"Relation Name\": \"orders\",\n              \"Alias\": \"orders\",\n              \"Storage Filter\": \"(created_at >= '?'::timestamp with time zone)\"\n            }\n          ]\n        }\n      ]\n    }\n  }\n]",
               "root": {
@@ -6120,7 +6133,6 @@
           "parameters": null,
           "physical_reads": null,
           "plan": {
-            "plan_version": 1,
             "engine": "yugabyte",
             "facts": {
               "changed_columns": [],
@@ -6153,6 +6165,7 @@
               "scan_context": true
             },
             "kind": "generic",
+            "plan_version": 1,
             "props": {
               "Generic Plan": "Planned without parameter values: = $n is estimated from statistics as an average value of the column, a range or pattern on $n by a fixed guess, ANY($n) by a guessed array length; partitions are pruned only when it runs.",
               "Query Identifier": "666094635122827008"
@@ -6210,6 +6223,12 @@
                   "id": 1,
                   "index": null,
                   "kind": "scan",
+                  "names": {
+                    "relation": {
+                      "relation": "orders",
+                      "schema": "public"
+                    }
+                  },
                   "object": "public.orders",
                   "op": "Seq Scan",
                   "predicate": "(orders.customer_id = $1)",
@@ -6229,13 +6248,7 @@
                   "self_cost": 1298.35,
                   "subtree_cost": 1298.35,
                   "table_rows": 20000.0,
-                  "warnings": [],
-                  "names": {
-                    "relation": {
-                      "schema": "public",
-                      "relation": "orders"
-                    }
-                  }
+                  "warnings": []
                 }
               ],
               "detail": null,
@@ -6357,7 +6370,6 @@
           },
           "plan_history": {
             "captured_plan": {
-              "plan_version": 1,
               "engine": "yugabyte",
               "facts": {
                 "changed_columns": [],
@@ -6373,6 +6385,7 @@
                 "scan_context": true
               },
               "kind": "estimated",
+              "plan_version": 1,
               "props": {},
               "raw": "[\n  {\n    \"Plan\": {\n      \"Node Type\": \"Limit\",\n      \"Parallel Aware\": false,\n      \"Async Capable\": false,\n      \"Plans\": [\n        {\n          \"Node Type\": \"Seq Scan\",\n          \"Parent Relationship\": \"Outer\",\n          \"Parallel Aware\": false,\n          \"Async Capable\": false,\n          \"Relation Name\": \"orders\",\n          \"Alias\": \"orders\",\n          \"Storage Filter\": \"(customer_id = ?)\"\n        }\n      ]\n    }\n  }\n]",
               "root": {
@@ -6623,7 +6636,6 @@
           "parameters": null,
           "physical_reads": null,
           "plan": {
-            "plan_version": 1,
             "engine": "yugabyte",
             "facts": {
               "changed_columns": [],
@@ -6639,6 +6651,7 @@
               "scan_context": true
             },
             "kind": "generic",
+            "plan_version": 1,
             "props": {
               "Generic Plan": "Planned without parameter values: = $n is estimated from statistics as an average value of the column, a range or pattern on $n by a fixed guess, ANY($n) by a guessed array length; partitions are pruned only when it runs.",
               "Query Identifier": "-3816874626829003867"
@@ -6696,6 +6709,12 @@
                   "id": 1,
                   "index": null,
                   "kind": "scan",
+                  "names": {
+                    "relation": {
+                      "relation": "orders",
+                      "schema": "public"
+                    }
+                  },
                   "object": "public.orders",
                   "op": "Seq Scan",
                   "predicate": "(orders.status = $1)",
@@ -6716,13 +6735,7 @@
                   "self_cost": 1547.92,
                   "subtree_cost": 1547.92,
                   "table_rows": 20000.0,
-                  "warnings": [],
-                  "names": {
-                    "relation": {
-                      "schema": "public",
-                      "relation": "orders"
-                    }
-                  }
+                  "warnings": []
                 }
               ],
               "detail": null,
@@ -6839,7 +6852,6 @@
           },
           "plan_history": {
             "captured_plan": {
-              "plan_version": 1,
               "engine": "yugabyte",
               "facts": {
                 "changed_columns": [],
@@ -6855,6 +6867,7 @@
                 "scan_context": true
               },
               "kind": "estimated",
+              "plan_version": 1,
               "props": {},
               "raw": "[\n  {\n    \"Plan\": {\n      \"Node Type\": \"Aggregate\",\n      \"Strategy\": \"Plain\",\n      \"Partial Mode\": \"Finalize\",\n      \"Parallel Aware\": false,\n      \"Async Capable\": false,\n      \"Plans\": [\n        {\n          \"Node Type\": \"Seq Scan\",\n          \"Parent Relationship\": \"Outer\",\n          \"Parallel Aware\": false,\n          \"Async Capable\": false,\n          \"Relation Name\": \"orders\",\n          \"Alias\": \"orders\",\n          \"Storage Filter\": \"(status = '?'::text)\",\n          \"Partial Aggregate\": true\n        }\n      ]\n    }\n  }\n]",
               "root": {
@@ -7109,7 +7122,6 @@
           "parameters": null,
           "physical_reads": null,
           "plan": {
-            "plan_version": 1,
             "engine": "yugabyte",
             "facts": {
               "changed_columns": [],
@@ -7125,6 +7137,7 @@
               "scan_context": true
             },
             "kind": "generic",
+            "plan_version": 1,
             "props": {
               "Generic Plan": "Planned without parameter values: = $n is estimated from statistics as an average value of the column, a range or pattern on $n by a fixed guess, ANY($n) by a guessed array length; partitions are pruned only when it runs.",
               "Query Identifier": "-3752950731635687127"
@@ -7183,6 +7196,12 @@
                   "id": 1,
                   "index": null,
                   "kind": "scan",
+                  "names": {
+                    "relation": {
+                      "relation": "orders",
+                      "schema": "public"
+                    }
+                  },
                   "object": "public.orders",
                   "op": "Seq Scan",
                   "predicate": "(o.id < $1)",
@@ -7203,13 +7222,7 @@
                   "self_cost": 1490.06,
                   "subtree_cost": 1490.06,
                   "table_rows": 20000.0,
-                  "warnings": [],
-                  "names": {
-                    "relation": {
-                      "schema": "public",
-                      "relation": "orders"
-                    }
-                  }
+                  "warnings": []
                 },
                 {
                   "act_executions": null,
@@ -7252,6 +7265,12 @@
                       "id": 3,
                       "index": null,
                       "kind": "scan",
+                      "names": {
+                        "relation": {
+                          "relation": "customers",
+                          "schema": "public"
+                        }
+                      },
                       "object": "public.customers",
                       "op": "Seq Scan",
                       "predicate": null,
@@ -7270,13 +7289,7 @@
                       "self_cost": 198.35,
                       "subtree_cost": 198.35,
                       "table_rows": 2000.0,
-                      "warnings": [],
-                      "names": {
-                        "relation": {
-                          "schema": "public",
-                          "relation": "customers"
-                        }
-                      }
+                      "warnings": []
                     }
                   ],
                   "detail": null,
@@ -7472,7 +7485,6 @@
           },
           "plan_history": {
             "captured_plan": {
-              "plan_version": 1,
               "engine": "yugabyte",
               "facts": {
                 "changed_columns": [],
@@ -7488,6 +7500,7 @@
                 "scan_context": true
               },
               "kind": "estimated",
+              "plan_version": 1,
               "props": {},
               "raw": "[\n  {\n    \"Plan\": {\n      \"Node Type\": \"YB Batched Nested Loop\",\n      \"Parallel Aware\": false,\n      \"Async Capable\": false,\n      \"Join Type\": \"Inner\",\n      \"Inner Unique\": true,\n      \"Join Filter\": \"(o.customer_id = c.id)\",\n      \"Plans\": [\n        {\n          \"Node Type\": \"Seq Scan\",\n          \"Parent Relationship\": \"Outer\",\n          \"Parallel Aware\": false,\n          \"Async Capable\": false,\n          \"Relation Name\": \"orders\",\n          \"Alias\": \"o\",\n          \"Storage Filter\": \"(id < ?)\"\n        },\n        {\n          \"Node Type\": \"Index Scan\",\n          \"Parent Relationship\": \"Inner\",\n          \"Parallel Aware\": false,\n          \"Async Capable\": false,\n          \"Scan Direction\": \"NoMovement\",\n          \"Index Name\": \"customers_pkey\",\n          \"Relation Name\": \"customers\",\n          \"Alias\": \"c\",\n          \"Index Cond\": \"(id = ANY (ARRAY[o.customer_id, $1, $2, ..., $1023]))\"\n        }\n      ]\n    }\n  }\n]",
               "root": {
@@ -7813,7 +7826,6 @@
           "parameters": null,
           "physical_reads": null,
           "plan": {
-            "plan_version": 1,
             "engine": "yugabyte",
             "facts": {
               "changed_columns": [],
@@ -7829,6 +7841,7 @@
               "scan_context": true
             },
             "kind": "generic",
+            "plan_version": 1,
             "props": {
               "Generic Plan": "Planned without parameter values: = $n is estimated from statistics as an average value of the column, a range or pattern on $n by a fixed guess, ANY($n) by a guessed array length; partitions are pruned only when it runs.",
               "Query Identifier": "-4782642729174849964"
@@ -7859,6 +7872,13 @@
               "id": 0,
               "index": "customers_pkey",
               "kind": "seek",
+              "names": {
+                "index": "customers_pkey",
+                "relation": {
+                  "relation": "customers",
+                  "schema": "public"
+                }
+              },
               "object": "public.customers",
               "op": "Index Scan",
               "predicate": null,
@@ -7878,14 +7898,7 @@
               "self_cost": 21.19,
               "subtree_cost": 21.19,
               "table_rows": 2000.0,
-              "warnings": [],
-              "names": {
-                "relation": {
-                  "schema": "public",
-                  "relation": "customers"
-                },
-                "index": "customers_pkey"
-              }
+              "warnings": []
             },
             "statement": "SELECT name FROM public.customers WHERE id = $1",
             "total_cost": 21.19,
@@ -7946,7 +7959,6 @@
           },
           "plan_history": {
             "captured_plan": {
-              "plan_version": 1,
               "engine": "yugabyte",
               "facts": {
                 "changed_columns": [],
@@ -7962,6 +7974,7 @@
                 "scan_context": true
               },
               "kind": "estimated",
+              "plan_version": 1,
               "props": {},
               "raw": "[\n  {\n    \"Plan\": {\n      \"Node Type\": \"Index Scan\",\n      \"Parallel Aware\": false,\n      \"Async Capable\": false,\n      \"Scan Direction\": \"NoMovement\",\n      \"Index Name\": \"customers_pkey\",\n      \"Relation Name\": \"customers\",\n      \"Alias\": \"customers\",\n      \"Index Cond\": \"(id = ?)\"\n    }\n  }\n]",
               "root": {
@@ -8132,19 +8145,6 @@
       "window_hours": 0.001489345563782586,
       "window_start": "2026-10-24T06:52:43.828903Z",
       "windowed": false
-    },
-    "scan_request": {
-      "window_minutes": 10080,
-      "top_queries": 60,
-      "plans": 25,
-      "population": "default",
-      "collect_shared_resources": false,
-      "collect_request_memory": false,
-      "collect_memory_failures": false,
-      "collect_native_failures": false,
-      "collect_session_memory": false,
-      "collect_page_wait_targets": false,
-      "collect_task_space": false
     }
   },
   "source_acquisitions": [],

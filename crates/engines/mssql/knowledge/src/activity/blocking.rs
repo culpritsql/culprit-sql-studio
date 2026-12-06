@@ -66,13 +66,16 @@ mod tests {
             namespace: NativeIdentity::new("fixture.invalid:1433"),
             native: NativeIdentity::new("srv"),
         };
-        let qualified = SourcePartition::InstanceLocal { member: Some(member), epoch: Some("ep1".into()) };
-        let unqualified = SourcePartition::Target;
+        let qualified = SourcePartition::InstanceLocal { member: Some(member.clone()), epoch: Some("ep1".into()) };
+        let missing_member = SourcePartition::InstanceLocal { member: None, epoch: Some("ep1".into()) };
+        let missing_epoch = SourcePartition::InstanceLocal { member: Some(member), epoch: None };
 
-        assert!(
-            validate_blocking_focus(true, ACTIVITY_SESSIONS_SOURCE, &mssql_target, true, Some(true), &qualified)
-                .is_ok()
-        );
+        for partition in [&qualified, &SourcePartition::Target] {
+            assert!(
+                validate_blocking_focus(true, ACTIVITY_SESSIONS_SOURCE, &mssql_target, true, Some(true), partition)
+                    .is_ok()
+            );
+        }
         for err in [
             validate_blocking_focus(false, ACTIVITY_SESSIONS_SOURCE, &mssql_target, true, Some(true), &qualified),
             validate_blocking_focus(true, "other-source", &mssql_target, true, Some(true), &qualified),
@@ -80,7 +83,8 @@ mod tests {
             validate_blocking_focus(true, ACTIVITY_SESSIONS_SOURCE, &mssql_target, false, Some(true), &qualified),
             validate_blocking_focus(true, ACTIVITY_SESSIONS_SOURCE, &mssql_target, true, Some(false), &qualified),
             validate_blocking_focus(true, ACTIVITY_SESSIONS_SOURCE, &mssql_target, true, None, &qualified),
-            validate_blocking_focus(true, ACTIVITY_SESSIONS_SOURCE, &mssql_target, true, Some(true), &unqualified),
+            validate_blocking_focus(true, ACTIVITY_SESSIONS_SOURCE, &mssql_target, true, Some(true), &missing_member),
+            validate_blocking_focus(true, ACTIVITY_SESSIONS_SOURCE, &mssql_target, true, Some(true), &missing_epoch),
         ] {
             assert_eq!(CollectionStop::from_error(&err.unwrap_err()), CollectionStop::InvalidPage);
         }
