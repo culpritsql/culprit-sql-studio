@@ -4,11 +4,8 @@ use super::{
     MssqlBackupType, MssqlMsdbBackup, Result, SnapshotDataset, SourceContinuity, SourceObservation,
     StateSnapshotDescription, StateSourceCoverage, backup_history_context,
 };
-use crate::Observation;
 use crate::telemetry::MssqlDataset;
-use crate::telemetry::{
-    CollectionRequest, CollectionSelection, ExportedRecord, TelemetryRecord, digest, native_read_context,
-};
+use crate::telemetry::{CollectionRequest, CollectionSelection, ExportedRecord, TelemetryRecord, digest};
 use crate::telemetry::{MAX_MSSQL_BACKUP_HISTORY_ROWS, MSSQL_BACKUP_HISTORY_SOURCE};
 use crate::{ErrorCode, SourceState};
 use culprit_model::{CaptureIdentity, NativeIdentity};

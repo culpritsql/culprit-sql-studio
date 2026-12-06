@@ -3,9 +3,9 @@ use super::{
     CollectionDescription, CollectionTarget, MssqlAgentAccess, MssqlAgentAvailability, MssqlAgentCapability,
     MssqlAgentContext, MssqlAgentContextBound, MssqlAgentHistory, MssqlAgentJob, MssqlAgentJobActivity,
     MssqlAgentJobsMetadata, MssqlAgentMetadataRecheck, MssqlAgentObject, MssqlAgentService, MssqlAgentSession,
-    MssqlAgentStep, MssqlAgentVisibility, NativeIdentity, Observation, ObservationBody, SharedResourceIdentity,
-    SharedResourceKind, SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition,
-    StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, digest,
+    MssqlAgentStep, MssqlAgentVisibility, NativeIdentity, SharedResourceIdentity, SharedResourceKind, SnapshotDataset,
+    SourceContinuity, SourceObservation, SourcePartition, StateSnapshotDescription, StateSourceCoverage,
+    TelemetryRecord, digest,
 };
 use crate::telemetry::{
     MSSQL_AGENT_CONTEXT_SOURCE, MSSQL_AGENT_HISTORY_SOURCE, MSSQL_AGENT_JOBS_SOURCE, MSSQL_AGENT_SOURCES,

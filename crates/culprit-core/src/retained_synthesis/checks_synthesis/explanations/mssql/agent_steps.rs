@@ -1,7 +1,6 @@
 //! Attach the retained failed step to its own job outcome and cite that exact history row.
 use super::super::{
-    EngineFact, Explanation, IncidentHistoryEvidence, OriginalProjection, Result, TelemetryRecord, append_paragraph,
-    invalid,
+    Explanation, IncidentHistoryEvidence, OriginalProjection, Result, TelemetryRecord, append_paragraph, invalid,
 };
 use crate::evidence::NativeProjection;
 use crate::t;

@@ -2,7 +2,7 @@
 use super::{
     BTreeMap, CollectionCancellation, DefinitionPayload, DeliveryProblem, DerivedIncident, DiagnosticEvidenceRef,
     EvidenceReadBudget, EvidenceService, PublishedResourceSelector, Result, WarehouseArtifactQuery,
-    WarehouseArtifactReport, WarehouseArtifactTextRead, WarehouseWindowReport, WindowPublishedAnalysis, read,
+    WarehouseArtifactReport, WarehouseArtifactTextRead, WarehouseWindowReport, WindowPublishedAnalysis,
 };
 use crate::warehouse_projection::replay::NamedWindowQuery;
 /// Borrowed presentation locator only; the ordinary original reader authenticates all selected rows again.

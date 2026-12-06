@@ -11,7 +11,7 @@ use crate::telemetry::{
     ActivityCaptureHeader, ActivityFrameEvidence, ActivityFrameRow, ActivityRequestFocus, ActivitySnapshotDescription,
     DiagnosticFocus, DiagnosticInvestigationIntent, DiagnosticSignal, MetadataLockContextDescription,
     SourceObservation, SourceReadAnswer, SourceReadExecutionScope, SourceReadHeader, SourceReadPrerequisite,
-    SourceReadQuestion, SourceReadStageState, TelemetryRecord, source_read,
+    SourceReadQuestion, SourceReadStageState, TelemetryRecord,
 };
 use culprit_protocol::{DiagnosticCaptureRef, MAX_BLOCKING_PARTICIPANTS};
 use std::collections::BTreeSet;

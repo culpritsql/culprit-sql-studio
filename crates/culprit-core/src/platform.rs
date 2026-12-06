@@ -2,7 +2,7 @@ pub use culprit_model::platform::{PLATFORMS, Platform};
 
 #[cfg(test)]
 mod tests {
-    use super::{PLATFORMS, Platform};
+    use super::Platform;
 
     #[test]
     fn a_platform_without_superuser_names_its_control() {

@@ -2,8 +2,8 @@
 use super::{
     CollectionDescription, MssqlCatalogAvailability, MssqlCatalogIndexColumn, MssqlColumnstoreColumn,
     MssqlColumnstoreConfiguration, MssqlIndexParentKind, MssqlIndexSnapshot, MssqlIndexUsage, MssqlObjectIdentity,
-    Observation, ObservationBody, SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition,
-    StateSnapshotDescription, StateSourceCoverage, TelemetryRecord,
+    SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition, StateSnapshotDescription,
+    StateSourceCoverage, TelemetryRecord,
 };
 
 pub fn columnstore_configuration_evidence_cases() -> Vec<(CollectionDescription, Vec<TelemetryRecord>)> {

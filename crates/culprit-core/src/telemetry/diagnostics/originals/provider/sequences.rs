@@ -1,6 +1,5 @@
 //! Exact capacity incidents share the scan policy and require a database-scoped, identity-bound native row.
 use super::MeasurementScope;
-use crate::Observation;
 use crate::operations::{LowSequenceHeadroom, SequenceCapacity};
 use crate::telemetry::NativeCatalogCounters;
 

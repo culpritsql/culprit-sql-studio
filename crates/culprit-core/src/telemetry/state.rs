@@ -199,15 +199,12 @@ impl PagedSnapshotDescription {
 #[cfg(test)]
 mod paging_tests {
     use super::{
-        CollectionBudget, CollectionDescription, CollectionRequest, CollectionSelection, CollectionStop,
-        CollectionSubject, DatabaseIdentity, DateTime, Deserialize, ErrorCode, FileKind, FileScope, LocalResourceRead,
-        MssqlDataset, MysqlDataset, NativeIdentity, NativeReadContext, PagedSnapshotDescription, PostgresDataset,
-        Result, RetainedPointFamily, Serialize, SharedResourceIdentity, SharedResourceKind, SnapshotDataset,
-        SourceCompletion, SourceContinuity, SourceObservation, SourcePartition, SourceState, SpaceAllocation,
-        SpaceAllocationKind, StateSnapshotDescription, StateSourceCoverage, StoragePopulation, TS, TelemetryStream,
-        WaitCounterObservation, WaitMechanism, canonical_time, digest, mssql, postgres, valid_counter, valid_reset,
+        CollectionBudget, CollectionDescription, CollectionRequest, CollectionSelection, NativeIdentity,
+        NativeReadContext, PagedSnapshotDescription, SharedResourceIdentity, SharedResourceKind, SnapshotDataset,
+        SourceCompletion, SourceContinuity, SourceObservation, SourcePartition, StateSnapshotDescription,
+        StateSourceCoverage, TelemetryStream, digest,
     };
-    use culprit_protocol as protocol;
+
     fn source() -> CollectionDescription {
         CollectionDescription {
             partition: crate::telemetry::SourcePartition::Target,
@@ -407,16 +404,7 @@ impl StateSnapshotDescription {
 
 #[cfg(test)]
 mod coverage_tests {
-    use super::{
-        CollectionBudget, CollectionDescription, CollectionRequest, CollectionSelection, CollectionStop,
-        CollectionSubject, DatabaseIdentity, DateTime, Deserialize, ErrorCode, FileKind, FileScope, LocalResourceRead,
-        MssqlDataset, MysqlDataset, NativeIdentity, NativeReadContext, PagedSnapshotDescription, PostgresDataset,
-        Result, RetainedPointFamily, Serialize, SharedResourceIdentity, SharedResourceKind, SnapshotDataset,
-        SourceCompletion, SourceContinuity, SourceObservation, SourcePartition, SourceState, SpaceAllocation,
-        SpaceAllocationKind, StateSnapshotDescription, StateSourceCoverage, StoragePopulation, TS, TelemetryStream,
-        WaitCounterObservation, WaitMechanism, canonical_time, digest, mssql, postgres, valid_counter, valid_reset,
-    };
-    use culprit_protocol as protocol;
+    use super::{ErrorCode, SnapshotDataset, SourceState, StateSnapshotDescription, StateSourceCoverage};
 
     fn description(coverage: StateSourceCoverage) -> StateSnapshotDescription {
         StateSnapshotDescription {

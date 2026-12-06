@@ -4,7 +4,7 @@ use super::{
     NativeIdentity, NativeMeasurementKey, NativePlanIdentity, NativePlanIdentityExt, NativeQueryIdentity,
     NativeQueryIdentityExt, PayloadUnavailable, PlanDefinition, QueryDefinition, RuntimeMeasurement, RuntimeMetric,
     RuntimeMetricKey, RuntimeMetricUnit, SourceObservation, StatementOrigin, StatementReferences, TelemetryRecord,
-    WaitCaptureState, WaitMeasurement, plan_in, queries, wait_semantics,
+    WaitCaptureState, WaitMeasurement,
 };
 use crate::QueryVariantFamily;
 use crate::evidence::EvidenceCapture;

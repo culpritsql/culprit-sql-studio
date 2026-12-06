@@ -1,8 +1,7 @@
 use super::{
-    CollectionDescription, MeasurementValue, NativeQueryIdentity, NativeReadContext, Observation, ObservationBody,
-    RuntimeMetricKey, RuntimeMetricUnit, SharedResourceIdentity, SharedResourceKind, SnapshotDataset,
-    SourceObservation, SourcePartition, StateSourceCoverage, StatementCounter, StatementCounterSample,
-    StatementCounterSnapshot,
+    CollectionDescription, MeasurementValue, NativeQueryIdentity, NativeReadContext, RuntimeMetricKey,
+    RuntimeMetricUnit, SharedResourceIdentity, SharedResourceKind, SnapshotDataset, SourceObservation, SourcePartition,
+    StateSourceCoverage, StatementCounter, StatementCounterSample, StatementCounterSnapshot,
 };
 use crate::telemetry::{
     ExportedRecord, PagedSnapshotDescription, SnapshotCaptureHeader, SourceCompletion, StateSnapshotDescription,

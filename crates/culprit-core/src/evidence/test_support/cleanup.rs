@@ -2,9 +2,8 @@
 use super::{
     CleanupHorizon, CollectionDescription, CollectionTarget, CounterUnit, ExportedRecord, MssqlCleanupHorizon,
     MssqlCleanupTransaction, MssqlPersistentVersionStore, MssqlVersionCleanupSweep, NativeActivityIdentity,
-    NativeCounterSample, Observation, ObservationBody, SharedResourceKind, SnapshotDataset, SourceObservation,
-    SourcePartition, StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, fixture,
-    replica_activity_evidence_cases, retention_coverage_only_evidence, retention_evidence,
+    NativeCounterSample, SharedResourceKind, SnapshotDataset, SourceObservation, SourcePartition,
+    StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, fixture, replica_activity_evidence_cases,
 };
 use crate::source_id;
 use culprit_model::{ErrorCode, MeasurementScope};

@@ -10,7 +10,6 @@ use crate::telemetry::{
     ReplicationGauge, TelemetryRecord,
 };
 use crate::telemetry::{MYSQL_GROUP_MEMBERS_SOURCE, MYSQL_GROUP_REPLICATION_SOURCE, MYSQL_GROUP_STATISTICS_SOURCE};
-use crate::{DatabaseIdentity, Observation};
 use culprit_model::{CaptureIdentity, NativeIdentity, SharedResourceKind, StateSourceCoverage};
 use culprit_protocol::{CollectionBudget, CollectionSubject, CollectionTarget, SourcePartition};
 fn point() -> MysqlGroupReplicationPoint {

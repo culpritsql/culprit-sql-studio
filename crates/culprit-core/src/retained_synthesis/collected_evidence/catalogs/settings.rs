@@ -3,7 +3,6 @@ use super::{
     SourcePartition,
 };
 use crate::evidence::NativeProjection;
-use crate::retained_synthesis::collected_evidence::native_operations;
 use crate::{DerivedContextIssue as Issue, EngineId, MeasurementScope};
 
 /// The same native-to-Setting mapping is used by scans, retained analysis and historical comparisons.

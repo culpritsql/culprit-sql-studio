@@ -1,6 +1,5 @@
 //! Retained database-native backup metadata is not collector recovery, an event feed or a restore guarantee.
 use super::{CollectionDescription, NativeReadContext, Result, SnapshotDataset};
-use crate::Error;
 use crate::telemetry::MssqlDataset;
 use crate::telemetry::{SourceObservation, StateSnapshotDescription};
 use culprit_model::{SourceContinuity, StateSourceCoverage};

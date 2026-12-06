@@ -4,7 +4,6 @@ use super::{
     locate_error, resolve,
 };
 use crate::SourceState;
-use crate::evidence::EvidenceCapture;
 use crate::evidence::NativeProjection;
 use crate::telemetry::{
     CollectionDescription, DeliveryProblem, MssqlAnswer, MssqlPrerequisite, MysqlAnswer, MysqlPrerequisite,
@@ -12,7 +11,6 @@ use crate::telemetry::{
     SourceReadExecutionScope, SourceReadFocus, SourceReadPrerequisite, SourceReadStageState, TransactionMetadataAnswer,
     TransactionMetadataWait, reopen_mysql_metadata_lock_answer,
 };
-use std::sync::Arc;
 mod metadata_locks;
 mod mssql;
 mod postgres;
@@ -146,15 +144,12 @@ pub(in crate::retained_synthesis::checks_synthesis) fn matches_result(
 #[cfg(test)]
 mod tests {
     use super::{
-        AnswerOriginals, CollectionDescription, DeliveryProblem, DiagnosticEpisode, Explanation, IncidentExplanations,
-        MssqlAnswer, MssqlPrerequisite, MysqlAnswer, MysqlPrerequisite, NativeProjection, OriginalProjection,
-        OutputGrantRetentionAnswer, PostgresAnswer, Result, Roster, SnapshotCaptureHeader, SourceObservation,
-        SourceReadAnswer, SourceReadExecutionScope, SourceReadFocus, SourceReadPrerequisite, SourceReadStageState,
-        SourceState, TelemetryRecord, TransactionMetadataAnswer, TransactionMetadataWait, invalid, locate_error,
-        matches_result, readable_secondary_recovery, reopen_mysql_metadata_lock_answer, resolve, select_originals,
-        selected,
+        CollectionDescription, DeliveryProblem, DiagnosticEpisode, IncidentExplanations, MssqlAnswer,
+        MssqlPrerequisite, MysqlAnswer, MysqlPrerequisite, NativeProjection, OriginalProjection,
+        OutputGrantRetentionAnswer, PostgresAnswer, SnapshotCaptureHeader, SourceObservation, SourceReadAnswer,
+        SourceReadFocus, SourceReadPrerequisite, SourceReadStageState, TelemetryRecord, TransactionMetadataAnswer,
+        TransactionMetadataWait,
     };
-    use crate::retained_synthesis::checks_synthesis::explanations;
 
     use crate::evidence::EvidenceCapture;
     use crate::evidence::ObjectRecoveryReader;

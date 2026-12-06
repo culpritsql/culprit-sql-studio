@@ -5,7 +5,7 @@ use super::{
     cached_payload_sql, qualified_source,
 };
 use crate::plan_facts::{RelationalInput, RelationalInputKind, RelationalInputProvenance};
-use crate::telemetry::{MssqlRelationalInputBinding, bind_retained_relational_inputs};
+use crate::telemetry::MssqlRelationalInputBinding;
 
 const QUERY_HASH: &str = "0x0123456789ABCDEF";
 const SELECT: &str = "SELECT r.value, i.id FROM @Rows AS r JOIN dbo.Items AS i ON r.value = i.id WHERE r.value > 9264 AND i.is_active = 1";

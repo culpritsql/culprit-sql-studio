@@ -148,13 +148,7 @@ fn heavy_reads(
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        CHANGES_SINCE_UPDATE, Capability, Category, CheckId, CheckInfo, Contributed, Evidence, Finding, ID, QueryStat,
-        Scan, Severity, SnapshotBase, StaleStatsCheck, StaleStatsDiagnosis, StatisticsEvidence, StatisticsReading,
-        amount_severity_of, app_queries_in, bind, first_verb, heavy_reads, main_statement, names_table,
-        only_unique_lookups, plan_statistics, predicate_columns, query_impact, run, saved_plans_referencing,
-        stale_statistics, stale_stats, stale_stats_info, t,
-    };
+    use super::{Finding, stale_stats};
     use crate::{Setting, StatisticsInfo};
 
     fn stale_products(settings: &[(&str, &str)]) -> Finding {

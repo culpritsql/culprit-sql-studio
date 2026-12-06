@@ -1,7 +1,7 @@
 use super::{
-    NodeKind, Snapshot, compared_to, compares_to_parameter, counter_days, counters_may_be_reset, duplicate_index,
-    filter_equalities, filtered_scan, fits_index_filter, redundant_indexes_in, same_literal, unindexed_fk,
-    unused_index, watched_long_enough, widen_fix, widen_index, write_cost, write_cost_of,
+    NodeKind, Snapshot, compared_to, counters_may_be_reset, duplicate_index, filter_equalities, filtered_scan,
+    fits_index_filter, same_literal, unindexed_fk, unused_index, watched_long_enough, widen_fix, widen_index,
+    write_cost, write_cost_of,
 };
 use crate::engines::ExistingIndexAdvice as Widening;
 mod usage_scope;

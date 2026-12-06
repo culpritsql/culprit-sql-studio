@@ -1,6 +1,6 @@
 use super::{
-    ClickHouseObservation, ClickhouseFact, CollectionDescription, CollectionStop, EngineFact, Observation,
-    ObservationBody, SnapshotDataset, SourceContinuity, SourceObservation, TelemetryRecord,
+    ClickHouseObservation, ClickhouseFact, CollectionDescription, CollectionStop, EngineFact, SnapshotDataset,
+    SourceObservation, TelemetryRecord,
 };
 use crate::Result;
 use culprit_clickhouse_knowledge::reads::{self, NativeRow, Operational, QualifiedOperationalPoint, ReadScope};

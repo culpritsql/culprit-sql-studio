@@ -1,9 +1,8 @@
 //! One original selected-current-rowgroup corpus, reused by SDK and both offline destinations.
 use super::{
     CollectionDescription, CollectionStop, MssqlColumnstoreRowgroup, MssqlColumnstoreTarget, MssqlObjectIdentity,
-    NativeIdentity, NativeReadContext, Observation, ObservationBody, SharedResourceIdentity, SharedResourceKind,
-    SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition, StateSnapshotDescription,
-    StateSourceCoverage, TelemetryRecord,
+    NativeIdentity, NativeReadContext, SharedResourceIdentity, SharedResourceKind, SnapshotDataset, SourceContinuity,
+    SourceObservation, SourcePartition, StateSnapshotDescription, StateSourceCoverage, TelemetryRecord,
 };
 use crate::telemetry::MSSQL_COLUMNSTORE_ROWGROUPS_SOURCE;
 use crate::telemetry::MssqlDataset;

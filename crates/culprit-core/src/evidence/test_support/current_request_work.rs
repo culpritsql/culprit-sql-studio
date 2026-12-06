@@ -5,11 +5,10 @@ use super::{
     CollectionSelection, CollectionStop, CollectionSubject, CurrentRequestWorkProfile, DefinitionPayload,
     DiagnosticEvidenceRef, ExportedRecord, FocusedRequestBinding, FocusedRequestMembership, FocusedRequestResult,
     MysqlCurrentRequestWork, MysqlCurrentRequestWorkObservation, MysqlStageEvent, MysqlStageObservation,
-    MysqlStageUnavailable, NativeActivityIdentity, NativeIdentity, Observation, ObservationBody, PayloadUnavailable,
-    Recovery, SharedResourceIdentity, SharedResourceKind, SnapshotDataset, SourceContinuity, SourceObservation,
-    SourcePartition, StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, activity_observation,
-    assert_operational_capture, bind_mysql_request_work, digest, mysql_request_work_fits_source,
-    postgres_copy_fits_source,
+    MysqlStageUnavailable, NativeActivityIdentity, NativeIdentity, Observation, PayloadUnavailable, Recovery,
+    SharedResourceIdentity, SharedResourceKind, SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition,
+    StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, activity_observation, assert_operational_capture,
+    bind_mysql_request_work, digest, mysql_request_work_fits_source,
 };
 use culprit_clickhouse_knowledge::evidence::{
     ClickHouseProcessInterval, clickhouse_running_actor, clickhouse_running_statement,

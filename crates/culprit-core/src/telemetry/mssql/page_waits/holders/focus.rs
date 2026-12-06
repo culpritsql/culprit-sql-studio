@@ -4,7 +4,7 @@ use crate::WaitResourceKind;
 use crate::telemetry::{ActivityFrameEvidence, ActivityRequestFocus, SourceObservation, digest};
 use crate::telemetry::{
     CollectionDescription, MappedPageTarget, MssqlPageTaskWait, PageWaitAddress, PageWaitObservation, PageWaitRelation,
-    PageWaitRequestState, PageWaitResolution, PageWriterTargetState, same_sql_server_page,
+    PageWaitRequestState, PageWaitResolution, PageWriterTargetState,
 };
 use culprit_model::{ActivityScopeBasis, ObservationBounds};
 use culprit_protocol::NativeReadContext;

@@ -5,7 +5,7 @@ use crate::telemetry::MssqlDataset;
 use crate::telemetry::QueryHistoryPopulationBindingEntry;
 use crate::telemetry::{
     ActivityFrameEvidence, LocalResourceReadScope, NativeSourceReadScope, QueryHistoryPopulationBinding,
-    SnapshotDataset, StateSnapshotDescription, activity_frame,
+    SnapshotDataset, StateSnapshotDescription,
 };
 use culprit_model::{
     ActivityKey, NativeActivityIdentity, NativeIdentity, SharedResourceIdentity, SharedResourceKind, SourceContinuity,

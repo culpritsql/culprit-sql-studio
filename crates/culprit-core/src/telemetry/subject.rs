@@ -62,9 +62,8 @@ impl ResourceDiscoveryRequest {
 #[cfg(test)]
 mod tests {
     use super::{
-        CollectionBudget, CollectionResource, CollectionStop, CollectionSubject, CollectionTarget, DatabaseIdentity,
-        Deserialize, MAX_DISCOVERED_RESOURCES, MAX_RESOURCE_COLLECTIONS, NativeIdentity, ResourceDiscoveryRequest,
-        Result, Serialize, SharedResourceIdentity, SharedResourceKind, TS, TelemetryCollection, canonical_time,
+        CollectionResource, CollectionSubject, CollectionTarget, NativeIdentity, ResourceDiscoveryRequest,
+        SharedResourceIdentity, SharedResourceKind, TelemetryCollection,
     };
 
     fn pool(namespace: &str) -> SharedResourceIdentity {

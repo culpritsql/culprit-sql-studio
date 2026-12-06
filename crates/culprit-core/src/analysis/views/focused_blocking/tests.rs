@@ -3,7 +3,7 @@ use super::{
     ActivityRequestFocus, ActivityScopeBasis, ActivitySnapshotDescription, ActivityWaitOwner,
     BlockingClosureDescription, BlockingClosureStatus, BlockingReport, BlockingRequestState, CaptureIdentity,
     CaptureRevision, CollectionDescription, CollectionStop, DefinitionPayload, DiagnosticEvidenceRef, EngineAccess,
-    ExportedRecord, FocusedRequestBinding, FocusedRequestMembership, MAX_BLOCKING_DEPTH, MAX_BLOCKING_LOOKUPS,
+    FocusedRequestBinding, FocusedRequestMembership, MAX_BLOCKING_DEPTH, MAX_BLOCKING_LOOKUPS,
     MAX_BLOCKING_PARTICIPANTS, NativeIdentity, SharedResourceIdentity, SharedResourceKind, SourceObservation,
     SourcePartition, SourceState, StateSourceCoverage, TransactionWaitOwner, digest, explain_in, explain_in_roster,
     explain_with, t,

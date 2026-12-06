@@ -1,8 +1,8 @@
 //! Exact group gauges reported by MariaDB's Unix thread pool.
 
 use crate::MeasurementScope;
+use crate::Result;
 use crate::telemetry::{CounterUnit, MeasurementValue, NativeCounterSample, NativeCounterSet, TelemetryRecord};
-use crate::{Observation, Result};
 use culprit_model::NativeIdentity;
 use culprit_protocol::CollectionStop;
 

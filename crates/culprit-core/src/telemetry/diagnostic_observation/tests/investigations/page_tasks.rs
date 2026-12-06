@@ -1,17 +1,16 @@
 use super::{
     CollectionBudget, CollectionDescription, CollectionRequest, CollectionSelection, ComponentVersion,
-    DefinitionPayload, DiagnosticAnalysisIssue, DiagnosticAnalysisStatus, DiagnosticEpisode, DiagnosticEvidenceRef,
-    DiagnosticInvestigationIntent, DiagnosticInvestigationLineage, ExportedRecord, FocusedRecipeKind,
-    MssqlFocusedRecipeKind, NativeIdentity, RecipeAdmission, RecipeDescriptor, RecipeSelector, SnapshotDataset,
-    SourceContinuity, SourceObservation, SourcePartition, StateSnapshotDescription, StateSourceCoverage,
-    TelemetryRecord, actor, digest, frame, observe, owner_manifest, scenario,
+    DiagnosticAnalysisIssue, DiagnosticAnalysisStatus, DiagnosticEpisode, DiagnosticEvidenceRef,
+    DiagnosticInvestigationIntent, DiagnosticInvestigationLineage, ExportedRecord, FocusedRecipeKind, NativeIdentity,
+    RecipeAdmission, RecipeDescriptor, RecipeSelector, SnapshotDataset, SourceContinuity, SourceObservation,
+    SourcePartition, StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, actor, digest, frame, observe,
+    owner_manifest, scenario,
 };
 use crate::telemetry::DiagnosticFocusPlan;
 use crate::telemetry::MssqlDataset;
 use crate::telemetry::{
     ActivityFrameEvidence, ActivityFrameRow, ActivityObservation, ActivityRequestSelector,
-    DIAGNOSTIC_CONTROLLER_VERSION, DiagnosticCheckpoint, DiagnosticFocus, MssqlDiagnosticFocus,
-    mssql_request_statement_identity, native_read_context,
+    DIAGNOSTIC_CONTROLLER_VERSION, DiagnosticCheckpoint, DiagnosticFocus, mssql_request_statement_identity,
 };
 use culprit_protocol::DiagnosticCaptureRef;
 

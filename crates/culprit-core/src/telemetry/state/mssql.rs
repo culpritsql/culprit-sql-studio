@@ -2,7 +2,6 @@ use super::{
     CollectionDescription, CollectionRequest, CollectionStop, CollectionSubject, Result, SnapshotDataset,
     SourceObservation, SourcePartition,
 };
-use crate::Observation;
 use crate::telemetry::MssqlDiagnosticFocus;
 use crate::telemetry::MssqlFocusedRecipeKind;
 use crate::telemetry::{

@@ -2,7 +2,7 @@
 //! checks without requiring a QueryHistory or StatementCounters capture.
 use super::{
     AnalysisOrigin, AnalysisPolicy, CollectedAnalysisLimit, CollectedAnalysisLimitation, OriginalProjection, Result,
-    RetainedAccess, Roster, catalogs, finish_retained_report, invalid, limit, snapshot,
+    RetainedAccess, Roster, catalogs, finish_retained_report, invalid, limit,
 };
 use crate::SnapshotDraft as Snapshot;
 use crate::evidence::NativeProjection;

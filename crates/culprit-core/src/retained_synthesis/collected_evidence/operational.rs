@@ -4,8 +4,7 @@ use crate::evidence::NativeProjection;
 mod mssql;
 use super::{
     AnalysisOrigin, AnalysisPolicy, CollectedAnalysisLimit, CollectedAnalysisLimitation, OriginalProjection, Result,
-    RetainedAccess, Roster, SourceOutcome, SourceState, catalogs, finish_retained_report, invalid, limit,
-    native_operations, snapshot, source_id,
+    RetainedAccess, Roster, SourceOutcome, SourceState, catalogs, finish_retained_report, invalid, limit, source_id,
 };
 use crate::{
     CleanupHolder, Deadlock, DeadlockReport, MeasurementScope, OpenTransaction, PlanCacheUse, Pressure, Report,

@@ -252,14 +252,7 @@ pub(crate) fn assemble_finding<T>(id: &str, decision: Decision<T>, verdict: Verd
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        Applicability, Bound, Category, CheckDecl, CheckId, CounterClock, DatabaseIdentity, Decision, EngineAccess,
-        EngineId, EngineRefusal, Evidence, Finding, Fix, Impact, Metric, MetricEvidence, MetricKey, MetricValue, Scan,
-        ScoreBasis, SectionProvenance, Severity, SubjectKind, Tense, Unit, UtcInstant, Verdict, Words, base_score,
-        counter_days, counters_may_be_reset_in, days_between, days_counted, decision, metric, parse_utc_instant,
-        subject, t, verify_origin,
-    };
-    use crate::analysis::support::{finding, score_for_share};
+    use super::{DatabaseIdentity, EngineId, EngineRefusal, SectionProvenance, UtcInstant, verify_origin};
 
     #[test]
     fn native_evidence_matches_the_entire_acquisition() {

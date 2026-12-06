@@ -3,15 +3,13 @@
 //! statement's shape) is here; each check is a file of its own.
 
 pub(crate) use crate::analysis::indexes::scan_groups_in;
-#[cfg(test)]
-pub(crate) use crate::analysis::support::mssql;
 pub(crate) use crate::analysis::support::{
     LockHolder, app_queries_in, burst_hours, check_query_plan, find_lock_holder_in, first_verb, index_work_is_material,
     is_monitoring_query_for_check, is_monitoring_query_in, log_lock_waits, main_statement, names_table,
     parse_epoch_seconds, predicate_columns, query_handle, query_handle_of, query_impact, severity_for_recent_time,
     severity_for_time_of, since_phrase_in, statistics_maintenance_table, write_target_in, write_targets_with,
 };
-pub(crate) use crate::{Finding, NodeKind, Plan, PlanVariant, PlanWarning, QueryStat, SnapshotDraft as Snapshot};
+pub(crate) use crate::{Finding, NodeKind, PlanVariant, PlanWarning, QueryStat, SnapshotDraft as Snapshot};
 #[cfg(test)]
 use culprit_model::Metric;
 pub(crate) use culprit_model::finding::{Category, CheckInfo};

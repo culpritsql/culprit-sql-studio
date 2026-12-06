@@ -1,4 +1,3 @@
-use super::common;
 use crate::telemetry::PERFORMANCE_COUNTER_PROFILE_PROPERTY;
 use crate::telemetry::{
     CounterNature, CounterUnit, DATABASE_PERFORMANCE_COUNTER_PROFILE, MAX_NATIVE_COUNTERS,

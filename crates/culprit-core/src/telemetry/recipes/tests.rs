@@ -1,7 +1,7 @@
 use super::{
-    CollectionBudget, CollectionRequest, CollectionSubject, FocusedRecipeKind, MAX_TELEMETRY_RECIPES,
-    MssqlFocusedRecipeKind, RecipeAdmission, RecipeDescriptor, RecipePurpose, RecipeSelector, RecipeSubject,
-    SharedResourceKind, TelemetryCollection, recipe_catalog_is_valid,
+    CollectionBudget, CollectionRequest, CollectionSubject, FocusedRecipeKind, MAX_TELEMETRY_RECIPES, RecipeAdmission,
+    RecipeDescriptor, RecipePurpose, RecipeSelector, RecipeSubject, SharedResourceKind, TelemetryCollection,
+    recipe_catalog_is_valid,
 };
 use crate::telemetry::MssqlDataset;
 use crate::telemetry::{CollectionSelection, SnapshotDataset};

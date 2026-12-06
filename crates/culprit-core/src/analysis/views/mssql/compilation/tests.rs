@@ -1,6 +1,4 @@
-use super::{
-    CompilationEvidence, CompilationReport, MssqlQueryCompilation, Result, SourceOutcome, SourceState, explain, t,
-};
+use super::{CompilationEvidence, CompilationReport, MssqlQueryCompilation, Result, SourceOutcome, SourceState, t};
 use crate::{CompilationMemory, ResetMarker, telemetry::*};
 
 pub(crate) fn explain_native(

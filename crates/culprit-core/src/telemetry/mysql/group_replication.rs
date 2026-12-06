@@ -1,7 +1,7 @@
 //! Original MySQL Group Replication points. A group view is not a counter-reset epoch.
+use crate::Result;
 use crate::telemetry::MysqlDataset;
 use crate::telemetry::{CollectionDescription, SnapshotDataset, SourceObservation, StateSnapshotDescription};
-use crate::{Error, Result};
 use culprit_model::SourceContinuity;
 use culprit_protocol::{CollectionStop, NativeReadContext};
 

@@ -34,8 +34,8 @@ impl ParallelWorkerCounts {
 #[cfg(test)]
 mod tests {
     use super::{
-        Deserialize, MeasurementValue, PG_WORKERS_LAUNCHED, PG_WORKERS_REQUESTED, ParallelWorkerCounts,
-        RuntimeMetricKey, RuntimeMetricUnit, Serialize, StatementCounter, TS,
+        MeasurementValue, PG_WORKERS_LAUNCHED, PG_WORKERS_REQUESTED, ParallelWorkerCounts, RuntimeMetricKey,
+        RuntimeMetricUnit, StatementCounter,
     };
     fn counter(key: &str, value: u64) -> StatementCounter {
         StatementCounter {

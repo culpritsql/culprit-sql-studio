@@ -1,5 +1,4 @@
 use super::{CollectionDescription, NativeReadContext, Result, SnapshotDataset};
-use crate::Error;
 use crate::telemetry::MssqlDataset;
 use crate::telemetry::{SourceObservation, StateSnapshotDescription};
 use culprit_model::{ObservationBounds, SourceContinuity};

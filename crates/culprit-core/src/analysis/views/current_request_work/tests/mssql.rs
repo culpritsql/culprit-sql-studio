@@ -1,7 +1,7 @@
 use super::{
     ActivityKey, ActivityScopeBasis, CurrentRequestWorkProfile, CurrentRequestWorkSnapshot, DatabaseIdentity,
-    DefinitionPayload, FocusedRequestMembership, NativeActivityIdentity, SourcePartition, SourceState,
-    StateSourceCoverage, explain, snapshot, t,
+    FocusedRequestMembership, NativeActivityIdentity, SourcePartition, SourceState, StateSourceCoverage, explain,
+    snapshot, t,
 };
 use crate::format;
 use culprit_mssql::request_work::MssqlCurrentPlanUnavailable;

@@ -217,11 +217,7 @@ impl Rule {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        Action, Decision, Finding, FindingPlanChange, FindingRole, Policy, QueryStat, ReadChange, Refine,
-        RefineFixture, RefinementDecision, Rule, Severity, SubjectKind, add_metrics, coverage, decide, format, key,
-        merge, query_is_history, single, support, t, timeline,
-    };
+    use super::{SubjectKind, add_metrics, key, support};
     use culprit_model::finding::Category;
     use culprit_model::{Metric, Unit};
 
@@ -264,9 +260,7 @@ mod tests {
 #[cfg(test)]
 mod scope_tests {
     use super::{
-        Action, Decision, Finding, FindingPlanChange, FindingRole, Policy, QueryStat, ReadChange, Refine,
-        RefineFixture, RefinementDecision, Rule, Severity, SubjectKind, add_metrics, coverage, decide, format, key,
-        merge, query_is_history, single, support, t, timeline,
+        FindingPlanChange, FindingRole, Policy, RefineFixture, Rule, Severity, SubjectKind, support, timeline,
     };
     use crate::SnapshotDraft as Snapshot;
     use crate::{QueryStoreScope, RuntimePopulationCatalog, TuningAdvice};

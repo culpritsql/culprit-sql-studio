@@ -1,8 +1,8 @@
 //! PostgreSQL, including the managed services (RDS, Aurora, Azure, Cloud SQL).
 
 use super::{
-    EditorCatalogQueries, EngineAccess, EngineRefusal, ExistingIndexAdvice, ExistingIndexChange, MissingWaitEvidence,
-    NativeEngineSpec, OperationalDashboard, Profile, ResolvedSnapshot, SettingChange, key, t,
+    EditorCatalogQueries, ExistingIndexAdvice, ExistingIndexChange, MissingWaitEvidence, NativeEngineSpec,
+    OperationalDashboard, SettingChange, key, t,
 };
 use crate::retained_synthesis::collected_evidence::catalogs;
 

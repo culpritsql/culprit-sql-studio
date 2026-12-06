@@ -2,10 +2,10 @@
 use super::{
     ActivityPolicy, CollectionDescription, DefinitionPayload, DiagnosticActivityRow, DiagnosticEpisode,
     DiagnosticEvidenceRef, DiagnosticSignal, ExportedRecord, GrantStatementRelationship, NativeIdentity,
-    NativeReadContext, Observation, ObservationBody, PayloadUnavailable, SnapshotDataset, SourceContinuity,
-    SourceObservation, SourcePartition, SourceReadExecutionScope, SourceReadFocus, SourceReadQuestion,
-    StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, digest, observe_diagnostic_activity,
-    request_memory_evidence, request_memory_investigation_fixture,
+    NativeReadContext, PayloadUnavailable, SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition,
+    SourceReadExecutionScope, SourceReadFocus, SourceReadQuestion, StateSnapshotDescription, StateSourceCoverage,
+    TelemetryRecord, digest, observe_diagnostic_activity, request_memory_evidence,
+    request_memory_investigation_fixture,
 };
 use crate::telemetry::MssqlDataset;
 use crate::telemetry::MssqlQuestion;

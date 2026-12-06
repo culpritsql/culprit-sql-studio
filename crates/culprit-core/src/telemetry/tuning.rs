@@ -58,10 +58,9 @@ impl TuningObservation {
 #[cfg(test)]
 mod tests {
     use super::{
-        CaptureIdentity, CollectionDescription, DatabaseIdentity, DefinitionContentKind, DefinitionPayload,
-        Deserialize, ExportedRecord, MssqlDataset, NativeForcedPlan, NativeQueryHint, REDACTION_VERSION, Serialize,
-        SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition, StateSnapshotDescription,
-        StateSourceCoverage, TS, TelemetryRecord, TuningFact, TuningObservation, digest,
+        CaptureIdentity, CollectionDescription, DefinitionContentKind, DefinitionPayload, ExportedRecord, MssqlDataset,
+        NativeForcedPlan, NativeQueryHint, REDACTION_VERSION, SnapshotDataset, SourceContinuity, SourceObservation,
+        StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, TuningFact, TuningObservation, digest,
     };
     use crate::facts::{EngineFact, MssqlFact};
 

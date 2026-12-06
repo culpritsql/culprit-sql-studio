@@ -1,16 +1,14 @@
 //! MySQL and MariaDB, told apart by the server's product where they differ.
 
 use super::{
-    Dialect, EditorCatalogQueries, EngineAccess, ExistingIndexAdvice, ExistingIndexChange, IndexVisibility,
-    MissingWaitEvidence, NativeEngineSpec, OperationalDashboard, ProductDescriptor, Profile, ResolvedSnapshot,
-    ServerInfo, SettingChange, key, t,
+    Dialect, EditorCatalogQueries, ExistingIndexAdvice, ExistingIndexChange, IndexVisibility, MissingWaitEvidence,
+    NativeEngineSpec, OperationalDashboard, ProductDescriptor, ServerInfo, SettingChange, key, t,
 };
 use crate::model::Capability;
 use crate::retained_synthesis::collected_evidence::catalogs;
 
 mod connection_outcomes;
 use culprit_mysql_portable as portable;
-pub use culprit_mysql_portable::ID;
 use portable::PRIMARY_PRODUCT;
 
 pub(super) struct Mysql;

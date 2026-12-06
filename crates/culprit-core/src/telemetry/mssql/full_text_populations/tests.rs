@@ -4,7 +4,6 @@ use super::{
     SourceContinuity, SourceObservation, StateSnapshotDescription, full_text_point_fits_source,
     full_text_population_context,
 };
-use crate::Observation;
 use crate::telemetry::MssqlDataset;
 use crate::telemetry::{
     CollectionRequest, CollectionSelection, ExportedRecord, MssqlObjectIdentity, RecipeSelector, TelemetryCollection,

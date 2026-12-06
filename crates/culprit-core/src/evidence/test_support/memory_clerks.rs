@@ -1,8 +1,8 @@
 //! Native-shaped grouped allocations use the existing sealed CounterSet capture; no source or cost is qualified.
 use super::{
     CollectionDescription, CollectionTarget, CounterUnit, NativeCounterSample, NativeCounterSet, NativeIdentity,
-    Observation, SharedResourceIdentity, SharedResourceKind, SnapshotDataset, SourceContinuity, SourceObservation,
-    SourcePartition, StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, digest,
+    SharedResourceIdentity, SharedResourceKind, SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition,
+    StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, digest,
 };
 use culprit_model::MeasurementScope;
 

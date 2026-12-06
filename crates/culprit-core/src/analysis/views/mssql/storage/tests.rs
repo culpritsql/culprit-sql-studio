@@ -1,6 +1,6 @@
 use super::{
-    MssqlDatabaseFile, Observation, ObservationBody, ObservationReadContext, Snapshot, SourceState,
-    StateSourceCoverage, StorageFileSizeBasis, StorageRead, explain, explain_snapshot, t,
+    MssqlDatabaseFile, ObservationReadContext, Snapshot, SourceState, StateSourceCoverage, StorageFileSizeBasis,
+    StorageRead, explain, explain_snapshot, t,
 };
 pub(crate) fn read() -> StorageRead {
     let fixture: serde_json::Value =

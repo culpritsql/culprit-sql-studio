@@ -4,7 +4,6 @@ use super::{
 };
 use crate::DatabaseIdentity;
 use crate::MeasurementScope;
-use crate::Observation;
 use crate::telemetry::{ActivityClient, DefinitionPayload, REDACTION_VERSION, TelemetryRecord, digest};
 use culprit_model::SharedResourceKind;
 use culprit_model::{ActivityScopeBasis, NativeIdentity, SharedResourceIdentity};

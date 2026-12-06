@@ -4,7 +4,7 @@ use super::{
     CollectionRequest, CollectionSelection, CollectionSubject, CurrentRequestWorkProfile, DefinitionPayload,
     ExportedRecord, FROM, FocusedRequestBinding, FocusedRequestMembership, FocusedRequestResult,
     NativeActivityIdentity, NativeIdentity, SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition,
-    StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, UNTIL, focus_from_original, original,
+    StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, UNTIL, focus_from_original,
 };
 use crate::telemetry::{
     PostgresCopyCommand, PostgresCopyIo, PostgresCopyProgress, PostgresCopyWorkObservation, bind_postgres_copy,

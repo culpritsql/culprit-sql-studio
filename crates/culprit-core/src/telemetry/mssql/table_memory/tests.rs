@@ -2,7 +2,6 @@ use super::{
     CollectionDescription, MSSQL_TABLE_MEMORY_SOURCE, MssqlTableMemory, MssqlTableMemoryMetadata, SnapshotDataset,
     table_memory_context, table_memory_point_fits_source,
 };
-use crate::Observation;
 use crate::telemetry::CollectionSelection;
 use crate::telemetry::MssqlDataset;
 use crate::telemetry::{

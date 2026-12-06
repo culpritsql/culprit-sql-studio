@@ -25,10 +25,7 @@ pub use original_projection::operational_read as operational_read_from_original;
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        BUILTIN_RULES_VERSION, ChecksSynthesizer, DeliveryProblem, Error, checks_synthesis,
-        operational_read_from_original, original_projection, remap_integrity,
-    };
+    use super::{DeliveryProblem, remap_integrity};
     use culprit_model::locate_error;
 
     #[test]

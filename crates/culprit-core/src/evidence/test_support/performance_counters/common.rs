@@ -5,8 +5,6 @@ use super::{
     PERFORMANCE_COUNTER_ROWS_PROPERTY, ResetMarker, ResourceGovernorCounterCase, SourceObservation,
     StateSourceCoverage, TelemetryRecord, digest, resource_governor_counter_evidence,
 };
-use crate::Observation;
-use crate::evidence::test_support::assert_operational_capture;
 use crate::telemetry::{
     CounterNature, CounterRatioIssue, MSSQL_COMMON_COUNTER_PROFILE, PerformanceCounterFamily,
     PerformanceCounterInstances, resource_governor_counter_set,

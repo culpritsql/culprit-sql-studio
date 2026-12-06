@@ -5,7 +5,7 @@ use super::{
     NativeQueryIdentityExt, NativeWaitMeaning, PlanDefinition, QueryDefinition, QueryHistoryDescription,
     QueryHistoryPopulationBinding, QueryWaitSemantics, RuntimeMeasurement, RuntimeMetric, RuntimeMetricKey,
     RuntimeMetricUnit, SourceObservation, StatementOrigin, StatementReferences, TelemetryInterval, TelemetryRecord,
-    WaitCaptureCoverage, WaitCaptureState, WaitClass, WaitDisposition, WaitMeasurement, fixture, plan_in,
+    WaitCaptureCoverage, WaitCaptureState, WaitClass, WaitDisposition, WaitMeasurement, fixture,
 };
 
 pub(super) fn source() -> CollectionDescription {

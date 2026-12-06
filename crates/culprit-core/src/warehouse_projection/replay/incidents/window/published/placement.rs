@@ -105,12 +105,8 @@ fn optional_utc(value: Option<&str>) -> Option<Option<String>> {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        BTreeMap, BTreeSet, DerivedChange, DerivedFinding, DiagnosticCaptureRef, ObservationTimes,
-        PublishedResourceWindow, Result, WindowNativeClock, WindowOriginalTime, WindowRowPlacement, WindowRowTime,
-        invalid, optional_utc, utc,
-    };
-    use crate::warehouse_projection::replay::incidents::window::published;
+    use super::utc;
+
     #[test]
     fn offset_free_and_non_utc_event_labels_do_not_become_utc_window_placement() {
         assert!(utc("2020-01-01T07:30:00").is_none());

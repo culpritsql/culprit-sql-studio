@@ -137,7 +137,6 @@ pub use culprit_clickhouse_knowledge::evidence::{
 pub use culprit_protocol::{FileFeedPosition, FileFeedRange};
 #[cfg(test)]
 pub(in crate::telemetry) use mssql::compiler_admission;
-pub(in crate::telemetry) use mssql::worker_starvation;
 pub use mssql::{
     CACHED_RUNTIME_READ_SOURCE, CONFIGURED_LOG_RATES_SOURCE, CacheEntryMemoryFocus, CacheEntryStatement,
     CacheKeyAttribute, CachedRuntimeRead, CachedRuntimeReadOrigin, CleanupSnapshot, CompilationBaseline,
@@ -434,7 +433,6 @@ pub use diagnostic_observation::{
     ReplicationHistoryFrame, ReplicationPressureFrame, RetainedDiagnosticRoute, observe_diagnostic_activity,
     observe_diagnostic_original, observe_diagnostic_page_task,
 };
-use diagnostics::OriginalCaptureClassifier;
 pub use diagnostics::{
     ClickHouseOriginalCondition, CompilationAdmissionReport, DIAGNOSTIC_CONTROLLER_VERSION, DIAGNOSTICS_SOURCE,
     DiagnosticAnalysisIssue, DiagnosticAnalysisStatus, DiagnosticCaptureRef, DiagnosticCheckpoint,
@@ -552,7 +550,6 @@ pub use replication::{
     NativeReplicationSample, ReplicationFact, ReplicationObservation, mysql_channel_observation,
 };
 pub use replication_snapshot::{MAX_REPLICATION_OBSERVATIONS, ReplicationReadContext, ReplicationSnapshot};
-use replication_trends::member_reading_in_capture;
 pub use replication_trends::{
     REPLICATION_PRESSURE_CAPTURE_COUNT, ReplicationGauge, ReplicationGaugeKey, ReplicationGaugeReading,
     ReplicationGaugeSample, ReplicationHistory, ReplicationHistoryBoundary, ReplicationMemberCondition,

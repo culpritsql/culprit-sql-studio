@@ -323,16 +323,9 @@ pub fn assert_worker_starvation_capture(
 #[cfg(test)]
 mod tests {
     use super::{
-        ActivityScopeBasis, ActivityWait, ActivityWaitClass, ActivityWaitOwner, BTreeMap, CaptureIdentity,
-        CaptureRevision, CollectionDescription, CollectionTarget, DefinitionPayload, DiagnosticEvidenceRef,
-        ExportedRecord, MSSQL_SCHEDULER_FIELDS, MSSQL_SCHEDULER_OBJECT, MeasurementScope, MeasurementValue,
-        MssqlDataset, MssqlNativeFieldKind, MssqlPrerequisite, MssqlQuestion, MssqlWorkerBinding, MssqlWorkerRequest,
-        MssqlWorkerStarvationPoint, MssqlWorkerTask, MssqlWorkerWait, NativeCounterSample, NativeCounterSet,
-        NativeIdentity, NativeReadContext, Observation, ObservationBody, OriginalProjection, SnapshotDataset,
-        SourceContinuity, SourceObservation, SourcePartition, SourceReadExecutionScope, SourceReadFocus,
-        SourceReadPrerequisite, SourceReadQuestion, StateSnapshotDescription, StateSourceCoverage, TaskRequestCheck,
-        TaskRequestState, TelemetryRecord, activity_observation, actor, digest, request_memory_investigation_fixture,
-        shared_investigation_fixture, task, wait, worker_starvation_basis, worker_starvation_result,
+        CaptureIdentity, CaptureRevision, CollectionTarget, DiagnosticEvidenceRef, ExportedRecord, MssqlPrerequisite,
+        MssqlQuestion, SourcePartition, SourceReadExecutionScope, SourceReadFocus, SourceReadPrerequisite,
+        SourceReadQuestion, digest, worker_starvation_basis,
     };
     #[test]
     fn worker_basis_declares_its_actual_controlled_native_owner_before_canonical_receipts_and_refuses_unknowns() {

@@ -1,7 +1,7 @@
 use super::{
     CONFIGURED_LOG_RATES_SOURCE, CollectionDescription, ConfiguredLogRateLimits, CounterUnit, NativeCounterSample,
-    NativeCounterSet, NativeIdentity, Observation, SnapshotDataset, SourceContinuity, SourceObservation,
-    SourcePartition, StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, canonical_time,
+    NativeCounterSet, NativeIdentity, SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition,
+    StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, canonical_time,
 };
 
 /// These are independent current configuration points, not historical utilization or a current limiter sample.

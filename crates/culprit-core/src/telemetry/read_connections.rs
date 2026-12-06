@@ -1,6 +1,6 @@
 //! Original capture-route self-observation. These client phases establish no database/member or native cost.
 use super::{
-    CollectionStop, Deserialize, Error, ObservationBounds, ReadStopCount, Serialize, TS, canonical_time, valid_digest,
+    CollectionStop, Deserialize, ObservationBounds, ReadStopCount, Serialize, TS, canonical_time, valid_digest,
 };
 use crate::ErrorCode;
 

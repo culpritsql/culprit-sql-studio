@@ -2,7 +2,7 @@
 use super::{
     CollectionDescription, DIAGNOSTIC_CONTROLLER_VERSION, DiagnosticAnalysisIssue, DiagnosticAnalysisStatus,
     DiagnosticCaptureRef, DiagnosticCheckpoint, DiagnosticEpisode, DiagnosticFocusUpdate,
-    DiagnosticInvestigationIntent, DiagnosticReport, DiagnosticRevision, Observation, ReferencedObservation, Result,
+    DiagnosticInvestigationIntent, DiagnosticReport, DiagnosticRevision, ReferencedObservation, Result,
     SourceObservation, TelemetryRecord, invalid,
 };
 use crate::telemetry::MssqlDiagnosticFocus;

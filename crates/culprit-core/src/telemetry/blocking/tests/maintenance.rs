@@ -2,7 +2,6 @@ use super::{
     CollectionDescription, FocusedRequestBinding, FocusedRequestMembership, SourceObservation, SourcePartition,
     StateSourceCoverage, digest, fixture,
 };
-use crate::DatabaseIdentity;
 use crate::maintenance_blocking_report::maintenance_blocking_focus;
 use crate::telemetry::{
     FocusedRequestResult, FocusedSnapshotHeader, SnapshotCaptureHeader, SnapshotDataset, StateSnapshotDescription,

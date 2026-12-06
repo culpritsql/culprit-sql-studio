@@ -4,8 +4,7 @@ use super::{
     CaptureIdentity, CollectionDescription, ExportedRecord, NativeIdentity, NativePlanIdentityExt,
     NativeQueryIdentityExt, NativeReadContext, PageServerReadAvailability, PageServerReadStatistics,
     QueryHistoryPopulationBinding, QueryHistoryPopulationBindingEntry, SharedResourceIdentity, SharedResourceKind,
-    SourceCompletion, SourceObservation, SourcePartition, TelemetryRecord, digest, page_server_read_evidence_cases,
-    page_server_reads,
+    SourceCompletion, SourceObservation, SourcePartition, TelemetryRecord, digest,
 };
 
 pub fn boxed_query_history_evidence() -> (CollectionDescription, Vec<TelemetryRecord>) {

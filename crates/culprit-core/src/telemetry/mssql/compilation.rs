@@ -78,13 +78,9 @@ impl CompilationSnapshot {
 #[cfg(test)]
 mod tests {
     use super::{
-        BTreeSet, CompilationBaseline, CompilationCounterPoint, CompilationSnapshot, CounterUnit, DatabaseIdentity,
-        DefinitionPayload, Deserialize, MAX_COMPILATION_BASELINE_BYTES, MAX_QUERY_COMPILATION_OBSERVATIONS,
-        MssqlCompilationStage, MssqlCompilationTimings, MssqlQueryCompilation, NativeCounterSample, NativeCounterSet,
-        NativeIdentity, NativeQueryIdentity, NativeReadContext, Observation, PayloadUnavailable, Serialize,
-        StatementOrigin, TS, TelemetryRecord, comparison, compilation_baseline_from_observations,
-        compilation_baseline_from_snapshot, compilation_context_is_valid, compilation_counter_point,
-        compilation_namespace, digest, native_context_fits_database,
+        CompilationSnapshot, CounterUnit, DefinitionPayload, MAX_QUERY_COMPILATION_OBSERVATIONS,
+        MssqlCompilationTimings, MssqlQueryCompilation, NativeCounterSample, NativeCounterSet, NativeIdentity,
+        NativeQueryIdentity, PayloadUnavailable, StatementOrigin, TelemetryRecord, digest,
     };
     pub(super) fn observation() -> MssqlQueryCompilation {
         MssqlQueryCompilation {

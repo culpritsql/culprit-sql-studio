@@ -3,7 +3,7 @@ use super::{
     MaintenanceProgressSnapshot, NativeActivityIdentity, NativeIdentity, NativeReadContext, ObservationBody,
     PostgresIndexBuildProgress, PostgresMaintenanceProgressObservation, PostgresMaintenanceWork,
     SharedResourceIdentity, SharedResourceKind, SourcePartition, StateSourceCoverage, YsqlIndexBuildProgress,
-    YsqlMaintenanceProgressObservation, bind_postgres_maintenance, bind_yugabyte_maintenance, explain, t,
+    YsqlMaintenanceProgressObservation, explain, t,
 };
 use crate::format;
 use crate::{

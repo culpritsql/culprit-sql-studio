@@ -7,8 +7,6 @@ pub(crate) use crate::analysis::support::{
     app_queries_in, check_monitoring_query, check_queries_touching, check_query_plan, first_verb, log_lock_waits,
     main_statement, mentions_word, names_table, predicate_columns, query_handle_of, writes_table_in,
 };
-#[cfg(test)]
-pub(crate) use crate::analysis::support::{mssql, rate_per_day_of};
 pub(crate) use crate::{EngineAccess, Finding, QueryStat, SnapshotDraft as Snapshot};
 #[cfg(test)]
 pub(crate) use crate::{FileIo, FileKind};

@@ -1,7 +1,7 @@
 use super::{
-    CollectionDescription, HYPERSCALE_LOG_COMPONENTS_SOURCE, HyperscaleLogComponent, NativeIdentity, Observation,
-    ObservationBody, SharedResourceIdentity, SharedResourceKind, SnapshotDataset, SourceContinuity, SourceObservation,
-    SourcePartition, StateSnapshotDescription, StateSourceCoverage, TelemetryRecord,
+    CollectionDescription, HYPERSCALE_LOG_COMPONENTS_SOURCE, HyperscaleLogComponent, NativeIdentity,
+    SharedResourceIdentity, SharedResourceKind, SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition,
+    StateSnapshotDescription, StateSourceCoverage, TelemetryRecord,
 };
 use crate::telemetry::MssqlDataset;
 /// Controlled native component reports; these fixtures are not native execution/cost qualification.

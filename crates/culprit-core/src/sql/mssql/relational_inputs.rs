@@ -53,10 +53,7 @@ fn declaration(tokens: &[Token<'_>]) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        MssqlRelationName, MssqlRelationReference, declaration, mssql_declared_table_variable,
-        mssql_redacted_relational_references, mssql_relational_references, readings_for_grammar, references,
-    };
+    use super::mssql_declared_table_variable;
 
     #[test]
     fn only_complete_inline_local_declarations_are_identified() {

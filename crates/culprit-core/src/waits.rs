@@ -199,13 +199,7 @@ pub fn known_category_key(category: &str) -> Option<&'static str> {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        ActivityCategory, ActivityEvent, ActivityHistory, ActivityPeriod, ActivityQuery, ActivityReport, CleanupHolder,
-        Deserialize, OpenTransaction, Pressure, PressureNative, QueryWaitCoverage, Serialize, Signal, SignalScope,
-        SignalStatus, SignalUnit, TS, TransactionActivity, WaitCategory, WaitClass, WaitMechanism,
-        WaitMechanismSummary, WaitQuery, WaitSample, WaitSampleCategory, WaitScope, WaitStat, WaitsReport,
-        category_gist_in, category_info_in, category_key, known_category_key, signal_id, t,
-    };
+    use super::{QueryWaitCoverage, Signal, SignalScope, SignalStatus, SignalUnit, WaitClass, WaitStat, category_key};
 
     fn query_with_waits() -> crate::QueryStat {
         serde_json::from_value(serde_json::json!({

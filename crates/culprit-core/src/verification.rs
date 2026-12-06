@@ -246,10 +246,7 @@ fn summary(findings: &[VerifiedFinding], new: usize) -> String {
 
 #[cfg(test)]
 mod counter_verification_tests {
-    use super::{
-        Deserialize, Finding, Report, Serialize, TS, Verification, VerifiedFinding, VerifyStatus, compare_reports,
-        format, still_present_note, summary, t,
-    };
+    use super::{Report, VerifiedFinding, VerifyStatus, compare_reports, still_present_note, summary};
     #[test]
     fn losing_counters_never_proves_a_fix_on_any_provider() {
         for engine in

@@ -1,10 +1,10 @@
 use super::{
     CaptureIdentity, CaptureRevision, CapturedQueryHistoryRead, CapturedReadRef, CapturedStreamRows,
-    CollectionDescription, ExportedRecord, MeasurementValue, NativeIdentity, NativeMeasurementKey,
-    PageServerReadAvailability, PageServerReadStatistics, QueryHistoryDescription, QueryHistoryFragment,
-    QueryHistoryPopulationBinding, ReferenceCoverage, RuntimeMeasurement, RuntimeMetric, RuntimeMetricKey,
-    RuntimeMetricUnit, SourceContinuity, SourceObservation, SourcePartition, SourceState, StatementReferences,
-    TelemetryInterval, TelemetryRecord, TelemetryStream, digest, explain, format, t, unavailable,
+    CollectionDescription, MeasurementValue, NativeIdentity, NativeMeasurementKey, PageServerReadAvailability,
+    PageServerReadStatistics, QueryHistoryDescription, QueryHistoryFragment, QueryHistoryPopulationBinding,
+    ReferenceCoverage, RuntimeMeasurement, RuntimeMetric, RuntimeMetricKey, RuntimeMetricUnit, SourceContinuity,
+    SourceObservation, SourcePartition, SourceState, StatementReferences, TelemetryInterval, TelemetryRecord,
+    TelemetryStream, digest, explain, format, t, unavailable,
 };
 fn original() -> CapturedQueryHistoryRead {
     let source = CollectionDescription {

@@ -73,10 +73,7 @@ pub(super) fn deserialize<'de, D: Deserializer<'de>>(input: D) -> Result<Option<
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        Deserialize, Deserializer, NativeIdentity, PopulationIntent, RecordedScanRequest, ScanRequestSummary,
-        Serialize, Serializer, SnapshotOptions, TS, deserialize, serialize,
-    };
+    use super::{NativeIdentity, SnapshotOptions, deserialize, serialize};
     use serde_json::json;
 
     #[test]

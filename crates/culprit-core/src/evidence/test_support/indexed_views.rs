@@ -1,7 +1,7 @@
 //! Manufactured original mixed catalog states use the existing authenticated Indexes codec and source.
 use super::{
-    CollectionDescription, IndexConfigurationCase, MssqlIndexParentKind, MssqlIndexUsage, Observation, ObservationBody,
-    SourceObservation, StateSourceCoverage, TelemetryRecord, index_configuration_evidence,
+    CollectionDescription, IndexConfigurationCase, MssqlIndexParentKind, MssqlIndexUsage, SourceObservation,
+    StateSourceCoverage, TelemetryRecord, index_configuration_evidence,
 };
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum IndexedViewsCase {

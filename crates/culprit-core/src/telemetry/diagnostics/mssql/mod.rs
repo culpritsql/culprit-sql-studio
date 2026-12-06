@@ -1,8 +1,7 @@
 //! SQL Server diagnostic state, recovery proof, and report input checks.
 use super::{
     ActivityRequestFocus, ActivityRequestSelector, CollectionDescription, DiagnosticEpisode, DiagnosticFocus,
-    DiagnosticInvestigationIntent, DiagnosticReport, DiagnosticSignal, NativeReadContext, PageFocusPrerequisite,
-    PageSelectionPrerequisite, Result, SourceObservation,
+    DiagnosticInvestigationIntent, DiagnosticReport, DiagnosticSignal, NativeReadContext, Result, SourceObservation,
 };
 use crate::telemetry::{
     ActivityFrameEvidence, CollectionSelection, DeliveryProblem, FocusedRecipeKind, MssqlDiagnosticFocus,

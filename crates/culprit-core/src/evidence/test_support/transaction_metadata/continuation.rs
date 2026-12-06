@@ -1,11 +1,11 @@
 //! One shared controlled corpus exercises repeated originals and canonical readback, never native wait/cost acceptance.
 use super::{
     ActivityPolicy, CaptureIdentity, CaptureRevision, CollectionDescription, DiagnosticActivityRow,
-    DiagnosticCaptureRef, DiagnosticEpisode, DiagnosticEvidenceRef, ExportedRecord, Observation, ObservationBody,
-    SourceContinuity, SourceObservation, SourcePartition, SourceReadExecutionScope, SourceReadFocus,
-    SourceReadQuestion, TelemetryRecord, TransactionMetadataAnswer, TransactionMetadataCase, TransactionMetadataWait,
-    actor, digest, observe_diagnostic_activity, transaction_metadata_fits_source, transaction_metadata_original,
-    transaction_metadata_original_at, transaction_metadata_result_at,
+    DiagnosticCaptureRef, DiagnosticEpisode, DiagnosticEvidenceRef, ExportedRecord, SourceContinuity,
+    SourceObservation, SourcePartition, SourceReadExecutionScope, SourceReadFocus, SourceReadQuestion, TelemetryRecord,
+    TransactionMetadataAnswer, TransactionMetadataCase, TransactionMetadataWait, actor, digest,
+    observe_diagnostic_activity, transaction_metadata_original, transaction_metadata_original_at,
+    transaction_metadata_result_at,
 };
 use crate::telemetry::DiagnosticCheckpointPart;
 use crate::telemetry::PostgresQuestion;

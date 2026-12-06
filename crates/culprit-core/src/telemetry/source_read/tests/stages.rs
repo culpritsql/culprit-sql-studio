@@ -4,7 +4,7 @@ use super::{
     CollectionBudget, DiagnosticAnalysisIssue, DiagnosticAnalysisStatus, DiagnosticEpisode, DiagnosticFocus,
     DiagnosticInvestigationIntent, DiagnosticLifecycle, DiagnosticRecoveryProof, DiagnosticRevision, Original,
     SourceReadFocus, SourceReadQuestion, SourceReadStage, SourceReadStageState, SourceReadStages, TelemetryRecord,
-    digest, log_rates, original, recipe, result_capture,
+    digest, original, recipe, result_capture,
 };
 use crate::telemetry::DiagnosticFocusPlan;
 use crate::telemetry::MAX_DIAGNOSTIC_INPUTS;

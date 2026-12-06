@@ -1,5 +1,4 @@
 //! A current scan supplies no ownership, continuity or runtime completion for these independent originals.
-use super::recorded_operational;
 use crate::SnapshotDraft as Snapshot;
 pub(crate) fn explain(snapshot: &Snapshot) -> Option<Vec<crate::FullTextPopulationReport>> {
     super::recorded_operational::explain(

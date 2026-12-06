@@ -1,5 +1,5 @@
 use super::super::{
-    CapturedState, DATABASE_PROPERTIES_SOURCE, DeliveryProblem, EvidenceCapture, Result, Roster, SnapshotDataset,
+    CapturedState, DATABASE_PROPERTIES_SOURCE, DeliveryProblem, EvidenceCapture, Result, SnapshotDataset,
     database_properties_read,
 };
 use crate::collected_resource_analysis::CollectedDatabasePropertiesAnalysis;

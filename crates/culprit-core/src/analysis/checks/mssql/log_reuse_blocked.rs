@@ -36,10 +36,7 @@ fn run(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> crate::Result<Ve
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        Category, CheckInfo, Evidence, Finding, ID, LogReuseBlockedCheck, LogReuseDiagnosis, Observation, Scan,
-        SnapshotBase, bind, log_reuse_blocked_info, run, t,
-    };
+    use super::LogReuseBlockedCheck;
     use crate::{FileKind, FileScope, Severity, SnapshotDraft as Snapshot, operations::SpaceUsage};
 
     fn log_snapshot(used: f64, total: f64, growth_enabled: bool, reuse_wait: Option<&str>) -> Snapshot {

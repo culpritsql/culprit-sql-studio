@@ -57,13 +57,10 @@ fn explain_read_impl(
 #[cfg(test)]
 mod tests {
     use super::{
-        CapturedState, CollectedReplicationAnalysis, CollectionDescription, DeliveryProblem, EvidenceCapture,
-        EvidenceFamily, ReplicationObservation, ReplicationSnapshot, Result, Roster, SnapshotDataset, SourceContinuity,
-        SourceObservation, SourcePartition, StateSnapshotDescription, StateSourceCoverage, explain_read,
-        explain_read_impl, locate_error, remap_integrity, replication_impl,
+        CollectionDescription, DeliveryProblem, SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition,
+        StateSnapshotDescription, StateSourceCoverage, explain_read,
     };
     use crate::DatabaseIdentity;
-    use crate::retained_synthesis::collected_resources::explain_replication_read;
 
     #[test]
     fn a_rejected_view_keeps_its_rule_when_synthesis_returns_integrity() {

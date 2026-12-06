@@ -1,7 +1,5 @@
 use crate::DatabaseIdentity;
-use crate::Observation;
 use crate::telemetry::MssqlDataset;
-use crate::telemetry::mssql::request_resources;
 use crate::telemetry::{
     CollectionDescription, ExecutionGrantObservation, MssqlStoredTempdbDataLimits, MssqlWorkloadGroupTempdbObservation,
     SnapshotDataset, request_grant_fits_source,

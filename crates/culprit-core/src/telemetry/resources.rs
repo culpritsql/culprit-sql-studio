@@ -184,11 +184,10 @@ fn validate_resource_sample(row: &ResourceMeasurement, source: &CollectionDescri
 mod tests {
     use super::{
         CaptureIdentity, CaptureRevision, CollectionDescription, CollectionStop, CollectionTarget, DataIoAccounting,
-        DatabaseIdentity, DateTime, Deserialize, DiagnosticEvidenceRef, ExportedRecord,
-        MssqlManagedInstanceResourceSample, MssqlResourceReplicaRole, NativeIdentity, NativeResourceReplicaRole,
-        ResourceLimitBasis, ResourceMeasurement, ResourceMetricSample, ResourceSampleRecord, ResourceStatistic,
-        ResourceUnit, SampleHistoryDescription, SampleHistoryHeader, Serialize, SharedResourceIdentity,
-        SharedResourceKind, SourceContinuity, SourceObservation, SourcePartition, TS, TelemetryRecord, digest, mssql,
+        DatabaseIdentity, DiagnosticEvidenceRef, ExportedRecord, MssqlResourceReplicaRole, NativeIdentity,
+        NativeResourceReplicaRole, ResourceLimitBasis, ResourceMeasurement, ResourceMetricSample, ResourceStatistic,
+        ResourceUnit, SampleHistoryDescription, SampleHistoryHeader, SharedResourceIdentity, SharedResourceKind,
+        SourceContinuity, SourceObservation, SourcePartition, TelemetryRecord, digest,
     };
     fn sample() -> ResourceMeasurement {
         ResourceMeasurement {

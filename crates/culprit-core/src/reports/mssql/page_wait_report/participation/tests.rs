@@ -6,7 +6,7 @@ use super::{
     PageWaitObservation, PageWaitRelation, PageWaitRequestState, PageWaitResolution, PayloadUnavailable, Result,
     SessionLifecycle, SharedResourceIdentity, SharedResourceKind, SnapshotDataset, SourceContinuity, SourceObservation,
     SourcePartition, StateSnapshotDescription, StateSourceCoverage, UnknownWaitOwner, digest,
-    page_wait_blocking_participation, page_wait_fits_source,
+    page_wait_blocking_participation,
 };
 use crate::telemetry::MssqlDataset;
 use crate::telemetry::activity_frame::tests::{borrowed, references, request, source};

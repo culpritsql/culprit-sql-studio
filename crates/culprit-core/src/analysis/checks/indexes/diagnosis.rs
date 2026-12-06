@@ -13,11 +13,7 @@ pub(crate) use culprit_check_kit::index_columns_subject_key;
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        CheckDecl, CheckEngines, CheckPlans, EngineAccess, Finding, IndexStat, KeyLayout, Scan, SearchIndex, Snapshot,
-        Usage, catalog_checks, catalog_contribution, index_columns_subject_key, layout, run_registered, search_index,
-        usage,
-    };
+    use super::{CheckEngines, EngineAccess, Scan, Snapshot, catalog_checks, run_registered};
     use crate::analysis::{index_health, indexes};
     use culprit_check_kit as kit;
     use culprit_check_kit::Contributions;

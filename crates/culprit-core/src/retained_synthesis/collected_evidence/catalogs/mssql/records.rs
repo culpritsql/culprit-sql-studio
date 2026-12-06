@@ -1,7 +1,6 @@
 use super::super::{
-    CatalogContext, CatalogExpression, DefinitionPayload, IndexStat, MssqlIndexParentKind, MssqlIndexPresentation,
-    ObjectDefinitionFact, ObjectDefinitionRecord, Observation, ObservationBody, SnapshotDataset, SqlServerRelations,
-    TableStat, TelemetryRecord, relational,
+    CatalogContext, CatalogExpression, DefinitionPayload, MssqlIndexParentKind, MssqlIndexPresentation,
+    ObjectDefinitionFact, ObjectDefinitionRecord, SnapshotDataset, TelemetryRecord, relational,
 };
 use crate::IndexFilterFacts;
 impl CatalogContext {

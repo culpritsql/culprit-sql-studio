@@ -1,5 +1,5 @@
 //! Current catalog disclosure and independently authenticated originals remain separate.
-use super::{admit_explanation, owns_snapshot, recorded_operational};
+use super::admit_explanation;
 use crate::SnapshotDraft as Snapshot;
 pub(crate) fn explain(snapshot: &mut Snapshot) -> Vec<crate::IndexedViewsReport> {
     let mut reports = Vec::new();

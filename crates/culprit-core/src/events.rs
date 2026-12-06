@@ -533,10 +533,8 @@ fn clip(text: &str, max: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::{
-        BTreeSet, ChangeEvent, ChangeStatus, Changes, Deserialize, EventAction, EventKind, EventLink, EventSelection,
-        EventSource, LocalizedText, QueryChange, Serialize, TS, around_then, catalog_key, clip, clock,
-        correlate_for_grammar, correlate_in, epoch, format, in_range, leaf, link, reconcile_records, same_table,
-        short_time, t,
+        BTreeSet, ChangeEvent, ChangeStatus, Changes, EventAction, EventKind, EventSource, QueryChange, around_then,
+        correlate_for_grammar, correlate_in, link,
     };
     use crate::changes::{CompareOptions, Period, PeriodData, PeriodStats, PlanPeriods, QueryPeriods};
     use crate::model::TimelineSource;

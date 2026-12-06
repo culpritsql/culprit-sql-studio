@@ -1,8 +1,8 @@
 use super::{
     CachedRuntimeMetric, CachedRuntimeReadOrigin, CaptureIdentity, CollectionDescription, CompletedSpillEvidence,
-    CompletedSpillRecord, DefinitionPayload, ExportedRecord, MssqlCachedDefinition, MssqlCachedPayload, NativeIdentity,
-    Observation, ObservationBody, PayloadUnavailable, SourceObservation, SourcePartition, StateSourceCoverage,
-    StatementOrigin, TelemetryRecord, cached_statement_read_id, digest, explain,
+    CompletedSpillRecord, DefinitionPayload, MssqlCachedDefinition, MssqlCachedPayload, NativeIdentity,
+    PayloadUnavailable, SourceObservation, SourcePartition, StateSourceCoverage, StatementOrigin, TelemetryRecord,
+    cached_statement_read_id, digest, explain,
 };
 use crate::CompletedSpillReport;
 use crate::telemetry::MssqlDataset;

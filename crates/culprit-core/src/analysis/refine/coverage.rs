@@ -304,10 +304,8 @@ pub(super) fn explained_heavy_query(s: &Snapshot, findings: &mut Vec<Finding>) {
 #[cfg(test)]
 mod tests {
     use super::{
-        BTreeMap, BTreeSet, Decision, ElapsedTimeExplanation, Finding, FindingCause, FindingRole, NodeKind, PlanKind,
-        PlanWarning, Policy, Refine, RefineFixture, RefinementDecision, RefinementOutcome, Rule, Severity, SubjectKind,
-        decide, decide_in, does_not_explain_elapsed_time, heavy_causes, lifecycle, selected_spilling_sort,
-        shares_query, spill_covering_sort, spilling_sort_proofs, support, table_leaf,
+        ElapsedTimeExplanation, Finding, FindingCause, FindingRole, NodeKind, PlanKind, PlanWarning, Policy,
+        RefineFixture, RefinementOutcome, Rule, Severity, SubjectKind, decide, lifecycle, support,
     };
     use crate::SnapshotDraft as Snapshot;
     use culprit_model::Fix;

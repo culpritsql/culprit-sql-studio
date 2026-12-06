@@ -1,8 +1,5 @@
 //! Synthetic native Query Store reads share one logical namespace and retain independent immutable receipts.
-use super::{
-    CollectionDescription, CollectionTarget, Observation, ObservationBody, SourceObservation, TelemetryRecord,
-    query_compilation_evidence,
-};
+use super::{CollectionDescription, CollectionTarget, SourceObservation, TelemetryRecord, query_compilation_evidence};
 
 pub fn compilation_interval_evidence() -> [(CollectionDescription, Vec<TelemetryRecord>); 2] {
     [

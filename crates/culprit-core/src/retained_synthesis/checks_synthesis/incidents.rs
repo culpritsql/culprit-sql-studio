@@ -278,14 +278,7 @@ pub(super) fn distinct(queries: Vec<DerivedIncidentQuery>) -> Result<Vec<Derived
 
 #[cfg(test)]
 mod redaction_tests {
-    use super::{
-        BTreeSet, CollectionDescription, DefinitionPayload, DerivedDiagnosisDescription, DerivedIncident,
-        DerivedIncidentQuery, DiagnosticEpisode, DiagnosticEvidenceRef, DiagnosticOriginalCondition,
-        DiagnosticPopulation, DiagnosticScope, DiagnosticSignal, DiagnosticSourceKind, ExportedRecord,
-        IncidentDatabaseSelector, NativeProjection, Observation, ObservationBody, OriginalProjection, OutputBudget,
-        Result, RetainedAccess, TelemetryRange, TelemetryRecord, affected, contributes_to_episode, digest, distinct,
-        explanations, incident_queries, invalid, locate_error, queries, resolve, revision_rows, t,
-    };
+    use super::DefinitionPayload;
 
     use crate::evidence::test_support;
 

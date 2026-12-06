@@ -165,13 +165,9 @@ impl ObjectDefinitionRecord {
 #[cfg(test)]
 mod tests {
     use super::{
-        CatalogExpression, CollectionStop, DefinitionPayload, Deserialize, MAX_CATALOG_EXPRESSION_BYTES,
-        MssqlCatalogAvailability, MssqlConstraintIssueFields, MssqlDefinitionFact, MssqlIndexPresentation,
-        MssqlObjectIdentity, NativeCatalogCounters, NativeCatalogDefinition, NativeCounterSet, NativeIdentity,
-        NativeRetainedPlan, ObjectDefinitionFact, ObjectDefinitionRecord, PayloadUnavailable, QueryDefinition, Result,
-        Serialize, TS, digest, local_time, mssql, protocol, valid_digest,
+        CatalogExpression, DefinitionPayload, MAX_CATALOG_EXPRESSION_BYTES, MssqlObjectIdentity, PayloadUnavailable,
     };
-    use crate::telemetry::primitives;
+
     #[test]
     fn catalog_expressions_keep_native_versions_and_bound_bodies() {
         let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
@@ -228,14 +224,8 @@ mod tests {
 
 #[cfg(test)]
 mod family_catalog_tests {
-    use super::{
-        CatalogExpression, CollectionStop, DefinitionPayload, Deserialize, MAX_CATALOG_EXPRESSION_BYTES,
-        MssqlCatalogAvailability, MssqlConstraintIssueFields, MssqlDefinitionFact, MssqlIndexPresentation,
-        MssqlObjectIdentity, NativeCatalogCounters, NativeCatalogDefinition, NativeCounterSet, NativeIdentity,
-        NativeRetainedPlan, ObjectDefinitionFact, ObjectDefinitionRecord, PayloadUnavailable, QueryDefinition, Result,
-        Serialize, TS, digest, local_time, mssql, protocol, valid_digest,
-    };
-    use crate::telemetry::primitives;
+    use super::{DefinitionPayload, NativeCatalogDefinition, NativeIdentity, PayloadUnavailable};
+
     use culprit_postgres_knowledge::family::catalog::{CatalogRow, DefinitionKind};
 
     #[test]

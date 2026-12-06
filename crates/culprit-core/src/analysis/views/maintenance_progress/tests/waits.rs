@@ -1,6 +1,6 @@
 use super::{
     EngineFact, FocusedRequestBinding, FocusedRequestMembership, MaintenanceCommand, MaintenanceProgressSnapshot,
-    ObservationBody, PostgresFact, StateSourceCoverage, explain, mutate_pg, snapshot, t,
+    PostgresFact, StateSourceCoverage, explain, mutate_pg, snapshot, t,
 };
 use culprit_postgres_knowledge::maintenance_progress::PostgresIndexWaitPhase;
 

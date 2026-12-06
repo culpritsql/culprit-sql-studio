@@ -302,11 +302,7 @@ pub(crate) fn grade_on_evidence_in(snapshot: &mut Snapshot, access: EngineAccess
 
 #[cfg(test)]
 mod portable_grades {
-    use super::{
-        EngineAccess, Finding, Pressure, ResourcePick, ResourceSample, Severity, Signal, SignalScope, SignalStatus,
-        apply_grade, epoch, format, grade_findings, grade_on_evidence, grade_on_evidence_in, graded_check,
-        graded_declarations, held_cleanup, parse_epoch_seconds, resource_usage, signal_grade, t, worker_pressure,
-    };
+    use super::{Severity, Signal, SignalScope, SignalStatus, apply_grade, graded_check, t};
     use crate::SignalUnit;
 
     #[test]
@@ -331,9 +327,8 @@ mod portable_grades {
 #[cfg(test)]
 mod tests {
     use super::{
-        EngineAccess, Finding, Pressure, ResourcePick, ResourceSample, Severity, Signal, SignalScope, SignalStatus,
-        SignalUnit, apply_grade, epoch, format, grade_findings, grade_on_evidence, grade_on_evidence_in, graded_check,
-        graded_declarations, held_cleanup, parse_epoch_seconds, resource_usage, signal_grade, t, worker_pressure,
+        Pressure, ResourceSample, Severity, Signal, SignalScope, SignalStatus, SignalUnit, format, grade_findings,
+        grade_on_evidence, parse_epoch_seconds, t,
     };
     use crate::SnapshotDraft as Snapshot;
 

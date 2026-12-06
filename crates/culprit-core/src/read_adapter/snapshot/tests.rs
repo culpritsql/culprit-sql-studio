@@ -2,10 +2,10 @@
 use super::{
     BTreeMap, CollectionBudget, CollectionDescription, CollectionRead, CollectionRequest, CollectionSelection,
     CollectionStop, CollectionSubject, CounterUnit, ErrorCode, NativeCounterSample, NativeCounterSet, NativeIdentity,
-    Observation, ObservationBody, PagedSnapshotDescription, ReadBatch, ReadWorkMetrics, Result, SnapshotBuffer,
-    SnapshotDataset, SnapshotReader, SnapshotRecheck, SnapshotRecord, SnapshotScope, SnapshotSource, SourceCompletion,
-    SourceContinuity, SourceObservation, SourcePartition, SourceShutdown, TelemetryRecord, TelemetrySource,
-    TelemetryStream, invalid_source,
+    PagedSnapshotDescription, ReadBatch, ReadWorkMetrics, Result, SnapshotBuffer, SnapshotDataset, SnapshotReader,
+    SnapshotRecheck, SnapshotRecord, SnapshotScope, SnapshotSource, SourceCompletion, SourceContinuity,
+    SourceObservation, SourcePartition, SourceShutdown, TelemetryRecord, TelemetrySource, TelemetryStream,
+    invalid_source,
 };
 use crate::{DatabaseIdentity, MeasurementScope, SourceState};
 use std::{

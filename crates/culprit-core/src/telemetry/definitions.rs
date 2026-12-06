@@ -161,13 +161,7 @@ impl PlanDefinition {
 
 #[cfg(test)]
 mod coverage_tests {
-    use super::{
-        CollectionDescription, CollectionStop, DefinitionCoverage, DefinitionPayload, Deserialize, NativePlanIdentity,
-        NativePlanIdentityExt, NativeQueryIdentity, NativeQueryIdentityExt, PayloadUnavailable, PlanDefinition,
-        QueryDefinition, REDACTION_VERSION, ReferenceCoverage, Result, Serialize, StatementOrigin, TS, mssql,
-        query_store_database_namespace, query_store_query_identity_is_complete, query_store_query_incarnation_key,
-        redacted_plan, valid_digest,
-    };
+    use super::{DefinitionCoverage, ReferenceCoverage};
 
     #[test]
     fn informational_integrity_cannot_be_promoted_to_resolved_coverage() {
@@ -200,13 +194,7 @@ mod coverage_tests {
 
 #[cfg(test)]
 mod grammar_payload_tests {
-    use super::{
-        CollectionDescription, CollectionStop, DefinitionCoverage, DefinitionPayload, Deserialize, NativePlanIdentity,
-        NativePlanIdentityExt, NativeQueryIdentity, NativeQueryIdentityExt, PayloadUnavailable, PlanDefinition,
-        QueryDefinition, REDACTION_VERSION, ReferenceCoverage, Result, Serialize, StatementOrigin, TS, mssql,
-        query_store_database_namespace, query_store_query_identity_is_complete, query_store_query_incarnation_key,
-        redacted_plan, valid_digest,
-    };
+    use super::DefinitionPayload;
 
     #[test]
     fn scoped_statement_payload_matches_saved_for_each_engine() {

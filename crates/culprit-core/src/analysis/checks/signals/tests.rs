@@ -2,8 +2,8 @@ use super::{
     BigResultCheck, ConnectionChurnCheck, ESCALATIONS_METRIC, FailingQueryCheck, FileIo, FileKind, Finding,
     HotRowsCheck, HotUpdatesCheck, JitOverheadCheck, LargeRowsCheck, LastPageInsertCheck, LockEscalationsCheck,
     LockTimeCheck, LogVolumeCheck, MissingHistogramCheck, PlanningTimeCheck, QueryStat, ReplicaLagCheck, Severity,
-    SlowStorageCheck, TableBloatCheck, UntrustedConstraintCheck, check_monitoring_query, check_query_plan,
-    operational_errors, restate_large_rows, sequence_capacity, t,
+    SlowStorageCheck, TableBloatCheck, UntrustedConstraintCheck, operational_errors, restate_large_rows,
+    sequence_capacity,
 };
 use crate::SnapshotDraft as Snapshot;
 use crate::analysis::waits::snapshot_with;
@@ -12,7 +12,7 @@ use crate::{
     Signal, SignalUnit, TableStorage, WaitStat,
 };
 use culprit_model::SignalScope;
-use culprit_model::{Unit, finding::Confidence, format, key};
+use culprit_model::{Unit, finding::Confidence};
 use std::collections::BTreeMap;
 
 const GB: f64 = 1024.0 * 1024.0 * 1024.0;

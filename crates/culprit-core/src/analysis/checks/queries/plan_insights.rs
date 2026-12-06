@@ -168,13 +168,7 @@ fn whole_plan(plan: &crate::Plan, i: &PlanInsight) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        AUTOMATIC_INDEX, COVERED, Capability, Category, CheckId, CheckInfo, Contributed, Contributions, EngineAccess,
-        Evidence, Finding, FindingCause, FindingId, ID, MIN_SHARE, MssqlPlanRule, PlanInsight, PlanInsightReading,
-        PlanInsightsCheck, PlanInsightsDiagnosis, PlanKind, PlanRuleId, PortablePlanRule, QueryMeasure, QueryStat,
-        Scan, Snapshot, SnapshotBase, TIMED_WHOLE_PLAN, bind, bind_for, check_query_plan, insight_subject_key,
-        plan_insights, plan_insights_info, run, t, whole_plan,
-    };
+    use super::{COVERED, PlanKind, plan_insights, t};
 
     fn report(name: &str) -> crate::Report {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures").join(name);

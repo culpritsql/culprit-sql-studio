@@ -2,9 +2,8 @@
 //! These fixtures exercise codecs and binding semantics; they are not native cost or platform qualification.
 use super::{
     CollectionDescription, DefinitionPayload, NativeDefinitionReference, NativePlanIdentityExt, NativeQueryIdentityExt,
-    Observation, ObservationBody, PageServerReadAvailability, PageServerReadStatistics, PayloadUnavailable,
-    StatementOrigin, StatementReferences, TelemetryRecord, compilation_definition_evidence_cases,
-    page_server_read_evidence_cases, page_server_reads,
+    PageServerReadAvailability, PageServerReadStatistics, PayloadUnavailable, StatementOrigin, StatementReferences,
+    TelemetryRecord,
 };
 use crate::query_store_statement_report::QueryStoreStatementBinding;
 

@@ -1,11 +1,10 @@
 //! Structural canonical bindings, not native acquisition or cost qualification.
 use crate::plan_facts::{RelationalInput, RelationalInputKind, RelationalInputProvenance};
-use crate::telemetry::mssql::current_execution_profile;
 use crate::telemetry::{
     CachedStatementContext, CachedStatementIdentity, CurrentExecutionProfileEvidence, DefinitionPayload,
     ExecutionInputRows, MssqlCurrentExecutionProfilePoint, MssqlCurrentRequestPlan, MssqlExecutionOperator,
     MssqlExecutionProfiles, MssqlExecutionRelationalInputs, MssqlModuleParameters, MssqlRelationalInputBinding,
-    PayloadUnavailable, StatementOrigin, bind_execution_relational_inputs, digest, plan_in,
+    PayloadUnavailable, StatementOrigin, digest,
 };
 use crate::telemetry::{MssqlExecutionOperators, MssqlExecutionProfilesUnavailable};
 use culprit_protocol::SourcePartition;

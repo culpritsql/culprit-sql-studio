@@ -97,10 +97,7 @@ impl SettingObservation {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        CollectionStop, MeasurementScope, Result, Setting, SettingDefaultSource, SettingNature, SettingObservation,
-        applies_to_role, read, settings,
-    };
+    use super::{MeasurementScope, SettingDefaultSource, SettingNature, SettingObservation};
     fn native(value: Option<&str>, unit: Option<&str>) -> SettingObservation {
         SettingObservation {
             source: "pg_settings".into(),

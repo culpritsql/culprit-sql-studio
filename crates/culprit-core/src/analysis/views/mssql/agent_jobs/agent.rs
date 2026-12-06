@@ -1,9 +1,9 @@
 //! A retained failure is historical; Agent service/session and reported job activity never identify a SQL owner.
 use super::{
-    BTreeMap, Error, JobEntry, JobEntryKind, JobExecutionProjection, JobExecutionStatus, JobsReport,
-    MAX_JOB_EXECUTION_ENTRIES, Metric, MssqlAgentAvailability, MssqlAgentContext, MssqlAgentContextBound,
-    MssqlAgentHistory, MssqlAgentJob, MssqlAgentJobsSnapshot, MssqlAgentMetadataRecheck, MssqlAgentStep,
-    MssqlAgentVisibility, Observation, ObservationBody, Result, format, outcome, t,
+    BTreeMap, Error, JobEntry, JobEntryKind, JobExecutionProjection, JobsReport, MAX_JOB_EXECUTION_ENTRIES, Metric,
+    MssqlAgentAvailability, MssqlAgentContext, MssqlAgentContextBound, MssqlAgentHistory, MssqlAgentJob,
+    MssqlAgentJobsSnapshot, MssqlAgentMetadataRecheck, MssqlAgentStep, MssqlAgentVisibility, Result, format, outcome,
+    t,
 };
 use culprit_model::locate_error;
 

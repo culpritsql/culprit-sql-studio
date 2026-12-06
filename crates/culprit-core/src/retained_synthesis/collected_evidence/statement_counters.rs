@@ -2,7 +2,7 @@
 //! Counter-only captures and unqualified scopes remain explicitly limited without inventing intervals or origins.
 use super::{
     AnalysisOrigin, AnalysisPolicy, CollectedAnalysisLimit, CollectedAnalysisLimitation, Result, RetainedAccess,
-    Roster, catalogs, finish_retained_report, groups, invalid, limit, snapshot, validation,
+    Roster, catalogs, finish_retained_report, groups, invalid, limit, validation,
 };
 use crate::evidence::NativeProjection;
 use crate::{

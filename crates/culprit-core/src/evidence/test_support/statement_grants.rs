@@ -1,9 +1,9 @@
 //! Synthetic original cache-entry facts exercise transport fidelity; no production cost or ownership is inferred.
 use super::{
     CachedStatementContext, CachedStatementIdentity, CollectionDescription, CollectionTarget, DefinitionPayload,
-    NativeIdentity, Observation, ObservationBody, PayloadUnavailable, SharedResourceIdentity, SharedResourceKind,
-    SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition, StateSnapshotDescription,
-    StateSourceCoverage, StatementGrantStatistics, StatementOrigin, TelemetryRecord, assert_operational_capture,
+    NativeIdentity, PayloadUnavailable, SharedResourceIdentity, SharedResourceKind, SnapshotDataset, SourceContinuity,
+    SourceObservation, SourcePartition, StateSnapshotDescription, StateSourceCoverage, StatementGrantStatistics,
+    StatementOrigin, TelemetryRecord,
 };
 use crate::source_id;
 use crate::telemetry::MssqlDataset;

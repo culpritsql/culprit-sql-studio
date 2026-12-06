@@ -1,7 +1,5 @@
 //! Jobs use the original native descriptor and retained rows; no current definition or worker is consulted.
-use super::{
-    CapturedState, DeliveryProblem, EvidenceCapture, Result, Roster, SnapshotDataset, TelemetryRecord, invalid,
-};
+use super::{CapturedState, DeliveryProblem, EvidenceCapture, Result, SnapshotDataset, TelemetryRecord, invalid};
 use crate::evidence::NativeProjection;
 use crate::retained_synthesis::remap_integrity;
 use crate::{collected_resource_analysis::CollectedJobsAnalysis, facts::EngineFact, locate_error};

@@ -1,15 +1,13 @@
 use super::{
     ActivityObservation, CaptureIdentity, CaptureRevision, CollectionDescription, DiagnosticAnalysisStatus,
     DiagnosticCaptureRef, DiagnosticCheckpoint, DiagnosticEvidenceRef, DiagnosticFocus, DiagnosticLifecycle,
-    ExportedRecord, FocusSourceState, NativeIdentity, Observation, SnapshotDataset, SourceContinuity,
-    SourceObservation, StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, actor, digest, observe,
-    request_memory,
+    ExportedRecord, FocusSourceState, NativeIdentity, SnapshotDataset, SourceContinuity, SourceObservation,
+    StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, actor, digest, observe, request_memory,
 };
 use crate::telemetry::MssqlDataset;
 use crate::telemetry::{
     ActivityCompilationAdmissionFocusResult, ActivityRequestFocus, ActivityWaitClass, CompilationAdmissionMembership,
-    CompilerWaiterObservation, DiagnosticCompilerRow, DiagnosticReport, MssqlDiagnosticFocus,
-    analyze_diagnostic_compilation_admission, diagnostic_observation,
+    CompilerWaiterObservation, DiagnosticCompilerRow, DiagnosticReport, analyze_diagnostic_compilation_admission,
 };
 
 fn baseline() -> (CollectionDescription, DiagnosticCaptureRef, Vec<(DiagnosticEvidenceRef, ActivityObservation)>) {

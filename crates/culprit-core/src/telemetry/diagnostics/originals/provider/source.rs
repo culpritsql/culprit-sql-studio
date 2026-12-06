@@ -1,12 +1,8 @@
-use super::{
-    CollectionDescription, Deserialize, EngineId, MARIADB_THREAD_POOL_GROUPS, MeasurementScope, Serialize, TS, mssql,
-    postgres,
-};
-use crate::telemetry::diagnostics::originals;
+use super::{CollectionDescription, Deserialize, MARIADB_THREAD_POOL_GROUPS, MeasurementScope, Serialize, TS};
 use crate::telemetry::{
     DiagnosticScope, MSSQL_REPLICATION_STATE_SOURCE, POSTGRES_CLEANUP_SOURCE, POSTGRES_INSTANCE_STATE_SOURCE,
     POSTGRES_OPERATIONAL_STATE_SOURCE, POSTGRES_SEQUENCES_SOURCE, SnapshotCaptureHeader, SnapshotDataset,
-    SourceObservation, TIMESCALE_JOBS_SOURCE, diagnostics, ysql_operational_node,
+    SourceObservation, TIMESCALE_JOBS_SOURCE, ysql_operational_node,
 };
 use crate::telemetry::{MSSQL_AGENT_JOBS_SOURCE, POSTGRES_REPLICATION_SOURCE};
 use culprit_model::SharedResourceKind;

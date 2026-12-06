@@ -1,7 +1,6 @@
 //! Capture-local page proof remains independent from later requester/wait changes. Original waiters are not owners.
 use super::super::{
-    CapturedState, DeliveryProblem, EvidenceCapture, ObservationBody, Result, Roster, SnapshotDataset,
-    SourceObservation, activity, admit_captures_in, invalid, page_wait_fits_source,
+    CapturedState, DeliveryProblem, EvidenceCapture, Result, SnapshotDataset, SourceObservation, invalid,
 };
 use crate::PageWaitActivityEvidence;
 use crate::collected_resource_analysis::CollectedPageWaitAnalysis;

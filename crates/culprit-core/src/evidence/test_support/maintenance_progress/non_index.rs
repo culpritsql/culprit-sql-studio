@@ -231,18 +231,9 @@ fn original_focus(source: &CollectionDescription, name: &str, command: Maintenan
 #[cfg(test)]
 mod tests {
     use super::{
-        ActivityCounters, ActivityKey, ActivityRequestFocus, ActivityScopeBasis, CollectionBudget,
-        CollectionDescription, CollectionRequest, CollectionSelection, CollectionStop, CollectionSubject,
-        CollectionTarget, DefinitionPayload, DiagnosticEvidenceRef, ExportedRecord, FocusedRequestBinding,
-        FocusedRequestMembership, FocusedRequestResult, FocusedSnapshotHeader, MaintenanceCommand,
-        NativeActivityIdentity, NativeIdentity, ORIGINAL_AT, ObservationBody, POINT_AT, PostgresAnalyzeProgress,
-        PostgresClusterProgress, PostgresMaintenanceProgressObservation, PostgresMaintenanceWork,
-        PostgresVacuumProgress, Recovery, SnapshotCaptureHeader, SnapshotDataset, SourceContinuity, SourceObservation,
-        SourcePartition, StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, activity_observation, analyze,
-        bind_postgres_maintenance, cluster, digest, evidence, evidence_cases, fixture, original_focus, original_source,
-        vacuum,
+        CollectionTarget, ExportedRecord, FocusedSnapshotHeader, MaintenanceCommand, NativeIdentity,
+        SnapshotCaptureHeader, SourceObservation, SourcePartition, TelemetryRecord, evidence_cases, fixture,
     };
-    use crate::evidence::test_support::maintenance_progress;
 
     #[test]
     fn original_scope_header_and_command_work_contradictions_cannot_be_exported_as_valid_points() {

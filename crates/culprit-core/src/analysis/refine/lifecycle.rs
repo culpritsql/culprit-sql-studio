@@ -450,11 +450,8 @@ pub(super) fn stopped_running(s: &Snapshot, findings: &mut Vec<Finding>) {
 #[cfg(test)]
 mod tests {
     use super::{
-        Actionability, BTreeSet, Change, Decision, Finding, FindingRole, FixWithholdingBasis, HistoryBasis,
-        NothingToCheck, Policy, QueryStat, Refine, RefineFixture, RefinementDecision, RefinementOutcome, Rule,
-        Severity, SubjectKind, about_queries, creates_something_for, decide, format, has_measured_index_work,
-        known_queries, last_ran_by_first_scan, query_quiet, query_stopped, query_successor_in, ran_once, support, t,
-        table_leaf,
+        Actionability, Change, Decision, Finding, FixWithholdingBasis, HistoryBasis, NothingToCheck, Policy,
+        RefineFixture, RefinementOutcome, Rule, Severity, SubjectKind, decide, support, t,
     };
     use crate::SnapshotDraft as Snapshot;
     use culprit_model::finding::{Category, QueryRef};

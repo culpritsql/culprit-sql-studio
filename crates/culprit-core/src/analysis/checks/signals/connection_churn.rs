@@ -47,10 +47,7 @@ fn connection_period(snapshot: &crate::SnapshotDraft, engine: Engine) -> Option<
 
 #[cfg(test)]
 mod native_period_tests {
-    use super::{
-        Category, CheckId, CheckInfo, ConnectionChurnCheck, ConnectionChurnDiagnosis, Contributed, Engine, Evidence,
-        Finding, ID, Scan, SnapshotBase, bind, connection_churn_info, connection_period, run, t,
-    };
+    use super::{ConnectionChurnCheck, connection_period, t};
     use crate::{Pressure, Severity, Signal, SignalUnit, SnapshotDraft as Snapshot};
     use culprit_model::SignalScope;
 

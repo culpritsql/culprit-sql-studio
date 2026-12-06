@@ -3,11 +3,10 @@ use super::{
     ClickHouseFailure, ClickHouseIncident, ClickHouseInsertFailures, ClickHouseInvestigation, ClickHouseNodeMinute,
     ClickHouseNodePressure, ClickHouseObservation, ClickHouseOriginalCondition, ClickHousePartEvent,
     ClickHousePartRetention, ClickHousePressureEvent, ClickHouseQueryResources, ClickHouseReplica,
-    ClickHouseWorkerPoolMinute, ClickHouseWorkerPoolWindow, ClickhouseFact, CollectionDescription, CollectionTarget,
-    DiagnosticOriginalCondition, DiagnosticScope, EngineFact, NativeIdentity, Observation, ObservationBody,
-    SharedResourceIdentity, SharedResourceKind, Snapshot, SnapshotDataset, SourceContinuity, SourceObservation,
-    SourcePartition, StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, observations, publication,
-    validation::point_fits,
+    ClickHouseWorkerPoolMinute, ClickHouseWorkerPoolWindow, CollectionDescription, CollectionTarget,
+    DiagnosticOriginalCondition, DiagnosticScope, NativeIdentity, SharedResourceIdentity, SharedResourceKind,
+    SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition, StateSnapshotDescription,
+    StateSourceCoverage, TelemetryRecord, validation::point_fits,
 };
 use chrono::{DateTime, Utc};
 use culprit_clickhouse_knowledge::evidence::{CLICKHOUSE_PART_RETENTION_SOURCE, CLICKHOUSE_WORKER_POOL_SOURCE};

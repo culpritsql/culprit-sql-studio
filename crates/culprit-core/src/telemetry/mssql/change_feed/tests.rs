@@ -2,11 +2,8 @@ use super::{
     CollectionDescription, MssqlChangeCaptureFamily, MssqlChangeFeedAvailability, MssqlChangeFeedData,
     MssqlChangeFeedError, MssqlChangeFeedObservation, SourceContinuity,
 };
-use crate::Observation;
 use crate::telemetry::MssqlDataset;
-use crate::telemetry::{
-    ExportedRecord, SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord, native_read_context,
-};
+use crate::telemetry::{ExportedRecord, SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord};
 use culprit_model::{CaptureIdentity, StateSourceCoverage};
 use culprit_protocol::{CollectionTarget, SourcePartition};
 fn point() -> MssqlChangeFeedObservation {

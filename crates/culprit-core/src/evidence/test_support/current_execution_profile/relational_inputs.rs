@@ -50,13 +50,11 @@ pub fn current_execution_profile_result_with_input_context(
 #[cfg(test)]
 mod tests {
     use super::{
-        CollectionDescription, CurrentExecutionProfileAnswer, CurrentExecutionProfileEvidence, DefinitionPayload,
-        DiagnosticEvidenceRef, ExecutionProfileCase, ExportedRecord, MssqlCurrentRequestPlan,
-        MssqlExecutionRelationalInputs, ObservationBody, SourceReadExecutionScope, SourceReadFocus, TelemetryRecord,
-        current_execution_profile_fixture, current_execution_profile_result,
+        CurrentExecutionProfileAnswer, DiagnosticEvidenceRef, ExecutionProfileCase, ExportedRecord,
+        SourceReadExecutionScope, current_execution_profile_fixture,
         current_execution_profile_result_with_input_context, digest,
     };
-    use crate::evidence::test_support::current_execution_profile;
+
     #[test]
     fn canonical_input_context_remains_independent_of_type_and_profile_availability() {
         let roster = culprit_portable_roster::builtin_roster();

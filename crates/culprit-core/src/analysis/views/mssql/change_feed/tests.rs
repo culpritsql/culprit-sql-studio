@@ -1,8 +1,8 @@
 use super::{
     ChangeCaptureEntryKind, ChangeFeedEvidence, ChangeFeedReport, CollectionDescription, CollectionTarget, ErrorCode,
-    MssqlChangeCaptureFamily, MssqlChangeFeedData, MssqlChangeFeedObservation, Observation, ObservationBody, Result,
-    SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition, SourceState, StateSnapshotDescription,
-    StateSourceCoverage, explain, t,
+    MssqlChangeCaptureFamily, MssqlChangeFeedData, MssqlChangeFeedObservation, Result, SnapshotDataset,
+    SourceContinuity, SourceObservation, SourcePartition, SourceState, StateSnapshotDescription, StateSourceCoverage,
+    explain, t,
 };
 use crate::telemetry::MssqlDataset;
 fn original() -> (CollectionDescription, Vec<crate::Observation>) {

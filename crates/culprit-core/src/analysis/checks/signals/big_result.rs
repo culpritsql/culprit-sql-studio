@@ -1,6 +1,6 @@
 //! Qualify client result rows and their optional plan width for the portable result-volume diagnosis.
 
-use super::{Category, CheckInfo, Finding, query_handle_of, returns_rows, t};
+use super::{Category, CheckInfo, Finding, returns_rows, t};
 use crate::analysis::evidence::{QueryMeasure, Requirement as Evidence};
 use culprit_check_kit::{Contributed, Scan};
 use culprit_checks::big_result::BigResultDiagnosis;

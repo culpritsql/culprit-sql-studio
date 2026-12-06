@@ -1,7 +1,7 @@
 //! A single original file roster and an independently timed log point; controlled facts are not native cost proof.
 use super::{
-    CollectionDescription, Observation, ObservationBody, SourceObservation, StateSourceCoverage, StorageCase,
-    StorageFileSizeBasis, StoragePopulation, TelemetryRecord, storage_evidence,
+    CollectionDescription, SourceObservation, StateSourceCoverage, StorageCase, StorageFileSizeBasis,
+    StoragePopulation, TelemetryRecord, storage_evidence,
 };
 use crate::{FileScope, StorageReport};
 use culprit_model::FileKind;

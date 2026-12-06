@@ -4,8 +4,8 @@ use crate::source_id;
 mod mssql;
 use super::{
     DerivedDiagnosisDescription, DerivedFinding, DerivedGuidance, DiagnosticEvidenceRef, Finding,
-    IncidentDatabaseSelector, MAX_DERIVED_REFERENCES, ObservationBody, OutputBudget, Result, RetainedAccess,
-    TelemetryRecord, evaluation, finding_rows, queries,
+    IncidentDatabaseSelector, MAX_DERIVED_REFERENCES, OutputBudget, Result, RetainedAccess, TelemetryRecord,
+    evaluation, finding_rows, queries,
 };
 use crate::retained_synthesis::collected_evidence::catalogs::CatalogContext;
 use culprit_evidence::original_projection::OriginalProjection;

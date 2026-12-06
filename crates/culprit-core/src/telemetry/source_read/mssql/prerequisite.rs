@@ -1,5 +1,5 @@
 use super::{
-    CurrentExecutionPrerequisite, MssqlQuestion, NativeQueryIdentity, Observation, TelemetryRecord, cleanup_attention,
+    CurrentExecutionPrerequisite, MssqlQuestion, NativeQueryIdentity, TelemetryRecord, cleanup_attention,
     retains_query_compilation_record,
 };
 use crate::Result;

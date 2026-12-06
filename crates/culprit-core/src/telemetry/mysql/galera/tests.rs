@@ -8,7 +8,6 @@ use crate::telemetry::{
     CollectionRequest, CollectionSelection, DiagnosticOriginalCondition, ExportedRecord, ProviderIncident,
     TelemetryRecord,
 };
-use crate::{DatabaseIdentity, Observation};
 use culprit_model::{CaptureIdentity, NativeIdentity, SharedResourceIdentity, SharedResourceKind, StateSourceCoverage};
 use culprit_protocol::{CollectionBudget, CollectionSubject, CollectionTarget, SourcePartition};
 fn point() -> MariadbGaleraPoint {

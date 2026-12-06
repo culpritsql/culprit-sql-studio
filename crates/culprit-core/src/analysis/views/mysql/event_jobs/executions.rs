@@ -1,7 +1,6 @@
 use super::{
     JobAcquisitionReference, JobExecution, JobExecutionDiagnostics, JobExecutionIdentity, JobExecutionLabel,
-    JobExecutionLabelOrigin, JobExecutionPlacement, JobExecutionStatus, JobExecutionTime, Observation, ObservationBody,
-    Result, reference,
+    JobExecutionLabelOrigin, JobExecutionPlacement, JobExecutionStatus, JobExecutionTime, Result, reference,
 };
 pub(crate) fn entry(
     row: &crate::Observation,

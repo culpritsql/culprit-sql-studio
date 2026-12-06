@@ -1,7 +1,7 @@
 use super::{
     CollectionDescription, MssqlWorkerBinding, MssqlWorkerRequest, MssqlWorkerStarvationPoint, MssqlWorkerTask,
-    MssqlWorkerWait, Observation, QueueKind, SnapshotDataset, WorkerContributionKind, WorkerStarvationEvidence,
-    worker_point_fits_source, worker_starvation_evidence,
+    MssqlWorkerWait, QueueKind, SnapshotDataset, WorkerContributionKind, WorkerStarvationEvidence,
+    worker_point_fits_source,
 };
 use crate::telemetry::MssqlDataset;
 use crate::telemetry::MssqlQuestion;

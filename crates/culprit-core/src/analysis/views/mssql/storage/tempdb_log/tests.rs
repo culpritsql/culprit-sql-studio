@@ -1,7 +1,7 @@
 use super::{OperationalSpace, t};
+use crate::StorageEntry;
 use crate::analysis::views::mssql::storage::explain;
 use crate::telemetry::{StoragePopulation, StorageRead};
-use crate::{ObservationBody, StorageEntry};
 use culprit_model::coverage::{SourceState, StateSourceCoverage};
 use culprit_model::identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
 use culprit_model::plan::digest;

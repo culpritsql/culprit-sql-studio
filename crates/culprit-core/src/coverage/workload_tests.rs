@@ -1,4 +1,4 @@
-use super::{SourceId, SourceOutcome, SourceState, source_id};
+use super::{SourceOutcome, SourceState, source_id};
 use crate::{
     RuntimePopulation, RuntimePopulationCatalog, RuntimePopulationMembership, SnapshotDraft as Snapshot, WorkloadKind,
     i18n::Message, telemetry::NativeIdentity,

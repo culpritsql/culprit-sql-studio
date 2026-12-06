@@ -1,6 +1,6 @@
 use super::{
-    EngineFact, JobsReport, MAX_JOB_EXECUTION_ENTRIES, NativeIdentity, NativeReadContext, Observation, ObservationBody,
-    Result, SourcePartition, SourceState, StateSourceCoverage, digest, t,
+    JobsReport, MAX_JOB_EXECUTION_ENTRIES, NativeIdentity, NativeReadContext, Result, SourcePartition, SourceState,
+    StateSourceCoverage, digest, t,
 };
 use crate::analysis::views::jobs::{executions, explain, explain_bounded};
 use crate::telemetry::MssqlAgentJobsSnapshot;

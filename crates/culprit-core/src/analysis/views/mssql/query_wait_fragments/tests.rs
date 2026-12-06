@@ -1,7 +1,7 @@
 use super::{
     CaptureIdentity, CaptureRevision, CapturedQueryHistoryRead, CapturedQueryHistoryRow, CapturedReadRef,
-    CapturedStreamRows, CollectionDescription, ExportedRecord, MAX_QUERY_WAIT_DETAIL_ENTRIES, MeasurementValue,
-    NativeIdentity, NativeMeasurementKey, QueryHistoryDescription, QueryHistoryFragment, QueryHistoryPopulationBinding,
+    CapturedStreamRows, CollectionDescription, MAX_QUERY_WAIT_DETAIL_ENTRIES, MeasurementValue, NativeIdentity,
+    NativeMeasurementKey, QueryHistoryDescription, QueryHistoryFragment, QueryHistoryPopulationBinding,
     QueryWaitFragmentEntry, ReferenceCoverage, RuntimeMetricUnit, SourceContinuity, SourceObservation, SourcePartition,
     SourceState, StatementReferences, TelemetryInterval, TelemetryRecord, TelemetryStream, WaitMeasurement, digest,
     explain, format, t, unavailable,

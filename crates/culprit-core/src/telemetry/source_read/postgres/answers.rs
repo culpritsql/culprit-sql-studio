@@ -1,5 +1,4 @@
 use super::{PostgresQuestion, SourceReadFocus, TransactionMetadataAnswer};
-use crate::telemetry::source_read;
 use culprit_protocol::NativeRecordIdentity;
 
 native_answers!(PostgresAnswer, PostgresQuestion,

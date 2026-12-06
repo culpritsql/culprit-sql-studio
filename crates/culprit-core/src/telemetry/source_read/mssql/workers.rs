@@ -1,5 +1,5 @@
 //! An authenticated point answers one worker-resource question without declaring exclusive cause or recovery.
-use super::{MssqlAnswer, Observation, TelemetryRecord};
+use super::{MssqlAnswer, TelemetryRecord};
 use crate::Result;
 use crate::telemetry::MssqlQuestion;
 use crate::telemetry::source_read::invalid;

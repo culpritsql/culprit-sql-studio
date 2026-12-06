@@ -245,17 +245,10 @@ pub fn current_execution_profile_relational_result(
 #[cfg(test)]
 mod tests {
     use super::{
-        CollectionDescription, CurrentExecutionProfileEvidence, DECLARE, DefinitionPayload, ExecutionProfileCase,
-        ExecutionProfileFixture, ExecutionRelationalCase, ExportedRecord, HEADER, MssqlCurrentPlanUnavailable,
-        MssqlCurrentRequestPlan, MssqlExecutionOperator, MssqlExecutionOperators, MssqlExecutionOperatorsUnavailable,
-        MssqlExecutionProfiles, MssqlExecutionRelationalInputs, MssqlModuleParameters, MssqlRelationalInputBinding,
-        NodeKind, Observation, ObservationBody, PayloadUnavailable, RelationalInput, RelationalInputKind,
-        RelationalInputProvenance, SQL, SourceReadExecutionScope, SourceReadFocus, TelemetryRecord,
-        basis_with_exchange_wait, bind_execution_relational_inputs, current_execution_profile_relational_fixture,
-        current_execution_profile_relational_result, current_execution_profile_result, digest,
-        execution_relational_inputs_match, fixture_from_basis, mssql_request_statement_identity, plan_in,
+        CurrentExecutionProfileEvidence, ExecutionRelationalCase, ExportedRecord, RelationalInputKind, TelemetryRecord,
+        current_execution_profile_relational_fixture,
     };
-    use crate::evidence::test_support::current_execution_profile;
+
     #[test]
     fn consistent_originals_preserve_serial_kind_runtime_counts_and_every_explicit_missing_boundary() {
         for case in ExecutionRelationalCase::ALL {

@@ -1,6 +1,5 @@
 use super::{
-    DashboardSignalSlot, FileIo, FileKind, IoAccounting, Report, Severity, TileStatus, coherent_latency, format,
-    severity_status, storage, t,
+    FileIo, FileKind, IoAccounting, Report, Severity, TileStatus, coherent_latency, severity_status, storage, t,
 };
 use crate::{FileIoContext, FileScope, FileWriteOperation};
 

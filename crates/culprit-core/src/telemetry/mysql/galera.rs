@@ -1,7 +1,7 @@
 //! One MariaDB node's original Galera status snapshot. Native state UUIDs are not process/reset epochs.
+use crate::Result;
 use crate::telemetry::MysqlDataset;
 use crate::telemetry::{CollectionDescription, SnapshotDataset, SourceObservation, StateSnapshotDescription};
-use crate::{Error, Result};
 use culprit_model::SourceContinuity;
 use culprit_protocol::{CollectionStop, NativeReadContext};
 

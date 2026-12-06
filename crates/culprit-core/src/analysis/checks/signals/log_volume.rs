@@ -1,8 +1,7 @@
 //! Qualify write targets, application statements, and native unused-index proof for the portable log check.
 
 use super::{
-    Category, CheckInfo, EngineAccess, Finding, QueryStat, first_verb, is_write, main_statement, names_table,
-    query_handle_of, t,
+    Category, CheckInfo, EngineAccess, Finding, QueryStat, first_verb, is_write, main_statement, names_table, t,
 };
 use crate::SnapshotDraft as Snapshot;
 use crate::analysis::evidence::{QueryMeasure, Requirement as Evidence};

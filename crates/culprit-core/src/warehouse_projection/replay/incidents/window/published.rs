@@ -2,11 +2,10 @@
 use super::{
     Assembly, DeliveryProblem, EvidenceCapture, EvidenceCaptureMetadata, JsonSizeError, MAX_DERIVED_OUTPUT_BYTES,
     PublishedResourceWindow, Result, WarehouseProjection, WarehouseWindowGap, WarehouseWindowQuery,
-    WindowPublishedAnalysis, capacity, invalid, reference, retained_synthesis,
+    WindowPublishedAnalysis, capacity, invalid, reference,
 };
 use crate::evidence::NativeCaptureRows;
 use crate::telemetry::{TelemetryRecord, digest};
-use crate::warehouse_projection::replay::incidents::records;
 use crate::{
     DerivedInputRole, IncidentAnalysisContext, IncidentEvidenceAvailability, IncidentReadGap,
     MAX_DIAGNOSTIC_ANCESTRY_LINKS, WindowNativeClock, WindowPublishedChange, WindowPublishedFinding,

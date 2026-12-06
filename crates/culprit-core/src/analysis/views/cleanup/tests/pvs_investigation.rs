@@ -1,6 +1,6 @@
 use super::{
-    CleanupMechanism, MssqlPersistentVersionStore, ObservationBody, SourceState, horizon, native_reference,
-    native_report, persistent, pvs, source, t, transaction,
+    CleanupMechanism, MssqlPersistentVersionStore, SourceState, horizon, native_reference, native_report, persistent,
+    pvs, source, t, transaction,
 };
 
 type SetReason = fn(&mut MssqlPersistentVersionStore, Option<String>);

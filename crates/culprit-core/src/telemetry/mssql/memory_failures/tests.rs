@@ -1,7 +1,7 @@
 use super::super::{
     CollectionDescription, MAX_MEMORY_FAILURE_JSON_UTF16, MAX_MEMORY_FAILURE_OBSERVATIONS, MemoryFailureJsonDocument,
-    MemoryFailureJsonQualification, MemoryFailureSnapshot, MssqlOutOfMemoryObservation, Observation,
-    SharedResourceKind, SnapshotDataset,
+    MemoryFailureJsonQualification, MemoryFailureSnapshot, MssqlOutOfMemoryObservation, SharedResourceKind,
+    SnapshotDataset,
 };
 use crate::MeasurementScope;
 use crate::telemetry::MssqlDataset;

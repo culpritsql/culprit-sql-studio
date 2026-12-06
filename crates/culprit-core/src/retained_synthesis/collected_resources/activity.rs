@@ -1,7 +1,7 @@
 //! Original Activity receipts are derived once for maintenance and page participation, without another read.
 use super::{
     ActivityFrameEvidence, ActivityFrameRow, DeliveryProblem, DiagnosticEvidenceRef, EvidenceCapture, EvidenceFamily,
-    Result, TelemetryRecord, invalid, references,
+    Result, TelemetryRecord, invalid,
 };
 use culprit_model::locate_error;
 use std::collections::BTreeSet;

@@ -1,9 +1,8 @@
 use super::{
-    BTreeMap, CapturedOperationalRead, CleanupHolder, CollectionStop, CounterUnit, MeasurementScope,
-    MssqlBackupHistoryProfile, MssqlBackupRecord, MssqlBackupType, MssqlDataset, ObservationBody, OpenTransaction,
-    OriginalProjection, PlanCacheUse, Pressure, Result, RetainedAccess, SnapshotDataset, SourcePartition, SourceState,
-    StorageRead, TelemetryRecord, TransactionActivity, WaitClass, WaitCounterSnapshot, WaitStat, invalid,
-    record_posture_collected, set_source_state, source_id,
+    BTreeMap, CapturedOperationalRead, CleanupHolder, CounterUnit, MeasurementScope, MssqlDataset, OpenTransaction,
+    OriginalProjection, PlanCacheUse, Pressure, Result, RetainedAccess, SnapshotDataset, SourcePartition, StorageRead,
+    TelemetryRecord, TransactionActivity, WaitClass, WaitCounterSnapshot, WaitStat, invalid, record_posture_collected,
+    set_source_state, source_id,
 };
 use crate::SnapshotDraft as Snapshot;
 use crate::evidence::NativeProjection;

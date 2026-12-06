@@ -174,9 +174,8 @@ pub fn trigger_timings_in(view: crate::engines::PlanView<'_>) -> Vec<TriggerTimi
 #[cfg(test)]
 mod tests {
     use super::{
-        ActualSummary, Deserialize, EngineId, NodeProgress, NodeRuntime, NodeState, PlanKind, PlanNode, QueryProgress,
-        Serialize, SessionProgressContext, TS, TriggerTiming, WorkerSkew, actual_summary_in, own_times, self_times,
-        self_times_from_progress, trigger_timings_in, worker_skew,
+        NodeProgress, NodeRuntime, NodeState, PlanKind, PlanNode, QueryProgress, TriggerTiming, actual_summary_in,
+        self_times,
     };
     use crate::Plan;
     use crate::model::Properties;

@@ -2,8 +2,7 @@
 use super::{
     CaptureIdentity, CaptureRevision, CollectionDescription, DIAGNOSTICS_SOURCE, DiagnosticAnalysisIssue,
     DiagnosticAnalysisStatus, DiagnosticCaptureRef, DiagnosticLifecycle, DiagnosticRecoveryProof, DiagnosticRevision,
-    Observation, ObservationBody, SourceObservation, TelemetryRecord, assert_diagnostic_capture,
-    diagnostic_evidence_cases, digest, temporary_resource_history,
+    SourceObservation, TelemetryRecord, diagnostic_evidence_cases, digest,
 };
 
 #[derive(Clone, Copy, Debug)]

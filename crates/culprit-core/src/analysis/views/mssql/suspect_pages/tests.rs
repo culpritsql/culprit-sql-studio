@@ -1,7 +1,4 @@
-use super::{
-    GenericSection, Result, SourceContinuity, SourcePartition, SourceState, StateSourceCoverage, explain_snapshot,
-    suspect_pages,
-};
+use super::{GenericSection, Result, SourceContinuity, explain_snapshot, suspect_pages};
 use crate::SnapshotDraft as Snapshot;
 use crate::analysis::views::mssql::suspect_pages::scan_provenance;
 use culprit_model::t;

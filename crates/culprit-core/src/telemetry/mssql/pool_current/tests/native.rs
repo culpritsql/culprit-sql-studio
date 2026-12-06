@@ -1,5 +1,4 @@
 use super::{CollectionDescription, SnapshotDataset, source};
-use crate::Observation;
 use crate::ResetMarker;
 use crate::telemetry::MSSQL_POOL_OPERATIONAL_SOURCES;
 use crate::telemetry::{

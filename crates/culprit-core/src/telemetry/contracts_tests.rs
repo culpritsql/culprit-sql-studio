@@ -8,9 +8,8 @@ use super::{
     RuntimeMeasurement, RuntimeMetric, RuntimeMetricKey, RuntimeMetricUnit, SampleHistoryDescription,
     SnapshotCaptureHeader, SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition,
     StateSnapshotDescription, StateSourceCoverage, StatementCounter, StatementCounterSample, StatementOrigin,
-    StatementReferences, TelemetryInterval, TelemetryRecord, WaitMeasurement, digest, plan_in,
+    StatementReferences, TelemetryInterval, TelemetryRecord, WaitMeasurement, digest,
 };
-use crate::DatabaseIdentity;
 
 fn reference(id: &str) -> NativeDefinitionReference {
     NativeDefinitionReference { native: NativeIdentity::new(id), definition_id: Some(digest(id.as_bytes())) }

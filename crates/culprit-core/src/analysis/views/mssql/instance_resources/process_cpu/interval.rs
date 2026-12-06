@@ -1,7 +1,7 @@
 //! Compare complete authenticated originals only; matching reset/capacity endpoints do not prove continuity.
 use super::{
-    CapturedOperationalRead, MSSQL_CPU_POOLS_SOURCE, MssqlCpuPoolPoint, ObservationBody, ObservationBounds, Result,
-    SourceState, cpu_profile_header_is_valid, field, invalid, t,
+    CapturedOperationalRead, MSSQL_CPU_POOLS_SOURCE, MssqlCpuPoolPoint, ObservationBounds, Result, SourceState,
+    cpu_profile_header_is_valid, field, invalid, t,
 };
 use crate::ProcessCpuIntervalReport;
 use culprit_model::{format, locate_error};

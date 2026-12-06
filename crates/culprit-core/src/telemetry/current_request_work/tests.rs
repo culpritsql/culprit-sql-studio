@@ -4,15 +4,13 @@ use super::{
     MysqlStageUnavailable, NativeIdentity, SnapshotDataset, StateSnapshotDescription, StateSourceCoverage,
     bind_mysql_request_work, mysql_request_work_fits_source,
 };
-use crate::ObservationBody;
+use crate::DatabaseIdentity;
 use crate::telemetry::{
     ActivityPopulation, ActivityRequestFocus, ActivitySnapshotDescription, CollectionRequest, CollectionSelection,
     CounterUnit, ExportedRecord, FocusedRequestBinding, FocusedRequestMembership, NativeCounterSample,
-    REDACTION_VERSION, SnapshotSelectionFocus, SourceObservation, TelemetryRecord, activity, digest,
-    native_read_context,
+    REDACTION_VERSION, SnapshotSelectionFocus, SourceObservation, TelemetryRecord, digest,
 };
 use crate::telemetry::{ActivityScopeBasis, DefinitionPayload};
-use crate::{DatabaseIdentity, Observation};
 use culprit_model::{CaptureIdentity, CaptureRevision, NativeActivityIdentity, SourceContinuity};
 use culprit_protocol::{CollectionBudget, CollectionSubject, DiagnosticEvidenceRef, SourcePartition};
 pub(in crate::telemetry) mod mssql;

@@ -1,16 +1,15 @@
 //! Discover native closed intervals before scheduling history captures. Metadata availability is not data continuity.
 
-use crate::DatabaseIdentity;
 pub use culprit_protocol::collector_fleet::{
     IntervalDiscoveryPage, IntervalDiscoveryRequest, MAX_INTERVAL_DISCOVERY_ROWS, MAX_INTERVAL_DISCOVERY_SECONDS,
 };
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        IntervalDiscoveryPage, IntervalDiscoveryRequest, MAX_INTERVAL_DISCOVERY_ROWS, MAX_INTERVAL_DISCOVERY_SECONDS,
-    };
-    use crate::telemetry::*;
+    use super::{IntervalDiscoveryPage, IntervalDiscoveryRequest, MAX_INTERVAL_DISCOVERY_ROWS};
+    use crate::DatabaseIdentity;
+    use crate::telemetry::{CollectionBudget, CollectionRequest, CollectionSelection, TelemetryInterval};
+
     #[test]
     fn metadata_discovery_can_span_a_week_without_weakening_the_capture_window_limit() {
         let mut discovery = request();

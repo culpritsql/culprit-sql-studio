@@ -1,5 +1,4 @@
 use super::{CapturedReadRef, CapturedRecordReference, CapturedStreamRows};
-use crate::DatabaseIdentity;
 use crate::Result;
 use crate::telemetry::{
     CaptureIdentity, CaptureRevision, CapturedPosition, CollectionDescription, CollectionTarget, DiagnosticEvidenceRef,

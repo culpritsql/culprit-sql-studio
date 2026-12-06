@@ -2,7 +2,6 @@ use super::{
     JobEntryKind, JobsReport, MAX_JOB_EXECUTION_ENTRIES, MysqlEventSchedulerSetting, MysqlEventsSnapshot, SourceState,
     explain, t,
 };
-use crate::Observation;
 use culprit_model::coverage::StateSourceCoverage;
 use culprit_model::identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
 use culprit_mysql_knowledge::jobs::MysqlEventsMetadata;

@@ -1,9 +1,8 @@
 //! One sealed-input corpus for pure Gold and both physical proof readers. These are controlled originals, not native acceptance.
 use super::{
     CollectionTarget, CommitPipelineCase, CommitPipelineFixture, CommitPipelineOriginalFixture, CounterNature,
-    CounterUnit, MeasurementScope, NativeCounterSample, NativeCounterSet, NativeIdentity, Observation, ObservationBody,
-    ResetMarker, SourceObservation, SourcePartition, StateSourceCoverage, TelemetryRecord, commit_pipeline_fixture,
-    other_provider,
+    CounterUnit, MeasurementScope, NativeCounterSample, NativeCounterSet, NativeIdentity, ResetMarker,
+    SourceObservation, SourcePartition, StateSourceCoverage, TelemetryRecord, commit_pipeline_fixture, other_provider,
 };
 use crate::evidence::test_support::{DatabasePerformanceCounterCase, database_performance_counter_evidence};
 use crate::telemetry::{MeasurementValue, PERFORMANCE_COUNTER_CLOCK_PROPERTY};

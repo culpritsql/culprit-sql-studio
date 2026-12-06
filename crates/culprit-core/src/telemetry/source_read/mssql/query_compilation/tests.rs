@@ -2,7 +2,6 @@ use super::{
     MssqlPrerequisite, NativeQueryIdentity, QueryCompilationAnswer, QueryCompilationGap, QueryCompilationSelection,
     TelemetryRecord,
 };
-use crate::Observation;
 use crate::Result;
 use crate::telemetry::MssqlDataset;
 use crate::telemetry::MssqlQuestion;

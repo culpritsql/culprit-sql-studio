@@ -1,7 +1,5 @@
 #[cfg(test)]
 pub(crate) use crate::analysis::support::counters_may_be_reset;
-#[cfg(test)]
-pub(crate) use crate::analysis::support::mssql;
 pub(crate) use crate::analysis::support::{
     LargeIncludes, app_queries_in, check_query_plan, counter_days, counter_days_for_rate, counter_rate_per_day,
     counters_may_be_reset_in, counters_measure_a_day_in, create_filtered_index_sql_in, drop_large_includes_in,

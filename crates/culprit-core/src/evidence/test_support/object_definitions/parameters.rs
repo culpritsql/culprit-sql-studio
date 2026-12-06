@@ -8,7 +8,6 @@ use crate::plan_facts::{
     PlanParameter, PlanParameterComparison as Comparison, PlanParameterContext, PlanParameterIssue as Issue,
     PlanParameterUse, PlanParameterUseKind, PlanParameterValueState as State,
 };
-use crate::telemetry::bind_retained_parameter_context;
 
 const HASH: &str = "0x0123456789ABCDEF";
 const COMPILED: &str = "N'private-original-compiled-canary'";

@@ -2,13 +2,12 @@
 use super::{
     ActivityObservation, ActivityRequestFocus, ActivityWaitFocus, ActivityWaitOwner, CollectionDescription,
     CollectionStop, DefinitionPayload, DiagnosticEvidenceRef, ExportedRecord, MappedPageTarget, MssqlPageWriteAccess,
-    MssqlPageWritePlanProof, NativeActivityIdentity, NativeIdentity, Observation, ObservationBody,
-    PageIndexOperationRelation, PageIndexOperations, PageWaitObservation, PageWaitRequestState,
-    PageWaitWriterCandidate, PageWaitWriterFocus, PageWaitWriterObservation, PageWaitWriterRequest, PageWriteOperation,
-    PageWriterRelation, PageWriterTargetState, PayloadUnavailable, Recovery, SharedResourceIdentity,
-    SharedResourceKind, SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition,
+    MssqlPageWritePlanProof, NativeActivityIdentity, NativeIdentity, PageIndexOperationRelation, PageIndexOperations,
+    PageWaitObservation, PageWaitRequestState, PageWaitWriterCandidate, PageWaitWriterFocus, PageWaitWriterObservation,
+    PageWaitWriterRequest, PageWriteOperation, PageWriterRelation, PageWriterTargetState, PayloadUnavailable, Recovery,
+    SharedResourceIdentity, SharedResourceKind, SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition,
     StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, activity_evidence_cases, activity_observation,
-    digest, page_wait_evidence_cases, page_waits, plan_in,
+    digest, page_wait_evidence_cases,
 };
 
 use crate::telemetry::MssqlDataset;

@@ -1,6 +1,6 @@
 //! Bind the native point to the actual SQL Server capture and sampled source envelope.
 use super::{CollectionDescription, Result, SnapshotDataset};
-use crate::{Error, Observation};
+use crate::Error;
 pub use culprit_mssql::resources::instance::{
     INSTANCE_RESOURCES_SOURCE, InstanceResourceRead, MAX_INSTANCE_RESOURCE_GRANT_REQUESTS,
     MAX_INSTANCE_RESOURCE_PENDING_IOS, MAX_INSTANCE_RESOURCE_SCHEDULERS, MAX_INSTANCE_RESOURCE_WAITING_TASKS,

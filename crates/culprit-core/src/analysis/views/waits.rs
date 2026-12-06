@@ -388,13 +388,7 @@ pub(crate) use tests::snapshot_with;
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        ActivityReport, BIG_RESULT_ROWS, BTreeMap, Engine, MAX_QUERIES, MIN_QUERY_WEIGHT, Pressure, QueryStat, Scan,
-        ServerInfo, Snapshot, WaitBasis, WaitCategory, WaitClass, WaitInput, WaitPolicyPeriod, WaitQuery, WaitScope,
-        WaitStat, WaitTotals, WaitsReport, Workload, activity, attribute, capitalize, category_info_in, category_key,
-        class_key, detail, explain_in, explain_with, fill_queries, format, handle, kit, mean_recorded_ms, mechanisms,
-        observed_ms, one_line, pending_grants, t, wait_totals,
-    };
+    use super::{Snapshot, WaitScope, mean_recorded_ms, t};
     use culprit_model::EngineId;
 
     /// Fixture snapshots for tests, one per engine.
@@ -908,13 +902,7 @@ mod tests {
 
 #[cfg(test)]
 mod log_governance_tests {
-    use super::{
-        ActivityReport, BIG_RESULT_ROWS, BTreeMap, Engine, MAX_QUERIES, MIN_QUERY_WEIGHT, Pressure, QueryStat, Scan,
-        ServerInfo, Snapshot, WaitBasis, WaitCategory, WaitClass, WaitInput, WaitPolicyPeriod, WaitQuery, WaitScope,
-        WaitStat, WaitTotals, WaitsReport, Workload, activity, attribute, capitalize, category_info_in, category_key,
-        class_key, detail, explain_in, explain_with, fill_queries, format, handle, kit, mean_recorded_ms, mechanisms,
-        observed_ms, one_line, pending_grants, snapshot_with, t, tests, wait_totals,
-    };
+    use super::{WaitScope, snapshot_with};
 
     #[test]
     fn historical_reasons_remain_independent_from_current_components_and_generic_log_storage() {

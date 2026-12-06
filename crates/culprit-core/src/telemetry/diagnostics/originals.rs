@@ -324,20 +324,10 @@ fn known_generation(identity: &NativeActivityIdentity) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{
-        ActivityKey, ActivityPopulation, ClickHouseOriginalCondition, CollectionDescription, CollectionTarget,
-        CounterIncidentInterval, DIAGNOSTICS_SOURCE, Deserialize, DiagnosticAnalysisIssue, DiagnosticAnalysisStatus,
-        DiagnosticEpisode, DiagnosticLifecycle, DiagnosticOriginalCondition, DiagnosticPopulation, DiagnosticReport,
-        DiagnosticRevision, DiagnosticScope, DiagnosticSignal, DiagnosticSourceKind, NativeActivityIdentity,
-        NativeIdentity, NativeRecordIdentity, Observation, ObservationBody, ObservationBounds,
-        OriginalCaptureClassifier, ProviderIncident, ProviderIncidentSource, QueryHistoryFailure,
-        ReplicationPressureTrigger, Result, Serialize, SharedResourceKind, SnapshotDataset, SourcePartition,
-        SourceState, TS, TelemetryCollection, TelemetryRange, TelemetryRecord, classifier,
-        diagnostic_baseline_can_resolve, diagnostic_original_input_qualification, diagnostic_original_observed_until,
-        diagnostic_original_source_kind, digest, digest_value, invalid, known_generation, mssql, original_revision,
-        owns_database_events, protocol, provider, qualification, t,
+        CollectionTarget, DiagnosticOriginalCondition, DiagnosticSourceKind, ProviderIncident, TelemetryRecord,
+        diagnostic_original_source_kind, digest,
     };
     use crate::evidence::test_support::{DiagnosticOriginalCase, diagnostic_original_evidence};
-    use crate::telemetry::diagnostics;
 
     #[test]
     fn task_space_incidents_require_observed_positive_pages_in_the_checked_request() {

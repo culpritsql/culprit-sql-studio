@@ -3,7 +3,7 @@ pub use culprit_protocol::CollectorConnectionOutcome;
 
 use super::{
     CaptureIdentity, CollectionDescription, CollectionStatus, CollectionStop, CollectionTarget, Deserialize,
-    DiagnosticAttemptReceipt, Error, ObservationBounds, OutboxCaptureState, ReadConnectionOutcome, ReadConnectionPhase,
+    DiagnosticAttemptReceipt, ObservationBounds, OutboxCaptureState, ReadConnectionOutcome, ReadConnectionPhase,
     ReadConnectionStage, ReadConnectionUse, ReadConnectionWork, Result, Serialize, SourceContinuity, SourceObservation,
     SourcePartition, SourceWorkState, TS, canonical_time, digest, valid_digest,
 };

@@ -2,7 +2,7 @@
 //! No SQL is executed and no native support/cost qualification is claimed.
 use super::{
     CollectionDescription, DataIoAccounting, MssqlResourceReplicaRole, NativeResourceReplicaRole, ResourceLimitBasis,
-    ResourceMetricSample, ResourceSampleRecord, ResourceStatistic, ResourceUnit, SnapshotDataset, SourceObservation,
+    ResourceMetricSample, ResourceStatistic, ResourceUnit, SnapshotDataset, SourceObservation,
     StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, WaitCounterObservation, fixture,
 };
 use crate::telemetry::MssqlDataset;

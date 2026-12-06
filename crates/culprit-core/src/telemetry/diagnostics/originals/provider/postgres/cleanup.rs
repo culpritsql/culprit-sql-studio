@@ -3,9 +3,8 @@ use crate::CleanupHolder;
 use crate::telemetry::{
     CLEANUP_ATTENTION_AGE_SECONDS, CLEANUP_SLOT_ATTENTION_XIDS, CleanupHorizon, CollectionDescription,
     DiagnosticOriginalCondition, DiagnosticOriginalRow, MAX_RETENTION_HOLDERS, ProviderIncident, RetentionCoverage,
-    RetentionObservation, StateSnapshotDescription, TelemetryRecord, oldest_retention_holders,
+    RetentionObservation, StateSnapshotDescription, TelemetryRecord,
 };
-use crate::{Observation, t};
 use culprit_model::ObservationBounds;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};

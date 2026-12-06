@@ -1,9 +1,8 @@
 use super::{
-    MappedPageTarget, Observation, PageTargetScope, PageWaitRelation, PageWaitRequestState, PageWaitTargetKind, SOURCE,
+    MappedPageTarget, PageTargetScope, PageWaitRelation, PageWaitRequestState, PageWaitTargetKind, SOURCE,
     WaitResourceKind, observation,
 };
 use crate::telemetry::MssqlDataset;
-use crate::telemetry::mssql::page_waits;
 use crate::telemetry::{
     ActivityFrameEvidence, ActivityRequestFocus, ActivitySessionContext, ActivityWaitFocus, ActivityWaitOwner,
     DefinitionPayload, ExportedRecord, PayloadUnavailable, SessionLifecycle, SourceObservation,
@@ -13,7 +12,6 @@ use crate::telemetry::{
     CollectionDescription, MAX_PAGE_WAIT_WRITE_ACCESSES, MssqlPageTaskWait, MssqlPageWriteAccess,
     MssqlPageWritePlanProof, PageWaitWriterCandidate, PageWaitWriterFocus, PageWaitWriterObservation,
     PageWaitWriterRequest, PageWriteOperation, PageWriterRelation, PageWriterTargetState, SnapshotDataset,
-    page_wait_fits_source,
 };
 use culprit_model::SharedResourceKind;
 use culprit_model::{

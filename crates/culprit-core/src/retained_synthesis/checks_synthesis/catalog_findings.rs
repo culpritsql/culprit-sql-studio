@@ -1,8 +1,8 @@
 //! Warehouse synthesis for standalone database catalog, index, constraint, sequence, and statistics captures.
 use super::{
     DerivedDiagnosisDescription, DerivedFinding, DerivedGuidance, DiagnosticEvidenceRef, Finding,
-    IncidentDatabaseSelector, MAX_DERIVED_REFERENCES, OutputBudget, Result, RetainedAccess, SubjectKind, evaluation,
-    finding_rows, queries,
+    IncidentDatabaseSelector, MAX_DERIVED_REFERENCES, OutputBudget, Result, RetainedAccess, evaluation, finding_rows,
+    queries,
 };
 use crate::CatalogObjectRef;
 use crate::evidence::NativeProjection;

@@ -1,8 +1,8 @@
 //! Controlled typed originals for conformance; never native acquisition, CPU load or cost evidence.
 use super::{
     CollectionDescription, CollectionTarget, CounterUnit, InstanceResourceCase, MeasurementValue, NativeCounterSample,
-    NativeCounterSet, Observation, ObservationBody, SourceObservation, SourcePartition, StateSourceCoverage,
-    TelemetryRecord, digest, instance_resource_evidence,
+    NativeCounterSet, SourceObservation, SourcePartition, StateSourceCoverage, TelemetryRecord, digest,
+    instance_resource_evidence,
 };
 use crate::telemetry::MssqlDataset;
 use crate::telemetry::{

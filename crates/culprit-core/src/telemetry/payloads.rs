@@ -104,11 +104,9 @@ impl TuningFact {
 #[cfg(test)]
 mod tests {
     use super::{
-        Cow, DefinitionContentKind, DefinitionPayload, DefinitionReference, MssqlColumnDefinition,
-        ObjectDefinitionFact, ObjectDefinitionRecord, TelemetryRecord, TuningFact, definition_reference,
-        expression_reference, plan_reference, reference, sql_reference,
+        DefinitionContentKind, MssqlColumnDefinition, ObjectDefinitionFact, ObjectDefinitionRecord, TelemetryRecord,
     };
-    use culprit_protocol as protocol;
+
     #[test]
     fn named_payloads_resolve_to_the_exact_native_value_without_inspecting_arbitrary_json_fields() {
         let column =

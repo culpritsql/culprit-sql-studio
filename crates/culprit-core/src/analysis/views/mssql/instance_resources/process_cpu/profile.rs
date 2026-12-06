@@ -1,8 +1,8 @@
 //! Three native populations preserve independent availability, counts and sample clocks.
 use super::{
     CollectionDescription, MSSQL_CPU_HISTORY_SOURCE, MSSQL_CPU_POOLS_SOURCE, MssqlCpuHistoryPoint, MssqlCpuPoolPoint,
-    Observation, ObservationBody, ObservationReadContext, ProcessCpuReport, Result, SourceState,
-    cpu_profile_header_is_valid, cpu_profile_observation_fits, empty, field, fill, invalid, t,
+    ObservationReadContext, ProcessCpuReport, Result, SourceState, cpu_profile_header_is_valid,
+    cpu_profile_observation_fits, empty, field, fill, invalid, t,
 };
 use crate::{InstanceResourceGroup, ProcessCpuPopulationReport};
 use culprit_model::{format, locate_error};

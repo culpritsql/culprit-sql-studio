@@ -5,13 +5,11 @@ use super::{
     ObservedWaitResource, PageWaitObservation, PageWaitRelation, PageWaitRequestState, SourcePartition,
     TelemetryStream, WaitResourceKind, digest,
 };
-use crate::DatabaseIdentity;
 use crate::telemetry::ActivityWaitClass;
 use crate::telemetry::MssqlDataset;
 use crate::telemetry::{
-    ActivityWait, CollectionRequest, CollectionSelection, DIAGNOSTIC_CONTROLLER_VERSION, DefinitionPayload,
-    MssqlPageTaskWait, PageWaitResolution, SessionLifecycle, SnapshotDataset, SourceObservation,
-    StateSnapshotDescription, activity, native_read_context,
+    ActivityWait, CollectionRequest, CollectionSelection, DIAGNOSTIC_CONTROLLER_VERSION, MssqlPageTaskWait,
+    PageWaitResolution, SessionLifecycle, SnapshotDataset, SourceObservation, StateSnapshotDescription,
 };
 use culprit_model::{
     CaptureIdentity, CaptureRevision, SharedResourceIdentity, SharedResourceKind, SourceContinuity, StateSourceCoverage,

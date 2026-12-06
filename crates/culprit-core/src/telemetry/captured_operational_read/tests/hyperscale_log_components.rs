@@ -4,7 +4,6 @@ use crate::telemetry::{
     HYPERSCALE_LOG_COMPONENTS_SOURCE, HyperscaleLogComponent, SnapshotDataset, SourceObservation,
     StateSnapshotDescription, digest,
 };
-use crate::{DatabaseIdentity, Observation};
 use culprit_model::SourceContinuity;
 use culprit_protocol::{CollectionTarget, SourcePartition};
 

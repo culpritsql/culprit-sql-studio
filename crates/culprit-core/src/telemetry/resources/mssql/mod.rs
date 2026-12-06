@@ -1,5 +1,4 @@
-use super::{CollectionDescription, SampleHistoryHeader, SourceObservation};
-use culprit_protocol::TelemetryStream;
+use super::{CollectionDescription, SourceObservation};
 
 mod managed_instance;
 pub(crate) use managed_instance::managed_instance_history_matches;
