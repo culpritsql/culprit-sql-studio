@@ -13,8 +13,14 @@ use crate::{
     test_support::config,
 };
 #[cfg(test)]
-use culprit_core::telemetry::*;
-use culprit_core::{Error, ErrorCode, Result};
+use culprit_core::telemetry::ReadWorkMetrics;
+use culprit_model::{Error, ErrorCode, Result, Secret};
+#[cfg(test)]
+use culprit_mssql_knowledge::{
+    catalog::index_operations::MssqlIndexOperations, request_work::page_waits::PageIndexOperations,
+};
+#[cfg(test)]
+use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown};
 use futures_util::{FutureExt, future::LocalBoxFuture};
 #[cfg(test)]
 use std::collections::BTreeMap;
@@ -48,7 +54,7 @@ enum GateConnectionOwner {
 pub(crate) struct Fixture {
     name: String,
     pub(crate) port: u16,
-    password: culprit_core::Secret,
+    password: Secret,
     pub(crate) pool: Option<Arc<Pool>>,
     pub(super) workers: Vec<Option<tokio::task::JoinHandle<Result<super::workload::CompletedWorker>>>>,
     #[cfg(test)]
@@ -485,8 +491,7 @@ impl Drop for Fixture {
 
 #[cfg(test)]
 fn other_target_gate_statement(database: &str) -> String {
-    let roster = crate::native_roster();
-    let database = roster.require(&culprit_core::engine_ids::MSSQL).unwrap().spec().dialect().quote(database);
+    let database = crate::native_owner().spec().dialect().quote(database);
     format!(
         "SET LOCK_TIMEOUT 1000; BEGIN TRANSACTION; SELECT id FROM {database}.dbo.page_fixture_split WITH(UPDLOCK,HOLDLOCK,ROWLOCK) WHERE id=1;"
     )

@@ -5,7 +5,8 @@ use crate::{
     conn::{Pool, SessionKind, map_error},
     read::{invalid_data, text},
 };
-use culprit_core::{Result, telemetry::*};
+use culprit_model::{NativeActivityIdentity, Result};
+use culprit_protocol::CollectionStop;
 use culprit_read::cancellation::CollectionCancellation;
 use futures_util::{FutureExt, TryStreamExt};
 use std::panic::AssertUnwindSafe;
@@ -68,7 +69,7 @@ impl FixtureRequest {
                 if rows != FIXTURE_ROWS {
                     return Err(invalid_data());
                 }
-                Ok::<u32, culprit_core::Error>(rows)
+                Ok::<u32, culprit_model::Error>(rows)
             })
             .catch_unwind()
             .await;
@@ -193,7 +194,7 @@ mod tests {
 
         let mut failed = actor(tokio::spawn(async { Err(CollectionStop::SourceChanged.error()) }));
         let error = failed.join(deadline).await.unwrap_err();
-        assert_eq!(error.detail, Some(culprit_core::ErrorDetail::CollectionStopped(CollectionStop::SourceChanged)));
+        assert_eq!(error.detail, Some(culprit_model::ErrorDetail::CollectionStopped(CollectionStop::SourceChanged)));
         assert!(failed.task.is_none());
         assert_eq!(failed.completed_rows(), None, "a removed failed handle is not native completion");
         assert!(failed.join(deadline).await.is_err(), "cleanup cannot repair the original failure");
@@ -205,7 +206,7 @@ mod tests {
         let error = pending.join(tokio::time::Instant::now()).await.unwrap_err();
         assert_eq!(
             error.detail,
-            Some(culprit_core::ErrorDetail::CollectionStopped(CollectionStop::CancellationUnconfirmed))
+            Some(culprit_model::ErrorDetail::CollectionStopped(CollectionStop::CancellationUnconfirmed))
         );
         assert!(pending.task.is_none(), "the same retired task is joined");
         assert_eq!(pending.completed_rows(), None);
