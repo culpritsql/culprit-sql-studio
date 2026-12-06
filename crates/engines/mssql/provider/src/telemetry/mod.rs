@@ -26,6 +26,9 @@ mod page_waits;
 mod partitions;
 mod readable_secondary_recovery;
 mod recipes;
+pub use backup_history::BackupHistoryCapture;
+pub(crate) use backup_history::open as open_backup_history;
+pub use recipes::{MssqlCollectionPlan, RegisteredCollection, plan_collection};
 mod replication;
 mod request_memory;
 mod retained_definitions;
@@ -55,6 +58,7 @@ mod statistics;
 mod subject;
 mod tables;
 
+#[cfg(any(test, feature = "native-test-support"))]
 pub(crate) fn source(
     pool: Arc<Pool>,
     request: &CollectionRequest,

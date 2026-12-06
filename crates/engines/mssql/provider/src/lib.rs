@@ -93,6 +93,7 @@ mod storage_io;
 mod tables;
 mod task_space;
 mod telemetry;
+pub use telemetry::{BackupHistoryCapture, MssqlCollectionPlan, RegisteredCollection, plan_collection};
 mod tempdb_metadata_memory;
 #[cfg(any(test, feature = "native-test-support"))]
 mod test_support;
@@ -201,6 +202,19 @@ impl MssqlProvider {
     ) -> Result<Vec<culprit_core::telemetry::CollectionResource>> {
         telemetry::discover_resources(self.pool.clone(), request).await
     }
+    /// Open an admitted reader that still binds its native pages at the acquisition site.
+    pub fn open_registered_collection(
+        &self,
+        read: RegisteredCollection,
+    ) -> Result<Box<dyn culprit_core::telemetry::TelemetrySource>> {
+        read.open(self.pool.clone(), self.endpoint_host.clone(), self.endpoint_port)
+    }
+
+    pub fn open_backup_history(&self, budget: &culprit_protocol::CollectionBudget) -> Result<BackupHistoryCapture> {
+        telemetry::open_backup_history(self.pool.clone(), budget, self.endpoint_host.clone(), self.endpoint_port)
+    }
+
+    #[cfg(any(test, feature = "native-test-support"))]
     pub fn telemetry_source(
         &self,
         request: &culprit_core::telemetry::CollectionRequest,
