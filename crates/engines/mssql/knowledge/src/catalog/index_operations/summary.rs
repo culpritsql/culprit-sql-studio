@@ -1,19 +1,17 @@
 //! Scan-only projections: aggregate exact native counters before converting to display numbers.
+use super::{MssqlIndexCounter, MssqlIndexOperations, contention::IndexContention};
 use MssqlIndexCounter::*;
-use culprit_core::{
-    IndexContention, Result,
-    telemetry::{MssqlIndexCounter, MssqlIndexOperations},
-};
+use culprit_model::Result;
 use std::collections::BTreeMap;
 type TableKey = (String, String);
 type IndexKey = (String, String, String);
-pub(super) struct Summary {
+pub struct Summary {
     pub forwarded: BTreeMap<TableKey, f64>,
     pub contention: BTreeMap<IndexKey, IndexContention>,
     pub forwarded_complete: bool,
     pub contention_complete: bool,
 }
-pub(super) fn summarize(rows: &[MssqlIndexOperations]) -> Result<Summary> {
+pub fn summarize(rows: &[MssqlIndexOperations]) -> Result<Summary> {
     let mut heaps: BTreeMap<TableKey, Vec<&MssqlIndexOperations>> = BTreeMap::new();
     let mut indexes: BTreeMap<IndexKey, Vec<&MssqlIndexOperations>> = BTreeMap::new();
     let mut summary = Summary {
@@ -66,8 +64,8 @@ fn sum(rows: &[&MssqlIndexOperations], kind: MssqlIndexCounter) -> Result<Option
     let mut sum = 0u128;
     for row in rows {
         let Some(value) = row.counter(kind) else { return Ok(None) };
-        let value = value.parse::<u64>().map_err(|_| crate::read::invalid_data())?;
-        sum = sum.checked_add(value as u128).ok_or_else(crate::read::invalid_data)?;
+        let value = value.parse::<u64>().map_err(|_| crate::row::invalid_data())?;
+        sum = sum.checked_add(value as u128).ok_or_else(crate::row::invalid_data)?;
     }
     Ok(Some(sum))
 }
@@ -99,7 +97,7 @@ fn contention(rows: &[&MssqlIndexOperations]) -> Result<Option<IndexContention>>
     let option = rows.first().and_then(|row| row.optimize_for_sequential_key);
     Ok(Some(IndexContention {
         source_owner: None,
-        reset: culprit_core::ResetMarker::Unknown,
+        reset: culprit_model::ResetMarker::Unknown,
         row_lock_waits,
         row_lock_wait_ms,
         page_lock_waits,
