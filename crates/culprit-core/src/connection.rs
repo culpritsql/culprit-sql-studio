@@ -4,49 +4,52 @@ pub use culprit_model::authentication_endpoint::{
     aws_iam_host_allowed, aws_region_valid, entra_host_allowed_for_suffixes,
 };
 pub use culprit_protocol::connection::{
-    ConnectionAttempt, ConnectionEndpoint, ConnectionSpec, ConnectionTransport, SshConfig, expand_home, is_local_host,
-    transport_error,
+    ConnectionAttempt, ConnectionEndpoint, ConnectionSpec, ConnectionTransport, SshConfig, expand_home,
+    expand_home_with, is_local_host, transport_error,
 };
 
 #[cfg(test)]
 mod tests {
     use super::{
         ConnectionAttempt, ConnectionEndpoint, ConnectionSpec, ConnectionTransport, SshConfig, aws_iam_host_allowed,
-        entra_host_allowed_for_suffixes, expand_home, is_local_host, transport_error,
+        entra_host_allowed_for_suffixes, expand_home, expand_home_with, is_local_host, transport_error,
     };
 
     use crate::{Error, ErrorCode, Result};
+    use std::ffi::OsString;
+    use std::path::{Path, PathBuf};
     use std::sync::Arc;
 
-    #[cfg(any(unix, windows))]
     #[test]
-    #[allow(clippy::disallowed_types, reason = "test fixture spawns a child process")]
-    fn expand_home_respects_home_and_falls_back_to_the_platform() {
-        const CHILD: &str = "CULPRIT_EXPAND_HOME_TEST_CHILD";
-        if std::env::var_os(CHILD).is_some() {
-            let home = std::env::var_os("HOME")
-                .map(std::path::PathBuf::from)
-                .unwrap_or_else(|| std::env::home_dir().expect("test user has a platform home directory"));
-            assert_eq!(expand_home("~/shop.db"), home.join("shop.db"));
-            assert_eq!(expand_home("shop.db"), std::path::Path::new("shop.db"));
-            assert_eq!(expand_home("~"), std::path::Path::new("~"));
-            return;
-        }
+    fn expand_home_with_respects_home_empty_home_and_platform_fallback() {
+        let custom = PathBuf::from("custom-home");
+        assert_eq!(
+            expand_home_with("~/shop.db", Some(OsString::from("custom-home")), || unreachable!()),
+            custom.join("shop.db")
+        );
+        assert_eq!(expand_home_with("~/shop.db", Some(OsString::from("")), || unreachable!()), Path::new("shop.db"));
+        assert_eq!(
+            expand_home_with("~/shop.db", None, || Some(PathBuf::from("platform-home"))),
+            PathBuf::from("platform-home").join("shop.db")
+        );
+        assert_eq!(expand_home_with("~/shop.db", None, || None), Path::new("~/shop.db"));
 
-        for home in [Some("custom-home"), Some(""), None] {
-            // Only the child gets an environment override, so parallel tests keep their own HOME.
-            let mut command = std::process::Command::new(std::env::current_exe().unwrap());
-            command.args(["--exact", "connection::tests::expand_home_respects_home_and_falls_back_to_the_platform"]);
-            command.env(CHILD, "1");
-            if let Some(home) = home {
-                command.env("HOME", home);
-            } else {
-                command.env_remove("HOME");
-            }
-            let output = command.output().unwrap();
-            let stdout = String::from_utf8_lossy(&output.stdout);
-            assert!(output.status.success() && stdout.contains("1 passed"), "HOME={home:?}\n{stdout}");
-        }
+        // Non-`~/` forms stay verbatim (including bare `~` and `~user/...`), and `..` after `~/` joins verbatim.
+        assert_eq!(
+            expand_home_with("shop.db", Some(OsString::from("custom-home")), || unreachable!()),
+            Path::new("shop.db")
+        );
+        assert_eq!(expand_home_with("~", Some(OsString::from("custom-home")), || unreachable!()), Path::new("~"));
+        assert_eq!(
+            expand_home_with("~alice/shop.db", Some(OsString::from("custom-home")), || unreachable!()),
+            Path::new("~alice/shop.db")
+        );
+        assert_eq!(
+            expand_home_with("~/../other.db", Some(OsString::from("custom-home")), || unreachable!()),
+            custom.join("../other.db")
+        );
+        assert_eq!(expand_home("shop.db"), Path::new("shop.db"));
+        assert_eq!(expand_home("~"), Path::new("~"));
     }
 
     struct Route;

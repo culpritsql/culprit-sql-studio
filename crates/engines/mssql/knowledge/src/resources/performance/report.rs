@@ -7,7 +7,7 @@ use culprit_model::{
     coverage::consistent_source,
     format, i18n, locate_error,
     measurement::CounterUnit,
-    native_counters::{CounterNature, MeasurementValue, NativeCounterSet},
+    native_counters::{CounterNature, CounterRatioIssue, CounterRatioKind, MeasurementValue, NativeCounterSet},
     t,
 };
 use culprit_protocol::CollectionBudget;
@@ -81,6 +81,37 @@ pub struct PerformanceCounterEntry {
     pub raw_value: String,
     pub metric: Metric,
     pub explanation: String,
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
+pub struct CounterRatioEntry {
+    pub observation_key: String,
+    pub kind: CounterRatioKind,
+    pub scope: MeasurementScope,
+    pub observed_at: Option<String>,
+    /// Absent when neither expected native input was observed; the source expectation is not a native object.
+    pub native_object: Option<String>,
+    pub native_instance: Option<String>,
+    pub issues: Vec<CounterRatioIssue>,
+    pub title: String,
+    pub explanation: String,
+    pub metrics: Vec<Metric>,
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
+pub struct CounterRatioReport {
+    pub source_state: Option<SourceState>,
+    pub source_reason: Option<String>,
+    pub read_complete: bool,
+    pub declared_ratios: u32,
+    pub presented_ratios: u32,
+    pub entries_limited: bool,
+    pub title: String,
+    pub summary: String,
+    pub limitations: Vec<String>,
+    pub entries: Vec<CounterRatioEntry>,
 }
 
 /// Pure presentation produced by SQL Server's counter interpreter before attaching portable ratio summaries.

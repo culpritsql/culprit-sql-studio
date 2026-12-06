@@ -1,7 +1,8 @@
-//! Engine-independent blocking chain analysis, lock-mode wording, and head-blocker classification.
+//! Engine-independent blocking chain graph construction and rendering over classified edges.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+use culprit_model::profile::blocking_codes;
 use culprit_model::{Profile, format, t};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -22,6 +23,143 @@ pub enum HeadKind {
     Idle,
     /// Session context is hidden, repeated or lacks native owner continuity.
     Unknown,
+}
+
+/// Scope modifier for a classified lock mode.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LockScope {
+    None,
+    InsertIntention,
+    Gap,
+    Row,
+    Table,
+}
+
+impl LockScope {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::InsertIntention => "insert_intention",
+            Self::Gap => "gap",
+            Self::Row => "row",
+            Self::Table => "table",
+        }
+    }
+
+    fn from_code(code: u8) -> Self {
+        match code {
+            blocking_codes::SCOPE_INSERT_INTENTION => Self::InsertIntention,
+            blocking_codes::SCOPE_GAP => Self::Gap,
+            blocking_codes::SCOPE_ROW => Self::Row,
+            blocking_codes::SCOPE_TABLE => Self::Table,
+            _ => Self::None,
+        }
+    }
+}
+
+/// Engine-classified lock kind rendered into plain language by the blocking analyzer.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ClassifiedLockKind {
+    Exclusive(LockScope),
+    Shared(LockScope),
+    IntentExclusive(LockScope),
+    IntentShared(LockScope),
+    Update(LockScope),
+    IntentUpdate,
+    SharedAndIntent,
+    SchemaStability,
+    SchemaChange,
+    BulkLoad,
+    KeyRange,
+    Row,
+    TableWideExclusive,
+    Any,
+    Named(String),
+    NamedMode(String),
+}
+
+impl ClassifiedLockKind {
+    fn from_code(code: u8, scope: u8, label: Option<String>) -> Option<Self> {
+        let scope = LockScope::from_code(scope);
+        Some(match code {
+            blocking_codes::LOCK_EXCLUSIVE => Self::Exclusive(scope),
+            blocking_codes::LOCK_SHARED => Self::Shared(scope),
+            blocking_codes::LOCK_INTENT_EXCLUSIVE => Self::IntentExclusive(scope),
+            blocking_codes::LOCK_INTENT_SHARED => Self::IntentShared(scope),
+            blocking_codes::LOCK_UPDATE => Self::Update(scope),
+            blocking_codes::LOCK_INTENT_UPDATE => Self::IntentUpdate,
+            blocking_codes::LOCK_SHARED_AND_INTENT => Self::SharedAndIntent,
+            blocking_codes::LOCK_SCHEMA_STABILITY => Self::SchemaStability,
+            blocking_codes::LOCK_SCHEMA_CHANGE => Self::SchemaChange,
+            blocking_codes::LOCK_BULK_LOAD => Self::BulkLoad,
+            blocking_codes::LOCK_KEY_RANGE => Self::KeyRange,
+            blocking_codes::LOCK_ROW => Self::Row,
+            blocking_codes::LOCK_TABLE_WIDE_EXCLUSIVE => Self::TableWideExclusive,
+            blocking_codes::LOCK_ANY => Self::Any,
+            blocking_codes::LOCK_NAMED => Self::Named(label?),
+            blocking_codes::LOCK_NAMED_MODE => Self::NamedMode(label?),
+            _ => return None,
+        })
+    }
+}
+
+/// Engine-supplied classification of native session states, lock waits, and prevention advice.
+///
+/// [`Profile`] implements this from the engine's declared blocking hooks.
+/// Additional engines can supply their own implementation without editing any portable crate.
+pub trait BlockingClassifier {
+    fn session_wait_reports_lock_type(&self) -> bool;
+    fn classify_head_state(&self, state: &str, has_transaction_ms: bool) -> HeadKind;
+    fn classify_lock(
+        &self,
+        wait_type: Option<&str>,
+        mode: Option<&str>,
+        resource: Option<&str>,
+    ) -> Option<ClassifiedLockKind>;
+    fn is_lock_wait_type(&self, wait_type: &str) -> bool;
+    fn is_reader_lock_wait(&self, wait_type: &str) -> bool;
+    fn idle_in_transaction_prevention_advice(&self) -> String;
+    fn reader_lock_advice(&self) -> Option<String>;
+}
+
+impl BlockingClassifier for Profile {
+    fn session_wait_reports_lock_type(&self) -> bool {
+        Profile::session_wait_reports_lock_type(self)
+    }
+
+    fn classify_head_state(&self, state: &str, has_transaction_ms: bool) -> HeadKind {
+        match self.classify_blocking_head_code(state, has_transaction_ms) {
+            blocking_codes::HEAD_IDLE_IN_TRANSACTION => HeadKind::IdleInTransaction,
+            blocking_codes::HEAD_IDLE => HeadKind::Idle,
+            _ => HeadKind::Running,
+        }
+    }
+
+    fn classify_lock(
+        &self,
+        wait_type: Option<&str>,
+        mode: Option<&str>,
+        resource: Option<&str>,
+    ) -> Option<ClassifiedLockKind> {
+        let (code, scope, label) = self.classify_blocking_lock_code(wait_type, mode, resource)?;
+        ClassifiedLockKind::from_code(code, scope, label)
+    }
+
+    fn is_lock_wait_type(&self, wait_type: &str) -> bool {
+        Profile::is_lock_wait_type(self, wait_type)
+    }
+
+    fn is_reader_lock_wait(&self, wait_type: &str) -> bool {
+        Profile::is_reader_lock_wait(self, wait_type)
+    }
+
+    fn idle_in_transaction_prevention_advice(&self) -> String {
+        Profile::idle_in_transaction_prevention_advice(self)
+    }
+
+    fn reader_lock_advice(&self) -> Option<String> {
+        self.reader_lock_rcsi_advice()
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -56,8 +194,8 @@ pub struct BlockingGraph<Native> {
     pub waiting: u32,
 }
 
-pub fn analyze_graph_in<Native: Clone>(
-    profile: &Profile,
+pub fn analyze_graph_in<Native: Clone, C: BlockingClassifier + ?Sized>(
+    classifier: &C,
     sessions: &[Session],
     locks: &[LockWait<Native>],
     unqualified_owner_ids: &[String],
@@ -70,11 +208,11 @@ pub fn analyze_graph_in<Native: Clone>(
             children.entry(blocker).or_default().insert(&s.id);
         }
     }
-    build_graph_in(profile, &children, &contexts, &lock_of)
+    build_graph_in(classifier, &children, &contexts, &lock_of)
 }
 
-pub fn build_graph_in<'a, Native: Clone>(
-    profile: &Profile,
+pub fn build_graph_in<'a, Native: Clone, C: BlockingClassifier + ?Sized>(
+    classifier: &C,
     children: &BTreeMap<&'a str, BTreeSet<&'a str>>,
     contexts: &HashMap<&str, &Session>,
     lock_of: &HashMap<&str, &LockWait<Native>>,
@@ -103,8 +241,8 @@ pub fn build_graph_in<'a, Native: Clone>(
         .map(|head| {
             let mut seen = BTreeSet::new();
             let mut ancestors = BTreeSet::new();
-            let tree = node(head, children, lock_of, contexts, &mut seen, &mut ancestors, true);
-            build_chain_in(profile, head, tree)
+            let tree = node(classifier, head, children, lock_of, contexts, &mut seen, &mut ancestors, true);
+            build_chain_in(classifier, head, tree)
         })
         .filter(|c| c.waiters > 0)
         .collect();
@@ -139,7 +277,9 @@ fn collect<'a>(id: &'a str, children: &BTreeMap<&'a str, BTreeSet<&'a str>>, pla
     }
 }
 
-fn node<'a, Native: Clone>(
+#[allow(clippy::too_many_arguments)]
+fn node<'a, Native: Clone, C: BlockingClassifier + ?Sized>(
+    classifier: &C,
     id: &'a str,
     children: &BTreeMap<&'a str, BTreeSet<&'a str>>,
     lock_of: &HashMap<&str, &LockWait<Native>>,
@@ -152,7 +292,10 @@ fn node<'a, Native: Clone>(
         ancestors.insert(id);
         let kids =
             children.get(id).into_iter().flatten().filter(|c| !ancestors.contains(**c)).copied().collect::<Vec<_>>();
-        let nodes = kids.into_iter().map(|c| node(c, children, lock_of, contexts, seen, ancestors, false)).collect();
+        let nodes = kids
+            .into_iter()
+            .map(|c| node(classifier, c, children, lock_of, contexts, seen, ancestors, false))
+            .collect();
         ancestors.remove(id);
         nodes
     } else {
@@ -160,8 +303,16 @@ fn node<'a, Native: Clone>(
     };
     let context = contexts.get(id).map(|session| (*session).clone());
     let lock = if head { None } else { lock_of.get(id).map(|l| (*l).clone()) };
-    let waits_for =
-        if head { None } else { lock_phrase(context.as_ref().and_then(|s| s.wait.as_deref()), lock.as_ref()) };
+    let waits_for = if head {
+        None
+    } else {
+        let wait_type = if classifier.session_wait_reports_lock_type() {
+            context.as_ref().and_then(|s| s.wait.as_deref())
+        } else {
+            None
+        };
+        lock_phrase_in(classifier, wait_type, lock.as_ref())
+    };
     BlockNodeData {
         key: id.to_string(),
         session: id.to_string(),
@@ -190,8 +341,7 @@ fn most_common<T: Clone + Ord>(items: impl Iterator<Item = T>) -> Option<T> {
     counts.into_iter().max_by(|a, b| a.1.cmp(&b.1).then_with(|| b.0.cmp(&a.0))).map(|(k, _)| k)
 }
 
-/// The kind of statement a session runs ("SELECT", "UPDATE"): SQL Server's command says it; MySQL's says only "Query",
-/// so the statement's first keyword does.
+/// The SQL verb a session is executing ("SELECT", "UPDATE"), read from the command label or leading SQL keyword.
 fn statement_verb(session: &Session) -> Option<String> {
     const VERBS: [&str; 12] = [
         "SELECT", "INSERT", "UPDATE", "DELETE", "MERGE", "REPLACE", "CREATE", "ALTER", "DROP", "TRUNCATE", "CALL",
@@ -209,88 +359,51 @@ fn statement_verb(session: &Session) -> Option<String> {
         .or_else(|| session.sql.as_deref().and_then(|t| t.split_whitespace().next()).and_then(verb))
 }
 
-fn head_kind(session: Option<&Session>) -> HeadKind {
-    let Some(s) = session else {
-        return HeadKind::Unknown;
-    };
-    let state = s.state.to_ascii_lowercase();
-    if state.contains("idle in transaction") {
-        return HeadKind::IdleInTransaction;
-    }
-    // SQL Server: a sleeping session with an open transaction.
-    if (state == "sleeping" || state == "idle") && s.transaction_ms.is_some() {
-        return HeadKind::IdleInTransaction;
-    }
-    if matches!(state.as_str(), "sleeping" | "idle" | "dormant") {
-        return HeadKind::Idle;
-    }
-    HeadKind::Running
+fn head_kind<C: BlockingClassifier + ?Sized>(classifier: &C, session: Option<&Session>) -> HeadKind {
+    session.map_or(HeadKind::Unknown, |s| classifier.classify_head_state(&s.state, s.transaction_ms.is_some()))
 }
 
-/// What kind of lock, in words a non-DBA reads: `LCK_M_U` → "an update lock", `X,REC_NOT_GAP` → "an exclusive row lock",
-/// a Postgres `ShareLock` on a transaction id → "a row lock".
-pub fn lock_kind<Native>(wait_type: Option<&str>, lock: Option<&LockWait<Native>>) -> Option<String> {
-    // A lock of `strength` over `scope` (`none` when the mode says no more): "an exclusive row lock".
-    let mode_lock = |strength: &str, scope: &str| match strength {
-        "X" => Some(t!("core.blocking.lock.exclusive", scope = scope)),
-        "S" => Some(t!("core.blocking.lock.shared", scope = scope)),
-        "IX" => Some(t!("core.blocking.lock.intent_exclusive", scope = scope)),
-        "IS" => Some(t!("core.blocking.lock.intent_shared", scope = scope)),
-        "U" => Some(t!("core.blocking.lock.update", scope = scope)),
-        _ => None,
-    };
-    if let Some(w) = wait_type.filter(|w| w.starts_with("LCK_M_")) {
-        let mode = &w["LCK_M_".len()..];
-        return Some(match mode {
-            "S" | "U" | "X" | "IS" | "IX" => mode_lock(mode, "none").unwrap_or_default(),
-            "IU" => t!("core.blocking.lock.intent_update"),
-            "SIX" | "SIU" | "UIX" => t!("core.blocking.lock.shared_and_intent"),
-            "SCH_S" => t!("core.blocking.lock.schema_stability"),
-            "SCH_M" => t!("core.blocking.lock.schema_change"),
-            "BU" => t!("core.blocking.lock.bulk_load"),
-            m if m.starts_with("R") => t!("core.blocking.lock.key_range"),
-            _ => t!("core.blocking.lock.any"),
-        });
+/// Render a classified lock kind in plain language.
+pub fn render_lock_kind(kind: ClassifiedLockKind) -> String {
+    match kind {
+        ClassifiedLockKind::Exclusive(scope) => t!("core.blocking.lock.exclusive", scope = scope.as_str()),
+        ClassifiedLockKind::Shared(scope) => t!("core.blocking.lock.shared", scope = scope.as_str()),
+        ClassifiedLockKind::IntentExclusive(scope) => t!("core.blocking.lock.intent_exclusive", scope = scope.as_str()),
+        ClassifiedLockKind::IntentShared(scope) => t!("core.blocking.lock.intent_shared", scope = scope.as_str()),
+        ClassifiedLockKind::Update(scope) => t!("core.blocking.lock.update", scope = scope.as_str()),
+        ClassifiedLockKind::IntentUpdate => t!("core.blocking.lock.intent_update"),
+        ClassifiedLockKind::SharedAndIntent => t!("core.blocking.lock.shared_and_intent"),
+        ClassifiedLockKind::SchemaStability => t!("core.blocking.lock.schema_stability"),
+        ClassifiedLockKind::SchemaChange => t!("core.blocking.lock.schema_change"),
+        ClassifiedLockKind::BulkLoad => t!("core.blocking.lock.bulk_load"),
+        ClassifiedLockKind::KeyRange => t!("core.blocking.lock.key_range"),
+        ClassifiedLockKind::Row => t!("core.blocking.lock.row"),
+        ClassifiedLockKind::TableWideExclusive => t!("core.blocking.lock.table_wide_exclusive"),
+        ClassifiedLockKind::Any => t!("core.blocking.lock.any"),
+        ClassifiedLockKind::Named(mode) => t!("core.blocking.lock.named", mode = mode),
+        ClassifiedLockKind::NamedMode(mode) => t!("core.blocking.lock.named_mode", mode = mode),
     }
-    let lock = lock?;
-    if matches!(lock.resource.as_deref(), Some("transactionid") | Some("tuple")) {
-        return Some(t!("core.blocking.lock.row"));
-    }
-    let mode = lock.mode.as_deref()?;
-    // MySQL performance_schema modes: X, S, IX, IS, plus REC_NOT_GAP / GAP / INSERT_INTENTION.
-    let parts: Vec<&str> = mode.split(',').map(str::trim).collect();
-    let base = parts.first().copied().unwrap_or("");
-    let has = |p: &str| parts.iter().any(|x| x.eq_ignore_ascii_case(p));
-    let scope = if has("INSERT_INTENTION") {
-        "insert_intention"
-    } else if has("GAP") {
-        "gap"
-    } else if has("REC_NOT_GAP") {
-        "row"
-    } else if lock
-        .resource
-        .as_deref()
-        .is_some_and(|r| r.eq_ignore_ascii_case("TABLE") || r.eq_ignore_ascii_case("OBJECT"))
-    {
-        "table"
-    } else {
-        "none"
-    };
-    if let Some(words) = mode_lock(base, scope) {
-        return Some(words);
-    }
-    // Postgres table locks: AccessExclusiveLock, ShareRowExclusiveLock, …
-    Some(match mode {
-        "AccessExclusiveLock" => t!("core.blocking.lock.table_wide_exclusive"),
-        m if m.ends_with("Lock") => t!("core.blocking.lock.named", mode = m),
-        m => t!("core.blocking.lock.named_mode", mode = m),
-    })
 }
 
-/// "an update lock on shop.orders", "a row lock on public.orders", "an exclusive row lock on shop.orders".
-pub fn lock_phrase<Native>(wait_type: Option<&str>, lock: Option<&LockWait<Native>>) -> Option<String> {
+/// Plain-language lock description classified by the owning engine.
+pub fn lock_kind_in<Native, C: BlockingClassifier + ?Sized>(
+    classifier: &C,
+    wait_type: Option<&str>,
+    lock: Option<&LockWait<Native>>,
+) -> Option<String> {
+    let mode = lock.and_then(|l| l.mode.as_deref());
+    let resource = lock.and_then(|l| l.resource.as_deref());
+    classifier.classify_lock(wait_type, mode, resource).map(render_lock_kind)
+}
+
+/// Plain-language lock phrase combining the classified lock kind with the locked object, when known.
+pub fn lock_phrase_in<Native, C: BlockingClassifier + ?Sized>(
+    classifier: &C,
+    wait_type: Option<&str>,
+    lock: Option<&LockWait<Native>>,
+) -> Option<String> {
     let object = lock.and_then(|l| l.object.as_deref());
-    match (lock_kind(wait_type, lock), object) {
+    match (lock_kind_in(classifier, wait_type, lock), object) {
         (Some(kind), Some(object)) => Some(t!("core.blocking.lock.on", lock = kind, object = object)),
         (Some(kind), None) => Some(kind),
         (None, Some(object)) => Some(t!("core.blocking.lock.any_on", object = object)),
@@ -298,21 +411,20 @@ pub fn lock_phrase<Native>(wait_type: Option<&str>, lock: Option<&LockWait<Nativ
     }
 }
 
-pub fn build_chain_in<Native: Clone>(
-    profile: &Profile,
+pub fn build_chain_in<Native: Clone, C: BlockingClassifier + ?Sized>(
+    classifier: &C,
     head: &str,
     tree: BlockNodeData<Native>,
 ) -> BlockingChainData<Native> {
     let session = tree.context.as_ref();
-    let kind = head_kind(session);
+    let kind = head_kind(classifier, session);
     let all = descendants(&tree);
     let waiters = all.iter().map(|node| node.key.as_str()).collect::<BTreeSet<_>>().len() as u32;
     let longest_wait_ms = all
         .iter()
         .filter_map(|n| n.context.as_ref().and_then(|s| s.wait_ms.or(s.elapsed_ms)))
         .fold(None, |acc: Option<f64>, v| Some(acc.map_or(v, |a| a.max(v))));
-    // MySQL's "wait" is the processlist state (updating, statistics), not a wait type; the lock says it better.
-    let wait_type = if !profile.session_wait_reports_lock_type() {
+    let wait_type = if !classifier.session_wait_reports_lock_type() {
         None
     } else {
         most_common(tree.children.iter().filter_map(|n| n.context.as_ref().and_then(|s| s.wait.clone())))
@@ -332,11 +444,11 @@ pub fn build_chain_in<Native: Clone>(
     });
     let head_ms = session.and_then(|s| s.elapsed_ms);
     let transaction_ms = session.and_then(|s| s.transaction_ms);
-    let behind = match lock_phrase(wait_type.as_deref(), lock.as_ref()) {
+    let behind = match lock_phrase_in(classifier, wait_type.as_deref(), lock.as_ref()) {
         Some(lock) => t!("core.blocking.behind_on", n = waiters, count = waiters.to_string(), lock = lock),
         None => t!("core.blocking.behind", n = waiters, count = waiters.to_string()),
     };
-    let wait_type = wait_type.filter(|w| w.starts_with("LCK_M_") || w.starts_with("Lock"));
+    let wait_type = wait_type.filter(|w| classifier.is_lock_wait_type(w));
     let headline = match kind {
         HeadKind::IdleInTransaction => match head_ms {
             Some(ms) => t!(
@@ -348,7 +460,6 @@ pub fn build_chain_in<Native: Clone>(
             None => t!("core.blocking.headline.idle_in_transaction", head = head, behind = behind),
         },
         HeadKind::Running => {
-            // The verb is an SQL keyword (`SELECT`, `INSERT`), said as it is.
             let statement = match session.and_then(statement_verb) {
                 Some(verb) => t!("core.blocking.statement_verb", verb = verb),
                 None => t!("core.blocking.statement"),
@@ -367,7 +478,7 @@ pub fn build_chain_in<Native: Clone>(
         HeadKind::Idle => t!("core.blocking.headline.idle", head = head, behind = behind),
         HeadKind::Unknown => t!("core.blocking.headline.unknown", head = head, behind = behind),
     };
-    let advice = advice(profile, kind, head, wait_type.as_deref());
+    let advice = advice(classifier, kind, head, wait_type.as_deref());
     BlockingChainData {
         head: head.to_string(),
         head_kind: kind,
@@ -383,18 +494,22 @@ pub fn build_chain_in<Native: Clone>(
     }
 }
 
-fn advice(profile: &Profile, kind: HeadKind, head: &str, wait_type: Option<&str>) -> String {
-    let readers = wait_type.is_some_and(|w| w == "LCK_M_S" || w == "LCK_M_IS");
+fn advice<C: BlockingClassifier + ?Sized>(
+    classifier: &C,
+    kind: HeadKind,
+    head: &str,
+    wait_type: Option<&str>,
+) -> String {
+    let readers = wait_type.is_some_and(|w| classifier.is_reader_lock_wait(w));
     match kind {
         HeadKind::IdleInTransaction => {
-            // How each engine keeps an idle transaction from holding its locks.
-            let prevent = profile.idle_in_transaction_prevention_advice();
+            let prevent = classifier.idle_in_transaction_prevention_advice();
             [t!("core.blocking.advice.idle_in_transaction", head = head), prevent].join(" ")
         }
         HeadKind::Running => {
             let mut sentences = vec![t!("core.blocking.advice.running")];
-            if readers && let Some(rcsi) = profile.reader_lock_rcsi_advice() {
-                sentences.push(rcsi);
+            if readers && let Some(extra) = classifier.reader_lock_advice() {
+                sentences.push(extra);
             }
             sentences.join(" ")
         }
@@ -405,45 +520,123 @@ fn advice(profile: &Profile, kind: HeadKind, head: &str, wait_type: Option<&str>
 
 #[cfg(test)]
 mod tests {
-    use super::{lock_kind, lock_phrase};
+    use super::{
+        BlockingClassifier, ClassifiedLockKind, HeadKind, LockScope, analyze_graph_in, lock_kind_in, lock_phrase_in,
+    };
+    use crate::Session;
     use crate::activity::LockWait;
 
-    #[test]
-    fn lock_names_read_as_words() {
-        let mysql: LockWait<()> = LockWait {
-            session: "9".into(),
-            mode: Some("X,REC_NOT_GAP".into()),
-            resource: Some("RECORD".into()),
-            object: Some("shop.orders".into()),
-            index: Some("PRIMARY".into()),
-            native: None,
-        };
-        assert_eq!(lock_phrase(None, Some(&mysql)).unwrap(), "an exclusive row lock on shop.orders");
-        assert_eq!(lock_phrase::<()>(Some("LCK_M_SCH_M"), None).unwrap(), "a schema-change lock");
-        let gap = LockWait { mode: Some("X,GAP,INSERT_INTENTION".into()), ..mysql.clone() };
-        assert_eq!(lock_kind(None, Some(&gap)).unwrap(), "an exclusive insert-intention lock");
-        let ddl: LockWait<()> = LockWait {
-            session: "1".into(),
-            mode: Some("AccessExclusiveLock".into()),
-            resource: Some("relation".into()),
-            object: Some("public.orders".into()),
-            index: None,
-            native: None,
-        };
-        assert_eq!(lock_phrase(None, Some(&ddl)).unwrap(), "a table-wide exclusive lock on public.orders");
-        assert_eq!(lock_phrase::<()>(Some("PAGEIOLATCH_SH"), None).unwrap(), "PAGEIOLATCH_SH");
+    struct SeventhEngineClassifier;
+
+    impl BlockingClassifier for SeventhEngineClassifier {
+        fn session_wait_reports_lock_type(&self) -> bool {
+            true
+        }
+
+        fn classify_head_state(&self, state: &str, has_transaction_ms: bool) -> HeadKind {
+            match state {
+                "parked" if has_transaction_ms => HeadKind::IdleInTransaction,
+                "parked" => HeadKind::Idle,
+                _ => HeadKind::Running,
+            }
+        }
+
+        fn classify_lock(
+            &self,
+            wait_type: Option<&str>,
+            mode: Option<&str>,
+            resource: Option<&str>,
+        ) -> Option<ClassifiedLockKind> {
+            match (wait_type, mode, resource) {
+                (Some("CUSTOM_READ_LOCK"), _, _) => Some(ClassifiedLockKind::Shared(LockScope::Row)),
+                (_, Some("CUSTOM_WRITE"), Some("TABLE")) => Some(ClassifiedLockKind::Exclusive(LockScope::Table)),
+                (_, Some(other), _) => Some(ClassifiedLockKind::NamedMode(other.to_string())),
+                _ => None,
+            }
+        }
+
+        fn is_lock_wait_type(&self, wait_type: &str) -> bool {
+            wait_type.starts_with("CUSTOM_")
+        }
+
+        fn is_reader_lock_wait(&self, wait_type: &str) -> bool {
+            wait_type == "CUSTOM_READ_LOCK"
+        }
+
+        fn idle_in_transaction_prevention_advice(&self) -> String {
+            "Configure custom_idle_tx_timeout.".into()
+        }
+
+        fn reader_lock_advice(&self) -> Option<String> {
+            Some("Enable snapshot readers on the custom engine.".into())
+        }
+    }
+
+    fn session(id: &str, state: &str, blocked_by: Option<&str>, wait: Option<&str>) -> Session {
+        Session {
+            resource_usage: None,
+            progress_eligible: None,
+            sql_context: None,
+            activity_key: None,
+            action_target: None,
+            id: id.into(),
+            user: Some("app".into()),
+            application: None,
+            host: None,
+            database: Some("shop".into()),
+            state: state.into(),
+            command: None,
+            wait: wait.map(str::to_string),
+            waiting_on_lock: Some(blocked_by.is_some()),
+            wait_resources: None,
+            wait_ms: blocked_by.map(|_| 5_000.0),
+            blocked_by: blocked_by.map(str::to_string),
+            elapsed_ms: Some(12_000.0),
+            transaction_ms: Some(15_000.0),
+            cpu_ms: None,
+            reads: None,
+            sql: None,
+        }
     }
 
     #[test]
-    fn postgres_row_locks_read_as_row_locks() {
-        let l: LockWait<()> = LockWait {
-            session: "9".into(),
-            mode: Some("ShareLock".into()),
-            resource: Some("transactionid".into()),
-            object: Some("public.orders".into()),
+    fn custom_classifier_drives_graph_and_wording_without_portable_engine_spellings() {
+        let classifier = SeventhEngineClassifier;
+        let lock: LockWait<()> = LockWait {
+            session: "2".into(),
+            mode: Some("CUSTOM_WRITE".into()),
+            resource: Some("TABLE".into()),
+            object: Some("shop.orders".into()),
             index: None,
             native: None,
         };
-        assert_eq!(lock_phrase(Some("Lock: transactionid"), Some(&l)).unwrap(), "a row lock on public.orders");
+        assert_eq!(lock_kind_in(&classifier, None, Some(&lock)).as_deref(), Some("an exclusive table lock"));
+        assert_eq!(
+            lock_phrase_in(&classifier, Some("CUSTOM_READ_LOCK"), Some(&lock)).as_deref(),
+            Some("a shared row lock on shop.orders")
+        );
+        assert_eq!(lock_phrase_in::<(), _>(&classifier, Some("OTHER_WAIT"), None).as_deref(), Some("OTHER_WAIT"));
+
+        let idle_graph = analyze_graph_in(
+            &classifier,
+            &[session("1", "parked", None, None), session("2", "waiting", Some("1"), Some("CUSTOM_READ_LOCK"))],
+            std::slice::from_ref(&lock),
+            &[],
+        )
+        .unwrap();
+        let chain = &idle_graph.chains[0];
+        assert_eq!(chain.head_kind, HeadKind::IdleInTransaction);
+        assert_eq!(chain.wait_type.as_deref(), Some("CUSTOM_READ_LOCK"));
+        assert!(chain.advice.contains("Configure custom_idle_tx_timeout."));
+
+        let running_graph = analyze_graph_in(
+            &classifier,
+            &[session("1", "busy", None, None), session("2", "waiting", Some("1"), Some("CUSTOM_READ_LOCK"))],
+            std::slice::from_ref(&lock),
+            &[],
+        )
+        .unwrap();
+        assert_eq!(running_graph.chains[0].head_kind, HeadKind::Running);
+        assert!(running_graph.chains[0].advice.contains("Enable snapshot readers on the custom engine."));
     }
 }
