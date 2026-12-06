@@ -468,7 +468,7 @@ impl<
     pub fn redact_native_sample(&mut self, grammar: &culprit_model::GrammarProfile)
     where
         Request: CompilationWaitRequest + PageWaitRequest + WorkerRequestObservation,
-        ExecutionFocus: OriginalExecutionFocus,
+        ExecutionFocus: OriginalExecutionFocus + crate::request_work::execution_profile::ExecutionFocusRedaction,
     {
         match self {
             Self::CompilerWaiter(waiter) => waiter.request.redact_for_grammar(grammar),
