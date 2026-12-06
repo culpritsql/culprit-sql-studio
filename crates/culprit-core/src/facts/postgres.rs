@@ -4,6 +4,7 @@ use crate::facts::EngineFact;
 use crate::operations::FreezeAge;
 use crate::telemetry::*;
 use crate::{MeasurementScope, Observation, ObservationBody, SnapshotDraft as Snapshot, source_id};
+use culprit_postgres_knowledge::request_work::copy::PostgresCopyWorkObservation;
 
 /// Compose the owner's native tags with the host's checked activity and receipt carriers.
 pub type PostgresFact = culprit_postgres_knowledge::facts::PostgresFact<
@@ -479,9 +480,7 @@ impl PostgresRecords for PostgresFact {
                 crate::redact::postgres::jobs::visit_timescale_jobs(snapshot, visit);
             }
             PostgresFact::LogFailures(evidence) => {
-                if let Some(resource) = &evidence.resource {
-                    crate::redact::visit::visit_resource_identity(resource, visit);
-                }
+                culprit_postgres_knowledge::redact::visit_log_failures(evidence, visit);
             }
             _ => {}
         }

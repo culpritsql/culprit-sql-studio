@@ -493,7 +493,7 @@ pub(crate) async fn read_query_store<R: crate::read::NativeRead>(
         counter_set: None,
         history_inputs: Vec::new(),
         source: "Query Store".into(),
-        kind: Some(culprit_model::WorkloadKind::QueryStore),
+        kind: Some(culprit_model::WorkloadKind::IntervalHistory),
         windowed: true,
         window_start: window.start,
         window_end,

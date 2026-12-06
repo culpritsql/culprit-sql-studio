@@ -171,7 +171,7 @@ pub fn node_statement_work_evidence_cases() -> Vec<(CollectionDescription, Vec<T
                     });
                 }
                 let sample = StatementCounterSample {
-                    member: crate::engines::ysql_node_member(node),
+                    member: culprit_yugabyte_knowledge::statements::node_member(node),
                     identity: NativeQueryIdentity {
                         query_id: "-42".into(),
                         qualifiers: [
@@ -206,7 +206,7 @@ pub fn node_statement_work_evidence_cases() -> Vec<(CollectionDescription, Vec<T
             )
             .into(),
             partition: SourcePartition::InstanceLocal {
-                member: Some(crate::engines::ysql_node_member(node).unwrap()),
+                member: Some(culprit_yugabyte_knowledge::statements::node_member(node).unwrap()),
                 epoch: Some(epoch.into()),
             },
             source: source_name.into(),

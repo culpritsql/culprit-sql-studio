@@ -68,7 +68,7 @@ impl Check for NeedsQueryStore {
             title: "Something only Query Store can answer".into(),
             category: Category::Queries,
             engines: vec![culprit_core::engine_ids::POSTGRES],
-            requires: vec![Capability::QueryStore],
+            requires: vec![Capability::IntervalHistory],
             description: String::new(),
         }
     }
@@ -100,7 +100,9 @@ fn plugged_in_checks_run_rank_and_lock_like_built_ins() {
     let first = &report.findings[0];
     assert_eq!(first.id, "acme.big-table:public.orders", "a high-scoring plugged-in finding ranks first");
     assert!(report.summary.opportunities as usize >= 2);
-    assert!(report.locked.iter().any(|l| l.check.id == "acme.qs-only" && l.missing == vec![Capability::QueryStore]));
+    assert!(
+        report.locked.iter().any(|l| l.check.id == "acme.qs-only" && l.missing == vec![Capability::IntervalHistory])
+    );
 
     let ids = &report.provenance.as_ref().unwrap().pipeline.checks;
     assert!(ids.contains(&"acme.big-table".to_string()) && ids.contains(&"missing-index".to_string()));

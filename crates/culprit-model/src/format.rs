@@ -479,6 +479,42 @@ mod tests {
     }
 
     #[test]
+    fn epoch_seconds_and_age_between_cover_log_formats_bounds_and_rejections() {
+        let base = epoch_seconds("2026-10-01T00:00:00Z").unwrap();
+        for same in [
+            " 2026-10-01T00:00:00Z ",
+            "2026-10-01 00:00:00 UTC",
+            "2026-10-01 00:00:00 Z",
+            "2026-10-01 00:00:00Z",
+            "2026-10-01 02:00:00 +0200",
+            "2026-10-01 02:00:00+02:00",
+            "2026-10-01T02:00:00 +0200",
+            "2026-10-01T02:00:00+0200",
+            "2026-10-01 00:00:00",
+            "2026-10-01T00:00:00",
+        ] {
+            assert_eq!(epoch_seconds(same), Some(base), "{same}");
+        }
+        assert_eq!(epoch_seconds("2026-10-01 00:00:00.500 UTC"), Some(base + 0.5));
+        assert_eq!(epoch_seconds("2026-10-01T00:00:00.250"), Some(base + 0.25));
+        assert!(epoch_seconds("0001-01-01T00:00:00Z").is_some());
+        assert!(epoch_seconds("9999-12-31T23:59:59Z").is_some());
+        for bad in [
+            "",
+            "not-a-timestamp",
+            "2026-02-30T00:00:00Z",
+            "0000-01-01T00:00:00Z",
+            &format!("2026-10-01 00:00:00.{} UTC", "0".repeat(50)),
+        ] {
+            assert_eq!(epoch_seconds(bad), None, "{bad}");
+        }
+        assert_eq!(age_between("2026-10-01T00:00:00Z", "2026-10-01T00:00:00Z").as_deref(), Some("0 ms"));
+        assert_eq!(age_between("2026-10-01T00:00:00Z", "2026-10-01T00:00:00.500Z").as_deref(), Some("500 ms"));
+        assert_eq!(age_between("bad", "2026-10-01T00:00:00Z"), None);
+        assert_eq!(age_between("2026-10-01T00:00:00Z", "bad"), None);
+    }
+
+    #[test]
     fn durations_read_naturally() {
         assert_eq!(duration(0.5), "0.50 ms");
         assert_eq!(duration(250.0), "250 ms");

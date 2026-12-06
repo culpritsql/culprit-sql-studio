@@ -6,10 +6,11 @@ use super::{
     NativeActivityIdentity, NativeIdentity, SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition,
     StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, UNTIL, focus_from_original,
 };
-use crate::telemetry::{
-    PostgresCopyCommand, PostgresCopyIo, PostgresCopyProgress, PostgresCopyWorkObservation, bind_postgres_copy,
-};
+use crate::telemetry::bind_postgres_copy;
 use culprit_model::CaptureIdentity;
+use culprit_postgres_knowledge::request_work::{
+    PostgresCopyCommand, PostgresCopyIo, PostgresCopyProgress, copy::PostgresCopyWorkObservation,
+};
 
 #[derive(Clone, Copy)]
 enum CopyCase {
@@ -73,7 +74,7 @@ fn evidence(case: CopyCase) -> (CollectionDescription, Vec<TelemetryRecord>) {
     original.scope = ActivityScopeBasis::SessionDatabase;
     original.state = "active".into();
     original.command = None;
-    original.statement_identity = Some(crate::engines::postgres_activity_statement_identity(
+    original.statement_identity = Some(culprit_postgres_knowledge::family::activity::statement_identity(
         &original.key.session.id,
         &original.key.session.generation,
         &original.key.request.as_ref().unwrap().generation,

@@ -281,16 +281,9 @@ impl MysqlRecords for MysqlFact {
 
     fn visit_sensitive(&self, visit: &mut dyn FnMut(culprit_model::SensitiveKind, &str)) {
         match self {
-            Self::ErrorLog(evidence) => {
-                if let Some(resource) = &evidence.resource {
-                    crate::redact::visit::visit_resource_identity(resource, visit);
-                }
-            }
+            Self::ErrorLog(evidence) => culprit_mysql_knowledge::redact::visit_error_log(evidence, visit),
             Self::SessionMemorySnapshot(evidence) => {
-                crate::redact::visit::visit_resource_identity(&evidence.resource, visit);
-                for row in &evidence.observations {
-                    crate::redact::visit::visit_native_identity(&row.identity, visit);
-                }
+                culprit_mysql_knowledge::redact::visit_session_memory(evidence, visit)
             }
             _ => {}
         }

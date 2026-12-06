@@ -34,7 +34,7 @@ pub mod source_id {
     pub const DOCDB_TERMINATIONS: &str = "docdb-terminations";
     pub const DOCDB_NODE_RESOURCES: &str = "docdb-node-resources";
 
-    pub use culprit_clickhouse_knowledge::reads::source_id::{
+    use culprit_clickhouse_knowledge::reads::source_id::{
         CLICKHOUSE_ACTIVITY_MINUTES, CLICKHOUSE_ASYNC_INSERTS, CLICKHOUSE_DISK_SPACE,
         CLICKHOUSE_DISTRIBUTED_REGRESSIONS, CLICKHOUSE_DISTRIBUTION_QUEUE, CLICKHOUSE_EXECUTION, CLICKHOUSE_FAILURES,
         CLICKHOUSE_LIVE, CLICKHOUSE_MERGES, CLICKHOUSE_MUTATIONS, CLICKHOUSE_NODE_MINUTES, CLICKHOUSE_PART_HISTORY,
@@ -66,7 +66,7 @@ pub mod source_id {
     pub const CHANGE_FEED_SCANS: &str = culprit_mssql::read_sources::resources::CHANGE_FEED_SCANS.id;
     pub const CHANGE_FEED_ERRORS: &str = culprit_mssql::read_sources::resources::CHANGE_FEED_ERRORS.id;
     pub const COLUMNSTORE_ROWGROUPS: &str = culprit_mssql::read_sources::catalog::COLUMNSTORE_ROWGROUPS.id;
-    pub use culprit_mssql::catalog::capture::INDEX_OPERATIONS_SOURCE as INDEX_OPERATIONS;
+    use culprit_mssql::catalog::capture::INDEX_OPERATIONS_SOURCE as INDEX_OPERATIONS;
     pub const INDEX_CONTENTION: &str = culprit_mssql::read_sources::catalog::INDEX_CONTENTION.id;
     pub const LIVE_LOCKS: &str = "live_locks";
     pub const METADATA_LOCKS: &str = "metadata_locks";

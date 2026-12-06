@@ -267,7 +267,7 @@ pub(crate) async fn acquire<R: NativeRead>(
             terminal_error = Some(error.clone());
         }
         if let Some(result) = part.outcome.read(&sources::QUERY_STORE, result) {
-            part.accept(&sources::QUERY_STORE, Capability::QueryStore, result);
+            part.accept(&sources::QUERY_STORE, Capability::IntervalHistory, result);
         }
         match selector {
             Some(selector) => workloads.populations.push((selector, part)),
@@ -275,7 +275,7 @@ pub(crate) async fn acquire<R: NativeRead>(
         }
     }
     if terminal_error.is_none()
-        && workloads.participants().iter().any(|participant| participant.kind == Some(WorkloadKind::QueryStore))
+        && workloads.participants().iter().any(|participant| participant.kind == Some(WorkloadKind::IntervalHistory))
     {
         let pending = signals::read_compilations(reader, &workloads.participants()).await;
         workloads.pending_compilation = Some(pending);

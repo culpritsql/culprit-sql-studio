@@ -22,7 +22,7 @@ pub fn tuning_advice_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
         title: t!("check.tuning_advice.info.title"),
         category: Category::Queries,
         engines: vec![crate::engine_ids::MSSQL],
-        requires: vec![Capability::QueryStore],
+        requires: vec![Capability::IntervalHistory],
         description: t!("check.tuning_advice.info.description"),
     }
 }

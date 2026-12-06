@@ -129,3 +129,54 @@ fn modeled_double_quote_strings_are_redacted_across_all_six_engines() {
         }
     }
 }
+
+#[test]
+fn executable_comments_never_flip_quote_parity_across_all_six_engines() {
+    let roster = culprit_portable_roster::builtin_roster();
+    for owner in roster.engines() {
+        let id = owner.id();
+        let grammar = owner.grammar();
+        assert_redacted_and_idempotent(&id, grammar, "SELECT /*!50000 'CANARY_EXEC_BASIC' */", "CANARY_EXEC_BASIC");
+        if grammar.executable_comments {
+            for (sql, canary) in [
+                ("SELECT /*!50000 'a */' , 'CANARY_EXEC_SQ' */", "CANARY_EXEC_SQ"),
+                ("SELECT /*M!100300 'a */' , 'CANARY_EXEC_MARIADB' */", "CANARY_EXEC_MARIADB"),
+                (r#"SELECT /*!50000 "a */" , "CANARY_EXEC_DQ" */"#, "CANARY_EXEC_DQ"),
+                ("SELECT /*!50000 `a */` , 'CANARY_EXEC_BT' */", "CANARY_EXEC_BT"),
+                ("SELECT /*!50000 -- */\n'CANARY_EXEC_DASH' */", "CANARY_EXEC_DASH"),
+                ("SELECT /*!50000 # */\n'CANARY_EXEC_HASH' */", "CANARY_EXEC_HASH"),
+                ("SELECT /*!50000 'unclosed */ SELECT 'CANARY_EXEC_UNCLOSED'", "CANARY_EXEC_UNCLOSED"),
+            ] {
+                assert_redacted_and_idempotent(&id, grammar, sql, canary);
+            }
+        }
+    }
+}
+
+#[test]
+fn text_plan_redaction_ignores_quoted_cost_markers_and_masks_continuation_numbers_across_all_six_engines() {
+    let roster = culprit_portable_roster::builtin_roster();
+    for owner in roster.engines() {
+        let id = owner.id();
+        let grammar = owner.grammar();
+        for (plan, canary) in [
+            ("Filter: ((note = '(cost=1)'::text) AND (secret = 'CANARY_TEXT_PLAN'::text))", "CANARY_TEXT_PLAN"),
+            ("-> Filter: (o.note = '(cost=1)')  (cost=0.35 rows=1)", "(cost=1)"),
+            (
+                "Index Scan on orders  (cost=0.42..8.44 rows=1 width=4) AND secret = 'CANARY_TRAILING_SQL'",
+                "CANARY_TRAILING_SQL",
+            ),
+            ("  Filter: (a = 1)\n  AND (ssn = 987654321)\n  AND (code = 'CANARY_MULTILINE')", "987654321"),
+            ("  Filter: (a = 1)\n  AND (ssn = 987654321)\n  AND (code = 'CANARY_MULTILINE')", "CANARY_MULTILINE"),
+            ("Planning Time: 0.2 ms 'CANARY_MEASURE_QUOTE'", "CANARY_MEASURE_QUOTE"),
+        ] {
+            let once = culprit_model::plan::redact_text_plan(plan, grammar);
+            assert!(!once.contains(canary), "{id:?} text plan leaked {canary} in {once:?} (from {plan:?})");
+            let twice = culprit_model::plan::redact_text_plan(&once, grammar);
+            assert_eq!(once, twice, "{id:?} text plan redaction must be idempotent for {plan:?}");
+        }
+        let kept =
+            culprit_model::plan::redact_text_plan("-> Filter: (o.note = '(cost=1)')  (cost=0.35 rows=1)", grammar);
+        assert!(kept.ends_with("(cost=0.35 rows=1)"), "{id:?} should keep trailing figures: {kept:?}");
+    }
+}

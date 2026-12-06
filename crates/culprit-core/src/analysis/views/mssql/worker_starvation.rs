@@ -1,7 +1,7 @@
 //! Bind worker-starvation point answers to the owner's pure interpreter.
 use crate::telemetry::*;
 use culprit_model::{Result, locate_error};
-use culprit_mssql::request_work::workers::report as owner;
+use culprit_mssql::request_work::workers::report::{self as owner, WorkerStarvationReport};
 
 pub fn explain(answer: &WorkerStarvationAnswer, point: &MssqlWorkerStarvationPoint) -> Result<WorkerStarvationReport> {
     if !answer.is_valid()

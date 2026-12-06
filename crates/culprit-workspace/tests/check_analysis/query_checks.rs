@@ -480,7 +480,7 @@ fn a_regression_says_when_and_how_much_in_english() {
     one_plan.workload.as_mut().unwrap().timeline.as_mut().unwrap().source = culprit_core::TimelineSource::Scans;
     let mut with_logging_floor = snapshot("mssql-demo.json");
     with_logging_floor.workload.as_mut().unwrap().min_logged_ms = Some(100.0);
-    assert_eq!(with_logging_floor.workload.as_ref().unwrap().kind, Some(culprit_core::WorkloadKind::QueryStore));
+    assert_eq!(with_logging_floor.workload.as_ref().unwrap().kind, Some(culprit_core::WorkloadKind::IntervalHistory));
     let said = |s: Snapshot| {
         let found = crate::check_analysis::run("regression", &s);
         crate::check_analysis::words(found.iter().find(|f| f.id == "regression:8").expect("query 8 got slower"))

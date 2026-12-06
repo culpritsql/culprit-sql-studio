@@ -86,5 +86,5 @@ mod tests {
 pub const QUERY_STORE: culprit_model::Source = culprit_model::Source {
     name: crate::read_sources::query_store::QUERY_STORE.id,
     reads: crate::read_sources::query_store::QUERY_STORE.reads,
-    delivers: &[culprit_model::Capability::QueryStore],
+    delivers: &[culprit_model::Capability::IntervalHistory],
 };

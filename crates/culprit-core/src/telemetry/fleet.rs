@@ -2,7 +2,6 @@
 use super::{CollectionSubject, SnapshotDataset};
 
 pub use culprit_protocol::collector_fleet::{MAX_FLEET_TARGETS, MAX_HISTORY_LOOKBACK_SECONDS, MAX_TARGET_SCHEDULES};
-pub use culprit_protocol::{FleetCollectionEvent, FleetGap, FleetGapPage, FleetGapReason, FleetSummary, FleetWork};
 
 pub type FleetInventory = culprit_protocol::collector_fleet::FleetInventory<SnapshotDataset, CollectionSubject>;
 pub type FleetTarget = culprit_protocol::collector_fleet::FleetTarget<SnapshotDataset, CollectionSubject>;

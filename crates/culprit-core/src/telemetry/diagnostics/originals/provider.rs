@@ -1,7 +1,5 @@
 //! Positive provider verdicts from a sealed source. Classification never opens a connection.
-use crate::telemetry::{
-    MARIADB_GALERA_SOURCE, MSSQL_AGENT_HISTORY_SOURCE, MYSQL_DIGEST_SOURCE, MYSQL_GROUP_MEMBERS_SOURCE, valid_key,
-};
+use crate::telemetry::{MARIADB_GALERA_SOURCE, MSSQL_AGENT_HISTORY_SOURCE, MYSQL_GROUP_MEMBERS_SOURCE, valid_key};
 mod mssql;
 mod postgres;
 mod recovery;
@@ -14,15 +12,19 @@ use super::{
 use crate::telemetry::diagnostics::positive;
 use crate::telemetry::replication_trends::ReplicationMemberReceipt;
 use crate::telemetry::{
-    MARIADB_THREAD_POOL_GROUPS, MysqlConnectionRefusalInterval, MysqlDigestRegression, PostgresErrorInterval,
-    ReplicationMemberInterval, StorageWaitObservation, TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE,
-    TIMESCALE_JOB_RUNS_SOURCE, TimescaleRelationLabel, YB_SERVERS_METRICS_SOURCE, YB_TERMINATED_QUERIES_SOURCE,
-    YSQL_ASH_SOURCE, YsqlStorageRequest, YsqlStorageWaitEvidence,
+    MARIADB_THREAD_POOL_GROUPS, PostgresErrorInterval, ReplicationMemberInterval, StorageWaitObservation,
+    TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE, TIMESCALE_JOB_RUNS_SOURCE, TimescaleRelationLabel,
+    YB_SERVERS_METRICS_SOURCE, YB_TERMINATED_QUERIES_SOURCE, YSQL_ASH_SOURCE, YsqlStorageRequest,
+    YsqlStorageWaitEvidence,
 };
 use crate::{EngineId, MeasurementScope, TerminationReason};
 use culprit_model::valid_digest;
 use culprit_mysql_knowledge::{
-    innodb_purge::InnodbPurgeBacklog, innodb_waits::InnodbWaitInterval, operations::INNODB_METRICS,
+    admission_history::MysqlConnectionRefusalInterval,
+    digest_history::{MYSQL_DIGEST_SOURCE, MysqlDigestRegression},
+    innodb_purge::InnodbPurgeBacklog,
+    innodb_waits::InnodbWaitInterval,
+    operations::INNODB_METRICS,
 };
 use culprit_postgres_knowledge::{
     incident_history::counter_events::{CounterFailure, FailurePopulation, qualified_sequence, recorded_failure},
@@ -239,11 +241,11 @@ impl ProviderIncident {
             Self::ReplicationPressure { trigger } => trigger.is_valid(),
             Self::YsqlTermination { node, reason, ended_at } => {
                 *reason != TerminationReason::Other
-                    && crate::engines::ysql_node_member(node).is_some()
+                    && culprit_yugabyte_knowledge::statements::node_member(node).is_some()
                     && canonical_time(ended_at).is_ok()
             }
             Self::YsqlStorageWait { request } => request.is_valid(),
-            Self::TserverMemoryLimit { node } => crate::engines::ysql_node_member(node).is_some(),
+            Self::TserverMemoryLimit { node } => culprit_yugabyte_knowledge::statements::node_member(node).is_some(),
             Self::ThreadPoolGroupStalled { .. } | Self::GaleraNonPrimary | Self::GaleraDisconnected => true,
             Self::TimescaleMaterializationLate { view, max_lag_minutes } => view.is_valid() && *max_lag_minutes > 0,
             Self::TimescaleJobFailed { job, started_at, finished_at, sql_state, extension, native_run_id } => {

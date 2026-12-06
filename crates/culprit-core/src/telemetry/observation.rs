@@ -306,7 +306,7 @@ pub struct QueryHistoryDescription {
     pub native_properties: std::collections::BTreeMap<String, String>,
 }
 
-pub use culprit_protocol::runtime_population::MAX_QUERY_HISTORY_DIMENSION_VALUES;
+use culprit_protocol::runtime_population::MAX_QUERY_HISTORY_DIMENSION_VALUES;
 
 impl QueryHistoryDescription {
     pub fn is_valid(&self) -> bool {

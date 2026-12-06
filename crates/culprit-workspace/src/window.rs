@@ -210,7 +210,8 @@ mod tests {
             let mut report = fixture.clone();
             report.snapshot.id = id.into();
             report.snapshot.connection = "shop".into();
-            report.snapshot.options = Some(culprit_core::SnapshotOptions::default().with_window_minutes(minutes));
+            report.snapshot.options =
+                Some(culprit_core::SnapshotOptions::default().with_window_minutes(minutes).unwrap());
             crate::reports::save_for_connection(&ws, "shop", &report).unwrap();
         }
         assert_eq!(ws.latest_report("shop", Some(0)).unwrap().unwrap().snapshot.id, "20261001T010000");

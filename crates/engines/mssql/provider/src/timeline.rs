@@ -48,7 +48,7 @@ pub(crate) async fn collect<R: crate::read::NativeRead>(
     };
     let len = (last - first + 1) as usize;
     let mut timeline = Timeline {
-        source: TimelineSource::QueryStore,
+        source: TimelineSource::IntervalHistory,
         starts: (first..=last).map(|b| iso_minutes(b * i64::from(minutes))).collect(),
         end: window_end.map(str::to_string).unwrap_or_else(|| iso_minutes((last + 1) * i64::from(minutes))),
         time_ms: vec![None; len],

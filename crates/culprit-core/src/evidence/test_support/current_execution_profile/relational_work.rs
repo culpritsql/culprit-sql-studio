@@ -216,7 +216,7 @@ pub fn current_execution_profile_relational_result(
     };
     if !unknown {
         capsule.proof = Some(Box::new(
-            crate::telemetry::bind_execution_relational_inputs(
+            culprit_mssql::request_work::execution_profile::bind_execution_relational_inputs(
                 point,
                 &capsule,
                 vec![MssqlRelationalInputBinding { node_id: 0, input }],
@@ -291,7 +291,7 @@ mod tests {
                     assert!(point.relational_inputs.as_ref().unwrap().proof.is_none());
                 } else {
                     let inputs = point.relational_inputs.as_ref().unwrap();
-                    assert!(crate::telemetry::execution_relational_inputs_match(
+                    assert!(culprit_mssql::request_work::execution_profile::execution_relational_inputs_match(
                         inputs.proof.as_ref().unwrap(),
                         point,
                         inputs

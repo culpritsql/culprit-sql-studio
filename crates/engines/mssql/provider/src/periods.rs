@@ -27,7 +27,7 @@ pub(crate) async fn collect<R: crate::read::NativeRead>(
         return Err(reader.source_changed());
     }
     let mut data = PeriodData {
-        source: TimelineSource::QueryStore,
+        source: TimelineSource::IntervalHistory,
         population: population.identity()?,
         baseline: baseline.clone(),
         recent: recent.clone(),

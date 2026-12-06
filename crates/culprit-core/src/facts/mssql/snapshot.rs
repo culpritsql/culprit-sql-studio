@@ -778,5 +778,3 @@ pub fn set_query_wait_fragments(snapshot: &mut Snapshot, value: Option<Box<Recor
         value.map(MssqlFact::QueryWaitFragments),
     );
 }
-
-pub use culprit_mssql::read_contract;

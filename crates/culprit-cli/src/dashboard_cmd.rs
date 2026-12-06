@@ -67,7 +67,7 @@ async fn from_connection(
     if args.scan {
         source.require_current()?;
         let defaults = SnapshotOptions::default();
-        let options = defaults.clone().with_window_minutes(window.unwrap_or(defaults.window_in_minutes()));
+        let options = defaults.clone().with_window_minutes(window.unwrap_or(defaults.window_in_minutes()))?;
         out.progress(&culprit_core::t!("cli.scanning", connection = &args.connection));
         let observation = ws.begin_provider_read(culprit_core::ProviderReadKind::Scan)?;
         #[cfg(test)]

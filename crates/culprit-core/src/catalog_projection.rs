@@ -3,7 +3,7 @@
 
 use crate::ConstraintIssue;
 
-pub use culprit_model::native_counters::counter_number;
+pub(crate) use culprit_model::native_counters::counter_number;
 
 /// Appends `issue` to `issues` without duplicating `(schema, table, name, kind)` when both `ForeignKeys` and
 /// `CheckConstraints` (`UnvalidatedConstraints`) report the same `NOT VALID` foreign key.

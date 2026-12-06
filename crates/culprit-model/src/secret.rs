@@ -11,6 +11,10 @@ impl<T: Zeroize> Secret<T> {
     pub fn new(value: T) -> Self {
         Self(Zeroizing::new(value))
     }
+
+    pub fn expose_value(&self) -> &T {
+        &self.0
+    }
 }
 
 impl<T: Zeroize + Deref> Secret<T> {

@@ -25,6 +25,7 @@ use crate::{
     SourceOutcome,
 };
 
+// bridge(core-cut): removed by the Core re-export sweep
 pub use culprit_model::ObservationWindow;
 
 /// Provider-registered source identifier on an [`Observation`].

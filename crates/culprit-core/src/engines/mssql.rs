@@ -70,7 +70,7 @@ const ARCHIVE_PLACEHOLDERS: &[&str] = crate::source_id::archive_sources![
     crate::source_id::FORWARDED_FETCHES,
     crate::source_id::TUNING,
     crate::source_id::INDEX_CONTENTION,
-    crate::source_id::INDEX_OPERATIONS,
+    culprit_mssql::catalog::capture::INDEX_OPERATIONS_SOURCE,
     crate::source_id::SETTINGS,
     crate::source_id::DATABASE_SETTINGS,
     crate::source_id::SCOPED_SETTINGS,
@@ -257,7 +257,7 @@ impl NativeEngineSpec for Mssql {
 
     fn interval_history_policy(&self) -> culprit_check_kit::recorded_waits::IntervalHistoryPolicy {
         culprit_check_kit::recorded_waits::IntervalHistoryPolicy {
-            is_interval_history: |kind| matches!(kind, Some(crate::WorkloadKind::QueryStore)),
+            is_interval_history: |kind| matches!(kind, Some(crate::WorkloadKind::IntervalHistory)),
             chatty_locks_key: Some(crate::catalog_key!("check.chatty_query.locks.query_store")),
             planning_caveat_key: Some(crate::catalog_key!("check.planning_time.caveat.query_store")),
             unstable_verify_key: Some(crate::catalog_key!("check.unstable_query.verify.query_store")),
@@ -512,7 +512,7 @@ impl NativeEngineSpec for Mssql {
             t!("view.waits.query_store.totals")
         };
         let state = snapshot.setting("query_store_options.actual_state_desc").map(|s| s.value.to_ascii_uppercase());
-        let mode = state.as_deref().and_then(super::QueryStoreReadMode::from_native);
+        let mode = state.as_deref().and_then(QueryStoreReadMode::from_native);
         let options = snapshot.source_outcome(crate::source_id::QUERY_STORE_SETTINGS);
         let saved_reason =
             |source: &crate::SourceOutcome| source.reason.as_ref().map(|reason| reason.message().render());
@@ -542,7 +542,7 @@ impl NativeEngineSpec for Mssql {
                     Some(source) if let Some(reason) = saved_reason(source) => vec![totals, reason],
                     _ => vec![totals],
                 },
-                Some("OFF") if mode == Some(super::QueryStoreReadMode::ReadCaptureSecondary) => {
+                Some("OFF") if mode == Some(QueryStoreReadMode::ReadCaptureSecondary) => {
                     vec![totals, t!("common.query_store.primary_configuration")]
                 }
                 Some("OFF") => {
@@ -564,7 +564,7 @@ impl NativeEngineSpec for Mssql {
     }
 }
 
-pub use culprit_mssql::query_store::QueryStoreReadMode;
+use culprit_mssql::query_store::QueryStoreReadMode;
 
 mod commit_pipeline;
 

@@ -1,7 +1,7 @@
 //! Portable policy facade and source-owned native evidence.
 
 use crate::{key, t};
-pub use culprit_model::{ReplicaLagKind, SequenceAllocationAdvice};
+use culprit_model::{ReplicaLagKind, SequenceAllocationAdvice};
 
 pub(crate) mod clickhouse;
 pub(crate) use clickhouse::{CLICKHOUSE_OPERATIONAL_READ, COLUMNAR_HEALTH_CHECK};
@@ -47,7 +47,6 @@ pub use culprit_mysql_knowledge::activity::wait_category as mysql_wait_category;
 pub use culprit_postgres_portable::TIMESCALE_FRESHNESS_OPTION;
 pub use inputs::{EngineAccess, PlanView, ResolvedConnection};
 pub use inputs::{ResolvedReport, ResolvedSnapshot};
-pub use mssql::QueryStoreReadMode;
 // Host fixture composition uses the owner’s production statement identity.
 pub use culprit_mysql_knowledge::activity::activity_statement_identity as mysql_activity_statement_identity;
 pub(crate) use native::native_spec_for_id;
@@ -73,8 +72,8 @@ pub fn builtin_analysis_policies() -> &'static culprit_check_kit::engine_policy:
         .expect("built-in engine analysis policies must have unique ids")
     })
 }
-pub use postgres::activity_statement_identity as postgres_activity_statement_identity;
-pub use yugabyte::node_member as ysql_node_member;
+pub use culprit_postgres_knowledge::family::activity::statement_identity as postgres_activity_statement_identity;
+pub use culprit_yugabyte_knowledge::statements::node_member as ysql_node_member;
 pub use yugabyte::session_target as ysql_session_target;
 
 pub mod ids {

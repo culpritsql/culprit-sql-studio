@@ -2,7 +2,7 @@
 
 pub(crate) mod jobs;
 
-use super::{FactShareDisposition, redact_resource_identity};
+use super::FactShareDisposition;
 use crate::SourceId;
 use crate::facts::PostgresFact;
 use crate::telemetry::TIMESCALE_JOBS_SOURCE;
@@ -34,10 +34,7 @@ pub(crate) fn redact_for_sharing(
             }
         }
         PostgresFact::LogFailures(evidence) => {
-            evidence.redact_for_sharing();
-            if let Some(resource) = &mut evidence.resource {
-                redact_resource_identity(resource, lookup);
-            }
+            culprit_postgres_knowledge::redact::redact_log_failures(evidence, lookup);
             FactShareDisposition::Keep
         }
         _ => FactShareDisposition::Keep,
