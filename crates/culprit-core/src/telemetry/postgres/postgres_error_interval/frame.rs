@@ -1,13 +1,10 @@
 use super::{
-    BTreeMap, PostgresErrorInterval, PostgresErrorReading, PostgresReplicationError, PostgresSubscriptionConflict,
-    postgres_error_history_source, postgres_error_predecessor,
+    PostgresErrorInterval, PostgresErrorReading, PostgresReplicationError, postgres_error_history_source,
+    postgres_error_predecessor,
 };
 use crate::Result;
-use crate::telemetry::{
-    CollectionDescription, CounterNature, CounterUnit, DiagnosticOriginalRow, MeasurementValue, NativeCounterSet,
-    StateSnapshotDescription, TelemetryRecord, exact_counter, positive_id,
-};
-use culprit_model::{ObservationBounds, valid_digest};
+use crate::telemetry::{CollectionDescription, DiagnosticOriginalRow, TelemetryRecord};
+use culprit_model::ObservationBounds;
 use culprit_protocol::{CollectionStop, NativeRecordIdentity};
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -50,10 +47,7 @@ impl CounterOwner {
         let native = error.native_source();
         let database = source.target.database()?;
         if observation.source != native
-            || set.identity.id != native
-            || set.scope != crate::MeasurementScope::Database
             || observation.key != set.key().ok()?
-            || !positive_id(set.identity.qualifiers.get("dbid")?)
             || !header.sources.iter().any(|coverage| {
                 coverage.source == native
                     && coverage.complete_scope
@@ -64,89 +58,24 @@ impl CounterOwner {
         {
             return None;
         }
-        let (at, member) = qualified_sample_clock(header, set)?;
-        let subject = subject(error, set, database)?;
-        let (reset_at, value) = native_count(set, error.native_counter())?;
-        let subscription_conflicts = if error == PostgresReplicationError::Apply {
-            PostgresSubscriptionConflict::ALL
-                .iter()
-                .filter_map(|&kind| {
-                    let (reset, count) = native_count(set, kind.native_name())?;
-                    (reset == reset_at).then(|| (kind, count.to_owned()))
-                })
-                .collect()
-        } else {
-            BTreeMap::new()
-        };
+        let bounds = ObservationBounds::new(&header.observed_from, &header.observed_until)?;
+        let sample = error.sample(set, database, &bounds)?;
         let owner = Self {
             row_key: observation.key.clone(),
-            member: member.to_owned(),
-            subject: subject.to_owned(),
-            reset_at: reset_at.to_owned(),
+            member: sample.member.to_owned(),
+            subject: sample.subject.to_owned(),
+            reset_at: sample.reset_at.to_owned(),
             error,
         };
         Some((
             owner,
             PostgresErrorReading {
                 reference: row.reference.clone(),
-                observed_at: at.to_owned(),
-                value: value.to_owned(),
-                subscription_conflicts,
+                observed_at: sample.at.to_owned(),
+                value: sample.value.to_owned(),
+                subscription_conflicts: sample.subscription_conflicts,
             },
         ))
-    }
-}
-
-fn qualified_sample_clock<'a>(
-    header: &StateSnapshotDescription,
-    set: &'a NativeCounterSet,
-) -> Option<(&'a str, &'a str)> {
-    let at = set.properties.get("counter_observed_at")?;
-    let boot = set.identity.qualifiers.get("postmaster_started_at")?;
-    let member = set.properties.get("counter_member")?;
-    (ObservationBounds::new(&header.observed_from, &header.observed_until)?.contains(at)
-        && ObservationBounds::new(boot, at).is_some()
-        && valid_digest(member))
-    .then_some((at, member))
-}
-
-fn subject<'a>(
-    error: PostgresReplicationError,
-    set: &'a NativeCounterSet,
-    database: &'a crate::DatabaseIdentity,
-) -> Option<&'a str> {
-    let role = set.properties.get("in_recovery")?.as_str();
-    match error {
-        PostgresReplicationError::Recovery { .. }
-            if role == "true" && set.properties.get("datname")? == &database.database =>
-        {
-            Some(&database.database)
-        }
-        PostgresReplicationError::Apply | PostgresReplicationError::InitialSync
-            if role == "false" && positive_id(set.identity.qualifiers.get("subid")?) =>
-        {
-            set.properties.get("subname").map(String::as_str)
-        }
-        _ => None,
-    }
-}
-
-fn native_count<'a>(set: &'a NativeCounterSet, name: &str) -> Option<(&'a str, &'a str)> {
-    let sample = set.counters.iter().find(|sample| {
-        sample.key == name
-            && sample.native_name == name
-            && sample.native_object == set.identity.id
-            && sample.native_instance.is_none()
-            && sample.native_type.is_none()
-            && sample.scope == set.scope
-            && sample.unit == CounterUnit::Count
-            && sample.nature == CounterNature::Cumulative
-    })?;
-    match (&sample.reset, &sample.value) {
-        (crate::ResetMarker::At(reset), MeasurementValue::Integer(value)) if exact_counter(value) => {
-            Some((reset, value))
-        }
-        _ => None,
     }
 }
 
