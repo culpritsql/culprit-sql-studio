@@ -750,4 +750,149 @@ mod tests {
         assert_eq!(per_round_at(100.0), 10.0);
         assert_eq!(per_round_at(5.0), 5.0);
     }
+
+    #[test]
+    fn shared_buffers_slow_io_counts_only_typed_io_waits() {
+        let mut fields = culprit_model::SnapshotBaseFields {
+            id: "s1".into(),
+            connection: "pg".into(),
+            environment: culprit_model::Environment::Production,
+            taken_at: culprit_model::UtcInstant::parse("2026-10-15T12:00:00Z").unwrap(),
+            duration_ms: 10.0,
+            server: ServerInfo {
+                engine: crate::ID,
+                product: "PostgreSQL".into(),
+                version: "16.0".into(),
+                edition: None,
+                cloud: None,
+                platform: None,
+                database: "app".into(),
+                database_size_bytes: None,
+                started_at: None,
+                read_only_session: true,
+                capabilities: Vec::new(),
+                missing: Vec::new(),
+            },
+            identity: None,
+            runtime_populations: None,
+            workload: Some(Workload {
+                population: None,
+                population_catalog: None,
+                source: "pg_stat_statements".into(),
+                kind: None,
+                windowed: false,
+                log: None,
+                window_start: None,
+                window_end: None,
+                window_hours: Some(24.0),
+                total_time_ms: 100_000.0,
+                total_cpu_ms: None,
+                total_executions: 1_000.0,
+                query_count: 1.0,
+                queries: Vec::new(),
+                timeline: None,
+                untracked_time_ms: None,
+                hourly_time_ms: None,
+                min_logged_ms: None,
+                history_inputs: Vec::new(),
+                counter_set: None,
+                source_label: None,
+            }),
+            query_families: Vec::new(),
+            tables: vec![TableStat {
+                schema: "public".into(),
+                name: "events".into(),
+                rows: None,
+                total_bytes: None,
+                data_bytes: Some(4.0 * 1024.0 * 1024.0 * 1024.0),
+                index_bytes: None,
+                has_primary_key: true,
+                is_heap: None,
+                seq_scans: None,
+                seq_rows_read: None,
+                index_scans: None,
+                inserts: None,
+                updates: None,
+                deletes: None,
+                dead_rows: None,
+                modifications_since_analyze: None,
+                last_vacuum: None,
+                last_analyze: None,
+                forwarded_records: None,
+                xid_age: None,
+                forwarded_fetches: None,
+                storage: None,
+                in_row_bytes: None,
+                lob_bytes: None,
+                overflow_bytes: None,
+                partition_of: None,
+                counters_since: None,
+                kind: None,
+                definition: None,
+            }],
+            indexes: Vec::new(),
+            columns: Vec::new(),
+            foreign_keys: Vec::new(),
+            missing_indexes: Vec::new(),
+            statistics: Vec::new(),
+            constraints: Vec::new(),
+            histograms: None,
+            settings: vec![culprit_model::catalog::Setting {
+                name: "shared_buffers".into(),
+                value: "128MB".into(),
+                default_value: None,
+                scope: "server".into(),
+            }],
+            waits: vec![
+                culprit_model::waits::WaitStat {
+                    mechanism: None,
+                    category: Some(WaitClass::Lock),
+                    wait_type: Some("relation".into()),
+                    wait_ms: Some(90_000.0),
+                    tasks: None,
+                },
+                culprit_model::waits::WaitStat {
+                    mechanism: None,
+                    category: None,
+                    wait_type: Some("Other".into()),
+                    wait_ms: Some(90_000.0),
+                    tasks: None,
+                },
+            ],
+            resources: Vec::new(),
+            pressure: None,
+            deadlocks: None,
+            evictions_before: None,
+            sizes_before: None,
+            scan_request: None,
+            notes: Vec::new(),
+            sources: Vec::new(),
+        };
+        let base_non_io = SnapshotBase::assemble(fields.clone(), culprit_model::Coverage::default()).unwrap();
+        let non_io_case = decide(&base_non_io, None)
+            .into_iter()
+            .find_map(|c| match c {
+                Case::SharedBuffers { slow_io, .. } => Some(slow_io),
+                _ => None,
+            })
+            .expect("shared_buffers case");
+        assert!(!non_io_case);
+
+        fields.waits.push(culprit_model::waits::WaitStat {
+            mechanism: None,
+            category: Some(WaitClass::Io),
+            wait_type: Some("DataFileRead".into()),
+            wait_ms: Some(50_000.0),
+            tasks: None,
+        });
+        let base_io = SnapshotBase::assemble(fields, culprit_model::Coverage::default()).unwrap();
+        let io_case = decide(&base_io, None)
+            .into_iter()
+            .find_map(|c| match c {
+                Case::SharedBuffers { slow_io, .. } => Some(slow_io),
+                _ => None,
+            })
+            .expect("shared_buffers case");
+        assert!(io_case);
+    }
 }

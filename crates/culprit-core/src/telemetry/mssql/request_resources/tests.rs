@@ -4,7 +4,7 @@ use super::{
 };
 use crate::DatabaseIdentity;
 use crate::MeasurementScope;
-use crate::telemetry::{ActivityClient, DefinitionPayload, REDACTION_VERSION, TelemetryRecord, digest};
+use crate::telemetry::{ActivityClient, DefinitionPayload, REDACTION_VERSION, TelemetryRecord};
 use culprit_model::SharedResourceKind;
 use culprit_model::{ActivityScopeBasis, NativeIdentity, SharedResourceIdentity};
 use culprit_protocol::{CollectionTarget, SourcePartition};
@@ -178,7 +178,7 @@ fn resource_ids_remain_native_and_export_payloads_and_redaction_use_the_existing
     let raw = "SELECT * FROM t WHERE id=42";
     value.request.as_mut().unwrap().statement = DefinitionPayload::Available {
         text: raw.into(),
-        sha256: digest(raw.as_bytes()),
+        sha256: culprit_model::Digest::sha256(raw.as_bytes()),
         redaction_version: REDACTION_VERSION,
     };
     value.request.as_mut().unwrap().client = Some(ActivityClient {
@@ -219,7 +219,7 @@ fn sharing_request_memory_removes_client_identity_and_literals_without_changing_
     let request = value.request.as_mut().unwrap();
     request.statement = DefinitionPayload::Available {
         text: raw.into(),
-        sha256: digest(raw.as_bytes()),
+        sha256: culprit_model::Digest::sha256(raw.as_bytes()),
         redaction_version: REDACTION_VERSION,
     };
     request.client = Some(ActivityClient {

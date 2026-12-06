@@ -53,8 +53,11 @@ async fn cached_grant_text_is_redacted_at_export_and_utf8_previews_cannot_masque
         panic!()
     };
     let text = "SELECT value FROM dbo.grant_input WHERE id=9264".to_string();
-    grant.statement =
-        DefinitionPayload::Available { sha256: digest(text.as_bytes()), text, redaction_version: REDACTION_VERSION };
+    grant.statement = DefinitionPayload::Available {
+        sha256: culprit_model::Digest::sha256(text.as_bytes()),
+        text,
+        redaction_version: REDACTION_VERSION,
+    };
     let recovery = test_support::Recovery::capture("fixture:test", catalog.digest(), source, records.clone(), 190_001);
     let range = reopen(&recovery, &recovery.manifest.range_id).await.unwrap();
     let row = ExportedRecord::new_in(

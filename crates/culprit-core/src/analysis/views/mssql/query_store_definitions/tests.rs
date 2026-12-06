@@ -528,7 +528,7 @@ fn both_consumers_reject_duplicate_receipts_changed_payloads_and_valid_sha_unred
     let text = "SELECT id FROM dbo.orders WHERE tenant_id=81724";
     changed.sql = DefinitionPayload::Available {
         text: text.into(),
-        sha256: digest(text.as_bytes()),
+        sha256: culprit_model::Digest::sha256(text.as_bytes()),
         redaction_version: *redaction_version,
     };
     assert!(changed.is_valid());

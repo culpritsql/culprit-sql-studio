@@ -20,7 +20,7 @@ pub const CONSTRAINTS: Source =
 pub const WORKLOAD: Source = Source {
     name: "workload",
     reads: culprit_model::key!("provider.yugabyte.source.workload"),
-    delivers: &[Capability::PgStatStatements],
+    delivers: &[Capability::StatementStats],
 };
 pub const COSTS: Source =
     Source { name: "query costs", reads: culprit_model::key!("provider.yugabyte.source.costs"), delivers: &[] };

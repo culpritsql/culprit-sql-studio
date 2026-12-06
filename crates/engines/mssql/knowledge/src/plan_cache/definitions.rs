@@ -245,7 +245,7 @@ mod tests {
         let available_sql = DefinitionPayload::sql_with_grammar("SELECT 1", culprit_mssql_portable::PROFILE.grammar());
         let available_plan = DefinitionPayload::Available {
             text: "<ShowPlanXML/>".into(),
-            sha256: "b".repeat(64),
+            sha256: culprit_model::Digest::parse(&"b".repeat(64)).unwrap(),
             redaction_version: 1,
         };
         let not_collected = DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected };

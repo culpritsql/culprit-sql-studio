@@ -330,7 +330,7 @@ fn export_sanitizes_sql_without_changing_exact_work_or_native_event_identity() {
     edit_mysql_row(&mut input, |point| {
         point.statement = DefinitionPayload::Available {
             text: private.into(),
-            sha256: digest(private.as_bytes()),
+            sha256: culprit_model::Digest::sha256(private.as_bytes()),
             redaction_version: REDACTION_VERSION,
         };
     });

@@ -2,18 +2,17 @@
 
 use std::collections::BTreeMap;
 
-use culprit_model::waits::{ActivityCategory, ActivityHistory, ActivityQuery, ActivityReport};
+use culprit_model::waits::{ActivityCategory, ActivityHistory, ActivityQuery, ActivityReport, WaitClass};
 
 const MAX_ACTIVITY_QUERIES: usize = 12;
 
 pub fn activity<'a>(
     history: &ActivityHistory,
     queries: impl Iterator<Item = (&'a str, &'a str)>,
-    category_key: impl Fn(&str) -> &'static str,
-    label: impl Fn(&str) -> String,
+    label: impl Fn(WaitClass) -> String,
 ) -> ActivityReport {
     let mut period = history.period.clone();
-    let mut categories = BTreeMap::<String, ActivityCategory>::new();
+    let mut categories = BTreeMap::<WaitClass, ActivityCategory>::new();
     let mut total = 0.0;
     let mut observations = 0.0;
     let names: BTreeMap<_, String> = queries
@@ -40,9 +39,9 @@ pub fn activity<'a>(
             period.partial = true;
             continue;
         }
-        let key = category_key(&event.category);
-        let category = categories.entry(key.into()).or_insert_with(|| ActivityCategory {
-            key: key.into(),
+        let key = WaitClass::classify(&event.category);
+        let category = categories.entry(key).or_insert_with(|| ActivityCategory {
+            key,
             label: label(key),
             observations: 0.0,
             weighted_observations: 0.0,

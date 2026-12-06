@@ -83,7 +83,7 @@ impl<R: OwnedRead> NativeFrozenCapture for Reader<R> {
                 points.push(StatementRuntimeDistribution {
                     identity: NativeIdentity::new(typed.digest).qualified("schema", &before.database_name),
                     scope: MeasurementScope::Database,
-                    observed_at: typed.observed_at.into(),
+                    observed_at: culprit_model::UtcInstant::parse(&typed.observed_at).map_err(|_| native::invalid())?,
                     reset: ResetMarker::Unknown,
                     distribution: distributions::valid_observation(distribution),
                 });
@@ -118,7 +118,8 @@ impl<R: OwnedRead> NativeFrozenCapture for Reader<R> {
                         points.push(StatementRuntimeDistribution {
                             identity: NativeIdentity::new(point.digest).qualified("schema", &before.database_name),
                             scope: MeasurementScope::Database,
-                            observed_at: point.observed_at,
+                            observed_at: culprit_model::UtcInstant::parse(&point.observed_at)
+                                .map_err(|_| native::invalid())?,
                             reset: ResetMarker::Unknown,
                             distribution: point.distribution,
                         });

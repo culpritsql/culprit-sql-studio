@@ -10,7 +10,7 @@ fn payload(text: &str) -> MssqlCachedPayload {
         native_sha256: Some(digest(text.as_bytes())),
         payload: DefinitionPayload::Available {
             text: text.into(),
-            sha256: digest(text.as_bytes()),
+            sha256: culprit_model::Digest::sha256(text.as_bytes()),
             redaction_version: REDACTION_VERSION,
         },
     }
@@ -65,9 +65,12 @@ fn retained_module_metadata_must_match_its_own_original_database_and_sql_handle(
             "sql-handle" => changed.module_parameters.as_mut().unwrap().sql_handle = "0x0301".into(),
             "placeholder-plan" => changed.context.identity.plan_handle = "0x0000".into(),
             _ => {
+                let mut raw = serde_json::to_value(&changed).unwrap();
+                raw["statement"]["payload"]["sha256"] = serde_json::json!("not-a-digest");
+                assert!(serde_json::from_value::<MssqlRetainedPlanDefinition>(raw).is_err());
                 changed.statement.payload = DefinitionPayload::Available {
                     text: "SELECT 1".into(),
-                    sha256: "not-a-digest".into(),
+                    sha256: culprit_model::Digest::sha256(b"other"),
                     redaction_version: REDACTION_VERSION,
                 }
             }

@@ -148,7 +148,7 @@ pub const TLS: TlsValues = TlsValues {
 };
 
 pub const CAPABILITY_LABELS: &[(Capability, CatalogKey<'static>)] =
-    &[(Capability::PgStatStatements, catalog_key!("core.model.capability.pg_stat_statements"))];
+    &[(Capability::StatementStats, catalog_key!("core.model.capability.pg_stat_statements"))];
 
 pub const DEADLOCK_RETRY_DETAIL: TextSpec =
     TextSpec { key: catalog_key!("core.deadlock.fix.retry.detail_code"), args: &[("code", "SQLSTATE 40P01")] };

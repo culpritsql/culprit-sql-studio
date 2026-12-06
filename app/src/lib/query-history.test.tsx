@@ -16,11 +16,11 @@ function overview(): Report {
       connection: "shop", workload: null, scan_request: { window_minutes: 60 },
       runtime_populations: structuredClone(POPULATIONS), sources: [],
       server: { engine: "postgres", missing: [{
-        capability: "pg-stat-statements", reason: { text: "Native permission failure." },
+        capability: "statement-stats", reason: { text: "Native permission failure." },
         action: { sql: "CREATE EXTENSION pg_stat_statements;", detail: { text: "Explicit source instruction." } },
       }] },
     },
-    summary: { no_workload: "This scan has no query history.", no_workload_capability: "pg-stat-statements" },
+    summary: { no_workload: "This scan has no query history.", no_workload_capability: "statement-stats" },
   });
 }
 

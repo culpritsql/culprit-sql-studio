@@ -66,7 +66,7 @@ pub fn explain(observations: &[&crate::Observation], sources: &[SourceOutcome]) 
         entries.push(RuntimeDistributionExplanation {
             observation_key: row.key.clone(),
             identity: point.identity.clone(),
-            observed_at: point.observed_at.clone(),
+            observed_at: point.observed_at.as_str().to_owned(),
             reset: point.reset.clone(),
             title: t!("view.runtime_distributions.entry.title", statement = &point.identity.id),
             explanation: if distribution.is_usable() {

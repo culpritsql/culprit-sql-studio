@@ -1,6 +1,5 @@
 {
   "_meta": {},
-  "core.engines.postgres.accepts": "A postgres:// or JDBC URL, libpq's key=value pairs, an Npgsql connection string, or host:port/database.",
   "provider.postgres.capability.generic_plans.old_version": "Planning the heaviest queries without running them needs PostgreSQL 12 or newer. This server runs {version}.",
   "provider.postgres.capability.generic_plans.upgrade": "Upgrade to PostgreSQL 12 or newer, or explain a query with sample values in the editor.",
   "provider.postgres.capability.plans.no_statements": "Plans for the heaviest queries come from pg_stat_statements, which is not available.",
@@ -103,6 +102,5 @@
   "provider.postgres.source.table_storage": "table storage",
   "provider.postgres.source.tables": "table statistics",
   "provider.postgres.wait.data_files": "data file reads and writes",
-  "provider.postgres.wait.running": "Running",
-  "view.dashboard.connections.postgres_old": "PostgreSQL counts sessions from version 14; this server doesn't."
+  "provider.postgres.wait.running": "Running"
 }

@@ -200,16 +200,7 @@ thread_local! {
 }
 
 pub fn validate_name(name: &str) -> Result<()> {
-    // No leading dot: names become folder names, and `.`/`..` would point at the reports folder itself or its parent.
-    let ok = !name.is_empty()
-        && name.len() <= 64
-        && !name.starts_with('.')
-        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.');
-    if ok {
-        return Ok(());
-    }
-    Err(Error::invalid(culprit_core::t!("engine.store.bad_name", name = name))
-        .with_hint(culprit_core::t!("engine.store.bad_name_hint")))
+    culprit_model::ConnectionName::parse(name).map(|_| ())
 }
 
 pub struct Store {

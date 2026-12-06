@@ -381,7 +381,7 @@ pub fn journal_mode_unknown() -> Message {
 
 /// Record what a SQLite snapshot can hold and why any capabilities are missing.
 pub fn record_capabilities(coverage: &mut Coverage, stat1: bool, rows: std::result::Result<(), Message>) {
-    coverage.delivered(Capability::Showplan);
+    coverage.delivered(Capability::EstimatedPlans);
     if stat1 {
         coverage.delivered(Capability::Statistics);
     } else {

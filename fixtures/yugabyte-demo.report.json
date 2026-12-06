@@ -1050,7 +1050,7 @@
         "table": "orders"
       }
     ],
-    "format": 69,
+    "format": 70,
     "histograms": null,
     "id": "20261024T065249.190547Z",
     "identity": {
@@ -3837,11 +3837,11 @@
     "resources": [],
     "server": {
       "capabilities": [
-        "pg-stat-statements",
+        "statement-stats",
         "query-plans",
         "table-stats",
         "statistics",
-        "showplan"
+        "estimated-plans"
       ],
       "cloud": null,
       "database": "culprit_yugabyte",

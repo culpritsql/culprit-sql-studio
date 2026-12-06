@@ -1,5 +1,5 @@
 use super::{
-    Confidence, Finding, MINUTE_MS, Pressure, Severity, Snapshot, category_key, checkpoint_pressure, compile_pressure,
+    Confidence, Finding, MINUTE_MS, Pressure, Severity, Snapshot, WaitClass, checkpoint_pressure, compile_pressure,
     format, held_cleanup, memory_grant, memory_queue, network_wait, row_lock_waits, tier_limit, waits_window,
     worker_pressure,
 };
@@ -118,9 +118,7 @@ fn memory_waits_need_an_amount_not_only_a_share() {
     let hours = s.workload.as_ref().unwrap().window_hours.unwrap();
     let other: f64 = s.waits.iter().filter(|w| w.category != "Memory").filter_map(|w| w.measured_wait_ms()).sum();
     let planted = (20.0 * MINUTE_MS * hours).max(other / 3.0);
-    s.waits.retain(|w| {
-        crate::waits::known_category_key(&w.category) != Some(culprit_model::waits::WaitClass::Memory.key())
-    });
+    s.waits.retain(|w| WaitClass::from_label(&w.category) != Some(WaitClass::Memory));
     s.waits.push(WaitStat {
         mechanism: None,
         category: culprit_model::waits::WaitClass::Memory.category().into(),
@@ -528,7 +526,7 @@ fn row_lock_waits_are_graded_on_time_and_said_to_be_server_wide() {
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::analysis::support::app_queries_in(snapshot, crate::EngineAccess::admitted(owner))
         }
-        .all(|q| q.waits.iter().all(|w| category_key(&w.category) != "lock"))
+        .all(|q| q.waits.iter().all(|w| WaitClass::classify(&w.category) != WaitClass::Lock))
     );
     assert_eq!(f[0].severity, Severity::Low);
     assert!(f[0].caveats[0].contains("whole server"));

@@ -1,6 +1,5 @@
 {
   "_meta": {},
-  "core.engines.yugabyte.accepts": "A YSQL postgres:// or yugabyte:// URL, libpq parameters, or host:port/database.",
   "model.observation.source.ysql": "{relation} ({scope, select, cluster {configured cluster views} node {node {node}} other {node identity unknown}}){limited, select, yes {, role {role} only} other {}}",
   "model.workload.source.ysql": "YSQL pg_stat_statements {scope, select, cluster {(cluster)} node {(node {node})} other {(node identity unknown)}}{limited, select, yes {; role {role} only} other {}}",
   "provider.yugabyte.activity.buffer": "The circular buffer can evict observations, short tasks can fall between samples, and sampling cadence can change. First/last samples do not prove continuous coverage of the requested period.",

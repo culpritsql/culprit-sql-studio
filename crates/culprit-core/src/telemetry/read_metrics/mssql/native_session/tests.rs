@@ -130,7 +130,7 @@ fn public_summary_retains_an_opaque_original_proof_receipt_and_no_private_identi
             template_id: digest(b"template"),
             statement: DefinitionPayload::Available {
                 text: text.into(),
-                sha256: digest(text.as_bytes()),
+                sha256: culprit_model::Digest::sha256(text.as_bytes()),
                 redaction_version: REDACTION_VERSION,
             },
             completed_tasks: 1,

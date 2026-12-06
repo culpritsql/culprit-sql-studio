@@ -62,7 +62,7 @@ impl CatalogContext {
                     }) => (
                         Some(text.clone()),
                         Some(IndexFilterFacts {
-                            fingerprint: fingerprint.clone(),
+                            fingerprint: fingerprint.as_str().to_owned(),
                             matching_queries: vec![],
                             equalities: None,
                         }),

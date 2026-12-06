@@ -90,8 +90,8 @@ mod tests {
             target: DatabaseIdentity::server(crate::ID, "shop", "sql.internal", 1433, None).into(),
             partition: SourcePartition::Target,
             window: ObservationWindow {
-                observed_from: "2026-01-01T00:00:00Z".into(),
-                observed_until: "2026-01-01T00:00:01Z".into(),
+                observed_from: culprit_model::UtcInstant::parse("2026-01-01T00:00:00Z").unwrap(),
+                observed_until: culprit_model::UtcInstant::parse("2026-01-01T00:00:01Z").unwrap(),
             },
             local,
             coverage: StateSourceCoverage::collected(MISSING_INDEX_CAPTURE_SOURCE.into(), 0),

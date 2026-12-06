@@ -198,22 +198,23 @@ fn the_first_of_equally_severe_findings_leads() {
 // Each kind of waiting as the waits tile names it mid-sentence ("Most time goes to disk reads (40%)"), word for word.
 #[test]
 fn wait_categories_read_mid_sentence() {
-    let keys = [
-        "rpc",
-        "storage",
-        "cpu",
-        "io",
-        "rows",
-        "lock",
-        "latch",
-        "log",
-        "network",
-        "parallelism",
-        "memory",
-        "compilation",
-        "other",
+    use crate::waits::WaitClass;
+    let classes = [
+        WaitClass::Rpc,
+        WaitClass::Storage,
+        WaitClass::Cpu,
+        WaitClass::Io,
+        WaitClass::Rows,
+        WaitClass::Lock,
+        WaitClass::Latch,
+        WaitClass::Log,
+        WaitClass::Network,
+        WaitClass::Parallelism,
+        WaitClass::Memory,
+        WaitClass::Compilation,
+        WaitClass::Other,
     ];
-    let said: Vec<String> = keys.iter().map(|k| in_sentence(k)).collect();
+    let said: Vec<String> = classes.into_iter().map(in_sentence).collect();
     assert_eq!(
         said,
         [

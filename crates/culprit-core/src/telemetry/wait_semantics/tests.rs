@@ -11,7 +11,7 @@ fn typed_classes_use_the_existing_unique_analytical_keys() {
     let mut keys = BTreeSet::new();
     for class in WaitClass::ALL {
         assert!(keys.insert(class.key()));
-        assert_eq!(crate::waits::category_key(class.category()), class.key());
+        assert_eq!(WaitClass::classify(class.category()), *class);
         assert_eq!(serde_json::to_value(class).unwrap(), serde_json::json!(class.key()));
     }
     assert_eq!(keys.len(), 15);
@@ -60,7 +60,7 @@ fn native_log_governance_mechanisms_are_source_owned_and_every_class_has_a_disti
     let mut keys = std::collections::BTreeSet::new();
     for class in WaitClass::ALL {
         assert!(keys.insert(class.key()));
-        assert_eq!(crate::waits::known_category_key(class.category()), Some(class.key()));
+        assert_eq!(WaitClass::from_label(class.category()), Some(*class));
     }
     let names = [
         "RBIO_RG_STORAGE",

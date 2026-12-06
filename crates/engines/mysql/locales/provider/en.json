@@ -4,7 +4,6 @@
       "provider.mysql.workload.distributions_partial": "d9877dd665a6e8d9a5d5cdfa524eea50de9ea04b47d0ab1c7afcc50593469785"
     }
   },
-  "core.engines.mysql.accepts": "A mysql://, mariadb:// or JDBC URL, a .NET connection string (Server=…;Uid=…), or host:port/database.",
   "provider.mysql.change.function_altered": "Function {name} was altered",
   "provider.mysql.change.function_created": "Function {name} was created",
   "provider.mysql.change.procedure_altered": "Procedure {name} was altered",

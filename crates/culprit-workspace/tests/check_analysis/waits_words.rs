@@ -31,7 +31,7 @@ fn said(report: &WaitsReport) -> String {
     let mut out = vec![format!("source: {}", report.source)];
     out.extend(report.notes.iter().map(|n| format!("note: {n}")));
     for c in &report.categories {
-        out.push(format!("{}: {}", c.key, c.detail.as_deref().unwrap_or("-")));
+        out.push(format!("{}: {}", c.key.key(), c.detail.as_deref().unwrap_or("-")));
     }
     out.join("\n")
 }

@@ -238,7 +238,9 @@ fn lock_time_that_counts_the_run(snapshot: &mut Snapshot, engine: crate::EngineA
         }
     }
     if logged_runs {
-        snapshot.waits.retain(|w| crate::waits::known_category_key(&w.category) != Some("lock"));
+        snapshot.waits.retain(|w| {
+            crate::telemetry::WaitClass::from_label(&w.category) != Some(crate::telemetry::WaitClass::Lock)
+        });
     }
     snapshot.notes.push(CollectorNote {
         collector: "workload".into(),

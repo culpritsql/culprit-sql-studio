@@ -35,7 +35,10 @@ impl DatabaseObservation {
         Ok(ObservedDatabase {
             owner: self.owner,
             metadata_visible,
-            window: ObservationWindow { observed_from: self.from, observed_until: until },
+            window: ObservationWindow {
+                observed_from: culprit_model::UtcInstant::parse(&self.from).map_err(|_| crate::read::invalid_data())?,
+                observed_until: culprit_model::UtcInstant::parse(&until).map_err(|_| crate::read::invalid_data())?,
+            },
         })
     }
 }

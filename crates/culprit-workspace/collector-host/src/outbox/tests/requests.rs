@@ -313,7 +313,7 @@ fn persistent_request_constraint_counts_utf8_bytes_rather_than_sqlite_characters
     };
     let DefinitionPayload::Available { text, sha256, .. } = &mut focus.original.statement else { panic!() };
     *text = text.replacen("[value]", "[valúe]", 1);
-    *sha256 = digest(text.as_bytes());
+    *sha256 = culprit_model::Digest::sha256(text.as_bytes());
     request.validate().unwrap();
     let json = serde_json::to_string(&request).unwrap();
     assert_eq!(json.len(), MAX_REQUEST_BYTES + 1);
