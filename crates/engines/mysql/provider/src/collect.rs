@@ -7,7 +7,6 @@ use crate::{
     sources,
     workload::collect_workload,
 };
-use culprit_core::coverage::CoverageExt as _;
 use culprit_model::{
     Capability, Coverage, DatabaseIdentity, Error, ErrorCode, ErrorDetail, MissingCapability, Result, SourceState,
     UtcInstant,
@@ -111,7 +110,7 @@ pub(crate) async fn acquire_with_reader(
             coverage.recorded_message(
                 &sources::STATEMENTS,
                 SourceState::Unavailable,
-                culprit_core::message!("provider.mysql.statements.unavailable"),
+                culprit_model::message!("provider.mysql.statements.unavailable"),
             );
             None
         }

@@ -63,7 +63,7 @@ pub(crate) async fn collect_workload(
         .iter()
         .filter(|r| {
             !r.text("query_sample_text").is_some_and(|s| {
-                culprit_core::telemetry::StatementOrigin::from_sql_for_grammar(&s, connector.owner.grammar())
+                culprit_model::workload::StatementOrigin::from_sql_for_grammar(&s, connector.owner.grammar())
                     .0
                     .is_culprit()
             })
@@ -107,7 +107,7 @@ pub(crate) async fn collect_workload(
         .flat_map(|spread| &spread.distributions)
         .any(|observed| !observed.is_usable())
     {
-        notes.push(("workload", culprit_core::message!("provider.mysql.workload.distributions_partial")));
+        notes.push(("workload", culprit_model::message!("provider.mysql.workload.distributions_partial")));
     }
     let mut no_plans = None;
     if !kept.is_empty() && options.plans > 0 {
@@ -137,7 +137,7 @@ pub(crate) async fn collect_workload(
             counter_set: None,
             history_inputs: Vec::new(),
             source: "performance_schema".into(),
-            kind: Some(culprit_core::WorkloadKind::PerformanceSchema),
+            kind: Some(culprit_model::WorkloadKind::PerformanceSchema),
             windowed: false,
             window_start,
             window_end: Some(probe.now.clone()),
@@ -160,7 +160,7 @@ pub(crate) async fn collect_workload(
 
 /// The note on statement time (`ms`) performance_schema couldn't keep per digest.
 fn digests_full(ms: f64) -> Message {
-    culprit_core::message!("provider.mysql.workload.digests_full", time = MessageValue::Duration(ms))
+    culprit_model::message!("provider.mysql.workload.digests_full", time = MessageValue::Duration(ms))
 }
 
 /// Statement time performance_schema couldn't keep per digest once its table was full: the row with no digest. It is
@@ -365,7 +365,7 @@ struct PlanOutcome {
 impl PlanOutcome {
     fn note(&self) -> Option<Message> {
         if let Some(error) = &self.error {
-            return Some(culprit_core::message!("provider.mysql.plans.no_session", error = error));
+            return Some(culprit_model::message!("provider.mysql.plans.no_session", error = error));
         }
         // Each statement that couldn't be planned, by why: (its message, how many).
         let problems: Vec<Message> = [
@@ -382,8 +382,8 @@ impl PlanOutcome {
         let problems = problems
             .into_iter()
             .rev()
-            .reduce(|rest, first| culprit_core::message!("common.list.more", first = first, rest = rest))?;
-        Some(culprit_core::message!(
+            .reduce(|rest, first| culprit_model::message!("common.list.more", first = first, rest = rest))?;
+        Some(culprit_model::message!(
             "provider.mysql.plans.planned",
             n = self.planned,
             count = MessageValue::Digits(self.planned.to_string()),
@@ -424,7 +424,7 @@ async fn attach_plans(
         // through a prepared statement, which can't hold a second one.
         let sample = digest.sample.as_deref().filter(|s| plannable(s));
         let Some(sample) =
-            sample.and_then(|s| culprit_core::sql::single_statement_for_grammar(s, connector.owner.grammar()).ok())
+            sample.and_then(|s| culprit_model::sql::single_statement_for_grammar(s, connector.owner.grammar()).ok())
         else {
             match (&digest.sample, reads_shape(&digest.stat.text)) {
                 (_, false) => outcome.not_reads += 1,
@@ -502,11 +502,11 @@ fn sample_plan(
                 .into()
         });
         clean.statement = Some(digest_text.to_string());
-        if culprit_core::sql::has_limit_for_grammar(digest_text, policy.grammar())
-            && culprit_core::sql::limit_count_for_grammar(digest_text, policy.grammar()).is_none()
-            && let Some(rows) = culprit_core::sql::limit_count_for_grammar(sample, policy.grammar())
+        if culprit_model::sql::has_limit_for_grammar(digest_text, policy.grammar())
+            && culprit_model::sql::limit_count_for_grammar(digest_text, policy.grammar()).is_none()
+            && let Some(rows) = culprit_model::sql::limit_count_for_grammar(sample, policy.grammar())
         {
-            clean.facts.sample_limit_rows = culprit_core::plan_facts::nonnegative(rows);
+            clean.facts.sample_limit_rows = culprit_model::plan::facts::nonnegative(rows);
             clean.props.insert(culprit_plans::insights::LIMIT_ROWS.into(), rows.to_string());
         }
         Ok(())
@@ -593,7 +593,7 @@ async fn no_plans_reason(
 
 /// Why no logged statement could be planned.
 fn no_logged_plans() -> Message {
-    culprit_core::message!("provider.mysql.plans.none_logged")
+    culprit_model::message!("provider.mysql.plans.none_logged")
 }
 
 /// [`no_plans_reason`] in words: `consumers_off`, the consumers that keep the latest statements are off.
@@ -603,12 +603,12 @@ fn no_plans_words(flavor: Flavor, sample_text: bool, consumers_off: bool) -> (Me
         let settings: Vec<String> = names.iter().map(|n| format!("performance_schema_consumer_{n} = ON")).collect();
         // MySQL 8.0 keeps a sample statement per digest; MariaDB never does.
         let why = match flavor {
-            Flavor::Mariadb => culprit_core::message!("provider.mysql.plans.no_text.mariadb"),
-            Flavor::Mysql => culprit_core::message!("provider.mysql.plans.no_text.mysql"),
+            Flavor::Mariadb => culprit_model::message!("provider.mysql.plans.no_text.mariadb"),
+            Flavor::Mysql => culprit_model::message!("provider.mysql.plans.no_text.mysql"),
         };
         return (
             why,
-            Some(culprit_core::message!(
+            Some(culprit_model::message!(
                 "provider.mysql.plans.no_text_fix",
                 sql = format!(
                     "UPDATE performance_schema.setup_consumers SET ENABLED = 'YES' WHERE NAME IN ({});",
@@ -619,9 +619,9 @@ fn no_plans_words(flavor: Flavor, sample_text: bool, consumers_off: bool) -> (Me
         );
     }
     (
-        culprit_core::message!("provider.mysql.plans.none_planned"),
+        culprit_model::message!("provider.mysql.plans.none_planned"),
         (!sample_text).then(|| {
-            culprit_core::message!(
+            culprit_model::message!(
                 "provider.mysql.plans.history_only_hint",
                 server = flavor.name(),
                 sql = "SET GLOBAL slow_query_log = ON, GLOBAL log_output = 'FILE,TABLE';"

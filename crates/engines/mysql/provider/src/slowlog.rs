@@ -19,7 +19,7 @@ use crate::fingerprint::{self, fingerprint};
 use crate::rows::query_with;
 
 /// Bounds returned runs, newest first. The native table has no index, so scanning/sorting still needs the read timeout.
-const MAX_ROWS: usize = culprit_core::limits::MAX_RESULT_ROWS;
+const MAX_ROWS: usize = culprit_model::limits::MAX_RESULT_ROWS;
 const MAX_BUCKETS: f64 = 120.0;
 const BUCKET_MINUTES: [u32; 10] = [15, 30, 60, 120, 180, 240, 360, 480, 720, 1440];
 
@@ -332,10 +332,10 @@ pub fn workload(
         .collect();
     let threshold_note = match threshold_s {
         Some(s) if s.is_finite() && s > 0.0 => {
-            culprit_core::message!("provider.mysql.slow_log.threshold", threshold = seconds_message(s))
+            culprit_model::message!("provider.mysql.slow_log.threshold", threshold = seconds_message(s))
         }
-        Some(0.0) => culprit_core::message!("provider.mysql.slow_log.every_statement"),
-        _ => culprit_core::message!("provider.mysql.slow_log.threshold_unknown"),
+        Some(0.0) => culprit_model::message!("provider.mysql.slow_log.every_statement"),
+        _ => culprit_model::message!("provider.mysql.slow_log.threshold_unknown"),
     };
     Collected {
         lock_ms: runs.iter().filter_map(|r| r.lock_ms).reduce(|a, b| a + b),
@@ -346,7 +346,7 @@ pub fn workload(
             counter_set: None,
             history_inputs: Vec::new(),
             source: SOURCE.into(),
-            kind: Some(culprit_core::WorkloadKind::SlowLog),
+            kind: Some(culprit_model::WorkloadKind::SlowLog),
             windowed: true,
             window_start: Some(window_start_text),
             window_end: Some(now.to_string()),
@@ -370,12 +370,12 @@ pub fn workload(
 /// long_query_time as the server's setting reads: whole milliseconds under a second, seconds as set above.
 fn seconds_message(s: f64) -> culprit_core::i18n::Message {
     if s < 1.0 {
-        culprit_core::message!(
+        culprit_model::message!(
             "common.duration.ms",
             n = culprit_core::i18n::MessageValue::Digits(format!("{:.0}", s * 1000.0))
         )
     } else {
-        culprit_core::message!("common.duration.s", n = culprit_core::i18n::MessageValue::Digits(format!("{s}")))
+        culprit_model::message!("common.duration.s", n = culprit_core::i18n::MessageValue::Digits(format!("{s}")))
     }
 }
 
@@ -630,7 +630,7 @@ mod tests {
         };
         let (runs, truncated) =
             read_runs(&mut reader, "shop", "2026-11-13 07:00:00", Some("2026-11-13 09:00:00")).await.unwrap();
-        assert_eq!(runs.len(), culprit_core::limits::MAX_RESULT_ROWS);
+        assert_eq!(runs.len(), culprit_model::limits::MAX_RESULT_ROWS);
         assert!(truncated, "reaching the native LIMIT cannot prove the entire requested range was read");
     }
 

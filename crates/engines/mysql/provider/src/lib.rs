@@ -132,7 +132,7 @@ impl MysqlProvider {
     }
 
     async fn read(&self, sql: &str, limit: usize) -> Result<ResultSet> {
-        let statement = culprit_core::sql::read_only_statement_for_grammar(sql, self.connector.owner)?;
+        let statement = culprit_model::sql::read_only_statement_for_grammar(sql, self.connector.owner)?;
         let mut conn = self.connector.connect(Scope::Database).await?;
         let started = Instant::now();
         conn.query_drop(tagged("START TRANSACTION READ ONLY")).await.map_err(map_error)?;
@@ -160,7 +160,7 @@ impl MysqlProvider {
 
 impl MysqlProvider {
     async fn explain_statement(&self, sql: &str, mode: ExplainMode) -> Result<MysqlPlan> {
-        let statement = culprit_core::sql::single_statement_for_grammar(sql, self.connector.owner.grammar())?;
+        let statement = culprit_model::sql::single_statement_for_grammar(sql, self.connector.owner.grammar())?;
         let schema = self.connector.database.as_deref();
         let mut conn = self.connector.connect(Scope::Database).await?;
         let flavor = self.connector.flavor();
@@ -179,7 +179,9 @@ impl MysqlProvider {
                     Err(e)
                         if WRITES.contains(&verb.as_str())
                             && e.diagnostic().and_then(|d| d.native_code()).is_some_and(|code| {
-                                code == culprit_core::error::DatabaseCode::Number(connect::READ_ONLY_TRANSACTION.into())
+                                code == culprit_model::error::DatabaseCode::Number(
+                                    connect::READ_ONLY_TRANSACTION.into(),
+                                )
                             }) =>
                     {
                         return Err(no_plan_for_write(flavor, &verb, lower_starts_values(statement)));
@@ -200,7 +202,7 @@ impl MysqlProvider {
                 if !self.connector.measures_runs() {
                     return Err(cant_measure(self.connector.version().unwrap_or_default()));
                 }
-                if !culprit_core::sql::reads_only_for_grammar(statement, self.connector.owner) {
+                if !culprit_model::sql::reads_only_for_grammar(statement, self.connector.owner) {
                     return Err(analyze_reads_only());
                 }
                 // MySQL's EXPLAIN ANALYZE prints a tree; MariaDB's ANALYZE prints the EXPLAIN JSON with measurements.
@@ -231,7 +233,7 @@ impl MysqlProvider {
                 }
                 .map(|mut plan| {
                     plan.facts_mut().execution_protection =
-                        Some(culprit_core::plan_facts::ExecutionProtection::ReadOnlyTransaction);
+                        Some(culprit_model::plan::facts::ExecutionProtection::ReadOnlyTransaction);
                     plan
                 })
             }
@@ -428,7 +430,7 @@ impl MysqlProvider {
             .iter()
             .filter(|r| {
                 !r.text("info").is_some_and(|i| {
-                    culprit_core::telemetry::StatementOrigin::from_sql_for_grammar(&i, self.connector.owner.grammar())
+                    culprit_model::workload::StatementOrigin::from_sql_for_grammar(&i, self.connector.owner.grammar())
                         .0
                         .is_culprit()
                 })
@@ -519,12 +521,12 @@ impl MysqlProvider {
     }
 
     pub async fn preview(&self, sql: &str, limit: usize) -> Result<ResultSet> {
-        let statement = culprit_core::sql::read_only_statement_for_grammar(sql, self.connector.owner)?;
+        let statement = culprit_model::sql::read_only_statement_for_grammar(sql, self.connector.owner)?;
         preview::read(self.connector.clone(), statement.to_owned(), limit).await
     }
 
     pub async fn execute(&self, sql: &str, limit: usize) -> Result<ResultSet> {
-        let statement = culprit_core::sql::single_statement_for_grammar(sql, self.connector.owner.grammar())?;
+        let statement = culprit_model::sql::single_statement_for_grammar(sql, self.connector.owner.grammar())?;
         let mut conn = self.connector.connect(Scope::Database).await?;
         let started = Instant::now();
         // Sessions open read-only; a write the person chose to run gets a read-write session and commits (autocommit).
@@ -659,8 +661,7 @@ async fn read_result(
     limit: usize,
     committed: bool,
 ) -> mysql_async::Result<ResultSet> {
-    read_result_tracked(conn, tagged_statement, limit, committed, &culprit_core::telemetry::ReadProgress::default())
-        .await
+    read_result_tracked(conn, tagged_statement, limit, committed, &culprit_read::ReadProgress::default()).await
 }
 
 async fn read_result_tracked(
@@ -668,7 +669,7 @@ async fn read_result_tracked(
     tagged_statement: &str,
     limit: usize,
     committed: bool,
-    progress: &culprit_core::telemetry::ReadProgress,
+    progress: &culprit_read::ReadProgress,
 ) -> mysql_async::Result<ResultSet> {
     let mut result = conn.query_iter(tagged_statement).await?;
     let columns_meta = result.columns();
@@ -679,7 +680,7 @@ async fn read_result_tracked(
     let types: Vec<ColumnType> =
         columns_meta.as_deref().map(|cols| cols.iter().map(|c| c.column_type()).collect()).unwrap_or_default();
     let mut rows: Vec<Vec<Json>> = Vec::new();
-    let mut budget = culprit_core::limits::ResultBudget::new(limit);
+    let mut budget = culprit_model::limits::ResultBudget::new(limit);
     while let Some(row) = result.next().await? {
         progress.rows.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let values = row.unwrap();
@@ -690,11 +691,11 @@ async fn read_result_tracked(
         }
         let bytes = values.iter().fold(0usize, |n, v| {
             n.saturating_add(match v {
-                Value::Bytes(b) => culprit_core::limits::text_bytes(b),
+                Value::Bytes(b) => culprit_model::limits::text_bytes(b),
                 _ => 64,
             })
         });
-        if !budget.retain(culprit_core::limits::row_bytes(values.len(), bytes)) {
+        if !budget.retain(culprit_model::limits::row_bytes(values.len(), bytes)) {
             continue;
         }
         rows.push(values.iter().enumerate().map(|(i, v)| json_value(v, types.get(i))).collect());
@@ -797,8 +798,8 @@ mod tests {
     #[test]
     fn only_reads_are_analyzed() {
         let owner = fixture_owner();
-        let reads_only = |text| culprit_core::sql::reads_only_for_grammar(text, owner);
-        let single_statement = |text| culprit_core::sql::single_statement_for_grammar(text, owner.grammar());
+        let reads_only = |text| culprit_model::sql::reads_only_for_grammar(text, owner);
+        let single_statement = |text| culprit_model::sql::single_statement_for_grammar(text, owner.grammar());
         assert!(reads_only("select 1"));
         assert!(reads_only(" WITH x AS (SELECT 1) SELECT * FROM x"));
         assert!(!reads_only("DELETE FROM orders"));

@@ -401,6 +401,7 @@ pub use culprit_model::identity::{SharedResourceIdentity, SharedResourceKind};
 pub use culprit_protocol::SourcePartition;
 pub use culprit_protocol::{CollectionSubject, CollectionTarget};
 pub use culprit_protocol::{NativeReadContext, ObservationReadContext};
+pub use culprit_read::ReadProgress;
 pub use current_request_work::{
     CurrentRequestWorkProfile, CurrentRequestWorkSnapshot, MAX_CURRENT_REQUEST_WORK_PLAN_BYTES,
     MAX_CURRENT_REQUEST_WORK_SQL_BYTES, MssqlCurrentPlanUnavailable, MssqlCurrentRequestPlan, MssqlCurrentRequestWork,
@@ -534,7 +535,7 @@ pub use payloads::DefinitionReference;
 pub use query_populations::{
     QueryExecutionPopulation, QueryHistoryPopulationBinding, QueryHistoryPopulationBindingEntry,
 };
-pub use read_accounting::{ReadMetricsRecorder, ReadProgress, ReadTaskOutcome};
+pub use read_accounting::{ReadMetricsRecorder, ReadTaskOutcome};
 pub use read_metrics::{
     MAX_READ_TEMPLATE_PREVIEW_BYTES, MAX_READ_TEMPLATE_TEXT_BYTES, MAX_READ_TEMPLATES, MssqlQualificationReadWork,
     MssqlSessionReadInterval, MssqlSessionReadPoint, MssqlSessionReadWork, NativeReadOwnerBinding,

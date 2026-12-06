@@ -12,7 +12,6 @@ mod telemetry;
 #[cfg(test)]
 mod words;
 
-use culprit_core::coverage::CoverageExt as _;
 use culprit_core::engine_ids;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};

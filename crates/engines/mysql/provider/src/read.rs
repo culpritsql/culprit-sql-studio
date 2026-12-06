@@ -16,7 +16,9 @@ use crate::{
     rows::Rec,
 };
 use culprit_core::{Result, telemetry::*};
-use culprit_read::{ReadBatch, RowOutput, SettledSession, StreamingCursor, confirm_shutdown, next_stream_batch};
+use culprit_read::{
+    ReadBatch, ReadProgress, RowOutput, SettledSession, StreamingCursor, confirm_shutdown, next_stream_batch,
+};
 use mysql_async::{Conn, Value, prelude::Queryable};
 use std::{
     sync::{

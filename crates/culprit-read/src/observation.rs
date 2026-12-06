@@ -15,3 +15,11 @@ pub trait StatementObserver: Send + Sync {
 
 /// Liveness of a previously admitted read. The caller still owns grant and request validation.
 pub type ReadApproval = Arc<dyn Fn() -> bool + Send + Sync>;
+
+/// Provisional progress published by the original native reader.
+#[derive(Default)]
+pub struct ReadProgress {
+    pub rows: std::sync::atomic::AtomicU64,
+    pub bytes: std::sync::atomic::AtomicU64,
+    pub drained: std::sync::atomic::AtomicBool,
+}

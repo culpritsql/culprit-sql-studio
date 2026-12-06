@@ -4,6 +4,7 @@
 //! account with a [`Coverage`], so "what this login can see" means the same thing on every engine and checks that need
 //! a missing capability are listed as locked instead of running on missing data.
 
+#[cfg(test)]
 use crate::error::{Error, ErrorCode};
 pub use culprit_model::SourceId;
 pub use culprit_model::coverage::{CollectorNote, Coverage, Source, SourceOutcome, SourceState, same_source};
@@ -470,37 +471,14 @@ impl crate::SnapshotDraft {
     }
 }
 
-/// Attach portable coverage to a Core snapshot and record unavailable native opt-ins.
+/// Attach portable coverage to a host snapshot.
 pub trait CoverageExt {
     fn append_to(self, snapshot: &mut crate::SnapshotDraft);
-    fn shared_resource_details_unavailable_in(&mut self, engine_label: &str);
-    fn request_memory_unavailable_in(&mut self, engine_label: &str);
 }
 
 impl CoverageExt for Coverage {
     fn append_to(self, snapshot: &mut crate::SnapshotDraft) {
         self.apply_to(&mut snapshot.server, &mut snapshot.notes, &mut snapshot.sources);
-    }
-
-    /// A requested profile with no native implementation is unavailable, never healthy absence or a failed scan.
-    fn shared_resource_details_unavailable_in(&mut self, engine_label: &str) {
-        self.source_failed(
-            &Source::SHARED_RESOURCE_DETAILS,
-            &Error::new(
-                ErrorCode::Unsupported,
-                crate::message!("provider.shared_resources.unsupported", engine = engine_label),
-            ),
-        );
-    }
-    /// Native per-request memory is a capability; an unsupported explicit request never becomes a measured zero.
-    fn request_memory_unavailable_in(&mut self, engine_label: &str) {
-        self.source_failed(
-            &Source::CURRENT_REQUEST_MEMORY,
-            &Error::new(
-                ErrorCode::Unsupported,
-                crate::message!("provider.request_memory.unsupported", engine = engine_label),
-            ),
-        );
     }
 }
 
@@ -531,7 +509,7 @@ impl crate::SnapshotDraft {
 
 #[cfg(test)]
 mod tests {
-    use super::{Coverage, CoverageExt, Error, ErrorCode, Source, SourceState, source_id};
+    use super::{Coverage, Error, ErrorCode, Source, SourceState, source_id};
     use crate::{Capability, MissingCapability};
 
     #[test]
