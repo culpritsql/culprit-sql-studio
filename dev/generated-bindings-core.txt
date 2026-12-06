@@ -135,7 +135,6 @@ MssqlReadableSecondaryRecoveryPoint.ts
 MssqlRecoveryEndpoint.ts MssqlRedoRequest.ts
 MysqlCaptureAnalysis.ts
 NamedRule.ts
-NativeCatalogCounters.ts NativeCatalogDefinition.ts
 NativeLockEvidence.ts NativeLogAnalysis.ts
 NativeLogArtifact.ts NativeLogFormat.ts
 NativeRecordIdentity.ts NativeReplicationSample.ts NativeResourceReplicaRole.ts

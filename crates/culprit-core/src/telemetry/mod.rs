@@ -375,7 +375,7 @@ pub use cached_statements::{
 pub use catalog::{
     CatalogExpression, MAX_CATALOG_EXPRESSION_BYTES, MssqlCatalogAvailability, MssqlConstraintIssueFields,
     MssqlIndexPresentation, NativeCatalogCounters, NativeCatalogDefinition, ObjectDefinitionFact,
-    ObjectDefinitionRecord,
+    ObjectDefinitionRecord, bind_family_catalog,
 };
 pub use counter_history::{
     CounterIncidentFrame, CounterIncidentInterval, MYSQL_DIGEST_SOURCE, MysqlConnectionRefusalInterval,

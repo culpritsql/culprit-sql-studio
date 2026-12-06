@@ -2,8 +2,8 @@
 #[cfg(test)]
 use super::MssqlObjectIdentity;
 use super::{
-    CollectionStop, DefinitionPayload, Deserialize, NativeCounterSet, NativeIdentity, NativeRetainedPlan,
-    PayloadUnavailable, QueryDefinition, Result, Serialize, TS, digest, valid_digest,
+    CollectionStop, DefinitionPayload, Deserialize, NativeIdentity, NativeRetainedPlan, PayloadUnavailable,
+    QueryDefinition, Result, Serialize, TS, digest, valid_digest,
 };
 use crate::telemetry::valid_key;
 mod mssql;
@@ -11,73 +11,32 @@ pub(in crate::telemetry) use super::primitives::valid_local_time as local_time;
 pub(crate) use mssql::MssqlDefinitionFact;
 pub use mssql::{MssqlCatalogAvailability, MssqlConstraintIssueFields, MssqlIndexPresentation};
 
-pub use culprit_model::catalog::{CatalogExpression, MAX_CATALOG_EXPRESSION_BYTES};
+pub use culprit_model::catalog::{
+    CatalogExpression, MAX_CATALOG_EXPRESSION_BYTES, NativeCatalogCounters, NativeCatalogDefinition,
+};
 
-/// Exact native catalog attributes. SQL is retained only in the inventoried expression fields.
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub struct NativeCatalogDefinition {
-    pub identity: NativeIdentity,
-    pub object_type: String,
-    pub properties: std::collections::BTreeMap<String, String>,
-    pub definition: Option<CatalogExpression>,
-    pub predicate: Option<CatalogExpression>,
-}
-impl NativeCatalogDefinition {
-    /// Bind one selected family row to its admitted database and existing record envelope.
-    pub fn from_family_catalog(
-        kind: culprit_protocol::CatalogDefinitionKind,
-        row: culprit_postgres_knowledge::family::catalog::CatalogRow,
-        database_oid: &str,
-    ) -> Result<Self> {
-        use culprit_postgres_knowledge::family::catalog::DefinitionIdentity as _;
-        if row.definition.is_some() {
-            return Err(CollectionStop::InvalidPage.error());
-        }
-        let definition = row.has_definition.then_some(CatalogExpression {
-            native_sha256: None,
-            payload: DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
-        });
-        let value = Self {
-            identity: NativeIdentity::new(row.native_id).qualified("database_oid", database_oid),
-            object_type: kind.object_type().into(),
-            properties: row.properties,
-            definition,
-            predicate: None,
-        };
-        value.is_valid().then_some(value).ok_or_else(|| CollectionStop::InvalidPage.error())
+/// Bind one selected family row to its admitted database and existing record envelope.
+pub fn bind_family_catalog(
+    kind: culprit_protocol::CatalogDefinitionKind,
+    row: culprit_postgres_knowledge::family::catalog::CatalogRow,
+    database_oid: &str,
+) -> Result<NativeCatalogDefinition> {
+    use culprit_postgres_knowledge::family::catalog::DefinitionIdentity as _;
+    if row.definition.is_some() {
+        return Err(CollectionStop::InvalidPage.error());
     }
-
-    pub fn key(&self) -> Result<String> {
-        serde_json::to_vec(&self.identity)
-            .map(|bytes| digest(&bytes))
-            .map_err(|_| crate::locate_error!(CollectionStop::InvalidPage.error()))
-    }
-    pub fn is_valid(&self) -> bool {
-        self.identity.is_valid()
-            && valid_key(&self.object_type)
-            && self.properties.len() <= 64
-            && self.properties.iter().all(|(key, value)| valid_key(key) && value.len() <= 16 * 1024)
-            && [&self.definition, &self.predicate].into_iter().flatten().all(|value| value.is_valid())
-    }
-    pub(crate) fn redact(&mut self, grammar: &crate::dialect::GrammarProfile) {
-        for expression in [&mut self.definition, &mut self.predicate].into_iter().flatten() {
-            expression.redact(grammar);
-        }
-    }
-}
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub struct NativeCatalogCounters {
-    pub catalog: NativeCatalogDefinition,
-    pub counters: NativeCounterSet,
-}
-impl NativeCatalogCounters {
-    pub fn is_valid(&self) -> bool {
-        self.catalog.is_valid() && self.counters.is_valid() && self.catalog.identity == self.counters.identity
-    }
+    let definition = row.has_definition.then_some(CatalogExpression {
+        native_sha256: None,
+        payload: DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
+    });
+    let value = NativeCatalogDefinition {
+        identity: NativeIdentity::new(row.native_id).qualified("database_oid", database_oid),
+        object_type: kind.object_type().into(),
+        properties: row.properties,
+        definition,
+        predicate: None,
+    };
+    value.is_valid().then_some(value).ok_or_else(|| CollectionStop::InvalidPage.error())
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
@@ -226,7 +185,7 @@ mod tests {
 
 #[cfg(test)]
 mod family_catalog_tests {
-    use super::{DefinitionPayload, NativeCatalogDefinition, NativeIdentity, PayloadUnavailable};
+    use super::{DefinitionPayload, NativeIdentity, PayloadUnavailable, bind_family_catalog};
 
     use culprit_postgres_knowledge::family::catalog::{CatalogRow, DefinitionKind};
 
@@ -238,13 +197,13 @@ mod family_catalog_tests {
             definition: None,
             has_definition: true,
         };
-        let bound = NativeCatalogDefinition::from_family_catalog(DefinitionKind::Columns, row.clone(), "12").unwrap();
+        let bound = bind_family_catalog(DefinitionKind::Columns, row.clone(), "12").unwrap();
         assert_eq!(bound.identity, NativeIdentity::new("42:1").qualified("database_oid", "12"));
         assert_eq!(bound.object_type, "column");
         let expression = bound.definition.unwrap();
         assert!(expression.native_sha256.is_none());
         assert_eq!(expression.payload, DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected });
         let private = CatalogRow { definition: Some("'private'".into()), ..row };
-        assert!(NativeCatalogDefinition::from_family_catalog(DefinitionKind::Columns, private, "12").is_err());
+        assert!(bind_family_catalog(DefinitionKind::Columns, private, "12").is_err());
     }
 }

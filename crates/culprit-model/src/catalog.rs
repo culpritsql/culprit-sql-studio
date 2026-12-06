@@ -2,6 +2,8 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+mod native;
+pub use native::{NativeCatalogCounters, NativeCatalogDefinition};
 mod expression;
 pub use expression::{CatalogExpression, MAX_CATALOG_EXPRESSION_BYTES};
 

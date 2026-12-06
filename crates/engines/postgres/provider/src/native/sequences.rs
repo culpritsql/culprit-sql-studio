@@ -1,6 +1,10 @@
 //! Exact signed sequence capacity, read once by either consumer. A missing last value remains unknown.
 use super::*;
-use culprit_core::{MeasurementScope, telemetry::*};
+use culprit_model::{
+    MeasurementScope,
+    catalog::{NativeCatalogCounters, NativeCatalogDefinition},
+    native_counters::NativeCounterSet,
+};
 use std::collections::BTreeMap;
 pub(crate) fn decode(row: &Row) -> Result<NativeCatalogCounters> {
     let source = culprit_postgres_knowledge::catalog_scan::decode_sequence(row)?;

@@ -184,8 +184,7 @@ impl Recipe {
                     native::catalog::DefinitionText::Withheld,
                     budget.max_snapshot_rows as usize + 1,
                 );
-                let definition =
-                    NativeCatalogDefinition::from_family_catalog(kind, declared.decode(row)?, &meta.database_oid)?;
+                let definition = bind_family_catalog(kind, declared.decode(row)?, &meta.database_oid)?;
                 let source = kind.source().to_owned();
                 let record = if matches!(kind, native::catalog::Kind::Statistics) {
                     let counters = NativeCounterSet {
