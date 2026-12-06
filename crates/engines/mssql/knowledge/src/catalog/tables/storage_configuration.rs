@@ -1,4 +1,5 @@
 //! Persisted sys.tables configuration, not an observation of memory use, restart or lost rows.
+use super::required_nullable;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
