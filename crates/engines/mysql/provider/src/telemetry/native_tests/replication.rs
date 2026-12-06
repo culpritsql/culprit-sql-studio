@@ -9,7 +9,7 @@ use crate::{
     read::{QueryRead, ReadSession},
     rows::Rec,
 };
-use culprit_core::{ErrorCode, MeasurementScope, Provider, Result, telemetry::*};
+use culprit_core::{ErrorCode, MeasurementScope, Result, telemetry::*};
 use fixture::{Fixture, Login, budget};
 pub(super) use fixture::{required, valid_owner};
 

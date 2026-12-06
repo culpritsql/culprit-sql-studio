@@ -22,21 +22,7 @@ pub(super) struct RecordedScanRequest {
 impl RecordedScanRequest {
     pub(super) fn from_options(options: Option<&SnapshotOptions>) -> Self {
         let native_workload_selector = options.and_then(|options| options.workload_population.clone());
-        let population =
-            if native_workload_selector.is_some() { PopulationIntent::Explicit } else { PopulationIntent::Default };
-        let scan_request = options.map(|options| ScanRequestSummary {
-            window_minutes: options.window_minutes,
-            top_queries: options.top_queries,
-            plans: options.plans,
-            population,
-            collect_shared_resources: options.collect_shared_resources,
-            collect_request_memory: options.collect_request_memory,
-            collect_memory_failures: options.collect_memory_failures,
-            collect_native_failures: options.collect_native_failures,
-            collect_session_memory: options.collect_session_memory,
-            collect_page_wait_targets: options.collect_page_wait_targets,
-            collect_task_space: options.collect_task_space,
-        });
+        let scan_request = options.map(SnapshotOptions::summary);
         Self { scan_request, native_workload_selector }
     }
 

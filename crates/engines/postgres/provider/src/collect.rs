@@ -8,7 +8,6 @@ use crate::{
     sources,
     workload::collect_workload,
 };
-use culprit_core::coverage::CoverageExt as _;
 use culprit_core::engine_ids;
 use culprit_core::{
     Capability, Coverage, Environment, PostgresScanBindings, Result, SnapshotAcquisition, SnapshotOptions,

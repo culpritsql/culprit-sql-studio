@@ -9,12 +9,8 @@ use culprit_protocol::SourceShutdown;
 use super::{Acquisition, SnapshotAcquisition, require_source_ownership};
 use crate::{
     ConnectionOutcomeObservation, ConnectionOutcomeSnapshot, MeasurementScope, Observation, ObservationBody,
-    PostureSnapshot, ResetMarker, Result, Snapshot, SnapshotNative, SnapshotOptions, WaitStat, Workload, engine_ids,
+    PostureSnapshot, ResetMarker, Result, Snapshot, SnapshotNative, engine_ids,
     facts::{EngineFact, MysqlFact},
-    model::{
-        scan_request::RecordedScanRequest,
-        snapshot_pair::{split_waits, workload_rows},
-    },
     operations::IndexUsageScope,
     source_id,
     telemetry::{
@@ -25,42 +21,21 @@ use crate::{
     waits::PressureNative,
 };
 
-/// Shared values that still carry the host's built-in plan or counter types.
-pub struct MysqlScanBindings {
-    pub workload: Option<Workload>,
-    pub waits: Vec<WaitStat>,
-    pub shutdown: SourceShutdown,
-}
-
 impl SnapshotAcquisition {
-    pub fn from_mysql(input: MysqlAcquisition, bindings: MysqlScanBindings, options: &SnapshotOptions) -> Result<Self> {
-        options.require_default_workload_population()?;
-        let scan_request = RecordedScanRequest::from_options(Some(options)).scan_request;
-        Ok(Self(Acquisition::Mysql(Box::new(MysqlPending { input, bindings, scan_request }))))
+    pub fn from_mysql(input: MysqlAcquisition) -> Self {
+        Self(Acquisition::Mysql(Box::new(input)))
     }
 }
 
-pub(super) struct MysqlPending {
-    input: MysqlAcquisition,
-    bindings: MysqlScanBindings,
-    scan_request: Option<culprit_model::resources::ScanRequestSummary>,
-}
+impl TryFrom<MysqlAcquisition> for Snapshot {
+    type Error = crate::Error;
 
-impl MysqlPending {
-    pub(super) fn base(&self) -> &SnapshotBase {
-        self.input.base()
-    }
-
-    pub(super) fn compose(self) -> Result<Snapshot> {
-        let Self { input, bindings, scan_request } = self;
-        let (base, originals) = input.into_parts();
-        let mut fields = base.into_fields();
-        let MysqlScanBindings { workload, waits, shutdown } = bindings;
+    fn try_from(input: MysqlAcquisition) -> Result<Self> {
+        let (base, originals, shutdown) = input.into_parts();
+        let fields = base.into_fields();
         let mut native = SnapshotNative::empty(engine_ids::MYSQL);
-        (fields.workload, native.workload) = workload_rows::split(workload)?;
-        (fields.waits, native.wait_categories) = split_waits(waits);
-        fields.scan_request = scan_request;
         let ScanOriginals {
+            wait_categories,
             statement_work,
             operations,
             channels,
@@ -70,6 +45,7 @@ impl MysqlPending {
             error_log,
             session_memory,
         } = originals;
+        native.wait_categories = wait_categories;
         let replication = channels
             .map(|read| {
                 let observations = read.channels.into_iter().map(mysql_channel_observation).collect::<Result<_>>()?;

@@ -286,7 +286,6 @@ async fn construction_and_close_do_no_native_work_and_stricter_declared_caps_sta
 
 #[tokio::test]
 async fn source_owned_builtin_admission_keeps_native_scope_and_refuses_forged_foreign_or_retired_permission() {
-    use culprit_core::Provider;
     use std::sync::atomic::{AtomicBool, Ordering};
     let (request, scope) = request().await;
     let recipe = crate::telemetry::recipes().into_iter().find(|recipe| recipe.id == "mysql.blocking").unwrap();

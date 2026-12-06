@@ -6,7 +6,7 @@ use super::{
 use crate::connect::Flavor;
 use culprit_admission::SourceGate;
 use culprit_collector_host::capture::collect_once;
-use culprit_core::{Provider, telemetry::*};
+use culprit_core::telemetry::*;
 use culprit_read::cancellation::CollectionCancellation;
 use fixture::Topology;
 use std::{

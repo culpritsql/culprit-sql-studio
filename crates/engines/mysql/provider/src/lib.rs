@@ -35,22 +35,28 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use async_trait::async_trait;
-use culprit_core::{
-    ConnectionSpec, EngineId, Error, ErrorCode, ExplainMode, LiveState, Plan, PlanKind, Provider, Result, ResultSet,
-    ServerInfo, Session, SessionAction, SessionActionOutcome, SessionActionTarget, SnapshotAcquisition,
-    SnapshotOptions, WaitStat, format, t,
+use culprit_core::{LiveState, Session, SessionActionOutcome, SessionActionTarget, WaitStat};
+use culprit_model::{
+    ComponentVersion, EngineId, Environment, Error, ErrorCode, ResolvedEngine, Result, Roster, ServerInfo,
+    SessionAction, format,
+    interactive::{ExplainMode, ResultSet},
+    plan::PlanKind,
+    snapshot_options::SnapshotOptions,
+    t,
 };
+use culprit_protocol::connection::ConnectionSpec;
 use mysql_async::consts::ColumnType;
 use mysql_async::prelude::Queryable;
 use mysql_async::{Conn, Value};
 use serde_json::Value as Json;
 
 use connect::{Connector, Flavor, Scope, map_error};
+pub use native_plan::MysqlPlan;
 use rows::{explain_one, query_one, tagged, value_text};
 
 /// Identity of this crate's collector and native-plan parser, including a build revision when supplied.
-pub fn component_version() -> culprit_core::ComponentVersion {
-    culprit_core::ComponentVersion::package(
+pub fn component_version() -> ComponentVersion {
+    ComponentVersion::package(
         env!("CARGO_PKG_NAME"),
         env!("CARGO_PKG_VERSION"),
         option_env!("CULPRIT_BUILD_REVISION").or(option_env!("GITHUB_SHA")),
@@ -67,26 +73,26 @@ pub fn telemetry_profile_selectors() -> Vec<culprit_core::telemetry::RecipeSelec
     telemetry::profile_selectors()
 }
 
-fn native_roster() -> culprit_core::Roster {
-    culprit_core::Roster::new([&culprit_mysql_portable::PROFILE], &[&culprit_mysql_portable::ID])
+fn native_roster() -> Roster {
+    Roster::new([&culprit_mysql_portable::PROFILE], &[&culprit_mysql_portable::ID])
         .expect("one native profile has one engine id")
 }
 
-fn native_owner() -> culprit_core::ResolvedEngine {
-    static OWNER: std::sync::OnceLock<culprit_core::ResolvedEngine> = std::sync::OnceLock::new();
+fn native_owner() -> ResolvedEngine {
+    static OWNER: std::sync::OnceLock<ResolvedEngine> = std::sync::OnceLock::new();
     *OWNER.get_or_init(|| {
         native_roster().require(&culprit_mysql_portable::ID).expect("the native profile admits its own id")
     })
 }
 
 #[cfg(test)]
-fn fixture_owner() -> culprit_core::ResolvedEngine {
+fn fixture_owner() -> ResolvedEngine {
     native_owner()
 }
 
 pub struct MysqlProvider {
     connector: Arc<Connector>,
-    environment: culprit_core::Environment,
+    environment: Environment,
 }
 
 impl MysqlProvider {
@@ -98,7 +104,7 @@ impl MysqlProvider {
         Self::build(spec, context.admitted_engine())?.with_read_context(context)
     }
 
-    fn build(spec: &ConnectionSpec, owner: Option<culprit_core::ResolvedEngine>) -> Result<Self> {
+    fn build(spec: &ConnectionSpec, owner: Option<ResolvedEngine>) -> Result<Self> {
         if let Some(engine) = &spec.engine
             && engine != &culprit_core::engine_ids::MYSQL
         {
@@ -126,7 +132,7 @@ impl MysqlProvider {
     }
 
     async fn read(&self, sql: &str, limit: usize) -> Result<ResultSet> {
-        let statement = culprit_core::sql::read_only_statement_for_grammar(sql, self.connector.owner)?;
+        let statement = culprit_model::sql::read_only_statement_for_grammar(sql, self.connector.owner)?;
         let mut conn = self.connector.connect(Scope::Database).await?;
         let started = Instant::now();
         conn.query_drop(tagged("START TRANSACTION READ ONLY")).await.map_err(map_error)?;
@@ -140,7 +146,7 @@ impl MysqlProvider {
     }
 
     /// The plan, tagged with the server's version so its notes can say what this version can and can't measure.
-    fn versioned(&self, mut plan: Plan) -> Result<Plan> {
+    fn versioned(&self, mut plan: MysqlPlan) -> Result<MysqlPlan> {
         if let Some(version) = self.connector.version() {
             plan.edit_portable(|plan| {
                 plan.facts.server_version = Some(version.to_string());
@@ -153,8 +159,8 @@ impl MysqlProvider {
 }
 
 impl MysqlProvider {
-    async fn explain_statement(&self, sql: &str, mode: ExplainMode) -> Result<Plan> {
-        let statement = culprit_core::sql::single_statement_for_grammar(sql, self.connector.owner.grammar())?;
+    async fn explain_statement(&self, sql: &str, mode: ExplainMode) -> Result<MysqlPlan> {
+        let statement = culprit_model::sql::single_statement_for_grammar(sql, self.connector.owner.grammar())?;
         let schema = self.connector.database.as_deref();
         let mut conn = self.connector.connect(Scope::Database).await?;
         let flavor = self.connector.flavor();
@@ -173,7 +179,9 @@ impl MysqlProvider {
                     Err(e)
                         if WRITES.contains(&verb.as_str())
                             && e.diagnostic().and_then(|d| d.native_code()).is_some_and(|code| {
-                                code == culprit_core::error::DatabaseCode::Number(connect::READ_ONLY_TRANSACTION.into())
+                                code == culprit_model::error::DatabaseCode::Number(
+                                    connect::READ_ONLY_TRANSACTION.into(),
+                                )
                             }) =>
                     {
                         return Err(no_plan_for_write(flavor, &verb, lower_starts_values(statement)));
@@ -194,7 +202,7 @@ impl MysqlProvider {
                 if !self.connector.measures_runs() {
                     return Err(cant_measure(self.connector.version().unwrap_or_default()));
                 }
-                if !culprit_core::sql::reads_only_for_grammar(statement, self.connector.owner) {
+                if !culprit_model::sql::reads_only_for_grammar(statement, self.connector.owner) {
                     return Err(analyze_reads_only());
                 }
                 // MySQL's EXPLAIN ANALYZE prints a tree; MariaDB's ANALYZE prints the EXPLAIN JSON with measurements.
@@ -225,7 +233,7 @@ impl MysqlProvider {
                 }
                 .map(|mut plan| {
                     plan.facts_mut().execution_protection =
-                        Some(culprit_core::plan_facts::ExecutionProtection::ReadOnlyTransaction);
+                        Some(culprit_model::plan::facts::ExecutionProtection::ReadOnlyTransaction);
                     plan
                 })
             }
@@ -263,39 +271,34 @@ impl culprit_core::TelemetryProvider for MysqlProvider {
     }
 }
 
-#[async_trait]
-impl Provider for MysqlProvider {
-    fn as_telemetry(&self) -> Option<&dyn culprit_core::TelemetryProvider> {
-        Some(self)
-    }
-
-    fn collector_version(&self) -> culprit_core::ComponentVersion {
-        component_version()
-    }
-
-    fn engine(&self) -> culprit_core::ResolvedEngine {
+impl MysqlProvider {
+    pub fn engine(&self) -> ResolvedEngine {
         self.connector.owner
     }
 
-    fn source_shutdown(&self) -> culprit_core::telemetry::SourceShutdown {
+    pub fn source_shutdown(&self) -> culprit_core::telemetry::SourceShutdown {
         self.connector.source_shutdown()
     }
 
-    async fn probe(&self) -> Result<ServerInfo> {
+    pub async fn probe(&self) -> Result<ServerInfo> {
         let mut conn = crate::read::ReadSession::application(self.connector.clone(), Scope::Server);
         let result =
             probe::probe(&mut conn, &self.connector).await.map(|probe| probe.server_info(self.connector.owner.spec()));
         conn.finish(result).await
     }
 
-    async fn acquire(&self, connection: &str, options: &SnapshotOptions) -> Result<SnapshotAcquisition> {
+    pub async fn acquire(
+        &self,
+        connection: &str,
+        options: &SnapshotOptions,
+    ) -> Result<culprit_mysql_knowledge::scan::MysqlAcquisition> {
         collect::acquire(&self.connector, self.environment, connection, options).await
     }
 
     /// A statement the scan recorded is digest text (`COUNT ( * )`, `LIMIT ?`): planned as far as it runs, and when its
     /// placeholders stop it, said so instead of the server's syntax error.
-    async fn explain_recorded(&self, statement: culprit_core::RecordedStatement<'_>) -> Result<Plan> {
-        let text = fingerprint::runnable(statement.sql());
+    pub async fn explain_recorded(&self, statement: &str) -> Result<MysqlPlan> {
+        let text = fingerprint::runnable(statement);
         self.explain(&text, ExplainMode::Estimated).await.map_err(|e| {
             if !fingerprint::has_placeholders(&text)
                 || !matches!(e.code, ErrorCode::QueryFailed | ErrorCode::InvalidInput)
@@ -306,7 +309,7 @@ impl Provider for MysqlProvider {
         })
     }
 
-    async fn explain(&self, sql: &str, mode: ExplainMode) -> Result<Plan> {
+    pub async fn explain(&self, sql: &str, mode: ExplainMode) -> Result<MysqlPlan> {
         let mut plan = self.explain_statement(sql, mode).await?;
         if self.connector.flavor() == Flavor::Mariadb {
             plan.edit_portable(|plan| {
@@ -318,7 +321,7 @@ impl Provider for MysqlProvider {
         Ok(plan)
     }
 
-    async fn interrupt_session(
+    pub async fn interrupt_session(
         &self,
         target: &SessionActionTarget,
         action: SessionAction,
@@ -329,7 +332,7 @@ impl Provider for MysqlProvider {
         sessions::interrupt(self.connector.clone(), target, action).await
     }
 
-    async fn lock_waits(&self) -> Result<Vec<culprit_core::LockWait>> {
+    pub async fn lock_waits(&self) -> Result<Vec<culprit_core::LockWait>> {
         let mut conn = crate::read::ReadSession::application(self.connector.clone(), Scope::Server);
         let out = async {
             query_one(&mut conn, "SELECT VERSION() AS version").await?;
@@ -339,21 +342,13 @@ impl Provider for MysqlProvider {
         conn.finish(out).await
     }
 
-    async fn deadlocks_in(
-        &self,
-        since_hours: f64,
-        _engine: culprit_core::EngineAccess,
-    ) -> Result<culprit_core::DeadlockReport> {
+    pub async fn deadlocks(&self, since_hours: f64) -> Result<culprit_core::DeadlockReport> {
         let mut conn = crate::read::ReadSession::application(self.connector.clone(), Scope::Server);
         let out = deadlocks::recent(&mut conn, since_hours).await;
         conn.finish(out).await
     }
 
-    async fn recorded_changes_in(
-        &self,
-        since: &str,
-        _engine: culprit_core::EngineAccess,
-    ) -> Result<Vec<culprit_core::ChangeEvent>> {
+    pub async fn recorded_changes(&self, since: &str) -> Result<Vec<culprit_core::ChangeEvent>> {
         let Some(database) = self.connector.database.clone() else {
             return Ok(Vec::new());
         };
@@ -363,7 +358,7 @@ impl Provider for MysqlProvider {
         conn.finish(out).await
     }
 
-    async fn wait_sample(&self, seconds: u32) -> Result<culprit_core::WaitSample> {
+    pub async fn wait_sample(&self, seconds: u32) -> Result<culprit_core::WaitSample> {
         let mut conn = crate::read::ReadSession::application_window(
             self.connector.clone(),
             Scope::Server,
@@ -374,7 +369,7 @@ impl Provider for MysqlProvider {
     }
 
     /// Servers whose workload comes from the slow query log table compare any two periods straight from the log.
-    async fn period_stats(
+    pub async fn period_stats(
         &self,
         baseline: &culprit_core::changes::Period,
         recent: &culprit_core::changes::Period,
@@ -402,11 +397,11 @@ impl Provider for MysqlProvider {
         conn.finish(result).await
     }
 
-    async fn query_progress(&self, session: &str, with_plan: bool) -> Result<culprit_core::QueryProgress> {
+    pub async fn query_progress(&self, session: &str, with_plan: bool) -> Result<culprit_core::QueryProgress> {
         progress::query_progress(&self.connector, session, with_plan).await
     }
 
-    async fn live(&self) -> Result<LiveState> {
+    pub async fn live(&self) -> Result<LiveState> {
         let mut conn = crate::read::ReadSession::application(self.connector.clone(), Scope::Server);
         let acquired = async {
             let now = query_one(&mut conn, "SELECT DATE_FORMAT(UTC_TIMESTAMP(), '%Y-%m-%dT%H:%i:%sZ') AS now")
@@ -435,7 +430,7 @@ impl Provider for MysqlProvider {
             .iter()
             .filter(|r| {
                 !r.text("info").is_some_and(|i| {
-                    culprit_core::telemetry::StatementOrigin::from_sql_for_grammar(&i, self.connector.owner.grammar())
+                    culprit_model::workload::StatementOrigin::from_sql_for_grammar(&i, self.connector.owner.grammar())
                         .0
                         .is_culprit()
                 })
@@ -521,17 +516,17 @@ impl Provider for MysqlProvider {
         })
     }
 
-    async fn run(&self, sql: &str, limit: usize) -> Result<ResultSet> {
+    pub async fn run(&self, sql: &str, limit: usize) -> Result<ResultSet> {
         self.read(sql, limit).await
     }
 
-    async fn preview(&self, sql: &str, limit: usize) -> Result<ResultSet> {
-        let statement = culprit_core::sql::read_only_statement_for_grammar(sql, self.connector.owner)?;
+    pub async fn preview(&self, sql: &str, limit: usize) -> Result<ResultSet> {
+        let statement = culprit_model::sql::read_only_statement_for_grammar(sql, self.connector.owner)?;
         preview::read(self.connector.clone(), statement.to_owned(), limit).await
     }
 
-    async fn execute(&self, sql: &str, limit: usize) -> Result<ResultSet> {
-        let statement = culprit_core::sql::single_statement_for_grammar(sql, self.connector.owner.grammar())?;
+    pub async fn execute(&self, sql: &str, limit: usize) -> Result<ResultSet> {
+        let statement = culprit_model::sql::single_statement_for_grammar(sql, self.connector.owner.grammar())?;
         let mut conn = self.connector.connect(Scope::Database).await?;
         let started = Instant::now();
         // Sessions open read-only; a write the person chose to run gets a read-write session and commits (autocommit).
@@ -666,8 +661,7 @@ async fn read_result(
     limit: usize,
     committed: bool,
 ) -> mysql_async::Result<ResultSet> {
-    read_result_tracked(conn, tagged_statement, limit, committed, &culprit_core::telemetry::ReadProgress::default())
-        .await
+    read_result_tracked(conn, tagged_statement, limit, committed, &culprit_read::ReadProgress::default()).await
 }
 
 async fn read_result_tracked(
@@ -675,7 +669,7 @@ async fn read_result_tracked(
     tagged_statement: &str,
     limit: usize,
     committed: bool,
-    progress: &culprit_core::telemetry::ReadProgress,
+    progress: &culprit_read::ReadProgress,
 ) -> mysql_async::Result<ResultSet> {
     let mut result = conn.query_iter(tagged_statement).await?;
     let columns_meta = result.columns();
@@ -686,7 +680,7 @@ async fn read_result_tracked(
     let types: Vec<ColumnType> =
         columns_meta.as_deref().map(|cols| cols.iter().map(|c| c.column_type()).collect()).unwrap_or_default();
     let mut rows: Vec<Vec<Json>> = Vec::new();
-    let mut budget = culprit_core::limits::ResultBudget::new(limit);
+    let mut budget = culprit_model::limits::ResultBudget::new(limit);
     while let Some(row) = result.next().await? {
         progress.rows.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let values = row.unwrap();
@@ -697,11 +691,11 @@ async fn read_result_tracked(
         }
         let bytes = values.iter().fold(0usize, |n, v| {
             n.saturating_add(match v {
-                Value::Bytes(b) => culprit_core::limits::text_bytes(b),
+                Value::Bytes(b) => culprit_model::limits::text_bytes(b),
                 _ => 64,
             })
         });
-        if !budget.retain(culprit_core::limits::row_bytes(values.len(), bytes)) {
+        if !budget.retain(culprit_model::limits::row_bytes(values.len(), bytes)) {
             continue;
         }
         rows.push(values.iter().enumerate().map(|(i, v)| json_value(v, types.get(i))).collect());
@@ -804,8 +798,8 @@ mod tests {
     #[test]
     fn only_reads_are_analyzed() {
         let owner = fixture_owner();
-        let reads_only = |text| culprit_core::sql::reads_only_for_grammar(text, owner);
-        let single_statement = |text| culprit_core::sql::single_statement_for_grammar(text, owner.grammar());
+        let reads_only = |text| culprit_model::sql::reads_only_for_grammar(text, owner);
+        let single_statement = |text| culprit_model::sql::single_statement_for_grammar(text, owner.grammar());
         assert!(reads_only("select 1"));
         assert!(reads_only(" WITH x AS (SELECT 1) SELECT * FROM x"));
         assert!(!reads_only("DELETE FROM orders"));

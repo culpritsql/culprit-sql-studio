@@ -217,7 +217,7 @@ async fn query_progress_from<R: OwnedRead>(
 ) -> Result<QueryProgress> {
     let result = capture_from(reader, connector, session, None, budget, PlanRead::Live { with_plan })
         .await
-        .map(|captured| live::project(&session.to_string(), captured, with_plan));
+        .and_then(|captured| live::project(&session.to_string(), captured, with_plan));
     confirmed_result(reader, result).await
 }
 

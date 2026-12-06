@@ -3,22 +3,14 @@ use crate::telemetry::{
     CollectionStop, DefinitionPayload, MAX_READ_TEMPLATE_PREVIEW_BYTES, MAX_READ_TEMPLATE_TEXT_BYTES,
     MAX_READ_TEMPLATES, PayloadUnavailable, ReadQueryMetrics, ReadStopCount, ReadWorkMetrics, digest,
 };
+use culprit_read::ReadProgress;
 use std::{
     collections::BTreeMap,
-    sync::{
-        Arc, Mutex,
-        atomic::{AtomicU64, Ordering},
-    },
+    sync::{Arc, Mutex, atomic::Ordering},
     time::Duration,
 };
 // Leave room for every explicit unavailable state, including JSON escaping and enum metadata.
 const UNAVAILABLE_PREVIEW_ALLOWANCE: usize = 128;
-#[derive(Default)]
-pub struct ReadProgress {
-    pub rows: AtomicU64,
-    pub bytes: AtomicU64,
-    pub drained: std::sync::atomic::AtomicBool,
-}
 #[derive(Default)]
 struct State {
     active: u32,

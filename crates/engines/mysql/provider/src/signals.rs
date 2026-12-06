@@ -7,11 +7,11 @@ mod replication;
 
 use std::collections::HashMap;
 
-use culprit_core::Workload;
 use culprit_model::{
     Coverage, FileKind, Result, SnapshotBaseFields,
     catalog::{ColumnHistogram, Setting, TableStat, TableStorage},
     resources::FileIo,
+    workload::{QueryStat, Workload},
 };
 use culprit_mysql_knowledge::scan::{ScanOperations, ScanOriginals, error_label, needs_replica_privilege};
 use culprit_protocol::{CollectionTarget, SourceShutdown};
@@ -116,7 +116,7 @@ pub(crate) async fn collect(
 async fn attach_errors(
     conn: &mut impl crate::read::QueryRead,
     database: &str,
-    queries: &mut [culprit_core::QueryStat],
+    queries: &mut [QueryStat],
 ) -> culprit_core::Result<()> {
     let digests: Vec<String> = queries.iter().filter_map(|q| q.query_hash.clone()).collect();
     if digests.is_empty() {

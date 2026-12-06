@@ -6,9 +6,9 @@ use crate::{
     ResolvedConnection, Result, t,
 };
 
-#[cfg(not(target_family = "wasm"))]
-use culprit_protocol::connection::resolve_raw_mode;
 use culprit_protocol::connection::{effective_raw_mode, requires_verified_tls};
+#[cfg(not(target_family = "wasm"))]
+use culprit_protocol::connection::{exclusive_ca_hint, resolve_raw_mode};
 pub(super) use culprit_protocol::connection::{option, route_default};
 
 /// Describe the options and defaults for a route using the supplied TLS descriptor.
@@ -79,7 +79,7 @@ impl ConnectionSecuritySpecExt for ConnectionSecuritySpec {
 
     #[cfg(not(target_family = "wasm"))]
     fn exclusive_ca_hint(&self, spec: &ConnectionSpec, verifier_ca_key: Option<&str>) -> Option<crate::i18n::Message> {
-        super::exclusive_ca_hint::exclusive_ca_hint(self, spec, verifier_ca_key)
+        exclusive_ca_hint(self, spec, verifier_ca_key)
     }
 
     /// Check the route's effective TLS policy using this descriptor, preserving its raw options.

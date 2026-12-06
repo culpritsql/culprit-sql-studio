@@ -57,6 +57,13 @@ impl WaitClass {
         Self::Other,
     ];
 
+    pub fn from_recorded_category(label: &str) -> Option<Self> {
+        Self::ALL
+            .iter()
+            .copied()
+            .find(|class| class.category().eq_ignore_ascii_case(label) || class.key().eq_ignore_ascii_case(label))
+    }
+
     pub fn key(self) -> &'static str {
         match self {
             Self::Cpu => "cpu",
