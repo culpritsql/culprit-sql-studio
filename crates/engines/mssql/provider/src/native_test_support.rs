@@ -22,6 +22,10 @@ pub use crate::activity::page_targets::native_tests::worker_starvation_native::{
 };
 pub use crate::conn::{configured_ca_extends_system_roots, parsed_tls_mode, parsed_tls_verification};
 
+pub use crate::relational_inputs::native_tests::psp::{
+    PspAcceptanceHost, PspPopulations, PspVariant, run_psp_acceptance,
+};
+
 /// Run the actual statement adapter against a fake TDS peer on loopback in a debug/test build.
 pub fn loopback_statement_provider(port: u16) -> crate::MssqlProvider {
     let host = std::net::Ipv4Addr::LOCALHOST.to_string();

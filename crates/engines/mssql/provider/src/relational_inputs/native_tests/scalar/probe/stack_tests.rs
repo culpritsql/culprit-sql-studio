@@ -41,14 +41,7 @@ fn scalar_execution_phases_keep_native_results_off_the_poll_stack() {
         |(reader, original): (
             &'static mut crate::test_support::owned_case::AdmittedRead<'static, ReadSession>,
             &'static CachedStatementContext,
-        )| {
-            post_execution::read_before_execution(
-                reader,
-                1001,
-                original,
-                super::super::super::expressions::reader_budget().max_queries,
-            )
-        },
+        )| { post_execution::read_before_execution(reader, 1001, original, reader_budget().max_queries) },
     );
     assert_future_bound(
         "post-execution exact and diagnostic module selection",

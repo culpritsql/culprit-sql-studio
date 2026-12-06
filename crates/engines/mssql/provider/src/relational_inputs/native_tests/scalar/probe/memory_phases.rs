@@ -282,7 +282,7 @@ impl Probe {
                 .checked_add(2)
                 .and_then(|checks| checks.checked_mul(2))
                 .ok_or_else(crate::read::invalid_data)?;
-            let mut observer_budget = super::super::super::expressions::reader_budget();
+            let mut observer_budget = reader_budget();
             observer_budget.max_queries = observer_cap;
             let source_work = self.native_work.reader();
             let observer_work = self.native_work.reader();

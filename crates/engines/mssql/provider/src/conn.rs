@@ -413,6 +413,14 @@ impl Pool {
         Self::with_owner(config, transport, standalone_owner(), None)
     }
 
+    #[cfg(any(test, feature = "native-test-support"))]
+    pub(crate) fn fixture_config(&self, database: &str, application: &str) -> Config {
+        let mut config = self.config.clone();
+        config.database(database);
+        config.application_name(application);
+        config
+    }
+
     pub(crate) fn with_owner(
         config: Config,
         transport: Option<Arc<dyn ConnectionTransport>>,

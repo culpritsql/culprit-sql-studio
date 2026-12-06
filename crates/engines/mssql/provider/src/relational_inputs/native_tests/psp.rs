@@ -1,6 +1,6 @@
 //! SQL2022 PSP acceptance uses a known eligible native population, complete result semantics and a bounded
 //! same-input owned intervention. Variant diversity alone never establishes harmful parameter reuse.
-use super::super::*;
+use super::*;
 use crate::test_support::{OwnedSourceFixture, owned_case::finish_case};
 use culprit_mssql_knowledge::plan_cache::runtime::CachedStatementContext;
 use culprit_read::cancellation::CollectionCancellation;
@@ -9,7 +9,7 @@ use std::time::Duration;
 mod cache;
 mod identity;
 mod probe;
-mod retained;
+#[cfg(test)]
 mod stack_tests;
 mod workload;
 use identity::RoutingExpectation;
@@ -18,7 +18,44 @@ use identity::RoutingExpectation;
 // the dispatcher never receives the sum. No adaptive row growth, workload retry or deadline reset is permitted.
 const CASE_TIMEOUT: Duration = Duration::from_secs(180);
 
-async fn healthy(fixture: &OwnedSourceFixture, database: &str) {
+pub use workload::PspPopulations;
+
+#[derive(Clone)]
+pub struct PspVariant {
+    pub database_id: u32,
+    pub identity: culprit_mssql_knowledge::plan_cache::runtime::CachedStatementIdentity,
+    variant: u32,
+}
+
+impl PspVariant {
+    fn captured(run: &probe::Run) -> Self {
+        let context = &run.recorded.context;
+        Self {
+            database_id: context.database_id,
+            identity: context.identity.clone(),
+            variant: run.variant.expect("native PSP variant"),
+        }
+    }
+
+    pub fn matches_original_plan(&self, xml: &str) -> bool {
+        identity::variant_id(xml) == Some(self.variant)
+    }
+}
+
+/// The test host owns the check and outbox. The fixture owns native actors, bounded reads and retirement.
+#[async_trait::async_trait(?Send)]
+pub trait PspAcceptanceHost {
+    fn populations(&mut self, evidence: Box<PspPopulations>);
+    async fn archive(
+        &mut self,
+        provider: crate::MssqlProvider,
+        variants: [PspVariant; 2],
+        cancellation: &CollectionCancellation,
+    );
+    async fn replay(&mut self);
+}
+
+async fn healthy(fixture: &OwnedSourceFixture, database: &str, host: &mut impl PspAcceptanceHost) {
     let cancellation = CollectionCancellation::default();
     let deadline = tokio::time::Instant::now() + CASE_TIMEOUT;
     let (expired,())=finish_case(deadline,&cancellation,Box::pin(async {
@@ -34,11 +71,17 @@ async fn healthy(fixture: &OwnedSourceFixture, database: &str) {
         }
         assert_suitable_native_access(&common,&rare);
         probe.flush().await;
-        let snapshot=workload::read(&probe.pool,fixture.port,database,probe.object,&cancellation).await;
-        assert_eq!(snapshot.server.database,database);
-        // These source originals must really be supported and retained. The native experiment fails if the
-        // connected-cache platform, exact variant body or safe proof is unavailable; no Azure header is forged.
-        let mut saved=retained::SavedVariants::capture(&probe,fixture.port,&[&common,&rare],&cancellation).await;
+        let populations = workload::read(&probe.pool, fixture.port, database, probe.object, &cancellation).await;
+        assert_eq!(populations.server.database, database);
+        host.populations(populations);
+        let provider = crate::MssqlProvider {
+            endpoint_host: "127.0.0.1".into(),
+            endpoint_port: fixture.port,
+            environment: culprit_model::Environment::Development,
+            pool: probe.pool.clone(),
+        };
+        // The connected source must support exact variant originals and safe proofs.
+        host.archive(provider, [PspVariant::captured(&common), PspVariant::captured(&rare)], &cancellation).await;
 
         probe.disable_psp().await;
         let plain_small=probe.record(2,RoutingExpectation::Ordinary,None).await;
@@ -59,7 +102,8 @@ async fn healthy(fixture: &OwnedSourceFixture, database: &str) {
         let actor=probe.actor.clone();
         crate::test_support::batch(&mut probe.application,"DROP PROCEDURE dbo.parameter_variant_probe").await;
         probe.application.close().await.unwrap();
-        saved.verify_after_removal(fixture,database,&actor).await;
+        fixture::verify_actor_count(fixture, database, &actor, 0, &cancellation).await;
+        host.replay().await;
     })).await;
     assert!(!expired, "the same body settles after cancellation; an expired case is not qualified");
 }
@@ -131,8 +175,9 @@ fn assert_no_causal_upgrade(plan: &MssqlPlan) {
     ));
 }
 
-#[tokio::test]
-#[ignore = "requires SQL2022 nonce-owned loopback fixture; exact variants,100application calls and2owned controls; no production replay/cost qualification"]
-async fn owned_healthy_psp_variants_preserve_semantics_native_populations_and_original_retained_proofs() {
-    super::super::fixture::run("psp_healthy", healthy).await;
+pub async fn run_psp_acceptance(mut host: impl PspAcceptanceHost) {
+    fixture::run("psp_healthy", async move |fixture, database| {
+        healthy(fixture, database, &mut host).await;
+    })
+    .await;
 }
