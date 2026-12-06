@@ -26,6 +26,9 @@ mod hyperscale_log_components;
 mod index_operations;
 mod indexes;
 mod objects;
+mod page_holders;
+pub use page_holders::PageHolderCapture;
+pub(crate) use page_holders::open as open_page_holders;
 mod page_population;
 pub use page_population::PagePopulationCapture;
 pub(crate) use page_population::open as open_page_population;
@@ -166,7 +169,6 @@ pub(crate) fn safety_source(
         }
         RecipeSelector::Focused(
             FocusedRecipeKind::Mssql(MssqlFocusedRecipeKind::PageWait)
-            | FocusedRecipeKind::Mssql(MssqlFocusedRecipeKind::PageTaskHolders)
             | FocusedRecipeKind::Mssql(MssqlFocusedRecipeKind::PageWaitWriters)
             | FocusedRecipeKind::Mssql(MssqlFocusedRecipeKind::PageWaitTasks),
         ) => {

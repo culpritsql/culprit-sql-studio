@@ -161,6 +161,16 @@ impl PageWaitSource {
             })?;
             return Ok(Self { inner: Box::new(source) });
         }
+        #[cfg(test)]
+        if matches!(page_target_selection(&request.selection), Some(MssqlFact::PageTaskHoldersSelection(_))) {
+            use culprit_core::facts::mssql::{bind_holder_capture, holder_request, holder_wire_size};
+            let lookup = holder_request(request)?;
+            let native = super::page_holders::from_reader(reader, lookup, holder_wire_size);
+            let source = bind_holder_capture(native, request, |work| {
+                ReadWorkMetrics::from_mssql_session(work.client, work.session)
+            })?;
+            return Ok(Self { inner: Box::new(source) });
+        }
         Ok(Self {
             inner: Box::new(culprit_core::read_adapter::FrozenSource::new(
                 PageWaitReader { reader, guard: None },
@@ -173,17 +183,6 @@ impl PageWaitSource {
 impl<R: NativeRead> culprit_core::read_adapter::ObservationReader for PageWaitReader<R> {
     async fn observe(&mut self, request: &CollectionRequest) -> Result<culprit_core::read_adapter::FrozenObservation> {
         use culprit_core::facts::{EngineFact, MssqlFact};
-        if let CollectionSelection::Snapshot {
-            dataset: SnapshotDataset::Mssql(MssqlDataset::PageTaskHolders),
-            source: None,
-            focus: None,
-            target: Some(target),
-            partition: None,
-        } = &request.selection
-            && let EngineFact::Mssql(MssqlFact::PageTaskHoldersSelection(focus)) = target.as_ref()
-        {
-            return self.observe_task_holders(focus).await;
-        }
         if let CollectionSelection::Snapshot {
             dataset: SnapshotDataset::Mssql(MssqlDataset::PageWaitWriters),
             source: None,
@@ -212,61 +211,6 @@ impl<R: NativeRead> culprit_core::read_adapter::ObservationReader for PageWaitRe
 }
 
 impl<R: NativeRead> PageWaitReader<R> {
-    async fn observe_task_holders(
-        &mut self,
-        focus: &PageTaskHolderFocus,
-    ) -> Result<culprit_core::read_adapter::FrozenObservation> {
-        let captured = self.reader.capture_page_task_holders(focus).await?;
-        let mut coverage = StateSourceCoverage::observed(sources::PAGE_WAIT_TARGETS.name.into(), 1, false);
-        let record = TelemetryRecord::Operational(culprit_core::Observation::sample(
-            sources::PAGE_WAIT_TARGETS.name,
-            captured.observation.key()?,
-            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::PageTaskHolders(Box::new(captured.observation)),
-            )),
-        ));
-        let mut oversized = false;
-        let mut source_unavailable = false;
-        for field in record.definition_payloads() {
-            oversized |=
-                matches!(field.payload, DefinitionPayload::Unavailable { reason: PayloadUnavailable::Oversized });
-            source_unavailable |= matches!(
-                field.payload,
-                DefinitionPayload::Unavailable { reason: PayloadUnavailable::SourceUnavailable }
-            );
-        }
-        coverage.error_code = captured.optional_sql_error;
-        coverage.stopped = if captured.task_visibility_unavailable || source_unavailable {
-            Some(CollectionStop::SourceUnavailable)
-        } else if oversized {
-            Some(CollectionStop::ByteLimit)
-        } else {
-            None
-        };
-        let snapshot = StateSnapshotDescription {
-            dataset: SnapshotDataset::Mssql(MssqlDataset::PageTaskHolders),
-            observed_from: captured.context.observed_from.clone(),
-            observed_until: captured.context.observed_until.clone(),
-            records: 1,
-            sources: vec![coverage],
-        };
-        let records = vec![record];
-        let description = CollectionDescription {
-            target: captured.context.target,
-            partition: captured.context.partition,
-            source: sources::PAGE_WAIT_TARGETS.name.into(),
-            continuity: SourceContinuity::Unverified,
-            observation: SourceObservation::engine_snapshot(
-                snapshot,
-                culprit_core::facts::MssqlFact::PageTaskHoldersScope {
-                    focus: Box::new(focus.clone()),
-                    database_writable: captured.context.database_writable,
-                },
-            ),
-        };
-        self.guard = Some(captured.guard);
-        Ok(culprit_core::read_adapter::FrozenObservation { description, records })
-    }
     async fn observe_writers(
         &mut self,
         focus: &PageWaitWriterFocus,

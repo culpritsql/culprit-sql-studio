@@ -8,6 +8,9 @@ pub(crate) use tests::{focus as test_focus, replies as test_replies};
 
 use super::*;
 use crate::activity::{ActivityRecord, NativeStatement, RequestLocator, participants::Check};
+use culprit_mssql_knowledge::request_work::page_waits::holders::{
+    HolderLookup, HolderRead as NativeHolderRead, HolderWireSize, NativeHolderObservation,
+};
 use decode::HolderRead;
 
 const HOLDER_POINT_ROWS: usize = (MAX_PAGE_TASK_HOLDER_ROWS as usize) * 2 + 1;
@@ -26,19 +29,17 @@ pub(crate) fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
 }
 
 pub(crate) struct PageTaskHolderCapture {
-    pub context: NativeReadContext,
-    pub observation: PageTaskHolderObservation,
+    pub read: NativeHolderRead,
     pub guard: PageWaitGuard,
-    pub task_visibility_unavailable: bool,
-    pub optional_sql_error: Option<ErrorCode>,
 }
 
 impl<R: NativeRead> ActivityReader<R> {
     /// The caller publishes only after the existing native reader confirms close. Point relationships are
     /// never an atomic latch-owner snapshot or permission to retry on another pooled connection.
-    pub(crate) async fn capture_page_task_holders(
+    pub(crate) async fn read_page_task_holders(
         &mut self,
-        focus: &PageTaskHolderFocus,
+        focus: &HolderLookup,
+        wire_size: HolderWireSize,
     ) -> Result<PageTaskHolderCapture> {
         validate_native_focus(focus)?;
         if self.observed {
@@ -84,18 +85,12 @@ impl<R: NativeRead> ActivityReader<R> {
         } else {
             PageWriterTargetState::Unavailable
         };
-        let page = captured
-            .snapshot
-            .observations
-            .into_iter()
-            .next()
-            .map(culprit_core::facts::mssql::bind_page_wait)
-            .map(Box::new);
+        let page = captured.snapshot.observations.into_iter().next().map(Box::new);
         let first = before.model_for_page(focus, page.as_deref())?;
-        let mut provisional = PageTaskHolderObservation {
+        let mut provisional = NativeHolderObservation {
             observed_from: captured.snapshot.observed_from.clone(),
             observed_until: captured.snapshot.observed_until.clone(),
-            focus_key: focus.key()?,
+            focus_key: focus.key.clone(),
             target_state,
             page: page.clone(),
             final_target: None,
@@ -107,7 +102,7 @@ impl<R: NativeRead> ActivityReader<R> {
         if target_state == PageWriterTargetState::CurrentMapped
             && provisional.before.holder.relation == PageTaskHolderRelation::QualifiedRequest
         {
-            let cap = statement_allowance(&provisional, &self.options.budget)?;
+            let cap = statement_allowance(&provisional, &self.options.budget, wire_size)?;
             optional_sql_error = self.enrich_holder(&mut before, cap).await?;
         }
         let final_target = if target_state == PageWriterTargetState::CurrentMapped {
@@ -151,7 +146,7 @@ impl<R: NativeRead> ActivityReader<R> {
             && first.facts.key == last.key
             && first.facts.statement_identity == last.statement_identity
         {
-            last.statement = first.clone().into_redacted_observation().statement;
+            last.statement = first.clone().into_redacted_point().statement;
         }
         provisional.observed_from = context.observed_from.clone();
         provisional.observed_until = context.observed_until.clone();
@@ -163,20 +158,21 @@ impl<R: NativeRead> ActivityReader<R> {
         provisional.before = before.model_for_page(focus, provisional.page.as_deref())?;
         provisional.after_task = after.task;
         provisional.after = last;
-        if !focus.accepts_observation(&context, &provisional) {
+        if !provisional.is_valid() {
             return Err(invalid_data());
         }
-        ensure_retained_size(&provisional, &self.options.budget)?;
         Ok(PageTaskHolderCapture {
-            context,
-            observation: provisional,
+            read: NativeHolderRead {
+                context,
+                observation: provisional,
+                task_visibility_unavailable: !before.visible,
+                optional_sql_error,
+            },
             guard: captured.guard,
-            task_visibility_unavailable: !before.visible,
-            optional_sql_error,
         })
     }
 
-    async fn page_holder_point(&mut self, focus: &PageTaskHolderFocus) -> Result<HolderRead> {
+    async fn page_holder_point(&mut self, focus: &HolderLookup) -> Result<HolderRead> {
         let rows = self
             .io
             .query(
@@ -222,7 +218,7 @@ impl<R: NativeRead> ActivityReader<R> {
 
     async fn recheck_holder_target(
         &mut self,
-        focus: &PageTaskHolderFocus,
+        focus: &HolderLookup,
         guard: &PageWaitGuard,
     ) -> Result<(PageWriterTargetState, Option<MappedPageTarget>, String)> {
         let address = PageAddress {
@@ -249,23 +245,23 @@ impl<R: NativeRead> ActivityReader<R> {
     }
 }
 
-fn validate_native_focus(focus: &PageTaskHolderFocus) -> Result<()> {
-    if !focus.is_valid() || RequestLocator::from_identity(&focus.participant.statement_identity).is_none() {
+fn validate_native_focus(focus: &HolderLookup) -> Result<()> {
+    let origin = focus.origin.as_origin();
+    if RequestLocator::from_identity(origin.statement_identity).is_none() {
         return Err(invalid_data());
     }
-    crate::sql_time::native_time(&focus.participant.original.key.session.generation)?;
-    crate::sql_time::native_time(
-        &focus.participant.original.key.request.as_ref().ok_or_else(invalid_data)?.generation,
-    )?;
+    crate::sql_time::native_time(&origin.actor.session.generation)?;
+    crate::sql_time::native_time(&origin.actor.request.as_ref().ok_or_else(invalid_data)?.generation)?;
     Ok(())
 }
 
-fn validate_original_context(focus: &PageTaskHolderFocus, initial: &context::LookupContext) -> Result<()> {
+fn validate_original_context(focus: &HolderLookup, initial: &context::LookupContext) -> Result<()> {
+    let origin = focus.origin.as_origin();
     let current = initial.capture_context()?;
-    if current.database != *focus.participant.target.database().ok_or_else(invalid_data)?
-        || initial.authority.source_partition()? != focus.participant.partition
-        || current.epoch.as_deref() != Some(focus.participant.epoch.as_str())
-        || current.writable != focus.participant.database_writable
+    if current.database != *origin.target.database().ok_or_else(invalid_data)?
+        || initial.authority.source_partition()? != *origin.partition
+        || current.epoch.as_deref() != Some(focus.epoch.as_str())
+        || current.writable != origin.database_writable
         || !chronological(&[&canonical_time(&focus.original_observed_until)?, &current.at])
     {
         return Err(CollectionStop::SourceChanged.error());
@@ -273,7 +269,7 @@ fn validate_original_context(focus: &PageTaskHolderFocus, initial: &context::Loo
     Ok(())
 }
 
-fn target_state(focus: &PageTaskHolderFocus, page: Option<&NativePageWait>) -> PageWriterTargetState {
+fn target_state(focus: &HolderLookup, page: Option<&NativePageWait>) -> PageWriterTargetState {
     let Some(page) = page else { return PageWriterTargetState::NoLongerObserved };
     let Some(target) = &page.target else { return PageWriterTargetState::Unavailable };
     match target.writer_target_key() {
@@ -305,9 +301,13 @@ fn record_limit(budget: &CollectionBudget) -> usize {
     budget.page_bytes.min(budget.total_bytes) as usize
 }
 
-fn statement_allowance(row: &PageTaskHolderObservation, budget: &CollectionBudget) -> Result<u32> {
+fn statement_allowance(
+    row: &NativeHolderObservation,
+    budget: &CollectionBudget,
+    wire_size: HolderWireSize,
+) -> Result<u32> {
     let limit = record_limit(budget);
-    let size = culprit_model::plan::json_size(row, limit).map_err(|_| CollectionStop::ByteLimit.error())?;
+    let size = wire_size(row, limit)?;
     let mapping = row.page.as_ref().and_then(|page| page.target.as_ref());
     let mapping_bytes = mapping
         .map(|target| culprit_model::plan::json_size(target, limit))
@@ -320,6 +320,22 @@ fn statement_allowance(row: &PageTaskHolderObservation, budget: &CollectionBudge
         as u32)
 }
 
-fn ensure_retained_size(row: &PageTaskHolderObservation, budget: &CollectionBudget) -> Result<()> {
-    culprit_model::plan::json_size(row, record_limit(budget)).map(|_| ()).map_err(|_| CollectionStop::ByteLimit.error())
+#[cfg(test)]
+impl<R: NativeRead> ActivityReader<R> {
+    pub(crate) async fn capture_page_task_holders(
+        &mut self,
+        focus: &culprit_core::telemetry::PageTaskHolderFocus,
+    ) -> Result<TestHolderCapture> {
+        use culprit_core::facts::mssql::{bind_holder_observation, holder_lookup, holder_wire_size};
+        let native = self.read_page_task_holders(&holder_lookup(focus)?, holder_wire_size).await?;
+        let observation =
+            bind_holder_observation(native.read.observation, &native.read.context, focus, &self.options.budget)?;
+        Ok(TestHolderCapture { context: native.read.context, observation })
+    }
+}
+
+#[cfg(test)]
+pub(crate) struct TestHolderCapture {
+    pub context: NativeReadContext,
+    pub observation: culprit_core::telemetry::PageTaskHolderObservation,
 }

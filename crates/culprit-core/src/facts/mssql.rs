@@ -22,6 +22,10 @@ pub use task_capture::{bind_task_space_capture, bind_task_space_snapshot, task_s
 mod compiler_capture;
 pub use compiler_capture::{bind_compiler_capture, compiler_lookup, compiler_request};
 mod grant_capture;
+mod holder_capture;
+pub use holder_capture::{
+    bind_holder_capture, bind_holder_observation, holder_lookup, holder_request, holder_wire_size,
+};
 mod worker_capture;
 pub use grant_capture::{bind_grant_capture, bind_grant_participants, grant_lookup, grant_request};
 pub use worker_capture::{bind_worker_capture, worker_request};
