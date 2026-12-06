@@ -1,10 +1,10 @@
 use super::*;
 use crate::{read::test_support::Read, rows::Rec};
-use culprit_core::{Error, ErrorCode, QueryProgress};
+use culprit_model::{Error, ErrorCode};
 use mysql_async::Value;
 use test_support::*;
 
-async fn live(io: &mut Read) -> Result<QueryProgress> {
+async fn live(io: &mut Read) -> Result<MysqlProgress> {
     query_progress_from(io, &connector(), 7, &bounded(&CollectionBudget::default(), MAX_LIVE_QUERIES), true).await
 }
 fn phase_reader(rows: Vec<Result<Vec<Rec>>>) -> Read {
@@ -25,8 +25,8 @@ async fn performance_schema_off_keeps_one_independent_current_session_without_a_
         assert_eq!(progress.running, Some(true));
         assert!(progress.session_context.as_ref().unwrap().is_valid());
         assert!(!progress.session_context.as_ref().unwrap().context.has_qualified_local_owner());
-        assert!(progress.current_work.is_none() && progress.request_key.is_none());
-        assert!(progress.plan.is_none() && progress.nodes.is_empty() && progress.percent.is_none());
+        assert!(progress.current_work.is_none());
+        assert!(progress.plan.is_none() && progress.nodes.is_empty());
         assert!(progress.elapsed_ms.is_none());
         assert!(progress.statement.is_some());
         assert_eq!(io.query_count(), 13);
@@ -95,7 +95,7 @@ async fn hidden_optional_context_uses_the_same_metadata_acquisition_without_weak
         &mut io,
         &connector(),
         7,
-        Some(checked_native_origin(&original_focus()).unwrap()),
+        Some(original_focus().as_origin()),
         &bounded_budget(&CollectionBudget::default()),
         PlanRead::None,
     )
@@ -149,7 +149,7 @@ async fn an_observed_native_idle_row_and_a_changed_event_are_not_the_same_availa
         .await
         .unwrap();
     assert_eq!(progress.running, None);
-    assert!(progress.session_context.is_none() && progress.request_key.is_none());
+    assert!(progress.session_context.is_none());
     assert!(progress.plan.is_none() && progress.statement.is_none());
     assert_eq!(process_reads(&io), 0);
 }

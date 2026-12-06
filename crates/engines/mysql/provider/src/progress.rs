@@ -27,7 +27,7 @@ mod fallback_tests;
 mod live;
 mod native;
 mod session;
-#[cfg(test)]
+#[cfg(any(test, feature = "native-test-support"))]
 pub(crate) mod test_support;
 #[cfg(test)]
 mod tests;
@@ -51,9 +51,6 @@ fn bounded(requested: &CollectionBudget, queries: u32) -> CollectionBudget {
     budget.total_timeout_ms = budget.total_timeout_ms.min(MAX_TOTAL_MS);
     budget
 }
-
-#[cfg(test)]
-use crate::telemetry::source;
 
 pub(crate) fn native_source(
     connector: Arc<Connector>,
@@ -362,10 +359,6 @@ fn changed_binding(original: FocusedRequestBinding, missing: bool) -> FocusedReq
         FocusedRequestBinding::ParticipantChanged
     }
 }
-#[cfg(test)]
-use culprit_core::read_adapter::mysql_work_origin as checked_native_origin;
-#[cfg(test)]
-use culprit_core::telemetry::*;
 
 async fn read_stage<R: QueryRead>(
     reader: &mut R,
