@@ -32,7 +32,6 @@ pub mod query_wait_fragments;
 mod replication;
 pub mod request_memory;
 pub mod storage;
-pub(crate) mod storage_files;
 pub mod suspect_pages;
 pub mod table_catalog;
 pub mod task_space;
