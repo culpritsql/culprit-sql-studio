@@ -61,6 +61,7 @@ impl Host {
             .with_provider(
                 culprit_core::engine_ids::MSSQL,
                 ProviderRegistration::new(
+                    culprit_core::engine_ids::MSSQL,
                     Arc::new(move |_, _| {
                         called.fetch_add(1, Ordering::SeqCst);
                         Err(Error::internal("native work forbidden"))
@@ -69,7 +70,8 @@ impl Host {
                     Vec::new(),
                 )
                 .unwrap(),
-            );
+            )
+            .unwrap();
         if let Some(metrics) = metrics {
             ws = ws.with_cloud_metrics_provider(metrics);
         }

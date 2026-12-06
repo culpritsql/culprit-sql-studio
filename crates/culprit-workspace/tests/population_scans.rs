@@ -221,6 +221,7 @@ fn workspace(
         .with_provider(
             id.clone(),
             ProviderRegistration::new(
+                id.clone(),
                 Arc::new(move |_, _context| {
                     source.factories.fetch_add(1, Ordering::SeqCst);
                     source.active.fetch_add(1, Ordering::SeqCst);
@@ -231,6 +232,7 @@ fn workspace(
             )
             .unwrap(),
         )
+        .unwrap()
         .with_check(Arc::new(OwnerCheck { state: state.clone(), roster }));
     workspace
         .add_connection_in(NewConnection {
@@ -424,17 +426,20 @@ async fn a_selected_or_automatic_group_cannot_borrow_another_connections_last_ac
         .await
         .unwrap();
         let report = if automatic { reports.requested } else { reports.populations.into_iter().last().unwrap() };
-        let workspace = workspace.with_provider(
-            culprit_core::engine_ids::MSSQL,
-            ProviderRegistration::new(
-                Arc::new(|_, _context| {
-                    panic!("unproven execution scope must be rejected before authentication/provider creation")
-                }),
-                culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
-                vec![],
+        let workspace = workspace
+            .with_provider(
+                culprit_core::engine_ids::MSSQL,
+                ProviderRegistration::new(
+                    culprit_core::engine_ids::MSSQL,
+                    Arc::new(|_, _context| {
+                        panic!("unproven execution scope must be rejected before authentication/provider creation")
+                    }),
+                    culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
+                    vec![],
+                )
+                .unwrap(),
             )
-            .unwrap(),
-        );
+            .unwrap();
         let query = &report.snapshot.workload.as_ref().unwrap().queries[0];
         let error = workspace
             .last_actual_plan_at("shop", &query.id, query.plan_id.as_deref(), Some(&report.snapshot.id))

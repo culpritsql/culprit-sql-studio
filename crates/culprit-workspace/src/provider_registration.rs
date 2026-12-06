@@ -1,7 +1,7 @@
 //! A selected provider owns both native construction and its static declarations. Listing never runs its factory.
 use crate::ProviderFactory;
 use culprit_core::{
-    ComponentVersion, ConnectionSpec, Error, Provider, ProviderOperationObservation, Result,
+    ComponentVersion, ConnectionSpec, EngineId, Error, Provider, ProviderOperationObservation, Result,
     telemetry::{
         CollectionDescription, DiagnosticEvidenceRef, ExportedRecord, RecipeAdmission, RecipeCostReceipt,
         RecipeDescriptor, qualification_component_is_valid, recipe_catalog_is_valid,
@@ -76,6 +76,7 @@ struct QualificationAuthority {
 
 #[derive(Clone)]
 pub struct ProviderRegistration {
+    engine: EngineId,
     factory: ProviderFactory,
     construction: ProviderConstructionPolicy,
     recipes: Vec<RecipeDescriptor>,
@@ -92,6 +93,7 @@ impl ProviderRegistration {
     /// An empty catalog is explicitly undeclared support. Declarations establish neither native availability
     /// nor production cost qualification; the provider retains all native admission and lifetime checks.
     pub fn new(
+        engine: EngineId,
         factory: ProviderFactory,
         construction: ProviderConstructionPolicy,
         recipes: Vec<RecipeDescriptor>,
@@ -100,6 +102,7 @@ impl ProviderRegistration {
             return Err(Error::invalid(culprit_core::t!("engine.registry.invalid_recipes")));
         }
         Ok(Self {
+            engine,
             factory,
             construction,
             recipes,
@@ -112,6 +115,10 @@ impl ProviderRegistration {
             #[cfg(feature = "collector")]
             qualification_factory: None,
         })
+    }
+
+    pub fn engine(&self) -> &EngineId {
+        &self.engine
     }
 
     pub fn telemetry_recipes(&self) -> &[RecipeDescriptor] {
@@ -376,19 +383,14 @@ impl ProviderRegistration {
         context: culprit_core::ProviderReadContext,
         owner: &culprit_core::EngineId,
     ) -> Result<Box<dyn Provider>> {
+        if self.engine != *owner {
+            return Err(culprit_core::EngineRefusal::InvalidSource.into());
+        }
         let provider = (self.factory)(spec, context)?;
         if provider.engine().id() != *owner {
             return Err(culprit_core::EngineRefusal::InvalidSource.into());
         }
         Ok(provider)
-    }
-
-    pub(crate) fn open_observed(
-        &self,
-        spec: &ConnectionSpec,
-        observation: &ProviderOperationObservation,
-    ) -> Result<Box<dyn Provider>> {
-        self.open_with_read_context(spec, observation, observation.context())
     }
 
     pub(crate) fn open_admitted(

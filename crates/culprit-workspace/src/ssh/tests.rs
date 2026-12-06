@@ -119,6 +119,7 @@ fn static_recipe_listing_never_touches_saved_secrets_tokens_ssh_or_the_provider_
     let factories = Arc::new(AtomicUsize::new(0));
     let factory_calls = factories.clone();
     let registration = crate::ProviderRegistration::new(
+        engine_ids::POSTGRES,
         Arc::new(move |_, _context| {
             factory_calls.fetch_add(1, Ordering::SeqCst);
             Err(Error::internal("listing must not construct the provider"))
@@ -129,7 +130,8 @@ fn static_recipe_listing_never_touches_saved_secrets_tokens_ssh_or_the_provider_
     .unwrap();
     let workspace =
         crate::Workspace::open_in(directory.path(), std::sync::Arc::new(culprit_portable_roster::builtin_roster()))
-            .with_provider(engine_ids::POSTGRES, registration);
+            .with_provider(engine_ids::POSTGRES, registration)
+            .unwrap();
     workspace
         .add_connection(crate::NewConnection {
             name: "catalog".into(),
@@ -472,22 +474,25 @@ async fn testing_a_draft_uses_saved_credentials_and_preserves_the_saved_route() 
     .unwrap();
     let seen = Arc::new(AtomicUsize::new(0));
     let observed = seen.clone();
-    let ws = ws.with_provider(
-        engine_ids::POSTGRES,
-        crate::ProviderRegistration::new(
-            Arc::new(move |spec, _context| {
-                assert_eq!(spec.host, "db.internal");
-                assert_eq!(spec.password.as_ref().map(Secret::expose_secret), Some("private-db-password"));
-                assert_eq!(spec.ssh.as_ref().unwrap().destination, "test-bastion");
-                assert!(spec.transport.is_some());
-                observed.fetch_add(1, Ordering::SeqCst);
-                Err(Error::new(ErrorCode::ConnectionFailed, "test provider refused the probe"))
-            }),
-            crate::ProviderConstructionPolicy::DeferredNativeWork,
-            Vec::new(),
+    let ws = ws
+        .with_provider(
+            engine_ids::POSTGRES,
+            crate::ProviderRegistration::new(
+                engine_ids::POSTGRES,
+                Arc::new(move |spec, _context| {
+                    assert_eq!(spec.host, "db.internal");
+                    assert_eq!(spec.password.as_ref().map(Secret::expose_secret), Some("private-db-password"));
+                    assert_eq!(spec.ssh.as_ref().unwrap().destination, "test-bastion");
+                    assert!(spec.transport.is_some());
+                    observed.fetch_add(1, Ordering::SeqCst);
+                    Err(Error::new(ErrorCode::ConnectionFailed, "test provider refused the probe"))
+                }),
+                crate::ProviderConstructionPolicy::DeferredNativeWork,
+                Vec::new(),
+            )
+            .unwrap(),
         )
-        .unwrap(),
-    );
+        .unwrap();
     let before = std::fs::read(temp.0.join("connections.toml")).unwrap();
     assert!(
         crate::tests::observe_provider(&ws, culprit_core::ProviderReadKind::Probe, async |operation| ws
@@ -520,21 +525,24 @@ async fn recovery_records_the_jump_actually_used_by_a_saved_connection_probe() {
     .unwrap();
     let selected = Arc::new(Mutex::new(Vec::new()));
     let recorded = selected.clone();
-    let ws = ws.with_provider(
-        engine_ids::POSTGRES,
-        crate::ProviderRegistration::new(
-            Arc::new(move |spec, _| {
-                assert_eq!(spec.host, "localhost");
-                assert_eq!(spec.database.as_deref(), Some("orders"));
-                assert_eq!(spec.transport.is_some(), spec.ssh.is_some());
-                recorded.lock().unwrap().push(spec.ssh.clone());
-                Err(CollectionStop::CancellationUnconfirmed.error())
-            }),
-            crate::ProviderConstructionPolicy::DeferredNativeWork,
-            Vec::new(),
+    let ws = ws
+        .with_provider(
+            engine_ids::POSTGRES,
+            crate::ProviderRegistration::new(
+                engine_ids::POSTGRES,
+                Arc::new(move |spec, _| {
+                    assert_eq!(spec.host, "localhost");
+                    assert_eq!(spec.database.as_deref(), Some("orders"));
+                    assert_eq!(spec.transport.is_some(), spec.ssh.is_some());
+                    recorded.lock().unwrap().push(spec.ssh.clone());
+                    Err(CollectionStop::CancellationUnconfirmed.error())
+                }),
+                crate::ProviderConstructionPolicy::DeferredNativeWork,
+                Vec::new(),
+            )
+            .unwrap(),
         )
-        .unwrap(),
-    );
+        .unwrap();
     let binding = ws.current_scan_recovery_route(&ws.connection_id("shop").unwrap()).unwrap().unwrap();
     let saved = RecoveryTransport::Ssh {
         draft: false,

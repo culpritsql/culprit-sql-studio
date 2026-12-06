@@ -151,23 +151,26 @@ fn workspace_for(
     engine: EngineId,
 ) -> Workspace {
     let state = state.clone();
-    Workspace::open_in(path, std::sync::Arc::new(culprit_portable_roster::builtin_roster())).with_provider(
-        engine.clone(),
-        ProviderRegistration::new(
-            Arc::new(move |spec, context| {
-                state.probe_hosts.lock().unwrap().push(spec.host.clone());
-                if state.progress.lock().unwrap().is_none() && state.live.lock().unwrap().is_none() {
-                    assert!(context.is_observed(), "context reaches the factory before any provider method");
-                }
-                context.complete_reader_coverage();
-                state.factories.fetch_add(1, Ordering::SeqCst);
-                Ok(Box::new(FixtureProvider { engine: engine.clone(), state: state.clone(), context }))
-            }),
-            policy,
-            vec![],
+    Workspace::open_in(path, std::sync::Arc::new(culprit_portable_roster::builtin_roster()))
+        .with_provider(
+            engine.clone(),
+            ProviderRegistration::new(
+                engine.clone(),
+                Arc::new(move |spec, context| {
+                    state.probe_hosts.lock().unwrap().push(spec.host.clone());
+                    if state.progress.lock().unwrap().is_none() && state.live.lock().unwrap().is_none() {
+                        assert!(context.is_observed(), "context reaches the factory before any provider method");
+                    }
+                    context.complete_reader_coverage();
+                    state.factories.fetch_add(1, Ordering::SeqCst);
+                    Ok(Box::new(FixtureProvider { engine: engine.clone(), state: state.clone(), context }))
+                }),
+                policy,
+                vec![],
+            )
+            .unwrap(),
         )
-        .unwrap(),
-    )
+        .unwrap()
 }
 fn input() -> NewConnection {
     NewConnection {

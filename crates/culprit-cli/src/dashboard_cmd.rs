@@ -264,18 +264,21 @@ mod tests {
         let factories = Arc::new(AtomicUsize::new(0));
         let calls = factories.clone();
         let ws = Arc::new(
-            Workspace::open_in(&home.0, Arc::new(culprit_portable_roster::builtin_roster())).with_provider(
-                culprit_core::engine_ids::POSTGRES,
-                ProviderRegistration::new(
-                    Arc::new(move |_, _| {
-                        calls.fetch_add(1, Ordering::SeqCst);
-                        Err(culprit_core::Error::internal("fixture attempted to open a provider"))
-                    }),
-                    ProviderConstructionPolicy::DeferredNativeWork,
-                    Vec::new(),
+            Workspace::open_in(&home.0, Arc::new(culprit_portable_roster::builtin_roster()))
+                .with_provider(
+                    culprit_core::engine_ids::POSTGRES,
+                    ProviderRegistration::new(
+                        culprit_core::engine_ids::POSTGRES,
+                        Arc::new(move |_, _| {
+                            calls.fetch_add(1, Ordering::SeqCst);
+                            Err(culprit_core::Error::internal("fixture attempted to open a provider"))
+                        }),
+                        ProviderConstructionPolicy::DeferredNativeWork,
+                        Vec::new(),
+                    )
+                    .unwrap(),
                 )
                 .unwrap(),
-            ),
         );
         let connection = |host| NewConnection {
             name: "shop.json".into(),

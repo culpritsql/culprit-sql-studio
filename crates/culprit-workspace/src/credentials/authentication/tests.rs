@@ -69,6 +69,7 @@ fn fixture(auth: AuthKind, certificate: Option<&str>) -> Fixture {
             .with_provider(
                 engine_ids::POSTGRES,
                 ProviderRegistration::new(
+                    engine_ids::POSTGRES,
                     Arc::new(move |spec, _| {
                         observed.fetch_add(1, Ordering::SeqCst);
                         *captured_certificate.lock().unwrap() = spec.option("sslrootcert").map(str::to_string);
@@ -78,7 +79,8 @@ fn fixture(auth: AuthKind, certificate: Option<&str>) -> Fixture {
                     vec![],
                 )
                 .unwrap(),
-            );
+            )
+            .unwrap();
     workspace
         .add_connection(NewConnection {
             name: "fixture".into(),

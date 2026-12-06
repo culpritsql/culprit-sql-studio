@@ -58,23 +58,26 @@ async fn a_connection_saved_without_a_password_never_sends_one_left_under_its_na
     let home = temp_home("stale-secret");
     let sent = Arc::new(std::sync::Mutex::new(Vec::new()));
     let seen = sent.clone();
-    let ws = Workspace::open_in(&home, std::sync::Arc::new(culprit_portable_roster::builtin_roster())).with_provider(
-        engine_ids::POSTGRES,
-        crate::ProviderRegistration::new(
-            Arc::new(move |spec: &ConnectionSpec, _context| {
-                let observation = match &spec.password {
-                    None => PasswordObservation::Absent,
-                    Some(password) if password.expose_secret() == "new-password" => PasswordObservation::Matched,
-                    Some(_) => PasswordObservation::Unexpected,
-                };
-                seen.lock().unwrap().push(observation);
-                Ok(Box::new(Sessions(engine_ids::POSTGRES, Arc::default())) as Box<dyn Provider>)
-            }),
-            crate::ProviderConstructionPolicy::DeferredNativeWork,
-            Vec::new(),
+    let ws = Workspace::open_in(&home, std::sync::Arc::new(culprit_portable_roster::builtin_roster()))
+        .with_provider(
+            engine_ids::POSTGRES,
+            crate::ProviderRegistration::new(
+                engine_ids::POSTGRES,
+                Arc::new(move |spec: &ConnectionSpec, _context| {
+                    let observation = match &spec.password {
+                        None => PasswordObservation::Absent,
+                        Some(password) if password.expose_secret() == "new-password" => PasswordObservation::Matched,
+                        Some(_) => PasswordObservation::Unexpected,
+                    };
+                    seen.lock().unwrap().push(observation);
+                    Ok(Box::new(Sessions(engine_ids::POSTGRES, Arc::default())) as Box<dyn Provider>)
+                }),
+                crate::ProviderConstructionPolicy::DeferredNativeWork,
+                Vec::new(),
+            )
+            .unwrap(),
         )
-        .unwrap(),
-    );
+        .unwrap();
     ws.add_connection(NewConnection {
         name: "shop".into(),
         input: "postgres://app@other-server.example:5432/shop".into(),
@@ -247,17 +250,20 @@ async fn sessions_are_never_interrupted_on_production() {
     let home = temp_home("sessions");
     let calls = Arc::new(std::sync::Mutex::new(Vec::new()));
     let recorded = calls.clone();
-    let ws = Workspace::open_in(&home, std::sync::Arc::new(culprit_portable_roster::builtin_roster())).with_provider(
-        engine_ids::POSTGRES,
-        crate::ProviderRegistration::new(
-            Arc::new(move |_, _context| {
-                Ok(Box::new(Sessions(engine_ids::POSTGRES, recorded.clone())) as Box<dyn Provider>)
-            }),
-            crate::ProviderConstructionPolicy::DeferredNativeWork,
-            Vec::new(),
+    let ws = Workspace::open_in(&home, std::sync::Arc::new(culprit_portable_roster::builtin_roster()))
+        .with_provider(
+            engine_ids::POSTGRES,
+            crate::ProviderRegistration::new(
+                engine_ids::POSTGRES,
+                Arc::new(move |_, _context| {
+                    Ok(Box::new(Sessions(engine_ids::POSTGRES, recorded.clone())) as Box<dyn Provider>)
+                }),
+                crate::ProviderConstructionPolicy::DeferredNativeWork,
+                Vec::new(),
+            )
+            .unwrap(),
         )
-        .unwrap(),
-    );
+        .unwrap();
     for (name, environment) in [("shop-dev", Environment::Development), ("shop-prod", Environment::Production)] {
         ws.add_connection(NewConnection {
             name: name.into(),
@@ -297,17 +303,20 @@ async fn native_sessions_keep_complete_identity_for_progress_and_actions() {
     let home = temp_home("native-sessions");
     let calls = Arc::new(std::sync::Mutex::new(Vec::new()));
     let recorded = calls.clone();
-    let ws = Workspace::open_in(&home, std::sync::Arc::new(culprit_portable_roster::builtin_roster())).with_provider(
-        engine_ids::YUGABYTE,
-        crate::ProviderRegistration::new(
-            Arc::new(move |_, _context| {
-                Ok(Box::new(Sessions(engine_ids::YUGABYTE, recorded.clone())) as Box<dyn Provider>)
-            }),
-            crate::ProviderConstructionPolicy::DeferredNativeWork,
-            Vec::new(),
+    let ws = Workspace::open_in(&home, std::sync::Arc::new(culprit_portable_roster::builtin_roster()))
+        .with_provider(
+            engine_ids::YUGABYTE,
+            crate::ProviderRegistration::new(
+                engine_ids::YUGABYTE,
+                Arc::new(move |_, _context| {
+                    Ok(Box::new(Sessions(engine_ids::YUGABYTE, recorded.clone())) as Box<dyn Provider>)
+                }),
+                crate::ProviderConstructionPolicy::DeferredNativeWork,
+                Vec::new(),
+            )
+            .unwrap(),
         )
-        .unwrap(),
-    );
+        .unwrap();
     for (name, environment) in [("yb-dev", Environment::Development), ("yb-prod", Environment::Production)] {
         ws.add_connection(NewConnection {
             name: name.into(),

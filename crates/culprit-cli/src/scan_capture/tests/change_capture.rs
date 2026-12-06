@@ -68,12 +68,14 @@ async fn both_cli_histories_retain_original_scope_sources_and_clocks_through_off
         .with_provider(
             culprit_core::engine_ids::MSSQL,
             ProviderRegistration::new(
+                culprit_core::engine_ids::MSSQL,
                 Arc::new(|_, _context| panic!("saved replay opens no native provider")),
                 culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
                 vec![],
             )
             .unwrap(),
-        );
+        )
+        .unwrap();
         let saved = offline.analyze_file(&path).unwrap();
         let reopened = if flag == "--cdc-capture" {
             serde_json::to_value(&saved.change_capture.cdc).unwrap()
