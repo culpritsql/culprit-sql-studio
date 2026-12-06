@@ -428,7 +428,8 @@ impl DeltaWindow {
         let Some((prior, Some(reference))) = self.samples.get(key) else { return Ok(None) };
         let Some(metrics) = StatementQueryMetrics::from_sample(prior)? else { return Ok(None) };
         let temporary_work = statement_temporary_work(prior, "pg_stat_statements")?.into_iter().next();
-        let parallel_workers = crate::telemetry::ParallelWorkerCounts::from_postgres_counters(&prior.totals);
+        let parallel_workers =
+            culprit_postgres_knowledge::parallel_workers::ParallelWorkerCounts::from_postgres_counters(&prior.totals);
         if temporary_work.is_none() && parallel_workers.is_none() {
             return Ok(None);
         }

@@ -79,7 +79,7 @@ mod tests {
                 write_time_ms: None,
             });
             query.costs.get_or_insert_with(Default::default).parallel_workers =
-                Some(crate::telemetry::ParallelWorkerCounts {
+                Some(culprit_postgres_knowledge::parallel_workers::ParallelWorkerCounts {
                     requested: String::from(requested),
                     launched: String::from(launched),
                 });

@@ -1,9 +1,7 @@
 //! One complete retained partition population must contain a coherent, dense native boundary roster per index.
-use super::super::{
-    CatalogContext, MssqlPartitionBoundary, ObjectDefinitionFact, ObjectDefinitionRecord, OriginalProjection,
-    TelemetryRecord,
-};
+use super::super::{CatalogContext, ObjectDefinitionFact, ObjectDefinitionRecord, OriginalProjection, TelemetryRecord};
 use crate::evidence::NativeProjection;
+use culprit_mssql::catalog::partitions::MssqlPartitionBoundary;
 use std::collections::{BTreeMap, BTreeSet};
 
 struct Group {

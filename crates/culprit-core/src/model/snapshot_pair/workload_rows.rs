@@ -242,7 +242,7 @@ fn to_wire_costs(row: portable_workload::QueryCosts, native: QueryCostsNative) -
 }
 
 fn portable_workers(
-    workers: crate::telemetry::ParallelWorkerCounts,
+    workers: culprit_postgres_knowledge::parallel_workers::ParallelWorkerCounts,
 ) -> Result<portable_workload::ParallelWorkerCounts> {
     Ok(portable_workload::ParallelWorkerCounts {
         requested: Counter::parse(&workers.requested)?,
@@ -250,7 +250,9 @@ fn portable_workers(
     })
 }
 
-fn wire_workers(workers: portable_workload::ParallelWorkerCounts) -> crate::telemetry::ParallelWorkerCounts {
+fn wire_workers(
+    workers: portable_workload::ParallelWorkerCounts,
+) -> culprit_postgres_knowledge::parallel_workers::ParallelWorkerCounts {
     workers.into()
 }
 

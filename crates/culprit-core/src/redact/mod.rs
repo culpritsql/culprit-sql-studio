@@ -378,7 +378,7 @@ fn redact_snapshot_with<E>(
                 }
             }
         } else if let Some(filter) = &index.filter {
-            index.filter_facts = Some(crate::IndexFilterFacts {
+            index.filter_facts = Some(culprit_model::catalog::IndexFilterFacts {
                 fingerprint: lookup.mask(SensitiveKind::FilterFingerprint, filter),
                 matching_queries: snapshot
                     .queries()

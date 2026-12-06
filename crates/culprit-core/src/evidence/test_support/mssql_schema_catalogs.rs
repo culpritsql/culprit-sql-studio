@@ -2,10 +2,11 @@
 use super::{
     CatalogExpression, CollectionDescription, DefinitionPayload, MAX_CATALOG_EXPRESSION_BYTES, MssqlCatalogObject,
     MssqlCheckConstraint, MssqlDmlTrigger, MssqlForeignKey, MssqlForeignKeyAction, MssqlForeignKeyColumn,
-    MssqlObjectIdentity, MssqlPartitionBoundary, MssqlTableSnapshot, ObjectDefinitionFact, ObjectDefinitionRecord,
-    PayloadUnavailable, SnapshotDataset, SourceObservation, StateSnapshotDescription, StateSourceCoverage,
-    TableFullTextCase, TelemetryRecord, digest, table_full_text_evidence,
+    MssqlObjectIdentity, MssqlTableSnapshot, ObjectDefinitionFact, ObjectDefinitionRecord, PayloadUnavailable,
+    SnapshotDataset, SourceObservation, StateSnapshotDescription, StateSourceCoverage, TableFullTextCase,
+    TelemetryRecord, digest, table_full_text_evidence,
 };
+use culprit_mssql::catalog::partitions::MssqlPartitionBoundary;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MssqlSchemaCatalogCase {

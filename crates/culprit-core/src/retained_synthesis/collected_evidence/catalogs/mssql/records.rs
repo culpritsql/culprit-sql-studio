@@ -2,7 +2,7 @@ use super::super::{
     CatalogContext, CatalogExpression, DefinitionPayload, MssqlIndexParentKind, MssqlIndexPresentation,
     ObjectDefinitionFact, ObjectDefinitionRecord, SnapshotDataset, TelemetryRecord, relational,
 };
-use crate::IndexFilterFacts;
+use culprit_model::catalog::IndexFilterFacts;
 impl CatalogContext {
     pub(in crate::retained_synthesis::collected_evidence::catalogs) fn project_mssql_record(
         &mut self,

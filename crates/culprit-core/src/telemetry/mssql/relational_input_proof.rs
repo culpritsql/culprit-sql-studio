@@ -14,7 +14,7 @@ pub use culprit_mssql::plan_cache::definitions::{
 };
 use culprit_protocol::CollectionStop;
 
-pub use culprit_mssql::request_work::execution_profile::{
+use culprit_mssql::request_work::execution_profile::{
     bind_execution_relational_inputs, execution_relational_inputs_match,
 };
 
