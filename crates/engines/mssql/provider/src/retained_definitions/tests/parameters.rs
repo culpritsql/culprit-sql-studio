@@ -38,7 +38,7 @@ fn limits() -> Layout {
 
 #[test]
 fn original_scalar_facts_and_node_access_are_identical_interactive_and_offline_without_literal_or_counter_borrowing() {
-    let roster = culprit_portable_roster::builtin_roster();
+    let roster = crate::native_roster();
     let source = crate::plan_fixture::test_source(SnapshotDataset::RetainedPlans);
     let row = row(Some(SQL), XML);
     let definition = decode(&row, &limits(), Some(&source)).unwrap();
@@ -85,7 +85,7 @@ fn original_scalar_facts_and_node_access_are_identical_interactive_and_offline_w
 
 #[test]
 fn missing_or_different_original_statement_never_gets_scalar_proof_from_a_matching_query_hash() {
-    let roster = culprit_portable_roster::builtin_roster();
+    let roster = crate::native_roster();
     let source = crate::plan_fixture::test_source(SnapshotDataset::RetainedPlans);
     for sql in [None, Some("SELECT customer FROM dbo.other_orders WHERE customer=@customer")] {
         let definition = decode(&row(sql, XML), &limits(), Some(&source)).unwrap();
@@ -159,7 +159,7 @@ mod full_batch;
 
 #[test]
 fn native_xml_attribute_whitespace_keeps_original_parameter_proof_through_canonical_export_and_restore() {
-    let roster = culprit_portable_roster::builtin_roster();
+    let roster = crate::native_roster();
     let source = crate::plan_fixture::test_source(SnapshotDataset::RetainedPlans);
     let sql = SQL.replacen("SELECT ", "SELECT\r\n\t", 1);
     let xml = XML.replacen("StatementText=\"SELECT ", "StatementText=\"SELECT&#xD;&#xA;&#x9;", 1);

@@ -66,7 +66,7 @@ async fn consume(source: &mut EventSource<FakeRead>) -> (CollectionDescription, 
 
 #[tokio::test]
 async fn shared_original_source_keeps_named_other_and_unresolved_graphs_without_a_database_owner_or_complete_history() {
-    let roster = culprit_portable_roster::builtin_roster();
+    let roster = crate::native_roster();
     let rows = rows();
     let mut source = EventSource::with_io(
         replies(rows.clone(), rows, vec![configuration()], metadata()),

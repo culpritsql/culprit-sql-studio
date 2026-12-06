@@ -87,7 +87,7 @@ impl Original {
         explain(&self.capture, self.position, &self.statement)
     }
     pub async fn verify_after_actor_disappears(&mut self, fixture: &OwnedSourceFixture, database: &str, actor: Actor) {
-        let roster = culprit_portable_roster::builtin_roster();
+        let roster = crate::native_roster();
         fixture::verify_actor_count(fixture, database, &actor, 0, &self.cancellation).await;
         self.owner.verify_retained(&self.capture).await.unwrap();
         let plan = self.explain();
@@ -118,7 +118,7 @@ impl Original {
 }
 
 fn lookup_insights(plan: &Plan) -> Vec<culprit_plans::insights::PlanInsight> {
-    let roster = culprit_portable_roster::builtin_roster();
+    let roster = crate::native_roster();
     culprit_core::analysis::plan_presentation::insights_in(
         culprit_core::analysis::plan_presentation::PlanInput::from_view(
             culprit_core::engines::PlanView::resolve(plan, &roster).unwrap(),

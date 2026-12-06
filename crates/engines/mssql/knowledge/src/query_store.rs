@@ -4,6 +4,7 @@ pub mod compilation;
 pub mod definitions;
 pub mod failure;
 pub mod fragment;
+pub mod history;
 pub mod identity;
 pub mod intervals;
 pub mod layout;

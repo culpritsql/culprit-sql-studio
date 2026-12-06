@@ -22,7 +22,11 @@ pub use task_capture::{bind_task_space_capture, bind_task_space_snapshot, task_s
 mod compiler_capture;
 pub use compiler_capture::{bind_compiler_capture, compiler_lookup, compiler_request};
 mod grant_capture;
+mod worker_capture;
 pub use grant_capture::{bind_grant_capture, bind_grant_participants, grant_lookup, grant_request};
+pub use worker_capture::{bind_worker_capture, worker_request};
+mod query_store_history;
+pub use query_store_history::{bind_query_store_history, bind_query_store_source};
 mod query_store_definitions;
 pub use query_store_definitions::{bind_query_store_definitions, bind_query_store_reference};
 mod tuning_capture;

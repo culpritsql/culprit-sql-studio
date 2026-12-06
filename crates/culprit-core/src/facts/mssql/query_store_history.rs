@@ -1,0 +1,43 @@
+//! Bind the observed Query Store namespace, acquisition owner and execution groups to their capture.
+use crate::telemetry::*;
+use culprit_mssql::query_store::{history::HistoryMetadata, waits};
+
+pub fn bind_query_store_source(metadata: &HistoryMetadata) -> CollectionDescription {
+    CollectionDescription {
+        target: metadata.owner.target.clone(),
+        partition: SourcePartition::Target,
+        source: culprit_mssql::read_sources::query_store::QUERY_STORE.id.into(),
+        observation: SourceObservation::QueryHistory(bind_query_store_history(metadata)),
+        continuity: SourceContinuity::Unverified,
+    }
+}
+
+pub fn bind_query_store_history(metadata: &HistoryMetadata) -> QueryHistoryDescription {
+    let population_binding = match &metadata.population_catalog {
+        Some(catalog) if !catalog.partitioned => QueryHistoryPopulationBinding::Unpartitioned,
+        Some(catalog) => QueryHistoryPopulationBinding::Dimensions {
+            bindings: catalog
+                .populations
+                .iter()
+                .map(|population| QueryHistoryPopulationBindingEntry {
+                    population: population.identity.clone(),
+                    qualifiers: [("replica_group_id".into(), population.identity.id.clone())].into(),
+                })
+                .collect(),
+        },
+        None => QueryHistoryPopulationBinding::Unknown,
+    };
+    QueryHistoryDescription {
+        interval: metadata.interval.clone(),
+        acquisition_owner: Some(Box::new(metadata.owner.clone())),
+        population_catalog: metadata.population_catalog.clone(),
+        population_binding,
+        dimensions: if metadata.replica_group_ids.is_empty() {
+            Default::default()
+        } else {
+            [("replica_group_id".into(), metadata.replica_group_ids.clone())].into()
+        },
+        native_properties: metadata.settings.native_properties(),
+        waits: Some(waits::semantics(metadata.settings.wait_capture)),
+    }
+}

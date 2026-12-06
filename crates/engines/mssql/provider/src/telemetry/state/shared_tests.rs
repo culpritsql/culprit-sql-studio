@@ -61,7 +61,7 @@ fn supplied_state(source: &str) -> culprit_core::SourceState {
 
 #[tokio::test]
 async fn instance_capture_reuses_native_readers_and_never_charges_the_shared_facts_to_a_database() {
-    let roster = culprit_portable_roster::builtin_roster();
+    let roster = crate::native_roster();
     let mut source = source(metadata(), SourceShutdown::Quiescent);
     let description = source.describe().await.unwrap();
     assert!(matches!(description.target, CollectionTarget::Shared(_)));

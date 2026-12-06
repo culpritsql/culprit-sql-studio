@@ -5,7 +5,7 @@ use crate::{
     read::{Parameter, invalid_data},
     value::Rec,
 };
-use culprit_core::{Result, telemetry::*};
+use culprit_model::{ActivityKey, ActivityScopeBasis, NativeIdentity, Result};
 
 #[derive(Clone, Copy)]
 pub(crate) enum Kind {
@@ -22,7 +22,7 @@ pub(crate) fn attributes(
 ) -> Result<String> {
     let locator = RequestLocator::from_identity(statement).ok_or_else(invalid_data)?;
     let request = key.request.as_ref().ok_or_else(invalid_data)?;
-    if !CurrentRequestWorkProfile::MssqlRequest.matches_identity(key, ActivityScopeBasis::RequestDatabase, statement)
+    if !culprit_mssql_knowledge::request_work::matches_identity(key, ActivityScopeBasis::RequestDatabase, statement)
         || plan.qualifiers.get("native_object").map(String::as_str) != Some("sys.dm_exec_requests.plan_handle")
         || plan.id.is_empty()
         || plan.id.len() > 128

@@ -29,6 +29,7 @@ pub enum MssqlFrozenKind {
     BackupHistory,
     AgentJobs,
     CompilerAdmission,
+    WorkerStarvation,
     RequestMemory,
     TaskSpace,
     PagePopulation,
@@ -199,12 +200,10 @@ const REGISTRATIONS: &[Registration] = &[
     .version(3)
     .on_editions(&[2, 3, 4, 5, 8])
     .bounded(current_execution_profile::bounded_budget),
-    Registration::database(
+    Registration::new(
         "mssql.worker-starvation",
         SourceReadQuestion::Mssql(MssqlQuestion::WorkerStarvation).selector(),
-        |pool, request, host, port| {
-            Ok(Box::new(worker_starvation::WorkerStarvationSource::new(pool, request, host, port)?))
-        },
+        Constructor::Frozen(MssqlFrozenKind::WorkerStarvation),
     )
     .shared(&[
         RecipeSubject::Database,
@@ -743,6 +742,13 @@ pub(super) fn open(
             let scope = culprit_core::facts::mssql::task_space_request(&request)?;
             let native = task_space::open(pool, scope, &request.budget, host, port, None)?;
             Ok(Box::new(culprit_core::facts::mssql::bind_task_space_capture(native, &request, |work| {
+                ReadWorkMetrics::from_mssql_session(work.client, work.session)
+            })?))
+        }
+        MssqlCollectionPlan::Frozen(MssqlFrozenKind::WorkerStarvation, request) => {
+            let expected = culprit_core::facts::mssql::worker_request(&request)?;
+            let reader = worker_starvation::open(pool, expected, &request.budget, host, port, None)?;
+            Ok(Box::new(culprit_core::facts::mssql::bind_worker_capture(reader, &request, |work| {
                 ReadWorkMetrics::from_mssql_session(work.client, work.session)
             })?))
         }

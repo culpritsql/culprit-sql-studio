@@ -303,7 +303,7 @@ mod tests {
     #[ignore = "requires a disposable SQL Server and CULPRIT_PREVIEW_MSSQL_PORT / PASSWORD"]
     async fn live_table_preview_cancels_timed_out_and_dropped_requests() {
         use culprit_protocol::CollectionStop;
-        let mut spec = culprit_core::ConnectionSpec {
+        let mut spec = culprit_protocol::connection::ConnectionSpec {
             host: "127.0.0.1".into(),
             port: Some(std::env::var("CULPRIT_PREVIEW_MSSQL_PORT").unwrap().parse().unwrap()),
             database: Some("master".into()),
@@ -368,7 +368,7 @@ mod tests {
 
     #[test]
     fn measuring_always_rolls_back() {
-        let roster = culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap();
+        let roster = crate::native_roster();
         let batch = measured_batch("UPDATE shop.orders SET note = '' WHERE id = 1");
         assert!(batch.starts_with("SET XACT_ABORT ON; BEGIN TRANSACTION;"));
         assert!(batch.contains("\nUPDATE shop.orders SET note = '' WHERE id = 1\n"));

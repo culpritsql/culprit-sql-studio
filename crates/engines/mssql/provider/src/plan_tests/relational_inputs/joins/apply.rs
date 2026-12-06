@@ -15,7 +15,7 @@ fn kind(plan: &Plan) -> Kind {
 
 #[test]
 fn a_closed_apply_uses_the_original_tvp_alias_and_measured_population_without_new_advice() {
-    let roster = culprit_portable_roster::builtin_roster();
+    let roster = crate::native_roster();
     let xml = native(SQL, ROWS, "");
     let plan = parse(SQL, &xml, None);
     assert_eq!(kind(&plan), Kind::TableValuedParameter);
@@ -74,7 +74,7 @@ fn a_closed_apply_uses_the_original_tvp_alias_and_measured_population_without_ne
 
 #[test]
 fn direct_projection_never_promotes_local_scalar_typed_local_or_unknown_inputs_to_tvps() {
-    let roster = culprit_portable_roster::builtin_roster();
+    let roster = crate::native_roster();
     let sql = SQL.replace("@Rows", "@Local");
     let object = ROWS.replace("[@Rows]", "[@Local]");
     for (declaration, expected) in [

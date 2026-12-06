@@ -20,6 +20,8 @@ async fn main() {
         Some("local") => Environment::Local,
         _ => Environment::Development,
     };
+    let roster = culprit_model::Roster::new([&culprit_mssql_portable::PROFILE], &[&culprit_mssql_portable::ID])
+        .expect("the standalone roster contains one SQL Server profile");
     let result = async {
         let mut spec = parse_ado(ado.expose_secret())?;
         spec.environment = environment;
@@ -27,7 +29,7 @@ async fn main() {
         provider
             .acquire(&connection, &SnapshotOptions::default())
             .await
-            .and_then(|input| input.compose(provider.engine(), &culprit_portable_roster::builtin_roster()))
+            .and_then(|input| input.compose(provider.engine(), &roster))
     }
     .await;
     match result {

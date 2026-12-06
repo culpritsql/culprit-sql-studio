@@ -102,7 +102,7 @@ async fn suspect_pages_scan_and_selected_replay_agree_on_positive_zero_and_denia
         assert_eq!(session.finish().await.unwrap(), SourceCompletion::Verified);
         assert_eq!(session.close().await, SourceShutdown::Quiescent);
 
-        let roster = culprit_portable_roster::builtin_roster();
+        let roster = crate::native_roster();
         let owner = roster.require(&description.target.engine()).unwrap();
         let capture = CaptureIdentity {
             observation_id: "typed-selected-original".into(),

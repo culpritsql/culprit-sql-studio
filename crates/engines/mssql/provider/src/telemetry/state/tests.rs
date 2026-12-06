@@ -194,7 +194,7 @@ async fn missing_index_capture_preserves_partial_associations_and_catalog_visibi
 
 #[tokio::test]
 async fn bounded_operational_pages_retain_units_exact_sequence_values_and_unknown_parts() {
-    let roster = culprit_portable_roster::builtin_roster();
+    let roster = crate::native_roster();
     let mut source = source(true, false, identity());
     let description = source.describe().await.unwrap();
     let snapshot = description.observation.snapshot().unwrap();
@@ -373,7 +373,7 @@ async fn buffered_snapshot_lifecycle_never_reopens_closed_or_failed_work_or_repe
 
 #[tokio::test]
 async fn wait_snapshots_export_native_types_and_counter_semantics_with_per_source_closure() {
-    let roster = culprit_portable_roster::builtin_roster();
+    let roster = crate::native_roster();
     let row = |wait: &str| {
         Rec::of(&[
             ("wait_type", Val::Text(wait.into())),
@@ -464,7 +464,7 @@ async fn unassigned_queue_scope_preserves_raw_work_without_publishing_complete_d
 
 #[tokio::test]
 async fn settings_use_one_point_profile_with_source_coverage_and_stable_capture_ids() {
-    let roster = culprit_portable_roster::builtin_roster();
+    let roster = crate::native_roster();
     use crate::settings::{
         Kind,
         tests::{database, options, scoped},
@@ -573,7 +573,7 @@ async fn settings_flattened_from_one_native_row_cannot_overrun_the_total_snapsho
 
 #[tokio::test]
 async fn slow_cache_profile_owns_its_counts_and_bytes_without_joining_fast_operational_reads() {
-    let roster = culprit_portable_roster::builtin_roster();
+    let roster = crate::native_roster();
     let mut source = point_source(
         SnapshotDataset::Mssql(MssqlDataset::PlanCacheSummary),
         Ok(vec![crate::cache_summary::tests::row()]),
@@ -620,7 +620,7 @@ async fn slow_cache_profile_owns_its_counts_and_bytes_without_joining_fast_opera
 
 #[tokio::test]
 async fn a_failed_tuning_source_preserves_successful_siblings_and_their_individual_coverage() {
-    let roster = culprit_portable_roster::builtin_roster();
+    let roster = crate::native_roster();
     use crate::query_store::tuning::native::tests::{forced_row, layout_row, option_row};
     let mut request = request();
     request.selection = CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::Tuning));

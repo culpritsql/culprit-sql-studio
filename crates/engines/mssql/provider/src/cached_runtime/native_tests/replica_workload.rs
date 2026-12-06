@@ -49,7 +49,7 @@ impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for Factory {
 }
 
 fn sql(database: &str, secondary_only: bool) -> String {
-    let roster = culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap();
+    let roster = crate::native_roster();
     let database = roster.require(&engine_ids::MSSQL).unwrap().spec().dialect().quote(database);
     if secondary_only {
         format!("SELECT MAX(DATALENGTH(owner)) AS readable_secondary_only FROM {database}.dbo.culprit_ag_marker")

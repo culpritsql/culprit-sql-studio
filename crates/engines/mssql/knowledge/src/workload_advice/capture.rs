@@ -83,23 +83,32 @@ impl TuningEvidence<'_> {
     }
 }
 
-pub const TUNING: Source =
-    Source { name: "tuning", reads: culprit_model::key!("provider.mssql.source.tuning"), delivers: &[] };
+pub const TUNING: Source = Source {
+    name: crate::workload_advice::tuning::SOURCE,
+    reads: culprit_model::key!("provider.mssql.source.tuning"),
+    delivers: &[],
+};
 
 pub const TUNING_OPTIONS: Source = Source {
-    name: "automatic tuning options",
-    reads: culprit_model::key!("provider.mssql.source.tuning_options"),
+    name: crate::read_sources::query_store::TUNING_OPTIONS.id,
+    reads: crate::read_sources::query_store::TUNING_OPTIONS.reads,
     delivers: &[],
 };
 
 pub const TUNING_RECOMMENDATIONS: Source = Source {
-    name: "tuning recommendations",
-    reads: culprit_model::key!("provider.mssql.source.tuning_recommendations"),
+    name: crate::read_sources::query_store::TUNING_RECOMMENDATIONS.id,
+    reads: crate::read_sources::query_store::TUNING_RECOMMENDATIONS.reads,
     delivers: &[],
 };
 
-pub const FORCED_PLANS: Source =
-    Source { name: "forced plans", reads: culprit_model::key!("provider.mssql.source.forced_plans"), delivers: &[] };
+pub const FORCED_PLANS: Source = Source {
+    name: crate::read_sources::query_store::FORCED_PLANS.id,
+    reads: crate::read_sources::query_store::FORCED_PLANS.reads,
+    delivers: &[],
+};
 
-pub const QUERY_HINTS: Source =
-    Source { name: "query hints", reads: culprit_model::key!("provider.mssql.source.query_hints"), delivers: &[] };
+pub const QUERY_HINTS: Source = Source {
+    name: crate::read_sources::query_store::QUERY_HINTS.id,
+    reads: crate::read_sources::query_store::QUERY_HINTS.reads,
+    delivers: &[],
+};

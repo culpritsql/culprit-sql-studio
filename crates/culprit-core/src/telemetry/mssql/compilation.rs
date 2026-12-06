@@ -1,8 +1,8 @@
 //! Retained Query Store compilation totals have their own lifetime, independent of runtime intervals.
-#[cfg(test)]
-use super::NativeCounterSet;
 use super::NativeReadContext;
 use crate::telemetry::DatabaseIdentityExt;
+#[cfg(test)]
+use crate::telemetry::NativeCounterSet;
 use crate::telemetry::valid_key;
 #[cfg(test)]
 use crate::telemetry::{

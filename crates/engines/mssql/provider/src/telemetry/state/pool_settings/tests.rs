@@ -76,7 +76,7 @@ async fn drain(source: &mut StateSource<FakeRead>) -> Vec<TelemetryRecord> {
 }
 #[tokio::test]
 async fn pool_settings_reuse_state_owner_with_nine_total_dispatches_original_header_and_no_database_projection() {
-    let roster = culprit_portable_roster::builtin_roster();
+    let roster = crate::native_roster();
     let mut source = source_from_replies(replies(), &request(9));
     assert_eq!(source.query_count(), 0);
     let original = source.describe().await.unwrap();

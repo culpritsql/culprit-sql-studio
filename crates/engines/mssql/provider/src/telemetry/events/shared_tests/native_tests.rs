@@ -107,7 +107,7 @@ async fn capture(fixture: &owned_fixture::Fixture, case: Case) -> Result<Capture
 }
 
 async fn run(case: Case) {
-    let roster = culprit_portable_roster::builtin_roster();
+    let roster = crate::native_roster();
     let captured = owned_fixture::run(case.name(), matches!(case, Case::Absolute), move |fixture| {
         Box::pin(async move { capture(fixture, case).await })
     })

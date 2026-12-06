@@ -55,12 +55,12 @@ pub mod source_id {
     pub const QUERY_COMPILATION: &str = culprit_mssql::read_sources::query_store::QUERY_COMPILATION.id;
     pub const QUERY_ERRORS: &str = "query errors";
     pub const QUERY_FAMILIES: &str = "query_families";
-    pub const PLAN_CACHE_USE: &str = "plan cache use";
+    pub const PLAN_CACHE_USE: &str = culprit_mssql::read_sources::query_store::PLAN_CACHE_USE.id;
     pub const HISTOGRAMS: &str = "histograms";
 
     pub const MISSING_INDEXES: &str = "missing_indexes";
-    pub const FORWARDED_FETCHES: &str = "forwarded_fetches";
-    pub const TUNING: &str = culprit_mssql::workload_advice::capture::TUNING.name;
+    pub const FORWARDED_FETCHES: &str = culprit_mssql::read_sources::catalog::FORWARDED_FETCHES.id;
+    pub const TUNING: &str = culprit_mssql::workload_advice::tuning::SOURCE;
     pub const MSSQL_AGENT_JOBS: &str = culprit_mssql::read_sources::agent_jobs::JOBS.id;
     pub const MSSQL_AGENT_STEPS: &str = culprit_mssql::read_sources::agent_jobs::STEPS.id;
     pub const MSSQL_AGENT_HISTORY: &str = culprit_mssql::read_sources::agent_jobs::HISTORY.id;
@@ -75,13 +75,13 @@ pub mod source_id {
     pub const CHANGE_FEED_ERRORS: &str = culprit_mssql::read_sources::resources::CHANGE_FEED_ERRORS.id;
     pub const COLUMNSTORE_ROWGROUPS: &str = culprit_mssql::read_sources::catalog::COLUMNSTORE_ROWGROUPS.id;
     pub use culprit_mssql::catalog::capture::INDEX_OPERATIONS_SOURCE as INDEX_OPERATIONS;
-    pub const INDEX_CONTENTION: &str = "index contention";
+    pub const INDEX_CONTENTION: &str = culprit_mssql::read_sources::catalog::INDEX_CONTENTION.id;
     pub const LIVE_LOCKS: &str = "live_locks";
     pub const METADATA_LOCKS: &str = "metadata_locks";
 
     pub const SETTINGS: &str = "settings";
     pub const DATABASE_SETTINGS: &str = "database settings";
-    pub const SCOPED_SETTINGS: &str = "database scoped settings";
+    pub const SCOPED_SETTINGS: &str = culprit_mssql::read_sources::catalog::SCOPED_SETTINGS.id;
     pub const SERVER_SETTINGS: &str = "server settings";
     pub const QUERY_STORE_SETTINGS: &str = "query store settings";
     pub const ADVICE_SETTINGS: &str = "advice settings";
@@ -102,10 +102,10 @@ pub mod source_id {
     pub const SHARED_RESOURCE_DETAILS: &str = culprit_model::Source::SHARED_RESOURCE_DETAILS.name;
     pub const CURRENT_REQUEST_MEMORY: &str = culprit_model::Source::CURRENT_REQUEST_MEMORY.name;
     pub const CURRENT_REQUEST_WORK: &str = "mysql-current-request-work";
-    pub const MSSQL_CURRENT_REQUEST_WORK: &str = "mssql-current-request-work";
+    pub const MSSQL_CURRENT_REQUEST_WORK: &str = culprit_mssql::read_sources::activity::MSSQL_CURRENT_REQUEST_WORK.id;
     pub const CURRENT_EXECUTION_PROFILE: &str =
         culprit_mssql::request_work::execution_profile::CURRENT_EXECUTION_PROFILE_SOURCE;
-    pub const CACHE_ENTRY_MEMORY: &str = "cache entry memory";
+    pub const CACHE_ENTRY_MEMORY: &str = culprit_mssql::read_sources::query_store::CACHE_ENTRY_MEMORY.id;
     pub const SESSION_MEMORY: &str = culprit_mysql_knowledge::reads::sources::SESSION_MEMORY.name;
     pub const PAGE_WAIT_TARGETS: &str = culprit_mssql::read_sources::activity::PAGE_WAIT_TARGETS.id;
     pub const TASK_SPACE: &str = culprit_mssql::read_sources::activity::TASK_SPACE.id;
@@ -122,12 +122,12 @@ pub mod source_id {
     pub const WORKER_QUEUE: &str = culprit_mssql::read_sources::activity::WORKER_QUEUE.id;
     pub const COMPILATION_QUEUE: &str = "compilation queue";
     pub const COMPILATION_GATEWAYS: &str = "compilation gateways";
-    pub const VERSION_STORE: &str = "version store";
-    pub const PERSISTENT_VERSION_STORE: &str = "persistent version store";
-    pub const TUNING_OPTIONS: &str = culprit_mssql::workload_advice::capture::TUNING_OPTIONS.name;
-    pub const TUNING_RECOMMENDATIONS: &str = culprit_mssql::workload_advice::capture::TUNING_RECOMMENDATIONS.name;
-    pub const FORCED_PLANS: &str = culprit_mssql::workload_advice::capture::FORCED_PLANS.name;
-    pub const QUERY_HINTS: &str = culprit_mssql::workload_advice::capture::QUERY_HINTS.name;
+    pub const VERSION_STORE: &str = culprit_mssql::read_sources::resources::VERSION_STORE.id;
+    pub const PERSISTENT_VERSION_STORE: &str = culprit_mssql::read_sources::resources::PERSISTENT_VERSION_STORE.id;
+    pub const TUNING_OPTIONS: &str = culprit_mssql::read_sources::query_store::TUNING_OPTIONS.id;
+    pub const TUNING_RECOMMENDATIONS: &str = culprit_mssql::read_sources::query_store::TUNING_RECOMMENDATIONS.id;
+    pub const FORCED_PLANS: &str = culprit_mssql::read_sources::query_store::FORCED_PLANS.id;
+    pub const QUERY_HINTS: &str = culprit_mssql::read_sources::query_store::QUERY_HINTS.id;
     pub const GRANTS: &str = culprit_mssql::read_sources::activity::STATEMENT_GRANTS.id;
     pub const FILE_LATENCY: &str = culprit_mssql::read_sources::resources::FILE_LATENCY.id;
     pub const SESSIONS: &str = "sessions";

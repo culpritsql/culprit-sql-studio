@@ -87,7 +87,7 @@ fn source(replies: Vec<crate::read::ReadResult<Vec<Rec>>>) -> ResourceSource<Fak
 
 #[tokio::test]
 async fn explicit_pool_capture_uses_the_common_lifecycle_without_a_synthetic_database_or_replica() {
-    let roster = culprit_portable_roster::builtin_roster();
+    let roster = crate::native_roster();
     let mut source = source(vec![
         edition(),
         Ok(vec![identity_row()]),

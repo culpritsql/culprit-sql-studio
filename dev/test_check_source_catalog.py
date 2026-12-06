@@ -116,6 +116,46 @@ pub const ALL: &[Source] = &[HISTORY];
 pub const HISTORY: Source = Source {{ name: {source}, reads: label, delivers: &[] }};
 """), [])
 
+    def test_nested_sql_owner_constants_require_a_matching_registered_id(self):
+        module = "resources::processor"
+        self.write(Path("crates/engines/mssql/knowledge/src/resources/processor.rs"), """
+pub const NATIVE_ID: &str = "native-cpu-rows";
+pub const OTHER: &str = "unregistered-rows";
+""")
+        reference = f"culprit_mssql_knowledge::{module}::NATIVE_ID"
+        sources = f"""pub const ALL: &[Source] = &[CPU];
+pub const CPU: Source = Source {{ name: {reference}, reads: label, delivers: &[] }};"""
+        telemetry = Path("crates/culprit-core/src/telemetry/resources.rs")
+        for export in ["NATIVE_ID as LATE_SOURCE", "{OTHER, NATIVE_ID as LATE_SOURCE}"]:
+            self.write(telemetry, f"pub use culprit_mssql::{module}::{export};")
+            self.assertEqual(self.owner_errors("mssql", sources), [])
+            errors = self.owner_errors("mssql", sources.replace("::NATIVE_ID", "::OTHER"))
+            self.assertEqual(len(errors), 1)
+            self.assertIn("is missing from core's source catalog", errors[0])
+
+    def test_imported_sql_descriptors_resolve_their_declaring_module(self):
+        module = Path("crates/engines/mssql/knowledge/src/operations/storage.rs")
+        self.write(Path("crates/engines/mssql/knowledge/src/pressure/allocation.rs"),
+                   'pub const FILES_ID: &str = "tables";')
+        self.write(module, """pub const FILES: Source = Source {
+    name: crate::pressure::allocation::FILES_ID, reads: label, delivers: &[],
+};""")
+        sources = """pub use culprit_mssql_knowledge::operations::storage::{FILES as TABLES};
+pub const ALL: &[Source] = &[TABLES];"""
+        self.assertEqual(self.owner_errors("mssql", sources), [])
+        self.write(module, 'pub const OTHER: Source = Source { name: "tables", reads: label, delivers: &[] };')
+        with self.assertRaisesRegex(ValueError, "re-export FILES has no owner Source declaration"):
+            self.owner_errors("mssql", sources)
+
+    def test_owner_reuses_a_model_source_name_with_its_own_label(self):
+        source = "culprit_model::Source::CURRENT_REQUEST_MEMORY.name"
+        sources = f"""pub const ALL: &[Source] = &[MEMORY];
+pub const MEMORY: Source = Source {{ name: {source}, reads: label, delivers: &[] }};"""
+        self.assertEqual(self.owner_errors("mssql", sources), [])
+        errors = self.owner_errors("mssql", sources.replace("CURRENT_REQUEST_MEMORY", "UNKNOWN"))
+        self.assertEqual(len(errors), 1)
+        self.assertIn("is missing from core's source catalog", errors[0])
+
     def test_owner_reexport_rejects_missing_exports_and_duplicate_ids(self):
         inventory = Path("crates/engines/mysql/knowledge/src/reads/sources.rs")
         owner = """pub const FIRST: Source = source("one", label);
@@ -160,6 +200,33 @@ pub const SOURCES: &[Source] = &[INVENTORY, Source::QUERY_LOG];
         self.write(inventory, owner.replace('"tables";', '"query log";'))
         with self.assertRaisesRegex(ValueError, "duplicate source IDs"):
             self.owner_errors("sqlite", sources)
+
+    def test_postgres_selectors_resolve_real_owner_sources_and_require_catalog_membership(self):
+        owner = Path("crates/engines/postgres/knowledge/src")
+        exports = "pub use culprit_postgres_knowledge::scan_sources::*;"
+        inventory = "pub const TABLES: Source = PostgresRead::Tables.source();\npub const ALL: &[Source] = &[TABLES];"
+        self.write(owner / "scan_sources.rs", inventory)
+        self.write(owner / "catalog.rs", 'pub const TABLES: Source = source("tables", label);')
+        self.write(owner / "lib.rs", """
+macro_rules! reads {
+    () => { impl PostgresRead { fn source(self) -> Source { match self { Self::$kind => Source { name: $name } } } } };
+}
+reads! { Tables(Row) => (catalog::TABLES.name, label, &[]) }
+""")
+        self.assertEqual(self.owner_errors("postgres", exports), [])
+        self.write(owner / "catalog.rs", 'pub const TABLES: Source = source("unregistered", label);')
+        self.assertIn("missing from core's source catalog", self.owner_errors("postgres", exports)[0])
+        self.write(owner / "scan_sources.rs", inventory.replace("::Tables.source()", "::Unknown.source()"))
+        self.assertIn("unknown source selector PostgresRead::Unknown", self.owner_errors("postgres", exports)[0])
+        with self.assertRaisesRegex(ValueError, "complete PostgreSQL"):
+            self.owner_errors("postgres", exports.replace("*", "TABLES"))
+
+    def test_sqlite_grouped_public_export_preserves_the_owner_list(self):
+        text = "pub use culprit_sqlite_knowledge::reads::{SOURCES as ALL, TABLES};"
+        source = ("culprit_sqlite_knowledge", "reads", "SOURCES")
+        self.assertTrue(CHECK.exports_source_list(text, source))
+        self.assertFalse(CHECK.exports_source_list(text.removeprefix("pub "), source))
+        self.assertFalse(CHECK.exports_source_list(text.replace("SOURCES as ALL", "TABLE as ALL"), source))
 
     def test_owner_read_declaration_resolves_the_projected_id(self):
         declaration = Path("crates/engines/mssql/knowledge/src/read_sources.rs")

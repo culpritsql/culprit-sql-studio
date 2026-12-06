@@ -126,7 +126,7 @@ async fn drain(source: &mut StateSource<Reader>) -> Vec<TelemetryRecord> {
 
 #[tokio::test]
 async fn boxed_settings_reuse_four_native_families_with_local_authority_and_exact_distinct_scopes() {
-    let roster = culprit_portable_roster::builtin_roster();
+    let roster = crate::native_roster();
     let mut source = settings_source(replies(), &request());
     let description = source.describe().await.unwrap();
     let context = description.snapshot_read_context().unwrap();

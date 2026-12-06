@@ -134,7 +134,7 @@ impl<R: NativeRead> ActivityReader<R> {
                 })),
             });
         };
-        let workers_before = self.selected_worker_point(owner, focus).await?;
+        let workers_before = self.selected_worker_point(owner, &focus.original.key).await?;
         let layout = Layout::read_selected_profiles(&mut self.io).await?;
         if layout.request_page_server_read_capability != owner.activity.request_page_server_read_capability {
             return Err(CollectionStop::SourceChanged.error());
@@ -155,7 +155,7 @@ impl<R: NativeRead> ActivityReader<R> {
                 progress::selected::SelectedProfiles::Unavailable(MssqlExecutionProfilesUnavailable::MetadataHidden)
             }
         };
-        let workers_after = self.selected_worker_point(owner, focus).await?;
+        let workers_after = self.selected_worker_point(owner, &focus.original.key).await?;
         let cache_after = if let request_work::CacheReading::Unavailable(reason) = &cache_before {
             request_work::CacheReading::Unavailable(*reason)
         } else {

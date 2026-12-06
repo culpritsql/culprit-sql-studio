@@ -221,7 +221,7 @@ async fn capture_original(
     assert!(original.description.partition.is_qualified());
     assert_eq!(native.records as usize, captured_rows);
     let fact = culprit_core::facts::EngineFact::jobs_from_source(&original.description, original.observations, true)?;
-    let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::MSSQL]).unwrap();
+    let roster = crate::native_roster();
     let owner = roster.require(&fact.engine())?;
     let report = culprit_core::analysis::jobs::explain(&fact, culprit_core::EngineAccess::admitted(owner), &roster)?;
     let culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::AgentJobs { snapshot: read, .. }) = fact

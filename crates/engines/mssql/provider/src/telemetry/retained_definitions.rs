@@ -30,7 +30,14 @@ const MAX_TOTAL_BYTES: u32 = 64 * 1024 * 1024;
 const MAX_PLAN_BYTES: u32 = 2 * 1024 * 1024;
 
 /// Provider ceilings are admission limits, not measured native cost or permission to run automatically.
-pub fn bounded_budget(caller: &CollectionBudget) -> CollectionBudget {
+pub fn require_retained_cache_budget(budget: &CollectionBudget) -> culprit_model::Result<()> {
+    if bounded_budget(budget) != *budget {
+        return Err(culprit_mssql_knowledge::row::invalid_data());
+    }
+    Ok(())
+}
+
+pub(super) fn bounded_budget(caller: &CollectionBudget) -> CollectionBudget {
     caller.intersection(&CollectionBudget {
         page_rows: MAX_RETAINED_STATEMENTS,
         max_snapshot_rows: MAX_RETAINED_STATEMENTS,
