@@ -730,6 +730,7 @@ async fn audit_keeps_hypothetical_statements_and_primary_sql_for_approved_and_de
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].outcome, outcome);
         assert_eq!(rows[0].sql.as_deref(), Some(MASKED));
+        assert_eq!(rows[0].sql_len, Some(SQL.len()));
         assert_eq!(rows[0].with_indexes.as_ref().unwrap(), &MASKED_HYPOTHETICAL_INDEXES);
         let raw_file = std::fs::read_to_string(f.ws.paths().data.join("audit.jsonl")).unwrap();
         for canary in ["private-order", "84621", "private-index-canary", "99412", "unrelated-canary"] {
@@ -770,6 +771,7 @@ async fn audit_omits_indexes_for_ordinary_explains_and_empty_lists() {
     assert_eq!(entries.len(), 2);
     for entry in entries {
         assert_eq!(entry.sql.as_deref(), Some(MASKED));
+        assert_eq!(entry.sql_len, Some(SQL.len()));
         assert!(serde_json::to_value(entry).unwrap().get("with_indexes").is_none());
     }
     let raw_file = std::fs::read_to_string(f.ws.paths().data.join("audit.jsonl")).unwrap();
