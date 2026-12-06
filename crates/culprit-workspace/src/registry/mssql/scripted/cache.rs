@@ -10,6 +10,7 @@ use culprit_mssql_provider::{CacheCapture, CacheRead, SourceReadMetrics};
 use culprit_read::ReadBatch;
 use scripted::cache::{self as native, CacheScript};
 mod connected;
+mod grants;
 mod selected;
 
 type Source = SnapshotSource<BoundPagedReader<CacheCapture, CacheBinding<SourceReadMetrics>>>;

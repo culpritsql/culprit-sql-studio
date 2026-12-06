@@ -20,6 +20,18 @@ use culprit_read::ReadBatch;
 use std::sync::Arc;
 
 pub const DATABASE_PREDICATE: &str = crate::cached_statements::DATABASE_PREDICATE;
+pub fn grant_authority(at: &str) -> NativeRow {
+    crate::grants::fixture::authority(at).into_native()
+}
+pub fn grant_platform() -> NativeRow {
+    crate::grants::fixture::platform().into_native()
+}
+pub fn grant_columns(available: bool) -> NativeRow {
+    crate::grants::fixture::columns(available).into_native()
+}
+pub fn grant_statistics(row: NativeRow) -> culprit_mssql_knowledge::plan_cache::grants::StatementGrantStatistics {
+    crate::grants::decode(&Rec::from_native(row), &crate::grants::fixture::layout()).unwrap()
+}
 pub fn binding_sql() -> &'static str {
     crate::relational_inputs::binding_check_sql()
 }
