@@ -235,7 +235,7 @@ impl PostgresProvider {
         reader.finish(result).await
     }
 
-    pub async fn wait_sample(&self, seconds: u32) -> Result<culprit_core::WaitSample> {
+    pub async fn wait_sample(&self, seconds: u32) -> Result<culprit_model::waits::WaitSample> {
         let session = self.connector.connect_settled(INTERACTIVE).await?;
         let client = session.client();
         let outcome = crate::pressure::sample(&mut &*client, seconds).await;

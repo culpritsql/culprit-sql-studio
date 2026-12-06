@@ -17,8 +17,8 @@ use crate::{
 /// The plan, generic counter and retained-receipt values composed by Core.
 pub struct PostgresScanBindings {
     pub workload: Option<PostgresWorkload>,
-    pub pressure: Option<PressureNative>,
-    pub posture: Option<Box<PostureSnapshot>>,
+    pub pressure: Option<culprit_postgres_knowledge::scan::pressure::PressureReads>,
+    pub unencrypted_sessions: Option<u64>,
     pub jobs: Option<TimescaleJobsSnapshot>,
 }
 
@@ -49,7 +49,7 @@ impl PostgresPending {
         let Self { input, bindings, scan_request } = self;
         let PostgresScanParts { base, mut hypertables, settings, operations } = input.into_parts();
         let mut fields = base.into_fields();
-        let PostgresScanBindings { workload, pressure, posture, jobs } = bindings;
+        let PostgresScanBindings { workload, pressure, unencrypted_sessions, jobs } = bindings;
         let mut native = SnapshotNative::empty(engine_ids::POSTGRES);
         fields.workload = workload
             .map(|workload| {
@@ -79,7 +79,24 @@ impl PostgresPending {
             })
             .transpose()?;
         fields.scan_request = scan_request;
-        native.pressure = pressure;
+        native.pressure = pressure
+            .map(|reads| -> Result<_> {
+                Ok(PressureNative {
+                    replication: reads
+                        .replication
+                        .map(crate::facts::postgres::bind_replication_read)
+                        .transpose()?
+                        .map(Box::new),
+                    connection_outcomes: reads
+                        .connection_outcomes
+                        .map(crate::facts::postgres::bind_database_outcomes)
+                        .map(Box::new),
+                    retention: reads.retention,
+                    resource_counters: reads.resource_counters,
+                    ..Default::default()
+                })
+            })
+            .transpose()?;
         for (position, table) in fields.tables.iter().enumerate() {
             if let Some(hypertable) = hypertables.remove(&(table.schema.clone(), table.name.clone())) {
                 native.tables.insert(
@@ -100,7 +117,8 @@ impl PostgresPending {
                 PostgresFact::SettingsRead(Box::new(crate::facts::postgres::bind_settings_read(*settings)?)),
             ));
         }
-        if let Some(posture) = posture {
+        if let Some(count) = unencrypted_sessions {
+            let posture = Box::new(PostureSnapshot { unencrypted_sessions: Some(count), ..Default::default() });
             native.observations.push(Observation::database(crate::POSTURE_SOURCE, ObservationBody::Posture(posture)));
         }
         native.observations.push(Observation::database(

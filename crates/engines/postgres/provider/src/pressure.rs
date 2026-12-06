@@ -5,9 +5,13 @@ use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
 use crate::read::QueryRead;
-use culprit_core::{
-    CleanupHolder, Coverage, Pressure, Result, Signal, SignalScope, SignalUnit, WaitSample, WaitStat, t,
+use culprit_model::{
+    Coverage, Result,
+    resources::{CleanupHolder, Signal, SignalUnit},
+    t,
+    waits::{SignalScope, WaitClass, WaitSample, WaitStat, compare_wait_duration},
 };
+use culprit_postgres_knowledge::{connection_outcomes::DatabaseOutcomes, scan::pressure::ScanPressure as Pressure};
 
 use crate::probe::Probe;
 use crate::read::{query, query_one};
@@ -25,7 +29,7 @@ pub fn statements_io_column(version_num: u32) -> &'static str {
 }
 
 fn database_signals(read: &culprit_postgres_knowledge::connection_outcomes::DatabaseOutcomes, p: &mut Pressure) {
-    use culprit_core::telemetry::{CounterNature, MeasurementValue};
+    use culprit_model::native_counters::{CounterNature, MeasurementValue};
     let Some(row) = read.observation.as_ref() else { return };
     let number = |key: &str| {
         row.counters.counters.iter().find(|counter| counter.key == key).and_then(|counter| match &counter.value {
@@ -46,9 +50,9 @@ fn database_signals(read: &culprit_postgres_knowledge::connection_outcomes::Data
     if let (Some(hit), Some(misses)) = (number("blks_hit"), number("blks_read"))
         && hit + misses > 0.0
     {
-        p.signals.push(Signal::new(
-            culprit_core::signal_id::CACHE_HIT,
-            culprit_core::message!("provider.postgres.signal.cache_hit"),
+        p.base.signals.push(Signal::new(
+            culprit_model::resources::signal_id::CACHE_HIT,
+            culprit_model::message!("provider.postgres.signal.cache_hit"),
             hit / (hit + misses) * 100.0,
             SignalUnit::Percent,
             SignalScope::Cumulative,
@@ -58,13 +62,13 @@ fn database_signals(read: &culprit_postgres_knowledge::connection_outcomes::Data
         let rate = hours.and_then(|hours| culprit_model::counter_rates::AdmittedCounterRate::new(temp, hours * 3600.0));
         let (value, label) = match (rate, hours) {
             (Some(rate), _) => {
-                (rate.per_second() * 3600.0, culprit_core::message!("provider.postgres.signal.temp_per_hour"))
+                (rate.per_second() * 3600.0, culprit_model::message!("provider.postgres.signal.temp_per_hour"))
             }
-            (None, Some(_)) => (temp, culprit_core::message!("provider.postgres.signal.temp_since_reset")),
-            (None, None) => (temp, culprit_core::message!("provider.postgres.signal.temp_since_began")),
+            (None, Some(_)) => (temp, culprit_model::message!("provider.postgres.signal.temp_since_reset")),
+            (None, None) => (temp, culprit_model::message!("provider.postgres.signal.temp_since_began")),
         };
-        p.signals.push(Signal::new(
-            culprit_core::signal_id::TEMP_BYTES,
+        p.base.signals.push(Signal::new(
+            culprit_model::resources::signal_id::TEMP_BYTES,
             label,
             value,
             SignalUnit::Bytes,
@@ -74,9 +78,9 @@ fn database_signals(read: &culprit_postgres_knowledge::connection_outcomes::Data
     if let (Some(commits), Some(hours)) = (number("xact_commit"), hours)
         && let Some(rate) = culprit_model::counter_rates::AdmittedCounterRate::new(commits, hours * 3600.0)
     {
-        p.signals.push(Signal::new(
+        p.base.signals.push(Signal::new(
             "commits",
-            culprit_core::message!("provider.postgres.signal.commits"),
+            culprit_model::message!("provider.postgres.signal.commits"),
             rate.per_second(),
             SignalUnit::PerSecond,
             SignalScope::Cumulative,
@@ -85,18 +89,18 @@ fn database_signals(read: &culprit_postgres_knowledge::connection_outcomes::Data
     if let (Some(commits), Some(rollbacks)) = (number("xact_commit"), number("xact_rollback"))
         && commits + rollbacks > 0.0
     {
-        p.signals.push(Signal::new(
+        p.base.signals.push(Signal::new(
             "rollbacks",
-            culprit_core::message!("provider.postgres.signal.rollbacks"),
+            culprit_model::message!("provider.postgres.signal.rollbacks"),
             rollbacks / (commits + rollbacks) * 100.0,
             SignalUnit::Percent,
             SignalScope::Cumulative,
         ));
     }
     if let Some(deadlocks) = number("deadlocks") {
-        p.signals.push(Signal::new(
+        p.base.signals.push(Signal::new(
             "deadlocks",
-            culprit_core::message!("provider.postgres.signal.deadlocks"),
+            culprit_model::message!("provider.postgres.signal.deadlocks"),
             deadlocks,
             SignalUnit::Count,
             SignalScope::Cumulative,
@@ -115,7 +119,7 @@ fn checkpoint_counts(row: &crate::rows::Row) -> Result<culprit_postgres_knowledg
 pub async fn collect(
     client: &mut impl QueryRead,
     probe: &Probe,
-    target: culprit_core::DatabaseIdentity,
+    target: culprit_model::DatabaseIdentity,
 ) -> (Pressure, Coverage) {
     let mut p = Pressure::default();
     let mut coverage = Coverage::default();
@@ -128,25 +132,24 @@ pub async fn collect(
             coverage.completed(&sources::DATABASE_STATS, read.observation.as_slice().len());
             coverage.completed(&sources::SESSIONS, read.observation.as_slice().len());
             database_signals(&read, &mut p);
-            p.signals.extend(crate::signals::session_signals(&read));
-            p.native.connection_outcomes = Some(Box::new(culprit_core::facts::postgres::bind_database_outcomes(read)));
+            p.base.signals.extend(crate::signals::session_signals(&read));
+            p.native.connection_outcomes = Some(read);
         }
         Err(error) => {
             coverage.source_failed(&sources::DATABASE_STATS, &error);
             coverage.source_failed(&sources::SESSIONS, &error);
-            if let Ok(context) =
-                culprit_core::telemetry::ObservationReadContext::collector(from, std::time::SystemTime::now())
+            if let Ok(context) = culprit_protocol::ObservationReadContext::collector(from, std::time::SystemTime::now())
             {
-                p.native.connection_outcomes = Some(Box::new(culprit_core::ConnectionOutcomeSnapshot {
+                p.native.connection_outcomes = Some(DatabaseOutcomes {
                     target: target.into(),
                     context,
-                    sources: vec![culprit_core::telemetry::StateSourceCoverage::unavailable(
+                    source: culprit_model::StateSourceCoverage::unavailable(
                         crate::native::sessions::SOURCE.into(),
                         error.code,
-                        error.detail.as_ref().map(|_| culprit_core::telemetry::CollectionStop::from_error(&error)),
-                    )],
-                    observations: Vec::new(),
-                }));
+                        error.detail.as_ref().map(|_| culprit_protocol::CollectionStop::from_error(&error)),
+                    ),
+                    observation: None,
+                });
             }
         }
     }
@@ -159,17 +162,17 @@ pub async fn collect(
     {
         let (timed, requested) = (timed.get() as f64, requested.get() as f64);
         if timed + requested > 0.0 {
-            p.signals.push(Signal::new(
-                culprit_core::signal_id::CHECKPOINTS,
-                culprit_core::message!("provider.postgres.signal.checkpoints"),
+            p.base.signals.push(Signal::new(
+                culprit_model::resources::signal_id::CHECKPOINTS,
+                culprit_model::message!("provider.postgres.signal.checkpoints"),
                 timed + requested,
                 SignalUnit::Count,
                 SignalScope::SinceStartup,
             ));
-            p.signals.push(
+            p.base.signals.push(
                 Signal::new(
-                    culprit_core::signal_id::CHECKPOINTS_REQUESTED,
-                    culprit_core::message!("provider.postgres.signal.checkpoints_requested"),
+                    culprit_model::resources::signal_id::CHECKPOINTS_REQUESTED,
+                    culprit_model::message!("provider.postgres.signal.checkpoints_requested"),
                     requested / (timed + requested) * 100.0,
                     SignalUnit::Percent,
                     SignalScope::SinceStartup,
@@ -187,9 +190,9 @@ pub async fn collect(
         && let Ok(Some(r)) = query_one(client, sql).await
         && let Some(full) = r.number("wal_buffers_full").filter(|n| *n > 0.0)
     {
-        p.signals.push(Signal::new(
+        p.base.signals.push(Signal::new(
             "wal-buffers-full",
-            culprit_core::message!("provider.postgres.signal.wal_buffers_full"),
+            culprit_model::message!("provider.postgres.signal.wal_buffers_full"),
             full,
             SignalUnit::Count,
             SignalScope::SinceStartup,
@@ -204,10 +207,10 @@ pub async fn collect(
     .await
         && let (Some(used), Some(max)) = (r.number("used"), r.number("max").filter(|m| *m > 0.0))
     {
-        p.signals.push(
+        p.base.signals.push(
             Signal::new(
-                culprit_core::signal_id::CONNECTIONS,
-                culprit_core::message!("provider.postgres.signal.connections"),
+                culprit_model::resources::signal_id::CONNECTIONS,
+                culprit_model::message!("provider.postgres.signal.connections"),
                 used / max * 100.0,
                 SignalUnit::Percent,
                 SignalScope::Now,
@@ -220,8 +223,8 @@ pub async fn collect(
     (p, coverage)
 }
 
-fn project_cleanup(p: &mut Pressure, retention: culprit_core::telemetry::RetentionSnapshot) {
-    use culprit_core::telemetry::CleanupHorizon;
+fn project_cleanup(p: &mut Pressure, retention: culprit_postgres_knowledge::retention::RetentionSnapshot) {
+    use culprit_postgres_knowledge::retention::CleanupHorizon;
     let data = retention.oldest_observed(CleanupHorizon::Data);
     let catalog = retention.oldest_observed(CleanupHorizon::Catalog);
     let selected = data
@@ -233,13 +236,13 @@ fn project_cleanup(p: &mut Pressure, retention: culprit_core::telemetry::Retenti
         if holder.holder != CleanupHolder::ReplicationSlot
             && retention.is_horizon_complete(horizon)
             && tied == 1
-            && holder.scope == culprit_core::MeasurementScope::Database
+            && holder.scope == culprit_model::MeasurementScope::Database
             && let Some(seconds) = holder.age_seconds
         {
-            p.signals.push(
+            p.base.signals.push(
                 Signal::new(
-                    culprit_core::signal_id::OLDEST_TRANSACTION,
-                    culprit_core::message!("provider.postgres.signal.oldest_transaction"),
+                    culprit_model::resources::signal_id::OLDEST_TRANSACTION,
+                    culprit_model::message!("provider.postgres.signal.oldest_transaction"),
                     seconds,
                     SignalUnit::Seconds,
                     SignalScope::Now,
@@ -254,7 +257,7 @@ fn project_cleanup(p: &mut Pressure, retention: culprit_core::telemetry::Retenti
         }
         // The old duration card cannot express an unknown session age. The typed retainer stays available.
         if holder.holder == CleanupHolder::ReplicationSlot || holder.age_seconds.is_some() {
-            p.oldest_transaction = Some(holder.display(horizon));
+            p.base.oldest_transaction = Some(holder.display(horizon));
         }
     }
     p.native.retention = Some(retention);
@@ -268,9 +271,11 @@ async fn cleanup_holders(
     client: &mut impl QueryRead,
     probe: &Probe,
     coverage: &mut Coverage,
-) -> culprit_core::telemetry::RetentionSnapshot {
-    use culprit_core::{SourceState, telemetry::*};
+) -> culprit_postgres_knowledge::retention::RetentionSnapshot {
+    use culprit_model::SourceState;
     use culprit_postgres_knowledge::retention::read::{self as cleanup, Kind};
+    use culprit_postgres_knowledge::retention::{MAX_RETENTION_HOLDERS, RetentionSnapshot, RetentionSourceCoverage};
+    use culprit_protocol::CollectionStop;
     let mut holders = vec![];
     let mut native_sources = vec![];
     for (kind, source) in [
@@ -280,8 +285,8 @@ async fn cleanup_holders(
     ] {
         let remaining = MAX_RETENTION_HOLDERS.saturating_sub(holders.len());
         let result = if !probe.privileged {
-            Err(culprit_core::Error::new(
-                culprit_core::ErrorCode::PermissionDenied,
+            Err(culprit_model::Error::new(
+                culprit_model::ErrorCode::PermissionDenied,
                 t!("provider.postgres.capability.waits.hidden"),
             ))
         } else if remaining == 0 {
@@ -307,19 +312,20 @@ async fn cleanup_holders(
 
 fn cleanup_coverage(
     coverage: &mut Coverage,
-    source: &culprit_core::Source,
+    source: &culprit_model::Source,
     native_source: &str,
     standby: bool,
     reading: &culprit_postgres_knowledge::retention::read::Reading,
-) -> culprit_core::SourceState {
-    use culprit_core::{SourceState, telemetry::CollectionStop};
+) -> culprit_model::SourceState {
+    use culprit_model::SourceState;
+    use culprit_protocol::CollectionStop;
     let scope_complete = culprit_postgres_knowledge::retention::read::scope_complete(native_source, standby);
     coverage.completed(source, reading.holders.len());
     if reading.truncated {
         coverage.partial(source, CollectionStop::RowLimit.error().message_source());
     }
     if !scope_complete {
-        coverage.partial(source, culprit_core::message!("provider.postgres.cleanup.recovery_horizon"));
+        coverage.partial(source, culprit_model::message!("provider.postgres.cleanup.recovery_horizon"));
     }
     if reading.truncated || !scope_complete {
         SourceState::Partial
@@ -412,18 +418,18 @@ pub async fn sample(client: &mut impl QueryRead, seconds: u32) -> Result<WaitSam
         .into_iter()
         .map(|(category, (n, top, _))| WaitStat {
             mechanism: None,
-            category: category.into(),
+            category: WaitClass::from_recorded_category(category),
             wait_type: Some(top),
             wait_ms: Some(n / samples * elapsed * 1000.0),
             tasks: Some(n),
         })
         .collect();
-    categories.sort_by(|a, b| b.compare_duration(a));
+    categories.sort_by(|a, b| compare_wait_duration(b.wait_ms, a.wait_ms));
     let mut signals = Vec::new();
     if let (Some(a), Some(b)) = (before, after) {
         signals.push(Signal::new(
             "commits",
-            culprit_core::message!("provider.postgres.signal.transactions"),
+            culprit_model::message!("provider.postgres.signal.transactions"),
             ((b - a) / elapsed).max(0.0),
             SignalUnit::PerSecond,
             SignalScope::Sampled,
@@ -434,7 +440,7 @@ pub async fn sample(client: &mut impl QueryRead, seconds: u32) -> Result<WaitSam
         notes.push(t!("provider.postgres.sample.idle"));
     }
     Ok(WaitSample {
-        engine: culprit_core::engine_ids::POSTGRES,
+        engine: culprit_postgres_portable::ID,
         taken_at,
         seconds: elapsed,
         method: t!("provider.postgres.sample.method", seconds = seconds.to_string()),
@@ -457,17 +463,17 @@ mod tests {
         let read = crate::native::sessions::tests::snapshot(values);
         let mut pressure = Pressure::default();
         database_signals(&read, &mut pressure);
-        assert!(pressure.uptime_hours.is_none());
-        assert!(pressure.signals.iter().all(|signal| signal.scope == SignalScope::Cumulative));
-        assert!(pressure.signal("commits").is_none());
-        assert_eq!(pressure.signal(culprit_core::signal_id::TEMP_BYTES).unwrap().value, 512.0);
-        assert_eq!(pressure.signal(culprit_core::signal_id::CACHE_HIT).unwrap().value, 100.0);
-        assert_eq!(pressure.signal("deadlocks").unwrap().value, 0.0, "actual measured zero remains a fact");
+        assert!(pressure.base.uptime_hours.is_none());
+        assert!(pressure.base.signals.iter().all(|signal| signal.scope == SignalScope::Cumulative));
+        assert!(pressure.base.signal("commits").is_none());
+        assert_eq!(pressure.base.signal(culprit_core::signal_id::TEMP_BYTES).unwrap().value, 512.0);
+        assert_eq!(pressure.base.signal(culprit_core::signal_id::CACHE_HIT).unwrap().value, 100.0);
+        assert_eq!(pressure.base.signal("deadlocks").unwrap().value, 0.0, "actual measured zero remains a fact");
         let read = crate::native::sessions::tests::snapshot(crate::native::sessions::tests::values());
         let mut pressure = Pressure::default();
         database_signals(&read, &mut pressure);
-        assert!(pressure.uptime_hours.is_none(), "the source period is not an index/shared counter lifetime");
-        assert_eq!(pressure.signal("commits").unwrap().value, 10.0 / 86400.0);
+        assert!(pressure.base.uptime_hours.is_none(), "the source period is not an index/shared counter lifetime");
+        assert_eq!(pressure.base.signal("commits").unwrap().value, 10.0 / 86400.0);
     }
 
     #[test]
@@ -479,8 +485,8 @@ mod tests {
         let read = crate::native::sessions::tests::snapshot(values);
         let mut pressure = Pressure::default();
         database_signals(&read, &mut pressure);
-        assert!(pressure.signals.is_empty());
-        assert!(pressure.uptime_hours.is_none());
+        assert!(pressure.base.signals.is_empty());
+        assert!(pressure.base.uptime_hours.is_none());
         assert!(
             !read.observation.unwrap().counters.counters.is_empty(),
             "independent native session measurements survive"
@@ -591,24 +597,27 @@ mod tests {
         };
         let mut pressure = Pressure::default();
         project_cleanup(&mut pressure, original.clone());
-        assert!(pressure.oldest_transaction.is_none(), "the duration display cannot express an unknown native age");
+        assert!(
+            pressure.base.oldest_transaction.is_none(),
+            "the duration display cannot express an unknown native age"
+        );
         assert_eq!(
             pressure.native.retention.as_ref().unwrap().holders.len(),
             1,
             "typed retainer context remains available"
         );
-        assert!(pressure.signals.is_empty(), "display seconds=0 is not a native age measurement");
+        assert!(pressure.base.signals.is_empty(), "display seconds=0 is not a native age measurement");
         let mut measured = original.clone();
         measured.holders[0].age_seconds = Some(7200.0);
         let mut pressure = Pressure::default();
         project_cleanup(&mut pressure, measured.clone());
-        assert_eq!(pressure.signals[0].value, 7200.0);
+        assert_eq!(pressure.base.signals[0].value, 7200.0);
         for state in [SourceState::Partial, SourceState::Unavailable] {
             let mut partial = measured.clone();
             partial.sources[0].state = state;
             let mut pressure = Pressure::default();
             project_cleanup(&mut pressure, partial);
-            assert!(pressure.signals.is_empty(), "{state:?} cannot establish a graded oldest");
+            assert!(pressure.base.signals.is_empty(), "{state:?} cannot establish a graded oldest");
         }
         let mut tied = measured.clone();
         let mut second = tied.holders[0].clone();
@@ -617,11 +626,11 @@ mod tests {
         tied.holders.push(second);
         let mut pressure = Pressure::default();
         project_cleanup(&mut pressure, tied);
-        assert!(pressure.signals.is_empty(), "ties cannot select an arbitrary measured oldest age");
+        assert!(pressure.base.signals.is_empty(), "ties cannot select an arbitrary measured oldest age");
         measured.holders[0].scope = MeasurementScope::Server;
         let mut pressure = Pressure::default();
         project_cleanup(&mut pressure, measured);
-        assert!(pressure.signals.is_empty(), "shared feedback cannot become database-specific pressure");
+        assert!(pressure.base.signals.is_empty(), "shared feedback cannot become database-specific pressure");
     }
 
     #[test]
@@ -666,6 +675,6 @@ mod tests {
         );
         assert_eq!(pressure.native.retention.as_ref().unwrap().holders.len(), 1);
         assert!(!pressure.native.retention.as_ref().unwrap().is_horizon_complete(CleanupHorizon::Data));
-        assert!(pressure.signals.is_empty());
+        assert!(pressure.base.signals.is_empty());
     }
 }

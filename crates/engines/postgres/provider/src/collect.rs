@@ -8,13 +8,13 @@ use crate::{
     sources,
     workload::collect_workload,
 };
-use culprit_core::engine_ids;
-use culprit_core::{
-    Capability, Coverage, Environment, PostgresScanBindings, Result, SnapshotAcquisition, SnapshotOptions,
-    StatisticsInfo,
+use culprit_core::{PostgresScanBindings, SnapshotAcquisition};
+use culprit_model::{
+    Capability, Coverage, Environment, Result, catalog::StatisticsInfo, snapshot_options::SnapshotOptions,
 };
 use culprit_model::{SnapshotBase, SnapshotBaseFields, UtcInstant, catalog::Setting};
 use culprit_postgres_knowledge::scan::{PostgresAcquisition, ScanCatalog, statement_io_waits};
+use culprit_postgres_portable::ID;
 use std::time::Instant;
 
 /// Collect a full snapshot. Each collector that fails becomes a note; only an unreachable server is an error.
@@ -37,7 +37,7 @@ pub async fn snapshot(
         collect_workload(&mut primary, &probe, options),
         async {
             let mut client = ReadSession::application(connector.clone(), COLLECTOR, scope.clone());
-            let result = Ok::<_, culprit_core::Error>((
+            let result = Ok::<_, culprit_model::Error>((
                 tables(&mut client, probe.version_num).await,
                 indexes(&mut client, &probe).await,
                 foreign_keys(&mut client).await,
@@ -47,13 +47,8 @@ pub async fn snapshot(
         },
         async {
             let mut client = ReadSession::application(connector.clone(), COLLECTOR, scope.clone());
-            let target = culprit_core::DatabaseIdentity::server(
-                engine_ids::POSTGRES,
-                &probe.database,
-                &connector.host,
-                connector.port,
-                None,
-            );
+            let target =
+                culprit_model::DatabaseIdentity::server(ID, &probe.database, &connector.host, connector.port, None);
             let settings = settings(&mut client, &connector.host, connector.port).await;
             let failure = match &settings {
                 Ok(settings) => settings.failure.as_ref(),
@@ -63,7 +58,7 @@ pub async fn snapshot(
                 // Keep already-read settings, but never start more source work after failed settlement.
                 let mut coverage = Coverage::default();
                 coverage.sources_failed(sources::MISC, error);
-                ((culprit_core::Pressure::default(), coverage), None)
+                ((culprit_postgres_knowledge::scan::pressure::ScanPressure::default(), coverage), None)
             } else {
                 let pressure = crate::pressure::collect(&mut client, &probe, target).await;
                 let unencrypted = if probe.privileged && probe.version_num >= 90_500 {
@@ -78,7 +73,7 @@ pub async fn snapshot(
                 };
                 (pressure, unencrypted)
             };
-            let result = Ok::<_, culprit_core::Error>((settings, pressure, unencrypted_sessions));
+            let result = Ok::<_, culprit_model::Error>((settings, pressure, unencrypted_sessions));
             client.finish(result).await
         },
         async {
@@ -88,7 +83,7 @@ pub async fn snapshot(
                 let mut coverage = Coverage::default();
                 coverage.not_applicable(
                     &sources::SHARED_MEMORY_ALLOCATIONS,
-                    culprit_core::message!("provider.shared_resources.not_requested"),
+                    culprit_model::message!("provider.shared_resources.not_requested"),
                 );
                 (None, coverage)
             }
@@ -96,7 +91,7 @@ pub async fn snapshot(
     );
 
     let mut server = probe.server_info();
-    // What the sources could read, starting from what the probe found (`culprit_core::Coverage`).
+    // What the sources could read, starting from what the probe found (`culprit_model::Coverage`).
     let mut coverage = Coverage::with(std::mem::take(&mut server.capabilities), std::mem::take(&mut server.missing));
     if options.collect_request_memory {
         coverage.request_memory_unavailable_in(probe.owner.label());
@@ -113,7 +108,7 @@ pub async fn snapshot(
             }
             let withheld = collected.plans_withheld.is_some();
             if let Some(e) = collected.plans_withheld {
-                let mut missing = culprit_core::MissingCapability::new(Capability::QueryPlans, e.message_source());
+                let mut missing = culprit_model::MissingCapability::new(Capability::QueryPlans, e.message_source());
                 if let Some(hint) = e.hint_source() {
                     missing = missing.with_fix(hint);
                 }
@@ -129,8 +124,8 @@ pub async fn snapshot(
         Ok(None) => {
             coverage.recorded_message(
                 &sources::STATEMENTS,
-                culprit_core::SourceState::Unavailable,
-                culprit_core::message!("provider.postgres.coverage.statements_unavailable"),
+                culprit_model::SourceState::Unavailable,
+                culprit_model::message!("provider.postgres.coverage.statements_unavailable"),
             );
             None
         }
@@ -142,7 +137,7 @@ pub async fn snapshot(
     if !probe.privileged && probe.statements_usable() {
         coverage.partial(
             &sources::STATEMENTS,
-            culprit_core::message!(
+            culprit_model::message!(
                 "provider.postgres.coverage.statements_hidden",
                 user = quote_ident_for(probe.owner.spec(), &probe.user)
             ),
@@ -169,20 +164,17 @@ pub async fn snapshot(
     let (mut settings_out, postgres_settings, mut pressure_out, posture_out) = match misc {
         Ok((settings, (pressure, read), unencrypted_sessions)) => {
             coverage.merge(read);
-            let posture = unencrypted_sessions.map(|count| {
-                Box::new(culprit_core::PostureSnapshot { unencrypted_sessions: Some(count), ..Default::default() })
-            });
             match settings {
                 Ok(settings) => {
                     let values = coverage.read_rows(&sources::SETTINGS, Ok(settings.values)).unwrap_or_default();
                     if let Some(error) = &settings.failure {
                         coverage.source_failed(&sources::SETTINGS, error);
                     }
-                    (values, Some(Box::new(settings.read)), Some(pressure), posture)
+                    (values, Some(Box::new(settings.read)), Some(pressure), unencrypted_sessions)
                 }
                 Err(error) => {
                     coverage.source_failed(&sources::SETTINGS, &error);
-                    (Vec::new(), None, Some(pressure), posture)
+                    (Vec::new(), None, Some(pressure), unencrypted_sessions)
                 }
             }
         }
@@ -201,7 +193,7 @@ pub async fn snapshot(
     // engine sets its usage counters aside.
     if probe.standby {
         settings_out.push(Setting {
-            name: culprit_core::REPLICA_SETTING.into(),
+            name: culprit_model::catalog::REPLICA_SETTING.into(),
             value: "standby".into(),
             default_value: None,
             scope: "server".into(),
@@ -264,13 +256,7 @@ pub async fn snapshot(
     } else {
         None
     };
-    let identity = culprit_core::DatabaseIdentity::server(
-        engine_ids::POSTGRES,
-        &server.database,
-        &connector.host,
-        connector.port,
-        None,
-    );
+    let identity = culprit_model::DatabaseIdentity::server(ID, &server.database, &connector.host, connector.port, None);
     let (pressure, native_pressure) =
         pressure_out.map_or((None, None), |pressure| (Some(pressure.base), Some(pressure.native)));
     let input = (|| {
@@ -310,7 +296,7 @@ pub async fn snapshot(
         let input = PostgresAcquisition::new(base, catalog.hypertables, postgres_settings, operational)?;
         SnapshotAcquisition::from_postgres(
             input,
-            PostgresScanBindings { workload, pressure: native_pressure, posture: posture_out, jobs },
+            PostgresScanBindings { workload, pressure: native_pressure, unencrypted_sessions: posture_out, jobs },
             options,
         )
     })();

@@ -166,7 +166,7 @@ fn postgres_acquisition_keeps_native_scan_order_and_checks_the_owner() {
     let acquire = || {
         SnapshotAcquisition::from_postgres(
             input(),
-            PostgresScanBindings { workload: None, pressure: None, posture: None, jobs: None },
+            PostgresScanBindings { workload: None, pressure: None, unencrypted_sessions: None, jobs: None },
             &crate::SnapshotOptions::default(),
         )
         .unwrap()

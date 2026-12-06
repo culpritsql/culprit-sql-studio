@@ -72,7 +72,7 @@ impl Provider for PostgresBinding {
     }
 
     async fn wait_sample(&self, seconds: u32) -> Result<culprit_core::WaitSample> {
-        self.0.wait_sample(seconds).await
+        self.0.wait_sample(seconds).await.map(culprit_core::waits::bind_wait_sample)
     }
 
     async fn explain_recorded(&self, statement: culprit_core::RecordedStatement<'_>) -> Result<Plan> {

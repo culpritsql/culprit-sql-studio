@@ -1,4 +1,5 @@
 //! Portable scan fields and the PostgreSQL originals known before host plan composition.
+pub mod pressure;
 use std::collections::BTreeMap;
 
 use culprit_model::{
