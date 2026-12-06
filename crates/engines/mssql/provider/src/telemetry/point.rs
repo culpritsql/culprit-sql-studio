@@ -15,14 +15,11 @@ pub(super) enum Family {
     Queue(QueueKind),
     Cleanup(CleanupFamily),
     ProcessorTopology,
-    CpuPools,
-    CpuHistory,
     CompilationGateways,
     MemoryClerks,
     TempdbMetadataMemory,
     InstanceResources,
     Schedulers,
-    NumaNodes(MssqlNumaNodeKind),
     MemoryFailures,
     WaitCounters,
 }
@@ -118,12 +115,6 @@ pub(super) fn shared_families(dataset: SnapshotDataset) -> Result<Vec<Family>> {
     if dataset == SnapshotDataset::Mssql(MssqlDataset::WaitCounters) {
         return Ok(vec![Family::WaitCounters]);
     }
-    if dataset == SnapshotDataset::Mssql(MssqlDataset::ProcessCpu) {
-        return Ok(vec![Family::ProcessorTopology, Family::CpuPools, Family::CpuHistory]);
-    }
-    if dataset == SnapshotDataset::Mssql(MssqlDataset::NumaNodes) {
-        return Ok(MssqlNumaNodeKind::ALL.into_iter().map(Family::NumaNodes).collect());
-    }
     if dataset == SnapshotDataset::Mssql(MssqlDataset::MemoryFailures) {
         return Ok(vec![Family::MemoryFailures]);
     }
@@ -152,15 +143,11 @@ impl Family {
             Self::Queue(kind) => crate::queues::source(kind),
             Self::Cleanup(family) => family.source(),
             Self::ProcessorTopology => &sources::PROCESSOR_TOPOLOGY,
-            Self::CpuPools => &sources::CPU_POOLS,
-            Self::CpuHistory => &sources::CPU_HISTORY,
             Self::CompilationGateways => &sources::COMPILATION_GATEWAYS,
             Self::MemoryClerks => &sources::MEMORY_CLERKS,
             Self::TempdbMetadataMemory => &sources::TEMPDB_METADATA_MEMORY,
             Self::InstanceResources => &sources::INSTANCE_RESOURCES,
             Self::Schedulers => &sources::SCHEDULERS,
-            Self::NumaNodes(MssqlNumaNodeKind::Cpu) => &sources::CPU_NODES,
-            Self::NumaNodes(MssqlNumaNodeKind::Memory) => &sources::MEMORY_NODES,
             Self::MemoryFailures => &sources::MEMORY_FAILURES,
             Self::WaitCounters => &sources::WAITS,
         }
@@ -262,20 +249,6 @@ impl Family {
                 }));
             }
             Self::Schedulers => counter_sets(self.source().name, crate::schedulers::read(reader, limit).await?)?,
-            Self::NumaNodes(kind) => {
-                counter_sets(self.source().name, crate::numa_nodes::read(reader, kind, limit).await?)?
-            }
-            Self::CpuPools | Self::CpuHistory => {
-                let Some(super::subject::Identity::Instance(owner)) = owner else {
-                    return Err(crate::read::invalid_data());
-                };
-                let samples = match self {
-                    Self::CpuPools => crate::processors::read_cpu_pools(reader, owner, limit).await?,
-                    Self::CpuHistory => crate::processors::read_cpu_history(reader, owner, limit).await?,
-                    _ => unreachable!(),
-                };
-                counter_sets(self.source().name, samples)?
-            }
             Self::ProcessorTopology => {
                 let cpu = matches!(owner, Some(super::subject::Identity::Instance(_)));
                 let minimum_rows = if cpu { MAX_MSSQL_PROCESSOR_OBSERVATIONS as usize } else { 3 };

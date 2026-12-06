@@ -19,10 +19,8 @@ mod pool_current;
 mod wait_counters;
 pub(super) use pool_current::bounded_budget as pool_current_budget;
 pub(super) use wait_counters::bounded_budget as wait_counter_budget;
-mod numa_nodes;
+#[cfg(test)]
 mod process_cpu;
-pub(super) use numa_nodes::bounded_budget as numa_nodes_budget;
-pub(super) use process_cpu::bounded_budget as process_cpu_budget;
 #[cfg(test)]
 mod settings;
 #[cfg(test)]
@@ -40,13 +38,6 @@ fn plain_dataset(selection: &CollectionSelection) -> Result<SnapshotDataset> {
 fn database_authority(dataset: SnapshotDataset, subject: &CollectionSubject) -> Result<subject::DatabaseAuthority> {
     use subject::DatabaseAuthority;
     subject::is_shared(subject)?;
-    if matches!(
-        dataset,
-        SnapshotDataset::Mssql(MssqlDataset::NumaNodes) | SnapshotDataset::Mssql(MssqlDataset::ProcessCpu)
-    ) && !matches!(subject,CollectionSubject::Shared{resource} if resource.engine==culprit_mssql_knowledge::ID && resource.kind==SharedResourceKind::Instance)
-    {
-        return Err(culprit_model::Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.unsupported")));
-    }
     if (matches!(subject, CollectionSubject::Shared { resource } if resource.kind == SharedResourceKind::Pool)
         && !matches!(
             dataset,
@@ -72,12 +63,6 @@ fn native_budget(request: &CollectionRequest) -> CollectionBudget {
         wait_counter_budget(&request.budget)
     } else if pool_current::selected(request) {
         pool_current_budget(&request.budget)
-    } else if request.selection == CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::ProcessCpu))
-    {
-        process_cpu_budget(&request.budget)
-    } else if request.selection == CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::NumaNodes))
-    {
-        numa_nodes_budget(&request.budget)
     } else if request.selection
         == CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::MemoryFailures))
     {
@@ -254,10 +239,6 @@ impl<R: NativeRead> StateSource<R> {
         if pool_operational::selected(&request)
             || pool_current::selected(&request)
             || wait_counters::instance_selected(&request)
-            || matches!(
-                dataset,
-                SnapshotDataset::Mssql(MssqlDataset::ProcessCpu) | SnapshotDataset::Mssql(MssqlDataset::NumaNodes)
-            )
         {
             request.budget = native_budget(&request);
             request.budget.validate()?;
@@ -461,20 +442,8 @@ impl<R: NativeRead> TelemetrySource for StateSource<R> {
         if let Some(policy) = self.builtin_policy.as_ref().or_else(|| self.profile.as_ref()?.builtin_policy()) {
             verify_state_safety(&read.identity, policy)?;
         }
-        if dataset == SnapshotDataset::Mssql(MssqlDataset::ProcessCpu)
-            && !matches!(&read.identity,subject::Identity::Instance(owner) if [2,3,4].contains(&owner.engine_edition()))
-        {
-            return Err(culprit_model::Error::new(
-                culprit_model::ErrorCode::Unsupported,
-                culprit_model::t!("collection.unsupported"),
-            ));
-        }
         let target = read.identity.target();
-        if matches!(
-            dataset,
-            SnapshotDataset::Mssql(MssqlDataset::NumaNodes) | SnapshotDataset::Mssql(MssqlDataset::ProcessCpu)
-        ) || wait_counters::instance_selected(&self.request)
-        {
+        if wait_counters::instance_selected(&self.request) {
             self.point_generation = Some(
                 self.io
                     .connection_generation()
@@ -577,10 +546,6 @@ impl<R: NativeRead> TelemetrySource for StateSource<R> {
             target,
             source: if pool_current::selected(&self.request) {
                 MSSQL_POOL_CURRENT_SOURCE
-            } else if dataset == SnapshotDataset::Mssql(MssqlDataset::ProcessCpu) {
-                MSSQL_CPU_PROFILE_SOURCE
-            } else if dataset == SnapshotDataset::Mssql(MssqlDataset::NumaNodes) {
-                MSSQL_NUMA_NODES_SOURCE
             } else if shared {
                 if dataset == SnapshotDataset::Mssql(MssqlDataset::MemoryFailures) {
                     "shared-memory-failure-state"

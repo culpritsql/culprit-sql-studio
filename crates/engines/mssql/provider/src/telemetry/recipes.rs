@@ -33,6 +33,7 @@ pub enum MssqlCollectionPlan {
 
 #[derive(Clone, Copy)]
 pub enum MssqlFrozenKind {
+    Processor(culprit_mssql_knowledge::resources::processor_capture::ProcessorRead),
     LocalPoint(culprit_mssql_knowledge::local_point::LocalPoint),
     Settings,
     ColumnstoreRowgroups,
@@ -523,14 +524,26 @@ const REGISTRATIONS: &[Registration] = &[
         .baseline()
         .on_editions(&[2, 3, 4, 5, 8])
         .version(13),
-    state!("mssql.process-cpu", SnapshotDataset::Mssql(MssqlDataset::ProcessCpu))
-        .shared(&[RecipeSubject::Shared(SharedResourceKind::Instance)])
-        .on_editions(&[2, 3, 4])
-        .bounded(state::process_cpu_budget),
-    state!("mssql.numa-nodes", SnapshotDataset::Mssql(MssqlDataset::NumaNodes))
-        .shared(&[RecipeSubject::Shared(SharedResourceKind::Instance)])
-        .on_editions(crate::instance::SUPPORTED_EDITIONS)
-        .bounded(state::numa_nodes_budget),
+    Registration::new(
+        "mssql.process-cpu",
+        RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Mssql(MssqlDataset::ProcessCpu))),
+        Constructor::Frozen(MssqlFrozenKind::Processor(
+            culprit_mssql_knowledge::resources::processor_capture::ProcessorRead::ProcessCpu,
+        )),
+    )
+    .shared(&[RecipeSubject::Shared(SharedResourceKind::Instance)])
+    .on_editions(&[2, 3, 4])
+    .bounded(|budget| culprit_mssql_knowledge::resources::processor_capture::ProcessorRead::ProcessCpu.budget(budget)),
+    Registration::new(
+        "mssql.numa-nodes",
+        RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Mssql(MssqlDataset::NumaNodes))),
+        Constructor::Frozen(MssqlFrozenKind::Processor(
+            culprit_mssql_knowledge::resources::processor_capture::ProcessorRead::NumaNodes,
+        )),
+    )
+    .shared(&[RecipeSubject::Shared(SharedResourceKind::Instance)])
+    .on_editions(crate::instance::SUPPORTED_EDITIONS)
+    .bounded(|budget| culprit_mssql_knowledge::resources::processor_capture::ProcessorRead::NumaNodes.budget(budget)),
     state!("mssql.pool-operational", SnapshotDataset::Operational)
         .baseline()
         .shared(&[RecipeSubject::Shared(SharedResourceKind::Pool)])
@@ -816,6 +829,15 @@ pub(super) fn open(
                 native,
                 &request,
                 read,
+                culprit_core::facts::mssql::bind_reader_work,
+            )?))
+        }
+        MssqlCollectionPlan::Frozen(MssqlFrozenKind::Processor(point), request) => {
+            let native = processor_capture::open(pool, point, &request.subject, &request.budget)?;
+            Ok(Box::new(culprit_core::facts::mssql::bind_processor_capture(
+                native,
+                point,
+                &request,
                 culprit_core::facts::mssql::bind_reader_work,
             )?))
         }

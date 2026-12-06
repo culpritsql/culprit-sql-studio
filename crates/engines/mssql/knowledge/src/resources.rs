@@ -14,6 +14,7 @@ pub mod numa_nodes;
 pub mod performance;
 pub mod pool;
 pub mod processor;
+pub mod processor_capture;
 pub mod readable_history;
 pub mod session_read;
 pub mod space;

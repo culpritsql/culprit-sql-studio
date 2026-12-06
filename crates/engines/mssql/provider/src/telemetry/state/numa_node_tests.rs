@@ -1,4 +1,5 @@
 use super::*;
+use crate::telemetry::processor_capture::fixtures::{Bound, capture};
 use crate::{
     instance::test_support::{epoch, metadata},
     resources::test_support::{FakeRead, replace},
@@ -6,45 +7,19 @@ use crate::{
 };
 use culprit_core::SourceState;
 use culprit_core::telemetry::MssqlDataset;
-struct OriginalRead {
-    inner: FakeRead,
-    generation: Option<u64>,
-    change_at: Option<usize>,
-}
-#[async_trait::async_trait]
-impl NativeRead for OriginalRead {
-    async fn query(
-        &mut self,
-        sql: &str,
-        parameters: Vec<crate::read::Parameter>,
-        limit: usize,
-    ) -> crate::read::ReadResult<Vec<crate::value::Rec>> {
-        let result = self.inner.query(sql, parameters, limit).await;
-        if self.change_at == Some(self.inner.calls.len()) {
-            self.generation = Some(2)
-        }
-        result
-    }
-    fn queries(&self) -> u32 {
-        self.inner.queries()
-    }
-    fn connection_generation(&self) -> Option<u64> {
-        self.generation
-    }
-    async fn close(&mut self) -> SourceShutdown {
-        self.inner.close().await
-    }
-}
+use culprit_mssql_knowledge::resources::processor_capture::ProcessorRead::NumaNodes;
+use std::sync::atomic::Ordering;
 fn request(total: u32) -> CollectionRequest {
     let mut request = super::shared_tests::request();
     request.selection = CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::NumaNodes));
     request.budget.max_queries = total;
     request
 }
-fn source(total: u32, deny_cpu: bool, changed: bool) -> StateSource<OriginalRead> {
-    source_with_final_clock(total, deny_cpu, changed, "2020-01-01T06:02:01Z")
+fn source(total: u32, deny_cpu: bool, changed: bool) -> Bound {
+    let io = replies(deny_cpu, changed, "2020-01-01T06:02:01Z").with_generation(1);
+    capture(io, NumaNodes, &request(total)).unwrap().0
 }
-fn source_with_final_clock(total: u32, deny_cpu: bool, changed: bool, final_at: &str) -> StateSource<OriginalRead> {
+fn replies(deny_cpu: bool, changed: bool, final_at: &str) -> FakeRead {
     let cpu = MssqlNumaNodeKind::Cpu;
     let memory = MssqlNumaNodeKind::Memory;
     let mut replies =
@@ -67,20 +42,9 @@ fn source_with_final_clock(total: u32, deny_cpu: bool, changed: bool, final_at: 
         )]),
         Ok(vec![epoch(100)]),
     ]);
-    let native = ReadSession::budget_after_setup(numa_nodes_budget(&request(total).budget)).unwrap();
-    StateSource::with_io(
-        OriginalRead {
-            inner: FakeRead::new(replies).with_query_limit(native.max_queries),
-            generation: Some(1),
-            change_at: None,
-        },
-        &request(total),
-        "fixture.invalid".into(),
-        1433,
-    )
-    .unwrap()
+    FakeRead::new(replies)
 }
-async fn drain(source: &mut StateSource<OriginalRead>) -> Vec<TelemetryRecord> {
+async fn drain(source: &mut Bound) -> Vec<TelemetryRecord> {
     let mut rows = Vec::new();
     let mut cursor = None;
     loop {
@@ -99,14 +63,15 @@ async fn drain(source: &mut StateSource<OriginalRead>) -> Vec<TelemetryRecord> {
 }
 #[tokio::test]
 async fn explicit_node_profile_pays_ten_native_reads_plus_setup_and_preserves_two_original_populations() {
-    let mut source = source(11, false, false);
+    let (mut source, trace) =
+        capture(replies(false, false, "2020-01-01T06:02:01Z").with_generation(1), NumaNodes, &request(11)).unwrap();
     let description = source.describe().await.unwrap();
     let rows = drain(&mut source).await;
     assert!(numa_node_header_is_valid(&description));
     assert_eq!(rows.len(), 2);
     assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
     assert_eq!(source.query_count() + ReadSession::SESSION_SETUP_QUERIES, 11);
-    assert!(source.io.inner.calls.iter().all(|call| call.sql.contains("/* culprit */")));
+    assert!(trace.sql.lock().unwrap().iter().all(|sql| sql.contains("/* culprit */")));
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
 }
 #[tokio::test]
@@ -133,14 +98,18 @@ async fn process_or_socket_reuse_cannot_verify_and_unknown_socket_stops_before_n
     drain(&mut process).await;
     assert_eq!(process.finish().await.unwrap(), SourceCompletion::Changed);
     assert_eq!(process.close().await, SourceShutdown::Quiescent);
-    let mut socket = source(11, false, false);
-    socket.io.change_at = Some(9);
+    let mut socket = capture(
+        replies(false, false, "2020-01-01T06:02:01Z").with_generation(1).change_generation_at(9),
+        NumaNodes,
+        &request(11),
+    )
+    .unwrap()
+    .0;
     socket.describe().await.unwrap();
     drain(&mut socket).await;
     assert_eq!(socket.finish().await.unwrap(), SourceCompletion::Changed);
     assert_eq!(socket.close().await, SourceShutdown::Quiescent);
-    let mut unknown = source(11, false, false);
-    unknown.io.generation = None;
+    let mut unknown = capture(replies(false, false, "2020-01-01T06:02:01Z"), NumaNodes, &request(11)).unwrap().0;
     assert_eq!(CollectionStop::from_error(&unknown.describe().await.unwrap_err()), CollectionStop::SourceUnavailable);
     assert_eq!(unknown.query_count(), 2);
     assert_eq!(unknown.close().await, SourceShutdown::Quiescent);
@@ -160,15 +129,7 @@ fn node_recipe_does_not_accept_database_or_pool_and_intersects_every_caller_limi
     ] {
         let mut request = request(11);
         request.subject = subject;
-        assert!(
-            StateSource::with_io(
-                OriginalRead { inner: FakeRead::new(vec![]), generation: Some(1), change_at: None },
-                &request,
-                "fixture.invalid".into(),
-                1433
-            )
-            .is_err()
-        );
+        assert!(capture(FakeRead::new(vec![]), NumaNodes, &request).is_err());
     }
     let caller = CollectionBudget {
         max_queries: 7,
@@ -180,8 +141,8 @@ fn node_recipe_does_not_accept_database_or_pool_and_intersects_every_caller_limi
         total_timeout_ms: 2000,
         ..Default::default()
     };
-    assert_eq!(numa_nodes_budget(&caller), caller);
-    assert_eq!(numa_nodes_budget(&CollectionBudget::upper_limits()).max_queries, 11);
+    assert_eq!(NumaNodes.budget(&caller), caller);
+    assert_eq!(NumaNodes.budget(&CollectionBudget::upper_limits()).max_queries, 11);
 }
 
 #[tokio::test]
@@ -191,7 +152,7 @@ async fn final_native_clock_must_not_precede_the_last_population_boundary() {
         ("2020-01-01T06:02:02Z", SourceCompletion::Verified),
         ("2020-01-01T06:02:00.9999999Z", SourceCompletion::Changed),
     ] {
-        let mut source = source_with_final_clock(11, false, false, at);
+        let mut source = capture(replies(false, false, at).with_generation(1), NumaNodes, &request(11)).unwrap().0;
         source.describe().await.unwrap();
         drain(&mut source).await;
         assert_eq!(source.finish().await.unwrap(), expected, "{at}");
@@ -201,17 +162,17 @@ async fn final_native_clock_must_not_precede_the_last_population_boundary() {
 }
 #[tokio::test]
 async fn cancelled_node_metadata_read_stops_before_the_other_population_and_still_retires_its_original_reader() {
-    let mut source = source(11, false, false);
-    source.io.inner = FakeRead::new(vec![
+    let mut io = FakeRead::new(vec![
         Ok(vec![metadata()]),
         Ok(vec![epoch(100)]),
         Ok(vec![super::tests::clock(false, "2020-01-01T06:02:00Z")]),
         Err(crate::read::ReadError::Stopped(CollectionStop::Cancelled)),
     ]);
-    source.io.inner.shutdown = SourceShutdown::Unconfirmed;
+    io.shutdown = SourceShutdown::Unconfirmed;
+    let (mut source, trace) = capture(io.with_generation(1), NumaNodes, &request(11)).unwrap();
     let error = source.describe().await.unwrap_err();
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::Cancelled);
     assert_eq!(source.query_count(), 4);
     assert_eq!(source.close().await, SourceShutdown::Unconfirmed);
-    assert_eq!(source.io.inner.closed, 1);
+    assert_eq!(trace.closed.load(Ordering::SeqCst), 1);
 }

@@ -23,6 +23,10 @@ pub struct Topology {
     cpu: Option<NativeCounterSet>,
 }
 impl Topology {
+    const GAUGE_COUNT: usize = 3;
+    pub fn record_count(&self) -> usize {
+        Self::GAUGE_COUNT + usize::from(self.cpu.is_some())
+    }
     pub fn new(
         host_processors: u64,
         online_schedulers: u64,
@@ -40,7 +44,7 @@ impl Topology {
             (self.numa_nodes > 0).then_some(self.numa_nodes as f64),
         )
     }
-    pub fn gauges(&self) -> [NativeCounterSample; 3] {
+    pub fn gauges(&self) -> [NativeCounterSample; Self::GAUGE_COUNT] {
         [
             ("host-logical-processors", "sys.dm_os_sys_info", "cpu_count", self.host_processors),
             ("visible-online-user-schedulers", "sys.dm_os_schedulers", "online_schedulers", self.online_schedulers),

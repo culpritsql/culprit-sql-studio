@@ -28,7 +28,11 @@ impl LocalPoint {
     }
     pub fn budget(self, requested: &CollectionBudget) -> CollectionBudget {
         match self {
-            Self::SuspectPages => requested.intersection(&READ.recipe.budget),
+            Self::SuspectPages => CollectionBudget {
+                max_sql_bytes: requested.max_sql_bytes,
+                max_plan_bytes: requested.max_plan_bytes,
+                ..requested.intersection(&READ.recipe.budget)
+            },
             Self::DatabasePerformanceCounters => database_counter_budget(requested),
         }
     }

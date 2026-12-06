@@ -878,7 +878,7 @@ fn boxed_cpu_recipe_is_explicit_shared_instance_only_and_reserves_setup_inside_t
         );
     }
     let caller = CollectionBudget::upper_limits();
-    let bounded = state::process_cpu_budget(&caller);
+    let bounded = culprit_mssql_knowledge::resources::processor_capture::ProcessorRead::ProcessCpu.budget(&caller);
     assert_eq!(bounded.max_queries, 10);
     assert_eq!(bounded.max_snapshot_rows, 69);
     assert_eq!(bounded.page_bytes, 64 * 1024);

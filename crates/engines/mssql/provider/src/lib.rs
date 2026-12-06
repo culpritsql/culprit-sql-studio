@@ -46,7 +46,7 @@ pub use jobs::AgentJobsCapture;
 pub use telemetry::{
     CacheEntryCapture, CleanupCapture, CurrentWorkCapture, ExecutionProfileCapture, LocalPointCapture,
     MissingIndexCapture, PageHolderCapture, PagePopulationCapture, PageWriterCapture, PoolSettingsCapture,
-    QueryPlanCapture, RecoveryCapture, SettingsCapture,
+    ProcessorCapture, QueryPlanCapture, RecoveryCapture, SettingsCapture,
 };
 pub use telemetry::{
     DeadlockCapture, DeadlockSelection, collections_for as shared_resource_collections, deadlock_selection,
@@ -523,6 +523,14 @@ impl MssqlProvider {
             self.endpoint_port,
             guard,
         )
+    }
+    pub fn open_processor_capture(
+        &self,
+        point: culprit_mssql_knowledge::resources::processor_capture::ProcessorRead,
+        subject: &culprit_protocol::CollectionSubject,
+        budget: &culprit_protocol::CollectionBudget,
+    ) -> Result<ProcessorCapture> {
+        telemetry::open_processor_capture(self.pool.clone(), point, subject, budget)
     }
     pub fn open_local_point(
         &self,
