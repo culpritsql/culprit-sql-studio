@@ -85,6 +85,15 @@ pub(crate) fn signal(snapshot: &Snapshot, key: &str) -> Option<f64> {
 /// Normalize counters and their periods before checks; queue/cleanup grades then follow the final findings.
 pub(crate) use health::{grade_findings, grade_on_evidence_in};
 
+pub(crate) fn graded_declarations() -> [&'static culprit_check_kit::CheckDecl; 4] {
+    [
+        &worker_pressure::DECLARATION,
+        &held_cleanup::DECLARATION,
+        &crate::analysis::checks::mssql::memory_queue::DECLARATION,
+        &crate::analysis::checks::mssql::compile_queue::DECLARATION,
+    ]
+}
+
 /// How long the database-level waits (`snapshot.waits`) cover, and whether that is a measured window (Query Store's
 /// intervals) rather than totals since the server started. `None` when unknown or under an hour.
 pub(crate) fn waits_window(snapshot: &Snapshot, access: EngineAccess) -> (Option<f64>, bool) {
