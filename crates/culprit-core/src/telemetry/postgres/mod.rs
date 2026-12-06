@@ -4,7 +4,6 @@ mod postgres_error_interval;
 #[cfg(test)]
 #[path = "retention/tests.rs"]
 mod retention_tests;
-mod sources;
 pub(in crate::telemetry) mod transaction_metadata;
 
 pub(crate) use culprit_postgres_knowledge::retention::oldest_retention_holders;
@@ -17,7 +16,8 @@ pub use postgres_error_interval::{
     PostgresErrorFrame, PostgresErrorInterval, PostgresErrorReading, PostgresReplicationError,
     PostgresSubscriptionConflict, postgres_error_history_source, postgres_error_predecessor,
 };
-pub use sources::{
+// bridge(core-cut): removed by the Core re-export sweep
+pub use culprit_postgres_knowledge::paged_capture::{
     POSTGRES_CLEANUP_SOURCE, POSTGRES_INDEXES_SOURCE, POSTGRES_INSTANCE_STATE_SOURCE,
     POSTGRES_OPERATIONAL_STATE_SOURCE, POSTGRES_REPLICATION_SOURCE, POSTGRES_SEQUENCES_SOURCE,
     POSTGRES_SETTINGS_SOURCE, POSTGRES_STATEMENT_COUNTERS_SOURCE, POSTGRES_STATEMENT_DEFINITIONS_SOURCE,
