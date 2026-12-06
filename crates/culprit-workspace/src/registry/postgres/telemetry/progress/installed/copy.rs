@@ -3,9 +3,9 @@ use super::{self as progress, test_support::*};
 use culprit_core::{
     Error, SourceState,
     telemetry::{
-        ActivityRequestFocus, CollectionBudget, CollectionRead, CollectionRequest, CollectionSelection,
-        CollectionSubject, CurrentRequestWorkSnapshot, FocusedRequestBinding, FocusedRequestMembership,
-        SnapshotDataset, SourceCompletion, SourceObservation, SourceShutdown, TelemetryRecord, TelemetryStream,
+        ActivityRequestFocus, CollectionBudget, CollectionRequest, CollectionSelection, CollectionSubject,
+        CurrentRequestWorkSnapshot, FocusedRequestBinding, FocusedRequestMembership, SnapshotDataset,
+        SourceObservation,
     },
 };
 

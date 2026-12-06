@@ -11,8 +11,6 @@ use culprit_evidence::original_projection::OriginalProjection;
 use culprit_synthesis::checks_synthesis::{self as synthesis, SynthesisRequest};
 use std::sync::Arc;
 
-#[cfg(any(feature = "analytical-delivery", test))]
-pub(crate) use culprit_core::retained_synthesis::checks_synthesis::BUILTIN_RULES_VERSION;
 #[cfg(test)]
 pub(super) use culprit_core::retained_synthesis::checks_synthesis::{evaluation, incidents, queries};
 

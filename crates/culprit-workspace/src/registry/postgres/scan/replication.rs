@@ -1,4 +1,4 @@
-use culprit_model::{Error, ErrorCode, Platform, Result};
+use culprit_model::{Platform, Result};
 use culprit_pgwire::rows::Row;
 use culprit_pgwire_host::QueryRead;
 use culprit_postgres_knowledge::replication::ReplayPauseAccess;

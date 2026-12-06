@@ -131,7 +131,7 @@ async fn capture(
     selection: CollectionSelection,
     partial: bool,
 ) -> Box<Captured> {
-    let activity = matches!(selection, CollectionSelection::plain_activity());
+    let activity = selection == CollectionSelection::plain_activity();
     let budget = CollectionBudget {
         page_rows: if partial { 1 } else { 100 },
         max_snapshot_rows: if partial { 1 } else { 100 },

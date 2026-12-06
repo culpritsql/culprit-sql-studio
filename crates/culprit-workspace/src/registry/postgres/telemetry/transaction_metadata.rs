@@ -3,8 +3,6 @@ use super::*;
 #[cfg(test)]
 use culprit_core::read_adapter::FrozenObservation;
 use culprit_core::read_adapter::{BoundFrozenReader, FrozenSource, SourceProfileGuard, bind_postgres_transaction};
-#[cfg(test)]
-use culprit_core::telemetry::PostgresDataset;
 use culprit_core::telemetry::PostgresQuestion;
 #[cfg(test)]
 use culprit_postgres_provider::capture::FocusedReader;

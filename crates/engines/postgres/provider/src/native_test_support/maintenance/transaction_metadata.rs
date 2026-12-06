@@ -300,8 +300,7 @@ impl MaintenanceFixture {
         self.transaction_state_mut().retirement_confirmed = true;
         true
     }
-    #[cfg(test)]
-    pub(crate) fn unconnected_transaction_future_fixture() -> Self {
+    pub fn unconnected_transaction_future_fixture() -> Self {
         let mut fixture = Self::unconnected_relation_future_fixture();
         fixture.relation_queue = None;
         fixture.transaction_metadata = Some(TransactionMetadataState::new());

@@ -319,7 +319,7 @@ async fn gold(
         .collect::<Vec<_>>();
     ChecksSynthesizer::new_in(
         Arc::new(culprit_core::analysis::Pipeline::builtin()),
-        crate::checks_synthesis::BUILTIN_RULES_VERSION,
+        culprit_core::retained_synthesis::checks_synthesis::BUILTIN_RULES_VERSION,
         std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
     )?
     .analyze_originals(&originals, input.recorded_at(), input.display(), vec![])
