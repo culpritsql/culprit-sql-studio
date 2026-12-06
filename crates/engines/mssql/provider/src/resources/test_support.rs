@@ -25,6 +25,19 @@ pub(crate) struct FakeRead {
     generation_change_at: Option<u32>,
 }
 impl FakeRead {
+    pub(crate) fn record_call(&mut self, sql: &str, parameters: Vec<Parameter>, limit: usize) {
+        #[cfg(not(test))]
+        let _ = (sql, parameters, limit);
+        self.calls.push(Call {
+            #[cfg(test)]
+            sql: sql.to_owned(),
+            #[cfg(test)]
+            parameters,
+            #[cfg(test)]
+            limit,
+        });
+    }
+
     pub(crate) fn new(replies: Vec<ReadResult<Vec<Rec>>>) -> Self {
         Self {
             replies: replies.into(),
@@ -59,18 +72,11 @@ impl FakeRead {
 }
 #[async_trait::async_trait]
 impl NativeRead for FakeRead {
-    async fn query(&mut self, _sql: &str, _parameters: Vec<Parameter>, _row_limit: usize) -> ReadResult<Vec<Rec>> {
+    async fn query(&mut self, sql: &str, parameters: Vec<Parameter>, row_limit: usize) -> ReadResult<Vec<Rec>> {
         if self.query_limit.is_some_and(|limit| self.calls.len() >= limit as usize) {
             return Err(crate::read::ReadError::Stopped(culprit_protocol::CollectionStop::QueryLimit));
         }
-        self.calls.push(Call {
-            #[cfg(test)]
-            sql: _sql.to_owned(),
-            #[cfg(test)]
-            parameters: _parameters,
-            #[cfg(test)]
-            limit: _row_limit,
-        });
+        self.record_call(sql, parameters, row_limit);
         if self.pause_at == Some(self.calls.len()) {
             std::future::pending::<()>().await;
         }
@@ -117,7 +123,6 @@ pub(crate) fn row(at: &str) -> Rec {
     ])
 }
 
-#[cfg(test)]
 pub(crate) fn latest_row(at: &str) -> Rec {
     let sample = row(at);
     let mut fields = sample.columns().map(|(key, value)| (key, value.clone())).collect::<Vec<_>>();

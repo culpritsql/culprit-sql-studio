@@ -40,7 +40,9 @@ pub use crate::relational_inputs::native_tests::scalar::grant_archive::{
     ScalarGrantArchive, ScalarGrantComparison, ScalarGrantPoint, ScalarGrantWait, scalar_grant_future_sizes,
 };
 
-pub use crate::telemetry::{pool_operational_fixture, readonly_history_fixture};
+pub use crate::telemetry::{
+    CompilationCostFixture, compilation_cost_fixture, pool_operational_fixture, readonly_history_fixture,
+};
 pub use crate::test_support::AgentJob;
 pub use crate::test_support::OwnedSourceFixture;
 pub use crate::test_support::compatible_read::{require_readable_source, require_successful_reads};

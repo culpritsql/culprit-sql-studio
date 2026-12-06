@@ -315,5 +315,11 @@ fn changed() -> SnapshotRecheck<Infallible> {
         scopes: vec![],
     }
 }
+#[cfg(any(test, feature = "native-test-support"))]
+mod compilation_fixture;
+#[cfg(any(test, feature = "native-test-support"))]
+mod fixture_stream;
+#[cfg(feature = "native-test-support")]
+pub use compilation_fixture::{CompilationCostFixture, compilation_cost_fixture};
 #[cfg(test)]
 mod tests;
