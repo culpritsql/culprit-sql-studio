@@ -1,5 +1,6 @@
 use super::*;
 use crate::{read::test_support::Read, rows::Rec};
+use culprit_model::plan::DefinitionPayload;
 use culprit_model::{Error, ErrorCode, SourceState};
 use culprit_protocol::{CollectionReadFields, TelemetryStream};
 use culprit_read::FrozenStream;

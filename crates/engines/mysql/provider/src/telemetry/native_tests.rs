@@ -1,7 +1,7 @@
 use super::*;
 use culprit_model::SharedResourceKind;
 use culprit_model::{
-    MeasurementScope, ObservationBounds, ResetMarker, SourceState,
+    MeasurementScope, ObservationBounds, SourceState,
     plan::{DefinitionPayload, PayloadUnavailable},
     runtime_measurement::{MeasurementValue, RuntimeMetricKey, RuntimeMetricUnit},
     snapshot_options::SnapshotOptions,
