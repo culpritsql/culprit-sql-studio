@@ -528,6 +528,20 @@ impl TelemetryProvider for MssqlBinding {
                     bind_source_metrics,
                 )?))
             }
+            MssqlCollectionPlan::Frozen(MssqlFrozenKind::ColumnstoreRowgroups, request) => {
+                let target = culprit_core::facts::mssql::columnstore_target(&request)?.clone();
+                let native = self.0.open_columnstore(target, &request.budget)?;
+                Ok(Box::new(culprit_core::facts::mssql::bind_columnstore_capture(
+                    native,
+                    &request,
+                    bind_source_metrics,
+                )?))
+            }
+            MssqlCollectionPlan::Frozen(MssqlFrozenKind::FullTextPopulations, request) => {
+                let target = culprit_core::facts::mssql::full_text_target(&request)?.clone();
+                let native = self.0.open_full_text(target, &request.budget)?;
+                Ok(Box::new(culprit_core::facts::mssql::bind_full_text_capture(native, &request, bind_source_metrics)?))
+            }
             MssqlCollectionPlan::Frozen(MssqlFrozenKind::TableMemory, request) => {
                 let target = culprit_core::facts::mssql::table_memory_target(&request)?.clone();
                 let native = self.0.open_table_memory(target, &request.budget)?;

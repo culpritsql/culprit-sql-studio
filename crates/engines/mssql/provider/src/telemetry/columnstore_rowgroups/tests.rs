@@ -5,6 +5,7 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::{Rec, Val},
 };
+use culprit_core::telemetry::*;
 use std::sync::atomic::{AtomicU32, Ordering};
 struct Reader {
     io: FakeRead,
@@ -58,11 +59,22 @@ fn replies() -> Vec<ReadResult<Vec<Rec>>> {
         Ok(vec![authority("2020-01-01T06:00:01Z")]),
     ]
 }
+fn bound_reader(reader: Reader, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
+    let mut bounded = request.clone();
+    bounded.budget = bounded_budget(&request.budget);
+    let target = culprit_core::facts::mssql::columnstore_target(&bounded)?.clone();
+    let native = from_reader(reader, target, bounded.budget.max_snapshot_rows, "original.invalid".into(), 1433);
+    Ok(Box::new(culprit_core::facts::mssql::bind_columnstore_capture(
+        native,
+        &bounded,
+        culprit_core::facts::mssql::bind_reader_work,
+    )?))
+}
 fn source(
     data: Vec<ReadResult<Vec<Rec>>>,
     request: &CollectionRequest,
     generation: Option<u64>,
-) -> (RowgroupSource<Reader>, Arc<AtomicU32>) {
+) -> (Box<dyn TelemetrySource>, Arc<AtomicU32>) {
     source_with_query_limit(data, request, generation, request.budget.max_queries)
 }
 fn source_with_query_limit(
@@ -70,12 +82,12 @@ fn source_with_query_limit(
     request: &CollectionRequest,
     generation: Option<u64>,
     query_limit: u32,
-) -> (RowgroupSource<Reader>, Arc<AtomicU32>) {
+) -> (Box<dyn TelemetrySource>, Arc<AtomicU32>) {
     let closed = Arc::new(AtomicU32::new(0));
     let reader = Reader { io: FakeRead::new(data).with_query_limit(query_limit), closed: closed.clone(), generation };
-    (RowgroupSource::from_reader(reader, request, "original.invalid".into(), 1433).unwrap(), closed)
+    (bound_reader(reader, request).unwrap(), closed)
 }
-async fn drain(source: &mut RowgroupSource<Reader>) -> Vec<TelemetryRecord> {
+async fn drain(source: &mut dyn TelemetrySource) -> Vec<TelemetryRecord> {
     let mut rows = Vec::new();
     let mut cursor = None;
     loop {
@@ -104,7 +116,7 @@ async fn actual_selected_owner_known_updateability_and_eleven_dispatches_remain_
         }
         let (mut source, closed) = source(data, &request(), Some(1));
         let description = source.describe().await.unwrap();
-        let records = drain(&mut source).await;
+        let records = drain(source.as_mut()).await;
         assert_eq!(records.len(), 1);
         let TelemetryRecord::Operational(row) = &records[0] else { panic!() };
         let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
@@ -132,7 +144,7 @@ async fn empty_catalog_and_one_row_limit_keep_qualified_selection_and_honest_nat
         request.budget.max_snapshot_rows = 1;
         let (mut source, _) = source(data, &request, Some(1));
         let description = source.describe().await.unwrap();
-        let records = drain(&mut source).await;
+        let records = drain(source.as_mut()).await;
         let coverage = &description.observation.snapshot().unwrap().sources[0];
         assert_eq!(records.len(), usize::from(!empty));
         assert_eq!(coverage.complete_scope, empty);
@@ -203,7 +215,7 @@ async fn changed_schema_object_process_role_or_database_withdraws_original_compl
         data[index] = Ok(vec![replace(&row, &[(name, value)])]);
         let (mut source, _) = source(data, &request(), Some(1));
         source.describe().await.unwrap();
-        drain(&mut source).await;
+        drain(source.as_mut()).await;
         assert!(!matches!(source.finish().await, Ok(SourceCompletion::Verified)), "{change}");
         if change == "schema" {
             assert_eq!(source.query_count(), 8);
@@ -261,7 +273,7 @@ async fn native_setup_slot_cannot_complete_final_ownership_but_full_original_pro
             assert_eq!(CollectionStop::from_error(&described.unwrap_err()), CollectionStop::QueryLimit);
         } else {
             described.unwrap();
-            let captured = drain(&mut source).await;
+            let captured = drain(source.as_mut()).await;
             assert_eq!(captured.len(), 1);
             let completion = source.finish().await;
             if total >= 12 {
@@ -294,7 +306,7 @@ async fn cancellation_keeps_the_budgeted_original_reader_until_close_without_res
         closed: closed.clone(),
         generation: Some(1),
     };
-    let mut source = RowgroupSource::from_reader(reader, &requested, "original.invalid".into(), 1433).unwrap();
+    let mut source = bound_reader(reader, &requested).unwrap();
     assert!(tokio::time::timeout(std::time::Duration::from_millis(5), source.describe()).await.is_err());
     let count = source.query_count();
     assert!(source.finish().await.is_err());

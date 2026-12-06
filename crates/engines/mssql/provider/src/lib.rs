@@ -507,6 +507,20 @@ impl MssqlProvider {
             guard,
         )
     }
+    pub fn open_columnstore(
+        &self,
+        target: culprit_mssql_knowledge::columnstore_rowgroups::MssqlColumnstoreTarget,
+        budget: &culprit_protocol::CollectionBudget,
+    ) -> Result<telemetry::ColumnstoreCapture> {
+        telemetry::open_columnstore(self.pool.clone(), target, budget, self.endpoint_host.clone(), self.endpoint_port)
+    }
+    pub fn open_full_text(
+        &self,
+        target: culprit_mssql_knowledge::operations::full_text_populations::MssqlFullTextPopulationTarget,
+        budget: &culprit_protocol::CollectionBudget,
+    ) -> Result<telemetry::FullTextPopulationCapture> {
+        telemetry::open_full_text(self.pool.clone(), target, budget, self.endpoint_host.clone(), self.endpoint_port)
+    }
     pub fn open_table_memory(
         &self,
         target: culprit_mssql_portable::plan::MssqlObjectIdentity,

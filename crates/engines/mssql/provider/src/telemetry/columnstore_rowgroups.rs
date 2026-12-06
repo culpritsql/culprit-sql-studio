@@ -1,23 +1,21 @@
 //! Explicit selected catalog capture, using the shared native owner and existing frozen paging/close lifecycle.
-use super::state;
+use super::native_clock;
 use crate::{
     columnstore_rowgroups as native,
     conn::Pool,
     local_source::Context,
     read::{NativeRead, ReadError, ReadSession, invalid_data},
 };
-use culprit_core::{
-    Error, ErrorCode, Result,
-    serialization::{JsonSizeError, json_size},
-    telemetry::*,
-};
-use culprit_mssql_knowledge::dataset::MssqlDataset;
-use culprit_mssql_knowledge::read_contract;
+use culprit_model::{Error, ErrorCode, ObservationBounds, Result};
+use culprit_mssql_knowledge::columnstore_rowgroups::{ColumnstoreFrame, MssqlColumnstoreTarget};
 use culprit_mssql_knowledge::{
     SqlServerVersion,
-    columnstore_rowgroups::{self, ColumnstoreTargetProbe, ColumnstoreWitness},
+    columnstore_rowgroups::{self, ColumnstoreTargetProbe, ColumnstoreWitness, MAX_ROWS as MAX_COLUMNSTORE_ROWGROUPS},
     declared_read::ReadRoute,
+    read_contract,
 };
+use culprit_protocol::{CollectionBudget, CollectionStop, NativeReadContext, SourceShutdown};
+use culprit_read::NativeFrozenCapture;
 use std::sync::Arc;
 
 const MAX_READER_QUERIES: u32 = 11;
@@ -35,48 +33,34 @@ pub(super) fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
         ..requested.clone()
     }
 }
-pub(super) struct RowgroupSource<R: NativeRead = ReadSession> {
-    inner: culprit_core::read_adapter::FrozenSource<RowgroupReader<R>>,
-}
-struct RowgroupReader<R: NativeRead> {
+pub type ColumnstoreCapture = Box<dyn NativeFrozenCapture<Frame = ColumnstoreFrame, Work = crate::SourceReadMetrics>>;
+struct RowgroupReader<R> {
     io: R,
     host: String,
     port: u16,
     target: MssqlColumnstoreTarget,
-    original: Option<(Context, ColumnstoreTargetProbe, ColumnstoreWitness)>,
+    limit: u32,
+    original: Option<(Context, ColumnstoreTargetProbe, ColumnstoreWitness, String)>,
 }
-impl RowgroupSource {
-    pub fn new(pool: Arc<Pool>, request: &CollectionRequest, host: String, port: u16) -> Result<Self> {
-        Self::from_reader(ReadSession::collection(pool, bounded_budget(&request.budget))?, request, host, port)
-    }
+pub(crate) fn open(
+    pool: Arc<Pool>,
+    target: MssqlColumnstoreTarget,
+    budget: &CollectionBudget,
+    host: String,
+    port: u16,
+) -> Result<ColumnstoreCapture> {
+    let bounded = bounded_budget(budget);
+    let io = ReadSession::collection(pool, bounded.clone())?;
+    Ok(from_reader(io, target, bounded.max_snapshot_rows, host, port))
 }
-impl<R: NativeRead> RowgroupSource<R> {
-    fn from_reader(io: R, request: &CollectionRequest, host: String, port: u16) -> Result<Self> {
-        request.validate()?;
-        request.subject.require_database()?;
-        let CollectionSelection::Snapshot {
-            dataset: SnapshotDataset::Mssql(MssqlDataset::ColumnstoreRowgroups),
-            source: None,
-            focus: None,
-            target: Some(target),
-            partition: None,
-        } = &request.selection
-        else {
-            return Err(invalid_data());
-        };
-        let culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::ColumnstoreRowgroupsSelection(
-            target,
-        )) = target.as_ref()
-        else {
-            return Err(invalid_data());
-        };
-        let target = target.as_ref().clone();
-        let mut request = request.clone();
-        request.budget = bounded_budget(&request.budget);
-        request.budget.validate()?;
-        let reader = RowgroupReader { io, host, port, target, original: None };
-        Ok(Self { inner: culprit_core::read_adapter::FrozenSource::new(reader, &request)? })
-    }
+fn from_reader<R: NativeRead + 'static>(
+    io: R,
+    target: MssqlColumnstoreTarget,
+    limit: u32,
+    host: String,
+    port: u16,
+) -> ColumnstoreCapture {
+    Box::new(RowgroupReader { io, host, port, target, limit, original: None })
 }
 fn version(context: &Context) -> SqlServerVersion {
     SqlServerVersion {
@@ -111,8 +95,10 @@ fn acquire_context(owner: &Context, until: String) -> Result<NativeReadContext> 
 }
 
 #[async_trait::async_trait]
-impl<R: NativeRead> culprit_core::read_adapter::ObservationReader for RowgroupReader<R> {
-    async fn observe(&mut self, request: &CollectionRequest) -> Result<culprit_core::read_adapter::FrozenObservation> {
+impl<R: NativeRead> NativeFrozenCapture for RowgroupReader<R> {
+    type Frame = ColumnstoreFrame;
+    type Work = crate::SourceReadMetrics;
+    async fn observe(&mut self) -> Result<ColumnstoreFrame> {
         let before = Context::read(&mut self.io, &self.host, self.port).await?;
         require_owner(&before, &self.target)?;
         let selected = native::target(&mut self.io, &self.target).await?;
@@ -131,9 +117,9 @@ impl<R: NativeRead> culprit_core::read_adapter::ObservationReader for RowgroupRe
             crate::resources::admit_instance_resources(&mut self.io).await
         }
         .map_err(ReadError::into_error)?;
-        let limit = request.budget.max_snapshot_rows;
+        let limit = self.limit;
         let points = native::read(&mut self.io, &self.target, selected.index_type, limit).await?;
-        let (until, _) = state::clock(&mut self.io).await?;
+        let (until, _) = native_clock::clock(&mut self.io).await?;
         let context = acquire_context(&before, until)?;
         let witness = ColumnstoreWitness::bind(
             version(&before),
@@ -149,56 +135,18 @@ impl<R: NativeRead> culprit_core::read_adapter::ObservationReader for RowgroupRe
         }
         let retained = witness.retained_prefix(&points, limit)?.len();
         let complete = retained == points.len();
-        let records = points
+        let rows = points
             .into_iter()
             .take(retained)
-            .map(|point| {
-                let point = witness.original_row(point, &self.target)?;
-                Ok(TelemetryRecord::Operational(culprit_core::Observation::engine_sample(
-                    MSSQL_COLUMNSTORE_ROWGROUPS_SOURCE,
-                    point.key()?,
-                    culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::MssqlColumnstoreRowgroup(
-                        Box::new(point),
-                    )),
-                )))
-            })
+            .map(|point| witness.original_row(point, &self.target))
             .collect::<Result<Vec<_>>>()?;
-        let mut coverage =
-            StateSourceCoverage::observed(MSSQL_COLUMNSTORE_ROWGROUPS_SOURCE.into(), records.len() as u32, complete);
-        if !complete {
-            coverage.stopped = Some(CollectionStop::RowLimit);
-        }
-        let description = CollectionDescription {
-            target: context.target,
-            partition: context.partition,
-            source: MSSQL_COLUMNSTORE_ROWGROUPS_SOURCE.into(),
-            continuity: SourceContinuity::Unverified,
-            observation: SourceObservation::engine_snapshot(
-                StateSnapshotDescription {
-                    dataset: SnapshotDataset::Mssql(MssqlDataset::ColumnstoreRowgroups),
-                    observed_from: context.observed_from,
-                    observed_until: context.observed_until,
-                    records: records.len() as u32,
-                    sources: vec![coverage],
-                },
-                culprit_core::facts::MssqlFact::ColumnstoreRowgroupsScope {
-                    target: Box::new(self.target.clone()),
-                    index_type: selected.index_type,
-                    database_writable: context.database_writable.ok_or_else(invalid_data)?,
-                },
-            ),
-        };
-        json_size(&(&description, &records), request.budget.total_bytes as usize).map_err(|error| match error {
-            JsonSizeError::LimitExceeded => CollectionStop::ByteLimit.error(),
-            JsonSizeError::Serialization => invalid_data(),
-        })?;
-        self.original = Some((before, selected, witness));
-        Ok(culprit_core::read_adapter::FrozenObservation { description, records })
+        let index_type = selected.index_type;
+        self.original = Some((before, selected, witness, context.observed_until.clone()));
+        Ok(ColumnstoreFrame { context, target: self.target.clone(), index_type, rows, complete })
     }
-    async fn verify(&mut self, description: &CollectionDescription) -> Result<bool> {
-        let (before, selected, witness) = self.original.as_ref().ok_or_else(invalid_data)?;
+    async fn verify(&mut self) -> Result<bool> {
+        let (before, selected, witness, until) = self.original.as_ref().ok_or_else(invalid_data)?;
         let final_target = native::target(&mut self.io, &self.target).await?;
-        let until = &description.observation.snapshot().ok_or_else(invalid_data)?.observed_until;
         if final_target.index_type != selected.index_type
             || final_target.target != selected.target
             || ObservationBounds::new(until, final_target.observed_at.as_str()).is_none()
@@ -218,32 +166,11 @@ impl<R: NativeRead> culprit_core::read_adapter::ObservationReader for RowgroupRe
     fn query_count(&self) -> u32 {
         self.io.queries()
     }
-    fn read_metrics(&self) -> Option<ReadWorkMetrics> {
-        self.io.source_metrics().map(culprit_core::facts::mssql::bind_reader_work)
+    fn read_metrics(&self) -> Option<crate::SourceReadMetrics> {
+        self.io.source_metrics()
     }
     async fn close(&mut self) -> SourceShutdown {
         self.io.close().await
-    }
-}
-#[async_trait::async_trait]
-impl<R: NativeRead> TelemetrySource for RowgroupSource<R> {
-    async fn describe(&mut self) -> Result<CollectionDescription> {
-        self.inner.describe().await
-    }
-    fn query_count(&self) -> u32 {
-        self.inner.query_count()
-    }
-    fn read_metrics(&self) -> Option<ReadWorkMetrics> {
-        self.inner.read_metrics()
-    }
-    async fn read_page(&mut self, stream: TelemetryStream, cursor: Option<&str>) -> Result<CollectionRead> {
-        self.inner.read_page(stream, cursor).await
-    }
-    async fn finish(&mut self) -> Result<SourceCompletion> {
-        self.inner.finish().await
-    }
-    async fn close(&mut self) -> SourceShutdown {
-        self.inner.close().await
     }
 }
 #[cfg(test)]

@@ -11,6 +11,12 @@ pub use report::{
 };
 
 pub const MSSQL_FULL_TEXT_POPULATIONS_SOURCE: &str = crate::read_sources::resources::FULL_TEXT_POPULATIONS.id;
+pub struct FullTextPopulationFrame {
+    pub origin: FullTextPopulationOrigin,
+    pub coverage: StateSourceCoverage,
+    pub rows: Vec<MssqlFullTextPopulation>,
+}
+
 pub const MAX_FULL_TEXT_POPULATIONS: u32 = 64;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
