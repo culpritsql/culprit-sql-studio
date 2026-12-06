@@ -2148,17 +2148,16 @@ class ArchitectureCeilingTests(unittest.TestCase):
         report = self.write(prefix + "report.rs", """
             pub fn present(value: crate::Qualified) -> u64 { value.measured }
         """)
-        with patch.object(BOUNDARIES, "CORE_HELPER_CALL_CEILING", 0):
+        BOUNDARIES.verify_ceilings(self.root)
+        report.write_text(report.read_text() + """
+            use crate::mssql::interpret as normalize;
+            fn compose(value: Option<u64>) -> Option<crate::Qualified> { value.map(normalize) }
+        """)
+        with self.assertRaisesRegex(RuntimeError, r"(?s)1 engine helper call.*report.rs.*normalize \(callback\)"):
             BOUNDARIES.verify_ceilings(self.root)
-            report.write_text(report.read_text() + """
-                use crate::mssql::interpret as normalize;
-                fn compose(value: Option<u64>) -> Option<crate::Qualified> { value.map(normalize) }
-            """)
-            with self.assertRaisesRegex(RuntimeError, r"(?s)1 engine helper call.*report.rs.*normalize \(callback\)"):
-                BOUNDARIES.verify_ceilings(self.root)
 
     def test_spec_variants_follow_returned_records_and_aliases_only(self):
-        self.write("crates/culprit-core/src/lib.rs", "mod engines; mod model; pub use model::policy::*;")
+        self.write("crates/culprit-core/src/lib.rs", "mod engines; mod model; pub use model::policy::{Mode, Wrapper};")
         self.write("crates/culprit-core/src/model/mod.rs", "pub mod policy;")
         self.write("crates/culprit-core/src/engines/mod.rs", '''
             mod native {
