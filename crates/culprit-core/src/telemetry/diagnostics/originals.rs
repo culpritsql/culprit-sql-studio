@@ -603,7 +603,19 @@ mod tests {
         for (case, expected) in
             [(Case::Failed, true), (Case::Retry, false), (Case::InProgress, false), (Case::Denied, false)]
         {
-            let (source, rows) = mssql_agent_jobs_evidence(case);
+            let (source, mut rows) = mssql_agent_jobs_evidence(case);
+            // The common reading records step 1. Its status cannot stand in for the whole run.
+            for record in &mut rows {
+                assert!(DiagnosticOriginalCondition::from_record(&source, record).is_none());
+                if let TelemetryRecord::Operational(point) = record
+                    && let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
+                        crate::facts::MssqlFact::MssqlAgentHistory(run),
+                    )) = &mut point.body
+                {
+                    run.step_id = "0".into();
+                    run.stored_step_name = None;
+                }
+            }
             let mut retained =
                 serde_json::from_slice::<Vec<TelemetryRecord>>(&serde_json::to_vec(&rows).unwrap()).unwrap();
             let condition = |row: &TelemetryRecord| DiagnosticOriginalCondition::from_record(&source, row);
