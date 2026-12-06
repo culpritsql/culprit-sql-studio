@@ -14,7 +14,7 @@ mod observation;
 mod profile;
 mod session;
 mod statement_accounting;
-pub use statement_accounting::{ClientReadMetrics, ReadMetricsRecorder, ReadTaskOutcome};
+pub use statement_accounting::{ClientReadMetrics, ReadMetricsRecorder, ReadTaskOutcome, has_unconfirmed_client_work};
 
 pub use application::application_budget;
 pub use capture::{NativeFrozenCapture, PagedProgress, SourceProgress, invalid_source};

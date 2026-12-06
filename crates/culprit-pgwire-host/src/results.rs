@@ -1,8 +1,9 @@
 //! Bounded result display. Writes are drained through command completion so truncation cannot hide a late error
 //! or report a committed write before PostgreSQL finishes it.
-use culprit_core::{
-    Result, ResultSet,
+use culprit_model::{
+    Result,
     format::digits,
+    interactive::ResultSet,
     limits::{MAX_RESULT_ROWS, ResultBudget, row_bytes},
     t,
 };
@@ -83,7 +84,7 @@ pub async fn collect(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use culprit_core::limits::MAX_RESULT_BYTES as MAX_BYTES;
+    use culprit_model::limits::MAX_RESULT_BYTES as MAX_BYTES;
     use serde_json::Value;
     use tokio::io::AsyncReadExt;
 
@@ -160,16 +161,16 @@ mod tests {
             let result = collect(&client, &sql, vec!["v".into()], &[Type::INT8], 1).await;
             if late_error {
                 let error = result.unwrap_err();
-                assert_eq!(error.code, culprit_core::ErrorCode::QueryFailed);
+                assert_eq!(error.code, culprit_model::ErrorCode::QueryFailed);
                 assert!(!error.to_string().contains(MARKER));
                 assert!(!format!("{error:?}").contains(MARKER));
                 assert!(!serde_json::to_string(&error).unwrap().contains(MARKER));
                 assert!(error.hint.is_none());
                 assert_eq!(
-                    culprit_core::error::local_operation_error_detail(&error).unwrap().matches(MARKER).count(),
+                    culprit_model::error::local_operation_error_detail(&error).unwrap().matches(MARKER).count(),
                     3
                 );
-                assert!(culprit_core::error::local_operation_error_detail(&error.clone()).is_none());
+                assert!(culprit_model::error::local_operation_error_detail(&error.clone()).is_none());
             } else {
                 let result = result.unwrap();
                 assert_eq!(result.rows, vec![vec![Value::from(0)]]);

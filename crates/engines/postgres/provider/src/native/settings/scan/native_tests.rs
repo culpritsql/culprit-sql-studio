@@ -8,13 +8,13 @@ use crate::{
 #[tokio::test]
 #[ignore = "requires the existing nonce-owned PG18 fixture and explicit private native receipt directory"]
 async fn ordinary_settings_keep_their_actual_read_role_and_pay_seven_dispatches_including_setup() {
-    let roster = culprit_portable_roster::builtin_roster();
+    let roster = crate::native_roster();
     let base = crate::native_test_support::connection_spec();
     let specification =
         crate::native_test_support::specification(base.database.as_deref().unwrap(), CollectionBudget::default()).await;
     let connector = {
         let owner = roster.require(&culprit_core::engine_ids::POSTGRES).unwrap();
-        crate::wire::connector(culprit_core::ResolvedConnection::open(&specification, owner).unwrap())
+        crate::wire::connector(&specification, owner)
     }
     .unwrap();
     let mut reader = ReadSession::application(connector.clone(), COLLECTOR, ApplicationReadScope::new());
@@ -25,7 +25,7 @@ async fn ordinary_settings_keep_their_actual_read_role_and_pay_seven_dispatches_
     assert!(collected.failure.is_none());
     assert!(collected.read.is_valid());
     assert_eq!(reader.queries(), 7, "SET1 +before metadata/member2 +original Settings1 +after2 +independent age1");
-    let metrics = reader.metrics().unwrap();
+    let metrics = culprit_core::telemetry::ReadWorkMetrics::from(reader.metrics().unwrap());
     assert!(metrics.is_valid() && !metrics.has_unconfirmed_work());
     assert_eq!((metrics.active_tasks, metrics.untracked_tasks), (0, 0));
     assert_eq!(metrics.templates.iter().map(|row| row.completed_tasks).sum::<u32>(), 7);

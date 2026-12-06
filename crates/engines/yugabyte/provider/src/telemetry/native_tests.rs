@@ -2,7 +2,7 @@ use super::*;
 use culprit_core::TelemetryProvider;
 use culprit_core::engine_ids;
 use culprit_core::telemetry::MssqlDataset;
-use culprit_core::{ConnectionSpec, Environment, MeasurementScope, Provider};
+use culprit_core::{ConnectionSpec, Environment, MeasurementScope};
 fn spec() -> ConnectionSpec {
     let mut spec = ConnectionSpec {
         engine: Some(engine_ids::YUGABYTE),
@@ -253,7 +253,7 @@ async fn node_baseline_preserves_idle_and_waiting_context_without_docdb_lock_or_
 #[tokio::test]
 #[ignore = "requires the owned YugabyteDB fixture"]
 async fn retained_plan_payloads_use_the_common_inventory_and_restricted_logins_never_touch_the_unsafe_view() {
-    let roster = culprit_portable_roster::builtin_roster();
+    let roster = crate::native_roster();
     use culprit_pgwire_host::INTERACTIVE;
     let provider = crate::YugabyteProvider::new(&spec()).unwrap();
     let client = provider.connector.connect_unsettled_for_test(INTERACTIVE).await.unwrap();

@@ -4,11 +4,10 @@ mod owned;
 pub(crate) mod response;
 use crate::connect::{Connector, SessionLimits};
 pub use application::ApplicationReadScope;
-use culprit_core::{
-    Result,
-    telemetry::{CollectionBudget, CollectionStop, ReadMetricsRecorder, ReadWorkMetrics, SourceShutdown},
-};
+use culprit_model::Result;
 use culprit_pgwire::{WireClient, rows::Row};
+use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown};
+use culprit_read::{ClientReadMetrics, ReadMetricsRecorder, ReaderObservation};
 use culprit_read::{ReadBatch, RowOutput, SettledSession, StreamingCursor, next_stream_batch};
 use response::{ReadOutput, ReadRows};
 use std::{
@@ -26,12 +25,12 @@ pub(crate) struct CompletedRead {
 /// Error metadata travels with this exact owned response, never a previous query or a localized message.
 #[derive(Debug)]
 pub struct NativeReadFailure {
-    pub error: culprit_core::Error,
+    pub error: culprit_model::Error,
     pub sql_state: Option<tokio_postgres::error::SqlState>,
 }
 pub type NativeResult<T> = std::result::Result<T, NativeReadFailure>;
-impl From<culprit_core::Error> for NativeReadFailure {
-    fn from(error: culprit_core::Error) -> Self {
+impl From<culprit_model::Error> for NativeReadFailure {
+    fn from(error: culprit_model::Error) -> Self {
         Self { error, sql_state: None }
     }
 }
@@ -68,10 +67,13 @@ pub trait QueryRead: Send {
         self.query(sql, row_limit).await.map_err(NativeReadFailure::from)
     }
     async fn batch_execute(&mut self, sql: &str) -> Result<()> {
-        self.query(sql, culprit_core::limits::MAX_RESULT_ROWS).await.map(|_| ())
+        self.query(sql, culprit_model::limits::MAX_RESULT_ROWS).await.map(|_| ())
     }
     async fn query_array_rows(&mut self, _sql: &str, _values: ArrayParameter, _row_limit: usize) -> Result<Vec<Row>> {
-        Err(culprit_core::Error::new(culprit_core::ErrorCode::Unsupported, culprit_core::t!("collection.unsupported")))
+        Err(culprit_model::Error::new(
+            culprit_model::ErrorCode::Unsupported,
+            culprit_model::t!("collection.unsupported"),
+        ))
     }
     async fn query_text_array(
         &mut self,
@@ -79,7 +81,10 @@ pub trait QueryRead: Send {
         _values: Vec<String>,
         _row_limit: usize,
     ) -> Result<Vec<tokio_postgres::Row>> {
-        Err(culprit_core::Error::new(culprit_core::ErrorCode::Unsupported, culprit_core::t!("collection.unsupported")))
+        Err(culprit_model::Error::new(
+            culprit_model::ErrorCode::Unsupported,
+            culprit_model::t!("collection.unsupported"),
+        ))
     }
 }
 /// Borrowed interactive reads expose no ownership or shutdown claim.
@@ -140,7 +145,7 @@ impl QueryRead for &Client {
 #[async_trait::async_trait]
 pub trait NativeRead: QueryRead {
     fn queries(&self) -> u32;
-    fn metrics(&self) -> Option<ReadWorkMetrics>;
+    fn metrics(&self) -> Option<ClientReadMetrics>;
     async fn close(&mut self) -> SourceShutdown;
 }
 
@@ -156,14 +161,14 @@ pub struct ReadSession {
     initialized: bool,
     setup: SessionSetup,
     application_scope: Option<ApplicationReadScope>,
-    profile: Option<culprit_core::read_adapter::SourceProfileGuard>,
+    profile: Option<culprit_read::NativeProfileGuard>,
     closed: bool,
     fence: culprit_read::ReadFence,
     metrics: ReadMetricsRecorder,
     notices: Option<std::sync::Arc<std::sync::atomic::AtomicU64>>,
-    observation: Option<culprit_core::ProviderReaderObservation>,
-    connection_work: Option<culprit_core::telemetry::ReadConnectionRecorder>,
-    first_query_attempt: Option<culprit_core::telemetry::ReadConnectionAttemptRecorder>,
+    observation: Option<ReaderObservation<ClientReadMetrics>>,
+    connection_work: Option<culprit_read::ReadConnectionRecorder>,
+    first_query_attempt: Option<culprit_read::ReadConnectionAttemptRecorder>,
     connection_generation: u64,
 }
 #[derive(Clone, Copy)]
@@ -172,18 +177,14 @@ enum SessionSetup {
     Application(SessionLimits),
 }
 impl ReadSession {
-    pub fn owner(&self) -> culprit_core::ResolvedEngine {
+    pub fn owner(&self) -> culprit_model::ResolvedEngine {
         self.connector.owner()
     }
 
     pub fn new(connector: Connector, budget: CollectionBudget) -> Self {
         let grammar = connector.owner().grammar();
         let fence = connector.fence.clone();
-        let observation =
-            connector.observation.is_observed().then(|| connector.observation.reader(connector.owner().id()));
-        if let Some(observer) = &observation {
-            observer.setup_included();
-        }
+        let observation = connector.observation.as_ref().map(|observer| observer.reader_started(connector.owner()));
         let connection_work = Some(Default::default());
         Self {
             connector,
@@ -213,7 +214,7 @@ impl ReadSession {
     pub fn application(connector: Connector, limits: SessionLimits, scope: ApplicationReadScope) -> Self {
         let budget = CollectionBudget {
             max_queries: application::APPLICATION_QUERY_LIMIT,
-            page_bytes: culprit_core::limits::MAX_RESULT_BYTES as u32,
+            page_bytes: culprit_model::limits::MAX_RESULT_BYTES as u32,
             statement_timeout_ms: limits.statement_timeout.as_millis() as u32,
             total_timeout_ms: application::APPLICATION_DURATION.as_millis() as u32,
             ..CollectionBudget::default()
@@ -224,14 +225,14 @@ impl ReadSession {
         reader.application_scope = Some(scope);
         reader
     }
-    pub fn with_profile(mut self, profile: culprit_core::read_adapter::SourceProfileGuard) -> Self {
+    pub fn with_profile(mut self, profile: culprit_read::NativeProfileGuard) -> Self {
         self.connector.set_profile(profile.clone());
         self.profile = Some(profile);
         self
     }
     fn observe_work(&self) {
         if let Some(observer) = &self.observation {
-            observer.checkpoint(self.queries, self.metrics());
+            (observer.checkpoint)(self.queries, self.metrics());
         }
     }
     fn setup_sql(&self) -> String {
@@ -321,10 +322,9 @@ impl ReadSession {
         let timeout = self.remaining_total()?;
         self.acquiring = true;
         let attempt = self.connection_work.as_ref().map(|work| work.begin());
-        let phase =
-            attempt.as_ref().map(|attempt| attempt.phase(culprit_core::telemetry::ReadConnectionStage::Acquire, None));
+        let phase = attempt.as_ref().map(|attempt| attempt.phase(culprit_protocol::ReadConnectionStage::Acquire, None));
         if let Some(attempt) = &attempt {
-            attempt.connection_use(culprit_core::telemetry::ReadConnectionUse::FreshConnection);
+            attempt.connection_use(culprit_protocol::ReadConnectionUse::FreshConnection);
         }
         self.observe_work();
         let result = tokio::time::timeout(timeout, self.connector.connect_unconfigured()).await;
@@ -346,8 +346,8 @@ impl ReadSession {
         };
         if let Some(phase) = phase {
             phase.finish(match &result {
-                Ok(_) => culprit_core::telemetry::ReadConnectionOutcome::Completed,
-                Err(error) => culprit_core::telemetry::ReadConnectionOutcome::from_error(error),
+                Ok(_) => culprit_protocol::ReadConnectionOutcome::Completed,
+                Err(error) => culprit_protocol::ReadConnectionOutcome::from_error(error),
             });
         }
         if result.is_ok() {
@@ -385,8 +385,8 @@ impl ReadSession {
         let template = self.metrics.begin(sql);
         let connection_phase = self.first_query_attempt.take().map(|attempt| {
             attempt.phase(
-                culprit_core::telemetry::ReadConnectionStage::FirstQuery,
-                Some(culprit_core::telemetry::digest(sql.as_bytes())),
+                culprit_protocol::ReadConnectionStage::FirstQuery,
+                Some(culprit_model::plan::digest(sql.as_bytes())),
             )
         });
         self.observe_work();
@@ -539,7 +539,7 @@ pub fn check_declaration_limit(rows: usize, requested: usize) -> Result<()> {
 }
 
 pub async fn query(reader: &mut (impl QueryRead + ?Sized), sql: &str) -> Result<Vec<Row>> {
-    reader.query(sql, culprit_core::limits::MAX_RESULT_ROWS).await
+    reader.query(sql, culprit_model::limits::MAX_RESULT_ROWS).await
 }
 pub async fn query_one(reader: &mut (impl QueryRead + ?Sized), sql: &str) -> Result<Option<Row>> {
     let mut rows = reader.query(sql, 2).await?;
@@ -563,10 +563,10 @@ impl NativeRead for ReadSession {
     fn queries(&self) -> u32 {
         self.queries
     }
-    fn metrics(&self) -> Option<ReadWorkMetrics> {
+    fn metrics(&self) -> Option<ClientReadMetrics> {
         let mut metrics = self.metrics.snapshot()?;
         metrics.connection_work = self.connection_work.as_ref().and_then(|work| work.snapshot()).map(Box::new);
-        Some(metrics.into())
+        Some(metrics)
     }
     async fn close(&mut self) -> SourceShutdown {
         self.closed = true;
@@ -581,7 +581,7 @@ impl NativeRead for ReadSession {
         let shutdown = if self.fence.is_uncertain() { SourceShutdown::Unconfirmed } else { SourceShutdown::Quiescent };
         self.observe_work();
         if let Some(observer) = self.observation.take() {
-            observer.finish(shutdown);
+            (observer.settle)(shutdown);
         }
         shutdown
     }

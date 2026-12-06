@@ -598,3 +598,20 @@ impl SnapshotDataset {
         }
     }
 }
+
+impl From<culprit_protocol::CatalogDefinitionKind> for SnapshotDataset {
+    fn from(kind: culprit_protocol::CatalogDefinitionKind) -> Self {
+        use culprit_protocol::CatalogDefinitionKind;
+        match kind {
+            CatalogDefinitionKind::Columns => SnapshotDataset::Columns,
+            CatalogDefinitionKind::ForeignKeys => SnapshotDataset::ForeignKeys,
+            CatalogDefinitionKind::Checks
+            | CatalogDefinitionKind::UnvalidatedChecks
+            | CatalogDefinitionKind::UnvalidatedConstraints => SnapshotDataset::CheckConstraints,
+            CatalogDefinitionKind::Objects => SnapshotDataset::Objects,
+            CatalogDefinitionKind::Triggers => SnapshotDataset::Triggers,
+            CatalogDefinitionKind::Partitions => SnapshotDataset::Partitions,
+            CatalogDefinitionKind::Statistics => SnapshotDataset::Statistics,
+        }
+    }
+}

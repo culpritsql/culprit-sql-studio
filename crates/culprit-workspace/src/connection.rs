@@ -1706,8 +1706,7 @@ fn prepare_security_in(
 }
 
 fn merge_with_roster(new: &NewConnection, roster: &Roster) -> Result<(ConnectionSpec, Option<ResolvedEngine>)> {
-    let input = new.input.expose_secret();
-    let (mut spec, engine) = connstr::parse_as_in(input, new.engine.clone(), roster)?;
+    let (mut spec, engine) = connstr::parse_secret_in(&new.input, new.engine.clone(), roster)?;
     if let Some(var) = new.password_env.as_deref().filter(|v| !v.is_empty()) {
         spec.password = std::env::var(var).ok().map(Into::into).or(spec.password);
     }

@@ -66,8 +66,7 @@ impl OutputConsumerFixture {
         let engine = roster.require(&culprit_core::engine_ids::POSTGRES).unwrap();
         let database = std::env::var("CULPRIT_PREVIEW_PG_DATABASE").unwrap();
         let specification = Box::pin(specification(&database, CollectionBudget::default())).await;
-        let connector =
-            crate::wire::connector(culprit_core::ResolvedConnection::open(&specification, engine).unwrap()).unwrap();
+        let connector = crate::wire::connector(&specification, engine).unwrap();
         let admin = tokio::time::timeout(CONTROL_TIMEOUT, connector.connect_unconfigured())
             .await
             .unwrap()

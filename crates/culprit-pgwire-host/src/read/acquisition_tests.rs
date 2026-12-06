@@ -1,52 +1,68 @@
 use super::*;
-use culprit_core::engine_ids;
-use culprit_core::{
-    ConnectionSpec, ProviderReadCoverage, ProviderReadDisposition, ProviderReadKind, ProviderReadObservation,
-    ProviderSetupAccounting,
-};
+use crate::fixture as engine_ids;
+use culprit_protocol::connection::ConnectionSpec;
+use culprit_read::{ClientReadMetrics, ReaderObservation, ReaderObserver};
+use std::sync::{Arc, Mutex};
 fn connector() -> Connector {
-    let roster = culprit_portable_roster::builtin_roster();
+    let roster = crate::fixture::roster();
     {
         let owner = roster.require(&engine_ids::POSTGRES).unwrap();
         Connector::new_in(
-            culprit_core::ResolvedConnection::open(
-                &ConnectionSpec {
-                    engine: Some(engine_ids::POSTGRES),
-                    host: "no-native-dispatch.invalid".into(),
-                    user: Some("monitor".into()),
-                    ..Default::default()
-                },
-                owner,
-            )
-            .unwrap(),
+            &ConnectionSpec {
+                engine: Some(engine_ids::POSTGRES),
+                host: "no-native-dispatch.invalid".into(),
+                user: Some("monitor".into()),
+                ..Default::default()
+            },
+            owner,
             crate::policy::fixture(owner.id()),
         )
     }
     .unwrap()
 }
+#[derive(Default)]
+struct Observations {
+    counts: Arc<Mutex<Vec<u32>>>,
+    shutdown: Arc<Mutex<Option<SourceShutdown>>>,
+}
+impl ReaderObserver<ClientReadMetrics> for Observations {
+    fn reader_started(&self, owner: culprit_model::ResolvedEngine) -> ReaderObservation<ClientReadMetrics> {
+        assert_eq!(owner.id(), engine_ids::POSTGRES);
+        let counts = self.counts.clone();
+        let shutdown = self.shutdown.clone();
+        ReaderObservation {
+            checkpoint: Arc::new(move |count, work| {
+                assert!(work.is_some_and(|metrics| metrics.is_valid()));
+                counts.lock().unwrap().push(count);
+            }),
+            settle: Box::new(move |result| *shutdown.lock().unwrap() = Some(result)),
+        }
+    }
+    fn untracked_enrichment(&self) {
+        panic!("no enrichment was dispatched");
+    }
+}
+impl crate::connect::WireObserver for Observations {
+    fn untracked_cancellation(&self) {
+        panic!("no cancellation was dispatched");
+    }
+}
 #[tokio::test]
-async fn normal_wire_setup_is_counted_in_the_same_reader_without_a_second_allowance() {
-    let owner =
-        ProviderReadObservation::begin("0123456789abcdef0123456789abcdef".into(), ProviderReadKind::Probe).unwrap();
-    let operation = owner.operation().unwrap();
-    let context = operation.context();
-    context.complete_reader_coverage();
+async fn closing_an_undispatched_application_reader_checkpoints_and_settles_once() {
+    let observer = Arc::new(Observations::default());
     let scope = ApplicationReadScope::new();
-    let mut reader =
-        ReadSession::application(connector().with_read_context(context), crate::connect::COLLECTOR, scope.clone());
+    let mut reader = ReadSession::application(
+        connector().with_observer(Some(observer.clone())),
+        crate::connect::COLLECTOR,
+        scope.clone(),
+    );
     assert_eq!(reader.deadline, scope.deadline);
-    assert_eq!(reader.queries, 0);
     assert!(!reader.initialized);
     assert!(reader.client.is_none());
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
-    let _ = operation.source_finished(&Ok::<(), culprit_core::Error>(()), ProviderReadDisposition::NotStarted, Ok(()));
-    let attempt = owner.finish(Ok(()));
-    let summary = attempt.acquisition().unwrap();
-    assert!(summary.is_valid());
-    assert_eq!(summary.coverage, ProviderReadCoverage::Complete);
-    assert_eq!(summary.readers[0].queries, Some(0));
-    assert_eq!(summary.readers[0].setup_queries, None);
-    assert_eq!(summary.readers[0].setup_accounting, ProviderSetupAccounting::IncludedInReaderWork);
+    drop(reader);
+    assert_eq!(*observer.counts.lock().unwrap(), vec![0]);
+    assert_eq!(*observer.shutdown.lock().unwrap(), Some(SourceShutdown::Quiescent));
 }
 #[test]
 fn native_telemetry_constructor_keeps_its_original_budget_and_no_normal_observer() {

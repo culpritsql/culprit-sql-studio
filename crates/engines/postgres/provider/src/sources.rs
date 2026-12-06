@@ -191,7 +191,7 @@ mod archive_sources_tests {
 
     #[test]
     fn archive_sources_match_provider_coverage() {
-        let roster = culprit_portable_roster::builtin_roster();
+        let roster = crate::native_roster();
         let owner = roster.require(&culprit_core::engine_ids::POSTGRES).unwrap();
         let declared =
             culprit_core::native_spec(owner).archive_placeholder_sources().iter().copied().collect::<BTreeSet<_>>();

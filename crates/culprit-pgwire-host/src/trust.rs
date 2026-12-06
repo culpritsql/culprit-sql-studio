@@ -1,5 +1,5 @@
 //! Planner privilege isolation for PostgreSQL-wire engines (`EXPLAIN` evaluates reachable functions/operators).
-use culprit_core::{Error, Result};
+use culprit_model::{Error, Result};
 use culprit_pgwire::WireClient;
 
 use crate::connect::map_error;

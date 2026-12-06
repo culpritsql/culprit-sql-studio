@@ -2,7 +2,7 @@
 use super::{Factory, owned_fixture, retained_activity};
 use culprit_admission::SourceGate;
 use culprit_collector_host::capture::collect_once;
-use culprit_core::{ConnectionSpec, Provider, telemetry::*};
+use culprit_core::{ConnectionSpec, telemetry::*};
 use culprit_read::cancellation::CollectionCancellation;
 
 mod fixture;

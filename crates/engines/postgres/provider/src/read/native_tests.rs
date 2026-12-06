@@ -23,10 +23,10 @@ fn spec() -> ConnectionSpec {
     }
 }
 fn connector() -> Connector {
-    let roster = culprit_portable_roster::builtin_roster();
+    let roster = crate::native_roster();
     {
         let owner = roster.require(&engine_ids::POSTGRES).unwrap();
-        crate::wire::connector(culprit_core::ResolvedConnection::open(&spec(), owner).unwrap())
+        crate::wire::connector(&spec(), owner)
     }
     .unwrap()
 }
@@ -37,7 +37,7 @@ fn session(budget: CollectionBudget) -> ReadSession {
 #[tokio::test]
 #[ignore = "requires the owned loopback PostgreSQL provider fixture"]
 async fn interactive_transport_loss_cannot_claim_quiet_shutdown() {
-    let roster = culprit_portable_roster::builtin_roster();
+    let roster = crate::native_roster();
     use culprit_core::{ConnectionEndpoint, ConnectionTransport};
     use std::sync::Arc;
     struct Route(std::net::SocketAddr);
@@ -62,7 +62,7 @@ async fn interactive_transport_loss_cannot_claim_quiet_shutdown() {
     });
     let routed = {
         let owner = roster.require(&engine_ids::POSTGRES).unwrap();
-        crate::wire::connector(culprit_core::ResolvedConnection::open(&spec, owner).unwrap())
+        crate::wire::connector(&spec, owner)
     }
     .unwrap();
     let client = routed.connect_unsettled_for_test(crate::connect::COLLECTOR).await.unwrap();
@@ -216,7 +216,7 @@ async fn native_disconnect_without_ready_poisoning_blocks_the_next_source_withou
         connector: connection.clone(),
         environment: default_spec.environment,
     };
-    assert_eq!(culprit_core::Provider::source_shutdown(&provider), SourceShutdown::Unconfirmed);
+    assert_eq!(provider.source_shutdown(), SourceShutdown::Unconfirmed);
     let mut next = ReadSession::new(connection, CollectionBudget::default());
     assert_eq!(
         CollectionStop::from_error(&next.query("SELECT 42", 1).await.err().unwrap()),

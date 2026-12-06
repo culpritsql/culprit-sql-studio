@@ -1,8 +1,8 @@
 //! Existing native driver acceptance assertions shared by nonce-owned fixture entry points only.
 use super::*;
-use culprit_core::ErrorCode;
+use culprit_model::ErrorCode;
 
-pub async fn timeout_confirmed(connector: &Connector) -> ReadWorkMetrics {
+pub async fn timeout_confirmed(connector: &Connector) -> ClientReadMetrics {
     let mut reader = ReadSession::new(
         connector.clone(),
         CollectionBudget { statement_timeout_ms: 500, total_timeout_ms: 10000, ..Default::default() },
@@ -19,7 +19,7 @@ pub async fn timeout_confirmed(connector: &Connector) -> ReadWorkMetrics {
     assert_eq!(metrics.templates.iter().map(|metric| metric.timeouts).sum::<u32>(), 1);
     metrics
 }
-pub async fn dropped_caller_confirmed(connector: &Connector) -> ReadWorkMetrics {
+pub async fn dropped_caller_confirmed(connector: &Connector) -> ClientReadMetrics {
     let mut reader = ReadSession::new(
         connector.clone(),
         CollectionBudget { statement_timeout_ms: 10000, total_timeout_ms: 30000, ..Default::default() },

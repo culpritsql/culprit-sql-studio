@@ -19,7 +19,7 @@ pub(crate) fn interactive_observe(connector: Connector, timeout: Duration) -> Re
 /// Bounds a single borrowed sub-read inside an already-owned [`ReadSession`] whose caller still settles `.finish()`.
 pub(crate) async fn substep_deadline<T>(
     budget: Duration,
-    work: impl std::future::Future<Output = culprit_core::Result<T>>,
-) -> culprit_core::Result<T> {
-    tokio::time::timeout(budget, work).await.unwrap_or_else(|_| Err(culprit_core::limits::timeout_error()))
+    work: impl std::future::Future<Output = culprit_model::Result<T>>,
+) -> culprit_model::Result<T> {
+    tokio::time::timeout(budget, work).await.unwrap_or_else(|_| Err(culprit_model::limits::timeout_error()))
 }

@@ -63,7 +63,7 @@ async fn collected(
     factory: &dyn SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles>,
     request: CollectionRequest,
 ) -> Captured {
-    let roster = culprit_portable_roster::builtin_roster();
+    let roster = crate::native_roster();
     let mut lease = outbox.reserve("maintenance", &request).await.unwrap();
     let identity = lease.identity().clone();
     let output = lease.directory().to_owned();
@@ -330,7 +330,7 @@ async fn a_fresh_native_blocker_different_from_the_historical_locker_does_not_re
         &current.source,
         &rows,
         true,
-        &culprit_portable_roster::builtin_roster(),
+        &crate::native_roster(),
     )
     .unwrap();
     assert_eq!(report.original, focus.parent);

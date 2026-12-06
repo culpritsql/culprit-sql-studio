@@ -1,25 +1,22 @@
 use super::*;
 use crate::connect::{COLLECTOR, INTERACTIVE};
-use culprit_core::ConnectionSpec;
-use culprit_core::engine_ids;
+use crate::fixture as engine_ids;
+use culprit_protocol::connection::ConnectionSpec;
 
 fn connector() -> Connector {
-    let roster = culprit_portable_roster::builtin_roster();
+    let roster = crate::fixture::roster();
     {
         let owner = roster.require(&engine_ids::POSTGRES).unwrap();
         Connector::new_in(
-            culprit_core::ResolvedConnection::open(
-                &ConnectionSpec {
-                    engine: Some(engine_ids::POSTGRES),
-                    host: "no-native-dispatch.invalid".into(),
-                    port: Some(9),
-                    database: Some("unconnected".into()),
-                    user: Some("monitor".into()),
-                    ..Default::default()
-                },
-                owner,
-            )
-            .unwrap(),
+            &ConnectionSpec {
+                engine: Some(engine_ids::POSTGRES),
+                host: "no-native-dispatch.invalid".into(),
+                port: Some(9),
+                database: Some("unconnected".into()),
+                user: Some("monitor".into()),
+                ..Default::default()
+            },
+            owner,
             crate::policy::fixture(owner.id()),
         )
     }
@@ -34,7 +31,7 @@ fn normal_setup_preserves_the_original_native_batch_and_independent_collector_se
         assert_eq!(reader.setup_sql(), crate::connect::session_setup(limits));
         assert_eq!(reader.deadline, scope.deadline);
         assert!(reader.remaining().unwrap() <= limits.statement_timeout);
-        assert_eq!(reader.budget.page_bytes as usize, culprit_core::limits::MAX_RESULT_BYTES);
+        assert_eq!(reader.budget.page_bytes as usize, culprit_model::limits::MAX_RESULT_BYTES);
         assert_eq!(reader.queries(), 0);
         assert!(reader.metrics().unwrap().templates.is_empty());
         assert!(reader.client.is_none());

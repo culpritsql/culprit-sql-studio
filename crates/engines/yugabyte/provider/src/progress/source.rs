@@ -85,7 +85,7 @@ impl<R: NativeRead + culprit_pgwire_host::NoticeRead> ObservationReader for Read
         self.io.queries()
     }
     fn read_metrics(&self) -> Option<ReadWorkMetrics> {
-        self.io.metrics()
+        self.io.metrics().map(Into::into)
     }
     async fn close(&mut self) -> SourceShutdown {
         self.io.close().await

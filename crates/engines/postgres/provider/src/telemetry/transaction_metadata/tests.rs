@@ -33,7 +33,7 @@ impl NativeRead for Scripted {
     fn queries(&self) -> u32 {
         self.native.queries()
     }
-    fn metrics(&self) -> Option<ReadWorkMetrics> {
+    fn metrics(&self) -> Option<culprit_read::ClientReadMetrics> {
         self.native.metrics()
     }
     async fn close(&mut self) -> SourceShutdown {
@@ -349,7 +349,7 @@ fn actual_concrete_source_futures_and_output_stay_bounded_without_polling_or_a_d
 const FRESH_AT: &str = "2026-11-15T10:01:10.000003Z";
 const SECOND_AT: &str = "2026-11-15T10:01:11.000003Z";
 async fn continuation_request() -> CollectionRequest {
-    let roster = culprit_portable_roster::builtin_roster();
+    let roster = crate::native_roster();
     let first_request = request().await;
     let first =
         capture_with_grammar(&mut scripted(), "fixture.invalid", 9, &first_request, crate::fixture_owner().grammar())
@@ -403,7 +403,7 @@ async fn continuation_request() -> CollectionRequest {
 }
 #[tokio::test]
 async fn continuation_uses_the_same_native_reader_query_envelope_and_completed_original_proof() {
-    let roster = culprit_portable_roster::builtin_roster();
+    let roster = crate::native_roster();
     let request = continuation_request().await;
     let mut source = frozen(scripted_at(SECOND_AT), &request);
     let description = source.describe().await.unwrap();
@@ -433,16 +433,13 @@ async fn continuation_uses_the_same_native_reader_query_envelope_and_completed_o
     let connector = {
         let owner = roster.require(&engine_ids::POSTGRES).unwrap();
         crate::wire::connector(
-            culprit_core::ResolvedConnection::open(
-                &culprit_core::ConnectionSpec {
-                    engine: Some(engine_ids::POSTGRES),
-                    host: "fixture.invalid".into(),
-                    port: Some(9),
-                    ..Default::default()
-                },
-                owner,
-            )
-            .unwrap(),
+            &culprit_core::ConnectionSpec {
+                engine: Some(engine_ids::POSTGRES),
+                host: "fixture.invalid".into(),
+                port: Some(9),
+                ..Default::default()
+            },
+            owner,
         )
     }
     .unwrap();

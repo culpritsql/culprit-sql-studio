@@ -69,9 +69,7 @@ impl ReadWorkMetrics {
     }
 
     pub fn has_unconfirmed_work(&self) -> bool {
-        self.connection_work.as_ref().is_some_and(|work| work.has_unconfirmed_work())
-            || self.active_tasks > 0
-            || self.templates.iter().any(|metric| metric.unconfirmed_cancellations > 0)
+        culprit_read::has_unconfirmed_client_work(self.connection_work.as_deref(), self.active_tasks, &self.templates)
             || self.native_session_work.as_ref().is_some_and(|work| work.has_unconfirmed_work())
     }
     pub fn summary(&self, source: Option<&CollectionDescription>) -> Result<ReadWorkSummary> {

@@ -4,14 +4,14 @@ use crate::{
     native_test_support::{self, case},
     read::{ApplicationReadScope, ReadSession},
 };
-use culprit_core::{Provider, RecordedStatement, SnapshotOptions, telemetry::*};
+use culprit_core::{RecordedStatement, SnapshotOptions, telemetry::*};
 use culprit_read::cancellation::CollectionCancellation;
 use std::time::Duration;
 
 #[tokio::test]
 #[ignore = "requires the existing nonce-owned PostgreSQL supervisor; recorded native entry/current estimated replan only"]
 async fn owned_recorded_statement_resolves_full_native_entry_and_refuses_rebinding_before_planning() {
-    let roster = culprit_portable_roster::builtin_roster();
+    let roster = crate::native_roster();
     let cancellation = CollectionCancellation::default();
     let database = native_test_support::connection_spec().database.unwrap();
     let specification = native_test_support::specification(&database, CollectionBudget::default()).await;
@@ -21,7 +21,7 @@ async fn owned_recorded_statement_resolves_full_native_entry_and_refuses_rebindi
         let mut reader = ReadSession::application(
             {
                 let owner = roster.require(&culprit_core::engine_ids::POSTGRES).unwrap();
-                crate::wire::connector(culprit_core::ResolvedConnection::open(&specification, owner).unwrap())
+                crate::wire::connector(&specification, owner)
             }?,
             INTERACTIVE,
             scope,
@@ -38,7 +38,7 @@ async fn owned_recorded_statement_resolves_full_native_entry_and_refuses_rebindi
                 .acquire("recorded-native-entry", &SnapshotOptions { plans: 0, top_queries: 32, ..Default::default() }),
         )
         .await?
-        .compose(provider.engine(), &culprit_portable_roster::builtin_roster())?;
+        .compose(provider.engine(), &crate::native_roster())?;
         let query = snapshot
             .queries()
             .iter()

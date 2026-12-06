@@ -1,15 +1,17 @@
 //! The selected provider supplies the SQL features and codec for a wire session.
 
-use culprit_core::{EngineId, Error, Plan, PlanKind, ResolvedEngine, Result};
+use culprit_model::{
+    EngineId, Error, ResolvedEngine, Result,
+    plan::{PlanKind, PlanWire},
+};
 
 pub use culprit_protocol::GenericExplain as GenericPlan;
 
-pub type DecodePlan = fn(&str, PlanKind, &str, ResolvedEngine) -> Result<Plan>;
+pub type DecodePlan<F> = fn(&str, PlanKind, &str, ResolvedEngine) -> Result<PlanWire<F>>;
 
 pub struct PlanPolicy {
     pub analyze_option: &'static str,
     pub generic: fn(u32) -> Result<GenericPlan>,
-    pub decode: DecodePlan,
     pub withheld: fn(&[String]) -> Error,
 }
 
@@ -22,14 +24,14 @@ pub struct WirePolicy {
 
 #[cfg(test)]
 pub(crate) fn fixture(id: EngineId) -> &'static WirePolicy {
-    use culprit_core::{ErrorCode, engine_ids, t};
+    use crate::fixture as engine_ids;
+    use culprit_model::{ErrorCode, t};
     fn host_refused() -> Error {
         Error::new(ErrorCode::PermissionDenied, t!("provider.postgres.connect.entra_host"))
     }
     const PLAN: PlanPolicy = PlanPolicy {
         analyze_option: "DETAIL",
         generic: |_| Ok(GenericPlan::PreparedFallback),
-        decode: |_, _, _, _| panic!("wire-only fixture"),
         withheld: |_| panic!("wire-only fixture"),
     };
     static PRIMARY: WirePolicy = WirePolicy {

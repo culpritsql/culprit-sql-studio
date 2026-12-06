@@ -30,6 +30,16 @@ pub trait WorkerBlockingOwner: Clone {
     fn session(&self) -> Option<NativeActivityIdentity>;
 }
 
+impl WorkerBlockingOwner for culprit_protocol::ActivityWaitOwner {
+    fn is_valid(&self) -> bool {
+        self.is_valid()
+    }
+
+    fn session(&self) -> Option<NativeActivityIdentity> {
+        self.session()
+    }
+}
+
 pub const MAX_WORKER_TASKS: usize = 128;
 pub const MAX_WORKER_WAITERS: usize = 128;
 pub const MAX_WORKER_REQUESTS: usize = MAX_WORKER_TASKS + MAX_WORKER_WAITERS;

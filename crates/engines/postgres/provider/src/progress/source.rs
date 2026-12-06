@@ -46,7 +46,7 @@ fn open(
     };
     let mut io = ReadSession::new(connector.clone(), request.budget.clone());
     if let Some(guard) = &profile {
-        io = io.with_profile(guard.clone());
+        io = io.with_profile(guard.native_guard());
     }
     let reader =
         Reader { grammar: connector.owner().grammar(), host: connector.host, port: connector.port, io, verified: None };
@@ -85,7 +85,7 @@ impl<R: NativeRead> ObservationReader for Reader<R> {
         self.io.queries()
     }
     fn read_metrics(&self) -> Option<ReadWorkMetrics> {
-        self.io.metrics()
+        self.io.metrics().map(Into::into)
     }
     async fn close(&mut self) -> SourceShutdown {
         self.io.close().await
@@ -227,7 +227,7 @@ mod tests {
 
     #[tokio::test]
     async fn non_index_native_rows_keep_their_source_and_exact_identity_through_frozen_export() {
-        let roster = culprit_portable_roster::builtin_roster();
+        let roster = crate::native_roster();
         for (empty, row, native_source) in [
             (1, test_support::vacuum_progress(180_000, &[]), vacuum::SOURCE),
             (2, test_support::analyze_progress(&[]), analyze::SOURCE),

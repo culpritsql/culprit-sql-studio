@@ -1,0 +1,99 @@
+//! Bind settled Postgres operations and owner-native plans at provider registration.
+use culprit_core::{
+    ExplainMode, LiveState, Plan, Provider, Result, ResultSet, ServerInfo, SessionAction, SessionActionOutcome,
+    SessionActionTarget, SnapshotAcquisition, SnapshotOptions, facts::postgres::bind_plan,
+};
+use culprit_postgres_provider::{PostgresProvider, component_version};
+
+pub(super) struct PostgresBinding(pub(super) PostgresProvider);
+
+#[async_trait::async_trait]
+impl Provider for PostgresBinding {
+    fn as_telemetry(&self) -> Option<&dyn culprit_core::TelemetryProvider> {
+        Some(&self.0)
+    }
+
+    fn source_shutdown(&self) -> culprit_core::telemetry::SourceShutdown {
+        self.0.source_shutdown()
+    }
+
+    fn collector_version(&self) -> culprit_core::ComponentVersion {
+        component_version()
+    }
+
+    fn engine(&self) -> culprit_core::ResolvedEngine {
+        self.0.engine()
+    }
+
+    async fn probe(&self) -> Result<ServerInfo> {
+        self.0.probe().await
+    }
+
+    async fn acquire(&self, connection: &str, options: &SnapshotOptions) -> Result<SnapshotAcquisition> {
+        self.0.acquire(connection, options).await
+    }
+
+    async fn explain(&self, sql: &str, mode: ExplainMode) -> Result<Plan> {
+        bind_plan(self.0.explain(sql, mode).await?)
+    }
+
+    async fn interrupt_session(
+        &self,
+        target: &SessionActionTarget,
+        action: SessionAction,
+    ) -> Result<SessionActionOutcome> {
+        self.0.interrupt_session(target, action).await
+    }
+
+    async fn lock_waits(&self) -> Result<Vec<culprit_core::LockWait>> {
+        self.0.lock_waits().await
+    }
+
+    async fn deadlocks_in(
+        &self,
+        since_hours: f64,
+        _engine: culprit_core::EngineAccess,
+    ) -> Result<culprit_core::DeadlockReport> {
+        self.0.deadlocks(since_hours).await
+    }
+
+    async fn recorded_changes_in(
+        &self,
+        since: &str,
+        _engine: culprit_core::EngineAccess,
+    ) -> Result<Vec<culprit_core::ChangeEvent>> {
+        self.0.recorded_changes(since).await
+    }
+
+    async fn wait_sample(&self, seconds: u32) -> Result<culprit_core::WaitSample> {
+        self.0.wait_sample(seconds).await
+    }
+
+    async fn explain_recorded(&self, statement: culprit_core::RecordedStatement<'_>) -> Result<Plan> {
+        bind_plan(self.0.explain_recorded(statement).await?)
+    }
+
+    async fn explain_hypothetical(&self, sql: &str, indexes: &[String]) -> Result<Plan> {
+        bind_plan(self.0.explain_hypothetical(sql, indexes).await?)
+    }
+
+    async fn query_progress(&self, session: &str, with_plan: bool) -> Result<culprit_core::QueryProgress> {
+        self.0.query_progress(session, with_plan).await
+    }
+
+    async fn live(&self) -> Result<LiveState> {
+        self.0.live().await
+    }
+
+    async fn run(&self, sql: &str, limit: usize) -> Result<ResultSet> {
+        self.0.run(sql, limit).await
+    }
+
+    async fn preview(&self, sql: &str, limit: usize) -> Result<ResultSet> {
+        self.0.preview(sql, limit).await
+    }
+
+    async fn execute(&self, sql: &str, limit: usize) -> Result<ResultSet> {
+        self.0.execute(sql, limit).await
+    }
+}

@@ -44,6 +44,15 @@ pub fn parse_with_roster(input: &str, roster: &Roster) -> Result<ConnectionSpec>
     parse_as_in(input, None, roster).map(|(spec, _)| spec)
 }
 
+/// Parse credential-bearing input at the point where its connection and owner are resolved.
+pub fn parse_secret_in(
+    input: &culprit_core::Secret,
+    picked: Option<EngineId>,
+    roster: &Roster,
+) -> Result<(ConnectionSpec, Option<ResolvedEngine>)> {
+    parse_as_in(input.expose_secret(), picked, roster)
+}
+
 /// Recognize password syntax even when the complete connection string cannot be parsed.
 pub fn has_password(input: &str, engine: Option<EngineId>) -> bool {
     has_password_syntax(input)

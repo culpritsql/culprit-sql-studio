@@ -141,3 +141,5 @@ pub mod catalog_scan;
 pub mod lock_capture;
 pub mod scan;
 pub mod scan_counters;
+
+pub mod plan_capture;

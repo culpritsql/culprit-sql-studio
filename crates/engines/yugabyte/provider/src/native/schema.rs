@@ -2,7 +2,7 @@
 use super::metadata::Metadata;
 use super::*;
 use culprit_core::MeasurementScope;
-use culprit_pgwire_host::catalog::{self, KindExt};
+use culprit_pgwire_host::catalog;
 use culprit_yugabyte_knowledge::catalog_scan::OriginalRelation;
 use culprit_yugabyte_knowledge::family::catalog::DefinitionIdentity as _;
 use culprit_yugabyte_knowledge::family::catalog::{DefinitionRead, DefinitionText};
@@ -20,7 +20,7 @@ impl Kind {
         match self {
             Self::Tables => SnapshotDataset::Tables,
             Self::Indexes => SnapshotDataset::Indexes,
-            Self::Catalog(kind) => kind.dataset(),
+            Self::Catalog(kind) => kind.into(),
             Self::Settings => SnapshotDataset::Settings,
         }
     }

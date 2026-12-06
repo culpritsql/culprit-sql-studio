@@ -129,8 +129,8 @@ mod tests {
     #[tokio::test]
     #[ignore = "requires dev/timescale and CULPRIT_TIMESCALE_TEST_PORT"]
     async fn live_disappeared_relations_leave_measurements_unknown_and_collection_succeeds() {
-        let roster = culprit_portable_roster::builtin_subset(&[engine_ids::POSTGRES]).unwrap();
-        use culprit_core::{ConnectionSpec, Provider, SnapshotOptions};
+        let roster = crate::native_roster();
+        use culprit_core::{ConnectionSpec, SnapshotOptions};
         let spec = ConnectionSpec {
             engine: Some(engine_ids::POSTGRES),
             host: "127.0.0.1".into(),
@@ -163,7 +163,7 @@ mod tests {
         let snapshot = provider
             .acquire("timescale-collection-test", &SnapshotOptions::default())
             .await
-            .and_then(|input| input.compose(provider.engine(), &culprit_portable_roster::builtin_roster()))
+            .and_then(|input| input.compose(provider.engine(), &crate::native_roster()))
             .unwrap();
         assert!(snapshot.tables.iter().any(|t| t.storage.as_ref().is_some_and(|s| s.hypertable.is_some())));
         for source in [sources::HYPERTABLES, sources::CHUNKS, sources::HYPERTABLE_INDEXES] {

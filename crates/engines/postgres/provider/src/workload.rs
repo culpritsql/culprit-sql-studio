@@ -338,6 +338,7 @@ async fn attach_plans(
             {
                 continue;
             }
+            let Ok(plan) = culprit_core::facts::postgres::bind_plan(plan) else { continue };
             queries[index].plan = Some(plan);
             planned += 1;
         }

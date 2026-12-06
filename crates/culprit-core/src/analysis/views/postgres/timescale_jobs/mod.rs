@@ -8,7 +8,6 @@ use crate::{
 use culprit_model::{Error, Metric, Result, format, locate_error, t};
 use std::collections::BTreeMap;
 
-pub(crate) mod continuous_aggregates;
 pub(crate) mod executions;
 pub(crate) mod points;
 
@@ -110,7 +109,10 @@ pub(crate) fn explain_bounded(
             )) => points::run(row, point),
             crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(
                 crate::facts::PostgresFact::TimescaleContinuousAggregate(point),
-            )) => continuous_aggregates::entry(row, point, engine.profile().dialect()),
+            )) => {
+                let (section, metrics) = point.section_entry(engine.profile().dialect());
+                JobEntry::from_observation(row, JobEntryKind::ContinuousAggregate, None, section, metrics)
+            }
             _ => Err(locate_error!(Error::invalid(t!("view.jobs.invalid")))),
         })
         .collect::<Result<Vec<_>>>()?;

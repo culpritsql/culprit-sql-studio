@@ -21,7 +21,6 @@ use crate::read::{NativeRead, ReadSession};
 use crate::rows::Row;
 use culprit_core::read_adapter::{SnapshotReader, SnapshotRecheck, SnapshotRecord, SnapshotScope, SnapshotSource};
 use culprit_core::{Error, ErrorCode, Result, telemetry::*};
-use culprit_pgwire_host::catalog::KindExt;
 use culprit_read::ReadBatch;
 pub(crate) use recipes::{declarations, open as source, profile_selectors, profile_source};
 use snapshot_io::SnapshotIo;
@@ -51,7 +50,7 @@ impl Recipe {
             Self::Replication => SnapshotDataset::Replication,
             Self::Sequences => SnapshotDataset::Sequences,
             Self::Cleanup => SnapshotDataset::Cleanup,
-            Self::Catalog(kind) => kind.dataset(),
+            Self::Catalog(kind) => kind.into(),
         }
     }
     fn name(self) -> &'static str {
@@ -331,7 +330,7 @@ fn snapshot_source_with_profile(
 ) -> Result<Box<dyn TelemetrySource>> {
     let io = ReadSession::new(connector.clone(), request.budget.clone());
     let io = match &profile {
-        Some(profile) => io.with_profile(profile.clone()),
+        Some(profile) => io.with_profile(profile.native_guard()),
         None => io,
     };
     let reader = PostgresSnapshotReader {
@@ -666,7 +665,7 @@ impl<R: SnapshotIo> SnapshotReader for PostgresSnapshotReader<R> {
         self.io.queries()
     }
     fn read_metrics(&self) -> Option<ReadWorkMetrics> {
-        self.io.metrics()
+        self.io.metrics().map(Into::into)
     }
     async fn close(&mut self) -> SourceShutdown {
         self.io.close().await

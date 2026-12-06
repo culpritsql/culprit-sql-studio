@@ -42,11 +42,23 @@ pub struct ClientReadMetrics {
     pub templates: Vec<ReadQueryMetrics>,
 }
 impl ClientReadMetrics {
+    pub fn has_unconfirmed_work(&self) -> bool {
+        has_unconfirmed_client_work(self.connection_work.as_deref(), self.active_tasks, &self.templates)
+    }
     pub fn is_valid(&self) -> bool {
         self.connection_work.as_ref().is_none_or(|work| work.is_valid()) && valid_read_templates(&self.templates)
     }
 }
 
+pub fn has_unconfirmed_client_work(
+    connection: Option<&ReadConnectionWork>,
+    active_tasks: u32,
+    templates: &[ReadQueryMetrics],
+) -> bool {
+    connection.is_some_and(ReadConnectionWork::has_unconfirmed_work)
+        || active_tasks > 0
+        || templates.iter().any(|metric| metric.unconfirmed_cancellations > 0)
+}
 #[derive(Clone)]
 pub struct ReadMetricsRecorder {
     grammar: &'static GrammarProfile,
