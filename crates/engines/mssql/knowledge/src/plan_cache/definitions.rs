@@ -67,7 +67,7 @@ impl MssqlCachedPayload {
 }
 
 /// Table-valued parameter bindings require available statement SQL; other relational inputs do not.
-pub fn statement_identifies_inputs(sql: &DefinitionPayload, bindings: &[MssqlRelationalInputBinding]) -> bool {
+fn statement_identifies_inputs(sql: &DefinitionPayload, bindings: &[MssqlRelationalInputBinding]) -> bool {
     sql.is_available()
         || bindings
             .iter()

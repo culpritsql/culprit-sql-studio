@@ -106,8 +106,8 @@ impl OperationalBatch {
         Self { source, population, complete_scope, error_code: None }
     }
 }
-pub const SHARED_OPERATIONAL_CAPTURE_SOURCE: &str = "shared-operational-state";
-pub const OPERATIONAL_CAPTURE_SOURCE: &str = "operational-state";
+const SHARED_OPERATIONAL_CAPTURE_SOURCE: &str = "shared-operational-state";
+const OPERATIONAL_CAPTURE_SOURCE: &str = "operational-state";
 
 pub struct OperationalFrame {
     pub context: NativeReadContext,

@@ -7,7 +7,7 @@ use culprit_protocol::{
 };
 use std::collections::{BTreeMap, BTreeSet};
 
-pub const REPLICA_GROUP_DIMENSION: &str = "replica_group_id";
+const REPLICA_GROUP_DIMENSION: &str = "replica_group_id";
 
 #[derive(Clone)]
 pub struct HistoryMetadata {

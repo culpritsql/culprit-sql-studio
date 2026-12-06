@@ -28,7 +28,7 @@ pub fn limitation() -> String {
     t!("view.maintenance_progress.limit.ysql")
 }
 
-pub fn commit_context() -> String {
+pub(crate) fn commit_context() -> String {
     crate::family::maintenance_commit_context()
 }
 
