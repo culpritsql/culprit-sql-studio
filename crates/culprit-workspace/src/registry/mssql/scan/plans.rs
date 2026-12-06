@@ -16,8 +16,6 @@ use culprit_mssql_provider::{
 use culprit_plans::insights::PlanInsight;
 use culprit_read::ReadBatch;
 
-mod cached_definitions;
-mod hints;
 mod relational_inputs;
 mod retained_definitions;
 mod retained_parameters;
@@ -30,7 +28,7 @@ pub(super) fn mssql_owner() -> culprit_core::engines::ResolvedEngine {
     roster().require(&engine_ids::MSSQL).unwrap()
 }
 
-pub(super) fn test_read_context(database: &str) -> NativeReadContext {
+fn test_read_context(database: &str) -> NativeReadContext {
     NativeReadContext {
         target: DatabaseIdentity::server(engine_ids::MSSQL, database, "controlled-fixture.invalid", 1433, None).into(),
         partition: SourcePartition::InstanceLocal {

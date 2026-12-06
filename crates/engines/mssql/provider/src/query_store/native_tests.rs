@@ -235,7 +235,12 @@ async fn native_query_store_fragments_definitions_and_interactive_projections_ag
     assert!(memory.average_kb.is_some() && memory.last_kb.is_some() && memory.maximum_kb.is_some());
     let gateways = crate::compiler_gateways::read(&mut reader, 512).await.unwrap();
     assert!(!gateways.is_empty());
-    assert!(gateways.iter().all(|gateway| crate::compiler_gateways::gateway_observation(gateway).unwrap().is_valid()));
+    assert!(gateways.iter().all(|gateway| {
+        let (key, counters) = gateway.sample().unwrap().into_parts();
+        !key.is_empty()
+            && counters.is_valid()
+            && culprit_mssql_knowledge::request_work::compiler::CompilerGatewayFacts::from_counters(&counters).is_ok()
+    }));
     let compile_queue = crate::queues::read(&mut reader, QueueKind::CompilationRequests).await.unwrap();
     assert_eq!(compile_queue.count, "0");
     assert_eq!(compile_queue.minimum_wait_ms, 1000);

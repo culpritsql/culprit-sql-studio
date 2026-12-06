@@ -75,9 +75,9 @@ pub(crate) async fn measured_read(
 }
 
 #[cfg(test)]
-pub(crate) fn measurement_receipt(work: crate::SourceReadMetrics) -> crate::read::measurement::MeasurementReceipt {
-    let bound = culprit_core::facts::mssql::bind_reader_work(work);
-    crate::read::measurement::MeasurementReceipt { valid: bound.is_valid(), metrics: serde_json::json!(bound) }
+fn measurement_receipt(work: crate::SourceReadMetrics) -> crate::read::measurement::MeasurementReceipt {
+    let valid = work.is_valid(culprit_read::ClientReadMetrics::is_valid, culprit_read::ClientReadMetrics::task_count);
+    crate::read::measurement::MeasurementReceipt { valid, metrics: serde_json::json!(work) }
 }
 
 pub(crate) async fn measured_read_with_receipt(

@@ -1,39 +1,14 @@
 use super::harness::{binding, compose_populations, denied, extend, route_probe};
-use culprit_core::{
-    Coverage, DatabaseIdentity, PopulationAcquisition, Provider, Snapshot, SnapshotDraft as SavedSnapshot,
-    SnapshotOptions, SourceState, WorkloadKind, engine_ids,
-    telemetry::{CollectionStop, SourceShutdown},
-};
-use culprit_model::workload::RuntimePopulationCatalog;
+use culprit_core::{DatabaseIdentity, Provider, SnapshotOptions, engine_ids, telemetry::SourceShutdown};
 use culprit_mssql::{
-    query_store::{identity::query_identity, replicas::Catalog as ReplicaCatalog},
+    query_store::identity::query_identity,
     row::{NativeRow, Val},
-    scan::{MAX_POPULATION_SNAPSHOT_BYTES, PopulationWorkloads, WorkloadRead, serialized_size},
 };
-use culprit_mssql_provider::{
-    native_test_support::scripted::{self, compilation_row, demo_workload, replace},
-    sources,
-};
+use culprit_mssql_provider::native_test_support::scripted::{self, compilation_row, replace};
 use std::{
     collections::VecDeque,
     sync::{Arc, Mutex},
 };
-
-fn shared() -> Snapshot {
-    let mut snapshot: Box<SavedSnapshot> =
-        serde_json::from_str(include_str!("../../../../../../fixtures/mssql-demo.json")).unwrap();
-    snapshot.options = Some(SnapshotOptions::default());
-    snapshot.workload = None;
-    snapshot.notes.clear();
-    // Native shared context remains useful in the requested report but must not multiply without a total limit.
-    snapshot.tables[0].name = "private-shared-object-".repeat(1_024);
-    snapshot.sources = vec![culprit_core::SourceOutcome {
-        source: culprit_core::coverage::SourceId::parse(sources::TABLES.name).expect("a valid source identifier"),
-        state: SourceState::Collected,
-        reason: None,
-    }];
-    snapshot.checked_pair().unwrap()
-}
 
 fn replica_row(id: i64, role: i64, name: Option<&str>) -> NativeRow {
     NativeRow::of(&[
@@ -160,31 +135,6 @@ fn qs_definition_row(sql: &str) -> NativeRow {
         ("restricted", Val::Bool(false)),
         ("payload", Val::Text(sql.into())),
     ])
-}
-
-fn failed_population_workloads(with_plan_cache: bool) -> (RuntimePopulationCatalog, PopulationWorkloads) {
-    let rows = [replica_row(1, 1, None), replica_row(7, 2, None)];
-    let catalog = ReplicaCatalog::decode(rows.iter()).unwrap().population_catalog().unwrap();
-    let failed_read = || {
-        let mut coverage = Coverage::default();
-        coverage.source_failed(&sources::QUERY_STORE, &CollectionStop::ByteLimit.error());
-        WorkloadRead { workload: None, waits: Vec::new(), coverage }
-    };
-    let mut requested = failed_read();
-    if with_plan_cache {
-        let mut cache = demo_workload();
-        cache.kind = Some(WorkloadKind::PlanCache);
-        cache.source = "Plan cache".into();
-        cache.windowed = false;
-        cache.window_start = None;
-        cache.window_end = None;
-        cache.population = None;
-        cache.population_catalog = None;
-        requested.workload = Some(cache);
-    }
-    let populations =
-        catalog.populations.iter().map(|population| (population.identity.clone(), failed_read())).collect();
-    (catalog.clone(), PopulationWorkloads { requested, populations, catalog: Some(catalog) })
 }
 
 #[tokio::test]
@@ -345,97 +295,4 @@ async fn completed_query_store_identity_replaces_endpoint_only_snapshot_identity
             Some(&expected_context)
         );
     }
-}
-
-#[test]
-fn an_output_limit_preserves_every_selector_but_never_leaves_omitted_catalog_data_healthy_empty() {
-    let (catalog, workloads) = failed_population_workloads(false);
-    let saved = shared();
-    let mut base = saved.base().fields().clone();
-    base.runtime_populations = Some(catalog.clone());
-    let shared_name = base.tables[0].name.clone();
-    let shared = Snapshot::from_parts(
-        culprit_model::SnapshotBase::assemble(base, Coverage::default()).unwrap(),
-        saved.native().clone(),
-    )
-    .unwrap();
-    let options = SnapshotOptions::default();
-    let common = serialized_size(&shared, MAX_POPULATION_SNAPSHOT_BYTES).unwrap();
-    let limit = common * 2;
-    let batch = compose_populations(
-        PopulationAcquisition::from_mssql_fixture_workloads(&shared, workloads, &options, limit).unwrap(),
-        &options,
-    );
-    assert_eq!(batch.requested.tables[0].name, shared_name, "the requested native capture retains its shared facts");
-    assert_eq!(batch.populations.len(), 2);
-    assert!(serialized_size(&batch, limit).unwrap() <= limit);
-    for (index, snapshot) in batch.populations.iter().enumerate() {
-        assert_eq!(
-            snapshot.options.as_ref().unwrap().workload_population.as_ref(),
-            Some(&catalog.populations[index].identity)
-        );
-        assert_eq!(snapshot.runtime_populations.as_ref(), Some(&catalog));
-        if snapshot.tables.is_empty() {
-            assert!(snapshot.server.capabilities.is_empty());
-            assert!(snapshot.sources.iter().all(|source| source.state == SourceState::Unavailable));
-            assert!(snapshot.index_usage_scope().is_none());
-            assert!(!serde_json::to_string(snapshot).unwrap().contains(&shared_name));
-        }
-    }
-    assert!(
-        batch.populations.iter().any(|snapshot| snapshot.tables.is_empty()),
-        "the total limit must exercise real omission"
-    );
-}
-
-#[test]
-fn a_missing_native_workload_still_retains_catalog_and_independent_default_cache_semantics() {
-    let (catalog, workloads) = failed_population_workloads(true);
-    let shared = shared();
-    let options = SnapshotOptions::default();
-    let batch = compose_populations(
-        PopulationAcquisition::from_mssql_fixture_workloads(
-            &shared,
-            workloads,
-            &options,
-            MAX_POPULATION_SNAPSHOT_BYTES,
-        )
-        .unwrap(),
-        &options,
-    );
-    assert_eq!(batch.catalog.as_ref(), Some(&catalog));
-    let cache = batch.requested.workload.as_ref().unwrap();
-    assert_eq!(cache.kind, Some(WorkloadKind::PlanCache));
-    assert!(cache.population.is_none() && cache.population_catalog.is_none());
-    assert!(batch.populations.iter().all(|snapshot| snapshot.workload.is_none()));
-    assert!(
-        batch.populations.iter().all(|snapshot| snapshot.waits.is_empty()),
-        "failed exact groups never inherit connected-member wait totals"
-    );
-}
-
-#[test]
-fn recorded_mssql_workload_round_trips_identically_through_snapshot_native() {
-    let workload = demo_workload();
-    let bytes =
-        serialized_size(&(&workload, &std::collections::HashMap::<String, String>::new()), 64 * 1024 * 1024).unwrap();
-    let saved: Box<SavedSnapshot> =
-        serde_json::from_str(include_str!("../../../../../../fixtures/mssql-demo.json")).unwrap();
-    let expected = saved.workload.unwrap();
-    let mut native = culprit_core::SnapshotNative::empty(engine_ids::MSSQL);
-    let portable = native.record_mssql_workload(Some(workload)).unwrap();
-    let saved = shared();
-    let mut base = saved.base().fields().clone();
-    base.workload = portable;
-    let mut bound_native = saved.native().clone();
-    bound_native.workload = native.workload;
-    let snapshot =
-        Snapshot::from_parts(culprit_model::SnapshotBase::assemble(base, Coverage::default()).unwrap(), bound_native)
-            .unwrap();
-    let round_trip = snapshot.into_draft().unwrap().workload.unwrap();
-    assert_eq!(serde_json::to_value(&round_trip).unwrap(), serde_json::to_value(&expected).unwrap());
-    assert_eq!(
-        bytes,
-        serialized_size(&(&expected, &std::collections::HashMap::<String, String>::new()), 64 * 1024 * 1024).unwrap()
-    );
 }

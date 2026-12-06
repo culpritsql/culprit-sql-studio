@@ -63,7 +63,7 @@ impl PopulationAcquisition {
         project_with_limit(shared, input.workloads, options, MAX_POPULATION_SNAPSHOT_BYTES)
     }
 
-    #[cfg(feature = "test-support")]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn from_mssql_fixture_workloads(
         shared: &Snapshot,
         workloads: PopulationWorkloads,
@@ -102,3 +102,6 @@ fn project_with_limit(
     shared.apply_workload(workloads.requested, options)?;
     PopulationAcquisition::from_mssql_pairs(shared.finish(options)?, populations, workloads.catalog, options, limit)
 }
+
+#[cfg(test)]
+mod tests;
