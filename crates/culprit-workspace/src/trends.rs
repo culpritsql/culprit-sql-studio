@@ -8,7 +8,6 @@
 //! had counted with them. Such a step's total is unknown: it holds only what the statements Culprit tracks grew by, and
 //! says so, rather than everything since the last reset in one bucket.
 
-#[cfg(test)]
 use std::collections::{BTreeMap, HashMap};
 
 use culprit_core::{

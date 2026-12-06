@@ -143,7 +143,7 @@ async fn statement_rows(
     .await
 }
 
-pub(crate) async fn read(
+pub async fn read(
     session: &mut impl NoticeRead,
     probe: &Probe,
     top: u32,

@@ -13,7 +13,7 @@ use culprit_protocol::{
 use culprit_yugabyte_knowledge::maintenance_progress::YsqlMaintenanceProgressObservation;
 use culprit_yugabyte_knowledge::{activity::local, family::activity_point::BackendPoint};
 
-pub(super) async fn capture(
+pub async fn capture(
     reader: &mut impl NoticeRead,
     host: &str,
     port: u16,

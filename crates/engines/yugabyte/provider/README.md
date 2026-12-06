@@ -13,16 +13,16 @@ Read YugabyteDB YSQL and DocDB diagnostics for Culprit.
 
 ## How it fits
 
-The provider implements the shared `culprit-core::Provider` interface. It reuses PostgreSQL wire transport and
-SQL execution from `culprit-postgres-provider::wire`; YugabyteDB modules own storage meaning, node scope and native
-feature selection. The engine supplies credentials, and Checks analyzes the returned facts without database I/O.
+The provider returns native YSQL and DocDB observations and settles each PostgreSQL wire session.
+Workspace installs the interactive and telemetry routes. Its YugabyteDB binding passes the settled facts
+to Core for snapshot composition and paged delivery.
 
 ## Main entry points
 
 - [`YugabyteProvider`](src/lib.rs): provider construction and operation dispatch.
-- [`telemetry_recipes`](src/lib.rs): static declarations for implemented telemetry routes.
-- [`plan`](src/plan.rs): native YSQL plan parsing.
+- [Workspace recipes](../../../culprit-workspace/src/registry/yugabyte/recipes.rs) declare and open the installed telemetry routes.
+- [Plan capture](../knowledge/src/plan_capture.rs) retains the native DocDB plan.
 - [`native`](src/native/mod.rs): source projections and decoders.
-- [`sources`](src/sources.rs): native sources and their permissions.
+- [`sources`](../knowledge/src/scan_sources.rs): native sources and their permissions.
 
-See [YugabyteDB setup](../../../docs/providers/yugabyte.md) and the [architecture](../../../docs/ARCHITECTURE.md).
+See [YugabyteDB setup](../../../../docs/providers/yugabyte.md) and the [architecture](../../../../docs/ARCHITECTURE.md).

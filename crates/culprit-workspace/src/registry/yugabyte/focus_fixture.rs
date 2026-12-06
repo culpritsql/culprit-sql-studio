@@ -1,4 +1,6 @@
-use super::*;
+use culprit_core::{Result, telemetry::*};
+use culprit_pgwire::rows::Row;
+use culprit_pgwire_host::NativeRead;
 use culprit_pgwire_host::QueryRead;
 use std::collections::VecDeque;
 
@@ -145,7 +147,7 @@ pub(crate) fn original_focus() -> ActivityRequestFocus {
     focus_from(&original_source(), original)
 }
 pub(crate) fn focus_from(source: &CollectionDescription, original: ActivityObservation) -> ActivityRequestFocus {
-    let roster = crate::native_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let snapshot = source.observation.activity().unwrap();
     let capture = CaptureIdentity {
         observation_id: "original-maintenance".into(),

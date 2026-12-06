@@ -37,12 +37,7 @@ pub(crate) fn authorize(probe: &Probe) -> Result<()> {
     Ok(())
 }
 
-pub(crate) async fn collect(
-    session: &mut impl NoticeRead,
-    probe: &Probe,
-    workload: &mut Workload,
-    coverage: &mut Coverage,
-) {
+pub async fn collect(session: &mut impl NoticeRead, probe: &Probe, workload: &mut Workload, coverage: &mut Coverage) {
     let source_message = culprit_model::message!(
         "model.observation.source.ysql",
         relation = "yb_pg_stat_plans",
@@ -269,7 +264,7 @@ fn decode_stored(raw: &str) -> Result<crate::YugabytePlan> {
     Ok(plan)
 }
 
-pub(crate) async fn stored(
+pub async fn stored(
     session: &mut impl NoticeRead,
     probe: &Probe,
     query: &str,

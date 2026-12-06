@@ -6,9 +6,9 @@ use culprit_model::{
     waits::{ActivityEvent, ActivityHistory, ActivityPeriod},
     workload::CounterScope,
 };
-#[cfg(test)]
+#[cfg(any(test, feature = "native-test-support"))]
 use culprit_pgwire::ObservedSession;
-#[cfg(test)]
+#[cfg(any(test, feature = "native-test-support"))]
 use culprit_pgwire_host::BorrowedRead;
 use culprit_pgwire_host::NoticeRead;
 use culprit_yugabyte_knowledge::{
@@ -43,8 +43,8 @@ pub(crate) async fn collect(
     Some(history)
 }
 
-#[cfg(test)]
-pub(crate) async fn read(
+#[cfg(any(test, feature = "native-test-support"))]
+pub async fn read(
     session: &ObservedSession,
     probe: &Probe,
     options: &SnapshotOptions,

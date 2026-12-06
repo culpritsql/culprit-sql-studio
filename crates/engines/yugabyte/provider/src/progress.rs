@@ -2,15 +2,11 @@ use crate::{
     probe,
     sessions::{literal, target},
 };
-#[cfg(test)]
-use culprit_core::telemetry::*;
 use culprit_model::{ActivityKey, NativeActivityIdentity, Result, format, t};
-#[cfg(test)]
+#[cfg(any(test, feature = "native-test-support"))]
 use culprit_pgwire::ObservedSession;
 use culprit_pgwire::rows::Row;
 use culprit_pgwire_host::Connector;
-#[cfg(test)]
-use culprit_pgwire_host::NativeRead;
 use culprit_protocol::CollectionBudget;
 use culprit_yugabyte_knowledge::interactive::YsqlProgress;
 
@@ -18,17 +14,13 @@ mod index;
 mod reader;
 mod source;
 pub use source::ProgressReader;
-#[cfg(test)]
-mod retained_tests;
-#[cfg(test)]
-pub(crate) mod test_support;
 
 const MAX_PROGRESS_QUERIES: u32 = 10; // Owned setup, two three-query identity bounds, two actor points and progress.
 const MAX_PROGRESS_ROWS: u32 = 1;
 const PROGRESS_STATEMENT_TIMEOUT_MS: u32 = 1_000;
 const PROGRESS_TOTAL_TIMEOUT_MS: u32 = 5_000;
 
-pub(crate) fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
+pub fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
     let mut budget = requested.clone();
     budget.max_queries = budget.max_queries.min(MAX_PROGRESS_QUERIES);
     budget.max_snapshot_rows = budget.max_snapshot_rows.min(MAX_PROGRESS_ROWS);
@@ -158,8 +150,8 @@ pub(crate) async fn read(connector: &Connector, id: &str, with_plan: bool) -> Re
     session.finish(result).await
 }
 
-#[cfg(test)]
-pub(crate) async fn read_session(session: &ObservedSession, id: &str, with_plan: bool) -> Result<(YsqlProgress, bool)> {
+#[cfg(any(test, feature = "native-test-support"))]
+pub async fn read_session(session: &ObservedSession, id: &str, with_plan: bool) -> Result<(YsqlProgress, bool)> {
     read_from(&mut culprit_pgwire_host::BorrowedRead::new(session), id, with_plan, crate::fixture_owner()).await
 }
 pub(crate) async fn read_from(
@@ -356,3 +348,8 @@ mod tests {
         }
     }
 }
+
+#[cfg(feature = "native-test-support")]
+pub use index::work as test_index_work;
+#[cfg(feature = "native-test-support")]
+pub use reader::capture as test_capture;

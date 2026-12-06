@@ -26,8 +26,8 @@ fn metadata() -> Metadata {
         },
         node: NODE.into(),
         backend: 42,
-        database: culprit_core::DatabaseIdentity::server(
-            culprit_core::engine_ids::YUGABYTE,
+        database: culprit_model::DatabaseIdentity::server(
+            culprit_yugabyte_portable::ID,
             "shop",
             "fixture.invalid",
             5433,
@@ -85,7 +85,7 @@ fn exact_native_points_and_scan_projection_share_block_work_without_a_runtime_or
         serde_json::to_value(&from_counters).unwrap(),
         serde_json::to_value([temporary_work(&native).unwrap().unwrap()]).unwrap()
     );
-    let culprit_core::StatementTemporaryWork::BlockIo {
+    let culprit_model::workload::StatementTemporaryWork::BlockIo {
         bytes_per_block,
         read_blocks,
         written_blocks,

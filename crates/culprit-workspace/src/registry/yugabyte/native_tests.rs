@@ -1,8 +1,9 @@
-use super::*;
+use super::{YugabyteBinding, YugabyteProvider};
 use culprit_core::TelemetryProvider;
 use culprit_core::engine_ids;
 use culprit_core::telemetry::MssqlDataset;
 use culprit_core::{ConnectionSpec, Environment, MeasurementScope};
+use culprit_core::{ErrorCode, Provider, telemetry::*};
 fn spec() -> ConnectionSpec {
     let mut spec = ConnectionSpec {
         engine: Some(engine_ids::YUGABYTE),
@@ -18,7 +19,7 @@ fn spec() -> ConnectionSpec {
 }
 #[test]
 fn construction_is_offline_and_does_not_advertise_unimplemented_native_sources() {
-    let provider = crate::YugabyteProvider::new(&ConnectionSpec {
+    let provider = binding(&ConnectionSpec {
         engine: Some(engine_ids::YUGABYTE),
         host: "fixture.invalid".into(),
         port: Some(9),
@@ -46,7 +47,7 @@ fn construction_is_offline_and_does_not_advertise_unimplemented_native_sources()
 #[tokio::test]
 #[ignore = "requires the owned YugabyteDB fixture"]
 async fn node_snapshots_preserve_native_scope_and_export_no_postgres_heap_counters() {
-    let provider = crate::YugabyteProvider::new(&spec()).unwrap();
+    let provider = binding(&spec()).unwrap();
     for dataset in [
         SnapshotDataset::Settings,
         SnapshotDataset::StatementCounters,
@@ -125,7 +126,7 @@ async fn node_snapshots_preserve_native_scope_and_export_no_postgres_heap_counte
 }
 
 async fn capture_source(
-    provider: &crate::YugabyteProvider,
+    provider: &YugabyteBinding,
     selection: CollectionSelection,
 ) -> (CollectionDescription, Vec<TelemetryRecord>, ReadWorkMetrics) {
     let request = CollectionRequest {
@@ -161,7 +162,7 @@ async fn capture_source(
 #[tokio::test]
 #[ignore = "requires the owned YugabyteDB fixture"]
 async fn operational_sources_keep_sampling_and_retained_history_distinct_and_healthy_activity_avoids_locks() {
-    let provider = crate::YugabyteProvider::new(&spec()).unwrap();
+    let provider = binding(&spec()).unwrap();
     let (completed, records, _) =
         capture_source(&provider, CollectionSelection::plain_snapshot(SnapshotDataset::Operational)).await;
     assert!(
@@ -194,10 +195,18 @@ async fn operational_sources_keep_sampling_and_retained_history_distinct_and_hea
 async fn node_baseline_preserves_idle_and_waiting_context_without_docdb_lock_or_sql_reads() {
     use culprit_pgwire::rows::tagged;
     use culprit_pgwire_host::INTERACTIVE;
-    let provider = crate::YugabyteProvider::new(&spec()).unwrap();
-    let owner = provider.connector.connect_unsettled_for_test(INTERACTIVE).await.unwrap();
+    let provider = binding(&spec()).unwrap();
+    let owner = culprit_yugabyte_provider::native_test_connector(&spec(), provider.0.engine())
+        .unwrap()
+        .connect_unsettled_for_test(INTERACTIVE)
+        .await
+        .unwrap();
     owner.batch_execute(&tagged("SET application_name='culprit_telemetry_owner'; BEGIN READ WRITE; UPDATE public.orders SET total=total WHERE id=42")).await.unwrap();
-    let waiter = provider.connector.connect_unsettled_for_test(INTERACTIVE).await.unwrap();
+    let waiter = culprit_yugabyte_provider::native_test_connector(&spec(), provider.0.engine())
+        .unwrap()
+        .connect_unsettled_for_test(INTERACTIVE)
+        .await
+        .unwrap();
     waiter.batch_execute(&tagged("SET application_name='culprit_telemetry_waiter'; BEGIN READ WRITE")).await.unwrap();
     let wait = tokio::spawn(async move {
         let result = waiter.batch_execute(&tagged("UPDATE public.orders SET total=total WHERE id=42")).await;
@@ -253,10 +262,14 @@ async fn node_baseline_preserves_idle_and_waiting_context_without_docdb_lock_or_
 #[tokio::test]
 #[ignore = "requires the owned YugabyteDB fixture"]
 async fn retained_plan_payloads_use_the_common_inventory_and_restricted_logins_never_touch_the_unsafe_view() {
-    let roster = crate::native_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     use culprit_pgwire_host::INTERACTIVE;
-    let provider = crate::YugabyteProvider::new(&spec()).unwrap();
-    let client = provider.connector.connect_unsettled_for_test(INTERACTIVE).await.unwrap();
+    let provider = binding(&spec()).unwrap();
+    let client = culprit_yugabyte_provider::native_test_connector(&spec(), provider.0.engine())
+        .unwrap()
+        .connect_unsettled_for_test(INTERACTIVE)
+        .await
+        .unwrap();
     client
         .simple_query("SELECT sum(total),max(id),count(*) FROM public.orders WHERE id=42 /* retained_export_fixture */")
         .await
@@ -278,7 +291,7 @@ async fn retained_plan_payloads_use_the_common_inventory_and_restricted_logins_n
     let mut restricted = spec();
     restricted.user = Some("smoke_reader".into());
     restricted.password = std::env::var("CULPRIT_SMOKE_LIMITED_PASSWORD").ok().map(Into::into);
-    let provider = crate::YugabyteProvider::new(&restricted).unwrap();
+    let provider = binding(&restricted).unwrap();
     let request = CollectionRequest {
         subject: culprit_core::telemetry::CollectionSubject::Database,
         selection: CollectionSelection::plain_snapshot(SnapshotDataset::RetainedPlans),
@@ -291,4 +304,24 @@ async fn retained_plan_payloads_use_the_common_inventory_and_restricted_logins_n
     let metrics = serde_json::to_string(&source.read_metrics()).unwrap();
     assert!(!metrics.contains("FROM pg_catalog.yb_pg_stat_plans"));
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
+}
+
+fn binding(spec: &ConnectionSpec) -> culprit_core::Result<YugabyteBinding> {
+    YugabyteProvider::new(spec).map(YugabyteBinding)
+}
+#[test]
+fn archive_sources_match_provider_coverage() {
+    let roster = culprit_portable_roster::builtin_roster();
+    let owner = roster.require(&culprit_core::engine_ids::YUGABYTE).unwrap();
+    let declared = culprit_core::native_spec(owner)
+        .archive_placeholder_sources()
+        .iter()
+        .copied()
+        .collect::<std::collections::BTreeSet<_>>();
+    let mut expected = culprit_yugabyte_provider::sources::ALL
+        .iter()
+        .map(|source| source.name)
+        .collect::<std::collections::BTreeSet<_>>();
+    expected.extend(culprit_core::source_id::ARCHIVE_FRAMEWORK_SOURCES);
+    assert_eq!(declared, expected);
 }

@@ -1,9 +1,10 @@
 //! Opt-in YSQL wire execution test against `dev/yugabyte`'s disposable loopback database.
 use crate::YugabyteProvider;
-use culprit_core::engine_ids;
-use culprit_core::{ConnectionSpec, ExplainMode};
+use culprit_model::interactive::ExplainMode;
 use culprit_pgwire::rows::tagged;
 use culprit_pgwire_host::{INTERACTIVE, query_one};
+use culprit_protocol::connection::ConnectionSpec;
+use culprit_yugabyte_portable::ID;
 
 #[tokio::test]
 #[ignore = "requires dev/yugabyte and CULPRIT_YSQL_TEST_PORT"]
@@ -11,17 +12,17 @@ async fn live_ysql_execution_retains_native_metrics_notices_and_transaction_boun
     let roster = crate::native_roster();
     let port = std::env::var("CULPRIT_YSQL_TEST_PORT").expect("set CULPRIT_YSQL_TEST_PORT").parse().unwrap();
     let mut spec = ConnectionSpec {
-        engine: Some(engine_ids::YUGABYTE),
+        engine: Some(ID),
         host: "127.0.0.1".into(),
         port: Some(port),
         database: Some("culprit_yugabyte".into()),
         user: Some("yugabyte".into()),
-        environment: culprit_core::Environment::Local,
+        environment: culprit_model::Environment::Local,
         ..Default::default()
     };
     spec.options.insert("sslmode".into(), "disable".into());
     let session = {
-        let owner = roster.require(&engine_ids::YUGABYTE).unwrap();
+        let owner = roster.require(&ID).unwrap();
         crate::wire::connector(&spec, owner)
     }
     .unwrap()
@@ -51,7 +52,7 @@ async fn live_ysql_execution_retains_native_metrics_notices_and_transaction_boun
     .unwrap()
     .unwrap();
     let id = recorded.text("id").unwrap();
-    let statement = culprit_core::RecordedStatement::new(
+    let statement = culprit_protocol::RecordedStatement::new(
         "SELECT name FROM public.customers WHERE id = $1 ORDER BY name",
         &id,
         None,
@@ -60,7 +61,7 @@ async fn live_ysql_execution_retains_native_metrics_notices_and_transaction_boun
     assert!(own.contains("ysql_native_test"));
     assert_eq!(
         provider.explain_ysql(&own, ExplainMode::Estimated).await.unwrap().kind,
-        culprit_core::PlanKind::Generic
+        culprit_model::plan::PlanKind::Generic
     );
     let rows = provider.run("SELECT n FROM generate_series(1, 20) n", 3).await.unwrap();
     assert_eq!(rows.rows.len(), 3);
@@ -74,7 +75,7 @@ async fn live_ysql_execution_retains_native_metrics_notices_and_transaction_boun
         .explain_ysql("UPDATE public.orders SET total = total + 1 WHERE id = 42", ExplainMode::Analyze)
         .await
         .unwrap();
-    assert_eq!(measured.kind, culprit_core::PlanKind::Actual);
+    assert_eq!(measured.kind, culprit_model::plan::PlanKind::Actual);
     assert_eq!(
         provider.run("SELECT total FROM public.orders WHERE id = 42", 1).await.unwrap().rows,
         old.rows,
