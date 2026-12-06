@@ -189,7 +189,7 @@ async fn catalog_scan(spec: &ConnectionSpec) -> SnapshotDraft {
         )
         .await
         .map(culprit_core::SnapshotAcquisition::from_mysql)
-        .and_then(|input| input.compose(provider.engine(), &culprit_portable_roster::builtin_roster()))
+        .and_then(|input| input.compose(provider.engine(), &crate::native_roster()))
         .unwrap()
 }
 
@@ -310,7 +310,7 @@ async fn catalog_scan_keeps_definitions_and_usage_when_topology_is_denied_or_bou
         let limited = crate::collect::acquire_with_reader(&route, spec.environment, "native-catalog", &options, reader)
             .await
             .map(culprit_core::SnapshotAcquisition::from_mysql)
-            .and_then(|input| input.compose(route.owner, &culprit_portable_roster::builtin_roster()))
+            .and_then(|input| input.compose(route.owner, &crate::native_roster()))
             .unwrap();
         assert!(attempted);
         assert!(limited.sources.iter().any(|source| source.source == crate::sources::INDEXES.name
@@ -362,7 +362,7 @@ async fn catalog_scan_withholds_only_unproven_statistics_when_dictionary_is_deni
         let limited = crate::collect::acquire_with_reader(&route, spec.environment, "native-catalog", &options, reader)
             .await
             .map(culprit_core::SnapshotAcquisition::from_mysql)
-            .and_then(|input| input.compose(route.owner, &culprit_portable_roster::builtin_roster()))
+            .and_then(|input| input.compose(route.owner, &crate::native_roster()))
             .unwrap();
         assert!(attempted);
         assert!(limited.sources.iter().any(|source| source.source == crate::sources::INDEXES.name

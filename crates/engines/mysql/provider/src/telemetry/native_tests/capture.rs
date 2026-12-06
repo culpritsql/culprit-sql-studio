@@ -83,7 +83,7 @@ pub(in crate::telemetry) fn read_capture(
     budget: &CollectionBudget,
     output: &Path,
 ) -> Capture {
-    let roster = culprit_portable_roster::builtin_roster();
+    let roster = crate::native_roster();
     assert!(manifest.source_queries <= budget.max_queries);
     let TelemetryCollection::Snapshot(dataset) = manifest.request.collection() else {
         panic!("original native snapshot request");

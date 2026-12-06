@@ -69,7 +69,7 @@ async fn real_factory_construction_discovery_and_recipe_are_explicit_and_cost_un
 }
 #[tokio::test]
 async fn original_frozen_group_read_uses_one_native_decoder_and_no_page_requery() {
-    let roster = culprit_portable_roster::builtin_subset(&[engine_ids::MYSQL]).unwrap();
+    let roster = crate::native_roster();
     let mut source = bound(source_reader(), &request());
     let description = source.describe().await.unwrap();
     assert!(description.matches_request(&request()).is_ok());
