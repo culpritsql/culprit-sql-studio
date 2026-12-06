@@ -103,7 +103,6 @@ OPTIONAL_NATIVE_MODULES = {
     ),
     "culprit-mssql-provider": (
         "activity::native_tests::census::idle_connections::",
-        "activity::page_targets::native_tests::schema_queue::",
         "telemetry::replication::native_tests::", "jobs::",
         "an_owned_native_page_task_holder_requires_the_reported_pointer_and_exact_current_request",
         "local_native_writer_plans_keep_targeted_writes_separate_from_readers_and_other_resources",
@@ -128,6 +127,7 @@ MSSQL_RELATIONAL_INPUT_TESTS = "registry::mssql::relational_inputs::"
 MSSQL_NATIVE_CAPTURES = "registry::mssql::native_captures::"
 MSSQL_AGENT_TESTS = MSSQL_NATIVE_CAPTURES + "jobs::"
 MSSQL_INSTANCE_CENSUS = MSSQL_NATIVE_CAPTURES + "census::"
+MSSQL_SCHEMA_QUEUE = MSSQL_NATIVE_CAPTURES + "schema_queue::"
 MYSQL_OPERATIONAL_TESTS = "registry::mysql::fixture::operational::"
 
 
@@ -590,7 +590,7 @@ SELECT 1;"""
         optional = OPTIONAL_NATIVE_MODULES.get(crate, ())
         if self.fixture.engine == "mssql" and crate == "culprit-workspace":
             optional += (MSSQL_SCALAR_GRANT_TEST, MSSQL_REFUSED_CONNECTION, MSSQL_QUERY_HISTORY_TEST,
-                         MSSQL_AGENT_TESTS, MSSQL_INSTANCE_CENSUS, AG_WORKLOAD_TEST)
+                         MSSQL_AGENT_TESTS, MSSQL_INSTANCE_CENSUS, MSSQL_SCHEMA_QUEUE, AG_WORKLOAD_TEST)
         skips += [module for module in optional if module not in selection]
         run_tests(self.commands, crate, selection, self.test_environment() | (environment or {}),
                   library=library, skip=list(dict.fromkeys(skips)), test_features=test_features)

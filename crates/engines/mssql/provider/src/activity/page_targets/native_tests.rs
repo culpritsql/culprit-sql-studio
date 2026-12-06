@@ -16,8 +16,6 @@ pub(crate) mod output_retention;
 pub(crate) mod owned_page;
 #[cfg(feature = "native-test-support")]
 pub(crate) mod parallel_operator_profile;
-#[cfg(test)]
-mod schema_queue;
 #[cfg(feature = "native-test-support")]
 pub(crate) mod serial_input_profile;
 #[cfg(test)]

@@ -6,6 +6,8 @@ use std::time::Instant;
 
 pub use super::workload::{CompletedWorker, WRITER_APPLICATIONS};
 mod current_work;
+mod schema_queue;
+pub use schema_queue::{GATE_APP, OTHER_APP, VICTIM_APP};
 
 pub struct PageFixture<'a>(&'a mut Fixture);
 
