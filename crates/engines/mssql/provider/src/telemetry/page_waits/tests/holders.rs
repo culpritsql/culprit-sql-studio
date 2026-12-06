@@ -1,16 +1,51 @@
 use super::*;
 use crate::{
-    activity::page_targets::holders::{test_focus, test_replies},
+    activity::page_targets::holders::test_replies,
     read::ReadError,
+    telemetry::page_holders,
     value::{Rec, Val},
 };
-use culprit_core::telemetry::MssqlDataset;
+use culprit_model::{
+    Error, ErrorCode,
+    plan::{DefinitionPayload, PayloadUnavailable},
+};
+use culprit_mssql_knowledge::request_work::page_waits::{
+    PageWaitRelation,
+    holders::{HolderLookup, NativeHolderObservation, PageTaskHolderRelation},
+    writers::PageWriterTargetState,
+};
 
-async fn request() -> CollectionRequest {
-    CollectionRequest {
-        subject: CollectionSubject::Database,
-        selection: culprit_core::facts::mssql::page_task_holders_selection(Box::new(test_focus().await)),
-        budget: CollectionBudget::default(),
+fn wire_size(observation: &NativeHolderObservation, limit: usize) -> culprit_model::Result<usize> {
+    let bytes = format!("{observation:?}").len();
+    if bytes > limit { Err(culprit_protocol::CollectionStop::ByteLimit.error()) } else { Ok(bytes) }
+}
+
+async fn native_holder_lookup() -> HolderLookup {
+    let mut probe_replies = test_replies();
+    probe_replies[1] = Ok(vec![probe_replies[1].as_ref().unwrap()[0].clone()]);
+    let mut probe = page_population::from_reader(reader(probe_replies), PagePopulation::Database);
+    let captured = probe.observe().await.unwrap();
+    let _ = probe.close().await;
+    let page = &captured.snapshot.observations[0];
+    let origin = RequestOrigin {
+        target: &captured.context.target,
+        partition: &captured.context.partition,
+        database_writable: captured.context.database_writable,
+        observed_at: &captured.context.observed_until,
+        actor: &page.request.key,
+        statement_identity: page.request.statement_identity.as_ref().unwrap(),
+    }
+    .into_owned();
+    HolderLookup {
+        origin,
+        epoch: captured.context.partition.native_epoch().unwrap().to_owned(),
+        query_hash: page.request.query_hash.clone(),
+        participant_wait_type: page.request.wait.as_ref().and_then(|wait| wait.native_type.clone()),
+        key: page.key().unwrap(),
+        address: page.observed_address.unwrap(),
+        task: page.task_wait.clone().unwrap(),
+        target: page.target.clone().unwrap(),
+        original_observed_until: page.observed_until.clone(),
     }
 }
 
@@ -21,9 +56,9 @@ fn with_verify() -> Vec<crate::read::ReadResult<Vec<Rec>>> {
 }
 
 #[tokio::test]
-async fn holder_recipe_is_selector_required_investigation_only_lazy_and_respects_every_stricter_dimension() {
-    let mut request = request().await;
-    request.budget = CollectionBudget {
+async fn holder_factory_is_lazy_and_respects_every_stricter_dimension() {
+    let lookup = native_holder_lookup().await;
+    let strict = CollectionBudget {
         page_rows: 1,
         max_snapshot_rows: 1,
         page_bytes: 1024,
@@ -35,128 +70,65 @@ async fn holder_recipe_is_selector_required_investigation_only_lazy_and_respects
         statement_timeout_ms: 20,
         total_timeout_ms: 40,
     };
-    let bounded = bounded_request(&request).unwrap();
-    assert_eq!(bounded.budget, request.budget);
-    let source = PageWaitSource::new(
+    assert_eq!(holder_budget(&strict), strict);
+    let source = page_holders::open(
         Arc::new(Pool::new(tiberius::Config::new(), None)),
-        &request,
+        lookup,
+        &strict,
+        wire_size,
         "fixture.invalid".into(),
         1433,
+        None,
     )
     .unwrap();
     assert_eq!(source.query_count(), 0);
-    request.selection = CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::PageTaskHolders));
-    assert!(request.validate().is_err());
-    assert!(
-        PageWaitSource::new(
-            Arc::new(Pool::new(tiberius::Config::new(), None)),
-            &request,
-            "fixture.invalid".into(),
-            1433
-        )
-        .is_err()
-    );
 }
 
 #[tokio::test]
-async fn one_partial_aggregate_exports_exact_task_holder_identity_and_is_verified_on_the_same_native_owner() {
-    let roster = crate::native_roster();
-    let request = request().await;
-    let mut source = PageWaitSource::from_reader(reader(with_verify()), &request).unwrap();
-    let description = source.describe().await.unwrap();
-    assert!(description.matches_request(&request).is_ok());
-    let SourceObservation::Snapshot {
-        snapshot,
-        scope:
-            Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageTaskHoldersScope {
-                focus,
-                database_writable,
-            })),
-        ..
-    } = &description.observation
-    else {
-        panic!("holder source")
-    };
-    assert_eq!(snapshot.dataset, SnapshotDataset::Mssql(MssqlDataset::PageTaskHolders));
-    assert_eq!(snapshot.records, 1);
-    assert_eq!(snapshot.sources[0].state, culprit_core::SourceState::Partial);
-    assert!(!snapshot.sources[0].complete_scope);
-    assert_eq!(*database_writable, focus.participant.database_writable);
+async fn one_partial_aggregate_captures_exact_task_holder_identity_and_is_verified_on_the_same_native_owner() {
+    let lookup = native_holder_lookup().await;
+    let mut source = page_holders::from_reader(reader(with_verify()), lookup, wire_size);
+    let captured = source.observe().await.unwrap();
     assert_eq!(source.query_count(), 15);
-    let CollectionRead::Page { records, next_cursor: None } =
-        source.read_page(TelemetryStream::OperationalSamples, None).await.unwrap()
-    else {
-        panic!("holder row")
-    };
-    assert_eq!(records.len(), 1);
-    let canonical = ExportedRecord::new_in(
-        &description,
-        &CaptureIdentity { observation_id: "holder-export".into(), revision: None },
-        records[0].clone(),
-        roster.require(&description.target.engine()).unwrap(),
-    )
-    .unwrap();
-    let TelemetryRecord::Operational(row) = &canonical.record else { panic!("operational row") };
-    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-        culprit_core::facts::MssqlFact::PageTaskHolders(point),
-    )) = &row.body
-    else {
-        panic!("task holder body")
-    };
+    let point = &captured.observation;
     assert_eq!(point.before.holder.relation, PageTaskHolderRelation::QualifiedRequest);
     assert_eq!(point.before.holder.request.as_ref().unwrap().key.session.id, "43");
     assert_eq!(point.page.as_ref().unwrap().request.key.session.id, "42");
-    assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
+    assert!(source.verify().await.unwrap());
     assert_eq!(source.query_count(), 16);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
 }
 
 #[tokio::test]
 async fn optional_sql_permission_and_size_failures_preserve_native_actor_and_distinct_payload_and_coverage_reasons() {
-    let request = request().await;
     for oversized in [false, true] {
+        let lookup = native_holder_lookup().await;
         let mut replies = with_verify();
         replies[10] = if oversized {
             let row = &replies[10].as_ref().unwrap()[0];
             Ok(vec![replace(row, &[("source_bytes", Val::Int(1_000_000)), ("payload", Val::Null)])])
         } else {
-            Err(ReadError::Source(culprit_core::Error::new(
-                culprit_core::ErrorCode::PermissionDenied,
-                "controlled SQL access denial",
-            )))
+            Err(ReadError::Source(Error::new(ErrorCode::PermissionDenied, "controlled SQL access denial")))
         };
-        let mut source = PageWaitSource::from_reader(reader(replies), &request).unwrap();
-        let description = source.describe().await.unwrap();
-        let coverage = &description.observation.snapshot().unwrap().sources[0];
-        assert_eq!(
-            coverage.stopped,
-            Some(if oversized { CollectionStop::ByteLimit } else { CollectionStop::SourceUnavailable })
-        );
-        assert_eq!(coverage.error_code, (!oversized).then_some(culprit_core::ErrorCode::PermissionDenied));
-        let CollectionRead::Page { records, .. } =
-            source.read_page(TelemetryStream::OperationalSamples, None).await.unwrap()
-        else {
-            panic!("row")
-        };
-        let TelemetryRecord::Operational(row) = &records[0] else { panic!("operational") };
-        let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-            culprit_core::facts::MssqlFact::PageTaskHolders(point),
-        )) = &row.body
-        else {
-            panic!("holder")
-        };
+        let mut source = page_holders::from_reader(reader(replies), lookup, wire_size);
+        let captured = source.observe().await.unwrap();
+        assert_eq!(captured.optional_sql_error, (!oversized).then_some(ErrorCode::PermissionDenied));
+        let point = &captured.observation;
         assert_eq!(point.before.wait, PageWaitRelation::OriginalObserved);
         assert_eq!(point.before.holder.relation, PageTaskHolderRelation::QualifiedRequest);
-        assert!(matches!(&point.before.holder.request.as_ref().unwrap().statement,
-            DefinitionPayload::Unavailable {reason} if *reason==if oversized {PayloadUnavailable::Oversized} else {PayloadUnavailable::SourceUnavailable}));
-        assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
+        assert!(matches!(
+            &point.before.holder.request.as_ref().unwrap().statement,
+            DefinitionPayload::Unavailable { reason }
+                if *reason == if oversized { PayloadUnavailable::Oversized } else { PayloadUnavailable::SourceUnavailable }
+        ));
+        assert!(source.verify().await.unwrap());
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
     }
 }
 
 #[tokio::test]
 async fn denied_task_visibility_is_unavailable_not_disappearance_and_performs_no_payload_or_page_work() {
-    let request = request().await;
+    let lookup = native_holder_lookup().await;
     let replies = test_replies();
     let supplied = &replies[1].as_ref().unwrap()[0];
     let hidden = Rec::of(
@@ -176,7 +148,7 @@ async fn denied_task_visibility_is_unavailable_not_disappearance_and_performs_no
             })
             .collect::<Vec<_>>(),
     );
-    let mut source = PageWaitSource::from_reader(
+    let mut source = page_holders::from_reader(
         reader(vec![
             Ok(vec![context()]),
             Ok(vec![hidden.clone()]),
@@ -185,48 +157,33 @@ async fn denied_task_visibility_is_unavailable_not_disappearance_and_performs_no
             Ok(vec![context()]),
             Ok(vec![context()]),
         ]),
-        &request,
-    )
-    .unwrap();
-    let description = source.describe().await.unwrap();
-    let snapshot = description.observation.snapshot().unwrap();
-    assert_eq!(snapshot.sources[0].stopped, Some(CollectionStop::SourceUnavailable));
-    assert_eq!(snapshot.sources[0].error_code, None);
-    assert_eq!(snapshot.records, 1);
+        lookup,
+        wire_size,
+    );
+    let captured = source.observe().await.unwrap();
+    assert!(captured.task_visibility_unavailable);
+    assert_eq!(captured.optional_sql_error, None);
     assert_eq!(source.query_count(), 5);
-    let CollectionRead::Page { records, .. } =
-        source.read_page(TelemetryStream::OperationalSamples, None).await.unwrap()
-    else {
-        panic!("row")
-    };
-    let TelemetryRecord::Operational(row) = &records[0] else { panic!("operational") };
-    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-        culprit_core::facts::MssqlFact::PageTaskHolders(point),
-    )) = &row.body
-    else {
-        panic!("holder")
-    };
+    let point = &captured.observation;
     assert_eq!(point.target_state, PageWriterTargetState::Unavailable);
     assert!(point.page.is_none());
     assert_eq!(point.before.wait, PageWaitRelation::Unqualified);
     assert_eq!(point.after.wait, PageWaitRelation::Unqualified);
     assert_eq!(point.before.holder.relation, PageTaskHolderRelation::Unavailable);
-    assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
+    assert!(source.verify().await.unwrap());
     assert_eq!(source.query_count(), 6);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
 }
 
 #[tokio::test]
-async fn cancelled_or_unconfirmed_holder_source_never_verifies_or_reopens_the_reader() {
-    let request = request().await;
+async fn cancelled_or_unconfirmed_holder_source_never_verifies_after_timeout() {
+    let lookup = native_holder_lookup().await;
     let mut native = FakeRead::new(with_verify()).pause_on_query(2);
     native.shutdown = SourceShutdown::Unconfirmed;
-    let mut source = PageWaitSource::from_reader(reader_with_native(native), &request).unwrap();
-    assert!(tokio::time::timeout(std::time::Duration::from_millis(5), source.describe()).await.is_err());
+    let mut source = page_holders::from_reader(reader_with_native(native), lookup, wire_size);
+    assert!(tokio::time::timeout(std::time::Duration::from_millis(5), source.observe()).await.is_err());
     assert_eq!(source.query_count(), 2);
     assert_eq!(source.close().await, SourceShutdown::Unconfirmed);
-    assert!(source.describe().await.is_err());
-    assert!(source.finish().await.is_err());
-    assert!(source.read_page(TelemetryStream::OperationalSamples, None).await.is_err());
+    assert!(source.verify().await.is_err());
     assert_eq!(source.query_count(), 2);
 }
