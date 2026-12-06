@@ -113,6 +113,19 @@ pub(super) fn merge_rows(base: &NativeRow, extra: &NativeRow, overrides: &[(&str
     NativeRow::of(&refs)
 }
 
+pub(super) fn page_context(edition: i64) -> NativeRow {
+    merge_rows(
+        &database_context(edition),
+        &NativeRow::of(&[]),
+        &[
+            ("page_info_available", Val::Int(1)),
+            ("page_permission", Val::Int(1)),
+            ("task_visibility", Val::Bool(true)),
+            ("session_id", Val::Null),
+        ],
+    )
+}
+
 pub(super) fn page_wait_row(session: i64, wait_type: &str, address: &str) -> NativeRow {
     let base = replace(
         &activity_metadata_row(session),
@@ -255,7 +268,7 @@ pub(super) fn successful_replies(rows: Vec<NativeRow>) -> Replies {
         .collect();
     vec![
         Ok(vec![azure_platform()]),
-        Ok(vec![database_context(5)]),
+        Ok(vec![page_context(5)]),
         Ok(rows),
         Ok(participants.clone()),
         Ok(vec![healthy_resources()]),
@@ -264,7 +277,7 @@ pub(super) fn successful_replies(rows: Vec<NativeRow>) -> Replies {
         Ok(vec![healthy_resources()]),
         Ok(headers),
         Ok(participants),
-        Ok(vec![database_context(5)]),
+        Ok(vec![page_context(5)]),
     ]
 }
 

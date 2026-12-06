@@ -4,7 +4,9 @@ use culprit_model::{CaptureIdentity, CaptureRevision, plan::digest};
 use culprit_mssql_knowledge::request_work::page_waits::writers::{
     NativeWriterObservation, PageWriterRelation, WriterLookup, WriterRequest,
 };
-use culprit_protocol::{CollectionStop, DiagnosticEvidenceRef, NativeRecordIdentity, TelemetryStream, batch_id};
+use culprit_protocol::{
+    CollectionStop, DiagnosticEvidenceRef, NativeRecordIdentity, REPRESENTATION_VERSION, TelemetryStream, batch_id,
+};
 
 fn wire_size(observation: &NativeWriterObservation, limit: usize) -> culprit_model::Result<usize> {
     let bytes = format!("{observation:?}").len();
@@ -40,7 +42,7 @@ async fn native_writer_lookup() -> WriterLookup {
         native_key: NativeRecordIdentity::Activity(candidate_key.clone()),
         record_id: digest(b"original-candidate"),
         payload_sha256: digest(b"original-candidate-payload"),
-        representation_version: 1,
+        representation_version: REPRESENTATION_VERSION,
     };
     WriterLookup {
         waiter,
