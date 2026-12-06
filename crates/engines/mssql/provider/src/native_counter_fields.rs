@@ -1,7 +1,7 @@
 //! Acquire the bounded SQL Server catalog roster for a closed SQLOS population.
 use crate::read::{NativeRead, Parameter, ReadError};
 use crate::value::Rec;
-#[cfg(test)]
+#[cfg(any(test, feature = "native-test-support"))]
 use crate::value::Val;
 use culprit_model::Result;
 use culprit_mssql_knowledge::resources::native_fields::{MssqlNativeField as Field, NativeFieldLayout};
@@ -20,7 +20,7 @@ pub(crate) async fn read<R: NativeRead>(
         .map_err(ReadError::into_error)?;
     NativeFieldLayout::from_catalog(object, fields, rows.into_iter().map(Rec::into_native))
 }
-#[cfg(test)]
+#[cfg(any(test, feature = "native-test-support"))]
 pub(crate) fn all_columns(fields: &[Field]) -> Vec<Rec> {
     fields.iter().map(|field| Rec::of(&[("name", Val::Text(field.name.into()))])).collect()
 }

@@ -67,7 +67,7 @@ async fn denied_target(fixture: &mut Fixture<'_>, target: &MssqlColumnstoreTarge
             panic!("the native denied target cannot produce an available observation");
         };
         assert!(
-            error.code == culprit_core::ErrorCode::PermissionDenied
+            error.code == culprit_model::ErrorCode::PermissionDenied
                 || !visible && CollectionStop::from_error(&error) == CollectionStop::SourceUnavailable,
             "only the proved native permission/visibility refusal is expected"
         );

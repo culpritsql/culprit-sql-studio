@@ -200,7 +200,7 @@ pub(crate) async fn one<R: NativeRead>(reader: &mut R, sql: &str) -> Result<Rec>
 
 #[cfg(all(feature = "native-test-support", debug_assertions))]
 pub(crate) mod scripted;
-#[cfg(any(test, all(feature = "native-test-support", debug_assertions)))]
+#[cfg(any(test, feature = "native-test-support"))]
 pub(crate) mod scripted_input;
 
 pub(crate) struct ReadSession {

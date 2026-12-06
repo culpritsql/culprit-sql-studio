@@ -22,7 +22,7 @@ impl Rec {
         self.0
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "native-test-support"))]
     pub(crate) fn of(columns: &[(&str, Val)]) -> Self {
         Self(NativeRow::of(columns))
     }

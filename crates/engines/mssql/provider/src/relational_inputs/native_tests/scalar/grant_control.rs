@@ -89,14 +89,25 @@ fn native_grant_wait_milliseconds_fit_only_the_same_request_observed_window() {
     }
 }
 
-pub(super) async fn start_scalar_probe(fixture: &mut Fixture) -> Result<Box<Probe>> {
+pub(super) async fn start_scalar_probe(
+    fixture: &mut Fixture,
+    bind_receipt: fn(crate::SourceReadMetrics) -> serde_json::Value,
+) -> Result<Box<Probe>> {
     let cancellation = fixture.cancellation.clone();
     crate::test_support::owned_case::require_active(&cancellation)?;
     fixture.begin_scalar_actor()?;
     let application = fixture.scalar_application()?;
     let (admitted, database) = fixture.original_context()?;
     let probe = Box::new(
-        Probe::granted_counted(admitted, database, IndexCoverage::LookupRequired, &application, &cancellation).await,
+        Probe::granted_counted(
+            admitted,
+            database,
+            IndexCoverage::LookupRequired,
+            &application,
+            &cancellation,
+            bind_receipt,
+        )
+        .await,
     );
     fixture.register_scalar_actor(probe.actor().identity())?;
     Ok(probe)

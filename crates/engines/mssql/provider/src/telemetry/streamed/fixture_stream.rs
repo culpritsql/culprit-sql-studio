@@ -15,6 +15,9 @@ pub(super) struct StreamingRead {
 }
 #[async_trait::async_trait]
 impl NativeRead for StreamingRead {
+    fn engine(&self) -> culprit_model::ResolvedEngine {
+        self.native.engine()
+    }
     async fn query(&mut self, sql: &str, parameters: Vec<Parameter>, limit: usize) -> ReadResult<Vec<Rec>> {
         self.native.query(sql, parameters, limit).await
     }
