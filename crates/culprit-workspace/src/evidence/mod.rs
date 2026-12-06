@@ -1,4 +1,5 @@
 //! Source-free workspace composition of the warehouse reader and retained replay.
+pub mod capture;
 pub use culprit_core::warehouse_projection::replay::*;
 pub use culprit_warehouse::evidence::{
     Analysis, EvidenceConfig, EvidenceRecoveryProvider, EvidenceStoreConfig, EvidenceStoreProvider, stores,

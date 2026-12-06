@@ -1,5 +1,7 @@
 //! Presentation shared by the CLI and the tool server.
 
+#[cfg(feature = "evidence")]
+pub mod archive;
 pub mod catalog;
 pub mod findings;
 pub mod local_capture;

@@ -325,7 +325,7 @@ async fn raw_and_saved_resource_routes_admit_the_selected_original_before_output
     let owner = source.target.engine();
     let fixture = ReadOnlyFixture::capture(source, rows).await;
     for (analysis, format) in [(None, Format::Text), (Some(Analysis::Storage), Format::Json)] {
-        let plan = selection::ReadPlan {
+        let plan = ReadPlan {
             families: vec![EvidenceFamily::OperationalSamples],
             analysis,
             population: None,
@@ -432,11 +432,11 @@ async fn page_wait_companion_with_an_exact_receipt_must_match_the_native_scope_f
         assert!(page.observation.covers_request());
         assert!(page.partition_is_consistent());
         let both = fixture.append(page, rows, 770_022, "2020-01-01T12:00:02Z", "2020-01-01T12:00:03Z").await;
-        let mut plan = selection::ReadPlan {
+        let mut plan = ReadPlan {
             families: vec![EvidenceFamily::OperationalSamples],
             analysis: Some(Analysis::PageWaits),
             population: None,
-            companions: selection::CompanionReadPlan {
+            companions: culprit_workspace::evidence::capture::CompanionReadPlan {
                 activity: Some(fixture.manifest.range_id.clone()),
                 ..Default::default()
             },
