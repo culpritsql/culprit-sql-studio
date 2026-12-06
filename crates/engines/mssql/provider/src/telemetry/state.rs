@@ -13,7 +13,6 @@ const SNAPSHOT_CLOCK_QUERIES: u32 = 2;
 #[cfg(test)]
 mod database_counters;
 mod local_operational;
-mod local_point;
 pub(crate) mod pool_operational;
 pub(super) use pool_operational::bounded_budget as pool_operational_budget;
 mod pool_current;
@@ -26,8 +25,8 @@ pub(super) use numa_nodes::bounded_budget as numa_nodes_budget;
 pub(super) use process_cpu::bounded_budget as process_cpu_budget;
 #[cfg(test)]
 mod settings;
-pub(super) mod suspect_pages;
-pub(super) use local_point::bounded_budget as local_point_budget;
+#[cfg(test)]
+mod suspect_pages;
 
 fn plain_dataset(selection: &CollectionSelection) -> Result<SnapshotDataset> {
     match selection {
@@ -63,15 +62,7 @@ fn database_authority(dataset: SnapshotDataset, subject: &CollectionSubject) -> 
     if dataset == SnapshotDataset::Operational && matches!(subject, CollectionSubject::Database) {
         return Ok(DatabaseAuthority::LocalFiles);
     }
-    if !matches!(
-        dataset,
-        SnapshotDataset::Mssql(MssqlDataset::DatabasePerformanceCounters)
-            | SnapshotDataset::Mssql(MssqlDataset::SuspectPages)
-    ) {
-        return Ok(DatabaseAuthority::AzureOnly);
-    }
-    subject.require_database()?;
-    Ok(DatabaseAuthority::LocalDatabase)
+    Ok(DatabaseAuthority::AzureOnly)
 }
 
 fn native_budget(request: &CollectionRequest) -> CollectionBudget {
@@ -91,14 +82,6 @@ fn native_budget(request: &CollectionRequest) -> CollectionBudget {
         == CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::MemoryFailures))
     {
         memory_failure_budget(&request.budget)
-    } else if request.selection
-        == CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::DatabasePerformanceCounters))
-    {
-        local_point_budget(&request.budget)
-    } else if request.selection
-        == CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::SuspectPages))
-    {
-        suspect_pages::bounded_budget(&request.budget)
     } else {
         request.budget.clone()
     }
@@ -273,10 +256,7 @@ impl<R: NativeRead> StateSource<R> {
             || wait_counters::instance_selected(&request)
             || matches!(
                 dataset,
-                SnapshotDataset::Mssql(MssqlDataset::ProcessCpu)
-                    | SnapshotDataset::Mssql(MssqlDataset::NumaNodes)
-                    | SnapshotDataset::Mssql(MssqlDataset::DatabasePerformanceCounters)
-                    | SnapshotDataset::Mssql(MssqlDataset::SuspectPages)
+                SnapshotDataset::Mssql(MssqlDataset::ProcessCpu) | SnapshotDataset::Mssql(MssqlDataset::NumaNodes)
             )
         {
             request.budget = native_budget(&request);
@@ -481,17 +461,6 @@ impl<R: NativeRead> TelemetrySource for StateSource<R> {
         if let Some(policy) = self.builtin_policy.as_ref().or_else(|| self.profile.as_ref()?.builtin_policy()) {
             verify_state_safety(&read.identity, policy)?;
         }
-        if matches!(
-            dataset,
-            SnapshotDataset::Mssql(MssqlDataset::DatabasePerformanceCounters)
-                | SnapshotDataset::Mssql(MssqlDataset::SuspectPages)
-        ) {
-            if dataset == SnapshotDataset::Mssql(MssqlDataset::SuspectPages) {
-                suspect_pages::require_profile(&read.identity)?;
-            } else {
-                local_point::require_profile(&read.identity)?;
-            }
-        }
         if dataset == SnapshotDataset::Mssql(MssqlDataset::ProcessCpu)
             && !matches!(&read.identity,subject::Identity::Instance(owner) if [2,3,4].contains(&owner.engine_edition()))
         {
@@ -623,11 +592,8 @@ impl<R: NativeRead> TelemetrySource for StateSource<R> {
             } else {
                 match dataset {
                     SnapshotDataset::Operational => "operational-state",
-                    SnapshotDataset::Mssql(MssqlDataset::DatabasePerformanceCounters) => {
-                        "database-performance-counter-state"
-                    }
-                    SnapshotDataset::Mssql(MssqlDataset::SuspectPages) => {
-                        culprit_core::telemetry::SUSPECT_PAGES_CAPTURE
+                    SnapshotDataset::Mssql(MssqlDataset::DatabasePerformanceCounters | MssqlDataset::SuspectPages) => {
+                        return Err(invalid_data());
                     }
                     SnapshotDataset::Mssql(MssqlDataset::WaitCounters) => "wait-counter-state",
                     SnapshotDataset::Replication => culprit_core::telemetry::MSSQL_REPLICATION_STATE_SOURCE,
@@ -686,16 +652,13 @@ impl<R: NativeRead> TelemetrySource for StateSource<R> {
             }
             .into(),
             continuity: SourceContinuity::Unverified,
-            observation: local_point::observation(
-                StateSnapshotDescription {
-                    dataset,
-                    observed_from,
-                    observed_until,
-                    records: self.rows.len() as u32,
-                    sources,
-                },
-                self.identity.as_ref().ok_or_else(invalid_data)?,
-            )?,
+            observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
+                dataset,
+                observed_from,
+                observed_until,
+                records: self.rows.len() as u32,
+                sources,
+            }),
         };
         let mut description = description;
         if let Some(authority) = pool_authority {

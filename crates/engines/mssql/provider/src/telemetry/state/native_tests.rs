@@ -445,7 +445,7 @@ async fn owned_selected_database_performance_counters_use_the_real_factory_and_s
             assert!(set.ratios.is_empty());
             assert!(
                 captured.manifest.source_queries
-                    <= local_point_budget(&CollectionBudget::upper_limits()).max_queries
+                    <= culprit_mssql_knowledge::local_point::database_counter_budget(&CollectionBudget::upper_limits()).max_queries
             );
             originals.verify_retained(&captured).await?;
             assert_eq!(factory.0.source_shutdown(), SourceShutdown::Quiescent);

@@ -33,6 +33,7 @@ pub enum MssqlCollectionPlan {
 
 #[derive(Clone, Copy)]
 pub enum MssqlFrozenKind {
+    LocalPoint(culprit_mssql_knowledge::local_point::LocalPoint),
     Settings,
     ColumnstoreRowgroups,
     FullTextPopulations,
@@ -239,14 +240,28 @@ const REGISTRATIONS: &[Registration] = &[
     ])
     .on_editions(&[2, 3, 4, 5, 8])
     .bounded(worker_starvation::bounded_budget),
-    state!("mssql.database-performance-counters", SnapshotDataset::Mssql(MssqlDataset::DatabasePerformanceCounters))
-        .on_editions(&[2, 3, 4])
-        .bounded(state::local_point_budget)
-        .version(3),
-    state!(SUSPECT_RECIPE.id, SnapshotDataset::Mssql(MssqlDataset::SuspectPages))
-        .on_editions(SUSPECT_EDITIONS)
-        .bounded(state::suspect_pages::bounded_budget)
-        .version(SUSPECT_RECIPE.version),
+    Registration::new(
+        "mssql.database-performance-counters",
+        RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Mssql(
+            MssqlDataset::DatabasePerformanceCounters,
+        ))),
+        Constructor::Frozen(MssqlFrozenKind::LocalPoint(
+            culprit_mssql_knowledge::local_point::LocalPoint::DatabasePerformanceCounters,
+        )),
+    )
+    .on_editions(&[2, 3, 4])
+    .bounded(culprit_mssql_knowledge::local_point::database_counter_budget)
+    .version(3),
+    Registration::new(
+        SUSPECT_RECIPE.id,
+        RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Mssql(MssqlDataset::SuspectPages))),
+        Constructor::Frozen(MssqlFrozenKind::LocalPoint(
+            culprit_mssql_knowledge::local_point::LocalPoint::SuspectPages,
+        )),
+    )
+    .on_editions(SUSPECT_EDITIONS)
+    .bounded(|requested| culprit_mssql_knowledge::local_point::LocalPoint::SuspectPages.budget(requested))
+    .version(SUSPECT_RECIPE.version),
     Registration::new(
         "mssql.agent-jobs",
         RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Jobs)),
@@ -795,6 +810,15 @@ pub(super) fn open(
                 native,
                 &request,
                 read,
+                culprit_core::facts::mssql::bind_reader_work,
+            )?))
+        }
+        MssqlCollectionPlan::Frozen(MssqlFrozenKind::LocalPoint(point), request) => {
+            let native = local_point::open(pool, point, &request.budget, host, port)?;
+            Ok(Box::new(culprit_core::facts::mssql::bind_local_point(
+                native,
+                point,
+                &request,
                 culprit_core::facts::mssql::bind_reader_work,
             )?))
         }

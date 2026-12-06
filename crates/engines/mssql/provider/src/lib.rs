@@ -44,9 +44,9 @@ mod jobs;
 pub use culprit_mssql_knowledge::query_store::snapshot::QueryPlanPoint;
 pub use jobs::AgentJobsCapture;
 pub use telemetry::{
-    CacheEntryCapture, CleanupCapture, CurrentWorkCapture, ExecutionProfileCapture, MissingIndexCapture,
-    PageHolderCapture, PagePopulationCapture, PageWriterCapture, PoolSettingsCapture, QueryPlanCapture,
-    RecoveryCapture, SettingsCapture,
+    CacheEntryCapture, CleanupCapture, CurrentWorkCapture, ExecutionProfileCapture, LocalPointCapture,
+    MissingIndexCapture, PageHolderCapture, PagePopulationCapture, PageWriterCapture, PoolSettingsCapture,
+    QueryPlanCapture, RecoveryCapture, SettingsCapture,
 };
 pub use telemetry::{
     DeadlockCapture, DeadlockSelection, collections_for as shared_resource_collections, deadlock_selection,
@@ -524,6 +524,13 @@ impl MssqlProvider {
             self.endpoint_port,
             guard,
         )
+    }
+    pub fn open_local_point(
+        &self,
+        point: culprit_mssql_knowledge::local_point::LocalPoint,
+        budget: &culprit_protocol::CollectionBudget,
+    ) -> Result<LocalPointCapture> {
+        telemetry::open_local_point(self.pool.clone(), point, budget, self.endpoint_host.clone(), self.endpoint_port)
     }
     pub fn open_settings(
         &self,

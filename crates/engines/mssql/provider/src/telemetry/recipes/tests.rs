@@ -667,7 +667,10 @@ fn selected_database_performance_counters_are_manual_unqualified_and_bounded_ind
             MssqlDataset::DatabasePerformanceCounters
         )))
     );
-    assert_eq!(recipe.budget, super::super::state::local_point_budget(&CollectionBudget::upper_limits()));
+    assert_eq!(
+        recipe.budget,
+        culprit_mssql_knowledge::local_point::database_counter_budget(&CollectionBudget::upper_limits())
+    );
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
         selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(
@@ -691,8 +694,22 @@ fn suspect_page_history_is_one_explicit_unqualified_local_point_without_operatio
         recipe.selector,
         RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Mssql(MssqlDataset::SuspectPages)))
     );
-    assert_eq!(recipe.budget, super::super::state::local_point_budget(&CollectionBudget::upper_limits()));
-    assert_eq!(super::super::point::families(SnapshotDataset::Mssql(MssqlDataset::SuspectPages)).unwrap().len(), 1);
+    assert_eq!(
+        recipe.budget,
+        culprit_mssql_knowledge::local_point::database_counter_budget(&CollectionBudget::upper_limits())
+    );
+    assert!(matches!(
+        plan_collection(&CollectionRequest {
+            subject: CollectionSubject::Database,
+            selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::SuspectPages)),
+            budget: recipe.budget.clone()
+        })
+        .unwrap(),
+        MssqlCollectionPlan::Frozen(
+            MssqlFrozenKind::LocalPoint(culprit_mssql_knowledge::local_point::LocalPoint::SuspectPages),
+            _
+        )
+    ));
     assert!(super::super::point::shared_families(SnapshotDataset::Mssql(MssqlDataset::SuspectPages)).is_err());
     let request = CollectionRequest {
         subject: CollectionSubject::Database,

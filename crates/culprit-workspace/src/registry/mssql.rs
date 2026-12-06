@@ -536,6 +536,15 @@ impl TelemetryProvider for MssqlBinding {
             }
             MssqlCollectionPlan::Cache(read, request) => self.cache_source(read, &request, None),
             MssqlCollectionPlan::Catalog(read, request) => self.catalog_source(read, &request),
+            MssqlCollectionPlan::Frozen(MssqlFrozenKind::LocalPoint(point), request) => {
+                let reader = self.0.open_local_point(point, &request.budget)?;
+                Ok(Box::new(culprit_core::facts::mssql::bind_local_point(
+                    reader,
+                    point,
+                    &request,
+                    bind_source_metrics,
+                )?))
+            }
             MssqlCollectionPlan::Frozen(MssqlFrozenKind::Settings, request) => self.settings_source(&request, None),
             MssqlCollectionPlan::Frozen(MssqlFrozenKind::PoolSettings, request) => {
                 let reader = self.0.open_pool_settings(&request.subject, &request.budget)?;

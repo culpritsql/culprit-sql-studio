@@ -12,8 +12,6 @@ pub(super) enum Family {
     Operation(native::Kind),
     FileIo,
     PerformanceCounters,
-    DatabasePerformanceCounters,
-    SuspectPages,
     Queue(QueueKind),
     Cleanup(CleanupFamily),
     ProcessorTopology,
@@ -57,8 +55,9 @@ pub(super) fn families(dataset: SnapshotDataset) -> Result<Vec<Family>> {
             .chain(crate::queues::KINDS.into_iter().map(Family::Queue))
             .chain([CleanupFamily::Tempdb, CleanupFamily::Horizon, CleanupFamily::Persistent].map(Family::Cleanup))
             .collect(),
-        SnapshotDataset::Mssql(MssqlDataset::DatabasePerformanceCounters) => vec![Family::DatabasePerformanceCounters],
-        SnapshotDataset::Mssql(MssqlDataset::SuspectPages) => vec![Family::SuspectPages],
+        SnapshotDataset::Mssql(MssqlDataset::DatabasePerformanceCounters | MssqlDataset::SuspectPages) => {
+            return Err(crate::read::invalid_data());
+        }
         SnapshotDataset::Mssql(MssqlDataset::WaitCounters) => vec![Family::WaitCounters],
         SnapshotDataset::Settings => return Err(crate::read::invalid_data()),
         SnapshotDataset::Mssql(MssqlDataset::ProcessCpu)
@@ -149,8 +148,7 @@ impl Family {
         match self {
             Self::Operation(kind) => kind.source(),
             Self::FileIo => &sources::FILE_LATENCY,
-            Self::SuspectPages => &sources::SUSPECT_PAGES,
-            Self::PerformanceCounters | Self::DatabasePerformanceCounters => &sources::PERFORMANCE_COUNTERS,
+            Self::PerformanceCounters => &sources::PERFORMANCE_COUNTERS,
             Self::Queue(kind) => crate::queues::source(kind),
             Self::Cleanup(family) => family.source(),
             Self::ProcessorTopology => &sources::PROCESSOR_TOPOLOGY,
@@ -321,25 +319,6 @@ impl Family {
             Self::FileIo => {
                 let facts = crate::storage_io::read(reader, crate::storage_io::Selection::Database, limit).await?;
                 crate::storage_io::observations(facts).into_iter().map(TelemetryRecord::Operational).collect()
-            }
-            Self::SuspectPages => {
-                let Some(super::subject::Identity::LocalDatabase(owner)) = owner else {
-                    return Err(crate::read::invalid_data());
-                };
-                return super::state::suspect_pages::read(reader, owner).await;
-            }
-            Self::DatabasePerformanceCounters => {
-                let Some(super::subject::Identity::LocalDatabase(owner)) = owner else {
-                    return Err(crate::read::invalid_data());
-                };
-                let field_count = culprit_mssql_knowledge::resources::performance::PROFILE.database_field_ids.len();
-                let facts = crate::performance::read_current(reader, field_count, owner).await?;
-                let complete_scope = facts.native_rows == field_count;
-                let values = culprit_core::facts::mssql::bind_performance_counters(facts)?
-                    .into_iter()
-                    .map(TelemetryRecord::Operational)
-                    .collect();
-                return Ok(ReadOutcome::Observed(Records { values, complete_scope, error_code: None }));
             }
             Self::PerformanceCounters => {
                 let Some(super::subject::Identity::Instance(owner)) = owner else {

@@ -1,14 +1,16 @@
 use super::super::*;
+use crate::telemetry::local_point::fixtures::{Bound, capture};
 use crate::{
     backup_history::tests as backup_fixtures,
     instance::test_support::{epoch, metadata},
-    performance::test_support::Reader,
     read::ReadResult,
-    resources::test_support::{instance_pressure_row, replace},
+    resources::test_support::{FakeRead, instance_pressure_row, replace},
     value::{Rec, Val},
 };
 use culprit_core::SourceState;
 use culprit_core::telemetry::MssqlDataset;
+use culprit_mssql_knowledge::local_point::LocalPoint;
+use std::sync::atomic::Ordering;
 fn request() -> CollectionRequest {
     CollectionRequest {
         subject: CollectionSubject::Database,
@@ -34,12 +36,10 @@ fn replies() -> Vec<ReadResult<Vec<Rec>>> {
         Ok(vec![backup_fixtures::local(3, "2020-01-01T06:00:02Z")]),
     ]
 }
-fn source(rows: Vec<ReadResult<Vec<Rec>>>) -> StateSource<Reader> {
-    let mut reader = Reader::new(rows);
-    reader.inner = reader.inner.with_query_limit(local_point_budget(&request().budget).max_queries);
-    StateSource::with_io(reader, &request(), "fixture.invalid".into(), 1433).unwrap()
+fn source(rows: Vec<ReadResult<Vec<Rec>>>) -> Bound {
+    capture(FakeRead::new(rows).with_generation(1), LocalPoint::SuspectPages, &request()).0
 }
-async fn page(source: &mut StateSource<Reader>) -> Vec<TelemetryRecord> {
+async fn page(source: &mut Bound) -> Vec<TelemetryRecord> {
     let CollectionRead::Page { records, next_cursor } =
         source.read_page(TelemetryStream::OperationalSamples, None).await.unwrap()
     else {
@@ -50,7 +50,8 @@ async fn page(source: &mut StateSource<Reader>) -> Vec<TelemetryRecord> {
 }
 #[tokio::test]
 async fn selected_history_uses_existing_one_native_aggregate_and_original_final_owner() {
-    let mut source = source(replies());
+    let (mut source, trace) =
+        capture(FakeRead::new(replies()).with_generation(1), LocalPoint::SuspectPages, &request());
     let description = source.describe().await.unwrap();
     assert!(description.matches_request(&request()).is_ok());
     let rows = page(&mut source).await;
@@ -64,8 +65,8 @@ async fn selected_history_uses_existing_one_native_aggregate_and_original_final_
     assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
     assert_eq!(source.query_count(), 11);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
-    assert_eq!(source.io.inner.closed, 1);
-    assert_eq!(source.io.inner.calls.iter().filter(|call| call.sql.contains("FROM msdb.dbo.suspect_pages")).count(), 1);
+    assert_eq!(trace.closed.load(Ordering::SeqCst), 1);
+    assert_eq!(trace.sql.lock().unwrap().iter().filter(|sql| sql.contains("FROM msdb.dbo.suspect_pages")).count(), 1);
 }
 #[tokio::test]
 async fn original_denial_is_separate_from_empty_and_never_adds_a_fallback_dispatch() {
@@ -172,10 +173,11 @@ async fn point_id_role_native_clock_socket_or_final_database_change_refuses_orig
             );
             rows[6] = Ok(vec![point]);
         }
-        let mut source = source(rows);
+        let mut io = FakeRead::new(rows).with_generation(1);
         if change == "socket" {
-            source.io.change_at = Some(7);
+            io = io.change_generation_at(7);
         }
+        let (mut source, trace) = capture(io, LocalPoint::SuspectPages, &request());
         if change == "final-generation" {
             let description = source.describe().await.unwrap_or_else(|error| {
                 panic!("{change}: original description must precede the later change: {:?}", error.code)
@@ -211,7 +213,6 @@ async fn point_id_role_native_clock_socket_or_final_database_change_refuses_orig
             let error =
                 source.describe().await.expect_err(&format!("{change}: changed point owner must fence description"));
             assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged, "{change}");
-            assert!(source.rows.is_empty(), "{change}: a foreign point must never be staged");
             assert!(
                 source.read_page(TelemetryStream::OperationalSamples, None).await.is_err(),
                 "{change}: a fenced source must expose no page"
@@ -219,6 +220,6 @@ async fn point_id_role_native_clock_socket_or_final_database_change_refuses_orig
             assert_eq!(source.query_count(), 7, "{change}: refusal must not dispatch a later clock or recheck");
         }
         assert_eq!(source.close().await, SourceShutdown::Quiescent, "{change}: the original reader must settle");
-        assert_eq!(source.io.inner.closed, 1, "{change}: the same source must close exactly once");
+        assert_eq!(trace.closed.load(Ordering::SeqCst), 1, "{change}: the same source must close exactly once");
     }
 }
