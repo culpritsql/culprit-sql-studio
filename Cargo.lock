@@ -1168,7 +1168,6 @@ dependencies = [
  "culprit-clickhouse-portable",
  "culprit-core",
  "culprit-model",
- "culprit-plans",
  "culprit-portable-roster",
  "culprit-protocol",
  "culprit-read",

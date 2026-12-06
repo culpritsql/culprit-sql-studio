@@ -1,5 +1,7 @@
 use super::*;
-use culprit_core::{Capability, SnapshotDraft as Snapshot, TelemetryProvider, WorkloadKind, engine_ids};
+use culprit_core::{
+    Capability, SnapshotAcquisition, SnapshotDraft as Snapshot, TelemetryProvider, WorkloadKind, engine_ids,
+};
 #[test]
 fn collector_declares_valid_database_recipes() {
     assert!(recipe_catalog_is_valid(&telemetry_recipes()));
@@ -28,6 +30,7 @@ async fn disposable_http_source() {
     let catalog_only = restricted
         .acquire("restricted", &SnapshotOptions::default())
         .await
+        .map(SnapshotAcquisition::from_clickhouse)
         .and_then(|input| input.compose(restricted.engine(), &culprit_portable_roster::builtin_roster()))
         .unwrap();
     assert!(catalog_only.tables.iter().any(|t| t.name == "events"), "{:?}", catalog_only.notes);
@@ -41,6 +44,7 @@ async fn disposable_http_source() {
     let snapshot = provider
         .acquire("test", &SnapshotOptions::default())
         .await
+        .map(SnapshotAcquisition::from_clickhouse)
         .and_then(|input| input.compose(provider.engine(), &culprit_portable_roster::builtin_roster()))
         .unwrap();
     verify_sampled_plans(&provider, &restricted, &snapshot).await;
@@ -102,7 +106,7 @@ async fn disposable_http_source() {
         start: workload.window_start.clone().unwrap(),
         end: workload.window_end.clone().unwrap(),
     };
-    let comparison = provider.period_stats(&period, &period, None).await.unwrap().unwrap();
+    let comparison = provider.period_stats(&period, &period, None).await.unwrap();
     assert_eq!(comparison.baseline_total, comparison.recent_total);
     assert_eq!(comparison.baseline_total.executions, Some(workload.total_executions));
     assert!(snapshot.tables.iter().any(|t| t.name == "events" && t.rows == Some(3.0)));
@@ -114,13 +118,13 @@ async fn disposable_http_source() {
     verify_interrupted_read(&provider).await;
     let statement = "SELECT n FROM events ORDER BY n DESC";
     let unlimited = provider.explain(statement, ExplainMode::Estimated).await.unwrap();
-    assert_eq!(unlimited.engine, engine_ids::CLICKHOUSE);
-    assert!(!unlimited.nodes().iter().any(|node| node.op == "Limit"));
+    assert_eq!(unlimited.parsed.plan.engine, engine_ids::CLICKHOUSE);
+    assert!(!unlimited.parsed.plan.nodes().iter().any(|node| node.op == "Limit"));
     let pruning = provider.explain("SELECT sum(n) FROM events WHERE n < 2", ExplainMode::Estimated).await.unwrap();
-    assert!(pruning.nodes().iter().any(|node| node.props.keys().any(|key| key.ends_with("Granules"))));
+    assert!(pruning.parsed.plan.nodes().iter().any(|node| node.props.keys().any(|key| key.ends_with("Granules"))));
     let limited = provider.explain(&format!("{statement} LIMIT 1"), ExplainMode::Estimated).await.unwrap();
-    assert!(limited.nodes().iter().any(|node| node.op == "Limit"));
-    assert!(provider.live().await.unwrap().sessions.iter().all(|s| !s.id.starts_with("culprit-")));
+    assert!(limited.parsed.plan.nodes().iter().any(|node| node.op == "Limit"));
+    assert!(provider.live().await.unwrap().processes.iter().all(|s| !s.id.starts_with("culprit-")));
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
         selection: CollectionSelection::plain_snapshot(SnapshotDataset::Operational),

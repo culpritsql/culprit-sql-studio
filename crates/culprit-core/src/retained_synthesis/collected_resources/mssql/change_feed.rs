@@ -8,11 +8,7 @@ pub fn change_feed(capture: &EvidenceCapture) -> Result<CollectedChangeFeedAnaly
         rows.extend(source.rows()?);
     }
     let report =
-        culprit_core::analysis::change_feed::explain(culprit_core::analysis::change_feed::ChangeFeedEvidence {
-            source: capture.source(),
-            observations: &rows,
-            read_complete: capture.is_read_complete(),
-        })?;
+        culprit_core::telemetry::change_feed_from_original(capture.source(), &rows, capture.is_read_complete())?;
     Ok(CollectedChangeFeedAnalysis {
         context: crate::retained_synthesis::collected_context::from_capture(capture),
         report: Box::new(report),

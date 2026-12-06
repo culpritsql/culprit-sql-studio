@@ -5,6 +5,7 @@ use culprit_clickhouse_knowledge::reads::{
     DeclaredRead, Identity, MAX_SAMPLE_PLAN_BYTES, PlanComparison, TerminalPlanRow, compare_terminal_plans,
     recorded_plan_parameters, select_terminal_plan,
 };
+use culprit_model::ErrorCode;
 use serde::Deserialize;
 
 #[derive(Deserialize)]
@@ -16,10 +17,10 @@ struct PlanSource {
 
 pub(super) async fn sample_examples(
     provider: &ClickHouseProvider,
-    target: &culprit_core::DatabaseIdentity,
+    target: &DatabaseIdentity,
     query_id: &str,
     examples: &[ClickHouseExecution],
-) -> Result<Option<Plan>> {
+) -> Result<Option<PlanWire<ClickHousePlanFacts>>> {
     let mut examples = examples.iter().collect::<Vec<_>>();
     if examples.is_empty() {
         return Ok(None);
@@ -58,14 +59,14 @@ async fn read(
     owner: &Identity,
     family: &str,
     examples: &[&ClickHouseExecution],
-) -> Result<Option<Plan>> {
+) -> Result<Option<PlanWire<ClickHousePlanFacts>>> {
     let first = &examples[0].focus;
     let second = &examples.last().ok_or_else(invalid_response)?.focus;
     let params = recorded_plan_parameters(owner, family, first, second, MAX_SAMPLE_PLAN_BYTES)?;
     let Some(rows) = optional_rows::<TerminalPlanRow>(client, PlanComparison::READ.statements[1], params).await? else {
         return Ok(None);
     };
-    select_terminal_plan(&rows, examples)?.map(crate::native_plan::lift_recorded).transpose()
+    select_terminal_plan(&rows, examples)
 }
 
 /// Both terminal rows must match their original clocks and the same normalized family.
@@ -93,10 +94,7 @@ async fn optional_rows<T: serde::de::DeserializeOwned>(
 ) -> Result<Option<Vec<T>>> {
     match client.rows(sql, parameters).await {
         Ok(rows) => Ok(Some(rows)),
-        Err(error)
-            if error.code == culprit_core::ErrorCode::PermissionDenied
-                && client.shutdown() == SourceShutdown::Quiescent =>
-        {
+        Err(error) if error.code == ErrorCode::PermissionDenied && client.shutdown() == SourceShutdown::Quiescent => {
             Ok(None)
         }
         Err(error) => Err(error),

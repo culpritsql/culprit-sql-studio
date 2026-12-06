@@ -1,51 +1,47 @@
 //! One pure interpretation of original CDC snapshots. No event deduplication, cross-capture delta or health zero.
-use crate::{CdcReport, ChangeCaptureEntry, ChangeCaptureEntryKind, ChangeCaptureField, SourceState, telemetry::*};
-use culprit_model::{ErrorCode, Result, format, locate_error, t};
+use super::{MssqlCdcData, MssqlCdcObservation};
+use crate::operations::change_capture::{
+    ChangeCapturePoint, ChangeCaptureRead, ChangeCaptureRow, MssqlChangeCaptureFamily,
+};
+use culprit_model::{
+    ErrorCode, Result, SourceState, StateSourceCoverage, format,
+    i18n::Message,
+    sections::change_capture::{ChangeCaptureEntry, ChangeCaptureEntryKind, ChangeCaptureField},
+    t,
+};
+use culprit_protocol::NativeReadContext;
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
+use ts_rs::TS;
 
-pub struct CdcEvidence<'a> {
-    pub source: &'a CollectionDescription,
-    pub observations: &'a [&'a crate::Observation],
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, fixed = crate::ID)]
+pub struct CdcReport {
+    pub context: Option<NativeReadContext>,
+    pub sources: Vec<StateSourceCoverage>,
+    pub source_state: SourceState,
     pub read_complete: bool,
+    pub enabled: Option<bool>,
+    pub title: String,
+    pub summary: String,
+    pub limitations: Vec<String>,
+    pub entries: Vec<ChangeCaptureEntry>,
 }
-pub fn explain_captured(read: &CapturedOperationalRead) -> Result<CdcReport> {
-    if !read.is_valid() {
-        return Err(locate_error!(CollectionStop::InvalidPage.error()));
-    }
-    explain(CdcEvidence {
-        source: &read.description,
-        observations: &read.observations.iter().collect::<Vec<_>>(),
-        read_complete: read.read_complete,
-    })
-}
-pub fn explain(evidence: CdcEvidence<'_>) -> Result<CdcReport> {
-    let qualified = super::change_capture::qualify(
-        MssqlChangeCaptureFamily::Cdc,
-        evidence.source,
-        evidence.observations,
-        evidence.read_complete,
-    )?;
-    let context = qualified.context;
-    let sources = qualified.sources;
-    let points = qualified
-        .points
-        .into_iter()
-        .map(|(row, point)| {
-            let MssqlChangeCapturePoint::Cdc(point) = point else { unreachable!("qualified CDC family") };
-            (row, point)
-        })
-        .collect::<Vec<_>>();
-    let status = points.iter().find_map(|(_, point)| match &point.data {
+
+pub fn explain(read: ChangeCaptureRead<'_>, rows: &[ChangeCaptureRow<'_, MssqlCdcObservation>]) -> Result<CdcReport> {
+    let context = read.qualify(MssqlChangeCaptureFamily::Cdc, rows, ChangeCapturePoint::Cdc)?;
+    let sources = read.sources;
+    let status = rows.iter().find_map(|row| match &row.point.data {
         MssqlCdcData::Status(status) => Some(status),
         _ => None,
     });
     let enabled = status.and_then(|status| status.enabled);
-    let errors = points.iter().filter(|(_, point)| matches!(point.data, MssqlCdcData::Error(_))).count();
+    let errors = rows.iter().filter(|row| matches!(row.point.data, MssqlCdcData::Error(_))).count();
     let native_complete = sources
         .iter()
         .all(|source| matches!(source.state, SourceState::Collected | SourceState::Empty | SourceState::NotApplicable));
-    let source_state = if !evidence.read_complete || !native_complete {
-        if points.is_empty() { SourceState::Unavailable } else { SourceState::Partial }
+    let source_state = if !read.read_complete || !native_complete {
+        if rows.is_empty() { SourceState::Unavailable } else { SourceState::Partial }
     } else {
         SourceState::Collected
     };
@@ -59,13 +55,13 @@ pub fn explain(evidence: CdcEvidence<'_>) -> Result<CdcReport> {
         t!("view.cdc.summary.unavailable")
     };
     let mut limitations = vec![t!("view.cdc.limit.snapshot"), t!("view.cdc.limit.reset"), t!("view.cdc.limit.clocks")];
-    if source_state == SourceState::Partial || !evidence.read_complete {
+    if source_state == SourceState::Partial || !read.read_complete {
         limitations.push(t!("view.cdc.limit.partial"));
     }
     if context.database_writable == Some(false) {
         limitations.push(t!("view.cdc.limit.read_only"));
     }
-    for source in &sources {
+    for source in sources {
         if let Some(stop) = source.stopped {
             limitations.push(stop.error().message);
         } else if let Some(code) = source.error_code {
@@ -81,17 +77,17 @@ pub fn explain(evidence: CdcEvidence<'_>) -> Result<CdcReport> {
     }
     let mut unique = BTreeSet::new();
     limitations.retain(|value| unique.insert(value.clone()));
-    let entries = points
+    let entries = rows
         .iter()
-        .filter(|(_, point)| matches!(point.data, MssqlCdcData::Error(_)))
-        .chain(points.iter().filter(|(_, point)| matches!(point.data, MssqlCdcData::ScanSession(_))))
-        .map(|(row, point)| entry(row, point))
+        .filter(|row| matches!(row.point.data, MssqlCdcData::Error(_)))
+        .chain(rows.iter().filter(|row| matches!(row.point.data, MssqlCdcData::ScanSession(_))))
+        .map(entry)
         .collect();
     Ok(CdcReport {
         context: Some(context),
-        sources,
+        sources: sources.to_vec(),
         source_state,
-        read_complete: evidence.read_complete,
+        read_complete: read.read_complete,
         enabled,
         title: t!("view.cdc.title"),
         summary,
@@ -99,7 +95,8 @@ pub fn explain(evidence: CdcEvidence<'_>) -> Result<CdcReport> {
         entries,
     })
 }
-fn entry(row: &crate::Observation, point: &MssqlCdcObservation) -> ChangeCaptureEntry {
+fn entry(row: &ChangeCaptureRow<'_, MssqlCdcObservation>) -> ChangeCaptureEntry {
+    let point = row.point;
     let (kind, title, explanation, fields, investigation, verify) = match &point.data {
         MssqlCdcData::Error(error) => (
             ChangeCaptureEntryKind::Error,
@@ -155,7 +152,7 @@ fn entry(row: &crate::Observation, point: &MssqlCdcObservation) -> ChangeCapture
     };
     ChangeCaptureEntry {
         source: row.source.to_string(),
-        observation_key: row.key.clone(),
+        observation_key: row.key.to_owned(),
         kind,
         observed_at: point.observed_at.clone(),
         title,
@@ -168,16 +165,7 @@ fn entry(row: &crate::Observation, point: &MssqlCdcObservation) -> ChangeCapture
 fn field(key: &str, label: String, value: Option<String>) -> ChangeCaptureField {
     ChangeCaptureField { key: key.into(), label, value }
 }
-#[cfg(test)]
-mod tests;
-
-pub fn explain_recorded(recorded: &RecordedOperationalRead) -> Result<CdcReport> {
-    match recorded {
-        RecordedOperationalRead::Captured { read } => explain_captured(read),
-        RecordedOperationalRead::Unavailable { reason } => Ok(unavailable(reason)),
-    }
-}
-pub fn unavailable(reason: &crate::i18n::Message) -> CdcReport {
+pub fn unavailable(reason: &Message) -> CdcReport {
     CdcReport {
         context: None,
         sources: vec![],

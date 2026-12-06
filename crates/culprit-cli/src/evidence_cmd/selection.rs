@@ -1,31 +1,13 @@
 //! Explicit companion selections share one action budget; their native and archive scopes stay independent.
 use super::*;
-use culprit_workspace::evidence::RetainedDefinition;
+use culprit_workspace::evidence::{
+    RetainedDefinition,
+    capture::{CompanionReadPlan, DefinitionRead, ReadPlan},
+};
 
 pub(super) struct EvidenceSelection {
     pub common: CommonArgs,
     pub plan: ReadPlan,
-}
-
-pub(super) struct ReadPlan {
-    pub families: Vec<EvidenceFamily>,
-    pub analysis: Option<Analysis>,
-    pub population: Option<NativeIdentity>,
-    pub companions: CompanionReadPlan,
-}
-
-#[derive(Default)]
-pub(super) struct CompanionReadPlan {
-    pub activity: Option<String>,
-    pub compilation_baseline: Option<String>,
-    pub cache_baseline: Option<String>,
-    pub blocking: Option<String>,
-    pub definitions: Option<DefinitionRead>,
-}
-
-pub(super) struct DefinitionRead {
-    pub range: String,
-    pub kind: RetainedDefinition,
 }
 
 impl EvidenceSelection {

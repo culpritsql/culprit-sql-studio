@@ -1,16 +1,20 @@
-use super::{
-    CdcEvidence, CdcReport, ChangeCaptureEntryKind, CollectionDescription, CollectionTarget, ErrorCode,
-    MSSQL_CDC_ERRORS_SOURCE, MSSQL_CDC_SCANS_SOURCE, MSSQL_CDC_STATUS_SOURCE, MssqlCdcData, MssqlCdcError,
-    MssqlCdcObservation, MssqlCdcPermission, MssqlCdcScanSession, MssqlCdcStatus, NativeReadContext, Result,
-    SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition, SourceState, StateSnapshotDescription,
-    StateSourceCoverage, explain, t,
-};
-
+use super::{CollectionDescription, NativeReadContext, Result, cdc_from_original, test_context};
 use crate::ResetMarker;
-use crate::telemetry::MssqlDataset;
+use crate::{
+    t,
+    telemetry::{CollectionTarget, MssqlDataset, SnapshotDataset, SourceObservation, StateSnapshotDescription},
+};
+use culprit_model::{
+    ErrorCode, SourceContinuity, SourceState, StateSourceCoverage, sections::change_capture::ChangeCaptureEntryKind,
+};
+use culprit_mssql::operations::cdc::{
+    CdcReport, MSSQL_CDC_ERRORS_SOURCE, MSSQL_CDC_SCANS_SOURCE, MSSQL_CDC_STATUS_SOURCE, MssqlCdcData, MssqlCdcError,
+    MssqlCdcObservation, MssqlCdcPermission, MssqlCdcScanSession, MssqlCdcStatus,
+};
+use culprit_protocol::SourcePartition;
 
 fn context() -> NativeReadContext {
-    super::super::change_capture::test_context()
+    test_context()
 }
 fn observation(data: MssqlCdcData, position: u32) -> crate::Observation {
     let point = MssqlCdcObservation {
@@ -95,7 +99,7 @@ fn original() -> (CollectionDescription, Vec<crate::Observation>) {
     (source, rows)
 }
 fn report(source: &CollectionDescription, rows: &[crate::Observation], read_complete: bool) -> Result<CdcReport> {
-    explain(CdcEvidence { source, observations: &rows.iter().collect::<Vec<_>>(), read_complete })
+    cdc_from_original(source, &rows.iter().collect::<Vec<_>>(), read_complete)
 }
 #[test]
 fn genuine_native_error_and_scan_points_keep_independent_roles_units_and_clocks() {

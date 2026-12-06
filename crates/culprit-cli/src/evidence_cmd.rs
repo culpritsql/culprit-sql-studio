@@ -4,25 +4,35 @@ use crate::{
     output::{Format, Out},
 };
 use clap::{Args, Subcommand, ValueEnum};
-use culprit_core::evidence::EvidenceCapture;
 #[cfg(test)]
 use culprit_core::telemetry::SourceObservation;
+#[cfg(test)]
+use culprit_core::{NativeRuntimePopulationCatalog, format};
 use culprit_core::{
-    NativeRuntimePopulationCatalog, Result, format, t,
+    Result, t,
     telemetry::{DeliveryProblem, NativeIdentity, valid_digest},
 };
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::EvidenceReadBudget;
 use culprit_evidence::analytical::evidence::RecoveryPayloadBudget;
-use culprit_model::disclosure::SqlDisclosure;
 use culprit_read::cancellation::CollectionCancellation;
 use culprit_warehouse::evidence::Analysis;
 use culprit_workspace::evidence::EvidenceConfig;
 use culprit_workspace::evidence::EvidenceRequest;
 #[cfg(test)]
 use culprit_workspace::evidence::EvidenceRuntime;
-use culprit_workspace::evidence::{EvidenceService, RetainedBaseline, RetainedDefinition};
-use culprit_workspace::presentation::{native, waits::wire};
+#[cfg(test)]
+use culprit_workspace::evidence::RetainedDefinition;
+use culprit_workspace::evidence::{
+    EvidenceService,
+    capture::{ReadCaptures, ReadPlan, read_captures},
+};
+use culprit_workspace::presentation::archive::{self, EvidencePresenter};
+#[cfg(test)]
+use culprit_workspace::presentation::{
+    archive::{read_summary, resolve_population},
+    native,
+};
 use serde::Serialize;
 use std::{io::Write, path::PathBuf};
 mod selection;
@@ -272,418 +282,12 @@ pub(crate) async fn run(
 
 fn present_captures(
     service: &EvidenceService,
-    plan: &selection::ReadPlan,
+    plan: &ReadPlan,
     captures: ReadCaptures,
     output: &mut EvidenceOutput<'_>,
 ) -> Result<u8> {
-    let analysis = plan.analysis;
-    let complete = captures.is_read_complete();
-    // The scoped interpreters qualify their exact resource and companion contracts before admission.
-    // The remaining arms use the fully selected receipts here so no saved renderer can bypass the roster.
-    match analysis {
-        Some(
-            Analysis::SourceOverhead
-            | Analysis::IncidentHistory
-            | Analysis::Queries
-            | Analysis::Blocking
-            | Analysis::MemoryFailures
-            | Analysis::NativeFailures
-            | Analysis::RequestMemory
-            | Analysis::SessionMemory
-            | Analysis::PageWaits
-            | Analysis::TaskSpace
-            | Analysis::StatementWork
-            | Analysis::CachedPlans
-            | Analysis::Compilation
-            | Analysis::MaintenanceBlocking
-            | Analysis::Jobs
-            | Analysis::Replication
-            | Analysis::WaitCounters
-            | Analysis::DatabaseProperties
-            | Analysis::PerformanceCounters,
-        ) => {}
-        _ => culprit_workspace::collected_resources::admit_captures_in(captures.iter(), service.roster())?,
-    }
-    let ReadCaptures { capture, activity, baseline, blocking, definitions } = captures;
-    match analysis {
-        None => {
-            output.emit(&capture, || read_summary(capture.range_id(), capture.records().len(), capture.gaps().len()))?
-        }
-        Some(Analysis::SourceOverhead) => return Err(DeliveryProblem::InvalidContract.error()),
-        Some(Analysis::IncidentHistory) => {
-            let analysis = culprit_workspace::collected_resources::incident_history_in(&capture, service.roster())?;
-            output.emit(&analysis, || native::incident_history(&analysis.report))?;
-        }
-        Some(Analysis::Queries) => {
-            let catalog = capture.source().query_history().and_then(|history| history.population_catalog.as_ref());
-            let population = resolve_population(catalog, plan.population.as_ref())?;
-            let analysis = culprit_workspace::collected_evidence::analyze_in(
-                &capture,
-                population.as_ref(),
-                service.pipeline(),
-                service.roster(),
-            )?;
-            output.emit(&analysis, || native::queries(&analysis))?;
-        }
-        Some(Analysis::MemoryFailures) => {
-            let analysis = culprit_workspace::collected_resources::memory_failures_in(&capture, service.roster())?;
-            output.emit(&analysis, || native::retained(&analysis.report))?;
-        }
-        Some(Analysis::Blocking) => {
-            let analysis = culprit_workspace::collected_resources::blocking_in(&capture, service.roster())?;
-            output.emit(&analysis, || native::blocking(&analysis.report))?;
-        }
-        Some(Analysis::NativeFailures) => {
-            let analysis = culprit_workspace::collected_resources::native_failures_in(&capture, service.roster())?;
-            output.emit(&analysis, || native::retained(&analysis.report))?;
-        }
-        Some(Analysis::RequestMemory) => {
-            let analysis = culprit_workspace::collected_resources::request_memory_in(&capture, service.roster())?;
-            output.emit(&analysis, || native::participants(&analysis.report))?;
-        }
-        Some(Analysis::SessionMemory) => {
-            let analysis = culprit_workspace::collected_resources::session_memory_in(&capture, service.roster())?;
-            output.emit(&analysis, || native::participants(&analysis.report))?;
-        }
-        Some(Analysis::PageWaits) => {
-            let analysis =
-                culprit_workspace::collected_resources::page_waits_in(&capture, activity.as_ref(), service.roster())?;
-            output.emit_section(
-                &analysis.context,
-                || wire::page_waits_value(&analysis.report),
-                || native::page_waits(&analysis.report),
-            )?;
-        }
-        Some(Analysis::PageWaitWriters) => {
-            let analysis = culprit_workspace::collected_resources::page_wait_writers(&capture, service.roster())?;
-            output.emit(&analysis, || native::page_wait_writers(&analysis.report))?;
-        }
-        Some(Analysis::PageTaskHolders) => {
-            let analysis = culprit_workspace::collected_resources::page_task_holders(&capture)?;
-            output.emit(&analysis, || native::page_task_holders(&analysis.report))?;
-        }
-        Some(Analysis::TaskSpace) => {
-            let analysis = culprit_workspace::collected_resources::task_space_in(&capture, service.roster())?;
-            output.emit_section(
-                &analysis.context,
-                || wire::task_space_value(&analysis.report),
-                || native::task_space(&analysis.report),
-            )?;
-        }
-        Some(Analysis::StatementWork) => {
-            let analysis = culprit_workspace::collected_resources::statement_work_in(&capture, service.roster())?;
-            output.emit_projected(
-                || wire::statement_work::collected(&analysis),
-                || native::statement_work(&analysis.report),
-            )?;
-        }
-        Some(Analysis::CompletedSpills) => {
-            let analysis = culprit_workspace::collected_resources::completed_spills(&capture, definitions.as_ref())?;
-            output.emit_projected(
-                || {
-                    let report = wire::completed_spills::value(&analysis.report)?;
-                    let mut reply = wire::collected_section(&analysis.context, report);
-                    if let Some(context) = &analysis.definition_context {
-                        reply["definition_context"] = wire::collected_context(context);
-                    }
-                    Ok(reply)
-                },
-                || native::completed_spills(&analysis.report),
-            )?;
-        }
-        Some(Analysis::RuntimeFragments) => {
-            let report = culprit_workspace::collected_resources::query_runtime_fragments(&capture)?;
-            let fragment = culprit_workspace::presentation::query_history::Fragment::Runtime(&report);
-            output.emit(&fragment.public_json()?, || native::query_history_fragment(fragment))?;
-        }
-        Some(Analysis::QueryWaitFragments) => {
-            let report = culprit_workspace::collected_resources::query_wait_fragments(&capture)?;
-            let fragment = culprit_workspace::presentation::query_history::Fragment::Waits(&report);
-            output.emit(&fragment.public_json()?, || native::query_history_fragment(fragment))?;
-        }
-        Some(Analysis::PageServerReads) => {
-            let analysis = culprit_workspace::collected_resources::page_server_reads(&capture, definitions.as_ref())?;
-            output.emit_projected(
-                || wire::page_server_reads::collected(&analysis),
-                || native::collected_page_server_reads(&analysis),
-            )?;
-        }
-        Some(Analysis::StatementGrants) => {
-            let analysis = culprit_workspace::collected_resources::statement_grants(&capture)?;
-            output.emit(&analysis, || native::statement_grants(&analysis.report))?;
-        }
-        Some(Analysis::CacheEntryMemory) => {
-            let analysis = culprit_workspace::collected_resources::cache_entry_memory(&capture, baseline.as_ref())?;
-            output.emit(&analysis, || native::cache_entry_memory(&analysis.report))?;
-        }
-        Some(Analysis::RuntimeDistributions) => {
-            let analysis = culprit_workspace::collected_resources::runtime_distributions(&capture)?;
-            output.emit(&analysis, || native::runtime_distributions(&analysis.report))?;
-        }
-        Some(Analysis::CachedPlans) => {
-            let analysis = culprit_workspace::collected_resources::cached_plans_in(&capture, service.roster())?;
-            output.emit(&analysis, || native::cached_plans(&analysis.report))?;
-        }
-        Some(Analysis::Compilation) => {
-            let analysis = culprit_workspace::collected_resources::compilation_in(
-                &capture,
-                baseline.as_ref(),
-                definitions.as_ref(),
-                service.roster(),
-            )?;
-            output.emit_projected(
-                || {
-                    let owner = service.roster().require(&analysis.context.source.target.engine())?;
-                    let report = wire::compilation_value(&analysis.report, SqlDisclosure::redacted(owner.grammar()))?;
-                    let mut reply = wire::collected_section(&analysis.context, report);
-                    if let Some(context) = &analysis.baseline_context {
-                        reply["baseline_context"] = wire::collected_context(context);
-                    }
-                    if let Some(context) = &analysis.definition_context {
-                        reply["definition_context"] = wire::collected_context(context);
-                    }
-                    Ok(reply)
-                },
-                || native::collected_compilation(&analysis),
-            )?;
-        }
-        Some(Analysis::CompilerAdmission) => {
-            let analysis = culprit_workspace::collected_resources::compiler_admission(&capture)?;
-            output.emit_section(
-                &analysis.context,
-                || wire::compiler_admission_value(&analysis.report),
-                || native::compiler_admission(&analysis.report),
-            )?;
-        }
-        Some(Analysis::Maintenance) => {
-            let analysis = culprit_workspace::collected_resources::maintenance(&capture, service.roster())?;
-            output.emit(&analysis, || native::maintenance(&analysis.report))?;
-        }
-        Some(Analysis::MaintenanceProgress) => {
-            let analysis = culprit_workspace::collected_resources::maintenance_progress(&capture)?;
-            output.emit(&analysis, || native::maintenance_progress(&analysis.report))?;
-        }
-        Some(Analysis::MaintenanceBlocking) => {
-            let blocking = blocking.as_ref().ok_or_else(|| DeliveryProblem::InvalidContract.error())?;
-            let analysis =
-                culprit_workspace::collected_resources::maintenance_blocking_in(&capture, blocking, service.roster())?;
-            output.emit(&analysis, || native::maintenance_blocking(&analysis.report))?;
-        }
-        Some(Analysis::CurrentRequestWork) => {
-            let analysis = culprit_workspace::collected_resources::current_request_work(&capture)?;
-            output.emit(&analysis, || native::current_request_work(&analysis.report))?;
-        }
-        Some(Analysis::Jobs) => {
-            let analysis = culprit_workspace::collected_resources::jobs_in(&capture, service.roster())?;
-            if output.format == Format::Json {
-                let section = culprit_model::presentation::section::public_jobs(&analysis.section);
-                output.emit(
-                    &serde_json::json!({
-                        "context": analysis.context,
-                        "section": section,
-                        "execution_assessment": analysis.report.executions.assessment,
-                        "read_bounds": {
-                            "from": analysis.report.context.observed_from,
-                            "until": analysis.report.context.observed_until,
-                        },
-                    }),
-                    String::new,
-                )?;
-            } else {
-                output.line(&native::archived_jobs(&analysis))?;
-            }
-        }
-        Some(Analysis::Replication) => {
-            let analysis = culprit_workspace::collected_resources::replication_in(&capture, service.roster())?;
-            output.emit_section(
-                &analysis.context,
-                || wire::replication_value(&analysis.report),
-                || native::replication(&analysis.report),
-            )?;
-        }
-        Some(Analysis::WaitCounters) => {
-            let analysis = culprit_workspace::collected_resources::wait_counters_in(&capture, service.roster())?;
-            output.emit_section(
-                &analysis.context,
-                || wire::wait_counters::value(&analysis.report),
-                || native::wait_counters(&analysis.report),
-            )?;
-        }
-        Some(Analysis::SessionCensus) => {
-            let analysis = culprit_workspace::collected_resources::session_census(&capture)?;
-            output.emit(&analysis, || native::session_census(&analysis.report))?;
-        }
-        Some(Analysis::Storage) => {
-            let analysis = culprit_workspace::collected_resources::storage(&capture)?;
-            output.emit(&analysis, || native::storage(&analysis.report))?;
-        }
-        Some(Analysis::ManagedInstanceResources) => {
-            let analysis = culprit_workspace::collected_resources::managed_instance_resources(&capture)?;
-            output.emit_section(
-                &analysis.context,
-                || wire::managed_instance_resources::value(&analysis.report),
-                || native::managed_instance_resources(&analysis.report),
-            )?;
-        }
-        Some(Analysis::InstanceResources) => {
-            let analysis = culprit_workspace::collected_resources::instance_resources(&capture)?;
-            output.emit_section(
-                &analysis.context,
-                || wire::instance_resources::value(&analysis.report),
-                || native::instance_resources(&analysis.report),
-            )?;
-        }
-        Some(Analysis::IndexedViews) => {
-            let analysis = culprit_workspace::collected_resources::indexed_views(&capture)?;
-            output.emit_section(
-                &analysis.context,
-                || wire::indexed_views::value(&analysis.report),
-                || native::indexed_views(&analysis.report),
-            )?;
-        }
-        Some(Analysis::IndexConfiguration) => {
-            let analysis = culprit_workspace::collected_resources::index_configuration(&capture)?;
-            output.emit_section(
-                &analysis.context,
-                || wire::index_configuration::value(&analysis.report),
-                || native::index_configuration(&analysis.report),
-            )?;
-        }
-        Some(Analysis::TableTemporal) => {
-            let analysis = culprit_workspace::collected_resources::table_temporal(&capture)?;
-            output.emit(&analysis, || native::table_temporal(&analysis.report))?;
-        }
-        Some(Analysis::TableFullText) => {
-            let analysis = culprit_workspace::collected_resources::table_full_text(&capture)?;
-            output.emit(&analysis, || native::table_full_text(&analysis.report))?;
-        }
-        Some(Analysis::DatabaseProperties) => {
-            let analysis = culprit_workspace::collected_resources::database_properties_in(&capture, service.roster())?;
-            output.emit(&analysis, || native::database_properties(&analysis.report))?;
-        }
-        Some(Analysis::MemoryClerks) => {
-            let analysis = culprit_workspace::collected_resources::memory_clerks(&capture)?;
-            output.emit(&analysis, || native::memory_clerks(&analysis.report))?;
-        }
-        Some(Analysis::GroupReplication) => {
-            let analysis = culprit_workspace::collected_resources::group_replication(&capture)?;
-            output.emit_section(
-                &analysis.context,
-                || wire::member_replication::value(analysis.report.public_view()),
-                || native::member_replication(analysis.report.public_view()),
-            )?;
-        }
-        Some(Analysis::PoolSettings) => {
-            let analysis = culprit_workspace::collected_resources::pool_settings(&capture)?;
-            output.emit_section(
-                &analysis.context,
-                || wire::pool_settings::value(&analysis.report),
-                || native::pool_settings(&analysis.report),
-            )?;
-        }
-        Some(Analysis::Galera) => {
-            let analysis = culprit_workspace::collected_resources::galera(&capture)?;
-            output.emit_section(
-                &analysis.context,
-                || wire::member_replication::value(analysis.report.public_view()),
-                || native::member_replication(analysis.report.public_view()),
-            )?;
-        }
-        Some(Analysis::TableMemory) => {
-            let analysis = culprit_workspace::collected_resources::table_memory(&capture)?;
-            output.emit_section(
-                &analysis.context,
-                || wire::table_memory::value(&analysis.report),
-                || native::table_memory(&analysis.report),
-            )?;
-        }
-        Some(Analysis::ColumnstoreRowgroups) => {
-            let analysis = culprit_workspace::collected_resources::columnstore_rowgroups(&capture)?;
-            output.emit(&analysis, || native::columnstore_rowgroups(&analysis.report))?;
-        }
-        Some(Analysis::FullTextPopulations) => {
-            let analysis = culprit_workspace::collected_resources::full_text_populations(&capture)?;
-            output.emit(&analysis, || native::full_text_populations(&analysis.report))?;
-        }
-        Some(Analysis::BackupHistory) => {
-            let analysis = culprit_workspace::collected_resources::backup_history(&capture)?;
-            output.emit(&analysis, || native::backup_history(&analysis.report))?;
-        }
-        Some(Analysis::ChangeFeed) => {
-            let analysis = culprit_workspace::collected_resources::change_feed(&capture)?;
-            output.emit_section(
-                &analysis.context,
-                || wire::change_capture::value(analysis.report.as_ref().into()),
-                || native::change_feed(&analysis.report),
-            )?;
-        }
-        Some(Analysis::Cdc) => {
-            let analysis = culprit_workspace::collected_resources::cdc(&capture)?;
-            output.emit_section(
-                &analysis.context,
-                || wire::change_capture::value(analysis.report.as_ref().into()),
-                || native::cdc(&analysis.report),
-            )?;
-        }
-        Some(Analysis::TempdbMetadataMemory) => {
-            let analysis = culprit_workspace::collected_resources::tempdb_metadata_memory(&capture)?;
-            output.emit(&analysis, || native::tempdb_metadata_memory(&analysis.report))?;
-        }
-        Some(Analysis::PerformanceCounters) => {
-            let analysis = culprit_workspace::collected_resources::performance_counters_in(&capture, service.roster())?;
-            output.emit_section(
-                &analysis.context,
-                || wire::performance_counters::value(&analysis.report),
-                || native::performance_counters(&analysis.report),
-            )?;
-        }
-        Some(Analysis::CounterRatios) => {
-            let analysis = culprit_workspace::collected_resources::counter_ratios(&capture)?;
-            output.emit_section(
-                &analysis.context,
-                || wire::counter_ratios::value(&analysis.report),
-                || native::counter_ratios(&analysis.report),
-            )?;
-        }
-        Some(Analysis::HyperscaleLogComponents) => {
-            let analysis = culprit_workspace::collected_resources::hyperscale_log_components(&capture)?;
-            output.emit(&analysis, || native::hyperscale_log_components(&analysis.report))?;
-        }
-        Some(Analysis::ConfiguredLogRates) => {
-            let analysis = culprit_workspace::collected_resources::configured_log_rates(&capture)?;
-            output.emit_section(
-                &analysis.context,
-                || wire::configured_log_rates::value(&analysis.report),
-                || native::configured_log_rates(&analysis.report),
-            )?;
-        }
-        Some(Analysis::ConnectionOutcomes) => {
-            let analysis = culprit_workspace::collected_resources::connection_outcomes(&capture)?;
-            output.emit_projected(
-                || {
-                    let report = wire::connection_outcomes::value(&analysis.report, &analysis.context.range_id)?;
-                    Ok(wire::collected_section(&analysis.context, report))
-                },
-                || native::connection_outcomes(&analysis.report),
-            )?;
-        }
-        Some(Analysis::Tuning) => {
-            let analysis = culprit_workspace::collected_resources::tuning(&capture)?;
-            output.emit(&analysis, || native::tuning(&analysis.report))?;
-        }
-        Some(Analysis::Cleanup) => {
-            let analysis = culprit_workspace::collected_resources::cleanup(&capture)?;
-            output.emit_section(
-                &analysis.context,
-                || wire::cleanup_value(&analysis.report),
-                || native::cleanup(&analysis.report),
-            )?;
-        }
-    }
-    if !complete && output.format == Format::Text {
-        output.line(&t!("evidence.cli.read_incomplete"))?;
-    }
-    Ok(if complete { 0 } else { 2 })
+    let complete = archive::present_captures(service, plan, captures, output)?;
+    output.finish(complete)
 }
 
 async fn source_overhead(common: &CommonArgs, out: &Out, roster: std::sync::Arc<culprit_core::Roster>) -> Result<u8> {
@@ -705,117 +309,17 @@ fn present_source_overhead(
     roster: &culprit_core::Roster,
     output: &mut EvidenceOutput<'_>,
 ) -> Result<u8> {
-    let complete = metadata.is_read_complete();
-    let analysis = culprit_workspace::collected_resources::source_overhead_in(metadata, roster)?;
-    output.emit(&analysis, || native::collected_source_overhead(&analysis))?;
-    if !complete && output.format == Format::Text {
-        output.line(&t!("evidence.cli.read_incomplete"))?;
-    }
-    Ok(if complete { 0 } else { 2 })
+    let complete = archive::present_source_overhead(metadata, roster, output)?;
+    output.finish(complete)
 }
 
-async fn read_captures(
-    service: &EvidenceService,
-    request: &EvidenceRequest,
-    companions: &selection::CompanionReadPlan,
-    cancellation: &CollectionCancellation,
-) -> Result<ReadCaptures> {
-    let mut session = service.session(request.budget, cancellation)?;
-    let capture = session.read(&request.range_id, &request.families).await?;
-    let activity = if let Some(range) = &companions.activity {
-        if culprit_core::PageWaitActivityEvidence::declared_parent(capture.source()).is_none() {
-            return Err(DeliveryProblem::UnsupportedSchema.error());
-        }
-        Some(session.read(range, &[EvidenceFamily::ActivityObservations]).await?)
-    } else {
-        None
-    };
-    let baseline_selection = match (&companions.compilation_baseline, &companions.cache_baseline) {
-        (Some(range), None) => Some((range, RetainedBaseline::Compilation)),
-        (None, Some(range)) => Some((range, RetainedBaseline::CacheEntryMemory)),
-        (None, None) => None,
-        (Some(_), Some(_)) => return Err(DeliveryProblem::InvalidContract.error()),
-    };
-    let baseline = if let Some((range, baseline)) = baseline_selection {
-        baseline.check_primary(capture.source())?;
-        Some(session.read(range, &[EvidenceFamily::OperationalSamples]).await?)
-    } else {
-        None
-    };
-    let blocking = if let Some(range) = &companions.blocking {
-        if capture.source().observation.maintenance_progress_result().is_none() {
-            return Err(DeliveryProblem::UnsupportedSchema.error());
-        }
-        Some(session.read(range, &[EvidenceFamily::ActivityObservations]).await?)
-    } else {
-        None
-    };
-    let definitions = if let Some(definitions) = &companions.definitions {
-        definitions.kind.check_primary(capture.source())?;
-        Some(session.read(&definitions.range, &[definitions.kind.family()]).await?)
-    } else {
-        None
-    };
-    Ok(ReadCaptures { capture, activity, baseline, blocking, definitions })
-}
-
-struct ReadCaptures {
-    capture: EvidenceCapture,
-    activity: Option<EvidenceCapture>,
-    baseline: Option<EvidenceCapture>,
-    blocking: Option<EvidenceCapture>,
-    definitions: Option<EvidenceCapture>,
-}
-
-impl ReadCaptures {
-    fn iter(&self) -> impl Iterator<Item = &EvidenceCapture> {
-        std::iter::once(&self.capture)
-            .chain(self.activity.iter())
-            .chain(self.baseline.iter())
-            .chain(self.blocking.iter())
-            .chain(self.definitions.iter())
-    }
-    fn is_read_complete(&self) -> bool {
-        self.iter().all(EvidenceCapture::is_read_complete)
-    }
-}
-
-/// CLI IDs select an exact captured identity only when its native ID is unambiguous; labels and native properties
-/// never supply missing qualifiers. The immutable archive read, including all row proofs, remains unchanged.
-fn resolve_population(
-    catalog: Option<&NativeRuntimePopulationCatalog>,
-    requested: Option<&NativeIdentity>,
-) -> Result<Option<NativeIdentity>> {
-    let Some(requested) = requested else { return Ok(None) };
-    let missing = || culprit_core::Error::invalid(t!("evidence.cli.population_missing", id = &requested.id));
-    let catalog = catalog.filter(|catalog| catalog.is_valid()).ok_or_else(missing)?;
-    let mut matches = catalog.populations.iter().filter(|population| population.identity.id == requested.id);
-    let selected = matches.next().ok_or_else(missing)?;
-    if matches.next().is_some() {
-        return Err(culprit_core::Error::invalid(t!("evidence.cli.population_ambiguous", id = &requested.id)));
-    }
-    Ok(Some(selected.identity.clone()))
-}
-
-fn read_summary(range: &str, rows: usize, gaps: usize) -> String {
-    t!("evidence.cli.read_summary", range = range, rows = format::count(rows as f64), gaps = format::count(gaps as f64))
-}
 struct EvidenceOutput<'a> {
     format: Format,
     limit: usize,
     writer: &'a mut dyn Write,
 }
 
-impl EvidenceOutput<'_> {
-    fn emit_section(
-        &mut self,
-        context: &culprit_core::collected_analysis::CollectedEvidenceContext,
-        report: impl FnOnce() -> serde_json::Value,
-        human: impl FnOnce() -> String,
-    ) -> Result<()> {
-        self.emit_projected(|| Ok(wire::collected_section(context, report())), human)
-    }
-
+impl EvidencePresenter for EvidenceOutput<'_> {
     fn emit_projected(
         &mut self,
         project: impl FnOnce() -> Result<serde_json::Value>,
@@ -831,6 +335,14 @@ impl EvidenceOutput<'_> {
         } else {
             self.line(&human())
         }
+    }
+}
+impl EvidenceOutput<'_> {
+    fn finish(&mut self, complete: bool) -> Result<u8> {
+        if !complete && self.format == Format::Text {
+            self.line(&t!("evidence.cli.read_incomplete"))?;
+        }
+        Ok(if complete { 0 } else { 2 })
     }
 
     fn line(&mut self, text: &str) -> Result<()> {

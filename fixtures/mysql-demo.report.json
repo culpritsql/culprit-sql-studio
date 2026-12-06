@@ -2015,7 +2015,7 @@
         "table": "orders"
       }
     ],
-    "format": 67,
+    "format": 69,
     "histograms": [
       {
         "buckets": 4.0,

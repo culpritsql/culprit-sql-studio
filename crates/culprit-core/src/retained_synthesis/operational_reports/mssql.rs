@@ -173,7 +173,7 @@ impl MssqlCaptureAnalysis {
             }
             MssqlCaptureAnalysis::ConfiguredLogRates => configured_log_rates(read),
             MssqlCaptureAnalysis::TableMemory => Ok(LocalSnapshotReport::Mssql(MssqlSnapshotReport::TableMemory(
-                Box::new(culprit_core::analysis::table_memory::explain_captured(read)?),
+                Box::new(culprit_core::telemetry::table_memory_from_capture(read)?),
             ))),
             MssqlCaptureAnalysis::ColumnstoreRowgroups => {
                 Ok(LocalSnapshotReport::Mssql(MssqlSnapshotReport::ColumnstoreRowgroups(Box::new(
@@ -189,10 +189,10 @@ impl MssqlCaptureAnalysis {
                 Box::new(culprit_core::analysis::backup_history::explain_captured(read)?),
             ))),
             MssqlCaptureAnalysis::ChangeFeed => Ok(LocalSnapshotReport::Mssql(MssqlSnapshotReport::ChangeFeed(
-                Box::new(culprit_core::analysis::change_feed::explain_captured(read)?),
+                Box::new(culprit_core::telemetry::change_feed_from_capture(read)?),
             ))),
             MssqlCaptureAnalysis::Cdc => Ok(LocalSnapshotReport::Mssql(MssqlSnapshotReport::Cdc(Box::new(
-                culprit_core::analysis::cdc::explain_captured(read)?,
+                culprit_core::telemetry::cdc_from_capture(read)?,
             )))),
             MssqlCaptureAnalysis::RequestMemory => request_memory(read, access),
             MssqlCaptureAnalysis::TaskSpace => task_space(read, access),

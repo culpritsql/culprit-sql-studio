@@ -18,6 +18,10 @@ use crate::{
 
 pub fn write_typescript(directory: &Path) -> Result<(), ExportError> {
     let config = Config::from_env().with_out_dir(directory);
+    crate::sql::StatementCheck::export(&config)?;
+    crate::interactive::ExplainMode::export(&config)?;
+    crate::interactive::ResultSet::export(&config)?;
+    crate::snapshot_options::SnapshotOptions::export(&config)?;
     crate::wait_resources::ObservedWaitResource::export(&config)?;
     crate::wait_resources::WaitResourceKind::export(&config)?;
     crate::resources::FileIoCounters::export(&config)?;
@@ -164,6 +168,9 @@ pub fn write_typescript(directory: &Path) -> Result<(), ExportError> {
     crate::SectionColumn::export(&config)?;
     crate::SectionTable::export(&config)?;
     crate::SectionEntry::export(&config)?;
+    crate::sections::change_capture::ChangeCaptureEntryKind::export(&config)?;
+    crate::sections::change_capture::ChangeCaptureField::export(&config)?;
+    crate::sections::change_capture::ChangeCaptureEntry::export(&config)?;
     crate::JobsSection::<crate::JobEntryRow>::export(&config)?;
     crate::JobEntryRow::export(&config)?;
     crate::JobState::export(&config)?;

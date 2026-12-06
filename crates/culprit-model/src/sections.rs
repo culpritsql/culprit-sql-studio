@@ -1,5 +1,7 @@
 //! Portable section data. The concrete report chooses its typed and native section variants.
 
+pub mod change_capture;
+
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 

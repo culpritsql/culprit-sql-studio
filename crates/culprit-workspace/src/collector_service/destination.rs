@@ -1,6 +1,5 @@
 //! The sole destination selection point. Secret references are resolved only when a sink is opened.
 use super::config::TargetConfig;
-use culprit_store_registry::WRITERS;
 use culprit_auth::CredentialResolver;
 use culprit_collector_host::analytical::sink::AnalyticalSink;
 use culprit_collector_host::delivery::driver::DeliveryPolicy;
@@ -10,6 +9,7 @@ use culprit_core::evidence::NativePublicationDomain;
 use culprit_core::evidence::NativeRange;
 use culprit_evidence::delivery::contract::Contract;
 use culprit_evidence::delivery::object_store::transport::ObjectTransport;
+use culprit_store_registry::WRITERS;
 use std::{path::Path, sync::Arc};
 
 use culprit_evidence::analytical::write_store::StoreWriteDestination;

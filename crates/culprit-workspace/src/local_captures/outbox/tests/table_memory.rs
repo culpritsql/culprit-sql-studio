@@ -66,7 +66,7 @@ async fn selected_table_original_reopens_all_native_outcomes_without_new_source_
         assert_eq!(
             serde_json::to_value(report).unwrap(),
             serde_json::to_value(
-                culprit_core::analysis::table_memory::explain_captured(analysis.original().read()).unwrap()
+                culprit_core::telemetry::table_memory_from_capture(analysis.original().read()).unwrap()
             )
             .unwrap()
         );

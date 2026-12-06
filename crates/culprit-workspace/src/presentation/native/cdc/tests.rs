@@ -11,12 +11,7 @@ fn report(case: CdcCase) -> CdcReport {
             _ => unreachable!(),
         })
         .collect::<Vec<_>>();
-    culprit_core::analysis::cdc::explain(culprit_core::analysis::cdc::CdcEvidence {
-        source: &source,
-        observations: &rows,
-        read_complete: true,
-    })
-    .unwrap()
+    culprit_core::telemetry::cdc_from_original(&source, &rows, true).unwrap()
 }
 #[test]
 fn cdc_human_output_preserves_original_actions_qualifications_and_unavailable_states() {
@@ -57,7 +52,7 @@ fn cdc_human_native_values_are_escaped_and_entry_display_remains_bounded() {
 
 #[test]
 fn withdrawn_cdc_has_no_fabricated_read_window_or_healthy_empty() {
-    let r = culprit_core::analysis::cdc::unavailable(&culprit_core::message!(
+    let r = culprit_mssql::operations::cdc::unavailable(&culprit_core::message!(
         "view.change_capture.history.sharing_withheld"
     ));
     assert!(r.context.is_none());

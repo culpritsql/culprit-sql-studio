@@ -9,7 +9,9 @@ use culprit_clickhouse_knowledge::reads::{
     Window, instant, scan_health_reads,
 };
 use culprit_core::read_adapter::{FrozenObservation, FrozenSource, ObservationReader};
-use culprit_core::{DatabaseIdentity, Error, ErrorCode, Result, message, telemetry::*};
+use culprit_core::telemetry::*;
+use culprit_model::{DatabaseIdentity, Error, ErrorCode, Result, StateSourceCoverage, message, time::SourceContinuity};
+use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown};
 
 const COLLECTION: TelemetryCollection = TelemetryCollection::Snapshot(SnapshotDataset::Operational);
 
@@ -47,39 +49,13 @@ pub fn telemetry_recipes() -> Vec<RecipeDescriptor> {
                 purpose,
                 selector,
                 subjects: vec![subject],
-                budget: host_budget(&declared.budget),
+                budget: declared.budget.clone(),
                 admission: RecipeAdmission::Unqualified,
             };
             recipe.admission = RecipeAdmission::BuiltinSafety(Box::new(crate::safety::policy(&recipe, &declared)));
             recipe
         })
         .collect()
-}
-
-macro_rules! copy_budget {
-    ($budget:expr, $kind:path) => {{
-        let budget = $budget;
-        $kind {
-            page_rows: budget.page_rows,
-            max_snapshot_rows: budget.max_snapshot_rows,
-            page_bytes: budget.page_bytes,
-            total_bytes: budget.total_bytes,
-            max_sql_bytes: budget.max_sql_bytes,
-            max_plan_bytes: budget.max_plan_bytes,
-            max_pages: budget.max_pages,
-            max_queries: budget.max_queries,
-            statement_timeout_ms: budget.statement_timeout_ms,
-            total_timeout_ms: budget.total_timeout_ms,
-        }
-    }};
-}
-
-fn host_budget(budget: &culprit_protocol::CollectionBudget) -> CollectionBudget {
-    copy_budget!(budget, CollectionBudget)
-}
-
-fn declared_budget(budget: &CollectionBudget) -> culprit_protocol::CollectionBudget {
-    copy_budget!(budget, culprit_protocol::CollectionBudget)
 }
 
 fn investigation_focus(selection: &CollectionSelection) -> Option<&ClickHouseInvestigation> {

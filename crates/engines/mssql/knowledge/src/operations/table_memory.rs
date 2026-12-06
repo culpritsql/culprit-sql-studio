@@ -5,6 +5,9 @@ use culprit_protocol::{CollectionStop, NativeReadContext};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+mod report;
+pub use report::{TableMemoryOrigin, TableMemoryRead, TableMemoryReport, unavailable};
+
 pub const MSSQL_TABLE_MEMORY_SOURCE: &str = crate::read_sources::resources::TABLE_MEMORY.id;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]

@@ -6,7 +6,7 @@ pub use culprit_model::sql::lexer::{
     skip_quoted_bytes, unquote_identifier,
 };
 pub(crate) use culprit_model::sql::lexer::{
-    Token, lex_with_spans, literal_fragments_for_grammar, literal_free_readings_for_grammar, readings_for_grammar,
+    Token, literal_fragments_for_grammar, literal_free_readings_for_grammar, readings_for_grammar,
 };
 pub use culprit_model::sql::{balanced_parens, block_comment_end, split_top_level_and};
 

@@ -105,8 +105,7 @@ fn canonical_tempdb_answer_survives_the_existing_compact_history_projection_with
         .unwrap();
         bytes.push(b'\n');
     }
-    let guard =
-        culprit_core::limits::OperationGuard::new(crate::incident_history::HISTORY_IMPORT_TIMEOUT).unwrap();
+    let guard = culprit_core::limits::OperationGuard::new(crate::incident_history::HISTORY_IMPORT_TIMEOUT).unwrap();
     let report = crate::incident_history::import_reader(bytes.as_slice(), &guard.handle()).unwrap();
     let result = value(&report, bytes.len() as u64).unwrap();
     let entry = &result["incident_history"]["entries"][0];

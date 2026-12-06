@@ -87,10 +87,10 @@ impl CapturedScanEvidence {
     ) -> Result<Self> {
         match family {
             culprit_core::telemetry::MssqlChangeCaptureFamily::Cdc => {
-                culprit_core::analysis::cdc::explain_captured(&read)?;
+                culprit_core::telemetry::cdc_from_capture(&read)?;
             }
             culprit_core::telemetry::MssqlChangeCaptureFamily::ChangeFeed => {
-                culprit_core::analysis::change_feed::explain_captured(&read)?;
+                culprit_core::telemetry::change_feed_from_capture(&read)?;
             }
         }
         Ok(Self::ChangeCapture { family, read })
@@ -142,7 +142,7 @@ impl CapturedScanEvidence {
     }
 
     pub(crate) fn table_memory(read: Box<CapturedOperationalRead>) -> Result<Self> {
-        culprit_core::analysis::table_memory::explain_captured(&read)?;
+        culprit_core::telemetry::table_memory_from_capture(&read)?;
         Ok(Self::TableMemory(read))
     }
     pub(crate) fn full_text_populations(read: Box<CapturedOperationalRead>) -> Result<Self> {

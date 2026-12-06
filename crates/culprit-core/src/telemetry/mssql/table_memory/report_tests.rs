@@ -1,10 +1,15 @@
 use super::{
-    CollectionDescription, CollectionStop, MSSQL_TABLE_MEMORY_SOURCE, MssqlObjectIdentity, MssqlTableMemory,
-    MssqlTableMemoryMetadata, NativeIdentity, Result, SharedResourceIdentity, SharedResourceKind, SnapshotDataset,
-    SourceContinuity, SourceObservation, SourcePartition, SourceState, StateSnapshotDescription, StateSourceCoverage,
-    TableMemoryEvidence, TableMemoryReport, explain, t,
+    CollectionDescription, MSSQL_TABLE_MEMORY_SOURCE, MssqlTableMemory, MssqlTableMemoryMetadata, Result,
+    SnapshotDataset, SourceObservation, StateSnapshotDescription, table_memory_from_original,
 };
-use crate::telemetry::MssqlDataset;
+use crate::{
+    t,
+    telemetry::{MssqlDataset, NativeIdentity, SharedResourceIdentity, SharedResourceKind, SourcePartition},
+};
+use culprit_model::{SourceContinuity, SourceState, StateSourceCoverage};
+use culprit_mssql::operations::table_memory::TableMemoryReport;
+use culprit_mssql_portable::plan::MssqlObjectIdentity;
+use culprit_protocol::CollectionStop;
 fn original() -> (CollectionDescription, crate::Observation) {
     let target = MssqlObjectIdentity {
         database_id: 7,
@@ -68,7 +73,7 @@ fn original() -> (CollectionDescription, crate::Observation) {
     (source, row)
 }
 fn report(source: &CollectionDescription, rows: &[&crate::Observation], complete: bool) -> Result<TableMemoryReport> {
-    explain(TableMemoryEvidence { source, observations: rows, read_complete: complete })
+    table_memory_from_original(source, rows, complete)
 }
 #[test]
 fn four_independent_exact_native_kibibytes_are_not_rows_pressure_or_an_atomic_total() {

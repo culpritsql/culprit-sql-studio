@@ -62,7 +62,7 @@ impl Reader {
         budget: &CollectionBudget,
     ) -> Result<()> {
         let read = reads::WorkerPool::READ;
-        let body = match reads::worker_pool_admission(owner, &declared_budget(budget), captured.records.len())? {
+        let body = match reads::worker_pool_admission(owner, budget, captured.records.len())? {
             reads::WorkerPoolAdmission::Ready(body) => body,
             reads::WorkerPoolAdmission::Skipped(stop) => {
                 captured.skipped(&read, stop);

@@ -1,11 +1,17 @@
 use crate::client::{Client, QueryOutput, invalid_response};
 use culprit_clickhouse_knowledge::reads::{SERVER_VERSION_SQL, ServerVersionRow, explain_statement};
-use culprit_core::{Error, ErrorCode, ExplainMode, Plan, Result, ResultSet, limits, message, sql};
+use culprit_clickhouse_portable::plan::{self, ClickHousePlanFacts};
+use culprit_model::plan::ParsedPlan;
+use culprit_model::{
+    Error, ErrorCode, ResolvedEngine, Result,
+    interactive::{ExplainMode, ResultSet},
+    limits, message, sql, version_at_least,
+};
 use serde::Deserialize;
 use serde_json::Value;
 use std::time::Instant;
 
-fn read(sql: &str, engine: culprit_core::ResolvedEngine) -> Result<&str> {
+fn read(sql: &str, engine: ResolvedEngine) -> Result<&str> {
     let statement = sql::single_statement_for_grammar(sql, engine.grammar())?;
     if !sql::reads_only_for_grammar(statement, engine) {
         return Err(Error::invalid(message!("provider.clickhouse.readonly")));
@@ -48,7 +54,12 @@ pub async fn run(client: &Client, statement: &str, requested: usize) -> Result<R
         messages: budget.notice().into_iter().collect(),
     })
 }
-pub async fn explain(client: &Client, statement: &str, mode: ExplainMode) -> Result<Plan> {
+pub struct EstimatedPlan {
+    pub parsed: ParsedPlan<ClickHousePlanFacts>,
+    pub statement: String,
+}
+
+pub async fn explain(client: &Client, statement: &str, mode: ExplainMode) -> Result<EstimatedPlan> {
     if mode != ExplainMode::Estimated {
         return Err(Error::new(ErrorCode::Unsupported, message!("core.engines.clickhouse.plan_format")));
     }
@@ -64,18 +75,9 @@ pub async fn explain(client: &Client, statement: &str, mode: ExplainMode) -> Res
             owner.version.clone()
         }
     };
-    let output = if culprit_core::version_at_least(&version, [25, 9, 0]) {
-        QueryOutput::PruningPlan
-    } else {
-        QueryOutput::Native
-    };
+    let output = if version_at_least(&version, [25, 9, 0]) { QueryOutput::PruningPlan } else { QueryOutput::Native };
     let result = result_table(client, &explain_statement(statement), output).await?;
     let [row] = result.data.as_slice() else { return Err(invalid_response()) };
     let [Value::String(raw)] = row.as_slice() else { return Err(invalid_response()) };
-    let mut plan = crate::native_plan::parse(raw)?;
-    plan.edit_portable(|plan| {
-        plan.statement = Some(statement.into());
-        Ok(())
-    })?;
-    Ok(plan)
+    Ok(EstimatedPlan { parsed: plan::parse(raw)?, statement: statement.into() })
 }

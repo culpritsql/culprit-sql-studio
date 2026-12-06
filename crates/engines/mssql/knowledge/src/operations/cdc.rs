@@ -5,6 +5,9 @@ use culprit_protocol::{CollectionStop, CollectionTarget, NativeReadContext, Sour
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+mod report;
+pub use report::{CdcReport, explain, unavailable};
+
 pub const MSSQL_CDC_STATUS_SOURCE: &str = crate::read_sources::resources::CDC_STATUS.id;
 pub const MSSQL_CDC_SCANS_SOURCE: &str = crate::read_sources::resources::CDC_SCANS.id;
 pub const MSSQL_CDC_ERRORS_SOURCE: &str = crate::read_sources::resources::CDC_ERRORS.id;

@@ -39,6 +39,9 @@ fn export_engine_declarations() {
     let config = Config::from_env().with_out_dir(directory);
     crate::catalog::database_properties::DatabasePropertiesReport::export(&config).unwrap();
     crate::catalog::database_properties::DatabasePropertyField::export(&config).unwrap();
+    crate::operations::cdc::CdcReport::export(&config).unwrap();
+    crate::operations::change_capture::ChangeCaptureReports::export(&config).unwrap();
+    crate::operations::change_feed::ChangeFeedReport::export(&config).unwrap();
     crate::catalog::tables::TableFullTextEntry::export(&config).unwrap();
     crate::catalog::tables::TableFullTextReport::export(&config).unwrap();
     crate::catalog::tables::TableTemporalField::export(&config).unwrap();
@@ -279,6 +282,8 @@ fn export_engine_declarations() {
     crate::operations::persistent_versions::MssqlPersistentVersionStore::export(&config).unwrap();
     crate::operations::table_memory::MssqlTableMemoryMetadata::export(&config).unwrap();
     crate::operations::table_memory::MssqlTableMemory::export(&config).unwrap();
+    crate::operations::table_memory::TableMemoryOrigin::export(&config).unwrap();
+    crate::operations::table_memory::TableMemoryReport::export(&config).unwrap();
     crate::operations::full_text_populations::MssqlFullTextPopulationMetadata::export(&config).unwrap();
     crate::operations::full_text_populations::MssqlFullTextPopulationTarget::export(&config).unwrap();
     crate::operations::full_text_populations::MssqlFullTextPopulation::export(&config).unwrap();

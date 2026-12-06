@@ -288,7 +288,7 @@ pub struct CollectedTempdbMetadataMemoryAnalysis {
 #[ts(export)]
 pub struct CollectedCdcAnalysis {
     pub context: CollectedEvidenceContext,
-    pub report: Box<crate::CdcReport>,
+    pub report: Box<culprit_mssql::operations::cdc::CdcReport>,
 }
 
 #[derive(Clone, Debug, Serialize, TS)]
@@ -309,7 +309,7 @@ pub struct CollectedSuspectPageHistoryAnalysis {
 #[ts(export)]
 pub struct CollectedTableMemoryAnalysis {
     pub context: CollectedEvidenceContext,
-    pub report: Box<crate::TableMemoryReport>,
+    pub report: Box<culprit_mssql::operations::table_memory::TableMemoryReport>,
 }
 
 #[derive(Clone, Debug, Serialize, TS)]
@@ -351,7 +351,7 @@ pub struct CollectedManagedInstanceResourceAnalysis {
 #[ts(export)]
 pub struct CollectedChangeFeedAnalysis {
     pub context: crate::collected_analysis::CollectedEvidenceContext,
-    pub report: Box<crate::ChangeFeedReport>,
+    pub report: Box<culprit_mssql::operations::change_feed::ChangeFeedReport>,
 }
 
 #[derive(Clone, Debug, Serialize, TS)]
