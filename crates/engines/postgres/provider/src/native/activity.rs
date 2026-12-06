@@ -49,6 +49,21 @@ pub async fn observe_limited<R: QueryRead>(
     shared::observe_complete(database_oid, limit, move |cap| async move { reader.query(sql, cap).await }).await
 }
 
+pub(crate) async fn observe_limited_array<R: QueryRead>(
+    reader: &mut R,
+    sql: &str,
+    values: culprit_pgwire_host::ArrayParameter,
+    database_oid: &str,
+    limit: usize,
+) -> Result<ActivityFrame> {
+    shared::observe_complete(
+        database_oid,
+        limit,
+        move |cap| async move { reader.query_array_rows(sql, values, cap).await },
+    )
+    .await
+}
+
 pub(crate) fn query(version: u32, limit: usize) -> String {
     query_for_version(version, limit)
 }
@@ -64,7 +79,13 @@ pub async fn observe<R: QueryRead>(
             culprit_model::t!("collection.unsupported"),
         ));
     }
-    observe_rows(reader, &query(meta.version, budget.max_snapshot_rows as usize + 1), &meta.database_oid, budget).await
+    observe_rows(
+        reader,
+        &query(meta.version, budget.max_snapshot_rows as usize + 1),
+        &meta.database_oid.to_string(),
+        budget,
+    )
+    .await
 }
 
 pub async fn enrich<R: QueryRead>(
@@ -75,8 +96,8 @@ pub async fn enrich<R: QueryRead>(
     include_idle: bool,
     grammar: &GrammarProfile,
 ) -> Result<ActivityDetailStatus> {
-    shared::enrich_for(frame, selected, max_sql_bytes, include_idle, grammar, |sql, limit| async move {
-        reader.query(&sql, limit).await
+    shared::enrich_for(frame, selected, max_sql_bytes, include_idle, grammar, |sql, params, limit| async move {
+        reader.query_array_rows(&sql, culprit_pgwire_host::ArrayParameter::Text(params), limit).await
     })
     .await
 }

@@ -210,18 +210,17 @@ pub fn wait_category(kind: &str, event: &str) -> &'static str {
     wait_class(kind, event).category()
 }
 
-/// Native DocDB lock projection. No key bytes or SQL bodies.
-pub fn lock_query(database: u32, transaction: Option<&str>, limit: usize) -> Result<String> {
+/// Native DocDB lock projection. No key bytes or SQL bodies. Binds `[transaction_uuid_or_empty]` via `$1::text[]`.
+pub fn lock_query(database: u32, transaction: Option<&str>, limit: usize) -> Result<(String, Vec<String>)> {
     let transaction = match transaction {
-        None => "NULL".into(),
-        Some(value) if value.len() == 32 && value.bytes().all(|b| b.is_ascii_hexdigit()) => {
-            format!("'{value}'::uuid")
-        }
+        None => String::new(),
+        Some(value) if value.len() == 32 && value.bytes().all(|b| b.is_ascii_hexdigit()) => value.to_owned(),
         _ => return Err(CollectionStop::InvalidPage.error()),
     };
-    Ok(format!(
-        "SELECT l.node,l.pid::text AS pid,l.transaction_id::text AS transaction,l.blocked_by::text,l.mode::text,l.granted,l.locktype,n.nspname||'.'||c.relname AS object,CASE WHEN l.waitstart IS NOT NULL AND clock_timestamp()>=l.waitstart THEN floor(extract(epoch FROM clock_timestamp()-l.waitstart)*1000)::text END AS wait_ms FROM pg_catalog.yb_lock_status(NULL,{transaction}) l LEFT JOIN pg_catalog.pg_class c ON c.oid=l.relation LEFT JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace WHERE l.database={database} AND NOT l.granted LIMIT {limit}"
-    ))
+    let sql = format!(
+        "SELECT l.node,l.pid::text AS pid,l.transaction_id::text AS transaction,l.blocked_by::text,l.mode::text,l.granted,l.locktype,n.nspname||'.'||c.relname AS object,CASE WHEN l.waitstart IS NOT NULL AND clock_timestamp()>=l.waitstart THEN floor(extract(epoch FROM clock_timestamp()-l.waitstart)*1000)::text END AS wait_ms FROM pg_catalog.yb_lock_status(NULL,NULLIF(($1::text[])[1],'')::uuid) l LEFT JOIN pg_catalog.pg_class c ON c.oid=l.relation LEFT JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace WHERE l.database={database} AND NOT l.granted LIMIT {limit}"
+    );
+    Ok((sql, vec![transaction]))
 }
 
 pub fn wait_samples_sql(database_oid: u32, cluster: bool) -> String {
@@ -347,5 +346,16 @@ mod tests {
             lock_phrase_in(profile, Some("Lock: transactionid"), Some(&row)).unwrap(),
             "a row lock on public.orders"
         );
+    }
+
+    #[test]
+    fn lock_query_binds_optional_transaction_uuid() {
+        let (sql, none_params) = lock_query(42, None, 100).unwrap();
+        assert!(sql.contains("yb_lock_status(NULL,NULLIF(($1::text[])[1],'')::uuid)"));
+        assert_eq!(none_params, [""]);
+        let (sql, some_params) = lock_query(42, Some(NODE), 100).unwrap();
+        assert!(!sql.contains(NODE));
+        assert_eq!(some_params, [NODE]);
+        assert!(lock_query(42, Some("not-a-uuid"), 100).is_err());
     }
 }

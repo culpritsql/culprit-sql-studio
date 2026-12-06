@@ -33,14 +33,15 @@ pub(crate) async fn collect_workload(
     probe: &Probe,
     options: &SnapshotOptions,
 ) -> Result<Option<CollectedWorkload>> {
-    let StatementsAccess::Usable { relation, info, parallel_workers } = &probe.statements else {
+    let StatementsAccess::Usable { relation, info_relation, info, parallel_workers } = &probe.statements else {
         return Ok(None);
     };
     let base = statements_base(relation, probe.version_num, *parallel_workers);
-    match collect_with_base(client, probe, options, &base, info.as_deref()).await {
+    match collect_with_base(client, probe, options, &base, info_relation, info.as_deref()).await {
         // An extension left on its pre-13 column names after pg_upgrade.
         Err(e) if e.code == ErrorCode::InvalidInput && probe.version_num >= 130_000 => {
-            collect_with_base(client, probe, options, &statements_base_legacy(relation), info.as_deref()).await
+            collect_with_base(client, probe, options, &statements_base_legacy(relation), info_relation, info.as_deref())
+                .await
         }
         other => other,
     }
@@ -51,6 +52,7 @@ async fn collect_with_base(
     probe: &Probe,
     options: &SnapshotOptions,
     base: &str,
+    info_relation: &str,
     reset: Option<&str>,
 ) -> Result<Option<CollectedWorkload>> {
     let totals = query_one(client, &knowledge::totals_sql(base)).await?;
@@ -81,8 +83,7 @@ async fn collect_with_base(
     let families = query_families(client, base).await.unwrap_or_default();
     let mut status = Vec::new();
     if reset.is_some()
-        && let Some(sql) = knowledge::dealloc_sql(base)
-        && let Ok(Some(row)) = query_one(client, &sql).await
+        && let Ok(Some(row)) = query_one(client, &knowledge::dealloc_sql(info_relation)).await
         && let Some(setting) = knowledge::decode_dealloc_setting(&row)
     {
         status.push(setting);
@@ -125,11 +126,14 @@ async fn window(
     reset: Option<&str>,
 ) -> Result<(Option<String>, Option<String>, Option<f64>)> {
     let row = match reset {
-        Some(reset) => client
-            .query_array_rows(&knowledge::window_sql_with_reset(), ArrayParameter::Text(vec![reset.to_owned()]), 1)
-            .await?
-            .into_iter()
-            .next(),
+        Some(reset) => {
+            let reset = knowledge::validated_reset(reset)?;
+            client
+                .query_array_rows(&knowledge::window_sql_with_reset(), ArrayParameter::Text(vec![reset]), 1)
+                .await?
+                .into_iter()
+                .next()
+        }
         None => query_one(client, &knowledge::window_sql_without_reset()).await?,
     };
     Ok(knowledge::decode_window(row.as_ref()))

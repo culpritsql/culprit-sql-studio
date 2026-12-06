@@ -92,7 +92,7 @@ struct Column {
     oid: u32,
 }
 
-pub fn discovery_sql(database_oid: &str, anchor: &str) -> Result<(String, String)> {
+pub fn discovery_sql(database_oid: &str, anchor: &str) -> Result<(String, String, Vec<String>)> {
     let anchor = canonical_time(anchor)?;
     let oid = database_oid.parse::<u32>().map_err(|_| invalid())?;
     let materialization_catalog = super::MATERIALIZATION_CATALOG;
@@ -114,10 +114,11 @@ pub fn discovery_sql(database_oid: &str, anchor: &str) -> Result<(String, String
       LEFT JOIN (pg_catalog.pg_class c JOIN pg_catalog.pg_depend dep ON dep.classid='pg_catalog.pg_class'::regclass
         AND dep.objid=c.oid AND dep.refclassid='pg_catalog.pg_extension'::regclass AND dep.deptype='e')
         ON c.relnamespace=n.oid AND c.relname=names.name AND c.relkind='v' AND dep.refobjid=e.oid
-      WHERE d.oid={oid}::oid ORDER BY names.name"#,
-        iso_micros(&format!("'{anchor}'::timestamptz - INTERVAL '{TIMESCALE_JOB_HISTORY_HOURS} hours'")),
+      WHERE d.oid=(($1::text[])[2])::oid ORDER BY names.name"#,
+        iso_micros(&format!("(($1::text[])[1])::timestamptz - INTERVAL '{TIMESCALE_JOB_HISTORY_HOURS} hours'")),
     );
-    Ok((anchor, sql))
+    let params = vec![anchor.clone(), oid.to_string()];
+    Ok((anchor, sql, params))
 }
 
 pub fn decode_discovery(

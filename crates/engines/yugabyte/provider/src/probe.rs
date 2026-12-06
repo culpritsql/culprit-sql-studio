@@ -10,12 +10,7 @@ pub use culprit_yugabyte_knowledge::probe::Probe;
 pub use culprit_yugabyte_knowledge::probe::timestamp;
 
 pub(crate) fn server(probe: &Probe) -> culprit_model::ServerInfo {
-    probe.server_with_product(format!(
-        "YugabyteDB {} (YSQL PostgreSQL {}.{})",
-        probe.version,
-        probe.compatibility / 10000,
-        probe.compatibility % 10000,
-    ))
+    probe.server()
 }
 
 pub(crate) async fn require_all_stats_from(reader: &mut impl culprit_pgwire_host::QueryRead) -> Result<()> {

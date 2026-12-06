@@ -47,6 +47,23 @@ impl QueryRead for Read {
         }
         result
     }
+    async fn query_array_rows(
+        &mut self,
+        sql: &str,
+        values: culprit_pgwire_host::ArrayParameter,
+        limit: usize,
+    ) -> Result<Vec<Row>> {
+        self.profile.check_connection(Some(self.generation))?;
+        self.setup_charged = true;
+        let result = self.original.query_array_rows(sql, values, limit).await;
+        if self.retire_after == Some(self.original.calls.len()) {
+            self.active.store(false, Ordering::Release);
+        }
+        if self.change_after == Some(self.original.calls.len()) {
+            self.generation += 1;
+        }
+        result
+    }
 }
 #[async_trait::async_trait]
 impl NativeRead for Read {

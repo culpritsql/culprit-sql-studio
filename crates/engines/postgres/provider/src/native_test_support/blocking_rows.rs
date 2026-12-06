@@ -24,6 +24,14 @@ impl QueryRead for Reader {
         self.calls.push((sql.into(), limit));
         self.replies.pop_front().expect("only the planned bounded native reads")
     }
+    async fn query_array_rows(
+        &mut self,
+        sql: &str,
+        _: culprit_pgwire_host::ArrayParameter,
+        limit: usize,
+    ) -> Result<Vec<Row>> {
+        self.query(sql, limit).await
+    }
 }
 pub fn metadata(pid: u32, database: &str, waiting: bool) -> Row {
     Row::from_fields(

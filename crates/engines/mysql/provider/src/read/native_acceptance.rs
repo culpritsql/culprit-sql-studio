@@ -47,11 +47,12 @@ pub(crate) async fn verify(connector: Arc<Connector>, owner: &str) -> Cancellati
     let mut oracle_queries = 0;
     for _ in 0..60 {
         oracle_queries += 1;
-        let sql = crate::rows::tagged(&format!(
-            "SELECT LEFT(INFO,512) FROM information_schema.PROCESSLIST WHERE ID={native_id}"
-        ));
+        let sql = crate::rows::tagged("SELECT LEFT(INFO, ?) FROM information_schema.PROCESSLIST WHERE ID = ?");
         let row: Option<(Option<String>,)> =
-            tokio::time::timeout(Duration::from_secs(1), control.query_first(sql)).await.unwrap().unwrap();
+            tokio::time::timeout(Duration::from_secs(1), control.exec_first(sql, (512_u64, u64::from(native_id))))
+                .await
+                .unwrap()
+                .unwrap();
         if row.and_then(|(sql,)| sql).is_some_and(|sql| sql.contains(&selector)) {
             observed = true;
             break;

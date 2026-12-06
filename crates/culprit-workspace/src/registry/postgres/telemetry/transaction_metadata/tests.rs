@@ -31,6 +31,18 @@ impl QueryRead for Scripted {
         }
         result
     }
+    async fn query_array_rows(
+        &mut self,
+        sql: &str,
+        values: culprit_pgwire_host::ArrayParameter,
+        limit: usize,
+    ) -> Result<Vec<Row>> {
+        let result = self.native.query_array_rows(sql, values, limit).await;
+        if self.change_after == Some(self.native.calls.len()) {
+            self.generation += 1;
+        }
+        result
+    }
 }
 #[async_trait::async_trait]
 impl NativeRead for Scripted {

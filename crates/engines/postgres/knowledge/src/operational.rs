@@ -216,11 +216,12 @@ pub fn decode(row: &impl NativeRow, meta: &Metadata, selection: Selection) -> Re
         return Ok((source, counters));
     }
     let values: Value = serde_json::from_str(&text(row, "native_values")?).map_err(|_| invalid())?;
+    let database_oid = meta.database_oid.to_string();
     decode_values(
         &source,
         values,
         CounterReadContext {
-            database_oid: &meta.database_oid,
+            database_oid: &database_oid,
             started_at: &meta.started_at,
             block_bytes: meta.block_bytes,
             version: meta.version,

@@ -139,11 +139,12 @@ async fn read_progress<R: QueryRead>(
     mode: Mode,
     grammar: &culprit_model::GrammarProfile,
 ) -> Result<NativeProgress> {
+    let database_oid = before.database_oid_string();
     if matches!(mode, Mode::CurrentWork) {
         return Ok(NativeProgress::CurrentWork(
             copy::read(
                 reader,
-                &before.database_oid,
+                &database_oid,
                 &before.database.database,
                 &current.facts,
                 before.version,
@@ -153,11 +154,11 @@ async fn read_progress<R: QueryRead>(
             .await?,
         ));
     }
-    let read = maintenance::read(reader, &before.database_oid, &current.facts.key, before.version).await?;
+    let read = maintenance::read(reader, &database_oid, &current.facts.key, before.version).await?;
     if matches!(mode, Mode::Live) && read.observation.is_none() && before.version >= copy::COPY_MINIMUM_VERSION {
         let copy = copy::read(
             reader,
-            &before.database_oid,
+            &database_oid,
             &before.database.database,
             &current.facts,
             before.version,
@@ -209,7 +210,8 @@ async fn actor<R: QueryRead>(
         "'client backend'",
         &extra,
     );
-    let frame = activity_point::acquire(&metadata.database_oid, budget.max_snapshot_rows as usize, |cap| async move {
+    let database_oid = metadata.database_oid_string();
+    let frame = activity_point::acquire(&database_oid, budget.max_snapshot_rows as usize, |cap| async move {
         reader.query(&query, cap).await
     })
     .await?;

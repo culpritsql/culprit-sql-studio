@@ -20,6 +20,10 @@ pub const EDITOR_DATABASES: &str = "/* culprit */ SELECT name FROM pragma_databa
 pub const EDITOR_VIRTUAL_TABLES: &str =
     "/* culprit */ SELECT name FROM pragma_table_list WHERE schema = 'main' AND type = 'virtual' ORDER BY name";
 
+/// Parameterized virtual-table column query (bind the table name as `?1`).
+pub const EDITOR_VIRTUAL_COLUMNS_SQL: &str = "/* culprit */ SELECT 'main', ?1, 'BASE TABLE', name, type FROM pragma_table_xinfo(?1) WHERE hidden <> 1 ORDER BY cid";
+
+/// Compatibility builder for callers that still execute unparameterized `Provider::run` SQL.
 pub fn editor_virtual_columns(name: &str) -> String {
     let quoted = format!("'{}'", name.replace('\'', "''"));
     format!(

@@ -34,6 +34,22 @@ impl QueryRead for RecordingReader {
         });
         result
     }
+    async fn query_array_rows(
+        &mut self,
+        sql: &str,
+        values: culprit_pgwire_host::ArrayParameter,
+        limit: usize,
+    ) -> Result<Vec<Row>> {
+        let started = std::time::Instant::now();
+        let result = self.inner.query_array_rows(sql, values, limit).await;
+        self.calls.push(ObservedRead {
+            sql: sql.into(),
+            limit,
+            client_ms: started.elapsed().as_secs_f64() * 1000.0,
+            retained_rows: result.as_ref().ok().map(Vec::len),
+        });
+        result
+    }
 }
 
 struct Fixture {

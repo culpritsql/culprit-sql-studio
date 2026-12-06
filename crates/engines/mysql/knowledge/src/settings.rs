@@ -31,19 +31,15 @@ impl VariableSet {
         }
     }
 
-    /// Build a `SHOW GLOBAL VARIABLES/STATUS WHERE Variable_name IN (...)` statement for allowlisted ASCII names.
+    /// Build a `SHOW GLOBAL VARIABLES/STATUS WHERE Variable_name IN (...)` statement with safely quoted literals.
     pub fn query(self, names: &[&str]) -> String {
-        debug_assert!(
-            !names.is_empty()
-                && names
-                    .iter()
-                    .all(|name| !name.is_empty() && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'))
-        );
+        debug_assert!(!names.is_empty());
         let kind = match self {
             Self::Configuration => "VARIABLES",
             Self::Status => "STATUS",
         };
-        let list = names.iter().map(|n| format!("'{n}'")).collect::<Vec<_>>().join(", ");
+        let list =
+            names.iter().map(|name| culprit_mysql_portable::quote_string_literal(name)).collect::<Vec<_>>().join(", ");
         format!("SHOW GLOBAL {kind} WHERE Variable_name IN ({list})")
     }
 }
@@ -197,5 +193,18 @@ pub fn normalize_version(flavor: Flavor, raw_version: &str) -> Option<String> {
             }
             Some(version.into())
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn variable_set_query_escapes_backslashes_and_quotes() {
+        assert_eq!(
+            VariableSet::Configuration.query(&[r"var\", "a'b"]),
+            r"SHOW GLOBAL VARIABLES WHERE Variable_name IN ('var\\', 'a''b')"
+        );
     }
 }

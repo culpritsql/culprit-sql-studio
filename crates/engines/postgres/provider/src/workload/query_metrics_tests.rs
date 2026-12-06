@@ -75,3 +75,19 @@ fn parallel_worker_totals_use_installed_columns_and_preserve_both_counts() {
         statements_base("public.pg_stat_statements", 180_000, true).contains("sum(parallel_workers_launched)::text")
     );
 }
+
+#[tokio::test]
+async fn window_refuses_unvalidated_reset_timestamp_before_querying() {
+    struct PanicReader;
+    #[async_trait::async_trait]
+    impl QueryRead for PanicReader {
+        async fn query(&mut self, _sql: &str, _limit: usize) -> Result<Vec<Row>> {
+            panic!("invalid reset timestamp must be refused before dispatching SQL");
+        }
+        async fn query_array_rows(&mut self, _sql: &str, _values: ArrayParameter, _limit: usize) -> Result<Vec<Row>> {
+            panic!("invalid reset timestamp must be refused before dispatching SQL");
+        }
+    }
+    let mut reader = PanicReader;
+    assert!(window(&mut reader, Some("2026-01-01'; DROP TABLE x; --")).await.is_err());
+}

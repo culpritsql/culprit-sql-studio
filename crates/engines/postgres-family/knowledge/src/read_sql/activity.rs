@@ -168,41 +168,53 @@ where
     })
 }
 
-pub struct DetailTarget(String);
+pub const BOUND_TARGETS_CTE: &str = "targets(pid,backend_start,query_start) AS (SELECT (($1::text[])[i])::int4,(($1::text[])[i+1])::timestamptz,NULLIF(($1::text[])[i+2],'')::timestamptz FROM pg_catalog.generate_series(1,COALESCE(pg_catalog.array_length($1::text[],1),0),3) AS i)";
+
+pub struct DetailTarget {
+    pid: u32,
+    started: String,
+    query_start: Option<String>,
+}
 
 impl DetailTarget {
-    pub fn sql(&self) -> &str {
-        &self.0
+    pub fn push_params(&self, params: &mut Vec<String>) {
+        params.push(self.pid.to_string());
+        params.push(self.started.clone());
+        params.push(self.query_start.clone().unwrap_or_default());
     }
+}
+
+pub fn target_params(targets: &[DetailTarget]) -> Vec<String> {
+    let mut params = Vec::with_capacity(targets.len() * 3);
+    for target in targets {
+        target.push_params(&mut params);
+    }
+    params
 }
 
 pub fn detail_target(key: &ActivityKey, query_start: Option<&str>) -> Result<DetailTarget> {
     let pid = key.session.id.parse::<u32>().map_err(|_| invalid())?;
     let started = canonical_time(&key.session.generation)?;
-    let query_start = query_start
-        .map(|value| canonical_time(value).map(|value| format!("'{value}'::timestamptz")))
-        .transpose()?
-        .unwrap_or_else(|| "NULL::timestamptz".into());
-    Ok(DetailTarget(format!("({pid},'{started}'::timestamptz,{query_start})")))
+    let query_start = query_start.map(canonical_time).transpose()?;
+    Ok(DetailTarget { pid, started, query_start })
 }
 
-fn detail_query(targets: &[DetailTarget], max_sql_bytes: usize) -> String {
+fn detail_query(max_sql_bytes: usize) -> String {
     format!(
-        "WITH targets(pid,backend_start,query_start) AS (VALUES {}) SELECT a.pid::text AS pid,CASE WHEN pg_catalog.octet_length(a.query)<={max_sql_bytes} THEN a.query ELSE NULL END AS query,pg_catalog.octet_length(a.query)::text AS query_bytes FROM targets t JOIN pg_catalog.pg_stat_activity a ON a.pid=t.pid AND a.backend_start=t.backend_start AND a.query_start IS NOT DISTINCT FROM t.query_start",
-        targets.iter().map(DetailTarget::sql).collect::<Vec<_>>().join(",")
+        "WITH {BOUND_TARGETS_CTE} SELECT a.pid::text AS pid,CASE WHEN pg_catalog.octet_length(a.query)<={max_sql_bytes} THEN a.query ELSE NULL END AS query,pg_catalog.octet_length(a.query)::text AS query_bytes FROM targets t JOIN pg_catalog.pg_stat_activity a ON a.pid=t.pid AND a.backend_start=t.backend_start AND a.query_start IS NOT DISTINCT FROM t.query_start",
     )
 }
 
 pub async fn acquire_details<R, F>(
     targets: &[DetailTarget],
     max_sql_bytes: usize,
-    query: impl FnOnce(String, usize) -> F,
+    query: impl FnOnce(String, Vec<String>, usize) -> F,
 ) -> Result<std::collections::BTreeMap<u64, NativeStatementText>>
 where
     R: NativeRow,
     F: std::future::Future<Output = Result<Vec<R>>>,
 {
-    let rows = query(detail_query(targets, max_sql_bytes), targets.len()).await?;
+    let rows = query(detail_query(max_sql_bytes), target_params(targets), targets.len()).await?;
     rows.iter()
         .map(|row| {
             let pid = required(row, "pid")?.parse().map_err(|_| invalid())?;

@@ -406,20 +406,38 @@ pub fn live_current_sql_projection(max_sql_bytes: u32) -> String {
     format!(",CASE WHEN pg_catalog.octet_length(a.query)<={max_sql_bytes} THEN a.query END AS current_sql")
 }
 
-pub fn selected_sql(view: &str, columns: &str, database_oid: &str, actor: &ActivityKey) -> Result<String> {
-    let predicate = selected_predicate(database_oid, actor)?;
-    Ok(format!(
-        "SELECT p.pid::text AS pid,p.datid::text AS database_oid,p.relid::text AS relation_oid,\
-         {columns},{backend_start} AS backend_start,{query_start} AS query_start,{at} AS observed_at \
-         FROM pg_catalog.{view} p JOIN pg_catalog.pg_stat_activity a ON a.pid=p.pid AND a.datid=p.datid \
-         WHERE {predicate} LIMIT 2",
-        backend_start = crate::family::iso_micros("a.backend_start"),
-        query_start = crate::family::iso_micros("a.query_start"),
-        at = crate::family::iso_micros("pg_catalog.clock_timestamp()")
-    ))
+/// Parameterized progress query carrying its SQL template and bound text-array arguments.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BoundProgressSql {
+    pub sql: String,
+    pub params: Vec<String>,
 }
 
-pub fn selected_predicate(database_oid: &str, actor: &ActivityKey) -> Result<String> {
+impl std::ops::Deref for BoundProgressSql {
+    type Target = str;
+
+    fn deref(&self) -> &str {
+        &self.sql
+    }
+}
+
+pub fn selected_sql(view: &str, columns: &str, database_oid: &str, actor: &ActivityKey) -> Result<BoundProgressSql> {
+    let (predicate, params) = selected_predicate(database_oid, actor)?;
+    Ok(BoundProgressSql {
+        sql: format!(
+            "SELECT p.pid::text AS pid,p.datid::text AS database_oid,p.relid::text AS relation_oid,\
+             {columns},{backend_start} AS backend_start,{query_start} AS query_start,{at} AS observed_at \
+             FROM pg_catalog.{view} p JOIN pg_catalog.pg_stat_activity a ON a.pid=p.pid AND a.datid=p.datid \
+             WHERE {predicate} LIMIT 2",
+            backend_start = crate::family::iso_micros("a.backend_start"),
+            query_start = crate::family::iso_micros("a.query_start"),
+            at = crate::family::iso_micros("pg_catalog.clock_timestamp()")
+        ),
+        params,
+    })
+}
+
+pub fn selected_predicate(database_oid: &str, actor: &ActivityKey) -> Result<(String, Vec<String>)> {
     use crate::row_helpers::invalid;
     let pid =
         actor.session.id.parse::<u32>().ok().filter(|pid| *pid > 0 && *pid <= i32::MAX as u32).ok_or_else(invalid)?;
@@ -427,9 +445,12 @@ pub fn selected_predicate(database_oid: &str, actor: &ActivityKey) -> Result<Str
     let backend = crate::family::activity::generation_timestamp(&actor.session.generation)?;
     let request = actor.request.as_ref().ok_or_else(invalid)?;
     let query = crate::family::activity::generation_timestamp(&request.generation)?;
-    Ok(format!(
-        "p.pid={pid} AND p.datid={database} AND a.backend_start='{backend}'::timestamptz \
-         AND a.query_start='{query}'::timestamptz AND a.state='active' AND a.backend_type='client backend'"
+    Ok((
+        format!(
+            "p.pid={pid} AND p.datid={database} AND a.backend_start=(($1::text[])[1])::timestamptz \
+             AND a.query_start=(($1::text[])[2])::timestamptz AND a.state='active' AND a.backend_type='client backend'"
+        ),
+        vec![backend, query],
     ))
 }
 
@@ -504,7 +525,7 @@ pub fn decode_selected_observation(
     Ok(observation)
 }
 
-pub fn index_progress_sql(database_oid: &str, actor: &ActivityKey) -> Result<String> {
+pub fn index_progress_sql(database_oid: &str, actor: &ActivityKey) -> Result<BoundProgressSql> {
     selected_sql(
         INDEX_PROGRESS_SOURCE,
         "p.phase,p.index_relid::text AS index_oid,p.command,p.blocks_total::text AS blocks_total,p.blocks_done::text AS blocks_done,\
@@ -551,7 +572,7 @@ pub fn decode_index_progress(
     )
 }
 
-pub fn vacuum_progress_sql(database_oid: &str, actor: &ActivityKey, version: u32) -> Result<String> {
+pub fn vacuum_progress_sql(database_oid: &str, actor: &ActivityKey, version: u32) -> Result<BoundProgressSql> {
     // PostgreSQL 17 replaced tuple-capacity counters with dead-item byte/item counters.
     // https://www.postgresql.org/docs/17/progress-reporting.html#VACUUM-PROGRESS-REPORTING
     let dead_items = if version >= 170_000 {
@@ -607,7 +628,7 @@ pub fn decode_vacuum_progress(
     )
 }
 
-pub fn analyze_progress_sql(database_oid: &str, actor: &ActivityKey, version: u32) -> Result<String> {
+pub fn analyze_progress_sql(database_oid: &str, actor: &ActivityKey, version: u32) -> Result<BoundProgressSql> {
     let delay = if version >= 180_000 { "p.delay_time::text" } else { "NULL::text" };
     selected_sql(
         ANALYZE_PROGRESS_SOURCE,
@@ -648,7 +669,7 @@ pub fn decode_analyze_progress(
     )
 }
 
-pub fn cluster_progress_sql(database_oid: &str, actor: &ActivityKey) -> Result<String> {
+pub fn cluster_progress_sql(database_oid: &str, actor: &ActivityKey) -> Result<BoundProgressSql> {
     selected_sql(
         CLUSTER_PROGRESS_SOURCE,
         "p.phase,p.command,p.cluster_index_relid::text AS index_oid,\

@@ -35,8 +35,13 @@ pub fn decode_totals(row: Option<&impl NativeRow>) -> (f64, f64, f64, f64) {
     .unwrap_or_default()
 }
 
-pub fn dealloc_sql(base: &str) -> Option<String> {
-    base_relation(base).map(|relation| format!("SELECT dealloc FROM {relation}_info"))
+pub fn dealloc_sql(info_relation: &str) -> String {
+    format!("SELECT dealloc FROM {info_relation}")
+}
+
+/// Validate a server-returned `stats_reset` timestamp before binding it as `$1::timestamptz`.
+pub fn validated_reset(reset: &str) -> Result<String> {
+    culprit_model::time::canonical_time(reset).map_err(|_| CollectionStop::InvalidPage.error())
 }
 
 pub fn decode_dealloc_setting(row: &impl NativeRow) -> Option<Setting> {
@@ -77,12 +82,6 @@ pub fn decode_window(row: Option<&impl NativeRow>) -> (Option<String>, Option<St
         (start, opt_text(r, "end_at"), hours)
     })
     .unwrap_or((None, None, None))
-}
-
-/// The pg_stat_statements relation a base query reads (`"public".pg_stat_statements`).
-pub fn base_relation(base: &str) -> Option<&str> {
-    let from = base.find(" FROM ")? + " FROM ".len();
-    base[from..].split_whitespace().next()
 }
 
 pub fn families_sql(base: &str) -> String {
@@ -301,7 +300,6 @@ mod tests {
         assert!(base.contains("max(max_exec_time) AS max_ms") && base.contains("min(min_exec_time) AS min_ms"));
         assert!(base.contains("sum(calls * (stddev_exec_time ^ 2 + mean_exec_time ^ 2))"));
         assert!(base.contains(" AND toplevel") && base.contains(&format!("NOT LIKE '%{CULPRIT_TAG}'")));
-        assert_eq!(base_relation(&base), Some("public.pg_stat_statements"));
         assert!(
             base.contains(
                 "FILTER (WHERE pg_get_userbyid(userid) = session_user AND current_user = session_user))[1] AS own_query"
@@ -318,6 +316,17 @@ mod tests {
         assert!(recent.contains("bool_and(minmax_stats_since = stats_since)"));
         assert!(!recent.contains("AS first_seen"));
         assert!(statements_base_legacy("s.pg_stat_statements").contains("GROUP BY queryid"));
+    }
+
+    #[test]
+    fn dealloc_sql_handles_quoted_schemas_with_whitespace() {
+        let profile = &culprit_postgres_portable::PROFILE;
+        let spaced = crate::probe::statements_info_relation("my schema", profile);
+        assert_eq!(dealloc_sql(&spaced), "SELECT dealloc FROM \"my schema\".pg_stat_statements_info");
+        let quoted = crate::probe::statements_info_relation("ops \"one\"", profile);
+        assert_eq!(dealloc_sql(&quoted), "SELECT dealloc FROM \"ops \"\"one\"\"\".pg_stat_statements_info");
+        assert!(validated_reset("2026-01-01T10:00:00Z").is_ok());
+        assert!(validated_reset("2026-01-01'; DROP TABLE x; --").is_err());
     }
 
     #[test]

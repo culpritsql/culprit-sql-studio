@@ -4,7 +4,9 @@
 mod bindings;
 
 pub mod activity_point;
+pub mod family_member;
 mod read_sql;
+pub use family_member::{FamilyMember, classify_build, require_member, yugabyte_product_label};
 pub use read_sql::{
     CULPRIT_TAG, MIN_GENERIC_VERSION, NATIVE_GENERIC_VERSION, activity, catalog, elevated_sql, generic_explain_mode,
     iso_micros, iso_seconds, quote_ident_for, settings,
