@@ -261,6 +261,8 @@ fn unconfirmed_settlement_overrides_provisional_success_and_failure() {
 fn export_protocol_declarations() {
     let Some(directory) = std::env::var_os("CULPRIT_PROTOCOL_EXPORT_DIR") else { return };
     let config = Config::from_env().with_out_dir(directory);
+    connection::ConnectionSpec::export(&config).unwrap();
+    connection::SshConfig::export(&config).unwrap();
     CapturedReadFields::<(), ()>::export(&config).unwrap();
     CollectionDescriptionFields::<()>::export(&config).unwrap();
     Sample::<()>::export(&config).unwrap();

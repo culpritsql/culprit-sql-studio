@@ -2751,8 +2751,13 @@ class SecretBoundaryTests(unittest.TestCase):
         (self.crate / "Cargo.toml").write_text('[package]\nname="culprit-core"\nversion="0.1.0"\n[dependencies]\nserde="1"\nzeroize="1"\nculprit-model={path="../culprit-model"}\n')
         (self.src / "lib.rs").write_text('pub use culprit_model::Secret; #[path="wire.rs"] mod holder;')
         self.wire = self.src / "wire.rs"
-        with (self.src / "lib.rs").open("a") as source:
-            source.write(" pub struct ConnectionSpec { password: Option<Secret>, token: Option<Secret> }")
+        protocol = self.root / "crates/culprit-protocol"
+        (protocol / "src").mkdir(parents=True)
+        (protocol / "Cargo.toml").write_text(
+            '[package]\nname="culprit-protocol"\nversion="0.1.0"\n'
+            '[dependencies]\nculprit-model={path="../culprit-model"}\n')
+        (protocol / "src/lib.rs").write_text(
+            "use culprit_model::Secret; pub struct ConnectionSpec { password: Option<Secret>, token: Option<Secret> }")
         engine = self.root / "crates/culprit-workspace"
         (engine / "src").mkdir(parents=True)
         (engine / "Cargo.toml").write_text('[package]\nname="culprit-workspace"\nversion="0.1.0"\n[dependencies]\nculprit-core={path="../culprit-core"}\n')

@@ -64,7 +64,7 @@ CompletedSpillReport.ts CompletedSpillState.ts CompletedSpillStatementBinding.ts
 ConnectionOutcomeAvailability.ts ConnectionOutcomeEntry.ts ConnectionOutcomeMetric.ts
 ConnectionOutcomeMetricKind.ts ConnectionOutcomeObservation.ts
 ConnectionOutcomeReference.ts ConnectionOutcomeReport.ts ConnectionOutcomeSnapshot.ts ConnectionReview.ts
-ConnectionSecurity.ts ConnectionSecurityInfo.ts ConnectionSpec.ts ContentionBaseline.ts CountBaseline.ts
+ConnectionSecurity.ts ConnectionSecurityInfo.ts ContentionBaseline.ts CountBaseline.ts
 CounterRatioEntry.ts
 CounterRatioReport.ts CurrentExecutionPrerequisite.ts
 CurrentExecutionProfileAnswer.ts CurrentExecutionProfileReport.ts
@@ -240,7 +240,7 @@ SourceNativeIntervalExplanation.ts SourceObservation.ts SourceOverheadCaptureSum
 SourceReadAnswer.ts SourceReadExecutionScope.ts SourceReadFocus.ts SourceReadHeader.ts
 SourceReadPrerequisite.ts SourceReadQuestion.ts SourceReadStage.ts SourceReadStageState.ts SourceReadStages.ts
 SpaceAllocation.ts SpaceAllocationKind.ts SpacePart.ts SpaceUsage.ts
-SshConfig.ts StateSnapshotDescription.ts StatementCounter.ts StatementCounterSample.ts
+StateSnapshotDescription.ts StatementCounter.ts StatementCounterSample.ts
 StatementCounterSnapshot.ts StatementDistribution.ts StatementEvidence.ts StatementGrantExplanation.ts
 StatementGrantRead.ts StatementGrantReference.ts StatementGrantReport.ts StatementGrantSnapshot.ts
 StatementOutcomeCounts.ts StatementProblem.ts StatementQuote.ts

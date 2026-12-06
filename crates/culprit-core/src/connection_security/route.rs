@@ -2,39 +2,14 @@
 
 use super::normalized;
 use crate::{
-    AuthKind, ConnectionSecurity, ConnectionSecurityInfo, ConnectionSecurityMode, ConnectionSecuritySpec,
-    ConnectionSpec, Error, ResolvedConnection, Result, is_local_host, t,
+    ConnectionSecurity, ConnectionSecurityInfo, ConnectionSecurityMode, ConnectionSecuritySpec, ConnectionSpec, Error,
+    ResolvedConnection, Result, t,
 };
 
-pub(super) fn option(spec: &ConnectionSpec, names: &[&str]) -> Option<String> {
-    names
-        .iter()
-        .find_map(|name| {
-            spec.options.iter().find(|(key, _)| key.eq_ignore_ascii_case(name)).map(|(_, value)| value.clone())
-        })
-        .filter(|value| !value.trim().is_empty())
-}
-
-fn requires_verified_tls(spec: &ConnectionSpec) -> bool {
-    matches!(spec.auth, AuthKind::Entra | AuthKind::AwsIam)
-}
-
-pub(super) fn route_default<'a>(security: &'a ConnectionSecuritySpec, spec: &ConnectionSpec) -> (&'a str, bool) {
-    let local = !requires_verified_tls(spec) && is_local_host(&spec.host);
-    let mode = if local { &security.local_default_mode } else { &security.default_mode };
-    (mode, local)
-}
-
-pub(super) fn effective_raw_mode<'a>(
-    security: &'a ConnectionSecuritySpec,
-    spec: &ConnectionSpec,
-    requested: Option<&'a ConnectionSecurityMode>,
-) -> Option<&'a ConnectionSecurityMode> {
-    requested.filter(|mode| !requires_verified_tls(spec) || mode.verifies_identity).or_else(|| {
-        let (default, _) = route_default(security, spec);
-        security.raw_mode(default)
-    })
-}
+#[cfg(not(target_family = "wasm"))]
+use culprit_protocol::connection::resolve_raw_mode;
+use culprit_protocol::connection::{effective_raw_mode, requires_verified_tls};
+pub(super) use culprit_protocol::connection::{option, route_default};
 
 /// Describe the options and defaults for a route using the supplied TLS descriptor.
 pub fn describe_connection_security(
@@ -99,7 +74,7 @@ pub trait ConnectionSecuritySpecExt {
 impl ConnectionSecuritySpecExt for ConnectionSecuritySpec {
     #[cfg(not(target_family = "wasm"))]
     fn resolve_raw_mode<'a>(&'a self, spec: &ConnectionSpec) -> Result<&'a ConnectionSecurityMode> {
-        super::raw_mode::resolve_raw_mode(self, spec)
+        resolve_raw_mode(self, spec)
     }
 
     #[cfg(not(target_family = "wasm"))]
@@ -110,7 +85,7 @@ impl ConnectionSecuritySpecExt for ConnectionSecuritySpec {
     /// Check the route's effective TLS policy using this descriptor, preserving its raw options.
     #[cfg(not(target_family = "wasm"))]
     fn validate_route(&self, spec: &ConnectionSpec) -> Result<()> {
-        let mode = super::raw_mode::resolve_raw_mode(self, spec)?;
+        let mode = resolve_raw_mode(self, spec)?;
         let trust_override = self.trust_certificate_option.as_deref().and_then(|key| spec.flag(key)).unwrap_or(false);
         let hostname = self.hostname_option.as_deref().and_then(|key| spec.option(key));
         // A native client can receive a raw path as supplied, including a whitespace-only filename.

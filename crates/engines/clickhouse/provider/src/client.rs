@@ -1,12 +1,15 @@
 //! One outstanding native request per source. Losing its HTTP response leaves settlement unconfirmed.
 use culprit_clickhouse_knowledge::reads::{Session, decode_response};
-use culprit_core::{ConnectionSpec, ProviderReadContext, telemetry::SourceProfileAdmission};
+use culprit_core::{ProviderReadContext, telemetry::SourceProfileAdmission};
 use culprit_model::{
     AuthKind, Error, ErrorCode, ResolvedEngine, Result, Secret,
     error::{DatabaseCode, DatabaseFailure},
     limits, message,
 };
-use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown};
+use culprit_protocol::{
+    CollectionBudget, CollectionStop, SourceShutdown,
+    connection::{ConnectionSpec, expand_home, option, resolve_raw_mode},
+};
 use ring::rand::{SecureRandom, SystemRandom};
 use serde::de::DeserializeOwned;
 use std::{
@@ -18,7 +21,6 @@ use std::{
     time::Duration,
 };
 
-use culprit_core::ConnectionSecuritySpecExt;
 const STATEMENT_TIMEOUT: Duration = Duration::from_secs(8);
 /// Applied to every statement and bound into scheduled read grants.
 pub(crate) const READ_SETTINGS: &[(&str, &str)] = &[
@@ -96,7 +98,7 @@ impl Client {
         };
         let host = authority(&spec.host).ok_or_else(invalid)?;
         let security = engine.spec().connection_security().ok_or_else(invalid)?;
-        let scheme = match security.resolve_raw_mode(spec)?.value.as_str() {
+        let scheme = match resolve_raw_mode(&security, spec)?.value.as_str() {
             "verify-full" => "https",
             "disable" => "http",
             _ => return Err(invalid()),
@@ -112,9 +114,9 @@ impl Client {
             .proxy(None)
             .http_status_as_error(false)
             .timeout_global(Some(limits::OBSERVE_TIMEOUT + Duration::from_secs(2)));
-        let described = culprit_core::describe_connection_security(&security, spec);
-        if let Some(ca_path) = described.settings.ca_certificate.as_deref() {
-            let certs = load_ca_certificates(&culprit_core::expand_home(ca_path))?;
+        let ca = option(spec, &security.ca_aliases.iter().map(String::as_str).collect::<Vec<_>>());
+        if let Some(path) = ca {
+            let certs = load_ca_certificates(&expand_home(&path))?;
             builder = builder.tls_config(
                 ureq::tls::TlsConfig::builder().root_certs(ureq::tls::RootCerts::Specific(Arc::new(certs))).build(),
             );
