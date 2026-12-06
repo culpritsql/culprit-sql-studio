@@ -1,5 +1,12 @@
 use super::*;
 use culprit_core::telemetry::*;
+use culprit_workspace::presentation::catalog::NativeCatalog;
+
+fn configuration(report: &Report) -> Option<Value> {
+    let roster = culprit_portable_roster::builtin_roster();
+    let owner = roster.require(&report.snapshot.server.engine).unwrap();
+    NativeCatalog::from_snapshot(&report.snapshot, owner)?.columnstore_configuration(&report.snapshot.indexes[0])
+}
 
 fn fixture() -> Report {
     let mut report: Report = serde_json::from_str(include_str!(concat!(
@@ -40,7 +47,7 @@ fn selected_index_json_keeps_native_null_zero_availability_and_bounded_exact_cou
             data_clustering_ordinal: None,
         });
     }
-    let selected = configuration(&report.snapshot, &report.snapshot.indexes[0]).unwrap();
+    let selected = configuration(&report).unwrap();
     assert_eq!(selected["compression_delay_availability"], "available");
     assert!(selected["compression_delay_minutes"].is_null());
     assert_eq!(selected["columns"][1]["column_store_order_ordinal"], 0);
@@ -84,6 +91,18 @@ fn foreign_engine_unavailable_source_changed_index_or_malformed_metadata_cannot_
             }
             _ => unreachable!(),
         }
-        assert!(configuration(&report.snapshot, &report.snapshot.indexes[0]).is_none(), "{case}");
+        assert!(configuration(&report).is_none(), "{case}");
     }
+}
+
+#[test]
+fn a_foreign_publication_owner_refuses_the_original_catalog() {
+    let report = fixture();
+    let roster = culprit_portable_roster::builtin_roster();
+    let foreign = roster.require(&culprit_core::engine_ids::POSTGRES).unwrap();
+    let index = &report.snapshot.indexes[0];
+    let name = format!("{}.{}", index.schema, index.table);
+    let policy = test_policy(foreign, AgentAccess::Query);
+    assert!(NativeCatalog::from_snapshot(&report.snapshot, foreign).is_none());
+    assert!(table_at_publication(&report, &name, foreign, policy).is_err());
 }

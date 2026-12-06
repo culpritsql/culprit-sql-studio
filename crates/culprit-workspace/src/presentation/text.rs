@@ -26,3 +26,8 @@ pub fn append_brief_items(text: &mut String, items: impl Iterator<Item = String>
         text.push_str(&item);
     }
 }
+
+/// Collapse whitespace and bound a database-sourced display label in characters.
+pub fn compact_label(text: &str, max_chars: usize) -> String {
+    brief_detail(&text.split_whitespace().collect::<Vec<_>>().join(" "), max_chars)
+}

@@ -1,14 +1,23 @@
-use super::*;
-use culprit_core::{Plan, Report, telemetry::MssqlCurrentTypeSchema};
+use super::{plan_in, test_policy};
+use culprit_core::{BuiltinPlanExt, Plan, Report, engines::PlanView, telemetry::MssqlCurrentTypeSchema};
+use culprit_workspace::{AgentAccess, presentation::plan_schema::type_schema};
+use serde_json::{Value, json};
+
+const MAX_COLUMNS: usize = 16;
 
 fn plan() -> Plan {
-    let report: Report = serde_json::from_str(include_str!("../../../../../fixtures/mssql-demo.report.json")).unwrap();
+    let report: Report = serde_json::from_str(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../fixtures/mssql-demo.report.json"
+    )))
+    .unwrap();
     report.snapshot.queries().iter().find_map(|query| query.plan.clone()).unwrap()
 }
 
 fn project(plan: &Plan) -> Option<Value> {
     let roster = culprit_portable_roster::builtin_roster();
-    value(PlanView::resolve(plan, &roster).unwrap())
+    let view = PlanView::resolve(plan, &roster).unwrap();
+    type_schema(view, test_policy(roster.require(&view.id()).unwrap(), AgentAccess::Query))
 }
 
 fn schema() -> MssqlCurrentTypeSchema {
@@ -46,11 +55,16 @@ fn native_type_units_and_current_clock_survive_the_compact_plan_projection() {
     plan.set_current_type_schema(Some(Box::new(schema()))).unwrap();
     let roster = culprit_portable_roster::builtin_roster();
     let view = culprit_core::engines::PlanView::resolve(&plan, &roster).unwrap();
-    let output = super::super::plan_in(
-        view,
-        super::super::test_policy(roster.require(&view.id()).unwrap(), culprit_workspace::AgentAccess::Query),
-    )
-    .unwrap();
+    let output =
+        plan_in(view, test_policy(roster.require(&view.id()).unwrap(), culprit_workspace::AgentAccess::Query)).unwrap();
+    for (owner, access) in [
+        (culprit_core::engine_ids::MSSQL, AgentAccess::Stats),
+        (culprit_core::engine_ids::POSTGRES, AgentAccess::Query),
+    ] {
+        let policy = test_policy(roster.require(&owner).unwrap(), access);
+        assert!(plan_in(view, policy).unwrap()["current_type_schema"].is_null());
+        assert!(type_schema(view, policy).is_none());
+    }
     let context = &output["current_type_schema"];
     assert_eq!(context["observed_at"], "2026-11-19T12:00:00Z");
     assert_eq!(context["types"][0]["columns"][0]["max_length_bytes"], -1);
