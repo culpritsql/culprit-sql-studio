@@ -2,7 +2,8 @@
 use super::*;
 
 mod wait;
-pub use wait::*;
+pub(crate) use wait::maintenance_matches_waiter;
+pub use wait::{PostgresIndexBuildWait, PostgresIndexWaitPhase};
 
 pub(super) const ENGINE: crate::EngineId = crate::engine_ids::POSTGRES;
 

@@ -7,7 +7,10 @@ pub use request_resources::RequestResourceCounters;
 use std::collections::{BTreeMap, BTreeSet};
 mod context;
 mod session_context;
-pub use session_context::*;
+pub use session_context::{
+    ActivitySessionContext, MssqlIdleSessionConnection, MssqlSessionContext, MssqlSessionTimeTokens,
+    MysqlSessionContext, PostgresSessionContext, SessionLifecycle, SessionNativeContext,
+};
 
 pub use culprit_protocol::collector_fleet::ActivityPolicy;
 

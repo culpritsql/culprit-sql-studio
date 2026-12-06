@@ -3,7 +3,10 @@ use super::*;
 use crate::{MeasurementScope, Setting};
 
 mod read;
-pub use read::*;
+pub use read::{
+    PostgresConfigurationAdvice, PostgresSettingsAcquisition, PostgresSettingsAcquisitionGap,
+    PostgresSettingsAdviceLimit, PostgresSettingsContext, PostgresSettingsRead,
+};
 
 pub(in crate::telemetry::settings) const SETTINGS_ENGINE: crate::EngineId = crate::engine_ids::POSTGRES;
 

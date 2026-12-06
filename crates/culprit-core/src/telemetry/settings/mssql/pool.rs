@@ -64,7 +64,7 @@ impl SettingObservation {
 }
 
 mod read;
-pub use read::*;
+pub use read::{CapturedPoolSettingsRead, RecordedPoolSettingsRead, validate_mssql_pool_settings_read};
 
 #[cfg(test)]
 mod tests;

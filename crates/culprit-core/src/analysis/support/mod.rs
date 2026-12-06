@@ -7,8 +7,17 @@ pub(crate) use mssql::request_memory;
 pub(crate) mod tests;
 
 use crate::i18n::{Message, MessageValue};
-pub use handles::*;
-pub use predicates::*;
+pub use handles::{
+    Handle, app_queries_in, first_verb, is_monitoring_query_in, is_monitoring_text, main_statement, mentions_word,
+    names_table, query_handle, query_handle_of, statement_handle, statement_handle_of, write_target_in,
+    writes_table_in,
+};
+pub(crate) use handles::{
+    app_queries_with_profile, check_monitoring_query, check_queries_touching, check_query_plan,
+    is_monitoring_query_for_check, statistics_maintenance_table, write_targets_with,
+};
+use predicates::is_value;
+pub use predicates::{PredicateColumns, predicate_columns};
 
 use crate::{Finding, FindingFacts, IndexStat, QueryStat, SnapshotDraft as Snapshot};
 use culprit_model::finding::{

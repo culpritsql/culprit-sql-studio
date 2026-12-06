@@ -5,7 +5,10 @@ use ts_rs::TS;
 
 pub const MAX_COMMIT_PIPELINE_FACTS: usize = 64;
 mod interval;
-pub use interval::*;
+pub use interval::{
+    CommitPipelineInterval, CommitPipelineIntervalGap, CommitPipelineIntervalIssue, CommitPipelineIntervalMechanism,
+    CommitPipelineIntervalScope, CommitPipelineIntervalValue,
+};
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]

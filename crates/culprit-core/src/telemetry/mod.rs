@@ -27,7 +27,17 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-pub use crate::derived_diagnosis::*;
+pub use crate::derived_diagnosis::{
+    DERIVED_DIAGNOSIS_SOURCE, DerivedAttributionStatus, DerivedCaller, DerivedCatalogProvenance, DerivedCatalogTime,
+    DerivedCausalRole, DerivedCausalRoleKind, DerivedCause, DerivedChange, DerivedChangeEvaluation,
+    DerivedCheckEvaluation, DerivedContextIssue, DerivedDiagnosis, DerivedDiagnosisCounts, DerivedDiagnosisDescription,
+    DerivedDisplayContext, DerivedFinding, DerivedFindingAssessment, DerivedFindingEvaluations, DerivedFindingScope,
+    DerivedGuidance, DerivedIncident, DerivedIncidentQuery, DerivedInputReference, DerivedInputRole,
+    DerivedOutputCoverage, DerivedOutputCoverageSet, DerivedOutputGap, DerivedQuery, DerivedQueryIdentity,
+    IncidentDatabaseSelector, MAX_DERIVED_CAPTURES, MAX_DERIVED_CHECK_STATES, MAX_DERIVED_EVALUATION_BYTES,
+    MAX_DERIVED_OUTPUT_BYTES, MAX_DERIVED_QUERIES, MAX_DERIVED_RECORD_BYTES, MAX_DERIVED_REFERENCES, MAX_DERIVED_ROWS,
+    MAX_DERIVED_SQL_BYTES,
+};
 // Concrete legacy read types remain below their existing names in this module.
 pub use crate::observation::{Observation, ObservationBody, ObservationWindow, SourceId};
 use crate::{DatabaseIdentity, Error, ErrorCode, Result, t};
@@ -45,7 +55,15 @@ pub(crate) use storage::{storage_name, storage_time};
 pub mod publication;
 
 mod primitives;
-pub use primitives::*;
+pub use primitives::{
+    ActivityClient, CollectionStop, ConfiguredConnectionIdentity, ConfiguredConnectionIdentityExt, DatabaseIdentityExt,
+    MAX_NATIVE_FAILURE_OBSERVATIONS, MssqlCatalogIndexColumn, MssqlObjectIdentity, ObservationBounds, OutboxProblem,
+    ReportedMssqlAgentStep, TIMESCALE_FRESHNESS_OPTION, canonical_time, digest, parse_utc_instant, valid_digest,
+};
+pub(crate) use primitives::{
+    exact_counter, mssql_agent_tsql_step, positive_id, scoped_id, valid_counter, valid_key, valid_local_time,
+    valid_reset, valid_utc_instant,
+};
 
 mod activity;
 mod activity_census;
@@ -121,9 +139,130 @@ pub use culprit_clickhouse_knowledge::evidence::{
 pub use culprit_protocol::{FileFeedPosition, FileFeedRange};
 #[cfg(test)]
 pub(in crate::telemetry) use mssql::compiler_admission;
+#[cfg(not(test))]
+use mssql::compiler_admission;
 pub(in crate::telemetry) use mssql::worker_starvation;
-pub use mssql::*;
-pub use mysql::*;
+pub use mssql::{
+    CACHED_RUNTIME_READ_SOURCE, CONFIGURED_LOG_RATES_SOURCE, CacheEntryMemoryFocus, CacheEntryStatement,
+    CacheKeyAttribute, CachedRuntimeRead, CachedRuntimeReadOrigin, CleanupSnapshot, CompilationBaseline,
+    CompilationCounterPoint, CompilationSnapshot, CompilerAdmissionReferences, CompilerAdmissionSnapshot,
+    CompilerGatewayFacts, CompilerWaiterObservation, ConfiguredLogRateLimits, ConfiguredLogRateRead,
+    CurrentExecutionProfileEvidence, CurrentExecutionProfileReport, DATABASE_PROPERTIES_SOURCE,
+    DatabasePropertiesObservation, DatabasePropertiesRead, DatabasePropertyCode, DatabasePropertyCodeKind,
+    DatabasePropertyState, ExecutionGrantObservation, ExecutionGrantQueue, ExecutionGrantResourceObservation,
+    ExecutionGrantState, ExecutionInputRows, ExecutionInputRowsUnavailable, ExecutionProfileAvailability,
+    ExecutionProfileNodeEvidence, ExecutionProfileThreadEvidence, ExecutionTaskContext, ExecutionTaskWaitKind,
+    ExecutionThreadRange, GrantStatementRelationship, HYPERSCALE_LOG_COMPONENTS_SOURCE, HyperscaleLogComponent,
+    HyperscaleLogComponentRead, INSTANCE_RESOURCES_SOURCE, InstanceResourceRead, MAX_CACHE_ENTRY_STATEMENTS,
+    MAX_CACHE_KEY_ATTRIBUTES, MAX_CACHE_KEY_VALUE_BYTES, MAX_CLEANUP_OBSERVATIONS, MAX_COLUMNSTORE_ROWGROUPS,
+    MAX_COMPILATION_BASELINE_BYTES, MAX_COMPILER_GATEWAYS, MAX_CURRENT_MSSQL_INDEX_ROWS,
+    MAX_EXECUTION_PROFILE_PREDICATE_BYTES, MAX_EXECUTION_PROFILE_ROWS, MAX_FOCUSED_COMPILER_GATEWAYS,
+    MAX_FULL_TEXT_POPULATIONS, MAX_HYPERSCALE_LOG_COMPONENT_ROWS, MAX_INSTANCE_RESOURCE_GRANT_REQUESTS,
+    MAX_INSTANCE_RESOURCE_PENDING_IOS, MAX_INSTANCE_RESOURCE_SCHEDULERS, MAX_INSTANCE_RESOURCE_WAITING_TASKS,
+    MAX_MEMORY_FAILURE_JSON_UTF16, MAX_MEMORY_FAILURE_OBSERVATIONS, MAX_MSSQL_BACKUP_HISTORY_ROWS,
+    MAX_MSSQL_CDC_ERROR_ROWS, MAX_MSSQL_CDC_SCAN_ROWS, MAX_MSSQL_CHANGE_FEED_ERROR_ROWS,
+    MAX_MSSQL_CHANGE_FEED_SCAN_ROWS, MAX_MSSQL_CONFIGURATION_PARTITIONS, MAX_MSSQL_CURRENT_TYPE_COLUMNS,
+    MAX_MSSQL_CURRENT_TYPE_INDEX_COLUMNS, MAX_MSSQL_CURRENT_TYPE_INDEXES, MAX_MSSQL_CURRENT_TYPE_PARAMETERS,
+    MAX_MSSQL_CURRENT_TYPE_SCHEMA_BYTES, MAX_MSSQL_CURRENT_TYPES, MAX_MSSQL_INDEX_COLUMNS,
+    MAX_MSSQL_PARAMETER_CONTEXT_BYTES, MAX_MSSQL_POOL_MEMBERS, MAX_MSSQL_POOL_SCOPE_BYTES,
+    MAX_MSSQL_RELATIONAL_INPUT_BINDINGS, MAX_MSSQL_RELATIONAL_INPUT_PROOF_BYTES, MAX_MSSQL_TEMPDB_METADATA_CONSUMERS,
+    MAX_PAGE_TASK_HOLDER_ROWS, MAX_PAGE_WAIT_OBSERVATIONS, MAX_PAGE_WAIT_WRITE_ACCESSES,
+    MAX_PAGE_WAIT_WRITER_CANDIDATES, MAX_PRESENTED_EXECUTION_NODES, MAX_PRESENTED_WORKER_ACTORS,
+    MAX_QUERY_COMPILATION_OBSERVATIONS, MAX_REQUEST_MEMORY_OBSERVATIONS, MAX_WAIT_COUNTER_OBSERVATIONS,
+    MAX_WORKER_REQUESTS, MAX_WORKER_TASKS, MAX_WORKER_WAITERS, MSSQL_AZURE_REPLICA_STATE_SOURCE,
+    MSSQL_BACKUP_HISTORY_SOURCE, MSSQL_CDC_ERRORS_SOURCE, MSSQL_CDC_SCANS_SOURCE, MSSQL_CDC_STATUS_SOURCE,
+    MSSQL_CHANGE_FEED_ERRORS_SOURCE, MSSQL_CHANGE_FEED_SCANS_SOURCE, MSSQL_CHANGE_FEED_STATUS_SOURCE,
+    MSSQL_COLUMNSTORE_ROWGROUPS_SOURCE, MSSQL_FULL_TEXT_POPULATIONS_SOURCE, MSSQL_HYPERSCALE_REPLICAS_SOURCE,
+    MSSQL_POOL_CURRENT_SOURCE, MSSQL_POOL_OPERATIONAL_SOURCE, MSSQL_POOL_OPERATIONAL_SOURCES,
+    MSSQL_REPLICATION_STATE_SOURCE, MSSQL_SHARED_TEMPDB_DATABASE_KIND, MSSQL_TABLE_MEMORY_SOURCE,
+    MSSQL_TEMPDB_METADATA_CONSUMER_KIND, MSSQL_TEMPDB_METADATA_CONSUMERS, MSSQL_TEMPDB_METADATA_EDITIONS,
+    MSSQL_TEMPDB_METADATA_FEATURE_KIND, MSSQL_TEMPDB_METADATA_MIN_MAJOR, MSSQL_TEMPDB_PRIMARY_FILE_KIND,
+    MappedPageTarget, MemoryFailureJsonDocument, MemoryFailureJsonQualification, MemoryFailureSnapshot,
+    MssqlAzureReplicaState, MssqlAzureSqlBackup, MssqlBackupFlags, MssqlBackupHistoryObservation,
+    MssqlBackupHistoryProfile, MssqlBackupHistoryScope, MssqlBackupLsns, MssqlBackupRecord, MssqlBackupSoftware,
+    MssqlBackupType, MssqlCacheEntryMemory, MssqlCachedDefinition, MssqlCachedPayload, MssqlCatalogObject,
+    MssqlCdcData, MssqlCdcError, MssqlCdcObservation, MssqlCdcPermission, MssqlCdcScanSession, MssqlCdcStatus,
+    MssqlChangeCaptureFamily, MssqlChangeCapturePoint, MssqlChangeFeedAvailability, MssqlChangeFeedData,
+    MssqlChangeFeedError, MssqlChangeFeedObservation, MssqlChangeFeedScanSession, MssqlCheckConstraint,
+    MssqlCleanupHorizon, MssqlCleanupTransaction, MssqlColumnDefinition, MssqlColumnstoreColumn,
+    MssqlColumnstoreConfiguration, MssqlColumnstoreRowgroup, MssqlColumnstoreTarget, MssqlCompilationStage,
+    MssqlCompilationTimings, MssqlCurrentExecutionProfilePoint, MssqlCurrentTableType, MssqlCurrentTypeColumn,
+    MssqlCurrentTypeIndex, MssqlCurrentTypeModule, MssqlCurrentTypeParameter, MssqlCurrentTypeSchema,
+    MssqlCurrentTypeSchemaExt, MssqlCurrentTypeSchemaStatus, MssqlDatabaseFile, MssqlDatabaseFileProfile,
+    MssqlDatabaseReplicaRole, MssqlDatabaseReplicaRoleSource, MssqlDatabaseReplicaRoleUnavailable, MssqlDmlTrigger,
+    MssqlExecutionOperator, MssqlExecutionOperators, MssqlExecutionOperatorsUnavailable, MssqlExecutionProfiles,
+    MssqlExecutionProfilesUnavailable, MssqlExecutionRelationalInputs, MssqlForeignKey, MssqlForeignKeyAction,
+    MssqlForeignKeyColumn, MssqlFullTextChangeTracking, MssqlFullTextIndex, MssqlFullTextPopulation,
+    MssqlFullTextPopulationMetadata, MssqlFullTextPopulationTarget, MssqlHyperscaleReplica, MssqlIndexConfiguration,
+    MssqlIndexCounter, MssqlIndexIdentity, MssqlIndexOperations, MssqlIndexParentKind, MssqlIndexSnapshot,
+    MssqlIndexUsage, MssqlIndexUsageCounters, MssqlIndexedViewCatalog, MssqlInstanceMemoryPoint,
+    MssqlInstanceResourceObservation, MssqlInstanceSchedulerPoint, MssqlIoWaitPoint, MssqlMissingIndexSnapshot,
+    MssqlModuleParameters, MssqlMsdbBackup, MssqlOperatorThreadCounters, MssqlOperatorThreadProfile,
+    MssqlOutOfMemoryObservation, MssqlPageTaskHolder, MssqlPageTaskHolderPoint, MssqlPageTaskIdentity,
+    MssqlPageTaskWait, MssqlPageWriteAccess, MssqlPageWritePlanProof, MssqlParallelExchangeWait,
+    MssqlParameterContextProof, MssqlPartitionBoundary, MssqlPartitionCompression, MssqlPendingIoPoint,
+    MssqlPersistentVersionStore, MssqlPoolCurrentAuthority, MssqlPoolCurrentPoint, MssqlPoolNativeAuthority,
+    MssqlPoolNativeLimitation, MssqlPoolNativeMember, MssqlPoolNativeScope, MssqlPoolOperationalRead,
+    MssqlPoolScopeQualification, MssqlQueryCompilation, MssqlRelationalInputBinding, MssqlRelationalInputProof,
+    MssqlReplicaDatabaseProgress, MssqlReplicationScope, MssqlRetainedPlanDefinition, MssqlSelectedWorkerPoint,
+    MssqlStatisticsSnapshot, MssqlStoredIndexOptions, MssqlStoredTempdbDataLimits, MssqlTableFullText,
+    MssqlTableMemory, MssqlTableMemoryMetadata, MssqlTableSizeSource, MssqlTableSnapshot,
+    MssqlTableStorageConfiguration, MssqlTableTemporalConfiguration, MssqlVersionCleanupSweep, MssqlWorkerBinding,
+    MssqlWorkerRequest, MssqlWorkerStarvationPoint, MssqlWorkerTask, MssqlWorkerWait,
+    MssqlWorkloadGroupTempdbObservation, NativeForcedPlan, NativeQueryHint, NativeTuningRecommendation,
+    OutputRowsSoFar, PageHeaderFacts, PageIndexOperationRelation, PageIndexOperations, PageTargetIdentityBasis,
+    PageTargetScope, PageTaskHolderFocus, PageTaskHolderObservation, PageTaskHolderRelation, PageTaskHolderTargetCheck,
+    PageWaitAddress, PageWaitObject, PageWaitObservation, PageWaitObservedWait, PageWaitRecheck, PageWaitRelation,
+    PageWaitRequestState, PageWaitResolution, PageWaitSnapshot, PageWaitTargetKind, PageWaitWriterCandidate,
+    PageWaitWriterFocus, PageWaitWriterObservation, PageWaitWriterRequest, PageWriteOperation, PageWriterRelation,
+    PageWriterTargetState, ParallelOperatorContext, ParallelOperatorContextGap, ParallelOperatorObservation, QueueKind,
+    QueueSample, RecordedChangeCaptureHistories, RequestGrantAssociation, RequestMemorySnapshot, SUSPECT_PAGES_CAPTURE,
+    StatementGrantSnapshot, StatementGrantStatistics, StorageFileSizeBasis, TempdbMetadataConsumer,
+    TempdbMetadataFeature, TuningPlanStatistics, WaitCounterSnapshot, WorkerBlockingContribution, WorkerContribution,
+    WorkerContributionKind, WorkerStarvationEvidence, WorkerStarvationReport, backup_history_context,
+    backup_history_header_is_valid, bind_cached_relational_inputs, bind_execution_relational_inputs,
+    bind_retained_parameter_context, bind_retained_relational_inputs, cached_plan_proofs_match,
+    cached_relational_inputs_match, cached_statement_read_id, cached_statement_read_key, cdc_header_is_valid,
+    classify_sql_server_page_header, columnstore_point_fits_source, columnstore_rowgroup_context,
+    columnstore_rowgroup_header_is_valid, compilation_baseline_from_observations, compilation_baseline_from_snapshot,
+    compilation_counter_point, compilation_namespace, compiler_gateway_facts, configured_log_rate_read,
+    execution_profile_fits_source, execution_relational_inputs_match, full_text_population_context,
+    full_text_population_header_is_valid, mssql_index_rows_are_consistent, mssql_lock_wait_type,
+    mssql_pool_current_authority, mssql_pool_operational_candidate, operational_qualification, page_wait_fits_source,
+    parameter_context_matches_source, request_memory_acquisition_context, retained_plan_proofs_match,
+    retained_relational_inputs_match, retained_suspect_pages, same_sql_server_page, source_supports_parameter_context,
+    source_supports_relational_inputs, suspect_page_context, suspect_page_observation, suspect_page_sample,
+    suspect_pages_header_is_valid, table_memory_context, table_memory_header_is_valid,
+    tempdb_metadata_memory_owner_is_qualified, tempdb_metadata_memory_source_is_valid, valid_change_capture_header,
+    worker_point_fits_source, worker_starvation_evidence,
+};
+pub(crate) use mssql::{
+    backup_history_point_fits_source, component_fits_source, component_read, counter_set_has_valid_payload,
+    counter_set_matches_source, database_file_fits_source, database_properties_point_fits_source,
+    instance_resource_point_fits_source, pool_accepts_operational, pool_authority_matches_snapshot,
+    qualified_backup_original, qualified_columnstore_original, request_grant_fits_source,
+    retained_suspect_pages_from_captured,
+};
+use mssql::{
+    binding, counter_set_fits_source, is_mssql_pool_engine, is_mssql_pool_shared_target,
+    is_valid_source_snapshot_selection, mssql_pool_current_rejects_operational, original_worker_queue_matches,
+    page_wait_tasks_selection, positive_worker_queue, request_resources,
+};
+pub use mssql::{
+    cdc_point_fits_source, change_feed_point_fits_source, database_properties_read, full_text_point_fits_source,
+    instance_resource_read, table_memory_point_fits_source,
+};
+pub(crate) use mysql::MetadataLockContextReceipt;
+pub use mysql::{
+    MARIADB_GALERA_FIELDS, MARIADB_GALERA_SOURCE, MARIADB_SERVER_UID_NAMESPACE, MARIADB_THREAD_POOL_GROUPS,
+    MAX_SESSION_MEMORY_OBSERVATIONS, MYSQL_GLOBAL_STATUS_SOURCE, MYSQL_GROUP_MAX_MEMBERS, MYSQL_GROUP_MEMBERS_SOURCE,
+    MYSQL_GROUP_REPLICATION_SOURCE, MYSQL_GROUP_STATISTICS_SOURCE, MYSQL_REPLICATION_CHANNELS_SOURCE,
+    MYSQL_SOURCE_PREFIX, MYSQL_TABLES_SOURCE, MariadbGaleraMetadata, MariadbGaleraPoint, MariadbThreadGroup,
+    MetadataLockContextDescription, MysqlGroupMember, MysqlGroupReplicationMetadata, MysqlGroupReplicationPoint,
+    MysqlGroupStatistics, SessionMemoryContext, SessionMemoryObservation, SessionMemorySnapshot,
+    bind_mariadb_thread_group, galera_context, galera_header_is_valid, galera_point_fits_source,
+    group_point_fits_source, group_replication_context, group_replication_header_is_valid, mysql_telemetry_source,
+};
 mod native_failures;
 mod native_identity;
 mod native_range;
@@ -132,25 +271,67 @@ mod native_read_context;
 mod observation;
 mod outbox;
 mod parallel_workers;
-pub use parallel_workers::*;
+pub use parallel_workers::{PG_WORKERS_LAUNCHED, PG_WORKERS_REQUESTED, ParallelWorkerCounts};
 mod payloads;
 pub use payloads::DefinitionContentKind;
 mod performance_counters;
-pub use performance_counters::*;
+pub use performance_counters::{
+    DATABASE_PERFORMANCE_COUNTER_PROFILE, DATABASE_PERFORMANCE_NAME_PROPERTY, DATABASE_PERFORMANCE_NAME_UNITS,
+    MSSQL_COMMON_COUNTER_PROFILE, MSSQL_RESOURCE_GOVERNOR_COUNTER_KIND, MSSQL_RESOURCE_GOVERNOR_COUNTER_PROFILE,
+    MSSQL_RESOURCE_GOVERNOR_REQUEST_PROPERTY, MssqlResourceGovernorCounterContext, MssqlResourceGovernorCounterKind,
+    MssqlResourceGovernorCounterSet, PERFORMANCE_COUNTER_CLOCK_PROPERTY, PERFORMANCE_COUNTER_PROFILE,
+    PERFORMANCE_COUNTER_PROFILE_PROPERTY, PERFORMANCE_COUNTER_ROWS_PROPERTY, PERFORMANCE_COUNTER_WITHHELD_PROPERTY,
+    PerformanceCounterFamily, PerformanceCounterInstances, PerformanceCounterProfile, PerformanceCounterSpec,
+    RecordedPerformanceCounters, database_performance_candidate, database_performance_context,
+    database_performance_header_is_valid, database_performance_name_is_admissible,
+    database_performance_sample_fits_source, resource_governor_candidate, resource_governor_counter_set,
+    resource_governor_fits_source, resource_governor_requested_rows, validate_database_performance_identity,
+};
 mod postgres;
 #[cfg(test)]
 pub(in crate::telemetry) use postgres::transaction_metadata;
-pub use postgres::*;
+#[cfg(not(test))]
+use postgres::transaction_metadata;
+pub use postgres::{
+    CLEANUP_SLOT_ATTENTION_XIDS, CleanupHorizon, MAX_RETENTION_HOLDERS, MAX_TRANSACTION_METADATA_BACKENDS,
+    MAX_TRANSACTION_METADATA_RETAINERS, POSTGRES_CLEANUP_SOURCE, POSTGRES_INDEXES_SOURCE,
+    POSTGRES_INSTANCE_STATE_SOURCE, POSTGRES_OPERATIONAL_STATE_SOURCE, POSTGRES_REPLICATION_SOURCE,
+    POSTGRES_SEQUENCES_SOURCE, POSTGRES_SETTINGS_SOURCE, POSTGRES_STATEMENT_COUNTERS_SOURCE,
+    POSTGRES_STATEMENT_DEFINITIONS_SOURCE, POSTGRES_TABLES_SOURCE, POSTGRES_TRANSACTION_METADATA_SOURCE,
+    PostgresErrorFrame, PostgresErrorInterval, PostgresErrorReading, PostgresReplicationError, PostgresSlruChange,
+    PostgresSlruChangeGap, PostgresSlruCounterChange, PostgresSlruCounters, PostgresSlruKind,
+    PostgresSubscriptionConflict, PostgresSubtransactionCache, PostgresTransactionMetadata, RetentionCoverage,
+    RetentionHorizon, RetentionObservation, RetentionQueryContext, RetentionQueryRelationship, RetentionSnapshot,
+    RetentionSourceCoverage, RetentionTransactionContext, TransactionMetadataReport, TransactionMetadataWait,
+    postgres_error_history_source, postgres_error_predecessor, transaction_metadata_fits_source,
+};
+pub(crate) use postgres::{oldest_retention_holders, redact_transaction_metadata};
 mod query_history_completion;
 mod query_history_read;
-pub use query_history_read::*;
+pub use query_history_read::{
+    CapturedQueryHistoryRead, CapturedQueryHistoryRow, MAX_CAPTURED_QUERY_HISTORY_ROWS, QueryHistoryFragment,
+    RecordedQueryHistoryRead,
+};
 mod query_populations;
 mod read_accounting;
 mod read_metrics;
 mod readable_secondary_recovery;
-pub use readable_secondary_recovery::*;
+pub use readable_secondary_recovery::{
+    MAX_RECOVERY_PROCESSES, MAX_RECOVERY_RELATION_EDGES, MssqlReadableSecondaryRecoveryPoint, MssqlRecoveryEndpoint,
+    MssqlRedoRequest, PostgresReadableSecondaryRecoveryPoint, PostgresRecoveryConflictKind, PostgresRecoveryEndpoint,
+    PostgresRecoveryProcess, PostgresRecoveryRelationEdge, ReadableSecondaryRecoveryReport, RecoveryConflictChange,
+    RecoveryConflictDeltaGap, RecoveryReaderEvidence, RecoveryReaderRole, postgres_recovery_fits_source,
+    postgres_recovery_key, postgres_recovery_source_read,
+};
+use readable_secondary_recovery::{
+    dedup_readers, into_recovery_source_read, recovery_envelope_bounds, recovery_fits_source, recovery_point_key,
+    supports_readable_secondary_recovery,
+};
+pub(crate) use readable_secondary_recovery::{
+    postgres_recovery_matches_answer, postgres_recovery_readers, redact_postgres_recovery,
+};
 mod recipe_safety;
-pub use recipe_safety::*;
+pub use recipe_safety::{BuiltinRecipeSafety, RecipeExecutionAdmission, declared_read_fingerprint};
 mod recipes;
 mod replication;
 mod replication_snapshot;
@@ -164,8 +345,20 @@ mod settings;
 mod snapshot_acquisition;
 mod source_partition;
 mod source_read;
+use source_read::ObservationOrdinal;
 use source_read::same_time;
-pub use source_read::*;
+pub use source_read::{
+    CurrentExecutionPrerequisite, CurrentExecutionProfileAnswer, LocalResourceReadScope, MAX_SOURCE_READ_STAGES,
+    MAX_TRANSACTION_METADATA_OBSERVATIONS, MYSQL_METADATA_LOCK_CONTEXT_SOURCE, MetadataLockContextAnswer, MssqlAnswer,
+    MssqlPrerequisite, MssqlQuestion, MysqlAnswer, MysqlPrerequisite, MysqlQuestion, NativeSourceReadScope,
+    OutputGrantRetentionAnswer, OutputGrantRetentionReport, OutputGrantRetentionStatus, PostgresAnswer,
+    PostgresPrerequisite, PostgresQuestion, QueryCompilationAnswer, QueryCompilationGap, QueryCompilationSelection,
+    ReadableSecondaryRecoveryAnswer, RelationalInputAnswer, RelationalInputGap, RelationalInputSelection,
+    SharedResourceReadScope, SourceReadAnswer, SourceReadContextReuse, SourceReadExecutionScope, SourceReadFocus,
+    SourceReadPrerequisite, SourceReadQuestion, SourceReadStage, SourceReadStageState, SourceReadStages,
+    TemporaryResourceAnswer, TemporaryResourceContribution, TemporaryResourceMechanism, TransactionMetadataAnswer,
+    TransactionMetadataContinuation, WorkerStarvationAnswer, reopen_mysql_metadata_lock_answer,
+};
 mod state;
 mod statement_counters;
 mod storage;
@@ -177,65 +370,282 @@ mod transactions;
 mod tuning;
 mod wait_semantics;
 mod yugabyte;
-pub use activity::*;
-pub use activity_frame::*;
-pub use admission::*;
-pub use blocking::*;
-pub use cached_statements::*;
-pub use catalog::*;
-pub use counter_history::*;
-pub use counters::*;
+pub use activity::{
+    ActivityBlockingStatus, ActivityCondition, ActivityCounters, ActivityDetailStatus, ActivityEvidence, ActivityKey,
+    ActivityObservation, ActivityPolicy, ActivityPopulation, ActivityProgress, ActivityReferenceCoverage,
+    ActivityScopeBasis, ActivitySessionContext, ActivitySnapshotDescription, ActivityWait, ActivityWaitClass,
+    ActivityWaitOwner, BlockingContextSelection, BlockingObservation, MAX_ACTIVITY_LOCK_RESOURCES,
+    MssqlIdleSessionConnection, MssqlSessionContext, MssqlSessionTimeTokens, MysqlSessionContext,
+    NativeActivityIdentity, PostgresSessionContext, RequestResourceCounters, SessionLifecycle, SessionNativeContext,
+    TransactionWaitOwner, UnknownWaitOwner,
+};
+use activity::{ActivityIndex, counter, identifier};
+pub use activity_frame::{ActivityFrameEvidence, ActivityFrameRow, MAX_ACTIVITY_FRAME_OBSERVATIONS};
+pub use admission::{CollectionAdmissionRecord, CollectionAdmissionStatus, ConnectionTestKind, SourceAdmissionRoute};
+pub use blocking::{
+    ActivityBlockingFocusResult, BlockingClosureDescription, BlockingClosureStatus, BlockingRequestState,
+    MAX_BLOCKING_DEPTH, MAX_BLOCKING_LOOKUPS, MAX_BLOCKING_PARTICIPANTS,
+};
+pub use cached_statements::{
+    CachedCounterDistribution, CachedRuntimeMetric, CachedStatementContext, CachedStatementIdentity,
+    CachedStatementRuntime,
+};
+use catalog::local_time;
+pub use catalog::{
+    CatalogExpression, MAX_CATALOG_EXPRESSION_BYTES, MssqlCatalogAvailability, MssqlConstraintIssueFields,
+    MssqlIndexPresentation, NativeCatalogCounters, NativeCatalogDefinition, ObjectDefinitionFact,
+    ObjectDefinitionRecord,
+};
+pub use counter_history::{
+    CounterIncidentFrame, CounterIncidentInterval, MYSQL_DIGEST_SOURCE, MysqlConnectionRefusalInterval,
+    MysqlDigestFrame, MysqlDigestReading, MysqlDigestRegression, MysqlOperationalFrame, MysqlStatusReading,
+    counter_history_barrier, counter_history_depth, counter_history_namespace, counter_history_predecessor,
+    counter_history_predecessors, counter_history_series_key, counter_history_source,
+};
+pub use counters::{
+    CounterNature, CounterRatioGap, CounterRatioIssue, CounterRatioKind, CounterRatioSupport, CounterUnit,
+    MAX_MSSQL_CPU_OBSERVATIONS, MAX_MSSQL_CPU_POOLS, MAX_MSSQL_PROCESSOR_OBSERVATIONS, MAX_MSSQL_SCHEDULERS,
+    MAX_NATIVE_COUNTERS, MSSQL_CPU_HISTORY_KIND, MSSQL_CPU_HISTORY_OBJECT, MSSQL_CPU_HISTORY_SOURCE,
+    MSSQL_CPU_NODES_SOURCE, MSSQL_CPU_POOL_KIND, MSSQL_CPU_POOL_OBJECT, MSSQL_CPU_POOLS_SOURCE,
+    MSSQL_CPU_PROFILE_SOURCE, MSSQL_MEMORY_NODES_SOURCE, MSSQL_NUMA_NODES_SOURCE, MSSQL_PROCESS_CPU_COUNTERS,
+    MSSQL_PROCESS_CPU_KIND, MSSQL_PROCESS_CPU_OBJECT, MSSQL_SCHEDULER_FIELDS, MSSQL_SCHEDULER_OBJECT,
+    MssqlCpuHistoryPoint, MssqlCpuPoolPoint, MssqlNativeField, MssqlNativeFieldKind, MssqlNativeFieldRoster,
+    MssqlNativeFieldValue, MssqlNumaNodeKind, MssqlNumaNodePoint, MssqlProcessCpuPoint, MssqlSchedulerPoint,
+    NativeCounterRatio, NativeCounterSample, NativeCounterSet, cpu_history_candidate, cpu_pool_candidate,
+    cpu_profile_header_is_valid, cpu_profile_observation_fits, numa_node_candidate, numa_node_header_is_valid,
+    scheduler_candidate,
+};
 pub use culprit_model::identity::{SharedResourceIdentity, SharedResourceKind};
 pub use culprit_protocol::SourcePartition;
 pub use culprit_protocol::{CollectionSubject, CollectionTarget};
 pub use culprit_protocol::{NativeReadContext, ObservationReadContext};
-pub use current_request_work::*;
+use current_request_work::valid_request_work_envelope;
+pub use current_request_work::{
+    CurrentRequestWorkProfile, CurrentRequestWorkSnapshot, MAX_CURRENT_REQUEST_WORK_PLAN_BYTES,
+    MAX_CURRENT_REQUEST_WORK_SQL_BYTES, MssqlCurrentPlanUnavailable, MssqlCurrentRequestPlan, MssqlCurrentRequestWork,
+    MssqlCurrentRequestWorkObservation, MysqlCurrentRequestWork, MysqlCurrentRequestWorkObservation, MysqlStageEvent,
+    MysqlStageObservation, MysqlStageUnavailable, PostgresCopyCommand, PostgresCopyIo, PostgresCopyProgress,
+    PostgresCopyWorkObservation, bind_mysql_request_work, bind_postgres_copy, mssql_request_statement_identity,
+    mssql_request_work_fits_source, mssql_request_work_observation, mysql_request_work_fits_source,
+    postgres_copy_fits_source,
+};
+pub(crate) use current_request_work::{
+    mssql_request_work_matches_result, mysql_request_work_matches_result, postgres_copy_matches_result,
+};
 pub(crate) use current_request_work::{request_work_fits_source, request_work_matches_result};
-pub use definitions::*;
-pub use delivery::*;
-pub use diagnostic_focus::*;
-pub use diagnostic_observation::*;
-pub use diagnostics::*;
-pub use discovery::*;
-pub use events::*;
-pub use fleet::*;
-pub use focus::*;
-pub use focused_request::*;
-pub use identity::*;
-pub use investigation_events::*;
-pub use investigations::*;
-pub use io::*;
-pub use jobs::*;
-pub use maintenance_progress::*;
-pub use monitor::*;
-pub use monitoring::*;
-pub use native_failures::*;
-pub use native_identity::*;
-pub use observation::*;
-pub use outbox::*;
-pub use payloads::*;
-pub use query_populations::*;
-pub use read_accounting::*;
-pub use read_metrics::*;
-pub use recipes::*;
-pub use replication::*;
-pub use replication_snapshot::*;
-pub use replication_trends::*;
-pub use resources::*;
-pub use retained_actual::*;
-pub use retained_plans::*;
-pub use runtime::*;
-pub use runtime_distributions::*;
-pub use settings::*;
-pub use state::*;
-pub use statement_counters::*;
-pub use subject::*;
-pub use task_space::*;
-pub use temporary_work::*;
-pub use transactions::*;
-pub use tuning::*;
-pub use wait_semantics::*;
-pub use yugabyte::*;
+pub(crate) use definitions::plan_for_profile;
+pub use definitions::{
+    DefinitionCoverage, DefinitionPayload, NativePlanIdentity, NativePlanIdentityExt, NativeQueryIdentity,
+    NativeQueryIdentityExt, PayloadUnavailable, PlanDefinition, QueryDefinition, REDACTION_VERSION, ReferenceCoverage,
+    StatementOrigin, plan_in, query_store_database_namespace, query_store_query_identity_is_complete,
+    query_store_query_incarnation_key,
+};
+pub use delivery::{DeliveryBacklog, DeliveryEntry, DeliveryPhase, DeliveryProblem, QuarantineCounts};
+pub use diagnostic_focus::{
+    DiagnosticCompilerRow, DiagnosticCurrentRequestWorkRow, DiagnosticFocusRow, DiagnosticFocusUpdate,
+    DiagnosticMemoryRow, DiagnosticPageTaskHolderRow, DiagnosticPageWriterRow, FocusedAnalysis, FocusedAnalysisInput,
+    ReferencedObservation, analyze_diagnostic_blocking, analyze_diagnostic_compilation_admission,
+    analyze_diagnostic_current_request_work, analyze_diagnostic_focus, analyze_diagnostic_focus_with_intent,
+    analyze_diagnostic_memory, analyze_diagnostic_page_task_holders, analyze_diagnostic_page_writers,
+};
+use diagnostic_observation::record_transition;
+pub use diagnostic_observation::{
+    DiagnosticActivityRow, DiagnosticObservationUpdate, DiagnosticOriginalEvidence, DiagnosticOriginalRow,
+    ReplicationHistoryFrame, ReplicationPressureFrame, RetainedDiagnosticRoute, observe_diagnostic_activity,
+    observe_diagnostic_original, observe_diagnostic_page_task,
+};
+pub use diagnostics::{
+    ClickHouseOriginalCondition, CompilationAdmissionReport, DIAGNOSTIC_CONTROLLER_VERSION, DIAGNOSTICS_SOURCE,
+    DiagnosticAnalysisIssue, DiagnosticAnalysisStatus, DiagnosticCaptureRef, DiagnosticCheckpoint,
+    DiagnosticCheckpointPart, DiagnosticEpisode, DiagnosticEvidenceRef, DiagnosticInputIneligibility,
+    DiagnosticInputQualification, DiagnosticLifecycle, DiagnosticOriginalCondition, DiagnosticPopulation,
+    DiagnosticRecoveryProof, DiagnosticReport, DiagnosticRevision, DiagnosticScope, DiagnosticSignal,
+    DiagnosticSourceKind, MAX_DIAGNOSTIC_EPISODES, MAX_DIAGNOSTIC_INPUTS, MysqlPurgedGtids, OriginalIncidentDetail,
+    OriginalObservationVerdict, PageFocusPrerequisite, PageSelectionPrerequisite, PostgresCleanupPin, ProviderIncident,
+    ProviderIncidentSource, ReplicationIncident, ReportActivityEvidence, diagnostic_baseline_can_resolve,
+    diagnostic_original_input_qualification, diagnostic_original_observed_until, diagnostic_original_source_kind,
+    mysql_purged_gtids_from_observation, original_revision,
+};
+use diagnostics::{
+    OriginalCaptureClassifier, PostgresCleanupRoster, digest_value, evidence_ref_from_export, from_verified_export,
+    positive, validate_canonical_record,
+};
+pub use discovery::{
+    IntervalDiscoveryPage, IntervalDiscoveryRequest, MAX_INTERVAL_DISCOVERY_ROWS, MAX_INTERVAL_DISCOVERY_SECONDS,
+};
+pub use events::{DeadlockEvent, EventHistoryDescription};
+pub use fleet::{
+    FleetCollectionEvent, FleetGap, FleetGapPage, FleetGapReason, FleetInventory, FleetSchedule, FleetSummary,
+    FleetTarget, FleetWork, MAX_FLEET_TARGETS, MAX_HISTORY_LOOKBACK_SECONDS, MAX_TARGET_SCHEDULES, ScheduledCollection,
+};
+pub use focus::{
+    ActivityCompilationAdmissionFocusResult, ActivityRequestFocus, ActivityRequestMemoryFocusResult,
+    ActivityRequestSelector, ActivityWaitFocus, ActivityWaitFocusResult, CompilationAdmissionMembership,
+    DiagnosticFocus, DiagnosticFocusPlan, FocusSourceState, MssqlDiagnosticFocus, MssqlFocusedRecipeKind,
+    PageWaitFocusPlan, RecordedExecutionFocus, RecordedExecutionLookup, RequestMemoryMembership,
+    plan_page_task_holder_focus, plan_page_wait_writer_focus, supports_page_wait_writers,
+};
+pub(crate) use focused_request::focused_request_coverage_fits_context;
+pub use focused_request::{
+    FocusedRequestBinding, FocusedRequestMembership, FocusedRequestResult, MAX_FOCUSED_REQUEST_OBSERVATIONS,
+    focused_request_original_scope_matches, focused_request_scope_changed,
+};
+use identity::activity_receipt_scope_id;
+pub use identity::{EXPORT_FORMAT_VERSION, ExportedRecord, REPRESENTATION_VERSION, batch_id, postgres_activity_epoch};
+pub use investigation_events::{
+    DiagnosticAttemptReceipt, DiagnosticInvestigationEvent, DiagnosticInvestigationOutcome,
+};
+pub use investigations::{
+    DiagnosticExecutionBinding, DiagnosticInvestigationIntent, DiagnosticInvestigationLineage, DiagnosticSharedOwner,
+    RecipeCostReceipt, RecipeCostScope, qualification_component_is_valid,
+};
+use investigations::{QuestionStage, question_stage_key};
+pub use io::{FileIoCounters, FileSize, FileSizeLimit};
+pub use jobs::{
+    MAX_MSSQL_AGENT_JOB_OBSERVATIONS, MAX_MSSQL_AGENT_LABEL_BYTES, MAX_MSSQL_AGENT_SERVICES,
+    MAX_MYSQL_SCHEDULED_EVENTS, MAX_TIMESCALE_CONTINUOUS_AGGREGATE_ROWS, MAX_TIMESCALE_JOB_LABEL_BYTES,
+    MAX_TIMESCALE_JOB_OBSERVATIONS, MSSQL_AGENT_CONTEXT_SOURCE, MSSQL_AGENT_HISTORY_SOURCE, MSSQL_AGENT_JOBS_SOURCE,
+    MSSQL_AGENT_SOURCES, MSSQL_AGENT_STEPS_SOURCE, MYSQL_SCHEDULED_EVENTS_SOURCE, MssqlAgentAccess,
+    MssqlAgentAvailability, MssqlAgentCapability, MssqlAgentContext, MssqlAgentContextBound, MssqlAgentHistory,
+    MssqlAgentJob, MssqlAgentJobActivity, MssqlAgentJobsMetadata, MssqlAgentJobsSnapshot, MssqlAgentMetadataRecheck,
+    MssqlAgentObject, MssqlAgentService, MssqlAgentSession, MssqlAgentStep, MssqlAgentVisibility,
+    MysqlEventCatalogLayout, MysqlEventSchedulerSetting, MysqlEventStatus, MysqlEventType, MysqlEventsMetadata,
+    MysqlEventsSnapshot, MysqlScheduledEvent, TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE, TIMESCALE_JOB_HISTORY_HOURS,
+    TIMESCALE_JOB_RUNS_SOURCE, TIMESCALE_JOBS_SOURCE, TimescaleContinuousAggregate, TimescaleInvalidation,
+    TimescaleJobLastRun, TimescaleJobPoint, TimescaleJobProcedure, TimescaleJobProcedureOrigin, TimescaleJobRun,
+    TimescaleJobRunVisibility, TimescaleJobRunWindow, TimescaleJobState, TimescaleJobStatistics, TimescaleJobTimestamp,
+    TimescaleJobViewCapability, TimescaleJobViewKind, TimescaleJobViewState, TimescaleJobsMetadata,
+    TimescaleJobsSnapshot, TimescaleMaterialization, TimescaleMaterializationObjective, TimescaleRelationLabel,
+    TimescaleReportedJobProcedure, TimescaleReportedJobState, bind_mysql_event_rows, declared_event_budget,
+    event_fits_source, event_metadata_matches_source, failed_agent_run_steps, reopen_mysql_events,
+    timescale_jobs_from_source,
+};
+pub(crate) use jobs::{
+    agent_accepts_row, agent_metadata_matches_snapshot, agent_metadata_matches_source, event_metadata_matches_snapshot,
+    timescale_metadata_accepts, timescale_metadata_matches_snapshot, timescale_metadata_matches_source,
+};
+use maintenance_progress::maintenance_matches_result;
+pub use maintenance_progress::{
+    MAX_MAINTENANCE_PROGRESS_PHASE_BYTES, MaintenanceCommand, MaintenanceProgressSnapshot, PostgresAnalyzeProgress,
+    PostgresClusterProgress, PostgresIndexBuildProgress, PostgresIndexBuildWait, PostgresIndexWaitPhase,
+    PostgresMaintenanceProgressObservation, PostgresMaintenanceWork, PostgresVacuumProgress, YsqlIndexBuildProgress,
+    YsqlMaintenanceProgressObservation, bind_postgres_maintenance, bind_yugabyte_maintenance,
+};
+pub(crate) use maintenance_progress::{
+    maintenance_fits_source, maintenance_matches_waiter, postgres_maintenance_matches, yugabyte_maintenance_matches,
+};
+pub use monitor::{ActivityMonitorEvent, ActivityMonitorOptions, ActivityMonitorSummary, MIN_ACTIVITY_POLL_SECONDS};
+pub use monitoring::{
+    MonitoringEnrollmentSummary, MonitoringGap, MonitoringGapReason, MonitoringPolicy, MonitoringScheduleSummary,
+    SourceProfileAdmission,
+};
+pub use native_failures::{
+    MSSQL_DATABASE_EVENTS_SOURCE, MSSQL_SYSTEM_HEALTH_EVENTS_SOURCE, MssqlExtendedEventKind,
+    MssqlExtendedEventObservation, MssqlExtendedEventsSnapshot, MysqlErrorLogObservation, MysqlErrorLogSnapshot,
+    PostgresFailureKind, PostgresLogDeadlock, PostgresLogDeadlockProcess, PostgresLogDeadlockResource,
+    PostgresLogFailureObservation, PostgresLogFailuresSnapshot, PostgresLogFormat, is_incident_event,
+    owns_database_events, permits_unidentified_member,
+};
+pub(crate) use native_identity::native_properties_valid;
+pub use native_identity::{MAX_NATIVE_QUALIFIERS, NativeDefinitionReference, NativeIdentity, StatementReferences};
+pub use observation::{
+    ActivityCaptureHeader, CollectionDescription, CollectionSelection, DiagnosticCaptureDescription,
+    FocusedSnapshotHeader, MAX_QUERY_HISTORY_DIMENSION_VALUES, PagedCaptureHeader, QueryHistoryDescription,
+    SampleHistoryDescription, SampleHistoryHeader, SnapshotCaptureHeader, SnapshotSelectionFocus, SourceObservation,
+    SourceObservationEnvelope, SourceReadHeader, TelemetryCollection,
+};
+pub use outbox::{
+    CaptureIdentity, CaptureRevision, CapturedRange, OutboxCaptureState, OutboxEntry, OutboxLimits, OutboxRecovery,
+    OutboxReplay, OutboxStatus, RecoveredQuarantine, SourceWorkState,
+};
+pub use payloads::DefinitionReference;
+pub use query_populations::{
+    QueryExecutionPopulation, QueryHistoryPopulationBinding, QueryHistoryPopulationBindingEntry,
+};
+pub use read_accounting::{ReadMetricsRecorder, ReadProgress, ReadTaskOutcome};
+pub use read_metrics::{
+    MAX_READ_TEMPLATE_PREVIEW_BYTES, MAX_READ_TEMPLATE_TEXT_BYTES, MAX_READ_TEMPLATES, MssqlQualificationReadWork,
+    MssqlSessionReadInterval, MssqlSessionReadPoint, MssqlSessionReadWork, NativeReadOwnerBinding,
+    NativeReadSettlement, NativeReadWorkIssue, NativeReadWorkState, NativeSessionIntervalSummary,
+    NativeSessionReadSummary, NativeSessionReadWork, ReadPhaseAccounting, ReadQueryMetrics, ReadStopCount,
+    ReadWorkMetrics, ReadWorkSummary,
+};
+pub use recipes::{
+    FocusedRecipeKind, MAX_TELEMETRY_RECIPES, RecipeAdmission, RecipeDescriptor, RecipePurpose, RecipeSelector,
+    RecipeSubject, recipe_catalog_is_valid,
+};
+use replication::native_guid;
+pub use replication::{
+    AvailabilityGroupContext, AvailabilityReplicaContext, AvailabilityReplicaSample, GeoReplicationSample,
+    NativeReplicationSample, ReplicationFact, ReplicationObservation,
+};
+pub use replication_snapshot::{MAX_REPLICATION_OBSERVATIONS, ReplicationReadContext, ReplicationSnapshot};
+pub use replication_trends::{
+    REPLICATION_PRESSURE_CAPTURE_COUNT, ReplicationGauge, ReplicationGaugeKey, ReplicationGaugeReading,
+    ReplicationGaugeSample, ReplicationHistory, ReplicationHistoryBoundary, ReplicationMemberCondition,
+    ReplicationMemberCounters, ReplicationMemberIdentity, ReplicationMemberInterval, ReplicationMemberReading,
+    ReplicationPressureConfirmation, ReplicationPressurePoint, ReplicationPressureTrigger, ReplicationReadings,
+    replication_scope_complete, replication_trend_context,
+};
+use replication_trends::{ReplicationMemberReceipt, member_reading_in_capture};
+pub use resources::{
+    CapturedManagedInstanceResourceRead, DataIoAccounting, MAX_MSSQL_MANAGED_INSTANCE_RESOURCE_ROWS,
+    MAX_MSSQL_MANAGED_INSTANCE_RESOURCE_WINDOW_SECONDS, MSSQL_MANAGED_INSTANCE_RESOURCE_PERIOD_MS,
+    MSSQL_MANAGED_INSTANCE_RESOURCES_SOURCE, MSSQL_READABLE_RESOURCE_HISTORY_SOURCE,
+    MssqlManagedInstanceResourceHistory, MssqlManagedInstanceResourceLayout, MssqlManagedInstanceResourceSample,
+    MssqlReadableResourceHistory, MssqlReadableResourceLimitation, MssqlResourceReplicaRole, NativeResourceReplicaRole,
+    RecordedManagedInstanceResourceRead, ResourceLimitBasis, ResourceMeasurement, ResourceMetricSample,
+    ResourceSampleRecord, ResourceStatistic, ResourceUnit, managed_instance_observation, readable_resource_observation,
+};
+use resources::{is_mssql_readable_resource_source, mssql_managed_instance_snapshot_stream};
+pub(crate) use resources::{
+    managed_instance_history, managed_instance_history_matches, readable_resource_accepts,
+    validate_managed_instance_sample,
+};
+pub use retained_actual::{RetainedActualPlan, RetainedActualPlanRequest, RetainedPlanProvenance};
+pub use retained_plans::NativeRetainedPlan;
+pub use runtime::{
+    MAX_NATIVE_WAIT_DESCRIPTION_UNITS, MAX_STATEMENT_METRICS, MeasurementValue, NativeMeasurementKey,
+    PageServerReadAvailability, PageServerReadStatistics, PageServerReadSummary, RuntimeMeasurement, RuntimeMetric,
+    RuntimeMetricKey, RuntimeMetricUnit, WaitMeasurement,
+};
+pub use runtime_distributions::StatementRuntimeDistribution;
+use settings::required_context;
+pub use settings::{
+    CapturedPoolSettingsRead, MSSQL_POOL_SETTING_NAMES, MSSQL_POOL_SETTINGS_NAMESPACE, MSSQL_POOL_SETTINGS_SOURCE,
+    MssqlPoolSettingsMembership, MssqlPoolSettingsPoint, NativeSettingsContext, NativeSettingsFormat,
+    PostgresConfigurationAdvice, PostgresSettingsAcquisition, PostgresSettingsAcquisitionGap,
+    PostgresSettingsAdviceLimit, PostgresSettingsContext, PostgresSettingsRead, RecordedPoolSettingsRead,
+    SettingDefaultSource, SettingNature, SettingObservation, mssql_pool_setting_unit, mssql_pool_settings_membership,
+    pool_settings_match_snapshot, validate_mssql_pool_settings_read,
+};
+use state::LocalResourceRead;
+pub use state::{
+    MssqlDataset, MysqlDataset, OperationalSpace, PagedSnapshotDescription, PostgresDataset, RetainedPointFamily,
+    SnapshotDataset, SpaceAllocation, SpaceAllocationKind, StateSnapshotDescription, StateSourceCoverage,
+    WaitCounterObservation,
+};
+pub use statement_counters::{
+    StatementCounter, StatementCounterSample, StatementCounterSnapshot, StatementDistribution, StatementQueryMetrics,
+};
+pub use subject::{CollectionResource, MAX_DISCOVERED_RESOURCES, MAX_RESOURCE_COLLECTIONS, ResourceDiscoveryRequest};
+pub use task_space::{
+    MAX_TASK_SPACE_OBSERVATIONS, TaskRequestCheck, TaskRequestContext, TaskRequestState, TaskSpaceIdentity,
+    TaskSpaceObservation, TaskSpaceSnapshot,
+};
+pub use temporary_work::{runtime_temporary_space, statement_temporary_work};
+pub use transactions::CLEANUP_ATTENTION_AGE_SECONDS;
+pub use tuning::{TuningFact, TuningObservation};
+pub use wait_semantics::{
+    LogRateGovernanceReason, MAX_NATIVE_WAIT_CATEGORIES, MAX_NATIVE_WAIT_CATEGORY_BYTES, MAX_NATIVE_WAIT_NAME_BYTES,
+    NativeWaitMeaning, QueryWaitSemantics, WaitCaptureCoverage, WaitCaptureState, WaitClass, WaitDisposition,
+    WaitMechanism,
+};
+pub use yugabyte::{
+    YB_SERVERS_METRICS_SOURCE, YB_TERMINATED_QUERIES_SOURCE, YSQL_ASH_SOURCE, YSQL_OPERATIONAL_SOURCE_PREFIX,
+    YsqlStorageOperation, YsqlStorageRequest, YsqlStorageWaitEvidence, YsqlTerminationObservation,
+    ysql_operational_node, ysql_operational_source,
+};
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
@@ -756,7 +1166,14 @@ mod contracts_tests;
 
 mod connection_control;
 mod read_connections;
-pub use connection_control::*;
-pub use read_connections::*;
+pub use connection_control::{
+    COLLECTOR_CONNECTION_SOURCE, CollectorCaptureOutcome, CollectorConnectionDescription,
+    CollectorConnectionNativeLink, CollectorConnectionObservation, CollectorConnectionOriginalEvidence,
+    CollectorConnectionOutcome, MAX_CONNECTION_CONTROL_BYTES,
+};
+pub use read_connections::{
+    MAX_READ_CONNECTION_ATTEMPTS, MAX_READ_CONNECTION_PHASES, ReadConnectionAttempt, ReadConnectionOutcome,
+    ReadConnectionPhase, ReadConnectionStage, ReadConnectionUse, ReadConnectionWork,
+};
 mod read_connection_accounting;
 pub use read_connection_accounting::{ReadConnectionAttemptRecorder, ReadConnectionPhaseGuard, ReadConnectionRecorder};

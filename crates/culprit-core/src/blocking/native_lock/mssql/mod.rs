@@ -6,7 +6,10 @@ use super::{
 use crate::blocking::NativeBlockingOwnerContext;
 
 mod object;
-pub use object::*;
+pub use object::{
+    MssqlLockTransaction, MssqlObjectLockAvailability, MssqlObjectLockBlocker, MssqlObjectLockMode,
+    MssqlObjectLockPoint, MssqlObjectLockResource, MssqlObjectLockWaitEdge,
+};
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]

@@ -40,7 +40,7 @@ impl MysqlQuestionReceipts for MysqlQuestion {
 }
 
 mod metadata_locks;
-pub use metadata_locks::*;
+pub use metadata_locks::{MetadataLockContextAnswer, reopen_mysql_metadata_lock_answer};
 
 pub type MysqlAnswer = culprit_mysql_knowledge::source_question::MysqlAnswer<crate::blocking::MetadataQueueEvidence>;
 

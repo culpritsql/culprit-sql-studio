@@ -5,8 +5,13 @@ mod context;
 mod mssql;
 mod mysql;
 mod postgres;
-pub use context::*;
-pub use mssql::*;
+pub use context::{NativeSettingsContext, NativeSettingsFormat};
+use mssql::SETTINGS_ENGINE;
+pub use mssql::{
+    CapturedPoolSettingsRead, MSSQL_POOL_SETTING_NAMES, MSSQL_POOL_SETTINGS_NAMESPACE, MSSQL_POOL_SETTINGS_SOURCE,
+    MssqlPoolSettingsMembership, MssqlPoolSettingsPoint, RecordedPoolSettingsRead, mssql_pool_setting_unit,
+    mssql_pool_settings_membership, pool_settings_match_snapshot, validate_mssql_pool_settings_read,
+};
 pub use postgres::{
     PostgresConfigurationAdvice, PostgresSettingsAcquisition, PostgresSettingsAcquisitionGap,
     PostgresSettingsAdviceLimit, PostgresSettingsContext, PostgresSettingsRead,

@@ -6,9 +6,15 @@ pub(in crate::telemetry) use classifier::OriginalCaptureClassifier;
 pub use culprit_clickhouse_knowledge::health::original::ClickHouseOriginalCondition;
 mod mssql;
 mod provider;
-pub use provider::*;
+pub(in crate::telemetry) use provider::PostgresCleanupRoster;
+pub use provider::{
+    MysqlPurgedGtids, OriginalIncidentDetail, OriginalObservationVerdict, PostgresCleanupPin, ProviderIncident,
+    ProviderIncidentSource, ReplicationIncident, mysql_purged_gtids_from_observation,
+};
 mod qualification;
-pub use qualification::*;
+pub use qualification::{
+    DiagnosticInputIneligibility, DiagnosticInputQualification, diagnostic_original_input_qualification,
+};
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
