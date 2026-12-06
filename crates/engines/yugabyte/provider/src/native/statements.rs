@@ -1,7 +1,11 @@
 //! Node-native cumulative counters, separate from QPM's independently evictable cache and from SQL definitions.
 use super::metadata::Metadata;
 use super::*;
-use culprit_core::{Error, ErrorCode, MeasurementScope, ResetMarker};
+use culprit_model::{
+    Error, ErrorCode, MeasurementScope, ResetMarker,
+    runtime_measurement::{MeasurementValue, RuntimeMetricKey, RuntimeMetricUnit},
+};
+use culprit_protocol::{CollectionBudget, CollectionStop, StatementCounter, StatementCounterSample};
 use culprit_yugabyte_knowledge::family::statements as family;
 use std::collections::BTreeSet;
 mod temporary;
@@ -23,16 +27,16 @@ impl Layout {
     pub(crate) async fn read(
         reader: &mut impl QueryRead,
         meta: &Metadata,
-        profile: &culprit_core::Profile,
+        profile: &culprit_model::Profile,
     ) -> Result<Self> {
         if meta.probe.statement_role.is_some() {
-            return Err(Error::new(ErrorCode::PermissionDenied, culprit_core::t!("collection.invalid_source")));
+            return Err(Error::new(ErrorCode::PermissionDenied, culprit_model::t!("collection.invalid_source")));
         }
         let schema = meta
             .probe
             .statement_schema
             .as_deref()
-            .ok_or_else(|| Error::new(ErrorCode::Unsupported, culprit_core::t!("collection.unsupported")))?;
+            .ok_or_else(|| Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.unsupported")))?;
         let function = profile.dialect().qualified(&[schema, "pg_stat_statements"]);
         let member = one(reader,&format!("SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace
             JOIN pg_catalog.pg_depend d ON d.classid='pg_catalog.pg_proc'::regclass AND d.objid=p.oid AND d.deptype='e'
@@ -55,7 +59,7 @@ impl Layout {
         definitions: bool,
         limit: usize,
         sql_bytes: usize,
-        grammar: &culprit_core::dialect::GrammarProfile,
+        grammar: &culprit_model::GrammarProfile,
     ) -> Result<String> {
         let mut fields = family::entry_columns(!definitions, self.columns.contains("toplevel"));
         let (function, user_oid, limit) = if definitions {
@@ -146,12 +150,9 @@ pub(crate) fn counters(row: &Row, layout: &Layout, meta: &Metadata) -> Result<St
 pub(crate) fn definition(
     row: &Row,
     meta: &Metadata,
-    source: &CollectionDescription,
-    sql_bytes: usize,
-    grammar: &culprit_core::dialect::GrammarProfile,
-) -> Result<QueryDefinition> {
+) -> Result<(culprit_model::NativeQueryIdentity, family::StatementDefinition)> {
     let statement = family::identity(row)?;
     let identity = culprit_yugabyte_knowledge::statements::local_identity(statement, meta.probe.oid, &meta.node)?;
     let native = family::definition(row, statement, family::DefinitionColumn::Sql.alias())?;
-    QueryDefinition::from_family_statement(identity, native, source, sql_bytes, grammar)
+    Ok((identity, native))
 }

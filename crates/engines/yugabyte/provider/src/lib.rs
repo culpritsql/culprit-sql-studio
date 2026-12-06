@@ -10,6 +10,7 @@ mod index_usage;
 mod native;
 use culprit_yugabyte_knowledge::plan_capture as native_plan;
 pub use native_plan::YugabytePlan;
+mod paged;
 mod probe;
 mod progress;
 mod read;

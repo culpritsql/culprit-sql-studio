@@ -1,0 +1,180 @@
+//! Attach YSQL row identities, settings and QPM counters to the selected host dataset.
+use super::{PageBinding, SnapshotRecord};
+use crate::{Observation, ObservationBody, Result, telemetry::*};
+use culprit_model::MeasurementScope;
+use culprit_read::{ClientReadMetrics, NativePagedCapture};
+use culprit_yugabyte_knowledge::paged_capture::{
+    PLAN_CACHE, PageHeader, PageRead, PageRow, PlanBody, RetainedPlanRow, SchemaRead,
+};
+use std::{collections::BTreeMap, convert::Infallible};
+
+pub struct YugabytePageBinding;
+
+pub fn yugabyte_page_dataset(read: PageRead) -> SnapshotDataset {
+    match read {
+        PageRead::Statements => SnapshotDataset::StatementCounters,
+        PageRead::Definitions => SnapshotDataset::StatementDefinitions,
+        PageRead::Plans => SnapshotDataset::RetainedPlans,
+        PageRead::Schema(kind) => match kind {
+            SchemaRead::Tables => SnapshotDataset::Tables,
+            SchemaRead::Indexes => SnapshotDataset::Indexes,
+            SchemaRead::Settings => SnapshotDataset::Settings,
+            SchemaRead::Catalog(kind) => kind.into(),
+        },
+    }
+}
+
+impl<R> PageBinding<R> for YugabytePageBinding
+where
+    R: NativePagedCapture<Header = PageHeader, Row = PageRow, Settings = Infallible, Work = ClientReadMetrics>,
+{
+    fn description(&self, header: &PageHeader) -> Result<CollectionDescription> {
+        let read = header.read;
+        let source = if matches!(read, PageRead::Statements | PageRead::Definitions) {
+            read.source().into()
+        } else {
+            format!("ysql-{}-{}", read.source(), header.node)
+        };
+        Ok(CollectionDescription {
+            partition: header.partition.clone(),
+            target: header.target.clone().into(),
+            source,
+            continuity: SourceContinuity::Unverified,
+            observation: SourceObservation::paged(PagedSnapshotDescription {
+                dataset: yugabyte_page_dataset(read),
+                observed_from: header.observed_from.clone(),
+                sources: vec![read.source().into()],
+            }),
+        })
+    }
+
+    fn record(
+        &self,
+        row: &PageRow,
+        header: &PageHeader,
+        description: &CollectionDescription,
+    ) -> Result<SnapshotRecord> {
+        let source = header.read.source();
+        let record = match (header.read, row) {
+            (PageRead::Statements, PageRow::StatementCounters(sample)) => {
+                TelemetryRecord::Operational(Observation::sample(
+                    source,
+                    sample.key()?,
+                    ObservationBody::StatementCounters(Box::new(sample.clone())),
+                ))
+            }
+            (PageRead::Definitions, PageRow::StatementDefinition(id, row)) => object(
+                source,
+                ObjectDefinitionFact::Statement(Box::new(QueryDefinition::from_family_statement(
+                    id.clone(),
+                    row.clone(),
+                    description,
+                    header.max_sql_bytes,
+                    header.owner.grammar(),
+                )?)),
+            )?,
+            (PageRead::Plans, PageRow::RetainedPlan(row)) => retained(row, header, description)?,
+            (PageRead::Schema(SchemaRead::Settings), PageRow::Setting(row)) => {
+                TelemetryRecord::Setting(SettingObservation::from_family_setting(row.clone(), Some(&header.node))?)
+            }
+            (PageRead::Schema(SchemaRead::Catalog(kind)), PageRow::Catalog(observed, row)) if kind == *observed => {
+                let definition =
+                    NativeCatalogDefinition::from_family_catalog(kind, row.clone(), &header.database_oid.to_string())?;
+                catalog(definition, None, header, kind == culprit_protocol::CatalogDefinitionKind::Statistics)?
+            }
+            (PageRead::Schema(SchemaRead::Tables | SchemaRead::Indexes), PageRow::Relation(row)) => {
+                let definition = NativeCatalogDefinition {
+                    identity: row.identity.clone(),
+                    object_type: row.object_type.into(),
+                    properties: row.properties.clone(),
+                    definition: None,
+                    predicate: None,
+                };
+                catalog(definition, row.estimate, header, true)?
+            }
+            _ => return Err(CollectionStop::InvalidPage.error()),
+        };
+        Ok(SnapshotRecord { source: source.into(), record, complete_scope: true })
+    }
+
+    fn work(&self, work: ClientReadMetrics) -> ReadWorkMetrics {
+        work.into()
+    }
+    fn settings(&self, settings: Infallible) -> Result<NativeSettingsContext> {
+        match settings {}
+    }
+}
+
+fn object(source: &str, fact: ObjectDefinitionFact) -> Result<TelemetryRecord> {
+    ObjectDefinitionRecord::new(source.into(), fact).map(TelemetryRecord::ObjectDefinition)
+}
+
+fn catalog(
+    mut catalog: NativeCatalogDefinition,
+    estimate: Option<f64>,
+    header: &PageHeader,
+    with_counters: bool,
+) -> Result<TelemetryRecord> {
+    catalog.identity.qualifiers.insert("node".into(), header.node.clone());
+    let source = header.read.source();
+    if !with_counters {
+        return object(source, ObjectDefinitionFact::NativeCatalog(Box::new(catalog)));
+    }
+    let counters = estimate
+        .into_iter()
+        .map(|value| NativeCounterSample {
+            value: MeasurementValue::Real(value),
+            ..NativeCounterSample::gauge(
+                "estimated-rows",
+                0,
+                CounterUnit::Count,
+                MeasurementScope::Node,
+                "pg_class",
+                "reltuples",
+            )
+        })
+        .collect();
+    let counters = NativeCounterSet {
+        ratios: Vec::new(),
+        ratio_gaps: Vec::new(),
+        identity: catalog.identity.clone(),
+        scope: MeasurementScope::Node,
+        counters,
+        properties: BTreeMap::from([("object_type".into(), catalog.object_type.clone())]),
+    };
+    Ok(TelemetryRecord::Operational(Observation::sample(
+        source,
+        catalog.key()?,
+        ObservationBody::CatalogCounters(Box::new(NativeCatalogCounters { catalog, counters })),
+    )))
+}
+
+fn retained(row: &RetainedPlanRow, header: &PageHeader, source: &CollectionDescription) -> Result<TelemetryRecord> {
+    let id = row.identity.definition_id(source)?;
+    let plan = match &row.body {
+        PlanBody::Observed(text) => plan_in(text, header.owner.plan_policy()),
+        PlanBody::Unavailable(reason) => DefinitionPayload::Unavailable { reason: *reason },
+    };
+    let definition = NativeRetainedPlan {
+        definition: PlanDefinition {
+            id: id.clone(),
+            identity: row.identity.clone(),
+            query_definition_id: None,
+            engine_version: Some(header.version.clone()),
+            native_properties: BTreeMap::from([("cache".into(), PLAN_CACHE.into())]),
+            source_text_bytes: row.bytes.map(|bytes| bytes.to_string()),
+            plan,
+        },
+        counters: NativeCounterSet {
+            ratios: Vec::new(),
+            ratio_gaps: Vec::new(),
+            identity: NativeIdentity::new(&id).qualified("node", &header.node),
+            scope: MeasurementScope::Node,
+            counters: row.counters.clone(),
+            properties: BTreeMap::from([("cache-lifetime".into(), "independent".into())]),
+        },
+        first_used: row.first_used.clone(),
+        last_used: row.last_used.clone(),
+    };
+    object(PLAN_CACHE, ObjectDefinitionFact::RetainedPlan(Box::new(definition)))
+}

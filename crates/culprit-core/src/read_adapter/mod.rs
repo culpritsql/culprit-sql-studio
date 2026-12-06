@@ -2,10 +2,14 @@
 
 mod frozen;
 mod mysql;
+mod paged;
+pub use paged::{BoundPagedReader, PageBinding};
 mod profile;
 #[cfg(test)]
 mod progress;
 mod snapshot;
+mod yugabyte;
+pub use yugabyte::{YugabytePageBinding, yugabyte_page_dataset};
 
 use culprit_read::invalid_source;
 pub use culprit_read::{PagedProgress, SourceProgress};
