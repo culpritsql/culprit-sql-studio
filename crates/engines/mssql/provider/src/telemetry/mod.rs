@@ -72,15 +72,13 @@ pub use page_writers::PageWriterCapture;
 pub(crate) use page_writers::open as open_page_writers;
 mod partitions;
 mod readable_secondary_recovery;
-pub use readable_secondary_recovery::RecoveryCapture;
-pub(crate) use readable_secondary_recovery::open as open_recovery;
-mod recipes;
 pub use activity::ActivityCensusCapture;
 pub use backup_history::BackupHistoryCapture;
 pub(crate) use backup_history::open as open_backup_history;
 pub use blocking::BlockingCapture;
 pub(crate) use blocking::open as open_blocking;
-pub use recipes::{MssqlCollectionPlan, MssqlFrozenKind, collections_for, deadlock_selection, plan_collection};
+pub use readable_secondary_recovery::RecoveryCapture;
+pub(crate) use readable_secondary_recovery::open as open_recovery;
 mod replication;
 pub use replication::ReplicationCapture;
 pub(crate) use replication::open as open_replication;
@@ -134,16 +132,6 @@ mod statistics;
 mod subject;
 mod tables;
 
-#[cfg(any(test, feature = "native-test-support"))]
-pub(crate) fn source(
-    pool: Arc<Pool>,
-    request: &CollectionRequest,
-    host: String,
-    port: u16,
-) -> Result<Box<dyn TelemetrySource>> {
-    recipes::open(pool, request, host, port)
-}
-
 #[cfg(test)]
 pub(crate) fn page_wait_source_from_reader<R: crate::read::NativeRead + 'static>(
     reader: crate::activity::ActivityReader<R>,
@@ -152,21 +140,13 @@ pub(crate) fn page_wait_source_from_reader<R: crate::read::NativeRead + 'static>
     Ok(Box::new(page_waits::PageWaitSource::from_reader(reader, request)?))
 }
 
-pub(crate) fn recipes() -> Vec<culprit_core::telemetry::RecipeDescriptor> {
-    recipes::declarations()
-}
-
 mod query_history;
-#[cfg(any(test, feature = "native-test-support"))]
-use crate::conn::Pool;
-#[cfg(any(test, feature = "native-test-support"))]
+#[cfg(test)]
 use culprit_core::telemetry::{CollectionRequest, TelemetrySource};
-#[cfg(any(test, feature = "native-test-support"))]
+#[cfg(test)]
 use culprit_model::Result;
 pub use query_history::HistorySelection;
 pub(crate) use query_history::open as open_query_history;
-#[cfg(any(test, feature = "native-test-support"))]
-use std::sync::Arc;
 
 #[cfg(test)]
 pub(crate) mod history_tests;

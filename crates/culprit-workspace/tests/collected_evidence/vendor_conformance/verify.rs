@@ -864,7 +864,13 @@ async fn watcher_59_datasets_map_to_registered_recipes_sources_and_canonical_pro
 
     let catalog = LogicalCatalog::new().unwrap();
     let recipes: BTreeMap<String, RecipeDescriptor> =
-        culprit_mssql_provider::telemetry_recipes().into_iter().map(|recipe| (recipe.id.clone(), recipe)).collect();
+        culprit_workspace::registry::registration(culprit_core::engine_ids::MSSQL)
+            .unwrap()
+            .telemetry_recipes()
+            .to_vec()
+            .into_iter()
+            .map(|recipe| (recipe.id.clone(), recipe))
+            .collect();
     let declared_sources: BTreeSet<&str> = culprit_mssql_provider::sources::ALL
         .iter()
         .map(|source| source.name)

@@ -1,0 +1,166 @@
+//! Exercise the installed routes with the same original evidence used by the report and recovery fixtures.
+use super::*;
+use culprit_core::facts::mssql as binding;
+use culprit_core::{
+    evidence::test_support::*,
+    facts::{EngineFact, MssqlFact},
+};
+use culprit_mssql::focused_recipe::MssqlFocusedRecipeKind as Focused;
+use culprit_mssql::source_read::MssqlQuestion;
+
+fn record_selection(source: CollectionDescription) -> CollectionSelection {
+    source.observation.diagnostic_focus().unwrap().activity_selection().unwrap()
+}
+fn sql_scope(source: &CollectionDescription) -> &MssqlFact {
+    let Some(EngineFact::Mssql(scope)) = source.observation.engine_scope() else { panic!("SQL Server fixture scope") };
+    scope
+}
+pub(super) fn worker_request(subject: &CollectionSubject) -> CollectionRequest {
+    let (mut original, records) = worker_starvation_basis(matches!(subject, CollectionSubject::Shared { .. }));
+    if let CollectionSubject::Shared { resource } = subject {
+        original.target = CollectionTarget::Shared(resource.clone());
+        let SourcePartition::InstanceLocal { member, .. } = &mut original.partition else {
+            panic!("instance-local worker source")
+        };
+        *member = Some(resource.clone());
+    }
+    let capture = CaptureIdentity {
+        observation_id: "controlled-worker-native-basis".into(),
+        revision: Some(CaptureRevision {
+            outbox_id: "controlled-worker-owner".into(),
+            owner_epoch: "1".into(),
+            sequence: "1".into(),
+        }),
+    };
+    let roster = culprit_portable_roster::builtin_roster();
+    let record = ExportedRecord::new_in(
+        &original,
+        &capture,
+        records[0].clone(),
+        roster.require(&original.target.engine()).unwrap(),
+    )
+    .unwrap();
+    let basis =
+        DiagnosticEvidenceRef::from_export(&original, &digest(b"controlled-worker-native-basis"), &record, 0).unwrap();
+    let focus = SourceReadFocus {
+        basis: Box::new(basis),
+        target: original.target.clone(),
+        question: SourceReadQuestion::Mssql(MssqlQuestion::WorkerStarvation),
+        prerequisite: SourceReadPrerequisite::Mssql(MssqlPrerequisite::ObservedWorkerQueue),
+    };
+    let execution =
+        SourceReadExecutionScope::from_context(focus.question, &focus.original_context(&original).unwrap()).unwrap();
+    assert!(focus.matches_basis(&original, &record, &execution));
+    CollectionRequest {
+        subject: subject.clone(),
+        budget: budgets::worker_starvation(&CollectionBudget::upper_limits()),
+        selection: CollectionSelection::SourceRead { focus: Box::new(focus), execution: Box::new(execution) },
+    }
+}
+pub(super) fn selection(selector: RecipeSelector) -> CollectionSelection {
+    let from = "2020-01-01T06:00:00Z".to_owned();
+    let until = "2020-01-01T07:00:00Z".to_owned();
+    match selector {
+        RecipeSelector::Source { collection: TelemetryCollection::Snapshot(SnapshotDataset::Settings), source }
+            if source == MSSQL_POOL_SETTINGS_SOURCE =>
+        {
+            binding::resource_pool_settings_selection()
+        }
+        selector if selector == SourceReadQuestion::Mssql(MssqlQuestion::WorkerStarvation).selector() => {
+            worker_request(&CollectionSubject::Database).selection
+        }
+        RecipeSelector::Collection(TelemetryCollection::QueryHistory) => {
+            CollectionSelection::QueryHistory { from, until }
+        }
+        RecipeSelector::Collection(TelemetryCollection::ResourceHistory) => {
+            CollectionSelection::ResourceHistory { from, until }
+        }
+        RecipeSelector::Collection(TelemetryCollection::DeadlockHistory) => {
+            CollectionSelection::DeadlockHistory { from, until }
+        }
+        RecipeSelector::Collection(TelemetryCollection::Activity) => CollectionSelection::plain_activity(),
+        RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Mssql(
+            MssqlDataset::CurrentExecutionProfile,
+        ))) => {
+            let fixture = current_execution_profile_fixture(ExecutionProfileCase::Observed);
+            let execution = SourceReadExecutionScope::from_context(
+                fixture.focus.question,
+                &fixture.focus.original_context(&fixture.basis_source).unwrap(),
+            )
+            .unwrap();
+            CollectionSelection::SourceRead { focus: Box::new(fixture.focus), execution: Box::new(execution) }
+        }
+        RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::ReadableSecondaryRecovery)) => {
+            let original = readable_secondary_original(engine_ids::MSSQL);
+            CollectionSelection::SourceRead { focus: Box::new(original.focus), execution: Box::new(original.execution) }
+        }
+        RecipeSelector::Collection(TelemetryCollection::Snapshot(dataset)) => {
+            CollectionSelection::plain_snapshot(dataset)
+        }
+        RecipeSelector::Focused(FocusedRecipeKind::CurrentRequestWork) => {
+            record_selection(mssql_current_work_evidence(MssqlWorkCase::Observed).0)
+        }
+        RecipeSelector::Focused(FocusedRecipeKind::Blocking) => {
+            record_selection(mssql_metadata_queue_evidence(MssqlMetadataQueueCase::Observed).0)
+        }
+        RecipeSelector::Focused(FocusedRecipeKind::Mssql(kind)) => match kind {
+            Focused::PageWait => shared_page_wait_evidence_cases()
+                .into_iter()
+                .find_map(|(source, _)| {
+                    source.observation.diagnostic_focus().and_then(|focus| focus.activity_selection())
+                })
+                .expect("recorded original page wait"),
+            Focused::PageWaitTasks => {
+                let (source, _) = page_task_holder_evidence(PageTaskHolderCase::QualifiedBoth);
+                let focus = source.observation.focus().unwrap();
+                binding::page_wait_tasks_selection(
+                    focus.parent.capture_ref(),
+                    Box::new(NativeReadContext {
+                        target: focus.target.clone(),
+                        partition: focus.partition.clone(),
+                        observed_from: focus.original_observed_at.clone(),
+                        observed_until: focus.original_observed_at.clone(),
+                        database_writable: focus.database_writable,
+                    }),
+                    vec![ActivityRequestSelector {
+                        key: focus.original.key.clone(),
+                        statement_identity: focus.statement_identity.clone(),
+                    }],
+                )
+            }
+            Focused::PageTaskHolders => {
+                record_selection(page_task_holder_evidence(PageTaskHolderCase::QualifiedBoth).0)
+            }
+            Focused::PageWaitWriters => record_selection(page_writer_evidence(PageWriterCase::TargetWriter).0),
+            Focused::RequestMemory => request_memory_investigation_fixture().intent.selection().unwrap(),
+            Focused::CompilationAdmission => compiler_admission_investigation_fixture().intent.selection().unwrap(),
+            Focused::TableMemory => {
+                let (source, _) = table_memory_evidence(TableMemoryCase::Exact);
+                let MssqlFact::TableMemoryScope { target, .. } = sql_scope(&source) else { panic!("selected table") };
+                binding::table_memory_selection(target.clone())
+            }
+            Focused::FullTextPopulations => {
+                let (source, _) = full_text_population_evidence(FullTextPopulationCase::Processing);
+                let MssqlFact::FullTextPopulationsScope { target, .. } = sql_scope(&source) else {
+                    panic!("selected full-text population")
+                };
+                binding::full_text_populations_selection(target.clone())
+            }
+            Focused::ColumnstoreRowgroups => {
+                let (source, _) = columnstore_rowgroup_evidence(ColumnstoreRowgroupCase::States);
+                let MssqlFact::ColumnstoreRowgroupsScope { target, .. } = sql_scope(&source) else {
+                    panic!("selected columnstore rowgroups")
+                };
+                binding::columnstore_rowgroups_selection(target.clone())
+            }
+            Focused::CacheEntryMemory => {
+                let (source, _) = cache_entry_memory_evidence(CacheEntryMemoryCase::Complete);
+                let MssqlFact::CacheEntryMemoryScope { focus, .. } = sql_scope(&source) else {
+                    panic!("selected cache entry")
+                };
+                binding::cache_entry_memory_selection(focus.clone())
+            }
+        },
+        _ => panic!("undeclared SQL Server selector {selector:?}"),
+    }
+}

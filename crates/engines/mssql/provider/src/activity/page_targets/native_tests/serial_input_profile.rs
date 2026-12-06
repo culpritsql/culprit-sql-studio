@@ -8,7 +8,8 @@ use crate::{
     read::text,
     test_support::owned_case,
 };
-use culprit_core::{Result, telemetry::*};
+use culprit_model::{NativeActivityIdentity, Result};
+use culprit_protocol::CollectionStop;
 use culprit_read::cancellation::CollectionCancellation;
 use futures_util::future::LocalBoxFuture;
 use std::{sync::Arc, time::Duration};
@@ -47,25 +48,13 @@ impl SourceEndpoint {
     pub(super) fn from_pool(pool: Arc<Pool>, port: u16) -> Self {
         Self { pool, port }
     }
-    pub fn request(&self, selection: CollectionSelection) -> Result<CollectionRequest> {
-        self.request_for_subject(CollectionSubject::Database, selection)
-    }
-    pub fn request_for_subject(
-        &self,
-        subject: CollectionSubject,
-        selection: CollectionSelection,
-    ) -> Result<CollectionRequest> {
-        let request = CollectionRequest { subject, selection, budget: CollectionBudget::default() };
-        let recipe = crate::telemetry::recipes()
-            .into_iter()
-            .find(|recipe| {
-                recipe.selector.matches(&request) && recipe.subjects.iter().any(|s| s.accepts(&request.subject))
-            })
-            .ok_or_else(|| invalid("owned native selection has no declared provider recipe"))?;
-        Ok(CollectionRequest { budget: request.budget.intersection(&recipe.budget), ..request })
-    }
-    pub fn open(&self, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
-        crate::telemetry::source(self.pool.clone(), request, "127.0.0.1".into(), self.port)
+    pub fn provider(&self) -> crate::MssqlProvider {
+        crate::MssqlProvider {
+            endpoint_host: "127.0.0.1".into(),
+            endpoint_port: self.port,
+            environment: culprit_model::Environment::Development,
+            pool: self.pool.clone(),
+        }
     }
 }
 /// A borrow of the one existing fixture owner, never a second actor lifecycle.

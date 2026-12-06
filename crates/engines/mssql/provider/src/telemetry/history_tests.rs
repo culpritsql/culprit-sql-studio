@@ -4,7 +4,6 @@ use crate::{
     resources::test_support::{FakeRead, latest_row, replace},
     value::{Rec, Val},
 };
-use culprit_core::engine_ids;
 use culprit_core::telemetry::*;
 mod boxed;
 mod page_server;
@@ -17,42 +16,16 @@ pub(super) fn history_source<R: crate::read::NativeRead>(
     port: u16,
 ) -> Result<HistorySource<R>> {
     request.validate()?;
-    let native =
-        super::query_history::HistoryReader::with_io(session, super::recipes::history_selection(request)?, host, port);
+    let CollectionSelection::QueryHistory { from, until } = &request.selection else {
+        return Err(crate::read::invalid_data());
+    };
+    let native = super::query_history::HistoryReader::with_io(
+        session,
+        HistorySelection::new(from, until, request.budget.clone())?,
+        host,
+        port,
+    );
     Ok(culprit_core::facts::mssql::QueryStoreSource::new(native, culprit_core::facts::mssql::bind_reader_work))
-}
-
-#[test]
-fn runtime_distributions_are_unsupported_at_the_provider_boundary_without_native_work() {
-    let provider = crate::MssqlProvider::new(&culprit_core::ConnectionSpec {
-        engine: Some(engine_ids::MSSQL),
-        host: "127.0.0.1".into(),
-        port: Some(1),
-        database: Some("fixture".into()),
-        user: Some("unused".into()),
-        ..Default::default()
-    })
-    .unwrap();
-    for subject in [
-        CollectionSubject::Database,
-        CollectionSubject::Shared {
-            resource: SharedResourceIdentity {
-                engine: engine_ids::MSSQL,
-                kind: SharedResourceKind::Instance,
-                namespace: NativeIdentity::new("native-namespace"),
-                native: NativeIdentity::new("native-instance"),
-            },
-        },
-    ] {
-        let request = CollectionRequest {
-            subject,
-            selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mysql(MysqlDataset::RuntimeDistributions)),
-            budget: CollectionBudget::default(),
-        };
-        let error = provider.telemetry_source(&request).err().expect("no distribution source is implemented");
-        assert_eq!(error.code, culprit_core::ErrorCode::Unsupported);
-        assert_eq!(provider.source_shutdown(), SourceShutdown::Quiescent);
-    }
 }
 
 pub(super) fn request() -> CollectionRequest {

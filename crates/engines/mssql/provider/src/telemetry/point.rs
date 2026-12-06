@@ -171,3 +171,15 @@ pub(super) fn performance_batch(
         complete,
     )
 }
+
+#[cfg(test)]
+mod coverage_tests {
+    use super::*;
+    #[test]
+    fn unselected_operational_families_never_collect_suspect_page_history() {
+        let local =
+            families().into_iter().find(|family| family.source().name == crate::sources::SUSPECT_PAGES.name).unwrap();
+        assert!(matches!(local.availability(true), Availability::NotApplicable));
+        assert!(shared_families().iter().all(|family| family.source().name != crate::sources::SUSPECT_PAGES.name));
+    }
+}

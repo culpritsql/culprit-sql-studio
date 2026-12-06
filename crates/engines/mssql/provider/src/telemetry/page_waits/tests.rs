@@ -1,5 +1,5 @@
 use super::*;
-use culprit_core::telemetry::{MssqlDataset, MysqlDataset};
+use culprit_core::telemetry::MssqlDataset;
 mod holders;
 mod writers;
 use crate::{
@@ -179,15 +179,6 @@ async fn a_retired_focused_native_request_cannot_authorize_any_later_sql_or_publ
     assert!(source.describe().await.is_err());
     assert!(source.finish().await.is_err());
     assert_eq!(source.query_count(), 2);
-}
-
-#[test]
-fn unsupported_session_allocations_are_rejected_by_public_dispatch_before_native_work() {
-    let mut request = request();
-    request.selection = CollectionSelection::plain_snapshot(SnapshotDataset::Mysql(MysqlDataset::SessionMemory));
-    let pool = Arc::new(Pool::new(tiberius::Config::new(), None));
-    let error = crate::telemetry::source(pool, &request, "fixture.invalid".into(), 1433).err().unwrap();
-    assert_eq!(error.code, culprit_core::ErrorCode::Unsupported);
 }
 
 #[test]

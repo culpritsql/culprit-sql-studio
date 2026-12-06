@@ -48,3 +48,10 @@ pub fn numa_nodes(caller: &CollectionBudget) -> CollectionBudget {
 pub fn suspect_pages(caller: &CollectionBudget) -> CollectionBudget {
     LocalPoint::SuspectPages.budget(caller)
 }
+
+/// Reserve the same session SET charge as the reader before allocating a source query.
+pub fn after_setup(
+    budget: culprit_protocol::CollectionBudget,
+) -> culprit_model::Result<culprit_protocol::CollectionBudget> {
+    crate::read::ReadSession::budget_after_setup(budget)
+}

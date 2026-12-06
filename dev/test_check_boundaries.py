@@ -4096,13 +4096,15 @@ class SemanticBoundaryTests(unittest.TestCase):
 
         self.assertIn("CheckConstraints", datasets())
         for relative, old, new in (
-            (telemetry + "recipes.rs", "CatalogRead::CheckConstraints", "CatalogRead::Other"),
+            (workspace + "mssql/recipes.rs", "REGISTRATIONS.iter().map(Registration::descriptor)",
+             "UNINSTALLED.iter().map(Registration::descriptor)"),
+            (workspace + "mssql/recipes.rs", "CatalogRead::CheckConstraints", "CatalogRead::Other"),
             (telemetry + "streamed/catalog.rs", "reader!(check_constraints::CheckConstraints)", "reader!(unused::Other)"),
             (telemetry + "check_constraints.rs", "const READ: CatalogRead = CatalogRead::CheckConstraints",
              "const READ: CatalogRead = CatalogRead::Other"),
             (workspace + "mssql/catalog.rs", "self.0.open_catalog(read", "self.0.unused(read"),
             (workspace + "mssql.rs", "self.catalog_source(read", "self.unused(read"),
-            ("crates/culprit-workspace/src/registry.rs", "culprit_mssql_provider::telemetry_recipes()",
+            ("crates/culprit-workspace/src/registry.rs", "mssql::recipes::declarations()",
              "empty_catalog()"),
         ):
             with self.subTest(relative=relative):
@@ -4118,17 +4120,11 @@ class SemanticBoundaryTests(unittest.TestCase):
                     self.assertNotIn("CheckConstraints", datasets())
 
     def test_focused_work_requires_the_registered_reader_and_its_host_projection(self):
-        root = BOUNDARIES.ROOT
-        rust = BOUNDARIES.RustSources(root)
         native = "crates/engines/mssql/provider/src/"
         host = "crates/culprit-workspace/src/registry/mssql.rs"
         projection = "crates/culprit-core/src/facts/mssql/current_work_capture.rs"
-        def acquired():
-            return BOUNDARIES.installed_frozen_datasets(root, "mssql", rust)
-
-        self.assertIn("CurrentRequestWork", acquired())
-        for relative, old, new in (
-            (native + "telemetry/recipes.rs", "Constructor::Frozen(MssqlFrozenKind::CurrentRequestWork)",
+        self.assert_frozen_dataset_route("CurrentRequestWork", (
+            ("crates/culprit-workspace/src/registry/mssql/recipes.rs", "Constructor::Frozen(MssqlFrozenKind::CurrentRequestWork)",
              "Constructor::Frozen(MssqlFrozenKind::Other)"),
             (host, "self.current_work_source(&request", "self.other_source(&request"),
             (host, "self.0.open_current_work(", "self.0.unused("),
@@ -4139,7 +4135,34 @@ class SemanticBoundaryTests(unittest.TestCase):
             (projection, "BoundFrozenReader::new(reader, bind_current_work_read",
              "BoundFrozenReader::new(reader, bind_other_read"),
             (projection, "dataset: SnapshotDataset::CurrentRequestWork", "dataset: SnapshotDataset::Other"),
-        ):
+        ))
+
+    def test_native_failures_requires_the_installed_extended_events_capture(self):
+        native = "crates/engines/mssql/provider/src/"
+        host = "crates/culprit-workspace/src/registry/mssql"
+        projection = "crates/culprit-core/src/facts/mssql/extended_events_capture.rs"
+        self.assert_frozen_dataset_route("NativeFailures", (
+            (host + "/recipes.rs", "Constructor::Frozen(MssqlFrozenKind::ExtendedEvents)",
+             "Constructor::Frozen(MssqlFrozenKind::Other)"),
+            (host + ".rs", "self.0.open_extended_events(", "self.0.open_other("),
+            (host + ".rs", "::bind_extended_events_capture(", "::bind_other_capture("),
+            (native + "lib.rs", "native_failures::open(self.pool.clone()", "other::open(self.pool.clone()"),
+            (native + "native_failures.rs", "Box::new(Reader {", "Box::new(OtherReader {"),
+            (native + "native_failures.rs", "&mut self.io", "&mut unused_io"),
+            (native + "native_failures.rs", "type Frame = ExtendedEventsFrame", "type Frame = OtherFrame"),
+            (projection, "let capture = bind_extended_events(frame)", "let capture = bind_other(frame)"),
+            (projection, "Ok(capture)", "Ok(other)"),
+            (projection, "dataset: SnapshotDataset::NativeFailures", "dataset: SnapshotDataset::Other"),
+        ))
+
+    def assert_frozen_dataset_route(self, dataset, mutations):
+        root = BOUNDARIES.ROOT
+        rust = BOUNDARIES.RustSources(root)
+        def acquired():
+            return BOUNDARIES.installed_frozen_datasets(root, "mssql", rust)
+
+        self.assertIn(dataset, acquired())
+        for relative, old, new in mutations:
             with self.subTest(relative=relative, change=old):
                 path = root / relative
                 original = rust.read(path)
@@ -4148,7 +4171,7 @@ class SemanticBoundaryTests(unittest.TestCase):
                 with patch.object(rust, "read", side_effect=lambda p: (
                     original._replace(code=original.code.replace(old, new)) if p == path else read(p)
                 )):
-                    self.assertNotIn("CurrentRequestWork", acquired())
+                    self.assertNotIn(dataset, acquired())
 
     def test_retained_plan_source_needs_the_installed_cache_binding_and_its_imported_native_reader(self):
         root = BOUNDARIES.ROOT

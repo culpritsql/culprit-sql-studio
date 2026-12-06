@@ -121,8 +121,6 @@ mod tests;
 #[cfg(test)]
 mod focused_tests;
 #[cfg(test)]
-mod native_tests;
-#[cfg(test)]
 mod profile_tests;
 
 #[cfg(test)]

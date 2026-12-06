@@ -520,18 +520,14 @@ impl TelemetryProvider for MssqlBinding {
         request: &culprit_core::telemetry::ResourceDiscoveryRequest,
     ) -> Result<Vec<culprit_core::telemetry::CollectionResource>> {
         let resource = self.0.discover_resource(request.kind, &request.budget).await?;
-        culprit_core::facts::mssql::bind_resource_discovery(
-            request,
-            resource,
-            culprit_mssql_provider::shared_resource_collections,
-        )
+        culprit_core::facts::mssql::bind_resource_discovery(request, resource, recipes::collections_for)
     }
     fn telemetry_source(
         &self,
         request: &culprit_core::telemetry::CollectionRequest,
     ) -> Result<Box<dyn culprit_core::telemetry::TelemetrySource>> {
-        use culprit_mssql_provider::{MssqlCollectionPlan, MssqlFrozenKind};
-        match culprit_mssql_provider::plan_collection(request)? {
+        use recipes::{MssqlCollectionPlan, MssqlFrozenKind};
+        match recipes::plan_collection(request)? {
             MssqlCollectionPlan::Deadlocks(selection) => self.deadlock_source(request, selection, None),
             MssqlCollectionPlan::ManagedInstance(selection) => {
                 let reader = self.0.open_managed_instance(selection)?;
@@ -735,7 +731,7 @@ impl TelemetryProvider for MssqlBinding {
             )) => self.cache_source(culprit_mssql_provider::CacheRead::RetainedPlans, request, Some(profile)),
             RecipeSelector::Collection(TelemetryCollection::Activity) => self.census_source(request, Some(profile)),
             RecipeSelector::Collection(TelemetryCollection::DeadlockHistory) => {
-                self.deadlock_source(request, culprit_mssql_provider::deadlock_selection(request, true)?, Some(profile))
+                self.deadlock_source(request, recipes::deadlock_selection(request, true)?, Some(profile))
             }
             RecipeSelector::Focused(FocusedRecipeKind::Blocking) => self.blocking_source(request, Some(profile)),
             RecipeSelector::Collection(TelemetryCollection::Snapshot(
@@ -914,6 +910,9 @@ mod tests {
 
 #[cfg(all(test, feature = "mssql-native-tests"))]
 mod native_captures;
+
+#[cfg(all(test, feature = "mssql-native-tests"))]
+pub(crate) mod fixture_source;
 #[cfg(all(test, feature = "mssql-native-tests"))]
 mod refused_connection;
 #[cfg(test)]
