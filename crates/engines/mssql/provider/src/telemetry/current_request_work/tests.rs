@@ -20,7 +20,7 @@ pub(in crate::telemetry) fn with_io(io: Io, request: &CollectionRequest, host: S
     let options = ReadOptions { budget: request.budget.clone(), identity: IdentityDetail::Endpoint };
     let activity = ActivityReader::new(io, options, host, port);
     let native = Box::new(Reader { activity, origin, observed: false });
-    bind_current_work_capture(native, &request, |work| ReadWorkMetrics::from_mssql_session(work.client, work.session))
+    bind_current_work_capture(native, &request, culprit_core::facts::mssql::bind_reader_work)
 }
 
 async fn request() -> CollectionRequest {

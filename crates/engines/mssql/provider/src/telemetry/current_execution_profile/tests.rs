@@ -276,7 +276,7 @@ fn with_io<R: NativeRead + 'static>(
     let options = ReadOptions { budget: request.budget.clone(), identity: IdentityDetail::Endpoint };
     let reader = ActivityReader::new(io, options, host, port);
     let native = Box::new(Reader { reader, focus, observed: false });
-    bind_execution_capture(native, &request, |work| ReadWorkMetrics::from_mssql_session(work.client, work.session))
+    bind_execution_capture(native, &request, culprit_core::facts::mssql::bind_reader_work)
 }
 
 async fn request() -> CollectionRequest {

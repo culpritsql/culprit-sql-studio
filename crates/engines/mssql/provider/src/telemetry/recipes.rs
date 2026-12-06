@@ -751,17 +751,13 @@ pub(super) fn open(
             use culprit_core::facts::mssql::{bind_writer_capture, writer_request, writer_wire_size};
             let lookup = writer_request(&request)?;
             let reader = super::page_writers::open(pool, lookup, &request.budget, writer_wire_size, host, port, None)?;
-            Ok(Box::new(bind_writer_capture(reader, &request, |work| {
-                ReadWorkMetrics::from_mssql_session(work.client, work.session)
-            })?))
+            Ok(Box::new(bind_writer_capture(reader, &request, culprit_core::facts::mssql::bind_reader_work)?))
         }
         MssqlCollectionPlan::Frozen(MssqlFrozenKind::PageHolders, request) => {
             use culprit_core::facts::mssql::{bind_holder_capture, holder_request, holder_wire_size};
             let lookup = holder_request(&request)?;
             let reader = super::page_holders::open(pool, lookup, &request.budget, holder_wire_size, host, port, None)?;
-            Ok(Box::new(bind_holder_capture(reader, &request, |work| {
-                ReadWorkMetrics::from_mssql_session(work.client, work.session)
-            })?))
+            Ok(Box::new(bind_holder_capture(reader, &request, culprit_core::facts::mssql::bind_reader_work)?))
         }
         MssqlCollectionPlan::Frozen(MssqlFrozenKind::PagePopulation, request) => {
             let population = culprit_core::facts::mssql::page_population_request(&request)?;
@@ -803,17 +799,13 @@ pub(super) fn open(
             use culprit_core::facts::mssql::{bind_execution_capture, execution_profile_request};
             let focus = execution_profile_request(&request)?;
             let reader = current_execution_profile::open(pool, focus, &request.budget, host, port, None)?;
-            Ok(Box::new(bind_execution_capture(reader, &request, |work| {
-                ReadWorkMetrics::from_mssql_session(work.client, work.session)
-            })?))
+            Ok(Box::new(bind_execution_capture(reader, &request, culprit_core::facts::mssql::bind_reader_work)?))
         }
         MssqlCollectionPlan::Frozen(MssqlFrozenKind::CurrentRequestWork, request) => {
             use culprit_core::facts::mssql::{bind_current_work_capture, current_work_request};
             let origin = current_work_request(&request)?;
             let reader = current_request_work::open(pool, origin, &request.budget, host, port, None)?;
-            Ok(Box::new(bind_current_work_capture(reader, &request, |work| {
-                ReadWorkMetrics::from_mssql_session(work.client, work.session)
-            })?))
+            Ok(Box::new(bind_current_work_capture(reader, &request, culprit_core::facts::mssql::bind_reader_work)?))
         }
         MssqlCollectionPlan::Frozen(MssqlFrozenKind::CompilerAdmission, request) => {
             let lookup = culprit_core::facts::mssql::compiler_request(&request)?;

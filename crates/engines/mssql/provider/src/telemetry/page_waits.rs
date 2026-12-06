@@ -177,16 +177,16 @@ impl PageWaitSource {
             use culprit_core::facts::mssql::{bind_holder_capture, holder_request, holder_wire_size};
             let lookup = holder_request(request)?;
             let native = super::page_holders::from_reader(reader, lookup, holder_wire_size);
-            let source = bind_holder_capture(native, request, |work| {
-                ReadWorkMetrics::from_mssql_session(work.client, work.session)
-            })?;
+            let source = bind_holder_capture(native, request, culprit_core::facts::mssql::bind_reader_work)?;
             return Ok(Self { inner: Box::new(source) });
         }
         let lookup = culprit_core::facts::mssql::writer_request(request)?;
         let native = super::page_writers::from_reader(reader, lookup, culprit_core::facts::mssql::writer_wire_size);
-        let source = culprit_core::facts::mssql::bind_writer_capture(native, request, |work| {
-            ReadWorkMetrics::from_mssql_session(work.client, work.session)
-        })?;
+        let source = culprit_core::facts::mssql::bind_writer_capture(
+            native,
+            request,
+            culprit_core::facts::mssql::bind_reader_work,
+        )?;
         Ok(Self { inner: Box::new(source) })
     }
 }
