@@ -1,6 +1,8 @@
-use super::{Flavor, Rec, channel, decode, mysql_channel_observation, query, read};
+use super::{Flavor, Rec, channel, query, read};
 use crate::read::test_support::Read;
-use culprit_core::telemetry::{NativeReplicationSample, ReplicationFact, ReplicationObservation, TelemetryRecord};
+use culprit_core::telemetry::{
+    NativeReplicationSample, ReplicationFact, ReplicationObservation, mysql_channel_observation,
+};
 use culprit_model::{
     measurement::{CounterUnit, MeasurementScope},
     native_counters::{CounterNature, MeasurementValue, NativeCounterSample},
@@ -37,8 +39,9 @@ fn maria(channel: &str) -> Rec {
 }
 
 fn sample(row: &Rec) -> NativeReplicationSample {
-    let TelemetryRecord::Replication(ReplicationObservation { fact: ReplicationFact::Native(sample), .. }) =
-        decode(row, if row.has_column("connection_name") { Flavor::Mariadb } else { Flavor::Mysql }).unwrap()
+    let flavor = if row.has_column("connection_name") { Flavor::Mariadb } else { Flavor::Mysql };
+    let ReplicationObservation { fact: ReplicationFact::Native(sample), .. } =
+        mysql_channel_observation(channel(row, flavor).unwrap()).unwrap()
     else {
         panic!("expected native channel");
     };
@@ -161,11 +164,11 @@ fn native_column_absence_null_and_zero_never_become_each_other() {
     }
     assert_eq!(counter(&zero, "remaining-delay").value.integer(), Some(0));
     for value in [Value::Int(-1), Value::Double(1.0), "1.5".into(), "18446744073709551616".into()] {
-        assert!(decode(&mysql("a").with_fields(&[("read_source_log_pos", value)]), Flavor::Mysql).is_err());
+        assert!(channel(&mysql("a").with_fields(&[("read_source_log_pos", value)]), Flavor::Mysql).is_err());
     }
-    assert!(decode(&mysql("a").with_fields(&[("channel_name", Value::NULL)]), Flavor::Mysql).is_err());
+    assert!(channel(&mysql("a").with_fields(&[("channel_name", Value::NULL)]), Flavor::Mysql).is_err());
     assert!(
-        decode(&mysql("a").with_fields(&[("last_io_error_timestamp", "private query text".into())]), Flavor::Mysql)
+        channel(&mysql("a").with_fields(&[("last_io_error_timestamp", "private query text".into())]), Flavor::Mysql)
             .is_err()
     );
 }

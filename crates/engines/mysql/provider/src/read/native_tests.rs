@@ -262,8 +262,8 @@ impl OwnedRead for CatalogReadWithFault<'_> {
         self.native.query_count()
     }
 
-    fn read_metrics(&self) -> Option<ReadWorkMetrics> {
-        self.native.read_metrics().map(Into::into)
+    fn read_metrics(&self) -> Option<culprit_read::ClientReadMetrics> {
+        self.native.read_metrics()
     }
 
     async fn close(&mut self) -> SourceShutdown {
