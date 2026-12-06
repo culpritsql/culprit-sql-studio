@@ -8,7 +8,7 @@ const REFUSALS: &str = "SHOW GLOBAL STATUS LIKE 'Connection_errors_max_connectio
 #[tokio::test]
 #[ignore = "requires the nonce-owned standalone MySQL or MariaDB fixture"]
 async fn operational_interval_explains_a_login_refused_at_the_server_connection_limit() {
-    let fixture = OperationalFixture::open();
+    let fixture = OwnedServer::open();
     let mut admin = fixture.control().await;
 
     let mut captures = OwnedCaptures::new().unwrap();

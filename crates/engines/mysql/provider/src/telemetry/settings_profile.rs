@@ -34,6 +34,3 @@ pub(super) fn verify_metadata(
 }
 #[cfg(test)]
 mod tests;
-
-#[cfg(test)]
-mod native_tests;

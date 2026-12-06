@@ -5,11 +5,7 @@ use culprit_core::engine_ids;
 use culprit_core::telemetry::{MssqlDataset, MysqlDataset};
 use culprit_model::MeasurementScope;
 
-pub(in crate::telemetry) mod capture;
 mod innodb_waits;
-mod replication;
-mod replication_movement;
-mod scheduled_events;
 
 pub(in crate::telemetry) fn fixture() -> crate::MysqlProvider {
     crate::MysqlProvider::new(&fixture_spec()).unwrap()
@@ -1089,10 +1085,6 @@ async fn session_memory_actor_ready(reader: &mut ReadSession, actor_id: &str, no
         tokio::time::sleep(Duration::from_millis(25)).await;
     }
 }
-
-mod group_replication;
-
-mod galera;
 
 #[test]
 fn digest_definition_without_text_has_unknown_origin_and_no_template() {

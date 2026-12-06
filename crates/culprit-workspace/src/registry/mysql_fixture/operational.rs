@@ -14,13 +14,13 @@ mod innodb_waits;
 #[path = "purge_backlog.rs"]
 mod purge_backlog;
 
-struct OperationalFixture {
-    specification: ConnectionSpec,
-    owner: String,
+pub(super) struct OwnedServer {
+    pub(super) specification: ConnectionSpec,
+    pub(super) owner: String,
 }
 
-impl OperationalFixture {
-    fn open() -> Self {
+impl OwnedServer {
+    pub(super) fn open() -> Self {
         Self {
             owner: std::env::var("CULPRIT_SMOKE_OWNER").expect("owned supervisor nonce"),
             specification: ConnectionSpec {
@@ -40,12 +40,21 @@ impl OperationalFixture {
     }
 
     async fn capture(&self, captures: &mut OwnedCaptures, label: &str) -> Box<Captured> {
-        let provider = Arc::from(crate::registry::provider(&self.specification).unwrap());
         let request = CollectionRequest {
             subject: CollectionSubject::Database,
             selection: CollectionSelection::plain_snapshot(SnapshotDataset::Operational),
             budget: Default::default(),
         };
+        self.capture_request(captures, label, request).await
+    }
+
+    pub(super) async fn capture_request(
+        &self,
+        captures: &mut OwnedCaptures,
+        label: &str,
+        request: CollectionRequest,
+    ) -> Box<Captured> {
+        let provider: Arc<dyn Provider> = Arc::from(crate::registry::provider(&self.specification).unwrap());
         let captured = Box::new(
             Box::pin(
                 captures.capture(label, request, &CollectionCancellation::default(), |_| OperationalSource(provider)),

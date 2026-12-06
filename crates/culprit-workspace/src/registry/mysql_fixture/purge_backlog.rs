@@ -5,7 +5,7 @@ use support::Queryable;
 #[tokio::test]
 #[ignore = "requires the nonce-owned standalone MySQL or MariaDB fixture"]
 async fn a_pinned_read_view_grows_undo_history_past_the_configured_purge_lag_target() {
-    let fixture = OperationalFixture::open();
+    let fixture = OwnedServer::open();
     let mut writer = fixture.control().await;
     let hostname: String = writer.query_first("/* culprit */ SELECT @@hostname").await.unwrap().unwrap();
     assert_eq!(hostname, format!("culprit-smoke-mysql-{nonce}"));
