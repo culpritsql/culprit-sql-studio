@@ -83,6 +83,7 @@ NOTIFICATIONS = {
     "culprit-notify-webhook",
     "culprit-notify-github",
 }
+WAREHOUSE_FORBIDDEN_ADAPTERS = STORES | RECOVERY | AUTHENTICATION | NOTIFICATIONS
 COLLECTION_HOSTS = {"culprit-collector", "culprit-collector-host"}
 FLEET = STORES | RECOVERY | COLLECTION_HOSTS
 LOCAL_DATABASE_FILES = {"tempfile", "rusqlite"}
@@ -219,7 +220,7 @@ def default_rules():
         "culprit-mcp": FLEET | NOTIFICATIONS | {"culprit-warehouse"},
         "culprit-app": COLLECTION_HOSTS | NOTIFICATIONS,
         "culprit-archive-web": archive_host_forbidden | CLOUD | SOURCES | PGWIRE_SHARED | LOCAL_DATABASE_FILES | DATABASE_DRIVERS | NOTIFICATIONS,
-        "culprit-warehouse": archive_host_forbidden | {"process-wrap"} | CLOUD | SOURCES | PGWIRE_SHARED | LOCAL_DATABASE_FILES | DATABASE_DRIVERS | NOTIFICATIONS,
+        "culprit-warehouse": archive_host_forbidden | {"process-wrap"} | CLOUD | SOURCES | PGWIRE_SHARED | LOCAL_DATABASE_FILES | DATABASE_DRIVERS | WAREHOUSE_FORBIDDEN_ADAPTERS,
         "culprit-pgwire": SOURCES | FLEET | CLOUD | AUTHENTICATION | NOTIFICATIONS | lower_than_synthesis,
         "culprit-pgwire-host": SOURCES | FLEET | CLOUD | AUTHENTICATION | NOTIFICATIONS | lower_than_synthesis,
         "culprit-synthesis": (
@@ -361,8 +362,11 @@ def verify_final_manifest_graphs(workspace, roots, knowledge_rules):
     for package in sorted(roots | {package for _, package, _, _ in knowledge_rules}):
         if package not in workspace.packages:
             raise RuntimeError(f"missing final package: {package}")
+        forbidden = {"culprit-core"}
+        if package == "culprit-warehouse":
+            forbidden |= WAREHOUSE_FORBIDDEN_ADAPTERS
         for features in ((), ("default",), workspace.all_features(package)):
-            workspace.reject_dependencies(package, features, {"culprit-core"})
+            workspace.reject_dependencies(package, features, forbidden)
 
 
 def verify_sqlite_knowledge_manifests(workspace, knowledge_rules):
@@ -412,7 +416,8 @@ def verify_final_graphs(root=ROOT):
                edges="normal,build,dev")
     for package in sorted(FINAL_ROOTS):
         for features, target in FINAL_SELECTIONS:
-            verify(package, features, {"culprit-core"}, target=target)
+            forbidden = {"culprit-core"} | (WAREHOUSE_FORBIDDEN_ADAPTERS if package == "culprit-warehouse" else set())
+            verify(package, features, forbidden, target=target)
             if package == "culprit-warehouse":
                 verify_read_features(package, features, target=target)
     for package in sorted(STORES | RECOVERY):

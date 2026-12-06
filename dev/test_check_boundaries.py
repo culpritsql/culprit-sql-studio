@@ -1041,6 +1041,25 @@ class FinalArchitectureTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "culprit-read.*culprit-core"):
             BOUNDARIES.verify_final_manifest_graphs(workspace, {"culprit-read"}, [])
 
+    def test_warehouse_rejects_concrete_adapters_in_normal_build_and_optional_features(self):
+        self.assertTrue(BOUNDARIES.WAREHOUSE_FORBIDDEN_ADAPTERS <= BOUNDARIES.default_rules()["culprit-warehouse"])
+        for adapter in sorted(BOUNDARIES.WAREHOUSE_FORBIDDEN_ADAPTERS):
+            for kind in ("normal", "build", "optional-feature"):
+                with self.subTest(adapter=adapter, kind=kind):
+                    workspace = self.fixture()
+                    manifest = {"dev-dependencies": {adapter: {"path": adapter}}}
+                    workspace.packages["culprit-warehouse"] = manifest
+                    BOUNDARIES.verify_final_manifest_graphs(workspace, {"culprit-warehouse"}, [])
+                    if kind == "normal":
+                        manifest["dependencies"] = {adapter: {"path": adapter}}
+                    elif kind == "build":
+                        manifest["build-dependencies"] = {adapter: {"path": adapter}}
+                    else:
+                        manifest["dependencies"] = {adapter: {"path": adapter, "optional": True}}
+                        manifest["features"] = {"adapter-extra": [f"dep:{adapter}"]}
+                    with self.assertRaisesRegex(RuntimeError, rf"culprit-warehouse .*forbidden manifest dependencies {adapter}"):
+                        BOUNDARIES.verify_final_manifest_graphs(workspace, {"culprit-warehouse"}, [])
+
     def test_reader_refuses_target_specific_feature_activation(self):
         workspace = self.guard["Workspace"](BOUNDARIES.ROOT)
         cloud = "culprit-store-adx"
