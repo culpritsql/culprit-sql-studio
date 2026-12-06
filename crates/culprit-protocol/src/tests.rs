@@ -269,7 +269,7 @@ fn export_protocol_declarations() {
     ReadConnectionWork::export(&config).unwrap();
     connection::ConnectionSpec::export(&config).unwrap();
     connection::SshConfig::export(&config).unwrap();
-    Session::export(&config).unwrap();
+    crate::Session::export(&config).unwrap();
     SessionActionOutcome::export(&config).unwrap();
     SessionActionTarget::export(&config).unwrap();
     SessionResourceUsage::export(&config).unwrap();
