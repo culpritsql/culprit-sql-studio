@@ -1,9 +1,8 @@
 //! Native operational reads and their application projection share facts, not rendered labels.
 pub(crate) mod native;
 use crate::{conn::Pool, probe::Probe, read::ReadSession};
-use culprit_core::coverage::CoverageExt as _;
 use culprit_core::{
-    Coverage, FileKind, SnapshotDraft as Snapshot,
+    Coverage, DatabaseIdentity, FileKind, MeasurementScope, Observation, ObservationBody, ServerInfo,
     operations::{SpacePart, SpaceUsage},
 };
 use std::sync::Arc;
@@ -57,42 +56,49 @@ fn space(database: &str, fact: native::SpaceFact, source: &str) -> Option<SpaceU
         reuse_wait: fact.reuse_wait,
     })
 }
-fn attach(snapshot: &mut Snapshot, facts: native::Facts, source: &str) {
+fn append_observations(observations: &mut Vec<Observation>, database: &str, facts: native::Facts, source: &str) {
     match facts {
         native::Facts::Spaces(facts) | native::Facts::Files { spaces: facts, .. } => {
-            let db = snapshot.server.database.clone();
-            for item in facts.into_iter().filter_map(|fact| space(&db, fact, source)) {
-                snapshot.push_space(item);
-            }
+            observations.extend(
+                facts.into_iter().filter_map(|fact| space(database, fact, source)).map(Observation::from_space),
+            );
         }
         native::Facts::Sequences(sequences) => {
-            snapshot.extend_sequences(sequences.into_iter().map(|fact| fact.capacity))
+            observations.extend(sequences.into_iter().map(|fact| Observation::from_sequence(fact.capacity)))
         }
         // Editable status/history rows are retained independently in the typed suspect-pages read.
         // They are neither cumulative failure events nor evidence of current physical corruption.
         native::Facts::SuspectPages(_) => {}
     }
 }
+pub(crate) struct ScanOperations {
+    pub observations: Vec<Observation>,
+    pub suspect_pages: Option<culprit_mssql_knowledge::suspect_pages::SuspectPagesRead>,
+    pub coverage: Coverage,
+}
+
 pub(crate) async fn collect(
     pool: Arc<Pool>,
     probe: &Probe,
     target: culprit_core::telemetry::CollectionTarget,
-    snapshot: &mut Snapshot,
-) {
+    server: &ServerInfo,
+    identity: Option<&DatabaseIdentity>,
+) -> ScanOperations {
     let budget = culprit_core::telemetry::CollectionBudget {
         page_bytes: 8 * 1024 * 1024,
         total_timeout_ms: 120_000,
         ..Default::default()
     };
     let mut reader = ReadSession::new(pool, budget);
-    collect_with(&mut reader, probe, target, snapshot).await;
+    collect_with(&mut reader, probe, target, server, identity).await
 }
 async fn collect_with<R: crate::read::NativeRead>(
     reader: &mut R,
     probe: &Probe,
     target: culprit_core::telemetry::CollectionTarget,
-    snapshot: &mut Snapshot,
-) {
+    server: &ServerInfo,
+    identity: Option<&DatabaseIdentity>,
+) -> ScanOperations {
     use culprit_core::telemetry::*;
     let version = culprit_mssql_knowledge::SqlServerVersion {
         edition: u32::try_from(probe.engine_edition).unwrap_or_default(),
@@ -100,6 +106,8 @@ async fn collect_with<R: crate::read::NativeRead>(
     };
     let started = std::time::SystemTime::now();
     let mut coverage = Coverage::default();
+    let mut observations = Vec::new();
+    let mut suspect_pages = None;
     let mut staged = Vec::new();
     let mut stopped: Option<culprit_core::Error> = None;
     for kind in native::Kind::SCAN {
@@ -113,7 +121,7 @@ async fn collect_with<R: crate::read::NativeRead>(
         }
         let result = match &stopped {
             Some(error) => Err(error.clone()),
-            None => read_kind(reader, kind, &snapshot.server.database).await,
+            None => read_kind(reader, kind, &server.database).await,
         };
         if let Err(error) = &result
             && crate::read::stops_remaining_reads(error)
@@ -134,10 +142,13 @@ async fn collect_with<R: crate::read::NativeRead>(
             }
         });
         if kind == native::Kind::SuspectPages {
-            let settled = settled_suspect_pages(&target, &result, started, shutdown)
-                .and_then(|read| snapshot.set_mssql_suspect_pages(Some(read)));
-            if let Err(error) = settled {
-                result = Err(error);
+            let settled = settled_suspect_pages(&target, &result, started, shutdown).and_then(|read| {
+                culprit_mssql_knowledge::suspect_pages::validate_scan_read(server, identity, &read)?;
+                Ok(read)
+            });
+            match settled {
+                Ok(read) => suspect_pages = Some(read),
+                Err(error) => result = Err(error),
             }
         }
         if StorageRead::recognizes(kind.source().name) {
@@ -150,10 +161,10 @@ async fn collect_with<R: crate::read::NativeRead>(
                 ),
             });
         }
-        if let Some((facts, observations)) = coverage.read(kind.source(), result) {
+        if let Some((facts, originals)) = coverage.read(kind.source(), result) {
             coverage.completed(kind.source(), facts.len());
-            points.extend(observations.into_iter().filter(|row| StorageRead::recognizes(&row.source)));
-            attach(snapshot, facts, kind.source().name);
+            points.extend(originals.into_iter().filter(|row| StorageRead::recognizes(&row.source)));
+            append_observations(&mut observations, &server.database, facts, kind.source().name);
         }
     }
     let result = ObservationReadContext::collector(started, std::time::SystemTime::now()).and_then(|context| {
@@ -167,12 +178,16 @@ async fn collect_with<R: crate::read::NativeRead>(
         read.is_valid().then_some(read).ok_or_else(|| CollectionStop::InvalidPage.error())
     });
     match result {
-        Ok(read) => culprit_core::facts::mssql::set_storage_read(snapshot, Some(Box::new(read))),
+        Ok(read) => observations.push(Observation::new(
+            crate::sources::FILE_CAPACITY.name,
+            MeasurementScope::Database,
+            ObservationBody::Engine(culprit_core::facts::MssqlFact::Storage(Box::new(read)).into()),
+        )),
         Err(error) => {
             coverage.source_failed(&crate::sources::FILE_CAPACITY, &error);
         }
     }
-    coverage.append_to(snapshot);
+    ScanOperations { observations, suspect_pages, coverage }
 }
 async fn read_kind<R: crate::read::NativeRead>(
     reader: &mut R,

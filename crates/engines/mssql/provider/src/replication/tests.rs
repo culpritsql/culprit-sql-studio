@@ -1,4 +1,5 @@
 use super::*;
+use culprit_core::{ReplicaCondition, ReplicaRole};
 mod breadth;
 use crate::{
     resources::test_support::{FakeRead, replace},

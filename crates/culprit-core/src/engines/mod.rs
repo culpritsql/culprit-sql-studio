@@ -47,7 +47,6 @@ pub use culprit_postgres_portable::TIMESCALE_FRESHNESS_OPTION;
 pub use inputs::{EngineAccess, PlanView, ResolvedConnection};
 pub use inputs::{ResolvedReport, ResolvedSnapshot};
 pub use mssql::QueryStoreReadMode;
-pub use mssql::integrity_check_age_days as mssql_integrity_check_age_days;
 // Host fixture composition uses the owner’s production statement identity.
 pub use culprit_mysql_knowledge::activity::activity_statement_identity as mysql_activity_statement_identity;
 pub(crate) use native::native_spec_for_id;

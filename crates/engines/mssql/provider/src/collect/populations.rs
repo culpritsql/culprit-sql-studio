@@ -1,7 +1,7 @@
 //! Shared native acquisition precedes independent, exact-population snapshot projection.
 use super::*;
 use culprit_core::telemetry::{CollectionStop, NativeIdentity, SourceShutdown};
-use culprit_core::{PopulationSnapshots, QueryStoreScope, RuntimePopulationCatalog, WorkloadKind};
+use culprit_core::{QueryStoreScope, RuntimePopulationCatalog, Snapshot, WorkloadKind};
 
 mod retention;
 
@@ -82,14 +82,14 @@ impl Workloads {
         Ok(context.identity(host, port))
     }
 
-    pub(super) fn project(self, shared: Snapshot, options: &SnapshotOptions) -> Result<PopulationSnapshots> {
+    pub(super) fn project(self, shared: ScanEvidence, options: &SnapshotOptions) -> Result<PopulationAcquisition> {
         retention::project(shared, self, options)
     }
 
-    pub(super) fn project_requested(self, mut shared: Snapshot) -> Snapshot {
-        shared.runtime_populations = self.catalog;
-        self.requested.apply(&mut shared);
-        shared
+    pub(super) fn project_requested(self, mut shared: ScanEvidence, options: &SnapshotOptions) -> Result<Snapshot> {
+        shared.base.runtime_populations = self.catalog;
+        self.requested.apply(&mut shared, options)?;
+        shared.finish(options)
     }
 
     fn allows_cache_fallback(&self) -> bool {
@@ -140,18 +140,17 @@ impl WorkloadPart {
             .collect()
     }
 
-    fn apply(self, snapshot: &mut Snapshot) {
+    fn apply(self, scan: &mut ScanEvidence, options: &SnapshotOptions) -> Result<()> {
         // Connected-member wait totals cannot stand in for a selected Query Store group's missing/empty waits.
         if self.workload.as_ref().is_some_and(|workload| workload.kind == Some(WorkloadKind::QueryStore))
-            || snapshot.options.as_ref().is_some_and(|options| options.workload_population.is_some())
+            || options.workload_population.is_some()
             || !self.waits.is_empty()
         {
-            snapshot.waits = self.waits;
+            scan.base.waits = scan.native.record_waits(self.waits);
         }
-        snapshot.workload = self.workload;
-        self.outcome.append_to(snapshot);
-        let identity = snapshot.database_identity();
-        snapshot.bind_identity(identity);
+        scan.base.workload = scan.native.record_workload(self.workload)?;
+        scan.apply_coverage(self.outcome);
+        Ok(())
     }
 
     pub(super) fn finish_window(

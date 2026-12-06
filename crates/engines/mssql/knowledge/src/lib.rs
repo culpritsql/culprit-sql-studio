@@ -23,6 +23,7 @@ pub mod index_filter;
 pub mod index_widening;
 pub mod last_actual_plans;
 pub mod native_failures;
+mod native_time;
 pub mod operational_sections;
 pub mod operations;
 pub mod page_wait_blocking;

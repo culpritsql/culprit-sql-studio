@@ -1,7 +1,8 @@
 use super::*;
+use culprit_core::{PopulationSnapshots, SnapshotDraft as SavedSnapshot};
 
-fn shared() -> Box<Snapshot> {
-    let mut snapshot: Box<Snapshot> =
+fn shared() -> ScanEvidence {
+    let mut snapshot: Box<SavedSnapshot> =
         serde_json::from_str(include_str!("../../../../../../../../fixtures/mssql-demo.json")).unwrap();
     snapshot.options = Some(SnapshotOptions::default());
     snapshot.workload = None;
@@ -13,7 +14,13 @@ fn shared() -> Box<Snapshot> {
         state: culprit_core::SourceState::Collected,
         reason: None,
     }];
-    snapshot
+    let pair = snapshot.checked_pair().unwrap();
+    ScanEvidence { base: pair.base().fields().clone(), native: pair.native().clone() }
+}
+
+fn compose(acquisition: PopulationAcquisition, options: &SnapshotOptions) -> PopulationSnapshots {
+    let roster = culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap();
+    acquisition.compose(roster.require(&engine_ids::MSSQL).unwrap(), &roster, options).unwrap()
 }
 
 fn workloads(catalog: &RuntimePopulationCatalog) -> Workloads {
@@ -48,12 +55,12 @@ fn catalog() -> RuntimePopulationCatalog {
 fn an_output_limit_preserves_every_selector_but_never_leaves_omitted_catalog_data_healthy_empty() {
     let catalog = catalog();
     let mut shared = shared();
-    shared.runtime_populations = Some(catalog.clone());
-    let shared_name = shared.tables[0].name.clone();
-    let common = serialized_size(&shared, MAX_POPULATION_SNAPSHOT_BYTES).unwrap();
+    shared.base.runtime_populations = Some(catalog.clone());
+    let shared_name = shared.base.tables[0].name.clone();
+    let options = SnapshotOptions::default();
+    let common = serialized_size(&shared.clone().finish(&options).unwrap(), MAX_POPULATION_SNAPSHOT_BYTES).unwrap();
     let limit = common * 2;
-    let options = shared.options.clone().unwrap();
-    let batch = project_with_limit(*shared, workloads(&catalog), &options, limit).unwrap();
+    let batch = compose(project_with_limit(shared, workloads(&catalog), &options, limit).unwrap(), &options);
     assert_eq!(batch.requested.tables[0].name, shared_name, "the requested native capture retains its shared facts");
     assert_eq!(batch.populations.len(), 2);
     assert!(serialized_size(&batch, limit).unwrap() <= limit);
@@ -80,9 +87,9 @@ fn an_output_limit_preserves_every_selector_but_never_leaves_omitted_catalog_dat
 fn a_missing_native_workload_still_retains_catalog_and_independent_default_cache_semantics() {
     let catalog = catalog();
     let shared = shared();
-    let options = shared.options.clone().unwrap();
+    let options = SnapshotOptions::default();
     let mut workloads = workloads(&catalog);
-    let original: Box<Snapshot> =
+    let original: Box<SavedSnapshot> =
         serde_json::from_str(include_str!("../../../../../../../../fixtures/mssql-demo.json")).unwrap();
     let mut cache = original.workload.unwrap();
     cache.kind = Some(WorkloadKind::PlanCache);
@@ -93,7 +100,7 @@ fn a_missing_native_workload_still_retains_catalog_and_independent_default_cache
     cache.population = None;
     cache.population_catalog = None;
     workloads.requested.workload = Some(cache);
-    let batch = project(*shared, workloads, &options).unwrap();
+    let batch = compose(project(shared, workloads, &options).unwrap(), &options);
     assert_eq!(batch.catalog.as_ref(), Some(&catalog));
     let cache = batch.requested.workload.as_ref().unwrap();
     assert_eq!(cache.kind, Some(WorkloadKind::PlanCache));
@@ -107,7 +114,7 @@ fn a_missing_native_workload_still_retains_catalog_and_independent_default_cache
 
 #[test]
 fn retained_workloads_share_one_budget_and_bounded_serialization_stops_without_building_an_output_buffer() {
-    let original: Box<Snapshot> =
+    let original: Box<SavedSnapshot> =
         serde_json::from_str(include_str!("../../../../../../../../fixtures/mssql-demo.json")).unwrap();
     let workload = original.workload.unwrap();
     let statements: std::collections::HashMap<String, crate::query_store::costs::CompilationStatement> =

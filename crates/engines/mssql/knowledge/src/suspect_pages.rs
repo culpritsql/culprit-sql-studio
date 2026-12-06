@@ -247,6 +247,22 @@ fn unavailable_section(reason: Option<LocalizedText>) -> SuspectPagesSection {
 }
 
 /// Qualify the declared witness independently of report wording.
+pub fn validate_scan_read(
+    server: &culprit_model::ServerInfo,
+    identity: Option<&culprit_model::DatabaseIdentity>,
+    read: &SuspectPagesRead,
+) -> Result<()> {
+    if server.engine != crate::ID
+        || !matches!(read.description.scope, SuspectPagesScope::Scan { .. })
+        || read.description.target.database().is_none_or(|database| {
+            database.database != server.database || identity.is_some_and(|identity| database != identity)
+        })
+    {
+        return Err(CollectionStop::InvalidPage.error());
+    }
+    validate_read(read)
+}
+
 pub fn validate_read(read: &SuspectPagesRead) -> Result<()> {
     admit_description(&read.description)?;
     own(read)?;

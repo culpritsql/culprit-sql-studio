@@ -39,6 +39,15 @@ impl SnapshotAcquisition {
         Ok(Self(Acquisition::Checked(Box::new(snapshot))))
     }
 
+    /// Seal a SQL Server scan built from its portable fields and settled native originals.
+    pub fn from_mssql(snapshot: Snapshot) -> Result<Self> {
+        if snapshot.native().owner != engine_ids::MSSQL {
+            return Err(CollectionStop::InvalidPage.error());
+        }
+        require_source_ownership(snapshot.native())?;
+        Ok(Self(Acquisition::Checked(Box::new(snapshot))))
+    }
+
     pub fn from_clickhouse(input: ClickHouseAcquisition) -> Self {
         Self(Acquisition::ClickHouse(Box::new(input)))
     }

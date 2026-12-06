@@ -4,7 +4,19 @@ use crate::{
     resources::test_support::FakeRead,
     value::Rec,
 };
-use culprit_core::engine_ids;
+use culprit_core::{SnapshotDraft as Snapshot, coverage::CoverageExt as _, engine_ids};
+
+async fn collect_into_fixture(
+    io: &mut FakeRead,
+    probe: &crate::probe::Probe,
+    target: CollectionTarget,
+    snapshot: &mut Snapshot,
+) {
+    let read = collect_with(io, probe, target, &snapshot.server, snapshot.identity.as_ref()).await;
+    snapshot.observations.extend(read.observations);
+    snapshot.suspect_pages = read.suspect_pages;
+    read.coverage.append_to(snapshot);
+}
 use culprit_core::{SourceState, telemetry::*};
 fn fresh_snapshot() -> Snapshot {
     let mut snapshot: Snapshot = serde_json::from_str(include_str!(concat!(
@@ -36,7 +48,7 @@ async fn scan_and_operational_stream_reuse_the_same_exact_points_only_after_conf
     let mut snapshot = fresh_snapshot();
     let mut probe = crate::probe::tests::probe(3, false);
     probe.database = "sample".into();
-    collect_with(&mut io, &probe, target(), &mut snapshot).await;
+    collect_into_fixture(&mut io, &probe, target(), &mut snapshot).await;
     assert_eq!(io.calls.len(), 5);
     assert_eq!(io.closed, 1);
     assert_eq!(snapshot.spaces().count(), 3);
@@ -52,7 +64,7 @@ async fn uncertain_shutdown_discards_staged_positives_and_preserves_explicit_una
     io.shutdown = SourceShutdown::Unconfirmed;
     let mut snapshot = fresh_snapshot();
     let probe = crate::probe::tests::probe(3, false);
-    collect_with(&mut io, &probe, target(), &mut snapshot).await;
+    collect_into_fixture(&mut io, &probe, target(), &mut snapshot).await;
     assert_eq!(io.closed, 1);
     assert!((snapshot.spaces().next().is_none()));
     let history = snapshot.mssql_suspect_pages().unwrap();
@@ -69,7 +81,7 @@ async fn terminal_source_failure_stops_siblings_while_denied_metadata_keeps_inde
     let mut io = FakeRead::new(vec![Err(crate::read::ReadError::Stopped(CollectionStop::TimedOut))]);
     let mut snapshot = fresh_snapshot();
     let probe = crate::probe::tests::probe(3, false);
-    collect_with(&mut io, &probe, target(), &mut snapshot).await;
+    collect_into_fixture(&mut io, &probe, target(), &mut snapshot).await;
     assert_eq!(io.calls.len(), 1);
     assert_eq!(io.closed, 1);
     assert!(
@@ -86,7 +98,7 @@ async fn terminal_source_failure_stops_siblings_while_denied_metadata_keeps_inde
     )));
     let mut io = FakeRead::new(responses);
     let mut snapshot = fresh_snapshot();
-    collect_with(&mut io, &probe, target(), &mut snapshot).await;
+    collect_into_fixture(&mut io, &probe, target(), &mut snapshot).await;
     assert_eq!(io.calls.len(), 5);
     assert_eq!(io.closed, 1);
     let read = culprit_core::facts::mssql::storage_read(&snapshot).unwrap();
@@ -105,7 +117,7 @@ async fn retained_history_statuses_stay_visible_without_becoming_cumulative_chec
         let mut io = FakeRead::new(rows);
         let mut snapshot = fresh_snapshot();
         let probe = crate::probe::tests::probe(3, false);
-        collect_with(&mut io, &probe, target(), &mut snapshot).await;
+        collect_into_fixture(&mut io, &probe, target(), &mut snapshot).await;
         let point = &snapshot.mssql_suspect_pages().unwrap().rows[0].row;
         assert_eq!(point.retained_rows.get(), total as u64);
         assert_eq!(point.active_rows.get(), active as u64);
@@ -137,7 +149,7 @@ pub(crate) async fn scan_suspect_pages(row: Rec, taken_at: &str, target: Collect
     snapshot.server.database.clone_from(&snapshot.identity.as_ref().unwrap().database);
     snapshot.taken_at = taken_at.into();
     let probe = crate::probe::tests::probe(3, false);
-    collect_with(&mut io, &probe, target, &mut snapshot).await;
+    collect_into_fixture(&mut io, &probe, target, &mut snapshot).await;
     assert_eq!(io.calls.len(), 5);
     assert_eq!(io.closed, 1);
     snapshot

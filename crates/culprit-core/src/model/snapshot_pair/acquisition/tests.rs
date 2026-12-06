@@ -9,6 +9,30 @@ fn clickhouse_demo() -> SnapshotDraft {
 }
 
 #[test]
+fn sql_server_pair_preserves_snapshot_and_disclosure_and_refuses_a_foreign_source() {
+    let original: SnapshotDraft =
+        serde_json::from_str(include_str!("../../../../../../fixtures/mssql-demo.json")).unwrap();
+    let pair = original.checked_pair().unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL, engine_ids::SQLITE]).unwrap();
+    let owner = roster.require(&engine_ids::MSSQL).unwrap();
+    let wrong = roster.require(&engine_ids::SQLITE).unwrap();
+    assert!(SnapshotAcquisition::from_mssql(pair.clone()).unwrap().compose(wrong, &roster).is_err());
+    let acquired = SnapshotAcquisition::from_mssql(pair).unwrap().compose(owner, &roster).unwrap();
+    assert_eq!(serde_json::to_vec(&acquired).unwrap(), serde_json::to_vec(&original).unwrap());
+
+    let redact = |snapshot| {
+        let opened = ResolvedSnapshot::open(snapshot, &roster, owner).unwrap();
+        serde_json::to_vec(&crate::redact::redact_snapshot_in(&opened).unwrap()).unwrap()
+    };
+    assert_eq!(redact(&acquired), redact(&original));
+
+    let mut mixed = original;
+    mixed.observations.push(clickhouse_demo().observations.remove(0));
+    let error = SnapshotAcquisition::from_mssql(mixed.checked_pair().unwrap()).err().unwrap();
+    assert_eq!(CollectionStop::from_error(&error), CollectionStop::InvalidPage);
+}
+
+#[test]
 fn typed_clickhouse_acquisition_keeps_the_scan_wire_and_checks_the_host_owner() {
     let mut draft = clickhouse_demo();
     let query = &mut draft.workload.as_mut().unwrap().queries[0];

@@ -170,6 +170,23 @@ pub struct Observation {
 }
 
 impl Observation {
+    pub fn from_space(space: SpaceUsage) -> Self {
+        let scope = match space.scope {
+            FileScope::Database => MeasurementScope::Database,
+            FileScope::Server => MeasurementScope::Server,
+        };
+        let src = match space.kind {
+            crate::FileKind::Log => crate::source_id::LOG_CAPACITY,
+            crate::FileKind::Temp => crate::source_id::TEMP_CAPACITY,
+            _ => crate::source_id::FILE_CAPACITY,
+        };
+        Self::new(src, scope, ObservationBody::Space(space))
+    }
+
+    pub fn from_sequence(sequence: SequenceCapacity) -> Self {
+        Self::database(crate::source_id::SEQUENCE_CAPACITY, ObservationBody::Sequence(sequence))
+    }
+
     pub fn new(source: impl Into<SourceId>, scope: MeasurementScope, body: ObservationBody) -> Self {
         Self { source: source.into(), key: String::new(), scope, identity: None, window: None, coverage: None, body }
     }
@@ -499,16 +516,7 @@ impl crate::SnapshotDraft {
     }
 
     pub fn push_space(&mut self, space: SpaceUsage) {
-        let scope = match space.scope {
-            FileScope::Database => MeasurementScope::Database,
-            FileScope::Server => MeasurementScope::Server,
-        };
-        let src = match space.kind {
-            crate::FileKind::Log => crate::source_id::LOG_CAPACITY,
-            crate::FileKind::Temp => crate::source_id::TEMP_CAPACITY,
-            _ => crate::source_id::FILE_CAPACITY,
-        };
-        self.observations.push(Observation::new(src, scope, ObservationBody::Space(space)));
+        self.observations.push(Observation::from_space(space));
     }
 
     pub fn set_spaces(&mut self, spaces: Vec<SpaceUsage>) {
@@ -564,8 +572,7 @@ impl crate::SnapshotDraft {
     }
 
     pub fn push_sequence(&mut self, seq: SequenceCapacity) {
-        self.observations
-            .push(Observation::database(crate::source_id::SEQUENCE_CAPACITY, ObservationBody::Sequence(seq)));
+        self.observations.push(Observation::from_sequence(seq));
     }
 
     pub fn extend_sequences(&mut self, sequences: impl IntoIterator<Item = SequenceCapacity>) {

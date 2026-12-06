@@ -2865,6 +2865,18 @@ def verify_sqlite_read_ownership(root, rust):
 
 
 
+def verify_mssql_scan_ownership(root, rust):
+    provider = root / "crates/engines/mssql/provider"
+    if not (provider / "src/lib.rs").is_file():
+        return
+    for path, code in rust.under(provider):
+        syntax = mask_tokens(code, literals=True)
+        if match := re.search(r"\b(?:SnapshotDraft|PopulationSnapshots|from_snapshot|into_draft|checked_pair)\b",
+                              syntax):
+            raise RuntimeError(location(path.relative_to(root), code, match.start(),
+                                        "SQL Server scan must return its paired acquisition"))
+
+
 def verify_family_scan_ownership(root, rust):
     for engine, label in (("postgres", "PostgreSQL"), ("yugabyte", "YugabyteDB")):
         provider = root / "crates/engines" / engine / "provider"
@@ -3590,6 +3602,7 @@ def verify_semantic_boundaries(root=ROOT, *, strict=None):
     verify_sqlite_read_ownership(root, rust)
     verify_family_catalog_wire_binding(root, rust)
     verify_family_scan_ownership(root, rust)
+    verify_mssql_scan_ownership(root, rust)
     verify_family_fact_ownership(root, rust)
     verify_mysql_native_ownership(root, rust)
     verify_family_read_ownership(root, rust)

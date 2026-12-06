@@ -1,5 +1,10 @@
 use super::*;
-use culprit_core::telemetry::TelemetryRecord;
+use culprit_core::{SnapshotDraft as Snapshot, coverage::CoverageExt as _, telemetry::TelemetryRecord};
+
+async fn collect_into_fixture(reader: &mut FakeRead, edition: i64, grant_hint: &str, snapshot: &mut Snapshot) {
+    let coverage = collect_from(reader, edition, grant_hint, &mut snapshot.settings, &mut snapshot.pressure).await;
+    coverage.append_to(snapshot);
+}
 
 #[tokio::test]
 async fn database_group_and_replica_scopes_retain_exact_native_positions_clocks_and_connection_metadata() {
@@ -199,7 +204,7 @@ fn scan_snapshot() -> Snapshot {
 async fn scan_retains_the_same_raw_read_with_actual_family_visibility_but_no_borrowed_native_owner() {
     let mut reader = FakeRead::new(vec![Ok(vec![layout(Val::Int(1), 1)]), Ok(vec![primary(), availability()])]);
     let mut snapshot = scan_snapshot();
-    collect_from(&mut reader, 3, "controlled permission guidance", &mut snapshot).await;
+    collect_into_fixture(&mut reader, 3, "controlled permission guidance", &mut snapshot).await;
     let pressure = snapshot.pressure.as_ref().unwrap();
     let raw = pressure.native.replication.as_ref().unwrap();
     assert!(raw.is_valid());
@@ -232,7 +237,7 @@ async fn unconfirmed_scan_shutdown_publishes_neither_native_facts_nor_legacy_met
         let mut reader = FakeRead::new(vec![Ok(vec![layout(Val::Int(1), 1)]), reply]);
         reader.shutdown = culprit_core::telemetry::SourceShutdown::Unconfirmed;
         let mut snapshot = scan_snapshot();
-        collect_from(&mut reader, 3, "controlled permission guidance", &mut snapshot).await;
+        collect_into_fixture(&mut reader, 3, "controlled permission guidance", &mut snapshot).await;
         let pressure = snapshot.pressure.as_ref().unwrap();
         assert!(pressure.native.replication.is_none() && pressure.replicas.is_empty());
         assert!(snapshot.settings.iter().all(|setting| setting.name != culprit_core::REPLICA_SETTING));
@@ -251,7 +256,7 @@ async fn confirmed_scan_preserves_a_failed_native_family_and_the_other_family_wi
         Ok(vec![unavailable(229)]),
     ]);
     let mut snapshot = scan_snapshot();
-    collect_from(&mut reader, 8, "controlled permission guidance", &mut snapshot).await;
+    collect_into_fixture(&mut reader, 8, "controlled permission guidance", &mut snapshot).await;
     let raw = snapshot.pressure.as_ref().unwrap().native.replication.as_ref().unwrap();
     assert!(raw.is_valid());
     assert_eq!(raw.sources[0].state, culprit_core::SourceState::Collected);
@@ -269,7 +274,7 @@ async fn unconfirmed_scan_records_registered_failures_for_both_unavailable_repli
     let mut reader = FakeRead::new(vec![Ok(vec![unavailable(229)]), Ok(vec![unavailable(229)])]);
     reader.shutdown = culprit_core::telemetry::SourceShutdown::Unconfirmed;
     let mut snapshot = scan_snapshot();
-    collect_from(&mut reader, 8, "controlled permission guidance", &mut snapshot).await;
+    collect_into_fixture(&mut reader, 8, "controlled permission guidance", &mut snapshot).await;
 
     for id in ["availability-group-state", "geo-replication-links"] {
         assert_eq!(snapshot.source_outcome(id).unwrap().state, culprit_core::SourceState::Unavailable);
@@ -294,7 +299,7 @@ async fn unconfirmed_shutdown_keeps_the_existing_native_family_failure_without_p
         FakeRead::new(vec![Ok(vec![layout(Val::Null, 1)]), Ok(vec![secondary]), Ok(vec![unavailable(229)])]);
     reader.shutdown = culprit_core::telemetry::SourceShutdown::Unconfirmed;
     let mut snapshot = scan_snapshot();
-    collect_from(&mut reader, 8, "controlled permission guidance", &mut snapshot).await;
+    collect_into_fixture(&mut reader, 8, "controlled permission guidance", &mut snapshot).await;
     assert!(snapshot.pressure.as_ref().unwrap().native.replication.is_none());
     assert!(snapshot.pressure.as_ref().unwrap().replicas.is_empty());
     assert!(snapshot.settings.iter().all(|setting| setting.name != culprit_core::REPLICA_SETTING));
