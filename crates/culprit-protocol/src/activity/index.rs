@@ -7,6 +7,9 @@ use crate::CollectionStop;
 
 pub trait ActivityFrameParticipant {
     fn activity_key(&self) -> &ActivityKey;
+    fn current_statement_identity(&self) -> Option<&culprit_model::NativeIdentity> {
+        None
+    }
     fn is_valid(&self) -> bool;
     fn has_session_generation_authority(&self) -> bool;
 }

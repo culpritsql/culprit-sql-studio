@@ -459,6 +459,10 @@ impl culprit_protocol::activity::ActivityFrameParticipant for ActivityObservatio
         &self.key
     }
 
+    fn current_statement_identity(&self) -> Option<&NativeIdentity> {
+        self.statement_identity.as_ref()
+    }
+
     fn is_valid(&self) -> bool {
         ActivityObservation::is_valid(self)
     }

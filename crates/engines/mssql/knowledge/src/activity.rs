@@ -1,5 +1,6 @@
 //! Native request, wait and guarded SQL payloads.
 
+pub mod locks;
 pub mod session_context;
 
 #[derive(Clone, Copy)]
