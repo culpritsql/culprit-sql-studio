@@ -4,6 +4,21 @@ use crate::Engine;
 
 /// Source-owned evidence, catalogs, and native admission for one engine.
 pub trait NativeEngineSpec: Send + Sync {
+    /// Engine-declared display labels for engine-specific plan rules.
+    fn plan_rule_labels(&self) -> &'static [culprit_check_kit::plan_rule_labels::RuleLabel] {
+        &[]
+    }
+
+    /// Node table kinds preserved across plan catalog enrichment when no catalog override applies.
+    fn preserved_plan_table_kinds(&self) -> &'static [&'static str] {
+        &[]
+    }
+
+    /// Synthetic computed-expression output column prefixes omitted from lookup include suggestions.
+    fn synthetic_plan_column_prefixes(&self) -> &'static [&'static str] {
+        &[]
+    }
+
     /// Engine-declared source IDs used by portable evidence rules.
     fn evidence_policy(&self) -> culprit_check_kit::evidence::requirements::EvidencePolicy {
         culprit_check_kit::evidence::requirements::EvidencePolicy::default()

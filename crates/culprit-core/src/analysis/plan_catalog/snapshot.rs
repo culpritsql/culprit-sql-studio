@@ -54,6 +54,7 @@ impl<'a> SnapshotCatalog<'a> {
                 tables: &self.tables,
                 partition_parents: &self.partitions,
                 table_kinds: &self.kinds,
+                preserved_table_kinds: crate::engines::native_spec_for_id(policy.id).preserved_plan_table_kinds(),
                 logical_rows: self.rows.as_ref(),
                 parallel_settings: self.parallel.as_deref().map(|settings| (&self.owner, settings)),
                 stopped,

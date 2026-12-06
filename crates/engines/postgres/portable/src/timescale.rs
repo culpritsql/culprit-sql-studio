@@ -3,6 +3,12 @@
 use crate::dialect::Postgres;
 use culprit_model::dialect::{Dialect, IndexKeys, NewIndex, included, unique};
 
+/// Table kind preserved on plan nodes when TimescaleDB metadata could not resolve a hypertable or chunk.
+pub const UNRESOLVED_TABLE_KIND: &str = "timescale-unresolved";
+
+/// Node table kinds preserved across catalog enrichment on PostgreSQL / TimescaleDB plans.
+pub const PRESERVED_TABLE_KINDS: &[&str] = &[UNRESOLVED_TABLE_KIND];
+
 pub(crate) struct Timescale {
     pub per_chunk: bool,
 }

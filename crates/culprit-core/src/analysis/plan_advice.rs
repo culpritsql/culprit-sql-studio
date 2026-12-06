@@ -270,6 +270,7 @@ fn lookup_advice(
         policy.grammar(),
         &catalog,
         lookup.facts().output_columns.as_deref().unwrap_or_default(),
+        crate::engines::native_spec_for_id(policy.id).synthetic_plan_column_prefixes(),
     );
     let note = match engine {
         Some(access) => {

@@ -66,6 +66,24 @@ impl MssqlPlanRule {
     }
 }
 
+/// Display labels for SQL Server's engine-specific plan rules.
+#[cfg(feature = "native-profile")]
+pub const PLAN_RULE_LABELS: &[(PlanRuleId, culprit_model::i18n::CatalogKey<'static>)] = &[
+    (MssqlPlanRule::KeyLookups.id(), culprit_model::catalog_key!("insight.key_lookups.rule")),
+    (MssqlPlanRule::MissingIndexHint.id(), culprit_model::catalog_key!("insight.missing_index_hint.rule")),
+    (MssqlPlanRule::ImplicitConversion.id(), culprit_model::catalog_key!("insight.implicit_conversion.rule")),
+    (MssqlPlanRule::ScalarUdf.id(), culprit_model::catalog_key!("insight.scalar_udf.rule")),
+    (MssqlPlanRule::ParallelismBlocked.id(), culprit_model::catalog_key!("insight.parallelism_blocked.rule")),
+    (MssqlPlanRule::EagerSpool.id(), culprit_model::catalog_key!("insight.eager_spool.rule")),
+    (MssqlPlanRule::MemoryGrant.id(), culprit_model::catalog_key!("insight.memory_grant.rule")),
+    (MssqlPlanRule::MemoryGrantFeedback.id(), culprit_model::catalog_key!("insight.memory_grant_feedback.rule")),
+    (MssqlPlanRule::MissingStatistics.id(), culprit_model::catalog_key!("insight.missing_statistics.rule")),
+    (MssqlPlanRule::OptimizerTimeout.id(), culprit_model::catalog_key!("insight.optimizer_timeout.rule")),
+    (MssqlPlanRule::LegacyCe.id(), culprit_model::catalog_key!("insight.legacy_ce.rule")),
+    (MssqlPlanRule::ManyToMany.id(), culprit_model::catalog_key!("insight.many_to_many.rule")),
+    (MssqlPlanRule::RemoteQuery.id(), culprit_model::catalog_key!("insight.remote_query.rule")),
+];
+
 pub(super) fn contribute(
     input: ContributionInput<'_>,
     _native: Option<&MssqlPlanFacts>,

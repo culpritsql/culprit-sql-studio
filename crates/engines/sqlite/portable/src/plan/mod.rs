@@ -14,6 +14,11 @@ pub use text::{parse_text_in, plan_from_rows_for_grammar};
 
 pub type OwnerFacts = NoNativePlanFacts;
 
+/// Display labels for SQLite's engine-specific plan rules.
+#[cfg(feature = "native-profile")]
+pub const PLAN_RULE_LABELS: &[(culprit_model::plan::PlanRuleId, culprit_model::i18n::CatalogKey<'static>)] =
+    &[(culprit_model::plan::PlanRuleId::from_static("automatic-index"), catalog_key!("insight.automatic_index.rule"))];
+
 pub const CODEC_SQLITE_TEXT: CodecRegistration<OwnerFacts> = CodecRegistration {
     tag: "sqlite-text",
     label: catalog_key!("engine.plans.format.sqlite_text"),

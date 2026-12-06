@@ -32,7 +32,9 @@ pub fn mark_query_in(plan: &mut Plan, statement: &str, policy: crate::PlanPolicy
 }
 
 fn mark_query_for(plan: &mut Plan, statement: &str, owner: &EngineId) {
-    culprit_checks::plan_catalog::mark_statistics_maintenance(plan, maintains_statistics(owner, statement));
+    let operation = maintains_statistics(owner, statement)
+        .then_some(culprit_mssql_portable::plan::STATISTICS_MAINTENANCE_OPERATION);
+    culprit_checks::plan_catalog::mark_statistics_maintenance(plan, operation);
 }
 
 mod snapshot;

@@ -118,6 +118,14 @@ const ARCHIVE_PLACEHOLDERS: &[&str] = crate::source_id::archive_sources![
 ];
 
 impl NativeEngineSpec for Mssql {
+    fn plan_rule_labels(&self) -> &'static [culprit_check_kit::plan_rule_labels::RuleLabel] {
+        portable::plan::PLAN_RULE_LABELS
+    }
+
+    fn synthetic_plan_column_prefixes(&self) -> &'static [&'static str] {
+        portable::plan::SYNTHETIC_COLUMN_PREFIXES
+    }
+
     fn evidence_policy(&self) -> culprit_check_kit::evidence::requirements::EvidencePolicy {
         culprit_check_kit::evidence::requirements::EvidencePolicy {
             settings_sources: &[

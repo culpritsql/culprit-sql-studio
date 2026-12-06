@@ -11,6 +11,7 @@ mod timescale;
 
 pub use dialect::{Postgres, RESERVED_IDENTIFIERS};
 pub use profile::{PLAN_POLICY, PRIMARY_PRODUCT, PROFILE, TIMESCALE_FRESHNESS_OPTION};
+pub use timescale::{PRESERVED_TABLE_KINDS, UNRESOLVED_TABLE_KIND};
 
 pub const ID: EngineId = EngineId::from_static("postgres");
 

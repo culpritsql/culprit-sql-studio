@@ -120,7 +120,7 @@ fn bind_for(
         CheckId::parse(ID).expect("declared check ID"),
         Contributed::new(crate::analysis::portable::scan_origin(source, base), readings),
         crate::analysis::support::query_handle_of,
-        culprit_check_kit::plan_rule_labels::label,
+        crate::native_spec(source.engine()).plan_rule_labels(),
     )
 }
 

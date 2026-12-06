@@ -4,6 +4,7 @@ use culprit_check_kit::{
     Applicability, CheckDecl, Contributed, Decision, Diagnosis, Evidence, ImpactEvidence, Scan, ScoreBasis, Verdict,
     Wording, Words,
     evidence::{severity_for_amount, severity_for_share, severity_for_workload_time},
+    plan_rule_labels::{RuleLabel, label_with},
     share_score,
     statement_handle::Handle,
     workload_finding::{QueryImpact, number, query_impact},
@@ -12,7 +13,7 @@ use culprit_model::finding::{
     Category, Confidence, ElapsedTimeExplanation, FindingCause, FindingFacts, FindingRole, NothingToCheck, QueryRef,
     Subject, SubjectKind, WorkloadDependency,
 };
-use culprit_model::plan::{PlanInsight, PlanRuleId};
+use culprit_model::plan::PlanInsight;
 use culprit_model::workload::{QueryStat, Workload};
 use culprit_model::{Capability, CheckId, EngineOwners, EngineRefusal, Fix, Result, Severity, Unit, format, key, t};
 
@@ -43,7 +44,7 @@ pub struct PlanInsightsDiagnosis {
     declaration: CheckDecl,
     readings: Contributed<Vec<PlanInsightReading>>,
     handle: fn(&QueryStat) -> Handle,
-    rule_label: fn(&PlanRuleId) -> String,
+    owner_rule_labels: &'static [RuleLabel],
 }
 
 impl PlanInsightsDiagnosis {
@@ -51,14 +52,14 @@ impl PlanInsightsDiagnosis {
         id: CheckId,
         readings: Contributed<Vec<PlanInsightReading>>,
         handle: fn(&QueryStat) -> Handle,
-        rule_label: fn(&PlanRuleId) -> String,
+        owner_rule_labels: &'static [RuleLabel],
     ) -> Self {
         let mut declaration = CheckDecl::new(id, Category::Queries);
         declaration.applicability = Applicability::Where(|owner| owner.spec().check_support().btree_duplicate_or_fk);
         declaration.capabilities = &[Capability::QueryPlans];
         declaration.refine_role = Some(FindingRole::PlanInsights);
         declaration.explains_elapsed_time = Some(ElapsedTimeExplanation::AtOwnSeverity);
-        Self { declaration, readings, handle, rule_label }
+        Self { declaration, readings, handle, owner_rule_labels }
     }
 }
 
@@ -140,7 +141,7 @@ impl Diagnosis for PlanInsightsDiagnosis {
     }
 
     fn word(&self, _: &Wording<'_>, case: &InsightGroup<'_>) -> Words {
-        words(case, (self.handle)(case.query), (self.rule_label)(&case.first.insight.rule))
+        words(case, (self.handle)(case.query), label_with(&case.first.insight.rule, self.owner_rule_labels))
     }
 }
 
