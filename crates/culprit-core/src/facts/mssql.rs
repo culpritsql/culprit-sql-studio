@@ -14,6 +14,8 @@ mod live;
 pub use live::bind_live;
 mod replication;
 pub use investigations::PageWaitTargetCapture;
+mod scan;
+pub use scan::MssqlScanBindings;
 mod snapshot;
 mod storage;
 pub use storage::{BoundOperationalScan, bind_operational_rows, bind_operational_scan};
