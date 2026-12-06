@@ -1,10 +1,11 @@
 //! One bounded native reader serves interactive replication advice and telemetry export.
+use crate::pressure::PressureReading;
 use crate::{
     read::{NativeRead, ReadError, integer, invalid_data, optional_integer, optional_text, text},
     value::Rec,
 };
 use culprit_core::{
-    Coverage, Pressure, Replica, Result, Setting,
+    Coverage, Replica, Result, Setting,
     telemetry::{AvailabilityReplicaSample, CollectionStop, GeoReplicationSample, ReplicationFact, canonical_time},
 };
 use std::collections::BTreeSet;
@@ -171,7 +172,7 @@ pub(crate) async fn collect(
     pool: std::sync::Arc<crate::conn::Pool>,
     probe: &crate::probe::Probe,
     settings: &mut Vec<Setting>,
-    pressure: &mut Option<Pressure>,
+    pressure: &mut Option<PressureReading>,
 ) -> Coverage {
     let mut reader = crate::read::ReadSession::new(pool, culprit_protocol::CollectionBudget::default());
     collect_from(&mut reader, probe.engine_edition, &probe.grant_hint(), settings, pressure).await
@@ -182,7 +183,7 @@ async fn collect_from<R: NativeRead>(
     edition: i64,
     grant_hint: &str,
     settings: &mut Vec<Setting>,
-    pressure: &mut Option<Pressure>,
+    pressure: &mut Option<PressureReading>,
 ) -> Coverage {
     use culprit_core::telemetry::{ObservationReadContext, ReplicationSnapshot, SourceShutdown};
     let from = std::time::SystemTime::now();
@@ -236,7 +237,9 @@ async fn collect_from<R: NativeRead>(
                     record_local_role(settings, facts);
                 }
                 pressure
-                    .get_or_insert_with(Pressure::default)
+                    .get_or_insert_with(PressureReading::default)
+                    .readings
+                    .base
                     .replicas
                     .extend(record_application_result(&mut coverage, rows));
                 if !source.complete_scope && source.state != culprit_model::SourceState::Unavailable {
@@ -246,7 +249,7 @@ async fn collect_from<R: NativeRead>(
                     );
                 }
             }
-            pressure.get_or_insert_with(Pressure::default).native.replication = Some(Box::new(raw));
+            pressure.get_or_insert_with(PressureReading::default).contexts.replication = Some(Box::new(raw));
         }
         Err(error) => coverage.source_failed(&crate::sources::REPLICATION, &error),
     }

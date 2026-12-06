@@ -118,3 +118,5 @@ pub mod hyperscale_log_components;
 
 pub mod native_fields;
 pub mod schedulers;
+
+pub mod scan_pressure;

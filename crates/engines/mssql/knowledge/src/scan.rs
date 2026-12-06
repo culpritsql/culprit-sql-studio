@@ -15,6 +15,7 @@ pub struct MssqlScanOriginals {
     pub storage: OperationalScan,
     pub memory_failures: Option<MemoryFailureSnapshot>,
     pub extended_events: Option<MssqlExtendedEventsSnapshot>,
+    pub pressure: Option<crate::resources::scan_pressure::PressureReadings>,
     pub plan_cache: Option<PlanCacheUse>,
     pub tuning: Option<TuningAdvice>,
 }

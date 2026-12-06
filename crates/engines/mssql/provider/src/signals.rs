@@ -4,8 +4,14 @@
 
 use std::collections::HashMap;
 
-use culprit_core::{Coverage, Pressure, QueryStoreScope, Setting, Signal, SignalScope, SignalUnit, WorkloadKind};
+use crate::pressure::PressureReading;
 use culprit_model::NativeQueryIdentity;
+use culprit_model::{
+    Coverage, SignalScope, WorkloadKind,
+    catalog::Setting,
+    resources::{Signal, SignalUnit},
+};
+use culprit_mssql_knowledge::workload_advice::QueryStoreScope;
 
 use crate::probe::Probe;
 use crate::query_store::Reader;
@@ -33,7 +39,7 @@ pub(crate) struct SignalInputs<'a> {
     pub tables: &'a mut [ProjectedTable],
     pub indexes: &'a mut [ProjectedIndex],
     pub settings: &'a mut Vec<Setting>,
-    pub pressure: &'a mut Option<Pressure>,
+    pub pressure: &'a mut Option<PressureReading>,
 }
 
 pub(crate) struct SignalReads {
@@ -53,7 +59,8 @@ pub(crate) async fn collect(
     let pool = provider.pool.clone();
     let mut coverage = Coverage::default();
     let compilation = if participants.iter().any(|participant| participant.kind == Some(WorkloadKind::QueryStore)) {
-        let captured = compilation.attach(pressure, &mut coverage);
+        let captured =
+            compilation.attach(&mut pressure.get_or_insert_with(PressureReading::default).readings.base, &mut coverage);
         for participant in
             participants.iter_mut().filter(|participant| participant.kind == Some(WorkloadKind::QueryStore))
         {
@@ -72,13 +79,13 @@ pub(crate) async fn collect(
         Coverage::default()
     };
     attach_table_metadata(client, tables, &mut coverage).await;
-    let counters = pressure.get_or_insert_with(Pressure::default);
+    let counters = pressure.get_or_insert_with(PressureReading::default);
     if probe.can_read_dmvs() {
         // These native hash selectors collect shared cache candidates once. They do not assign grants or requests
         // to a Query Store population, even when that population contains the same statement hash.
         let hashes = participant_hashes(participants);
         if let Some(grants) = crate::grants::collect_application(provider, probe, &mut coverage, &hashes).await {
-            counters.native.grants.push(grants);
+            counters.contexts.grants.push(grants);
         }
         let azure = probe.is_azure_sql_database();
         let files = files(pool.clone(), azure).await.map_err(|error| {
@@ -89,7 +96,7 @@ pub(crate) async fn collect(
             }
         });
         if let Some(files) = coverage.read_rows(&sources::FILE_LATENCY, files) {
-            counters.files = files;
+            counters.readings.base.files = files;
         }
     }
     let replication = crate::replication::collect(pool, probe, settings, pressure).await;
@@ -123,7 +130,7 @@ pub(crate) fn compile_signals(compiles: f64, ms: f64, first: &str, last: &str) -
         Signal {
             healthy: Some(context.clone()),
             ..Signal::new(
-                culprit_core::signal_id::DATABASE_COMPILES,
+                culprit_model::resources::signal_id::DATABASE_COMPILES,
                 culprit_model::message!("provider.mssql.signal.compiles_recorded"),
                 compiles,
                 SignalUnit::Count,
@@ -133,7 +140,7 @@ pub(crate) fn compile_signals(compiles: f64, ms: f64, first: &str, last: &str) -
         Signal {
             healthy: Some(context),
             ..Signal::new(
-                culprit_core::signal_id::DATABASE_COMPILE_TIME,
+                culprit_model::resources::signal_id::DATABASE_COMPILE_TIME,
                 culprit_model::message!("provider.mssql.signal.compile_time"),
                 ms,
                 SignalUnit::Milliseconds,
@@ -153,10 +160,10 @@ pub(crate) struct CompilationRead {
 impl CompilationRead {
     pub(crate) fn attach(
         self,
-        pressure: &mut Option<Pressure>,
+        pressure: &mut culprit_model::resources::Pressure,
         coverage: &mut Coverage,
     ) -> Option<culprit_core::telemetry::CompilationSnapshot> {
-        pressure.get_or_insert_with(Pressure::default).signals.extend(self.signals);
+        pressure.signals.extend(self.signals);
         coverage.merge(self.coverage);
         self.snapshot
     }
@@ -420,7 +427,7 @@ pub(crate) fn connection_reuse_signals(logins: Option<f64>, resets: Option<f64>,
                 culprit_model::t!("provider.mssql.signal.pooled_reuse.healthy")
             }),
             ..Signal::new(
-                culprit_core::signal_id::POOLED_REUSE,
+                culprit_model::resources::signal_id::POOLED_REUSE,
                 culprit_model::message!("provider.mssql.signal.pooled_reuse", whole = whole),
                 resets / (logins + resets) * 100.0,
                 SignalUnit::Percent,
@@ -543,13 +550,15 @@ pub(crate) mod tests {
     #[test]
     fn same_read_pool_reuse_is_independent_of_unknown_lifetime_and_shared_counters_are_not_graded() {
         let shared = connection_reuse_signals(Some(3_600_000.0), Some(10.0), true);
-        assert_eq!(shared[0].key, culprit_core::signal_id::POOLED_REUSE);
+        assert_eq!(shared[0].key, culprit_model::resources::signal_id::POOLED_REUSE);
         assert_eq!(shared[0].label, "Connections served from a pool (whole server)");
         assert_eq!(shared[0].status, culprit_core::SignalStatus::Info);
         let own = connection_reuse_signals(Some(3_600_000.0), Some(10.0), false);
         assert_eq!(own[0].status, culprit_core::SignalStatus::Info);
         assert!(shared.iter().chain(&own).all(|signal| signal.scope == SignalScope::Cumulative));
-        assert!(shared.iter().chain(&own).all(|signal| signal.key != culprit_core::signal_id::NEW_CONNECTIONS));
+        assert!(
+            shared.iter().chain(&own).all(|signal| signal.key != culprit_model::resources::signal_id::NEW_CONNECTIONS)
+        );
         assert!(connection_reuse_signals(None, Some(10.0), false).is_empty());
         assert!(connection_reuse_signals(Some(1000.0), None, false).is_empty());
     }

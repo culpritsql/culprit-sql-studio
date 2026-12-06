@@ -16,7 +16,7 @@ mod replication;
 pub use investigations::PageWaitTargetCapture;
 mod populations;
 mod scan;
-pub use scan::MssqlScanBindings;
+pub use scan::{MssqlPressureBindings, MssqlScanBindings, bind_pressure, bind_wait_counters};
 mod snapshot;
 mod storage;
 pub use storage::{BoundOperationalScan, bind_operational_rows, bind_operational_scan};

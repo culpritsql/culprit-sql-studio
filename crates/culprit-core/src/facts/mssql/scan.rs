@@ -1,7 +1,7 @@
 //! Attach the SQL Server scan's families in stable observation order at native composition.
 use super::{MssqlFact, bind_operational_scan};
 use crate::{
-    Observation, ObservationBody, PostureSnapshot, Pressure, ResourceSample, SnapshotNative, WaitStat,
+    Observation, ObservationBody, PostureSnapshot, ResourceSample, SnapshotNative,
     operations::IndexUsageScope,
     source_id,
     telemetry::{
@@ -18,12 +18,50 @@ pub struct MssqlScanBindings {
     pub compiler_admission: Option<CompilerAdmissionSnapshot>,
     pub compilation: Option<CompilationSnapshot>,
     pub posture: Option<PostureSnapshot>,
-    pub waits: Vec<WaitStat>,
     pub resources: Vec<ResourceSample>,
-    pub pressure: Option<Pressure>,
+    pub pressure: MssqlPressureBindings,
     pub page_waits: Option<PageWaitSnapshot>,
     pub task_space: Option<TaskSpaceSnapshot>,
     pub jobs: Option<MssqlAgentJobsSnapshot>,
+}
+
+/// Retained participants and comparison data with host-bound observation headers.
+#[derive(Default)]
+pub struct MssqlPressureBindings {
+    pub grants: Vec<crate::telemetry::StatementGrantSnapshot>,
+    pub request_memory: Option<crate::telemetry::RequestMemorySnapshot>,
+    pub replication: Option<Box<crate::telemetry::ReplicationSnapshot>>,
+}
+
+pub fn bind_pressure(
+    readings: culprit_mssql::resources::scan_pressure::PressureReadings,
+    bindings: MssqlPressureBindings,
+) -> crate::Pressure {
+    crate::Pressure {
+        base: readings.base,
+        native: crate::waits::PressureNative {
+            instance_resources: readings.instance_resources,
+            configured_log_rates: readings.configured_log_rates,
+            resource_counters: readings.resource_counters,
+            wait_counters: readings.wait_counters.map(|read| Box::new(bind_wait_counters(read))),
+            grants: bindings.grants,
+            request_memory: bindings.request_memory,
+            replication: bindings.replication,
+            ..Default::default()
+        },
+    }
+}
+
+pub fn bind_wait_counters(
+    read: culprit_mssql::resources::scan_pressure::WaitCounterRead,
+) -> crate::telemetry::WaitCounterSnapshot {
+    crate::telemetry::WaitCounterSnapshot {
+        pool_current: None,
+        context: read.context,
+        sources: vec![read.coverage],
+        observations: read.observations.into_iter().map(Into::into).collect(),
+        read_complete: true,
+    }
 }
 
 impl SnapshotNative {
@@ -69,9 +107,9 @@ impl SnapshotNative {
                 .push(Observation::database(crate::POSTURE_SOURCE, ObservationBody::Posture(Box::new(posture))));
         }
         self.record_mssql_catalog(base, originals.catalog);
-        base.waits = self.record_waits(bindings.waits);
         base.resources = self.record_resources(bindings.resources);
-        if let Some(pressure) = bindings.pressure {
+        if let Some(readings) = originals.pressure {
+            let pressure = bind_pressure(readings, bindings.pressure);
             base.pressure = Some(pressure.base);
             self.pressure = Some(pressure.native);
         }
