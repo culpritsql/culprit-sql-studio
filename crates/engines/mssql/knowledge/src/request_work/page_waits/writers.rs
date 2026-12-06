@@ -7,8 +7,31 @@ use culprit_protocol::{DiagnosticEvidenceRef, TelemetryStream};
 mod binding;
 pub use binding::{MssqlPageWriteAccess, MssqlPageWritePlanProof, PageWriteOperation};
 
+pub const WRITER_ENVELOPE_BYTES: usize = 4096;
 pub const MAX_PAGE_WAIT_WRITER_CANDIDATES: usize = 8;
 pub const MAX_PAGE_WAIT_WRITE_ACCESSES: usize = 64;
+
+pub struct WriterRequest {
+    pub parent: DiagnosticEvidenceRef,
+    pub key: ActivityKey,
+    pub statement_identity: NativeIdentity,
+}
+
+pub struct WriterLookup {
+    pub waiter: super::capture::PageWaitLookup,
+    pub address: PageWaitAddress,
+    pub target: Box<MappedPageTarget>,
+    pub key: String,
+    pub candidates: Vec<WriterRequest>,
+}
+
+pub type NativeWriterObservation = PageWaitWriterObservation<crate::activity::MssqlActivityPoint>;
+pub type WriterWireSize = fn(&NativeWriterObservation, usize) -> Result<usize>;
+
+pub struct WriterRead {
+    pub context: NativeReadContext,
+    pub observation: NativeWriterObservation,
+}
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
@@ -94,6 +117,31 @@ pub struct PageWaitWriterObservation<Request> {
     pub page: Option<Box<PageWaitObservation<Request>>>,
     /// One result for every admitted original candidate. This roster is never all writers at the resource.
     pub candidates: Vec<PageWaitWriterCandidate<Request>>,
+}
+
+impl<Request> PageWaitWriterObservation<Request> {
+    pub fn map_requests<Bound>(self, mut bind: impl FnMut(Request) -> Bound) -> PageWaitWriterObservation<Bound> {
+        PageWaitWriterObservation {
+            observed_from: self.observed_from,
+            observed_until: self.observed_until,
+            focus_key: self.focus_key,
+            target_state: self.target_state,
+            page: self.page.map(|page| Box::new(page.map_request(&mut bind))),
+            candidates: self
+                .candidates
+                .into_iter()
+                .map(|candidate| PageWaitWriterCandidate {
+                    parent: candidate.parent,
+                    request_state: candidate.request_state,
+                    request: candidate.request.map(&mut bind),
+                    plan_identity: candidate.plan_identity,
+                    plan: candidate.plan,
+                    relation: candidate.relation,
+                    binding: candidate.binding,
+                })
+                .collect(),
+        }
+    }
 }
 
 impl<Request: PageWaitRequest> PageWaitWriterObservation<Request> {

@@ -5,10 +5,8 @@ use crate::{
     read::{optional_counter, optional_text},
     value::Rec,
 };
-use culprit_core::{
-    ObservedWaitResource,
-    telemetry::{ActivityObservation, PageWaitRecheck, PageWaitRelation, PageWaitRequestState},
-};
+use culprit_model::wait_resources::ObservedWaitResource;
+use culprit_mssql_knowledge::request_work::page_waits::{PageWaitRecheck, PageWaitRelation, PageWaitRequestState};
 
 pub(super) struct CheckedParticipant {
     pub request: Check,
@@ -189,18 +187,6 @@ impl Check {
         let origin = lookup.origin.as_origin();
         let state = self.verified_state(origin.actor, Some(origin.statement_identity), lookup.query_hash.as_deref());
         self.recheck_request(state, Some(&lookup.wait_type), &lookup.resource)
-    }
-
-    pub(super) fn recheck_observation(
-        &self,
-        original: &ActivityObservation,
-        resource: &ObservedWaitResource,
-    ) -> PageWaitRecheck {
-        self.recheck_request(
-            self.observation_state(original),
-            original.wait.as_ref().and_then(|wait| wait.native_type.as_deref()),
-            resource,
-        )
     }
 
     fn recheck_request(

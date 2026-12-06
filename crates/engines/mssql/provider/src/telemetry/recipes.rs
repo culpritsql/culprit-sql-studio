@@ -34,6 +34,7 @@ pub enum MssqlFrozenKind {
     TaskSpace,
     PagePopulation,
     PageHolders,
+    PageWriters,
     Census,
     Blocking,
 }
@@ -352,10 +353,10 @@ const REGISTRATIONS: &[Registration] = &[
     )
     .bounded(page_waits::holder_budget)
     .version(4),
-    Registration::database(
+    Registration::new(
         "mssql.focused-page-wait-writers",
         RecipeSelector::Focused(FocusedRecipeKind::Mssql(MssqlFocusedRecipeKind::PageWaitWriters)),
-        |pool, request, host, port| Ok(Box::new(page_waits::PageWaitSource::new(pool, request, host, port)?)),
+        Constructor::Frozen(MssqlFrozenKind::PageWriters),
     )
     .bounded(page_waits::writer_budget)
     .version(5),
@@ -722,6 +723,14 @@ pub(super) fn open(
             culprit_core::facts::mssql::require_agent_selection(&request)?;
             let native = crate::jobs::open(pool, &request.subject, &request.budget, host, port)?;
             Ok(Box::new(culprit_core::facts::mssql::bind_agent_capture(native, &request, |work| {
+                ReadWorkMetrics::from_mssql_session(work.client, work.session)
+            })?))
+        }
+        MssqlCollectionPlan::Frozen(MssqlFrozenKind::PageWriters, request) => {
+            use culprit_core::facts::mssql::{bind_writer_capture, writer_request, writer_wire_size};
+            let lookup = writer_request(&request)?;
+            let reader = super::page_writers::open(pool, lookup, &request.budget, writer_wire_size, host, port, None)?;
+            Ok(Box::new(bind_writer_capture(reader, &request, |work| {
                 ReadWorkMetrics::from_mssql_session(work.client, work.session)
             })?))
         }
