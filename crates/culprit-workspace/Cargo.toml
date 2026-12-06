@@ -63,6 +63,7 @@ name = "all"
 path = "tests/all.rs"
 
 [dependencies]
+culprit-check-kit.workspace = true
 culprit-mssql-portable = { path = "../engines/mssql/portable", default-features = false, features = ["plan-codecs"] }
 culprit-model = { path = "../culprit-model", default-features = false, features = ["native-profile"] }
 culprit-portable-roster = { path = "../culprit-portable-roster", default-features = false, features = ["native-profile", "plan-codecs"] }
@@ -122,7 +123,6 @@ winapi-util = { version = "0.1", optional = true }
 culprit-mssql.workspace = true
 culprit-mysql-knowledge.workspace = true
 culprit-pgwire-host.workspace = true
-culprit-check-kit.workspace = true
 culprit-model.workspace = true
 culprit-postgres-portable = { path = "../engines/postgres/portable", default-features = false, features = ["plan-codecs"] }
 culprit-mysql-portable = { path = "../engines/mysql/portable", default-features = false, features = ["plan-codecs"] }
