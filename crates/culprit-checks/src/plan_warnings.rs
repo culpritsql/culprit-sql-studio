@@ -1,5 +1,7 @@
 //! Establish portable plan warning findings from admitted statements and their owner evidence.
 
+use std::sync::Arc;
+
 use culprit_check_kit::{
     Applicability, CheckDecl, Contributed, Decision, Diagnosis, Evidence, ImpactEvidence, MetricEvidence, MetricValue,
     Scan, ScoreBasis, Tense, Verdict, Wording, Words,
@@ -10,6 +12,7 @@ use culprit_check_kit::{
 };
 use culprit_model::{
     Capability, CheckId, EngineOwners, EngineRefusal, Fix, MetricKey, Result, Severity, Unit, WorkloadKind,
+    engine_owners::SharedEvidence,
     finding::{
         Actionability, AdviceDisposition, Category, Confidence, ElapsedTimeExplanation, FindingCause, FindingFacts,
         QueryRef, Subject, SubjectKind, WorkloadDependency,
@@ -32,9 +35,24 @@ pub struct WarningRead {
 #[engine_owners(api = culprit_model)]
 pub enum WarningEvidence {
     Native(NativeNotice),
-    Spill { minor: bool, insight: Option<PlanInsight>, feedback: Option<PlanInsight> },
+    Spill(SharedEvidence<SpillNotice>),
     Join { cheap: bool },
     MissingStatistics,
+}
+
+/// Keep the admitted plan insights together as they pass from the check input to the finding.
+#[derive(EngineOwners)]
+#[engine_owners(api = culprit_model)]
+pub struct SpillNotice {
+    minor: bool,
+    insight: Option<PlanInsight>,
+    feedback: Option<PlanInsight>,
+}
+
+impl WarningEvidence {
+    pub fn spill(minor: bool, insight: Option<PlanInsight>, feedback: Option<PlanInsight>) -> Self {
+        Self::Spill(SharedEvidence(Arc::new(SpillNotice { minor, insight, feedback })))
+    }
 }
 
 pub struct PlanWarningsDiagnosis {
@@ -75,7 +93,7 @@ pub struct WarningCase<'s> {
 
 enum Warning {
     Native(NativeNotice),
-    Spill { insight: Option<PlanInsight>, feedback: Option<PlanInsight> },
+    Spill(SharedEvidence<SpillNotice>),
     Join(JoinCondition),
     MissingStatistics,
 }
@@ -107,9 +125,9 @@ impl Diagnosis for PlanWarningsDiagnosis {
             }
             let (warned, authority) = match &row.evidence {
                 WarningEvidence::Native(notice) => (Warning::Native(notice.clone()), notice.warning().meaning()),
-                WarningEvidence::Spill { minor, insight, feedback } => (
-                    Warning::Spill { insight: insight.clone(), feedback: feedback.clone() },
-                    authority(PlanWarning::Spill, !minor, false, Confidence::High),
+                WarningEvidence::Spill(notice) => (
+                    Warning::Spill(notice.clone()),
+                    authority(PlanWarning::Spill, !notice.0.minor, false, Confidence::High),
                 ),
                 WarningEvidence::Join { cheap } => {
                     let join = join_condition(&query.text);
@@ -222,12 +240,12 @@ fn metrics(case: &WarningCase<'_>) -> Vec<MetricEvidence> {
     };
     match &case.warned {
         Warning::Native(notice) => metrics.extend(notice.warning().metrics()),
-        Warning::Spill { feedback: Some(feedback), .. } => metrics.push(MetricEvidence {
+        Warning::Spill(notice) => metrics.extend(notice.0.feedback.iter().map(|feedback| MetricEvidence {
             key: Some(
                 MetricKey::parse(key!("check.plan_warnings.metric.memory_feedback")).expect("declared metric key"),
             ),
             value: MetricValue::Text(feedback.title.clone()),
-        }),
+        })),
         _ => {}
     }
     metrics
@@ -243,7 +261,7 @@ fn decision(case: WarningCase<'_>) -> Decision<WarningCase<'_>> {
         workload_dependency: Some(WorkloadDependency::CurrentStatements),
         ..Default::default()
     };
-    if matches!(case.warned, Warning::Spill { .. }) {
+    if matches!(case.warned, Warning::Spill(_)) {
         facts.cause = Some(FindingCause::Spill);
     }
     if matches!(case.warned, Warning::Join(JoinCondition::Present)) {
@@ -282,8 +300,8 @@ fn words(wording: &Wording<'_>, case: &WarningCase<'_>, handle: fn(&QueryStat) -
     let mut f = Words::default();
     match &case.warned {
         Warning::Native(notice) => f = notice.warning().word(wording, &query, tense),
-        Warning::Spill { insight, feedback, .. } => {
-            let fix = if let Some(insight) = insight {
+        Warning::Spill(notice) => {
+            let fix = if let Some(insight) = &notice.0.insight {
                 f.title = t!(
                     "check.plan_warnings.title.spill_native",
                     query = capitalize(&query),
@@ -298,7 +316,7 @@ fn words(wording: &Wording<'_>, case: &WarningCase<'_>, handle: fn(&QueryStat) -
                 f.verify = vec![t!("check.plan_warnings.verify.spill")];
                 t!("check.plan_warnings.fix.spill")
             };
-            if let Some(feedback) = feedback {
+            if let Some(feedback) = &notice.0.feedback {
                 f.summary = t!(
                     "check.plan_warnings.summary.spill_with_feedback",
                     spill = &f.summary,

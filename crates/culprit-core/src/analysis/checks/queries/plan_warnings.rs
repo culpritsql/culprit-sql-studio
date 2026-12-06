@@ -62,9 +62,9 @@ pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>, base: &crate::SnapshotBa
                 continue;
             }
             let evidence = match warning {
-                PlanWarning::Spill => WarningEvidence::Spill {
-                    minor: culprit_plans::insights::spills_are_minor(plan),
-                    insight: step.and_then(|step| {
+                PlanWarning::Spill => WarningEvidence::spill(
+                    culprit_plans::insights::spills_are_minor(plan),
+                    step.and_then(|step| {
                         insights
                             .iter()
                             .find(|insight| {
@@ -73,8 +73,8 @@ pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>, base: &crate::SnapshotBa
                             })
                             .cloned()
                     }),
-                    feedback: feedback.clone(),
-                },
+                    feedback.clone(),
+                ),
                 PlanWarning::NoJoinPredicate => WarningEvidence::Join {
                     cheap: crate::analysis::plan_runs::runs_cheaply_in(input, query, read_unit),
                 },
