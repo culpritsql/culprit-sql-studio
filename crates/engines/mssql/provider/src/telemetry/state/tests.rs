@@ -537,7 +537,12 @@ async fn settings_use_one_point_profile_with_source_coverage_and_stable_capture_
         })
         .collect::<std::collections::BTreeMap<_, _>>();
     assert_eq!(options.len(), 21);
-    assert_eq!(options, crate::query_store::options::fields().collect::<std::collections::BTreeMap<_, _>>());
+    assert_eq!(
+        options,
+        crate::query_store::options::fields()
+            .map(|(name, nature)| (name, culprit_core::telemetry::SettingNature::from(nature)))
+            .collect::<std::collections::BTreeMap<_, _>>()
+    );
     assert_eq!(source.finish().await.unwrap(), culprit_core::telemetry::SourceCompletion::Verified);
     assert_eq!(source.query_count(), 11, "the expanded option roster shares the same native dispatch");
     assert_eq!(source.close().await, SourceShutdown::Quiescent);

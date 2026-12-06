@@ -4,7 +4,11 @@ use crate::{
     read::{invalid_data, optional_integer},
     value::Rec,
 };
-use culprit_core::{Result, telemetry::*};
+use culprit_model::{
+    Result,
+    plan::{DefinitionPayload, PayloadUnavailable, digest},
+};
+use culprit_mssql_knowledge::plan_cache::definitions::MssqlCachedPayload;
 pub(crate) fn columns(expression: &str, bytes_alias: &str, value_alias: &str, limit: &str) -> String {
     let dialect = crate::conn::standalone_owner().spec().dialect();
     let bytes_alias = dialect.quote(bytes_alias);

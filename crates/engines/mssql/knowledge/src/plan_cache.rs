@@ -5,6 +5,7 @@ pub mod grants;
 pub mod memory;
 pub mod retained;
 pub mod runtime;
+pub mod summary;
 
 use culprit_check_kit::{
     Applicability, CheckDecl, Decision, Diagnosis, Evidence, ImpactEvidence, MetricEvidence, MetricValue, Scan,

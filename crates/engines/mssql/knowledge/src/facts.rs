@@ -27,14 +27,8 @@ use crate::resources::instance::MssqlInstanceResourceObservation;
 use crate::resources::pool::{MssqlPoolCurrentAuthority, settings::MssqlPoolSettingsMembership};
 use crate::resources::readable_history::MssqlReadableResourceHistory;
 use crate::resources::session_read::MssqlSessionReadWork;
+use crate::workload_advice::capture::TuningEvidence;
 use crate::workload_advice::originals::{NativeForcedPlan, NativeQueryHint, NativeTuningRecommendation};
-use crate::workload_advice::{
-    QueryStoreScope,
-    originals::{
-        tuning_scoped_key, valid_tuning_forced_plan, valid_tuning_option, valid_tuning_query_hint,
-        valid_tuning_recommendation,
-    },
-};
 use culprit_model::plan::DefinitionPayload;
 use culprit_model::resources::FileIoCounters;
 
@@ -571,41 +565,24 @@ impl<
     pub fn is_native_failures_fact(&self) -> bool {
         matches!(self, Self::ExtendedEvents(_))
     }
+    fn tuning_evidence(&self) -> Option<TuningEvidence<'_>> {
+        Some(match self {
+            Self::MssqlTuningAutomaticOption(v) => TuningEvidence::Option(v),
+            Self::MssqlTuningRecommendation(v) => TuningEvidence::Recommendation(v),
+            Self::MssqlTuningForcedPlan(v) => TuningEvidence::ForcedPlan(v),
+            Self::MssqlTuningQueryHint(v) => TuningEvidence::Hint(v),
+            _ => return None,
+        })
+    }
     pub fn tuning_key(&self) -> String {
-        match self {
-            Self::MssqlTuningAutomaticOption(v) => format!("option:{}", v.name),
-            Self::MssqlTuningRecommendation(v) => {
-                tuning_scoped_key(&format!("recommendation:{}", v.name), &v.plan_scope)
-            }
-            Self::MssqlTuningForcedPlan(v) => {
-                tuning_scoped_key(&format!("forced:{}:{}", v.query_id, v.plan_id), &v.plan_scope)
-            }
-            Self::MssqlTuningQueryHint(v) => tuning_scoped_key(&format!("hint:{}", v.hint_id), &v.scope),
-            _ => String::new(),
-        }
+        self.tuning_evidence().map(TuningEvidence::key).unwrap_or_default()
     }
-
     pub fn tuning_attribution_is_complete(&self) -> bool {
-        let scope = match self {
-            Self::MssqlTuningAutomaticOption(_) => return true,
-            Self::MssqlTuningRecommendation(value) => &value.plan_scope,
-            Self::MssqlTuningForcedPlan(value) => &value.plan_scope,
-            Self::MssqlTuningQueryHint(value) => &value.scope,
-            _ => return false,
-        };
-        scope.is_valid() && *scope != QueryStoreScope::Unknown
+        self.tuning_evidence().is_some_and(TuningEvidence::attribution_is_complete)
     }
-
     pub fn is_valid_tuning_fact(&self) -> bool {
-        match self {
-            Self::MssqlTuningAutomaticOption(option) => valid_tuning_option(option),
-            Self::MssqlTuningRecommendation(rec) => valid_tuning_recommendation(rec),
-            Self::MssqlTuningForcedPlan(forced) => valid_tuning_forced_plan(forced),
-            Self::MssqlTuningQueryHint(hint) => valid_tuning_query_hint(hint),
-            _ => false,
-        }
+        self.tuning_evidence().is_some_and(TuningEvidence::is_valid)
     }
-
     pub fn redact_tuning(&mut self, grammar: &culprit_model::GrammarProfile) {
         let payload = match self {
             Self::MssqlTuningRecommendation(v) => &mut v.script,

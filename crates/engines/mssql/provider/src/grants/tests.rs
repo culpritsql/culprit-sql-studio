@@ -3,6 +3,7 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::Val,
 };
+use culprit_model::{plan::DefinitionPayload, workload::StatementOrigin};
 
 pub(crate) fn layout_row(visible: bool, available: &[&str]) -> Rec {
     let mut fields = vec![("metadata_visibility", Val::Int(i64::from(visible)))];
@@ -64,7 +65,7 @@ fn fact(values: &[(&str, Val)]) -> StatementGrantStatistics {
 async fn unavailable_columns_require_visibility_before_being_called_not_applicable() {
     let mut hidden = FakeRead::new(vec![Ok(vec![layout_row(false, &[])])]);
     let error = Layout::read(&mut hidden).await.err().unwrap();
-    assert_eq!(error.code, culprit_core::ErrorCode::PermissionDenied);
+    assert_eq!(error.code, culprit_model::ErrorCode::PermissionDenied);
     assert!(error.hint.unwrap().contains("VIEW DEFINITION"));
     let mut absent = FakeRead::new(vec![Ok(vec![layout_row(true, &[])])]);
     assert!(Layout::read(&mut absent).await.unwrap().is_none());
@@ -83,7 +84,7 @@ fn native_grants_preserve_ticks_exact_bigints_offsets_and_unknown_columns() {
     assert_eq!(native.last_execution_without_offset.as_deref(), Some("2020-01-01T10:01:00.0070000"));
     assert_eq!(native.context.identity.statement_end_bytes, -1);
     assert_eq!(native.last_used_kibibytes, None);
-    assert_eq!(native.reset, culprit_core::ResetMarker::Unknown);
+    assert_eq!(native.reset, culprit_model::ResetMarker::Unknown);
     let mut recompiled = native.clone();
     recompiled.context.identity.plan_generation = "2".into();
     assert_ne!(native.context.identity.key().unwrap(), recompiled.context.identity.key().unwrap());

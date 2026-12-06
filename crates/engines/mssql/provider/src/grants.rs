@@ -4,7 +4,6 @@ use crate::{
     value::Rec,
 };
 #[cfg(test)]
-use culprit_core::telemetry::*;
 use culprit_model::Result;
 use culprit_mssql_knowledge::plan_cache::grants::{StatementGrantRead, StatementGrantStatistics};
 use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown};

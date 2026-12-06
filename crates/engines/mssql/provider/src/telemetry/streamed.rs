@@ -21,24 +21,11 @@ impl SnapshotAcquisition {
         matches!(self, Self::AzureDatabaseCache)
     }
 
-    fn require_cache_platform(self, context: &crate::local_source::Context) -> Result<()> {
+    fn require_cache_owner(self, context: &crate::local_source::Context) -> Result<()> {
         match self {
             Self::AzureDatabase => Err(invalid_data()),
-            Self::AzureDatabaseCache if context.activity.edition != crate::probe::ENGINE_EDITION_AZURE_SQL_DATABASE => {
-                Err(culprit_model::Error::new(
-                    culprit_model::ErrorCode::Unsupported,
-                    culprit_model::t!("collection.azure_sql_only"),
-                ))
-            }
-            // Context::read already observes and admits the native platform. Unsupported products never reach
-            // this point; missing member/recovery evidence still withholds source qualification and plan proofs.
-            Self::AzureDatabaseCache => Ok(()),
+            Self::AzureDatabaseCache => context.require_azure_primary(),
         }
-    }
-
-    fn require_cache_owner(self, context: &crate::local_source::Context) -> Result<()> {
-        self.require_cache_platform(context)?;
-        crate::read::require_primary(context.activity.writable)
     }
 }
 

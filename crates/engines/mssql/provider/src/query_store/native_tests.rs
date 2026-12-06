@@ -367,7 +367,7 @@ async fn native_query_store_fragments_definitions_and_interactive_projections_ag
     assert!(topology_observations.iter().all(|row| row.is_valid() && matches!(&row.body, culprit_core::ObservationBody::CounterSample(value) if value.scope == culprit_core::MeasurementScope::Server)));
     let cache = crate::cache_summary::read(&mut operations).await.unwrap();
     assert!(cache.application().total_plans > 0.0, "the fixture has compiled its own native workload");
-    assert_eq!(cache.observations().len(), 6);
+    assert_eq!(cache.counters().len(), 6);
     batch(
         &mut application,
         &format!("EXEC sys.sp_query_store_set_hints @query_id={query_id}, @query_hints=N'OPTION(MAXDOP 1)'"),
@@ -377,19 +377,17 @@ async fn native_query_store_fragments_definitions_and_interactive_projections_ag
     for kind in crate::query_store::tuning::Kind::ALL {
         let facts = crate::query_store::tuning::read_kind(&mut operations, kind, &tuning_layout, 512).await.unwrap();
         if let Some(facts) = facts {
-            assert!(facts.iter().all(culprit_core::telemetry::TuningFact::is_valid));
+            assert!(facts.iter().all(|row| row.evidence().is_valid()));
             if matches!(kind, crate::query_store::tuning::Kind::Hints) {
                 assert!(facts.iter().any(|fact| matches!(
                     fact,
-                    culprit_core::telemetry::TuningFact::Engine(culprit_core::facts::EngineFact::Mssql(
-                        culprit_core::facts::MssqlFact::MssqlTuningQueryHint(value)
-                    )) if value.query_id == query_id
+                    culprit_mssql_knowledge::workload_advice::capture::TuningRow::Hint(value) if value.query_id == query_id
                         && matches!(&value.hint, culprit_core::telemetry::DefinitionPayload::Available { text, .. } if text.contains("MAXDOP"))
                 )));
             }
         }
     }
-    assert!(cache.observations().iter().all(culprit_core::Observation::is_valid));
+    assert!(cache.counters().iter().all(culprit_model::native_counters::NativeCounterSample::is_valid));
     assert_eq!(operations.close().await, SourceShutdown::Quiescent);
     let mut wait_reader =
         crate::read::ReadSession::new(pool.clone(), culprit_core::telemetry::CollectionBudget::default());

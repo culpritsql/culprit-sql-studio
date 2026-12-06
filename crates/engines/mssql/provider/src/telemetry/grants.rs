@@ -1,36 +1,37 @@
-use super::streamed::{SnapshotAcquisition, SnapshotRecipe};
+use super::streamed::cache::{CacheAuthority, CacheRecipe};
 use crate::{
     grants::{Layout, decode, select_sql},
     read::NativeRead,
     value::Rec,
 };
-use culprit_core::{Result, Source, telemetry::*};
-use culprit_mssql_knowledge::dataset::MssqlDataset;
+use culprit_model::Result;
+use culprit_mssql_knowledge::{
+    plan_cache::runtime::CachedStatementContext,
+    plan_capture::{
+        PlanInputOrigin,
+        cache::{CacheRead, CacheRow},
+    },
+};
+use culprit_protocol::CollectionBudget;
+
 pub(super) struct Grants;
 #[async_trait::async_trait]
-impl SnapshotRecipe for Grants {
+impl CacheRecipe for Grants {
     type Layout = Layout;
-    const DATASET: SnapshotDataset = SnapshotDataset::Mssql(MssqlDataset::StatementGrants);
-    const NAME: &'static str = crate::sources::GRANTS.name;
-    const SOURCE: &'static Source = &crate::sources::GRANTS;
-    const ACQUISITION: SnapshotAcquisition = SnapshotAcquisition::AzureDatabaseCache;
-    async fn layout<R: NativeRead>(&self, reader: &mut R, _budget: &CollectionBudget) -> Result<Option<Layout>> {
+    const READ: CacheRead = CacheRead::StatementGrants;
+    const AUTHORITY: CacheAuthority = CacheAuthority::AzurePrimary;
+    async fn layout<R: NativeRead>(
+        &self,
+        reader: &mut R,
+        _: &CollectionBudget,
+        _: Option<&CachedStatementContext>,
+    ) -> Result<Option<Layout>> {
         Layout::read(reader).await
     }
     fn query(&self, layout: &Layout) -> String {
         select_sql(layout, 0)
     }
-    fn complete_record_scope(&self, record: &TelemetryRecord) -> bool {
-        matches!(record,TelemetryRecord::Operational(culprit_core::Observation { body:culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::MssqlStatementGrants(grants))), .. }) if grants.context.identity.has_plan_handle())
-    }
-    fn decode(&self, row: &Rec, layout: &Layout, _source: &CollectionDescription) -> Result<TelemetryRecord> {
-        let grants = decode(row, layout)?;
-        Ok(TelemetryRecord::Operational(culprit_core::Observation::sample(
-            Self::SOURCE.name,
-            grants.context.identity.key()?,
-            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::MssqlStatementGrants(Box::new(grants)),
-            )),
-        )))
+    fn decode(&self, row: &Rec, layout: &Layout, _: PlanInputOrigin<'_>) -> Result<CacheRow> {
+        Ok(CacheRow::StatementGrants(Box::new(decode(row, layout)?)))
     }
 }

@@ -1,15 +1,10 @@
 //! Native tuning facts and app projection share one reader and one decoder per source.
 pub(crate) mod native;
-mod projection;
 use crate::read::NativeRead;
-use culprit_core::{Result, telemetry::*};
-pub(crate) use native::{Kind, Layout, read_kind};
-
-pub(crate) struct Collected {
-    plan_scope: culprit_mssql_knowledge::workload_advice::QueryStoreScope,
-    parts: Vec<(Kind, Result<Option<Vec<TuningFact>>>)>,
-}
-pub(crate) async fn read<R: NativeRead>(reader: &mut R) -> Collected {
+pub(crate) use culprit_mssql_knowledge::workload_advice::capture::TuningSource as Kind;
+use culprit_mssql_knowledge::workload_advice::{RecommendedIndex, capture::TuningRead};
+pub(crate) use native::{Layout, read_kind};
+pub(crate) async fn read<R: NativeRead>(reader: &mut R) -> TuningRead {
     let layout = Layout::read(reader).await;
     let mut stopped: Option<culprit_model::Error> = None;
     let mut parts = Vec::new();
@@ -25,7 +20,7 @@ pub(crate) async fn read<R: NativeRead>(reader: &mut R) -> Collected {
         }
         parts.push((kind, result));
     }
-    Collected { plan_scope: layout.map(|layout| layout.plan_scope()).unwrap_or_default(), parts }
+    TuningRead { plan_scope: layout.map(|layout| layout.plan_scope()).unwrap_or_default(), parts }
 }
 
 /// "[a],[b] ASC" → ["a", "b"]: a column list as SQL Server writes it, brackets and sort order dropped.
@@ -76,7 +71,7 @@ fn parenthesized(text: &str) -> Option<(&str, &str)> {
 
 /// The index in a recommendation's script: `CREATE NONCLUSTERED INDEX [name] ON [schema].[table] ([a], [b]) INCLUDE
 /// ([c]) WITH (ONLINE = ON)` or `DROP INDEX [name] ON [schema].[table]`.
-fn index_from_script(script: &str) -> Option<culprit_core::RecommendedIndex> {
+fn index_from_script(script: &str) -> Option<RecommendedIndex> {
     let upper = script.to_ascii_uppercase();
     let after_index = upper.find("INDEX ")? + "INDEX ".len();
     let on = after_index + upper[after_index..].find(" ON ")?;
@@ -108,16 +103,16 @@ fn index_from_script(script: &str) -> Option<culprit_core::RecommendedIndex> {
         }
         None => (Vec::new(), Vec::new()),
     };
-    Some(culprit_core::RecommendedIndex { schema, table, name: (!name.is_empty()).then_some(name), columns, include })
+    Some(RecommendedIndex { schema, table, name: (!name.is_empty()).then_some(name), columns, include })
 }
 
 /// The index an index recommendation is about: from its details, else from its script.
-fn recommended_index(r: &crate::value::Rec, script: Option<&str>) -> Option<culprit_core::RecommendedIndex> {
+fn recommended_index(r: &crate::value::Rec, script: Option<&str>) -> Option<RecommendedIndex> {
     let from_script = script.and_then(index_from_script);
     let (Some(schema), Some(table)) = (r.str("index_schema"), r.str("index_table")) else { return from_script };
     let unquote = |s: String| s.trim().trim_matches(['[', ']']).to_string();
     let columns = r.str("index_columns").map(|c| column_list(&c)).unwrap_or_default();
-    Some(culprit_core::RecommendedIndex {
+    Some(RecommendedIndex {
         schema: unquote(schema),
         table: unquote(table),
         name: r.str("index_name").map(unquote).or_else(|| from_script.as_ref().and_then(|i| i.name.clone())),
@@ -138,6 +133,7 @@ fn recommended_index(r: &crate::value::Rec, script: Option<&str>) -> Option<culp
 #[cfg(test)]
 mod tests {
     use super::*;
+    use culprit_protocol::CollectionStop;
     use native::{forced_plans_sql, recommendations_sql};
     #[tokio::test]
     async fn terminal_tuning_failures_stop_siblings_without_retry_or_claiming_feature_absence() {

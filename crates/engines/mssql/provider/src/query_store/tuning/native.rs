@@ -1,3 +1,4 @@
+use super::Kind;
 use crate::{
     read::{
         NativeRead, Parameter, ReadError, integer, invalid_data, optional_boolean, optional_integer,
@@ -6,7 +7,17 @@ use crate::{
     sql_time::native_time,
     value::Rec,
 };
-use culprit_core::{Result, Source, telemetry::*};
+use culprit_model::{
+    Result,
+    plan::{DefinitionPayload, PayloadUnavailable, REDACTION_VERSION, digest},
+    time::canonical_time,
+};
+use culprit_mssql_knowledge::workload_advice::{
+    AutomaticTuningOption,
+    capture::TuningRow,
+    originals::{NativeForcedPlan, NativeQueryHint, NativeTuningRecommendation, TuningPlanStatistics},
+};
+use culprit_protocol::CollectionStop;
 
 const LAYOUT: &str = r#"SELECT
  HAS_PERMS_BY_NAME(DB_NAME(),'DATABASE','VIEW DEFINITION') AS metadata_visibility,
@@ -20,35 +31,6 @@ const LAYOUT: &str = r#"SELECT
  CASE WHEN EXISTS(SELECT 1 FROM sys.all_columns WHERE object_id=OBJECT_ID(N'sys.query_store_query_hints') AND name=N'source') THEN 1 ELSE 0 END AS hint_source"#;
 const PAYLOAD_NATIVE_BYTES: i64 = 256 * 1024;
 
-#[derive(Clone, Copy, Debug)]
-pub(crate) enum Kind {
-    Options,
-    Recommendations,
-    ForcedPlans,
-    Hints,
-}
-impl Kind {
-    pub const ALL: [Self; 4] = [Self::Options, Self::Recommendations, Self::ForcedPlans, Self::Hints];
-    pub fn has_complete_attribution(
-        self,
-        scope: &culprit_mssql_knowledge::workload_advice::QueryStoreScope,
-        facts: &[TuningFact],
-    ) -> bool {
-        let plan_scoped = matches!(self, Self::Recommendations | Self::ForcedPlans);
-        (!plan_scoped
-            || scope.is_valid() && *scope != culprit_mssql_knowledge::workload_advice::QueryStoreScope::Unknown)
-            && facts.iter().all(TuningFact::attribution_is_complete)
-    }
-    pub fn source(self) -> &'static Source {
-        use crate::sources;
-        match self {
-            Self::Options => &sources::TUNING_OPTIONS,
-            Self::Recommendations => &sources::TUNING_RECOMMENDATIONS,
-            Self::ForcedPlans => &sources::FORCED_PLANS,
-            Self::Hints => &sources::QUERY_HINTS,
-        }
-    }
-}
 #[derive(Clone)]
 pub(crate) struct Layout {
     metadata_visible: bool,
@@ -114,7 +96,7 @@ pub(crate) async fn read_kind<R: NativeRead>(
     kind: Kind,
     layout: &Layout,
     limit: usize,
-) -> Result<Option<Vec<TuningFact>>> {
+) -> Result<Option<Vec<TuningRow>>> {
     if !layout.available(kind)? {
         return Ok(None);
     }
@@ -140,7 +122,7 @@ pub(crate) async fn read_kind<R: NativeRead>(
         .iter()
         .map(|row| {
             let fact = decode(row, kind, layout)?;
-            if !fact.is_valid() || !keys.insert(fact.key()) {
+            if !fact.evidence().is_valid() || !keys.insert(fact.evidence().key()) {
                 return Err(invalid_data());
             }
             Ok(fact)
@@ -162,17 +144,16 @@ fn hints_sql(layout: &Layout) -> String {
         order = if layout.hint_replica { ",replica_group_id" } else { "" }
     )
 }
-fn decode(row: &Rec, kind: Kind, layout: &Layout) -> Result<TuningFact> {
-    use culprit_core::facts::{EngineFact, MssqlFact};
+fn decode(row: &Rec, kind: Kind, layout: &Layout) -> Result<TuningRow> {
     let fact = match kind {
-        Kind::Options => MssqlFact::MssqlTuningAutomaticOption(culprit_core::AutomaticTuningOption {
+        Kind::Options => TuningRow::Option(AutomaticTuningOption {
             name: text(row, "name")?,
             desired: text(row, "desired_state_desc")?,
             actual: text(row, "actual_state_desc")?,
             reason: optional_text(row, "reason_desc")?,
         }),
-        Kind::Recommendations => MssqlFact::MssqlTuningRecommendation(Box::new(recommendation(row, layout)?)),
-        Kind::ForcedPlans => MssqlFact::MssqlTuningForcedPlan(Box::new(NativeForcedPlan {
+        Kind::Recommendations => TuningRow::Recommendation(Box::new(recommendation(row, layout)?)),
+        Kind::ForcedPlans => TuningRow::ForcedPlan(Box::new(NativeForcedPlan {
             plan_scope: layout.plan_scope(),
             query_id: integer(row, "query_id")?.to_string(),
             plan_id: integer(row, "plan_id")?.to_string(),
@@ -182,7 +163,7 @@ fn decode(row: &Rec, kind: Kind, layout: &Layout) -> Result<TuningFact> {
             forcing: optional_text(row, "forcing")?,
             reset: culprit_model::ResetMarker::Unknown,
         })),
-        Kind::Hints => MssqlFact::MssqlTuningQueryHint(Box::new(NativeQueryHint {
+        Kind::Hints => TuningRow::Hint(Box::new(NativeQueryHint {
             hint_id: integer(row, "query_hint_id")?.to_string(),
             query_id: integer(row, "query_id")?.to_string(),
             scope: hint_scope(row, layout)?,
@@ -197,7 +178,7 @@ fn decode(row: &Rec, kind: Kind, layout: &Layout) -> Result<TuningFact> {
             reset: culprit_model::ResetMarker::Unknown,
         })),
     };
-    Ok(TuningFact::Engine(EngineFact::Mssql(fact)))
+    Ok(fact)
 }
 fn hint_scope(row: &Rec, layout: &Layout) -> Result<culprit_mssql_knowledge::workload_advice::QueryStoreScope> {
     use culprit_mssql_knowledge::workload_advice::QueryStoreScope;

@@ -3,6 +3,10 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::{Rec, Val},
 };
+use culprit_model::{
+    MeasurementScope, ResetMarker,
+    native_counters::{CounterNature, CounterUnit, MeasurementValue, NativeCounterSample},
+};
 
 pub(crate) fn row() -> Rec {
     Rec::of(&[
@@ -23,15 +27,15 @@ async fn cache_entry_counts_and_bytes_keep_precision_scope_and_the_same_app_proj
     assert_eq!(summary.application().single_use_bytes, 1024.0);
     assert_eq!(summary.application().single_use_plans, 1.0);
     assert_eq!(summary.prepared_lookup_one_bytes, 9_007_199_254_739_969);
-    let facts = summary.observations();
+    let facts = summary.counters();
     assert_eq!(facts.len(), 6);
-    assert!(facts.iter().all(culprit_core::Observation::is_valid));
-    let culprit_core::ObservationBody::CounterSample(bytes) = &facts[1].body else { panic!("counter") };
-    assert_eq!(bytes.value, culprit_core::telemetry::MeasurementValue::Integer("9007199254740993".into()));
+    assert!(facts.iter().all(NativeCounterSample::is_valid));
+    let bytes = &facts[1];
+    assert_eq!(bytes.value, MeasurementValue::Integer("9007199254740993".into()));
     assert_eq!(bytes.unit, CounterUnit::Bytes);
     assert_eq!(bytes.scope, MeasurementScope::Database);
     assert_eq!(bytes.nature, CounterNature::Gauge);
-    assert_eq!(bytes.reset, culprit_core::ResetMarker::Unknown);
+    assert_eq!(bytes.reset, ResetMarker::Unknown);
 }
 #[tokio::test]
 async fn only_a_confirmed_empty_cache_turns_native_sum_nulls_into_zero() {
@@ -47,7 +51,7 @@ async fn only_a_confirmed_empty_cache_turns_native_sum_nulls_into_zero() {
     let mut reader = FakeRead::new(vec![Ok(vec![empty])]);
     let summary = read(&mut reader).await.unwrap();
     assert_eq!(summary.application(), PlanCacheUse::default());
-    assert_eq!(summary.observations().len(), 6);
+    assert_eq!(summary.counters().len(), 6);
     for invalid in [
         replace(&row(), &[("known_sizes", Val::Int(2))]),
         replace(&row(), &[("total_bytes", Val::Null)]),

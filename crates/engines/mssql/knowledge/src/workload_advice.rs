@@ -3,8 +3,10 @@ use culprit_check_kit::{Applicability, CheckDecl, Decision, MetricEvidence, Metr
 use culprit_model::finding::{Category, Confidence, ElapsedTimeExplanation, FindingRole, Subject, SubjectKind};
 use culprit_model::{Capability, CheckId, MetricKey, Unit};
 
+pub mod capture;
 mod native;
 pub mod plan_regression;
+mod projection;
 pub mod tuning;
 
 pub use native::*;

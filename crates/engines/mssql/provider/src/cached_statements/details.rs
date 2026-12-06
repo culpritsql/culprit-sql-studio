@@ -5,27 +5,28 @@ use crate::{
     read::{NativeRead, Parameter, ReadError, invalid_data, optional_integer, optional_text, text},
     value::Rec,
 };
-use culprit_core::{
-    Result,
-    telemetry::{CollectionBudget, CollectionStop, PayloadUnavailable},
+use culprit_model::{Result, plan::PayloadUnavailable};
+use culprit_mssql_knowledge::plan_cache::{
+    definitions::{MAX_MSSQL_CURRENT_TYPE_SCHEMA_BYTES, MssqlCurrentTypeSchema, MssqlModuleParameters},
+    runtime::CachedStatementContext,
 };
+use culprit_protocol::{CollectionBudget, CollectionStop};
 use std::collections::BTreeMap;
 
 const ENCODING_ALLOWANCE: usize = 3;
 const ROW_ALLOWANCE: usize = 16 * 1024;
 
 fn row_allowance(with_plan: bool, current_types: bool) -> usize {
-    ROW_ALLOWANCE
-        + if with_plan && current_types { culprit_core::telemetry::MAX_MSSQL_CURRENT_TYPE_SCHEMA_BYTES } else { 0 }
+    ROW_ALLOWANCE + if with_plan && current_types { MAX_MSSQL_CURRENT_TYPE_SCHEMA_BYTES } else { 0 }
 }
 
 pub(crate) struct Detail {
-    pub context: culprit_core::telemetry::CachedStatementContext,
+    pub context: CachedStatementContext,
     pub statement: Payload,
     pub plan: Payload,
     pub object_name: Option<String>,
-    pub module_parameters: Option<culprit_core::telemetry::MssqlModuleParameters>,
-    pub current_type_schema: Option<culprit_core::telemetry::MssqlCurrentTypeSchema>,
+    pub module_parameters: Option<MssqlModuleParameters>,
+    pub current_type_schema: Option<MssqlCurrentTypeSchema>,
 }
 impl Detail {
     fn withhold_enrichment(&mut self, reason: PayloadUnavailable) {

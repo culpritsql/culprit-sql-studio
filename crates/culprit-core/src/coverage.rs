@@ -60,7 +60,7 @@ pub mod source_id {
 
     pub const MISSING_INDEXES: &str = "missing_indexes";
     pub const FORWARDED_FETCHES: &str = culprit_mssql::read_sources::catalog::FORWARDED_FETCHES.id;
-    pub const TUNING: &str = "tuning";
+    pub const TUNING: &str = culprit_mssql::workload_advice::tuning::SOURCE;
     pub const MSSQL_AGENT_JOBS: &str = culprit_mssql::read_sources::agent_jobs::JOBS.id;
     pub const MSSQL_AGENT_STEPS: &str = culprit_mssql::read_sources::agent_jobs::STEPS.id;
     pub const MSSQL_AGENT_HISTORY: &str = culprit_mssql::read_sources::agent_jobs::HISTORY.id;

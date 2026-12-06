@@ -5,7 +5,8 @@ use crate::{
     value::{Rec, Val},
 };
 use culprit_core::engine_ids;
-use culprit_core::telemetry::StatementOrigin;
+use culprit_core::telemetry::SettingNature;
+use culprit_model::workload::StatementOrigin;
 
 pub(crate) fn row(wait_capture: bool, capture_policy: bool) -> Rec {
     let layout = crate::telemetry::history_tests::options(3, false);
