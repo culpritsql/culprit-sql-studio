@@ -7,6 +7,8 @@ mod catalog;
 #[cfg(all(test, debug_assertions))]
 mod domain_routes;
 mod logical;
+#[cfg(all(test, debug_assertions))]
+mod performance_routes;
 #[cfg(test)]
 mod profile_tests;
 #[cfg(test)]

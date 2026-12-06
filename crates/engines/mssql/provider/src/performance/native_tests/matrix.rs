@@ -62,8 +62,7 @@ async fn capture(
         json!(started.elapsed().as_secs_f64() * 1000.0);
     if let Ok(read) = &result {
         receipt["native_input_rows"] = json!(read.native_rows);
-        receipt["aggregate_observations"] =
-            json!(culprit_core::facts::mssql::bind_performance_counters(read.clone())?.len());
+        receipt["aggregate_observations"] = json!(read.clone().into_counter_sets().count());
         if let Ok(Some(rows)) = &raw_rows {
             receipt["original_native_metadata"] = metadata_receipt(rows)?;
         }
@@ -91,7 +90,12 @@ fn read_session(accounting: &Value) -> Result<NativeActivityIdentity> {
     Ok(NativeActivityIdentity { id: id.to_string(), generation: crate::sql_time::native_time(login)? })
 }
 
-fn verify_input(read: &PerformanceRead, raw_rows: &[crate::value::Rec], metrics: &ReadWorkMetrics, accounting: &Value) {
+fn verify_input(
+    read: &PerformanceRead,
+    raw_rows: &[crate::value::Rec],
+    metrics: &crate::SourceReadMetrics,
+    accounting: &Value,
+) {
     assert!(read.sample.is_valid());
     let profile = &culprit_mssql_knowledge::resources::performance::PROFILE;
     profile.validate(&read.sample).unwrap();
@@ -129,8 +133,11 @@ fn verify_input(read: &PerformanceRead, raw_rows: &[crate::value::Rec], metrics:
             "owned boxed endpoint family {family:?}"
         );
     }
-    assert!(metrics.is_valid() && !metrics.has_unconfirmed_work());
-    assert_eq!(metrics.untracked_tasks, 0);
+    assert!(
+        crate::read::measurement::is_valid_source_metrics(metrics)
+            && !crate::read::measurement::has_unconfirmed_work(metrics)
+    );
+    assert_eq!(metrics.client.untracked_tasks, 0);
     assert_eq!(read.native_rows, raw_rows.len());
     assert_eq!(read.native_rows, read.sample.counters.len() + read.sample.ratio_gaps.len());
     assert!(read.native_rows <= MAX_COUNTERS);
@@ -154,10 +161,10 @@ fn verify_input(read: &PerformanceRead, raw_rows: &[crate::value::Rec], metrics:
         assert_eq!(counter.reset, ResetMarker::Unknown);
         assert!(application(&read.sample.counters).contains_key(spec.native_name));
     }
-    let exported = culprit_core::facts::mssql::bind_performance_counters(read.clone()).unwrap();
+    let exported: Vec<_> = read.clone().into_counter_sets().collect();
     assert_eq!(exported.len(), 1, "native inputs are retained in one canonical aggregate observation");
     assert!(exported[0].is_valid());
-    let metrics = metrics.templates.as_slice();
+    let metrics = metrics.client.templates.as_slice();
     let [template] = metrics else { panic!("one measured production template") };
     assert_eq!(template.template_id, digest(counter_query(CounterRead::Shared).as_bytes()));
     assert_eq!(template.completed_tasks, 1);

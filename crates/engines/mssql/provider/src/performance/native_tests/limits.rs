@@ -74,13 +74,13 @@ async fn bounded(
     }
     let limit = if matches!(case, Case::RowCeiling) { 1 } else { MAX_COUNTERS };
     let result = until_cancelled(cancellation, read(&mut reader, limit)).await;
-    let metrics_before_refusal = crate::test_support::captured_read_metrics(reader.source_metrics());
+    let metrics_before_refusal = reader.source_metrics();
     let repeat = if matches!(case, Case::QueryCeiling) && result.is_ok() {
         Some(until_cancelled(cancellation, read(&mut reader, MAX_COUNTERS)).await)
     } else {
         None
     };
-    let metrics_after_refusal = crate::test_support::captured_read_metrics(reader.source_metrics());
+    let metrics_after_refusal = reader.source_metrics();
     let settlement = settle(&mut reader).await;
     let stop = result.as_ref().err().map(CollectionStop::from_error);
     let mut receipt = settlement.receipt();
@@ -96,10 +96,11 @@ async fn bounded(
     receipt["active_template_deadline_exercised"] = json!(
         matches!(case, Case::Deadline)
             && watch.was_active()
-            && settlement
-                .metrics
-                .as_ref()
-                .is_some_and(|metrics| metrics.templates.iter().any(|metric| metric.timeouts > 0))
+            && settlement.metrics.as_ref().is_some_and(|metrics| metrics
+                .client
+                .templates
+                .iter()
+                .any(|metric| metric.timeouts > 0))
     );
     record_limit_requests(&mut receipt, case, stop, &settlement);
     receipt["limits"] = json!(
@@ -107,8 +108,7 @@ async fn bounded(
     );
     if let Ok(read) = &result {
         receipt["native_input_rows"] = json!(read.native_rows);
-        receipt["aggregate_observations"] =
-            json!(culprit_core::facts::mssql::bind_performance_counters(read.clone())?.len());
+        receipt["aggregate_observations"] = json!(read.clone().into_counter_sets().count());
     }
     save_cost_receipt(directory, &format!("performance-{}", case.name()), &receipt)?;
     settlement.confirm_quiet()?;
@@ -144,8 +144,12 @@ async fn bounded(
         }
     } else {
         let metrics = settlement.metrics.as_ref().expect("settled source metrics");
-        let bytes =
-            metrics.templates.iter().map(|metric| metric.charged_value_bytes.parse::<u64>().unwrap()).sum::<u64>();
+        let bytes = metrics
+            .client
+            .templates
+            .iter()
+            .map(|metric| metric.charged_value_bytes.parse::<u64>().unwrap())
+            .sum::<u64>();
         assert!(bytes <= u64::from(case.budget().page_bytes));
         assert_eq!(settlement.shutdown, SourceShutdown::Quiescent);
     }
@@ -153,9 +157,11 @@ async fn bounded(
 }
 
 fn record_limit_requests(receipt: &mut Value, case: Case, stop: Option<CollectionStop>, settlement: &Settlement) {
-    let metrics = settlement.metrics.as_ref().filter(|metrics| metrics.is_valid());
+    let metrics =
+        settlement.metrics.as_ref().filter(|metrics| crate::read::measurement::is_valid_source_metrics(metrics));
     let template_id = digest(counter_query(CounterRead::Shared).as_bytes());
-    let metric = metrics.and_then(|metrics| metrics.templates.iter().find(|metric| metric.template_id == template_id));
+    let metric =
+        metrics.and_then(|metrics| metrics.client.templates.iter().find(|metric| metric.template_id == template_id));
     // Only a positive original typed request establishes this evidence. Missing causes remain unknown.
     let requested = |reason| {
         metric
@@ -164,7 +170,7 @@ fn record_limit_requests(receipt: &mut Value, case: Case, stop: Option<Collectio
     let byte_requests = requested(CollectionStop::ByteLimit);
     let row_requests = requested(CollectionStop::RowLimit);
     let settled = settlement.shutdown == SourceShutdown::Quiescent
-        && metrics.is_some_and(|metrics| !metrics.has_unconfirmed_work());
+        && metrics.is_some_and(|metrics| !crate::read::measurement::has_unconfirmed_work(metrics));
     receipt["byte_limit_requested_tasks"] = json!(byte_requests);
     receipt["row_limit_requested_tasks"] = json!(row_requests);
     receipt["byte_limit_exercised"] = json!(
@@ -226,10 +232,11 @@ async fn caller_cancellation(
     receipt["caller_dropped_after_exact_active_observation"] = json!(exercised);
     receipt["active_template_caller_cancellation_exercised"] = json!(
         exercised
-            && settlement
-                .metrics
-                .as_ref()
-                .is_some_and(|metrics| metrics.templates.iter().any(|metric| metric.cancellations > 0))
+            && settlement.metrics.as_ref().is_some_and(|metrics| metrics
+                .client
+                .templates
+                .iter()
+                .any(|metric| metric.cancellations > 0))
     );
     receipt["limitation"] = json!(
         "a completed fast query or observer timing cannot establish successful active cancellation, native cost or a server-work bound"
@@ -255,14 +262,18 @@ async fn caller_cancellation(
 mod tests {
     use super::*;
 
-    fn metrics(sql: &str, outcome: ReadTaskOutcome) -> ReadWorkMetrics {
+    fn metrics(sql: &str, outcome: ReadTaskOutcome) -> crate::SourceReadMetrics {
         let recorder = ReadMetricsRecorder::with_grammar(crate::native_owner().grammar());
         let template = recorder.begin(sql);
         recorder.finish(template.as_deref(), Duration::ZERO, &ReadProgress::default(), &outcome);
-        recorder.snapshot().unwrap().into()
+        crate::SourceReadMetrics::unqualified(recorder.snapshot().unwrap(), None)
     }
 
-    fn receipt(metrics: Option<ReadWorkMetrics>, shutdown: SourceShutdown, stop: Option<CollectionStop>) -> Value {
+    fn receipt(
+        metrics: Option<crate::SourceReadMetrics>,
+        shutdown: SourceShutdown,
+        stop: Option<CollectionStop>,
+    ) -> Value {
         let settlement = Settlement { shutdown, quiet: Ok(true), queries: 1, metrics, accounting: Value::Null };
         let mut receipt = settlement.receipt();
         record_limit_requests(&mut receipt, Case::ByteCeiling, stop, &settlement);
@@ -291,7 +302,7 @@ mod tests {
         let unknown = ReadTaskOutcome { failed: true, ..Default::default() };
         let mut invalid =
             metrics(counter_query(CounterRead::Shared).as_str(), ReadTaskOutcome::stopped(CollectionStop::ByteLimit));
-        invalid.templates[0].stop_causes[0].tasks = 0;
+        invalid.client.templates[0].stop_causes[0].tasks = 0;
         for metrics in [
             None,
             Some(metrics(counter_query(CounterRead::Shared).as_str(), unknown)),
