@@ -281,6 +281,10 @@ async fn instance_and_pool_wait_counters_compose_snapshot_and_semantics() {
     let authority = mssql_pool_current_authority(&original).unwrap().unwrap();
     assert_eq!(authority.before.database_id, 7);
     assert_eq!(authority.before.observed_at, "2020-01-01T06:00:00.000000000Z");
+    let context = original.snapshot_read_context().unwrap();
+    assert_eq!(context.observed_from, "2020-01-01T06:00:01.000000000Z");
+    assert_eq!(context.observed_until, "2020-01-01T06:00:02.000000000Z");
+    assert_eq!(context.database_writable, Some(true));
     let rows = drain_stream(pool_src.as_mut(), TelemetryStream::WaitCounterSamples).await;
     let TelemetryRecord::WaitCounter(row) = &rows[0] else { panic!() };
     assert_eq!(row.scope, MeasurementScope::Pool);
