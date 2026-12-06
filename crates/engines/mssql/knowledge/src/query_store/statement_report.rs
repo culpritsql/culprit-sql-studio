@@ -8,7 +8,7 @@ use culprit_protocol::DiagnosticEvidenceRef;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-pub const STATEMENT_PREVIEW_CHARACTERS: usize = 512;
+const STATEMENT_PREVIEW_CHARACTERS: usize = 512;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
@@ -99,7 +99,7 @@ impl StatementEvidence<'_> {
     }
 }
 
-pub fn payload_unavailable(reason: PayloadUnavailable) -> String {
+fn payload_unavailable(reason: PayloadUnavailable) -> String {
     let reason = match reason {
         PayloadUnavailable::Missing => t!("engine.cached_plans.reason.missing"),
         PayloadUnavailable::Restricted => t!("engine.cached_plans.reason.restricted"),
@@ -119,7 +119,7 @@ mod tests {
     #[test]
     fn truncates_long_preview_and_explains_unavailable_payload() {
         let long = "a".repeat(STATEMENT_PREVIEW_CHARACTERS + 10);
-        let available = DefinitionPayload::Available { text: long, sha256: "0".repeat(64), redaction_version: 1 };
+        let available = DefinitionPayload::from_redacted_text(long);
         let rendered = StatementEvidence {
             binding: QueryStoreStatementBinding::Captured,
             payload: &available,
@@ -144,5 +144,38 @@ mod tests {
         assert!(!unavail.preview_truncated);
         assert_eq!(unavail.unavailable, Some(PayloadUnavailable::Restricted));
         assert_eq!(unavail.unavailable_explanation, Some(payload_unavailable(PayloadUnavailable::Restricted)));
+    }
+
+    #[test]
+    fn captured_origin_and_unicode_preview_use_the_existing_payload_and_character_limit() {
+        for origin in
+            [StatementOrigin::Application, StatementOrigin::CulpritMonitoring, StatementOrigin::EngineInternal]
+        {
+            let expected_template = (origin == StatementOrigin::CulpritMonitoring)
+                .then(|| culprit_model::plan::digest(b"original-capture-monitoring-template"));
+            let payload = DefinitionPayload::sql_with_grammar(
+                &format!(
+                    "SELECT 'private-captured-canary' AS secret, [{}] FROM dbo.orders OPTION(RECOMPILE)",
+                    "界".repeat(600)
+                ),
+                culprit_mssql_portable::PROFILE.grammar(),
+            );
+            let statement = StatementEvidence {
+                binding: QueryStoreStatementBinding::Captured,
+                payload: &payload,
+                origin,
+                monitoring_template_id: expected_template.clone(),
+                definition: None,
+            }
+            .explanation("captured".into());
+            assert_eq!(statement.binding, QueryStoreStatementBinding::Captured);
+            assert_eq!(statement.origin, origin);
+            assert_eq!(statement.monitoring_template_id, expected_template);
+            assert!(statement.preview_truncated);
+            let preview = statement.preview.as_deref().unwrap();
+            assert_eq!(preview.chars().count(), STATEMENT_PREVIEW_CHARACTERS);
+            assert!(preview.len() > STATEMENT_PREVIEW_CHARACTERS);
+            assert!(!preview.contains("private-captured-canary"));
+        }
     }
 }
