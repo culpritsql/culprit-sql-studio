@@ -16,7 +16,8 @@ async fn main() {
     let command = args.next().unwrap_or_else(|| "probe".into());
     let sql = args.next().unwrap_or_default();
     let id = culprit_core::engine_ids::MSSQL;
-    let roster = culprit_portable_roster::builtin_subset(&[id]).expect("the installed roster includes SQL Server");
+    let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&id))
+        .expect("the installed roster includes SQL Server");
     let (spec, _) = connstr::parse_secret_in(&ado, Some(id), &roster).expect("valid ADO string");
     let provider = registry::provider(&spec).expect("valid spec");
     let output = match command.as_str() {

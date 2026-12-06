@@ -21,7 +21,8 @@ async fn main() {
         _ => Environment::Development,
     };
     let id = culprit_core::engine_ids::MSSQL;
-    let roster = culprit_portable_roster::builtin_subset(&[id]).expect("the installed roster includes SQL Server");
+    let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&id))
+        .expect("the installed roster includes SQL Server");
     let result = async {
         let (mut spec, _) = connstr::parse_secret_in(&ado, Some(id), &roster)?;
         spec.environment = environment;
