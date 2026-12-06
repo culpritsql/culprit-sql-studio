@@ -1,7 +1,7 @@
 use super::*;
 fn sample() -> NativeCounterSet {
     let mut point = super::common::sample();
-    let profile = crate::engines::native_spec_for_id(&crate::engine_ids::MSSQL).performance_counters().unwrap();
+    let profile = &culprit_mssql::resources::performance::PROFILE;
     point.counters = profile
         .detailed_fields
         .iter()
@@ -39,7 +39,7 @@ fn sample() -> NativeCounterSet {
 }
 #[test]
 fn only_exact_total_locks_are_requested_and_average_type_has_its_native_millisecond_numerator() {
-    let profile = crate::engines::native_spec_for_id(&crate::engine_ids::MSSQL).performance_counters().unwrap();
+    let profile = &culprit_mssql::resources::performance::PROFILE;
     let fields = profile
         .detailed_fields
         .iter()
@@ -71,7 +71,7 @@ fn only_exact_total_locks_are_requested_and_average_type_has_its_native_millisec
 }
 #[test]
 fn an_average_declaration_cannot_borrow_a_percentage_base_or_ordinary_database_population() {
-    let profile = crate::engines::native_spec_for_id(&crate::engine_ids::MSSQL).performance_counters().unwrap();
+    let profile = &culprit_mssql::resources::performance::PROFILE;
     for cause in ["base", "instance", "ordinary", "database", "scope"] {
         let mut point = sample();
         match cause {

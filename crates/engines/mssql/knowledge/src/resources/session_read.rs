@@ -214,9 +214,6 @@ impl<Qualification> MssqlSessionReadWork<Qualification> {
     }
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[serde(tag = "profile", content = "observation", rename_all = "kebab-case")]
-
 impl<Qualification> MssqlSessionReadWork<Qualification> {
     pub fn interval_summary(&self, state: NativeReadWorkState) -> Option<NativeSessionIntervalSummary> {
         self.interval.as_ref().map(|interval| {
@@ -243,7 +240,8 @@ impl<Qualification> MssqlSessionReadWork<Qualification> {
         })
     }
 }
-#[derive(culprit_model::EngineOwners)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
+#[serde(deny_unknown_fields)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
 pub struct NativeSessionReadSummary {
     pub reference: String,

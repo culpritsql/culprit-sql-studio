@@ -1,7 +1,7 @@
 //! Normalized snapshot resource measurements. Exact native observations remain beside these values.
 
 mod file_io;
-pub use file_io::{FileIoCounters, RecordedFileSize, RecordedFileSizeLimit};
+pub use file_io::FileIoCounters;
 
 use std::collections::BTreeMap;
 

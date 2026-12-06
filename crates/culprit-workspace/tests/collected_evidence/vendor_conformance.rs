@@ -61,9 +61,7 @@ async fn export_vendor_field_conformance_from_canonical_original_evidence() {
             })
         })
         .collect::<Vec<_>>();
-    let profile = culprit_core::native_spec(crate::fixture_admission::fixture_engine(engine_ids::MSSQL))
-        .performance_counters()
-        .unwrap();
+    let profile = &culprit_mssql::resources::performance::PROFILE;
     let counters = profile
         .fields
         .iter()

@@ -69,7 +69,7 @@ impl<'a> CompilerGatewayFacts<'a> {
             || counters.scope != MeasurementScope::Server
             || counters.identity.qualifiers.len() != 2
             || counters.identity.qualifiers.get("native_object").map(String::as_str) != Some(GATEWAY_OBJECT)
-            || counters.identity.qualifiers.get("resource_pool_id").and_then(|value| integer(value)).is_none()
+            || counters.identity.qualifiers.get("resource_pool_id").and_then(|value| canonical_counter(value)).is_none()
             || counters.properties.len() != 3
         {
             return Err(culprit_model::locate_error!(invalid()));
@@ -78,7 +78,7 @@ impl<'a> CompilerGatewayFacts<'a> {
         let threshold_bytes = if threshold == "-1" {
             None
         } else {
-            Some(integer(threshold).ok_or_else(|| culprit_model::locate_error!(invalid()))?)
+            Some(canonical_counter(threshold).ok_or_else(|| culprit_model::locate_error!(invalid()))?)
         };
         let required = match counters.properties.get("is_active").map(String::as_str) {
             Some("0") => false,
@@ -103,7 +103,7 @@ impl<'a> CompilerGatewayFacts<'a> {
             threshold_factor: counters
                 .properties
                 .get("threshold_factor")
-                .and_then(|value| integer(value))
+                .and_then(|value| canonical_counter(value))
                 .ok_or_else(|| culprit_model::locate_error!(invalid()))?,
             required,
         };
@@ -134,12 +134,11 @@ fn scalar(counters: &NativeCounterSet, key: &str, native_name: &str, unit: Count
         return Err(culprit_model::locate_error!(invalid()));
     }
     let MeasurementValue::Integer(value) = &sample.value else { return Err(culprit_model::locate_error!(invalid())) };
-    integer(value).ok_or_else(|| culprit_model::locate_error!(invalid()))
+    canonical_counter(value).ok_or_else(|| culprit_model::locate_error!(invalid()))
 }
 
-fn integer(value: &str) -> Option<u64> {
-    let integer = value.parse::<u64>().ok()?;
-    (integer.to_string() == value).then_some(integer)
+fn canonical_counter(value: &str) -> Option<u64> {
+    culprit_model::Counter::parse(value).ok().map(culprit_model::Counter::get)
 }
 
 pub const GATEWAY_SQL: &str = r#"SELECT /* culprit */ TOP (@P1)
