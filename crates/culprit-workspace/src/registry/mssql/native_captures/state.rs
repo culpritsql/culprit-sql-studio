@@ -11,6 +11,7 @@ use std::time::Duration;
 mod files;
 mod numa_nodes;
 mod process_cpu;
+mod shared;
 mod suspect_pages;
 
 #[tokio::test]

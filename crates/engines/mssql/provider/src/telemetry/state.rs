@@ -38,8 +38,6 @@ mod wait_counters;
 #[cfg(test)]
 mod memory_failure_tests;
 #[cfg(test)]
-mod native_tests;
-#[cfg(test)]
 mod shared_tests;
 #[cfg(test)]
 pub(super) mod tests;

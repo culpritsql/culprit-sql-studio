@@ -1,56 +1,50 @@
-//! Real shared-state capture uses the owned loopback fixture, never a production endpoint.
-use super::*;
-use crate::{
-    MssqlProvider,
-    test_support::{OwnedSourceFixture, config},
+//! Real shared-state capture uses the owned loopback fixture through the installed binding.
+use super::super::MssqlBinding;
+use culprit_core::{
+    MeasurementScope, Provider, SnapshotOptions, SourceState, TelemetryProvider, source_id, telemetry::*,
 };
-use culprit_core::{Environment, MeasurementScope, SourceState};
+use culprit_mssql_provider::native_test_support::OwnedSourceFixture;
 use std::collections::BTreeSet;
 
-fn provider(port: u16, database: &str, password: &str) -> MssqlProvider {
-    MssqlProvider {
-        endpoint_host: "127.0.0.1".into(),
-        endpoint_port: port,
-        environment: Environment::Development,
-        pool: Arc::new(Pool::new(config(port, database, password, "culprit"), None)),
-    }
-}
-
-async fn instance(provider: &MssqlProvider) -> SharedResourceIdentity {
-    let resource = provider
-        .discover_resource(SharedResourceKind::Instance, &CollectionBudget::default())
+async fn instance(provider: &MssqlBinding) -> SharedResourceIdentity {
+    let resources = provider
+        .telemetry_resources(&ResourceDiscoveryRequest {
+            kind: SharedResourceKind::Instance,
+            budget: CollectionBudget::default(),
+        })
         .await
-        .unwrap()
-        .expect("owned shared instance resource");
+        .unwrap();
+    assert_eq!(resources.len(), 1);
+    assert_eq!(
+        resources[0].collections,
+        [
+            TelemetryCollection::Snapshot(SnapshotDataset::Jobs),
+            TelemetryCollection::DeadlockHistory,
+            TelemetryCollection::Activity,
+            TelemetryCollection::Snapshot(SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets)),
+            TelemetryCollection::Snapshot(SnapshotDataset::Mssql(MssqlDataset::ProcessCpu)),
+            TelemetryCollection::Snapshot(SnapshotDataset::Mssql(MssqlDataset::NumaNodes)),
+            TelemetryCollection::Snapshot(SnapshotDataset::Operational),
+            TelemetryCollection::Snapshot(SnapshotDataset::NativeFailures),
+            TelemetryCollection::Snapshot(SnapshotDataset::Mssql(MssqlDataset::WaitCounters)),
+        ]
+    );
     assert_eq!(provider.source_shutdown(), SourceShutdown::Quiescent);
-    resource.identity
+    resources[0].identity.clone()
 }
 
 #[tokio::test]
 #[ignore = "requires the owned loopback SQL Server provider fixture"]
 async fn shared_instance_capture_and_scan_use_the_same_native_memory_and_scheduler_facts() {
-    let roster = crate::native_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let fixture = OwnedSourceFixture::open("culprit").await.unwrap();
-    let master = provider(fixture.port, "master", fixture.password().expose_secret());
-    let member = provider(fixture.port, &fixture.database, fixture.password().expose_secret());
+    let master = MssqlBinding(fixture.master_provider());
+    let member = MssqlBinding(fixture.provider());
     let identity = instance(&master).await;
     assert_eq!(identity, instance(&member).await, "the member database is a route, not the shared owner");
     // This independent fixture oracle is outside source accounting. Enabling the feature requires a restart,
     // so its native value remains fixed throughout the original process-qualified source acquisition.
-    let expected_metadata_enabled = member
-        .pool
-        .observe(|reader| {
-            Box::pin(async move {
-                let row = crate::read::one(
-                    reader,
-                    "SELECT /* culprit */ CONVERT(int,SERVERPROPERTY('IsTempDbMetadataMemoryOptimized')) AS metadata_enabled",
-                )
-                .await?;
-                crate::read::optional_boolean(&row, "metadata_enabled")
-            })
-        })
-        .await
-        .unwrap();
+    let expected_metadata_enabled = fixture.tempdb_metadata_memory_optimized().await.unwrap();
     assert!(
         expected_metadata_enabled.is_some(),
         "the owned supported SQL instance must expose its native feature state"
@@ -61,28 +55,29 @@ async fn shared_instance_capture_and_scan_use_the_same_native_memory_and_schedul
         selection: CollectionSelection::plain_snapshot(SnapshotDataset::Operational),
         budget: CollectionBudget { page_rows: 7, ..Default::default() },
     };
-    let capture = member.open_operational(&request.subject, &request.budget, None).unwrap();
-    let mut source = culprit_core::facts::mssql::bind_operational_capture(
-        capture,
-        &request,
-        culprit_core::facts::mssql::bind_reader_work,
-    )
-    .unwrap();
+    let mut source = member.telemetry_source(&request).unwrap();
     let description = source.describe().await.unwrap();
     assert_eq!(description.target, CollectionTarget::Shared(identity));
     let snapshot = description.observation.snapshot().unwrap();
-    let expected_sources =
-        point::shared_families().into_iter().map(|family| family.source().name).collect::<BTreeSet<_>>();
+    let expected_sources = BTreeSet::from([
+        source_id::TEMP_CAPACITY,
+        source_id::LOG_CAPACITY,
+        source_id::MEMORY_CLERKS,
+        source_id::TEMPDB_METADATA_MEMORY,
+        source_id::INSTANCE_RESOURCES,
+        source_id::SCHEDULERS,
+        source_id::PERFORMANCE_COUNTERS,
+        source_id::PROCESSOR_TOPOLOGY,
+        source_id::COMPILATION_GATEWAYS,
+    ]);
     assert_eq!(snapshot.sources.len(), expected_sources.len(), "each registered family appears once");
     assert_eq!(snapshot.sources.iter().map(|source| source.source.as_str()).collect::<BTreeSet<_>>(), expected_sources);
-    for name in [crate::sources::MEMORY_CLERKS.name, crate::sources::SCHEDULERS.name, crate::sources::LOG_CAPACITY.name]
-    {
+    for name in [source_id::MEMORY_CLERKS, source_id::SCHEDULERS, source_id::LOG_CAPACITY] {
         let coverage = snapshot.sources.iter().find(|source| source.source == name).unwrap();
         assert_eq!(coverage.state, SourceState::Collected, "{coverage:?}");
         assert!(coverage.complete_scope && coverage.records > 0);
     }
-    let metadata =
-        snapshot.sources.iter().find(|source| source.source == crate::sources::TEMPDB_METADATA_MEMORY.name).unwrap();
+    let metadata = snapshot.sources.iter().find(|source| source.source == source_id::TEMPDB_METADATA_MEMORY).unwrap();
     let metadata_limit = (MAX_MSSQL_TEMPDB_METADATA_CONSUMERS + 1) as u32;
     assert!(matches!(metadata.state, SourceState::Collected | SourceState::Partial), "{metadata:?}");
     assert!((1..=metadata_limit).contains(&metadata.records));
@@ -125,7 +120,7 @@ async fn shared_instance_capture_and_scan_use_the_same_native_memory_and_schedul
                     culprit_core::ObservationBody::CounterSet(set) => {
                         assert_eq!(set.scope, MeasurementScope::Server);
                         assert!(set.is_valid());
-                        if source == crate::sources::PERFORMANCE_COUNTERS.name && resource_governor_counter_set(&set) {
+                        if source == source_id::PERFORMANCE_COUNTERS && resource_governor_counter_set(&set) {
                             let metadata = MssqlResourceGovernorCounterSet::from_sample(&set).unwrap().context();
                             assert!(resource_governor_fits_source(&set, &description));
                             assert!(
@@ -143,8 +138,8 @@ async fn shared_instance_capture_and_scan_use_the_same_native_memory_and_schedul
                             );
                             native_governor_kinds.insert(metadata.kind);
                         }
-                        if source == crate::sources::PERFORMANCE_COUNTERS.name && !resource_governor_counter_set(&set) {
-                            let profile = &culprit_mssql_knowledge::resources::performance::PROFILE;
+                        if source == source_id::PERFORMANCE_COUNTERS && !resource_governor_counter_set(&set) {
+                            let profile = &culprit_mssql::resources::performance::PROFILE;
                             profile.validate(&set).unwrap();
                             assert!(profile.common_requested(&set), "the real investigation reader must select Common");
                             for name in [
@@ -174,7 +169,7 @@ async fn shared_instance_capture_and_scan_use_the_same_native_memory_and_schedul
                             }
                             common_counter_points += 1;
                         }
-                        if source == crate::sources::PROCESSOR_TOPOLOGY.name {
+                        if source == source_id::PROCESSOR_TOPOLOGY {
                             let cpu = MssqlProcessCpuPoint::from_original(&set, &context).unwrap();
                             assert!(
                                 cpu.user_ms().is_some() && cpu.kernel_ms().is_some(),
@@ -186,7 +181,7 @@ async fn shared_instance_capture_and_scan_use_the_same_native_memory_and_schedul
                             );
                             process_cpu_points += 1;
                         }
-                        if source == crate::sources::TEMPDB_METADATA_MEMORY.name {
+                        if source == source_id::TEMPDB_METADATA_MEMORY {
                             if set.identity.qualifiers.get("kind").map(String::as_str)
                                 == Some(MSSQL_TEMPDB_METADATA_FEATURE_KIND)
                             {
@@ -213,7 +208,7 @@ async fn shared_instance_capture_and_scan_use_the_same_native_memory_and_schedul
                         assert_eq!(space.database, None);
                         match space.population {
                             StoragePopulation::SharedTempdbTransactionLog => {
-                                assert_eq!(source, culprit_core::source_id::LOG_CAPACITY);
+                                assert_eq!(source, source_id::LOG_CAPACITY);
                                 let total = space.total_bytes.as_ref().unwrap().parse::<u64>().unwrap();
                                 let used = space.used_bytes.as_ref().unwrap().parse::<u64>().unwrap();
                                 assert!(total > 0 && used <= total);
@@ -221,7 +216,7 @@ async fn shared_instance_capture_and_scan_use_the_same_native_memory_and_schedul
                                 tempdb_log_points += 1;
                             }
                             StoragePopulation::SharedTempdbDataFiles => {
-                                assert_eq!(source, culprit_core::source_id::TEMP_CAPACITY);
+                                assert_eq!(source, source_id::TEMP_CAPACITY);
                                 tempdb_data_points += 1;
                             }
                             _ => panic!("an app-database allocation cannot enter the shared tempdb capture"),
@@ -261,20 +256,50 @@ async fn shared_instance_capture_and_scan_use_the_same_native_memory_and_schedul
         "both native populations must be observed; this is not a zero-demand or cost proof"
     );
 
-    let probe = member.pool.observe(|reader| Box::pin(crate::probe::run(reader))).await.unwrap();
-    let not_requested = crate::resource_counters::collect(member.pool.clone(), &probe, false).await;
-    assert!(not_requested.counters.is_none() && not_requested.instance_resources.is_none());
-    let shared = crate::resource_counters::collect(member.pool.clone(), &probe, true).await;
-    let scan_counters = shared.counters.unwrap();
-    let coverage = shared.coverage;
+    let not_requested = member
+        .acquire("owned-shared-native", &SnapshotOptions { collect_shared_resources: false, ..Default::default() })
+        .await
+        .and_then(|input| input.compose(member.engine(), &roster))
+        .unwrap();
+    assert!(not_requested.pressure.as_ref().and_then(|pressure| pressure.native.instance_resources.as_ref()).is_none());
+    let not_requested_shared_counters = not_requested
+        .pressure
+        .as_ref()
+        .and_then(|pressure| pressure.native.resource_counters.as_deref())
+        .unwrap_or_default()
+        .iter()
+        .filter(|set| memory_clerk_candidate(set) || scheduler_candidate(set))
+        .count();
+    assert_eq!(not_requested_shared_counters, 0);
+    for name in [source_id::MEMORY_CLERKS, source_id::SCHEDULERS, source_id::INSTANCE_RESOURCES] {
+        assert_eq!(
+            not_requested.sources.iter().find(|source| source.source == name).unwrap().state,
+            SourceState::NotApplicable,
+            "unrequested scan source {name}",
+        );
+    }
+
+    let shared = member
+        .acquire("owned-shared-native", &SnapshotOptions { collect_shared_resources: true, ..Default::default() })
+        .await
+        .and_then(|input| input.compose(member.engine(), &roster))
+        .unwrap();
+    let pressure = shared.pressure.as_ref().unwrap();
+    let scan_instance = pressure.native.instance_resources.as_ref().unwrap();
+    assert!(scan_instance.read_complete);
+    assert!(scan_instance.observation.as_ref().is_some_and(|point| point.is_valid()));
+    let scan_counters = pressure.native.resource_counters.as_deref().unwrap();
     assert!(scan_counters.iter().all(|set| set.is_valid() && set.scope == MeasurementScope::Server));
-    for name in [crate::sources::MEMORY_CLERKS.name, crate::sources::SCHEDULERS.name] {
+    assert!(scan_counters.iter().any(memory_clerk_candidate));
+    assert!(scan_counters.iter().any(scheduler_candidate));
+    for name in [source_id::MEMORY_CLERKS, source_id::SCHEDULERS] {
         assert!(counter_sources.contains(name), "native collector source {name}");
         assert_eq!(
-            coverage.outcomes().into_iter().find(|source| source.source == name).unwrap().state,
+            shared.sources.iter().find(|source| source.source == name).unwrap().state,
             SourceState::Collected,
             "native scan source {name}",
         );
     }
     assert_eq!(member.source_shutdown(), SourceShutdown::Quiescent);
+    assert_eq!(master.source_shutdown(), SourceShutdown::Quiescent);
 }
