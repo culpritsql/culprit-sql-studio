@@ -5,6 +5,7 @@ mod blocking;
 mod cache_entry_memory;
 mod change_capture;
 mod cleanup;
+mod compiler_admission;
 mod events;
 mod page_waits;
 mod pool_settings;
