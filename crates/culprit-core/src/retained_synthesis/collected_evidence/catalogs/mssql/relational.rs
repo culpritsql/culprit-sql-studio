@@ -1,5 +1,8 @@
 //! Project native relationships/options only after the original complete-scope and generation checks.
-use super::super::*;
+use super::super::{
+    CatalogContext, CatalogExpression, DefinitionPayload, MssqlObjectIdentity, ObjectDefinitionFact, SnapshotDataset,
+    SourceOutcome, SourceState,
+};
 use crate::{DerivedContextIssue as Issue, LocalizedText, source_id};
 
 pub(in crate::retained_synthesis::collected_evidence::catalogs) struct TableOption {

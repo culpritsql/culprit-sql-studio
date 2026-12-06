@@ -1,5 +1,5 @@
 //! Exact original rows enter the same pure interpretation; no native reader or extra recovery work.
-use super::super::*;
+use super::super::{CapturedState, EvidenceCapture, Result, SnapshotDataset};
 use crate::collected_resource_analysis::CollectedColumnstoreRowgroupAnalysis;
 use crate::telemetry::MssqlDataset;
 

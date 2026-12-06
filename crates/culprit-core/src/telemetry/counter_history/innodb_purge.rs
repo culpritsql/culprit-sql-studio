@@ -1,5 +1,8 @@
 //! Bind the two authenticated gauges from a single operational read.
-use super::{innodb_metric::InnodbMetric, *};
+use super::{
+    CollectionDescription, CollectionStop, DiagnosticOriginalRow, INNODB_HISTORY_LENGTH, INNODB_METRICS,
+    INNODB_PURGE_LIMIT, InnodbPurgeBacklog, InnodbPurgeReading, Result, TelemetryRecord, innodb_metric::InnodbMetric,
+};
 
 fn from_row(source: &CollectionDescription, row: &DiagnosticOriginalRow<'_>) -> Option<InnodbPurgeReading> {
     let metric = InnodbMetric::from_record(source, row.record)?;

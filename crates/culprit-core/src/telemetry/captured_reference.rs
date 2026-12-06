@@ -1,5 +1,8 @@
 //! Captured positions preserve original bytes without granting unresolved rows a semantic identity.
-use super::{diagnostics::digest_value, *};
+use super::{
+    CaptureIdentity, CollectionDescription, CollectionStop, Deserialize, DiagnosticEvidenceRef, Error, ExportedRecord,
+    Result, Serialize, TS, TelemetryRecord, TelemetryStream, diagnostics::digest_value, valid_digest,
+};
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]

@@ -1,5 +1,5 @@
 //! Authenticated original change-feed rows reuse the same pure explanation as local Outbox replay.
-use super::super::*;
+use super::super::{CapturedState, EvidenceCapture, Result, SnapshotDataset};
 use crate::collected_resource_analysis::CollectedChangeFeedAnalysis;
 use crate::telemetry::MssqlDataset;
 pub fn change_feed(capture: &EvidenceCapture) -> Result<CollectedChangeFeedAnalysis> {

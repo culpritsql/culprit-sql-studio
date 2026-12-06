@@ -1,4 +1,14 @@
-use super::{validation::point_fits, *};
+use super::{
+    CLICKHOUSE_NODE_SOURCE, CLICKHOUSE_OPERATIONAL_SOURCE, ClickHouseAsyncInsert, ClickHouseExecutionPressure,
+    ClickHouseFailure, ClickHouseIncident, ClickHouseInsertFailures, ClickHouseInvestigation, ClickHouseNodeMinute,
+    ClickHouseNodePressure, ClickHouseObservation, ClickHouseOriginalCondition, ClickHousePartEvent,
+    ClickHousePartRetention, ClickHousePressureEvent, ClickHouseQueryResources, ClickHouseReplica,
+    ClickHouseWorkerPoolMinute, ClickHouseWorkerPoolWindow, ClickhouseFact, CollectionDescription, CollectionTarget,
+    DiagnosticOriginalCondition, DiagnosticScope, EngineFact, NativeIdentity, Observation, ObservationBody,
+    SharedResourceIdentity, SharedResourceKind, Snapshot, SnapshotDataset, SourceContinuity, SourceObservation,
+    SourcePartition, StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, observations, publication,
+    validation::point_fits,
+};
 use chrono::{DateTime, Utc};
 
 #[test]

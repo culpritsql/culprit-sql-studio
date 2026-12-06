@@ -1,5 +1,5 @@
 //! Existing authenticated shared Operational rows enter the same pure tempdb metadata-memory interpretation once.
-use super::super::*;
+use super::super::{CapturedState, DeliveryProblem, EvidenceCapture, Result, SnapshotDataset};
 use crate::collected_resource_analysis::CollectedTempdbMetadataMemoryAnalysis;
 use crate::retained_synthesis::remap_integrity;
 use culprit_core::analysis::tempdb_metadata_memory::TempdbMetadataMemoryEvidence;

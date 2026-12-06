@@ -1,5 +1,7 @@
 //! Explain the exact original cached-entry rows; no workload, current request or live lookup is synthesized.
-use super::super::*;
+use super::super::{
+    CapturedState, EvidenceCapture, ObservationBody, Result, SnapshotDataset, StatementGrantSnapshot, invalid,
+};
 use crate::collected_resource_analysis::CollectedStatementGrantAnalysis;
 use crate::retained_synthesis::remap_integrity;
 use crate::telemetry::MssqlDataset;

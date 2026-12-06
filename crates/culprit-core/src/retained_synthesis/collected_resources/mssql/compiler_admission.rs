@@ -1,5 +1,8 @@
 //! Compiler admission readback preserves raw request and gateway receipts without a workload or pool ownership join.
-use super::super::*;
+use super::super::{
+    CapturedState, CompilerAdmissionSnapshot, DeliveryProblem, EvidenceCapture, Result, SnapshotDataset,
+    SourceObservation, invalid,
+};
 use crate::collected_resource_analysis::CollectedCompilerAdmissionAnalysis;
 use crate::retained_synthesis::remap_integrity;
 use crate::telemetry::MssqlDataset;

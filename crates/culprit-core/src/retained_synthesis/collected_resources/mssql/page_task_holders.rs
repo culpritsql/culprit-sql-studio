@@ -1,5 +1,8 @@
 //! Native reported holders retain point relationships, independent of writer plans or contention contribution.
-use super::super::*;
+use super::super::{
+    CapturedState, DeliveryProblem, EvidenceCapture, ObservationBody, Result, SnapshotDataset, SourceObservation,
+    invalid,
+};
 use crate::collected_resource_analysis::CollectedPageTaskHolderAnalysis;
 use crate::retained_synthesis::remap_integrity;
 use crate::telemetry::MssqlDataset;

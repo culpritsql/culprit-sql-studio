@@ -1,5 +1,9 @@
 //! Structural consistency of one original Activity frame. Storage/recovery authenticates its receipts separately.
-use super::{activity::ActivityIndex, *};
+use super::{
+    ActivityKey, ActivityObservation, ActivitySnapshotDescription, CollectionDescription, CollectionStop,
+    DiagnosticCaptureRef, DiagnosticEvidenceRef, Error, NativeActivityIdentity, NativeReadContext, Result,
+    TelemetryRecord, activity::ActivityIndex,
+};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub const MAX_ACTIVITY_FRAME_OBSERVATIONS: usize = 10_000;

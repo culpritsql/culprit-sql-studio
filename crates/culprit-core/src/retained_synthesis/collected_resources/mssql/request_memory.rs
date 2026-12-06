@@ -1,5 +1,8 @@
 //! Request-memory investigation consumes only one authenticated database observation and its native generations.
-use super::super::*;
+use super::super::{
+    CapturedState, EvidenceCapture, ObservationBody, Result, Roster, SnapshotDataset, invalid,
+    request_memory_acquisition_context,
+};
 use crate::collected_resource_analysis::CollectedMemoryParticipantsAnalysis;
 use crate::retained_synthesis::remap_integrity;
 use crate::telemetry::MssqlDataset;

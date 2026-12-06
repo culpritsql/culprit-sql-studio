@@ -1,5 +1,8 @@
 //! Original retained table rows enter the same catalog explanation as a scan, without a current database join.
-use super::super::*;
+use super::super::{
+    CapturedOperationalRead, CapturedState, CollectionDescription, EvidenceCapture, Observation, Result,
+    SnapshotDataset, StateSourceCoverage, invalid, read_outcome,
+};
 use crate::retained_synthesis::remap_integrity;
 use crate::{TableFullTextReport, collected_resource_analysis::CollectedTableFullTextAnalysis, locate_error};
 

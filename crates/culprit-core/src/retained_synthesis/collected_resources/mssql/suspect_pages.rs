@@ -1,4 +1,4 @@
-use super::super::*;
+use super::super::{CapturedState, EvidenceCapture, Result, SnapshotDataset, retained_suspect_pages};
 use crate::collected_resource_analysis::CollectedSuspectPageHistoryAnalysis;
 use crate::retained_synthesis::remap_integrity;
 use crate::telemetry::MssqlDataset;

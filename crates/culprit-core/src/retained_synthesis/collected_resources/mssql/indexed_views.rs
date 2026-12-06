@@ -1,5 +1,5 @@
 //! The selected original Indexes source is interpreted without native reads or a current-catalog name join.
-use super::super::*;
+use super::super::{CapturedState, EvidenceCapture, Result, SnapshotDataset, read_outcome};
 use crate::collected_resource_analysis::CollectedIndexedViewsAnalysis;
 pub fn indexed_views(capture: &EvidenceCapture) -> Result<CollectedIndexedViewsAnalysis> {
     let input = CapturedState::new(capture, SnapshotDataset::Indexes)?;

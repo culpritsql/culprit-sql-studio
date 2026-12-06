@@ -1,5 +1,5 @@
 //! Original Settings rows reuse the same pure report as authenticated local originals.
-use super::super::*;
+use super::super::{CapturedState, EvidenceCapture, EvidenceFamily, Result, SnapshotDataset};
 use crate::collected_resource_analysis::CollectedPoolSettingsAnalysis;
 pub fn pool_settings(capture: &EvidenceCapture) -> Result<CollectedPoolSettingsAnalysis> {
     let inputs = CapturedState::sources_for(capture, SnapshotDataset::Settings, EvidenceFamily::SettingObservations)?;

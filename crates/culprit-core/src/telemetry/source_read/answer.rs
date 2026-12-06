@@ -1,5 +1,9 @@
 //! A closed answer preserves one source family's interpretation without a generic payload or second lifecycle.
-use super::{mysql::MysqlQuestionReceipts, postgres::PostgresQuestionReceipts, *};
+use super::{
+    CollectionDescription, Deserialize, DiagnosticEvidenceRef, ExportedRecord, MssqlAnswer, MysqlAnswer,
+    PostgresAnswer, ReadableSecondaryRecoveryAnswer, Result, Serialize, SourceReadFocus, SourceReadPrerequisite,
+    SourceReadQuestion, TS, invalid, mysql::MysqlQuestionReceipts, postgres::PostgresQuestionReceipts,
+};
 
 macro_rules! native_answers {
     ($name:ident, $question:ident, $( $variant:ident($body:ty) => $identity:ident ),+ $(,)?) => {

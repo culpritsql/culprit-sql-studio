@@ -1,5 +1,5 @@
 //! Authenticated original rows enter the same CDC interpretation as the local Outbox action.
-use super::super::*;
+use super::super::{CapturedState, EvidenceCapture, Result, SnapshotDataset};
 use crate::collected_resource_analysis::CollectedCdcAnalysis;
 use crate::telemetry::MssqlDataset;
 

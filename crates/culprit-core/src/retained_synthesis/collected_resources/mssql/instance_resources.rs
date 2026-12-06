@@ -1,4 +1,7 @@
-use super::super::*;
+use super::super::{
+    CapturedState, DeliveryProblem, EvidenceCapture, INSTANCE_RESOURCES_SOURCE, Result, SharedResourceKind,
+    SnapshotDataset, invalid, mssql_pool_current_authority, references,
+};
 use crate::collected_resource_analysis::CollectedInstanceResourceAnalysis;
 use crate::retained_synthesis::remap_integrity;
 use crate::telemetry::MssqlDataset;
