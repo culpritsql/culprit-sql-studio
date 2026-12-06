@@ -2,6 +2,9 @@
   "_meta": {
     "source_hashes": {
       "core.blocking.advice.prevent.postgres": "9cb655db03fd33b95aba00db6f9e8112343a99f9668e3f1ce9a9b6084848d131",
+      "core.engines.pg_stat_statements.missing_costs_note": "46ec136172c8f0d079e892441ab1bc1b83b2b7dacfec59ab25ad4324bbb7c21a",
+      "core.engines.postgres.session_reset": "8ef9515ad47c22d4e0ba2b201e203f2727d21104ed859e7044fc17aa0ec7cb67",
+      "core.model.capability.pg_stat_statements": "983c807eb973a66d0dc27886530381868dcbc4202511d144e6d7fe1b258b27c2",
       "provider.postgres.connect.auth_failed": "15b12b89913e80a0ac4b39c3e37c47a5b2707ec92a382c3404c65e4fffaadb82",
       "provider.postgres.connect.failed": "89eabc8ba121042117cbd86d98786a61f4ec0e25c6170394a82a9f59688b599d",
       "provider.postgres.connect.invalid_certificate": "d14bf78d1eed2364aa9440a7cd86075b0f5f34a8265c4ba6a2b2fb155031cbe5",
@@ -15,6 +18,9 @@
     }
   },
   "core.blocking.advice.prevent.postgres": "Defina idle_in_transaction_session_timeout para que o servidor encerre sessões paradas em uma transação.",
+  "core.engines.pg_stat_statements.missing_costs_note": "{engine} não guarda contagem de erros nem tempo de bloqueio por instrução; Ao vivo mostra bloqueios no momento em que ocorrem.",
+  "core.engines.postgres.session_reset": "Isso redefine o estado da sessão e normalmente é enviado por um driver ou pool de conexões; as estatísticas de instruções não identificam o chamador nem o modo de pool. Inspecione o ciclo de vida das conexões na aplicação e a configuração do driver ou do pool, e compare qualquer alteração com o custo absoluto medido aqui. Mantenha redefinições que evitem vazamento de estado de sessão entre usuários. O Npgsql agenda a redefinição ao fechar e a envia na reutilização; o PgBouncer normalmente redefine ao liberar no modo de pool de sessão e não o faz no modo de pool de transação. Só altere o comportamento de redefinição após verificar que todos os chamadores lidam com segurança com estado de sessão retido.",
+  "core.model.capability.pg_stat_statements": "pg_stat_statements",
   "provider.postgres.connect.auth_failed": "Falha na autenticação do banco de dados",
   "provider.postgres.connect.failed": "Não foi possível conectar ao servidor de banco de dados",
   "provider.postgres.connect.invalid_certificate": "Certificado inválido em `{path}`",

@@ -1,17 +1,9 @@
 {
   "_meta": {
     "source_hashes": {
-      "core.engines.clickhouse.history": "1c56174012278fffc4f518e37eb08a02a92cf4642ac0026149c5b1196d8ff3fb",
-      "core.engines.clickhouse.inspect_query": "55414cf4fdada812cc6f9003c3b40f7e7296a24673b576f92b458d5bb561f1fc",
-      "core.engines.clickhouse.no_log": "2cffbe124974770d21d04e135cd0d4ad88ec5b4957c0b1588718b3f14a5a575e",
-      "core.engines.clickhouse.reads": "9a8e9d30a99599007430a07311a6e03f66b1e92ca93509ecd810336a0335653d",
-      "core.engines.clickhouse.setting": "f4e6ff7f2479f18acda1d015ceea18e4f4b3b8ef423a328d16f95acfea90b3bb",
-      "core.engines.clickhouse.waits": "dc776b9b225c5260f530e5a59d155775608dd4660a218431276399fc6004568c",
-      "provider.clickhouse.batch": "36087e0e2b614c368514ab16e10df9072bd02fd73f9e22636c2371d3c2c9f96b",
       "provider.clickhouse.check": "534f3dfbed17c71419356a570c569090c4d4d1032b1f3e411868da05fef45168",
       "provider.clickhouse.check_description": "2b32d4012e4d959e8a198ab46ceb4a24d1a86b443f1aab9c22039dc943cd5e98",
       "provider.clickhouse.compare": "60fa4a06c95e071230095dae592d35e2f5ee660ab09f4fbe693970d339ce20fc",
-      "provider.clickhouse.connections": "1d3d1ea9234236333e0b01d54653cc6cffb75e6eb640bc7595de03743ef8aa8a",
       "provider.clickhouse.context_family": "db668c203a92fb625530dac55840b17d3a5ded21208497da2d3cf289d8d45b61",
       "provider.clickhouse.context_merge": "566bf48ad38d3ba5253c5fbfbefcad2333dba5e8e296b715149db60f6c1b45ec",
       "provider.clickhouse.context_mutation": "b471a852f8341a0982647dbd5d7f6e8d897b77a765e802ff2eff81721cfdc2c5",
@@ -72,17 +64,9 @@
       "provider.clickhouse.verify": "4257f10964089be46263b039b8e839704d0709d8d5833e81679555a138f2dea7"
     }
   },
-  "core.engines.clickhouse.history": "L’historique des requêtes couvre les exécutions conservées visibles sur le nœud observé. Les règles de journalisation et la rétention peuvent limiter la couverture.",
-  "core.engines.clickhouse.inspect_query": "Inspectez l’ID de requête enregistré et son exception finale sur le nœud à l’origine du signalement.",
-  "core.engines.clickhouse.no_log": "volume de journal",
-  "core.engines.clickhouse.reads": "Lignes lues par exécution",
-  "core.engines.clickhouse.setting": "Vérifiez {name} dans le profil de paramètres ClickHouse applicable avant de le définir sur {value}.",
-  "core.engines.clickhouse.waits": "ClickHouse fournit la durée des requêtes et des compteurs de travail sans répartition exclusive des temps d’attente.",
-  "provider.clickhouse.batch": "Regroupez les petites insertions en lots et vérifiez le nombre de nouvelles parts par partition.",
   "provider.clickhouse.check": "Défaillances opérationnelles ClickHouse",
   "provider.clickhouse.check_description": "Exceptions de requêtes initiales, mutations en échec, anomalies de réplica et insertions asynchrones rejetées enregistrées par le nœud observé.",
   "provider.clickhouse.compare": "Les familles comparées représentent {share} du temps de requête enregistré.",
-  "provider.clickhouse.connections": "Vérifiez la réutilisation des connexions applicatives et le keep-alive HTTP sur le nœud concerné.",
   "provider.clickhouse.context_family": "La famille {family} comptait {runs} exécutions journalisées entre {from} et {until}.",
   "provider.clickhouse.context_merge": "Une fusion construisait la part {part}.",
   "provider.clickhouse.context_mutation": "La mutation {mutation} avait {parts} parts restantes.",

@@ -2,6 +2,9 @@
   "_meta": {
     "source_hashes": {
       "core.blocking.advice.prevent.postgres": "9cb655db03fd33b95aba00db6f9e8112343a99f9668e3f1ce9a9b6084848d131",
+      "core.engines.pg_stat_statements.missing_costs_note": "46ec136172c8f0d079e892441ab1bc1b83b2b7dacfec59ab25ad4324bbb7c21a",
+      "core.engines.postgres.session_reset": "8ef9515ad47c22d4e0ba2b201e203f2727d21104ed859e7044fc17aa0ec7cb67",
+      "core.model.capability.pg_stat_statements": "983c807eb973a66d0dc27886530381868dcbc4202511d144e6d7fe1b258b27c2",
       "provider.postgres.connect.auth_failed": "15b12b89913e80a0ac4b39c3e37c47a5b2707ec92a382c3404c65e4fffaadb82",
       "provider.postgres.connect.failed": "89eabc8ba121042117cbd86d98786a61f4ec0e25c6170394a82a9f59688b599d",
       "provider.postgres.connect.invalid_certificate": "d14bf78d1eed2364aa9440a7cd86075b0f5f34a8265c4ba6a2b2fb155031cbe5",
@@ -15,6 +18,9 @@
     }
   },
   "core.blocking.advice.prevent.postgres": "Задайте idle_in_transaction_session_timeout, чтобы сервер автоматически завершал сеансы, простаивающие в открытой транзакции.",
+  "core.engines.pg_stat_statements.missing_costs_note": "{engine} не ведёт учёт числа ошибок и времени ожидания блокировок по отдельным инструкциям; раздел Live показывает блокировки в реальном времени.",
+  "core.engines.postgres.session_reset": "Эта команда сбрасывает состояние сеанса и обычно отправляется драйвером или пулом подключений; статистика инструкций не указывает вызывающую сторону или режим пулинга. Проверьте жизненный цикл подключений приложения и конфигурацию драйвера или пула, а любые изменения оценивайте относительно измеренной здесь абсолютной стоимости. Сохраняйте сбросы, предотвращающие утечку состояния сеанса между пользователями. Npgsql подготавливает сброс при закрытии и отправляет его при повторном использовании подключения; PgBouncer обычно выполняет сброс при возврате подключения в режиме пула сеансов и не выполняет его в режиме пула транзакций. Меняйте поведение сброса только убедившись, что все клиенты безопасно работают с сохраняемым состоянием сеанса.",
+  "core.model.capability.pg_stat_statements": "pg_stat_statements",
   "provider.postgres.connect.auth_failed": "Ошибка аутентификации базы данных",
   "provider.postgres.connect.failed": "Не удалось подключиться к серверу базы данных",
   "provider.postgres.connect.invalid_certificate": "Недействительный сертификат в `{path}`",

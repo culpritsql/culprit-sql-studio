@@ -214,6 +214,7 @@ pub fn count(value: f64) -> String {
     digits(format!("{:.1}", value))
 }
 
+#[cfg(not(culprit_browser_catalog))]
 pub fn database_time_share(ratio: f64) -> String {
     t!("support.impact.share", share = percent(ratio))
 }
@@ -398,6 +399,7 @@ pub fn span_when(from: &str, to: &str) -> String {
 }
 
 /// The day ("Oct 9") and the time of day in UTC ("14:00") of an ISO 8601 UTC timestamp, if it has both.
+#[cfg(not(culprit_browser_catalog))]
 fn day_and_time(iso: &str) -> Option<(String, &str)> {
     let month = month_name(iso.get(5..7)?.parse().ok()?)?;
     let day = iso.get(8..10).and_then(|d| d.parse::<u32>().ok())?;
@@ -406,6 +408,7 @@ fn day_and_time(iso: &str) -> Option<(String, &str)> {
 }
 
 /// "Oct 9, 14:00 UTC" from an ISO 8601 UTC timestamp (anything else as it is).
+#[cfg(not(culprit_browser_catalog))]
 pub fn short_when(iso: &str) -> String {
     match day_and_time(iso) {
         Some((day, time)) => t!("common.date.short_utc", day = day, time = time),
@@ -414,6 +417,7 @@ pub fn short_when(iso: &str) -> String {
 }
 
 /// "on Oct 9 at 14:00 UTC": when something happened, for the end of a sentence.
+#[cfg(not(culprit_browser_catalog))]
 pub fn when_phrase(iso: &str) -> String {
     match day_and_time(iso) {
         Some((day, time)) => t!("common.date.on_at_utc", day = day, time = time),

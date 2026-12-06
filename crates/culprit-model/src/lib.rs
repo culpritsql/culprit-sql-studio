@@ -5,6 +5,7 @@ mod auth_kind;
 pub mod authentication_endpoint;
 pub mod capability;
 pub mod catalog;
+#[cfg(not(culprit_browser_catalog))]
 pub mod cleanup_report;
 pub mod cloud_provider;
 pub mod connection_security;
@@ -34,6 +35,7 @@ pub mod limits;
 pub mod live_values;
 pub mod measurement;
 pub mod native_counters;
+#[cfg(not(culprit_browser_catalog))]
 pub mod period;
 pub mod plan;
 pub mod plan_leaves;
@@ -48,6 +50,7 @@ mod provenance;
 pub mod redaction_token;
 #[cfg(not(culprit_browser_catalog))]
 pub mod replication;
+#[cfg(not(culprit_browser_catalog))]
 pub mod resources;
 pub mod roster;
 pub mod runtime_measurement;
@@ -66,6 +69,7 @@ pub mod snapshot_options;
 pub mod span;
 pub mod sql;
 pub mod statement_metrics;
+#[cfg(not(culprit_browser_catalog))]
 pub mod storage_summary;
 pub mod time;
 #[cfg(not(culprit_browser_catalog))]

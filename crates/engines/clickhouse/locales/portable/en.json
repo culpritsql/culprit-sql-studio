@@ -1,6 +1,17 @@
 {
   "_meta": {},
+  "core.engines.clickhouse.accepts": "Use a ClickHouse HTTP endpoint, database and read-only account.",
+  "core.engines.clickhouse.history": "Query history covers retained executions visible on the observed node. Logging rules and retention can limit coverage.",
+  "core.engines.clickhouse.inspect_query": "Inspect the recorded query ID and its terminal exception on the reporting node.",
+  "core.engines.clickhouse.no_log": "log volume",
   "core.engines.clickhouse.plan_format": "ClickHouse EXPLAIN PLAN JSON",
+  "core.engines.clickhouse.query_id": "Choose a recorded ClickHouse query ID.",
+  "core.engines.clickhouse.reads": "Rows read per run",
+  "core.engines.clickhouse.setting": "Review {name} in the applicable ClickHouse settings profile before changing it to {value}.",
   "core.engines.clickhouse.sort_key": "Inspect the sorting key and the parts and granules selected for this query.",
+  "core.engines.clickhouse.waits": "ClickHouse reports query duration and work counters without an exclusive wait-time breakdown.",
+  "provider.clickhouse.batch": "Combine small inserts into batches and check the number of new parts per partition.",
+  "provider.clickhouse.connections": "Review application connection reuse and HTTP keep-alive on the affected node.",
+  "provider.clickhouse.history": "ClickHouse query log",
   "provider.clickhouse.plan": "ClickHouse returned an invalid EXPLAIN PLAN tree."
 }

@@ -1,7 +1,6 @@
 {
   "_meta": {
     "source_hashes": {
-      "core.engines.mysql.accepts": "09d465121cc824a709d0828e5c094c194b49f8855b4348337a749856c2729d18",
       "provider.mysql.change.function_altered": "90a3ef2f9c1458f372656ebd4fa2481c550550b106d05577ff49ac7853aa0d42",
       "provider.mysql.change.function_created": "2113b2b5d83f8566fd751bc1f56bae83b6a275b62c0c023c0cc44c8c91bf8e18",
       "provider.mysql.change.procedure_altered": "4e59b367823c1dad7cf7ee4af6b4546bf51385a5824b5c1df330798189bb59f6",
@@ -211,7 +210,6 @@
       "provider.session_memory.not_requested": "9ceda1a8f210c8f6dbd22324c7f12db58836d4093810125d818525737f20a1f1"
     }
   },
-  "core.engines.mysql.accepts": "Una URL mysql://, mariadb:// o JDBC, una cadena de conexión de .NET (Server=…;Uid=…), o host:puerto/base de datos.",
   "provider.mysql.change.function_altered": "Se modificó la función {name}",
   "provider.mysql.change.function_created": "Se creó la función {name}",
   "provider.mysql.change.procedure_altered": "Se modificó el procedimiento {name}",

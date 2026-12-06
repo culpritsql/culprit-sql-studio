@@ -15,7 +15,6 @@
   "collection.exact_closed_interval": "Choose the exact start and end of one retained, completed Query Store interval.",
   "collection.mssql_managed_instance.window": "Choose a resource-history window of at most two hours.",
   "collection.query_store_unavailable": "Query Store is not in a readable state.",
-  "core.engines.mssql.accepts": "An ADO.NET connection string, an mssql:// or JDBC URL, or host,port/database. Azure SQL without a user name signs in with your az login (Entra ID).",
   "provider.memory_failures.not_requested": "Native memory-failure details were not requested.",
   "provider.mssql.activity.details_unavailable": "Some statement details could not be read. Session counters and blocking are still shown.",
   "provider.mssql.activity.visibility": "Reading activity for this database needs monitoring permissions. Ask an administrator to run {grant}",

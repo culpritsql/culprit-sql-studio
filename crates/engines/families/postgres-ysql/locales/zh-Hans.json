@@ -2,6 +2,9 @@
   "_meta": {
     "source_hashes": {
       "core.blocking.advice.prevent.postgres": "9cb655db03fd33b95aba00db6f9e8112343a99f9668e3f1ce9a9b6084848d131",
+      "core.engines.pg_stat_statements.missing_costs_note": "46ec136172c8f0d079e892441ab1bc1b83b2b7dacfec59ab25ad4324bbb7c21a",
+      "core.engines.postgres.session_reset": "8ef9515ad47c22d4e0ba2b201e203f2727d21104ed859e7044fc17aa0ec7cb67",
+      "core.model.capability.pg_stat_statements": "983c807eb973a66d0dc27886530381868dcbc4202511d144e6d7fe1b258b27c2",
       "provider.postgres.connect.auth_failed": "15b12b89913e80a0ac4b39c3e37c47a5b2707ec92a382c3404c65e4fffaadb82",
       "provider.postgres.connect.failed": "89eabc8ba121042117cbd86d98786a61f4ec0e25c6170394a82a9f59688b599d",
       "provider.postgres.connect.invalid_certificate": "d14bf78d1eed2364aa9440a7cd86075b0f5f34a8265c4ba6a2b2fb155031cbe5",
@@ -15,6 +18,9 @@
     }
   },
   "core.blocking.advice.prevent.postgres": "请设置 idle_in_transaction_session_timeout，让服务器自动终止长时间处于事务空闲状态的会话。",
+  "core.engines.pg_stat_statements.missing_costs_note": "{engine} 不按单条语句记录错误次数或锁等待时间；“实时”视图可在阻塞发生时实时展示。",
+  "core.engines.postgres.session_reset": "该命令用于重置会话状态，通常由驱动程序或连接池发送；语句统计信息无法区分具体调用方或池化模式。请检查应用程序的连接生命周期以及驱动或连接池配置，并结合此处显示的实测绝对开销评估任何调整。请保留用于防止会话状态在不同用户间泄漏的重置操作。Npgsql 会在关闭连接时安排重置并在复用时发送；PgBouncer 在会话池模式下通常于释放连接时重置，而在事务池模式下通常不执行重置。仅在确认所有调用方都能安全处理保留的会话状态后，再考虑调整重置行为。",
+  "core.model.capability.pg_stat_statements": "pg_stat_statements",
   "provider.postgres.connect.auth_failed": "数据库身份验证失败",
   "provider.postgres.connect.failed": "无法连接数据库服务器",
   "provider.postgres.connect.invalid_certificate": "`{path}` 中的证书无效",
