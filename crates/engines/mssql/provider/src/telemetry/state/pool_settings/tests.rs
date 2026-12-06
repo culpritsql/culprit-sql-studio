@@ -92,7 +92,7 @@ async fn pool_settings_reuse_state_owner_with_nine_total_dispatches_original_hea
     for row in rows {
         let TelemetryRecord::Setting(value) = &row else { panic!() };
         assert!(value.fits_source(&original));
-        assert!(crate::settings::application(value).is_none(), "a pool configuration cannot grade the routed database");
+        assert!(value.to_mssql_setting().is_none(), "a pool configuration cannot grade the routed database");
         ExportedRecord::new_in(
             &original,
             &CaptureIdentity { observation_id: "pool-original".into(), revision: None },

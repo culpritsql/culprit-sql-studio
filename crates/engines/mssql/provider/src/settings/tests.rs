@@ -2,7 +2,9 @@ pub(crate) mod probe_coverage;
 pub(crate) mod query_store;
 use super::*;
 use crate::resources::test_support::{FakeRead, replace};
-use culprit_core::{Coverage, SourceState, telemetry::SourceShutdown};
+use culprit_core::telemetry::{SettingDefaultSource, SettingObservation};
+use culprit_model::{Coverage, SourceState};
+use culprit_protocol::SourceShutdown;
 
 pub(crate) fn database() -> Rec {
     crate::database_properties::tests::row("2020-01-01T06:02:00Z")
@@ -36,30 +38,29 @@ async fn configured_effective_secondary_and_native_defaults_keep_their_own_meani
     assert_eq!(scoped.value.as_deref(), Some("9007199254740993"));
     assert_eq!(scoped.value_for_secondary, None);
     assert_eq!(scoped.native_is_default, Some(true));
-    assert_eq!(scoped.default_source, SettingDefaultSource::NativeFlag);
+    assert_eq!(SettingObservation::from(scoped.clone()).default_source, SettingDefaultSource::NativeFlag);
     let server = read(&mut reader, Kind::Server, 100).await.unwrap().remove(0);
     assert_eq!(server.value.as_deref(), Some("8"));
     assert_eq!(server.value_in_use.as_deref(), Some("0"));
-    assert_eq!(server.scope, MeasurementScope::Server);
-    assert_eq!(server.default_source, SettingDefaultSource::EngineSpec);
-    assert_eq!(application(&server).unwrap().value, "0");
+    assert_eq!(server.catalog.scope(), culprit_model::MeasurementScope::Server);
+    assert_eq!(SettingObservation::from(server.clone()).default_source, SettingDefaultSource::EngineSpec);
+    assert_eq!(server.application().unwrap().value, "0");
     let mut unknown = server;
     unknown.value_in_use = None;
-    assert!(application(&unknown).is_none(), "pending configuration cannot stand in for an unknown active value");
+    assert!(unknown.application().is_none(), "pending configuration cannot stand in for an unknown active value");
 }
 #[test]
 fn query_store_configuration_is_not_confused_with_changing_state_or_storage() {
     let values = query_store_options(&replace(&options(), &[("capture_policy_execution_count", Val::Null)])).unwrap();
     let get = |name| values.iter().find(|value| value.name == name).unwrap();
-    assert_eq!(get("desired_state").nature, SettingNature::Configuration);
-    assert_eq!(get("actual_state").nature, SettingNature::State);
-    assert_eq!(get("current_storage_size_mb").nature, SettingNature::Measurement);
+    assert_eq!(get("desired_state").nature, OptionNature::Configuration);
+    assert_eq!(get("actual_state").nature, OptionNature::State);
+    assert_eq!(get("current_storage_size_mb").nature, OptionNature::Measurement);
     assert_eq!(values.len(), 21);
-    assert!(values.iter().all(|value| value.nature != SettingNature::Unknown));
     assert!(values.iter().all(|value| !matches!(value.name.as_str(), "engine_edition" | "metadata_visibility")));
     assert_eq!(get("capture_policy_execution_count").value, None);
-    assert!(application(get("capture_policy_execution_count")).is_none());
-    assert!(values.iter().all(SettingObservation::is_valid));
+    assert!(get("capture_policy_execution_count").application().is_none());
+    assert!(values.iter().all(SettingRow::is_valid));
 }
 #[tokio::test]
 async fn native_default_flag_is_optional_without_schema_retries_or_null_to_zero_coercion() {
@@ -73,8 +74,8 @@ async fn native_default_flag_is_optional_without_schema_retries_or_null_to_zero_
         let mut reader = FakeRead::new(vec![Ok(vec![row])]);
         let values = read(&mut reader, Kind::Scoped, 100).await.unwrap();
         assert_eq!(values[0].native_is_default, expected);
-        assert_eq!(values[0].default_source, SettingDefaultSource::Unknown);
-        assert_eq!(values[0].default_value, None);
+        assert_eq!(SettingObservation::from(values[0].clone()).default_source, SettingDefaultSource::Unknown);
+        assert_eq!(values[0].default_value(), None);
         assert_eq!(reader.calls.len(), 1);
     }
 }
@@ -191,7 +192,7 @@ async fn auto_shrink_setting_reuses_the_original_property_point_without_guessing
         let values = read(&mut reader, Kind::Database, 100).await.unwrap();
         let property = values.iter().find(|point| point.name == "is_auto_shrink_on").unwrap();
         assert_eq!(property.value.as_deref(), expected);
-        assert_eq!(property.nature, SettingNature::Configuration);
+        assert_eq!(property.nature, OptionNature::Configuration);
         assert_eq!(reader.calls.len(), 1);
     }
 }
@@ -208,10 +209,10 @@ async fn standby_state_and_delayed_durability_configuration_reuse_the_same_origi
         let values = read(&mut reader, Kind::Database, 100).await.unwrap();
         let standby = values.iter().find(|value| value.name == "is_in_standby").unwrap();
         assert_eq!(standby.value.as_deref(), expected_standby);
-        assert_eq!(standby.nature, SettingNature::State);
+        assert_eq!(standby.nature, OptionNature::State);
         let delayed = values.iter().find(|value| value.name == "delayed_durability_desc").unwrap();
         assert_eq!(delayed.value.as_deref(), expected_description);
-        assert_eq!(delayed.nature, SettingNature::Configuration);
+        assert_eq!(delayed.nature, OptionNature::Configuration);
         assert_eq!(reader.calls.len(), 1);
     }
 }
@@ -223,9 +224,9 @@ async fn service_broker_setting_is_nullable_configuration_from_the_existing_cata
         let values = read(&mut reader, Kind::Database, 100).await.unwrap();
         let broker = values.iter().find(|point| point.name == "is_broker_enabled").unwrap();
         assert_eq!(broker.value.as_deref(), expected);
-        assert_eq!(broker.nature, SettingNature::Configuration);
-        assert_eq!(broker.default_value, None);
-        assert_eq!(broker.default_source, SettingDefaultSource::Unknown);
+        assert_eq!(broker.nature, OptionNature::Configuration);
+        assert_eq!(broker.default_value(), None);
+        assert_eq!(SettingObservation::from(broker.clone()).default_source, SettingDefaultSource::Unknown);
         assert_eq!(reader.calls.len(), 1);
     }
 }
@@ -252,14 +253,14 @@ async fn catalog_features_and_replication_states_reuse_the_same_property_read_wi
             _ => unreachable!(),
         };
         for (name, nature) in [
-            ("is_encrypted", SettingNature::Configuration),
-            ("is_ledger_on", SettingNature::Configuration),
-            ("is_change_feed_enabled", SettingNature::Configuration),
-            ("is_accelerated_database_recovery_on", SettingNature::Configuration),
-            ("is_published", SettingNature::State),
-            ("is_subscribed", SettingNature::State),
-            ("is_merge_published", SettingNature::State),
-            ("is_distributor", SettingNature::State),
+            ("is_encrypted", OptionNature::Configuration),
+            ("is_ledger_on", OptionNature::Configuration),
+            ("is_change_feed_enabled", OptionNature::Configuration),
+            ("is_accelerated_database_recovery_on", OptionNature::Configuration),
+            ("is_published", OptionNature::State),
+            ("is_subscribed", OptionNature::State),
+            ("is_merge_published", OptionNature::State),
+            ("is_distributor", OptionNature::State),
         ] {
             let value = values.iter().find(|value| value.name == name).unwrap();
             assert_eq!(value.value, expected);
@@ -267,7 +268,7 @@ async fn catalog_features_and_replication_states_reuse_the_same_property_read_wi
         }
         let containment = values.iter().find(|value| value.name == "containment_desc").unwrap();
         assert_eq!(containment.value.as_deref(), Some("NONE"));
-        assert_eq!(containment.nature, SettingNature::Configuration);
+        assert_eq!(containment.nature, OptionNature::Configuration);
         assert_eq!(io.calls.len(), 1);
     }
 }

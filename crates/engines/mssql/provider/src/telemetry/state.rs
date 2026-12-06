@@ -540,7 +540,9 @@ impl<R: NativeRead> TelemetrySource for StateSource<R> {
                         if self.rows.len() >= self.request.budget.max_snapshot_rows as usize {
                             return Err(CollectionStop::RowLimit.error());
                         }
-                        self.rows.push(TelemetryRecord::Operational(crate::database_properties::observation(point)?));
+                        self.rows.push(TelemetryRecord::Operational(
+                            culprit_core::facts::mssql::bind_database_property(point)?,
+                        ));
                         StateSourceCoverage::collected(DATABASE_PROPERTIES_SOURCE.into(), 1)
                     }
                     Err(error) => source_failure(DATABASE_PROPERTIES_SOURCE.into(), error)?,

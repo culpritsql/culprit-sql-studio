@@ -4,10 +4,15 @@ use crate::{
     read::{NativeRead, ReadError, invalid_data, optional_text, text},
     value::{Rec, Val},
 };
-use culprit_core::{
-    MeasurementScope, Result, Setting,
-    telemetry::{CollectionStop, SettingDefaultSource, SettingNature, SettingObservation},
+use culprit_model::{Result, catalog::Setting};
+use culprit_mssql_knowledge::catalog::database_properties::{
+    DATABASE_PROPERTIES_SOURCE, DatabasePropertiesObservation, DatabasePropertiesRead,
 };
+use culprit_mssql_knowledge::{
+    catalog::settings::{SettingRow, SettingsCatalog},
+    query_store::options::OptionNature,
+};
+use culprit_protocol::CollectionStop;
 
 mod frame;
 
@@ -38,16 +43,13 @@ impl Kind {
             Self::QueryStore => &sources::QUERY_STORE_SETTINGS,
         }
     }
-    pub fn namespace(self) -> &'static str {
+    pub fn catalog(self) -> SettingsCatalog {
         match self {
-            Self::Database => "sys.databases",
-            Self::Scoped => "sys.database_scoped_configurations",
-            Self::Server => "sys.configurations",
-            Self::QueryStore => "sys.database_query_store_options",
+            Self::Database => SettingsCatalog::Database,
+            Self::Scoped => SettingsCatalog::Scoped,
+            Self::Server => SettingsCatalog::Server,
+            Self::QueryStore => SettingsCatalog::QueryStore,
         }
-    }
-    pub fn scope(self) -> MeasurementScope {
-        if self == Self::Server { MeasurementScope::Server } else { MeasurementScope::Database }
     }
 }
 fn query(kind: Kind, context_columns: &str) -> String {
@@ -65,25 +67,6 @@ fn query(kind: Kind, context_columns: &str) -> String {
     }
 }
 
-fn base(kind: Kind, name: String, value: Option<String>, nature: SettingNature) -> SettingObservation {
-    SettingObservation {
-        source: kind.source().name.into(),
-        namespace: kind.namespace().into(),
-        name,
-        value,
-        value_in_use: None,
-        value_for_secondary: None,
-        unit: None,
-        native_context: None,
-        native_source: None,
-        pending_restart: None,
-        scope: kind.scope(),
-        nature,
-        native_is_default: None,
-        default_value: None,
-        default_source: SettingDefaultSource::Unknown,
-    }
-}
 fn scalar(value: &Val) -> Result<Option<String>> {
     Ok(match value {
         Val::Null => None,
@@ -95,7 +78,7 @@ fn scalar(value: &Val) -> Result<Option<String>> {
         _ => return Err(invalid_data()),
     })
 }
-pub(crate) fn query_store_options(row: &culprit_mssql_knowledge::row::NativeRow) -> Result<Vec<SettingObservation>> {
+pub(crate) fn query_store_options(row: &culprit_mssql_knowledge::row::NativeRow) -> Result<Vec<SettingRow>> {
     let values = crate::query_store::options::fields()
         .map(|(name, nature)| {
             let mut columns = row.columns().filter(|(column, _)| *column == name);
@@ -103,12 +86,12 @@ pub(crate) fn query_store_options(row: &culprit_mssql_knowledge::row::NativeRow)
             if columns.next().is_some() {
                 return Err(invalid_data());
             }
-            Ok(base(Kind::QueryStore, name.into(), scalar(value)?, nature.into()))
+            Ok(SettingRow::new(SettingsCatalog::QueryStore, name.into(), nature, scalar(value)?))
         })
         .collect::<Result<_>>()?;
     ordered(values)
 }
-pub(crate) async fn read<R: NativeRead>(reader: &mut R, kind: Kind, limit: usize) -> Result<Vec<SettingObservation>> {
+pub(crate) async fn read<R: NativeRead>(reader: &mut R, kind: Kind, limit: usize) -> Result<Vec<SettingRow>> {
     Ok(read_family(reader, kind, limit, None).await?.values)
 }
 pub(crate) async fn read_current<R: NativeRead>(
@@ -116,13 +99,13 @@ pub(crate) async fn read_current<R: NativeRead>(
     kind: Kind,
     limit: usize,
     owner: &crate::local_source::Context,
-) -> Result<Vec<SettingObservation>> {
+) -> Result<Vec<SettingRow>> {
     Ok(read_family(reader, kind, limit, Some(owner)).await?.values)
 }
 
 struct FamilyRead {
-    values: Vec<SettingObservation>,
-    properties: Option<culprit_core::telemetry::DatabasePropertiesObservation>,
+    values: Vec<SettingRow>,
+    properties: Option<DatabasePropertiesObservation>,
 }
 async fn read_family<R: NativeRead>(
     reader: &mut R,
@@ -172,12 +155,10 @@ async fn read_family<R: NativeRead>(
     Ok(FamilyRead { values: ordered(values)?, properties: None })
 }
 
-fn database_settings(
-    point: &culprit_core::telemetry::DatabasePropertiesObservation,
-) -> Result<Vec<SettingObservation>> {
+fn database_settings(point: &DatabasePropertiesObservation) -> Result<Vec<SettingRow>> {
     let bit = |value: Option<bool>| value.map(|value| u8::from(value).to_string());
-    let configuration = SettingNature::Configuration;
-    let state = SettingNature::State;
+    let configuration = OptionNature::Configuration;
+    let state = OptionNature::State;
     ordered(
         [
             ("compatibility_level", point.compatibility_level.map(|value| value.to_string()), configuration),
@@ -210,26 +191,20 @@ fn database_settings(
             ),
         ]
         .into_iter()
-        .map(|(name, value, nature)| base(Kind::Database, name.into(), value, nature))
+        .map(|(name, value, nature)| SettingRow::new(SettingsCatalog::Database, name.into(), nature, value))
         .collect(),
     )
 }
-fn named_row(row: &Rec, kind: Kind, profile: &culprit_core::Profile) -> Result<SettingObservation> {
+fn named_row(row: &Rec, kind: Kind, profile: &culprit_model::Profile) -> Result<SettingRow> {
     let field = if kind == Kind::Scoped { "value_text" } else { "value" };
-    let mut value = base(kind, text(row, "name")?, optional_text(row, field)?, SettingNature::Configuration);
+    let mut value =
+        SettingRow::new(kind.catalog(), text(row, "name")?, OptionNature::Configuration, optional_text(row, field)?);
     if kind == Kind::Scoped {
         value.value_for_secondary = optional_text(row, "secondary_value_text")?;
         value.native_is_default = native_default_flag(row)?;
-        if value.native_is_default == Some(true) && value.value.is_some() {
-            value.default_value = value.value.clone();
-            value.default_source = SettingDefaultSource::NativeFlag;
-        }
     } else {
         value.value_in_use = optional_text(row, "value_in_use")?;
-        value.default_value = profile.default_setting_value(&value.name).map(str::to_string);
-        if value.default_value.is_some() {
-            value.default_source = SettingDefaultSource::EngineSpec;
-        }
+        value.engine_default = profile.default_setting_value(&value.name).map(str::to_owned);
     }
     Ok(value)
 }
@@ -241,7 +216,7 @@ fn native_default_flag(row: &Rec) -> Result<Option<bool>> {
     }
 }
 
-fn ordered(mut values: Vec<SettingObservation>) -> Result<Vec<SettingObservation>> {
+fn ordered(mut values: Vec<SettingRow>) -> Result<Vec<SettingRow>> {
     let mut names = std::collections::BTreeSet::new();
     if values.iter().any(|value| !value.is_valid() || !names.insert(value.name.clone())) {
         return Err(invalid_data());
@@ -250,13 +225,9 @@ fn ordered(mut values: Vec<SettingObservation>) -> Result<Vec<SettingObservation
     values.sort_by(|a, b| a.name.cmp(&b.name));
     Ok(values)
 }
-pub(crate) fn application(value: &SettingObservation) -> Option<Setting> {
-    value.to_mssql_setting()
-}
-
 pub(crate) struct CollectedSettings {
     pub settings: Vec<Setting>,
-    pub database_properties: Option<Box<culprit_core::telemetry::DatabasePropertiesRead>>,
+    pub database_properties: Option<Box<DatabasePropertiesRead>>,
 }
 
 pub(crate) async fn collect(
@@ -329,7 +300,7 @@ async fn collect_with<R: NativeRead>(
             }
         });
         match coverage.read_rows(kind.source(), result.map(|read| read.values)) {
-            Some(rows) => settings.extend(rows.iter().filter_map(application)),
+            Some(rows) => settings.extend(rows.iter().filter_map(SettingRow::application)),
             None => failed = true,
         }
     }
@@ -347,12 +318,13 @@ async fn collect_with<R: NativeRead>(
 
 fn retain_properties(
     target: culprit_protocol::CollectionTarget,
-    result: Result<culprit_core::telemetry::DatabasePropertiesObservation>,
+    result: Result<DatabasePropertiesObservation>,
     started: std::time::SystemTime,
     finished: std::time::SystemTime,
     coverage: &mut culprit_model::Coverage,
-) -> Option<Box<culprit_core::telemetry::DatabasePropertiesRead>> {
-    use culprit_core::telemetry::*;
+) -> Option<Box<DatabasePropertiesRead>> {
+    use culprit_model::StateSourceCoverage;
+    use culprit_protocol::{NativeReadContext, ObservationReadContext, SourcePartition};
     let (source, observation, context) = match result {
         Ok(point) => {
             coverage.completed(&crate::sources::DATABASE_PROPERTIES, 1);

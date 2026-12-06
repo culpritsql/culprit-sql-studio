@@ -1,11 +1,17 @@
 //! An explicitly selected native pool configuration point; no numeric ResourceGovernor identity is inferred.
 use super::*;
 use crate::read::integer;
-use culprit_core::{Error, ErrorCode, MeasurementScope, telemetry::*};
+use culprit_model::{Error, ErrorCode, time::ObservationBounds};
 use culprit_mssql_knowledge::resources::pool::{
     SETTINGS_LAYOUT_SQL, pool_current_settings_query, pool_settings_membership_query,
     settings::{decode_pool_setting_value, pool_settings_membership_error, supports_pool_settings_layout},
 };
+use culprit_mssql_knowledge::{
+    catalog::settings::{SettingRow, SettingsCatalog},
+    query_store::options::OptionNature,
+    resources::pool::settings::{MSSQL_POOL_SETTING_NAMES, MssqlPoolSettingsMembership, MssqlPoolSettingsPoint},
+};
+use culprit_protocol::{CollectionSubject, CollectionTarget};
 
 /// One original native database route with optional, independently observed elastic membership.
 #[derive(Clone, PartialEq)]
@@ -89,7 +95,7 @@ impl Context {
 }
 
 pub(crate) struct Read {
-    pub values: Vec<SettingObservation>,
+    pub values: Vec<SettingRow>,
     pub point: MssqlPoolSettingsPoint,
 }
 
@@ -116,25 +122,9 @@ pub(crate) async fn read(reader: &mut impl NativeRead, owner: &Context, limit: u
     Ok(Read { values, point })
 }
 
-fn decode(row: &Rec, name: &str) -> Result<SettingObservation> {
+fn decode(row: &Rec, name: &str) -> Result<SettingRow> {
     let value = decode_pool_setting_value(row, name)?;
-    let value = SettingObservation {
-        source: MSSQL_POOL_SETTINGS_SOURCE.into(),
-        namespace: MSSQL_POOL_SETTINGS_NAMESPACE.into(),
-        name: name.into(),
-        scope: MeasurementScope::Pool,
-        nature: SettingNature::Configuration,
-        value,
-        value_in_use: None,
-        value_for_secondary: None,
-        unit: mssql_pool_setting_unit(name).map(str::to_owned),
-        native_context: None,
-        native_source: Some(MSSQL_POOL_SETTINGS_NAMESPACE.into()),
-        pending_restart: None,
-        native_is_default: None,
-        default_value: None,
-        default_source: SettingDefaultSource::Unknown,
-    };
+    let value = SettingRow::new(SettingsCatalog::Pool, name.into(), OptionNature::Configuration, value);
     if !value.is_valid() {
         return Err(invalid_data());
     }

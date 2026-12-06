@@ -330,7 +330,7 @@ impl Family {
                 };
                 let read = crate::resources::pool::read_settings(reader, owner, limit).await?;
                 return Ok(ReadOutcome::Observed(Records {
-                    values: read.values.into_iter().map(TelemetryRecord::Setting).collect(),
+                    values: read.values.into_iter().map(|value| TelemetryRecord::Setting(value.into())).collect(),
                     complete_scope: true,
                     error_code: None,
                     pool_settings_point: Some(read.point),
@@ -343,7 +343,7 @@ impl Family {
                     }
                     _ => crate::settings::read(reader, kind, limit).await?,
                 };
-                values.into_iter().map(TelemetryRecord::Setting).collect()
+                values.into_iter().map(|value| TelemetryRecord::Setting(value.into())).collect()
             }
             Self::Operation(kind) => culprit_core::facts::mssql::bind_operational_rows(
                 kind.source().name,
