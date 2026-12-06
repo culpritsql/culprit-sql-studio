@@ -35,7 +35,6 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use async_trait::async_trait;
-use culprit_core::{LiveState, Session, SessionActionOutcome, SessionActionTarget, WaitStat};
 use culprit_model::{
     ComponentVersion, EngineId, Environment, Error, ErrorCode, ResolvedEngine, Result, Roster, ServerInfo,
     SessionAction, format,
@@ -45,12 +44,14 @@ use culprit_model::{
     t,
 };
 use culprit_protocol::connection::ConnectionSpec;
+use culprit_protocol::{Session, SessionActionOutcome, SessionActionTarget};
 use mysql_async::consts::ColumnType;
 use mysql_async::prelude::Queryable;
 use mysql_async::{Conn, Value};
 use serde_json::Value as Json;
 
 use connect::{Connector, Flavor, Scope, map_error};
+pub use native::locks::LiveLockWait;
 pub use native_plan::MysqlPlan;
 use rows::{explain_one, query_one, tagged, value_text};
 
@@ -88,6 +89,15 @@ fn native_owner() -> ResolvedEngine {
 #[cfg(test)]
 fn fixture_owner() -> ResolvedEngine {
     native_owner()
+}
+
+pub struct LiveReply {
+    pub notes: Vec<String>,
+    pub taken_at: String,
+    pub sessions: Vec<Session>,
+    pub lock_waits: Vec<LiveLockWait>,
+    pub wait_counts: Vec<(String, u32)>,
+    pub session_actions: Vec<SessionAction>,
 }
 
 pub struct MysqlProvider {
@@ -332,7 +342,7 @@ impl MysqlProvider {
         sessions::interrupt(self.connector.clone(), target, action).await
     }
 
-    pub async fn lock_waits(&self) -> Result<Vec<culprit_core::LockWait>> {
+    pub async fn lock_waits(&self) -> Result<Vec<LiveLockWait>> {
         let mut conn = crate::read::ReadSession::application(self.connector.clone(), Scope::Server);
         let out = async {
             query_one(&mut conn, "SELECT VERSION() AS version").await?;
@@ -342,7 +352,7 @@ impl MysqlProvider {
         conn.finish(out).await
     }
 
-    pub async fn deadlocks(&self, since_hours: f64) -> Result<culprit_core::DeadlockReport> {
+    pub async fn deadlocks(&self, since_hours: f64) -> Result<culprit_model::plan::deadlock::DeadlockReport> {
         let mut conn = crate::read::ReadSession::application(self.connector.clone(), Scope::Server);
         let out = deadlocks::recent(&mut conn, since_hours).await;
         conn.finish(out).await
@@ -371,10 +381,10 @@ impl MysqlProvider {
     /// Servers whose workload comes from the slow query log table compare any two periods straight from the log.
     pub async fn period_stats(
         &self,
-        baseline: &culprit_core::changes::Period,
-        recent: &culprit_core::changes::Period,
-        population: Option<&culprit_core::telemetry::NativeIdentity>,
-    ) -> Result<Option<culprit_core::changes::PeriodData>> {
+        baseline: &culprit_model::period::Period,
+        recent: &culprit_model::period::Period,
+        population: Option<&culprit_model::NativeIdentity>,
+    ) -> Result<Option<culprit_model::period::PeriodData>> {
         SnapshotOptions { workload_population: population.cloned(), ..Default::default() }
             .require_default_workload_population()?;
         let mut conn = crate::read::ReadSession::application(self.connector.clone(), Scope::Server);
@@ -401,7 +411,7 @@ impl MysqlProvider {
         progress::query_progress(&self.connector, session, with_plan).await
     }
 
-    pub async fn live(&self) -> Result<LiveState> {
+    pub async fn live(&self) -> Result<LiveReply> {
         let mut conn = crate::read::ReadSession::application(self.connector.clone(), Scope::Server);
         let acquired = async {
             let now = query_one(&mut conn, "SELECT DATE_FORMAT(UTC_TIMESTAMP(), '%Y-%m-%dT%H:%i:%sZ') AS now")
@@ -476,7 +486,7 @@ impl MysqlProvider {
                 }
             })
             .collect();
-        let mut waits: Vec<WaitStat> = Vec::new();
+        let mut wait_counts: Vec<(String, u32)> = Vec::new();
         for session in sessions.iter().filter(|s| s.state == "active") {
             let waiting = session.wait.as_deref().unwrap_or("").to_ascii_lowercase();
             let category = if session.waiting_on_lock == Some(true) {
@@ -487,11 +497,9 @@ impl MysqlProvider {
                 "Running"
             }
             .to_string();
-            match waits.iter_mut().find(|w| w.category == category) {
-                Some(existing) => existing.tasks = Some(existing.tasks.unwrap_or(0.0) + 1.0),
-                None => {
-                    waits.push(WaitStat { mechanism: None, category, wait_type: None, wait_ms: None, tasks: Some(1.0) })
-                }
+            match wait_counts.iter_mut().find(|(kind, _)| kind == &category) {
+                Some((_, count)) => *count += 1,
+                None => wait_counts.push((category, 1)),
             }
         }
         if sessions.iter().any(|s| {
@@ -500,20 +508,8 @@ impl MysqlProvider {
         }) {
             notes.push(unresolved_metadata_lock());
         }
-        let blocking = culprit_core::blocking::analyze_in(self.connector.owner.spec(), &sessions, &locks, &[]);
         let session_actions = rows.session_actions();
-        Ok(LiveState {
-            activity_census: None,
-            session_census: None,
-            notes,
-            taken_at: now,
-            sessions,
-            waits,
-            session_actions,
-            session_actions_note: None,
-            session_action_route: None,
-            blocking,
-        })
+        Ok(LiveReply { notes, taken_at: now, sessions, lock_waits: locks, wait_counts, session_actions })
     }
 
     pub async fn run(&self, sql: &str, limit: usize) -> Result<ResultSet> {

@@ -152,7 +152,7 @@ impl ReadTaskOutcome {
             timed_out: reason == CollectionStop::TimedOut,
             cancelled: reason == CollectionStop::Cancelled,
             unconfirmed: false,
-            stop_cause: ReadStopCount::valid_reason(reason).then_some(reason),
+            stop_cause: reason.is_stop_request().then_some(reason),
         }
     }
 }

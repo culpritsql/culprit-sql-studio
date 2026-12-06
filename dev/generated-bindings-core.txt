@@ -196,9 +196,8 @@ QueryHistoryPopulationBindingEntry.ts QueryProgress.ts QueryRef.ts QueryRuntimeF
 QueryRuntimeFragmentMetric.ts QueryRuntimeFragmentReport.ts QueryStat.ts QueryStoreDefinitionNamespace.ts
 QueryStoreDefinitionRead.ts QueryStoreScope.ts QueryStoreStatementBinding.ts QueryStoreStatementExplanation.ts
 QueryVariantFamily.ts QueryWaitCoverage.ts QueryWaitFragmentEntry.ts
-QueryWaitFragmentReport.ts QueryWaitSemantics.ts ReadConnectionAttempt.ts
-ReadConnectionOutcome.ts ReadConnectionPhase.ts ReadConnectionStage.ts ReadConnectionUse.ts
-ReadConnectionWork.ts ReadPhaseAccounting.ts ReadQueryMetrics.ts ReadStopCount.ts ReadWorkExplanation.ts
+QueryWaitFragmentReport.ts QueryWaitSemantics.ts
+ReadPhaseAccounting.ts ReadQueryMetrics.ts ReadStopCount.ts ReadWorkExplanation.ts
 ReadWorkMetrics.ts ReadWorkSummary.ts ReadableSecondaryRecoveryAnswer.ts ReadableSecondaryRecoveryReport.ts
 RecentClientPopulationCoverage.ts RecipeAdmission.ts RecipeCostReceipt.ts RecipeCostScope.ts RecipeDescriptor.ts
 RecipeExecutionAdmission.ts RecipePurpose.ts RecipeQualificationGap.ts RecipeQualificationState.ts
@@ -224,12 +223,12 @@ RuntimeDistributionReport.ts RuntimeDuration.ts RuntimeHistogramBucket.ts Runtim
 RuntimeMetricKey.ts RuntimeMetricUnit.ts RuntimePopulation.ts RuntimePopulationCatalog.ts
 RuntimePopulationMembership.ts RuntimeQuantile.ts SampleHistoryHeader.ts
 SaveWarehouseConnection.ts SchedulerEntry.ts SchedulerField.ts SchedulerFieldAvailability.ts SchedulerReport.ts
-SchedulerUnqualifiedValue.ts Session.ts SessionActionOutcome.ts SessionActionRequest.ts
-SessionActionRoute.ts SessionActionTarget.ts SessionCensusClientGroup.ts SessionCensusClientGroups.ts
+SchedulerUnqualifiedValue.ts SessionActionRequest.ts
+SessionActionRoute.ts SessionCensusClientGroup.ts SessionCensusClientGroups.ts
 SessionCensusEntry.ts SessionCensusField.ts SessionCensusRecentClients.ts SessionCensusReport.ts
 SessionClientDatabase.ts SessionClientGroupKey.ts
 SessionNativeContext.ts SessionProgressContext.ts
-SessionResourceUsage.ts SessionStatementContext.ts SettingDefaultSource.ts SettingNature.ts
+SettingDefaultSource.ts SettingNature.ts
 SettingObservation.ts SeverityCount.ts Signal.ts SignalStatus.ts SignalUnit.ts
 SizeBaseline.ts Snapshot.ts SnapshotCaptureHeader.ts SnapshotDataset.ts
 SnapshotSelectionFocus.ts SortDirection.ts SourceAcquisitionSeal.ts SourceConnectionExplanation.ts

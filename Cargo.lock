@@ -1695,6 +1695,7 @@ name = "culprit-read"
 version = "0.6.5"
 dependencies = [
  "async-trait",
+ "chrono",
  "culprit-model",
  "culprit-protocol",
  "futures-util",

@@ -261,8 +261,19 @@ fn unconfirmed_settlement_overrides_provisional_success_and_failure() {
 fn export_protocol_declarations() {
     let Some(directory) = std::env::var_os("CULPRIT_PROTOCOL_EXPORT_DIR") else { return };
     let config = Config::from_env().with_out_dir(directory);
+    ReadConnectionAttempt::export(&config).unwrap();
+    ReadConnectionOutcome::export(&config).unwrap();
+    ReadConnectionPhase::export(&config).unwrap();
+    ReadConnectionStage::export(&config).unwrap();
+    ReadConnectionUse::export(&config).unwrap();
+    ReadConnectionWork::export(&config).unwrap();
     connection::ConnectionSpec::export(&config).unwrap();
     connection::SshConfig::export(&config).unwrap();
+    crate::Session::export(&config).unwrap();
+    SessionActionOutcome::export(&config).unwrap();
+    SessionActionTarget::export(&config).unwrap();
+    SessionResourceUsage::export(&config).unwrap();
+    SessionStatementContext::export(&config).unwrap();
     CapturedReadFields::<(), ()>::export(&config).unwrap();
     CollectionDescriptionFields::<()>::export(&config).unwrap();
     Sample::<()>::export(&config).unwrap();

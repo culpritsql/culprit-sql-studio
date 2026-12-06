@@ -23,11 +23,20 @@ mod diagnostic_restore;
 mod file_feed;
 mod fleet_lifecycle;
 mod incident_read;
+mod interactive_session;
+pub use interactive_session::{
+    Session, SessionActionOutcome, SessionActionTarget, SessionResourceUsage, SessionStatementContext,
+};
 mod native_read_sql;
 mod outbox;
 mod page_prerequisite;
 mod published_resources;
 mod range_domain;
+mod read_connections;
+pub use read_connections::{
+    MAX_READ_CONNECTION_ATTEMPTS, MAX_READ_CONNECTION_PHASES, ReadConnectionAttempt, ReadConnectionOutcome,
+    ReadConnectionPhase, ReadConnectionStage, ReadConnectionUse, ReadConnectionWork,
+};
 mod read_fingerprint;
 mod request;
 pub mod request_work;

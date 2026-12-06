@@ -1,8 +1,9 @@
 //! Original capture-route self-observation. These client phases establish no database/member or native cost.
-use super::{
-    CollectionStop, Deserialize, ObservationBounds, ReadStopCount, Serialize, TS, canonical_time, valid_digest,
+use culprit_model::{
+    Error, ErrorCode, ErrorDetail, ObservationBounds, error_detail::CollectionStop, time::canonical_time, valid_digest,
 };
-use crate::ErrorCode;
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
 
 fn required_nullable<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
     reader: D,
@@ -14,8 +15,8 @@ pub const MAX_READ_CONNECTION_ATTEMPTS: usize = 4;
 pub const MAX_READ_CONNECTION_PHASES: usize = 12;
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
 pub enum ReadConnectionUse {
     Unknown,
     FreshConnection,
@@ -23,8 +24,8 @@ pub enum ReadConnectionUse {
 }
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
 pub enum ReadConnectionStage {
     Acquire,
     RouteSelection,
@@ -36,8 +37,8 @@ pub enum ReadConnectionStage {
 }
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
 pub enum ReadConnectionOutcome {
     Pending,
     Completed,
@@ -55,20 +56,18 @@ pub enum ReadConnectionOutcome {
 }
 impl ReadConnectionOutcome {
     /// Preserve only original typed causes/codes; elapsed time or an error message never supplies a stop request.
-    pub fn from_error(error: &crate::Error) -> Self {
+    pub fn from_error(error: &Error) -> Self {
         match error.detail {
-            Some(crate::ErrorDetail::CollectionStopped(CollectionStop::CancellationUnconfirmed)) => Self::Unconfirmed,
-            Some(crate::ErrorDetail::CollectionStopped(reason)) if ReadStopCount::valid_reason(reason) => {
-                Self::Stopped { reason }
-            }
+            Some(ErrorDetail::CollectionStopped(CollectionStop::CancellationUnconfirmed)) => Self::Unconfirmed,
+            Some(ErrorDetail::CollectionStopped(reason)) if reason.is_stop_request() => Self::Stopped { reason },
             _ => Self::Failed { code: error.code, native_code: None },
         }
     }
 }
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
 pub struct ReadConnectionPhase {
     pub stage: ReadConnectionStage,
     /// First-query identity only; never a SQL payload, parameter value or endpoint label.
@@ -100,7 +99,7 @@ impl ReadConnectionPhase {
                 ReadConnectionOutcome::Failed { native_code, .. } => {
                     native_code.is_none_or(|code| code > 0) && ended && elapsed
                 }
-                ReadConnectionOutcome::Stopped { reason } => ReadStopCount::valid_reason(*reason) && ended && elapsed,
+                ReadConnectionOutcome::Stopped { reason } => reason.is_stop_request() && ended && elapsed,
                 ReadConnectionOutcome::Completed | ReadConnectionOutcome::Unconfirmed => ended && elapsed,
             }
     }
@@ -112,8 +111,8 @@ impl ReadConnectionPhase {
 }
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
 pub struct ReadConnectionAttempt {
     pub ordinal: u32,
     pub connection_use: ReadConnectionUse,
@@ -172,8 +171,8 @@ impl ReadConnectionPhase {
 }
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
 pub struct ReadConnectionWork {
     pub attempted: u32,
     pub omitted_attempts: u32,
@@ -227,5 +226,3 @@ impl ReadConnectionWork {
         self.omitted_attempts == 0 && self.omitted_phases == 0 && self.active_phases == 0
     }
 }
-#[cfg(test)]
-mod tests;

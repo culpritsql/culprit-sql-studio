@@ -10,7 +10,8 @@ use crate::{
     rows::Rec,
 };
 use culprit_core::telemetry::*;
-use culprit_core::{Error, Result, SessionAction, SessionActionOutcome, SessionActionTarget, session_number, t};
+use culprit_model::{Error, Result, SessionAction, session_number, t};
+use culprit_protocol::{SessionActionOutcome, SessionActionTarget};
 use mysql_async::Value;
 use std::sync::Arc;
 

@@ -9,7 +9,7 @@ use culprit_model::plan::{PlanNode, PortablePlan};
 use culprit_model::workload::QueryStat as PortableQuery;
 use culprit_model::{Capability, Result, t};
 use culprit_mssql::workload_advice::{RecommendedIndex, tuning as owner};
-use owner::{Measurements, PredicateColumns, QueryImpact, TuningCheck};
+use owner::{Measurements, QueryImpact, TuningCheck};
 
 pub(crate) use owner::{
     create_index_finding_id as tuning_create_index_finding_id, drop_index_finding_id as tuning_drop_index_finding_id,
@@ -105,10 +105,6 @@ impl<'a> Measurements<'a> for PairedMeasurements<'a> {
 
     fn scan_rows(&self, node: &PlanNode, schema: &str, table: &str) -> Option<f64> {
         indexes::scan_rows(self.snapshot, node, schema, table)
-    }
-
-    fn predicate_columns(&self, predicate: &str) -> PredicateColumns {
-        support::predicate_columns(predicate)
     }
 
     fn leading_index(

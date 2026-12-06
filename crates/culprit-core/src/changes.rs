@@ -121,56 +121,7 @@ mod telemetry_changes {
         ))
     }
 
-    pub use culprit_model::period::PeriodStats;
-
-    /// One plan (or, for sources without plan history, one plan shape Culprit captured) in both periods.
-    #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
-    pub struct PlanPeriods {
-        pub id: String,
-        /// Where the plan spends its effort, e.g. "Seq Scan on orders", when known.
-        pub label: Option<String>,
-        pub baseline: Option<PeriodStats>,
-        pub recent: Option<PeriodStats>,
-        /// When the plan first ran inside the recent period (UTC ISO 8601).
-        pub first_recent: Option<String>,
-    }
-
-    /// What a source measured for one query in each period, before Culprit judges it.
-    #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
-    pub struct QueryPeriods {
-        pub query_id: String,
-        pub text: String,
-        pub object_name: Option<String>,
-        pub baseline: Option<PeriodStats>,
-        pub recent: Option<PeriodStats>,
-        pub plans: Vec<PlanPeriods>,
-        /// Why a missing period can't be read as "didn't run" (sources that only track their heaviest queries). With a
-        /// reason, a query seen in one period only is not comparable rather than new or stopped.
-        pub untracked: Option<String>,
-    }
-
-    /// Everything a source measured for a comparison.
-    #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
-    pub struct PeriodData {
-        pub source: TimelineSource,
-        /// The actual source-owned execution population shared by both periods. None means unpartitioned data.
-        pub population: Option<crate::telemetry::NativeIdentity>,
-        pub baseline: Period,
-        pub recent: Period,
-        pub baseline_total: PeriodStats,
-        pub recent_total: PeriodStats,
-        /// Share of the baseline period the source has data for (0–1). Below one half, a query missing from the baseline
-        /// may simply not have been recorded, so it is "not comparable" rather than "new".
-        pub baseline_coverage: f64,
-        pub queries: Vec<QueryPeriods>,
-        pub notes: Vec<String>,
-        /// Why the source can't compare these periods at all (too few scans, no data inside them), when it can't.
-        #[serde(default)]
-        pub unavailable: Option<String>,
-        /// How the periods follow Culprit's own scans ([`Changes::periods_from_scans`]), where they do.
-        #[serde(default)]
-        pub periods_from_scans: Option<String>,
-    }
+    pub use culprit_model::period::{PeriodData, PeriodStats, PlanPeriods, QueryPeriods, epoch};
 
     /// How Culprit judges one query between the periods.
     #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -803,10 +754,6 @@ mod telemetry_changes {
         chrono::DateTime::parse_from_rfc3339(iso)
             .ok()
             .map(|t| t.with_timezone(&chrono::Utc).format("%Y-%m-%d %H:%M:%S").to_string())
-    }
-
-    pub fn epoch(text: &str) -> Option<f64> {
-        chrono::DateTime::parse_from_rfc3339(text).ok().map(|t| t.timestamp_millis() as f64 / 1000.0)
     }
 
     #[cfg(test)]

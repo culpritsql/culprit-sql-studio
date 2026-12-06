@@ -498,7 +498,8 @@ fn picked_elsewhere<'a>(
     if estimate * MISESTIMATE_FACTOR > h.pages {
         return None;
     }
-    let sought = input.evidence.predicate_columns(seek.seek_predicate.as_deref().unwrap_or_default());
+    let sought =
+        culprit_check_kit::predicate_columns::predicate_columns(seek.seek_predicate.as_deref().unwrap_or_default());
     let is_sought = |c: &str| sought.equality.iter().chain(&sought.range).any(|s| s.eq_ignore_ascii_case(c));
     let recommended = |c: &str| ix.columns.iter().any(|k| k.eq_ignore_ascii_case(c));
     input

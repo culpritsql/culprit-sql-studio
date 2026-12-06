@@ -95,7 +95,8 @@ pub(super) fn correlate(
         if !owners.contains(&owner) {
             owners.push(owner);
         }
-        let resource = edge.pair.lock_wait();
+        let crate::LiveLockWait { session, mode, resource, object, index } = edge.pair.lock_wait();
+        let resource = culprit_core::LockWait { session, mode, resource, object, index, native: None };
         if !resources.contains(&resource) {
             resources.push(resource);
         }
