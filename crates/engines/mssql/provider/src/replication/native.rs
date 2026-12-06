@@ -1,6 +1,6 @@
 //! Expected view-availability failures finish on the original native owner; other failures retire it.
 use super::*;
-use culprit_core::{Error, ErrorCode};
+use culprit_model::{Error, ErrorCode};
 
 pub(super) const AVAILABILITY_ERROR: &str = "replication_source_error";
 // https://learn.microsoft.com/sql/relational-databases/errors-events/database-engine-events-and-errors-0-to-999
@@ -47,7 +47,7 @@ fn availability(rows: Vec<Rec>) -> Result<NativeRows> {
     } else {
         return Err(invalid_data());
     };
-    Ok(NativeRows::Unavailable(Error::new(code, culprit_core::t!("provider.mssql.replication.native_unavailable"))))
+    Ok(NativeRows::Unavailable(Error::new(code, culprit_model::t!("provider.mssql.replication.native_unavailable"))))
 }
 
 #[cfg(test)]

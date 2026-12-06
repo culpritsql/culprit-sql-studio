@@ -4,8 +4,8 @@ use crate::{
     retained_definitions,
     value::Rec,
 };
-use culprit_core::telemetry::MssqlQuestion;
 use culprit_core::{Result, Source, telemetry::*};
+use culprit_mssql_knowledge::source_read::MssqlQuestion;
 pub(super) struct RetainedPlans;
 const MAX_RETAINED_STATEMENTS: u32 = 64;
 // A boxed/MI read uses three initial and three final authority projections, versus two and one on Azure SQL.

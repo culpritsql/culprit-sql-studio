@@ -6,8 +6,8 @@ use crate::{
     resources::pool,
 };
 use culprit_core::engine_ids;
-use culprit_core::telemetry::MssqlDataset;
 use culprit_core::{DatabaseIdentity, Error, ErrorCode, Result, telemetry::*};
+use culprit_mssql_knowledge::dataset::MssqlDataset;
 
 #[derive(Clone, PartialEq)]
 pub(super) enum Identity {

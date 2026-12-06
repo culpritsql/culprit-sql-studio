@@ -4,9 +4,9 @@ use crate::{
     read::{NativeRead, Parameter},
     value::Rec,
 };
-use culprit_core::telemetry::MssqlDataset;
-use culprit_core::telemetry::MssqlQuestion;
 use culprit_core::{Result, Source, telemetry::*};
+use culprit_mssql_knowledge::dataset::MssqlDataset;
+use culprit_mssql_knowledge::source_read::MssqlQuestion;
 
 pub(super) struct QueryCompilation;
 pub(super) fn bounded_budget(caller: &CollectionBudget) -> CollectionBudget {

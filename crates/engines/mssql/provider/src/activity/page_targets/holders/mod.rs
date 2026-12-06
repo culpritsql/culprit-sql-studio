@@ -301,10 +301,10 @@ fn record_limit(budget: &CollectionBudget) -> usize {
 
 fn statement_allowance(row: &PageTaskHolderObservation, budget: &CollectionBudget) -> Result<u32> {
     let limit = record_limit(budget);
-    let size = culprit_core::serialization::json_size(row, limit).map_err(|_| CollectionStop::ByteLimit.error())?;
+    let size = culprit_model::plan::json_size(row, limit).map_err(|_| CollectionStop::ByteLimit.error())?;
     let mapping = row.page.as_ref().and_then(|page| page.target.as_ref());
     let mapping_bytes = mapping
-        .map(|target| culprit_core::serialization::json_size(target, limit))
+        .map(|target| culprit_model::plan::json_size(target, limit))
         .transpose()
         .map_err(|_| CollectionStop::ByteLimit.error())?
         .unwrap_or(0);
@@ -315,7 +315,5 @@ fn statement_allowance(row: &PageTaskHolderObservation, budget: &CollectionBudge
 }
 
 fn ensure_retained_size(row: &PageTaskHolderObservation, budget: &CollectionBudget) -> Result<()> {
-    culprit_core::serialization::json_size(row, record_limit(budget))
-        .map(|_| ())
-        .map_err(|_| CollectionStop::ByteLimit.error())
+    culprit_model::plan::json_size(row, record_limit(budget)).map(|_| ()).map_err(|_| CollectionStop::ByteLimit.error())
 }

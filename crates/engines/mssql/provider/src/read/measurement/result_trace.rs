@@ -6,7 +6,7 @@ const MAX_RESULT_VALUE_BYTES: usize = 64 * 1024;
 
 pub(super) struct ResultTrace {
     template_id: String,
-    result: Option<culprit_core::Result<Vec<Rec>>>,
+    result: Option<culprit_model::Result<Vec<Rec>>>,
     consumed: bool,
 }
 impl ResultTrace {
@@ -29,7 +29,7 @@ impl ResultTrace {
             Ok(rows.to_vec())
         });
     }
-    pub(super) fn take(&mut self) -> culprit_core::Result<Option<Vec<Rec>>> {
+    pub(super) fn take(&mut self) -> culprit_model::Result<Option<Vec<Rec>>> {
         let result = self.result.take().transpose();
         self.consumed = true;
         result

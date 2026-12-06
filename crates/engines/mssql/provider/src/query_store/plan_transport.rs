@@ -4,7 +4,8 @@ use crate::{
     read::{Parameter, boolean, invalid_data, optional_integer},
     value::{Rec, Val},
 };
-use culprit_core::{Result, telemetry::CollectionBudget};
+use culprit_model::Result;
+use culprit_protocol::CollectionBudget;
 use flate2::bufread::GzDecoder;
 use std::io::Read;
 

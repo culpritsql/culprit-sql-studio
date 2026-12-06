@@ -6,8 +6,8 @@ use crate::{
     local_source::Context,
     read::{NativeRead, ReadError, ReadSession, invalid_data},
 };
-use culprit_core::telemetry::MssqlDataset;
 use culprit_core::{ErrorCode, Result, telemetry::*};
+use culprit_mssql_knowledge::dataset::MssqlDataset;
 use std::sync::Arc;
 
 #[derive(Clone, Copy)]

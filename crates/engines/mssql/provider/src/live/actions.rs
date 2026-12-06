@@ -6,11 +6,9 @@ use crate::{
     local_source::Context,
     read::{NativeRead, Parameter, ReadError, ReadSession, boolean, integer, optional_text, text},
 };
-use culprit_core::{
-    Result, SessionAction, SessionActionOutcome, SessionActionTarget, session_number,
-    telemetry::{
-        ActivityKey, CollectionBudget, CollectionStop, NativeActivityIdentity, NativeReadContext, SourceShutdown,
-    },
+use culprit_model::{ActivityKey, NativeActivityIdentity, Result, SessionAction, session_number};
+use culprit_protocol::{
+    CollectionBudget, CollectionStop, NativeReadContext, SessionActionOutcome, SessionActionTarget, SourceShutdown,
 };
 
 const ACTION_QUERIES: u32 = 8;

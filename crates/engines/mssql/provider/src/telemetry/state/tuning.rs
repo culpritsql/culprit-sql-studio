@@ -1,5 +1,5 @@
 //! The existing Tuning family owner has one finite profile on both eligible database routes.
-use culprit_core::telemetry::CollectionBudget;
+use culprit_protocol::CollectionBudget;
 
 // Boxed: profile1 + original/final authority3+3 + clocks2 + layout1 + four native families4
 // + five existing optional-read pressure admissions5. Azure retains its original15 dispatch path.

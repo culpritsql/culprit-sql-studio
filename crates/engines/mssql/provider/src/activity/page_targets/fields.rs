@@ -3,7 +3,7 @@ use crate::{
     read::{invalid_data, optional_counter, optional_text},
     value::{Rec, Val},
 };
-use culprit_core::Result;
+use culprit_model::Result;
 
 macro_rules! header_fields {
     ($($field:ident: $kind:ty => $native:literal, $decode:ident;)+) => {

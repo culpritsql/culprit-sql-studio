@@ -27,15 +27,15 @@ pub(super) async fn require_tempdb_layout<R: NativeRead>(io: &mut R) -> Result<(
     let row = one(io, TEMPDB_LAYOUT).await?;
     let major = u32::try_from(integer(&row, "major")?).map_err(|_| invalid_data())?;
     if !crate::instance::supports_profile(integer(&row, "edition")?, major) {
-        return Err(culprit_core::Error::new(
-            culprit_core::ErrorCode::Unsupported,
-            culprit_core::t!("collection.unsupported"),
+        return Err(culprit_model::Error::new(
+            culprit_model::ErrorCode::Unsupported,
+            culprit_model::t!("collection.unsupported"),
         ));
     }
     if !boolean(&row, "log_permission")? || !boolean(&row, "metadata_visible")? {
-        return Err(culprit_core::Error::new(
-            culprit_core::ErrorCode::PermissionDenied,
-            culprit_core::t!("provider.mssql.tempdb_log.visibility"),
+        return Err(culprit_model::Error::new(
+            culprit_model::ErrorCode::PermissionDenied,
+            culprit_model::t!("provider.mssql.tempdb_log.visibility"),
         ));
     }
     if integer(&row, "database_id")? != 2 {
@@ -45,9 +45,9 @@ pub(super) async fn require_tempdb_layout<R: NativeRead>(io: &mut R) -> Result<(
         || integer(&row, "file_columns")? != 4
         || integer(&row, "reuse_columns")? != 1
     {
-        return Err(culprit_core::Error::new(
-            culprit_core::ErrorCode::Unsupported,
-            culprit_core::t!("collection.unsupported"),
+        return Err(culprit_model::Error::new(
+            culprit_model::ErrorCode::Unsupported,
+            culprit_model::t!("collection.unsupported"),
         ));
     }
     Ok(())

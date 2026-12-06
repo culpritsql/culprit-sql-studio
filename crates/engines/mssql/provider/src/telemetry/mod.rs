@@ -1,7 +1,7 @@
 //! Native collection adapters over bounded statistics readers and stable parameterized queries.
-use culprit_core::telemetry::MssqlDataset;
 use culprit_core::telemetry::MssqlFocusedRecipeKind;
-use culprit_core::telemetry::MssqlQuestion;
+use culprit_mssql_knowledge::dataset::MssqlDataset;
+use culprit_mssql_knowledge::source_read::MssqlQuestion;
 mod backup_history;
 mod blocking;
 mod cache_entry_memory;

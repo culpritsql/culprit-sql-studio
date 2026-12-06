@@ -1,7 +1,7 @@
 //! One existing bounded owner policy for single-point qualified local snapshots.
 use super::super::subject::Identity;
-use culprit_core::telemetry::MssqlDataset;
 use culprit_core::{Error, ErrorCode, Result, telemetry::*};
+use culprit_mssql_knowledge::dataset::MssqlDataset;
 // Profile1 + original/final local authority3+3 + clocks2 + admission1 + point batch1 + owned setup1.
 const MAX_QUERIES: u32 = 12;
 const PAGE_BYTES: u32 = 64 * 1024;

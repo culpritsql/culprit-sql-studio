@@ -4,11 +4,11 @@ use crate::{
     read::{NativeRead, ReadError, invalid_data},
     value::Rec,
 };
-use culprit_core::telemetry::{MssqlDataset, MssqlQuestion};
 use culprit_core::{Result, Source, telemetry::*};
 use culprit_mssql_knowledge::resources::hyperscale_log_components::{
     COMPONENTS, HYPERSCALE_LOG_COMPONENTS_SOURCE, LAYOUT, Layout,
 };
+use culprit_mssql_knowledge::{dataset::MssqlDataset, source_read::MssqlQuestion};
 
 pub(super) struct HyperscaleLogComponents;
 #[cfg(test)]

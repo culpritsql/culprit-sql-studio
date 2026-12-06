@@ -1,7 +1,7 @@
 //! The explicitly selected boxed source reuses StateSource's same retained native owner and point budget.
 use super::subject::Identity;
 use super::*;
-use culprit_core::Error;
+use culprit_model::Error;
 use culprit_mssql_knowledge::{SqlServerVersion, declared_read::ReadRoute, suspect_pages::READ};
 
 pub(in crate::telemetry) fn bounded_budget(request: &CollectionBudget) -> CollectionBudget {
@@ -27,7 +27,7 @@ pub(super) fn require_profile(identity: &Identity) -> Result<()> {
     if matches!(identity, Identity::LocalDatabase(owner) if READ.available_on(version(owner), ReadRoute::Selected)) {
         return Ok(());
     }
-    Err(Error::new(ErrorCode::Unsupported, culprit_core::t!("collection.unsupported")))
+    Err(Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.unsupported")))
 }
 
 pub(in crate::telemetry) async fn read<R: NativeRead>(

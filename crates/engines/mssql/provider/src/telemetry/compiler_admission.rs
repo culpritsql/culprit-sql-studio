@@ -4,8 +4,8 @@ use crate::{
     conn::Pool,
     read::{NativeRead, ReadSession, invalid_data},
 };
-use culprit_core::telemetry::MssqlDataset;
 use culprit_core::{Result, telemetry::*};
+use culprit_mssql_knowledge::dataset::MssqlDataset;
 use std::sync::Arc;
 
 pub(super) fn focused_budget(caller: &CollectionBudget) -> CollectionBudget {

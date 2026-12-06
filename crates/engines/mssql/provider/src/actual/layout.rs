@@ -1,6 +1,6 @@
 //! Optional native plan facilities are selected from metadata, never from an arbitrary SQL error.
 use crate::read::{NativeRead, ReadError, integer, invalid_data, optional_boolean};
-use culprit_core::Result;
+use culprit_model::Result;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Availability {
     Available,
@@ -83,7 +83,7 @@ mod tests {
     fn retained_plan_facility_template_stays_independent_of_request_counter_capabilities() {
         let sql = Detail::PlanFacilities.query();
         assert_eq!(
-            culprit_core::telemetry::digest(sql.as_bytes()),
+            culprit_model::plan::digest(sql.as_bytes()),
             "9e97811fadc09786fa23e21db7b932ff7bb8a218a26fc6719420ac9b014b66c2"
         );
         assert!(!sql.contains("sys.all_columns"));
