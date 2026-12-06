@@ -3,14 +3,14 @@
 
 use std::ops::Range;
 
-use crate::dialect::{GrammarProfile, HashLineComment};
-use crate::engines::OnlineIndexDdlKind;
-use crate::sql::{LexError, block_comment_end, statement_spans};
-use culprit_model::Profile;
+use culprit_model::dialect::{GrammarProfile, HashLineComment};
+use culprit_model::sql::lexer::LexError;
+use culprit_model::sql::{block_comment_end, statement_spans};
+use culprit_model::{OnlineIndexDdlKind, Profile};
 
 use super::lex::StatementSpan;
 
-pub(super) fn confirmed_statement_spans(sql: &str, grammar: &GrammarProfile) -> Vec<Range<usize>> {
+pub fn confirmed_statement_spans(sql: &str, grammar: &GrammarProfile) -> Vec<Range<usize>> {
     // Keep rewrite eligibility unchanged on scripts with bare CR, independent of diagnostic boundaries.
     if sql.match_indices('\r').any(|(offset, _)| sql.as_bytes().get(offset + 1) != Some(&b'\n')) {
         return Vec::new();
@@ -225,7 +225,7 @@ impl<'a> Cursor<'a> {
     fn keyword(&mut self, word: &str) -> bool {
         let grammar = self.profile.grammar();
         self.take(|source| {
-            crate::dialect::statement_identifier_prefix_for_grammar(grammar, source)
+            culprit_model::dialect::statement_identifier_prefix_for_grammar(grammar, source)
                 .filter(|token| token.eq_ignore_ascii_case(word))
         })
         .is_some()
@@ -247,7 +247,7 @@ impl<'a> Cursor<'a> {
 
     fn identifier(&mut self) -> Option<Token<'a>> {
         let grammar = self.profile.grammar();
-        self.take(|source| crate::dialect::statement_identifier_prefix_for_grammar(grammar, source))
+        self.take(|source| culprit_model::dialect::statement_identifier_prefix_for_grammar(grammar, source))
     }
 
     fn identifier_name(&mut self) -> Option<Token<'a>> {
