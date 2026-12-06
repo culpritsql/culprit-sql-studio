@@ -1873,7 +1873,6 @@ dependencies = [
  "culprit-protocol",
  "culprit-querylog",
  "culprit-read",
- "culprit-sqlite-knowledge",
  "culprit-sqlite-portable",
  "culprit-sqlite-provider",
  "culprit-store-adx",

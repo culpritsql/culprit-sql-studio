@@ -2,15 +2,30 @@
 mod accounting;
 use crate::{map_error, task_stopped};
 pub(crate) use accounting::FileAccounting;
+use culprit_model::GrammarProfile;
 use culprit_model::{Result, limits};
 use culprit_protocol::{CollectionStop, ReadConnectionOutcome, ReadConnectionStage, SourceShutdown};
-use culprit_read::ReadFence;
+use culprit_read::{ReadFence, StatementSettlement};
+
 use rusqlite::{Connection, OpenFlags};
 use std::{
     path::PathBuf,
     sync::{Arc, Mutex},
     time::Duration,
 };
+
+/// An absolute checkpoint for the same file reader from setup through connection close.
+pub type FileReadCheckpoint = Arc<dyn Fn(u32, Option<culprit_core::telemetry::ReadWorkMetrics>) + Send + Sync>;
+
+pub struct FileReadObservation {
+    pub checkpoint: FileReadCheckpoint,
+    pub settle: StatementSettlement,
+}
+
+pub trait FileReadObserver: Send + Sync {
+    fn partial_coverage(&self);
+    fn reader_started(&self) -> FileReadObservation;
+}
 
 const BUSY_WAIT: Duration = Duration::from_millis(20);
 static STATEMENTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(4);
@@ -37,22 +52,29 @@ pub(crate) struct FileReader {
     path: PathBuf,
     fence: ReadFence,
     worker: Arc<tokio::sync::Semaphore>,
-    observation: culprit_core::ProviderReadContext,
+    grammar: &'static GrammarProfile,
+    observer: Option<Arc<dyn FileReadObserver>>,
 }
 impl FileReader {
+    #[cfg(test)]
     pub(crate) fn new(path: PathBuf) -> Self {
-        Self {
-            path,
-            fence: ReadFence::default(),
-            worker: Arc::new(tokio::sync::Semaphore::new(1)),
-            observation: culprit_core::ProviderReadContext::unobserved(),
+        Self::with_observer(path, crate::native_owner().grammar(), None)
+    }
+
+    pub(crate) fn with_observer(
+        path: PathBuf,
+        grammar: &'static GrammarProfile,
+        observer: Option<Arc<dyn FileReadObserver>>,
+    ) -> Self {
+        Self { path, fence: ReadFence::default(), worker: Arc::new(tokio::sync::Semaphore::new(1)), grammar, observer }
+    }
+
+    fn partial_coverage(&self) {
+        if let Some(observer) = &self.observer {
+            observer.partial_coverage();
         }
     }
-    pub(crate) fn with_read_context(mut self, context: culprit_core::ProviderReadContext) -> Self {
-        context.complete_reader_coverage();
-        self.observation = context;
-        self
-    }
+
     pub(crate) fn shutdown(&self) -> SourceShutdown {
         if self.fence.is_uncertain() { SourceShutdown::Unconfirmed } else { SourceShutdown::Quiescent }
     }
@@ -79,12 +101,9 @@ impl FileReader {
         + Send
         + 'static,
     ) -> Result<T> {
-        self.observation.partial_reader_coverage(culprit_core::ProviderReadGap::PartialReaderCoverage);
-        let accounting = match self.observation.template_grammar() {
-            Some(grammar) => FileAccounting::with_grammar(u32::MAX, grammar),
-            None => FileAccounting::new(u32::MAX),
-        };
-        let (accounting, observation) = accounting.observed(&self.observation);
+        self.partial_coverage();
+        let mut accounting = FileAccounting::with_grammar(u32::MAX, self.grammar);
+        let observation = self.observer.as_ref().map(|observer| accounting.observe(observer.reader_started()));
         self.owned(budget, accounting, observation, operation).await
     }
     pub(crate) async fn with_accounting<T: Send + 'static>(
@@ -95,14 +114,14 @@ impl FileReader {
     ) -> Result<T> {
         // This caller-supplied recorder may outlive/reuse several file operations. Never register copies as
         // independent normal readers or pretend its earlier counts belong to this invocation.
-        self.observation.partial_reader_coverage(culprit_core::ProviderReadGap::PartialReaderCoverage);
+        self.partial_coverage();
         self.owned(budget, accounting, None, move |conn, path, _, accounting| operation(conn, path, accounting)).await
     }
     async fn owned<T: Send + 'static>(
         &self,
         budget: Duration,
         accounting: FileAccounting,
-        observation: Option<culprit_core::ProviderReaderObservation>,
+        observation: Option<StatementSettlement>,
         operation: impl FnOnce(&mut Connection, &std::path::Path, limits::OperationHandle, FileAccounting) -> Result<T>
         + Send
         + 'static,
@@ -130,10 +149,9 @@ impl FileReader {
             let _capacity = capacity;
             let observed = accounting.clone();
             let (result, shutdown) = run(&path, handle, interruption, accounting, operation);
-            if let Some(observer) = observation {
-                let (queries, metrics) = observed.snapshot();
-                observer.checkpoint(queries, metrics);
-                observer.finish(shutdown);
+            if let Some(settle) = observation {
+                observed.publish();
+                settle(shutdown);
             }
             worker.complete(shutdown);
             result
@@ -290,6 +308,3 @@ mod tests {
         std::fs::remove_file(path).unwrap();
     }
 }
-
-#[cfg(test)]
-mod acquisition_tests;
