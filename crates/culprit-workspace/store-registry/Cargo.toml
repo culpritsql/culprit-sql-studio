@@ -11,6 +11,9 @@ default = []
 auth-azure = ["dep:culprit-auth-azure"]
 auth-aws = ["dep:culprit-auth-aws"]
 builtin-readers = ["warehouse-adx", "warehouse-clickhouse"]
+builtin-recovery = ["evidence-azure", "evidence-s3"]
+evidence-azure = ["dep:culprit-blob-azure"]
+evidence-s3 = ["dep:culprit-blob-s3"]
 warehouse-adx = ["dep:culprit-store-adx"]
 warehouse-clickhouse = ["dep:culprit-store-clickhouse"]
 analytical-delivery = ["dep:serde"]
@@ -26,4 +29,5 @@ culprit-warehouse.workspace = true
 culprit-store-adx = { workspace = true, optional = true }
 culprit-store-clickhouse = { workspace = true, optional = true }
 culprit-blob-azure = { workspace = true, optional = true }
+culprit-blob-s3 = { workspace = true, optional = true }
 serde = { workspace = true, optional = true }

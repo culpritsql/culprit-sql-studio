@@ -43,6 +43,21 @@ registered_stores! {
         culprit_store_clickhouse::write::WriteOptions;
 }
 
+/// Install the read-only recovery providers selected by this host's Cargo features.
+pub fn builtin_recovery_registry() -> culprit_warehouse::evidence::recovery::RecoveryRegistry {
+    let providers: Vec<std::sync::Arc<dyn culprit_evidence::adapter_registration::EvidenceRecoveryProvider>> = vec![
+        #[cfg(feature = "evidence-azure")]
+        std::sync::Arc::new(culprit_blob_azure::READ),
+        #[cfg(feature = "evidence-s3")]
+        std::sync::Arc::new(culprit_blob_s3::READ),
+    ];
+    let mut registry = culprit_warehouse::evidence::recovery::RecoveryRegistry::default();
+    for provider in providers {
+        registry.register(provider).expect("built-in recovery kinds are valid and unique");
+    }
+    registry
+}
+
 /// Register the built-in credential profile providers enabled for this host composition.
 pub fn builtin_credential_registry(
     aws_runner: Option<std::sync::Arc<dyn culprit_auth::CommandRunner>>,
@@ -66,7 +81,7 @@ pub fn builtin_credential_registry(
 
 #[cfg(test)]
 mod tests {
-    use super::builtin_store_registry;
+    use super::{builtin_recovery_registry, builtin_store_registry};
 
     #[test]
     fn builtin_store_kinds_are_pinned_to_compiled_adapters() {
@@ -91,5 +106,17 @@ mod tests {
             writers.sort_unstable();
             assert_eq!(writers, expected_writers);
         }
+    }
+
+    #[test]
+    fn builtin_recovery_kinds_are_pinned_to_compiled_adapters() {
+        let expected_recovery: &[&str] = &[
+            #[cfg(feature = "evidence-azure")]
+            "azure-blob",
+            #[cfg(feature = "evidence-s3")]
+            "s3",
+        ];
+        let registry = builtin_recovery_registry();
+        assert_eq!(registry.kinds(), expected_recovery);
     }
 }
