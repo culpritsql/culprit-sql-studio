@@ -79,7 +79,7 @@ async fn native_permission_nulls_are_unknown_and_measured_zeroes_are_denials() {
             matches!(
                 missing.capability,
                 Capability::Sessions
-                    | Capability::Showplan
+                    | Capability::EstimatedPlans
                     | Capability::PlanCache
                     | Capability::IndexUsage
                     | Capability::WaitStats
@@ -88,7 +88,7 @@ async fn native_permission_nulls_are_unknown_and_measured_zeroes_are_denials() {
         }) {
             assert_eq!(missing.fix.is_none(), expected.is_none(), "{:?}", missing.capability);
             if expected.is_none() {
-                let permission = if missing.capability == Capability::Showplan {
+                let permission = if missing.capability == Capability::EstimatedPlans {
                     "SHOWPLAN"
                 } else {
                     "VIEW DATABASE STATE / VIEW SERVER STATE"

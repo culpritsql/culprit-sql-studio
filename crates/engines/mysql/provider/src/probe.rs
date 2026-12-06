@@ -124,7 +124,7 @@ impl Probe {
     }
 
     pub fn server_info(&self, profile: &culprit_model::Profile) -> ServerInfo {
-        let mut capabilities = vec![Capability::TableStats, Capability::Sessions, Capability::Showplan];
+        let mut capabilities = vec![Capability::TableStats, Capability::Sessions, Capability::EstimatedPlans];
         let mut missing = Vec::new();
         if self.performance_schema {
             capabilities.extend([Capability::PerformanceSchema, Capability::IndexUsage, Capability::QueryPlans]);

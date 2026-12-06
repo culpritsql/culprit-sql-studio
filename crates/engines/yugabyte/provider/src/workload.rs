@@ -157,7 +157,7 @@ pub async fn read(
             culprit_model::message!("provider.yugabyte.coverage.statements_unavailable"),
         );
         coverage.lacking(
-            culprit_model::Capability::PgStatStatements,
+            culprit_model::Capability::StatementStats,
             culprit_model::message!("provider.yugabyte.capability.statements.unavailable"),
             Some(t!("provider.yugabyte.capability.statements.enable")),
         );
@@ -180,7 +180,7 @@ pub async fn read(
         coverage.partial(&sources::WORKLOAD, culprit_model::message!("provider.yugabyte.coverage.statements_budget"));
         if rows.is_empty() {
             coverage.lacking(
-                culprit_model::Capability::PgStatStatements,
+                culprit_model::Capability::StatementStats,
                 culprit_model::message!("provider.yugabyte.capability.statements.no_row"),
                 None,
             );
@@ -194,7 +194,7 @@ pub async fn read(
             culprit_model::message!("provider.yugabyte.coverage.visibility_changed"),
         );
         coverage.lacking(
-            culprit_model::Capability::PgStatStatements,
+            culprit_model::Capability::StatementStats,
             culprit_model::message!("provider.yugabyte.capability.statements.visibility_changed"),
             Some(t!("provider.yugabyte.capability.statements.grant")),
         );
@@ -271,7 +271,7 @@ pub async fn read(
         .filter(|(start, end)| end >= start)
         .map(|(start, end)| (end - start) / 3600.0);
     let head = rows.first();
-    coverage.delivered(culprit_model::Capability::PgStatStatements);
+    coverage.delivered(culprit_model::Capability::StatementStats);
     Some(Workload {
         population: None,
         population_catalog: None,

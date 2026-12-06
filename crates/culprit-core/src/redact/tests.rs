@@ -26,7 +26,7 @@ fn recorded_messages_and_capability_actions_do_not_retain_private_collector_deta
         reason: Some(crate::LocalizedText::new(message)),
     });
     snapshot.server.missing.push(crate::MissingCapability::sql(
-        crate::Capability::Showplan,
+        crate::Capability::EstimatedPlans,
         crate::message!("engine.query_log.stopped", why = "private-collector-canary"),
         "SELECT 'private-collector-canary'",
     ));

@@ -12,7 +12,7 @@ fn capabilities_are_said_in_each_engines_words() {
     let all = [
         (Capability::QueryStore, "Query Store"),
         (Capability::PlanCache, "Plan cache statistics"),
-        (Capability::PgStatStatements, "pg_stat_statements"),
+        (Capability::StatementStats, "pg_stat_statements"),
         (Capability::PerformanceSchema, "performance_schema statement digests"),
         (Capability::QueryPlans, "Query plans"),
         (Capability::GenericPlans, "Generic plans (PostgreSQL 12+)"),
@@ -23,7 +23,7 @@ fn capabilities_are_said_in_each_engines_words() {
         (Capability::WaitStats, "Wait statistics"),
         (Capability::ResourceUsage, "Resource usage"),
         (Capability::Sessions, "Sessions and blocking"),
-        (Capability::Showplan, "Estimated plans (SHOWPLAN)"),
+        (Capability::EstimatedPlans, "Estimated plans (SHOWPLAN)"),
         (Capability::SlowLog, "Slow query log table"),
         (Capability::QueryLog, "Application query log"),
     ];
@@ -42,12 +42,12 @@ fn capabilities_are_said_in_each_engines_words() {
         let owner = roster.require(&engine).unwrap();
         for (capability, ordinary) in all {
             let expected = match capability {
-                Capability::Showplan => estimated,
+                Capability::EstimatedPlans => estimated,
                 Capability::QueryStore if engine != crate::engine_ids::MSSQL => "query-store",
-                Capability::PgStatStatements
+                Capability::StatementStats
                     if engine != crate::engine_ids::POSTGRES && engine != crate::engine_ids::YUGABYTE =>
                 {
-                    "pg-stat-statements"
+                    "statement-stats"
                 }
                 Capability::PerformanceSchema if engine != crate::engine_ids::MYSQL => "performance-schema",
                 _ => ordinary,
@@ -71,6 +71,8 @@ fn terminal_database_history_and_application_logs_have_distinct_capabilities() {
     assert_eq!(serde_json::to_value(WorkloadKind::TerminalQueryLog).unwrap(), "terminal-query-log");
     assert_eq!(serde_json::to_value(WorkloadKind::QueryLog).unwrap(), "query-log");
     assert!(serde_json::from_str::<Capability>(r#""click-house-query-log""#).is_err());
+    assert!(serde_json::from_str::<Capability>(r#""pg-stat-statements""#).is_err());
+    assert!(serde_json::from_str::<Capability>(r#""showplan""#).is_err());
     assert!(serde_json::from_str::<WorkloadKind>(r#""click-house-query-log""#).is_err());
 }
 

@@ -75,8 +75,8 @@ macro_rules! reads {
 }
 
 reads! {
-    StatementCounters(statements::StatementCounters) => ("workload", culprit_model::catalog_key!("provider.postgres.source.statements"), &[culprit_model::Capability::PgStatStatements]),
-    StatementDefinitions(statements::StatementDefinition) => ("workload", culprit_model::catalog_key!("provider.postgres.source.statements"), &[culprit_model::Capability::PgStatStatements]),
+    StatementCounters(statements::StatementCounters) => ("workload", culprit_model::catalog_key!("provider.postgres.source.statements"), &[culprit_model::Capability::StatementStats]),
+    StatementDefinitions(statements::StatementDefinition) => ("workload", culprit_model::catalog_key!("provider.postgres.source.statements"), &[culprit_model::Capability::StatementStats]),
     Tables(catalog::TableRow) => ("tables", culprit_model::catalog_key!("provider.postgres.source.tables"), &[culprit_model::Capability::TableStats, culprit_model::Capability::Statistics]),
     Indexes(catalog::IndexRow) => ("indexes", culprit_model::catalog_key!("provider.postgres.source.indexes"), &[]),
     Columns(catalog::CatalogRow) => ("columns", culprit_model::catalog_key!("provider.postgres.source.columns"), &[]),
