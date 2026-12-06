@@ -86,6 +86,8 @@ pub(crate) static ANALYSIS_POLICY: culprit_check_kit::engine_policy::EngineAnaly
         plan: &culprit_check_kit::engine_policy::PlanAnalysisPolicy::DEFAULT,
         brief_rules: &portable::BRIEF_RULES,
         non_config_settings: &[],
+        short_plan_rule_labels: &[],
+        connection_detail_signals: &[],
     };
 
 impl NativeEngineSpec for Sqlite {
