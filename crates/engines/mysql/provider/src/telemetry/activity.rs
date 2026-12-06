@@ -5,6 +5,7 @@ use culprit_model::MeasurementScope;
 use culprit_mysql_knowledge::frozen_capture::FrozenCapture;
 use culprit_protocol::NativeReadContext;
 use culprit_protocol::activity::ActivityFrame;
+use culprit_protocol::activity::{ActivityPopulation, ActivitySnapshotDescription};
 use culprit_read::{ClientReadMetrics, NativeFrozenCapture};
 #[cfg(test)]
 pub(super) mod tests;

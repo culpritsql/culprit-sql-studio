@@ -16,6 +16,7 @@ use culprit_mysql_knowledge::{
         MysqlStageObservation, MysqlStageUnavailable, valid_current_request_read,
     },
 };
+use culprit_protocol::request_work::MAX_CURRENT_REQUEST_WORK_SQL_BYTES;
 use culprit_protocol::request_work::{FocusedRequestOutcome, FocusedRequestRead, NativeRequestOrigin, RequestOrigin};
 use culprit_protocol::{CollectionBudget, CollectionStop, NativeReadContext, SourcePartition, SourceShutdown};
 use culprit_read::{ClientReadMetrics, NativeFrozenCapture};
