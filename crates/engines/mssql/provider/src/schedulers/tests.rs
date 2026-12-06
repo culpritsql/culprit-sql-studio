@@ -3,7 +3,15 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::{Rec, Val},
 };
-use culprit_core::{Error, ErrorCode, MeasurementScope, ResetMarker};
+use culprit_model::{
+    Error, ErrorCode, MeasurementScope, ResetMarker,
+    native_counters::{CounterNature, CounterUnit, MeasurementValue, NativeCounterSample},
+};
+use culprit_mssql_knowledge::resources::{
+    native_fields::{MssqlNativeFieldKind, MssqlNativeFieldValue},
+    schedulers::MssqlSchedulerPoint,
+};
+use culprit_protocol::SourceShutdown;
 
 pub(crate) fn row() -> Rec {
     Rec::of(&[

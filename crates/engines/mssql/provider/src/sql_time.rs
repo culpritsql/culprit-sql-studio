@@ -1,7 +1,7 @@
 pub(crate) use culprit_mssql_knowledge::sql_time::{utc_local_iso, utc_offset_iso, utc_offset_precise_iso};
 
 /// SQL Server's datetime identities are local native values, not UTC instants. Preserve ticks without inventing a zone.
-pub(crate) fn native_time(value: &str) -> culprit_core::Result<String> {
+pub(crate) fn native_time(value: &str) -> culprit_model::Result<String> {
     use chrono::Timelike;
     let value = chrono::NaiveDateTime::parse_from_str(value, "%Y-%m-%dT%H:%M:%S%.f")
         .map_err(|_| crate::read::invalid_data())?;

@@ -1,7 +1,10 @@
 //! The native instance is independent of the member database used to reach it. Names identify the server's
 //! own network namespace, not a global host UUID. Process/start ticks guard a capture; they are not resource IDs.
 use crate::read::{NativeRead, integer, invalid_data, one, text};
-use culprit_core::{Error, ErrorCode, Result, telemetry::*};
+use culprit_model::{
+    Error, ErrorCode, NativeIdentity, Result, SharedResourceIdentity, SharedResourceKind, plan::digest,
+    time::canonical_time,
+};
 
 const MIN_SUPPORTED_MAJOR: u32 = 11;
 pub(crate) const SUPPORTED_EDITIONS: &[i64] = &[2, 3, 4, 8];
@@ -87,7 +90,7 @@ pub(crate) async fn read<R: NativeRead>(reader: &mut R) -> Result<(Context, Stri
     let context = observed
         .context(reader)
         .await?
-        .ok_or_else(|| Error::new(ErrorCode::Unsupported, culprit_core::t!("collection.unsupported")))?;
+        .ok_or_else(|| Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.unsupported")))?;
     Ok((context, observed.observed_at))
 }
 
@@ -104,7 +107,7 @@ pub(crate) fn observation(row: &crate::value::Rec) -> Result<Observation> {
         return Ok(Observation { edition, major, observed_at, native: None });
     }
     let identity = SharedResourceIdentity {
-        engine: culprit_core::engine_ids::MSSQL,
+        engine: culprit_mssql_portable::ID,
         kind: SharedResourceKind::Instance,
         namespace: NativeIdentity::new(text(row, "machine_name")?).qualified("kind", "sql-server-network-machine"),
         native: NativeIdentity::new(text(row, "server_name")?).qualified("kind", "sql-server-instance"),

@@ -95,7 +95,7 @@ async fn decode_window<R: NativeRead>(
         .iter()
         .map(|row| {
             if let Some(reader) = reader {
-                let deployment = crate::deployment::NativeDeployment::decode(row)?;
+                let deployment = culprit_mssql_knowledge::platform::NativeDeployment::decode(row)?;
                 if crate::read::integer(row, "engine_edition")? != reader.activity.edition
                     || deployment.replica_id() != reader.activity.replica_id.as_deref()
                 {

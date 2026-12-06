@@ -2,7 +2,9 @@
 //! https://learn.microsoft.com/en-us/sql/relational-databases/system-dynamic-management-objects/sys-dm-os-nodes-transact-sql
 //! https://learn.microsoft.com/en-us/sql/relational-databases/system-dynamic-management-objects/sys-dm-os-memory-nodes-transact-sql
 use crate::read::{NativeRead, Parameter, ReadError, invalid_data};
-use culprit_core::{Result, telemetry::*};
+use culprit_model::{Result, native_counters::NativeCounterSet};
+use culprit_mssql_knowledge::resources::numa_nodes::{MssqlNumaNodeKind, MssqlNumaNodePoint};
+use culprit_protocol::CollectionStop;
 use std::collections::BTreeSet;
 pub(crate) async fn read<R: NativeRead>(
     reader: &mut R,
@@ -12,7 +14,7 @@ pub(crate) async fn read<R: NativeRead>(
     if limit == 0 {
         return Err(CollectionStop::RowLimit.error());
     }
-    let fields = crate::native_counter_fields::Columns::read(reader, kind.object(), kind.fields()).await?;
+    let fields = crate::native_counter_fields::read(reader, kind.object(), kind.fields()).await?;
     let query = format!(
         "SELECT /* culprit */ TOP (@P1) {} FROM {} ORDER BY [{}] OPTION(MAXDOP 1)",
         fields.projection(),

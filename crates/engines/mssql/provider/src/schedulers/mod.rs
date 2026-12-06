@@ -4,7 +4,12 @@
 mod fields;
 
 use crate::read::{NativeRead, Parameter, ReadError, invalid_data};
-use culprit_core::{Result, telemetry::*};
+use culprit_model::{Result, native_counters::NativeCounterSet};
+use culprit_mssql_knowledge::resources::{
+    MSSQL_SCHEDULER_OBJECT,
+    schedulers::{MAX_MSSQL_SCHEDULERS, MSSQL_SCHEDULER_FIELDS},
+};
+use culprit_protocol::CollectionStop;
 use std::collections::BTreeSet;
 
 pub(crate) const NATIVE_OBJECT: &str = MSSQL_SCHEDULER_OBJECT;
@@ -19,7 +24,7 @@ pub(crate) async fn read<R: NativeRead>(reader: &mut R, limit: usize) -> Result<
     if limit == 0 {
         return Err(CollectionStop::RowLimit.error());
     }
-    let columns = fields::Columns::read(reader).await?;
+    let columns = fields::read(reader).await?;
     let query = format!(
         "SELECT /* culprit */ TOP (@P1) {} FROM {NATIVE_OBJECT} ORDER BY [{IDENTITY_COLUMN}] OPTION(MAXDOP 1)",
         columns.projection()

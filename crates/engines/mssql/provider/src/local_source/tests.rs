@@ -6,6 +6,8 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::Val,
 };
+use culprit_core::telemetry::{LocalResourceReadScope, NativeSourceReadScope};
+use culprit_protocol::SourceShutdown;
 
 fn azure_platform() -> Rec {
     replace(&metadata(), &[("edition", Val::Int(5)), ("machine_name", Val::Null), ("process_id", Val::Null)])

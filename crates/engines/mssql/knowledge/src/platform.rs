@@ -1,7 +1,7 @@
 //! One source-native deployment interpretation for resource percentages and virtual-file accounting.
 //! Edition is a native DATABASEPROPERTYEX value, never a configured tier or localized server label.
 use crate::row::{NativeRow, optional_integer, optional_text};
-use culprit_model::Result;
+use culprit_model::{Result, resources::DataIoAccounting};
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NativeDeployment {
     engine_edition: Option<i64>,
@@ -32,6 +32,16 @@ impl NativeDeployment {
                 Some("Basic" | "Standard" | "Premium" | "General Purpose" | "Business Critical")
             ),
             _ => false,
+        }
+    }
+
+    pub fn data_io_accounting(&self) -> DataIoAccounting {
+        if self.hyperscale() {
+            DataIoAccounting::ComputeLocalSsd
+        } else if self.conventional() {
+            DataIoAccounting::DataFiles
+        } else {
+            DataIoAccounting::Unknown
         }
     }
 
