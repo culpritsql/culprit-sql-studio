@@ -136,15 +136,15 @@ fn clickhouse_registration() -> Result<ProviderRegistration> {
     let registration = ProviderRegistration::new(
         Arc::new(|spec, context| Ok(Box::new(clickhouse::ClickHouseBinding::open(spec, context)?))),
         crate::ProviderConstructionPolicy::DeferredNativeWork,
-        culprit_clickhouse_provider::telemetry_recipes(),
+        clickhouse::recipes::telemetry_recipes(),
     )?
     .with_builtin_safety(
         culprit_clickhouse_provider::component_version(),
-        Arc::new(culprit_clickhouse_provider::verify_builtin_safety),
+        Arc::new(clickhouse::recipes::verify_builtin_safety),
     )?;
     #[cfg(feature = "collector")]
     let registration = registration.with_profile_source(
-        culprit_clickhouse_provider::telemetry_profile_selectors(),
+        clickhouse::recipes::telemetry_profile_selectors(),
         Arc::new(|provider, request, profile| provider.telemetry()?.telemetry_source_for_safety(request, profile)),
     )?;
     Ok(registration)
@@ -262,7 +262,7 @@ mod tests {
         type Catalog = fn() -> Vec<culprit_core::telemetry::RecipeDescriptor>;
         let catalogs: &[(EngineId, Catalog)] = &[
             #[cfg(feature = "clickhouse")]
-            (engine_ids::CLICKHOUSE, culprit_clickhouse_provider::telemetry_recipes),
+            (engine_ids::CLICKHOUSE, clickhouse::recipes::telemetry_recipes),
             #[cfg(feature = "mssql")]
             (engine_ids::MSSQL, culprit_mssql_provider::telemetry_recipes),
             #[cfg(feature = "postgres")]
@@ -291,7 +291,7 @@ mod tests {
             };
             let profiles = match engine.as_str() {
                 #[cfg(feature = "clickhouse")]
-                "clickhouse" => culprit_clickhouse_provider::telemetry_profile_selectors(),
+                "clickhouse" => clickhouse::recipes::telemetry_profile_selectors(),
                 #[cfg(feature = "postgres")]
                 "postgres" => culprit_postgres_provider::telemetry_profile_selectors(),
                 #[cfg(feature = "mssql")]

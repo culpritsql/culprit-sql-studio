@@ -13,20 +13,3 @@ pub const ALL: &[Source] = &{
     }
     sources
 };
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::collections::BTreeSet;
-
-    #[test]
-    fn archive_sources_match_provider_coverage() {
-        let owner = crate::test_owner();
-        let declared: BTreeSet<_> =
-            culprit_core::native_spec(owner).archive_placeholder_sources().iter().copied().collect();
-        let mut expected = BTreeSet::from(["tables", "columns", "workload"]);
-        assert!(expected.iter().all(|name| ALL.iter().any(|entry| entry.name == *name)));
-        expected.extend(culprit_core::source_id::ARCHIVE_FRAMEWORK_SOURCES);
-        assert_eq!(declared, expected);
-    }
-}

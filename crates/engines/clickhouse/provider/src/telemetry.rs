@@ -1,138 +1,103 @@
-//! Freeze a bounded operational snapshot before publishing pages. The exporter receives native typed facts.
+//! Bounded ClickHouse capture, returning native samples and their proven clock and owner.
 mod activity;
 mod followup;
 mod node;
+
 use crate::{ClickHouseProvider, client::Client, identity};
-use culprit_clickhouse_knowledge::evidence::ClickhouseFact;
-use culprit_clickhouse_knowledge::reads::{
-    self, Availability, DeclaredRead, HISTORY_MINUTES, IDENTITY_READS, Identity, QueryFamilies, Read, RecipeKind,
-    Window, instant, scan_health_reads,
+use culprit_clickhouse_knowledge::evidence::{
+    CLICKHOUSE_NODE_SOURCE, CLICKHOUSE_OPERATIONAL_SOURCE, CLICKHOUSE_PART_CONTEXT_US, CapturedFact,
+    ClickHouseInvestigation, ClickHouseObservation, ClickHouseRequestIdentity, ClickhouseFact,
 };
-use culprit_core::read_adapter::{FrozenObservation, FrozenSource, ObservationReader};
-use culprit_core::telemetry::*;
-use culprit_model::{DatabaseIdentity, Error, ErrorCode, Result, StateSourceCoverage, message, time::SourceContinuity};
-use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown};
+use culprit_clickhouse_knowledge::reads::{
+    self, Availability, DeclaredRead, HISTORY_MINUTES, IDENTITY_READS, Identity, QueryFamilies, Read, Window, instant,
+    scan_health_reads,
+};
+use culprit_model::{DatabaseIdentity, Error, Result, SharedResourceIdentity, StateSourceCoverage};
+use culprit_protocol::{CollectionBudget, CollectionStop, CollectionTarget, SourcePartition, SourceShutdown};
+use culprit_read::ReadApproval;
 
-const COLLECTION: TelemetryCollection = TelemetryCollection::Snapshot(SnapshotDataset::Operational);
+pub use activity::{ActivityFocus, ActivityFrame, ActivitySamples, FocusedSample};
 
-pub fn telemetry_recipes() -> Vec<RecipeDescriptor> {
-    reads::recipes()
-        .map(|declared| {
-            let (purpose, selector, subject) = match declared.kind {
-                RecipeKind::Operational => {
-                    (RecipePurpose::Baseline, RecipeSelector::Collection(COLLECTION), RecipeSubject::Database)
-                }
-                RecipeKind::RecordedExecution => (
-                    RecipePurpose::Investigation,
-                    RecipeSelector::Focused(FocusedRecipeKind::RecordedExecution),
-                    RecipeSubject::Database,
-                ),
-                RecipeKind::Activity => (
-                    RecipePurpose::Baseline,
-                    RecipeSelector::Collection(TelemetryCollection::Activity),
-                    RecipeSubject::Database,
-                ),
-                RecipeKind::CurrentRequestWork => (
-                    RecipePurpose::Investigation,
-                    RecipeSelector::Focused(FocusedRecipeKind::CurrentRequestWork),
-                    RecipeSubject::Database,
-                ),
-                RecipeKind::NodeHealth => (
-                    RecipePurpose::Baseline,
-                    RecipeSelector::Collection(COLLECTION),
-                    RecipeSubject::Shared(SharedResourceKind::Node),
-                ),
-            };
-            let mut recipe = RecipeDescriptor {
-                id: declared.id.into(),
-                version: declared.version,
-                purpose,
-                selector,
-                subjects: vec![subject],
-                budget: declared.budget.clone(),
-                admission: RecipeAdmission::Unqualified,
-            };
-            recipe.admission = RecipeAdmission::BuiltinSafety(Box::new(crate::safety::policy(&recipe, &declared)));
-            recipe
-        })
-        .collect()
+pub enum CaptureSelection {
+    Operational(Option<Box<ClickHouseInvestigation>>),
+    Node(SharedResourceIdentity),
+    Activity(Option<Box<ActivityFocus>>),
 }
 
-fn investigation_focus(selection: &CollectionSelection) -> Option<&ClickHouseInvestigation> {
-    match selection {
-        CollectionSelection::Snapshot {
-            dataset: SnapshotDataset::Operational,
-            source: None,
-            focus: None,
-            target: Some(target),
-            partition: None,
-        } => match target.as_ref() {
-            culprit_core::facts::EngineFact::Clickhouse(
-                culprit_core::facts::ClickhouseFact::ClickHouseInvestigationScope { focus },
-            ) => Some(focus.as_ref()),
-            _ => None,
-        },
-        _ => None,
-    }
+pub enum Capture {
+    Operational(OperationalCapture),
+    Activity(ActivityFrame),
 }
 
-pub(crate) fn source(
-    provider: &ClickHouseProvider,
-    request: &CollectionRequest,
-    profile: Option<&SourceProfileAdmission>,
-) -> Result<Box<dyn TelemetrySource>> {
-    request.validate()?;
-    if !telemetry_recipes().iter().any(|r| r.accepts(request)) {
-        return Err(Error::new(ErrorCode::Unsupported, message!("collection.unsupported")));
-    }
-    // Identity at both ends of capture plus final recheck all count against the native query budget.
-    let required = match investigation_focus(&request.selection) {
-        Some(focus) => reads::required_queries(focus),
-        None => IDENTITY_READS + 1,
-    };
-    if request.budget.max_queries < required {
-        return Err(CollectionStop::QueryLimit.error());
-    }
-    let approval = profile
-        .cloned()
-        .map(|profile| -> culprit_read::ReadApproval { std::sync::Arc::new(move || profile.approval_is_active()) });
-    Ok(Box::new(FrozenSource::new(
-        Reader {
-            client: provider.client.with_budget(&request.budget, approval)?,
-            host: provider.host.clone(),
-            port: provider.port,
-            identity: None,
-            queries: 0,
-        },
-        request,
-    )?))
+pub struct OperationalCapture {
+    pub target: CollectionTarget,
+    pub partition: SourcePartition,
+    pub source: &'static str,
+    pub observed_from: String,
+    pub observed_until: String,
+    pub records: Vec<CapturedFact>,
+    pub sources: Vec<StateSourceCoverage>,
 }
-struct Reader {
+
+pub struct CaptureReader {
     client: Client,
     host: String,
     port: u16,
     identity: Option<DatabaseIdentity>,
     queries: u32,
+    budget: CollectionBudget,
+    selection: Option<CaptureSelection>,
 }
-impl Reader {
+
+impl ClickHouseProvider {
+    pub fn capture_reader(
+        &self,
+        selection: CaptureSelection,
+        budget: &CollectionBudget,
+        approval: Option<ReadApproval>,
+    ) -> Result<CaptureReader> {
+        budget.validate()?;
+        // Identity at both ends of capture plus final recheck count against the native query budget.
+        let required = match &selection {
+            CaptureSelection::Operational(Some(focus)) => reads::required_queries(focus),
+            _ => IDENTITY_READS + 1,
+        };
+        if budget.max_queries < required {
+            return Err(CollectionStop::QueryLimit.error());
+        }
+        Ok(CaptureReader {
+            client: self.client.with_budget(budget, approval)?,
+            host: self.host.clone(),
+            port: self.port,
+            identity: None,
+            queries: 0,
+            budget: budget.clone(),
+            selection: Some(selection),
+        })
+    }
+
+    pub async fn discover_node(&self, budget: &CollectionBudget) -> Result<(SharedResourceIdentity, String)> {
+        let client = self.client.with_budget(budget, None)?;
+        let owner = identity::read(&client).await?;
+        Ok((owner.node_identity(), instant(owner.clock()?)))
+    }
+}
+impl CaptureReader {
     async fn owner(&mut self) -> Result<Identity> {
         self.queries += 1;
         identity::read(&self.client).await
     }
 }
 #[derive(Default)]
-struct Captured {
-    records: Vec<TelemetryRecord>,
+struct CapturedSamples {
+    records: Vec<CapturedFact>,
     sources: Vec<StateSourceCoverage>,
 }
 impl Captured {
     fn add(&mut self, read: &Read, rows: Vec<ClickHouseObservation>, complete: bool) -> Result<()> {
         self.sources.push(Availability::Observed { records: rows.len() as u32, complete }.coverage(read));
         for point in rows {
-            self.records.push(TelemetryRecord::Operational(culprit_core::facts::clickhouse::capture_observation(
-                read.source.name,
-                ClickhouseFact::Observation(Box::new(point)),
-            )?));
+            self.records.push(CapturedFact::new(read.source.name, ClickhouseFact::Observation(Box::new(point)))?);
         }
         Ok(())
     }
@@ -147,9 +112,14 @@ impl Captured {
         Ok(())
     }
 }
-impl Reader {
-    async fn baseline(&mut self, owner: &Identity, window: &Window, budget: &CollectionBudget) -> Result<Captured> {
-        let mut out = Captured::default();
+impl CaptureReader {
+    async fn baseline(
+        &mut self,
+        owner: &Identity,
+        window: &Window,
+        budget: &CollectionBudget,
+    ) -> Result<CapturedSamples> {
+        let mut out = CapturedSamples::default();
         let row_limit = budget.max_snapshot_rows;
         let reads = scan_health_reads();
         let available_reads = reads.len().min((budget.max_queries - IDENTITY_READS - 1) as usize);
@@ -177,89 +147,65 @@ impl Reader {
     }
 }
 
-#[async_trait::async_trait]
-impl ObservationReader for Reader {
-    async fn observe(&mut self, request: &CollectionRequest) -> Result<FrozenObservation> {
+impl CaptureReader {
+    pub async fn observe(&mut self) -> Result<Capture> {
+        let selection = self.selection.take().ok_or_else(|| CollectionStop::InvalidPage.error())?;
         let owner = self.owner().await?;
         let target = owner.target(&self.host, self.port);
-        // A profiled source establishes its database incarnation on a new native HTTP session. Every
-        // later request requires that same session on ClickHouse (session_check=1) before executing SQL.
+        // All profiled requests on this source use the established native HTTP session.
         if self.client.profiled() && (target.incarnation.is_none() || !owner.supported_profile()) {
             return Err(CollectionStop::SourceChanged.error());
         }
 
-        if let CollectionSubject::Shared { resource } = &request.subject {
-            return self.node_health(&owner, resource, &request.budget).await;
-        }
-        if matches!(
-            &request.selection,
-            CollectionSelection::Activity { focus: None }
-                | CollectionSelection::Snapshot {
-                    dataset: SnapshotDataset::CurrentRequestWork,
-                    source: None,
-                    focus: Some(SnapshotSelectionFocus::Request(_)),
-                    target: None,
-                    partition: None,
-                }
-        ) {
-            return self.activity_capture(&owner, request).await;
-        }
+        let budget = self.budget.clone();
+        let focus = match selection {
+            CaptureSelection::Node(node) => {
+                return self.node_health(&owner, &node, &budget).await.map(Capture::Operational);
+            }
+            CaptureSelection::Activity(focus) => {
+                return self.activity_capture(&owner, focus.as_deref(), &budget).await.map(Capture::Activity);
+            }
+            CaptureSelection::Operational(focus) => focus,
+        };
         let started = owner.clock()?;
         let window = Window::ending(started, HISTORY_MINUTES)?;
-        let Captured { records, sources } = match investigation_focus(&request.selection) {
-            Some(focus) => self.followup(focus, &owner, &target, &request.budget).await?,
-            None => self.baseline(&owner, &window, &request.budget).await?,
+        let CapturedSamples { records, sources } = match focus.as_deref() {
+            Some(focus) => self.followup(focus, &owner, &target, &budget).await?,
+            None => self.baseline(&owner, &window, &budget).await?,
         };
         let after = self.owner().await?;
         if after.target(&self.host, self.port) != target {
             return Err(CollectionStop::SourceChanged.error());
         }
         self.identity = Some(target.clone());
-        let snapshot = StateSnapshotDescription {
-            dataset: SnapshotDataset::Operational,
+        Ok(Capture::Operational(OperationalCapture {
+            target: CollectionTarget::Database(target),
+            partition: SourcePartition::Target,
+            source: CLICKHOUSE_OPERATIONAL_SOURCE,
             observed_from: instant(started),
             observed_until: instant(after.clock()?),
-            records: records.len() as u32,
+            records,
             sources,
-        };
-        let observation = match investigation_focus(&request.selection) {
-            Some(focus) => SourceObservation::engine_snapshot(
-                snapshot,
-                culprit_core::facts::ClickhouseFact::ClickHouseInvestigationScope { focus: Box::new(focus.clone()) },
-            ),
-            None => SourceObservation::plain_snapshot(snapshot),
-        };
-        let description = CollectionDescription {
-            partition: SourcePartition::Target,
-            target: CollectionTarget::Database(target),
-            source: CLICKHOUSE_OPERATIONAL_SOURCE.into(),
-            continuity: SourceContinuity::Unverified,
-            observation,
-        };
-        culprit_core::facts::clickhouse::check_operational_capture(&description, &records, &crate::native_roster())?;
-        Ok(FrozenObservation { description, records })
+        }))
     }
-    async fn verify(&mut self, description: &CollectionDescription) -> Result<bool> {
+
+    pub async fn verify(&mut self, partition: &SourcePartition) -> Result<bool> {
         let owner = self.owner().await?;
         if self.identity.as_ref() != Some(&owner.target(&self.host, self.port)) {
             return Ok(false);
         }
-        match &description.partition {
+        match partition {
             SourcePartition::Target => Ok(true),
-            scoped => activity::verifies_partition(&owner, scoped),
+            scoped => culprit_clickhouse_knowledge::evidence::verifies_partition(&owner, scoped),
         }
     }
-    fn query_count(&self) -> u32 {
+
+    pub fn query_count(&self) -> u32 {
         self.queries
     }
-    fn read_metrics(&self) -> Option<ReadWorkMetrics> {
-        None
-    }
-    async fn close(&mut self) -> SourceShutdown {
+
+    pub async fn close(&mut self) -> SourceShutdown {
         use culprit_protocol::SettledSession;
-        match self.client.settle_session().await {
-            culprit_protocol::SourceShutdown::Quiescent => SourceShutdown::Quiescent,
-            culprit_protocol::SourceShutdown::Unconfirmed => SourceShutdown::Unconfirmed,
-        }
+        self.client.settle_session().await
     }
 }

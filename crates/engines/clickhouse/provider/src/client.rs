@@ -498,12 +498,37 @@ mod failure_tests {
     use super::*;
 
     #[test]
+    fn parameter_escaping_protects_delimiters_and_control_bytes() {
+        assert_eq!(escaped("a\\b\nc\rd\t\0"), r"a\\b\nc\rd\t\0");
+    }
+
+    #[tokio::test]
+    async fn revoked_capture_does_not_reserve_or_dispatch_an_http_request() {
+        let spec = ConnectionSpec {
+            host: "db.example.test".into(),
+            engine: Some(culprit_clickhouse_portable::ID),
+            ..Default::default()
+        };
+        let approved = Arc::new(AtomicBool::new(true));
+        let active = approved.clone();
+        let client = Client::new(&spec, crate::test_owner(), None)
+            .unwrap()
+            .with_budget(&CollectionBudget::default(), Some(Arc::new(move || active.load(Ordering::Acquire))))
+            .unwrap();
+        assert!(client.check_admission().is_ok());
+        approved.store(false, Ordering::Release);
+        let error = client.dispatch("SELECT 1".into(), vec![], QueryOutput::Native).await.unwrap_err();
+        assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged);
+        assert_eq!(client.shutdown(), SourceShutdown::Quiescent);
+    }
+
+    #[test]
     fn settings_constraints_and_unclassified_http_failures_are_neutral() {
         for (status, code) in [(500, Some(452)), (500, None), (400, None), (429, None)] {
             let error = clickhouse_failure(status, code);
             assert_eq!(
                 error.diagnostic().unwrap().class,
-                Some(culprit_core::error::FailureClass::Database {
+                Some(culprit_model::error::FailureClass::Database {
                     kind: DatabaseFailure::Other,
                     code: code.map(DatabaseCode::Number),
                 })
@@ -520,6 +545,6 @@ mod failure_tests {
             error.message,
             "ClickHouse returned HTTP 403. Database operation failed: Permission denied (code 497)"
         );
-        assert!(culprit_core::error::local_operation_error_detail(&error).is_none());
+        assert!(culprit_model::error::local_operation_error_detail(&error).is_none());
     }
 }

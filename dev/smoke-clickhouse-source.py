@@ -544,7 +544,7 @@ def verify(image, provider_test, cli):
             if cli:
                 verify_cli(cli,port,password,db)
             if provider_test:
-                subprocess.run([provider_test, "--ignored", "--exact", "tests::disposable_http_source", "--nocapture"], env=env, check=True)
+                subprocess.run([provider_test, "--ignored", "--exact", "registry::clickhouse::tests::disposable_http_source", "--nocapture"], env=env, check=True)
                 report_pressure_read_cost(db)
         verify_distributed_regression(db)
         verify_cpu_slot_contention(db)
@@ -558,7 +558,7 @@ def verify(image, provider_test, cli):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--image", default="clickhouse/clickhouse-server:26.8")
-    parser.add_argument("--provider-test", help="Path to the compiled culprit-clickhouse-provider library test binary")
+    parser.add_argument("--provider-test", help="Path to the compiled culprit-workspace library test binary with ClickHouse enabled")
     parser.add_argument("--cli", help="Verify connection, scan and sealed outbox capture with this CLI binary")
     args = parser.parse_args()
     verify(args.image, args.provider_test, args.cli)

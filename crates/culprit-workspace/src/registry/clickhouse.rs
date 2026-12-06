@@ -1,4 +1,6 @@
 //! Bind the driver's settled native replies to the host's provider interface.
+mod capture;
+pub(super) mod recipes;
 use std::sync::Arc;
 
 use culprit_clickhouse_provider::{ClickHouseProvider, EstimatedPlan, component_version};
@@ -47,7 +49,7 @@ impl StatementObserver for ReadObservation {
 #[async_trait::async_trait]
 impl Provider for ClickHouseBinding {
     fn as_telemetry(&self) -> Option<&dyn TelemetryProvider> {
-        Some(&self.0)
+        Some(self)
     }
 
     fn engine(&self) -> ResolvedEngine {
@@ -199,59 +201,4 @@ fn bind_plan(owner: ResolvedEngine, portable: PortablePlan, native: Option<Click
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use culprit_core::engine_ids;
-
-    #[test]
-    fn statement_observer_preserves_settlement_and_abandonment() {
-        use culprit_core::{
-            ProviderReadKind, ProviderReadObservation, ProviderReaderDisposition, ProviderSetupAccounting,
-        };
-
-        let observation =
-            ProviderReadObservation::begin("clickhouse-observer".into(), ProviderReadKind::Probe).unwrap();
-        let observer = ReadObservation(observation.context());
-        let roster = culprit_portable_roster::builtin_subset(&[engine_ids::CLICKHOUSE]).unwrap();
-        let owner = roster.require(&engine_ids::CLICKHOUSE).unwrap();
-        observer.statement_started(owner)(SourceShutdown::Quiescent);
-        drop(observer.statement_started(owner));
-        let result = observation.finish(Ok(()));
-        let readers = &result.acquisition().unwrap().readers;
-        assert_eq!(readers.len(), 2);
-        for reader in readers {
-            assert_eq!(reader.engine, engine_ids::CLICKHOUSE);
-            assert_eq!(reader.queries, Some(1));
-            assert_eq!(reader.setup_accounting, ProviderSetupAccounting::NotApplicable);
-        }
-        assert_eq!(readers[0].disposition, ProviderReaderDisposition::Quiescent);
-        assert_eq!(readers[1].disposition, ProviderReaderDisposition::Abandoned);
-    }
-
-    #[test]
-    fn native_plan_binding_requires_the_driver_owner() {
-        let samples: serde_json::Value =
-            serde_json::from_str(include_str!("../../../../fixtures/plan-samples.json")).unwrap();
-        let sample = samples
-            .as_array()
-            .unwrap()
-            .iter()
-            .flat_map(|group| group["plans"].as_array().unwrap())
-            .find(|plan| plan["engine"] == "clickhouse")
-            .unwrap();
-        let measured: Plan = serde_json::from_value(sample.clone()).unwrap();
-        let (portable, native) = measured.into_parts();
-        let native = native.map(|facts| match facts {
-            AnyNativePlan::ClickHouse(facts) => *facts,
-            _ => panic!("expected the ClickHouse plan companion"),
-        });
-        let roster = culprit_portable_roster::builtin_subset(&[engine_ids::CLICKHOUSE, engine_ids::SQLITE]).unwrap();
-        let foreign = roster.require(&engine_ids::SQLITE).unwrap();
-        assert!(bind_plan(foreign, portable.clone(), native.clone()).is_err());
-        let owner = roster.require(&engine_ids::CLICKHOUSE).unwrap();
-        let bound = bind_plan(owner, portable, native).unwrap();
-        assert_eq!(bound.engine_id(), &engine_ids::CLICKHOUSE);
-        assert!(bound.insights.is_some());
-        assert!(bound.view.is_some());
-    }
-}
+mod tests;

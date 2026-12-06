@@ -14,6 +14,24 @@ pub enum ClickhouseFact {
     ClickHouseInvestigationScope { focus: Box<ClickHouseInvestigation> },
 }
 
+/// A native sample whose identity was validated at the read that produced it.
+pub struct CapturedFact {
+    source: &'static str,
+    key: String,
+    fact: ClickhouseFact,
+}
+
+impl CapturedFact {
+    pub fn new(source: &'static str, fact: ClickhouseFact) -> Result<Self> {
+        let key = fact.capture_key(source)?;
+        Ok(Self { source, key, fact })
+    }
+
+    pub fn into_parts(self) -> (&'static str, String, ClickhouseFact) {
+        (self.source, self.key, self.fact)
+    }
+}
+
 #[derive(Serialize)]
 #[serde(tag = "kind", content = "data", rename_all = "kebab-case")]
 enum PublishedScope<Snapshot> {
