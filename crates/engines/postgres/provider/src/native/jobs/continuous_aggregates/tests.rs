@@ -63,7 +63,7 @@ fn reader_with_aggregates(rows: Vec<Row>, granular: bool) -> Reader {
     io.replies.insert(4, Ok(rows));
     io
 }
-async fn captured(io: &mut Reader) -> Result<TimescaleJobsSnapshot> {
+async fn captured(io: &mut Reader) -> Result<JobRead> {
     capture(io, "fixture.invalid", 9, &bounded_budget(&CollectionBudget::default())).await
 }
 
@@ -75,12 +75,7 @@ async fn original_public_configuration_uses_one_paid_select_and_preserves_unknow
         assert_eq!(io.calls.len(), 7);
         assert_eq!(read.sources[2].records, 1);
         assert!(read.sources[2].complete_scope);
-        let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
-            culprit_core::facts::PostgresFact::TimescaleContinuousAggregate(point),
-        )) = &read.observations[2].body
-        else {
-            panic!()
-        };
+        let TimescaleJobPoint::Aggregate(point) = read.observations[2].scheduler_point().unwrap().2 else { panic!() };
         assert_eq!(point.view.name, "hourly readings");
         assert_eq!(point.source_hypertable.name, "raw readings");
         assert_eq!(point.materialization_hypertable.name, "_materialized_hypertable_2");
@@ -144,7 +139,7 @@ async fn aggregate_limit_and_shared_caller_limit_are_explicit_without_an_extra_p
     io.replies.remove(4);
     let budget = CollectionBudget { max_snapshot_rows: 2, ..bounded_budget(&CollectionBudget::default()) };
     let read = capture(&mut io, "fixture.invalid", 9, &budget).await.unwrap();
-    assert_eq!(read.sources[2].state, culprit_core::SourceState::Unavailable);
+    assert_eq!(read.sources[2].state, culprit_model::SourceState::Unavailable);
     assert_eq!(read.sources[2].stopped, Some(CollectionStop::RowLimit));
     assert_eq!(read.observations.len(), 2);
     assert_eq!(io.calls.len(), 6);
@@ -153,7 +148,7 @@ async fn aggregate_limit_and_shared_caller_limit_are_explicit_without_an_extra_p
 #[tokio::test]
 async fn a_settled_denial_keeps_other_sources_but_cancellation_stops_before_final_verification() {
     let mut io = reader_with_aggregates(vec![], false);
-    io.replies[4] = Err(culprit_core::Error::new(ErrorCode::PermissionDenied, "owned denied-view control"));
+    io.replies[4] = Err(culprit_model::Error::new(ErrorCode::PermissionDenied, "owned denied-view control"));
     let read = captured(&mut io).await.unwrap();
     assert_eq!(read.observations.len(), 2);
     assert_eq!(read.sources[2].error_code, Some(ErrorCode::PermissionDenied));
@@ -176,7 +171,7 @@ async fn a_settled_denial_keeps_other_sources_but_cancellation_stops_before_fina
 async fn extension_or_view_replacement_discards_provisional_configuration_and_zero_is_not_freshness() {
     let mut io = reader_with_aggregates(vec![], false);
     let read = captured(&mut io).await.unwrap();
-    assert_eq!(read.sources[2].state, culprit_core::SourceState::Empty);
+    assert_eq!(read.sources[2].state, culprit_model::SourceState::Empty);
     assert_eq!(read.sources[2].records, 0);
     assert_eq!(read.observations.len(), 2);
     let mut io = reader_with_aggregates(vec![aggregate(None)], false);
@@ -196,10 +191,7 @@ async fn a_qualified_materialization_read_preserves_the_finite_pending_range_but
             cat[4] = replace(&cat[4], "materialization_catalog", (stable || index == 1).then_some("18001.1"));
         }
         let snapshot = captured(&mut io).await.unwrap();
-        let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
-            culprit_core::facts::PostgresFact::TimescaleContinuousAggregate(point),
-        )) = &snapshot.observations[2].body
-        else {
+        let TimescaleJobPoint::Aggregate(point) = snapshot.observations[2].scheduler_point().unwrap().2 else {
             panic!()
         };
         assert_eq!(io.calls.len(), 7);
@@ -229,15 +221,12 @@ async fn losing_optional_catalog_access_retries_only_the_public_configuration() 
     let mut io = reader_with_aggregates(vec![aggregate(None)], false);
     let catalog = io.replies[1].as_mut().unwrap();
     catalog[4] = replace(&catalog[4], "materialization_catalog", Some("18001.1"));
-    io.replies.insert(4, Err(culprit_core::Error::new(ErrorCode::PermissionDenied, "catalog permission changed")));
+    io.replies.insert(4, Err(culprit_model::Error::new(ErrorCode::PermissionDenied, "catalog permission changed")));
     let snapshot = captured(&mut io).await.unwrap();
     assert!(io.calls[4].contains("continuous_aggs_watermark"));
     assert!(!io.calls[5].contains("continuous_aggs_watermark"));
     assert_eq!(io.calls.len(), 8);
-    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
-        culprit_core::facts::PostgresFact::TimescaleContinuousAggregate(aggregate),
-    )) = &snapshot.observations[2].body
-    else {
+    let TimescaleJobPoint::Aggregate(aggregate) = snapshot.observations[2].scheduler_point().unwrap().2 else {
         panic!()
     };
     assert_eq!(aggregate.view.name, "hourly readings");

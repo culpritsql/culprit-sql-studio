@@ -29,7 +29,7 @@ pub(crate) fn decode(row: &Row) -> Result<SettingRow> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use culprit_core::MeasurementScope;
+    use culprit_model::MeasurementScope;
     #[test]
     fn capture_allowlist_excludes_credentials_and_retains_native_scope_and_units() {
         let sql = capture_query(1000);
@@ -56,10 +56,10 @@ mod tests {
             .map(|(key, value)| (key.into(), value.map(str::to_owned))),
         );
         let original = decode(&row).unwrap();
-        let observation = culprit_core::telemetry::SettingObservation::from_family_setting(original, None).unwrap();
-        assert_eq!(observation.scope, MeasurementScope::Session);
-        assert_eq!(observation.unit.as_deref(), Some("kB"));
-        assert_eq!(observation.default_source, culprit_core::telemetry::SettingDefaultSource::NativeValue);
+        let scope = original.scope(MeasurementScope::Server);
+        assert_eq!(scope, MeasurementScope::Session);
+        assert_eq!(original.unit.as_deref(), Some("kB"));
+        assert_eq!(original.boot_value.as_deref(), Some("4096"));
         assert_eq!(observation.to_postgres_setting().unwrap().value, "4MB");
     }
 }

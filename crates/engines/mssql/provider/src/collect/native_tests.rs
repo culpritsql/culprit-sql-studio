@@ -36,8 +36,8 @@ async fn full_scan_uses_bounded_readers_and_retains_schema_and_workload() {
         pool: pool.clone(),
     };
     let options = SnapshotOptions { plans: 0, top_queries: 50, ..Default::default() };
-    let roster = culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap();
-    let owner = roster.require(&engine_ids::MSSQL).unwrap();
+    let roster = crate::native_roster();
+    let owner = roster.require(&culprit_mssql_portable::ID).unwrap();
     let result = provider.acquire("fixture", &options).await.unwrap().compose(owner, &roster).unwrap();
     assert_catalog_snapshot(&result);
     verify_recommendation_links(&pool, &result).await;

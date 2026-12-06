@@ -8,14 +8,12 @@ fn changed_catalog(change: impl FnOnce(&mut Vec<serde_json::Value>)) -> Vec<Row>
     catalog
 }
 
-fn state_point(captured: &TimescaleJobsSnapshot) -> &TimescaleJobState {
+fn state_point(captured: &JobRead) -> &TimescaleJobState {
     captured
         .observations
         .iter()
-        .find_map(|row| match &row.body {
-            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
-                culprit_core::facts::PostgresFact::TimescaleJobState(point),
-            )) => Some(point.as_ref()),
+        .find_map(|row| match row.scheduler_point()?.2 {
+            TimescaleJobPoint::State(point) => Some(point),
             _ => None,
         })
         .unwrap()
@@ -46,7 +44,7 @@ async fn configuration_validation_labels_use_the_same_bounded_select_without_rea
     ] {
         assert!(!sql.contains(forbidden), "{forbidden}");
     }
-    assert_eq!(snapshot.sources[0].state, culprit_core::SourceState::Collected);
+    assert_eq!(snapshot.sources[0].state, culprit_model::SourceState::Collected);
     assert_eq!(snapshot.metadata.successful_runs_logged, Some(false));
     assert_eq!(snapshot.context.partition, SourcePartition::Target);
 }
@@ -68,7 +66,7 @@ async fn older_supported_views_and_native_null_keep_the_function_unknown_without
         assert!(state_point(&snapshot).configuration_check.is_none());
         assert_eq!(io.calls.len(), 6);
         assert_eq!(snapshot.metadata.view(TimescaleJobViewKind::Jobs).unwrap().state, TimescaleJobViewState::Available);
-        assert_eq!(snapshot.sources[0].state, culprit_core::SourceState::Collected);
+        assert_eq!(snapshot.sources[0].state, culprit_model::SourceState::Collected);
         if !supported {
             assert!(io.calls[2].contains("NULL::text AS check_schema"));
             assert!(io.calls[2].contains("NULL::text AS check_name"));
@@ -99,17 +97,17 @@ async fn denied_wrong_type_or_half_column_capability_never_starts_the_job_state_
             capture(&mut io, "fixture.invalid", 9, &bounded_budget(&CollectionBudget::default())).await.unwrap();
         assert_eq!(io.calls.len(), 5);
         assert!(io.calls.iter().all(|sql| !sql.contains("FROM timescaledb_information.jobs j")));
-        assert_eq!(snapshot.sources[0].state, culprit_core::SourceState::Unavailable);
+        assert_eq!(snapshot.sources[0].state, culprit_model::SourceState::Unavailable);
         assert_eq!(
             snapshot.sources[0].error_code,
             Some(if shape == "denied" { ErrorCode::PermissionDenied } else { ErrorCode::Unsupported })
         );
-        assert!(snapshot.observations.iter().all(|row| !matches!(
-            row.body,
-            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
-                culprit_core::facts::PostgresFact::TimescaleJobState(_)
-            ))
-        )));
+        assert!(
+            snapshot
+                .observations
+                .iter()
+                .all(|row| !matches!(row.scheduler_point().unwrap().2, TimescaleJobPoint::State(_)))
+        );
     }
 }
 

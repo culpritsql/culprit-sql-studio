@@ -122,3 +122,8 @@ pub fn automatic_directory(case: &str) -> std::io::Result<std::path::PathBuf> {
     Ok(directory)
 }
 pub mod cache_rows;
+pub mod job_rows;
+
+pub mod blocking_rows;
+pub mod replication_rows;
+pub mod statement_rows;

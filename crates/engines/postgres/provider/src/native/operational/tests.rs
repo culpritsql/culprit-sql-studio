@@ -3,8 +3,8 @@ use super::*;
 
 fn metadata(version: u32, extension_info: bool) -> Metadata {
     Metadata {
-        database: culprit_core::DatabaseIdentity::server(
-            culprit_core::engine_ids::POSTGRES,
+        database: culprit_model::DatabaseIdentity::server(
+            culprit_postgres_portable::ID,
             "fixture",
             "fixture.invalid",
             5432,

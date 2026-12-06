@@ -1,5 +1,5 @@
-use super::super::tests::{Reader, activity_frame, metadata};
 use super::*;
+use crate::native_test_support::blocking_rows::{Reader, activity_frame, metadata};
 use std::collections::{BTreeMap, BTreeSet};
 fn frame() -> ActivityFrame {
     activity_frame(vec![metadata(10, "42", true), metadata(20, "42", true), metadata(30, "42", false)])

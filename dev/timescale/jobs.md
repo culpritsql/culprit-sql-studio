@@ -58,29 +58,29 @@ Timescale cases through the owned fixture supervisor:
 
 ```sh
 python3 dev/smoke-providers.py timescale \
-  --test culprit-postgres-provider telemetry::native_tests::jobs::compatibility:: \
-  --test culprit-postgres-provider telemetry::native_tests::jobs::limits::
+  --test culprit-workspace registry::postgres::telemetry::native_tests::jobs::compatibility:: \
+  --test culprit-workspace registry::postgres::telemetry::native_tests::jobs::limits::
 ```
 
-- `telemetry::native_tests::jobs::compatibility::` — three installed-view, native-state/failure, limited-visibility and non-invoking configuration-check cases.
-- `telemetry::native_tests::jobs::limits::` — four row/query/byte, frozen paging and retirement cases.
+- `registry::postgres::telemetry::native_tests::jobs::compatibility::` — three installed-view, native-state/failure, limited-visibility and non-invoking configuration-check cases.
+- `registry::postgres::telemetry::native_tests::jobs::limits::` — four row/query/byte, frozen paging and retirement cases.
 
 Each test is individually ignored. The existing supervisor runs the crate library with `--ignored --test-threads=1`
 and refuses zero matching tests. Its standard deadline still applies. No new driver, image or test runner is needed.
 
-The optional `telemetry::native_tests::jobs::absent::` case runs separately on a fresh owned PostgreSQL fixture
+The optional `registry::postgres::telemetry::native_tests::jobs::absent::` case runs separately on a fresh owned PostgreSQL fixture
 without Timescale, with database `culprit_smoke` and the same nonce-bound `cluster_name` startup option. It needs no
 jobs setup or permission changes. It expects NotApplicable coverage, no manufactured empty success and no SQL
 against absent job views. Do not include that case in the installed Timescale selection.
 
 ```sh
 python3 dev/smoke-providers.py postgres \
-  --test culprit-postgres-provider telemetry::native_tests::jobs::absent::
+  --test culprit-workspace registry::postgres::telemetry::native_tests::jobs::absent::
 ```
 
 The exact new positive selector is:
 
 ```sh
 python3 dev/smoke-providers.py timescale \
-  --test culprit-postgres-provider telemetry::native_tests::jobs::compatibility::configured_validation_function_is_recorded_without_invocation_during_collection
+  --test culprit-workspace registry::postgres::telemetry::native_tests::jobs::compatibility::configured_validation_function_is_recorded_without_invocation_during_collection
 ```

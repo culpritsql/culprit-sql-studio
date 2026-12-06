@@ -1,5 +1,5 @@
 use super::*;
-use culprit_core::engine_ids;
+
 use culprit_postgres_knowledge::family::activity::query_layout;
 use std::collections::VecDeque;
 
@@ -13,49 +13,7 @@ fn selected_evidence(frame: &ActivityFrame) -> culprit_core::telemetry::Activity
         .unwrap()
 }
 
-const AT: &str = "2020-01-01T06:00:00Z";
-const STARTED: &str = "2020-01-01T05:00:00Z";
-const QUERY: &str = "2020-01-01T05:59:00Z";
-
-pub(super) struct Reader {
-    replies: VecDeque<Result<Vec<Row>>>,
-    pub(super) calls: Vec<(String, usize)>,
-}
-impl Reader {
-    pub(super) fn new(replies: Vec<Result<Vec<Row>>>) -> Self {
-        Self { replies: replies.into(), calls: Vec::new() }
-    }
-}
-#[async_trait::async_trait]
-impl QueryRead for Reader {
-    async fn query(&mut self, sql: &str, limit: usize) -> Result<Vec<Row>> {
-        self.calls.push((sql.into(), limit));
-        self.replies.pop_front().expect("only the planned bounded native reads")
-    }
-}
-pub(super) fn metadata(pid: u32, database: &str, waiting: bool) -> Row {
-    Row::from_fields(
-        [
-            ("observed_at", Some(AT.to_owned())),
-            ("pid", Some(pid.to_string())),
-            ("backend_start", Some(STARTED.to_owned())),
-            ("backend_type", Some("client backend".into())),
-            ("query_start", Some(QUERY.to_owned())),
-            ("transaction_start", Some(QUERY.to_owned())),
-            ("database_oid", Some(database.to_owned())),
-            ("database", Some(if database == "42" { "shop" } else { "other" }.into())),
-            ("state", Some("active".to_owned())),
-            ("wait_event_type", waiting.then(|| "Lock".to_owned())),
-            ("wait_event", waiting.then(|| "transactionid".to_owned())),
-            ("elapsed_ms", Some("60000".to_owned())),
-            ("transaction_ms", Some("60000".to_owned())),
-            ("idle_ms", Some("0".to_owned())),
-            ("query_id", Some("7".to_owned())),
-            ("application_name", Some("fixture".to_owned())),
-        ]
-        .map(|(name, value)| (name.into(), value)),
-    )
-}
+use culprit_postgres_provider::native_test_support::blocking_rows::*;
 fn changed(row: Row, name: &str, value: &str) -> Row {
     with_value(row, name, Some(value))
 }
@@ -105,13 +63,6 @@ fn lock(pid: u32) -> Row {
         ("locktype".into(), Some("transactionid".into())),
         ("mode".into(), Some("ShareLock".into())),
     ])
-}
-pub(super) fn activity_frame(rows: Vec<Row>) -> ActivityFrame {
-    ActivityFrame {
-        at: AT.into(),
-        records: rows.into_iter().map(|row| decode_row(row, "42").unwrap()).collect(),
-        locks: Vec::new(),
-    }
 }
 fn options() -> BlockingReadOptions<'static> {
     BlockingReadOptions {
@@ -207,7 +158,7 @@ async fn only_reached_cross_database_blockers_join_the_same_native_frame_and_gua
     );
     let keys = selected.observations.iter().map(|row| row.key.clone()).collect();
     reader.replies.push_back(Ok(vec![]));
-    enrich(&mut reader, &mut frame, &keys, 1024, true, crate::fixture_owner().grammar()).await.unwrap();
+    enrich(&mut reader, &mut frame, &keys, 1024, true, inspection::owner().grammar()).await.unwrap();
     let sql = &reader.calls[5].0;
     assert!(
         sql.contains("a.backend_start=t.backend_start")
@@ -235,7 +186,7 @@ async fn reached_database_less_blocker_is_observed_without_borrowing_the_waiters
 
 #[tokio::test]
 async fn missing_recycled_or_replaced_owner_context_never_inherits_the_original_statement() {
-    let roster = crate::native_roster();
+    let roster = inspection::roster();
     for observed in [
         absent(),
         context(changed(metadata(20, "42", false), "backend_start", "2020-01-01T05:30:00Z"), &[10]),
@@ -256,7 +207,7 @@ async fn missing_recycled_or_replaced_owner_context_never_inherits_the_original_
             "preserve the original observed session row"
         );
         let blocking = culprit_core::blocking::analyze_in(
-            roster.require(&engine_ids::POSTGRES).unwrap().spec(),
+            roster.require(&culprit_postgres_portable::ID).unwrap().spec(),
             &sessions,
             &frame.locks.iter().cloned().map(culprit_core::facts::postgres::bind_backend_lock).collect::<Vec<_>>(),
             &unqualified_owner_ids(&frame),
@@ -313,7 +264,7 @@ async fn masked_foreign_owner_context_remains_unresolved_and_cannot_supply_sql()
 
 #[tokio::test]
 async fn denied_context_and_unrequested_edges_cannot_become_a_complete_quiet_read() {
-    let denied = culprit_core::Error::new(culprit_core::ErrorCode::PermissionDenied, "fixture denied");
+    let denied = culprit_model::Error::new(culprit_model::ErrorCode::PermissionDenied, "fixture denied");
     for (replies, expected) in
         [(vec![Ok(vec![edges(10, &[20])]), Err(denied.clone())], denied), (vec![Ok(vec![edges(99, &[20])])], invalid())]
     {

@@ -2,41 +2,7 @@ use super::project::{ReceiverPresence, Standby, standby_replica};
 use super::*;
 use culprit_model::identity::MAX_NATIVE_QUALIFIERS;
 
-pub(super) fn native_row(source: &str, id: &str, values: Value) -> Row {
-    Row::from_fields([
-        ("native_source".into(), Some(source.into())),
-        ("native_id".into(), Some(id.into())),
-        ("native_values".into(), Some(values.to_string())),
-    ])
-}
-
-pub(super) fn slot() -> Value {
-    serde_json::json!({
-        "kind":"slot","name":"consumer","slot_name":"consumer","slot_type":"logical",
-        "database_oid":"16384","database":"application","active":true,
-        "active_pid":"42","backend_start":"2026-11-13T06:00:00.123456Z",
-        "restart_lsn":"0/1234","confirmed_flush_lsn":"0/FFFF",
-        "kept":"9007199254740993","safe_wal_size":"0",
-        "server_version_num":"170000","read_database_oid":"16384","read_standby":false,
-        "observed_at":"2026-11-13T06:00:01.123456Z","full_visibility":true
-    })
-}
-
-pub(super) fn sender() -> Value {
-    serde_json::json!({
-        "kind":"sender","name":"replica","active_pid":"42","backend_start":"2026-11-13T06:00:00.123456Z",
-        "logical":true,"database":"application","database_oid":"16384","slot_name":"consumer",
-        "state":"streaming","sync_state":"sync","sync_priority":"1",
-        "current_lsn":"FFFFFFFF/FFFFFFFF","sent_lsn":"FFFFFFFF/FFFFFFFE",
-        "write_lsn":"FFFFFFFF/FFFFFFFD","flush_lsn":"FFFFFFFF/FFFFFFFC","replay_lsn":"FFFFFFFF/FFFFFFFB",
-        "write_lag":"00:00:00.123456","flush_lag":"00:00:01.123456","replay_lag":"00:00:02.123456",
-        "write_lag_s":"0.123456","flush_lag_s":"1.123456","lag_s":"2.123456","behind":"4",
-        "reply_time":"2026-11-13T06:00:00.654321Z","column_availability":{"reply_time":true},
-        "server_version_num":"170000","read_database_oid":"16384","read_standby":false,
-        "observed_at":"2026-11-13T06:00:01.123456Z","full_visibility":true
-    })
-}
-
+use crate::native_test_support::replication_rows::{native_row, sender, slot};
 #[test]
 fn standby_commit_age_remains_context_even_with_large_backlog_or_intentional_delay() {
     for (behind, age, delay) in
@@ -148,7 +114,7 @@ fn sender_transport_acknowledgements_keep_exact_positions_intervals_and_native_r
     assert_eq!(set.scope, MeasurementScope::Server);
     assert_eq!(sample.session.as_ref().unwrap().generation, "2026-11-13T06:00:00.123456Z");
     assert_eq!(project(&observation.sample).unwrap().lag_seconds, Some(2.123456));
-    assert!(set.counters.iter().all(|counter| counter.reset == culprit_core::ResetMarker::Unknown));
+    assert!(set.counters.iter().all(|counter| counter.reset == culprit_model::ResetMarker::Unknown));
 }
 
 #[test]

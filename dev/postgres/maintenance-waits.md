@@ -11,14 +11,14 @@ PostgreSQL/Timescale marker, not a production identity.
 
 ```sh
 python3 dev/smoke-providers.py postgres \
-  --test culprit-postgres-provider telemetry::native_tests::maintenance_waits::
+  --test culprit-workspace registry::postgres::telemetry::native_tests::maintenance_waits::
 ```
 
 The exact ignored selectors are:
 
-- `telemetry::native_tests::maintenance_waits::concurrent_index_wait_is_generation_bound_and_the_reported_locker_remains_unresolved`
-- `telemetry::native_tests::maintenance_waits::acknowledged_fixture_completion_does_not_turn_a_missing_native_request_into_completion_evidence`
-- `telemetry::native_tests::maintenance_waits::an_original_native_activity_receipt_authenticates_the_focused_owner_and_retained_blocking_report`
+- `registry::postgres::telemetry::native_tests::maintenance_waits::concurrent_index_wait_is_generation_bound_and_the_reported_locker_remains_unresolved`
+- `registry::postgres::telemetry::native_tests::maintenance_waits::acknowledged_fixture_completion_does_not_turn_a_missing_native_request_into_completion_evidence`
+- `registry::postgres::telemetry::native_tests::maintenance_waits::an_original_native_activity_receipt_authenticates_the_focused_owner_and_retained_blocking_report`
 
 Each case owns one nonce-qualified schema, a one-row table, a held UPDATE transaction and a concurrent index
 command. A bounded fixture-only phase check waits up to three seconds for the documented native writer-wait phase.

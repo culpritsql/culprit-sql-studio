@@ -3,12 +3,12 @@ use super::*;
 pub(crate) mod capture;
 mod relation_locks;
 #[derive(Clone, Copy)]
-pub(crate) enum LockProjection {
+pub enum LockProjection {
     Labels,
     FocusedRelations,
 }
 
-pub(crate) struct BlockingReadOptions<'a> {
+pub struct BlockingReadOptions<'a> {
     pub minimum_request_age_ms: u32,
     pub version: u32,
     pub database_oid: &'a str,
@@ -28,7 +28,7 @@ struct OwnerContext {
 }
 type Edges = BTreeMap<u32, BTreeSet<u32>>;
 
-pub(crate) fn unqualified_owner_ids(frame: &ActivityFrame) -> Vec<String> {
+pub fn unqualified_owner_ids(frame: &ActivityFrame) -> Vec<String> {
     frame
         .records
         .iter()
@@ -128,7 +128,7 @@ impl Closure {
     }
 }
 
-pub(crate) async fn blockers<R: QueryRead>(
+pub async fn blockers<R: QueryRead>(
     reader: &mut R,
     frame: &mut ActivityFrame,
     options: BlockingReadOptions<'_>,
@@ -138,7 +138,7 @@ pub(crate) async fn blockers<R: QueryRead>(
 }
 
 /// The same native traversal can retain a bounded positive prefix; native read failures still abort it.
-pub(crate) async fn observe_blocking<R: QueryRead>(
+pub async fn observe_blocking<R: QueryRead>(
     reader: &mut R,
     frame: &mut ActivityFrame,
     options: BlockingReadOptions<'_>,
@@ -318,8 +318,3 @@ async fn lock_resources<R: QueryRead>(
     }
     Ok(())
 }
-
-#[cfg(test)]
-mod native_tests;
-#[cfg(test)]
-mod tests;

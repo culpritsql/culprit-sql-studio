@@ -23,7 +23,7 @@ pub(crate) mod blocking;
 pub(crate) mod transaction_metadata;
 pub(crate) use blocking::{BlockingReadOptions, LockProjection, blockers, observe_blocking, unqualified_owner_ids};
 
-pub(crate) fn project(record: &ActivityRecord) -> culprit_protocol::Session {
+pub fn project(record: &ActivityRecord) -> culprit_protocol::Session {
     shared::project(record, culprit_pgwire_host::helpers::leading_keyword)
 }
 
@@ -40,7 +40,7 @@ pub(crate) async fn observe_rows<R: QueryRead>(
     observe_limited(reader, sql, database_oid, budget.max_snapshot_rows as usize).await
 }
 
-async fn observe_limited<R: QueryRead>(
+pub async fn observe_limited<R: QueryRead>(
     reader: &mut R,
     sql: &str,
     database_oid: &str,
@@ -53,7 +53,7 @@ pub(crate) fn query(version: u32, limit: usize) -> String {
     query_for_version(version, limit)
 }
 
-pub(crate) async fn observe<R: QueryRead>(
+pub async fn observe<R: QueryRead>(
     reader: &mut R,
     meta: &Metadata,
     budget: &CollectionBudget,
@@ -67,7 +67,7 @@ pub(crate) async fn observe<R: QueryRead>(
     observe_rows(reader, &query(meta.version, budget.max_snapshot_rows as usize + 1), &meta.database_oid, budget).await
 }
 
-pub(crate) async fn enrich<R: QueryRead>(
+pub async fn enrich<R: QueryRead>(
     reader: &mut R,
     frame: &mut ActivityFrame,
     selected: &BTreeSet<ActivityKey>,

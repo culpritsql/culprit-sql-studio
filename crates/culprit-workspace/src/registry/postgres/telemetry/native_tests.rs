@@ -607,15 +607,14 @@ async fn native_temporary_work_matches_scan_and_capture_without_executing_applic
     )
     .await
     .unwrap();
-    let workload = culprit_postgres_provider::native_test_support::inspection::collect_workload(
+    let workload = culprit_postgres_provider::native_test_support::inspection::statement_workload(
         &mut &admin,
         &probe,
         &culprit_core::SnapshotOptions { plans: 0, top_queries: 100, ..Default::default() },
     )
     .await
     .unwrap()
-    .unwrap()
-    .workload;
+    .unwrap();
     let query = workload
         .queries
         .iter()

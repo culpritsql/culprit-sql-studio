@@ -3,9 +3,10 @@ use culprit_pgwire_host::{GenericPlan, PlanPolicy, WirePolicy};
 
 #[cfg(test)]
 mod tests {
-    use culprit_core::{ConnectionSpec, ExplainMode};
+    use culprit_model::interactive::ExplainMode;
     use culprit_pgwire::rows::tagged;
     use culprit_pgwire_host::{INTERACTIVE, map_error, query_one};
+    use culprit_protocol::connection::ConnectionSpec;
 
     #[tokio::test]
     #[ignore = "requires a disposable PostgreSQL database and CULPRIT_PREVIEW_PG_PORT / DATABASE / PASSWORD"]
@@ -22,8 +23,8 @@ mod tests {
         let provider = crate::PostgresProvider::new(&spec).unwrap();
         let started = std::time::Instant::now();
         let error = provider.preview("SELECT pg_sleep(30)", 100).await.unwrap_err();
-        assert_eq!(error.code, culprit_core::ErrorCode::Timeout);
-        assert!(started.elapsed() < culprit_core::limits::OBSERVE_TIMEOUT);
+        assert_eq!(error.code, culprit_model::ErrorCode::Timeout);
+        assert!(started.elapsed() < culprit_model::limits::OBSERVE_TIMEOUT);
         let result = provider.preview("SELECT 42 AS answer", 100).await.unwrap();
         assert_eq!(result.rows[0][0], serde_json::json!(42));
     }
@@ -39,7 +40,7 @@ mod tests {
             user: Some("postgres".into()),
             database: Some("culprit_hypopg".into()),
             password: std::env::var("CULPRIT_HYPOPG_PG_TEST_PASSWORD").ok().map(Into::into),
-            environment: culprit_core::Environment::Local,
+            environment: culprit_model::Environment::Local,
             ..Default::default()
         };
         spec.options.insert("sslmode".into(), "disable".into());
@@ -69,18 +70,18 @@ mod tests {
                 .await?
                 .unwrap()
                 .string("n");
-            Ok::<_, culprit_core::Error>((plan, parameterized, refused, failed, plain, real))
+            Ok::<_, culprit_model::Error>((plan, parameterized, refused, failed, plain, real))
         }
         .await;
         admin.batch_execute(&tagged(&format!("DROP SCHEMA {schema} CASCADE; DROP ROLE {role}"))).await.unwrap();
         let (plan, parameterized, refused, failed, plain, real) = observed.unwrap();
-        assert_eq!(plan.engine, culprit_core::engine_ids::POSTGRES);
+        assert_eq!(plan.engine, culprit_postgres_portable::ID);
         assert!(plan.props.contains_key("VirtualIndexes"));
         assert!(plan.nodes().iter().any(|n| n.index.as_deref().is_some_and(|name| name.contains("btree"))));
         assert!(plan.nodes().iter().any(|n| n.table_rows == Some(5000.0)));
-        assert_eq!(parameterized.kind, culprit_core::PlanKind::Generic);
+        assert_eq!(parameterized.kind, culprit_model::plan::PlanKind::Generic);
         assert!(parameterized.props.contains_key("VirtualIndexes"));
-        assert_eq!(refused.unwrap_err().code, culprit_core::ErrorCode::PermissionDenied);
+        assert_eq!(refused.unwrap_err().code, culprit_model::ErrorCode::PermissionDenied);
         assert!(failed.is_err());
         assert!(!plain.props.contains_key("VirtualIndexes"));
         assert_eq!(real, "1", "only the original primary key may exist");

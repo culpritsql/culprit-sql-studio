@@ -123,69 +123,18 @@ pub async fn collect(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::sources;
-    use culprit_core::engine_ids;
+
     use culprit_postgres_knowledge::timescale::Hypertable;
 
-    #[tokio::test]
-    #[ignore = "requires dev/timescale and CULPRIT_TIMESCALE_TEST_PORT"]
-    async fn live_disappeared_relations_leave_measurements_unknown_and_collection_succeeds() {
-        let roster = crate::native_roster();
-        use culprit_core::{ConnectionSpec, SnapshotOptions};
-        let spec = ConnectionSpec {
-            engine: Some(engine_ids::POSTGRES),
-            host: "127.0.0.1".into(),
-            port: Some(std::env::var("CULPRIT_TIMESCALE_TEST_PORT").unwrap().parse().unwrap()),
-            user: Some("postgres".into()),
-            password: Some(
-                std::env::var("CULPRIT_TIMESCALE_TEST_PASSWORD").unwrap_or_else(|_| "culprit".into()).into(),
-            ),
-            database: Some("culprit_timescale".into()),
-            ..Default::default()
-        };
-        let provider = crate::PostgresProvider::new(&spec).unwrap();
-        let client = provider.connector.connect_unsettled_for_test(crate::connect::COLLECTOR).await.unwrap();
-        let probe = crate::probe::probe(&mut &client, &spec.host, provider.connector.owner()).await.unwrap();
-        let api = roster
-            .require(&engine_ids::POSTGRES)
-            .unwrap()
-            .spec()
-            .dialect()
-            .quote(probe.timescale_schema.as_deref().unwrap());
-        let row = crate::rows::query_one(&client, &format!(
-            "SELECT {api}.approximate_row_count(to_regclass('public.culprit_absent_relation')) AS rows,
-                    {api}.hypertable_index_size(to_regclass('public.culprit_absent_relation')) AS bytes,
-                    (SELECT count(*) FROM {api}.hypertable_detailed_size(to_regclass('public.culprit_absent_relation'))) AS roots,
-                    (SELECT count(*) FROM {api}.chunks_detailed_size(to_regclass('public.culprit_absent_relation'))) AS chunks"
-        )).await.unwrap().unwrap();
-        assert!(row.number("rows").is_none() && row.number("bytes").is_none());
-        assert_eq!(row.number("roots"), Some(0.0));
-        assert_eq!(row.number("chunks"), Some(0.0));
-        let snapshot = provider
-            .acquire("timescale-collection-test", &SnapshotOptions::default())
-            .await
-            .and_then(|input| culprit_core::SnapshotAcquisition::from_postgres(input, &SnapshotOptions::default()))
-            .and_then(|input| input.compose(provider.engine(), &crate::native_roster()))
-            .unwrap();
-        assert!(snapshot.tables.iter().any(|t| t.storage.as_ref().is_some_and(|s| s.hypertable.is_some())));
-        for source in [sources::HYPERTABLES, sources::CHUNKS, sources::HYPERTABLE_INDEXES] {
-            assert!(snapshot.source_problem(&[source.name]).is_none(), "{}", source.name);
-        }
-    }
-
     fn catalog() -> ScanCatalog {
-        let fixture: culprit_core::SnapshotDraft =
-            serde_json::from_str(include_str!("../../../../../fixtures/postgres-demo.json")).unwrap();
-        let fields = fixture.checked_pair().unwrap().base().fields().clone();
-        ScanCatalog {
-            tables: fields.tables,
-            indexes: fields.indexes,
-            columns: fields.columns,
-            foreign_keys: fields.foreign_keys,
-            statistics: fields.statistics,
-            constraints: fields.constraints,
-            ..Default::default()
+        #[derive(serde::Deserialize)]
+        struct CatalogFixture {
+            tables: Vec<culprit_model::catalog::TableStat>,
+            indexes: Vec<culprit_model::catalog::IndexStat>,
         }
+        let CatalogFixture { tables, indexes } =
+            serde_json::from_str(include_str!("../../../../../fixtures/postgres-demo.json")).unwrap();
+        ScanCatalog { tables, indexes, ..Default::default() }
     }
     fn metadata(snapshot: &ScanCatalog, bytes: Option<u64>) -> Hypertable {
         let table = &snapshot.tables[0];

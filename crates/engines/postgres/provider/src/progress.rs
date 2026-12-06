@@ -1,62 +1,28 @@
 //! A running statement on another backend: pg_stat_activity for state, waits and elapsed time, the pg_stat_progress_*
 //! views for the commands that report progress, and the statement's estimated plan (EXPLAIN, never ANALYZE).
 
-#[cfg(test)]
-use culprit_core::facts::postgres::project_postgres_progress as project;
 use culprit_model::{Error, Result, session_number, t};
 use culprit_postgres_knowledge::request_work::acquisition::ProgressRead;
 #[cfg(test)]
-use culprit_postgres_knowledge::request_work::progress::{copy_text, no_operator_progress, phase_fraction};
+use culprit_postgres_knowledge::request_work::progress::{copy_text, no_operator_progress};
 
 use crate::connect::Connector;
-use crate::read::NativeRead;
-use crate::{native, read::ReadSession};
-#[cfg(test)]
-use culprit_core::telemetry::*;
+use crate::read::{NativeRead, ReadSession};
 use culprit_protocol::{
     CollectionBudget, CollectionStop, SourceShutdown, request_work::MAX_CURRENT_REQUEST_WORK_SQL_BYTES,
 };
-mod analyze;
-mod cluster;
-mod copy;
+pub(crate) mod analyze;
+pub(crate) mod cluster;
+pub(crate) mod copy;
 pub(crate) mod frozen;
-mod index;
+pub(crate) mod index;
 pub(crate) use index::read_wait;
-mod maintenance;
-mod reader;
-#[cfg(test)]
-use culprit_core::read_adapter::{
-    BoundPostgresProgress as CapturedProgress, PostgresProgressRead as Acquired, bind_postgres_progress,
-};
-#[cfg(test)]
-async fn capture<R: crate::read::QueryRead>(
-    io: &mut R,
-    endpoint: (&str, u16),
-    pid: u32,
-    original: Option<&ActivityRequestFocus>,
-    budget: &CollectionBudget,
-    mode: reader::Mode,
-    grammar: &culprit_model::GrammarProfile,
-) -> Result<Acquired> {
-    if original.is_some_and(|focus| {
-        !focus.is_valid() || matches!(mode, reader::Mode::CurrentWork) && !focus.is_current_request_work_focus()
-    }) {
-        return Err(native::invalid());
-    }
-    let read =
-        reader::capture(io, endpoint, pid, original.map(ActivityRequestFocus::request_origin), budget, mode, grammar)
-            .await?;
-    bind_postgres_progress(read, original)
-}
-
-#[cfg(test)]
-mod non_index_tests;
-#[cfg(test)]
-mod retained_tests;
+pub(crate) mod maintenance;
+pub(crate) mod reader;
 mod selected;
 #[cfg(test)]
 pub(crate) mod test_support;
-mod vacuum;
+pub(crate) mod vacuum;
 
 // One owned setup, two database/member bounds, two actor points and at most four selected progress views.
 const MAX_PROGRESS_QUERIES: u32 = 11;
@@ -85,25 +51,6 @@ pub fn current_work_budget(requested: &CollectionBudget) -> CollectionBudget {
     budget
 }
 
-#[cfg(test)]
-pub(crate) async fn capture_from<R: NativeRead>(
-    reader: &mut R,
-    host: &str,
-    port: u16,
-    session: &str,
-    original: Option<&ActivityRequestFocus>,
-    budget: &CollectionBudget,
-) -> Result<MaintenanceProgressSnapshot> {
-    let pid = pid(session)?;
-    match capture(reader, (host, port), pid, original, budget, reader::Mode::Retained, crate::fixture_owner().grammar())
-        .await?
-        .progress
-    {
-        CapturedProgress::Maintenance(snapshot) => Ok(snapshot),
-        CapturedProgress::CurrentWork(_) => Err(native::invalid()),
-    }
-}
-
 pub(crate) async fn query_progress(connector: &Connector, session: &str) -> Result<ProgressRead> {
     let pid = pid(session)?;
     let mut budget = bounded_budget(&CollectionBudget::default());
@@ -125,7 +72,7 @@ pub(crate) async fn query_progress(connector: &Connector, session: &str) -> Resu
     captured
 }
 
-fn pid(session: &str) -> Result<u32> {
+pub(crate) fn pid(session: &str) -> Result<u32> {
     u32::try_from(session_number(session)?)
         .ok()
         .filter(|pid| *pid > 0 && *pid <= i32::MAX as u32)
@@ -135,8 +82,8 @@ fn pid(session: &str) -> Result<u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use culprit_core::ConnectionSpec;
-    use culprit_core::engine_ids;
+    use culprit_postgres_knowledge::request_work::{PostgresCopyCommand, PostgresCopyIo, PostgresCopyProgress};
+    use culprit_protocol::connection::ConnectionSpec;
 
     // What a running statement's progress says, word for word.
     #[test]
@@ -166,9 +113,13 @@ mod tests {
     async fn a_session_that_is_no_pid_in_english() {
         let roster = crate::native_roster();
         let connector = {
-            let owner = roster.require(&engine_ids::POSTGRES).unwrap();
+            let owner = roster.require(&culprit_postgres_portable::ID).unwrap();
             crate::wire::connector(
-                &ConnectionSpec { engine: Some(engine_ids::POSTGRES), host: "localhost".into(), ..Default::default() },
+                &ConnectionSpec {
+                    engine: Some(culprit_postgres_portable::ID),
+                    host: "localhost".into(),
+                    ..Default::default()
+                },
                 owner,
             )
         }

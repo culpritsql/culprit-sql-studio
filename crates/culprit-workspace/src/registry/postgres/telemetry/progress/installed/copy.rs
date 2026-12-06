@@ -1,5 +1,5 @@
 use super::*;
-use crate::progress::{self, test_support::*};
+use super::{self as progress, test_support::*};
 use culprit_core::{
     Error, SourceState,
     telemetry::{
@@ -17,7 +17,7 @@ async fn capture(io: &mut Reader, focus: &ActivityRequestFocus) -> Result<Curren
         Some(focus),
         &progress::current_work_budget(&CollectionBudget::default()),
         progress::reader::Mode::CurrentWork,
-        crate::fixture_owner().grammar(),
+        inspection::owner().grammar(),
     )
     .await?
     .progress
@@ -68,7 +68,7 @@ async fn selected_copy_uses_one_native_view_and_exact_counts_without_a_phase_or_
             7,
             "six actor/context points plus one COPY view; shared ReadSession setup consumes the eighth query"
         );
-        assert_eq!(progress::MAX_CURRENT_WORK_QUERIES, io.calls.len() as u32 + 1);
+        assert_eq!(current_work_budget(&CollectionBudget::upper_limits()).max_queries, io.calls.len() as u32 + 1);
         assert_eq!(io.calls.iter().filter(|sql| sql.contains("FROM pg_catalog.pg_stat_progress_copy")).count(), 1);
         assert!(
             !io.calls
@@ -211,7 +211,7 @@ async fn live_copy_uses_the_same_typed_point_without_a_fake_phase_or_completion_
         None,
         &CollectionBudget::default(),
         progress::reader::Mode::Live,
-        crate::fixture_owner().grammar(),
+        inspection::owner().grammar(),
     )
     .await
     .unwrap();

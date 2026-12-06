@@ -1,11 +1,6 @@
 //! Controlled parser fixtures shared with provider integration tests.
 use culprit_core::engines::ids;
 
-use culprit_core::BuiltinPlanExt;
-pub fn original_plan_hash(plan: &culprit_core::Plan) -> Option<String> {
-    culprit_mssql_portable::plan::original_plan_hash(plan.portable(), plan.mssql_facts())
-}
-
 pub fn test_read_context(database: &str) -> culprit_protocol::NativeReadContext {
     use culprit_core::telemetry::*;
     NativeReadContext {

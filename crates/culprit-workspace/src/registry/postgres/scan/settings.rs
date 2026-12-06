@@ -1,26 +1,27 @@
 //! Uses the existing nonce guard and application ReadSession, not a collector request or new native owner.
-use super::*;
-use crate::{
-    connect::COLLECTOR,
-    read::{ApplicationReadScope, NativeRead, ReadSession},
-};
+use super::inspection;
+use culprit_pgwire_host::{ApplicationReadScope, COLLECTOR, NativeRead, QueryRead, ReadSession};
+use culprit_postgres_knowledge::settings::cohort::PostgresSettingsAcquisition;
 use culprit_protocol::{CollectionBudget, SourceShutdown};
 
 #[tokio::test]
 #[ignore = "requires the existing nonce-owned PG18 fixture and explicit private native receipt directory"]
 async fn ordinary_settings_keep_their_actual_read_role_and_pay_seven_dispatches_including_setup() {
-    let roster = crate::native_roster();
-    let base = crate::native_test_support::connection_spec();
-    let specification =
-        crate::native_test_support::specification(base.database.as_deref().unwrap(), CollectionBudget::default()).await;
+    let roster = inspection::roster();
+    let base = culprit_postgres_provider::native_test_support::connection_spec();
+    let specification = culprit_postgres_provider::native_test_support::specification(
+        base.database.as_deref().unwrap(),
+        CollectionBudget::default(),
+    )
+    .await;
     let connector = {
-        let owner = roster.require(&culprit_core::engine_ids::POSTGRES).unwrap();
-        crate::wire::connector(&specification, owner)
+        let owner = roster.require(&culprit_postgres_portable::ID).unwrap();
+        inspection::connector(&specification, owner)
     }
     .unwrap();
     let mut reader = ReadSession::application(connector.clone(), COLLECTOR, ApplicationReadScope::new());
     assert!(reader.connection_generation().is_none());
-    let result = crate::catalog::settings(&mut reader, &connector.host, connector.port).await;
+    let result = inspection::collect_settings(&mut reader, &connector.host, connector.port).await;
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     let collected = result.unwrap();
     assert!(collected.failure.is_none());
@@ -40,7 +41,7 @@ async fn ordinary_settings_keep_their_actual_read_role_and_pay_seven_dispatches_
     let saved = serde_json::to_vec(&bound).unwrap();
     let restored: culprit_core::telemetry::PostgresSettingsRead = serde_json::from_slice(&saved).unwrap();
     assert_eq!(restored, bound);
-    crate::native_test_support::write_automatic_receipt(
+    culprit_postgres_provider::native_test_support::write_automatic_receipt(
         "builtin-safety",
         "ordinary-settings-read-role.json",
         &serde_json::json!({

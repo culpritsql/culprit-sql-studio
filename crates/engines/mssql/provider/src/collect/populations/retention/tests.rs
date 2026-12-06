@@ -19,8 +19,8 @@ fn shared() -> Snapshot {
 }
 
 fn compose(acquisition: PopulationAcquisition, options: &SnapshotOptions) -> PopulationSnapshots {
-    let roster = culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap();
-    acquisition.compose(roster.require(&engine_ids::MSSQL).unwrap(), &roster, options).unwrap()
+    let roster = crate::native_roster();
+    acquisition.compose(roster.require(&culprit_mssql_portable::ID).unwrap(), &roster, options).unwrap()
 }
 
 fn workloads(catalog: &RuntimePopulationCatalog) -> Workloads {

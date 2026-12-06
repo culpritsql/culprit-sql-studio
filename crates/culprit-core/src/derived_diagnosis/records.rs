@@ -187,6 +187,11 @@ pub struct DerivedIncidentQuery {
 }
 
 impl DerivedCaller {
+    /// Read the SQL Agent step reported in the captured client label, when present.
+    pub fn reported_agent_step(&self) -> Option<culprit_mssql::agent_jobs::ReportedMssqlAgentStep> {
+        self.client.as_ref().and_then(culprit_mssql::agent_jobs::ReportedMssqlAgentStep::from_client)
+    }
+
     /// Copy DB-reported client/session claims from this exact original actor. This is not application identity.
     /// The verified input owner separately authenticates the body and row receipt.
     pub fn from_activity(observation: &ActivityObservation, reference: &DiagnosticEvidenceRef) -> Result<Option<Self>> {

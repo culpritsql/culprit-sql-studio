@@ -2,6 +2,7 @@
 use super::Actor;
 use crate::{read::invalid_data, test_support::owned_captures::Captured};
 use culprit_model::{NativeActivityIdentity, Result};
+use culprit_mssql_knowledge::resources::session_read::NativeReadSettlement;
 use culprit_protocol::{CollectionStop, SourceShutdown};
 use std::sync::{
     Arc,

@@ -7,9 +7,9 @@ use culprit_postgres_knowledge::maintenance_progress::{
     PostgresClusterProgress, PostgresMaintenanceProgressObservation, PostgresMaintenanceWork,
 };
 
-pub(super) const SOURCE: &str = "pg_stat_progress_cluster";
+pub const SOURCE: &str = "pg_stat_progress_cluster";
 
-pub(super) fn sql(database_oid: &str, actor: &ActivityKey) -> Result<String> {
+pub fn sql(database_oid: &str, actor: &ActivityKey) -> Result<String> {
     selected::sql(
         SOURCE,
         "p.phase,p.command,p.cluster_index_relid::text AS index_oid,\
