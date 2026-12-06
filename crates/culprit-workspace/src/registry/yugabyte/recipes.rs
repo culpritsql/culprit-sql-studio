@@ -1,5 +1,11 @@
 //! Native YSQL declarations and dispatch use the same routes; PostgreSQL wire sharing grants no extra sources.
-use super::*;
+use culprit_core::{
+    Error, ErrorCode, Result,
+    read_adapter::{BoundPagedReader, SnapshotSource, YugabytePageBinding},
+    telemetry::*,
+};
+use culprit_protocol::CatalogDefinitionKind;
+use culprit_yugabyte_provider::{PageRead as Recipe, SchemaRead, YugabyteProvider, activity_budget, progress_budget};
 
 #[derive(Clone, Copy)]
 enum Route {
@@ -27,16 +33,16 @@ impl Route {
     }
     fn bounded_budget(self, requested: &CollectionBudget) -> CollectionBudget {
         match self {
-            Self::Activity => activity::bounded_budget(requested),
-            Self::MaintenanceProgress => crate::progress::bounded_budget(requested),
+            Self::Activity => activity_budget(requested),
+            Self::MaintenanceProgress => progress_budget(requested),
             Self::Operational | Self::Snapshot(_) => requested.clone(),
         }
     }
-    fn open(self, connector: Connector, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
+    fn open(self, driver: &YugabyteProvider, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
         match self {
             Self::Activity => {
                 let reader = culprit_core::read_adapter::BoundFrozenReader::new(
-                    Box::new(activity::ActivityReader::new(connector, &request.budget)),
+                    Box::new(driver.read_activity(&request.budget)),
                     culprit_core::read_adapter::bind_yugabyte_activity,
                     Into::into,
                 );
@@ -45,14 +51,14 @@ impl Route {
             Self::MaintenanceProgress => {
                 let origin = culprit_core::read_adapter::yugabyte_progress_origin(request)?;
                 let reader = culprit_core::read_adapter::BoundFrozenReader::new(
-                    Box::new(crate::progress::ProgressReader::new(connector, origin.into(), &request.budget)),
+                    Box::new(driver.read_progress(origin.into(), &request.budget)),
                     culprit_core::read_adapter::bind_yugabyte_progress,
                     Into::into,
                 );
                 Ok(Box::new(culprit_core::read_adapter::FrozenSource::new(reader, request)?))
             }
             Self::Operational => {
-                let native = operational::OperationalReader::new(connector, &request.budget);
+                let native = driver.read_operational(&request.budget);
                 Ok(Box::new(SnapshotSource::new(
                     culprit_core::read_adapter::BoundPagedReader::new(
                         native,
@@ -61,7 +67,10 @@ impl Route {
                     request,
                 )?))
             }
-            Self::Snapshot(recipe) => snapshot_source(connector, request, recipe),
+            Self::Snapshot(recipe) => {
+                let native = driver.read_page_stream(recipe, &request.budget);
+                Ok(Box::new(SnapshotSource::new(BoundPagedReader::new(native, YugabytePageBinding), request)?))
+            }
         }
     }
 }
@@ -121,30 +130,42 @@ const REGISTRATIONS: &[Registration] = &[
     Registration::snapshot("yugabyte.statement-counters", Recipe::Statements).baseline(),
     Registration::snapshot("yugabyte.statement-definitions", Recipe::Definitions),
     Registration::snapshot("yugabyte.retained-plans", Recipe::Plans),
-    Registration::snapshot("yugabyte.settings", Recipe::Schema(schema::Kind::Settings)).baseline(),
-    Registration::snapshot("yugabyte.tables", Recipe::Schema(schema::Kind::Tables)).baseline(),
-    Registration::snapshot("yugabyte.indexes", Recipe::Schema(schema::Kind::Indexes)).baseline(),
-    Registration::snapshot("yugabyte.columns", Recipe::Schema(schema::Kind::Catalog(catalog::Kind::Columns))),
-    Registration::snapshot("yugabyte.foreign-keys", Recipe::Schema(schema::Kind::Catalog(catalog::Kind::ForeignKeys))),
-    Registration::snapshot("yugabyte.check-constraints", Recipe::Schema(schema::Kind::Catalog(catalog::Kind::Checks))),
-    Registration::snapshot("yugabyte.objects", Recipe::Schema(schema::Kind::Catalog(catalog::Kind::Objects))),
-    Registration::snapshot("yugabyte.triggers", Recipe::Schema(schema::Kind::Catalog(catalog::Kind::Triggers))),
-    Registration::snapshot("yugabyte.partitions", Recipe::Schema(schema::Kind::Catalog(catalog::Kind::Partitions))),
-    Registration::snapshot("yugabyte.statistics", Recipe::Schema(schema::Kind::Catalog(catalog::Kind::Statistics))),
+    Registration::snapshot("yugabyte.settings", Recipe::Schema(SchemaRead::Settings)).baseline(),
+    Registration::snapshot("yugabyte.tables", Recipe::Schema(SchemaRead::Tables)).baseline(),
+    Registration::snapshot("yugabyte.indexes", Recipe::Schema(SchemaRead::Indexes)).baseline(),
+    Registration::snapshot("yugabyte.columns", Recipe::Schema(SchemaRead::Catalog(CatalogDefinitionKind::Columns))),
+    Registration::snapshot(
+        "yugabyte.foreign-keys",
+        Recipe::Schema(SchemaRead::Catalog(CatalogDefinitionKind::ForeignKeys)),
+    ),
+    Registration::snapshot(
+        "yugabyte.check-constraints",
+        Recipe::Schema(SchemaRead::Catalog(CatalogDefinitionKind::Checks)),
+    ),
+    Registration::snapshot("yugabyte.objects", Recipe::Schema(SchemaRead::Catalog(CatalogDefinitionKind::Objects))),
+    Registration::snapshot("yugabyte.triggers", Recipe::Schema(SchemaRead::Catalog(CatalogDefinitionKind::Triggers))),
+    Registration::snapshot(
+        "yugabyte.partitions",
+        Recipe::Schema(SchemaRead::Catalog(CatalogDefinitionKind::Partitions)),
+    ),
+    Registration::snapshot(
+        "yugabyte.statistics",
+        Recipe::Schema(SchemaRead::Catalog(CatalogDefinitionKind::Statistics)),
+    ),
 ];
 
 pub(crate) fn declarations() -> Vec<RecipeDescriptor> {
     REGISTRATIONS.iter().map(Registration::descriptor).collect()
 }
 
-pub(crate) fn open(connector: Connector, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
+pub(crate) fn open(driver: &YugabyteProvider, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
     request.validate()?;
     request.subject.require_database()?;
     let registration =
         REGISTRATIONS.iter().find(|registration| registration.accepts(request)).ok_or_else(unsupported)?;
     let bounded = registration.bounded_request(request);
     bounded.budget.validate()?;
-    registration.route.open(connector, &bounded)
+    registration.route.open(driver, &bounded)
 }
 
 fn unsupported() -> Error {

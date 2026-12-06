@@ -1,0 +1,68 @@
+use crate::DocdbRead;
+use culprit_model::{Capability, Source};
+pub const TABLES: Source = Source {
+    name: "tables",
+    reads: culprit_model::key!("provider.yugabyte.source.tables"),
+    delivers: &[Capability::TableStats, Capability::Statistics],
+};
+pub const INDEXES: Source =
+    Source { name: "indexes", reads: culprit_model::key!("provider.yugabyte.source.indexes"), delivers: &[] };
+pub const SIZES: Source =
+    Source { name: "sizes", reads: culprit_model::key!("provider.yugabyte.source.sizes"), delivers: &[] };
+pub const STORAGE: Source =
+    Source { name: "table storage", reads: culprit_model::key!("provider.yugabyte.source.storage"), delivers: &[] };
+pub const COLUMNS: Source =
+    Source { name: "columns", reads: culprit_model::key!("provider.yugabyte.source.columns"), delivers: &[] };
+pub const FOREIGN_KEYS: Source =
+    Source { name: "foreign_keys", reads: culprit_model::key!("provider.yugabyte.source.foreign_keys"), delivers: &[] };
+pub const CONSTRAINTS: Source =
+    Source { name: "constraints", reads: culprit_model::key!("provider.yugabyte.source.constraints"), delivers: &[] };
+pub const WORKLOAD: Source = Source {
+    name: "workload",
+    reads: culprit_model::key!("provider.yugabyte.source.workload"),
+    delivers: &[Capability::PgStatStatements],
+};
+pub const COSTS: Source =
+    Source { name: "query costs", reads: culprit_model::key!("provider.yugabyte.source.costs"), delivers: &[] };
+pub const PLAN_HISTORY: Source = DocdbRead::PlanHistory.source();
+pub const ACTIVITY_HISTORY: Source = DocdbRead::ActivityHistory.source();
+pub const TERMINATIONS: Source = DocdbRead::Terminations.source();
+pub const NODE_RESOURCES: Source = DocdbRead::NodeResources.source();
+pub const EPOCHS: Source = DocdbRead::CounterEpochs.source();
+pub const SETTINGS: Source =
+    Source { name: "settings", reads: culprit_model::key!("provider.yugabyte.source.settings"), delivers: &[] };
+pub const INDEX_USAGE: Source = DocdbRead::IndexUsage.source();
+pub const ALL: &[Source] = &[
+    TABLES,
+    INDEXES,
+    SIZES,
+    STORAGE,
+    COLUMNS,
+    FOREIGN_KEYS,
+    CONSTRAINTS,
+    WORKLOAD,
+    COSTS,
+    PLAN_HISTORY,
+    ACTIVITY_HISTORY,
+    TERMINATIONS,
+    NODE_RESOURCES,
+    EPOCHS,
+    SETTINGS,
+    INDEX_USAGE,
+];
+
+#[cfg(test)]
+mod archive_sources_tests {
+    use super::*;
+
+    #[test]
+    fn declared_docdb_sources_match_the_provider_inventory() {
+        let inventory = [PLAN_HISTORY, ACTIVITY_HISTORY, TERMINATIONS, NODE_RESOURCES, EPOCHS, INDEX_USAGE];
+        for source in crate::sources() {
+            let entry = inventory.iter().find(|entry| entry.name == source.name).expect(source.name);
+            assert_eq!(entry.reads, source.reads);
+            assert_eq!(entry.delivers, source.delivers);
+        }
+        assert_eq!(crate::sources().count(), inventory.len());
+    }
+}

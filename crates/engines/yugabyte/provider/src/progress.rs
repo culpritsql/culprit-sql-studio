@@ -28,7 +28,7 @@ const MAX_PROGRESS_ROWS: u32 = 1;
 const PROGRESS_STATEMENT_TIMEOUT_MS: u32 = 1_000;
 const PROGRESS_TOTAL_TIMEOUT_MS: u32 = 5_000;
 
-pub(crate) fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
+pub fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
     let mut budget = requested.clone();
     budget.max_queries = budget.max_queries.min(MAX_PROGRESS_QUERIES);
     budget.max_snapshot_rows = budget.max_snapshot_rows.min(MAX_PROGRESS_ROWS);

@@ -1869,6 +1869,7 @@ dependencies = [
  "culprit-notify-slack",
  "culprit-notify-teams",
  "culprit-notify-webhook",
+ "culprit-pgwire",
  "culprit-pgwire-host",
  "culprit-plans",
  "culprit-portable-roster",

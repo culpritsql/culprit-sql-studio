@@ -1,7 +1,6 @@
 //! Opt-in verification against dev/yugabyte/cluster.compose.yml, never an application database.
 use super::*;
 use culprit_core::MeasurementContextExt;
-use culprit_core::TelemetryProvider;
 use culprit_core::engine_ids;
 use culprit_core::{CounterScope, Coverage, SourceState};
 use culprit_pgwire::rows::tagged;
@@ -19,55 +18,6 @@ enum Endpoint {
     Second,
     Third,
     Pool,
-}
-
-#[tokio::test]
-#[ignore = "requires the seeded disposable three-node cluster and CULPRIT_YSQL_CLUSTER_TEST=1"]
-async fn live_cluster_telemetry_keeps_node_captures_in_distinct_namespaces() {
-    use culprit_core::telemetry::*;
-    let _fixture = CLUSTER.lock().await;
-    let mut sources = Vec::new();
-    for endpoint in [Endpoint::First, Endpoint::Second] {
-        let provider = YugabyteProvider::new(&spec(endpoint, "culprit_cluster_monitor")).unwrap();
-        for dataset in [SnapshotDataset::Settings, SnapshotDataset::RetainedPlans] {
-            let request = CollectionRequest {
-                subject: culprit_core::telemetry::CollectionSubject::Database,
-                selection: CollectionSelection::plain_snapshot(dataset),
-                budget: Default::default(),
-            };
-            let mut source = provider.telemetry_source(&request).unwrap();
-            assert_eq!(source.query_count(), 0);
-            let initial = source.describe().await.unwrap();
-            let mut cursor = None;
-            loop {
-                let CollectionRead::Page { records, next_cursor } =
-                    source.read_page(dataset.stream(), cursor.as_deref()).await.unwrap()
-                else {
-                    panic!()
-                };
-                assert!(records.iter().all(TelemetryRecord::is_valid));
-                cursor = next_cursor;
-                if cursor.is_none() {
-                    break;
-                }
-            }
-            let completed = initial.completed(source.finish().await.unwrap()).unwrap().unwrap();
-            assert!(completed.observation.covers_request());
-            if dataset == SnapshotDataset::Settings {
-                sources.push((completed.logical_source_id().unwrap(), completed.captured_range().unwrap().scope_id));
-            } else {
-                let templates = serde_json::to_string(&source.read_metrics()).unwrap();
-                assert!(templates.contains("yb_pg_stat_plans"));
-                assert!(
-                    !templates.contains("gv$yb_pg_stat_plans"),
-                    "node-local exports must not relabel cluster cache rows"
-                );
-            }
-            assert_eq!(source.close().await, SourceShutdown::Quiescent);
-        }
-    }
-    assert_ne!(sources[0].0, sources[1].0);
-    assert_ne!(sources[0].1, sources[1].1);
 }
 
 impl Endpoint {

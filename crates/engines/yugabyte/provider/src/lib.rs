@@ -18,7 +18,7 @@ mod resources;
 #[cfg(test)]
 mod row;
 mod sessions;
-pub mod sources;
+pub use culprit_yugabyte_knowledge::scan_sources as sources;
 mod telemetry;
 mod terminations;
 #[cfg(test)]
@@ -36,7 +36,6 @@ pub fn native_test_connector(spec: &ConnectionSpec, owner: ResolvedEngine) -> Re
 mod wire_tests;
 mod workload;
 
-use async_trait::async_trait;
 use culprit_model::snapshot_options::SnapshotOptions;
 use culprit_model::{AuthKind, ErrorCode, Profile};
 use culprit_model::{
@@ -49,11 +48,6 @@ use culprit_pgwire_host::{Connector, INTERACTIVE, SqlExecutor, query_one};
 use culprit_protocol::{SourceShutdown, connection::ConnectionSpec};
 use culprit_yugabyte_knowledge::interactive::{YsqlProgress, YsqlSessions};
 use culprit_yugabyte_knowledge::scan::YugabyteAcquisition;
-
-/// Native source declarations share the dispatch catalog; live availability and work-cost qualification remain separate.
-pub fn telemetry_recipes() -> Vec<culprit_core::telemetry::RecipeDescriptor> {
-    telemetry::declarations()
-}
 
 pub fn component_version() -> ComponentVersion {
     ComponentVersion::package(
@@ -181,16 +175,6 @@ impl YugabyteProvider {
     }
 }
 
-#[async_trait]
-impl culprit_core::TelemetryProvider for YugabyteProvider {
-    fn telemetry_source(
-        &self,
-        request: &culprit_core::telemetry::CollectionRequest,
-    ) -> Result<Box<dyn culprit_core::telemetry::TelemetrySource>> {
-        telemetry::source(self.connector.clone(), request)
-    }
-}
-
 impl YugabyteProvider {
     pub fn engine(&self) -> ResolvedEngine {
         self.connector.owner()
@@ -314,5 +298,29 @@ impl YugabyteProvider {
             return Err(culprit_protocol::SessionActionTarget::production());
         }
         sessions::interrupt(&self.connector, target, action).await
+    }
+}
+
+pub use culprit_yugabyte_knowledge::paged_capture::{PageRead, SchemaRead};
+pub use paged::PageReader;
+pub use progress::{ProgressReader, bounded_budget as progress_budget};
+pub use telemetry::activity::{ActivityReader, bounded_budget as activity_budget};
+pub use telemetry::operational::OperationalReader;
+impl YugabyteProvider {
+    pub fn read_page_stream(&self, read: PageRead, budget: &culprit_protocol::CollectionBudget) -> PageReader {
+        PageReader::new(self.connector.clone(), read, budget)
+    }
+    pub fn read_activity(&self, budget: &culprit_protocol::CollectionBudget) -> ActivityReader {
+        ActivityReader::new(self.connector.clone(), budget)
+    }
+    pub fn read_progress(
+        &self,
+        origin: culprit_protocol::request_work::OwnedRequestOrigin,
+        budget: &culprit_protocol::CollectionBudget,
+    ) -> ProgressReader {
+        ProgressReader::new(self.connector.clone(), origin, budget)
+    }
+    pub fn read_operational(&self, budget: &culprit_protocol::CollectionBudget) -> OperationalReader {
+        OperationalReader::new(self.connector.clone(), budget)
     }
 }

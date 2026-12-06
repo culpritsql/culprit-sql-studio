@@ -10,7 +10,7 @@ pub(super) struct YugabyteBinding(pub(super) YugabyteProvider);
 #[async_trait::async_trait]
 impl Provider for YugabyteBinding {
     fn as_telemetry(&self) -> Option<&dyn culprit_core::TelemetryProvider> {
-        Some(&self.0)
+        Some(self)
     }
 
     fn engine(&self) -> culprit_core::ResolvedEngine {
@@ -81,3 +81,20 @@ impl Provider for YugabyteBinding {
         self.0.interrupt_session(target, action).await
     }
 }
+
+mod recipes;
+pub(super) use recipes::declarations;
+#[async_trait::async_trait]
+impl culprit_core::TelemetryProvider for YugabyteBinding {
+    fn telemetry_source(
+        &self,
+        request: &culprit_core::telemetry::CollectionRequest,
+    ) -> Result<Box<dyn culprit_core::telemetry::TelemetrySource>> {
+        recipes::open(&self.0, request)
+    }
+}
+#[cfg(test)]
+mod native_tests;
+
+#[cfg(test)]
+mod focus_fixture;

@@ -1,7 +1,10 @@
 use crate::read::{QueryRead, query};
 use crate::{probe::Probe, sources};
-use culprit_core::{ColumnInfo, ConstraintIssue, Coverage, ForeignKey, Result, Setting};
 use culprit_model::catalog::{IndexStat, TableStat};
+use culprit_model::{
+    Coverage, Result,
+    catalog::{ColumnInfo, ConstraintIssue, ForeignKey, Setting},
+};
 use culprit_yugabyte_knowledge::catalog_scan;
 
 use culprit_pgwire_host::helpers::invalid;
@@ -9,11 +12,11 @@ use culprit_yugabyte_knowledge::family::catalog::{
     self as family_catalog, DefinitionKind, DefinitionRead, DefinitionText,
 };
 
-fn incomplete_catalog() -> culprit_core::Error {
-    culprit_core::Error::invalid(culprit_core::t!("provider.yugabyte.error.incomplete_catalog"))
+fn incomplete_catalog() -> culprit_model::Error {
+    culprit_model::Error::invalid(culprit_model::t!("provider.yugabyte.error.incomplete_catalog"))
 }
 
-const CATALOG_ROW_LIMIT: usize = culprit_core::limits::MAX_RESULT_ROWS;
+const CATALOG_ROW_LIMIT: usize = culprit_model::limits::MAX_RESULT_ROWS;
 
 pub(crate) async fn tables(client: &mut impl QueryRead) -> Result<Vec<TableStat>> {
     query(client, &catalog_scan::tables_sql())
@@ -68,22 +71,14 @@ pub(crate) async fn foreign_keys(reader: &mut impl QueryRead, probe: &Probe) -> 
 }
 
 pub(crate) async fn settings(client: &mut impl QueryRead, node: Option<&str>) -> Result<Vec<Setting>> {
-    use culprit_core::telemetry::SettingObservation;
-    let node = node.ok_or_else(|| culprit_core::telemetry::CollectionStop::SourceUnavailable.error())?;
+    let node = node.ok_or_else(|| culprit_protocol::CollectionStop::SourceUnavailable.error())?;
     let rows = culprit_yugabyte_knowledge::settings::READ
         .acquire(CATALOG_ROW_LIMIT, |sql, names, limit| async move {
             let values = culprit_pgwire_host::ArrayParameter::Text(names.into_iter().map(str::to_owned).collect());
             client.query_array_rows(&sql, values, limit).await
         })
         .await?;
-    let rows = rows.into_iter().map(|row| SettingObservation::from_family_setting(row, Some(node)));
-    let mut settings = Vec::new();
-    for row in rows {
-        if let Some(setting) = row?.to_yugabyte_setting() {
-            settings.push(setting);
-        }
-    }
-    Ok(settings)
+    culprit_yugabyte_knowledge::settings::project_node(rows, node)
 }
 
 pub(crate) async fn constraints(
@@ -140,7 +135,7 @@ mod tests {
 
     #[tokio::test]
     async fn settings_publish_only_observed_node_values_and_preserve_shutdown_failure() {
-        use culprit_core::telemetry::CollectionStop;
+        use culprit_protocol::CollectionStop;
         let row = Row::from_fields([
             ("name".into(), Some("max_connections".into())),
             ("setting".into(), Some("100".into())),
