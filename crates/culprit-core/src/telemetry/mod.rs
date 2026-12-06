@@ -242,7 +242,7 @@ pub use mssql::{
     cdc_point_fits_source, change_feed_point_fits_source, database_properties_read, full_text_point_fits_source,
     instance_resource_read, table_memory_point_fits_source,
 };
-pub(crate) use mysql::MetadataLockContextReceipt;
+pub use mysql::MetadataLockContextReceipt;
 pub use mysql::{
     MARIADB_GALERA_FIELDS, MARIADB_GALERA_SOURCE, MARIADB_SERVER_UID_NAMESPACE, MARIADB_THREAD_POOL_GROUPS,
     MAX_SESSION_MEMORY_OBSERVATIONS, MYSQL_GLOBAL_STATUS_SOURCE, MYSQL_GROUP_MAX_MEMBERS, MYSQL_GROUP_MEMBERS_SOURCE,
