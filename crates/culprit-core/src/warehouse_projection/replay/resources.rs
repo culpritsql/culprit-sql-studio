@@ -118,7 +118,7 @@ async fn discover(
             }
             Err(error) => return Err(error),
         };
-        if !crate::evidence::matches_resource_hint(&hint, &range)?
+        if !culprit_evidence::analytical::evidence::matches_resource_hint(&hint, &range)?
             || !content.accepts_observation_kind(match &range.manifest().source.observation {
                 SourceObservation::DerivedDiagnosis(_) => "derived-diagnosis",
                 _ => "",

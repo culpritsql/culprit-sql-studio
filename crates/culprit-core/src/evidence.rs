@@ -5,13 +5,11 @@ mod domain;
 pub use diagnostics::{diagnostic_completion, settled_diagnostic_parent};
 mod native_rows;
 mod publication;
-mod resource_hint;
 pub use crate::telemetry::NativeRange;
 pub use capture_context::capture_context;
 pub use native_rows::NativeCaptureRows;
 pub(crate) use publication::publication_content;
 pub use publication::{NativePublication, NativePublicationDomain, publication_input};
-pub use resource_hint::matches_resource_hint;
 
 use crate::telemetry::{ExportedRecord, TelemetryRecord};
 use culprit_evidence::{analytical, delivery, original_projection};

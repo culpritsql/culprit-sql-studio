@@ -148,6 +148,12 @@ impl RangeDomain for FixtureDomain {
     fn source_is_complete(source: &FixtureSource) -> bool {
         culprit_model::valid_digest(&source.scope_id)
     }
+    fn target(_: &FixtureSource) -> Option<&culprit_protocol::CollectionTarget> {
+        None
+    }
+    fn logical_source_id(source: &FixtureSource) -> Result<String> {
+        Ok(Self::captured_range(source)?.scope_id)
+    }
     fn captured_range(source: &FixtureSource) -> Result<CapturedRange> {
         Self::source_is_complete(source)
             .then(|| CapturedRange { scope_id: source.scope_id.clone(), range: TelemetryRange::Current })
