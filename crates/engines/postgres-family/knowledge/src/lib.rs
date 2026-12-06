@@ -3,6 +3,7 @@
 #[cfg(test)]
 mod bindings;
 
+pub mod activity_point;
 mod read_sql;
 pub use read_sql::{activity, catalog, iso_micros, settings};
 pub mod connection_limit_words;

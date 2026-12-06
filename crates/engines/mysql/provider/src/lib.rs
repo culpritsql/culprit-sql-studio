@@ -256,11 +256,12 @@ impl MysqlProvider {
         telemetry::source(self.connector.clone(), request)
     }
 
-    pub async fn discover_resources(
+    pub async fn discover_instance<T: Send>(
         &self,
-        request: &culprit_core::telemetry::ResourceDiscoveryRequest,
-    ) -> Result<Vec<culprit_core::telemetry::CollectionResource>> {
-        telemetry::discover(self.connector.clone(), request).await
+        budget: &culprit_protocol::CollectionBudget,
+        bind: impl FnOnce(culprit_mysql_knowledge::resource_discovery::DiscoveredInstance) -> Result<T> + Send,
+    ) -> Result<T> {
+        telemetry::discover(self.connector.clone(), budget, bind).await
     }
 }
 
@@ -286,7 +287,11 @@ impl culprit_core::TelemetryProvider for MysqlProvider {
         &self,
         request: &culprit_core::telemetry::ResourceDiscoveryRequest,
     ) -> Result<Vec<culprit_core::telemetry::CollectionResource>> {
-        self.discover_resources(request).await
+        use culprit_core::read_adapter::{bind_mysql_instance, mysql_instance_discovery_budget};
+        self.discover_instance(mysql_instance_discovery_budget(request)?, |instance| {
+            bind_mysql_instance(request, instance)
+        })
+        .await
     }
 }
 

@@ -95,7 +95,7 @@ async fn hidden_optional_context_uses_the_same_metadata_acquisition_without_weak
         &mut io,
         &connector(),
         7,
-        Some(&original_focus()),
+        Some(checked_native_origin(&original_focus()).unwrap()),
         &bounded_budget(&CollectionBudget::default()),
         PlanRead::None,
     )

@@ -37,7 +37,6 @@ mod wire_tests;
 mod workload;
 
 use async_trait::async_trait;
-use culprit_core::LiveState;
 use culprit_model::snapshot_options::SnapshotOptions;
 use culprit_model::{AuthKind, ErrorCode, Profile};
 use culprit_model::{
@@ -48,6 +47,7 @@ use culprit_model::{
 };
 use culprit_pgwire_host::{Connector, INTERACTIVE, SqlExecutor, query_one};
 use culprit_protocol::{SourceShutdown, connection::ConnectionSpec};
+use culprit_yugabyte_knowledge::interactive::{YsqlProgress, YsqlSessions};
 use culprit_yugabyte_knowledge::scan::YugabyteAcquisition;
 
 /// Native source declarations share the dispatch catalog; live availability and work-cost qualification remain separate.
@@ -162,7 +162,10 @@ impl YugabyteProvider {
     }
 
     #[cfg(test)]
-    pub(crate) async fn recorded_local_text(&self, statement: culprit_core::RecordedStatement<'_>) -> Result<String> {
+    pub(crate) async fn recorded_local_text(
+        &self,
+        statement: culprit_protocol::RecordedStatement<'_>,
+    ) -> Result<String> {
         let mut reader = read::interactive_observe(self.connector.clone(), OBSERVE_TIMEOUT);
         let result = async {
             if !culprit_pgwire_host::elevated_read(&mut reader).await? {
@@ -222,7 +225,7 @@ impl YugabyteProvider {
         self.hypothetical_ysql(sql, indexes).await
     }
 
-    pub async fn explain_recorded(&self, statement: culprit_core::RecordedStatement<'_>) -> Result<YugabytePlan> {
+    pub async fn explain_recorded(&self, statement: culprit_protocol::RecordedStatement<'_>) -> Result<YugabytePlan> {
         let mut session = read::interactive_observe(self.connector.clone(), OBSERVE_TIMEOUT);
         let result: Result<String> = async {
             let probe = probe::read_from(&mut session).await?;
@@ -275,23 +278,19 @@ impl YugabyteProvider {
         self.execution.execute(sql, limit).await
     }
 
-    pub async fn live(&self) -> Result<LiveState> {
+    pub async fn live(&self) -> Result<YsqlSessions> {
         sessions::live(&self.connector, self.environment).await
     }
 
-    pub async fn wait_sample(&self, seconds: u32) -> Result<culprit_core::WaitSample> {
+    pub async fn wait_sample(&self, seconds: u32) -> Result<culprit_model::waits::WaitSample> {
         waits::sample(&self.connector, seconds).await
     }
 
-    pub async fn query_progress(&self, id: &str, with_plan: bool) -> Result<culprit_core::QueryProgress> {
+    pub async fn query_progress(&self, id: &str, with_plan: bool) -> Result<YsqlProgress> {
         let (mut progress, allowed) = progress::read(&self.connector, id, with_plan).await?;
         if allowed && progress.phase.is_none() {
             if let Some(statement) = &progress.statement {
-                match self
-                    .explain(statement, ExplainMode::Estimated)
-                    .await
-                    .and_then(culprit_core::facts::yugabyte::bind_plan)
-                {
+                match self.explain(statement, ExplainMode::Estimated).await {
                     Ok(plan) => progress.plan = Some(plan),
                     Err(_) => {
                         let unplanned = t!("provider.yugabyte.progress.unplanned");
@@ -308,11 +307,11 @@ impl YugabyteProvider {
 
     pub async fn interrupt_session(
         &self,
-        target: &culprit_core::SessionActionTarget,
-        action: culprit_core::SessionAction,
-    ) -> Result<culprit_core::SessionActionOutcome> {
+        target: &culprit_protocol::SessionActionTarget,
+        action: culprit_model::SessionAction,
+    ) -> Result<culprit_protocol::SessionActionOutcome> {
         if self.environment.is_production() {
-            return Err(culprit_core::SessionActionTarget::production());
+            return Err(culprit_protocol::SessionActionTarget::production());
         }
         sessions::interrupt(&self.connector, target, action).await
     }

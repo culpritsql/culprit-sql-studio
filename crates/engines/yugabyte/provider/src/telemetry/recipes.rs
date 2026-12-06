@@ -34,9 +34,33 @@ impl Route {
     }
     fn open(self, connector: Connector, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
         match self {
-            Self::Activity => activity::source(connector, request),
-            Self::MaintenanceProgress => crate::progress::source(connector, request),
-            Self::Operational => operational::source(connector, request),
+            Self::Activity => {
+                let reader = culprit_core::read_adapter::BoundFrozenReader::new(
+                    Box::new(activity::ActivityReader::new(connector, &request.budget)),
+                    culprit_core::read_adapter::bind_yugabyte_activity,
+                    Into::into,
+                );
+                Ok(Box::new(culprit_core::read_adapter::FrozenSource::new(reader, request)?))
+            }
+            Self::MaintenanceProgress => {
+                let origin = culprit_core::read_adapter::yugabyte_progress_origin(request)?;
+                let reader = culprit_core::read_adapter::BoundFrozenReader::new(
+                    Box::new(crate::progress::ProgressReader::new(connector, origin.into_owned(), &request.budget)),
+                    culprit_core::read_adapter::bind_yugabyte_progress,
+                    Into::into,
+                );
+                Ok(Box::new(culprit_core::read_adapter::FrozenSource::new(reader, request)?))
+            }
+            Self::Operational => {
+                let native = operational::OperationalReader::new(connector, &request.budget);
+                Ok(Box::new(SnapshotSource::new(
+                    culprit_core::read_adapter::BoundPagedReader::new(
+                        native,
+                        culprit_core::read_adapter::YugabyteOperationalBinding,
+                    ),
+                    request,
+                )?))
+            }
             Self::Snapshot(recipe) => snapshot_source(connector, request, recipe),
         }
     }

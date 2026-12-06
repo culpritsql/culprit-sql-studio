@@ -1,7 +1,15 @@
 use super::{test_support::*, *};
 
 async fn capture(io: &mut Reader, focus: &ActivityRequestFocus) -> Result<MaintenanceProgressSnapshot> {
-    reader::capture(io, "fixture.invalid", 9, focus, &bounded_budget(&CollectionBudget::default())).await
+    let read = reader::capture(
+        io,
+        "fixture.invalid",
+        9,
+        focus.request_origin(),
+        &bounded_budget(&CollectionBudget::default()),
+    )
+    .await?;
+    culprit_core::read_adapter::bind_yugabyte_progress_snapshot(read, focus)
 }
 
 #[tokio::test]

@@ -114,3 +114,8 @@ pub mod scan;
 
 pub mod paged_capture;
 pub mod plan_capture;
+
+pub mod interactive;
+
+pub mod operational;
+pub mod storage_wait;

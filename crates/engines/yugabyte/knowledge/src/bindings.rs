@@ -18,6 +18,8 @@ fn export_engine_declarations() {
     crate::docdb::TerminationReason::export(&config).unwrap();
     crate::maintenance_progress::YsqlIndexBuildProgress::export(&config).unwrap();
     crate::maintenance_progress::YsqlMaintenanceProgressObservation::export(&config).unwrap();
+    crate::storage_wait::YsqlStorageOperation::export(&config).unwrap();
+    crate::storage_wait::YsqlStorageRequest::export(&config).unwrap();
     crate::evidence::YsqlTerminationObservation::export(&config).unwrap();
     crate::evidence::YugabyteFact::<()>::export(&config).unwrap();
 }

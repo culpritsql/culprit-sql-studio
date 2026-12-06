@@ -14,6 +14,7 @@ use ts_rs::TS;
 
 mod distribution;
 mod map;
+mod measurement;
 pub use map::QueryEvidence;
 mod population;
 mod statement_distribution;

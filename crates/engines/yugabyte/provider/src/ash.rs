@@ -1,7 +1,10 @@
 //! Native task samples have weights, not elapsed durations. Never mix these with PGSS or exclusive wait timings.
 use crate::{global, probe::Probe};
-use culprit_core::{
-    ActivityEvent, ActivityHistory, ActivityPeriod, CounterScope, Coverage, Error, Result, SnapshotOptions,
+use culprit_model::{
+    Coverage, Error, Result,
+    snapshot_options::SnapshotOptions,
+    waits::{ActivityEvent, ActivityHistory, ActivityPeriod},
+    workload::CounterScope,
 };
 #[cfg(test)]
 use culprit_pgwire::ObservedSession;
@@ -25,7 +28,7 @@ pub(crate) async fn collect(
     coverage: &mut Coverage,
 ) -> Option<ActivityHistory> {
     let result = crate::read::substep_deadline(
-        culprit_core::limits::OBSERVE_TIMEOUT,
+        culprit_model::limits::OBSERVE_TIMEOUT,
         read_from(session, probe, options, MAX_SAMPLES),
     )
     .await;
@@ -34,7 +37,7 @@ pub(crate) async fn collect(
     if history.period.partial {
         coverage.partial(
             &DocdbRead::ActivityHistory.source(),
-            culprit_core::message!("provider.yugabyte.coverage.activity_partial"),
+            culprit_model::message!("provider.yugabyte.coverage.activity_partial"),
         );
     }
     Some(history)
@@ -60,7 +63,7 @@ pub(crate) async fn read_from(
 
 pub(crate) struct AshReading {
     pub history: ActivityHistory,
-    pub storage_waits: Vec<culprit_core::Observation>,
+    pub storage_waits: Vec<culprit_model::native_counters::NativeCounterSet>,
 }
 
 pub(crate) async fn read_local_requests(
@@ -79,13 +82,13 @@ async fn read_history(
     limit: usize,
     include_requests: bool,
 ) -> Result<AshReading> {
-    let end = culprit_core::format::epoch_seconds(&probe.now)
-        .ok_or_else(|| Error::invalid(culprit_core::message!("provider.yugabyte.error.invalid_ash_time")))?;
-    let minutes = options.window_in_minutes().min(culprit_core::MAX_WINDOW_MINUTES);
+    let end = culprit_model::format::epoch_seconds(&probe.now)
+        .ok_or_else(|| Error::invalid(culprit_model::message!("provider.yugabyte.error.invalid_ash_time")))?;
+    let minutes = options.window_in_minutes().min(culprit_model::window::MAX_WINDOW_MINUTES);
     let start = end - f64::from(minutes) * 60.0;
     let before = session.notices();
     let inventory =
-        if probe.global { Some(Ok::<_, culprit_core::Error>(global::nodes_from(session).await?)) } else { None };
+        if probe.global { Some(Ok::<_, culprit_model::Error>(global::nodes_from(session).await?)) } else { None };
     let limit = limit.clamp(1, MAX_SAMPLES);
     let local_node = probe.node.as_deref().and_then(|node| NodeId::parse(node).ok());
     let population = if probe.global { Population::Cluster } else { Population::Local(local_node.as_ref()) };
@@ -111,7 +114,7 @@ async fn read_history(
         };
         let at = sample.at.as_str();
         let weight = sample.weight;
-        if culprit_core::format::epoch_seconds(at).is_none_or(|t| t < start || t >= end)
+        if culprit_model::format::epoch_seconds(at).is_none_or(|t| t < start || t >= end)
             || !(weighted + weight).is_finite()
         {
             partial = true;
@@ -134,10 +137,8 @@ async fn read_history(
         last = Some(last.map_or_else(|| at.to_owned(), |previous| previous.max(at.to_owned())));
         let component = sample.component;
         let event = sample.event;
-        let category = culprit_core::waits::category_key(crate::waits::category(
-            sample.kind.as_deref().unwrap_or_default(),
-            &event,
-        ));
+        let category =
+            culprit_yugabyte_knowledge::activity::wait_class(sample.kind.as_deref().unwrap_or_default(), &event).key();
         let key = (category.to_string(), component.clone(), event.clone(), query.clone(), node.clone());
         let entry = events.entry(key).or_insert(ActivityEvent {
             category: category.into(),
@@ -182,22 +183,22 @@ async fn read_history(
         .await?
         .into_iter()
         .next()
-        .ok_or_else(|| Error::invalid(culprit_core::message!("provider.yugabyte.error.no_ash_bounds")))?;
+        .ok_or_else(|| Error::invalid(culprit_model::message!("provider.yugabyte.error.no_ash_bounds")))?;
     if probe.statement_role.is_none() && !window.flag("all_stats") {
         return Err(Error::new(
-            culprit_core::ErrorCode::PermissionDenied,
-            culprit_core::message!("provider.yugabyte.error.privilege_changed_activity"),
+            culprit_model::ErrorCode::PermissionDenied,
+            culprit_model::message!("provider.yugabyte.error.privilege_changed_activity"),
         ));
     }
     let mut notes = vec![
-        culprit_core::message!("provider.yugabyte.activity.weights"),
-        culprit_core::message!("provider.yugabyte.activity.buffer"),
-        culprit_core::message!("provider.yugabyte.activity.scope"),
+        culprit_model::message!("provider.yugabyte.activity.weights"),
+        culprit_model::message!("provider.yugabyte.activity.buffer"),
+        culprit_model::message!("provider.yugabyte.activity.scope"),
     ];
     if partial {
-        notes.push(culprit_core::message!("provider.yugabyte.activity.partial"));
+        notes.push(culprit_model::message!("provider.yugabyte.activity.partial"));
     }
-    let source_message = culprit_core::message!(
+    let source_message = culprit_model::message!(
         "model.observation.source.ysql",
         relation = "yb_active_session_history",
         scope = if probe.global {
@@ -216,7 +217,7 @@ async fn read_history(
     let storage_waits = request_waits.observations(probe.node.as_deref().unwrap_or_default(), probe.oid, &from, &until);
     let history = ActivityHistory {
         period: ActivityPeriod {
-            source: culprit_core::LocalizedText::new(source_message),
+            source: culprit_model::LocalizedText::new(source_message),
             requested_start: from,
             requested_end: until,
             first_sample: first,
@@ -226,7 +227,7 @@ async fn read_history(
             observations,
             weighted_observations: weighted,
             partial,
-            notes: notes.into_iter().map(culprit_core::LocalizedText::new).collect(),
+            notes: notes.into_iter().map(culprit_model::LocalizedText::new).collect(),
         },
         events: events.into_values().collect(),
     };
@@ -241,7 +242,7 @@ mod tests {
     #[test]
     fn the_declared_window_keeps_microsecond_endpoints() {
         let until = "2026-11-15T10:00:00.123456Z";
-        let epoch = culprit_core::format::epoch_seconds(until).unwrap();
+        let epoch = culprit_model::format::epoch_seconds(until).unwrap();
         let window = Window::from_epoch_seconds(epoch - 60.0, epoch).unwrap();
         let at = |text| UtcInstant::parse(text).unwrap();
         assert!(!window.contains(&at("2026-11-15T09:59:00.123455Z")));

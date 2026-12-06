@@ -1,21 +1,29 @@
 //! One held local YSQL reader brackets actor, progress and native member/process metadata.
 use super::index;
 use crate::native::{self, metadata};
-use culprit_core::telemetry::family_activity as activity;
-use culprit_core::{Error, ErrorCode, Result, telemetry::*};
+use culprit_model::{
+    Error, ErrorCode, Result, StateSourceCoverage,
+    identity::{FocusedRequestBinding, FocusedRequestMembership},
+};
 use culprit_pgwire_host::NoticeRead;
+use culprit_protocol::{
+    CollectionBudget, CollectionStop, NativeReadContext, SourcePartition,
+    request_work::{FocusedRequestOutcome, FocusedRequestRead, RequestOrigin},
+};
+use culprit_yugabyte_knowledge::maintenance_progress::YsqlMaintenanceProgressObservation;
+use culprit_yugabyte_knowledge::{activity::local, family::activity_point::BackendPoint};
 
 pub(super) async fn capture(
     reader: &mut impl NoticeRead,
     host: &str,
     port: u16,
-    focus: &ActivityRequestFocus,
+    focus: RequestOrigin<'_>,
     budget: &CollectionBudget,
-) -> Result<MaintenanceProgressSnapshot> {
-    if !focus.is_valid() || focus.target.engine() != culprit_core::engine_ids::YUGABYTE {
+) -> Result<FocusedRequestRead<YsqlMaintenanceProgressObservation>> {
+    if focus.target.engine() != culprit_yugabyte_portable::ID {
         return Err(native::invalid());
     }
-    let (node, pid) = focus.original.key.session.id.split_once('/').ok_or_else(native::invalid)?;
+    let (node, pid) = focus.actor.session.id.split_once('/').ok_or_else(native::invalid)?;
     let pid = pid.parse::<u32>().ok().filter(|pid| *pid > 0 && *pid <= i32::MAX as u32).ok_or_else(native::invalid)?;
     let notices = reader.notices();
     let before = metadata::read(reader, host, port).await?;
@@ -26,7 +34,7 @@ pub(super) async fn capture(
     let initial = before.completed_action_context(&before).ok_or_else(native::invalid)?;
     validate_source(focus, &initial)?;
     let first = actor(reader, &before, pid, budget).await?;
-    let binding = if !focused_request_original_scope_matches(focus, &initial) {
+    let binding = if !focus.matches_scope(&initial) {
         FocusedRequestBinding::UnverifiedOriginalScope
     } else {
         match &first {
@@ -39,9 +47,9 @@ pub(super) async fn capture(
     let mut membership = FocusedRequestMembership::NotObserved;
     let mut unavailable = None;
     if first.as_ref().is_some_and(|row| matches_actor(row, focus)) {
-        match index::read(reader, before.probe.oid, node, &focus.original.key).await {
+        match index::read(reader, before.probe.oid, node, focus.actor).await {
             Ok(Some(point)) => {
-                observations.push(bind_yugabyte_maintenance(point, index::SOURCE)?);
+                observations.push(point);
                 membership = FocusedRequestMembership::Observed;
             }
             Ok(None) => {}
@@ -65,27 +73,12 @@ pub(super) async fn capture(
         Some(code) => StateSourceCoverage::unavailable(index::SOURCE.into(), code, None),
         None => StateSourceCoverage::observed(index::SOURCE.into(), observations.len() as u32, false),
     };
-    let snapshot = MaintenanceProgressSnapshot {
-        source: index::SOURCE.into(),
-        coverage,
-        result: FocusedRequestResult {
-            focus: Some(Box::new(focus.clone())),
-            database_writable: context.database_writable,
-            binding,
-            membership,
-        },
-        context,
-        observations,
-    };
-    if !snapshot.is_valid() {
-        return Err(native::invalid());
-    }
-    Ok(snapshot)
+    Ok(FocusedRequestRead { coverage, outcome: FocusedRequestOutcome { binding, membership }, context, observations })
 }
 
-fn validate_source(focus: &ActivityRequestFocus, context: &NativeReadContext) -> Result<()> {
+fn validate_source(focus: RequestOrigin<'_>, context: &NativeReadContext) -> Result<()> {
     if focus.target.telemetry_id()? != context.target.telemetry_id()?
-        || focus.partition != SourcePartition::Target && !focused_request_original_scope_matches(focus, context)
+        || *focus.partition != SourcePartition::Target && !focus.matches_scope(context)
     {
         return Err(CollectionStop::SourceChanged.error());
     }
@@ -97,33 +90,25 @@ async fn actor(
     metadata: &metadata::Metadata,
     pid: u32,
     budget: &CollectionBudget,
-) -> Result<Option<ActivityObservation>> {
+) -> Result<Option<BackendPoint>> {
     let sql = culprit_yugabyte_knowledge::activity::target_query(pid);
     let read_session = &mut *reader;
-    let frame = activity::observe_complete(
+    let frame = local::acquire(
         &metadata.probe.oid.to_string(),
+        &metadata.node,
         budget.max_snapshot_rows as usize,
         |cap| async move { read_session.query(&sql, cap).await },
     )
     .await?;
-    let Some(record) = frame.records.first() else { return Ok(None) };
-    let mut row = record
-        .facts
-        .clone()
-        .ok_or_else(|| Error::new(ErrorCode::PermissionDenied, culprit_core::t!("collection.invalid_source")))?;
-    row.key.session.id = format!("{}/{}", metadata.node, row.key.session.id);
-    row.blocking_status = ActivityBlockingStatus::Unknown;
-    if let Some(statement) = &mut row.statement_identity {
-        statement.qualifiers.insert("node".into(), metadata.node.clone());
-    }
-    Ok(Some(row))
+    let Some(row) = frame.require_complete()?.rows.into_iter().next() else { return Ok(None) };
+    row.map(Some).ok_or_else(|| Error::new(ErrorCode::PermissionDenied, culprit_model::t!("collection.invalid_source")))
 }
 
-fn matches_actor(row: &ActivityObservation, focus: &ActivityRequestFocus) -> bool {
-    row.key == focus.original.key && row.statement_identity.as_ref() == Some(&focus.statement_identity)
+fn matches_actor(row: &BackendPoint, focus: RequestOrigin<'_>) -> bool {
+    &row.key == focus.actor && row.statement_identity.as_ref() == Some(focus.statement_identity)
 }
 
-fn same_actor(first: Option<&ActivityObservation>, last: Option<&ActivityObservation>) -> bool {
+fn same_actor(first: Option<&BackendPoint>, last: Option<&BackendPoint>) -> bool {
     match (first, last) {
         (None, None) => true,
         (Some(first), Some(last)) => first.key == last.key && first.statement_identity == last.statement_identity,

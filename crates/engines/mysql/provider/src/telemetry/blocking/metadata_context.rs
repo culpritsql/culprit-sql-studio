@@ -9,9 +9,9 @@ use culprit_protocol::activity::{LockWait, MAX_ACTIVITY_LOCK_RESOURCES};
 pub(super) async fn observe<R: QueryRead>(
     reader: &mut R,
     meta: &Metadata,
-    focus: &ActivityRequestFocus,
+    focus: RequestOrigin<'_>,
     budget: &CollectionBudget,
-    grammar: &culprit_core::dialect::GrammarProfile,
+    grammar: &culprit_model::GrammarProfile,
 ) -> Result<Observation> {
     let root_sql = (budget.max_sql_bytes as usize).min(budget.total_bytes as usize / 8);
     let root = participants::root(reader, meta, focus, true, root_sql, grammar).await?;
@@ -71,7 +71,7 @@ pub(super) async fn observe<R: QueryRead>(
         budget.max_snapshot_rows,
     )?;
     for row in &mut frame.rows {
-        if row.point.key != focus.original.key
+        if row.point.key != *focus.actor
             && let Some(current) = first.rows.iter().find(|current| current.point.key == row.point.key)
             && end.rows.iter().any(|last| same_actor(current, last))
         {
@@ -79,14 +79,14 @@ pub(super) async fn observe<R: QueryRead>(
         }
     }
     for actor in &first.rows {
-        if actor.point.key.session == focus.original.key.session && actor.point.key != focus.original.key {
+        if actor.point.key.session == focus.actor.session && actor.point.key != *focus.actor {
             continue;
         }
         if point.accepts_actor(&actor.point.key) && !frame.rows.iter().any(|known| known.point.key == actor.point.key) {
             frame.rows.push(actor.clone());
         }
     }
-    let original = frame.rows.iter_mut().find(|row| row.point.key == focus.original.key).ok_or_else(native::invalid)?;
+    let original = frame.rows.iter_mut().find(|row| row.point.key == *focus.actor).ok_or_else(native::invalid)?;
     if original.lock.is_none() && original.point.wait.is_none() {
         return Err(native::invalid());
     }
@@ -121,7 +121,7 @@ fn lock_actor(row: &BlockingParticipant) -> LockActor<'_> {
 
 fn point(
     meta: &Metadata,
-    focus: &ActivityRequestFocus,
+    focus: RequestOrigin<'_>,
     first: &participants::Frame,
     last: &participants::Frame,
     before: &TicketSnapshot,
@@ -130,7 +130,7 @@ fn point(
 ) -> Result<MysqlMetadataLockPoint> {
     qualify_point(
         meta.connection.flavor,
-        &focus.original.key,
+        focus.actor,
         LockEndpoint {
             tickets: before,
             actors: first.rows.iter().map(lock_actor).collect(),

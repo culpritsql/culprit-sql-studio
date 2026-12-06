@@ -5,7 +5,7 @@ use super::{
 use crate::Result;
 use serde::Serialize;
 
-pub(super) use super::primitives::{parse_utc_instant, valid_utc_instant};
+pub(super) use super::primitives::parse_utc_instant;
 pub use culprit_protocol::{EXPORT_FORMAT_VERSION, REPRESENTATION_VERSION, batch_id};
 
 impl CollectionDescription {

@@ -1,6 +1,9 @@
 use crate::read::query;
 use crate::{global, probe};
-use culprit_core::{Result, WaitSample, WaitStat, t};
+use culprit_model::{
+    Result, t,
+    waits::{WaitClass, WaitSample, WaitStat},
+};
 use culprit_pgwire_host::{Connector, ReadSession};
 use std::{collections::BTreeMap, time::Duration};
 use tokio::time::{Instant, sleep_until};
@@ -15,7 +18,7 @@ pub(crate) async fn sample(connector: &Connector, requested: u32) -> Result<Wait
 async fn observe(session: &mut ReadSession, requested: u32) -> Result<WaitSample> {
     let p = probe::read_from(session).await?;
     let inventory =
-        if p.global { Some(Ok::<_, culprit_core::Error>(global::nodes_from(session).await?)) } else { None };
+        if p.global { Some(Ok::<_, culprit_model::Error>(global::nodes_from(session).await?)) } else { None };
     let seconds = requested.clamp(1, 60);
     let started = Instant::now();
     let notices = session.notices();
@@ -57,13 +60,13 @@ async fn observe(session: &mut ReadSession, requested: u32) -> Result<WaitSample
         .into_iter()
         .map(|((category, event), n)| WaitStat {
             mechanism: None,
-            category,
+            category: WaitClass::from_recorded_category(&category),
             wait_type: Some(event),
             wait_ms: Some(n / samples * elapsed * 1000.0),
             tasks: Some(n),
         })
         .collect();
-    categories.sort_by(|a, b| b.compare_duration(a));
+    categories.sort_by(|a, b| b.wait_ms.partial_cmp(&a.wait_ms).unwrap_or(std::cmp::Ordering::Equal));
     let mut notes = vec![t!("provider.yugabyte.waits.weighted")];
     if partial {
         notes.push(t!("provider.yugabyte.waits.partial"));
@@ -75,7 +78,7 @@ async fn observe(session: &mut ReadSession, requested: u32) -> Result<WaitSample
         });
     }
     Ok(WaitSample {
-        engine: culprit_core::engine_ids::YUGABYTE,
+        engine: culprit_yugabyte_portable::ID,
         taken_at: p.now,
         seconds: elapsed,
         method: if p.global {

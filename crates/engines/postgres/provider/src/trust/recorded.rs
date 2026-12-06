@@ -1,7 +1,8 @@
 //! Resolve a recorded PostgreSQL entry by its captured native dimensions, never its opaque report ID.
 use super::{CATALOG_PATH, elevated_read, not_its_own};
 use crate::{read::QueryRead, rows::Row};
-use culprit_core::{RecordedStatement, Result, telemetry::NativeQueryIdentity};
+use culprit_model::{NativeQueryIdentity, Result};
+use culprit_protocol::RecordedStatement;
 
 const NATIVE_KEYS: &[&str] = &["userid", "dbid", "postmaster_started_at", "toplevel", "stats_since"];
 const ENTRY_FIELDS: &[&str] =
@@ -38,9 +39,9 @@ impl ExpectedEntry {
         }
         let mut identity = identity.clone();
         let started = identity.qualifiers.get_mut("postmaster_started_at").ok_or_else(not_its_own)?;
-        *started = culprit_core::telemetry::canonical_time(started).map_err(|_| not_its_own())?;
+        *started = culprit_model::time::canonical_time(started).map_err(|_| not_its_own())?;
         if let Some(since) = identity.qualifiers.get_mut("stats_since") {
-            *since = culprit_core::telemetry::canonical_time(since).map_err(|_| not_its_own())?;
+            *since = culprit_model::time::canonical_time(since).map_err(|_| not_its_own())?;
         }
         if identity.qualifiers.get("toplevel").is_some_and(|value| !matches!(value.as_str(), "true" | "false")) {
             return Err(not_its_own());
@@ -89,7 +90,7 @@ impl NativeColumns {
         }
         Ok(columns)
     }
-    fn query(&self, profile: &culprit_core::Profile) -> String {
+    fn query(&self, profile: &culprit_model::Profile) -> String {
         let top = if self.toplevel { "s.toplevel::text" } else { "NULL::text" };
         let since = if self.stats_since { crate::native::iso("s.stats_since") } else { "NULL::text".into() };
         let top_predicate = if self.toplevel { " AND s.toplevel=(($1::text[])[5])::boolean" } else { "" };
@@ -129,7 +130,7 @@ fn entry_row(values: Vec<Option<String>>) -> Result<Row> {
 pub(crate) async fn resolve(
     reader: &mut impl QueryRead,
     statement: RecordedStatement<'_>,
-    profile: &culprit_core::Profile,
+    profile: &culprit_model::Profile,
 ) -> Result<String> {
     let expected = ExpectedEntry::from_statement(statement)?;
     let elevated = elevated_read(reader).await?;
@@ -151,7 +152,7 @@ async fn lookup(
     reader: &mut impl QueryRead,
     expected: &ExpectedEntry,
     elevated: bool,
-    profile: &culprit_core::Profile,
+    profile: &culprit_model::Profile,
 ) -> Result<String> {
     let catalog = crate::read::query_one(reader, CATALOG).await?.ok_or_else(not_its_own)?;
     let columns = NativeColumns::from_row(&catalog, expected)?;

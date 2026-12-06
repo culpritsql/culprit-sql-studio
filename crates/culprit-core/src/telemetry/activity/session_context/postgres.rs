@@ -1,9 +1,5 @@
-use super::{
-    ActivityKey, ActivitySessionContext, Deserialize, MAX_NATIVE_DATABASE_NAME_BYTES, Serialize, SessionLifecycle,
-    SessionNativeContext, TS,
-};
+use super::{ActivityKey, ActivitySessionContext, Deserialize, Serialize, SessionLifecycle, SessionNativeContext, TS};
 use crate::telemetry::ActivityObservation;
-use culprit_model::identity::valid_activity_label as identifier;
 
 /// Already-acquired pg_stat_activity backend metadata. Database OID is bound to this backend's native row.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
@@ -42,18 +38,11 @@ impl PostgresSessionContext {
         self.backend_type.as_deref() == Some("client backend")
     }
     pub(super) fn is_valid_for(&self, context: &ActivitySessionContext, key: &ActivityKey, idle: bool) -> bool {
-        self.database_oid
-            .as_deref()
-            .is_none_or(|value| value.parse::<u32>().is_ok_and(|value_id| value_id.to_string() == value))
-            && self
-                .database_name
-                .as_deref()
-                .is_none_or(|value| !value.is_empty() && value.len() <= MAX_NATIVE_DATABASE_NAME_BYTES)
-            && self.backend_type.as_deref().is_none_or(identifier)
-            && super::super::super::identity::valid_utc_instant(&key.session.generation)
-            && key.request.as_ref().is_none_or(|request| {
-                request.id == "statement" && super::super::super::identity::valid_utc_instant(&request.generation)
-            })
-            && context.lifecycle == Self::lifecycle(idle)
+        culprit_postgres_knowledge::family::activity_point::valid_backend(
+            self.database_oid.as_deref(),
+            self.database_name.as_deref(),
+            self.backend_type.as_deref(),
+            key,
+        ) && context.lifecycle == Self::lifecycle(idle)
     }
 }

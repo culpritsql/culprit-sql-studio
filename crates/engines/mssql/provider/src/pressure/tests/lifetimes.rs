@@ -134,10 +134,10 @@ async fn an_earlier_pooled_probe_cannot_supply_the_lifetime_of_the_current_nativ
         for started_at in [Some("2000-01-01T00:00:00Z"), Some("2026-11-15T00:00:00Z"), Some("invalid"), None] {
             let mut io = reader(prefix);
             let history = history_from(&mut io, false).await;
-            assert!(
-                history.waits.as_ref().unwrap().iter().all(|wait| wait.reset == culprit_core::ResetMarker::Unknown)
-            );
             let captured = project_history(&probe(started_at), history);
+            let observations = &captured.pressure.native.wait_counters.as_ref().unwrap().observations;
+            assert!(!observations.is_empty());
+            assert!(observations.iter().all(|wait| wait.reset == culprit_core::ResetMarker::Unknown));
             assert_eq!(captured.pressure.uptime_hours, None);
             assert!(captured.pressure.signals.iter().all(|signal| !matches!(
                 signal.key.as_str(),

@@ -3914,6 +3914,43 @@ class SemanticBoundaryTests(unittest.TestCase):
             )
             BOUNDARIES.verify_dataset_owners(root)
 
+    def test_native_paged_dataset_needs_the_registered_original_and_its_host_binding(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            model = root / "crates/culprit-core/src/telemetry/state.rs"
+            other = root / "crates/engines/mssql/provider/src/read.rs"
+            routes = root / "crates/engines/yugabyte/provider/src/telemetry/recipes.rs"
+            binding = root / "crates/culprit-core/src/read_adapter/yugabyte.rs"
+            for path in (model, other, routes, binding):
+                path.parent.mkdir(parents=True)
+            model.write_text("pub enum SnapshotDataset { RetainedPlans }")
+            other.write_text("StateSnapshotDescription { dataset: SnapshotDataset::RetainedPlans }")
+            binding.write_text(
+                "fn dataset_for(page: PageRead) -> SnapshotDataset {"
+                " match page { PageRead::Plans => SnapshotDataset::RetainedPlans, } }"
+            )
+            register = 'Registration::snapshot("yugabyte.retained-plans", Recipe::Recorded)'
+            select = "fn select(read: Recipe) { dataset_for(read.public_kind()); }"
+            translate = "fn public_kind(self) -> PageRead { match self { Self::Recorded => PageRead::Plans, } }"
+            def write_provider(registration, selector=select):
+                routes.write_text(f"{translate}\n{selector}\nconst READ: Registration = {registration};")
+            for registration, selector in (
+                (register.replace("Recipe::Recorded", "Recipe::Other"), select),
+                (register.replace("retained-plans", "other"), select),
+                (f"/* {register} */ OTHER", select),
+                (f'r#"{register}"#', select),
+                (register, f"#[cfg(test)] {select}"),
+                (register, '// dataset_for(page)'),
+            ):
+                with self.subTest(registration=registration, selector=selector):
+                    write_provider(registration, selector)
+                    with self.assertRaisesRegex(RuntimeError, "RetainedPlans needs two provider owners"):
+                        BOUNDARIES.verify_dataset_owners(root)
+            write_provider(register)
+            BOUNDARIES.verify_dataset_owners(root)
+            write_provider('Registration::baseline("yugabyte.retained-plans", Acquisition::Snapshot(Recipe::Recorded))')
+            BOUNDARIES.verify_dataset_owners(root)
+
     def test_actual_repository_passes_semantic_boundaries(self):
         with redirect_stdout(StringIO()):
             BOUNDARIES.verify_semantic_boundaries(BOUNDARIES.ROOT)

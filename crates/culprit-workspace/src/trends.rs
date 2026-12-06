@@ -9,8 +9,6 @@
 //! says so, rather than everything since the last reset in one bucket.
 
 #[cfg(test)]
-use culprit_core::MeasurementContextExt;
-
 use std::collections::{BTreeMap, HashMap};
 
 use culprit_core::{

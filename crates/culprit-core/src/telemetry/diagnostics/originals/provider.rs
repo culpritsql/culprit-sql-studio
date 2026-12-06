@@ -15,7 +15,7 @@ use crate::telemetry::diagnostics::positive;
 use crate::telemetry::replication_trends::ReplicationMemberReceipt;
 use crate::telemetry::{
     CounterNature, CounterUnit, MARIADB_THREAD_POOL_GROUPS, MysqlConnectionRefusalInterval, MysqlDigestRegression,
-    PostgresErrorInterval, ReplicationMemberInterval, TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE,
+    PostgresErrorInterval, ReplicationMemberInterval, StorageWaitObservation, TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE,
     TIMESCALE_JOB_RUNS_SOURCE, TimescaleRelationLabel, YB_SERVERS_METRICS_SOURCE, YB_TERMINATED_QUERIES_SOURCE,
     YSQL_ASH_SOURCE, YsqlStorageRequest, YsqlStorageWaitEvidence,
 };
