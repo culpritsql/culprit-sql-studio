@@ -2,7 +2,7 @@
 //! foreign views while collecting a production database.
 use crate::probe::node_id;
 use crate::read::{QueryRead, query_one};
-use culprit_core::Result;
+use culprit_model::Result;
 #[cfg(test)]
 use culprit_pgwire::ObservedSession;
 use std::collections::BTreeSet;
@@ -10,7 +10,7 @@ use std::collections::BTreeSet;
 pub(crate) async fn configured(
     client: &mut impl QueryRead,
     base: &str,
-    profile: &culprit_core::Profile,
+    profile: &culprit_model::Profile,
 ) -> Result<Option<String>> {
     Ok(configured_name(client, base).await?.map(|(schema, name)| profile.dialect().qualified(&[&schema, &name])))
 }
@@ -46,9 +46,9 @@ pub(crate) async fn nodes_from(reader: &mut impl culprit_pgwire_host::NoticeRead
         )
         .await?;
     if rows.len() > MAX_FANOUT_NODES {
-        return Err(culprit_core::telemetry::CollectionStop::RowLimit.error());
+        return Err(culprit_protocol::CollectionStop::RowLimit.error());
     }
     let ids: Option<BTreeSet<_>> = rows.iter().map(|row| node_id(&row.string("node"))).collect();
     ids.filter(|ids| !ids.is_empty() && reader.notices() == before)
-        .ok_or_else(|| culprit_core::Error::invalid(culprit_core::t!("provider.yugabyte.error.node_inventory")))
+        .ok_or_else(|| culprit_model::Error::invalid(culprit_model::t!("provider.yugabyte.error.node_inventory")))
 }

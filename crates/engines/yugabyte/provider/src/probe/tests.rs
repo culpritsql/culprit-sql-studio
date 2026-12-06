@@ -1,7 +1,8 @@
 use super::*;
-use culprit_core::{ErrorCode, telemetry::CollectionStop};
+use culprit_model::ErrorCode;
 use culprit_pgwire::rows::Row;
 use culprit_pgwire_host::QueryRead;
+use culprit_protocol::CollectionStop;
 use std::collections::VecDeque;
 struct Reader {
     replies: VecDeque<Result<Vec<Row>>>,

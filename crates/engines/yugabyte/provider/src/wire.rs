@@ -52,7 +52,7 @@ pub(crate) static VIRTUAL_INDEXES: VirtualIndexes = VirtualIndexes {
         Ok((experiment.reset_sql, experiment.create_sql))
     },
     candidate: |statement, grammar| {
-        if !culprit_core::sql::creates_index_for_grammar(statement, grammar) {
+        if !culprit_model::sql::creates_index_for_grammar(statement, grammar) {
             return Err(Error::invalid(t!("provider.postgres.error.not_create_index")));
         }
         Ok(culprit_yugabyte_knowledge::family::hypopg::candidate_argument(statement))

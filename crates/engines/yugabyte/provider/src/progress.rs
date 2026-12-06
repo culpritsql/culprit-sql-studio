@@ -43,7 +43,7 @@ impl Command {
     fn for_statement(text: &str, owner: culprit_core::ResolvedEngine) -> Option<Self> {
         let statement = culprit_core::sql::check_for_grammar(text, owner);
         match statement.verb.as_str() {
-            "CREATE" if culprit_core::sql::creates_index_for_grammar(text, owner.grammar()) => Some(Self::Index),
+            "CREATE" if culprit_model::sql::creates_index_for_grammar(text, owner.grammar()) => Some(Self::Index),
             "REINDEX" => Some(Self::Index),
             "ANALYZE" => Some(Self::Analyze),
             "COPY" => Some(Self::Copy),

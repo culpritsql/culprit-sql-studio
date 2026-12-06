@@ -14,7 +14,7 @@ use culprit_yugabyte_knowledge::{
 async fn epochs(session: &mut impl NoticeRead, probe: &Probe) -> Result<Vec<CounterEpoch>> {
     let rows = session.query(&database_epochs_sql(probe.oid, MAX_NODES as u32), MAX_NODES + 1).await?;
     if rows.len() > MAX_NODES {
-        return Err(culprit_core::telemetry::CollectionStop::RowLimit.error());
+        return Err(culprit_protocol::CollectionStop::RowLimit.error());
     }
     let mut ids = BTreeSet::new();
     let mut epochs = rows
@@ -41,11 +41,11 @@ pub(crate) async fn read(
         coverage.recorded_message(
             &DocdbRead::IndexUsage.source(),
             SourceState::Unavailable,
-            culprit_core::message!("provider.yugabyte.coverage.index_usage_local"),
+            culprit_model::message!("provider.yugabyte.coverage.index_usage_local"),
         );
         coverage.lacking(
             Capability::IndexUsage,
-            culprit_core::message!("provider.yugabyte.capability.index_usage.local"),
+            culprit_model::message!("provider.yugabyte.capability.index_usage.local"),
             Some(t!("provider.yugabyte.capability.index_usage.global_views")),
         );
         return (IndexPopulation::LocalMember, None);
@@ -56,19 +56,19 @@ pub(crate) async fn read(
         coverage.read::<()>(&DocdbRead::IndexUsage.source(), Err(error.clone()));
         coverage.lacking(
             Capability::IndexUsage,
-            culprit_core::message!("provider.yugabyte.capability.index_usage.contributors"),
+            culprit_model::message!("provider.yugabyte.capability.index_usage.contributors"),
             None,
         );
         return (IndexPopulation::Unqualified, None);
     }
     let before = epochs(session, probe).await;
-    let limit = culprit_core::limits::MAX_RESULT_ROWS - 1;
+    let limit = culprit_model::limits::MAX_RESULT_ROWS - 1;
     let sql = index_usage_sql(true, limit as u32).expect("the global index view is available");
     let rows = coverage.read_rows(
         &DocdbRead::IndexUsage.source(),
         session.query(&sql, limit + 1).await.and_then(|rows| {
             if rows.len() > limit {
-                return Err(culprit_core::telemetry::CollectionStop::RowLimit.error());
+                return Err(culprit_protocol::CollectionStop::RowLimit.error());
             }
             Ok(rows)
         }),
@@ -90,11 +90,11 @@ pub(crate) async fn read(
     let Some(rows) = rows.filter(|_| complete) else {
         coverage.partial(
             &DocdbRead::IndexUsage.source(),
-            culprit_core::message!("provider.yugabyte.coverage.index_usage_changed"),
+            culprit_model::message!("provider.yugabyte.coverage.index_usage_changed"),
         );
         coverage.lacking(
             Capability::IndexUsage,
-            culprit_core::message!("provider.yugabyte.capability.index_usage.contributors"),
+            culprit_model::message!("provider.yugabyte.capability.index_usage.contributors"),
             None,
         );
         return (IndexPopulation::Unqualified, None);
@@ -133,11 +133,11 @@ pub(crate) async fn read(
     let population = if partial {
         coverage.partial(
             &DocdbRead::IndexUsage.source(),
-            culprit_core::message!("provider.yugabyte.coverage.index_usage_partial"),
+            culprit_model::message!("provider.yugabyte.coverage.index_usage_partial"),
         );
         coverage.lacking(
             Capability::IndexUsage,
-            culprit_core::message!("provider.yugabyte.capability.index_usage.partial"),
+            culprit_model::message!("provider.yugabyte.capability.index_usage.partial"),
             None,
         );
         IndexPopulation::Unqualified
@@ -152,12 +152,12 @@ pub(crate) async fn read(
         })
     });
     let uptime_hours = common_reset
-        .and_then(culprit_core::format::epoch_seconds)
-        .zip(culprit_core::format::epoch_seconds(&probe.now))
+        .and_then(culprit_model::format::epoch_seconds)
+        .zip(culprit_model::format::epoch_seconds(&probe.now))
         .map(|(a, b)| (b - a) / 3600.0)
         .filter(|h| *h >= 0.0);
     if uptime_hours.is_none() {
-        coverage.note("YSQL index history", culprit_core::message!("provider.yugabyte.coverage.index_usage_epochs"));
+        coverage.note("YSQL index history", culprit_model::message!("provider.yugabyte.coverage.index_usage_epochs"));
     }
     (population, uptime_hours)
 }
