@@ -126,9 +126,10 @@ async fn absent_native_columns_produce_not_applicable_coverage_without_running_a
 
 #[tokio::test]
 async fn late_native_errors_and_invalid_cursors_prevent_completion_and_new_reads() {
+    let second = replace(&grant_row(), &[("plan_generation_num", Val::Int(2))]);
     let (mut source, trace) = fixture_with_options(
         true,
-        vec![batch(grant_row(), false), Err(ScriptError::Source(invalid_data()))],
+        vec![batch(grant_row(), false), batch(second, false), Err(ScriptError::Source(invalid_data()))],
         identity(),
         false,
         SourceShutdown::Unconfirmed,

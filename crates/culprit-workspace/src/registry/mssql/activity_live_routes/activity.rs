@@ -187,9 +187,10 @@ async fn bound_live_projects_current_prior_quiet_page_waits_and_detail_notes() {
             ("request_database_id", Val::Null),
         ],
     );
-    let (driver, trace) = scripted::provider(
+    let (driver, trace) = scripted::provider_in_environment(
         "fixture.invalid",
         1433,
+        culprit_core::Environment::Production,
         Some(1),
         vec![Ok(vec![azure_row(42), idle_blocker]), Ok(vec![details(42, "SELECT 1")]), Ok(vec![details(55, last)])],
     )
@@ -206,8 +207,14 @@ async fn bound_live_projects_current_prior_quiet_page_waits_and_detail_notes() {
     assert_eq!(sleeper.transaction_ms, Some(90_000.0));
     assert_eq!(sleeper.cpu_ms, Some(1000.0));
 
-    let (driver, _) =
-        scripted::provider("fixture.invalid", 1433, Some(1), vec![Ok(vec![census_row(55, None, "Sleeping")])]).unwrap();
+    let (driver, _) = scripted::provider_in_environment(
+        "fixture.invalid",
+        1433,
+        culprit_core::Environment::Production,
+        Some(1),
+        vec![Ok(vec![census_row(55, None, "Sleeping")])],
+    )
+    .unwrap();
     let live = MssqlBinding(driver).live().await.unwrap();
     let session = &live.sessions[0];
     assert!(session.sql.is_none() && session.elapsed_ms.is_none() && session.sql_context.is_none());
@@ -230,9 +237,10 @@ async fn bound_live_projects_current_prior_quiet_page_waits_and_detail_notes() {
                 ("blocker_generation", Val::Null),
             ],
         );
-        let (driver, _) = scripted::provider(
+        let (driver, _) = scripted::provider_in_environment(
             "fixture.invalid",
             1433,
+            culprit_core::Environment::Production,
             Some(1),
             vec![Ok(vec![row]), Ok(vec![details(42, "SELECT id FROM dbo.orders")])],
         )
@@ -246,9 +254,10 @@ async fn bound_live_projects_current_prior_quiet_page_waits_and_detail_notes() {
         assert!(session.blocked_by.is_none());
     }
 
-    let (driver, trace) = scripted::provider(
+    let (driver, trace) = scripted::provider_in_environment(
         "fixture.invalid",
         1433,
+        culprit_core::Environment::Production,
         Some(1),
         vec![Ok(vec![azure_row(42)]), Err(ScriptError::Source(Error::new(ErrorCode::PermissionDenied, "fixture")))],
     )
@@ -440,7 +449,7 @@ async fn bound_measured_profile_admission_enforces_exact_owner_and_retirement_th
         let row = replace(&azure_row(42), &[("updateability", Val::Text(role.into()))]);
         let (driver, trace) =
             scripted::provider("fixture.invalid", 1433, Some(1), azure_census_replies(context, vec![row])).unwrap();
-        let mut source = MssqlBinding(driver).telemetry_source_for_safety(&request, &admission).unwrap();
+        let mut source = MssqlBinding(driver).telemetry_source_for_profile(&request, &admission).unwrap();
         let description = source.describe().await.unwrap();
         assert_eq!(description.observation.activity().unwrap().database_writable, Some(writable));
         let _ = drain(source.as_mut(), TelemetryStream::ActivityObservations).await;
@@ -480,7 +489,7 @@ async fn bound_measured_profile_admission_enforces_exact_owner_and_retirement_th
         let (driver, _) =
             scripted::provider("fixture.invalid", 1433, Some(1), azure_census_replies(context, vec![azure_row(42)]))
                 .unwrap();
-        let mut source = MssqlBinding(driver).telemetry_source_for_safety(&request, &admission).unwrap();
+        let mut source = MssqlBinding(driver).telemetry_source_for_profile(&request, &admission).unwrap();
         let error = source.describe().await.unwrap_err();
         assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged, "{field}");
         assert_eq!(source.query_count(), 2, "{field}: no population or final query");
@@ -497,7 +506,7 @@ async fn bound_measured_profile_admission_enforces_exact_owner_and_retirement_th
         azure_census_replies(database_context(5), vec![azure_row(42)]),
     )
     .unwrap();
-    let mut source = MssqlBinding(driver).telemetry_source_for_safety(&request, &admission).unwrap();
+    let mut source = MssqlBinding(driver).telemetry_source_for_profile(&request, &admission).unwrap();
     let error = source.describe().await.unwrap_err();
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged);
     assert_eq!(source.query_count(), 0);
