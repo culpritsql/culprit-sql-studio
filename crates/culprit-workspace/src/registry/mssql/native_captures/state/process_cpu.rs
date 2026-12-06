@@ -1,24 +1,4 @@
-//! A real original CPU profile, not a utilization/production-cost qualification.
 use super::*;
-use crate::test_support::{owned_captures::OwnedCaptures, receipt_directory, save_cost_receipt};
-use culprit_collector_host::capture::SourceFactory;
-use culprit_core::telemetry::MssqlDataset;
-use culprit_read::cancellation::CollectionCancellation;
-struct Factory<'a>(&'a MssqlProvider);
-#[async_trait::async_trait]
-impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for Factory<'_> {
-    fn capture_admission(
-        &self,
-    ) -> std::sync::Arc<
-        dyn culprit_collector_host::capture::CaptureAdmission<culprit_core::telemetry::BuiltinCaptureFiles>,
-    > {
-        culprit_collector_host::capture::test_capture_admission()
-    }
-
-    async fn open(&self, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
-        self.0.telemetry_source(request)
-    }
-}
 #[tokio::test]
 #[ignore = "requires the positively nonce-owned SQL Server provider fixture and private receipt directory"]
 async fn owned_cpu_factory_retains_complete_native_pool_totals_and_truthful_retained_ring_availability() {
@@ -27,26 +7,20 @@ async fn owned_cpu_factory_retains_complete_native_pool_totals_and_truthful_reta
 
 async fn capture_original_profile() {
     let fixture = Box::pin(OwnedSourceFixture::open("culprit")).await.unwrap();
-    let member = provider(fixture.port, &fixture.database, fixture.password().expose_secret());
-    let mut preparation = Box::new(crate::read::ReadSession::application(member.pool.clone()));
-    let observed = Box::pin(crate::instance::read(preparation.as_mut())).await;
-    let preparation_queries = preparation.queries();
-    let shutdown = preparation.close().await;
-    assert_eq!(shutdown, SourceShutdown::Quiescent);
-    let (owner, _) = observed.unwrap();
-    assert_eq!(preparation_queries, 2);
-    let mut originals = Box::new(OwnedCaptures::from_pool(member.pool.clone(), fixture.port).unwrap());
+    let (member, preparation_reads, preparation_close) = Box::pin(fixture.read_application_instance()).await.unwrap();
+    assert_eq!(preparation_close, SourceShutdown::Quiescent);
+    assert_eq!(preparation_reads, 2);
+    let mut originals = Box::new(OwnedCaptures::new(fixture.provider()).unwrap());
     let cancellation = CollectionCancellation::default();
-    let capture = Box::pin(originals.capture_with_subject(
+    let capture = Box::pin(originals.capture_on_subject(
         CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::ProcessCpu)),
-        CollectionSubject::Shared { resource: owner.identity.clone() },
+        CollectionSubject::Shared { resource: member },
         &cancellation,
-        &Factory(&member),
     ))
     .await
     .unwrap();
     Box::pin(originals.verify_retained(&capture)).await.unwrap();
-    assert_eq!(member.source_shutdown(), SourceShutdown::Quiescent);
+    assert_eq!(fixture.source_shutdown(), SourceShutdown::Quiescent);
     let source = capture.manifest.description.as_ref().unwrap();
     assert!(cpu_profile_header_is_valid(source));
     assert_eq!(capture.manifest.status, CollectionStatus::Complete);

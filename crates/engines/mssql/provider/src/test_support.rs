@@ -5,20 +5,30 @@ use tiberius::{AuthMethod, Config, EncryptionLevel};
 #[cfg(any(test, feature = "native-test-support"))]
 mod actual_plans;
 #[cfg(any(test, feature = "native-test-support"))]
+pub(crate) mod archive_rows;
+#[cfg(any(test, feature = "native-test-support"))]
 pub(crate) mod compatible_read;
-mod cost_receipts;
+pub(crate) mod cost_receipts;
 #[cfg(any(test, feature = "native-test-support"))]
 pub(crate) mod idle_census;
 #[cfg(test)]
 pub(crate) mod idle_sessions;
 pub(crate) mod owned_case;
-#[cfg(test)]
+#[cfg(any(test, feature = "native-test-support"))]
 pub(crate) mod owned_control;
 mod owned_source;
 #[cfg(feature = "native-test-support")]
 pub use owned_source::agent::AgentJob;
 #[cfg(feature = "native-test-support")]
 pub use owned_source::replica_workload::{ReplicaWorkload, with_replica_workload};
+#[cfg(feature = "native-test-support")]
+pub use owned_source::state_witness::FileOracle;
+#[cfg(feature = "native-test-support")]
+pub use owned_source::suspect_pages::{
+    SUSPECT_HISTORY_CONTROL_QUERIES, SuspectHistoryControl, SuspectHistorySettlement,
+};
+#[cfg(feature = "native-test-support")]
+pub use owned_source::table_memory::TableMemoryControl;
 #[cfg(any(test, feature = "native-test-support"))]
 pub(crate) mod parameter_variants;
 #[cfg(any(test, feature = "native-test-support"))]

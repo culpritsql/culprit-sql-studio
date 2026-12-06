@@ -119,7 +119,7 @@ pub(crate) fn observation(row: &crate::value::Rec) -> Result<Observation> {
     Ok(Observation { edition, major, observed_at, native: Some((identity, process_id)) })
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "native-test-support"))]
 pub(crate) mod test_support;
 #[cfg(test)]
 mod tests;

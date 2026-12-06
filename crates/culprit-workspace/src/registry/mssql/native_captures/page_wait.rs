@@ -1,11 +1,12 @@
-//! A real original capture survives native workers ending; a later lookup cannot replace the incident.
-use super::{
-    durable_capture::{Captured, OwnedCaptures, require_readable_capture},
-    fixture::{self, Fixture, invalid},
-    workload::{WRITER_APPLICATIONS, WRITERS_PER_PATTERN},
+//! Compare the original page-wait incident with a later read after its native actors settle.
+use super::{Captured, OwnedCaptures, require_readable_capture};
+use culprit_core::{
+    Error, PageWaitActivityEvidence, PageWaitReport, Result, SourceOutcome, WaitResourceKind, telemetry::*,
 };
-use culprit_core::telemetry::MssqlDataset;
-use culprit_core::{PageWaitActivityEvidence, PageWaitReport, Result, SourceOutcome, WaitResourceKind, telemetry::*};
+use culprit_mssql_provider::native_test_support::{
+    PageFixture, WRITER_APPLICATIONS, WRITERS_PER_PATTERN, receipt_directory, run_page_case, save_cost_receipt,
+};
+use culprit_read::cancellation::CollectionCancellation;
 use std::time::{Duration, Instant};
 
 const MAX_BASELINES: usize = 8;
@@ -16,14 +17,15 @@ const FIXTURE_DISPATCH_CAP: u32 = 41;
 #[tokio::test]
 #[ignore = "requires disposable loopback SQL Server and CULPRIT_MSSQL_SOURCE_TEST_PORT / CULPRIT_MSSQL_SOURCE_TEST_PASSWORD"]
 async fn a_retained_native_baseline_survives_work_ending_before_its_focused_lookup() {
-    fixture::run(|fixture| Box::pin(prove(fixture))).await;
+    run_page_case(|fixture| Box::pin(prove(fixture))).await;
 }
 
-async fn prove(fixture: &mut Fixture) -> Result<()> {
-    let directory = crate::test_support::receipt_directory();
-    let mut captures = OwnedCaptures::new(fixture)?;
+async fn prove(fixture: &mut PageFixture<'_>) -> Result<()> {
+    let directory = receipt_directory();
+    let mut captures = OwnedCaptures::new(fixture.provider()?)?;
+    let cancellation = CollectionCancellation::default();
     let preparing = Instant::now();
-    let work = fixture.start_workload(false, false).await?;
+    let work = fixture.start_page_writers().await?;
     let preparation_ms = preparing.elapsed().as_secs_f64() * 1000.0;
     let mut selected = None;
     let mut baseline_reads = 0;
@@ -33,14 +35,14 @@ async fn prove(fixture: &mut Fixture) -> Result<()> {
         if fixture.workers_finished() {
             break;
         }
-        let captured = captures.capture(CollectionSelection::plain_activity()).await?;
+        let captured = captures.capture(CollectionSelection::plain_activity(), &cancellation).await?;
         require_readable_capture(&captured)?;
         baseline_captures += 1;
         baseline_reads += captured.manifest.source_queries;
         baseline_total_allowance += captured.manifest.request.budget.max_queries;
         if let Some(focus) = select_original(&captured)? {
             captures.verify_retained(&captured).await?;
-            crate::test_support::save_cost_receipt(
+            save_cost_receipt(
                 &directory,
                 "ended-page-wait-original-before-retirement",
                 &serde_json::json!({
@@ -57,13 +59,16 @@ async fn prove(fixture: &mut Fixture) -> Result<()> {
     let completed = fixture.finish_workload().await?;
     let work_ms = work.elapsed().as_secs_f64() * 1000.0;
     let (original, focus) = selected.ok_or_else(|| {
-        invalid("finite native work exposed no complete original page-latch Activity capture; no incident proof")
+        Error::invalid("finite native work exposed no complete original page-latch Activity capture; no incident proof")
     })?;
     let detail = captures
-        .capture(CollectionSelection::focused_wait_snapshot(
-            SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets),
-            focus.clone(),
-        ))
+        .capture(
+            CollectionSelection::focused_wait_snapshot(
+                SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets),
+                focus.clone(),
+            ),
+            &cancellation,
+        )
         .await?;
     require_readable_capture(&detail)?;
     let source = detail.source()?;
@@ -74,17 +79,19 @@ async fn prove(fixture: &mut Fixture) -> Result<()> {
             Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope { result })),
     } = &source.observation
     else {
-        return Err(invalid("native followup lost its original typed focus"));
+        return Err(Error::invalid("native followup lost its original typed focus"));
     };
     require_ended_focus(&focus, result, snapshot.records, detail.records.len())?;
     let enrichment_observed = enrichment_observed(
-        detail.manifest.read_metrics.as_ref().ok_or_else(|| invalid("native read metrics absent"))?,
+        detail.manifest.read_metrics.as_ref().ok_or_else(|| Error::invalid("native read metrics absent"))?,
     );
     if enrichment_observed == Some(true) {
-        return Err(invalid("ended focus performed header or SQL enrichment"));
+        return Err(Error::invalid("ended focus performed header or SQL enrichment"));
     }
     let report = original.with_activity_frame(|frame| {
-        let [coverage] = snapshot.sources.as_slice() else { return Err(invalid("native source coverage changed")) };
+        let [coverage] = snapshot.sources.as_slice() else {
+            return Err(Error::invalid("native source coverage changed"));
+        };
         culprit_core::analysis::page_waits::explain(
             &[],
             Some(&SourceOutcome {
@@ -93,13 +100,13 @@ async fn prove(fixture: &mut Fixture) -> Result<()> {
                 reason: None,
             }),
             Some(PageWaitActivityEvidence::Focused { source, original: &focus.participant, frame }),
-            culprit_core::EngineAccess::admitted(crate::native_owner()),
+            culprit_core::EngineAccess::admitted(owner()),
         )
     })?;
     require_original_incident(&focus, &report)?;
     captures.verify_retained(&original).await?;
     captures.verify_retained(&detail).await?;
-    crate::test_support::save_cost_receipt(
+    save_cost_receipt(
         &directory,
         "ended-page-wait-original-after-retirement",
         &serde_json::json!({
@@ -114,10 +121,10 @@ async fn prove(fixture: &mut Fixture) -> Result<()> {
             "baseline_source_reader_queries":baseline_reads,"baseline_total_allowance_including_setup":baseline_total_allowance,
             "followup_source_reader_queries":detail.manifest.source_queries,
             "followup_total_allowance_including_setup":detail.manifest.request.budget.max_queries,
-            "source_session_setup_allowance":(baseline_captures+1)*crate::read::ReadSession::SESSION_SETUP_QUERIES,
+            "source_session_setup_allowance":baseline_captures+1,
             "fixture_dispatch_cap_including_all_session_setup_and_database_cleanup":FIXTURE_DISPATCH_CAP,
             "combined_dispatch_cap":baseline_total_allowance+detail.manifest.request.budget.max_queries+FIXTURE_DISPATCH_CAP,
-            "fixture_setup_client_ms":fixture.setup_elapsed_ms,"workload_connection_preparation_client_ms":preparation_ms,
+            "fixture_setup_client_ms":fixture.setup_elapsed_ms(),"workload_connection_preparation_client_ms":preparation_ms,
             "fixture_work_client_ms":work_ms,"writers":WRITERS_PER_PATTERN*WRITER_APPLICATIONS.len(),
             "fixture_work_limit_ms":4000,"fixture_data_limit_mb":64,
             "native_latch_holder_proved":false,"physical_io_cause_proved":false,"page_aba_excluded":false,
@@ -128,17 +135,18 @@ async fn prove(fixture: &mut Fixture) -> Result<()> {
 }
 
 fn select_original(capture: &Captured) -> Result<Option<ActivityWaitFocus>> {
-    let native = capture.source()?.observation.activity().ok_or_else(|| invalid("original Activity header absent"))?;
+    let native =
+        capture.source()?.observation.activity().ok_or_else(|| Error::invalid("original Activity header absent"))?;
     let context = capture.activity_context()?;
     if !context.has_qualified_local_owner() || context.database_writable.is_none() || native.epoch.is_none() {
-        return Err(invalid("original native member/process/role unavailable"));
+        return Err(Error::invalid("original native member/process/role unavailable"));
     }
     if !native.coverage.complete_scope {
         return Ok(None);
     }
     for (ordinal, row) in capture.records.iter().enumerate() {
         let TelemetryRecord::Activity(original) = &row.record else {
-            return Err(invalid("original Activity stream changed"));
+            return Err(Error::invalid("original Activity stream changed"));
         };
         if original.statement_identity.is_none()
             || original.scope != ActivityScopeBasis::RequestDatabase
@@ -170,7 +178,7 @@ fn select_original(capture: &Captured) -> Result<Option<ActivityWaitFocus>> {
             },
         };
         if !focus.is_valid() {
-            return Err(invalid("sealed original did not yield a valid native page focus"));
+            return Err(Error::invalid("sealed original did not yield a valid native page focus"));
         }
         return Ok(Some(focus));
     }
@@ -192,7 +200,7 @@ fn require_ended_focus(
         || rows != 0
         || result.permits_page_lookup()
     {
-        return Err(invalid("ended native work was replaced or promoted to a current mapped page"));
+        return Err(Error::invalid("ended native work was replaced or promoted to a current mapped page"));
     }
     Ok(())
 }
@@ -213,9 +221,9 @@ fn enrichment_observed(metrics: &ReadWorkMetrics) -> Option<bool> {
     complete.then_some(false)
 }
 fn require_original_incident(focus: &ActivityWaitFocus, report: &PageWaitReport) -> Result<()> {
-    let roster = crate::native_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let Some(incident) = &report.recorded_incident else {
-        return Err(invalid("sealed original incident was lost after retirement"));
+        return Err(Error::invalid("sealed original incident was lost after retirement"));
     };
     let expected_sql = match &focus.participant.original.statement {
         DefinitionPayload::Available { text, .. } => DefinitionPayload::sql_with_grammar(
@@ -231,10 +239,13 @@ fn require_original_incident(focus: &ActivityWaitFocus, report: &PageWaitReport)
         || incident.sql != expected_sql
         || !report.entries.is_empty()
     {
-        return Err(invalid("retired incident borrowed a later request, SQL or page target"));
+        return Err(Error::invalid("retired incident borrowed a later request, SQL or page target"));
     }
     Ok(())
 }
 
-#[cfg(test)]
+fn owner() -> culprit_model::ResolvedEngine {
+    culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap()
+}
+
 mod tests;

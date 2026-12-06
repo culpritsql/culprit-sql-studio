@@ -328,5 +328,3 @@ async fn unsupported_boxed_profile_cannot_borrow_managed_or_azure_catalog_admiss
     assert_eq!(source.reader().native().io.starts, 0);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
 }
-
-mod native;

@@ -9,7 +9,8 @@ pub use crate::activity::page_targets::native_tests::output_retention::{
     run_output_retention_case, save_output_retention_receipt,
 };
 pub use crate::activity::page_targets::native_tests::owned_page::{
-    CompletedWorker, GATE_APP, OTHER_APP, PageFixture, VICTIM_APP, WRITER_APPLICATIONS, run_page_case,
+    CompletedWorker, GATE_APP, OTHER_APP, PageFixture, VICTIM_APP, WRITER_APPLICATIONS, WRITERS_PER_PATTERN,
+    run_page_case,
 };
 pub use crate::activity::page_targets::native_tests::parallel_operator_profile::{
     PARALLEL_APPLICATION, PARALLEL_MATCHING_ROWS, ParallelOperatorFixture, run_parallel_operator_case,
@@ -24,6 +25,11 @@ pub use crate::activity::page_targets::native_tests::worker_starvation_native::{
     save_worker_starvation_receipt,
 };
 pub use crate::conn::{configured_ca_extends_system_roots, parsed_tls_mode, parsed_tls_verification};
+pub use crate::deadlocks::system_health::owned_fixture::{
+    Fixture as SystemHealthFixture, run as run_system_health_fixture,
+};
+pub use crate::indexes::{RowgroupFixture, with_rowgroup_fixture};
+pub use crate::jobs::native_tests::cdc::{Fixture as CdcFixture, PRIVATE_PAYLOAD};
 
 pub use crate::relational_inputs::native_tests::psp::{
     PspAcceptanceHost, PspPopulations, PspVariant, run_psp_acceptance,
@@ -34,6 +40,7 @@ pub use crate::relational_inputs::native_tests::scalar::grant_archive::{
     ScalarGrantArchive, ScalarGrantComparison, ScalarGrantPoint, ScalarGrantWait, scalar_grant_future_sizes,
 };
 
+pub use crate::telemetry::{pool_operational_fixture, readonly_history_fixture};
 pub use crate::test_support::AgentJob;
 pub use crate::test_support::OwnedSourceFixture;
 pub use crate::test_support::compatible_read::{require_readable_source, require_successful_reads};
@@ -42,7 +49,8 @@ pub use crate::test_support::idle_census::{
 };
 pub use crate::test_support::owned_case::{finish_case, require_active, until_cancelled};
 pub use crate::test_support::query_store_probes::seed_closed_interval;
-pub use crate::test_support::{ReplicaWorkload, with_replica_workload};
+pub use crate::test_support::{FileOracle, ReplicaWorkload, TableMemoryControl, with_replica_workload};
+pub use crate::test_support::{SUSPECT_HISTORY_CONTROL_QUERIES, SuspectHistoryControl, SuspectHistorySettlement};
 pub use crate::test_support::{receipt_directory, save_cost_receipt, shutdown_state};
 
 /// Admit the nonce-owned database and build an independent reader for the test's reserved loopback port.

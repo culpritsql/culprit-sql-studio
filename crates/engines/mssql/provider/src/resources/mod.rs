@@ -233,7 +233,7 @@ impl Summary {
 #[cfg(test)]
 mod tests;
 
-#[cfg(test)]
+#[cfg(any(test, feature = "native-test-support"))]
 pub(crate) mod test_support;
 
 /// The source owner chooses the instance profile and retains shutdown; pressure inspection grants no source rights.

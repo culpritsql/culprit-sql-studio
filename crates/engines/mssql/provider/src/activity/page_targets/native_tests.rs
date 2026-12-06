@@ -7,8 +7,6 @@ mod contention;
 mod durable_capture;
 pub(crate) mod fixture;
 #[cfg(test)]
-mod focused;
-#[cfg(test)]
 mod holders;
 #[cfg(feature = "native-test-support")]
 pub(crate) mod output_retention;

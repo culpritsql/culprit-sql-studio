@@ -179,5 +179,7 @@ fn unavailable() -> Error {
     Error::new(ErrorCode::Unsupported, t!("provider.mssql.deadlocks.configured_file_unavailable"))
 }
 
+#[cfg(any(test, feature = "native-test-support"))]
+pub(crate) mod owned_fixture;
 #[cfg(test)]
 pub(crate) mod tests;

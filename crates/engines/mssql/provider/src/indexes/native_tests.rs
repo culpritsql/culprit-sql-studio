@@ -12,9 +12,14 @@ use std::{
     sync::Arc,
 };
 
+#[cfg(test)]
 mod configuration_scale;
+#[cfg(test)]
 mod indexed_views;
+#[cfg(feature = "native-test-support")]
 mod rowgroups;
+#[cfg(feature = "native-test-support")]
+pub use rowgroups::{RowgroupFixture, with_rowgroup_fixture};
 
 use crate::test_support::owned_control::{COMMAND_TIMEOUT, retire_control};
 struct Fixture<'a> {
