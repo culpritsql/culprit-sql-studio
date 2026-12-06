@@ -20,12 +20,7 @@ use std::sync::{
 use tokio::sync::Notify;
 
 fn clerk_original(observation_id: &str) -> CapturedOriginal<'_> {
-    CapturedOriginal {
-        observation_id,
-        analysis: LocalCaptureAnalysisKind::Mssql(
-            culprit_core::local_capture_analysis::MssqlCaptureAnalysis::MemoryClerks,
-        ),
-    }
+    CapturedOriginal { observation_id, attachment: ScanAttachment::MemoryClerks }
 }
 
 fn args(values: &[&str]) -> std::result::Result<crate::ScanArgs, clap::Error> {
@@ -54,7 +49,7 @@ fn attaching_originals_requires_both_explicit_flags_and_preserves_independent_sc
     ])
     .unwrap();
     assert_eq!(parsed.captured.evidence_outbox, Some(PathBuf::from("outbox")));
-    assert_eq!(parsed.captured.mssql.memory_clerks_capture.as_deref(), Some("observation"));
+    assert_eq!(parsed.captured.memory_clerks_capture.as_deref(), Some("observation"));
     assert_eq!(parsed.snapshot_options().window_minutes, 360);
     assert_eq!(parsed.snapshot_options().top_queries, 12);
     assert_eq!(parsed.snapshot_options().plans, 3);
@@ -62,7 +57,7 @@ fn attaching_originals_requires_both_explicit_flags_and_preserves_independent_sc
     assert!(!parsed.snapshot_options().collect_shared_resources, "attachment is not a collection opt-in");
     let ordinary = args(&[]).unwrap();
     assert!(ordinary.captured.evidence_outbox.is_none());
-    assert!(ordinary.captured.mssql.memory_clerks_capture.is_none());
+    assert!(ordinary.captured.memory_clerks_capture.is_none());
 }
 
 #[derive(Default)]
@@ -269,8 +264,8 @@ async fn local_cli_cancellation_awaits_the_same_reader_and_preserves_unconfirmed
     let workspace = workspace(&fixture, Arc::new(AtomicUsize::new(0)), None);
     let reader = AwaitedReader { started: Notify::new(), release: Notify::new(), settled: AtomicUsize::new(0) };
     let cancellation = CollectionCancellation::default();
-    let route = workspace.capture_local_scan("local-evidence").unwrap();
-    let reading = read(&route, &reader, clerk_original(&fixture.manifest.capture.observation_id), &cancellation);
+    let route = workspace.capture_local_scan("local-evidence", ScanAttachment::MemoryClerks).unwrap();
+    let reading = read(&route, &reader, &fixture.manifest.capture.observation_id, &cancellation);
     let signal = async {
         reader.started.notified().await;
         Ok(())
@@ -309,10 +304,8 @@ async fn original(workspace: &Workspace, fixture: &LocalCaptureFixture) -> Local
         std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
     )
     .unwrap();
-    let route = workspace.capture_local_scan("local-evidence").unwrap();
-    read(&route, &reader, clerk_original(&fixture.manifest.capture.observation_id), &CollectionCancellation::default())
-        .await
-        .unwrap()
+    let route = workspace.capture_local_scan("local-evidence", ScanAttachment::MemoryClerks).unwrap();
+    read(&route, &reader, &fixture.manifest.capture.observation_id, &CollectionCancellation::default()).await.unwrap()
 }
 
 #[tokio::test]
@@ -594,13 +587,34 @@ async fn a_local_original_cannot_be_attached_under_another_saved_id() {
         })
         .unwrap();
     let captured = original(&workspace, &fixture).await;
-    let other = workspace.capture_local_scan("other").unwrap();
+    let other = workspace.capture_local_scan("other", ScanAttachment::MemoryClerks).unwrap();
     assert_ne!(other.saved_id(), captured.saved_id());
     let options = SnapshotOptions::default();
     let attached = observe(&workspace, async |operation| other.attach(&options, None, captured, operation).await);
     let error = tokio::select! {
         _ = pending.started.notified() => panic!("a foreign original reached a native scan"),
         result = tokio::time::timeout(std::time::Duration::from_secs(60), attached) => result.unwrap().unwrap_err(),
+    };
+    assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::InvalidContract)));
+    assert_eq!(starts.load(Ordering::SeqCst), 0);
+    assert_eq!(pending.factories.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn an_original_for_another_section_cannot_reach_the_same_saved_routes_scan() {
+    let (source, rows) = memory_clerk_evidence(MemoryClerkCase::SharedInstance);
+    let fixture = LocalCaptureFixture::snapshot(source, rows).await;
+    let starts = Arc::new(AtomicUsize::new(0));
+    let pending = Arc::new(PendingScan::default());
+    let workspace = workspace(&fixture, starts.clone(), Some(pending.clone()));
+    let captured = original(&workspace, &fixture).await;
+    let route = workspace.capture_local_scan("local-evidence", ScanAttachment::SourceOverhead).unwrap();
+    assert_eq!(route.saved_id(), captured.saved_id());
+    let options = SnapshotOptions::default();
+    let attached = observe(&workspace, async |operation| route.attach(&options, None, captured, operation).await);
+    let error = tokio::select! {
+        _ = pending.started.notified() => panic!("a different attachment reached the scan"),
+        result = attached => result.unwrap_err(),
     };
     assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::InvalidContract)));
     assert_eq!(starts.load(Ordering::SeqCst), 0);
