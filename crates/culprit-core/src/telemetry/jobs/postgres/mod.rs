@@ -1,7 +1,5 @@
 //! Bind Timescale scheduler points to the host's checked capture.
 use super::invalid;
-#[cfg(test)]
-use crate::Observation;
 use crate::Result;
 use crate::telemetry::{CollectionDescription, SnapshotDataset, SourceObservation, StateSnapshotDescription};
 use culprit_postgres_knowledge::timescale::jobs::evidence::{TimescaleOriginal, TimescaleOriginalSource};

@@ -312,7 +312,7 @@ fn project_derived(
                     Some(DerivedQueryIdentity::SharedActivity { member_id, member_kind, .. }) => {
                         Some(WarehouseFleetSharedGroup {
                             member_id: member_id.clone(),
-                            member_kind: (*member_kind).into(),
+                            member_kind: *member_kind,
                             label: shared_group_label(*member_kind, &member_id[..member_id.len().min(12)]),
                         })
                     }
@@ -413,7 +413,7 @@ fn partition_shared_group(partition: &SourcePartition) -> Result<Option<Warehous
         .unwrap_or_else(|| member_id[..member_id.len().min(12)].to_string());
     Ok(Some(WarehouseFleetSharedGroup {
         member_id,
-        member_kind: member.kind.into(),
+        member_kind: member.kind,
         label: shared_group_label(member.kind, &short_name),
     }))
 }

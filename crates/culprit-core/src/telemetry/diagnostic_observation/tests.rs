@@ -4,7 +4,6 @@ use super::{
     DiagnosticCaptureRef, DiagnosticEpisode, DiagnosticLifecycle, DiagnosticObservationUpdate, DiagnosticRecoveryProof,
     DiagnosticSignal, TelemetryRecord, WaitResourceKind, observe_diagnostic_activity,
 };
-use crate::Observation;
 use crate::telemetry::MssqlDataset;
 use crate::telemetry::{
     ActivityCounters, ActivityPopulation, ActivitySnapshotDescription, ActivityWait, DIAGNOSTICS_SOURCE,

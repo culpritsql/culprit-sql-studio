@@ -1991,7 +1991,7 @@ PROFILE_MODULE = ("profile",)
 PROFILE_RECORDS = {
     (*PROFILE_MODULE, name) for name in (
         "Profile", "ConnectionProfile", "PlanProfile", "CatalogProfile", "CapabilityProfile", "ReportingProfile",
-        "ConnectValues", "EvidenceValues", "TlsValues", "TlsModeValues", "StatementMetricValues", "RefusalKeys",
+        "ConnectValues", "FileConnection", "EvidenceValues", "TlsValues", "TlsModeValues", "StatementMetricValues", "RefusalKeys",
         "ConnectionAuthentication", "ConnectionDisplay", "TableDdlProfile", "NativeReadingPresentation",
     )
 } | {

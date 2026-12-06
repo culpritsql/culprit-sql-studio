@@ -42,7 +42,7 @@ pub(crate) async fn choose_database_file(
     let path = picked
         .into_path()
         .map_err(|e| Error::invalid(culprit_core::t!("desktop.files.unreadable", error = e.to_string())))?;
-    Ok(Some(file.input(&path)))
+    Ok(Some(file.input(&path.to_string_lossy())))
 }
 #[tauri::command]
 pub(crate) async fn choose_ca_certificate(app: AppHandle) -> Result<Option<String>> {

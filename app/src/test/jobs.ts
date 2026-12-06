@@ -32,8 +32,8 @@ export function jobPoint(index = 0): Observation {
   });
 }
 
-function timescaleEvidence(rows: Observation[]): TimescaleJobsSnapshot {
-  return partial<TimescaleJobsSnapshot>({
+function timescaleEvidence(rows: Observation[]): TimescaleJobsSnapshot<Observation> {
+  return partial<TimescaleJobsSnapshot<Observation>>({
     context: {
       observed_from: "2026-11-15T12:00:00.123456Z", observed_until: "2026-11-15T12:00:01.123456Z",
       target: { scope: "database", identity: { engine: "postgres", database: "private-read-database-canary", location: { kind: "server", host: "private-read-host-canary", port: 5432, instance: null }, incarnation: null } },
