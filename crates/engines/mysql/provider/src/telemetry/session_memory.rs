@@ -16,12 +16,9 @@ pub(super) fn source(
     expected: SharedResourceIdentity,
     budget: &CollectionBudget,
 ) -> super::FrozenReader {
-    Box::new(Reader {
-        io: ReadSession::new(connector, session_memory::bounded_budget(budget), Scope::Server),
-        context: None,
-        expected,
-        limit: native_memory::MAX_ROWS.min(budget.max_snapshot_rows as usize),
-    })
+    let budget = session_memory::bounded_budget(budget);
+    let limit = budget.max_snapshot_rows as usize;
+    Box::new(Reader { io: ReadSession::new(connector, budget, Scope::Server), context: None, expected, limit })
 }
 
 struct Reader<R: OwnedRead> {

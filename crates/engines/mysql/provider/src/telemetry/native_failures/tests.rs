@@ -4,6 +4,7 @@ use culprit_core::read_adapter::{BoundFrozenReader, FrozenSource, bind_mysql_fro
 use culprit_core::telemetry::*;
 
 use crate::native::error_log::{
+    self,
     context::tests as context_rows,
     tests::{AT, row},
 };
@@ -37,7 +38,7 @@ fn requested_owner(request: &CollectionRequest) -> SharedResourceIdentity {
 
 fn bound(mut reader: Reader<Read>, request: &CollectionRequest) -> impl TelemetrySource + use<> {
     reader.expected = requested_owner(request);
-    reader.limit = request.budget.max_snapshot_rows as usize;
+    reader.limit = native_failures::bounded_budget(&request.budget).max_snapshot_rows as usize;
     FrozenSource::new(BoundFrozenReader::new(Box::new(reader), bind_mysql_frozen, Into::into), request).unwrap()
 }
 
