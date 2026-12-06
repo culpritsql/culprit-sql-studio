@@ -1,6 +1,6 @@
 //! The sole destination selection point. Secret references are resolved only when a sink is opened.
 use super::config::TargetConfig;
-use crate::store_registry::WRITERS;
+use culprit_store_registry::WRITERS;
 use culprit_auth::CredentialResolver;
 use culprit_collector_host::analytical::sink::AnalyticalSink;
 use culprit_collector_host::delivery::driver::DeliveryPolicy;

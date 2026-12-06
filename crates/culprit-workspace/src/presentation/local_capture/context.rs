@@ -1,9 +1,9 @@
 //! Compact database-reported context. Callers supply the existing typed relationship; names never establish owners.
+use crate::presentation::local_capture::participant;
 use culprit_core::{
     Result, SessionStatementContext,
     telemetry::{ActivityFrameEvidence, ActivityKey, DeliveryProblem, DiagnosticEvidenceRef, NativeRecordIdentity},
 };
-use culprit_workspace::presentation::local_capture::participant;
 use serde_json::{Value, json};
 
 /// The frame already validated every canonical body and receipt. Select the exact original reference, not just

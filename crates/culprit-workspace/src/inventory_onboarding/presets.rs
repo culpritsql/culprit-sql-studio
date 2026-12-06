@@ -4,21 +4,21 @@ use super::OnboardingTargetSpec;
 use culprit_cloud::Cloud;
 use culprit_core::Result;
 
-pub struct AzureAdxDefaults {
+struct AzureAdxDefaults {
     pub storage_account: &'static str,
     pub storage_container: &'static str,
     pub endpoint: &'static str,
     pub database: &'static str,
 }
 
-pub const AZURE_ADX_DEFAULTS: AzureAdxDefaults = AzureAdxDefaults {
+const AZURE_ADX_DEFAULTS: AzureAdxDefaults = AzureAdxDefaults {
     storage_account: "replacewithstorageacct",
     storage_container: "culprit-native",
     endpoint: "https://replace-cluster.westeurope.kusto.windows.net",
     database: "culprit",
 };
 
-pub struct AwsClickHouseDefaults {
+struct AwsClickHouseDefaults {
     pub bucket: &'static str,
     pub region: &'static str,
     pub expected_owner: &'static str,
@@ -28,7 +28,7 @@ pub struct AwsClickHouseDefaults {
     pub password_env: &'static str,
 }
 
-pub const AWS_CLICKHOUSE_DEFAULTS: AwsClickHouseDefaults = AwsClickHouseDefaults {
+const AWS_CLICKHOUSE_DEFAULTS: AwsClickHouseDefaults = AwsClickHouseDefaults {
     bucket: "replace-culprit-archive",
     region: "us-east-1",
     expected_owner: "000000000000",
@@ -40,6 +40,10 @@ pub const AWS_CLICKHOUSE_DEFAULTS: AwsClickHouseDefaults = AwsClickHouseDefaults
 
 #[derive(Default)]
 pub struct TargetOptions {
+    pub endpoint: Option<String>,
+    pub database: Option<String>,
+    pub user: Option<String>,
+    pub password_env: Option<String>,
     pub azure: AzureOptions,
     pub aws: AwsOptions,
 }
@@ -48,8 +52,6 @@ pub struct TargetOptions {
 pub struct AzureOptions {
     pub storage_account: Option<String>,
     pub storage_container: Option<String>,
-    pub endpoint: Option<String>,
-    pub database: Option<String>,
     pub tenant_id: Option<String>,
     pub client_id: Option<String>,
 }
@@ -59,18 +61,14 @@ pub struct AwsOptions {
     pub bucket: Option<String>,
     pub region: Option<String>,
     pub expected_owner: Option<String>,
-    pub endpoint: Option<String>,
-    pub database: Option<String>,
     pub profile: Option<String>,
-    pub user: Option<String>,
-    pub password_env: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug)]
 pub struct OnboardingPreset {
     name: &'static str,
     cloud: Cloud,
-    build: fn(String, TargetOptions, Option<String>) -> OnboardingTargetSpec,
+    build: fn(String, TargetOptions, Option<String>) -> Result<OnboardingTargetSpec>,
 }
 
 const AZURE_ADX: OnboardingPreset = OnboardingPreset { name: "adx", cloud: Cloud::Azure, build: azure_adx };
@@ -96,44 +94,47 @@ impl OnboardingPreset {
         options: TargetOptions,
         discovered_owner: Option<String>,
     ) -> Result<OnboardingTargetSpec> {
-        let target = (self.build)(pipeline, options, discovered_owner);
+        let target = (self.build)(pipeline, options, discovered_owner)?;
         target.validate()?;
         Ok(target)
     }
 }
 
-pub(super) fn azure_adx(pipeline: String, options: TargetOptions, _: Option<String>) -> OnboardingTargetSpec {
+fn azure_adx(pipeline: String, options: TargetOptions, _: Option<String>) -> Result<OnboardingTargetSpec> {
+    if options.user.is_some() || options.password_env.is_some() {
+        return Err(culprit_core::Error::invalid(culprit_core::message!("onboarding.target_password_unsupported")));
+    }
     let a = options.azure;
     let defaults = AZURE_ADX_DEFAULTS;
-    OnboardingTargetSpec::AzureAdx {
+    Ok(OnboardingTargetSpec::AzureAdx {
         pipeline,
         storage_account: default_if_absent(a.storage_account, defaults.storage_account),
         storage_container: default_if_absent(a.storage_container, defaults.storage_container),
-        adx_endpoint: default_if_absent(a.endpoint, defaults.endpoint),
-        adx_database: default_if_absent(a.database, defaults.database),
+        adx_endpoint: default_if_absent(options.endpoint, defaults.endpoint),
+        adx_database: default_if_absent(options.database, defaults.database),
         tenant_id: a.tenant_id,
         client_id: a.client_id,
-    }
+    })
 }
 
-pub(super) fn aws_clickhouse(
+fn aws_clickhouse(
     pipeline: String,
     options: TargetOptions,
     discovered_owner: Option<String>,
-) -> OnboardingTargetSpec {
+) -> Result<OnboardingTargetSpec> {
     let a = options.aws;
     let defaults = AWS_CLICKHOUSE_DEFAULTS;
-    OnboardingTargetSpec::AwsClickHouse {
+    Ok(OnboardingTargetSpec::AwsClickHouse {
         pipeline,
         s3_bucket: default_if_absent(a.bucket, defaults.bucket),
         s3_region: default_if_absent(a.region, defaults.region),
         s3_expected_owner: default_if_absent(a.expected_owner.or(discovered_owner), defaults.expected_owner),
-        clickhouse_endpoint: default_if_absent(a.endpoint, defaults.endpoint),
-        clickhouse_database: default_if_absent(a.database, defaults.database),
+        clickhouse_endpoint: default_if_absent(options.endpoint, defaults.endpoint),
+        clickhouse_database: default_if_absent(options.database, defaults.database),
         aws_profile: a.profile,
-        clickhouse_user: default_if_absent(a.user, defaults.user),
-        clickhouse_password_env: default_if_absent(a.password_env, defaults.password_env),
-    }
+        clickhouse_user: default_if_absent(options.user, defaults.user),
+        clickhouse_password_env: default_if_absent(options.password_env, defaults.password_env),
+    })
 }
 
 fn default_if_absent(value: Option<String>, default: &'static str) -> String {
@@ -152,6 +153,14 @@ mod tests {
             assert_eq!(preset.name(), name);
             assert_eq!(matches!(config, OnboardingTargetSpec::AwsClickHouse { .. }), cloud == Some(Cloud::Aws));
         }
+    }
+
+    #[test]
+    fn rejects_password_options_when_the_selected_target_uses_managed_identity() {
+        let options = TargetOptions { user: Some("writer".into()), ..Default::default() };
+        let preset = OnboardingPreset::for_discovery(Some(Cloud::Azure));
+        let error = preset.configure("pipeline".into(), options, None).unwrap_err();
+        assert_eq!(error.message, culprit_core::t!("onboarding.target_password_unsupported"));
     }
 
     #[test]

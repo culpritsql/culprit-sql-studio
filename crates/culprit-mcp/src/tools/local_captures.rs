@@ -4,14 +4,7 @@ use culprit_core::{
     limits::OperationHandle,
     telemetry::{CollectionStop, DeliveryProblem},
 };
-use culprit_workspace::{LocalCaptureAnalysisKind, LocalCapturedAnalysis, presentation::query_history::Fragment};
-
-mod blocking;
-mod context;
-mod incident_history;
-mod replication;
-mod session_census;
-mod snapshots;
+use culprit_workspace::LocalCaptureAnalysisKind;
 
 pub(crate) const LOCAL_CAPTURE_TOOL: &str = "analyze_capture";
 
@@ -71,34 +64,7 @@ impl CulpritMcp {
             return Err(DeliveryProblem::InvalidContract.error().into());
         }
         check_operation(&operation)?;
-        let value = match analysis {
-            LocalCapturedAnalysis::IncidentHistory(analysis) => incident_history::captured(&analysis)?,
-            LocalCapturedAnalysis::SourceOverhead(analysis) => json!({
-                "source_overhead": culprit_workspace::presentation::waits::wire::source_acquisitions::value(analysis.report()),
-                "seal": analysis.original().map(|original| original.seal),
-                "local_verification_bytes": analysis.bytes_read(),
-            }),
-            LocalCapturedAnalysis::RuntimeFragments(analysis) => {
-                json!({"runtime_fragments":Fragment::Runtime(analysis.report()).public_json().inspect_err(|_| culprit_workspace::RequestOperation::presentation_failed())?,"local_verification_bytes":analysis.bytes_read()})
-            }
-            LocalCapturedAnalysis::QueryWaitFragments(analysis) => {
-                json!({"query_wait_fragments": Fragment::Waits(analysis.report()).public_json().inspect_err(|_| culprit_workspace::RequestOperation::presentation_failed())?, "local_verification_bytes": analysis.bytes_read()})
-            }
-            LocalCapturedAnalysis::Catalog(analysis) => json!({
-                "section": culprit_model::presentation::section::public_generic(analysis.section()),
-                "original": analysis.original(),
-                "collected_from": analysis.collected_from(),
-                "collected_until": analysis.collected_until(),
-                "local_verification_bytes": analysis.bytes_read(),
-            }),
-            LocalCapturedAnalysis::Snapshot(analysis) => snapshots::captured(&analysis)?,
-            LocalCapturedAnalysis::Blocking(analysis) => blocking::captured(&analysis)?,
-            LocalCapturedAnalysis::SessionCensus(analysis) => session_census::captured(&analysis)?,
-            LocalCapturedAnalysis::Replication(analysis) => replication::captured(&analysis)?,
-            LocalCapturedAnalysis::Mssql(native) => {
-                culprit_workspace::presentation::local_capture::native_capture(native)?
-            }
-        };
+        let value = culprit_workspace::presentation::local_capture::public_json(analysis)?;
         let value = super::response::bounded(value)?;
         check_operation(&operation)?;
         self.authorized_result(&source, &args.connection, Ok(value)).map_err(Into::into)

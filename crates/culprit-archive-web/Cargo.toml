@@ -28,8 +28,7 @@ culprit-read.workspace = true
 culprit-evidence.workspace = true
 culprit-auth.workspace = true
 culprit-warehouse = { workspace = true, features = ["evidence-azure", "evidence-s3"] }
-culprit-store-adx = { workspace = true, default-features = false }
-culprit-store-clickhouse = { workspace = true, default-features = false }
+culprit-store-registry = { workspace = true, features = ["builtin-readers"] }
 async-trait = { workspace = true, optional = true }
 chrono.workspace = true
 clap.workspace = true

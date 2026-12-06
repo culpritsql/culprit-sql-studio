@@ -60,14 +60,8 @@ pub(crate) async fn run(args: LogsArgs, out: &Out) -> Result<u8> {
         let bytes = bounded_output::json(&analysis, output_limit)?;
         std::io::stdout().lock().write_all(&bytes).map_err(|_| Error::internal(t!("cli.output_failed")))?;
     } else {
-        println!("{}", native::retained(&analysis.report));
-        if let Some(events) = &analysis.native_events {
-            for event in &events.timeline {
-                println!("{}: {}", event.when(), event.title.text());
-            }
-            if !events.unplaced_positions.is_empty() {
-                println!("{}", t!("native_logs.mssql.unplaced"));
-            }
+        for line in native::log_lines(&analysis) {
+            println!("{line}");
         }
         if !analysis.is_read_complete() {
             println!("{}", t!("native_logs.cli.incomplete"));

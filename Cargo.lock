@@ -991,8 +991,7 @@ dependencies = [
  "culprit-plans",
  "culprit-portable-roster",
  "culprit-read",
- "culprit-store-adx",
- "culprit-store-clickhouse",
+ "culprit-store-registry",
  "culprit-warehouse",
  "process-wrap",
  "serde",
@@ -1786,6 +1785,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "culprit-store-registry"
+version = "0.6.5"
+dependencies = [
+ "culprit-blob-azure",
+ "culprit-evidence",
+ "culprit-store-adx",
+ "culprit-store-clickhouse",
+ "culprit-warehouse",
+ "serde",
+]
+
+[[package]]
 name = "culprit-synthesis"
 version = "0.6.5"
 dependencies = [
@@ -1872,6 +1883,7 @@ dependencies = [
  "culprit-sqlite-provider",
  "culprit-store-adx",
  "culprit-store-clickhouse",
+ "culprit-store-registry",
  "culprit-synthesis",
  "culprit-warehouse",
  "culprit-yugabyte-provider",

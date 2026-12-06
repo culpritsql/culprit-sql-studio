@@ -1,5 +1,9 @@
 use super::{plan_in, test_policy};
-use culprit_core::{BuiltinPlanExt, Plan, Report, engines::PlanView, telemetry::MssqlCurrentTypeSchema};
+use culprit_core::{
+    BuiltinPlanExt, Plan, Report,
+    engines::PlanView,
+    telemetry::{MssqlCurrentTypeSchema, MssqlCurrentTypeSchemaStatus},
+};
 use culprit_workspace::{AgentAccess, presentation::plan_schema::type_schema};
 use serde_json::{Value, json};
 

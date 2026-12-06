@@ -31,6 +31,9 @@ fn explicit_xml_intake_reuses_the_native_failure_view_and_places_only_qualified_
     let events = result.native_events.as_ref().unwrap();
     assert_eq!(events.timeline.len(), 1);
     assert_eq!(events.unplaced_positions, [1]);
+    let text = crate::presentation::native::log_lines(&result).collect::<Vec<_>>().join("\n");
+    assert_eq!(text.matches(&culprit_core::t!("native_logs.mssql.unplaced")).count(), 1);
+    assert!(text.contains(&events.timeline[0].when()));
     assert_eq!(events.timeline[0].kind, EventKind::NativeEvent);
     assert_eq!(events.timeline[0].source, EventSource::ImportedArtifact);
     assert_eq!(events.timeline[0].at, "2020-01-01T12:00:00.000000000Z");

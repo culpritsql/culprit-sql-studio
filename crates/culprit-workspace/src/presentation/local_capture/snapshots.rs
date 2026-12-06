@@ -1,13 +1,13 @@
 //! Bounded historical report values and proven redacted statement previews, without private receipt internals.
+use crate::presentation::statement::public_json as statement_context;
+use crate::{LocalSnapshotAnalysis, LocalSnapshotReport};
 use culprit_core::{
     Result,
     telemetry::{CollectionTarget, DeliveryProblem},
 };
-use culprit_workspace::presentation::statement::public_json as statement_context;
-use culprit_workspace::{LocalSnapshotAnalysis, LocalSnapshotReport};
 use serde_json::{Value, json};
 
-use culprit_workspace::presentation::local_capture::{
+use crate::presentation::local_capture::{
     ENTRY_LIMIT, entry_reference as reference, focused_original, native_snapshot, single_source_fact, summary,
 };
 
@@ -30,7 +30,10 @@ pub(super) fn captured(analysis: &LocalSnapshotAnalysis) -> Result<Value> {
         "collected_from":original.collected_from(),"collected_until":original.collected_until(),
         "local_verification_bytes":original.bytes_read(),
     });
-    let name = super::super::response::value(analysis.report().kind())?;
+    let name = serde_json::to_value(analysis.report().kind()).map_err(|_| {
+        crate::RequestOperation::presentation_failed();
+        DeliveryProblem::Integrity.error()
+    })?;
     let name = name.as_str().ok_or_else(|| DeliveryProblem::Integrity.error())?;
     value[name] = report_value(analysis)?;
     Ok(value)
@@ -42,7 +45,7 @@ fn report_value(analysis: &LocalSnapshotAnalysis) -> Result<Value> {
         LocalSnapshotReport::Jobs { report, section } => jobs(analysis, report, section)?,
         LocalSnapshotReport::CurrentRequestWork(report) => current_request_work(analysis, report)?,
         LocalSnapshotReport::StatementWork(report) => {
-            culprit_workspace::presentation::waits::wire::statement_work::captured(analysis, report)?
+            crate::presentation::waits::wire::statement_work::captured(analysis, report)?
         }
         LocalSnapshotReport::MaintenanceProgress(report) => maintenance_progress(analysis, report),
         LocalSnapshotReport::Storage(report) => storage(analysis, report),

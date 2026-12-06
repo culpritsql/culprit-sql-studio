@@ -7,7 +7,9 @@ use ts_rs::TS;
 pub const DATABASE_PROPERTIES_SOURCE: &str = "database-properties";
 const MAX_NATIVE_TEXT_BYTES: usize = 512;
 mod replica_role;
+mod report;
 pub use replica_role::{MssqlDatabaseReplicaRole, MssqlDatabaseReplicaRoleSource, MssqlDatabaseReplicaRoleUnavailable};
+pub use report::{DatabasePropertiesReport, DatabasePropertyField, explain, missing_original};
 
 /// A source code is independent from its native display description. Descriptions drive no interpretation.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]

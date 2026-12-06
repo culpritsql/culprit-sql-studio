@@ -313,7 +313,6 @@ pub use crate::reports::connection_outcome_report::{
 };
 pub use crate::reports::counter_ratio_report::{CounterRatioEntry, CounterRatioReport};
 pub use crate::reports::current_request_work_report::{CurrentRequestWorkEntry, CurrentRequestWorkReport};
-pub use crate::reports::database_properties_report::{DatabasePropertiesReport, DatabasePropertyField};
 pub use crate::reports::full_text_population_report::{
     FullTextPopulationEntry, FullTextPopulationOrigin, FullTextPopulationReport,
 };

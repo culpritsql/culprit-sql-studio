@@ -15,10 +15,7 @@ use culprit_workspace::{
     inventory_onboarding::{
         HelmValuesRenderer, InventoryRenderer, JsonConfigRenderer, PlannedInventory,
         plan_discovered_inventory_with_owner_in,
-        presets::{
-            AWS_CLICKHOUSE_DEFAULTS, AZURE_ADX_DEFAULTS, AwsOptions, AzureOptions, ONBOARDING_PRESETS,
-            OnboardingPreset, TargetOptions,
-        },
+        presets::{AwsOptions, AzureOptions, ONBOARDING_PRESETS, OnboardingPreset, TargetOptions},
         write_rendered_artifacts,
     },
 };
@@ -69,32 +66,32 @@ pub(crate) struct SyncInventoryArgs {
     pub target_kind: Option<&'static OnboardingPreset>,
     #[arg(long)]
     pub storage_account: Option<String>,
-    #[arg(long, default_value = AZURE_ADX_DEFAULTS.storage_container)]
-    pub storage_container: String,
     #[arg(long)]
-    pub adx_endpoint: Option<String>,
-    #[arg(long, default_value = AZURE_ADX_DEFAULTS.database)]
-    pub adx_database: String,
+    pub storage_container: Option<String>,
+    /// Endpoint of the selected warehouse target.
+    #[arg(long)]
+    pub target_endpoint: Option<String>,
+    /// Database to use in the selected warehouse.
+    #[arg(long)]
+    pub target_database: Option<String>,
     #[arg(long)]
     pub tenant_id: Option<String>,
     #[arg(long)]
     pub client_id: Option<String>,
     #[arg(long)]
     pub s3_bucket: Option<String>,
-    #[arg(long, default_value = AWS_CLICKHOUSE_DEFAULTS.region)]
-    pub s3_region: String,
+    #[arg(long)]
+    pub s3_region: Option<String>,
     #[arg(long, value_name = "AWS_ACCOUNT_ID", help = culprit_core::t!("onboarding.cli.s3_expected_owner"))]
     pub s3_expected_owner: Option<String>,
     #[arg(long)]
-    pub clickhouse_endpoint: Option<String>,
-    #[arg(long, default_value = AWS_CLICKHOUSE_DEFAULTS.database)]
-    pub clickhouse_database: String,
-    #[arg(long)]
     pub aws_profile: Option<String>,
-    #[arg(long, default_value = AWS_CLICKHOUSE_DEFAULTS.user)]
-    pub clickhouse_user: String,
-    #[arg(long, default_value = AWS_CLICKHOUSE_DEFAULTS.password_env)]
-    pub clickhouse_password_env: String,
+    /// User for a warehouse target that supports password authentication.
+    #[arg(long)]
+    pub target_user: Option<String>,
+    /// Environment variable containing the warehouse password.
+    #[arg(long)]
+    pub target_password_env: Option<String>,
     #[arg(long, default_value = "/var/lib/culprit")]
     pub runtime_root: PathBuf,
 }
@@ -139,23 +136,21 @@ pub(crate) async fn run(
     let target_spec = preset.configure(
         args.pipeline,
         TargetOptions {
+            endpoint: args.target_endpoint,
+            database: args.target_database,
+            user: args.target_user,
+            password_env: args.target_password_env,
             azure: AzureOptions {
                 storage_account: args.storage_account,
-                storage_container: Some(args.storage_container),
-                endpoint: args.adx_endpoint,
-                database: Some(args.adx_database),
+                storage_container: args.storage_container,
                 tenant_id: args.tenant_id,
                 client_id: args.client_id,
             },
             aws: AwsOptions {
                 bucket: args.s3_bucket,
-                region: Some(args.s3_region),
+                region: args.s3_region,
                 expected_owner: args.s3_expected_owner,
-                endpoint: args.clickhouse_endpoint,
-                database: Some(args.clickhouse_database),
                 profile: args.aws_profile,
-                user: Some(args.clickhouse_user),
-                password_env: Some(args.clickhouse_password_env),
             },
         },
         aws_owner,
