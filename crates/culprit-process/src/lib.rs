@@ -12,7 +12,7 @@ use process_wrap::tokio::JobObject;
 use process_wrap::tokio::ProcessGroup;
 use process_wrap::tokio::{ChildWrapper, CommandWrap, KillOnDrop};
 use std::ffi::{OsStr, OsString};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{CommandArgs, CommandEnvs, ExitStatus, Output, Stdio};
 use std::time::Duration;
 use tokio::io::AsyncReadExt;
@@ -168,6 +168,44 @@ pub const AZURE_CLI_ENV: &[&str] = &[
 
 /// Non-secret OpenSSH agent and ticket-cache location variables.
 pub const SSH_ENV: &[&str] = &["SSH_AUTH_SOCK", "KRB5CCNAME"];
+
+/// Return whether `path` is a regular file with execute permission (or any regular file on Windows).
+pub fn is_executable_file(path: &Path) -> bool {
+    let Ok(metadata) = std::fs::metadata(path) else {
+        return false;
+    };
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        metadata.is_file() && metadata.permissions().mode() & 0o111 != 0
+    }
+    #[cfg(not(unix))]
+    {
+        metadata.is_file()
+    }
+}
+
+/// Collect absolute search directories from an inherited `PATH` followed by `extra_dirs`, dropping
+/// relative entries and duplicates so the current working directory can never hijack child launches.
+pub fn absolute_search_paths(inherited_path: Option<&OsStr>, extra_dirs: &[PathBuf]) -> Vec<PathBuf> {
+    let mut paths: Vec<PathBuf> =
+        inherited_path.into_iter().flat_map(std::env::split_paths).filter(|path| path.is_absolute()).collect();
+    for dir in extra_dirs {
+        if dir.is_absolute() && !paths.contains(dir) {
+            paths.push(dir.clone());
+        }
+    }
+    paths
+}
+
+/// Resolve the first executable matching any name in `names` within `absolute_search_paths`.
+pub fn resolve_executable(names: &[&str], inherited_path: Option<&OsStr>, extra_dirs: &[PathBuf]) -> Option<PathBuf> {
+    let paths = absolute_search_paths(inherited_path, extra_dirs);
+    paths
+        .iter()
+        .flat_map(|dir| names.iter().map(move |name| dir.join(name)))
+        .find(|candidate| is_executable_file(candidate))
+}
 
 /// Build a command with a cleared environment containing only the explicitly allow-listed parent variables.
 pub fn command(program: impl AsRef<OsStr>, allow_inherited_env: &[&str]) -> Command {
@@ -721,5 +759,27 @@ mod tests {
         assert!(owned.finished);
         let _ = std::fs::remove_file(&ready2);
         let _ = std::fs::remove_file(&path2);
+    }
+
+    #[test]
+    fn resolve_executable_drops_relative_path_entries() {
+        let dir = std::env::temp_dir().join(format!(
+            "culprit-process-resolve-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let tool = dir.join("sample-tool");
+        std::fs::write(&tool, b"#!/bin/sh\n").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let relative = std::env::join_paths([PathBuf::from("."), PathBuf::from("relative-dir")]).unwrap();
+        assert_eq!(resolve_executable(&["sample-tool"], Some(&relative), &[]), None);
+        assert_eq!(resolve_executable(&["sample-tool"], Some(&relative), std::slice::from_ref(&dir)), Some(tool));
+        assert_eq!(absolute_search_paths(Some(&relative), std::slice::from_ref(&dir)), vec![dir.clone()]);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
