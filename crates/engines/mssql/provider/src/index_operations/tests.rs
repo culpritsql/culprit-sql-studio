@@ -1,7 +1,8 @@
 use super::*;
 use crate::{
+    read::invalid_data,
     resources::test_support::{FakeRead, replace},
-    value::Val,
+    value::{Rec, Val},
 };
 use culprit_core::telemetry::MssqlIndexCounter::*;
 pub(crate) fn layout_row(sequential: bool, missing: &[&str]) -> Rec {
