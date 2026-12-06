@@ -179,5 +179,5 @@ pub(crate) fn unsupported() -> Error {
 #[cfg(test)]
 mod tests;
 
-#[cfg(test)]
-mod native_tests;
+#[cfg(any(test, feature = "native-test-support"))]
+pub(crate) mod native_tests;

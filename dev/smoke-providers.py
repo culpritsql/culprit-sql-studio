@@ -103,7 +103,7 @@ OPTIONAL_NATIVE_MODULES = {
     ),
     "culprit-mssql-provider": (
         "activity::native_tests::census::idle_connections::",
-        "telemetry::replication::native_tests::", "jobs::",
+        "telemetry::replication::native_tests::",
         "an_owned_native_page_task_holder_requires_the_reported_pointer_and_exact_current_request",
         "local_native_writer_plans_keep_targeted_writes_separate_from_readers_and_other_resources",
         "exact_original_scalar_metadata_is_observed_without_memory_collection",
@@ -126,6 +126,7 @@ MSSQL_REFUSED_CONNECTION = "registry::mssql::refused_connection::"
 MSSQL_RELATIONAL_INPUT_TESTS = "registry::mssql::relational_inputs::"
 MSSQL_NATIVE_CAPTURES = "registry::mssql::native_captures::"
 MSSQL_AGENT_TESTS = MSSQL_NATIVE_CAPTURES + "jobs::"
+MSSQL_CDC_TESTS = MSSQL_NATIVE_CAPTURES + "cdc::"
 MSSQL_INSTANCE_CENSUS = MSSQL_NATIVE_CAPTURES + "census::"
 MSSQL_SCHEMA_QUEUE = MSSQL_NATIVE_CAPTURES + "schema_queue::"
 MYSQL_OPERATIONAL_TESTS = "registry::mysql::fixture::operational::"
@@ -590,7 +591,7 @@ SELECT 1;"""
         optional = OPTIONAL_NATIVE_MODULES.get(crate, ())
         if self.fixture.engine == "mssql" and crate == "culprit-workspace":
             optional += (MSSQL_SCALAR_GRANT_TEST, MSSQL_REFUSED_CONNECTION, MSSQL_QUERY_HISTORY_TEST,
-                         MSSQL_AGENT_TESTS, MSSQL_INSTANCE_CENSUS, MSSQL_SCHEMA_QUEUE, AG_WORKLOAD_TEST,
+                         MSSQL_AGENT_TESTS, MSSQL_CDC_TESTS, MSSQL_INSTANCE_CENSUS, MSSQL_SCHEMA_QUEUE, AG_WORKLOAD_TEST,
                          MSSQL_DATABASE_COUNTER_TEST)
         skips += [module for module in optional if module not in selection]
         run_tests(self.commands, crate, selection, self.test_environment() | (environment or {}),
@@ -1171,7 +1172,7 @@ DO $$ BEGIN FOR i IN 1..1000000 LOOP PERFORM pg_current_xact_id(); COMMIT; END L
             database.seed()
             database.verify(args.test or [
                 ("culprit-workspace", MSSQL_AGENT_TESTS),
-                ("culprit-mssql-provider", "jobs::native_tests::cdc::"),
+                ("culprit-workspace", MSSQL_CDC_TESTS),
             ])
         count += 1
     if "mssql-hadr" in args.fixtures:

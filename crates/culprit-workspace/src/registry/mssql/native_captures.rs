@@ -13,6 +13,7 @@ use std::sync::Arc;
 mod backup_history;
 mod blocking;
 mod catalog;
+mod cdc;
 mod census;
 mod change_feed;
 mod current_work;

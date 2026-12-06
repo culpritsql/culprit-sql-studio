@@ -1005,7 +1005,7 @@ class NativeSelection(unittest.TestCase):
         dedicated = [smoke.MSSQL_EMPTY_CATALOG_TEST,
                      *smoke.MSSQL_FULL_TEXT_TESTS, smoke.MSSQL_SQL2016_TEST]
         for selection, expected in [
-            ("native_tests::", [mars_control, "telemetry::replication::native_tests::", "jobs::", strict_holder, strict_writer, cache_control, phase_control]),
+            ("native_tests::", [mars_control, "telemetry::replication::native_tests::", strict_holder, strict_writer, cache_control, phase_control]),
             ("jobs::native_tests::", [mars_control, "telemetry::replication::native_tests::", strict_holder, strict_writer, cache_control, phase_control]),
         ]:
             with self.subTest(selection=selection), patch.object(smoke, "run_tests") as run_tests:

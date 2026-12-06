@@ -25,6 +25,7 @@ pub use crate::activity::page_targets::native_tests::worker_starvation_native::{
     run_worker_starvation_case, save_worker_starvation_receipt,
 };
 pub use crate::conn::{configured_ca_extends_system_roots, parsed_tls_mode, parsed_tls_verification};
+pub use crate::jobs::native_tests::cdc::{Fixture as CdcFixture, PRIVATE_PAYLOAD};
 
 pub use crate::relational_inputs::native_tests::psp::{
     PspAcceptanceHost, PspPopulations, PspVariant, run_psp_acceptance,
