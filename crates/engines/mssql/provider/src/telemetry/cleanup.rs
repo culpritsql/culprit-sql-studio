@@ -70,7 +70,7 @@ pub(super) fn profile_source(
         ));
     }
     let guard = culprit_core::read_adapter::SourceProfileGuard::new(request, admission)?;
-    let io = ReadSession::collection(pool, request.budget.clone())?.with_profile(guard.clone());
+    let io = ReadSession::collection(pool, request.budget.clone())?.with_profile(guard.native_guard());
     let inner =
         CleanupSource::with_io_and_policy(io, request, host, port, Some(guard), admission.builtin_policy().cloned())?;
     Ok(Box::new(inner))

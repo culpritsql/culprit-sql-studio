@@ -82,7 +82,7 @@ impl Admission {
 /// The existing Pool calls this only immediately before its real SET batch.
 pub(crate) struct SetupWork {
     admission: Option<Arc<Admission>>,
-    profile: Option<culprit_core::read_adapter::SourceProfileGuard>,
+    profile: Option<culprit_read::NativeProfileGuard>,
     metrics: crate::read_metrics::Metrics,
     queries: std::sync::atomic::AtomicU32,
 }
@@ -103,7 +103,7 @@ impl SetupWork {
             queries: Default::default(),
         }
     }
-    pub(crate) fn for_profile(profile: culprit_core::read_adapter::SourceProfileGuard) -> Self {
+    pub(crate) fn for_profile(profile: culprit_read::NativeProfileGuard) -> Self {
         Self { profile: Some(profile), ..Self::observation() }
     }
     pub(crate) fn check_profile(&self) -> Result<()> {

@@ -128,7 +128,7 @@ pub(crate) fn safety_source(
                 return Err(crate::read::invalid_data());
             }
             let guard = SourceProfileGuard::new(request, profile)?;
-            let io = Session::collection(pool, request.budget.clone())?.with_profile(guard.clone());
+            let io = Session::collection(pool, request.budget.clone())?.with_profile(guard.native_guard());
             let inner = worker_starvation::WorkerStarvationSource::with_io(io, request, host, port)?;
             Ok(Box::new(GuardedTelemetrySource::new(inner, guard)))
         }
@@ -178,7 +178,7 @@ pub(crate) fn safety_source(
                 return Err(crate::read::invalid_data());
             }
             let guard = SourceProfileGuard::new(request, profile)?;
-            let io = Session::collection(pool, request.budget.clone())?.with_profile(guard.clone());
+            let io = Session::collection(pool, request.budget.clone())?.with_profile(guard.native_guard());
             let inner = streamed::StreamedSnapshot::with_io(
                 io,
                 request,
@@ -193,7 +193,7 @@ pub(crate) fn safety_source(
                 return Err(crate::read::invalid_data());
             }
             let guard = SourceProfileGuard::new(request, profile)?;
-            let io = Session::collection(pool, request.budget.clone())?.with_profile(guard.clone());
+            let io = Session::collection(pool, request.budget.clone())?.with_profile(guard.native_guard());
             let inner = current_request_work::Source::with_io(io, request, host, port)?;
             Ok(Box::new(GuardedTelemetrySource::new(inner, guard)))
         }
@@ -204,7 +204,7 @@ pub(crate) fn safety_source(
                 return Err(crate::read::invalid_data());
             }
             let guard = SourceProfileGuard::new(request, profile)?;
-            let io = Session::collection(pool, request.budget.clone())?.with_profile(guard.clone());
+            let io = Session::collection(pool, request.budget.clone())?.with_profile(guard.native_guard());
             let inner = current_execution_profile::CurrentExecutionProfileSource::with_io(io, request, host, port)?;
             Ok(Box::new(GuardedTelemetrySource::new(inner, guard)))
         }
@@ -213,7 +213,7 @@ pub(crate) fn safety_source(
                 return Err(crate::read::invalid_data());
             }
             let guard = SourceProfileGuard::new(request, profile)?;
-            let io = Session::collection(pool, request.budget.clone())?.with_profile(guard.clone());
+            let io = Session::collection(pool, request.budget.clone())?.with_profile(guard.native_guard());
             let inner = cache_entry_memory::CacheEntryMemorySource::with_io(io, request, host, port)?;
             Ok(Box::new(GuardedTelemetrySource::new(inner, guard)))
         }
@@ -223,7 +223,7 @@ pub(crate) fn safety_source(
                 return Err(crate::read::invalid_data());
             }
             let guard = SourceProfileGuard::new(request, profile)?;
-            let io = Session::collection(pool, request.budget.clone())?.with_profile(guard.clone());
+            let io = Session::collection(pool, request.budget.clone())?.with_profile(guard.native_guard());
             let inner = task_space::TaskSpaceSource::from_validated_io(io, bounded, host, port)?;
             Ok(Box::new(GuardedTelemetrySource::new(inner, guard)))
         }
@@ -232,7 +232,7 @@ pub(crate) fn safety_source(
                 return Err(crate::read::invalid_data());
             }
             let guard = SourceProfileGuard::new(request, profile)?;
-            let io = Session::collection(pool, request.budget.clone())?.with_profile(guard.clone());
+            let io = Session::collection(pool, request.budget.clone())?.with_profile(guard.native_guard());
             let inner =
                 streamed::StreamedSnapshot::with_io(io, request, host, port, retained_definitions::RetainedPlans)?;
             Ok(Box::new(GuardedTelemetrySource::new(inner, guard)))
@@ -244,7 +244,7 @@ pub(crate) fn safety_source(
                 return Err(crate::read::invalid_data());
             }
             let guard = SourceProfileGuard::new(request, profile)?;
-            let io = Session::collection(pool, request.budget.clone())?.with_profile(guard.clone());
+            let io = Session::collection(pool, request.budget.clone())?.with_profile(guard.native_guard());
             let inner = streamed::StreamedSnapshot::with_io(io, request, host, port, compilation::QueryCompilation)?;
             Ok(Box::new(GuardedTelemetrySource::new(inner, guard)))
         }
