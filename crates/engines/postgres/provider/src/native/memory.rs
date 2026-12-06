@@ -16,13 +16,13 @@ use std::collections::{BTreeMap, BTreeSet};
 pub(crate) const SOURCE_NAME: &str = culprit_postgres_knowledge::scan::SHARED_MEMORY_ALLOCATIONS;
 const NATIVE_OBJECT: &str = "pg_catalog.pg_shmem_allocations";
 const MIN_VERSION: u32 = 130_000;
-const MAX_ALLOCATIONS: usize = 4096;
+pub const MAX_ALLOCATIONS: usize = 4096;
 const NAME_COLUMN: &str = "name";
 const OFFSET_COLUMN: &str = "off";
 const FIELDS: &[&str] = &["size", "allocated_size"];
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Access {
+pub enum Access {
     Available,
     Restricted,
     Unsupported,
@@ -32,7 +32,7 @@ pub(crate) fn supported(version: u32) -> bool {
     version >= MIN_VERSION
 }
 
-pub(crate) async fn access<R: QueryRead>(reader: &mut R, version: u32) -> Result<Access> {
+pub async fn access<R: QueryRead>(reader: &mut R, version: u32) -> Result<Access> {
     if !supported(version) {
         return Ok(Access::Unsupported);
     }
@@ -63,7 +63,7 @@ fn query(limit: usize) -> String {
 }
 
 /// Reuse the caller's owned native session and shutdown policy. No new connection or instrumentation is created.
-pub(crate) async fn read<R: QueryRead>(
+pub async fn read<R: QueryRead>(
     reader: &mut R,
     version: u32,
     started_at: &str,

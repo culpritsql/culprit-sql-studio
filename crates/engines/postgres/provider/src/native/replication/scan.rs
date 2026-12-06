@@ -122,6 +122,3 @@ async fn context<R: QueryRead>(reader: &mut R) -> Result<Context> {
         replay_pause_access: ReplayPauseAccess::from_row(&row)?,
     })
 }
-
-#[cfg(test)]
-mod tests;

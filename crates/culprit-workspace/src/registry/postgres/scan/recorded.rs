@@ -1,32 +1,30 @@
 //! The existing supervisor fixture supplies real recorded native identity; no application SQL is executed here.
-use crate::{
-    connect::INTERACTIVE,
-    native_test_support::{self, case},
-    read::{ApplicationReadScope, ReadSession},
-};
+use super::*;
 use culprit_core::{RecordedStatement, SnapshotOptions, telemetry::*};
+use culprit_pgwire_host::{ApplicationReadScope, INTERACTIVE, ReadSession};
+use culprit_postgres_provider::native_test_support::{self, case};
 use culprit_read::cancellation::CollectionCancellation;
 use std::time::Duration;
 
 #[tokio::test]
 #[ignore = "requires the existing nonce-owned PostgreSQL supervisor; recorded native entry/current estimated replan only"]
 async fn owned_recorded_statement_resolves_full_native_entry_and_refuses_rebinding_before_planning() {
-    let roster = crate::native_roster();
+    let roster = inspection::roster();
     let cancellation = CollectionCancellation::default();
     let database = native_test_support::connection_spec().database.unwrap();
     let specification = native_test_support::specification(&database, CollectionBudget::default()).await;
-    let provider = crate::PostgresProvider::new(&specification).unwrap();
+    let provider = PostgresProvider::new(&specification).unwrap();
     let outcome = case::finish(Duration::from_secs(90), &cancellation, async {
         let scope = ApplicationReadScope::until(tokio::time::Instant::now() + Duration::from_secs(10));
         let mut reader = ReadSession::application(
             {
                 let owner = roster.require(&culprit_postgres_portable::ID).unwrap();
-                crate::wire::connector(&specification, owner)
+                inspection::connector(&specification, owner)
             }?,
             INTERACTIVE,
             scope,
         );
-        let own = crate::read::query_one(
+        let own = culprit_pgwire_host::read::query_one(
             &mut reader,
             "SELECT oid::text AS userid FROM pg_catalog.pg_roles WHERE rolname=session_user",
         )
@@ -35,7 +33,7 @@ async fn owned_recorded_statement_resolves_full_native_entry_and_refuses_rebindi
         let options = SnapshotOptions { plans: 0, top_queries: 32, ..Default::default() };
         let acquired = case::admitted(&cancellation, provider.acquire("recorded-native-entry", &options)).await?;
         let snapshot = culprit_core::SnapshotAcquisition::from_postgres(acquired, &options)?
-            .compose(provider.engine(), &crate::native_roster())?;
+            .compose(provider.engine(), &inspection::roster())?;
         let query = snapshot
             .queries()
             .iter()

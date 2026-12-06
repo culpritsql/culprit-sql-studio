@@ -304,7 +304,7 @@ pub(crate) fn validate_guarded_sample(sample: &StatementCounterSample, meta: &Me
     Ok(())
 }
 
-pub(crate) fn validate_guarded_definition(
+pub fn validate_guarded_definition(
     identity: &NativeQueryIdentity,
     observed_at: &str,
     meta: &Metadata,
@@ -470,7 +470,7 @@ pub(crate) fn counters(row: &Row, meta: &Metadata) -> Result<StatementCounterSam
     }
     Ok(sample)
 }
-pub(crate) fn definition(row: &Row, meta: &Metadata) -> Result<(NativeQueryIdentity, family::StatementDefinition)> {
+pub fn definition(row: &Row, meta: &Metadata) -> Result<(NativeQueryIdentity, family::StatementDefinition)> {
     let statement = family::identity(row)?;
     let identity = qualified_identity(row, &meta.database_oid, &meta.started_at, &statement)?;
     let native = family::definition(row, statement, family::DefinitionColumn::Query.alias())?;

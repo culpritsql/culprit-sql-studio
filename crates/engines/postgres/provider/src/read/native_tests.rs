@@ -2,10 +2,7 @@
 use super::*;
 use crate::connect::Connector;
 
-use culprit_core::{
-    ConnectionSpec,
-    telemetry::{CollectionBudget, CollectionStop, SourceShutdown},
-};
+use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown, connection::ConnectionSpec};
 use std::time::Duration;
 
 fn spec() -> ConnectionSpec {

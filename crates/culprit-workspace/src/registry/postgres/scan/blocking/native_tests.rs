@@ -1,10 +1,8 @@
 //! An owned, nonce-qualified server only. Fixture writers are separate from the read-only observer.
 use super::*;
-use crate::{
-    read::{NativeRead, ReadSession},
-    rows::quote_ident,
-};
+use culprit_pgwire_host::{NativeRead, ReadSession};
 use culprit_protocol::connection::ConnectionSpec;
+use inspection::quote_ident;
 
 use culprit_model::plan::DefinitionPayload;
 use culprit_protocol::SourceShutdown;
@@ -53,7 +51,7 @@ struct Fixture {
 }
 impl Fixture {
     async fn open() -> Self {
-        let roster = crate::native_roster();
+        let roster = inspection::roster();
         let nonce = std::env::var("CULPRIT_PG_ACTIVITY_FIXTURE_NONCE").expect("owned native fixture nonce");
         assert!(nonce.len() == 24 && nonce.bytes().all(|byte| byte.is_ascii_hexdigit()));
         assert_eq!(std::env::var("CULPRIT_SMOKE_ENGINE").unwrap(), "postgres");
@@ -73,7 +71,7 @@ impl Fixture {
         };
         let admin = {
             let owner = roster.require(&culprit_postgres_portable::ID).unwrap();
-            crate::wire::connector(&specification, owner)
+            inspection::connector(&specification, owner)
         }
         .unwrap()
         .connect_unconfigured()
@@ -116,19 +114,19 @@ impl Fixture {
     }
 
     async fn prepare(&mut self) {
-        let roster = crate::native_roster();
+        let roster = inspection::roster();
         let started = std::time::Instant::now();
         self.admin.batch_execute(&format!("CREATE DATABASE {}", quote_ident(&self.selected))).await.unwrap();
         self.admin.batch_execute(&format!("CREATE DATABASE {}", quote_ident(&self.peer))).await.unwrap();
         self.admin.batch_execute(&format!("CREATE ROLE {} NOLOGIN", quote_ident(&self.role))).await.unwrap();
         let selected = {
             let owner = roster.require(&culprit_postgres_portable::ID).unwrap();
-            crate::wire::connector(&self.route(&self.selected), owner)
+            inspection::connector(&self.route(&self.selected), owner)
         }
         .unwrap();
         let peer = {
             let owner = roster.require(&culprit_postgres_portable::ID).unwrap();
-            crate::wire::connector(&self.route(&self.peer), owner)
+            inspection::connector(&self.route(&self.peer), owner)
         }
         .unwrap();
         self.actor = Some(selected.connect_unconfigured().await.unwrap().into_fixture_client());
@@ -173,14 +171,13 @@ impl Fixture {
     }
 
     async fn prove_scope_and_blocking(&mut self) {
-        let roster = crate::native_roster();
+        let roster = inspection::roster();
         let actor = self.actor.as_ref().unwrap();
         let waiter_pid: i32 = actor.query_one("SELECT pg_backend_pid()", &[]).await.unwrap().get(0);
         let owner_pid: i32 =
             self.holder.as_ref().unwrap().query_one("SELECT pg_backend_pid()", &[]).await.unwrap().get(0);
         let observer = self.observer.as_mut().unwrap();
-        let before =
-            super::super::super::metadata::read(observer, "127.0.0.1", self.specification.port.unwrap()).await.unwrap();
+        let before = inspection::metadata::read(observer, "127.0.0.1", self.specification.port.unwrap()).await.unwrap();
         let budget = CollectionBudget { max_snapshot_rows: 2, ..Default::default() };
         let mut healthy = observe(observer, &before, &budget).await.unwrap();
         assert_eq!(
@@ -271,7 +268,7 @@ impl Fixture {
                 .any(|owner_ref| owner_ref.session().as_ref() == Some(&owner.key.session))
         );
         let keys = blocked.observations().into_iter().map(|row| row.key).collect();
-        enrich(observer, &mut blocked, &keys, 4096, false, crate::fixture_owner().grammar()).await.unwrap();
+        enrich(observer, &mut blocked, &keys, 4096, false, inspection::owner().grammar()).await.unwrap();
         let waiter = blocked.records[0].facts.as_ref().unwrap();
         assert_eq!(waiter.key, request_key);
         assert!(
@@ -288,8 +285,7 @@ impl Fixture {
         assert_eq!(blocking.waiting, 1);
         assert_eq!(blocking.chains[0].head, owner_pid.to_string());
         assert_eq!(blocking.chains[0].head_kind, culprit_core::HeadKind::IdleInTransaction);
-        let after =
-            super::super::super::metadata::read(observer, "127.0.0.1", self.specification.port.unwrap()).await.unwrap();
+        let after = inspection::metadata::read(observer, "127.0.0.1", self.specification.port.unwrap()).await.unwrap();
         assert!(before.same_source(&after));
         let shutdown = observer.inner.close().await;
         assert_eq!(shutdown, SourceShutdown::Quiescent);

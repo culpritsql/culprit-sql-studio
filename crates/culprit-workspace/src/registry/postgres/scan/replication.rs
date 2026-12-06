@@ -1,5 +1,10 @@
-use super::*;
-use crate::native::replication::tests::{native_row, sender, slot};
+use culprit_model::{Error, ErrorCode, Platform, Result};
+use culprit_pgwire::rows::Row;
+use culprit_pgwire_host::QueryRead;
+use culprit_postgres_knowledge::replication::ReplayPauseAccess;
+use culprit_postgres_provider::native_test_support::inspection::read_replication as acquire;
+use culprit_postgres_provider::native_test_support::replication_rows::{native_row, sender, slot};
+use culprit_protocol::{CollectionStop, ObservationReadContext};
 use std::collections::VecDeque;
 
 #[derive(Default)]

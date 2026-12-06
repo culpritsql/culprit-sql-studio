@@ -170,3 +170,6 @@ impl culprit_core::TelemetryProvider for PostgresBinding {
 
 #[cfg(test)]
 mod fixtures;
+
+#[cfg(test)]
+mod scan;

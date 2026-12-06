@@ -12,7 +12,7 @@ use culprit_protocol::NativeReadContext;
 type PostgresSettingsRead = culprit_postgres_knowledge::settings::cohort::PostgresSettingsRead<SettingRow>;
 use culprit_postgres_knowledge::settings::SCAN;
 
-pub(crate) struct CollectedSettings {
+pub struct CollectedSettings {
     pub read: PostgresSettingsRead,
     pub values: Vec<Setting>,
     pub failure: Option<Error>,
@@ -122,7 +122,5 @@ pub(crate) async fn scan<R: QueryRead>(reader: &mut R, host: &str, port: u16) ->
     }
 }
 
-#[cfg(test)]
-mod native_tests;
 #[cfg(test)]
 mod tests;

@@ -603,11 +603,11 @@ SELECT 1;"""
             self.test("culprit-workspace", "live_providers::native_telemetry_", library=False)
             self.test("culprit-postgres-provider", "read::native_tests::")
             self.test("culprit-workspace", "registry::postgres::telemetry::native_tests::", test_features=("postgres-native-tests",))
-            self.test("culprit-postgres-provider", "native::memory::tests::live_")
-            self.test("culprit-postgres-provider", "native::cleanup::tests::live_")
+            self.test("culprit-workspace", "registry::postgres::scan::memory::live_", test_features=("postgres-native-tests",))
+            self.test("culprit-workspace", "registry::postgres::scan::cleanup::live_", test_features=("postgres-native-tests",))
             self.test("culprit-postgres-provider", "wire::tests::live_table_preview")
             if fixture.name == "timescale":
-                self.test("culprit-postgres-provider", "timescale::tests::live_")
+                self.test("culprit-workspace", "registry::postgres::scan::timescale::live_", test_features=("postgres-native-tests",))
                 self.test("culprit-workspace", "registry::postgres::telemetry::native_tests::jobs::compatibility::", test_features=("postgres-native-tests",))
                 self.test("culprit-workspace", "registry::postgres::telemetry::native_tests::jobs::limits::", test_features=("postgres-native-tests",))
             else:

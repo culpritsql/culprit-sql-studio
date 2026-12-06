@@ -58,3 +58,21 @@ pub mod progress {
     pub use crate::progress::vacuum::{SOURCE as VACUUM, sql as vacuum_sql};
 }
 pub use crate::jobs::collect_fixture as collect_jobs;
+pub use crate::{
+    catalog::settings as collect_settings, memory::collect_from as collect_memory,
+    pressure::collect as collect_pressure,
+};
+pub mod memory {
+    pub use crate::native::memory::{Access, MAX_ALLOCATIONS, access, read};
+}
+
+pub mod statements {
+    pub use crate::native::statements::{definition, validate_guarded_definition};
+}
+
+pub mod live_blocking {
+    pub use crate::native::activity::{
+        blocking::{BlockingReadOptions, LockProjection, blockers, observe_blocking, unqualified_owner_ids},
+        enrich, observe, observe_limited, project,
+    };
+}
