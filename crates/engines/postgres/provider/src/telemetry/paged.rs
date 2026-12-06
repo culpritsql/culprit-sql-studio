@@ -13,7 +13,7 @@ use culprit_protocol::{
 use culprit_read::{
     ClientReadMetrics, NativePagedCapture, NativeProfileGuard, ReadBatch, SnapshotRecheck, SnapshotScope,
 };
-pub(super) struct PostgresSnapshotReader<R = ReadSession> {
+pub struct PostgresSnapshotReader<R = ReadSession> {
     pub(super) owner: culprit_model::ResolvedEngine,
     pub(super) io: R,
     pub(super) subject: CollectionSubject,
@@ -32,6 +32,40 @@ pub(super) struct PostgresSnapshotReader<R = ReadSession> {
 }
 // Opening and closing identity checks around the ordinary four-statement snapshot.
 const OWNER_BRACKETED_SNAPSHOT_QUERIES: u32 = 6;
+
+impl PostgresSnapshotReader {
+    pub(crate) fn new(
+        connector: culprit_pgwire_host::Connector,
+        recipe: Recipe,
+        subject: CollectionSubject,
+        budget: CollectionBudget,
+        profile: Option<NativeProfileGuard>,
+        required_major: Option<u32>,
+    ) -> Self {
+        let io = ReadSession::new(connector.clone(), budget.clone());
+        let io = match &profile {
+            Some(profile) => io.with_profile(profile.clone()),
+            None => io,
+        };
+        Self {
+            owner: connector.owner(),
+            host: connector.host.clone(),
+            port: connector.port,
+            io,
+            budget,
+            recipe,
+            metadata: None,
+            instance: None,
+            memory_access: native::memory::Access::Unsupported,
+            rows_read: 0,
+            acquisition: None,
+            generation: None,
+            subject,
+            required_major,
+            profile,
+        }
+    }
+}
 
 impl<R: SnapshotIo> PostgresSnapshotReader<R> {
     async fn snapshot_metadata(&mut self) -> Result<Metadata> {

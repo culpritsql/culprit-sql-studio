@@ -1,7 +1,7 @@
 //! Provider-owned recipes over the common capture contract and bounded native reader.
 use culprit_core::telemetry::PostgresQuestion;
 
-mod activity;
+pub(crate) mod activity;
 mod blocking;
 pub(crate) mod focused;
 #[cfg(test)]
@@ -16,6 +16,7 @@ mod statement_profile;
 mod transaction_metadata;
 use crate::connect::Connector;
 use crate::native;
+#[cfg(test)]
 use crate::native::metadata::{self, Metadata};
 
 use crate::read::{NativeRead, ReadSession};
@@ -26,7 +27,7 @@ use culprit_read::ReadBatch;
 pub(crate) use recipes::{declarations, open as source, profile_selectors, profile_source};
 use snapshot_io::SnapshotIo;
 mod page_rows;
-mod paged;
+pub(crate) mod paged;
 use culprit_postgres_knowledge::paged_capture::PageRead as Recipe;
 use paged::PostgresSnapshotReader;
 
@@ -39,30 +40,19 @@ fn bound_source<R: SnapshotIo>(
     SnapshotSource::new(BoundPagedReader::new(reader, PostgresPageBinding::new(request)), request)
 }
 pub(crate) async fn resources(
-    connector: Connector,
+    provider: &crate::PostgresProvider,
     request: &ResourceDiscoveryRequest,
 ) -> Result<Vec<CollectionResource>> {
     request.budget.validate()?;
     if request.kind != SharedResourceKind::Instance {
         return Err(Error::new(ErrorCode::Unsupported, culprit_core::t!("collection.unsupported")));
     }
-    let host = connector.host.clone();
-    let port = connector.port;
-    let mut reader = ReadSession::new(connector, request.budget.clone());
-    let result = async {
-        let metadata = metadata::read(&mut reader, &host, port).await?;
-        let instance = native::instance::read(&mut reader, metadata.version).await?;
-        let collections = recipes::collections_for(&instance.identity);
-        let resources =
-            vec![CollectionResource { identity: instance.identity, observed_at: instance.observed_at, collections }];
-        request.validate_result(&resources)?;
-        Ok(resources)
-    }
-    .await;
-    if reader.close().await == SourceShutdown::Unconfirmed {
-        return Err(CollectionStop::CancellationUnconfirmed.error());
-    }
-    result
+    let instance = provider.discover_instance(&request.budget).await?;
+    let collections = recipes::collections_for(&instance.identity);
+    let resources =
+        vec![CollectionResource { identity: instance.identity, observed_at: instance.observed_at, collections }];
+    request.validate_result(&resources)?;
+    Ok(resources)
 }
 
 fn snapshot_source(
@@ -78,32 +68,15 @@ fn snapshot_source_with_profile(
     recipe: Recipe,
     profile: Option<culprit_core::read_adapter::SourceProfileGuard>,
 ) -> Result<Box<dyn TelemetrySource>> {
-    let io = ReadSession::new(connector.clone(), request.budget.clone());
-    let io = match &profile {
-        Some(profile) => io.with_profile(profile.native_guard()),
-        None => io,
-    };
-    let reader = PostgresSnapshotReader {
-        owner: connector.owner(),
-        host: connector.host.clone(),
-        port: connector.port,
-        io,
-        budget: request.budget.clone(),
+    let required_major = required_major(profile.as_ref())?;
+    let reader = PostgresSnapshotReader::new(
+        connector,
         recipe,
-        metadata: None,
-        instance: None,
-        memory_access: native::memory::Access::Unsupported,
-        rows_read: 0,
-        acquisition: None,
-        generation: None,
-        subject: request.subject.clone(),
-        required_major: profile
-            .as_ref()
-            .and_then(|guard| guard.builtin_policy())
-            .map(crate::builtin_safety::validated_major)
-            .transpose()?,
-        profile: profile.map(|guard| guard.native_guard()),
-    };
+        request.subject.clone(),
+        request.budget.clone(),
+        profile.map(|guard| guard.native_guard()),
+        required_major,
+    );
     Ok(Box::new(bound_source(reader, request)?))
 }
 pub(crate) fn safety_source(

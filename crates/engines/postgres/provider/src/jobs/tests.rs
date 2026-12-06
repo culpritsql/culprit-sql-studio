@@ -6,7 +6,7 @@ fn frozen(io: crate::progress::test_support::Reader) -> Box<dyn TelemetrySource>
         selection: CollectionSelection::plain_snapshot(SnapshotDataset::Jobs),
         budget: bounded_budget(&CollectionBudget::default()),
     };
-    let reader = Reader {
+    let reader = JobReader {
         io,
         host: "fixture.invalid".into(),
         port: 9,

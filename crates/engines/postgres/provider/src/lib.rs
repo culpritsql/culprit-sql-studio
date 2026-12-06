@@ -2,6 +2,7 @@
 
 mod builtin_safety;
 pub use builtin_safety::verify as verify_builtin_safety;
+pub mod capture;
 mod catalog;
 mod collect;
 pub(crate) use culprit_pgwire_host::connect;
@@ -167,7 +168,7 @@ impl culprit_core::TelemetryProvider for PostgresProvider {
         &self,
         request: &culprit_core::telemetry::ResourceDiscoveryRequest,
     ) -> Result<Vec<culprit_core::telemetry::CollectionResource>> {
-        telemetry::resources(self.connector.clone(), request).await
+        telemetry::resources(self, request).await
     }
 }
 

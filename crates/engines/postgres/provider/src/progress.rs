@@ -11,11 +11,15 @@ use culprit_postgres_knowledge::request_work::progress::{copy_text, no_operator_
 use crate::connect::Connector;
 use crate::read::NativeRead;
 use crate::{native, read::ReadSession};
+#[cfg(test)]
 use culprit_core::telemetry::*;
+use culprit_protocol::{
+    CollectionBudget, CollectionStop, SourceShutdown, request_work::MAX_CURRENT_REQUEST_WORK_SQL_BYTES,
+};
 mod analyze;
 mod cluster;
 mod copy;
-mod frozen;
+pub(crate) mod frozen;
 mod index;
 pub(crate) use index::read_wait;
 mod maintenance;

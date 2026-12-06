@@ -1,7 +1,7 @@
 //! Bind the admitted activity request to the original native reader.
 use super::*;
 use culprit_core::read_adapter::{BoundFrozenReader, FrozenSource, SourceProfileGuard, bind_postgres_activity};
-mod reader;
+pub(crate) mod reader;
 use reader::ActivityReader;
 pub(super) use reader::bounded_budget;
 #[cfg(test)]

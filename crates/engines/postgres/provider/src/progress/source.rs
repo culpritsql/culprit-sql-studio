@@ -4,6 +4,7 @@ use super::*;
 use culprit_core::read_adapter::{
     BoundFrozenReader, FrozenSource, SourceProfileGuard, bind_postgres_focused_frame, postgres_progress_focus,
 };
+use culprit_core::telemetry::*;
 use culprit_postgres_knowledge::request_work::acquisition::FocusedProgress;
 
 pub(crate) fn source(connector: Connector, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
@@ -68,6 +69,7 @@ pub(crate) fn fixture_source(io: super::test_support::Reader, request: &Collecti
 mod tests {
     use super::*;
     use crate::progress::test_support::{self, Reader as NativeReader};
+    use culprit_core::telemetry::*;
     fn frozen(io: NativeReader) -> Box<dyn TelemetrySource> {
         let request = CollectionRequest {
             subject: CollectionSubject::Database,
