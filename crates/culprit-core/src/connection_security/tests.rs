@@ -534,3 +534,54 @@ fn token_authentication_refuses_explicit_downgraded_raw_routes() {
         }
     }
 }
+
+#[test]
+#[cfg(not(target_family = "wasm"))]
+fn mysql_system_ca_and_conflicting_aliases_match_connector_in_validate_route() {
+    let roster = culprit_portable_roster::builtin_roster();
+    let owner = roster.require(&crate::engine_ids::MYSQL).unwrap();
+    let security = owner.spec().connection_security().unwrap();
+    assert!(security.has_system_ca_selector());
+    for selector in ["system", "SYSTEM", "System"] {
+        assert!(security.is_system_ca(selector), "{selector}");
+        let mut verified = spec(crate::engine_ids::MYSQL);
+        verified.options.insert("ssl-mode".into(), "VERIFY_IDENTITY".into());
+        verified.options.insert("ssl-ca".into(), selector.into());
+        assert!(crate::test_support::connection(&roster, &verified).validate_security().is_ok(), "{selector}");
+
+        for mode in ["DISABLED", "PREFERRED", "REQUIRED", "VERIFY_CA"] {
+            let mut weaker = spec(crate::engine_ids::MYSQL);
+            weaker.options.insert("ssl-mode".into(), mode.into());
+            weaker.options.insert("ssl-ca".into(), selector.into());
+            let error = crate::test_support::connection(&roster, &weaker)
+                .validate_security()
+                .expect_err(&format!("validate_route must refuse ssl-mode={mode}&ssl-ca={selector}"));
+            assert_eq!(error.code, crate::ErrorCode::InvalidInput, "{mode} {selector}");
+            assert_eq!(
+                error.message,
+                t!("core.connection_security.unsupported_certificate_options"),
+                "{mode} {selector}"
+            );
+        }
+    }
+
+    for (first, second) in
+        [(("sslrootcert", "/test/a.pem"), ("ssl-ca", "/test/b.pem")), (("ssl-ca", "system"), ("ssl_ca", "/test/b.pem"))]
+    {
+        let mut conflict = spec(crate::engine_ids::MYSQL);
+        conflict.options.insert("ssl-mode".into(), "VERIFY_IDENTITY".into());
+        conflict.options.insert(first.0.into(), first.1.into());
+        conflict.options.insert(second.0.into(), second.1.into());
+        let error = crate::test_support::connection(&roster, &conflict)
+            .validate_security()
+            .expect_err(&format!("validate_route must refuse conflicting CA aliases {first:?} and {second:?}"));
+        assert_eq!(error.code, crate::ErrorCode::InvalidInput);
+        assert_eq!(error.message, t!("core.connection_security.unsupported_certificate_options"));
+    }
+
+    let mut agreed = spec(crate::engine_ids::MYSQL);
+    agreed.options.insert("ssl-mode".into(), "VERIFY_IDENTITY".into());
+    agreed.options.insert("sslrootcert".into(), "system".into());
+    agreed.options.insert("ssl-ca".into(), "SYSTEM".into());
+    assert!(crate::test_support::connection(&roster, &agreed).validate_security().is_ok());
+}

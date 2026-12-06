@@ -1141,6 +1141,60 @@ mod tests {
     }
 
     #[test]
+    fn system_ca_selector_is_case_insensitive_and_rejects_conflicting_ca_aliases() {
+        for value in ["SYSTEM", "System"] {
+            for key in ["sslrootcert", "ssl-ca", "ssl_ca"] {
+                let mut verified = spec();
+                verified.options.insert("ssl-mode".into(), "VERIFY_IDENTITY".into());
+                verified.options.insert(key.into(), value.into());
+                let connector = Connector::new(&verified).unwrap();
+                assert_eq!(connector.root_cert, None, "{key}={value} must not become a literal file path");
+                let ssl = connector.ssl_opts(connector.tls).unwrap();
+                assert!(!ssl.disable_built_in_roots(), "{key}={value} must keep built-in roots");
+                assert!(ssl.root_certs().is_empty(), "{key}={value} must not add a literal file path");
+
+                for mode in ["DISABLED", "PREFERRED", "REQUIRED", "VERIFY_CA"] {
+                    let mut weaker = spec();
+                    weaker.options.insert("ssl-mode".into(), mode.into());
+                    weaker.options.insert(key.into(), value.into());
+                    let error = Connector::new(&weaker)
+                        .err()
+                        .unwrap_or_else(|| panic!("{key}={value} with {mode} must be rejected"));
+                    assert_eq!(error.code, ErrorCode::InvalidInput, "{key}={value} with {mode}");
+                    assert_eq!(
+                        error.message,
+                        t!("core.connection_security.unsupported_certificate_options"),
+                        "{key}={value} with {mode}"
+                    );
+                }
+            }
+        }
+
+        for (first, second) in [
+            (("sslrootcert", "/test/a.pem"), ("ssl-ca", "/test/b.pem")),
+            (("ssl-ca", "/test/a.pem"), ("ssl_ca", "/test/b.pem")),
+            (("sslrootcert", "system"), ("ssl-ca", "/test/b.pem")),
+        ] {
+            let mut conflict = spec();
+            conflict.options.insert("ssl-mode".into(), "VERIFY_IDENTITY".into());
+            conflict.options.insert(first.0.into(), first.1.into());
+            conflict.options.insert(second.0.into(), second.1.into());
+            let error = Connector::new(&conflict)
+                .err()
+                .unwrap_or_else(|| panic!("conflicting CA aliases {first:?} and {second:?} must be rejected"));
+            assert_eq!(error.code, ErrorCode::InvalidInput);
+            assert_eq!(error.message, t!("core.connection_security.unsupported_certificate_options"));
+        }
+
+        let mut same_system = spec();
+        same_system.options.insert("ssl-mode".into(), "VERIFY_IDENTITY".into());
+        same_system.options.insert("sslrootcert".into(), "system".into());
+        same_system.options.insert("ssl-ca".into(), "SYSTEM".into());
+        let connector = Connector::new(&same_system).unwrap();
+        assert_eq!(connector.root_cert, None);
+    }
+
+    #[test]
     fn token_authentication_refuses_non_verifying_tls_modes() {
         for (auth, host) in [
             (AuthKind::ENTRA, "shop.mysql.database.azure.com"),
