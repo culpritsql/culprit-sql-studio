@@ -41,6 +41,7 @@ pub enum MssqlFrozenKind {
     Cleanup,
     BackupHistory,
     ExtendedEvents,
+    Replication,
     AgentJobs,
     CompilerAdmission,
     CurrentRequestWork,
@@ -576,10 +577,10 @@ const REGISTRATIONS: &[Registration] = &[
         .bounded(state::wait_counter_budget)
         .baseline()
         .version(2),
-    Registration::database(
+    Registration::new(
         read_sources::replication::REPLICATION_RECIPE.id,
         RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Replication)),
-        |pool, request, host, port| Ok(Box::new(replication::ReplicationSource::new(pool, request, host, port)?)),
+        Constructor::Frozen(MssqlFrozenKind::Replication),
     )
     .bounded(replication::bounded_budget)
     .baseline()
@@ -831,6 +832,14 @@ pub(super) fn open(
             Ok(Box::new(culprit_core::facts::mssql::bind_query_plan_capture(
                 native,
                 point,
+                &request,
+                culprit_core::facts::mssql::bind_reader_work,
+            )?))
+        }
+        MssqlCollectionPlan::Frozen(MssqlFrozenKind::Replication, request) => {
+            let native = open_replication(pool, &request.budget, host, port)?;
+            Ok(Box::new(culprit_core::facts::mssql::bind_replication_capture(
+                native,
                 &request,
                 culprit_core::facts::mssql::bind_reader_work,
             )?))

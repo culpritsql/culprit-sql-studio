@@ -564,6 +564,14 @@ impl TelemetryProvider for MssqlBinding {
                     bind_source_metrics,
                 )?))
             }
+            MssqlCollectionPlan::Frozen(MssqlFrozenKind::Replication, request) => {
+                let reader = self.0.open_replication(&request.budget)?;
+                Ok(Box::new(culprit_core::facts::mssql::bind_replication_capture(
+                    reader,
+                    &request,
+                    bind_source_metrics,
+                )?))
+            }
             MssqlCollectionPlan::Frozen(MssqlFrozenKind::ExtendedEvents, request) => {
                 let reader = self.0.open_extended_events(&request.subject, &request.budget)?;
                 Ok(Box::new(culprit_core::facts::mssql::bind_extended_events_capture(

@@ -66,6 +66,8 @@ pub use recipes::{
     MssqlCollectionPlan, MssqlFrozenKind, RegisteredCollection, collections_for, deadlock_selection, plan_collection,
 };
 mod replication;
+pub use replication::ReplicationCapture;
+pub(crate) use replication::open as open_replication;
 mod request_memory;
 pub use request_memory::GrantCapture;
 pub(crate) use request_memory::open as open_request_memory;

@@ -7,7 +7,23 @@ use crate::{
     resources::test_support::{FakeRead, latest_row, replace},
     value::{Rec, Val},
 };
-use culprit_core::read_adapter::ObservationReader;
+use culprit_core::read_adapter::{BoundFrozenReader, FrozenSource};
+type Source = FrozenSource<BoundFrozenReader<ReplicationFrame, crate::SourceReadMetrics>>;
+fn bound_source(io: FakeRead, request: &CollectionRequest, host: String, port: u16) -> Result<Source> {
+    let reader = Reader {
+        io,
+        host,
+        port,
+        limit: request.budget.max_snapshot_rows as usize,
+        owner: None,
+        replica_authority: None,
+    };
+    culprit_core::facts::mssql::bind_replication_capture(
+        Box::new(reader),
+        request,
+        culprit_core::facts::mssql::bind_reader_work,
+    )
+}
 use culprit_core::telemetry::MssqlDataset;
 use culprit_core::{Error, ErrorCode, SourceState};
 
@@ -57,7 +73,7 @@ fn recheck(edition: i64, at: &str) -> Vec<ReadResult<Vec<Rec>>> {
     replies
 }
 
-fn source(edition: i64, data: Vec<ReadResult<Vec<Rec>>>) -> ReplicationSource<FakeRead> {
+fn source(edition: i64, data: Vec<ReadResult<Vec<Rec>>>) -> Source {
     let mut replies = authority(edition, BEFORE);
     if edition == 5 {
         replies.push(Ok(vec![pressure()]));
@@ -68,10 +84,10 @@ fn source(edition: i64, data: Vec<ReadResult<Vec<Rec>>>) -> ReplicationSource<Fa
     }
     replies.extend(recheck(edition, AFTER));
     replies.extend(recheck(edition, FINAL));
-    ReplicationSource::with_io(FakeRead::new(replies), &request(), "fixture.invalid".into(), 1433).unwrap()
+    bound_source(FakeRead::new(replies), &request(), "fixture.invalid".into(), 1433).unwrap()
 }
 
-async fn drain(source: &mut ReplicationSource<FakeRead>) -> Vec<TelemetryRecord> {
+async fn drain(source: &mut Source) -> Vec<TelemetryRecord> {
     let mut rows = Vec::new();
     let mut cursor = None;
     loop {
@@ -241,13 +257,14 @@ async fn changed_native_generations_or_roles_refuse_the_frame_without_a_fresh_fa
         *after.last_mut().unwrap() = Ok(vec![changed]);
         replies.extend(after);
         let mut reader = Reader {
+            limit: request().budget.max_snapshot_rows as usize,
             io: FakeRead::new(replies),
             host: "fixture.invalid".into(),
             port: 1433,
             owner: None,
             replica_authority: None,
         };
-        let error = reader.observe(&request()).await.err().unwrap();
+        let error = reader.observe().await.err().unwrap();
         assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged, "{field}");
         assert_eq!(reader.io.calls.len(), 8);
         assert_eq!(
@@ -274,7 +291,7 @@ async fn final_member_epoch_change_cannot_complete_the_source_and_unconfirmed_cl
     replies.extend(final_context);
     let mut io = FakeRead::new(replies);
     io.shutdown = SourceShutdown::Unconfirmed;
-    let mut source = ReplicationSource::with_io(io, &request(), "fixture.invalid".into(), 1433).unwrap();
+    let mut source = bound_source(io, &request(), "fixture.invalid".into(), 1433).unwrap();
     source.describe().await.unwrap();
     drain(&mut source).await;
     assert_eq!(source.finish().await.unwrap(), SourceCompletion::Changed);
@@ -287,13 +304,14 @@ async fn caller_query_budget_stops_replication_without_post_read_native_work() {
         let mut replies = authority(3, BEFORE);
         replies.extend([Ok(vec![layout(Val::Int(1), 1)]), Ok(vec![primary()])]);
         let mut reader = Reader {
+            limit: request().budget.max_snapshot_rows as usize,
             io: FakeRead::new(replies).with_query_limit(allowed),
             host: "fixture.invalid".into(),
             port: 1433,
             owner: None,
             replica_authority: None,
         };
-        let error = reader.observe(&request()).await.err().unwrap();
+        let error = reader.observe().await.err().unwrap();
         assert_eq!(CollectionStop::from_error(&error), CollectionStop::QueryLimit);
         assert_eq!(reader.io.calls.len() as u32, allowed);
         assert!(reader.owner.is_none());
@@ -313,9 +331,15 @@ async fn cancelled_native_reads_never_publish_a_partial_frame_or_start_a_second_
             SourceShutdown::Quiescent
         };
         let shutdown = io.shutdown;
-        let mut reader =
-            Reader { io, host: "fixture.invalid".into(), port: 1433, owner: None, replica_authority: None };
-        let error = reader.observe(&request()).await.err().unwrap();
+        let mut reader = Reader {
+            limit: request().budget.max_snapshot_rows as usize,
+            io,
+            host: "fixture.invalid".into(),
+            port: 1433,
+            owner: None,
+            replica_authority: None,
+        };
+        let error = reader.observe().await.err().unwrap();
         assert_eq!(CollectionStop::from_error(&error), stop);
         assert_eq!(reader.io.calls.len(), 5);
         assert!(reader.owner.is_none());
@@ -334,13 +358,14 @@ async fn missing_native_owner_information_retains_positive_rows_only_with_partia
     after[1] = Err(ReadError::Source(Error::new(ErrorCode::PermissionDenied, "controlled epoch permission")));
     replies.extend(after);
     let mut reader = Reader {
+        limit: request().budget.max_snapshot_rows as usize,
         io: FakeRead::new(replies),
         host: "fixture.invalid".into(),
         port: 1433,
         owner: None,
         replica_authority: None,
     };
-    let captured = reader.observe(&request()).await.unwrap();
+    let captured = culprit_core::facts::mssql::bind_replication_frame(reader.observe().await.unwrap()).unwrap();
     assert_eq!(captured.records.len(), 2);
     assert!(!captured.description.partition.is_qualified());
     let snapshot = captured.description.observation.snapshot().unwrap();
@@ -361,8 +386,7 @@ async fn selected_hyperscale_topology_reuses_original_header_and_final_witness_w
     replies.extend(recheck(5, AFTER));
     replies.extend(recheck(5, FINAL));
     replies.push(Ok(vec![metadata("Hyperscale", "2020-01-01T06:02:03Z")]));
-    let mut source =
-        ReplicationSource::with_io(FakeRead::new(replies), &request(), "fixture.invalid".into(), 1433).unwrap();
+    let mut source = bound_source(FakeRead::new(replies), &request(), "fixture.invalid".into(), 1433).unwrap();
     assert_eq!(source.query_count(), 0);
     let original = source.describe().await.unwrap();
     let SourceObservation::Snapshot {
@@ -434,8 +458,7 @@ async fn topology_final_role_or_scope_drift_refuses_completion_without_new_read_
             _ => Val::Text("11111111-1111-1111-1111-111111111111".into()),
         };
         replies.push(Ok(vec![replace(&metadata("Hyperscale", "2020-01-01T06:02:03Z"), &[(changed, value)])]));
-        let mut source =
-            ReplicationSource::with_io(FakeRead::new(replies), &request(), "fixture.invalid".into(), 1433).unwrap();
+        let mut source = bound_source(FakeRead::new(replies), &request(), "fixture.invalid".into(), 1433).unwrap();
         source.describe().await.unwrap();
         drain(&mut source).await;
         assert!(source.finish().await.is_err(), "{changed}");
@@ -462,7 +485,7 @@ async fn selected_topology_intersects_stricter_total_query_caps_and_keeps_final_
         let reader_budget = ReadSession::budget_after_setup(request.budget.clone()).unwrap();
         assert_eq!(reader_budget.max_queries, total - 1);
         let io = FakeRead::new(replies).with_query_limit(reader_budget.max_queries);
-        let mut source = ReplicationSource::with_io(io, &request, "fixture.invalid".into(), 1433).unwrap();
+        let mut source = bound_source(io, &request, "fixture.invalid".into(), 1433).unwrap();
         source.describe().await.unwrap();
         drain(&mut source).await;
         if total == 9 {
@@ -495,7 +518,7 @@ async fn azure_local_state_and_topology_share_one_original_schema_final_witness_
         request.budget.max_queries = total;
         request.budget = bounded_budget(&request.budget);
         let reader_budget = ReadSession::budget_after_setup(request.budget.clone()).unwrap();
-        let mut source = ReplicationSource::with_io(
+        let mut source = bound_source(
             FakeRead::new(replies).with_query_limit(reader_budget.max_queries),
             &request,
             "fixture.invalid".into(),
@@ -556,8 +579,7 @@ async fn completed_local_state_permission_failure_preserves_other_replication_fa
     replies.extend(recheck(5, AFTER));
     replies.extend(recheck(5, FINAL));
     replies.push(Ok(vec![metadata("2020-01-01T06:02:03Z", true)]));
-    let mut source =
-        ReplicationSource::with_io(FakeRead::new(replies), &request(), "fixture.invalid".into(), 1433).unwrap();
+    let mut source = bound_source(FakeRead::new(replies), &request(), "fixture.invalid".into(), 1433).unwrap();
     let original = source.describe().await.unwrap();
     let rows = drain(&mut source).await;
     assert_eq!(rows.len(), 2);
@@ -582,16 +604,14 @@ async fn a_later_local_state_clock_cannot_regress_behind_the_preceding_topology_
     replies.push(Ok(vec![topology(1)]));
     replies.push(Ok(vec![replace(&local(), &[("observed_at", Val::Text("2020-01-01T06:01:59.5Z".into()))])]));
     let mut reader = Reader {
+        limit: request().budget.max_snapshot_rows as usize,
         io: FakeRead::new(replies),
         host: "fixture.invalid".into(),
         port: 1433,
         owner: None,
         replica_authority: None,
     };
-    assert_eq!(
-        CollectionStop::from_error(&reader.observe(&request()).await.err().unwrap()),
-        CollectionStop::SourceChanged
-    );
+    assert_eq!(CollectionStop::from_error(&reader.observe().await.err().unwrap()), CollectionStop::SourceChanged);
     assert_eq!(reader.io.queries(), 7);
     assert!(reader.owner.is_none());
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);

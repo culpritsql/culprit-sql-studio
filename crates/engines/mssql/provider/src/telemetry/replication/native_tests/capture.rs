@@ -13,6 +13,7 @@ pub(super) struct Capture {
 }
 
 pub(super) async fn open(fixture: &OwnedSourceFixture, budget: CollectionBudget) -> Result<Reader<MeasuredRead>> {
+    let limit = budget.max_snapshot_rows as usize;
     let io = crate::test_support::measured_read(
         fixture.pool.clone(),
         fixture.port,
@@ -21,7 +22,7 @@ pub(super) async fn open(fixture: &OwnedSourceFixture, budget: CollectionBudget)
         budget,
     )
     .await?;
-    Ok(Reader { io, host: "127.0.0.1".into(), port: fixture.port, owner: None, replica_authority: None })
+    Ok(Reader { limit, io, host: "127.0.0.1".into(), port: fixture.port, owner: None, replica_authority: None })
 }
 
 pub(super) async fn capture(fixture: &OwnedSourceFixture, budget: &CollectionBudget) -> Result<Capture> {
@@ -29,9 +30,9 @@ pub(super) async fn capture(fixture: &OwnedSourceFixture, budget: &CollectionBud
     let mut reader = open(fixture, budget.clone()).await?;
     let scope = reader.io.scope().clone();
     let source_started = Instant::now();
-    let observation = reader.observe(&request(budget.clone())).await;
+    let observation = reader.observe().await.and_then(culprit_core::facts::mssql::bind_replication_frame);
     let verification = match &observation {
-        Ok(observed) => Some(reader.verify(&observed.description).await),
+        Ok(_) => Some(reader.verify().await),
         Err(_) => None,
     };
     // Close precedes assertions, receipt publication and any later experiment.
