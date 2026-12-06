@@ -10,6 +10,7 @@ pub(super) struct ResultTrace {
     consumed: bool,
 }
 impl ResultTrace {
+    #[cfg(test)]
     pub(super) fn new(template_id: &str) -> Self {
         Self { template_id: template_id.into(), result: None, consumed: false }
     }

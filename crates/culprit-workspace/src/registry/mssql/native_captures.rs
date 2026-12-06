@@ -21,6 +21,7 @@ mod compilation_cost;
 mod current_work;
 mod history;
 mod jobs;
+mod mars_census;
 mod native_failures;
 mod page_wait;
 mod pool_operational;

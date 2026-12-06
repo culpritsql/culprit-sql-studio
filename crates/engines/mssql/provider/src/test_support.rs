@@ -72,7 +72,7 @@ pub(crate) fn config(port: u16, database: &str, password: &str, application: &st
     config
 }
 /// Local fixture setup stays separate from portable measurement and never changes source admission.
-#[cfg(test)]
+#[cfg(any(test, feature = "native-test-support"))]
 pub(crate) async fn measured_read(
     pool: std::sync::Arc<crate::conn::Pool>,
     port: u16,

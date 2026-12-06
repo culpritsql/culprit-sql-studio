@@ -11,9 +11,11 @@ const SAMPLE_INTERVAL: Duration = Duration::from_millis(10);
 const MAX_PHASES: usize = 32;
 const MAX_OBSERVER_QUERIES: u32 = 512;
 const OBSERVER_TOTAL_TIMEOUT_MS: u32 = 60_000;
+#[cfg(test)]
 mod lifecycle;
 mod observation;
 mod result_trace;
+#[cfg(test)]
 pub(crate) use lifecycle::{assert_no_followup, lifecycle_cases};
 use observation::{await_observed, measured_result, settled_sample};
 use result_trace::ResultTrace;
@@ -24,6 +26,7 @@ pub(crate) struct TemplateObservation {
     observed: Arc<AtomicBool>,
 }
 impl TemplateObservation {
+    #[cfg(test)]
     pub(crate) fn was_active(&self) -> bool {
         self.observed.load(Ordering::Acquire)
     }
@@ -164,12 +167,14 @@ impl MeasuredRead {
         })
     }
 
+    #[cfg(test)]
     pub(crate) fn active_seen(&self) -> Arc<AtomicBool> {
         self.active_seen.clone()
     }
     pub(crate) fn scope(&self) -> &NativeReadContext {
         &self.context
     }
+    #[cfg(test)]
     pub(crate) fn watch_template(&mut self, id: &str) -> culprit_model::Result<TemplateObservation> {
         if self.owner.queries() != 0 || self.phase.is_some() || self.template_watch.is_some() || !valid_digest(id) {
             return Err(invalid_data());
@@ -180,6 +185,7 @@ impl MeasuredRead {
     }
     /// Opt in before the source window. This test-only trace retains one bounded original result and never
     /// changes query execution, source errors, observer accounting or default response retention.
+    #[cfg(test)]
     pub(crate) fn trace_result(&mut self, template_id: &str) -> culprit_model::Result<()> {
         if self.owner.queries() != 0
             || self.phase.is_some()
@@ -191,6 +197,7 @@ impl MeasuredRead {
         self.result_trace = Some(ResultTrace::new(template_id));
         Ok(())
     }
+    #[cfg(test)]
     pub(crate) fn take_result(&mut self) -> culprit_model::Result<Option<Vec<Rec>>> {
         self.result_trace.as_mut().map_or(Ok(None), ResultTrace::take)
     }
