@@ -7,8 +7,7 @@ use super::{
     NativeQueryIdentity, NativeQueryIdentityExt, NativeRetainedPlan, ObjectDefinitionFact, ObjectDefinitionRecord,
     PayloadUnavailable, PlanDefinition, QueryDefinition, REDACTION_VERSION, SharedResourceIdentity, SharedResourceKind,
     SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition, StateSnapshotDescription,
-    StateSourceCoverage, StatementOrigin, TelemetryRecord, assert_operational_capture,
-    assert_redacted_definition_payloads, digest, fixture, plan_in,
+    StateSourceCoverage, StatementOrigin, TelemetryRecord, assert_operational_capture, digest, fixture,
 };
 use crate::telemetry::MssqlDataset;
 use culprit_model::{EngineId, MeasurementScope, SourceState};

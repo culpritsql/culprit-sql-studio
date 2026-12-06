@@ -1,9 +1,8 @@
 use super::{
     ActivityKey, FocusedRequestBinding, FocusedRequestMembership, FocusedRequestResult, MaintenanceCommand,
-    MaintenanceProgressSnapshot, NativeActivityIdentity, NativeIdentity, NativeReadContext, ObservationBody,
-    PostgresIndexBuildProgress, PostgresMaintenanceProgressObservation, PostgresMaintenanceWork,
-    SharedResourceIdentity, SharedResourceKind, SourcePartition, StateSourceCoverage, YsqlIndexBuildProgress,
-    YsqlMaintenanceProgressObservation, explain, t,
+    MaintenanceProgressSnapshot, NativeActivityIdentity, NativeIdentity, NativeReadContext, PostgresIndexBuildProgress,
+    PostgresMaintenanceProgressObservation, PostgresMaintenanceWork, SharedResourceIdentity, SharedResourceKind,
+    SourcePartition, StateSourceCoverage, YsqlIndexBuildProgress, YsqlMaintenanceProgressObservation, explain, t,
 };
 use crate::format;
 use crate::{

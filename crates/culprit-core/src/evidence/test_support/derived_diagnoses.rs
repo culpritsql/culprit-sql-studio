@@ -2,8 +2,8 @@
 use super::{
     CollectionDescription, DERIVED_DIAGNOSIS_SOURCE, DefinitionPayload, DerivedOutputCoverageSet,
     DiagnosticAnalysisIssue, DiagnosticAnalysisStatus, DiagnosticEvidenceRef, DiagnosticLifecycle, DiagnosticRevision,
-    ExportedRecord, IncidentHistoryCase, ObservationBody, SourceContinuity, SourceObservation, TelemetryRecord,
-    TelemetryStream, diagnostic_evidence_cases, digest, fixture, incident_history_evidence,
+    ExportedRecord, SourceContinuity, SourceObservation, TelemetryRecord, TelemetryStream, diagnostic_evidence_cases,
+    digest, fixture,
 };
 use crate::evidence::NativeCaptureRows;
 use crate::{

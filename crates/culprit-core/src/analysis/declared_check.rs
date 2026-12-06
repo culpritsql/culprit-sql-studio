@@ -45,7 +45,7 @@ impl KitCheck for DeclaredScanCheck {
 
 #[cfg(test)]
 mod tests {
-    use super::{Diagnosis, KitCheck, Scan, SnapshotDraft};
+    use super::{Scan, SnapshotDraft};
     use culprit_check_kit::Contributions;
 
     #[test]

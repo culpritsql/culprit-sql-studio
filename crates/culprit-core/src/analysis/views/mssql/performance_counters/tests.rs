@@ -2,7 +2,7 @@ use super::{
     CollectionDescription, CollectionTarget, CounterNature, CounterRatioKind, CounterRatioSupport, CounterUnit,
     DATABASE_PERFORMANCE_COUNTER_PROFILE, DATABASE_PERFORMANCE_NAME_PROPERTY, MSSQL_RESOURCE_GOVERNOR_COUNTER_KIND,
     MSSQL_RESOURCE_GOVERNOR_COUNTER_PROFILE, MSSQL_RESOURCE_GOVERNOR_REQUEST_PROPERTY, MeasurementValue,
-    NativeCounterRatio, NativeCounterSample, NativeCounterSet, NativeIdentity, NativeReadContext, ObservationBody,
+    NativeCounterRatio, NativeCounterSample, NativeCounterSet, NativeIdentity, NativeReadContext,
     PERFORMANCE_COUNTER_CLOCK_PROPERTY, PERFORMANCE_COUNTER_PROFILE, PERFORMANCE_COUNTER_PROFILE_PROPERTY,
     PERFORMANCE_COUNTER_ROWS_PROPERTY, PerformanceCounterEvidence, PerformanceCounterReport, Result,
     SharedResourceIdentity, SharedResourceKind, Snapshot, SnapshotDataset, SourceContinuity, SourceObservation,

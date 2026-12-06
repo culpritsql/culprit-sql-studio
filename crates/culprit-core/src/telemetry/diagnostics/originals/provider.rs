@@ -8,8 +8,8 @@ mod recovery;
 mod replication;
 mod sequences;
 use super::{
-    CollectionDescription, CounterIncidentInterval, Deserialize, NativeRecordIdentity, ObservationBody,
-    ObservationBounds, ReplicationPressureTrigger, Serialize, TS, TelemetryRecord,
+    CollectionDescription, CounterIncidentInterval, Deserialize, NativeRecordIdentity, ObservationBounds,
+    ReplicationPressureTrigger, Serialize, TS, TelemetryRecord,
 };
 use crate::telemetry::diagnostics::positive;
 use crate::telemetry::replication_trends::ReplicationMemberReceipt;

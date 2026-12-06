@@ -1,10 +1,7 @@
 //! Health counters describe what was measured. A ratio, a lifetime peak or a shared server counter alone cannot
 //! establish pressure in this database. This preparation also corrects grades and wording in saved scans.
 
-use super::{
-    EngineAccess, Finding, Pressure, Severity, SignalStatus, SignalUnit, format, held_cleanup, parse_epoch_seconds,
-    worker_pressure,
-};
+use super::{EngineAccess, Finding, Pressure, Severity, SignalStatus, SignalUnit, format, parse_epoch_seconds};
 use crate::SnapshotDraft as Snapshot;
 use crate::{ResourceSample, Signal};
 use culprit_model::SignalScope;

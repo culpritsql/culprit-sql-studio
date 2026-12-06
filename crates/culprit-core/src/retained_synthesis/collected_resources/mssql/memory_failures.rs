@@ -1,7 +1,7 @@
 use super::super::{
     CollectedRetainedFailureAnalysis, CollectionDescription, CollectionTarget, DeliveryProblem, EvidenceCapture,
-    EvidenceFamily, MemoryFailureSnapshot, OriginalProjection, Result, SharedResourceIdentity, SharedResourceKind,
-    SnapshotDataset, StateSnapshotDescription, TelemetryRecord, TelemetryStream, invalid, read_outcome,
+    EvidenceFamily, MemoryFailureSnapshot, Result, SharedResourceIdentity, SharedResourceKind, SnapshotDataset,
+    StateSnapshotDescription, TelemetryRecord, TelemetryStream, invalid, read_outcome,
 };
 use crate::evidence::NativeProjection;
 use crate::telemetry::MssqlDataset;

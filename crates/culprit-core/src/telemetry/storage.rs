@@ -1,9 +1,11 @@
 //! Exact storage points keep allocation populations separate from a visible database-file census.
 use super::{
-    CollectionDescription, CollectionStop, CollectionTarget, Deserialize, Error, NativeReadContext, Observation,
-    ObservationBody, ObservationBounds, ObservationReadContext, OperationalSpace, PagedCaptureHeader, Result,
-    Serialize, SnapshotDataset, SourceObservation, StateSourceCoverage, TS, valid_counter,
+    CollectionDescription, CollectionStop, CollectionTarget, Deserialize, Error, NativeReadContext, ObservationBounds,
+    ObservationReadContext, OperationalSpace, PagedCaptureHeader, Result, Serialize, SnapshotDataset,
+    SourceObservation, StateSourceCoverage, TS, valid_counter,
 };
+#[cfg(test)]
+use super::{Observation, ObservationBody};
 use crate::{FileKind, FileScope};
 
 const MAX_STORAGE_SOURCES: usize = 3;

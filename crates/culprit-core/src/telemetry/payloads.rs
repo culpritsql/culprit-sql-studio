@@ -1,9 +1,9 @@
 //! One inventory of definition payloads and their locations in the native export contract.
 pub use culprit_protocol::DefinitionContentKind;
 
-use super::{
-    DefinitionPayload, MssqlColumnDefinition, ObjectDefinitionFact, ObjectDefinitionRecord, TelemetryRecord, TuningFact,
-};
+use super::{DefinitionPayload, ObjectDefinitionFact, TelemetryRecord, TuningFact};
+#[cfg(test)]
+use super::{MssqlColumnDefinition, ObjectDefinitionRecord};
 use std::borrow::Cow;
 
 pub struct DefinitionReference<'a> {

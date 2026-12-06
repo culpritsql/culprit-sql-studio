@@ -4,14 +4,13 @@ use super::{
     ActivityScopeBasis, ActivitySessionContext, ActivitySnapshotDescription, ActivityWait, BlockingRequestState,
     CaptureIdentity, CaptureRevision, CleanupHorizon, CollectionDescription, CollectionStop, DefinitionPayload,
     DiagnosticActivityRow, DiagnosticCaptureRef, DiagnosticEpisode, DiagnosticEvidenceRef, ExportedRecord,
-    NativeActivityIdentity, NativeIdentity, NativeReadContext, Observation, ObservationBody,
-    POSTGRES_TRANSACTION_METADATA_SOURCE, PostgresSessionContext, PostgresSlruCounters, PostgresSlruKind,
-    PostgresSubtransactionCache, PostgresTransactionMetadata, RetentionCoverage, RetentionSnapshot,
-    RetentionSourceCoverage, SessionNativeContext, SharedResourceIdentity, SharedResourceKind, SnapshotCaptureHeader,
-    SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition, SourceReadExecutionScope, SourceReadFocus,
-    SourceReadQuestion, StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, TransactionMetadataAnswer,
-    TransactionMetadataWait, activity_observation, digest, observe_diagnostic_activity, retention_evidence,
-    transaction_metadata_fits_source,
+    NativeActivityIdentity, NativeIdentity, NativeReadContext, POSTGRES_TRANSACTION_METADATA_SOURCE,
+    PostgresSessionContext, PostgresSlruCounters, PostgresSlruKind, PostgresSubtransactionCache,
+    PostgresTransactionMetadata, RetentionCoverage, RetentionSnapshot, RetentionSourceCoverage, SessionNativeContext,
+    SharedResourceIdentity, SharedResourceKind, SnapshotCaptureHeader, SnapshotDataset, SourceContinuity,
+    SourceObservation, SourcePartition, SourceReadExecutionScope, SourceReadFocus, SourceReadQuestion,
+    StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, TransactionMetadataAnswer, TransactionMetadataWait,
+    activity_observation, digest, observe_diagnostic_activity, retention_evidence,
 };
 use crate::telemetry::PostgresDataset;
 use crate::telemetry::PostgresQuestion;

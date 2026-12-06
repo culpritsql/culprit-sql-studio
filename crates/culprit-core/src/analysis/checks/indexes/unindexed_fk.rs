@@ -1,9 +1,11 @@
 //! Supply admitted relation, plan, and counter evidence to the portable foreign-key rule.
+#[cfg(test)]
+use super::EngineId;
 use super::wording::CounterPeriod;
 use super::{
-    Capability, Category, CheckInfo, EngineId, Finding, IndexStat, IndexWriteCost, NewIndexAdvice, NodeKind, QueryStat,
-    Snapshot, check_query_plan, counter_days, counter_days_for_rate, counters_measure_a_day_in, diagnosis, index_name,
-    index_write_cost, lower_set, query_impact, severity_for_impact, since_phrase_in, watched_long_enough_in,
+    Capability, Category, CheckInfo, Finding, IndexStat, IndexWriteCost, NewIndexAdvice, NodeKind, QueryStat, Snapshot,
+    check_query_plan, counter_days, counter_days_for_rate, counters_measure_a_day_in, index_name, index_write_cost,
+    lower_set, query_impact, severity_for_impact, since_phrase_in, watched_long_enough_in,
 };
 use crate::ForeignKey;
 use crate::analysis::evidence::Requirement as Evidence;

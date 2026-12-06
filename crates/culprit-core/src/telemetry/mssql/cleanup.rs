@@ -1,5 +1,4 @@
 //! Each native cleanup source retains its own acquisition bounds; separate reads are never an atomic owner join.
-use crate::Observation;
 use crate::telemetry::valid_key;
 use culprit_model::ObservationBounds;
 use serde::{Deserialize, Serialize};

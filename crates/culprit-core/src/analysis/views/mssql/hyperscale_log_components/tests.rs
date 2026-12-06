@@ -1,6 +1,6 @@
 use super::{
     CollectionDescription, HYPERSCALE_LOG_COMPONENTS_SOURCE, HyperscaleLogComponent, HyperscaleLogComponentRead,
-    ObservationBody, SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition, StateSnapshotDescription,
+    SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition, StateSnapshotDescription,
     StateSourceCoverage, explain,
 };
 use crate::telemetry::MssqlDataset;

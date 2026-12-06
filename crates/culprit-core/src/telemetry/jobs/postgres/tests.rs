@@ -1,5 +1,5 @@
 use super::{
-    CollectionDescription, MAX_TIMESCALE_JOB_LABEL_BYTES, MAX_TIMESCALE_JOB_OBSERVATIONS, Observation, SnapshotDataset,
+    CollectionDescription, MAX_TIMESCALE_JOB_LABEL_BYTES, MAX_TIMESCALE_JOB_OBSERVATIONS, SnapshotDataset,
     SourceObservation, StateSnapshotDescription, TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE, TIMESCALE_JOB_RUNS_SOURCE,
     TIMESCALE_JOBS_SOURCE, TimescaleJobProcedure, TimescaleJobProcedureOrigin, TimescaleJobRun,
     TimescaleJobRunVisibility, TimescaleJobRunWindow, TimescaleJobState, TimescaleJobStatistics, TimescaleJobTimestamp,

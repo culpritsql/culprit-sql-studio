@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use super::{EngineId, EngineRefusal, PlanView, ResolvedReport, Roster, ValueAdmissionError, lookup_observer};
+use super::{EngineId, EngineRefusal, Roster, ValueAdmissionError};
 use crate::{EngineOwners, OwnerVisitor, OwnerWalkResult};
 
 fn sqlite_only() -> Roster {

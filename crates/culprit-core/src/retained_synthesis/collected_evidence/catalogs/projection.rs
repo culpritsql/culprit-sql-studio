@@ -1,11 +1,9 @@
 use super::{
-    CatalogContext, ObjectDefinitionFact, ObjectDefinitionRecord, Observation, ObservationBody, OriginalProjection,
-    Result, SnapshotDataset, SourceState, SqlServerRelations, StateSnapshotDescription, TelemetryRecord, complete,
-    non_mssql, relational, settings,
+    CatalogContext, ObjectDefinitionFact, ObjectDefinitionRecord, OriginalProjection, Result, SnapshotDataset,
+    SourceState, StateSnapshotDescription, TelemetryRecord, complete, non_mssql, relational, settings,
 };
 use crate::evidence::NativeProjection;
-use crate::retained_synthesis::collected_evidence::{invalid, native_operations, record_provenance};
-use crate::source_id;
+use crate::retained_synthesis::collected_evidence::invalid;
 use crate::{DerivedContextIssue as Issue, EngineId, locate_error};
 
 /// Native joins are scoped to one admitted catalog selection. The completed
@@ -248,7 +246,7 @@ impl CatalogContext {
 
 #[cfg(test)]
 mod tests {
-    use super::{CatalogContext, CatalogProjection, OriginalProjection, SnapshotDataset, SourceState};
+    use super::{CatalogContext, SnapshotDataset, SourceState};
 
     #[test]
     fn only_a_registered_constraint_interpreter_can_publish_complete_issue_coverage() {

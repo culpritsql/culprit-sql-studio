@@ -1,8 +1,10 @@
 //! Bind the event owner's native read to the host's authenticated observations.
 use super::invalid;
+use crate::Result;
 use crate::telemetry::{CollectionDescription, SnapshotDataset, SourceObservation, StateSnapshotDescription};
-use crate::{Observation, Result};
-use culprit_model::{SourceContinuity, StateSourceCoverage};
+use culprit_model::SourceContinuity;
+#[cfg(test)]
+use culprit_model::StateSourceCoverage;
 use culprit_mysql_knowledge::jobs::{self, EventAcquisition, ScheduledEventRecord};
 use culprit_protocol::{CollectionBudget, CollectionStop, NativeReadContext};
 

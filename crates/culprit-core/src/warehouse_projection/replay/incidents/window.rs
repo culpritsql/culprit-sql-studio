@@ -5,8 +5,7 @@ use super::{
     EvidenceService, EvidenceSession, IncidentEvidenceRelationship, IncidentRequest, MAX_COLLECTED_WINDOW_INPUTS,
     MAX_DERIVED_OUTPUT_BYTES, MAX_PUBLISHED_RESOURCE_PAGE_ROWS, PublishedResourceCursor, PublishedResourceRequest,
     PublishedResourceWindow, Result, WarehouseWindowGap, WarehouseWindowQuery, WarehouseWindowReport,
-    WarehouseWindowView, WindowOriginal, WindowPublishedAnalysis, WindowWorkload, admit_capture, capacity, invalid,
-    named, references, retained_synthesis,
+    WarehouseWindowView, WindowOriginal, WindowPublishedAnalysis, WindowWorkload, capacity, invalid, named, references,
 };
 use crate::warehouse_projection::replay::resources::SelectedPublications;
 use culprit_evidence::analytical::evidence::PublishedResourceClock;

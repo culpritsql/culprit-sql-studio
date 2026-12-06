@@ -1,7 +1,7 @@
 //! Native maintenance progress is a bounded point, not completion history, lock acquisition or resource ownership.
 use super::{
-    ActivityKey, CollectionDescription, FocusedRequestResult, NativeIdentity, NativeReadContext, Observation,
-    SnapshotDataset, StateSnapshotDescription, StateSourceCoverage,
+    ActivityKey, CollectionDescription, FocusedRequestResult, NativeIdentity, NativeReadContext, SnapshotDataset,
+    StateSnapshotDescription, StateSourceCoverage,
 };
 
 mod postgres;

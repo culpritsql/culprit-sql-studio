@@ -1,7 +1,7 @@
 //! Supply admitted statement and timing facts to the portable table scan diagnosis.
 use super::{
-    Capability, Category, CheckInfo, Finding, Handle, QueryStat, check_query_plan, counter_days_for_rate,
-    counters_measure_a_day_in, mentions_word, query_impact, scan_groups_in, severity_for_statement_share,
+    Capability, Category, CheckInfo, Finding, QueryStat, counter_days_for_rate, counters_measure_a_day_in,
+    mentions_word, query_impact, scan_groups_in, severity_for_statement_share,
 };
 use crate::SnapshotDraft as Snapshot;
 use crate::analysis::checks::indexes::{IndexWriteCost, index_write_cost, wording::CounterPeriod};

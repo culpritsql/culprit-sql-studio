@@ -1,7 +1,9 @@
 //! Versioned native catalog facts are definitions, independent of counters and rendered messages.
+#[cfg(test)]
+use super::MssqlObjectIdentity;
 use super::{
-    CollectionStop, DefinitionPayload, Deserialize, MssqlObjectIdentity, NativeCounterSet, NativeIdentity,
-    NativeRetainedPlan, PayloadUnavailable, QueryDefinition, Result, Serialize, TS, digest, protocol, valid_digest,
+    CollectionStop, DefinitionPayload, Deserialize, NativeCounterSet, NativeIdentity, NativeRetainedPlan,
+    PayloadUnavailable, QueryDefinition, Result, Serialize, TS, digest, valid_digest,
 };
 use crate::telemetry::valid_key;
 mod mssql;

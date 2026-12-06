@@ -1,7 +1,9 @@
 //! Resolve shared maintenance causes from typed source facts, then apply state and render their explanation.
 #[cfg(test)]
 use super::RefineFixture;
-use super::{BTreeMap, BTreeSet, Finding, FindingCause, FindingRole, Severity, SubjectKind, format, key, support, t};
+#[cfg(test)]
+use super::Severity;
+use super::{BTreeMap, BTreeSet, Finding, FindingCause, FindingRole, SubjectKind, format, key, support, t};
 use crate::SnapshotDraft as Snapshot;
 use crate::analysis::Refine;
 use crate::{CatalogObjectRef, CleanupHolder, RefinementDecision, RefinementOutcome};
@@ -280,8 +282,8 @@ impl Rule {
 #[cfg(test)]
 mod tests {
     use super::{
-        COMPILES, CatalogObjectRef, CleanupHolder, Evidence, Finding, FindingCause, FindingRole, Policy, Refine,
-        RefineFixture, RefinementOutcome, Rule, Severity, SubjectKind, decide, key, retention_proofs, support,
+        COMPILES, CatalogObjectRef, CleanupHolder, Evidence, Finding, FindingCause, FindingRole, Policy, RefineFixture,
+        RefinementOutcome, Rule, Severity, SubjectKind, decide, key, retention_proofs, support,
     };
     use crate::OpenTransaction;
     use crate::SnapshotDraft as Snapshot;

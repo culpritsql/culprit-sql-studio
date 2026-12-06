@@ -1,7 +1,8 @@
 //! One activity-index traversal owns native generation matching for ordinary and bounded selections.
+#[cfg(test)]
+use super::{ActivityEvidence, ActivityObservation, ActivityWait, MAX_BLOCKING_PARTICIPANTS};
 use super::{
-    ActivityEvidence, ActivityIndex, ActivityKey, ActivityObservation, ActivityWait, ActivityWaitOwner, BTreeSet,
-    BlockingClosureDescription, BlockingContextSelection, MAX_BLOCKING_PARTICIPANTS,
+    ActivityIndex, ActivityKey, ActivityWaitOwner, BTreeSet, BlockingClosureDescription, BlockingContextSelection,
 };
 use crate::telemetry::{BlockingClosureStatus, MAX_BLOCKING_DEPTH};
 use culprit_protocol::MAX_BLOCKING_LOOKUPS;

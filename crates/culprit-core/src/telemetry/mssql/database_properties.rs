@@ -1,6 +1,6 @@
 //! Bind catalog and independently observed replica properties to the selected original database.
 use super::{CollectionDescription, Result, SnapshotDataset};
-use crate::{Error, Observation};
+use crate::Error;
 pub use culprit_mssql::catalog::database_properties::{
     DATABASE_PROPERTIES_SOURCE, DatabasePropertiesObservation, DatabasePropertiesRead, DatabasePropertyCode,
     DatabasePropertyCodeKind, DatabasePropertyState, MssqlDatabaseReplicaRole, MssqlDatabaseReplicaRoleSource,

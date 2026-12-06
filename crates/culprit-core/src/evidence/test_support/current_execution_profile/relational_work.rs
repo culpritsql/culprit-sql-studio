@@ -2,14 +2,14 @@
 use super::{
     CollectionDescription, CurrentExecutionProfileEvidence, DefinitionPayload, ExecutionProfileCase,
     ExecutionProfileFixture, ExportedRecord, MssqlCurrentRequestPlan, MssqlExecutionOperator, MssqlExecutionOperators,
-    MssqlExecutionOperatorsUnavailable, MssqlExecutionProfiles, NodeKind, Observation, ObservationBody,
-    PayloadUnavailable, SourceReadExecutionScope, SourceReadFocus, TelemetryRecord, basis_with_exchange_wait,
-    current_execution_profile_result, digest, fixture_from_basis, plan_in,
+    MssqlExecutionOperatorsUnavailable, MssqlExecutionProfiles, NodeKind, PayloadUnavailable, SourceReadExecutionScope,
+    SourceReadFocus, TelemetryRecord, basis_with_exchange_wait, current_execution_profile_result, digest,
+    fixture_from_basis,
 };
 use crate::plan_facts::{RelationalInput, RelationalInputKind, RelationalInputProvenance};
 use crate::telemetry::{
     MssqlCurrentPlanUnavailable, MssqlExecutionRelationalInputs, MssqlModuleParameters, MssqlRelationalInputBinding,
-    bind_execution_relational_inputs, execution_relational_inputs_match, mssql_request_statement_identity,
+    mssql_request_statement_identity,
 };
 const SQL: &str = "SELECT r.id FROM @Rows r";
 const HEADER: &str = "CREATE PROC dbo.consume @Rows dbo.RowsType READONLY AS ";

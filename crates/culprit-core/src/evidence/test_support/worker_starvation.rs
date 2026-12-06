@@ -4,11 +4,10 @@ use super::{
     CollectionDescription, CollectionTarget, DefinitionPayload, DiagnosticEvidenceRef, ExportedRecord,
     MSSQL_SCHEDULER_FIELDS, MSSQL_SCHEDULER_OBJECT, MeasurementValue, MssqlNativeFieldKind, MssqlPrerequisite,
     MssqlWorkerBinding, MssqlWorkerRequest, MssqlWorkerStarvationPoint, MssqlWorkerTask, MssqlWorkerWait,
-    NativeCounterSample, NativeCounterSet, NativeIdentity, NativeReadContext, Observation, ObservationBody,
-    SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition, SourceReadExecutionScope, SourceReadFocus,
-    SourceReadPrerequisite, SourceReadQuestion, StateSnapshotDescription, StateSourceCoverage, TaskRequestCheck,
-    TaskRequestState, TelemetryRecord, activity_observation, digest, request_memory_investigation_fixture,
-    shared_investigation_fixture,
+    NativeCounterSample, NativeCounterSet, NativeIdentity, NativeReadContext, SnapshotDataset, SourceContinuity,
+    SourceObservation, SourcePartition, SourceReadExecutionScope, SourceReadFocus, SourceReadPrerequisite,
+    SourceReadQuestion, StateSnapshotDescription, StateSourceCoverage, TaskRequestCheck, TaskRequestState,
+    TelemetryRecord, activity_observation, digest, request_memory_investigation_fixture, shared_investigation_fixture,
 };
 use crate::telemetry::MssqlDataset;
 use crate::telemetry::MssqlQuestion;

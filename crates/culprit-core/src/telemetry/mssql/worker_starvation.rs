@@ -1,5 +1,5 @@
 //! Bind the native worker point to its original read and the host activity index.
-use super::{CollectionDescription, NativeReadContext, Observation, QueueKind, Result, SnapshotDataset};
+use super::{CollectionDescription, NativeReadContext, QueueKind, Result, SnapshotDataset};
 use crate::telemetry::{
     ActivityEvidence, ActivityObservation, ActivityWaitClass, ActivityWaitOwner, DiagnosticOriginalCondition,
     SnapshotCaptureHeader, SourceObservation, SourceReadQuestion, TelemetryRecord,

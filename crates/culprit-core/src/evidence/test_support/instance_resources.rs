@@ -2,8 +2,8 @@ use super::{
     CollectionDescription, CollectionTarget, CounterUnit, INSTANCE_RESOURCES_SOURCE,
     MAX_INSTANCE_RESOURCE_GRANT_REQUESTS, MAX_INSTANCE_RESOURCE_SCHEDULERS, MAX_INSTANCE_RESOURCE_WAITING_TASKS,
     MSSQL_PROCESS_CPU_OBJECT, MeasurementValue, MemoryClerkCase, MssqlInstanceResourceObservation, NativeCounterSample,
-    NativeCounterSet, Observation, ObservationBody, SourceObservation, SourcePartition, StateSourceCoverage,
-    TelemetryRecord, digest, memory_clerk_evidence,
+    NativeCounterSet, SourceObservation, SourcePartition, StateSourceCoverage, TelemetryRecord, digest,
+    memory_clerk_evidence,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

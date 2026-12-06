@@ -1,8 +1,8 @@
 //! Native component reports are separate limits, rates and unapplied-log distances, never throughput or cause.
 use super::{CollectionDescription, NativeReadContext, Result, SnapshotDataset};
+use crate::Error;
 use crate::telemetry::MssqlDataset;
 use crate::telemetry::TelemetryCollection;
-use crate::{Error, Observation};
 use culprit_mssql::resources::hyperscale_log_components::{ComponentPoint, ComponentRead};
 pub use culprit_mssql::resources::hyperscale_log_components::{
     HYPERSCALE_LOG_COMPONENTS_SOURCE, HyperscaleLogComponent, MAX_HYPERSCALE_LOG_COMPONENT_ROWS,

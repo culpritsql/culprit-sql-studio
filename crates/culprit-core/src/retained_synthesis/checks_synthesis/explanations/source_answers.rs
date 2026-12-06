@@ -1,15 +1,20 @@
 //! Native answers select already verified context for an incident explanation.
+#[cfg(test)]
+use super::IncidentExplanations;
 use super::{
-    DiagnosticEpisode, Explanation, IncidentExplanations, OriginalProjection, Result, Roster, TelemetryRecord, invalid,
-    locate_error, resolve,
+    DiagnosticEpisode, Explanation, OriginalProjection, Result, Roster, TelemetryRecord, invalid, locate_error, resolve,
 };
 use crate::SourceState;
 use crate::evidence::NativeProjection;
 use crate::telemetry::{
-    CollectionDescription, DeliveryProblem, MssqlAnswer, MssqlPrerequisite, MysqlAnswer, MysqlPrerequisite,
-    OutputGrantRetentionAnswer, PostgresAnswer, SnapshotCaptureHeader, SourceObservation, SourceReadAnswer,
-    SourceReadExecutionScope, SourceReadFocus, SourceReadPrerequisite, SourceReadStageState, TransactionMetadataAnswer,
-    TransactionMetadataWait, reopen_mysql_metadata_lock_answer,
+    CollectionDescription, MssqlAnswer, PostgresAnswer, SourceReadAnswer, SourceReadExecutionScope, SourceReadFocus,
+    SourceReadStageState,
+};
+#[cfg(test)]
+use crate::telemetry::{
+    DeliveryProblem, MssqlPrerequisite, MysqlAnswer, MysqlPrerequisite, OutputGrantRetentionAnswer,
+    SnapshotCaptureHeader, SourceObservation, SourceReadPrerequisite, TransactionMetadataAnswer,
+    TransactionMetadataWait,
 };
 mod metadata_locks;
 mod mssql;

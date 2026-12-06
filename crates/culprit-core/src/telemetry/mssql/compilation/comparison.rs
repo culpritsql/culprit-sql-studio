@@ -1,7 +1,5 @@
 //! Build the native compact baseline from the host snapshot or authenticated originals.
-use super::{
-    CompilationBaseline, CompilationCounterPoint, MAX_QUERY_COMPILATION_OBSERVATIONS, NativeReadContext, Observation,
-};
+use super::{CompilationBaseline, CompilationCounterPoint, MAX_QUERY_COMPILATION_OBSERVATIONS, NativeReadContext};
 use crate::Result;
 use culprit_protocol::CollectionStop;
 

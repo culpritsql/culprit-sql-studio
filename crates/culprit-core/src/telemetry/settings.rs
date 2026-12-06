@@ -96,7 +96,7 @@ pub(super) fn required_context<'de, D: serde::Deserializer<'de>>(
 
 #[cfg(test)]
 mod tests {
-    use super::{MAX_SETTING_VALUE_BYTES, SettingDefaultSource, SettingNature, SettingObservation, TS};
+    use super::{MAX_SETTING_VALUE_BYTES, SettingDefaultSource, SettingNature, SettingObservation};
 
     fn observation() -> SettingObservation {
         SettingObservation {

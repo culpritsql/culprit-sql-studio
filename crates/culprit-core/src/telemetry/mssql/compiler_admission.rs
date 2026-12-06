@@ -1,8 +1,8 @@
 //! Optimizer admission is shared context. Gateway counts do not identify a request's pool or a memory holder.
 use super::{CollectionDescription, NativeReadContext, Result};
+use crate::Error;
 use crate::telemetry::valid_key;
 use crate::telemetry::{ActivityObservation, ActivityWaitClass, CompilationAdmissionMembership, SourceObservation};
-use crate::{Error, Observation};
 use culprit_model::NativeIdentity;
 use culprit_model::ObservationBounds;
 use culprit_protocol::CollectionStop;

@@ -1,8 +1,5 @@
 //! Index evidence transfers are selected from column facts and plans, before any finding is modified.
-use super::{
-    BTreeSet, Finding, FindingCause, FindingRole, Refine, format, lifecycle, merge, missing_index_serves_scan, support,
-    t,
-};
+use super::{BTreeSet, Finding, FindingCause, Refine, format, lifecycle, merge, missing_index_serves_scan, support, t};
 use crate::SnapshotDraft as Snapshot;
 use crate::{RefinementDecision, RefinementOutcome};
 
@@ -344,7 +341,7 @@ impl Rule {
 
 #[cfg(test)]
 mod identity_tests {
-    use super::{Refine, same_table};
+    use super::same_table;
     use crate::SnapshotDraft as Snapshot;
     #[test]
     fn neither_direction_of_an_unqualified_ambiguous_name_establishes_one_table() {

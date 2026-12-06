@@ -5,8 +5,8 @@ use crate::engines::{mysql_wait_category, ysql_node_member};
 use std::borrow::Cow;
 
 use super::{
-    CleanupEvidence, ConstraintValidation, EngineId, NativeEngineSpec, PartitionTail, PlanningStep, ReadUnit,
-    ServerInfo, SessionIdFormat, WaitPolicyPeriod, WriteLog, WriteRows, key, wire_name,
+    CleanupEvidence, ConstraintValidation, EngineId, PartitionTail, PlanningStep, ReadUnit, ServerInfo,
+    SessionIdFormat, WaitPolicyPeriod, WriteLog, WriteRows, key, wire_name,
 };
 
 mod identifiers;

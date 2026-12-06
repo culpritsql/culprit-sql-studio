@@ -117,7 +117,6 @@ mod monitor;
 mod monitoring;
 mod mssql;
 mod mysql;
-pub(crate) use crate::facts::ClickHouseInvestigationSelection;
 pub use culprit_clickhouse_knowledge::evidence::{
     CLICKHOUSE_INCIDENT_SOURCES, CLICKHOUSE_MAX_PLAN_NODES, CLICKHOUSE_NODE_SOURCE, CLICKHOUSE_OPERATIONAL_SOURCE,
     CLICKHOUSE_PART_CONTEXT_US, CLICKHOUSE_PART_RETENTION_SOURCE, CLICKHOUSE_PLAN_COMPARISON_SOURCE,

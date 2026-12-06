@@ -10,8 +10,10 @@ pub(crate) use crate::analysis::support::{
 pub(crate) use crate::{EngineAccess, Finding, QueryStat, SnapshotDraft as Snapshot};
 #[cfg(test)]
 pub(crate) use crate::{FileIo, FileKind};
+#[cfg(test)]
+pub(crate) use culprit_model::Severity;
 pub(crate) use culprit_model::finding::{Category, CheckInfo};
-pub(crate) use culprit_model::{Severity, t};
+pub(crate) use culprit_model::t;
 
 pub(crate) mod big_result;
 pub(crate) mod connection_churn;

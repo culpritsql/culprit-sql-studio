@@ -24,10 +24,7 @@ pub use culprit_yugabyte_knowledge::catalog_scan::{DocdbIndex, DocdbTable};
 pub use culprit_model::FileKind;
 
 mod telemetry_signals {
-    use super::{
-        BTreeMap, Deserialize, DocdbIndex, DocdbMetrics, DocdbTable, FileKind, QueryStat, Serialize, Snapshot, TS,
-        plan_row_bytes,
-    };
+    use super::{BTreeMap, Deserialize, DocdbTable, FileKind, QueryStat, Serialize, Snapshot, TS, plan_row_bytes};
 
     /// Exact compile totals for one retained Query Store entry. Query Store does not timestamp every compilation, so
     /// totals can be compared with windowed runs only when the entry's first compile falls inside that window and the
@@ -765,7 +762,7 @@ mod telemetry_signals {
     mod merge_tests {
         use super::{
             CountBaseline, FileIo, FileKind, FileScope, FileWriteOperation, PortableFileSize, PortableFileSizeLimit,
-            Snapshot, TS, TableStorage, file_reference_key, merge_logs, merged_from,
+            Snapshot, TableStorage, file_reference_key, merge_logs, merged_from,
         };
         #[test]
         fn trigger_names_may_contain_the_event_separator_and_malformed_entries_are_not_facts() {
