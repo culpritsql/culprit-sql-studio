@@ -1,0 +1,73 @@
+use super::progress::focus_from_frame;
+use culprit_core::{
+    blocking::{MetadataQueueIssue, MetadataQueueStatus, metadata_queue},
+    read_adapter::{FrozenObservation, bind_mysql_frozen},
+    telemetry::*,
+};
+use culprit_mysql_knowledge::frozen_capture::FrozenCapture;
+use culprit_mysql_provider::native_test_support::acquire_blocking_fixture;
+use culprit_protocol::NativeReadContext;
+
+async fn retained_blocking(version: &str, defect: Option<&str>) -> FrozenObservation {
+    let (frame, held) = acquire_blocking_fixture(version, defect).await.unwrap();
+    let (description, focus) = focus_from_frame(frame);
+    let context = NativeReadContext {
+        target: description.target,
+        partition: description.partition,
+        database_writable: focus.database_writable,
+        observed_from: focus.original_observed_at.clone(),
+        observed_until: focus.original_observed_at.clone(),
+    };
+    let focus = SourceReadFocus::for_metadata_lock_request(focus).unwrap();
+    let execution = SourceReadExecutionScope::from_context(focus.question, &context).unwrap();
+    let declared = culprit_mysql_provider::declared_reads()
+        .into_iter()
+        .find(|read| read.id == "mysql.metadata-lock-context")
+        .unwrap();
+    let request = CollectionRequest {
+        subject: CollectionSubject::Database,
+        selection: CollectionSelection::SourceRead { focus: Box::new(focus), execution: Box::new(execution) },
+        budget: (declared.clamp)(&CollectionBudget::default()),
+    };
+    request.validate().unwrap();
+    bind_mysql_frozen(FrozenCapture::Blocking(held), &request).unwrap()
+}
+
+#[tokio::test]
+async fn retained_native_metadata_queue_keeps_granted_and_pending_actors_without_inventing_an_edge() {
+    for version in ["8.4.6", "11.8.9-MariaDB-ubu2404"] {
+        let captured = retained_blocking(version, None).await;
+        let rows = actor_rows(&captured.records);
+        let frame = ActivityFrameEvidence::new(&captured.description, &rows, true).unwrap();
+        let proof = metadata_queue(&frame).unwrap();
+        assert_eq!(frame.rows().count(), 3);
+        assert!(proof.issues.contains(&MetadataQueueIssue::PendingBlockerNotExposed));
+        assert_eq!(proof.status, MetadataQueueStatus::Unavailable);
+        assert!(proof.cascades.is_empty());
+        assert_eq!(proof.candidates.len(), 1);
+        assert_eq!(proof.candidates[0].pending_exclusive[0].actor.session.id, "3");
+        assert_eq!(proof.candidates[0].granted_holders[0].actor.session.id, "2");
+    }
+}
+
+#[tokio::test]
+async fn incomplete_or_changed_native_tickets_never_create_a_retained_metadata_candidate() {
+    for defect in ["event", "ticket", "ended", "prefix", "convert", "resource"] {
+        let captured = retained_blocking("8.4.6", Some(defect)).await;
+        let rows = actor_rows(&captured.records);
+        let frame = ActivityFrameEvidence::new(&captured.description, &rows, true).unwrap();
+        let proof = metadata_queue(&frame).unwrap();
+        assert!(proof.cascades.is_empty() && proof.candidates.is_empty(), "{defect}");
+        assert!(proof.issues.contains(&MetadataQueueIssue::PendingBlockerNotExposed), "{defect}");
+    }
+}
+
+fn actor_rows(records: &[TelemetryRecord]) -> Vec<ActivityFrameRow<'_>> {
+    records
+        .iter()
+        .map(|record| {
+            let TelemetryRecord::Activity(observation) = record else { panic!("native participant") };
+            ActivityFrameRow { observation, reference: None }
+        })
+        .collect()
+}

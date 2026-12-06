@@ -1,5 +1,7 @@
 use super::*;
+#[cfg(test)]
 use crate::read::test_support::Read;
+#[cfg(test)]
 use culprit_protocol::CollectionStop;
 pub(crate) fn ticket(address: u64, session: u64, mode: &str, status: &str) -> Rec {
     Rec::from_values(vec![
@@ -28,6 +30,7 @@ pub(crate) fn endpoint(at: &str) -> Vec<Rec> {
         ticket(3, 2, "SHARED_READ", "GRANTED"),
     ]
 }
+#[cfg(test)]
 #[tokio::test]
 async fn one_selected_endpoint_keeps_requesting_event_distinct_and_preserves_native_nulls_and_unknowns() {
     let mut rows = endpoint("2020-01-01T06:00:01.150000Z");
@@ -47,6 +50,7 @@ async fn one_selected_endpoint_keeps_requesting_event_distinct_and_preserves_nat
     assert_eq!(reader.queries[0].1, vec![Value::UInt(101), Value::from("shop")]);
     assert_eq!(reader.queries[0].2, 65);
 }
+#[cfg(test)]
 #[tokio::test]
 async fn duplicate_tickets_missing_guard_and_excess_prefix_cannot_be_accepted_as_a_complete_endpoint() {
     for defect in ["duplicate", "guard", "excess"] {
@@ -71,6 +75,7 @@ async fn duplicate_tickets_missing_guard_and_excess_prefix_cannot_be_accepted_as
     assert_eq!(prefix.rows, 3);
     assert_eq!(prefix.tickets.len(), 2);
 }
+#[cfg(test)]
 #[test]
 fn selected_query_never_joins_an_owner_event_to_current_sql_or_invents_a_pending_blocker() {
     let sql = ticket_query(63);

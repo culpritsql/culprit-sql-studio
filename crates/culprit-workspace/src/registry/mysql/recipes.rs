@@ -274,6 +274,8 @@ fn unsupported_native_selections_are_explicit_and_never_construct_a_fallback() {
         },
         CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets)),
         CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::MemoryFailures)),
+        CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::PlanCacheSummary)),
+        CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::TaskSpace)),
     ] {
         let request = CollectionRequest { subject: CollectionSubject::Database, selection, budget: Default::default() };
         request.validate().unwrap();

@@ -1,15 +1,17 @@
 use super::*;
 use crate::{read::test_support::Read, rows::Rec};
-use culprit_core::{Error, ErrorCode, SourceState};
+use culprit_model::{Error, ErrorCode, SourceState};
+use culprit_protocol::{CollectionReadFields, TelemetryStream};
+use culprit_read::FrozenStream;
 use mysql_async::Value;
 use test_support::*;
 
-async fn collect(reader: &mut Read, focus: Option<&ActivityRequestFocus>) -> Result<Captured> {
+async fn collect(reader: &mut Read, focus: Option<&NativeRequestOrigin>) -> Result<Captured> {
     capture_from(
         reader,
         &connector(),
         7,
-        focus.map(checked_native_origin).transpose()?,
+        focus.map(NativeRequestOrigin::as_origin),
         &bounded_budget(&CollectionBudget::default()),
         PlanRead::None,
     )
@@ -31,8 +33,8 @@ async fn one_held_native_profile_retains_exact_current_request_temp_and_parent_l
     assert_eq!(captured.snapshot.outcome.membership, FocusedRequestMembership::Observed);
     assert_eq!(captured.snapshot.coverage.state, SourceState::Collected);
     let [point] = captured.snapshot.observations.as_slice() else { panic!() };
-    assert_eq!(point.actor, focus.original.key);
-    assert_eq!(point.statement_identity, focus.statement_identity);
+    assert_eq!(point.actor, *focus.as_origin().actor);
+    assert_eq!(point.statement_identity, *focus.as_origin().statement_identity);
     assert_eq!(point.scope, ActivityScopeBasis::RequestDatabase);
     assert_eq!(point.work.rows_examined.as_deref(), Some("9007199254740993"));
     assert_eq!(point.work.created_tmp_tables.as_deref(), Some("1"));
@@ -45,25 +47,6 @@ async fn one_held_native_profile_retains_exact_current_request_temp_and_parent_l
     assert_eq!(event.work_completed.as_deref(), Some("9007199254740993"));
     let DefinitionPayload::Available { text, .. } = &point.statement else { panic!() };
     assert!(!text.contains("9264"));
-}
-
-#[tokio::test]
-async fn host_binding_rejects_relabeling_a_native_point_to_a_different_original() {
-    let focus = original_focus();
-    let mut io = reader(after(), Ok(vec![stage(&[])]), statement(&[]));
-    let captured = collect(&mut io, Some(&focus)).await.unwrap();
-    let mut different_original = focus.clone();
-    different_original.original_observed_at = "2026-03-01T00:00:00Z".into();
-    let error = culprit_core::read_adapter::bind_mysql_current_request(
-        captured.snapshot.clone(),
-        Some(Box::new(different_original)),
-    )
-    .unwrap_err();
-    assert_eq!(CollectionStop::from_error(&error), CollectionStop::InvalidPage);
-    let bound =
-        culprit_core::read_adapter::bind_mysql_current_request(captured.snapshot, Some(Box::new(focus.clone())))
-            .unwrap();
-    assert_eq!(bound.result.focus.as_deref(), Some(&focus));
 }
 
 #[tokio::test]
@@ -181,7 +164,7 @@ async fn maria_stage_events_keep_parent_identity_but_never_project_mysql_only_wo
     replies.extend(bound(AFTER, "11.8.9-MariaDB", Some(UID), false, 100, true));
     let mut io = Read::with(replies).with_native_phases().with_query_budget(MAX_SOURCE_QUERIES, 7);
     let captured = collect(&mut io, None).await.unwrap();
-    assert!(culprit_core::read_adapter::bind_mysql_current_request(captured.snapshot.clone(), None).is_ok());
+    assert!(valid_current_request_read(&captured.snapshot, None));
     let sql =
         &io.queries.iter().find(|(sql, _, _)| sql.contains("FROM performance_schema.events_stages_current")).unwrap().0;
     assert!(sql.contains("NULL AS work_completed, NULL AS work_estimated"));
@@ -206,7 +189,6 @@ async fn owned_live_projection_closes_on_success_error_and_unconfirmed_completio
             assert_eq!(live.running, Some(true));
             assert!(live.current_work.is_some());
             assert!(live.phase_percent.is_some());
-            assert!(live.percent.is_none());
         }
     }
     let mut io = reader(after(), Err(CollectionStop::TimedOut.error()), statement(&[]));
@@ -221,13 +203,7 @@ async fn owned_live_projection_closes_on_success_error_and_unconfirmed_completio
 #[tokio::test]
 async fn retained_construction_is_lazy_and_profile_budget_never_widens_a_caller_dimension() {
     for focus in [original_focus(), original_focus_in(SourcePartition::Target)] {
-        let request = CollectionRequest {
-            subject: CollectionSubject::Database,
-            selection: CollectionSelection::focused_request_snapshot(SnapshotDataset::CurrentRequestWork, focus),
-            budget: CollectionBudget::default(),
-        };
-        request.validate().unwrap();
-        let mut source = source(connector(), &request).unwrap().into_telemetry().unwrap();
+        let mut source = native_source(connector(), focus, &bounded_budget(&CollectionBudget::default()));
         assert_eq!(source.query_count(), 0);
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
         assert_eq!(source.query_count(), 0);
@@ -255,45 +231,29 @@ async fn retained_construction_is_lazy_and_profile_budget_never_widens_a_caller_
 
 #[tokio::test]
 async fn retained_frozen_pages_reuse_the_completed_source_and_never_inspect_a_plan() {
-    let request = CollectionRequest {
-        subject: CollectionSubject::Database,
-        selection: CollectionSelection::focused_request_snapshot(SnapshotDataset::CurrentRequestWork, original_focus()),
-        budget: bounded_budget(&CollectionBudget::default()),
-    };
-    request.validate().unwrap();
-    let io = reader(after(), Ok(vec![stage(&[])]), statement(&[]));
-    let reader = Reader {
-        io,
+    let budget = bounded_budget(&CollectionBudget::default());
+    let original = original_focus();
+    let mut source = Reader {
+        io: reader(after(), Ok(vec![stage(&[])]), statement(&[])),
         connector: connector(),
-        focus: checked_native_origin(&original_focus()).unwrap().into_owned(),
-        budget: request.budget.clone(),
+        focus: original.clone(),
+        budget: budget.clone(),
         verified: None,
         generation: None,
     };
-    let mut source =
-        crate::telemetry::MysqlSource::Frozen { request: Box::new(request.clone()), reader: Box::new(reader) }
-            .into_telemetry()
-            .unwrap();
-    let description = source.describe().await.unwrap();
-    assert!(description.matches_request(&request).is_ok());
+    let FrozenCapture::CurrentRequest(work) = source.observe().await.unwrap() else {
+        panic!("current request capture")
+    };
+    assert!(valid_current_request_read(&work, Some(original.as_origin())));
     let count = source.query_count();
-    let CollectionRead::Page { records, next_cursor } =
-        source.read_page(TelemetryStream::OperationalSamples, None).await.unwrap()
-    else {
-        panic!()
-    };
-    assert_eq!(records.len(), 1);
-    assert!(next_cursor.is_none());
-    let TelemetryRecord::Operational(row) = &records[0] else { panic!() };
-    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mysql(
-        culprit_core::facts::MysqlFact::CurrentRequestWork(point),
-    )) = &row.body
-    else {
-        panic!("expected MySQL current request work")
-    };
-    assert!(mysql_request_work_fits_source(point, &description));
-    assert!(matches!(source.finish().await.unwrap(), SourceCompletion::Verified));
+    let mut buffer = FrozenStream::new(TelemetryStream::OperationalSamples, work.observations);
+    assert!(matches!(
+        buffer.page(None, &budget).unwrap(),
+        CollectionReadFields::Page { records, next_cursor: None } if records.len() == 1
+    ));
+    assert!(source.verify().await.unwrap());
     assert_eq!(source.query_count(), count);
+    assert!(source.io.explains.is_empty());
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
 }
 
@@ -386,11 +346,10 @@ async fn mysql_native_live_plan_is_inside_the_same_event_bracket_and_has_twenty_
         assert_eq!(io.explains, ["EXPLAIN FORMAT=JSON FOR CONNECTION 7"]);
         assert_eq!(live.plan.is_some(), !changed);
         assert_eq!(live.running, (!changed).then_some(true));
-        assert!(live.percent.is_none());
         if changed {
             assert!(live.current_work.as_ref().unwrap().observations.is_empty());
         } else {
-            assert_eq!(live.plan.as_ref().unwrap().kind, culprit_core::PlanKind::Estimated);
+            assert_eq!(live.plan.as_ref().unwrap().kind, culprit_model::plan::PlanKind::Estimated);
         }
     }
 }
@@ -421,7 +380,7 @@ async fn mariadb_native_live_plan_keeps_operator_points_but_never_sums_stage_com
         assert_eq!(live.running, (!changed).then_some(true));
         assert_eq!(live.plan.is_some(), with_plan && !changed);
         assert_eq!(live.nodes.is_empty(), changed);
-        assert!(live.percent.is_none() && live.percent_basis.is_none() && live.phase_percent.is_none());
+        assert!(live.phase_percent.is_none());
         assert_eq!(io.closed, 1);
     }
 }
@@ -459,12 +418,12 @@ async fn a_malformed_live_plan_reports_where_without_repeating_the_document() {
     assert_eq!(io.explains, ["EXPLAIN FORMAT=JSON FOR CONNECTION 7"]);
     assert_eq!(live.running, Some(true));
     assert!(live.plan.is_none());
-    assert!(!serde_json::to_string(&live).unwrap().contains("marker-plan"), "{:?}", live.note);
+    assert!(!live.note.as_deref().unwrap().contains("marker-plan"));
     let parser_message = "The server returned a plan Culprit cannot read: invalid syntax at line 2, column 30";
     let expected_note = format!(
         "{} {}",
-        culprit_core::t!("provider.mysql.progress.no_operator_progress"),
-        culprit_core::t!("provider.mysql.progress.plan_unavailable", error = parser_message),
+        culprit_model::t!("provider.mysql.progress.no_operator_progress"),
+        culprit_model::t!("provider.mysql.progress.plan_unavailable", error = parser_message),
     );
     assert_eq!(live.note.as_deref(), Some(expected_note.as_str()));
 }

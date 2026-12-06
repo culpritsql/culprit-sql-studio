@@ -2,12 +2,13 @@ use super::*;
 use crate::native::locks::metadata_context::tests::{endpoint, ticket};
 use crate::read::test_support::Read;
 use crate::telemetry::blocking::tests::{
-    bound_observation, holder, member, metadata_request_on as request, reader as blocking_reader,
+    Fixture, holder, member, metadata_request_on as request, observe_blocking, reader as blocking_reader,
 };
-use culprit_core::{
-    blocking::{MetadataQueueIssue, MetadataQueueStatus},
-    read_adapter::FrozenObservation,
-};
+#[cfg(feature = "native-test-support")]
+use culprit_mysql_knowledge::{activity::MysqlActivityPoint, blocking_capture::BlockingCapture};
+#[cfg(feature = "native-test-support")]
+use culprit_protocol::activity::ActivityFrame;
+
 fn payload(row: Rec, sql: Option<&str>) -> Rec {
     row.with_fields(&[
         ("info", Value::NULL),
@@ -30,7 +31,7 @@ fn context_holder(at: &str) -> Rec {
 fn current_rows(at: &str) -> Vec<Rec> {
     vec![crate::telemetry::blocking::tests::waiter(at, true), context_holder(at), gate(at)]
 }
-fn reader(request: &CollectionRequest, version: &str) -> Reader<Read> {
+fn reader(request: &Fixture, version: &str) -> Reader<Read> {
     let mut reader = blocking_reader(request);
     reader.io.replies.insert(8, Ok(endpoint("2020-01-01T06:00:01.150000Z")));
     reader.io.replies.insert(12, Ok(endpoint("2020-01-01T06:00:01.250000Z")));
@@ -47,47 +48,21 @@ fn reader(request: &CollectionRequest, version: &str) -> Reader<Read> {
     reader.io = reader.io.with_query_budget(METADATA_MAX_QUERIES, 7);
     reader
 }
-fn evidence(observed: &FrozenObservation) -> culprit_core::blocking::MetadataQueueEvidence {
-    let rows = observed
-        .records
-        .iter()
-        .map(|record| {
-            let TelemetryRecord::Activity(actor) = record else { panic!() };
-            ActivityFrameRow { observation: actor, reference: None }
-        })
-        .collect::<Vec<_>>();
-    culprit_core::blocking::metadata_queue(&ActivityFrameEvidence::new(&observed.description, &rows, true).unwrap())
-        .unwrap()
-}
+#[cfg(test)]
 #[tokio::test]
 async fn deep_both_flavor_frame_pays_thirty_seven_phases_and_never_invents_a_pending_edge() {
     for version in ["8.4.6", "11.8.9-MariaDB-ubu2404"] {
         let request = request(version).await;
         let mut reader = reader(&request, version);
-        let observed = bound_observation(&mut reader, &request).await.unwrap();
-        let proof = evidence(&observed);
+        let observed = observe_blocking(&mut reader).await.unwrap();
         assert_eq!(reader.query_count(), 37);
         assert_eq!(reader.io.queries.len(), 17);
-        assert_eq!(observed.records.len(), 3);
-        let root = observed
-            .records
-            .iter()
-            .find_map(|record| match record {
-                TelemetryRecord::Activity(actor) if actor.key.session.id == "1" => Some(actor),
-                _ => None,
-            })
-            .unwrap();
+        assert_eq!(observed.participants.len(), 3);
+        let root = observed.participants.iter().find(|actor| actor.key.session.id == "1").unwrap();
         assert!(
             root.statement.is_available(),
             "the narrower cohort SQL cap cannot erase the independently retained root payload"
         );
-
-        assert_eq!(proof.candidates.len(), 1);
-        assert!(proof.cascades.is_empty());
-        assert_eq!(proof.status, MetadataQueueStatus::Unavailable);
-        assert!(proof.issues.contains(&MetadataQueueIssue::PendingBlockerNotExposed));
-        assert_eq!(proof.candidates[0].pending_exclusive[0].actor.session.id, "3");
-        assert_eq!(proof.candidates[0].granted_holders[0].actor.session.id, "2");
         for index in [8, 12] {
             assert_eq!(reader.io.queries[index].1, vec![Value::UInt(101), Value::from("shop")]);
             assert_eq!(reader.io.queries[index].2, 65);
@@ -103,57 +78,21 @@ async fn deep_both_flavor_frame_pays_thirty_seven_phases_and_never_invents_a_pen
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     }
 }
+#[cfg(test)]
 #[tokio::test]
 async fn unknown_event_changed_ticket_ended_request_prefix_and_conversion_preserve_context_without_a_sandwich() {
     for defect in ["event", "ticket", "ended", "prefix", "convert", "resource"] {
         let request = request("8.4.6").await;
         let mut reader = reader(&request, "8.4.6");
-        match defect {
-            "event" => {
-                for index in [8, 12] {
-                    let row = reader.io.replies[index].as_mut().unwrap()[2].with_fields(&[]);
-                    reader.io.replies[index].as_mut().unwrap()[2] = row.with_fields(&[("owner_event_id", Value::NULL)]);
-                }
-            }
-            "ticket" => {
-                let row = reader.io.replies[12].as_mut().unwrap()[2].with_fields(&[]);
-                reader.io.replies[12].as_mut().unwrap()[2] = row.with_fields(&[("ticket_address", 999u64.into())]);
-            }
-            "ended" => {
-                reader.io.replies[13] =
-                    Ok(vec![context_holder("2020-01-01T06:00:01.300000Z"), gate("2020-01-01T06:00:01.300000Z")])
-            }
-            "prefix" => {
-                for index in [8, 12] {
-                    for address in 4..=64 {
-                        reader.io.replies[index].as_mut().unwrap().push(ticket(address, 3, "EXCLUSIVE", "PENDING"));
-                    }
-                }
-            }
-            "convert" => {
-                for index in [8, 12] {
-                    let row = reader.io.replies[index].as_mut().unwrap()[2].with_fields(&[]);
-                    reader.io.replies[index].as_mut().unwrap()[2] =
-                        row.with_fields(&[("lock_status", "CONVERT".into())]);
-                }
-            }
-            _ => {
-                for index in [8, 12] {
-                    let row = reader.io.replies[index].as_mut().unwrap()[2].with_fields(&[]);
-                    reader.io.replies[index].as_mut().unwrap()[2] =
-                        row.with_fields(&[("object_name", "other_items".into())]);
-                }
-            }
-        }
-        let observed = bound_observation(&mut reader, &request).await.unwrap();
-        let proof = evidence(&observed);
-        assert!(proof.cascades.is_empty());
-        assert!(proof.candidates.is_empty(), "{defect}");
-        assert!(proof.issues.contains(&MetadataQueueIssue::PendingBlockerNotExposed));
+        damage_custody_fixture(&mut reader, defect);
+        let observed = observe_blocking(&mut reader).await.unwrap();
+        assert!(observed.context.has_qualified_local_owner(), "{defect}");
+        assert!(!observed.participants.is_empty(), "{defect} still carries the admitted context");
         assert_eq!(reader.query_count(), 37);
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     }
 }
+#[cfg(test)]
 #[tokio::test]
 async fn stricter_query_rows_and_final_native_owner_cannot_be_repaired_by_the_deep_profile() {
     {
@@ -190,6 +129,7 @@ async fn stricter_query_rows_and_final_native_owner_cannot_be_repaired_by_the_de
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     }
 }
+#[cfg(test)]
 #[tokio::test]
 async fn every_deep_phase_stops_on_the_original_failure_and_never_dispatches_after_retirement() {
     for index in 0..17 {
@@ -210,6 +150,7 @@ async fn every_deep_phase_stops_on_the_original_failure_and_never_dispatches_aft
     }
 }
 
+#[cfg(test)]
 #[tokio::test]
 async fn a_completed_or_idle_native_event_cannot_donate_previous_sql_even_if_a_transport_supplies_it() {
     let request = request("8.4.6").await;
@@ -221,18 +162,66 @@ async fn a_completed_or_idle_native_event_cannot_donate_previous_sql_even_if_a_t
             Some("SELECT secret FROM completed_private_query"),
         );
     }
-    let result = bound_observation(&mut reader, &request).await.unwrap();
-    let holder = result
-        .records
-        .iter()
-        .find_map(|record| match record {
-            TelemetryRecord::Activity(actor) if actor.key.session.id == "2" => Some(actor),
-            _ => None,
-        })
-        .unwrap();
+    let result = observe_blocking(&mut reader).await.unwrap();
+    let holder = result.participants.iter().find(|actor| actor.key.session.id == "2").unwrap();
     assert!(holder.idle && holder.key.request.is_none() && holder.statement_identity.is_none());
     assert!(!holder.statement.is_available());
-    assert!(!serde_json::to_string(&result.records).unwrap().contains("completed_private_query"));
     assert_eq!(reader.query_count(), 37);
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+}
+
+fn damage_custody_fixture(reader: &mut Reader<Read>, defect: &str) {
+    match defect {
+        "event" => {
+            for index in [8, 12] {
+                let row = reader.io.replies[index].as_mut().unwrap()[2].with_fields(&[]);
+                reader.io.replies[index].as_mut().unwrap()[2] = row.with_fields(&[("owner_event_id", Value::NULL)]);
+            }
+        }
+        "ticket" => {
+            let row = reader.io.replies[12].as_mut().unwrap()[2].with_fields(&[]);
+            reader.io.replies[12].as_mut().unwrap()[2] = row.with_fields(&[("ticket_address", 999u64.into())]);
+        }
+        "ended" => {
+            reader.io.replies[13] =
+                Ok(vec![context_holder("2020-01-01T06:00:01.300000Z"), gate("2020-01-01T06:00:01.300000Z")])
+        }
+        "prefix" => {
+            for index in [8, 12] {
+                for address in 4..=64 {
+                    reader.io.replies[index].as_mut().unwrap().push(ticket(address, 3, "EXCLUSIVE", "PENDING"));
+                }
+            }
+        }
+        "convert" => {
+            for index in [8, 12] {
+                let row = reader.io.replies[index].as_mut().unwrap()[2].with_fields(&[]);
+                reader.io.replies[index].as_mut().unwrap()[2] = row.with_fields(&[("lock_status", "CONVERT".into())]);
+            }
+        }
+        "resource" => {
+            for index in [8, 12] {
+                let row = reader.io.replies[index].as_mut().unwrap()[2].with_fields(&[]);
+                reader.io.replies[index].as_mut().unwrap()[2] =
+                    row.with_fields(&[("object_name", "other_items".into())]);
+            }
+        }
+        _ => panic!("unknown native custody fixture"),
+    }
+}
+
+#[cfg(feature = "native-test-support")]
+pub async fn acquire_blocking_fixture(
+    version: &str,
+    defect: Option<&str>,
+) -> Result<(Box<ActivityFrame<MysqlActivityPoint>>, Box<BlockingCapture>)> {
+    let request = request(version).await;
+    let mut reader = reader(&request, version);
+    if let Some(defect) = defect {
+        damage_custody_fixture(&mut reader, defect);
+    }
+    let frame = observe_blocking(&mut reader).await?;
+    assert!(reader.verify().await.unwrap());
+    assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+    Ok((request.original, frame))
 }

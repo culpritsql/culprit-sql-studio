@@ -42,8 +42,6 @@ mod workload;
 use std::sync::Arc;
 use std::time::Instant;
 
-#[cfg(test)]
-use async_trait::async_trait;
 use culprit_model::{
     ComponentVersion, EngineId, Environment, Error, ErrorCode, ResolvedEngine, Result, Roster, ServerInfo,
     SessionAction, format,
@@ -80,13 +78,6 @@ pub fn component_version() -> ComponentVersion {
 /// Native reads and budgets from the same registrations used by the driver.
 pub fn declared_reads() -> Vec<culprit_mysql_knowledge::read_request::ReadDeclaration> {
     telemetry::recipes()
-}
-
-#[cfg(test)]
-fn telemetry_recipes() -> Vec<culprit_core::telemetry::RecipeDescriptor> {
-    use culprit_core::read_adapter::{mysql_host_read_signature, mysql_read_catalog};
-    let signature = mysql_host_read_signature(&compiled_read_signature(), "provider test binding");
-    mysql_read_catalog(&declared_reads(), component_version(), &signature)
 }
 
 fn native_roster() -> Roster {
@@ -251,8 +242,6 @@ impl MysqlProvider {
 }
 
 pub use native_profile::NativeProfile as MysqlNativeProfile;
-#[cfg(test)]
-use telemetry::MysqlSource;
 pub use telemetry::{FrozenReader, MysqlNativeSource, PagedReader};
 
 impl MysqlProvider {
@@ -287,74 +276,6 @@ impl MysqlProvider {
         bind: impl FnOnce(culprit_mysql_knowledge::resource_discovery::DiscoveredInstance) -> Result<T> + Send,
     ) -> Result<T> {
         telemetry::discover(self.connector.clone(), budget, bind).await
-    }
-}
-
-#[cfg(test)]
-#[async_trait]
-impl culprit_core::TelemetryProvider for MysqlProvider {
-    fn telemetry_source_for_safety(
-        &self,
-        request: &culprit_core::telemetry::CollectionRequest,
-        profile: &culprit_core::telemetry::SourceProfileAdmission,
-    ) -> Result<Box<dyn culprit_core::telemetry::TelemetrySource>> {
-        let (selection, guard, policy) = culprit_core::read_adapter::prepare_mysql_profile(
-            request,
-            profile,
-            &declared_reads(),
-            builtin_safety::verify,
-            || self.check_capture_database(),
-        )?;
-        let native = MysqlNativeProfile::builtin(guard, move || builtin_safety::verify(&policy));
-        MysqlSource::bind(self.open_profiled_capture(selection, &request.budget, native)?, request.clone())
-            .into_telemetry()
-    }
-
-    fn telemetry_source(
-        &self,
-        request: &culprit_core::telemetry::CollectionRequest,
-    ) -> Result<Box<dyn culprit_core::telemetry::TelemetrySource>> {
-        let (selection, request) =
-            culprit_core::read_adapter::prepare_mysql_capture(request, &declared_reads(), || {
-                self.check_capture_database()
-            })?;
-        MysqlSource::bind(self.open_capture(selection, &request.budget)?, request).into_telemetry()
-    }
-
-    async fn telemetry_resources(
-        &self,
-        request: &culprit_core::telemetry::ResourceDiscoveryRequest,
-    ) -> Result<Vec<culprit_core::telemetry::CollectionResource>> {
-        use culprit_core::read_adapter::{bind_mysql_instance, mysql_instance_discovery_budget};
-        self.discover_instance(mysql_instance_discovery_budget(request)?, |instance| {
-            bind_mysql_instance(request, instance)
-        })
-        .await
-    }
-}
-
-#[cfg(test)]
-impl MysqlSource {
-    fn bind(source: MysqlNativeSource, request: culprit_core::telemetry::CollectionRequest) -> Self {
-        match source {
-            MysqlNativeSource::Frozen(reader) => Self::Frozen { request: Box::new(request), reader },
-            MysqlNativeSource::Paged(reader) => Self::Paged { request: Box::new(request), reader },
-        }
-    }
-
-    fn into_telemetry(self) -> Result<Box<dyn culprit_core::telemetry::TelemetrySource>> {
-        use culprit_core::read_adapter::{
-            BoundFrozenReader, BoundPagedReader, FrozenSource, MysqlPageBinding, SnapshotSource, bind_mysql_frozen,
-        };
-        match self {
-            Self::Frozen { request, reader } => Ok(Box::new(FrozenSource::new(
-                BoundFrozenReader::new(reader, bind_mysql_frozen, Into::into),
-                &request,
-            )?)),
-            Self::Paged { request, reader } => {
-                Ok(Box::new(SnapshotSource::new(BoundPagedReader::new(reader, MysqlPageBinding), &request)?))
-            }
-        }
     }
 }
 
@@ -861,7 +782,7 @@ mod tests {
     }
 
     use super::*;
-    use culprit_core::engine_ids;
+    const OTHER_ENGINE: EngineId = EngineId::from_static("external-fixture");
 
     use culprit_model::ErrorCode;
 
@@ -890,7 +811,7 @@ mod tests {
 
     #[test]
     fn rejects_other_engines() {
-        let spec = ConnectionSpec { engine: Some(engine_ids::POSTGRES), host: "h".into(), ..Default::default() };
+        let spec = ConnectionSpec { engine: Some(OTHER_ENGINE), host: "h".into(), ..Default::default() };
         assert_eq!(MysqlProvider::new(&spec).err().unwrap().code, ErrorCode::InvalidInput);
     }
 
@@ -902,7 +823,7 @@ mod tests {
     // What explaining, running and watching a statement say, word for word: its messages come from locales/en.json.
     #[test]
     fn explain_errors_say_why_in_english() {
-        let spec = ConnectionSpec { engine: Some(engine_ids::POSTGRES), host: "h".into(), ..Default::default() };
+        let spec = ConnectionSpec { engine: Some(OTHER_ENGINE), host: "h".into(), ..Default::default() };
         assert_eq!(MysqlProvider::new(&spec).err().unwrap().message, "This connection is for postgres, not MySQL");
         assert_eq!(
             said(cant_explain(Flavor::Mariadb, "do")),

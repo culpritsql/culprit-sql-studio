@@ -6,12 +6,14 @@ use culprit_protocol::{CollectionStop, SourceShutdown};
 use mysql_async::Value;
 use std::collections::VecDeque;
 
+#[cfg(test)]
 /// Scripted host approval for connector tests. Production recipe admission is exercised by Workspace.
 pub(crate) struct Approval<F> {
     pub active: std::sync::Arc<std::sync::atomic::AtomicBool>,
     pub allows_context: F,
 }
 
+#[cfg(test)]
 impl<F: Fn(&culprit_protocol::NativeReadContext) -> bool + Send + Sync> culprit_read::NativeProfileApproval
     for Approval<F>
 {

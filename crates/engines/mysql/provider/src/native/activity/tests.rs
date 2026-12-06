@@ -1,14 +1,10 @@
 use super::test_support::{consumers, metadata, row, row_with};
 use super::*;
 use crate::read::test_support::Read;
-use culprit_core::{
-    read_adapter::bind_mysql_activity_point,
-    telemetry::{ActivityObservation, SessionNativeContext},
-};
 use culprit_protocol::ActivityBlockingStatus;
 
-fn decode_bound(row: &Rec, database: &str) -> ActivityObservation {
-    bind_mysql_activity_point(decode(row, database, true).unwrap().unwrap())
+fn decode_point(row: &Rec, database: &str) -> MysqlActivityPoint {
+    decode(row, database, true).unwrap().unwrap()
 }
 
 #[tokio::test]
@@ -17,13 +13,13 @@ async fn baseline_keeps_ordinary_sessions_and_short_native_requests_without_owne
     let frame = observe(&mut reader, &metadata(), &CollectionBudget::default()).await.unwrap();
     assert_eq!(frame.observations.len(), 2);
     assert!(frame.coverage.complete_scope);
-    let active = bind_mysql_activity_point(frame.observations[0].clone());
+    let active = &frame.observations[0];
     assert_eq!(active.elapsed_ms.as_deref(), Some("10"));
     assert!(active.statement_identity.is_some());
     assert!(active.open_transactions.is_none());
     assert_eq!(active.blocking_status, ActivityBlockingStatus::Unknown);
     assert!(matches!(active.statement, DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected }));
-    let idle = bind_mysql_activity_point(frame.observations[1].clone());
+    let idle = &frame.observations[1];
     assert!(idle.idle && idle.key.request.is_none() && idle.statement_identity.is_none());
     assert!(idle.open_transactions.is_none());
     assert_eq!(reader.queries.len(), 2);
@@ -41,7 +37,7 @@ async fn missing_native_current_statement_stays_session_context_with_partial_cov
         let mut reader = Read::with(vec![Ok(consumers(enabled)), Ok(vec![row(1, "Query", false)])]);
         let frame = observe(&mut reader, &metadata(), &CollectionBudget::default()).await.unwrap();
         assert_eq!(frame.observations.len(), 1);
-        let row = bind_mysql_activity_point(frame.observations.into_iter().next().unwrap());
+        let row = frame.observations.into_iter().next().unwrap();
         assert!(!row.idle);
         assert!(row.key.request.is_none() && row.statement_identity.is_none() && row.elapsed_ms.is_none());
         assert!(row.request_counters.is_none() && row.open_transactions.is_none());
@@ -65,7 +61,7 @@ async fn a_forty_second_metadata_lock_point_survives_without_owner_or_sql_invest
     );
     let mut reader = Read::with(vec![Ok(consumers(true)), Ok(vec![native])]);
     let frame = observe(&mut reader, &metadata(), &CollectionBudget::default()).await.unwrap();
-    let row = bind_mysql_activity_point(frame.observations.into_iter().next().unwrap());
+    let row = frame.observations.into_iter().next().unwrap();
     assert_eq!(row.waiting_on_lock, Some(true));
     assert_eq!(row.elapsed_ms.as_deref(), Some("40000"));
     assert_eq!(row.wait.as_ref().unwrap().elapsed_ms.as_deref(), Some("40000"));
@@ -94,7 +90,7 @@ async fn a_metadata_lock_without_a_valid_current_event_stays_unknown_and_partial
         );
         let mut reader = Read::with(vec![Ok(consumers(enabled)), Ok(vec![native])]);
         let frame = observe(&mut reader, &metadata(), &CollectionBudget::default()).await.unwrap();
-        let row = bind_mysql_activity_point(frame.observations.into_iter().next().unwrap());
+        let row = frame.observations.into_iter().next().unwrap();
         assert!(row.waiting_on_lock.is_none());
         assert!(row.key.request.is_none() && row.statement_identity.is_none());
         assert!(row.wait.is_some(), "retain the unqualified native session status");
@@ -117,7 +113,7 @@ async fn a_known_table_level_lock_keeps_its_native_meaning_instead_of_becoming_m
     let native = row_with(1, "Query", true, &[("state", Value::from("Waiting for table level lock"))]);
     let mut reader = Read::with(vec![Ok(consumers(true)), Ok(vec![native])]);
     let frame = observe(&mut reader, &metadata(), &CollectionBudget::default()).await.unwrap();
-    let row = bind_mysql_activity_point(frame.observations.into_iter().next().unwrap());
+    let row = frame.observations.into_iter().next().unwrap();
     assert_eq!(row.waiting_on_lock, Some(true));
     assert_eq!(row.wait.as_ref().unwrap().native_type.as_deref(), Some("Waiting for table level lock"));
     assert_eq!(reader.queries.len(), 2);
@@ -169,14 +165,12 @@ fn native_thread_default_schema_is_retained_independently_of_a_current_statement
                 ("seconds", Value::from(999u64)),
             ],
         );
-        let point = decode_bound(&row, "session-default");
-        let context = point.session_context.as_deref().unwrap();
-        let Some(SessionNativeContext::Mysql(native)) = context.native.as_deref() else { panic!() };
+        let point = decode_point(&row, "session-default");
+        let native = &point.session;
         assert_eq!(native.default_database.as_deref(), Some("session-default"));
         assert_eq!(native.request_schema.as_deref(), current.then_some("statement-default"));
         assert_eq!(point.database.as_deref(), Some(if current { "statement-default" } else { "session-default" }));
         assert!(native.is_client_thread(point.command.as_deref()));
-        assert!(context.login_age_ms.is_none() && context.client_library.is_none());
         assert!(point.session_counters.logical_reads.is_none());
     }
 }
@@ -198,11 +192,8 @@ fn internal_and_unknown_native_thread_classes_are_retained_without_becoming_clie
                 ("user_name", Value::from("ordinary-app-user")),
             ],
         );
-        let point = decode_bound(&row, "shop");
-        let Some(SessionNativeContext::Mysql(native)) = point.session_context.as_deref().unwrap().native.as_deref()
-        else {
-            panic!()
-        };
+        let point = decode_point(&row, "shop");
+        let native = &point.session;
         assert!(!native.is_client_thread(point.command.as_deref()));
         assert_eq!(native.thread_type.as_deref(), Some(kind));
         assert_eq!(native.thread_name.as_deref(), Some(name));
@@ -212,11 +203,9 @@ fn internal_and_unknown_native_thread_classes_are_retained_without_becoming_clie
 #[test]
 fn null_default_schema_or_native_class_remains_unknown_and_does_not_borrow_the_request_schema() {
     let row = row_with(1, "Query", true, &[("db", Value::NULL), ("thread_name", Value::NULL)]);
-    let point = decode_bound(&row, "shop");
+    let point = decode_point(&row, "shop");
     assert_eq!(point.database.as_deref(), Some("shop"));
-    let Some(SessionNativeContext::Mysql(native)) = point.session_context.as_deref().unwrap().native.as_deref() else {
-        panic!()
-    };
+    let native = &point.session;
     assert!(native.default_database.is_none() && native.thread_name.is_none());
     assert_eq!(native.request_schema.as_deref(), Some("shop"));
     assert!(!native.is_client_thread(point.command.as_deref()));

@@ -1,8 +1,6 @@
 //! Source-owned safety for bounded native metadata readers, distinct from measured target cost.
 #[cfg(test)]
 use crate::{connect::Flavor, native_profile::supported};
-#[cfg(test)]
-use culprit_core::{Result, telemetry::*};
 use culprit_protocol::declared_read_fingerprint;
 pub fn compiled_read_signature() -> String {
     let parts = [
@@ -66,23 +64,6 @@ pub fn compiled_read_signature() -> String {
     ];
     declared_read_fingerprint(&[], &[], parts)
 }
-#[cfg(test)]
-pub(crate) fn verify(policy: &BuiltinRecipeSafety) -> Result<bool> {
-    Ok(culprit_core::read_adapter::mysql_catalog_verifies(policy, &crate::telemetry_recipes()))
-}
-#[cfg(test)]
-pub(crate) fn native_profile(
-    approved: culprit_core::read_adapter::SourceProfileGuard,
-) -> crate::native_profile::NativeProfile {
-    use std::sync::Arc;
-
-    let compiled_policy = approved
-        .builtin_policy()
-        .cloned()
-        .map(|policy| Arc::new(move || verify(&policy)) as Arc<dyn Fn() -> Result<bool> + Send + Sync>);
-    crate::native_profile::NativeProfile::new(approved.native_guard(), compiled_policy)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

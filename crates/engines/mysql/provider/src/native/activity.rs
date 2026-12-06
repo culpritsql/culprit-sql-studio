@@ -12,7 +12,7 @@ use culprit_protocol::{
     activity::{ActivityBlockingStatus, ActivityCounters, ActivityFrameParticipant, ActivityIndex, ActivityWait},
 };
 use mysql_async::Value;
-#[cfg(test)]
+#[cfg(any(test, feature = "native-test-support"))]
 pub(crate) mod test_support;
 #[cfg(test)]
 mod tests;

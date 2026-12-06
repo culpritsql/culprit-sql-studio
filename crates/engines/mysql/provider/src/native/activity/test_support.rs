@@ -1,10 +1,13 @@
 use super::*;
+#[cfg(test)]
 use crate::{
     connect::Flavor,
     native::metadata::{ConnectionContext, Metadata},
 };
+#[cfg(test)]
 use culprit_model::DatabaseIdentity;
 
+#[cfg(test)]
 pub(crate) fn metadata() -> Metadata {
     Metadata {
         connection: ConnectionContext {

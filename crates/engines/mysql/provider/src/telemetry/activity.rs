@@ -7,7 +7,7 @@ use culprit_protocol::NativeReadContext;
 use culprit_protocol::activity::ActivityFrame;
 use culprit_protocol::activity::{ActivityPopulation, ActivitySnapshotDescription};
 use culprit_read::{ClientReadMetrics, NativeFrozenCapture};
-#[cfg(test)]
+#[cfg(any(test, feature = "native-test-support"))]
 pub(super) mod tests;
 const MAX_BASELINE_ROWS: u32 = 500;
 // PREPARE and EXECUTE each consume one native phase: seven owned setup phases, five metadata phases at
@@ -29,8 +29,6 @@ struct ActivityReader<R = ReadSession> {
     budget: CollectionBudget,
     generation: Option<u64>,
 }
-#[cfg(test)]
-use super::source;
 
 pub(super) fn native_source(connector: Arc<Connector>, budget: &CollectionBudget) -> super::FrozenReader {
     Box::new(ActivityReader {

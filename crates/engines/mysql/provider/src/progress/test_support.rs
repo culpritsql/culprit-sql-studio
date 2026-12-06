@@ -7,6 +7,7 @@ use crate::{
 use mysql_async::Value;
 
 pub(crate) const UUID: &str = "f54a461c-0001-4000-8000-000000000001";
+#[cfg(test)]
 pub(crate) const UID: &str = "q83hHHfky00d9QAi5bwmy+JVlfE=";
 pub(crate) const BEFORE: &str = "2020-01-01T06:00:00Z";
 pub(crate) const POINT: &str = "2020-01-01T06:00:00.100000Z";
@@ -96,6 +97,7 @@ pub(crate) fn reader(after: Vec<Result<Vec<Rec>>>, stage: Result<Vec<Rec>>, last
     rows.extend(after);
     Read::with(rows).with_native_phases().with_query_budget(MAX_SOURCE_QUERIES, 7)
 }
+#[cfg(test)]
 pub(crate) fn session_point(changes: &[(&str, Value)]) -> Rec {
     let sql = "ALTER TABLE orders ADD INDEX ix_customer(customer_id)";
     Rec::from_values(vec![
@@ -113,12 +115,14 @@ pub(crate) fn session_point(changes: &[(&str, Value)]) -> Rec {
     .with_fields(changes)
 }
 
+#[cfg(test)]
 pub(crate) fn without_performance_schema(at: &str, version: &str) -> Vec<Result<Vec<Rec>>> {
     let mut rows = bound(at, version, None, false, 100, false);
     let context = rows.remove(0).unwrap().remove(0).with_fields(&[("performance_schema", 0u64.into())]);
     vec![Ok(vec![context])]
 }
 
+#[cfg(test)]
 pub(crate) fn without_statement_consumers(at: &str) -> Vec<Result<Vec<Rec>>> {
     let mut rows = bound(at, "8.4.0", Some(UUID), false, 100, false);
     let mut disabled = consumers(false);
@@ -127,19 +131,8 @@ pub(crate) fn without_statement_consumers(at: &str) -> Vec<Result<Vec<Rec>>> {
     rows
 }
 
-pub(crate) fn original_focus() -> ActivityRequestFocus {
-    original_focus_in(SourcePartition::InstanceLocal {
-        member: Some(source_native::instance::resource(Flavor::Mysql, UUID).unwrap()),
-        epoch: Some(source_native::local_context::process_epoch(STARTED_SECOND)),
-    })
-}
-pub(crate) fn original_focus_in(partition: SourcePartition) -> ActivityRequestFocus {
-    let roster = crate::native_roster();
-    let original = culprit_core::read_adapter::bind_mysql_activity_point(
-        source_native::activity::decode(&row(7, "Query", true), "shop", true).unwrap().unwrap(),
-    );
-    let epoch = source_native::local_context::process_epoch(STARTED_SECOND);
-    let source = CollectionDescription {
+fn original_context(partition: SourcePartition) -> NativeReadContext {
+    NativeReadContext {
         target: culprit_model::DatabaseIdentity::server(
             culprit_mysql_knowledge::ID,
             "shop",
@@ -149,62 +142,86 @@ pub(crate) fn original_focus_in(partition: SourcePartition) -> ActivityRequestFo
         )
         .into(),
         partition,
-        source: source_native::activity::SOURCE.into(),
-        continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::plain_activity(ActivitySnapshotDescription {
-            epoch: Some(epoch.clone()),
-            database_writable: Some(true),
-            observed_from: BEFORE.into(),
-            observed_until: AFTER.into(),
+        observed_from: BEFORE.into(),
+        observed_until: AFTER.into(),
+        database_writable: Some(true),
+    }
+}
+
+fn original_partition() -> SourcePartition {
+    SourcePartition::InstanceLocal {
+        member: Some(source_native::instance::resource(Flavor::Mysql, UUID).unwrap()),
+        epoch: Some(source_native::local_context::process_epoch(STARTED_SECOND)),
+    }
+}
+
+fn original_actor() -> source_native::activity::MysqlActivityPoint {
+    source_native::activity::decode(&row(7, "Query", true), "shop", true).unwrap().unwrap()
+}
+
+#[cfg(test)]
+pub(crate) fn original_focus() -> NativeRequestOrigin {
+    original_focus_in(original_partition())
+}
+
+pub(super) fn original_focus_in(partition: SourcePartition) -> NativeRequestOrigin {
+    let context = original_context(partition);
+    let point = original_actor();
+    RequestOrigin {
+        target: &context.target,
+        partition: &context.partition,
+        database_writable: context.database_writable,
+        actor: &point.key,
+        observed_at: POINT,
+        statement_identity: point.statement_identity.as_ref().unwrap(),
+    }
+    .into_owned()
+}
+
+#[cfg(feature = "native-test-support")]
+pub async fn acquire_current_request_fixture() -> Result<(
+    culprit_protocol::activity::ActivityFrame<source_native::activity::MysqlActivityPoint>,
+    MysqlCurrentRequestRead,
+)> {
+    use culprit_protocol::activity::{ActivityFrame, ActivityPopulation, ActivitySnapshotDescription};
+    let context = original_context(original_partition());
+    let original = ActivityFrame {
+        snapshot: ActivitySnapshotDescription {
+            epoch: Some(source_native::local_context::process_epoch(STARTED_SECOND)),
+            database_writable: context.database_writable,
+            observed_from: context.observed_from.clone(),
+            observed_until: context.observed_until.clone(),
             at: POINT.into(),
             scope: culprit_model::MeasurementScope::Database,
             population: ActivityPopulation::DefaultDatabaseConnections,
             native_rows: 1,
             observations: 1,
             coverage: StateSourceCoverage::collected(source_native::activity::SOURCE.into(), 1),
-        }),
+        },
+        context,
+        rows: vec![original_actor()],
     };
-    let capture = CaptureIdentity {
-        observation_id: "original-current-request".into(),
-        revision: Some(CaptureRevision {
-            outbox_id: digest(b"current-request-parent"),
-            owner_epoch: "1".into(),
-            sequence: "1".into(),
-        }),
-    };
-    let exported = ExportedRecord::new_in(
-        &source,
-        &capture,
-        TelemetryRecord::from(original.clone()),
-        roster.require(&source.target.engine()).unwrap(),
+    let mut reader = reader(bound(AFTER, "8.4.0", Some(UUID), false, 100, true), Ok(vec![stage(&[])]), statement(&[]));
+    let observed = capture_from(
+        &mut reader,
+        &connector(),
+        7,
+        Some(original_focus_in(original_partition()).as_origin()),
+        &bounded_budget(&CollectionBudget::default()),
+        PlanRead::None,
     )
-    .unwrap();
-    let parent =
-        DiagnosticEvidenceRef::from_export(&source, &digest(b"current request original manifest"), &exported, 0)
-            .unwrap();
-    let focus = ActivityRequestFocus {
-        parent,
-        target: source.target.clone(),
-        partition: source.partition.clone(),
-        database_writable: Some(true),
-        source: source.source.clone(),
-        epoch,
-        original_observed_at: POINT.into(),
-        statement_identity: original.statement_identity.clone().unwrap(),
-        original,
-    };
-    assert!(focus.is_current_request_work_focus());
-    assert!(focus.matches_parent(&source, &focus.original, &focus.parent));
-    focus
+    .await?;
+    assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+    Ok((original, observed.snapshot))
 }
+
+#[cfg(test)]
 pub(super) async fn query_progress_from<R: super::OwnedRead>(
     reader: &mut R,
     connector: &super::Connector,
     session: u64,
     budget: &CollectionBudget,
     with_plan: bool,
-) -> Result<culprit_core::QueryProgress> {
-    super::acquire_progress(reader, connector, session, budget, with_plan)
-        .await
-        .and_then(culprit_core::read_adapter::bind_mysql_progress)
+) -> Result<MysqlProgress> {
+    super::acquire_progress(reader, connector, session, budget, with_plan).await
 }

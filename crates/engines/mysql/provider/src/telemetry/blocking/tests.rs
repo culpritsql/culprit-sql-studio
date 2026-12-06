@@ -1,8 +1,41 @@
 use super::super::activity::tests::{connector, context, epoch, original_actor_on, visibility};
 use super::*;
 use crate::{native::activity::test_support as actor, read::test_support::Read};
-use culprit_core::TelemetryProvider;
-use culprit_core::read_adapter::{FrozenObservation, SourceProfileGuard, bind_mysql_frozen};
+#[cfg(test)]
+use culprit_protocol::{CollectionReadFields, TelemetryStream};
+use culprit_protocol::{LocalResourceReadScope, activity::ActivityFrame};
+#[cfg(test)]
+use culprit_read::FrozenStream;
+
+type Original = ActivityFrame<MysqlActivityPoint>;
+
+pub(super) struct Fixture {
+    pub(super) original: Box<Original>,
+    pub(super) detail: Detail,
+    pub(super) budget: CollectionBudget,
+}
+
+impl Fixture {
+    fn selection(&self) -> BlockingRequest {
+        let frame = &self.original;
+        let actor = &frame.rows[0];
+        let context = &frame.context;
+        BlockingRequest {
+            original: RequestOrigin {
+                target: &context.target,
+                partition: &context.partition,
+                database_writable: context.database_writable,
+                observed_at: &frame.snapshot.at,
+                actor: &actor.key,
+                statement_identity: actor.statement_identity.as_ref().unwrap(),
+            }
+            .into_owned(),
+            execution: matches!(self.detail, Detail::MetadataLocks)
+                .then(|| LocalResourceReadScope::from_context(context).unwrap()),
+            detail: self.detail,
+        }
+    }
+}
 
 pub(super) fn waiter(at: &str, payload: bool) -> Rec {
     let row = actor::row_with(
@@ -24,55 +57,19 @@ pub(super) fn waiter(at: &str, payload: bool) -> Rec {
 pub(super) fn holder(at: &str, thread: u64) -> Rec {
     actor::row_with(2, "Sleep", false, &[("thread_id", thread.into()), ("observed_at", at.into())])
 }
-pub(in crate::telemetry) async fn request() -> (CollectionRequest, DiagnosticScope) {
+#[cfg(test)]
+async fn request() -> Fixture {
     request_on("8.4.6").await
 }
 pub(super) fn member(version: &str) -> &'static str {
     if version.contains("MariaDB") { "q83hHHfky00d9QAi5bwmy+JVlfE=" } else { "f54a461c-0001-4000-8000-000000000001" }
 }
-pub(super) async fn request_on(version: &str) -> (CollectionRequest, DiagnosticScope) {
-    let roster = crate::native_roster();
-    let (source, original) =
-        original_actor_on(waiter("2020-01-01T06:00:00.100000Z", false), version, member(version)).await;
-    let scope = DiagnosticScope::from_source(&source).unwrap();
-    let native = source.observation.activity().unwrap();
-    let capture = CaptureIdentity {
-        observation_id: "native-mysql-wait-original".into(),
-        revision: Some(CaptureRevision {
-            outbox_id: digest(b"mysql original outbox"),
-            owner_epoch: "1".into(),
-            sequence: "1".into(),
-        }),
-    };
-    let exported = ExportedRecord::new_in(
-        &source,
-        &capture,
-        TelemetryRecord::from(original.clone()),
-        roster.require(&source.target.engine()).unwrap(),
-    )
-    .unwrap();
-    let parent =
-        DiagnosticEvidenceRef::from_export(&source, &digest(b"mysql original manifest"), &exported, 0).unwrap();
-    let focus = ActivityRequestFocus {
-        parent,
-        target: source.target.clone(),
-        partition: source.partition.clone(),
-        database_writable: native.database_writable,
-        source: source.source.clone(),
-        epoch: native.epoch.clone().unwrap(),
-        original_observed_at: native.at.clone(),
-        statement_identity: original.statement_identity.clone().unwrap(),
-        original,
-    };
-    assert!(focus.is_blocking_focus());
-    (
-        CollectionRequest {
-            subject: CollectionSubject::Database,
-            selection: CollectionSelection::focused_blocking(focus),
-            budget: bounded_budget(&CollectionBudget::default()),
-        },
-        scope,
-    )
+pub(super) async fn request_on(version: &str) -> Fixture {
+    Fixture {
+        original: original_actor_on(waiter("2020-01-01T06:00:00.100000Z", false), version, member(version)).await,
+        detail: Detail::Blocking,
+        budget: bounded_budget(&CollectionBudget::default()),
+    }
 }
 fn metadata_edge() -> Rec {
     Rec::from_values(vec![
@@ -88,7 +85,7 @@ fn metadata_edge() -> Rec {
         ("blocking_native_thread", 102u64.into()),
     ])
 }
-pub(super) fn reader(request: &CollectionRequest) -> Reader<Read> {
+pub(super) fn reader(request: &Fixture) -> Reader<Read> {
     Reader {
         io: Read::with(vec![
             context("2020-01-01T06:00:01Z", 1),
@@ -110,38 +107,21 @@ pub(super) fn reader(request: &CollectionRequest) -> Reader<Read> {
         .with_native_phases()
         .with_query_budget(33, 7),
         connector: connector(),
-        focus: focus(request).unwrap(),
+        focus: request.selection(),
         budget: request.budget.clone(),
         verified: None,
         generation: None,
     }
 }
-pub(super) async fn bound_observation(
-    reader: &mut Reader<Read>,
-    request: &CollectionRequest,
-) -> Result<FrozenObservation> {
-    let frame = reader.observe().await?;
-    bind_mysql_frozen(frame, request)
+pub(super) async fn observe_blocking(reader: &mut Reader<Read>) -> Result<Box<BlockingCapture>> {
+    let FrozenCapture::Blocking(frame) = reader.observe().await? else { panic!("native blocking capture") };
+    Ok(frame)
 }
-
-fn evidence<'a>(
-    source: &'a CollectionDescription,
-    records: &'a [TelemetryRecord],
-) -> (Vec<ActivityFrameRow<'a>>, &'a ActivityBlockingFocusResult) {
-    let rows = records
-        .iter()
-        .map(|row| {
-            let TelemetryRecord::Activity(actor) = row else { panic!() };
-            ActivityFrameRow { observation: actor.as_ref(), reference: None }
-        })
-        .collect();
-    let (_, result) = source.observation.focused_blocking_result().expect("focused blocking result");
-    (rows, result)
-}
+#[cfg(test)]
 #[tokio::test]
 async fn selected_native_metadata_owner_survives_both_points_eof_and_all_thirty_three_owned_phases() {
     for version in ["8.4.6", "11.8.9-MariaDB-ubu2404"] {
-        let (request, _) = request_on(version).await;
+        let request = request_on(version).await;
         let mut reader = reader(&request);
         for index in [0, 12] {
             let row = reader.io.replies[index].as_mut().unwrap().remove(0);
@@ -151,31 +131,32 @@ async fn selected_native_metadata_owner_survives_both_points_eof_and_all_thirty_
             let row = reader.io.replies[index].as_mut().unwrap().remove(0);
             reader.io.replies[index] = Ok(vec![row.with_fields(&[("native_member", member(version).into())])]);
         }
-        let mut source =
-            MysqlSource::Frozen { request: Box::new(request), reader: Box::new(reader) }.into_telemetry().unwrap();
-        let description = source.describe().await.unwrap();
-        assert_eq!(source.query_count(), 33);
-        let CollectionRead::Page { records, next_cursor: None } =
-            source.read_page(TelemetryStream::ActivityObservations, None).await.unwrap()
-        else {
-            panic!()
-        };
-        assert_eq!(records.len(), 2);
-        let (rows, result) = evidence(&description, &records);
-        let frame = ActivityFrameEvidence::new(&description, &rows, true).unwrap();
-        assert!(result.has_complete_owner_context(&frame));
-        assert_eq!(result.closure.max_depth, 1);
-        let holder = rows.iter().find(|row| row.observation.key.session.id == "2").unwrap().observation;
+        let frame = observe_blocking(&mut reader).await.unwrap();
+        assert_eq!(reader.query_count(), 33);
+        assert!(request.selection().original.as_origin().matches_scope(&frame.context));
+        assert_eq!(frame.binding, FocusedRequestBinding::Matched);
+        assert_eq!(frame.membership, FocusedRequestMembership::Observed);
+        assert_eq!(frame.request_end, BlockingRequestState::SameStatement);
+        assert_eq!(frame.status, BlockingClosureStatus::Observed);
+        assert_eq!(frame.participants.len(), 2);
+        let holder = frame.participants.iter().find(|row| row.key.session.id == "2").unwrap();
         assert!(holder.idle);
         assert!(!holder.statement.is_available());
-        assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
-        assert_eq!(source.query_count(), 33, "paging/verification cannot dispatch another native phase");
-        assert_eq!(source.close().await, SourceShutdown::Quiescent);
+        let keys = frame.participants.into_iter().map(|row| row.key).collect();
+        let mut buffer = FrozenStream::new(TelemetryStream::ActivityObservations, keys);
+        assert!(matches!(
+            buffer.page(None, &request.budget).unwrap(),
+            CollectionReadFields::Page { records, next_cursor: None } if records.len() == 2
+        ));
+        assert!(reader.verify().await.unwrap());
+        assert_eq!(reader.query_count(), 33, "paging and verification cannot dispatch another native phase");
+        assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     }
 }
+#[cfg(test)]
 #[tokio::test]
 async fn caller_thirty_two_cannot_publish_a_frame_without_the_mandatory_final_native_guard() {
-    let (mut request, _) = request().await;
+    let mut request = request().await;
     request.budget.max_queries = 32;
     let mut reader = reader(&request);
     reader.io = reader.io.with_query_budget(32, 7);
@@ -185,10 +166,11 @@ async fn caller_thirty_two_cannot_publish_a_frame_without_the_mandatory_final_na
     assert_eq!(reader.query_count(), 32);
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
 }
+#[cfg(test)]
 #[tokio::test]
 async fn ended_reused_or_changed_requests_cannot_donate_later_lock_edges_or_sql_to_the_original() {
     for defect in ["root-ended", "root-reused", "holder-reused", "edge-foreign", "edges-empty"] {
-        let (request, _) = request().await;
+        let request = request().await;
         let mut reader = reader(&request);
         match defect {
             "root-ended" => reader.io.replies[11] = Ok(vec![holder("2020-01-01T06:00:01.300000Z", 102)]),
@@ -213,20 +195,18 @@ async fn ended_reused_or_changed_requests_cannot_donate_later_lock_edges_or_sql_
                 reader.io.replies[11] = Ok(vec![waiter("2020-01-01T06:00:01.300000Z", false)]);
             }
         }
-        let observed = bound_observation(&mut reader, &request).await.unwrap();
-        let (rows, result) = evidence(&observed.description, &observed.records);
-        let frame = ActivityFrameEvidence::new(&observed.description, &rows, true).unwrap();
-        assert!(!result.has_complete_owner_context(&frame), "{defect}");
-        assert!(result.closure.is_limited());
-        assert_eq!(observed.records.len(), 1, "{defect} must not name a different current holder/query");
+        let observed = observe_blocking(&mut reader).await.unwrap();
+        assert!(observed.status.is_limited(), "{defect}");
+        assert_eq!(observed.participants.len(), 1, "{defect} must not name a different current holder or query");
         assert_eq!(reader.query_count(), 33);
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     }
 }
+#[cfg(test)]
 #[tokio::test]
 async fn original_member_epoch_role_and_held_transport_remain_mandatory_before_publication() {
     for defect in ["member", "role", "server", "transport", "unknown-transport"] {
-        let (request, _) = request().await;
+        let request = request().await;
         let mut reader = reader(&request);
         match defect {
             "member" => {
@@ -254,11 +234,12 @@ async fn original_member_epoch_role_and_held_transport_remain_mandatory_before_p
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     }
 }
+#[cfg(test)]
 #[tokio::test]
 async fn native_errors_at_every_selected_phase_stop_once_preserve_first_cause_and_close_the_same_owner() {
     for index in 0..15 {
         for stop in [CollectionStop::Cancelled, CollectionStop::TimedOut, CollectionStop::CancellationUnconfirmed] {
-            let (request, _) = request().await;
+            let request = request().await;
             let mut reader = reader(&request);
             reader.io.replies[index] = Err(stop.error());
             reader.io.change_generation_after = Some(index + 1);
@@ -274,10 +255,11 @@ async fn native_errors_at_every_selected_phase_stop_once_preserve_first_cause_an
         }
     }
 }
+#[cfg(test)]
 #[tokio::test]
 async fn construction_and_close_do_no_native_work_and_stricter_declared_caps_stay_stricter() {
-    let (request, _) = request().await;
-    let mut source = source(connector(), &request).unwrap().into_telemetry().unwrap();
+    let request = request().await;
+    let mut source = native_source(connector(), request.selection(), &request.budget);
     assert_eq!(source.query_count(), 0);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
     assert_eq!(source.query_count(), 0);
@@ -295,104 +277,61 @@ async fn construction_and_close_do_no_native_work_and_stricter_declared_caps_sta
     assert_eq!(bounded_budget(&tight), tight);
 }
 
+#[cfg(test)]
 #[tokio::test]
-async fn source_owned_builtin_admission_keeps_native_scope_and_refuses_forged_foreign_or_retired_permission() {
+async fn source_owned_admission_binds_compiled_profile_and_refuses_a_foreign_epoch_before_population() {
+    use crate::{native_profile::NativeProfile, read::test_support::Approval};
+    use culprit_read::NativeProfileGuard;
     use std::sync::atomic::{AtomicBool, Ordering};
-    let (request, scope) = request().await;
-    let recipe = crate::telemetry_recipes().into_iter().find(|recipe| recipe.id == "mysql.blocking").unwrap();
-    let RecipeAdmission::BuiltinSafety(policy) = recipe.admission else { panic!() };
-    let admission = SourceProfileAdmission::for_builtin(
-        digest(b"original mysql native route"),
-        policy.as_ref().clone(),
-        Some(RecipeCostScope::Activity(scope.clone())),
-        request.budget.clone(),
-        || true,
-    )
-    .unwrap();
-    assert!(admission.qualification().is_none());
-    let mut native = reader(&request);
-    native.connector =
-        Arc::new(native.connector.with_profile(crate::builtin_safety::native_profile(
-            SourceProfileGuard::new(&request, &admission).unwrap(),
-        )));
-    let observed = bound_observation(&mut native, &request).await.unwrap();
-    assert_eq!(observed.records.len(), 2);
-    assert!(native.verify().await.unwrap());
-    assert_eq!(native.query_count(), 33);
-    assert_eq!(native.close().await, SourceShutdown::Quiescent);
-    let mut forged = policy.as_ref().clone();
-    forged.templates_sha256 = digest(b"foreign native mysql templates");
-    let admission = SourceProfileAdmission::for_builtin(
-        digest(b"original mysql native route"),
-        forged,
-        Some(RecipeCostScope::Activity(scope.clone())),
-        request.budget.clone(),
-        || true,
-    )
-    .unwrap();
-    let provider = crate::MysqlProvider::new(&super::super::activity::tests::specification()).unwrap();
-    assert!(provider.telemetry_source_for_safety(&request, &admission).is_err());
-    assert_eq!(provider.source_shutdown(), SourceShutdown::Quiescent);
-    let mut foreign = scope.clone();
-    foreign.native_epoch = Some("foreign-native-process".into());
-    assert!(!foreign.is_valid(), "the independent native epoch cannot contradict its partition");
-    assert!(
-        SourceProfileAdmission::for_builtin(
-            digest(b"original mysql native route"),
-            policy.as_ref().clone(),
-            Some(RecipeCostScope::Activity(foreign.clone())),
-            request.budget.clone(),
-            || true,
-        )
-        .is_err(),
-        "malformed native authority refuses before source construction"
-    );
-    let SourcePartition::InstanceLocal { epoch, .. } = &mut foreign.partition else {
-        panic!("genuine original local native scope")
-    };
-    *epoch = foreign.native_epoch.clone();
-    assert!(foreign.is_valid(), "a well-formed other process still cannot bind this original native source");
-    let admission = SourceProfileAdmission::for_builtin(
-        digest(b"original mysql native route"),
-        policy.as_ref().clone(),
-        Some(RecipeCostScope::Activity(foreign)),
-        request.budget.clone(),
-        || true,
-    )
-    .unwrap();
-    let mut wrong = reader(&request);
-    wrong.connector =
-        Arc::new(wrong.connector.with_profile(crate::builtin_safety::native_profile(
-            SourceProfileGuard::new(&request, &admission).unwrap(),
-        )));
-    assert_eq!(CollectionStop::from_error(&wrong.observe().await.err().unwrap()), CollectionStop::SourceChanged);
-    assert_eq!(wrong.query_count(), 12, "scope must bind after setup/native metadata and before a population query");
-    assert!(wrong.verified.is_none());
-    assert_eq!(wrong.close().await, SourceShutdown::Quiescent);
+    let request = request().await;
     let active = Arc::new(AtomicBool::new(true));
-    let owner = active.clone();
-    let admission = SourceProfileAdmission::for_builtin(
-        digest(b"original mysql native route"),
-        policy.as_ref().clone(),
-        Some(RecipeCostScope::Activity(scope)),
-        request.budget.clone(),
-        move || owner.load(Ordering::Acquire),
-    )
-    .unwrap();
-    let guard = SourceProfileGuard::new(&request, &admission).unwrap();
-    let mut source = provider.telemetry_source_for_safety(&request, &admission).unwrap();
+    let context = &request.original.context;
+    let exact = LocalResourceReadScope::from_context(context).unwrap();
+    let mut foreign = exact.clone();
+    let culprit_protocol::SourcePartition::InstanceLocal { epoch, .. } = &mut foreign.partition else {
+        panic!("native scope")
+    };
+    *epoch = Some("foreign-native-process".into());
+    assert!(foreign.is_valid());
+    for (scope, admitted) in [(exact, true), (foreign, false)] {
+        let mut native = reader(&request);
+        let guard = NativeProfileGuard::new(Arc::new(Approval {
+            active: active.clone(),
+            allows_context: move |context: &NativeReadContext| scope.matches_context(context),
+        }));
+        native.connector = Arc::new(native.connector.with_profile(NativeProfile::builtin(guard, || Ok(true))));
+        if admitted {
+            let frame = observe_blocking(&mut native).await.unwrap();
+            assert_eq!(frame.participants.len(), 2);
+            assert!(native.verify().await.unwrap());
+            assert_eq!(native.query_count(), 33);
+        } else {
+            assert_eq!(
+                CollectionStop::from_error(&native.observe().await.err().unwrap()),
+                CollectionStop::SourceChanged
+            );
+            assert_eq!(native.query_count(), 12, "native admission precedes any population query");
+            assert!(native.verified.is_none());
+        }
+        assert_eq!(native.close().await, SourceShutdown::Quiescent);
+    }
     active.store(false, Ordering::Release);
-    assert!(source.describe().await.is_err());
-    assert_eq!(source.query_count(), 0);
-    assert_eq!(source.close().await, SourceShutdown::Quiescent);
-    active.store(true, Ordering::Release);
-    assert!(guard.ensure_active().is_err(), "retirement is monotonic across clones");
+    let guard = NativeProfileGuard::new(Arc::new(Approval {
+        active,
+        allows_context: |_: &NativeReadContext| panic!("retired authority must not reach native verification"),
+    }));
+    let mut native = reader(&request);
+    native.connector = Arc::new(native.connector.with_profile(NativeProfile::builtin(guard, || Ok(true))));
+    assert!(native.observe().await.is_err());
+    assert_eq!(native.query_count(), 7, "the only charges are the fixture's already accounted setup");
+    assert_eq!(native.close().await, SourceShutdown::Quiescent);
 }
 
+#[cfg(test)]
 #[tokio::test]
 async fn actual_selected_reader_binds_native_index_keys_and_withholds_owner_sql_bodies() {
     for version in ["8.4.6", "11.8.9-MariaDB-ubu2404"] {
-        let (request, _) = request_on(version).await;
+        let request = request_on(version).await;
         let mut native = reader(&request);
         for index in [0, 12] {
             let row = native.io.replies[index].as_mut().unwrap().remove(0);
@@ -402,8 +341,8 @@ async fn actual_selected_reader_binds_native_index_keys_and_withholds_owner_sql_
             let row = native.io.replies[index].as_mut().unwrap().remove(0);
             native.io.replies[index] = Ok(vec![row.with_fields(&[("native_member", member(version).into())])]);
         }
-        let result = bound_observation(&mut native, &request).await.unwrap();
-        assert_eq!(result.records.len(), 2);
+        let result = observe_blocking(&mut native).await.unwrap();
+        assert_eq!(result.participants.len(), 2);
         assert_eq!(native.io.queries.len(), 15);
         let selected = if version.contains("MariaDB") { Value::UInt(1) } else { Value::UInt(101) };
         for index in [6, 9] {
@@ -429,20 +368,9 @@ async fn actual_selected_reader_binds_native_index_keys_and_withholds_owner_sql_
     }
 }
 
-pub(in crate::telemetry) async fn metadata_request_on(version: &str) -> CollectionRequest {
-    let (mut request, _) = request_on(version).await;
-    let CollectionSelection::Activity { focus: Some(focus) } = request.selection else { panic!() };
-    let context = NativeReadContext {
-        target: focus.target.clone(),
-        partition: focus.partition.clone(),
-        database_writable: focus.database_writable,
-        observed_from: focus.original_observed_at.clone(),
-        observed_until: focus.original_observed_at.clone(),
-    };
-    let focus = SourceReadFocus::for_metadata_lock_request(*focus).unwrap();
-    let execution = SourceReadExecutionScope::from_context(focus.question, &context).unwrap();
-    request.selection = CollectionSelection::SourceRead { focus: Box::new(focus), execution: Box::new(execution) };
+pub(in crate::telemetry) async fn metadata_request_on(version: &str) -> Fixture {
+    let mut request = request_on(version).await;
+    request.detail = Detail::MetadataLocks;
     request.budget = metadata_budget(&CollectionBudget::default());
-    request.validate().unwrap();
     request
 }
