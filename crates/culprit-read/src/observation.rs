@@ -19,17 +19,17 @@ pub trait StatementObserver: Send + Sync {
 pub type ReadApproval = Arc<dyn Fn() -> bool + Send + Sync>;
 
 /// Absolute work recorded by one owned native reader. Clones report on the same acquisition.
-pub type ReaderCheckpoint = Arc<dyn Fn(u32, Option<ClientReadMetrics>) + Send + Sync>;
+pub type ReaderCheckpoint<Metrics = ClientReadMetrics> = Arc<dyn Fn(u32, Option<Metrics>) + Send + Sync>;
 
-pub struct ReaderObservation {
-    pub checkpoint: ReaderCheckpoint,
+pub struct ReaderObservation<Metrics = ClientReadMetrics> {
+    pub checkpoint: ReaderCheckpoint<Metrics>,
     /// A dropped callback leaves the host observation unsettled.
     pub settle: StatementSettlement,
 }
 
-pub trait ReaderObserver: Send + Sync {
+pub trait ReaderObserver<Metrics = ClientReadMetrics>: Send + Sync {
     /// The work includes establishing and configuring this reader's own session.
-    fn reader_started(&self, owner: ResolvedEngine) -> ReaderObservation;
+    fn reader_started(&self, owner: ResolvedEngine) -> ReaderObservation<Metrics>;
 
     /// Some interactive enrichment still runs outside an observed reader.
     fn untracked_enrichment(&self);

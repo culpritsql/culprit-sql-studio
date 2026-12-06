@@ -1,6 +1,7 @@
 use super::test_support::*;
 use super::*;
 use crate::read::{OwnedRead, test_support::Read};
+use culprit_mysql_knowledge::jobs::MysqlEventStatus;
 fn budget() -> CollectionBudget {
     crate::jobs::bounded_budget(&CollectionBudget::default())
 }
