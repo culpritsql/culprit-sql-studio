@@ -21,14 +21,8 @@ async fn selected_runtime_populations_replay_the_same_original_rows_and_gaps_wit
                 row
             })
             .collect::<Vec<_>>();
-        let expected = culprit_core::analysis::full_text_populations::explain(
-            culprit_core::analysis::full_text_populations::FullTextPopulationEvidence {
-                source: &source,
-                observations: &observations,
-                read_complete: true,
-            },
-        )
-        .unwrap();
+        let expected =
+            culprit_core::telemetry::full_text_populations_from_original(&source, &observations, true).unwrap();
         assert_eq!(serde_json::to_value(&analysis.report).unwrap(), serde_json::to_value(expected).unwrap());
         assert_eq!(analysis.context.source, source);
         assert_eq!(analysis.report.observed_rows, records.len() as u32);

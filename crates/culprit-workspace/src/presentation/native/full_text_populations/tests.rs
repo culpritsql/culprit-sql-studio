@@ -11,14 +11,7 @@ fn report(case: FullTextPopulationCase) -> FullTextPopulationReport {
             row
         })
         .collect::<Vec<_>>();
-    culprit_core::analysis::full_text_populations::explain(
-        culprit_core::analysis::full_text_populations::FullTextPopulationEvidence {
-            source: &source,
-            observations: &rows,
-            read_complete: true,
-        },
-    )
-    .unwrap()
+    culprit_core::telemetry::full_text_populations_from_original(&source, &rows, true).unwrap()
 }
 #[test]
 fn original_runtime_summary_keeps_native_state_local_time_qualifications_and_no_private_source_proof() {

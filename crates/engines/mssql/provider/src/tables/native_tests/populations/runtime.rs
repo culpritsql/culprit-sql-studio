@@ -4,7 +4,8 @@ use crate::test_support::{
     owned_captures::{Captured, OwnedCaptures},
     receipt_directory, save_cost_receipt,
 };
-use culprit_core::{FullTextPopulationReport, SourceState};
+use culprit_core::SourceState;
+use culprit_mssql::operations::full_text_populations::FullTextPopulationReport;
 
 struct Original {
     owner: OwnedCaptures,
@@ -98,13 +99,7 @@ fn report_from_capture(captured: &Captured) -> Result<FullTextPopulationReport> 
             Ok(row)
         })
         .collect::<Result<Vec<_>>>()?;
-    culprit_core::analysis::full_text_populations::explain(
-        culprit_core::analysis::full_text_populations::FullTextPopulationEvidence {
-            source: captured.source()?,
-            observations: &rows,
-            read_complete: true,
-        },
-    )
+    culprit_core::telemetry::full_text_populations_from_original(captured.source()?, &rows, true)
 }
 fn report(captured: &Captured) -> Result<FullTextPopulationReport> {
     let report = report_from_capture(captured)?;
@@ -151,14 +146,7 @@ mod tests {
                     row
                 })
                 .collect::<Vec<_>>();
-            let report = culprit_core::analysis::full_text_populations::explain(
-                culprit_core::analysis::full_text_populations::FullTextPopulationEvidence {
-                    source: &source,
-                    observations: &rows,
-                    read_complete: true,
-                },
-            )
-            .unwrap();
+            let report = culprit_core::telemetry::full_text_populations_from_original(&source, &rows, true).unwrap();
             let native = records.iter().collect::<Vec<_>>();
             let expected = matches!(case, FullTextPopulationCase::Processing | FullTextPopulationCase::Stopped);
             assert_eq!(require_positive(&report, &native).is_ok(), expected, "{case:?}");

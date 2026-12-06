@@ -1,7 +1,12 @@
-use super::{CollectionDescription, NativeReadContext, Result, SnapshotDataset};
+use super::{CapturedOperationalRead, CollectionDescription, NativeReadContext, Result, SnapshotDataset};
 use crate::telemetry::MssqlDataset;
 use crate::telemetry::{SourceObservation, StateSnapshotDescription};
+use crate::{
+    Observation, ObservationBody,
+    facts::{EngineFact, MssqlFact},
+};
 use culprit_model::{ObservationBounds, SourceContinuity};
+use culprit_mssql::operations::full_text_populations::{FullTextPopulationRead, FullTextPopulationReport};
 pub use culprit_mssql::operations::full_text_populations::{
     MAX_FULL_TEXT_POPULATIONS, MSSQL_FULL_TEXT_POPULATIONS_SOURCE, MssqlFullTextPopulation,
     MssqlFullTextPopulationMetadata, MssqlFullTextPopulationTarget,
@@ -20,15 +25,14 @@ pub fn full_text_population_header_is_valid(
         && matches!(snapshot.sources.as_slice(), [coverage] if coverage.source == MSSQL_FULL_TEXT_POPULATIONS_SOURCE)
 }
 pub fn full_text_population_context(source: &CollectionDescription) -> Result<NativeReadContext> {
+    original(source).map(FullTextPopulationRead::into_context)
+}
+
+fn original(source: &CollectionDescription) -> Result<FullTextPopulationRead<'_>> {
     let SourceObservation::Snapshot {
         snapshot,
         header: None,
-        scope:
-            Some(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::FullTextPopulationsScope {
-                target,
-                metadata,
-                database_writable,
-            })),
+        scope: Some(EngineFact::Mssql(MssqlFact::FullTextPopulationsScope { target, metadata, database_writable })),
     } = &source.observation
     else {
         return Err(crate::locate_error!(invalid()));
@@ -43,32 +47,48 @@ pub fn full_text_population_context(source: &CollectionDescription) -> Result<Na
     if source.source != MSSQL_FULL_TEXT_POPULATIONS_SOURCE
         || source.continuity != SourceContinuity::Unverified
         || !full_text_population_header_is_valid(snapshot, metadata)
-        || !MssqlFullTextPopulation::qualifies_capture(&context, target, metadata)
     {
         return Err(crate::locate_error!(invalid()));
     }
-    Ok(context)
+    FullTextPopulationRead::from_original(context, target, metadata, &snapshot.sources[0])
 }
 
 pub fn full_text_point_fits_source(point: &MssqlFullTextPopulation, source: &CollectionDescription) -> bool {
-    let Ok(context) = full_text_population_context(source) else { return false };
-    let SourceObservation::Snapshot {
-        header: None,
-        scope:
-            Some(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::FullTextPopulationsScope {
-                target,
-                metadata,
-                ..
-            })),
-        ..
-    } = &source.observation
-    else {
-        return false;
-    };
-    point.fits_original(&context, target, metadata)
+    original(source).is_ok_and(|read| read.contains(point))
+}
+
+pub fn full_text_populations_from_capture(read: &CapturedOperationalRead) -> Result<FullTextPopulationReport> {
+    if !read.is_valid() {
+        return Err(crate::locate_error!(invalid()));
+    }
+    full_text_populations_from_original(
+        &read.description,
+        &read.observations.iter().collect::<Vec<_>>(),
+        read.read_complete,
+    )
+}
+
+pub fn full_text_populations_from_original(
+    source: &CollectionDescription,
+    observations: &[&Observation],
+    read_complete: bool,
+) -> Result<FullTextPopulationReport> {
+    let read = original(source)?;
+    let points = observations
+        .iter()
+        .map(|row| match &row.body {
+            ObservationBody::Engine(EngineFact::Mssql(MssqlFact::MssqlFullTextPopulation(point))) if row.is_valid() => {
+                Ok((row.key.as_str(), point.as_ref()))
+            }
+            _ => Err(crate::locate_error!(invalid())),
+        })
+        .collect::<Result<Vec<_>>>()?;
+    read.explain(points, read_complete)
 }
 fn invalid() -> crate::Error {
     CollectionStop::InvalidPage.error()
 }
+#[cfg(test)]
+mod report_tests;
 #[cfg(test)]
 mod tests;
