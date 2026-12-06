@@ -162,6 +162,7 @@ async fn call_stdio(home: &Home, aliases: &[&str]) -> StdioReply {
     call_configured_stdio(home, None, aliases).await
 }
 
+#[allow(clippy::disallowed_types, reason = "test fixture spawns a child process")]
 async fn call_configured_stdio(home: &Home, configured: Option<&str>, aliases: &[&str]) -> StdioReply {
     use std::process::Stdio;
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};

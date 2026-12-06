@@ -104,7 +104,7 @@ async fn original() -> SessionActionTarget {
     let frame = native::activity::observe_rows(
         &mut reader,
         &native::activity::target_query(true, 42, "'client backend'", ""),
-        &meta.database_oid,
+        &meta.database_oid_string(),
         &CollectionBudget::default(),
     )
     .await

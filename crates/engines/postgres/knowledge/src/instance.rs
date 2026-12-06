@@ -21,7 +21,7 @@ pub struct StatementCatalog {
 #[derive(Clone, Debug)]
 pub struct Metadata {
     pub database: DatabaseIdentity,
-    pub database_oid: String,
+    pub database_oid: u32,
     pub version: u32,
     pub started_at: String,
     pub at: String,
@@ -40,8 +40,16 @@ impl Metadata {
         !self.standby
     }
 
+    pub fn database_oid_string(&self) -> String {
+        self.database_oid.to_string()
+    }
+
     pub fn activity_epoch(&self) -> String {
-        crate::secondary_recovery::postgres_activity_epoch(&self.database_oid, &self.started_at, self.version)
+        crate::secondary_recovery::postgres_activity_epoch(
+            &self.database_oid.to_string(),
+            &self.started_at,
+            self.version,
+        )
     }
 
     /// Activity does not depend on extension installation, statement instrumentation or relation block size.
@@ -114,7 +122,7 @@ pub fn metadata_sql(catalogs: MetadataCatalogs) -> String {
 }
 
 pub fn decode_metadata(row: &impl NativeRow, host: &str, port: u16) -> Result<Metadata> {
-    let _build = text(row, "build")?;
+    crate::probe::ensure_postgres(&text(row, "build")?)?;
     let database = DatabaseIdentity::server(culprit_postgres_portable::ID, &text(row, "database")?, host, port, None);
     let statements = match (opt_text(row, "pgss_schema"), opt_text(row, "pgss_columns")) {
         (Some(schema), Some(columns)) => Some(StatementCatalog {
@@ -135,7 +143,7 @@ pub fn decode_metadata(row: &impl NativeRow, host: &str, port: u16) -> Result<Me
     }
     Ok(Metadata {
         database,
-        database_oid: integer(row, "database_oid")?.to_string(),
+        database_oid: u32::try_from(integer(row, "database_oid")?).ok().filter(|oid| *oid > 0).ok_or_else(invalid)?,
         version: u32::try_from(integer(row, "version")?).map_err(|_| invalid())?,
         started_at: text(row, "started_at")?,
         at: text(row, "observed_at")?,
@@ -196,4 +204,56 @@ pub fn endpoint(address: &str, port: &str, system: &str) -> Result<SharedResourc
 pub fn decode_instance(row: &impl NativeRow) -> Result<Instance> {
     let identity = endpoint(&text(row, "address")?, &text(row, "port")?, &text(row, "system_identifier")?)?;
     Ok(Instance { identity, observed_at: canonical_time(&text(row, "observed_at")?)? })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::BTreeMap;
+
+    struct Row(BTreeMap<&'static str, Option<&'static str>>);
+
+    impl NativeRow for Row {
+        fn value(&self, column: &str) -> Option<Option<&str>> {
+            self.0.get(column).copied()
+        }
+    }
+
+    fn metadata_row(build: &'static str) -> Row {
+        Row(BTreeMap::from([
+            ("build", Some(build)),
+            ("database_oid", Some("16384")),
+            ("database", Some("application")),
+            ("version", Some("180006")),
+            ("block_bytes", Some("8192")),
+            ("standby", Some("f")),
+            ("started_at", Some("2026-11-13T05:00:00Z")),
+            ("observed_at", Some("2026-11-13T06:00:00Z")),
+            ("full_visibility", Some("t")),
+            ("counter_member_access", Some("f")),
+            ("pgss_schema", None),
+            ("pgss_columns", None),
+            ("pgss_info", Some("f")),
+            ("replay_pause_requested_access", Some("f")),
+            ("replay_pause_state_access", Some("f")),
+        ]))
+    }
+
+    #[test]
+    fn decode_metadata_refuses_yugabyte_build_banner() {
+        let error = decode_metadata(
+            &metadata_row("PostgreSQL 15.2-YB-2.20.1.0-b0 on x86_64-pc-linux-gnu"),
+            "fixture.invalid",
+            5432,
+        )
+        .unwrap_err();
+        assert_eq!(error.code, ErrorCode::InvalidInput);
+        assert_eq!(error.message, culprit_model::t!("provider.postgres.error.yugabyte"));
+        assert_eq!(error.hint.as_deref(), Some(culprit_model::t!("provider.postgres.error.yugabyte_hint").as_str()));
+
+        let ok =
+            decode_metadata(&metadata_row("PostgreSQL 18.6 on aarch64-unknown-linux-gnu"), "fixture.invalid", 5432)
+                .unwrap();
+        assert_eq!(ok.database_oid, 16384);
+    }
 }

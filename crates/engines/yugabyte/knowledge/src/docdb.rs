@@ -310,11 +310,12 @@ impl Window {
     }
 }
 
-fn local_node(node: Option<&NodeId>) -> String {
+fn local_node_param(node: Option<&NodeId>) -> String {
     // An ambiguous local sample is read for coverage, but the row decoder cannot admit it as an owned point.
-    format!("'{}'::text", node.map_or("unknown", NodeId::as_str))
+    node.map_or("unknown", NodeId::as_str).to_owned()
 }
 
+/// Binds `[start, end]` for cluster or `[start, end, node]` for local reads via `$1::text[]`.
 pub fn activity_sql(
     population: Population<'_>,
     visibility: Visibility,
@@ -322,36 +323,37 @@ pub fn activity_sql(
     window: &Window,
     request_ids: bool,
     limit: u32,
-) -> String {
+) -> (String, Vec<String>) {
+    let mut params = vec![window.start.to_string(), window.end.to_string()];
     let (relation, node, request) = match population {
-        Population::Cluster => ("pg_catalog.\"gv$yb_active_session_history\"".into(), "server_uuid::text".into(), ""),
-        Population::Local(node) => (
-            format!(
-                "pg_catalog.yb_active_session_history(to_timestamp({}),to_timestamp({}))",
-                window.start, window.end
-            ),
-            local_node(node),
-            if request_ids {
-                ",root_request_id::text AS root_request,top_level_node_id::text AS origin_node"
-            } else {
-                ""
-            },
-        ),
+        Population::Cluster => ("pg_catalog.\"gv$yb_active_session_history\"", "server_uuid::text", ""),
+        Population::Local(node) => {
+            params.push(local_node_param(node));
+            (
+                "pg_catalog.yb_active_session_history(to_timestamp((($1::text[])[1])::float8),to_timestamp((($1::text[])[2])::float8))",
+                "(($1::text[])[3])::text",
+                if request_ids {
+                    ",root_request_id::text AS root_request,top_level_node_id::text AS origin_node"
+                } else {
+                    ""
+                },
+            )
+        }
     };
     let role = match visibility {
         Visibility::OwnRole(id) => format!("ysql_userid={id}"),
         Visibility::AllStatistics => ALL_STATS.into(),
     };
-    let Window { start, end } = window;
     let limit = limit.clamp(1, MAX_ACTIVITY) + 1;
-    format!(
+    let sql = format!(
         "SELECT {} AS at,query_id::text AS query,wait_event_component AS component,
         wait_event_type AS kind,wait_event AS event,sample_weight::float8 AS weight,{node} AS node{request}
-        FROM {relation} WHERE ysql_dbid={database_oid} AND sample_time>=to_timestamp({start})
-        AND sample_time<to_timestamp({end}) AND {role}
+        FROM {relation} WHERE ysql_dbid={database_oid} AND sample_time>=to_timestamp((($1::text[])[1])::float8)
+        AND sample_time<to_timestamp((($1::text[])[2])::float8) AND {role}
         ORDER BY sample_time DESC,query_id,wait_event_component,wait_event LIMIT {limit}",
         iso("sample_time")
-    )
+    );
+    (sql, params)
 }
 
 pub fn termination_permission(visibility: Visibility) -> String {
@@ -363,28 +365,36 @@ pub fn termination_permission(visibility: Visibility) -> String {
     }
 }
 
+/// Binds `[start, end]` for cluster or `[start, end, node]` for local reads via `$1::text[]`.
 pub fn terminations_sql(
     population: Population<'_>,
     visibility: Visibility,
     window: &Window,
     limit: u32,
-) -> Result<String> {
+) -> Result<(String, Vec<String>)> {
+    let mut params = vec![window.start.to_string(), window.end.to_string()];
     let (relation, node) = match (population, visibility) {
         (Population::Cluster, Visibility::OwnRole(_)) => return Err(invalid()),
-        (Population::Cluster, _) => ("pg_catalog.\"gv$yb_terminated_queries\"", "server_uuid::text".into()),
-        (Population::Local(node), _) => ("pg_catalog.yb_terminated_queries", local_node(node)),
+        (Population::Cluster, _) => ("pg_catalog.\"gv$yb_terminated_queries\"", "server_uuid::text"),
+        (Population::Local(node), _) => {
+            params.push(local_node_param(node));
+            ("pg_catalog.yb_terminated_queries", "(($1::text[])[3])::text")
+        }
     };
     let role = termination_permission(visibility);
-    let Window { start, end } = window;
     let limit = limit.clamp(1, MAX_HISTORY) + 1;
-    Ok(format!("SELECT query_id::text AS query,{node} AS node,{} AS started,{} AS ended,
+    let sql = format!(
+        "SELECT query_id::text AS query,{node} AS node,{} AS started,{} AS ended,
         CASE WHEN termination_reason='Terminated by SIGKILL' THEN 'sigkill'
         WHEN termination_reason='Terminated by SIGSEGV' THEN 'sigsegv'
         WHEN termination_reason LIKE 'temporary file size exceeds temp_file_limit%' THEN 'temp-file-limit'
         ELSE 'other' END AS reason FROM {relation}
-        WHERE databasename=current_database() AND query_end_time>=to_timestamp({start}) AND query_end_time<to_timestamp({end})
+        WHERE databasename=current_database() AND query_end_time>=to_timestamp((($1::text[])[1])::float8) AND query_end_time<to_timestamp((($1::text[])[2])::float8)
         AND {role} ORDER BY query_end_time DESC,query_start_time DESC,query_id LIMIT {limit}",
-        iso("query_start_time"), iso("query_end_time")))
+        iso("query_start_time"),
+        iso("query_end_time")
+    );
+    Ok((sql, params))
 }
 
 pub fn resources_sql(limit: u32) -> String {
@@ -399,21 +409,25 @@ pub fn clock_sql() -> String {
     format!("SELECT {} AS at", timestamp("clock_timestamp()"))
 }
 
-pub fn activity_bounds_sql(window: &Window) -> String {
-    format!(
+/// Binds `[start, end]` via `$1::text[]`.
+pub fn activity_bounds_sql(window: &Window) -> (String, Vec<String>) {
+    let sql = format!(
         "SELECT {} AS start,{} AS end,{ALL_STATS} AS all_stats",
-        timestamp(&format!("to_timestamp({})", window.start)),
-        timestamp(&format!("to_timestamp({})", window.end)),
-    )
+        timestamp("to_timestamp((($1::text[])[1])::float8)"),
+        timestamp("to_timestamp((($1::text[])[2])::float8)"),
+    );
+    (sql, vec![window.start.to_string(), window.end.to_string()])
 }
 
-pub fn termination_bounds_sql(window: &Window, visibility: Visibility) -> String {
-    format!(
+/// Binds `[start, end]` via `$1::text[]`.
+pub fn termination_bounds_sql(window: &Window, visibility: Visibility) -> (String, Vec<String>) {
+    let sql = format!(
         "SELECT {} AS start,{} AS end,{} AS allowed",
-        timestamp(&format!("to_timestamp({})", window.start)),
-        timestamp(&format!("to_timestamp({})", window.end)),
+        timestamp("to_timestamp((($1::text[])[1])::float8)"),
+        timestamp("to_timestamp((($1::text[])[2])::float8)"),
         termination_permission(visibility)
-    )
+    );
+    (sql, vec![window.start.to_string(), window.end.to_string()])
 }
 
 pub fn database_counters_sql(database_oid: u32) -> String {
@@ -444,17 +458,25 @@ mod tests {
         let end = start + 90.0 * 86_400.0;
         let window = Window::from_epoch_seconds(start, end).unwrap();
         assert!(Window::from_epoch_seconds(start - 1.0, end).is_err());
-        let local = activity_sql(Population::Local(None), Visibility::OwnRole(8), 42, &window, true, 10_000);
-        assert!(local.contains(&format!("yb_active_session_history(to_timestamp({start}),to_timestamp({end}))")));
-        assert!(local.contains(&format!("sample_time<to_timestamp({end}) AND ysql_userid=8")));
+        let (local, local_params) =
+            activity_sql(Population::Local(None), Visibility::OwnRole(8), 42, &window, true, 10_000);
+        assert!(local.contains(
+            "yb_active_session_history(to_timestamp((($1::text[])[1])::float8),to_timestamp((($1::text[])[2])::float8))"
+        ));
+        assert!(local.contains("sample_time<to_timestamp((($1::text[])[2])::float8) AND ysql_userid=8"));
         assert!(local.contains("top_level_node_id") && local.ends_with("LIMIT 10001"));
-        let cluster = activity_sql(Population::Cluster, Visibility::AllStatistics, 42, &window, true, 10_000);
+        assert_eq!(local_params, [start.to_string(), end.to_string(), "unknown".to_owned()]);
+        let (cluster, cluster_params) =
+            activity_sql(Population::Cluster, Visibility::AllStatistics, 42, &window, true, 10_000);
         assert!(cluster.contains(r#"pg_catalog."gv$yb_active_session_history""#));
         assert!(!cluster.contains("root_request_id"));
-        let ended = terminations_sql(Population::Local(None), Visibility::OwnRole(8), &window, 1000).unwrap();
-        assert!(ended.contains(&format!("query_end_time<to_timestamp({end})")));
+        assert_eq!(cluster_params, [start.to_string(), end.to_string()]);
+        let (ended, ended_params) =
+            terminations_sql(Population::Local(None), Visibility::OwnRole(8), &window, 1000).unwrap();
+        assert!(ended.contains("query_end_time<to_timestamp((($1::text[])[2])::float8)"));
         assert!(ended.contains("databasename=current_database()") && ended.contains("oid=8"));
         assert!(ended.ends_with("LIMIT 1001"));
+        assert_eq!(ended_params, [start.to_string(), end.to_string(), "unknown".to_owned()]);
     }
 
     #[test]

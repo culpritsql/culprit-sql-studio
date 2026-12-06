@@ -26,7 +26,7 @@ async fn actor<R: QueryRead>(
     native_activity::observe_rows(
         reader,
         &native_activity::target_query(true, pid, "'client backend'", ""),
-        &meta.database_oid,
+        &meta.database_oid_string(),
         budget,
     )
     .await

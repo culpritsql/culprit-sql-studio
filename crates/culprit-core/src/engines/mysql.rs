@@ -69,6 +69,7 @@ pub(crate) static ANALYSIS_POLICY: culprit_check_kit::engine_policy::EngineAnaly
         id: &culprit_mysql_portable::ID,
         plan: &PLAN_ANALYSIS_POLICY,
         brief_rules: &culprit_mysql_portable::BRIEF_RULES,
+        non_config_settings: &["performance_schema_digest_lost"],
     };
 
 impl NativeEngineSpec for Mysql {

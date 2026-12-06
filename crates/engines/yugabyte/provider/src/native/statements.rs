@@ -19,9 +19,12 @@ use std::collections::BTreeSet;
 #[cfg(test)]
 mod tests;
 
-pub(crate) async fn columns(reader: &mut impl QueryRead, relation: &str) -> Result<BTreeSet<String>> {
+pub(crate) async fn columns(
+    reader: &mut impl QueryRead,
+    relation: &culprit_yugabyte_knowledge::family::QuotedRelation,
+) -> Result<BTreeSet<String>> {
     reader
-        .query_array_rows(RELATION_COLUMNS_SQL, ArrayParameter::Text(vec![relation.to_owned()]), 128)
+        .query_array_rows(RELATION_COLUMNS_SQL, ArrayParameter::Text(vec![relation.as_str().to_owned()]), 128)
         .await?
         .iter()
         .map(|row| text(row, "attname"))
@@ -44,7 +47,8 @@ impl Layout {
             .statement_schema
             .as_deref()
             .ok_or_else(|| Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.unsupported")))?;
-        let function = profile.dialect().qualified(&[schema, "pg_stat_statements"]);
+        let function =
+            culprit_yugabyte_knowledge::family::QuotedRelation::qualified(profile, schema, "pg_stat_statements");
         let members = reader
             .query_array_rows(TRUSTED_EXTENSION_FUNCTION_SQL, ArrayParameter::Text(vec![schema.to_owned()]), 2)
             .await?;

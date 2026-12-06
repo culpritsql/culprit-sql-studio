@@ -27,7 +27,7 @@ pub struct WaitsArgs {
     #[arg(long, default_value_t = 30)]
     pub seconds: u32,
     /// Read the latest scan with this window (SQL Server Query Store days).
-    #[arg(long)]
+    #[arg(long, value_parser = crate::parse_window_days_arg)]
     pub window_days: Option<u32>,
     /// Read the latest scan with this window, in days, hours or minutes: 6h, 90m, 2d. Instead of --window-days.
     #[arg(long, value_parser = crate::parse_window_arg, conflicts_with = "window_days", value_name = "DURATION")]
@@ -61,7 +61,7 @@ fn read_report(ws: &Workspace, args: &WaitsArgs, out: &Out) -> Result<u8> {
     match (&args.file, &args.connection) {
         (Some(path), _) => from_file(ws, path, out),
         (None, Some(connection)) => {
-            from_connection(ws, connection, crate::window_minutes(args.window, args.window_days), out)
+            from_connection(ws, connection, crate::resolve_window_minutes(args.window, args.window_days)?, out)
         }
         (None, None) => Err(Error::invalid(t!("cli.waits.name_or_file"))),
     }

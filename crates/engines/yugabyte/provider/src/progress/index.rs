@@ -16,7 +16,8 @@ pub(super) async fn read(
     node: &str,
     actor: &ActivityKey,
 ) -> Result<Option<YsqlMaintenanceProgressObservation>> {
-    let rows = reader.query(&sql(database, node, actor)?, 2).await?;
+    let (query, params) = sql(database, node, actor)?;
+    let rows = reader.query_array_rows(&query, culprit_pgwire_host::ArrayParameter::Text(params), 2).await?;
     if rows.len() > 1 {
         return Err(native::invalid());
     }

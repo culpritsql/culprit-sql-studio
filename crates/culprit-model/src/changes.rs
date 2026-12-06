@@ -1,8 +1,8 @@
-//! "What changed": two periods of a workload side by side, every query judged with the care Query Store deserves.
+//! "What changed": two periods of a workload side by side, judged from what the source actually measured.
 //!
 //! Averages are weighted by executions, a query needs enough runs in both periods to be compared, and a period the
 //! source has no data for is never read as zero. The comparison itself is a pure function of what a source measured,
-//! so Query Store intervals and Culprit's own scan history go through the same rules and the same wording.
+//! so retained engine intervals and Culprit's own scan history go through the same rules and the same wording.
 
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -11,7 +11,7 @@ use crate::events::EventLink;
 use crate::format::{self, digits};
 pub use crate::period::{Period, PeriodData, PeriodStats, PlanPeriods, QueryPeriods, epoch, sql_timestamp};
 use crate::workload::{TerminalHistoryWording, TimelineSource};
-use crate::{Error, NativeIdentity, Profile, Result, catalog_key, t};
+use crate::{Error, NativeIdentity, Profile, Result, t};
 
 /// Which two periods to compare. Everything is optional: by default the recent period is the last half of the
 /// history (at most a day) and the baseline is the same length right before it.
@@ -234,8 +234,8 @@ pub fn compare_queries(
     let covered = data.baseline_coverage >= 0.5;
     let recent_total_ms = data.recent_total.total_ms;
     let terminal = terminal_wording.unwrap_or(TerminalHistoryWording {
-        coverage: catalog_key!("core.changes.coverage.native_intervals"),
-        incomplete: catalog_key!("core.changes.reason.native_intervals"),
+        coverage: |share| t!("core.changes.coverage.native_intervals", share = share),
+        incomplete: || t!("core.changes.reason.native_intervals"),
     });
     let mut judged: Vec<QueryChange> = data
         .queries
@@ -258,11 +258,14 @@ pub fn compare_queries(
     if data.unavailable.is_none() && data.baseline_coverage < 0.999 && data.baseline.hours() > 0.0 {
         let share = format::percent(data.baseline_coverage);
         notes.push(match data.source {
-            TimelineSource::IntervalHistory => t!("core.changes.coverage.query_store", share = share),
+            source if source.is_complete_interval_history() => profile
+                .retained_interval_coverage(&share)
+                .unwrap_or_else(|| t!("core.changes.coverage.native_intervals", share = share)),
             TimelineSource::Scans => t!("core.changes.coverage.scans", share = share),
-            TimelineSource::TerminalQueryLog => crate::i18n::t(terminal.coverage, &[("share", share.into())]),
+            TimelineSource::TerminalQueryLog => (terminal.coverage)(&share),
             TimelineSource::SlowLog => t!("core.changes.coverage.slow_log", share = share),
             TimelineSource::NativeIntervals => t!("core.changes.coverage.native_intervals", share = share),
+            _ => t!("core.changes.coverage.native_intervals", share = share),
         });
     }
     // A comparison that couldn't be made says so first, rather than "no queries ran".
@@ -327,11 +330,14 @@ fn judge(
     let reason = match status {
         ChangeStatus::NotComparable if unknown => Some(t!("core.changes.reason.no_data")),
         ChangeStatus::NotComparable => Some(q.untracked.clone().unwrap_or_else(|| match source {
-            TimelineSource::IntervalHistory => t!("core.changes.reason.query_store"),
+            source if source.is_complete_interval_history() => {
+                profile.retained_interval_incomplete().unwrap_or_else(|| t!("core.changes.reason.native_intervals"))
+            }
             TimelineSource::Scans => t!("core.changes.reason.scans"),
-            TimelineSource::TerminalQueryLog => crate::i18n::t(terminal.incomplete, &[]),
+            TimelineSource::TerminalQueryLog => (terminal.incomplete)(),
             TimelineSource::SlowLog => t!("core.changes.reason.slow_log"),
             TimelineSource::NativeIntervals => t!("core.changes.reason.native_intervals"),
+            _ => t!("core.changes.reason.native_intervals"),
         })),
         _ => None,
     };
@@ -446,16 +452,16 @@ pub fn headline_in(c: &QueryChange, profile: &Profile, source: TimelineSource, m
             |(before, after)| t!("core.changes.per_run", before = run_time(before), after = run_time(after)),
         )
     };
-    // What switched: SQL Server's Query Store numbers its plans; elsewhere it is the plan Culprit captured.
+    // What switched: an engine with retained numbered plan history supplies its own wording; elsewhere it is the plan Culprit captured.
     let switch_words = |s: &PlanSwitch| -> String {
-        let numbered = profile.numbers_query_store_plans() && source == TimelineSource::IntervalHistory;
-        match (numbered, s.what.as_deref()) {
-            (true, None) => t!("core.changes.switch.query_store", from = &s.from, to = &s.to),
-            (true, Some(what)) => {
-                t!("core.changes.switch.query_store_what", from = &s.from, to = &s.to, what = what)
-            }
-            (false, None) => t!("core.changes.switch.captured"),
-            (false, Some(what)) => t!("core.changes.switch.captured_what", what = what),
+        if source.is_complete_interval_history()
+            && let Some(words) = profile.retained_interval_plan_switch(&s.from, &s.to, s.what.as_deref())
+        {
+            return words;
+        }
+        match s.what.as_deref() {
+            None => t!("core.changes.switch.captured"),
+            Some(what) => t!("core.changes.switch.captured_what", what = what),
         }
     };
     match (c.status, &c.baseline, &c.recent) {
@@ -619,15 +625,16 @@ fn summarize(
     } else {
         [t!("core.changes.unavailable"), t!("core.changes.reason.no_data")].join(" ")
     };
-    let parts: Vec<String> = [
-        (slower, catalog_key!("core.changes.counts.slower")),
-        (new, catalog_key!("core.changes.counts.new")),
-        (faster, catalog_key!("core.changes.counts.faster")),
-    ]
-    .into_iter()
-    .filter(|(n, _)| *n > 0)
-    .map(|(n, key)| crate::i18n::t(key, &[("n", n.into()), ("count", n.to_string().into())]))
-    .collect();
+    let mut parts: Vec<String> = Vec::new();
+    if slower > 0 {
+        parts.push(t!("core.changes.counts.slower", n = slower, count = slower.to_string()));
+    }
+    if new > 0 {
+        parts.push(t!("core.changes.counts.new", n = new, count = new.to_string()));
+    }
+    if faster > 0 {
+        parts.push(t!("core.changes.counts.faster", n = faster, count = faster.to_string()));
+    }
     let changed = if parts.is_empty() {
         t!("core.changes.counts.none")
     } else {
@@ -665,27 +672,26 @@ pub fn short_time(iso: &str) -> String {
 /// "Sun Oct 4 18:00 UTC": [`short_time`] with the date, for ranges longer than a day.
 pub fn dated_time(iso: &str) -> String {
     use chrono::Datelike;
-    // Each month's short name.
-    const MONTHS: [crate::i18n::CatalogKey<'static>; 12] = [
-        catalog_key!("common.month.jan"),
-        catalog_key!("common.month.feb"),
-        catalog_key!("common.month.mar"),
-        catalog_key!("common.month.apr"),
-        catalog_key!("common.month.may"),
-        catalog_key!("common.month.jun"),
-        catalog_key!("common.month.jul"),
-        catalog_key!("common.month.aug"),
-        catalog_key!("common.month.sep"),
-        catalog_key!("common.month.oct"),
-        catalog_key!("common.month.nov"),
-        catalog_key!("common.month.dec"),
-    ];
     crate::parse_utc_instant(iso)
         .map(|t| {
+            let month = match t.month0() {
+                0 => t!("common.month.jan"),
+                1 => t!("common.month.feb"),
+                2 => t!("common.month.mar"),
+                3 => t!("common.month.apr"),
+                4 => t!("common.month.may"),
+                5 => t!("common.month.jun"),
+                6 => t!("common.month.jul"),
+                7 => t!("common.month.aug"),
+                8 => t!("common.month.sep"),
+                9 => t!("common.month.oct"),
+                10 => t!("common.month.nov"),
+                _ => t!("common.month.dec"),
+            };
             t!(
                 "core.changes.time.dated",
                 weekday = weekday(&t),
-                month = crate::i18n::t(MONTHS[t.month0() as usize], &[]),
+                month = month,
                 day = t.day().to_string(),
                 time = t.format("%H:%M").to_string()
             )

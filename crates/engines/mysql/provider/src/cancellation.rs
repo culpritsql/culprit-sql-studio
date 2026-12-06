@@ -73,12 +73,12 @@ pub(crate) async fn request(
 ) -> ControlCompletion {
     let measurement = accounting.control_query("SELECT LEFT(INFO, ?) FROM information_schema.PROCESSLIST WHERE ID = ?");
     // IDs come from the owned native client, not SQL text. Fetch only our bounded marker prefix, never the full
-    // running statement. This command needs no hidden PREPARE/EXECUTE pair during cancellation.
+    // running statement, with both length and connection ID bound as parameters.
     let current: mysql_async::Result<Option<(Option<String>,)>> = control
-        .query_first(tagged(&format!(
-            "SELECT LEFT(INFO,{}) FROM information_schema.PROCESSLIST WHERE ID={id}",
-            marker.len()
-        )))
+        .exec_first(
+            tagged("SELECT LEFT(INFO, ?) FROM information_schema.PROCESSLIST WHERE ID = ?"),
+            (marker.len() as u64, u64::from(id)),
+        )
         .await;
     let rows = u64::from(current.as_ref().is_ok_and(Option::is_some));
     let bytes = current

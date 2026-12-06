@@ -82,7 +82,7 @@ async fn scan_body(
     args: &crate::ScanArgs,
     observation: culprit_core::ProviderOperationObservation,
 ) -> Result<culprit_core::ProviderCall<Box<Report>>> {
-    let options = args.snapshot_options();
+    let options = args.try_snapshot_options()?;
     match (&args.captured.evidence_outbox, args.captured.original()?) {
         (None, None) => {
             boxed_report(workspace.scan_with_log(&args.connection, &options, args.query_log.as_deref(), observation))
@@ -122,7 +122,7 @@ async fn captured_scan_body(
 ) -> Result<culprit_core::ProviderCall<Box<Report>>> {
     let route = workspace.capture_local_scan(&args.connection, original.attachment)?;
     let captured = read(&route, reader, original.observation_id, cancellation).await?;
-    let options = args.snapshot_options();
+    let options = args.try_snapshot_options()?;
     scan_until_cancelled(cancellation, || route.attach(&options, args.query_log.as_deref(), captured, observation))
         .await
 }

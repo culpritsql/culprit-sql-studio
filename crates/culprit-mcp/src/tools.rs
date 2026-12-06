@@ -1128,13 +1128,13 @@ impl CulpritMcp {
                 let (a, window) = input.checked(with_window!(SchemaArgs))?;
                 let source = self.start_agent_read(&connections, &a.connection)?;
                 let report = self.report_for(&source, &a.connection, window, a.report_id.as_deref())?;
+                let policy = self.publication_sql(&source, &a.connection)?;
                 match a.table.as_deref() {
                     Some(table) => {
-                        let policy = self.publication_sql(&source, &a.connection)?;
                         let owner = self.roster().require(&source.engine())?;
                         Ok(view::table_at_publication(&report, table, owner, policy)?)
                     }
-                    None => Ok(view::tables(&report)),
+                    None => Ok(view::tables(&report, policy)),
                 }
             }
             Some(ToolId::IndexAdvice) => {
@@ -1264,7 +1264,8 @@ impl CulpritMcp {
             else {
                 continue;
             };
-            self.roster().require(&c.engine)?;
+            let engine = self.roster().require(&c.engine)?;
+            let policy = crate::disclosure::for_current_grant(engine, &c);
             connections.push(json!({
                 "name": c.name,
                 "engine": c.engine,
@@ -1275,7 +1276,7 @@ impl CulpritMcp {
                     "taken_at": r.taken_at,
                     "product": r.product,
                     "opportunities": r.opportunities,
-                    "headline": r.headline,
+                    "headline": policy.opaque(&r.headline),
                     "no_query_history": r.no_workload,
                 })),
             }));
@@ -1501,18 +1502,15 @@ mod tests {
     fn a_window_reads_hours_or_days_but_not_both() {
         assert_eq!(window_minutes(Some("6h"), None).expect("hours"), Some(360));
         assert_eq!(window_minutes(None, Some(2)).expect("days"), Some(2 * culprit_core::MINUTES_PER_DAY));
-        assert_eq!(window_minutes(None, Some(400)).expect("clamped"), Some(90 * culprit_core::MINUTES_PER_DAY));
+        assert!(window_minutes(None, Some(400)).is_err(), "numeric window_days above 90d must be rejected");
         assert_eq!(window_minutes(None, None).expect("none"), None);
         assert!(window_minutes(Some("6h"), Some(2)).is_err());
         assert!(window_minutes(Some("six hours"), None).is_err());
-        for (days, expected) in [
-            (0, culprit_core::MINUTES_PER_DAY),
-            (1, culprit_core::MINUTES_PER_DAY),
-            (90, culprit_core::MAX_WINDOW_MINUTES),
-            (91, culprit_core::MAX_WINDOW_MINUTES),
-            (u32::MAX, culprit_core::MAX_WINDOW_MINUTES),
-        ] {
+        for (days, expected) in [(1, culprit_core::MINUTES_PER_DAY), (90, culprit_core::MAX_WINDOW_MINUTES)] {
             assert_eq!(window_minutes(None, Some(days)).expect("days"), Some(expected), "days={days}");
+        }
+        for rejected in [0, 91, u32::MAX] {
+            assert!(window_minutes(None, Some(rejected)).is_err(), "days={rejected}");
         }
         assert_eq!(window_minutes(Some("90d"), None).expect("90d"), Some(culprit_core::MAX_WINDOW_MINUTES));
         for rejected in ["0m", "90d1m", "999999d"] {

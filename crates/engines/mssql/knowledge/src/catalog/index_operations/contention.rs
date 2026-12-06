@@ -106,6 +106,25 @@ pub fn index_reset_at_or_before(reset: &culprit_model::ResetMarker, observed_at:
     }
 }
 
+/// Timed row and page lock waits kept by one index.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
+pub struct IndexLockCounts {
+    pub source_owner: Option<culprit_model::SharedResourceIdentity>,
+    pub reset: culprit_model::ResetMarker,
+    pub waits: f64,
+    pub wait_ms: f64,
+}
+
+/// One index's escalation counter and the native ownership and reset proof retained with its point.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
+pub struct IndexEscalationCounts {
+    pub source_owner: culprit_model::SharedResourceIdentity,
+    pub reset: culprit_model::ResetMarker,
+    pub count: f64,
+}
+
 pub fn valid_counter_delta(before: f64, after: f64) -> bool {
     before.is_finite() && before >= 0.0 && after.is_finite() && after >= before
 }

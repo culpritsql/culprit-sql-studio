@@ -19,7 +19,6 @@ pub(crate) mod index;
 pub(crate) use index::read_wait;
 pub(crate) mod maintenance;
 pub(crate) mod reader;
-mod selected;
 #[cfg(test)]
 pub(crate) mod test_support;
 pub(crate) mod vacuum;

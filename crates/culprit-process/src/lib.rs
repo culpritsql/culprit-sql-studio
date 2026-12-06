@@ -5,18 +5,89 @@
 //! leak into child processes. Stdout and stderr are bounded while streaming and never logged or
 //! placed into error messages.
 use culprit_auth::CommandRunner;
-use culprit_model::{Error, ErrorCode, Result, t};
+use culprit_model::{Error, ErrorCode, Result, error_detail::DeliveryProblem, t};
 #[cfg(windows)]
 use process_wrap::tokio::JobObject;
 #[cfg(unix)]
 use process_wrap::tokio::ProcessGroup;
 use process_wrap::tokio::{ChildWrapper, CommandWrap, KillOnDrop};
-use std::ffi::OsStr;
-use std::process::{ExitStatus, Output, Stdio};
+use std::ffi::{OsStr, OsString};
+use std::path::{Path, PathBuf};
+use std::process::{CommandArgs, CommandEnvs, ExitStatus, Output, Stdio};
 use std::time::Duration;
 use tokio::io::AsyncReadExt;
 
-pub use tokio::process::Command;
+/// A child-process command guaranteed to start with a cleared environment and explicit allow-list.
+#[allow(clippy::disallowed_types, reason = "culprit-process is the sole child-process spawn wrapper")]
+pub struct Command(tokio::process::Command);
+
+impl Command {
+    pub fn arg(&mut self, arg: impl AsRef<OsStr>) -> &mut Self {
+        self.0.arg(arg);
+        self
+    }
+
+    pub fn args<I, S>(&mut self, args: I) -> &mut Self
+    where
+        I: IntoIterator<Item = S>,
+        S: AsRef<OsStr>,
+    {
+        self.0.args(args);
+        self
+    }
+
+    pub fn env(&mut self, key: impl AsRef<OsStr>, val: impl AsRef<OsStr>) -> &mut Self {
+        self.0.env(key, val);
+        self
+    }
+
+    pub fn envs<I, K, V>(&mut self, vars: I) -> &mut Self
+    where
+        I: IntoIterator<Item = (K, V)>,
+        K: AsRef<OsStr>,
+        V: AsRef<OsStr>,
+    {
+        self.0.envs(vars);
+        self
+    }
+
+    pub fn env_remove(&mut self, key: impl AsRef<OsStr>) -> &mut Self {
+        self.0.env_remove(key);
+        self
+    }
+
+    pub fn current_dir(&mut self, dir: impl AsRef<Path>) -> &mut Self {
+        self.0.current_dir(dir);
+        self
+    }
+
+    pub fn stdin(&mut self, cfg: impl Into<Stdio>) -> &mut Self {
+        self.0.stdin(cfg);
+        self
+    }
+
+    pub fn stdout(&mut self, cfg: impl Into<Stdio>) -> &mut Self {
+        self.0.stdout(cfg);
+        self
+    }
+
+    pub fn stderr(&mut self, cfg: impl Into<Stdio>) -> &mut Self {
+        self.0.stderr(cfg);
+        self
+    }
+
+    pub fn get_program(&self) -> &OsStr {
+        self.0.as_std().get_program()
+    }
+
+    pub fn get_args(&self) -> CommandArgs<'_> {
+        self.0.as_std().get_args()
+    }
+
+    pub fn get_envs(&self) -> CommandEnvs<'_> {
+        self.0.as_std().get_envs()
+    }
+}
 
 /// The most stdout bytes a bounded child process call may return.
 pub const MAX_OUTPUT: usize = 2 * 1024 * 1024;
@@ -27,7 +98,10 @@ pub const TIMEOUT: Duration = Duration::from_secs(15);
 /// Upper bound spent reaping a killed child process group after timeout or cancellation.
 const REAP_TIMEOUT: Duration = Duration::from_secs(5);
 
-/// Non-secret OS, locale, proxy, and CA-bundle environment variables safe to forward to CLI children.
+/// Non-secret OS, locale, and CA-bundle environment variables safe to forward to CLI children.
+/// Proxy URLs (`HTTP_PROXY`, `HTTPS_PROXY`, and lower-case forms) are excluded because they often
+/// carry `user:pass@` credentials; callers that need proxy routing must validate them with
+/// [`forward_validated_proxy_env`].
 pub const BASE_ENV: &[&str] = &[
     "HOME",
     "USER",
@@ -45,11 +119,7 @@ pub const BASE_ENV: &[&str] = &[
     "XDG_RUNTIME_DIR",
     "SSL_CERT_FILE",
     "SSL_CERT_DIR",
-    "HTTP_PROXY",
-    "HTTPS_PROXY",
     "NO_PROXY",
-    "http_proxy",
-    "https_proxy",
     "no_proxy",
     "SystemRoot",
     "WINDIR",
@@ -62,6 +132,9 @@ pub const BASE_ENV: &[&str] = &[
     "ProgramData",
     "PATHEXT",
 ];
+
+/// Proxy URL environment variables that may only be forwarded after rejecting embedded credentials.
+pub const PROXY_ENV: &[&str] = &["HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"];
 
 /// Non-secret AWS CLI configuration, profile, region, and federation-file path variables.
 pub const AWS_CLI_ENV: &[&str] = &[
@@ -96,14 +169,53 @@ pub const AZURE_CLI_ENV: &[&str] = &[
 /// Non-secret OpenSSH agent and ticket-cache location variables.
 pub const SSH_ENV: &[&str] = &["SSH_AUTH_SOCK", "KRB5CCNAME"];
 
+/// Return whether `path` is a regular file with execute permission (or any regular file on Windows).
+pub fn is_executable_file(path: &Path) -> bool {
+    let Ok(metadata) = std::fs::metadata(path) else {
+        return false;
+    };
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        metadata.is_file() && metadata.permissions().mode() & 0o111 != 0
+    }
+    #[cfg(not(unix))]
+    {
+        metadata.is_file()
+    }
+}
+
+/// Collect absolute search directories from an inherited `PATH` followed by `extra_dirs`, dropping
+/// relative entries and duplicates so the current working directory can never hijack child launches.
+pub fn absolute_search_paths(inherited_path: Option<&OsStr>, extra_dirs: &[PathBuf]) -> Vec<PathBuf> {
+    let mut paths: Vec<PathBuf> =
+        inherited_path.into_iter().flat_map(std::env::split_paths).filter(|path| path.is_absolute()).collect();
+    for dir in extra_dirs {
+        if dir.is_absolute() && !paths.contains(dir) {
+            paths.push(dir.clone());
+        }
+    }
+    paths
+}
+
+/// Resolve the first executable matching any name in `names` within `absolute_search_paths`.
+pub fn resolve_executable(names: &[&str], inherited_path: Option<&OsStr>, extra_dirs: &[PathBuf]) -> Option<PathBuf> {
+    let paths = absolute_search_paths(inherited_path, extra_dirs);
+    paths
+        .iter()
+        .flat_map(|dir| names.iter().map(move |name| dir.join(name)))
+        .find(|candidate| is_executable_file(candidate))
+}
+
 /// Build a command with a cleared environment containing only the explicitly allow-listed parent variables.
 pub fn command(program: impl AsRef<OsStr>, allow_inherited_env: &[&str]) -> Command {
     command_with_env_sets(program, &[allow_inherited_env])
 }
 
 /// Build a command with a cleared environment containing only parent variables from the given allow-list sets.
+#[allow(clippy::disallowed_types, reason = "culprit-process is the sole child-process spawn wrapper")]
 pub fn command_with_env_sets(program: impl AsRef<OsStr>, allow_inherited_env: &[&[&str]]) -> Command {
-    let mut command = Command::new(program);
+    let mut command = tokio::process::Command::new(program);
     command.env_clear();
     for set in allow_inherited_env {
         for &name in *set {
@@ -112,7 +224,76 @@ pub fn command_with_env_sets(program: impl AsRef<OsStr>, allow_inherited_env: &[
             }
         }
     }
-    command
+    Command(command)
+}
+
+fn invalid_proxy_error() -> Error {
+    DeliveryProblem::InvalidContract.error()
+}
+
+/// Validate a proxy URL from an environment variable, refusing embedded userinfo (`user:pass@`),
+/// malformed schemes/authorities, and control characters without echoing the URL in the error.
+pub fn validate_proxy_url(raw: &str) -> Result<&str> {
+    if raw.is_empty() || raw.bytes().any(|byte| byte <= 0x20 || byte == 0x7f) || raw.contains('\\') {
+        return Err(invalid_proxy_error());
+    }
+    let (scheme, rest) = raw.split_once("://").ok_or_else(invalid_proxy_error)?;
+    if !matches!(scheme.to_ascii_lowercase().as_str(), "http" | "https" | "socks4" | "socks4a" | "socks5" | "socks5h") {
+        return Err(invalid_proxy_error());
+    }
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    if authority.is_empty() || authority.contains('@') || authority.to_ascii_lowercase().contains("%40") {
+        return Err(invalid_proxy_error());
+    }
+    if let Some(ipv6_rest) = authority.strip_prefix('[') {
+        let (addr, tail) = ipv6_rest.split_once(']').ok_or_else(invalid_proxy_error)?;
+        if addr.parse::<std::net::Ipv6Addr>().is_err() {
+            return Err(invalid_proxy_error());
+        }
+        if !tail.is_empty() {
+            let port = tail.strip_prefix(':').ok_or_else(invalid_proxy_error)?;
+            if port.parse::<u16>().ok().filter(|&p| p > 0).is_none() {
+                return Err(invalid_proxy_error());
+            }
+        }
+    } else {
+        let (host, port) = match authority.split_once(':') {
+            Some((host, port)) => {
+                if port.contains(':') || port.parse::<u16>().ok().filter(|&p| p > 0).is_none() {
+                    return Err(invalid_proxy_error());
+                }
+                (host, Some(port))
+            }
+            None => (authority, None),
+        };
+        let _ = port;
+        if host.is_empty() || !host.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-')) {
+            return Err(invalid_proxy_error());
+        }
+    }
+    Ok(raw)
+}
+
+/// Forward validated proxy URL variables from the parent process environment onto `command`.
+/// Refuses any proxy URL carrying userinfo or invalid syntax without echoing the URL in the error.
+pub fn forward_validated_proxy_env(command: &mut Command) -> Result<()> {
+    forward_validated_proxy_env_from(command, |name| std::env::var_os(name))
+}
+
+/// Forward validated proxy URL variables supplied by `env` onto `command`.
+pub fn forward_validated_proxy_env_from(command: &mut Command, env: impl Fn(&str) -> Option<OsString>) -> Result<()> {
+    for &name in PROXY_ENV {
+        let Some(value) = env(name) else {
+            continue;
+        };
+        let text = value.to_str().ok_or_else(invalid_proxy_error)?;
+        if text.is_empty() {
+            continue;
+        }
+        let validated = validate_proxy_url(text)?;
+        command.env(name, validated);
+    }
+    Ok(())
 }
 
 /// Child process wrapped in a kill-on-drop process group (Unix) or job object (Windows).
@@ -122,7 +303,9 @@ pub struct OwnedChild {
 }
 
 impl OwnedChild {
+    #[allow(clippy::disallowed_types, reason = "culprit-process is the sole child-process spawn wrapper")]
     pub fn spawn(command: Command) -> std::io::Result<Self> {
+        let command = command.0;
         #[cfg(windows)]
         let command = {
             let mut command = command;
@@ -267,7 +450,7 @@ impl CommandRunner for ProgramRunner {
 mod tests {
     use super::{
         BASE_ENV, Command, MAX_OUTPUT, MAX_STDERR, OwnedChild, ProgramRunner, command, command_with_env_sets,
-        read_bounded, run_output, run_output_within,
+        forward_validated_proxy_env_from, read_bounded, run_output, run_output_within, validate_proxy_url,
     };
     use culprit_auth::CommandRunner;
     use culprit_model::ErrorCode;
@@ -307,7 +490,7 @@ mod tests {
                 println!("CLI stdin reached EOF");
             }
             Ok("wrapper") => {
-                let mut cmd = test_child("tests::child_fixture").into_std();
+                let mut cmd = test_child("tests::child_fixture").0.into_std();
                 cmd.env("CULPRIT_TEST_PROCESS_CHILD", "wait");
                 if let Some(marker) = std::env::var_os("CULPRIT_TEST_PROCESS_MARKER") {
                     cmd.env("CULPRIT_TEST_PROCESS_MARKER", marker);
@@ -355,7 +538,12 @@ mod tests {
             Ok("env-grandchild") => {
                 let allowed = std::env::var("CULPRIT_TEST_ALLOWED").unwrap_or_default();
                 let secret = std::env::var("CULPRIT_TEST_PARENT_SECRET").unwrap_or_default();
-                let _ = writeln!(std::io::stdout(), "ALLOWED={allowed};SECRET={secret}");
+                let http_proxy = std::env::var("HTTP_PROXY").unwrap_or_default();
+                let https_proxy = std::env::var("https_proxy").unwrap_or_default();
+                let _ = writeln!(
+                    std::io::stdout(),
+                    "ALLOWED={allowed};SECRET={secret};HTTP_PROXY={http_proxy};https_proxy={https_proxy}"
+                );
             }
             _ => {}
         }
@@ -422,7 +610,73 @@ mod tests {
         assert!(!stdout.contains("top-secret-parent-credential"));
         // Verify direct constructor clears env by default.
         let bare = command("example-binary", &[]);
-        assert!(bare.as_std().get_envs().next().is_none());
+        assert!(bare.get_envs().next().is_none());
+    }
+
+    #[tokio::test]
+    async fn base_env_never_forwards_proxy_urls_with_credentials() {
+        for var in ["HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"] {
+            assert!(!BASE_ENV.contains(&var), "BASE_ENV must not blindly forward {var}");
+        }
+        let mut parent = child("env-parent");
+        parent
+            .env("HTTP_PROXY", "http://alice:canary-proxy-pass@proxy.example.invalid:8080")
+            .env("https_proxy", "https://bob:canary-https-pass@proxy.example.invalid:8443");
+        let output = run_output(parent).await.unwrap();
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(stdout.contains("HTTP_PROXY=;https_proxy="), "proxy env leaked into child: {stdout}");
+        assert!(!stdout.contains("canary-proxy-pass") && !stdout.contains("canary-https-pass"));
+    }
+
+    #[test]
+    fn validated_proxy_env_accepts_credential_free_urls_and_refuses_userinfo_without_echoing_url() {
+        for ok in [
+            "http://proxy.example.test:8080",
+            "https://proxy.example.test",
+            "http://[::1]:3128",
+            "socks5://127.0.0.1:1080",
+            "socks5h://proxy.internal:1080/path",
+        ] {
+            assert_eq!(validate_proxy_url(ok).unwrap(), ok, "expected valid proxy {ok}");
+        }
+
+        let mut cmd = command("example-binary", &[]);
+        forward_validated_proxy_env_from(&mut cmd, |name| match name {
+            "HTTPS_PROXY" => Some("https://proxy.example.test:8443".into()),
+            "HTTP_PROXY" => Some("".into()),
+            _ => None,
+        })
+        .unwrap();
+        let forwarded: Vec<_> = cmd
+            .get_envs()
+            .map(|(k, v)| (k.to_string_lossy().into_owned(), v.map(|v| v.to_string_lossy().into_owned())))
+            .collect();
+        assert_eq!(forwarded, vec![("HTTPS_PROXY".into(), Some("https://proxy.example.test:8443".into()))]);
+
+        for bad in [
+            "http://alice:canary-proxy-secret@proxy.example.test:8080",
+            "https://canary-token@proxy.example.test",
+            "http://alice%40proxy.example.test:8080",
+            "http://alice:canary-pw\\@proxy.example.test:8080",
+            "ftp://proxy.example.test:21",
+            "http://proxy.example.test:0",
+            "http://proxy.example.test:99999",
+            "http://proxy.example.test\r\nX-Inject: canary",
+            "not-a-proxy-url",
+        ] {
+            let err = validate_proxy_url(bad).unwrap_err();
+            assert_eq!(err.code, ErrorCode::InvalidInput, "bad={bad}");
+            let serialized = serde_json::to_string(&err).unwrap();
+            assert!(!serialized.contains(bad), "error echoed proxy URL: {serialized}");
+            assert!(!serialized.contains("canary"), "error leaked proxy secret: {serialized}");
+
+            let mut cmd = command("example-binary", &[]);
+            let err = forward_validated_proxy_env_from(&mut cmd, |name| (name == "HTTP_PROXY").then(|| bad.into()))
+                .unwrap_err();
+            assert_eq!(err.code, ErrorCode::InvalidInput);
+            assert!(!serde_json::to_string(&err).unwrap().contains("canary"));
+        }
     }
 
     async fn assert_child_stopped(timeout: bool) {
@@ -505,5 +759,27 @@ mod tests {
         assert!(owned.finished);
         let _ = std::fs::remove_file(&ready2);
         let _ = std::fs::remove_file(&path2);
+    }
+
+    #[test]
+    fn resolve_executable_drops_relative_path_entries() {
+        let dir = std::env::temp_dir().join(format!(
+            "culprit-process-resolve-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let tool = dir.join("sample-tool");
+        std::fs::write(&tool, b"#!/bin/sh\n").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let relative = std::env::join_paths([PathBuf::from("."), PathBuf::from("relative-dir")]).unwrap();
+        assert_eq!(resolve_executable(&["sample-tool"], Some(&relative), &[]), None);
+        assert_eq!(resolve_executable(&["sample-tool"], Some(&relative), std::slice::from_ref(&dir)), Some(tool));
+        assert_eq!(absolute_search_paths(Some(&relative), std::slice::from_ref(&dir)), vec![dir.clone()]);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

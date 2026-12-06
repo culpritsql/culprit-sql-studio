@@ -38,7 +38,8 @@ fn compact_current_request_keeps_its_interval_and_bounded_redacted_sql_without_p
     let current = &value["current_request"];
     assert_eq!(current["request"], json!(context.request));
     assert_eq!(current["request_check_bounds"], json!({"from":context.observed_from,"until":context.observed_until}));
-    assert_eq!(current["client"], json!(context.client));
+    assert!(current["client"].is_null());
+    assert!(!value.to_string().contains("reported-client"));
     assert_eq!(current["statement"]["preview"].as_str().unwrap().chars().count(), 512);
     assert_eq!(current["statement"]["preview_truncated"], true);
     assert_eq!(current["qualification"], culprit_core::t!("view.task_space.current_request.qualification"));

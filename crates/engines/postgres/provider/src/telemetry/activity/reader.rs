@@ -124,10 +124,11 @@ pub async fn capture<R: QueryRead>(
     }
     let limit = budget.max_snapshot_rows as usize;
     let sql = query_for_version(before.version, limit + 1);
-    let read = acquire(&before.database_oid, limit, |cap| reader.query(&sql, cap)).await?;
+    let database_oid = before.database_oid_string();
+    let read = acquire(&database_oid, limit, |cap| reader.query(&sql, cap)).await?;
     if read.records.iter().any(|(row, _)| {
         row.text("backend_type").as_deref() != Some("client backend")
-            || row.text("database_oid").as_deref() != Some(before.database_oid.as_str())
+            || row.text("database_oid").as_deref() != Some(database_oid.as_str())
     }) {
         return Err(CollectionStop::SourceChanged.error());
     }

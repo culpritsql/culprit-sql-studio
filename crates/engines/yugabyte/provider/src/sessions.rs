@@ -131,7 +131,14 @@ async fn read_live(
     }
     notes.push(t!("provider.yugabyte.sessions.lock_limits"));
     let count = observed.notices();
-    let locks = query(observed, &culprit_yugabyte_knowledge::activity::lock_query(p.oid, None, 2001)?).await;
+    let (locks_sql, locks_params) = culprit_yugabyte_knowledge::activity::lock_query(p.oid, None, 2001)?;
+    let locks = culprit_pgwire_host::QueryRead::query_array_rows(
+        observed,
+        &locks_sql,
+        culprit_pgwire_host::ArrayParameter::Text(locks_params),
+        2001,
+    )
+    .await;
     let mut waits = Vec::new();
     match locks {
         Ok(rows) => {

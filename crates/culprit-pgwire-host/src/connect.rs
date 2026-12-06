@@ -308,9 +308,7 @@ fn tls_policy_in<'a>(
         "verify-full" => (SslMode::Require, Verification::Full),
         _ => return Err(Error::invalid(t!("core.connection_security.not_applicable"))),
     };
-    if system_ca {
-        validate_certificate_options(security, Some(mode), ca, None, false)?;
-    }
+    validate_certificate_options(security, Some(mode), ca, None, false)?;
     Ok((ssl_mode, verification, root_cert))
 }
 
@@ -760,6 +758,18 @@ mod tests {
             input.options.insert("sslrootcert".into(), "system".into());
             let error = tls_policy(&input).expect_err("the system selector requires identity verification");
             assert_eq!(error.code, ErrorCode::InvalidInput, "{mode}");
+        }
+    }
+
+    #[test]
+    fn root_cert_is_rejected_for_disable_and_prefer_modes() {
+        for mode in ["disable", "prefer", "allow"] {
+            let mut input = spec(Some(mode));
+            input.options.insert("sslrootcert".into(), "/test/ca.pem".into());
+            let error =
+                tls_policy(&input).expect_err("a root certificate must not be silently ignored for plaintext modes");
+            assert_eq!(error.code, ErrorCode::InvalidInput, "{mode}");
+            assert_eq!(error.message, t!("core.connection_security.unsupported_certificate_options"), "{mode}");
         }
     }
 

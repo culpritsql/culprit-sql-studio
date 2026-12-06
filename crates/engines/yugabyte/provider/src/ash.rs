@@ -10,7 +10,7 @@ use culprit_model::{
 use culprit_pgwire::ObservedSession;
 #[cfg(any(test, feature = "native-test-support"))]
 use culprit_pgwire_host::BorrowedRead;
-use culprit_pgwire_host::NoticeRead;
+use culprit_pgwire_host::{ArrayParameter, NoticeRead};
 use culprit_yugabyte_knowledge::{
     DocdbRead, YugabyteRow,
     docdb::{NodeId, Population, Visibility, Window, activity_bounds_sql, activity_sql},
@@ -95,8 +95,8 @@ async fn read_history(
     let bounds = Window::from_epoch_seconds(start, end)?;
     let collect_requests = include_requests && probe.ash_request_ids && !probe.global && probe.node.is_some();
     let mut request_waits = RequestWaits::default();
-    let sql = activity_sql(population, visibility, probe.oid, &bounds, collect_requests, limit as u32);
-    let rows = session.query(&sql, limit + 1).await?;
+    let (sql, params) = activity_sql(population, visibility, probe.oid, &bounds, collect_requests, limit as u32);
+    let rows = session.query_array_rows(&sql, ArrayParameter::Text(params), limit + 1).await?;
     let truncated = rows.len() > limit;
     let rows = rows.into_iter().take(limit);
     let mut partial = truncated;
@@ -169,8 +169,9 @@ async fn read_history(
         probe.node.iter().cloned().collect()
     };
     partial |= session.notices() != before;
+    let (bounds_sql, bounds_params) = activity_bounds_sql(&bounds);
     let window = session
-        .query(&activity_bounds_sql(&bounds), 2)
+        .query_array_rows(&bounds_sql, ArrayParameter::Text(bounds_params), 2)
         .await?
         .into_iter()
         .next()

@@ -108,11 +108,13 @@ mod telemetry_signals {
     pub use culprit_model::resources::{FileIo, FileReference, FileScope, FileWriteOperation, merged_from};
     pub use culprit_model::resources::{FileSize as PortableFileSize, FileSizeLimit as PortableFileSizeLimit};
     // bridge(core-cut): removed by the Core re-export sweep
-    pub use culprit_model::signals::{IndexEscalationCounts, IndexLockCounts, file_reference_key, merge_logs};
+    pub use culprit_model::signals::{file_reference_key, merge_logs};
 
     pub use culprit_model::resources::{Replica, ReplicaCondition, ReplicaRole};
 
-    pub use culprit_mssql::catalog::index_operations::contention::IndexContention;
+    pub use culprit_mssql::catalog::index_operations::contention::{
+        IndexContention, IndexEscalationCounts, IndexLockCounts,
+    };
     use culprit_mssql::catalog::index_operations::contention::{
         index_reset_at_or_before, same_index_counter_generation, valid_counter_delta,
     };

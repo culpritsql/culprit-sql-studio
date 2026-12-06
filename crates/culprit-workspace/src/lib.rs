@@ -75,11 +75,22 @@ pub mod presentation;
 mod private_fs;
 #[cfg(test)]
 mod process {
+    #[allow(clippy::disallowed_types, reason = "test fixture spawns a child process")]
     pub(crate) fn test_child(test: &str) -> tokio::process::Command {
         let mut command = tokio::process::Command::new(std::env::current_exe().unwrap());
         command.args(["--exact", test, "--nocapture"]);
         // These fixtures emulate external programs and are deliberately killed. They must not leave truncated LLVM
         // profiles in the parent suite's coverage directory; the parent still records the process-management code.
+        command.env("LLVM_PROFILE_FILE", if cfg!(windows) { "NUL" } else { "/dev/null" });
+        command
+    }
+
+    pub(crate) fn test_process_command(test: &str) -> culprit_process::Command {
+        let mut command = culprit_process::command_with_env_sets(
+            std::env::current_exe().unwrap(),
+            &[culprit_process::BASE_ENV, &["PATH", "LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH"]],
+        );
+        command.args(["--exact", test, "--nocapture"]);
         command.env("LLVM_PROFILE_FILE", if cfg!(windows) { "NUL" } else { "/dev/null" });
         command
     }
@@ -754,7 +765,7 @@ impl Workspace {
         observation: culprit_core::ProviderOperationObservation,
     ) -> Result<(Result<culprit_core::ProviderCall<PopulationReports>>, connection::SavedRoute)> {
         observation.require_kind(culprit_core::ProviderReadKind::Scan)?;
-        let options = provider_reads::scan_options(options);
+        let options = provider_reads::scan_options(options)?;
         let options = options.as_ref();
         let connections = self.connection_service();
         connections.require_current_route(route)?;

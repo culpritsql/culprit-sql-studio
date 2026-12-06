@@ -181,6 +181,7 @@ fn crash_child() {
     std::process::exit(73);
 }
 #[tokio::test]
+#[allow(clippy::disallowed_types, reason = "test fixture spawns a child process")]
 async fn process_death_across_delivery_boundaries_preserves_ids_and_cold_recovery() {
     for point in
         ["after-stage", "after-commit", "before-dispatch", "after-dispatch", "before-publication", "after-publication"]
@@ -495,6 +496,7 @@ fn quarantine_crash_child() {
 }
 
 #[tokio::test]
+#[allow(clippy::disallowed_types, reason = "test fixture spawns a child process")]
 async fn a_crash_after_quarantine_preserves_status_and_current_health_without_a_live_failure() {
     let root = tempfile::TempDir::new().unwrap();
     let path = root.path().join("delivery");

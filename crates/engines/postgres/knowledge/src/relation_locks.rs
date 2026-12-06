@@ -158,25 +158,25 @@ pub fn focused_locks_query<R: culprit_protocol::NativeRow>(
     frame: &crate::backend_activity::ActivityFrame<R>,
     by_pid: &std::collections::BTreeMap<u32, usize>,
     visited: &std::collections::BTreeSet<usize>,
-) -> culprit_model::Result<String> {
+) -> culprit_model::Result<(String, Vec<String>)> {
     use culprit_protocol::{
         CollectionStop, MAX_BLOCKING_LOOKUPS, MAX_BLOCKING_PARTICIPANTS, MAX_FOCUSED_LOCK_SNAPSHOT_ROWS,
     };
     if by_pid.len() > MAX_BLOCKING_PARTICIPANTS as usize || visited.len() > MAX_BLOCKING_LOOKUPS as usize {
         return Err(CollectionStop::RowLimit.error());
     }
-    let targets = by_pid
-        .values()
-        .map(|index| focused_lock_target(&frame.records[*index], visited.contains(index)))
-        .collect::<culprit_model::Result<Vec<_>>>()?
-        .join(",");
+    let mut params = Vec::with_capacity(by_pid.len() * 6);
+    for index in by_pid.values() {
+        push_focused_lock_target(&frame.records[*index], visited.contains(index), &mut params)?;
+    }
     let limit = MAX_FOCUSED_LOCK_SNAPSHOT_ROWS;
     let lookahead = limit + 1;
     let owners = MAX_BLOCKING_LOOKUPS;
     let actor_limit = MAX_BLOCKING_PARTICIPANTS;
     let actor_lookahead = actor_limit + 1;
     let at = crate::family::iso_micros("stamp.at");
-    Ok(format!("WITH targets(pid,backend_start,query_start,xact_start,active,selected) AS (VALUES {targets}),
+    let sql = format!(
+        "WITH targets(pid,backend_start,query_start,xact_start,active,selected) AS (SELECT (($1::text[])[i])::int4,(($1::text[])[i+1])::timestamptz,NULLIF(($1::text[])[i+2],'')::timestamptz,NULLIF(($1::text[])[i+3],'')::timestamptz,(($1::text[])[i+4])::bool,(($1::text[])[i+5])::bool FROM pg_catalog.generate_series(1,COALESCE(pg_catalog.array_length($1::text[],1),0),6) AS i),
 relevant_activity AS MATERIALIZED (
  SELECT a.pid,a.leader_pid,a.backend_start,a.query_start,a.xact_start,a.state,a.wait_event_type,a.wait_event
  FROM pg_catalog.pg_stat_activity a WHERE a.pid IN (SELECT pid FROM targets) OR a.leader_pid IN (SELECT pid FROM targets)
@@ -217,26 +217,70 @@ LEFT JOIN current_actors a ON a.pid=t.pid LEFT JOIN waits w ON w.pid=t.pid
 LEFT JOIN pg_catalog.pg_class c ON c.oid=w.relation AND (w.database=0 OR w.database=(SELECT oid FROM pg_catalog.pg_database WHERE datname=pg_catalog.current_database()))
 LEFT JOIN pg_catalog.pg_index ix ON ix.indexrelid=c.oid LEFT JOIN pg_catalog.pg_class o ON o.oid=COALESCE(ix.indrelid,c.oid)
 LEFT JOIN pg_catalog.pg_namespace n ON n.oid=o.relnamespace
-WHERE t.selected ORDER BY t.pid"))
+WHERE t.selected ORDER BY t.pid"
+    );
+    Ok((sql, params))
 }
 
-fn focused_lock_target<R: culprit_protocol::NativeRow>(
+fn push_focused_lock_target<R: culprit_protocol::NativeRow>(
     record: &crate::backend_activity::ActivityRecord<R>,
     selected: bool,
-) -> culprit_model::Result<String> {
+    params: &mut Vec<String>,
+) -> culprit_model::Result<()> {
     use crate::row_helpers::{invalid, text};
     let facts = record.facts.as_ref().ok_or_else(invalid)?;
     let pid: u32 = text(&record.row, "pid")?.parse().map_err(|_| invalid())?;
     let started = canonical_time(&facts.key.session.generation)?;
     let clock = |name: &str| -> culprit_model::Result<String> {
-        record
-            .native_text(name)
-            .map(|raw| canonical_time(&raw).map(|at| format!("'{at}'::timestamptz")))
-            .transpose()
-            .map(|at| at.unwrap_or_else(|| "NULL::timestamptz".into()))
+        record.native_text(name).map(|raw| canonical_time(&raw)).transpose().map(Option::unwrap_or_default)
     };
     let query = clock("query_start")?;
     let transaction = clock("transaction_start")?;
     let active = !facts.idle;
-    Ok(format!("({pid},'{started}'::timestamptz,{query},{transaction},{active},{selected})"))
+    params.push(pid.to_string());
+    params.push(started);
+    params.push(query);
+    params.push(transaction);
+    params.push(active.to_string());
+    params.push(selected.to_string());
+    Ok(())
+}
+
+#[cfg(test)]
+mod blocking_wording_tests {
+    use culprit_protocol::activity::LockWait;
+    use culprit_protocol::blocking::{lock_kind_in, lock_phrase_in};
+
+    #[test]
+    fn postgres_lock_names_and_row_locks_read_as_words() {
+        let profile = &culprit_postgres_portable::PROFILE;
+        let ddl: LockWait<()> = LockWait {
+            session: "1".into(),
+            mode: Some("AccessExclusiveLock".into()),
+            resource: Some("relation".into()),
+            object: Some("public.orders".into()),
+            index: None,
+            native: None,
+        };
+        assert_eq!(lock_phrase_in(profile, None, Some(&ddl)).unwrap(), "a table-wide exclusive lock on public.orders");
+        let row: LockWait<()> = LockWait {
+            session: "9".into(),
+            mode: Some("ShareLock".into()),
+            resource: Some("transactionid".into()),
+            object: Some("public.orders".into()),
+            index: None,
+            native: None,
+        };
+        assert_eq!(
+            lock_phrase_in(profile, Some("Lock: transactionid"), Some(&row)).unwrap(),
+            "a row lock on public.orders"
+        );
+        let tuple = LockWait { resource: Some("tuple".into()), ..row.clone() };
+        assert_eq!(lock_kind_in(profile, None, Some(&tuple)).unwrap(), "a row lock");
+        let row_excl =
+            LockWait { mode: Some("RowExclusiveLock".into()), resource: Some("relation".into()), ..ddl.clone() };
+        assert_eq!(lock_kind_in(profile, None, Some(&row_excl)).unwrap(), "a RowExclusiveLock");
+        let siread = LockWait { mode: Some("SIREAD".into()), resource: Some("relation".into()), ..ddl };
+        assert_eq!(lock_kind_in(profile, None, Some(&siread)).unwrap(), "a SIREAD lock");
+    }
 }

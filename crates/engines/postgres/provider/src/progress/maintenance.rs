@@ -38,7 +38,12 @@ impl View {
         }
     }
 
-    fn sql(self, database: &str, actor: &ActivityKey, version: u32) -> Result<String> {
+    fn sql(
+        self,
+        database: &str,
+        actor: &ActivityKey,
+        version: u32,
+    ) -> Result<culprit_postgres_knowledge::maintenance_progress::BoundProgressSql> {
         match self {
             Self::Index => index::sql(database, actor),
             Self::Vacuum => vacuum::sql(database, actor, version),
@@ -63,7 +68,8 @@ pub async fn read<R: QueryRead>(reader: &mut R, database_oid: &str, actor: &Acti
         .into_iter()
         .filter(|view| version >= view.minimum_version())
     {
-        match reader.query(&view.sql(database_oid, actor, version)?, 2).await {
+        let query = view.sql(database_oid, actor, version)?;
+        match reader.query_array_rows(&query.sql, culprit_pgwire_host::ArrayParameter::Text(query.params), 2).await {
             Ok(rows) if rows.len() > 1 => return Err(native::invalid()),
             Ok(rows) => {
                 if let Some(row) = rows.first() {

@@ -5,7 +5,7 @@ use culprit_model::{Coverage, Error, Result, snapshot_options::SnapshotOptions, 
 use culprit_pgwire::ObservedSession;
 #[cfg(any(test, feature = "native-test-support"))]
 use culprit_pgwire_host::BorrowedRead;
-use culprit_pgwire_host::NoticeRead;
+use culprit_pgwire_host::{ArrayParameter, NoticeRead};
 use culprit_yugabyte_knowledge::evidence::{QueryTermination, TerminationHistory};
 use culprit_yugabyte_knowledge::{
     DocdbRead, YugabyteRow,
@@ -68,8 +68,8 @@ pub(crate) async fn read_from(
     let visibility = probe.statement_role.map_or(Visibility::AllStatistics, Visibility::OwnRole);
     let bounds = Window::from_epoch_seconds(start, end)?;
     // Never fetch query text, backend PIDs or arbitrary native messages.
-    let sql = terminations_sql(population, visibility, &bounds, limit as u32)?;
-    let rows = session.query(&sql, limit + 1).await?;
+    let (sql, params) = terminations_sql(population, visibility, &bounds, limit as u32)?;
+    let rows = session.query_array_rows(&sql, ArrayParameter::Text(params), limit + 1).await?;
     let truncated = rows.len() > limit;
     let rows = rows.into_iter().take(limit);
     let mut partial = truncated;
@@ -108,8 +108,9 @@ pub(crate) async fn read_from(
         partial |= probe.node.is_none();
         probe.node.iter().cloned().collect()
     };
+    let (bounds_sql, bounds_params) = termination_bounds_sql(&bounds, visibility);
     let window = session
-        .query(&termination_bounds_sql(&bounds, visibility), 2)
+        .query_array_rows(&bounds_sql, ArrayParameter::Text(bounds_params), 2)
         .await?
         .into_iter()
         .next()

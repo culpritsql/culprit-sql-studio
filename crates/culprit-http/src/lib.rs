@@ -92,7 +92,9 @@ impl HttpClientOptions {
         self
     }
 
-    /// Set the maximum redirect hops (default `0`, capped at [`MAX_REDIRECTS`]). Use only on unauthenticated endpoints such as release downloads.
+    /// Set the maximum redirect hops (default `0`, capped at [`MAX_REDIRECTS`]). Redirects are only honored when
+    /// `https_only` is enabled; non-HTTPS clients always disable redirects, and authorization headers are never
+    /// forwarded across redirects.
     pub fn max_redirects(mut self, max_redirects: u32) -> Self {
         self.max_redirects = max_redirects.min(MAX_REDIRECTS);
         self
@@ -112,9 +114,12 @@ impl HttpClientOptions {
 
     /// Build a `ureq::Agent` enforcing verified TLS and all configured limits.
     pub fn build(&self) -> ureq::Agent {
+        // Non-HTTPS-only agents never follow redirects, and HTTPS-only agents reject any non-HTTPS redirect hop.
+        let effective_max_redirects = if self.https_only { self.max_redirects.min(MAX_REDIRECTS) } else { 0 };
         let mut builder = ureq::Agent::config_builder()
             .https_only(self.https_only)
-            .max_redirects(self.max_redirects)
+            .max_redirects(effective_max_redirects)
+            .redirect_auth_headers(ureq::config::RedirectAuthHeaders::Never)
             .http_status_as_error(false)
             .timeout_connect(self.connect_timeout)
             .timeout_recv_response(self.read_timeout)
@@ -169,8 +174,203 @@ mod tests {
     };
     use chrono::{DateTime, Utc};
     use culprit_model::error::{FailureClass, HttpFailure};
+    use rustls::ServerConfig;
+    use rustls_pki_types::{CertificateDer, PrivateKeyDer, pem::PemObject};
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
     use std::time::Duration;
-    use ureq::{Body, http::Response, tls::RootCerts};
+    use ureq::{
+        Body,
+        config::RedirectAuthHeaders,
+        http::Response,
+        tls::{Certificate, RootCerts},
+    };
+
+    const TEST_CA_PEM: &[u8] = b"\
+-----BEGIN CERTIFICATE-----\n\
+MIIBeTCCASCgAwIBAgIUK691SXhkQs4do4Vb7tMLpVAO+/UwCgYIKoZIzj0EAwIw\n\
+GjEYMBYGA1UEAwwPY3VscHJpdC10ZXN0LWNhMCAXDTIwMDEwMTAwMDAwMFoYDzIx\n\
+MjUwMTAxMDAwMDAwWjAaMRgwFgYDVQQDDA9jdWxwcml0LXRlc3QtY2EwWTATBgcq\n\
+hkjOPQIBBggqhkjOPQMBBwNCAAQkop94mh03+Hl0xZLiKOd2j7nTrUITi1vryirP\n\
+1TII5AkfTYIufPKP5n+QGZPieQ0OLMdizy+DSjtdUi/Nu33lo0IwQDAdBgNVHQ4E\n\
+FgQUENHzsPbx07b0j1EiNh1W5qobUpgwDwYDVR0TAQH/BAUwAwEB/zAOBgNVHQ8B\n\
+Af8EBAMCAgQwCgYIKoZIzj0EAwIDRwAwRAIgCHfw6pAB11393Ag6xqzIH//6yzYe\n\
+UpbnVDim/i0cUNQCIDskj61OF6lj9CnNwccKNgm5rRlCaecBUhJw6DvRcXjO\n\
+-----END CERTIFICATE-----\n";
+
+    const TEST_LEAF_PEM: &[u8] = b"\
+-----BEGIN CERTIFICATE-----\n\
+MIIBljCCATugAwIBAgIURA5Dj01jIrcljjfcp2DHxJ7GzcQwCgYIKoZIzj0EAwIw\n\
+GjEYMBYGA1UEAwwPY3VscHJpdC10ZXN0LWNhMCAXDTIwMDEwMTAwMDAwMFoYDzIx\n\
+MjUwMTAxMDAwMDAwWjAUMRIwEAYDVQQDDAlsb2NhbGhvc3QwWTATBgcqhkjOPQIB\n\
+BggqhkjOPQMBBwNCAATkTk6mlTV7LkRldJtko6mGnMQU8x4UDwPFwb6bqP+iEe48\n\
+2x/N44b0aC1+Fm6y5OuCmTJGleSL9pxh9QDCfYvho2MwYTAMBgNVHRMBAf8EAjAA\n\
+MA4GA1UdDwEB/wQEAwIHgDATBgNVHSUEDDAKBggrBgEFBQcDATAaBgNVHREEEzAR\n\
+gglsb2NhbGhvc3SHBH8AAAGHEAAAAAAAAAAAAAAAAAAAAAEwCgYIKoZIzj0EAwID\n\
+SQAwRgIhAMwDkjxt9gYqUelgWVD35ifucGKdUY3eblUWioGfWuTkAiEA+Ngr1DE8\n\
+ixAWVduLc5U4XNk5LoABzxwSgkE7vmvRGYk=\n\
+-----END CERTIFICATE-----\n";
+
+    const TEST_KEY_PEM: &[u8] = b"\
+-----BEGIN PRIVATE KEY-----\n\
+MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgqQsN1teu3lSej+Zh\n\
+iohcEP2UXmxRxw+oWr1HfUkAfo2hRANCAATkTk6mlTV7LkRldJtko6mGnMQU8x4U\n\
+DwPFwb6bqP+iEe482x/N44b0aC1+Fm6y5OuCmTJGleSL9pxh9QDCfYvh\n\
+-----END PRIVATE KEY-----\n";
+
+    fn test_root_certs() -> Arc<Vec<Certificate<'static>>> {
+        Arc::new(vec![Certificate::from_pem(TEST_CA_PEM).unwrap()])
+    }
+
+    fn test_server_config() -> Arc<ServerConfig> {
+        let cert = CertificateDer::from_pem_slice(TEST_LEAF_PEM).unwrap();
+        let key = PrivateKeyDer::from_pem_slice(TEST_KEY_PEM).unwrap();
+        Arc::new(
+            ServerConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+                .with_safe_default_protocol_versions()
+                .unwrap()
+                .with_no_client_auth()
+                .with_single_cert(vec![cert], key)
+                .unwrap(),
+        )
+    }
+
+    fn read_http_head(stream: &mut impl Read) -> String {
+        let mut buf = Vec::new();
+        let mut chunk = [0u8; 1024];
+        while !buf.windows(4).any(|w| w == b"\r\n\r\n") && buf.len() < 16_384 {
+            match stream.read(&mut chunk) {
+                Ok(0) | Err(_) => break,
+                Ok(n) => buf.extend_from_slice(&chunk[..n]),
+            }
+        }
+        String::from_utf8_lossy(&buf).into_owned()
+    }
+
+    fn spawn_tls_once(listener: TcpListener, response: String) -> std::thread::JoinHandle<Option<String>> {
+        let config = test_server_config();
+        std::thread::spawn(move || {
+            let Ok((mut tcp, _)) = listener.accept() else {
+                return None;
+            };
+            let _ = tcp.set_read_timeout(Some(Duration::from_secs(3)));
+            let _ = tcp.set_write_timeout(Some(Duration::from_secs(3)));
+            let mut conn = rustls::ServerConnection::new(config).ok()?;
+            let mut tls = rustls::Stream::new(&mut conn, &mut tcp);
+            let head = read_http_head(&mut tls);
+            let _ = tls.write_all(response.as_bytes());
+            let _ = tls.flush();
+            Some(head)
+        })
+    }
+
+    #[test]
+    fn authorization_header_is_not_forwarded_across_host_redirect() {
+        let target_listener = TcpListener::bind("localhost:0").unwrap();
+        let target_port = target_listener.local_addr().unwrap().port();
+        let target_handle = spawn_tls_once(
+            target_listener,
+            "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok".into(),
+        );
+
+        let origin_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let origin_port = origin_listener.local_addr().unwrap().port();
+        let origin_handle = spawn_tls_once(
+            origin_listener,
+            format!(
+                "HTTP/1.1 302 Found\r\nLocation: https://localhost:{target_port}/target\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            ),
+        );
+
+        let agent =
+            HttpClientOptions::direct(Duration::from_secs(5)).root_certs(test_root_certs()).max_redirects(3).build();
+        assert_eq!(agent.config().redirect_auth_headers(), RedirectAuthHeaders::Never);
+
+        let response = agent
+            .get(&format!("https://127.0.0.1:{origin_port}/start"))
+            .header("Authorization", "Bearer canary-redirect-token")
+            .call()
+            .unwrap();
+        assert_eq!(response.status().as_u16(), 200);
+
+        let origin_request = origin_handle.join().unwrap().unwrap();
+        let target_request = target_handle.join().unwrap().unwrap();
+        assert!(origin_request.to_ascii_lowercase().contains("authorization: bearer canary-redirect-token"));
+        assert!(!target_request.to_ascii_lowercase().contains("authorization:"));
+        assert!(!target_request.contains("canary-redirect-token"));
+    }
+
+    #[test]
+    fn downgrade_redirect_and_non_https_redirects_are_refused() {
+        // 1. HTTPS-only agent refuses an HTTPS -> HTTP downgrade redirect.
+        let plain_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let plain_port = plain_listener.local_addr().unwrap().port();
+        plain_listener.set_nonblocking(true).unwrap();
+        let plain_hits = Arc::new(AtomicUsize::new(0));
+        let hits_clone = plain_hits.clone();
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let stop_clone = stop.clone();
+        let plain_thread = std::thread::spawn(move || {
+            while !stop_clone.load(Ordering::Relaxed) {
+                if let Ok((mut stream, _)) = plain_listener.accept() {
+                    hits_clone.fetch_add(1, Ordering::Relaxed);
+                    let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\nConnection: close\r\n\r\nleak");
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        });
+
+        let origin_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let origin_port = origin_listener.local_addr().unwrap().port();
+        let origin_handle = spawn_tls_once(
+            origin_listener,
+            format!(
+                "HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:{plain_port}/downgrade\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            ),
+        );
+
+        let https_agent =
+            HttpClientOptions::direct(Duration::from_secs(5)).root_certs(test_root_certs()).max_redirects(3).build();
+        let err = https_agent.get(&format!("https://127.0.0.1:{origin_port}/start")).call().unwrap_err();
+        assert!(matches!(err, ureq::Error::RequireHttpsOnly(_)), "expected RequireHttpsOnly, got {err:?}");
+        let _ = origin_handle.join();
+        assert_eq!(plain_hits.load(Ordering::Relaxed), 0, "downgrade target must never be contacted");
+
+        // 2. Non-HTTPS-only agents never follow redirects regardless of option ordering.
+        for non_https in [
+            HttpClientOptions::direct(Duration::from_secs(5))
+                .root_certs(test_root_certs())
+                .https_only(false)
+                .max_redirects(5)
+                .build(),
+            HttpClientOptions::direct(Duration::from_secs(5))
+                .root_certs(test_root_certs())
+                .max_redirects(5)
+                .https_only(false)
+                .build(),
+        ] {
+            assert_eq!(non_https.config().max_redirects(), 0);
+            let tls_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let tls_port = tls_listener.local_addr().unwrap().port();
+            let tls_handle = spawn_tls_once(
+                tls_listener,
+                format!(
+                    "HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:{plain_port}/downgrade\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                ),
+            );
+            let response = non_https.get(&format!("https://127.0.0.1:{tls_port}/start")).call().unwrap();
+            assert_eq!(response.status().as_u16(), 302);
+            let _ = tls_handle.join();
+            assert_eq!(plain_hits.load(Ordering::Relaxed), 0, "non-https agent must never follow redirects");
+        }
+
+        stop.store(true, Ordering::Relaxed);
+        let _ = plain_thread.join();
+    }
 
     #[test]
     fn credentialed_adapter_agents_never_follow_redirects_or_use_an_ambient_proxy() {

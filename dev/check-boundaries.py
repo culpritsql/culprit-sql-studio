@@ -14,9 +14,10 @@ from collections import Counter
 from pathlib import Path
 
 from boundary_rust import (
-    ATTR, BRACES, BRACKETS, DECL, FOLLOWING_ATTRIBUTE, PARENTHESES, PATH, RUST_TOKENS, USE, RustNames, RustSources,
-    after_balanced, blank_ranges, comma_separated, containing_block, import_paths, item_end, manifest_site, mask_tokens,
-    module_item_surface, module_surface, path_parts, production_source, without_doc_attributes,
+    ATTR, BRACES, BRACKETS, DECL, FOLLOWING_ATTRIBUTE, MOD, PARENTHESES, PATH, PATH_ATTR, RUST_TOKENS, TEST_ATTR, USE,
+    RustNames, RustSources, after_balanced, blank_ranges, comma_separated, containing_block, import_paths, item_end,
+    manifest_site, mask_tokens, module_item_surface, module_surface, modules_in_file, path_parts, production_source,
+    without_doc_attributes,
 )
 from boundary_secrets import ACCESS_METHODS, GRAPH_LIMIT, secret_access_ceilings, verify_secret_holders
 from boundary_test_home import verify_test_workspaces
@@ -102,8 +103,9 @@ DATABASE_DRIVERS = {"tiberius", "tokio-postgres", "postgres-protocol", "postgres
                     "rusqlite", "libsqlite3-sys"}
 NATIVE_IO = {"tokio", "tokio-util", "reqwest", "hyper", "object_store", "azure_core", "aws-config",
              "aws-sdk-s3", "ssh2", "openssh", "libssh2-sys"}
+PROCESS_HELPER_CRATES = {"duct", "xshell", "async-process", "cmd_lib"}
 PORTABLE_FORBIDDEN = (FLEET | SOURCES | PGWIRE_SHARED | AUTHENTICATION | CLOUD | NOTIFICATIONS | LOCAL_DATABASE_FILES |
-                      DATABASE_DRIVERS | NATIVE_IO |
+                      DATABASE_DRIVERS | NATIVE_IO | PROCESS_HELPER_CRATES |
                       {"culprit-core", "culprit-auth", "culprit-http", "culprit-process", "process-wrap", "culprit-read", "culprit-admission", "culprit-evidence", "culprit-synthesis", "culprit-warehouse", "culprit-workspace", "culprit-checks"})
 WASM_MODEL_ROOTS = {"Plan", "PlanDiff", "Deadlock", "Engine", "CompareContext", "ExportFile", "ExportFormat",
                     "ExportOptions", "ExtendedEventsBatch", "ExtendedEventsFormat", "NativeLogLimits", "Error",
@@ -241,7 +243,7 @@ def default_rules():
     rules.update({package: FLEET | CLOUD | SOURCES | PGWIRE_SHARED | NOTIFICATIONS | {"roxmltree", "culprit-process", "process-wrap"} | lower_than_synthesis for package in AUTHENTICATION})
     rules.update({package: FLEET | SOURCES | PGWIRE_SHARED | AUTHENTICATION | CLOUD | NOTIFICATIONS | {"roxmltree", "culprit-process", "process-wrap"} | lower_than_synthesis
                   for package in ["culprit-read"]})
-    rules["culprit-core"] = FLEET | SOURCES | PGWIRE_SHARED | AUTHENTICATION | CLOUD | NOTIFICATIONS | {"roxmltree"} | lower_than_synthesis
+    rules["culprit-core"] = FLEET | SOURCES | PGWIRE_SHARED | AUTHENTICATION | CLOUD | NOTIFICATIONS | {"roxmltree", "culprit-process", "process-wrap"} | lower_than_synthesis
     rules["culprit-checks"] = (
         FLEET | SOURCES | PGWIRE_SHARED | AUTHENTICATION | CLOUD | NOTIFICATIONS | lower_than_synthesis
         | {"culprit-core", "culprit-mssql", "culprit-process", "process-wrap"}
@@ -266,6 +268,8 @@ def default_rules():
     for package in NOTIFICATIONS:
         sibling_sinks = NOTIFICATIONS - {"culprit-notify", package}
         rules[package] = notify_forbidden | sibling_sinks
+    for package in list(rules):
+        rules[package] = rules[package] | PROCESS_HELPER_CRATES
     return rules
 
 
@@ -3228,13 +3232,43 @@ CORE_PUBLIC_GLOB_CEILING = 0
 CORE_PARENT_GLOB_CEILING = 0
 ADAPTER_GLOB_AREAS = ("authentication", "telemetry", "recovery", "notify")
 ADAPTER_GLOB_CEILING = 0
-COLLECTOR_HOST_CYCLE_MODULES = ("capture", "delivery", "diagnostics", "fleet", "outbox", "synthesis")
+COLLECTOR_HOST_CYCLE_MODULES = (
+    "analytical",
+    "capture",
+    "collection_files",
+    "delivery",
+    "diagnostics",
+    "fleet",
+    "outbox",
+    "qualifications",
+    "record_verification",
+    "service",
+    "store_wiring",
+    "synthesis",
+    "verified_original",
+)
 COLLECTOR_HOST_MODULE_CYCLE_CEILING = 0
 # Justified synchronous production exceptions outside crates/culprit-process/src:
 # 1. crates/culprit-cli/src/conn_cmd/password.rs: synchronous TTY `stty` inside Drop
 # 2. app/src-tauri/src/sign_in_page.rs: synchronous desktop browser opener (`open`/`explorer`/`xdg-open`)
 RAW_PROCESS_SPAWN_CEILING = 2
-RAW_PROCESS_CALL = re.compile(r"\bCommand\s*::\s*new\b|\btokio\s*::\s*process\b")
+LIBC_PROCESS_FNS = (
+    "fork", "vfork", "posix_spawn", "posix_spawnp", "execve", "execv", "execvp",
+    "execvpe", "execl", "execlp", "execle", "fexecve", "system", "popen",
+)
+LIBC_PROCESS_SET = frozenset(LIBC_PROCESS_FNS)
+RAW_PROCESS_CALL = re.compile(
+    r"\bCommand\s*::\s*new\b|\btokio\s*::\s*process\b"
+    r"|\btype\s+[A-Za-z_]\w*[^;]*\b(?:std|tokio)\s*::\s*process\s*::\s*Command\b"
+    rf"|\blibc\s*::\s*(?:{'|'.join(LIBC_PROCESS_FNS)})\b"
+)
+REQUIRED_CLIPPY_DISALLOWED_TYPES = frozenset({"std::process::Command", "tokio::process::Command"})
+REQUIRED_CLIPPY_DISALLOWED_METHODS = frozenset(f"libc::{name}" for name in LIBC_PROCESS_FNS)
+ALLOWED_PROCESS_DISALLOW_PATHS = frozenset({
+    "crates/culprit-cli/src/conn_cmd/password.rs",
+    "app/src-tauri/src/sign_in_page.rs",
+})
+DISALLOWED_PROCESS_ALLOW_ATTR = re.compile(r"\bclippy\s*::\s*disallowed_(?:types|methods)\b")
 CORE_CUT_BRIDGE_CEILING = 72
 CORE_CUT_BRIDGE = re.compile(r"\bbridge\s*\(\s*core-cut\s*\)")
 
@@ -3317,17 +3351,77 @@ def raw_process_spawn_sites(root, rust):
             end = syntax.find(";", decl.end())
             if end < 0:
                 continue
+            is_pub = bool(decl[1])
             for parts, alias in import_paths(syntax[decl.end():end]):
                 if (
                     parts[:2] == ("tokio", "process")
-                    or (parts == ("std", "process") and alias != "process")
-                    or (parts == ("std", "process", "Command") and alias != "Command")
+                    or (parts == ("std", "process") and (alias != "process" or is_pub))
+                    or (parts == ("std", "process", "Command") and (alias != "Command" or is_pub))
+                    or (parts[:2] == ("std", "process") and parts[-1] == "*")
+                    or (parts[:1] == ("libc",) and len(parts) >= 2 and (parts[1] in LIBC_PROCESS_SET or parts[-1] == "*"))
                 ):
                     line = code.count("\n", 0, decl.start()) + 1
                     if line not in seen_lines:
                         seen_lines.add(line)
                         sites.append(location(rel, code, decl.start(), f"use {'::'.join(parts)} as {alias}"))
     return sites
+
+
+def verify_process_spawn_boundary(root, rust):
+    clippy_toml = root / "clippy.toml"
+    if clippy_toml.is_file():
+        data = tomllib.loads(clippy_toml.read_text(encoding="utf-8"))
+        types = {entry["path"] if isinstance(entry, dict) else entry for entry in data.get("disallowed-types", ())}
+        methods = {entry["path"] if isinstance(entry, dict) else entry for entry in data.get("disallowed-methods", ())}
+        if missing_types := sorted(REQUIRED_CLIPPY_DISALLOWED_TYPES - types):
+            raise RuntimeError(f"clippy.toml missing disallowed-types entries: {', '.join(missing_types)}")
+        if missing_methods := sorted(REQUIRED_CLIPPY_DISALLOWED_METHODS - methods):
+            raise RuntimeError(f"clippy.toml missing disallowed-methods entries: {', '.join(missing_methods)}")
+    elif rust.strict:
+        raise RuntimeError("missing workspace clippy.toml enforcing disallowed-types/disallowed-methods")
+
+    manifests = []
+    if (root / "Cargo.toml").is_file():
+        manifests.append(root / "Cargo.toml")
+    if (root / "crates").is_dir():
+        manifests.extend(sorted((root / "crates").rglob("Cargo.toml")))
+    if (root / "app/src-tauri/Cargo.toml").is_file():
+        manifests.append(root / "app/src-tauri/Cargo.toml")
+    for manifest_path in manifests:
+        if "target" in manifest_path.parts or "node_modules" in manifest_path.parts:
+            continue
+        rel = manifest_path.relative_to(root).as_posix()
+        manifest = tomllib.loads(manifest_path.read_text(encoding="utf-8"))
+        for site, _, alias, spec in dependency_entries(manifest):
+            pkg = spec.get("package", alias) if isinstance(spec, dict) else alias
+            if pkg in PROCESS_HELPER_CRATES:
+                raise RuntimeError(f"{rel} [{site}]: forbidden process helper crate {pkg!r}")
+            if pkg == "tokio" and alias != "tokio":
+                raise RuntimeError(f"{rel} [{site}]: renamed tokio dependency {alias!r} cannot bypass process boundary")
+            if rel == "crates/culprit-core/Cargo.toml" and pkg in {"culprit-process", "process-wrap"}:
+                raise RuntimeError(f"{rel} [{site}]: culprit-core cannot depend on {pkg!r}")
+        for alias, spec in manifest.get("workspace", {}).get("dependencies", {}).items():
+            pkg = spec.get("package", alias) if isinstance(spec, dict) else alias
+            if pkg in PROCESS_HELPER_CRATES:
+                raise RuntimeError(f"{rel} [workspace.dependencies.{alias}]: forbidden process helper crate {pkg!r}")
+            if pkg == "tokio" and alias != "tokio":
+                raise RuntimeError(f"{rel} [workspace.dependencies.{alias}]: renamed tokio dependency {alias!r}")
+
+    for path in workspace_production_rust_paths(root, rust):
+        rel = path.relative_to(root)
+        rel_posix = rel.as_posix()
+        if rel_posix.startswith("crates/culprit-process/src/") or rel_posix in ALLOWED_PROCESS_DISALLOW_PATHS:
+            continue
+        code = rust.read(path).code
+        syntax = mask_tokens(code, literals=True)
+        for attr in ATTR.finditer(syntax):
+            end = after_balanced(syntax, attr.end(), BRACKETS, "[")
+            body = syntax[attr.end():end - 1]
+            if re.search(r"\ballow\s*\(", body) and DISALLOWED_PROCESS_ALLOW_ATTR.search(body):
+                raise RuntimeError(
+                    location(rel, code, attr.start(),
+                             "production #[allow(clippy::disallowed_types|methods)] is reserved for culprit-process and justified sites")
+                )
 
 
 def core_cut_bridge_sites(root):
@@ -3701,6 +3795,96 @@ def verify_no_global_language_state(root, rust):
                 )
 
 
+def _cfg_without_unit_tests(expr):
+    """Evaluate cfg predicates keeping feature = "test-support" active and excluding only #[cfg(test)]."""
+    expr = expr.strip()
+    if expr == "test":
+        return False
+    group = re.fullmatch(r"(any|all|not)\s*\((.*)\)", expr, re.S)
+    if not group:
+        return None
+    values = [_cfg_without_unit_tests(arg) for _, arg in comma_separated(group[2]) if arg.strip()]
+    if group[1] == "not":
+        return not values[0] if len(values) == 1 and values[0] is not None else None
+    decisive = group[1] == "any"
+    if decisive in values:
+        return decisive
+    return None if None in values else not decisive
+
+
+def _unit_test_only_ranges(body):
+    if "test" not in body or "#" not in body:
+        return []
+    syntax = mask_tokens(body, literals=True)
+    excluded = []
+    skip_to = 0
+    for attr in ATTR.finditer(syntax):
+        if attr.start() < skip_to:
+            continue
+        end = after_balanced(syntax, attr.end(), BRACKETS, "[")
+        contents = body[attr.end():end - 1].strip()
+        cfg = re.fullmatch(r"cfg\s*\((.*)\)", contents, re.S)
+        if not TEST_ATTR.fullmatch(contents) and not (cfg and _cfg_without_unit_tests(cfg[1]) is False):
+            continue
+        if attr[1]:
+            start, end = containing_block(syntax, attr.start())
+            if start:
+                end -= 1
+        else:
+            start = attr.start()
+            while other := FOLLOWING_ATTRIBUTE.match(syntax, end):
+                end = after_balanced(syntax, other.end(), BRACKETS, "[")
+            end = item_end(syntax, end)
+        excluded.append((start, end))
+        skip_to = end
+    return excluded
+
+
+def _load_collector_host_modules(crate):
+    """Load every non-#[cfg(test)] module reachable from collector-host/src/lib.rs, including #[cfg(feature = "test-support")]
+    and #[path = "..."] targets outside src/."""
+    lib = crate / "src/lib.rs"
+    if not lib.is_file():
+        return []
+    loaded = []
+    visited = set()
+
+    def walk(path, module_name, module_dir):
+        key = (path.resolve(), module_name)
+        if key in visited:
+            return
+        visited.add(key)
+        raw = path.read_text()
+        masked = mask_tokens(raw)
+        code = blank_ranges(masked, _unit_test_only_ranges(masked))
+        group = list(modules_in_file(path, module_name, code, mask_tokens(code, literals=True)))
+        for mod in group:
+            loaded.append((path, code, mod))
+        for mod in group:
+            inline = mod.name[len(module_name):]
+            base = module_dir.joinpath(*inline)
+            for decl in MOD.finditer(mod.surface):
+                if decl[2] != ";":
+                    continue
+                prefix = mod.body[:decl.start()].rsplit(";", 1)[-1].rsplit("}", 1)[-1]
+                override = PATH_ATTR.search(prefix)
+                if override:
+                    child = ((base if inline else path.parent) / override[1]).resolve()
+                    if not child.is_file():
+                        raise RuntimeError(f"{path}: #[path] target {override[1]!r} does not exist at {child}")
+                    child_dir = child.parent if child.name == "mod.rs" else child.with_suffix("")
+                else:
+                    child_dir = base / decl[1]
+                    candidates = [p for p in (child_dir.with_suffix(".rs"), child_dir / "mod.rs") if p.is_file()]
+                    if len(candidates) != 1:
+                        raise RuntimeError(f"{path}: expected one source for mod {decl[1]}, found {candidates}")
+                    child, = candidates
+                walk(child, (*mod.name, decl[1]), child_dir)
+
+    walk(lib, (), lib.parent)
+    return loaded
+
+
 def collector_host_module_edges(root, rust):
     crate = root / "crates/culprit-workspace/collector-host"
     src = crate / "src"
@@ -3708,57 +3892,145 @@ def collector_host_module_edges(root, rust):
         if rust.strict:
             raise RuntimeError("missing ceiling input crates/culprit-workspace/collector-host/src")
         return {}
-    rust.load_crate(crate)
-    tracked = set(COLLECTOR_HOST_CYCLE_MODULES)
+    loaded = _load_collector_host_modules(crate)
+    if not loaded:
+        if rust.strict:
+            raise RuntimeError("missing ceiling input crates/culprit-workspace/collector-host/src/lib.rs")
+        return {}
 
-    def target_module(module_name, parts):
+    module_names = {mod.name for _, _, mod in loaded}
+    discovered = {mod.name[0] for _, _, mod in loaded if mod.name}
+    if rust.strict and (missing := sorted(set(COLLECTOR_HOST_CYCLE_MODULES) - discovered)):
+        raise RuntimeError(
+            f"culprit-collector-host: missing tracked production module(s) for cycle check: {', '.join(missing)}"
+        )
+    tracked = discovered | (set(COLLECTOR_HOST_CYCLE_MODULES) if rust.strict else set())
+
+    def normalize_crate_path(module_name, parts):
         if not parts:
             return None
-        if parts[0] == "crate" and len(parts) >= 2:
-            return parts[1] if parts[1] in tracked else None
-        if parts[0] == "super":
-            depth = 0
-            while depth < len(parts) and parts[depth] == "super":
-                depth += 1
-            if depth == len(module_name) and len(parts) > depth and parts[depth] in tracked:
-                return parts[depth]
-        return None
-
-    present = set()
-    edges = {module: {} for module in COLLECTOR_HOST_CYCLE_MODULES}
-    for path, group in sorted(rust.modules.items()):
-        if not path.is_relative_to(src):
-            continue
-        code = rust.read(path).code
-        rel = path.relative_to(root)
-        for mod in group:
-            if not mod.name or mod.name[0] not in tracked:
+        if parts[0] == "crate":
+            cur = []
+            rest = parts[1:]
+        elif parts[0] in ("self", "super"):
+            cur = list(module_name)
+            rest = parts
+        elif (*module_name, parts[0]) in module_names or (module_name == () and parts[0] in tracked):
+            cur = list(module_name)
+            rest = parts
+        else:
+            return None
+        for seg in rest:
+            if seg == "self":
                 continue
-            source = mod.name[0]
-            present.add(source)
-            syntax = mod.syntax
-            for use in USE.finditer(syntax):
-                end = syntax.find(";", use.end())
-                if end < 0:
+            if seg == "super":
+                if not cur:
+                    return None
+                cur.pop()
+            else:
+                cur.append(seg)
+        return tuple(cur) if cur else None
+
+    defined_items = {}
+    bindings = {}
+    glob_bindings = {}
+    for _, _, mod in loaded:
+        items = defined_items.setdefault(mod.name, set())
+        for decl in DECL.finditer(mod.surface):
+            items.add(decl[3])
+        syntax = mod.syntax
+        for use in USE.finditer(syntax):
+            end = syntax.find(";", use.end())
+            if end < 0:
+                continue
+            for parts, alias in import_paths(syntax[use.end():end]):
+                if parts[-1] == "*":
+                    target = normalize_crate_path(mod.name, parts[:-1])
+                    if target:
+                        glob_bindings.setdefault(mod.name, set()).add(target)
+                else:
+                    target = normalize_crate_path(mod.name, parts)
+                    if target:
+                        bindings.setdefault((mod.name, alias), set()).add(target)
+
+    def resolve_target_modules(start_path):
+        targets = set()
+        queue = [(start_path, 0)]
+        seen = {start_path}
+        while queue:
+            current, depth = queue.pop(0)
+            if not current:
+                continue
+            if current[0] in tracked:
+                targets.add(current[0])
+            if depth >= 16:
+                continue
+            for idx in range(len(current)):
+                scope = current[:idx]
+                name = current[idx]
+                suffix = current[idx + 1:]
+                for bound in bindings.get((scope, name), ()):
+                    nxt = bound + suffix
+                    if nxt not in seen:
+                        seen.add(nxt)
+                        queue.append((nxt, depth + 1))
+                for glob_scope in glob_bindings.get(scope, ()):
+                    if (
+                        name in defined_items.get(glob_scope, ())
+                        or (glob_scope, name) in bindings
+                        or (*glob_scope, name) in module_names
+                    ):
+                        nxt = glob_scope + (name,) + suffix
+                        if nxt not in seen:
+                            seen.add(nxt)
+                            queue.append((nxt, depth + 1))
+        return targets
+
+    edges = {module: {} for module in sorted(tracked)}
+    for path, code, mod in loaded:
+        if not mod.name or mod.name[0] not in tracked:
+            continue
+        source = mod.name[0]
+        try:
+            rel = path.relative_to(root)
+        except ValueError:
+            rel = path.resolve().relative_to(root.resolve())
+        syntax = mod.syntax
+        for use in USE.finditer(syntax):
+            end = syntax.find(";", use.end())
+            if end < 0:
+                continue
+            for parts, _ in import_paths(syntax[use.end():end]):
+                raw_parts = parts[:-1] if parts[-1] == "*" else parts
+                normalized = normalize_crate_path(mod.name, raw_parts)
+                if not normalized:
                     continue
-                for parts, _ in import_paths(syntax[use.end():end]):
-                    target = target_module(mod.name, parts)
-                    if target and target != source:
+                for target in sorted(resolve_target_modules(normalized)):
+                    if target != source:
                         edges[source].setdefault(
                             target,
                             location(rel, code, mod.offset + use.start(), f"{source} -> {target}"),
                         )
-            for token in PATH.finditer(syntax):
-                target = target_module(mod.name, path_parts(token[0]))
-                if target and target != source:
+        for token in PATH.finditer(syntax):
+            parts = path_parts(token[0])
+            normalized = normalize_crate_path(mod.name, parts)
+            if not normalized and len(parts) >= 1 and (mod.name, parts[0]) in bindings:
+                for bound in sorted(bindings[(mod.name, parts[0])]):
+                    for target in sorted(resolve_target_modules(bound + parts[1:])):
+                        if target != source:
+                            edges[source].setdefault(
+                                target,
+                                location(rel, code, mod.offset + token.start(), f"{source} -> {target}"),
+                            )
+                continue
+            if not normalized:
+                continue
+            for target in sorted(resolve_target_modules(normalized)):
+                if target != source:
                     edges[source].setdefault(
                         target,
                         location(rel, code, mod.offset + token.start(), f"{source} -> {target}"),
                     )
-    if rust.strict and (missing := sorted(tracked - present)):
-        raise RuntimeError(
-            f"culprit-collector-host: missing tracked production module(s) for cycle check: {', '.join(missing)}"
-        )
     return edges
 
 
@@ -4795,6 +5067,7 @@ def verify_semantic_boundaries(root=ROOT, *, strict=None):
     verify_native_failure_text(root, rust)
     verify_retired_engine_entries(root)
     verify_front_door_ownership(root, rust)
+    verify_process_spawn_boundary(root, rust)
     verify_http_agent_boundary(root, rust)
     verify_mcp_single_route_admission(root, rust)
     verify_ui_component_layer(root)

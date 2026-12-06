@@ -748,6 +748,7 @@ async fn crash_child() {
     std::process::exit(73);
 }
 #[tokio::test]
+#[allow(clippy::disallowed_types, reason = "test fixture spawns a child process")]
 async fn process_death_at_each_commit_boundary_recovers_without_a_source_read() {
     for phase in ["reserved", "active", "sealed", "transaction", "committed"] {
         let temp = tempfile::TempDir::new().unwrap();

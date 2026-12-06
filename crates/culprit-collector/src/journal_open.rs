@@ -175,6 +175,7 @@ pub mod tests {
         })
     }
 
+    #[allow(clippy::disallowed_types, reason = "test fixture spawns a child process")]
     pub fn leave_abandoned_wal(path: &Path, version: u32) {
         let child = std::process::Command::new(std::env::current_exe().unwrap())
             .args(["--exact", "journal_open::tests::abandoned_journal_child"])

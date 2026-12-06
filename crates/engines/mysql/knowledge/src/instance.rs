@@ -85,7 +85,11 @@ pub fn decode_uptime_show(row: &impl NativeEvidenceRow) -> Result<u64> {
 
 pub fn grantee(login: &str) -> Result<String> {
     let (user, host) = login.rsplit_once('@').ok_or_else(invalid)?;
-    Ok(format!("'{}'@'{}'", user.replace('\'', "''"), host.replace('\'', "''")))
+    Ok(format!(
+        "{}@{}",
+        culprit_mysql_portable::quote_string_literal(user),
+        culprit_mysql_portable::quote_string_literal(host),
+    ))
 }
 
 pub fn is_utc_system_zone(row: &impl NativeEvidenceRow) -> Result<bool> {
@@ -163,4 +167,15 @@ pub(crate) fn valid_uuid(uuid: &str) -> bool {
 
 pub fn identifies(flavor: Flavor, member: &SharedResourceIdentity) -> bool {
     resource(flavor, &member.native.id).is_ok_and(|identity| &identity == member)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn grantee_escapes_backslashes_and_quotes_in_user_and_host() {
+        assert_eq!(grantee(r"app\@host\").unwrap(), r"'app\\'@'host\\'");
+        assert_eq!(grantee(r"o'brien\@10.0.0.1\").unwrap(), r"'o''brien\\'@'10.0.0.1\\'");
+    }
 }

@@ -9,8 +9,8 @@ use culprit_model::{
 };
 pub(crate) use culprit_mysql_knowledge::lock_capture::LATEST_INNODB_STATUS_SQL as LATEST_SQL;
 use culprit_mysql_knowledge::lock_capture::{
-    CONVERT_TZ_UTC_SQL, CUTOFF_SQL, LAST_STATEMENTS_SQLS, METADATA_INSTRUMENT_SQL, VERSION_SQL, direct_blockers,
-    metadata_instrument_off, needs_process_privilege, only_the_latest,
+    CONVERT_TZ_UTC_SQL, CUTOFF_SQL, LAST_STATEMENTS_SQLS, METADATA_INSTRUMENT_SQL, VERSION_SQL, cutoff_seconds,
+    direct_blockers, metadata_instrument_off, needs_process_privilege, only_the_latest,
 };
 use mysql_async::Value;
 
@@ -96,6 +96,7 @@ pub(crate) async fn last_statements(
 }
 
 pub(crate) async fn recent(conn: &mut impl crate::read::QueryRead, since_hours: f64) -> Result<DeadlockReport> {
+    let seconds = cutoff_seconds(since_hours)?;
     let mut report = DeadlockReport { source: "InnoDB status".into(), since_hours, ..Default::default() };
     let status = query_one(conn, LATEST_SQL)
         .await
@@ -118,7 +119,6 @@ pub(crate) async fn recent(conn: &mut impl crate::read::QueryRead, since_hours: 
         None => None,
     };
     // RFC 3339 UTC times compare as text.
-    let seconds = (since_hours * 3600.0).round() as i64;
     let cutoff = conn
         .read(CUTOFF_SQL, vec![Value::Int(seconds)], 1)
         .await
@@ -175,5 +175,15 @@ mod tests {
         assert!(report.recent_only);
         assert_eq!(io.queries.len(), 2);
         assert_eq!(io.closed, 0);
+    }
+
+    #[tokio::test]
+    async fn non_finite_or_negative_deadlock_window_is_rejected() {
+        use crate::read::test_support::Read;
+        for invalid in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, -1.0] {
+            let mut io = Read::with(vec![]);
+            assert!(recent(&mut io, invalid).await.is_err());
+            assert!(io.queries.is_empty());
+        }
     }
 }

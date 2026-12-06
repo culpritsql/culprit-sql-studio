@@ -13,3 +13,7 @@ doctest = false
 chrono.workspace = true
 culprit-model = { path = "../culprit-model", default-features = false }
 ureq.workspace = true
+
+[dev-dependencies]
+rustls.workspace = true
+rustls-pki-types.workspace = true

@@ -31,6 +31,40 @@ const FORBIDDEN_OPTION_KEY_SEGMENTS: &[&str] = &[
     "tokens",
 ];
 
+/// Unambiguous secret stems matched even when written without `_`/`-` separators (e.g. `clientsecret`, `accesskey`).
+const FORBIDDEN_SECRET_STEMS: &[&str] = &[
+    "accesskey",
+    "accountkey",
+    "apikey",
+    "authorization",
+    "bearer",
+    "connectionstring",
+    "connstr",
+    "cookie",
+    "credential",
+    "passwd",
+    "password",
+    "privatekey",
+    "sastoken",
+    "secret",
+    "sharedaccesssignature",
+    "signingkey",
+    "token",
+];
+
+/// Closed option key allow-list for built-in recovery providers.
+const S3_ALLOWED_OPTION_KEYS: &[&str] = &["bucket", "region", "prefix", "endpoint", "expected_owner"];
+const AZURE_BLOB_ALLOWED_OPTION_KEYS: &[&str] = &["account", "container", "prefix"];
+
+/// Return the closed allow-list of non-secret option keys for a built-in recovery provider kind.
+pub fn allowed_option_keys_for_provider(provider: &str) -> Option<&'static [&'static str]> {
+    match provider {
+        "s3" => Some(S3_ALLOWED_OPTION_KEYS),
+        "azure-blob" => Some(AZURE_BLOB_ALLOWED_OPTION_KEYS),
+        _ => None,
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum RecoveryOptionValue {
@@ -165,6 +199,9 @@ impl<'de> Deserialize<'de> for RecoveryOptions {
                 let mut options = RecoveryOptions::new();
                 let mut seen = std::collections::BTreeSet::new();
                 while let Some(key) = map.next_key::<String>()? {
+                    if seen.len() >= MAX_RECOVERY_OPTIONS {
+                        return Err(de::Error::custom("too many recovery option keys"));
+                    }
                     if !seen.insert(key.clone()) {
                         return Err(de::Error::custom("duplicate recovery option key"));
                     }
@@ -203,6 +240,29 @@ impl RecoveryConfig {
         {
             return Err(locate_error!(invalid()));
         }
+        if self.options.len() > MAX_RECOVERY_OPTIONS {
+            return Err(locate_error!(invalid()));
+        }
+        let allowed = allowed_option_keys_for_provider(&self.provider);
+        for (key, value) in &self.options.0 {
+            validate_option_key(key)?;
+            validate_option_value(value)?;
+            if let Some(allowed) = allowed
+                && !allowed.contains(&key.as_str())
+            {
+                return Err(locate_error!(invalid()));
+            }
+        }
+        Ok(())
+    }
+
+    pub fn validate_with_allowed_keys(&self, allowed: &[&str]) -> Result<()> {
+        self.validate()?;
+        for key in self.options.0.keys() {
+            if !allowed.contains(&key.as_str()) {
+                return Err(locate_error!(invalid()));
+            }
+        }
         Ok(())
     }
 }
@@ -222,13 +282,37 @@ fn validate_option_key(key: &str) -> Result<()> {
     {
         return Err(locate_error!(invalid()));
     }
-    if key == "connection_string" || key == "connection-string" {
-        return Err(locate_error!(invalid()));
-    }
-    if key.split(['_', '-']).any(|segment| FORBIDDEN_OPTION_KEY_SEGMENTS.contains(&segment)) {
+    if key == "connection_string" || key == "connection-string" || contains_secret_key_term(key) {
         return Err(locate_error!(invalid()));
     }
     Ok(())
+}
+
+fn contains_secret_stem(lower: &str) -> bool {
+    let compact: String = lower.chars().filter(char::is_ascii_alphanumeric).collect();
+    FORBIDDEN_SECRET_STEMS.iter().any(|stem| compact.contains(stem))
+}
+
+fn contains_secret_key_term(text: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    if lower
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .any(|segment| !segment.is_empty() && FORBIDDEN_OPTION_KEY_SEGMENTS.contains(&segment))
+    {
+        return true;
+    }
+    contains_secret_stem(&lower)
+}
+
+fn has_secret_assignment_in_value(lower: &str) -> bool {
+    lower.split([';', '&', '?', '\n', '\r', ' ', '\t']).any(|part| {
+        if let Some((lhs, _)) = part.split_once('=').or_else(|| part.split_once(':')) {
+            let lhs = lhs.trim();
+            !lhs.is_empty() && contains_secret_key_term(lhs)
+        } else {
+            false
+        }
+    })
 }
 
 fn validate_option_value(value: &RecoveryOptionValue) -> Result<()> {
@@ -245,18 +329,20 @@ fn validate_option_value(value: &RecoveryOptionValue) -> Result<()> {
 }
 
 fn has_embedded_secret(text: &str) -> bool {
-    if let Some((_, rest)) = text.split_once("://") {
+    let lower = text.to_ascii_lowercase();
+    if let Some((_, rest)) = lower.split_once("://") {
         let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
-        if authority.contains('@') {
+        if authority.contains('@') || authority.contains("%40") {
             return true;
         }
     }
-    let lower = text.to_ascii_lowercase();
     lower.contains("sharedaccesssignature")
         || lower.contains("accountkey=")
         || lower.contains("?sig=")
         || lower.contains("&sig=")
-        || text.contains("-----BEGIN ")
+        || lower.contains("-----begin ")
+        || contains_secret_stem(&lower)
+        || has_secret_assignment_in_value(&lower)
 }
 
 fn invalid() -> culprit_model::Error {
@@ -316,5 +402,66 @@ mod tests {
             options.insert(format!("opt_{index}"), index as i64).unwrap();
         }
         assert!(options.insert("opt_overflow", true).is_err());
+    }
+
+    #[test]
+    fn null_option_keys_count_toward_option_cap() {
+        let mut at_limit = serde_json::Map::new();
+        for index in 0..MAX_RECOVERY_OPTIONS {
+            at_limit.insert(format!("opt_{index}"), serde_json::Value::Null);
+        }
+        let parsed: RecoveryOptions = serde_json::from_value(serde_json::Value::Object(at_limit.clone())).unwrap();
+        assert!(parsed.is_empty());
+
+        at_limit.insert("opt_overflow".into(), serde_json::Value::Null);
+        assert!(
+            serde_json::from_value::<RecoveryOptions>(serde_json::Value::Object(at_limit)).is_err(),
+            "null-valued keys must count against MAX_RECOVERY_OPTIONS"
+        );
+    }
+
+    #[test]
+    fn refuses_separatorless_secret_keys_secret_values_lowercase_pem_and_unknown_builtin_keys() {
+        for bad in [
+            r#"{"clientsecret":"x"}"#,
+            r#"{"accesskey":"AKIAEXAMPLE"}"#,
+            r#"{"dbpassword":"x"}"#,
+            r#"{"sastoken":"sv=2022"}"#,
+            r#"{"privatekey":"x"}"#,
+            r#"{"connectionstring":"DefaultEndpointsProtocol=https"}"#,
+            r#"{"prefix":"-----begin private key-----"}"#,
+            r#"{"prefix":"-----BeGiN RSA PRIVATE KEY-----"}"#,
+            r#"{"prefix":"Bearer canary-bearer-value"}"#,
+            r#"{"prefix":"password=canary-pass"}"#,
+            r#"{"prefix":"clientsecret=canary-secret"}"#,
+            r#"{"prefix":"private=canary-val"}"#,
+            r#"{"prefix":"auth: canary-val"}"#,
+        ] {
+            assert!(serde_json::from_str::<RecoveryOptions>(bad).is_err(), "expected refusal for {bad}");
+        }
+
+        let benign_private_prefix: RecoveryConfig = serde_json::from_value(serde_json::json!({
+            "provider": "azure-blob",
+            "credential": "recovery-profile",
+            "options": { "account": "culprittest", "container": "recovery", "prefix": "private" }
+        }))
+        .unwrap();
+        benign_private_prefix.validate().unwrap();
+
+        let bad_s3: RecoveryConfig = serde_json::from_value(serde_json::json!({
+            "provider": "s3",
+            "credential": "recovery-profile",
+            "options": { "bucket": "archive-bucket", "unexpected_option": "value" }
+        }))
+        .unwrap();
+        assert!(bad_s3.validate().is_err(), "s3 must enforce closed option allow-list");
+
+        let bad_azure: RecoveryConfig = serde_json::from_value(serde_json::json!({
+            "provider": "azure-blob",
+            "credential": "recovery-profile",
+            "options": { "account": "culprittest", "bucket": "wrong-kind" }
+        }))
+        .unwrap();
+        assert!(bad_azure.validate().is_err(), "azure-blob must enforce closed option allow-list");
     }
 }
