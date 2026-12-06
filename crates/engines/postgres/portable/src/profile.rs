@@ -479,6 +479,9 @@ pub(crate) static REPORTING: ReportingProfile = ReportingProfile {
     explain_aggregate_run_variation: true,
     compilation_recheck_directive: None,
     retains_statement_family_entries: true,
+    monitoring_markers: family::MONITORING_MARKERS,
+    monitoring_prefixes: &[],
+    monitoring_relation_prefix: family::MONITORING_RELATION_PREFIX,
     unqualified_monitoring_relations: family::MONITORING_RELATIONS,
 };
 
@@ -507,6 +510,9 @@ pub static PLAN_POLICY: PlanPolicy = PlanPolicy {
     products: PRODUCTS,
     read_unit: READ_UNIT,
     read_per_run_key: READ_PER_RUN_KEY,
+    monitoring_markers: family::MONITORING_MARKERS,
+    monitoring_prefixes: &[],
+    monitoring_relation_prefix: family::MONITORING_RELATION_PREFIX,
     monitoring_relations: family::MONITORING_RELATIONS,
 };
 

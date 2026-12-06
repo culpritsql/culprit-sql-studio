@@ -1,7 +1,7 @@
 //! One outstanding native request per source. Losing its HTTP response leaves settlement unconfirmed.
 use culprit_clickhouse_knowledge::reads::{Session, decode_response};
 use culprit_model::{
-    AuthKind, Error, ErrorCode, ResolvedEngine, Result, Secret,
+    Error, ErrorCode, ResolvedEngine, Result, Secret,
     error::{DatabaseCode, DatabaseFailure},
     limits, message,
 };
@@ -88,7 +88,7 @@ impl Client {
         engine: ResolvedEngine,
         observer: Option<Arc<dyn StatementObserver>>,
     ) -> Result<Self> {
-        if !matches!(spec.auth, AuthKind::Password | AuthKind::None) {
+        if spec.auth.uses_token_provider() {
             return Err(Error::invalid(message!("provider.clickhouse.auth")));
         }
         let invalid = || Error::invalid(message!("provider.clickhouse.endpoint"));

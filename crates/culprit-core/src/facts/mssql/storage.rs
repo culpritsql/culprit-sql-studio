@@ -43,11 +43,16 @@ fn space(database: &str, reading: SpaceReading, source: &str) -> Option<SpaceUsa
     Some(SpaceUsage {
         origin: Some(crate::telemetry::StoragePointRef { source: source.into(), key: projected.key }),
         name: projected.name,
+        name_token: None,
         kind: projected.kind,
         scope: projected.scope,
         total_bytes: projected.total_bytes,
         used_bytes: projected.used_bytes,
-        parts: projected.parts.into_iter().map(|part| SpacePart { name: part.name, bytes: part.bytes }).collect(),
+        parts: projected
+            .parts
+            .into_iter()
+            .map(|part| SpacePart { name: part.name, name_token: None, bytes: part.bytes })
+            .collect(),
         growth_enabled: projected.growth_enabled,
         limit_bytes: projected.limit_bytes,
         reuse_wait: projected.reuse_wait,

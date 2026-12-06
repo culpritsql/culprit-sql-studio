@@ -20,7 +20,7 @@ async fn disposable_http_source() {
         user: Some("source_reader".into()),
         database: Some("orders".into()),
         password: Some(env::var("CULPRIT_TEST_CLICKHOUSE_PASSWORD").unwrap().into()),
-        auth: culprit_core::AuthKind::Password,
+        auth: culprit_core::AuthKind::PASSWORD,
         options: [("sslmode".into(), "disable".into())].into(),
         ..Default::default()
     };

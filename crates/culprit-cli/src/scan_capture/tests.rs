@@ -123,10 +123,12 @@ fn workspace_with_incarnation(
     pending: Option<Arc<PendingScan>>,
     incarnation: Option<&'static str>,
 ) -> Workspace {
-    let workspace = Workspace::open_in(
+    let workspace = Workspace::create_in(
         fixture.directory.parent().unwrap().join("workspace"),
         std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
+        std::sync::Arc::new(culprit_workspace::secrets::Memory::default()),
     )
+    .unwrap()
     .with_provider(
         culprit_core::engine_ids::MSSQL,
         ProviderRegistration::new(
@@ -148,7 +150,7 @@ fn workspace_with_incarnation(
             name: "local-evidence".into(),
             input: "Server=fixture.invalid;Database=fixture".into(),
             engine: Some(culprit_core::engine_ids::MSSQL),
-            auth: Some(AuthKind::None),
+            auth: Some(AuthKind::NONE),
             ..Default::default()
         })
         .unwrap();
@@ -517,7 +519,7 @@ async fn attaching_a_local_original_never_scans_a_replacement_alias() {
                     name: "local-evidence".into(),
                     input: "mssql://reader@replacement.example.test/orders".into(),
                     engine: Some(culprit_core::engine_ids::MSSQL),
-                    auth: Some(AuthKind::None),
+                    auth: Some(AuthKind::NONE),
                     ..Default::default()
                 })?;
                 Ok(selected)
@@ -594,7 +596,7 @@ async fn a_local_original_cannot_be_attached_under_another_saved_id() {
             name: "other".into(),
             input: "Server=fixture.invalid;Database=fixture".into(),
             engine: Some(culprit_core::engine_ids::MSSQL),
-            auth: Some(AuthKind::None),
+            auth: Some(AuthKind::NONE),
             ..Default::default()
         })
         .unwrap();

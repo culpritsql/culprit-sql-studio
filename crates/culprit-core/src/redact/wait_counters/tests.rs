@@ -1,10 +1,12 @@
 use super::{
     CollectionDescription, ObservationReadContext, ResetMarker, SnapshotDataset, SourceContinuity, SourceObservation,
     SourcePartition, StateSnapshotDescription, StateSourceCoverage, WaitCounterObservation, WaitCounterSnapshot,
-    opaque, redact,
+    redact,
 };
 use crate::telemetry::MssqlDataset;
 use crate::{SnapshotDraft as Snapshot, SourceOutcome, SourceState};
+use culprit_model::{RedactionStamps, RedactionToken, SensitiveKind, StampLookup};
+use std::collections::BTreeMap;
 
 fn read() -> Box<WaitCounterSnapshot> {
     let row = WaitCounterObservation {
@@ -44,8 +46,11 @@ fn sharing_preserves_exact_counter_semantics_counts_and_partial_body_while_maski
     original.observations.push(row);
     original.read_complete = false;
     let before = original.observations.iter().map(WaitCounterObservation::resource_wait_time_ms).collect::<Vec<_>>();
-    let snapshot: Snapshot = serde_json::from_str(include_str!("../../../../../fixtures/mssql-demo.json")).unwrap();
-    let shared = redact(original, &snapshot.server).unwrap();
+    let mut snapshot: Snapshot = serde_json::from_str(include_str!("../../../../../fixtures/mssql-demo.json")).unwrap();
+    snapshot.pressure.get_or_insert_with(Default::default).native.wait_counters = Some(original.clone());
+    crate::redact::stamp_snapshot_for_test(&mut snapshot);
+    let stamps = snapshot.redaction_stamps.unwrap();
+    let shared = redact(original, &snapshot.server, &stamps.lookup()).unwrap();
     assert!(shared.is_valid_for(crate::engine_ids::MSSQL));
     assert_eq!(
         shared.observations.iter().map(WaitCounterObservation::resource_wait_time_ms).collect::<Vec<_>>(),
@@ -60,7 +65,10 @@ fn sharing_preserves_exact_counter_semantics_counts_and_partial_body_while_maski
     }
     assert!(encoded.contains("9007199254740993"));
     assert!(encoded.contains("2020-01-01T00:00:00.000000001Z"));
-    assert_eq!(serde_json::to_string(&redact(shared, &snapshot.server).unwrap()).unwrap(), encoded);
+    assert_eq!(
+        serde_json::to_string(&redact(shared, &snapshot.server, &StampLookup::shared()).unwrap()).unwrap(),
+        encoded
+    );
 }
 
 #[test]
@@ -68,18 +76,29 @@ fn invalid_originals_and_masking_collisions_are_withheld_with_a_stable_explicit_
     let roster = culprit_portable_roster::builtin_roster();
     for case in ["invalid", "collision"] {
         let mut read = read();
+        let mut colliding_stamps = None;
         if case == "invalid" {
             read.observations[0].wait_type.clear();
         } else {
             let mut another = read.observations[0].clone();
-            another.wait_type = opaque(&another.wait_type);
+            another.wait_type = "private-wait-canary-second".into();
             read.observations.push(another);
             read.sources[0].records = 2;
             assert!(read.is_valid_for(crate::engine_ids::MSSQL));
+            let shared_token = RedactionToken::parse(&format!("redacted-{}", "e".repeat(64))).unwrap();
+            colliding_stamps = Some(RedactionStamps::from_entries(BTreeMap::from([
+                ((SensitiveKind::WaitType, "private-wait-canary".into()), shared_token.clone()),
+                ((SensitiveKind::WaitType, "private-wait-canary-second".into()), shared_token),
+            ])));
         }
         let mut snapshot: Snapshot =
             serde_json::from_str(include_str!("../../../../../fixtures/mssql-demo.json")).unwrap();
         snapshot.pressure.get_or_insert_with(Default::default).native.wait_counters = Some(read);
+        if let Some(stamps) = colliding_stamps {
+            snapshot.redaction_stamps = Some(stamps);
+        } else {
+            crate::redact::stamp_snapshot_for_test(&mut snapshot);
+        }
         let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot)).unwrap();
         assert!(shared.pressure.as_ref().unwrap().native.wait_counters.is_none());
         let gap = shared.sources.iter().find(|source| source.source == crate::source_id::WAITS).unwrap();
@@ -133,6 +152,7 @@ fn source_outcomes_and_native_context_use_existing_snapshot_privacy_policy() {
         reason: None,
     });
     snapshot.pressure.get_or_insert_with(Default::default).native.wait_counters = Some(read);
+    crate::redact::stamp_snapshot_for_test(&mut snapshot);
     let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot)).unwrap();
     let read = shared.pressure.as_ref().unwrap().native.wait_counters.as_ref().unwrap();
     assert!(read.is_valid_for(crate::engine_ids::MSSQL));

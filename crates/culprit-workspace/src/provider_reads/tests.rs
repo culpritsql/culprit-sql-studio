@@ -151,32 +151,38 @@ fn workspace_for(
     engine: EngineId,
 ) -> Workspace {
     let state = state.clone();
-    Workspace::open_in(path, std::sync::Arc::new(culprit_portable_roster::builtin_roster()))
-        .with_provider(
+    let dir = path.join("workspace");
+    Workspace::create_in(
+        &dir,
+        std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
+        Arc::new(crate::secrets::Memory::default()),
+    )
+    .unwrap()
+    .with_provider(
+        engine.clone(),
+        ProviderRegistration::new(
             engine.clone(),
-            ProviderRegistration::new(
-                engine.clone(),
-                Arc::new(move |spec, context| {
-                    state.probe_hosts.lock().unwrap().push(spec.host.clone());
-                    if state.progress.lock().unwrap().is_none() && state.live.lock().unwrap().is_none() {
-                        assert!(context.is_observed(), "context reaches the factory before any provider method");
-                    }
-                    context.complete_reader_coverage();
-                    state.factories.fetch_add(1, Ordering::SeqCst);
-                    Ok(Box::new(FixtureProvider { engine: engine.clone(), state: state.clone(), context }))
-                }),
-                policy,
-                vec![],
-            )
-            .unwrap(),
+            Arc::new(move |spec, context| {
+                state.probe_hosts.lock().unwrap().push(spec.host.clone());
+                if state.progress.lock().unwrap().is_none() && state.live.lock().unwrap().is_none() {
+                    assert!(context.is_observed(), "context reaches the factory before any provider method");
+                }
+                context.complete_reader_coverage();
+                state.factories.fetch_add(1, Ordering::SeqCst);
+                Ok(Box::new(FixtureProvider { engine: engine.clone(), state: state.clone(), context }))
+            }),
+            policy,
+            vec![],
         )
-        .unwrap()
+        .unwrap(),
+    )
+    .unwrap()
 }
 fn input() -> NewConnection {
     NewConnection {
         name: "unsaved-display-label".into(),
         input: "postgres://reader@fixture.invalid/demo".into(),
-        auth: Some(AuthKind::None),
+        auth: Some(AuthKind::NONE),
         ..Default::default()
     }
 }
@@ -716,7 +722,7 @@ async fn dashboard_presents_yugabyte_census_with_its_postgres_format() {
         name: "pilot".into(),
         input: "yugabyte://reader@fixture.invalid:5432/db".into(),
         engine: Some(engine_ids::YUGABYTE),
-        auth: Some(AuthKind::None),
+        auth: Some(AuthKind::NONE),
         ..Default::default()
     })
     .unwrap();
@@ -835,7 +841,7 @@ async fn live_census_uses_the_native_database_identity_for_sql_server() {
             name: "pilot".into(),
             input: "Server=fixture.invalid,1433;Database=orders".into(),
             engine: Some(engine_ids::MSSQL),
-            auth: Some(AuthKind::None),
+            auth: Some(AuthKind::NONE),
             ..Default::default()
         })
         .unwrap();

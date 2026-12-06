@@ -464,7 +464,7 @@ async fn cli_and_mcp_publish_the_same_saved_sections_from_the_original() {
         name: name.into(),
         input: "Server=agent.example,14333;Database=culprit_demo".into(),
         engine: Some(engine_ids::MSSQL),
-        auth: Some(AuthKind::None),
+        auth: Some(AuthKind::NONE),
         ..Default::default()
     })
     .unwrap();
@@ -559,7 +559,7 @@ async fn cli_and_mcp_publish_the_same_bounded_cluster_wait_evidence() {
         name: name.into(),
         input: "postgres://reader@cluster.example:5433/yugabyte".into(),
         engine: Some(engine_ids::YUGABYTE),
-        auth: Some(AuthKind::None),
+        auth: Some(AuthKind::NONE),
         ..Default::default()
     })
     .unwrap();
@@ -666,7 +666,7 @@ async fn cli_and_mcp_publish_the_same_native_statement_counters_and_denied_sourc
         name: name.into(),
         input: "mysql://reader@fixture.invalid:3306/app".into(),
         engine: Some(engine_ids::MYSQL),
-        auth: Some(AuthKind::None),
+        auth: Some(AuthKind::NONE),
         ..Default::default()
     })
     .unwrap();
@@ -784,7 +784,7 @@ async fn cli_and_mcp_publish_query_fragments_with_original_windows_and_no_native
         name: name.into(),
         input: "Server=source.example,14333;Database=culprit_demo".into(),
         engine: Some(engine_ids::MSSQL),
-        auth: Some(AuthKind::None),
+        auth: Some(AuthKind::NONE),
         ..Default::default()
     })
     .unwrap();

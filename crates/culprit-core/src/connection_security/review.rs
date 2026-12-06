@@ -100,7 +100,7 @@ impl ConnectionReview {
             port: spec.port,
             database: spec.database.clone(),
             user: spec.user.clone(),
-            auth: spec.auth,
+            auth: spec.auth.clone(),
             tls_mode,
             certificate_hostname,
             trust_server_certificate,

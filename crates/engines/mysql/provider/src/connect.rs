@@ -8,11 +8,12 @@ use culprit_model::{
     i18n::Message,
     t,
 };
+#[cfg(test)]
+use culprit_protocol::connection::AuthKind;
 use culprit_protocol::{
     SourceShutdown,
     connection::{
-        AuthKind, ConnectionEndpoint, ConnectionSpec, ConnectionTransport, exclusive_ca_hint, resolve_raw_mode,
-        transport_error,
+        ConnectionEndpoint, ConnectionSpec, ConnectionTransport, exclusive_ca_hint, resolve_raw_mode, transport_error,
     },
 };
 use mysql_async::prelude::Queryable;
@@ -176,12 +177,10 @@ impl Connector {
             // left out of what the application uses.
             .connect_attribute("program_name", "culprit");
         // mysql_async owns the exposed credential in the options retained by this connector.
-        match spec.auth {
-            AuthKind::Password => {
-                base = base.pass(spec.password.as_ref().map(|value| value.expose_secret().to_owned()))
-            }
-            AuthKind::None => {}
-            AuthKind::Entra => {
+        match spec.auth.as_str() {
+            "password" => base = base.pass(spec.password.as_ref().map(|value| value.expose_secret().to_owned())),
+            "none" => {}
+            "entra" => {
                 if !entra_host_allowed_for_suffixes(&host, profile.entra_allowed_host_suffixes()) {
                     return Err(Error::new(ErrorCode::PermissionDenied, t!("provider.mysql.connect.entra_hosts_only")));
                 }
@@ -191,7 +190,7 @@ impl Connector {
                 })?;
                 base = base.pass(Some(token.expose_secret().to_owned())).enable_cleartext_plugin(true);
             }
-            AuthKind::AwsIam => {
+            "aws-iam" => {
                 if !aws_iam_host_allowed(&host) {
                     return Err(Error::new(ErrorCode::PermissionDenied, t!("provider.mysql.connect.iam_hosts_only")));
                 }
@@ -201,6 +200,7 @@ impl Connector {
                 })?;
                 base = base.pass(Some(token.expose_secret().to_owned())).enable_cleartext_plugin(true);
             }
+            _ => return Err(spec.auth.unsupported_error()),
         }
         let root_cert = ["sslrootcert", "ssl-ca", "ssl_ca"]
             .into_iter()
@@ -674,7 +674,7 @@ mod tests {
     async fn routed_tcp_keeps_the_remote_tls_and_iam_identity() {
         let spec = ConnectionSpec {
             host: "shop.abc.us-east-1.rds.amazonaws.com".into(),
-            auth: AuthKind::AwsIam,
+            auth: AuthKind::AWS_IAM,
             token: Some("short-lived-token".into()),
             transport: Some(Arc::new(Route)),
             ..spec()
@@ -776,7 +776,7 @@ mod tests {
     #[test]
     fn entra_stays_on_verified_azure_hosts() {
         let mut s = spec();
-        s.auth = AuthKind::Entra;
+        s.auth = AuthKind::ENTRA;
         s.token = Some("t".into());
         assert_eq!(Connector::new(&s).err().unwrap().code, ErrorCode::PermissionDenied);
         s.host = "shop.mysql.database.azure.com".into();
@@ -789,7 +789,7 @@ mod tests {
     #[test]
     fn aws_iam_tokens_stay_on_verified_rds_hosts() {
         let mut s = spec();
-        s.auth = AuthKind::AwsIam;
+        s.auth = AuthKind::AWS_IAM;
         s.token = Some("t".into());
         assert_eq!(Connector::new(&s).err().unwrap().code, ErrorCode::PermissionDenied);
         s.host = "shop.abc123.eu-central-1.rds.amazonaws.com".into();
@@ -867,7 +867,7 @@ mod tests {
             )
         );
         let mut s = spec();
-        s.auth = AuthKind::Entra;
+        s.auth = AuthKind::ENTRA;
         s.token = Some("t".into());
         assert_eq!(
             Connector::new(&s).err().unwrap().message,
@@ -884,7 +884,7 @@ mod tests {
             )
         );
         let mut s = spec();
-        s.auth = AuthKind::AwsIam;
+        s.auth = AuthKind::AWS_IAM;
         s.token = Some("t".into());
         assert_eq!(
             Connector::new(&s).err().unwrap().message,

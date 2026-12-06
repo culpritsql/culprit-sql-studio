@@ -378,7 +378,7 @@ impl CollectedScan {
         culprit_core::ResolvedSnapshot::open(&snapshot, &roster, engine)?;
         // The settled original and its receipts keep the bytes authenticated by the reader.
         let collected = snapshot.clone();
-        crate::redaction_ingress::stamp_snapshot(&mut snapshot, config, store)?;
+        let ingress = crate::redaction_ingress::load_and_stamp_snapshot(&mut snapshot, config, store)?;
         let checked = culprit_core::Snapshot::try_from(snapshot)?;
         let mut snapshot = checked.into_draft()?;
         let recorded_evidence = recorded.clone();
@@ -398,7 +398,7 @@ impl CollectedScan {
             recorded,
             culprit_core::EngineAccess::admitted(engine),
         );
-        let age_inputs = history::date_new_indexes_admitted(&dir, &mut snapshot, &changes, engine, &roster)?;
+        let mut age_inputs = history::date_new_indexes_admitted(&dir, &mut snapshot, &changes, engine, &roster)?;
         // Lock escalations, index contention and operational counters are counted since startup with no time for each:
         // compare against the earliest compatible scan covering the selected window.
         reports::apply_counter_baselines_in(&dir, &mut snapshot, previous.as_ref(), engine);
@@ -413,6 +413,12 @@ impl CollectedScan {
         });
         // How big each table was a day or more ago tells how fast it grows.
         snapshot.sizes_before = history::growth_baseline(&dir, &snapshot);
+        // Refresh stamps after history baselines and age references are attached so every baseline carries
+        // tokens from the same workspace key.
+        crate::redaction_ingress::stamp_snapshot_with(&mut snapshot, &ingress);
+        for reference in &mut age_inputs {
+            crate::redaction_ingress::stamp_baseline_with(reference, &ingress);
+        }
         let input = analysis::Input::collected(snapshot, collected, collection, recorded_evidence, age_inputs);
         let report = Box::new(analysis::admitted(input, &checks, &roster, engine)?);
         Ok(PreparedScan { dir, report, previous, changes })
@@ -467,12 +473,17 @@ mod tests {
         use culprit_core::{AuthKind, ComponentVersion, DatabaseIdentity};
         let home = tempfile::tempdir().unwrap();
         let roster = Arc::new(culprit_portable_roster::builtin_subset(&[engine_ids::POSTGRES]).unwrap());
-        let workspace = crate::Workspace::open_in(home.path(), roster.clone());
+        let workspace = crate::Workspace::create_in(
+            home.path().join("workspace"),
+            roster.clone(),
+            Arc::new(crate::secrets::Memory::default()),
+        )
+        .unwrap();
         workspace
             .add_connection_in(crate::NewConnection {
                 name: "orders".into(),
                 input: "postgres://reader@fixture.example.test/orders".into(),
-                auth: Some(AuthKind::None),
+                auth: Some(AuthKind::NONE),
                 ..Default::default()
             })
             .unwrap();

@@ -261,9 +261,12 @@ impl RowLockWaitsDiagnosis {
         let mut declaration =
             CheckDecl::new(CheckId::parse("row-lock-waits").expect("declared check ID"), Category::Queries);
         declaration.applicability = Applicability::Where(|owner| owner.id() == crate::ID);
-        declaration.requires = &[Requirement::Observed(|scan| {
-            scan.base().fields().pressure.as_ref().is_some_and(|p| p.signal(signal_id::ROW_LOCK_AVG).is_some())
-        })];
+        declaration.requires =
+            &[Requirement::Observed(|scan| {
+                scan.base().fields().pressure.as_ref().is_some_and(|p| {
+                    p.signal(&culprit_model::MetricKey::from_static(signal_id::ROW_LOCK_AVG)).is_some()
+                })
+            })];
         Self { declaration, application_queries, handle }
     }
 }
@@ -280,7 +283,7 @@ impl Diagnosis for RowLockWaitsDiagnosis {
         let application_queries = scan.contribution(&self.application_queries)?;
         let fields = scan.base().fields();
         let Some(pressure) = &fields.pressure else { return Ok(Vec::new()) };
-        let waits = pressure.signal(signal_id::ROW_LOCK_WAITS);
+        let waits = pressure.signal(&culprit_model::MetricKey::from_static(signal_id::ROW_LOCK_WAITS));
         let workload = fields.workload.as_ref();
         let serializable = ["transaction_isolation", "tx_isolation"].into_iter().any(|name| {
             scan.base().setting(name).is_some_and(|setting| setting.value.to_ascii_uppercase().contains("SERIALIZABLE"))
@@ -317,8 +320,10 @@ impl Diagnosis for RowLockWaitsDiagnosis {
             counter_hours: pressure.uptime_hours,
             waits: waits.map(|s| s.value),
             waits_are_per_hour: waits.is_some_and(|s| s.unit == culprit_model::resources::SignalUnit::PerHour),
-            total_ms: pressure.signal(signal_id::ROW_LOCK_TIME).map(|s| s.value),
-            avg_ms: pressure.signal(signal_id::ROW_LOCK_AVG).map(|s| s.value),
+            total_ms: pressure
+                .signal(&culprit_model::MetricKey::from_static(signal_id::ROW_LOCK_TIME))
+                .map(|s| s.value),
+            avg_ms: pressure.signal(&culprit_model::MetricKey::from_static(signal_id::ROW_LOCK_AVG)).map(|s| s.value),
             workload_hours: workload.and_then(culprit_model::workload::Workload::measurement_hours),
             workload_ms: workload.map(|w| w.total_time_ms),
             queries: &queries,

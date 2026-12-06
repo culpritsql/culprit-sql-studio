@@ -38,7 +38,7 @@ async fn admission_acknowledgement_reports_one_observation_with_another_still_pe
         ws.add_connection(NewConnection {
             name: name.into(),
             input: format!("postgres://reader@original.fixture.invalid:5432/{name}").into(),
-            auth: Some(culprit_core::AuthKind::None),
+            auth: Some(culprit_core::AuthKind::NONE),
             ..Default::default()
         })
         .unwrap();

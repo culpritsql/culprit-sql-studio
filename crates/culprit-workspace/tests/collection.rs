@@ -637,7 +637,7 @@ impl TestDirectory {
         ws.add_connection(NewConnection {
             name: "pilot".into(),
             input: "postgres://reader@fixture.invalid/sample".into(),
-            auth: Some(AuthKind::None),
+            auth: Some(AuthKind::NONE),
             ..Default::default()
         })
         .unwrap();
@@ -805,7 +805,7 @@ async fn fleet_refuses_implicit_cli_sign_in_before_resolving_a_provider() {
     ws.add_connection(NewConnection {
         name: "azure".into(),
         input: "mssql://fixture.database.windows.net/sample".into(),
-        auth: Some(AuthKind::Entra),
+        auth: Some(AuthKind::ENTRA),
         ..Default::default()
     })
     .unwrap();
@@ -815,7 +815,7 @@ async fn fleet_refuses_implicit_cli_sign_in_before_resolving_a_provider() {
     #[async_trait::async_trait]
     impl culprit_auth::DatabaseTokenProvider for ExplicitIdentity {
         fn auth_kind(&self) -> AuthKind {
-            AuthKind::Entra
+            AuthKind::ENTRA
         }
         async fn database_token(
             &self,

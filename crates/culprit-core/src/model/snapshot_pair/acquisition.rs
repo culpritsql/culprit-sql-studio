@@ -99,6 +99,7 @@ fn require_source_ownership(native: &SnapshotNative) -> Result<()> {
         escalations_before,
         compilations_before,
         contention_before,
+        redaction_stamps,
     } = native;
     let WorkloadNative { population_properties: workload_properties, queries } = workload;
     let query_facts = queries
@@ -112,7 +113,7 @@ fn require_source_ownership(native: &SnapshotNative) -> Result<()> {
         facts: (
             (observations, suspect_pages, native_workload_selector, population_properties),
             (tables, indexes, resource_measurements, wait_categories),
-            (pressure, plan_cache, tuning),
+            (pressure, plan_cache, tuning, redaction_stamps),
             ((escalations_before, compilations_before, contention_before), workload_properties, query_facts),
         ),
     };

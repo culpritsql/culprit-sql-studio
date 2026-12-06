@@ -147,7 +147,7 @@ pub(super) fn destination(spec: &ConnectionSpec) -> Result<String> {
         &spec.host,
         spec.port,
         &spec.user,
-        spec.auth,
+        &spec.auth,
         &spec.ssh,
     ))
     .map(|data| telemetry::digest(&data))

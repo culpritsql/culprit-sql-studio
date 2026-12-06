@@ -370,7 +370,7 @@ async fn issued_capture_lookup_cannot_use_another_rows_observation_even_while_re
             .add_connection_in(crate::NewConnection {
                 name: name.into(),
                 input: "mssql://reader@fixture.example.test/orders".into(),
-                auth: Some(culprit_core::AuthKind::None),
+                auth: Some(culprit_core::AuthKind::NONE),
                 ..Default::default()
             })
             .unwrap();
@@ -432,7 +432,7 @@ async fn reassigned_journal_does_not_make_another_rows_sealed_capture_wait_for_a
             .add_connection_in(crate::NewConnection {
                 name: name.into(),
                 input: "mssql://reader@fixture.example.test/orders".into(),
-                auth: Some(culprit_core::AuthKind::None),
+                auth: Some(culprit_core::AuthKind::NONE),
                 ..Default::default()
             })
             .unwrap();
@@ -486,7 +486,7 @@ async fn an_observed_revocation_survives_restoring_the_capture_owners_files() {
         .add_connection_in(crate::NewConnection {
             name: name.into(),
             input: "mssql://reader@fixture.example.test/orders".into(),
-            auth: Some(culprit_core::AuthKind::None),
+            auth: Some(culprit_core::AuthKind::NONE),
             ..Default::default()
         })
         .unwrap();

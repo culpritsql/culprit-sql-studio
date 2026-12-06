@@ -952,7 +952,13 @@ mod tests {
         std::fs::write(&path, &bytes).unwrap();
 
         let reopened = load(&ws, "unused", Some(&path)).unwrap();
-        let signal = reopened.snapshot.pressure.as_ref().unwrap().signal("cache-hit").unwrap();
+        let signal = reopened
+            .snapshot
+            .pressure
+            .as_ref()
+            .unwrap()
+            .signal(&culprit_model::MetricKey::from_static("cache-hit"))
+            .unwrap();
         assert_eq!(signal.status, culprit_core::SignalStatus::Info);
         assert!(signal.healthy.as_deref().unwrap().contains("ratio alone"));
         assert_eq!(std::fs::read(&path).unwrap(), bytes);

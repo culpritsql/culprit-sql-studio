@@ -34,14 +34,16 @@ pub fn native_test_connector(spec: &ConnectionSpec, owner: ResolvedEngine) -> Re
 mod wire_tests;
 mod workload;
 
+#[cfg(test)]
+use culprit_model::AuthKind;
 use culprit_model::snapshot_options::SnapshotOptions;
-use culprit_model::{AuthKind, ErrorCode, Profile};
 use culprit_model::{
     ComponentVersion, Environment, Error, ResolvedEngine, Result, Roster, ServerInfo,
     interactive::{ExplainMode, ResultSet},
     limits::OBSERVE_TIMEOUT,
     t,
 };
+use culprit_model::{ErrorCode, Profile};
 use culprit_pgwire_host::{Connector, INTERACTIVE, SqlExecutor, query_one};
 use culprit_protocol::{SourceShutdown, connection::ConnectionSpec};
 use culprit_yugabyte_knowledge::interactive::{YsqlProgress, YsqlSessions};
@@ -106,7 +108,7 @@ impl YugabyteProvider {
         if spec.engine.as_ref().is_some_and(|e| e != &culprit_yugabyte_portable::ID) {
             return Err(Error::invalid(t!("provider.yugabyte.error.other_engine")));
         }
-        if !matches!(spec.auth, AuthKind::Password | AuthKind::None) {
+        if spec.auth.uses_token_provider() {
             return Err(Error::invalid(t!("provider.yugabyte.error.auth")));
         }
         let mut spec = spec.copy_with_credentials();

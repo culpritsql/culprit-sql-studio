@@ -868,14 +868,17 @@ impl EngineFact {
         }
     }
 
-    pub(crate) fn withdraw_for_sharing(&mut self) -> crate::redact::FactShareDisposition {
+    pub(crate) fn withdraw_for_sharing(
+        &mut self,
+        lookup: &culprit_model::StampLookup<'_>,
+    ) -> crate::redact::FactShareDisposition {
         match self {
             Self::Mssql(fact) => fact.withdraw_for_sharing(),
             Self::Postgres(fact) => fact.withdraw_for_sharing(),
             Self::Mysql(fact) => fact.withdraw_for_sharing(),
             Self::Yugabyte(_) => crate::redact::FactShareDisposition::Keep,
             Self::Clickhouse(fact) => {
-                fact.redact_snapshot_observation(crate::redact::opaque);
+                fact.redact_snapshot_observation(lookup);
                 crate::redact::FactShareDisposition::Keep
             }
             Self::Sqlite(_) => crate::redact::FactShareDisposition::Keep,
@@ -887,17 +890,18 @@ impl EngineFact {
         grammar: &crate::dialect::GrammarProfile,
         obs_source: &mut crate::SourceId,
         sources: &mut [crate::SourceOutcome],
+        lookup: &culprit_model::StampLookup<'_>,
     ) -> crate::redact::FactShareDisposition {
         match self {
-            Self::Mssql(fact) => fact.redact_for_sharing(grammar, obs_source, sources),
-            Self::Postgres(fact) => fact.redact_for_sharing(obs_source, sources),
-            Self::Mysql(fact) => fact.redact_for_sharing(obs_source, sources),
+            Self::Mssql(fact) => fact.redact_for_sharing(grammar, obs_source, sources, lookup),
+            Self::Postgres(fact) => fact.redact_for_sharing(obs_source, sources, lookup),
+            Self::Mysql(fact) => fact.redact_for_sharing(obs_source, sources, lookup),
             Self::Yugabyte(fact) => {
-                fact.redact_presentation(crate::redact::redact_scoped_message, crate::redact::opaque);
+                fact.redact_presentation(&|message| crate::redact::redact_scoped_message(message, lookup), lookup);
                 crate::redact::FactShareDisposition::Keep
             }
             Self::Clickhouse(_) => crate::redact::FactShareDisposition::Keep,
-            Self::Sqlite(fact) => crate::redact::redact_counter_reference(&mut fact.file_health_mut().before),
+            Self::Sqlite(fact) => crate::redact::redact_counter_reference(&mut fact.file_health_mut().before, lookup),
         }
     }
 
@@ -908,9 +912,12 @@ impl EngineFact {
         }
     }
 
-    pub(crate) fn redact_replication_for_sharing(&mut self) -> crate::Result<()> {
+    pub(crate) fn redact_replication_for_sharing(
+        &mut self,
+        lookup: &culprit_model::StampLookup<'_>,
+    ) -> crate::Result<()> {
         match self {
-            Self::Mssql(fact) => fact.redact_replication_for_sharing(),
+            Self::Mssql(fact) => fact.redact_replication_for_sharing(lookup),
             Self::Postgres(_) => Err(crate::telemetry::CollectionStop::InvalidPage.error()),
             Self::Mysql(_) => Err(crate::telemetry::CollectionStop::InvalidPage.error()),
             Self::Yugabyte(_) | Self::Clickhouse(_) | Self::Sqlite(_) => {
@@ -991,13 +998,42 @@ impl EngineFact {
         }
     }
 
-    pub(crate) fn redact_maintenance_statement(&mut self, redact_fn: fn(&mut crate::telemetry::NativeIdentity)) {
+    pub(crate) fn redact_maintenance_statement(&mut self, redact_fn: &dyn Fn(&mut crate::telemetry::NativeIdentity)) {
         match self {
             Self::Mssql(fact) => fact.redact_maintenance_statement(redact_fn),
             Self::Postgres(fact) => fact.redact_maintenance_statement(redact_fn),
             Self::Yugabyte(fact) => fact.redact_maintenance_statement(redact_fn),
             Self::Clickhouse(_) => {}
             Self::Mysql(_) | Self::Sqlite(_) => (),
+        }
+    }
+
+    pub(crate) fn maintenance_statement(&self) -> Option<&crate::telemetry::NativeIdentity> {
+        match self {
+            Self::Postgres(fact) => fact.maintenance_statement(),
+            Self::Yugabyte(fact) => fact.maintenance_statement(),
+            Self::Mssql(_) | Self::Mysql(_) | Self::Clickhouse(_) | Self::Sqlite(_) => None,
+        }
+    }
+
+    pub(crate) fn visit_sensitive(&self, visit: &mut dyn FnMut(culprit_model::SensitiveKind, &str)) {
+        match self {
+            Self::Clickhouse(fact) => fact.visit_sensitive(visit),
+            Self::Yugabyte(fact) => fact.visit_sensitive(&crate::redact::visit::visit_scoped_message, visit),
+            Self::Mssql(fact) => fact.visit_sensitive(visit),
+            Self::Postgres(fact) => fact.visit_sensitive(visit),
+            Self::Mysql(fact) => fact.visit_sensitive(visit),
+            Self::Sqlite(fact) => {
+                if let Some(reference) = fact.file_health().before.as_ref().and_then(|b| b.reference.as_ref()) {
+                    crate::redact::visit::visit_reference(reference, visit);
+                }
+            }
+        }
+    }
+
+    pub(crate) fn visit_replication_sensitive(&self, visit: &mut dyn FnMut(culprit_model::SensitiveKind, &str)) {
+        if let Self::Mssql(fact) = self {
+            fact.visit_replication_sensitive(visit);
         }
     }
 
@@ -1256,10 +1292,7 @@ impl EngineFact {
         }
     }
 
-    fn collect_maintenance_limitations<'a>(
-        facts: impl IntoIterator<Item = &'a Self>,
-        limitations: &mut Vec<String>,
-    ) {
+    fn collect_maintenance_limitations<'a>(facts: impl IntoIterator<Item = &'a Self>, limitations: &mut Vec<String>) {
         let mut yugabyte = Vec::new();
         let mut postgres = Vec::new();
         for fact in facts {

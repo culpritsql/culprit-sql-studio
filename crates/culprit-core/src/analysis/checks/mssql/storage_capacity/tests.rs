@@ -26,6 +26,7 @@ fn snapshot(total: u64, used: u64) -> Snapshot {
     snapshot.push_space(SpaceUsage {
         origin: Some(StoragePointRef { source: crate::source_id::FILE_CAPACITY.into(), key: "filegroup:1".into() }),
         name: "native allocation".into(),
+        name_token: None,
         kind: native.kind,
         scope: native.scope,
         total_bytes: total as f64,

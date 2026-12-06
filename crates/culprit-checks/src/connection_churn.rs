@@ -103,7 +103,7 @@ fn churn_case(
         let rate = native?;
         (rate.per_second, rate.seconds / 3600.0, Some(rate))
     } else {
-        let rate = p.signal(signal_id::NEW_CONNECTIONS)?.value;
+        let rate = p.signal(&MetricKey::from_static(signal_id::NEW_CONNECTIONS))?.value;
         let hours = p.uptime_hours.filter(|hours| *hours >= 1.0)?;
         (rate, hours, None)
     };
@@ -114,9 +114,12 @@ fn churn_case(
     if rate < limit {
         return None;
     }
-    let session_length =
-        if native_period.is_none() { p.signal(signal_id::SESSION_LENGTH).map(|s| s.value) } else { None };
-    let pooled_reuse = p.signal(signal_id::POOLED_REUSE).map(|s| s.value);
+    let session_length = if native_period.is_none() {
+        p.signal(&MetricKey::from_static(signal_id::SESSION_LENGTH)).map(|s| s.value)
+    } else {
+        None
+    };
+    let pooled_reuse = p.signal(&MetricKey::from_static(signal_id::POOLED_REUSE)).map(|s| s.value);
     // A large pool can legitimately open many long-lived sessions. Neither a rate nor a thread-cache miss ratio
     // establishes one connection per request. Known long-lived sessions / frequent pooled resets contradict it.
     if (spec.check_long_session_length && session_length.is_some_and(|s| s >= 60.0))
@@ -143,7 +146,7 @@ fn churn_case(
         native_period,
         session_length,
         pooled_reuse,
-        thread_cache_misses: p.signal(signal_id::THREAD_CACHE_MISSES).map(|s| s.value),
+        thread_cache_misses: p.signal(&MetricKey::from_static(signal_id::THREAD_CACHE_MISSES)).map(|s| s.value),
         thread_cache,
         raise_thread_cache: spec.check_thread_cache && thread_cache.is_none_or(|n| n < THREAD_CACHE),
         shared,

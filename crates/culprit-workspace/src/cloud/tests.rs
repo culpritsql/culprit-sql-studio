@@ -69,7 +69,7 @@ fn revoked_cloud_read_cannot_replace_the_cache() {
     ws.add_connection(crate::NewConnection {
         name: "orders".into(),
         input: "postgres://reader@fixture.example.test/orders".into(),
-        auth: Some(culprit_core::AuthKind::None),
+        auth: Some(culprit_core::AuthKind::NONE),
         ..Default::default()
     })
     .unwrap();

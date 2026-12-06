@@ -89,24 +89,29 @@ impl Provider for PlanSource {
 }
 
 fn workspace(path: &std::path::Path, roster: Roster, provider: PlanSource, input: &str) -> Workspace {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    let dir = path.join(format!("ws-{}", NEXT.fetch_add(1, Ordering::Relaxed)));
     let engine = provider.engine().id();
-    let workspace = Workspace::open_in(path, Arc::new(roster))
-        .with_provider(
-            engine.clone(),
-            ProviderRegistration::new(
-                engine,
-                Arc::new(move |_, _| Ok(Box::new(provider.clone()))),
-                ProviderConstructionPolicy::DeferredNativeWork,
-                Vec::new(),
+    let workspace =
+        Workspace::create_in(&dir, Arc::new(roster), Arc::new(culprit_workspace::secrets::Memory::default()))
+            .unwrap()
+            .with_provider(
+                engine.clone(),
+                ProviderRegistration::new(
+                    engine,
+                    Arc::new(move |_, _| Ok(Box::new(provider.clone()))),
+                    ProviderConstructionPolicy::DeferredNativeWork,
+                    Vec::new(),
+                )
+                .unwrap(),
             )
-            .unwrap(),
-        )
-        .unwrap();
+            .unwrap();
     workspace
         .add_connection(NewConnection {
             name: "sample".into(),
             input: input.into(),
-            auth: Some(culprit_core::AuthKind::None),
+            auth: Some(culprit_core::AuthKind::NONE),
             environment: culprit_core::Environment::Development,
             ..Default::default()
         })

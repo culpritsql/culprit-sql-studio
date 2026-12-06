@@ -20,7 +20,10 @@ pub(crate) fn withdraw_for_sharing(fact: &mut MysqlFact) -> FactShareDisposition
     FactShareDisposition::Keep
 }
 
-pub(crate) fn redact_for_sharing(fact: &mut MysqlFact) -> FactShareDisposition {
+pub(crate) fn redact_for_sharing(
+    fact: &mut MysqlFact,
+    lookup: &culprit_model::StampLookup<'_>,
+) -> FactShareDisposition {
     match fact {
         MysqlFact::ScheduledEvents { snapshot, read_complete } => {
             let message = if snapshot.is_valid_read(*read_complete) {
@@ -33,14 +36,14 @@ pub(crate) fn redact_for_sharing(fact: &mut MysqlFact) -> FactShareDisposition {
         MysqlFact::ErrorLog(evidence) => {
             evidence.redact_for_sharing();
             if let Some(resource) = &mut evidence.resource {
-                redact_resource_identity(resource);
+                redact_resource_identity(resource, lookup);
             }
             FactShareDisposition::Keep
         }
         MysqlFact::SessionMemorySnapshot(evidence) => {
-            redact_resource_identity(&mut evidence.resource);
+            redact_resource_identity(&mut evidence.resource, lookup);
             for row in &mut evidence.observations {
-                redact_native_identity(&mut row.identity);
+                redact_native_identity(&mut row.identity, lookup);
             }
             FactShareDisposition::Keep
         }

@@ -331,6 +331,7 @@ fn sharing_hides_physical_pool_identity_without_changing_native_memory_failure_e
         serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.json")))
             .unwrap();
     crate::facts::mssql::set_memory_failures(&mut original, Some(captured.clone()));
+    crate::redact::stamp_snapshot_for_test(&mut original);
 
     let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &original)).unwrap();
     let serialized = serde_json::to_string(&shared).unwrap();

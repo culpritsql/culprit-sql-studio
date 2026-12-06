@@ -272,7 +272,7 @@ fn token_authentication_refuses_a_downgrade_before_mutating_options() {
     let roster = culprit_portable_roster::builtin_roster();
     for engine in [crate::engine_ids::MSSQL, crate::engine_ids::POSTGRES, crate::engine_ids::MYSQL] {
         let mut connection = spec(engine.clone());
-        connection.auth = AuthKind::Entra;
+        connection.auth = AuthKind::ENTRA;
         let original = connection.options.clone();
         let facts = crate::test_support::engine(&roster, &engine).spec().connection_security().unwrap();
         let insecure = facts.modes.iter().find(|mode| mode.allows_plaintext).unwrap();
@@ -478,7 +478,7 @@ fn admitted_tls_validation_preserves_saved_result() {
     let mut expected = std::iter::repeat_n(r#"Object {"Ok": Null}"#, 12);
     let roster = culprit_portable_roster::builtin_roster();
     for owner in roster.engines() {
-        for auth in [crate::AuthKind::Password, crate::AuthKind::Entra] {
+        for auth in [crate::AuthKind::PASSWORD, crate::AuthKind::ENTRA] {
             let route = ConnectionSpec { auth, ..spec(owner.id()) };
             let admitted = crate::test_support::connection(&roster, &route);
             let scoped = admitted.validate_security();

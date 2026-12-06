@@ -232,7 +232,7 @@ fn add_shop(server: &CulpritMcp) {
             name: "shop".into(),
             input: "Server=localhost;Database=shop".into(),
             engine: Some(culprit_core::engine_ids::MSSQL),
-            auth: Some(culprit_core::AuthKind::None),
+            auth: Some(culprit_core::AuthKind::NONE),
             ..Default::default()
         })
         .unwrap();
@@ -266,7 +266,7 @@ async fn saved_waits_projects_both_query_lists_and_rechecks_the_route() {
             name: name.into(),
             input: "postgres://reader@fixture.invalid:5433/culprit_yugabyte".into(),
             engine: Some(culprit_core::engine_ids::YUGABYTE),
-            auth: Some(culprit_core::AuthKind::None),
+            auth: Some(culprit_core::AuthKind::NONE),
             ..Default::default()
         })
         .unwrap();
@@ -360,7 +360,7 @@ fn save_postgres_waits(host: &Host, report: &Report) -> (CulpritMcp, JsonObject)
             name: name.into(),
             input: "postgres://reader@fixture.invalid:55432/demo".into(),
             engine: Some(culprit_core::engine_ids::POSTGRES),
-            auth: Some(culprit_core::AuthKind::None),
+            auth: Some(culprit_core::AuthKind::NONE),
             ..Default::default()
         })
         .unwrap();
@@ -573,7 +573,7 @@ async fn assert_replacement_is_never_opened(
         ws.replace_connection(NewConnection {
             name: "shop".into(),
             input: "Server=replacement.invalid;Database=culprit_demo".into(),
-            auth: Some(culprit_core::AuthKind::None),
+            auth: Some(culprit_core::AuthKind::NONE),
             ..Default::default()
         })
         .unwrap();
@@ -998,7 +998,7 @@ async fn progress_never_reopens_a_replacement_after_grant_selection() {
     replacement.id = "replacement".into();
     replacement.engine = culprit_core::engine_ids::MSSQL;
     replacement.host = "replacement.invalid".into();
-    replacement.auth = AuthKind::None;
+    replacement.auth = AuthKind::NONE;
     replacement.agent = Some(AgentAccess::Off);
 
     let mut outcomes = Vec::new();
@@ -1096,7 +1096,7 @@ async fn oversized_list_connections_is_refused_at_the_call_entry_point() {
             name: "shop".into(),
             input: format!("Server=localhost;Database={}", "x".repeat(response::MAX_OUTPUT_BYTES)).into(),
             engine: Some(culprit_core::engine_ids::MSSQL),
-            auth: Some(culprit_core::AuthKind::None),
+            auth: Some(culprit_core::AuthKind::NONE),
             ..Default::default()
         })
         .unwrap();
@@ -1851,7 +1851,7 @@ async fn list_connections_publishes_all_rows_from_one_final_grant_snapshot() {
             .add_connection(NewConnection {
                 name: "spare".into(),
                 input: "postgres://reader@fixture.invalid/orders".into(),
-                auth: Some(AuthKind::None),
+                auth: Some(AuthKind::NONE),
                 ..Default::default()
             })
             .unwrap();
@@ -1894,7 +1894,7 @@ async fn list_connections_publishes_all_rows_from_one_final_grant_snapshot() {
                         name: "shop".into(),
                         input: "Server=replacement.invalid;Database=shop".into(),
                         engine: Some(culprit_core::engine_ids::MSSQL),
-                        auth: Some(AuthKind::None),
+                        auth: Some(AuthKind::NONE),
                         ..Default::default()
                     })
                     .unwrap();

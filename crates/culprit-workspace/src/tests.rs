@@ -123,7 +123,7 @@ fn a_name_given_to_another_connection_never_shows_the_removed_ones_reports() {
         ws.add_connection(NewConnection {
             name: name.into(),
             input: format!("postgres://app@{host}:5432/shop").into(),
-            auth: Some(AuthKind::None),
+            auth: Some(AuthKind::NONE),
             ..Default::default()
         })
         .unwrap()
@@ -145,7 +145,7 @@ fn a_name_given_to_another_connection_never_shows_the_removed_ones_reports() {
         .add_connection(NewConnection {
             name: "prod".into(),
             input: "postgres://app@accidental-overwrite.example:5432/other".into(),
-            auth: Some(AuthKind::None),
+            auth: Some(AuthKind::NONE),
             ..Default::default()
         })
         .unwrap_err();
@@ -157,7 +157,7 @@ fn a_name_given_to_another_connection_never_shows_the_removed_ones_reports() {
     ws.replace_connection(NewConnection {
         name: "prod".into(),
         input: "postgres://app@replaced-server.example:5432/shop".into(),
-        auth: Some(AuthKind::None),
+        auth: Some(AuthKind::NONE),
         ..Default::default()
     })
     .unwrap();
@@ -269,7 +269,7 @@ async fn sessions_are_never_interrupted_on_production() {
             name: name.into(),
             input: "postgres://app@db.example:5432/shop".into(),
             environment,
-            auth: Some(AuthKind::None),
+            auth: Some(AuthKind::NONE),
             ..Default::default()
         })
         .unwrap();
@@ -322,7 +322,7 @@ async fn native_sessions_keep_complete_identity_for_progress_and_actions() {
             name: name.into(),
             input: "yugabyte://app@db.example:5433/shop".into(),
             environment,
-            auth: Some(AuthKind::None),
+            auth: Some(AuthKind::NONE),
             ..Default::default()
         })
         .unwrap();
@@ -399,7 +399,7 @@ async fn what_cannot_be_done_with_a_connection_says_why_in_english() {
         port: Some(5432),
         database: Some("shop".into()),
         user: Some("app".into()),
-        auth: AuthKind::Password,
+        auth: AuthKind::PASSWORD,
         options: Default::default(),
         note: None,
         saved_as: None,
@@ -425,7 +425,7 @@ async fn what_cannot_be_done_with_a_connection_says_why_in_english() {
         port: None,
         user: None,
         region: None,
-        auth: AuthKind::Password,
+        auth: AuthKind::PASSWORD,
         saved_as: None,
         review: None,
         candidate_id: None,
@@ -441,7 +441,7 @@ async fn what_cannot_be_done_with_a_connection_says_why_in_english() {
         let new = NewConnection {
             name: "iam".into(),
             input: input.into(),
-            auth: Some(AuthKind::AwsIam),
+            auth: Some(AuthKind::AWS_IAM),
             ..Default::default()
         };
         async move {

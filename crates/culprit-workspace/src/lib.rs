@@ -846,7 +846,7 @@ impl Workspace {
     /// The newest saved report, or the newest one scanned with a window of `window_minutes` when given, read the way a
     /// scan taken now would read the same data ([`Workspace::analyze_file`]).
     pub fn latest_report(&self, name: &str, window_minutes: Option<u32>) -> Result<Option<Report>> {
-        self.report_service().latest_report(name, window_minutes)
+        self.report_service().latest_report_with_secrets(name, window_minutes, Some(self.secrets.as_ref()))
     }
 
     /// Read the saved report for one exact requested execution population, independently of the default scan cache.
@@ -861,7 +861,7 @@ impl Workspace {
 
     /// Re-analyze this connection's exact saved input; never substitute a latest report from another selection.
     pub fn report_at(&self, name: &str, report_id: &str) -> Result<Report> {
-        self.report_service().report_at(name, report_id)
+        self.report_service().report_at_with_secrets(name, report_id, Some(self.secrets.as_ref()))
     }
 
     /// Recheck the file and select an item before admitting any unused original collection.
@@ -915,7 +915,7 @@ impl Workspace {
         top: usize,
         top_queries: usize,
     ) -> Result<culprit_core::Digest> {
-        self.report_service().digest(name, report, since, top, top_queries)
+        self.report_service().digest_with_secrets(name, report, since, top, top_queries, Some(self.secrets.as_ref()))
     }
 
     /// The index advisor's plan for a connection, from its latest saved report re-checked with the current checks (so

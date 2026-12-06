@@ -500,7 +500,7 @@ pub async fn azure_cli_token(runner: &dyn CommandRunner, engine: ResolvedEngine)
 #[async_trait::async_trait]
 impl culprit_auth::DatabaseAuthentication for EntraAuth {
     fn auth_kind(&self) -> culprit_model::AuthKind {
-        culprit_model::AuthKind::Entra
+        culprit_model::AuthKind::ENTRA
     }
     async fn credential(
         &self,
@@ -625,7 +625,7 @@ mod tests {
                             username: None,
                             region: None,
                         },
-                        kind: culprit_auth::AuthKind::Entra,
+                        kind: culprit_auth::AuthKind::ENTRA,
                         options: AuthenticationOptions { login: Some("auto"), ..Default::default() },
                     },
                     &secrets,
@@ -863,7 +863,7 @@ mod tests {
                 username: None,
                 region: None,
             },
-            kind: culprit_auth::AuthKind::Entra,
+            kind: culprit_auth::AuthKind::ENTRA,
             options: AuthenticationOptions::default(),
         }
     }

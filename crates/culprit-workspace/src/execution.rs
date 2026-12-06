@@ -1336,7 +1336,7 @@ mod tests {
             port: None,
             database: None,
             user: None,
-            auth: AuthKind::Password,
+            auth: AuthKind::PASSWORD,
             has_secret: true,
             display: String::new(),
             last_report: None,

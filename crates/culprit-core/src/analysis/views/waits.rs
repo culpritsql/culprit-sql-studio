@@ -40,8 +40,11 @@ pub(crate) fn explain_with(
     profile: &crate::Profile,
 ) -> Option<WaitsReport> {
     let spec = crate::native_spec(engine);
-    let pending_memory_grants =
-        snapshot.pressure.as_ref().and_then(|p| p.signal(crate::signal_id::MEMORY_GRANTS_PENDING)).map(|s| s.value);
+    let pending_memory_grants = snapshot
+        .pressure
+        .as_ref()
+        .and_then(|p| p.signal(&culprit_model::MetricKey::from_static(crate::signal_id::MEMORY_GRANTS_PENDING)))
+        .map(|s| s.value);
     culprit_checks::views::waits::explain(WaitsInput {
         engine,
         profile,

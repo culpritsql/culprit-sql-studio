@@ -3,14 +3,14 @@ use culprit_yugabyte_portable::ID;
 #[test]
 fn provider_rejects_foreign_engines_and_cloud_bearer_credentials() {
     let mut spec = ConnectionSpec { host: "db.example.com".into(), engine: Some(ID), ..Default::default() };
-    for auth in [AuthKind::Entra, AuthKind::AwsIam] {
+    for auth in [AuthKind::ENTRA, AuthKind::AWS_IAM] {
         spec.auth = auth;
         spec.token = Some("never-send-this-token".into());
         let error = YugabyteProvider::new(&spec).err().unwrap();
         assert!(!error.message.contains("never-send-this-token"));
         assert_eq!(error.code, culprit_model::ErrorCode::InvalidInput);
     }
-    spec.auth = AuthKind::Password;
+    spec.auth = AuthKind::PASSWORD;
     spec.token = None;
     let defaults = YugabyteProvider::new(&spec).unwrap();
     assert_eq!(defaults.connector.port, 5433);

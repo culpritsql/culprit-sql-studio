@@ -58,7 +58,7 @@ fn configured(source: &culprit_core::ConnectionSpec, directory: &Path) -> (Colle
             ),
             engine: Some(culprit_core::engine_ids::MYSQL),
             environment: Environment::Local,
-            auth: Some(AuthKind::Password),
+            auth: Some(AuthKind::PASSWORD),
             password_env: Some("CULPRIT_SMOKE_PASSWORD".into()),
             ..Default::default()
         })

@@ -331,12 +331,12 @@ fn ads_profile(
     let auth_type = first_str(o, &["authenticationType", "authentication"]).unwrap_or("SqlLogin").to_ascii_lowercase();
     let mut note = None;
     spec.auth = if auth_type.starts_with("azure") || auth_type.starts_with("activedirectory") {
-        AuthKind::Entra
+        AuthKind::ENTRA
     } else if auth_type == "integrated" {
         note = Some(ImportNotice::WindowsAuthentication);
-        AuthKind::Password
+        AuthKind::PASSWORD
     } else {
-        AuthKind::Password
+        AuthKind::PASSWORD
     };
     candidate(source, file, origin, spec, (None, note), tls, roster)
 }
@@ -477,9 +477,9 @@ fn parse_dbeaver(text: &str, file: &str, roster: &Roster) -> Result<Vec<SourceCa
         }
         let auth_model = str_at(cfg, "auth-model").unwrap_or("native").to_ascii_lowercase();
         spec.auth = if ["azure", "entra", "_ad", "activedirectory"].iter().any(|k| auth_model.contains(k)) {
-            AuthKind::Entra
+            AuthKind::ENTRA
         } else {
-            AuthKind::Password
+            AuthKind::PASSWORD
         };
         let tls = dbeaver_tls(c, !manual);
         if let Some(properties) = cfg.get("properties") {
@@ -577,7 +577,7 @@ fn datagrip_sources(
             spec.user = Some(user.clone());
         }
         let auth = child("auth-provider").unwrap_or("").to_ascii_lowercase();
-        spec.auth = if auth.contains("azure") || auth.contains("entra") { AuthKind::Entra } else { AuthKind::Password };
+        spec.auth = if auth.contains("azure") || auth.contains("entra") { AuthKind::ENTRA } else { AuthKind::PASSWORD };
         spec.engine = Some(engine);
         let mut tls = SourceTls::from_url(Some(url));
         for property in ds
@@ -708,8 +708,8 @@ fn candidate(
     }
     let admitted = roster.resolve(&engine).ok()?;
     let mut auth = spec.auth;
-    if auth == AuthKind::Entra && !import_entra_host_allowed(admitted, &host) {
-        auth = AuthKind::Password;
+    if auth == AuthKind::ENTRA && !import_entra_host_allowed(admitted, &host) {
+        auth = AuthKind::PASSWORD;
         note = Some(ImportNotice::EntraFromAnotherHost);
     }
     let options = tls::application_intent(&spec.options);
@@ -723,7 +723,7 @@ fn candidate(
             discover::infer_environment(&format!("{origin} {host} {}", spec.database.as_deref().unwrap_or("")))
         }
     });
-    let user = if auth == AuthKind::Entra && engine == engine_ids::MSSQL { None } else { spec.user.clone() };
+    let user = if auth == AuthKind::ENTRA && engine == engine_ids::MSSQL { None } else { spec.user.clone() };
     let row = ImportCandidate {
         alias: alias_from(&origin),
         source,
@@ -903,12 +903,12 @@ fn to_stored_in(c: &ImportCandidate, admitted: ResolvedEngine) -> Result<(store:
     if admitted.id() != c.engine {
         return Err(culprit_core::EngineRefusal::InvalidSource.into());
     }
-    let auth = match c.auth {
-        AuthKind::Entra if !import_entra_host_allowed(admitted, host) => {
+    let auth = match c.auth.as_str() {
+        "entra" if !import_entra_host_allowed(admitted, host) => {
             return Err(Error::invalid(culprit_core::t!("engine.import.entra_refused", alias = &c.alias, host = host)));
         }
-        AuthKind::AwsIam => AuthKind::Password,
-        other => other,
+        "aws-iam" => AuthKind::PASSWORD,
+        _ => c.auth.clone(),
     };
     let stored = store::StoredConnection {
         id: String::new(),
@@ -1013,7 +1013,10 @@ mod tests {
         assert_eq!(names, vec!["shop-staging", "orders-local", "10.0.0.5-reports", "shop-prod", "ci-box"]);
 
         let shop = &list[0];
-        assert_eq!((shop.engine.clone(), shop.auth, shop.port), (engine_ids::MSSQL, AuthKind::Entra, Some(1433)));
+        assert_eq!(
+            (shop.engine.clone(), shop.auth.clone(), shop.port),
+            (engine_ids::MSSQL, AuthKind::ENTRA, Some(1433))
+        );
         assert_eq!(shop.host, "shop-sql-stg.database.windows.net");
         assert_eq!(shop.user, None, "Entra ID uses the signed-in account");
         assert_eq!(shop.environment, Environment::Staging);
@@ -1028,7 +1031,7 @@ mod tests {
         assert_eq!(orders.options.get("sslmode").map(String::as_str), Some("disable"));
 
         let reporting = &list[2];
-        assert_eq!((reporting.host.as_str(), reporting.auth), ("10.0.0.5", AuthKind::Password));
+        assert_eq!((reporting.host.as_str(), reporting.auth.clone()), ("10.0.0.5", AuthKind::PASSWORD));
         assert!(reporting.note.as_deref().unwrap().contains("Windows authentication"));
 
         assert_eq!(list[3].environment, Environment::Production);
@@ -1084,8 +1087,8 @@ mod tests {
         assert_eq!(events.environment, Environment::Development);
         let billing = list.iter().find(|c| c.alias == "billing-azure").unwrap();
         assert_eq!(
-            (billing.engine.clone(), billing.auth, billing.environment),
-            (engine_ids::MSSQL, AuthKind::Entra, Environment::Staging)
+            (billing.engine.clone(), billing.auth.clone(), billing.environment),
+            (engine_ids::MSSQL, AuthKind::ENTRA, Environment::Staging)
         );
         assert_eq!(billing.options.get("encrypt").map(String::as_str), Some("true"));
         assert!(!serde_json::to_string(&list).unwrap().contains("never-read-this"));
@@ -1240,7 +1243,7 @@ mod tests {
         ci.options.insert("sslrootcert".into(), "/tmp/x".into());
         let (stored, _) = prepare_in(&ci, crate::fixture_admission::fixture_roster()).unwrap();
         assert!(!stored.options.contains_key("password") && !stored.options.contains_key("sslrootcert"));
-        assert_eq!((stored.auth, stored.password_account), (AuthKind::Password, None));
+        assert_eq!((stored.auth, stored.password_account), (AuthKind::PASSWORD, None));
         ci.alias = "bad name".into();
         assert!(to_stored(&ci).is_err());
     }
