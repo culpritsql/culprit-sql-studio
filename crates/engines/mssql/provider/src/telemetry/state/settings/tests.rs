@@ -3,32 +3,12 @@ mod managed_instance;
 use super::super::*;
 use crate::{
     instance::test_support::{epoch, metadata},
-    read::{Parameter, ReadResult},
+    read::ReadResult,
     resources::test_support::{FakeRead, instance_pressure_row, replace},
     value::{Rec, Val},
 };
 use culprit_core::{Error, ErrorCode, MeasurementScope, SourceState};
 
-struct Reader {
-    inner: FakeRead,
-    generation: Option<u64>,
-    change_at: Option<u32>,
-}
-#[async_trait::async_trait]
-impl NativeRead for Reader {
-    async fn query(&mut self, sql: &str, parameters: Vec<Parameter>, limit: usize) -> ReadResult<Vec<Rec>> {
-        self.inner.query(sql, parameters, limit).await
-    }
-    fn queries(&self) -> u32 {
-        self.inner.queries()
-    }
-    fn connection_generation(&self) -> Option<u64> {
-        self.generation.map(|generation| generation + u64::from(self.change_at.is_some_and(|at| self.queries() >= at)))
-    }
-    async fn close(&mut self) -> SourceShutdown {
-        self.inner.close().await
-    }
-}
 fn request() -> CollectionRequest {
     CollectionRequest {
         subject: CollectionSubject::Database,
@@ -94,20 +74,51 @@ fn replies() -> Vec<ReadResult<Vec<Rec>>> {
     ]);
     rows
 }
-fn settings_source(rows: Vec<ReadResult<Vec<Rec>>>, request: &CollectionRequest) -> StateSource<Reader> {
-    StateSource::with_io(
-        Reader {
-            inner: FakeRead::new(rows).with_query_limit(settings_budget(&request.budget).max_queries),
-            generation: Some(1),
-            change_at: None,
-        },
-        request,
-        "fixture.invalid".into(),
-        1433,
-    )
-    .unwrap()
+type BoundSource = culprit_core::read_adapter::FrozenSource<
+    culprit_core::read_adapter::BoundFrozenReader<
+        culprit_mssql_knowledge::catalog::settings::SettingsFrame,
+        crate::SourceReadMetrics,
+    >,
+>;
+struct SettingsFixture {
+    source: BoundSource,
+    trace: Arc<crate::resources::test_support::traced::ReadTrace>,
 }
-async fn drain(source: &mut StateSource<Reader>) -> Vec<TelemetryRecord> {
+impl std::ops::Deref for SettingsFixture {
+    type Target = BoundSource;
+    fn deref(&self) -> &Self::Target {
+        &self.source
+    }
+}
+impl std::ops::DerefMut for SettingsFixture {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.source
+    }
+}
+
+fn reader(rows: Vec<ReadResult<Vec<Rec>>>, request: &CollectionRequest) -> FakeRead {
+    FakeRead::new(rows).with_generation(1).with_query_limit(super::bounded_budget(&request.budget).max_queries)
+}
+
+fn fixture(io: FakeRead, request: &CollectionRequest, admission: Option<&SourceProfileAdmission>) -> SettingsFixture {
+    let (reader, trace) = io.traced();
+    let approval = admission.map(|admission| {
+        culprit_core::facts::mssql::activity_read_approval(request, admission, crate::verify_builtin_safety).unwrap()
+    });
+    let capture =
+        crate::telemetry::settings::from_reader(reader, "fixture.invalid".into(), 1433, &request.budget, approval);
+    let source = culprit_core::facts::mssql::bind_settings_capture(
+        capture,
+        request,
+        culprit_core::facts::mssql::bind_reader_work,
+    )
+    .unwrap();
+    SettingsFixture { source, trace }
+}
+fn settings_source(rows: Vec<ReadResult<Vec<Rec>>>, request: &CollectionRequest) -> SettingsFixture {
+    fixture(reader(rows, request), request, None)
+}
+async fn drain(source: &mut BoundSource) -> Vec<TelemetryRecord> {
     let mut rows = vec![];
     let mut cursor = None;
     loop {
@@ -187,9 +198,12 @@ async fn boxed_settings_reuse_four_native_families_with_local_authority_and_exac
     assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
     assert_eq!(source.query_count(), 17);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
-    assert_eq!(source.io.inner.closed, 1);
-    assert_eq!(source.io.inner.calls.iter().filter(|call| call.sql.contains("AS culprit_settings_frame")).count(), 4);
-    assert!(source.io.inner.calls.iter().all(|call| !call.sql.contains("dm_user_db_resource_governance")));
+    assert_eq!(source.trace.closed.load(std::sync::atomic::Ordering::SeqCst), 1);
+    assert_eq!(
+        source.trace.sql.lock().unwrap().iter().filter(|call| call.contains("AS culprit_settings_frame")).count(),
+        4
+    );
+    assert!(source.trace.sql.lock().unwrap().iter().all(|call| !call.contains("dm_user_db_resource_governance")));
 }
 
 #[tokio::test]
@@ -266,17 +280,18 @@ async fn cancelled_or_unconfirmed_original_read_stops_without_dispatching_siblin
     ] {
         let mut rows = replies();
         rows[8] = Err(ReadError::Stopped(stop));
-        let mut source = settings_source(rows, &request());
-        source.io.inner.shutdown = if stop == CollectionStop::CancellationUnconfirmed {
+        let mut io = reader(rows, &request());
+        let expected = if stop == CollectionStop::CancellationUnconfirmed {
             SourceShutdown::Unconfirmed
         } else {
             SourceShutdown::Quiescent
         };
+        io.shutdown = expected;
+        let mut source = fixture(io, &request(), None);
         assert_eq!(CollectionStop::from_error(&source.describe().await.unwrap_err()), stop);
         assert_eq!(source.query_count(), 9);
-        let expected = source.io.inner.shutdown;
         assert_eq!(source.close().await, expected);
-        assert_eq!(source.io.inner.closed, 1);
+        assert_eq!(source.trace.closed.load(std::sync::atomic::Ordering::SeqCst), 1);
     }
 }
 #[tokio::test]
@@ -308,8 +323,7 @@ async fn missing_or_nonprimary_owner_and_unsupported_platform_never_read_setting
         assert_eq!(source.query_count(), 4);
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
     }
-    let mut source = settings_source(replies(), &request());
-    source.io.generation = None;
+    let mut source = fixture(FakeRead::new(replies()), &request(), None);
     assert!(source.describe().await.is_err());
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
 }
@@ -336,8 +350,7 @@ async fn final_database_process_socket_role_and_clock_change_withdraw_completion
     drain(&mut source).await;
     assert!(!matches!(source.finish().await, Ok(SourceCompletion::Verified)));
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
-    let mut source = settings_source(replies(), &request());
-    source.io.change_at = Some(15);
+    let mut source = fixture(reader(replies(), &request()).change_generation_at(15), &request(), None);
     source.describe().await.unwrap();
     drain(&mut source).await;
     assert!(!matches!(source.finish().await, Ok(SourceCompletion::Verified)));
@@ -359,18 +372,34 @@ async fn operational_uses_its_own_local_file_owner_while_unrelated_plan_cache_re
             assert!(matches!(authority, subject::DatabaseAuthority::AzureOnly));
             (ErrorCode::Unsupported, 1)
         };
-        let mut source = StateSource::with_io(
-            FakeRead::new(replies).with_generation(1).with_query_limit(native_budget(&request).max_queries),
-            &request,
-            "fixture.invalid".into(),
-            1433,
-        )
-        .unwrap();
+        let (reader, trace) =
+            FakeRead::new(replies).with_generation(1).with_query_limit(native_budget(&request).max_queries).traced();
+        let mut source: Box<dyn TelemetrySource> = if dataset == SnapshotDataset::Operational {
+            Box::new(StateSource::with_io(reader, &request, "fixture.invalid".into(), 1433).unwrap())
+        } else {
+            let point = crate::QueryPlanPoint::CacheSummary;
+            let native = crate::telemetry::query_plan::from_reader(
+                reader,
+                point,
+                request.budget.max_snapshot_rows,
+                "fixture.invalid".into(),
+                1433,
+            );
+            Box::new(
+                culprit_core::facts::mssql::bind_query_plan_capture(
+                    native,
+                    point,
+                    &request,
+                    culprit_core::facts::mssql::bind_reader_work,
+                )
+                .unwrap(),
+            )
+        };
         assert_eq!(source.describe().await.unwrap_err().code, expected);
         assert_eq!(source.query_count(), queries);
         assert!(source.finish().await.is_err(), "no failed owner can verify a Settings or file census");
         assert_eq!(source.query_count(), queries, "failed ownership adds no population or final dispatch");
-        assert!(source.io.calls.iter().all(|call| !call.sql.contains("culprit_settings_frame")));
+        assert!(trace.sql.lock().unwrap().iter().all(|call| !call.contains("culprit_settings_frame")));
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
     }
 }
@@ -419,8 +448,7 @@ async fn a_valid_foreign_database_property_row_cannot_borrow_the_batch_authority
 
 #[tokio::test]
 async fn a_changed_held_connection_cannot_dispatch_the_catalog_batch_under_the_old_owner() {
-    let mut source = settings_source(replies(), &request());
-    source.io.change_at = Some(6);
+    let mut source = fixture(reader(replies(), &request()).change_generation_at(6), &request(), None);
     assert_eq!(CollectionStop::from_error(&source.describe().await.unwrap_err()), CollectionStop::SourceChanged);
     assert_eq!(source.query_count(), 6);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
@@ -471,8 +499,7 @@ async fn profiled_settings_bind_builtin_safety_emit_snapshot_acquisition_and_ref
     )
     .unwrap();
 
-    let mut source = settings_source(replies(), &bounded);
-    source.profile = Some(culprit_core::read_adapter::SourceProfileGuard::new(&bounded, &admission).unwrap());
+    let mut source = fixture(reader(replies(), &bounded), &bounded, Some(&admission));
     let description = source.describe().await.unwrap();
     assert!(description.partition_is_consistent());
     assert_eq!(
@@ -485,12 +512,22 @@ async fn profiled_settings_bind_builtin_safety_emit_snapshot_acquisition_and_ref
     assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
 
+    let mut retired = fixture(reader(replies(), &bounded), &bounded, Some(&admission));
+    retired.describe().await.unwrap();
+    let dispatches = retired.query_count();
+    retired.trace.retired.store(true, Ordering::SeqCst);
+    assert_eq!(
+        CollectionStop::from_error(&retired.read_page(TelemetryStream::SettingObservations, None).await.unwrap_err()),
+        CollectionStop::SourceChanged
+    );
+    assert_eq!(retired.query_count(), dispatches, "a buffered page cannot renew the retired socket");
+    assert_eq!(retired.close().await, SourceShutdown::Quiescent);
+
     // SQL Server 2019 (major 15) is refused before reading setting catalogs under builtin safety.
     let mut sql15 = replies();
     sql15[1] = Ok(vec![replace(&metadata(), &[("major", Val::Text("15".into()))])]);
     sql15[3] = Ok(vec![replace(&authority("2020-01-01T06:00:00Z"), &[("major", Val::Int(15))])]);
-    let mut refused = settings_source(sql15, &bounded);
-    refused.profile = Some(culprit_core::read_adapter::SourceProfileGuard::new(&bounded, &admission).unwrap());
+    let mut refused = fixture(reader(sql15, &bounded), &bounded, Some(&admission));
     assert_eq!(CollectionStop::from_error(&refused.describe().await.unwrap_err()), CollectionStop::SourceChanged);
     assert_eq!(refused.query_count(), 4);
     assert_eq!(refused.close().await, SourceShutdown::Quiescent);
@@ -531,10 +568,7 @@ async fn profiled_azure_sql_settings_operational_and_waits_bind_target_authority
     }
     settings_rows
         .extend([Ok(vec![super::super::tests::clock(true, "2020-01-01T06:02:01Z")]), Ok(vec![azure_identity.clone()])]);
-    let mut settings_src = settings_source(settings_rows, &settings_req);
-    let guard = culprit_core::read_adapter::SourceProfileGuard::new(&settings_req, &settings_admission).unwrap();
-    settings_src.builtin_policy = guard.builtin_policy().cloned();
-    settings_src.profile = Some(guard);
+    let mut settings_src = fixture(reader(settings_rows, &settings_req), &settings_req, Some(&settings_admission));
     let desc = settings_src.describe().await.unwrap();
     assert_eq!(desc.partition, SourcePartition::Target);
     assert_eq!(desc.target.database().unwrap().incarnation.as_deref(), Some("logical-guid"));
@@ -567,13 +601,9 @@ async fn profiled_azure_sql_settings_operational_and_waits_bind_target_authority
         Ok(vec![super::super::tests::clock(false, "2020-01-01T06:02:01Z")]),
         Ok(vec![azure_identity]),
     ];
-    let mut waits_src = StateSource::with_io(
-        Reader { inner: FakeRead::new(waits_rows), generation: Some(1), change_at: None },
-        &waits_req,
-        "fixture.invalid".into(),
-        1433,
-    )
-    .unwrap();
+    let mut waits_src =
+        StateSource::with_io(FakeRead::new(waits_rows).with_generation(1), &waits_req, "fixture.invalid".into(), 1433)
+            .unwrap();
     let guard = culprit_core::read_adapter::SourceProfileGuard::new(&waits_req, &waits_admission).unwrap();
     waits_src.builtin_policy = guard.builtin_policy().cloned();
     waits_src.profile = Some(guard);

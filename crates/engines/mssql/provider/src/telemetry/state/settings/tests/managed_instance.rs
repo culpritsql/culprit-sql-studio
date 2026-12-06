@@ -32,12 +32,12 @@ fn responses(major: u32) -> Vec<ReadResult<Vec<Rec>>> {
     rows[12] = Ok(vec![framed(replace(&crate::settings::tests::options(), &[("engine_edition", Val::Int(EDITION))]))]);
     rows
 }
-fn source(rows: Vec<ReadResult<Vec<Rec>>>, request: &CollectionRequest) -> StateSource<Reader> {
-    let mut source = settings_source(rows, request);
-    // Pay the actual existing session SET before the reader's17 native phases; never a synthetic filler query.
-    let native = ReadSession::budget_after_setup(settings_budget(&request.budget)).unwrap();
-    source.io.inner = source.io.inner.with_query_limit(native.max_queries);
-    source
+fn paid_reader(rows: Vec<ReadResult<Vec<Rec>>>, request: &CollectionRequest) -> FakeRead {
+    let native = ReadSession::budget_after_setup(super::super::bounded_budget(&request.budget)).unwrap();
+    reader(rows, request).with_query_limit(native.max_queries)
+}
+fn source(rows: Vec<ReadResult<Vec<Rec>>>, request: &CollectionRequest) -> SettingsFixture {
+    fixture(paid_reader(rows, request), request, None)
 }
 
 #[tokio::test]
@@ -104,14 +104,20 @@ async fn mi_current_settings_preserve_database_and_server_scopes_in_eighteen_tot
         assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
         assert_eq!(source.query_count() + ReadSession::SESSION_SETUP_QUERIES, super::super::MAX_QUERIES);
         assert_eq!(
-            source.io.inner.calls.iter().filter(|call| call.sql.contains("AS culprit_settings_frame")).count(),
+            source.trace.sql.lock().unwrap().iter().filter(|call| call.contains("AS culprit_settings_frame")).count(),
             4
         );
-        assert!(!source.io.inner.calls.iter().any(
-            |call| call.sql.contains("dm_user_db_resource_governance") || call.sql.contains("dm_db_resource_stats")
-        ));
+        assert!(
+            !source
+                .trace
+                .sql
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|call| call.contains("dm_user_db_resource_governance") || call.contains("dm_db_resource_stats"))
+        );
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
-        assert_eq!(source.io.inner.closed, 1);
+        assert_eq!(source.trace.closed.load(std::sync::atomic::Ordering::SeqCst), 1);
     }
 }
 
@@ -129,7 +135,7 @@ async fn mi_missing_recovery_process_or_known_primary_role_refuses_before_any_se
         let mut source = source(rows, &request());
         assert!(source.describe().await.is_err(), "{field}");
         assert_eq!(source.query_count(), 4);
-        assert!(source.io.inner.calls.iter().all(|call| !call.sql.contains("culprit_settings_frame")));
+        assert!(source.trace.sql.lock().unwrap().iter().all(|call| !call.contains("culprit_settings_frame")));
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
     }
     let mut rows = responses(12);
@@ -137,7 +143,7 @@ async fn mi_missing_recovery_process_or_known_primary_role_refuses_before_any_se
     let mut source = source(rows, &request());
     assert!(source.describe().await.is_err());
     assert_eq!(source.query_count(), 4, "a completed denied epoch leaves the ordinary authority unqualified");
-    assert!(source.io.inner.calls.iter().all(|call| !call.sql.contains("culprit_settings_frame")));
+    assert!(source.trace.sql.lock().unwrap().iter().all(|call| !call.contains("culprit_settings_frame")));
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
 }
 
@@ -200,10 +206,9 @@ async fn mi_recreated_database_restarted_process_changed_role_or_retired_final_l
             "socket" => {}
             _ => unreachable!(),
         }
-        let mut source = source(rows, &request());
-        if change == "socket" {
-            source.io.change_at = Some(15);
-        }
+        let io = paid_reader(rows, &request());
+        let io = if change == "socket" { io.change_generation_at(15) } else { io };
+        let mut source = fixture(io, &request(), None);
         source.describe().await.unwrap();
         drain(&mut source).await;
         assert!(!matches!(source.finish().await, Ok(SourceCompletion::Verified)), "{change}");
@@ -216,17 +221,18 @@ async fn mi_cancellation_and_stricter_query_caps_cannot_skip_final_native_author
     for stop in [CollectionStop::Cancelled, CollectionStop::CancellationUnconfirmed, CollectionStop::TimedOut] {
         let mut rows = responses(12);
         rows[8] = Err(ReadError::Stopped(stop));
-        let mut source = source(rows, &request());
-        assert_eq!(CollectionStop::from_error(&source.describe().await.unwrap_err()), stop);
-        assert_eq!(source.query_count(), 9);
-        source.io.inner.shutdown = if stop == CollectionStop::CancellationUnconfirmed {
+        let mut io = paid_reader(rows, &request());
+        let shutdown = if stop == CollectionStop::CancellationUnconfirmed {
             SourceShutdown::Unconfirmed
         } else {
             SourceShutdown::Quiescent
         };
-        let shutdown = source.io.inner.shutdown;
+        io.shutdown = shutdown;
+        let mut source = fixture(io, &request(), None);
+        assert_eq!(CollectionStop::from_error(&source.describe().await.unwrap_err()), stop);
+        assert_eq!(source.query_count(), 9);
         assert_eq!(source.close().await, shutdown);
-        assert_eq!(source.io.inner.closed, 1);
+        assert_eq!(source.trace.closed.load(std::sync::atomic::Ordering::SeqCst), 1);
     }
     let mut request = request();
     request.budget.max_queries = super::super::MAX_QUERIES - 1;
@@ -243,15 +249,14 @@ async fn a_settings_family_that_loses_its_socket_preserves_the_error_and_never_d
     for mi in [false, true] {
         let mut rows = if mi { responses(12) } else { replies() };
         rows[8] = Err(ReadError::Source(Error::new(ErrorCode::PermissionDenied, "original native catalog denial")));
-        let mut source = source(rows, &request());
-        source.io.change_at = Some(9);
+        let mut source = fixture(paid_reader(rows, &request()).change_generation_at(9), &request(), None);
         assert_eq!(source.describe().await.unwrap_err().code, ErrorCode::PermissionDenied);
         assert_eq!(source.query_count(), 9, "retired original cannot reopen to admit the next catalog");
         assert!(source.read_page(TelemetryStream::SettingObservations, None).await.is_err());
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
         for retired_after in [5, 6, 9, 14] {
-            let mut source = self::source(if mi { responses(12) } else { replies() }, &request());
-            source.io.change_at = Some(retired_after);
+            let io = paid_reader(if mi { responses(12) } else { replies() }, &request());
+            let mut source = fixture(io.change_generation_at(retired_after), &request(), None);
             assert_eq!(
                 CollectionStop::from_error(&source.describe().await.unwrap_err()),
                 CollectionStop::SourceChanged

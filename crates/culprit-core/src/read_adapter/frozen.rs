@@ -9,6 +9,9 @@ pub struct FrozenObservation {
 }
 #[async_trait::async_trait]
 pub trait ObservationReader: Send {
+    fn check_lifetime(&self) -> Result<()> {
+        Ok(())
+    }
     async fn observe(&mut self, request: &CollectionRequest) -> Result<FrozenObservation>;
     async fn verify(&mut self, description: &CollectionDescription) -> Result<bool>;
     fn query_count(&self) -> u32;
@@ -34,6 +37,9 @@ impl<F: Send, W: Send> BoundFrozenReader<F, W> {
 
 #[async_trait::async_trait]
 impl<F: Send, W: Send> ObservationReader for BoundFrozenReader<F, W> {
+    fn check_lifetime(&self) -> Result<()> {
+        self.native.check_lifetime()
+    }
     async fn observe(&mut self, request: &CollectionRequest) -> Result<FrozenObservation> {
         (self.frame)(self.native.observe().await?, request)
     }
@@ -106,6 +112,7 @@ impl<R: ObservationReader> TelemetrySource for FrozenSource<R> {
         self.reader.read_metrics()
     }
     async fn read_page(&mut self, stream: TelemetryStream, cursor: Option<&str>) -> Result<CollectionRead> {
+        self.reader.check_lifetime()?;
         self.progress.reading(stream, cursor)?;
         let result = self
             .streams

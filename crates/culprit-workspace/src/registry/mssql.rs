@@ -71,6 +71,15 @@ impl MssqlBinding {
         Ok(Box::new(culprit_core::facts::mssql::bind_census_capture(reader, request, bind_source_metrics)?))
     }
 
+    fn settings_source(
+        &self,
+        request: &CollectionRequest,
+        admission: Option<&SourceProfileAdmission>,
+    ) -> Result<Box<dyn TelemetrySource>> {
+        let reader = self.0.open_settings(&request.budget, activity_approval(request, admission)?)?;
+        Ok(Box::new(culprit_core::facts::mssql::bind_settings_capture(reader, request, bind_source_metrics)?))
+    }
+
     fn cleanup_source(
         &self,
         request: &CollectionRequest,
@@ -512,6 +521,7 @@ impl TelemetryProvider for MssqlBinding {
             }
             MssqlCollectionPlan::Cache(read, request) => self.cache_source(read, &request, None),
             MssqlCollectionPlan::Catalog(read, request) => self.catalog_source(read, &request),
+            MssqlCollectionPlan::Frozen(MssqlFrozenKind::Settings, request) => self.settings_source(&request, None),
             MssqlCollectionPlan::Frozen(MssqlFrozenKind::PoolSettings, request) => {
                 let reader = self.0.open_pool_settings(&request.subject, &request.budget)?;
                 Ok(Box::new(culprit_core::facts::mssql::bind_pool_settings_capture(
@@ -602,6 +612,9 @@ impl TelemetryProvider for MssqlBinding {
     ) -> Result<Box<dyn culprit_core::telemetry::TelemetrySource>> {
         profile.builtin_policy().ok_or_else(|| culprit_protocol::CollectionStop::SourceChanged.error())?;
         match profile.selector() {
+            RecipeSelector::Collection(TelemetryCollection::Snapshot(
+                culprit_core::telemetry::SnapshotDataset::Settings,
+            )) => self.settings_source(request, Some(profile)),
             RecipeSelector::Collection(TelemetryCollection::Snapshot(
                 culprit_core::telemetry::SnapshotDataset::Cleanup,
             )) => self.cleanup_source(request, Some(profile)),

@@ -24,10 +24,10 @@ mod numa_nodes;
 mod process_cpu;
 pub(super) use numa_nodes::bounded_budget as numa_nodes_budget;
 pub(super) use process_cpu::bounded_budget as process_cpu_budget;
+#[cfg(test)]
 mod settings;
 pub(super) mod suspect_pages;
 pub(super) use local_point::bounded_budget as local_point_budget;
-pub(super) use settings::bounded_budget as settings_budget;
 
 fn plain_dataset(selection: &CollectionSelection) -> Result<SnapshotDataset> {
     match selection {
@@ -63,8 +63,6 @@ fn native_budget(request: &CollectionRequest) -> CollectionBudget {
         == CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::SuspectPages))
     {
         suspect_pages::bounded_budget(&request.budget)
-    } else if request.selection == CollectionSelection::plain_snapshot(SnapshotDataset::Settings) {
-        settings_budget(&request.budget)
     } else {
         request.budget.clone()
     }
@@ -120,16 +118,6 @@ impl StateSource {
     ) -> Result<Self> {
         request.validate()?;
         let expected_budget = match &request.selection {
-            CollectionSelection::Snapshot {
-                dataset: SnapshotDataset::Settings,
-                source: None,
-                focus: None,
-                target: None,
-                partition: None,
-            } => {
-                request.subject.require_database()?;
-                settings_budget(&request.budget)
-            }
             CollectionSelection::Snapshot {
                 dataset: SnapshotDataset::Operational,
                 source: None,
@@ -242,9 +230,6 @@ impl<R: NativeRead> StateSource<R> {
     fn with_io(io: R, request: &CollectionRequest, host: String, port: u16) -> Result<Self> {
         request.validate()?;
         let dataset = plain_dataset(&request.selection)?;
-        if dataset == SnapshotDataset::Settings && matches!(&request.subject, CollectionSubject::Shared { .. }) {
-            return Err(invalid_data());
-        }
         subject::validate_dataset(&request.subject, dataset)?;
         let database_authority = subject::DatabaseAuthority::for_source(dataset, &request.subject)?;
         let mut request = request.clone();
@@ -255,7 +240,6 @@ impl<R: NativeRead> StateSource<R> {
                 dataset,
                 SnapshotDataset::Mssql(MssqlDataset::ProcessCpu)
                     | SnapshotDataset::Mssql(MssqlDataset::NumaNodes)
-                    | SnapshotDataset::Settings
                     | SnapshotDataset::Mssql(MssqlDataset::DatabasePerformanceCounters)
                     | SnapshotDataset::Mssql(MssqlDataset::SuspectPages)
             )
@@ -350,10 +334,8 @@ impl<R: NativeRead> StateSource<R> {
         if let Some(profile) = &self.profile {
             profile.check_connection(self.io.connection_generation())?;
         }
-        if matches!(
-            self.request.collection(),
-            TelemetryCollection::Snapshot(SnapshotDataset::Operational | SnapshotDataset::Settings)
-        ) && let Some(subject::Identity::LocalDatabase(owner)) = &self.identity
+        if matches!(self.request.collection(), TelemetryCollection::Snapshot(SnapshotDataset::Operational))
+            && let Some(subject::Identity::LocalDatabase(owner)) = &self.identity
         {
             owner.check_transport(self.io.connection_generation())?;
         }
@@ -463,28 +445,6 @@ impl<R: NativeRead> TelemetrySource for StateSource<R> {
         };
         if let Some(policy) = self.builtin_policy.as_ref().or_else(|| self.profile.as_ref()?.builtin_policy()) {
             verify_state_safety(&read.identity, policy)?;
-        }
-        if dataset == SnapshotDataset::Settings {
-            settings::require_profile(&read.identity)?;
-            if let Some(profile) = &self.profile {
-                match &read.identity {
-                    subject::Identity::LocalDatabase(owner) => {
-                        if let Some(policy) = profile.builtin_policy() {
-                            crate::builtin_safety::verify_settings(policy, owner)?;
-                        }
-                        let context = owner.completed(owner)?;
-                        profile.bind_native(&context, self.io.connection_generation())?;
-                        self.profile_observed_from = Some(context.observed_from);
-                    }
-                    subject::Identity::Database { .. } => {}
-                    _ => {
-                        return Err(culprit_model::Error::new(
-                            culprit_model::ErrorCode::Unsupported,
-                            culprit_model::t!("collection.unsupported"),
-                        ));
-                    }
-                }
-            }
         }
         if matches!(
             dataset,
@@ -636,7 +596,7 @@ impl<R: NativeRead> TelemetrySource for StateSource<R> {
                     }
                     SnapshotDataset::Mssql(MssqlDataset::WaitCounters) => "wait-counter-state",
                     SnapshotDataset::Replication => culprit_core::telemetry::MSSQL_REPLICATION_STATE_SOURCE,
-                    SnapshotDataset::Settings => "settings-state",
+                    SnapshotDataset::Settings => return Err(invalid_data()),
                     SnapshotDataset::Mssql(MssqlDataset::ProcessCpu)
                     | SnapshotDataset::Mssql(MssqlDataset::NumaNodes)
                     | SnapshotDataset::Mssql(MssqlDataset::HyperscaleLogComponents)
@@ -691,48 +651,16 @@ impl<R: NativeRead> TelemetrySource for StateSource<R> {
             }
             .into(),
             continuity: SourceContinuity::Unverified,
-            observation: if self.profile.is_some()
-                && dataset == SnapshotDataset::Settings
-                && matches!(self.identity, Some(subject::Identity::LocalDatabase(_)))
-            {
-                let subject::Identity::LocalDatabase(owner) = self.identity.as_ref().ok_or_else(invalid_data)? else {
-                    return Err(invalid_data());
-                };
-                let format = if owner.activity.edition == crate::probe::ENGINE_EDITION_MANAGED_INSTANCE {
-                    NativeSettingsFormat::AzureSqlManagedInstanceSettings
-                } else {
-                    NativeSettingsFormat::MssqlSettings
-                };
-                let partition = owner.source_partition()?;
-                SourceObservation::snapshot_acquisition(
-                    StateSnapshotDescription {
-                        dataset,
-                        observed_from: observed_from.clone(),
-                        observed_until: observed_until.clone(),
-                        records: self.rows.len() as u32,
-                        sources,
-                    },
-                    Box::new(NativeReadContext {
-                        target: owner.activity.database.clone().into(),
-                        partition,
-                        observed_from,
-                        observed_until,
-                        database_writable: owner.activity.writable,
-                    }),
-                    Some(NativeSettingsContext { format, version: owner.activity.major.to_string() }),
-                )
-            } else {
-                local_point::observation(
-                    StateSnapshotDescription {
-                        dataset,
-                        observed_from,
-                        observed_until,
-                        records: self.rows.len() as u32,
-                        sources,
-                    },
-                    self.identity.as_ref().ok_or_else(invalid_data)?,
-                )?
-            },
+            observation: local_point::observation(
+                StateSnapshotDescription {
+                    dataset,
+                    observed_from,
+                    observed_until,
+                    records: self.rows.len() as u32,
+                    sources,
+                },
+                self.identity.as_ref().ok_or_else(invalid_data)?,
+            )?,
         };
         let mut description = description;
         if let Some(authority) = pool_authority {

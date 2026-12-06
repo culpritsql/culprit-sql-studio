@@ -8,6 +8,7 @@ use std::sync::Arc;
 
 #[derive(Default)]
 pub(crate) struct ReadTrace {
+    pub(crate) retired: std::sync::atomic::AtomicBool,
     pub(crate) sql: std::sync::Mutex<Vec<String>>,
     pub(crate) closed: std::sync::atomic::AtomicU32,
 }
@@ -25,7 +26,9 @@ impl NativeRead for TracedRead {
         self.inner.queries()
     }
     fn connection_generation(&self) -> Option<u64> {
-        self.inner.connection_generation()
+        self.inner
+            .connection_generation()
+            .map(|generation| generation + u64::from(self.trace.retired.load(std::sync::atomic::Ordering::SeqCst)))
     }
     async fn close(&mut self) -> SourceShutdown {
         self.trace.closed.fetch_add(1, std::sync::atomic::Ordering::SeqCst);

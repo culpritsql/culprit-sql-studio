@@ -10,6 +10,7 @@ use culprit_model::{Error, ErrorCode, Result, t};
 enum ProfileRead {
     Activity,
     Cleanup,
+    Settings,
     Deadlock,
     State,
 }
@@ -20,7 +21,7 @@ const PROFILE_READS: &[(TelemetryCollection, ProfileRead)] = &[
     (TelemetryCollection::Snapshot(SnapshotDataset::Cleanup), ProfileRead::Cleanup),
     (TelemetryCollection::Snapshot(SnapshotDataset::Mssql(MssqlDataset::MemoryFailures)), ProfileRead::State),
     (TelemetryCollection::Snapshot(SnapshotDataset::Operational), ProfileRead::State),
-    (TelemetryCollection::Snapshot(SnapshotDataset::Settings), ProfileRead::State),
+    (TelemetryCollection::Snapshot(SnapshotDataset::Settings), ProfileRead::Settings),
     (TelemetryCollection::Snapshot(SnapshotDataset::Mssql(MssqlDataset::WaitCounters)), ProfileRead::State),
 ];
 
@@ -40,6 +41,7 @@ pub(super) fn profile_source(
         .ok_or_else(|| Error::new(ErrorCode::Unsupported, t!("collection.unsupported")))?;
     match read {
         ProfileRead::Activity => binding.census_source(request, Some(profile)),
+        ProfileRead::Settings => binding.settings_source(request, Some(profile)),
         ProfileRead::Cleanup => binding.cleanup_source(request, Some(profile)),
         ProfileRead::Deadlock | ProfileRead::State => binding.0.telemetry_source_for_profile(request, profile),
     }

@@ -47,7 +47,7 @@ pub use telemetry::collections_for as shared_resource_collections;
 pub use telemetry::{
     CacheEntryCapture, CleanupCapture, CurrentWorkCapture, ExecutionProfileCapture, MissingIndexCapture,
     PageHolderCapture, PagePopulationCapture, PageWriterCapture, PoolSettingsCapture, QueryPlanCapture,
-    RecoveryCapture,
+    RecoveryCapture, SettingsCapture,
 };
 mod live;
 mod local_source;
@@ -506,6 +506,13 @@ impl MssqlProvider {
             self.endpoint_port,
             guard,
         )
+    }
+    pub fn open_settings(
+        &self,
+        budget: &culprit_protocol::CollectionBudget,
+        profile: Option<ActivityApproval>,
+    ) -> Result<SettingsCapture> {
+        telemetry::open_settings(self.pool.clone(), budget, self.endpoint_host.clone(), self.endpoint_port, profile)
     }
     pub fn open_pool_settings(
         &self,
