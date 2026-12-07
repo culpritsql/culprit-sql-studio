@@ -85,6 +85,9 @@ pub struct ConnectionProfile {
     /// Supported connection-string authentication selector values declared by this engine as
     /// `(accepted_spelling, canonical_mechanism_id, auth_kind_slug)` tuples.
     pub connection_auth_selector_values: &'static [(&'static str, &'static str, &'static str)],
+    /// Recognised but unsupported connection-string authentication selector values declared by this engine
+    /// as `(accepted_spelling, closed_display_name)` tuples for safe import-skip notices.
+    pub unsupported_auth_selector_values: &'static [(&'static str, &'static str)],
     /// Canonical connection option key for application read-intent routing, if this engine declares one.
     pub application_intent_option: Option<&'static str>,
     pub entra_allowed_host_suffixes: &'static [&'static str],
@@ -788,6 +791,17 @@ impl Profile {
             .iter()
             .find(|(spelling, _, _)| spelling.eq_ignore_ascii_case(trimmed))
             .map(|(_, canonical, kind)| (*canonical, *kind))
+    }
+
+    /// Look up a recognised-but-unsupported connection-string authentication selector value declared by
+    /// this engine. Returns the closed display name, or `None` for any unrecognised text.
+    pub fn unsupported_connection_auth_selector(&self, value: &str) -> Option<&'static str> {
+        let trimmed = value.trim();
+        self.connection
+            .unsupported_auth_selector_values
+            .iter()
+            .find(|(spelling, _)| spelling.eq_ignore_ascii_case(trimmed))
+            .map(|(_, name)| *name)
     }
 
     /// Canonical application-intent connection option declared by this engine, if any.

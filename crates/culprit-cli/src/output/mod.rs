@@ -18,7 +18,9 @@ use culprit_core::{
     format, t,
 };
 use culprit_model::disclosure::SqlDisclosure;
-use culprit_workspace::{ConnectionInfo, DiscoveredDatabase, ImportCandidate, presentation::sections::ReportSections};
+use culprit_workspace::{
+    ConnectionInfo, DiscoveredDatabase, ImportCandidate, SkippedImport, presentation::sections::ReportSections,
+};
 use serde_json::{Value, json};
 
 use culprit_core::analysis::QueryOrder;
@@ -378,14 +380,36 @@ impl Out {
         }
     }
 
-    pub fn imported(&self, found: &[(&ImportCandidate, ResolvedEngine)], saved: &[ConnectionInfo], dry_run: bool) {
+    pub fn imported(
+        &self,
+        found: &[(&ImportCandidate, ResolvedEngine)],
+        saved: &[ConnectionInfo],
+        skipped: &[SkippedImport],
+        dry_run: bool,
+    ) {
         if self.format == Format::Json {
             let rows: Vec<_> = found.iter().map(|(candidate, _)| candidate).collect();
-            return self.json(&json!({ "connections": rows, "saved": saved, "dry_run": dry_run }));
+            let mut body = json!({ "connections": rows, "saved": saved, "dry_run": dry_run });
+            if !skipped.is_empty() {
+                body["skipped"] = json!(skipped);
+            }
+            return self.json(&body);
         }
-        if found.is_empty() {
-            println!("{} {}", t!("cli.import.none"), t!("cli.import.point_file"));
-            return;
+        print!("{}", self.format_imported_text(found, saved, skipped, dry_run));
+    }
+
+    pub(crate) fn format_imported_text(
+        &self,
+        found: &[(&ImportCandidate, ResolvedEngine)],
+        saved: &[ConnectionInfo],
+        skipped: &[SkippedImport],
+        dry_run: bool,
+    ) -> String {
+        use std::fmt::Write;
+        let mut out = String::new();
+        if found.is_empty() && skipped.is_empty() {
+            let _ = writeln!(out, "{} {}", t!("cli.import.none"), t!("cli.import.point_file"));
+            return out;
         }
         for &(c, owner) in found {
             let env = environment_word(c.environment);
@@ -400,7 +424,8 @@ impl Out {
                 c.port.map(|p| format!(":{p}")).unwrap_or_default(),
                 c.database.as_deref().map(|d| format!("/{d}")).unwrap_or_default()
             );
-            println!(
+            let _ = writeln!(
+                out,
                 "{}  {}  {:<10}  {}  {}  {}",
                 self.paint(BOLD, &format!("{:<28}", c.alias)),
                 self.paint(DIM, &format!("{:<11}", env)),
@@ -410,7 +435,7 @@ impl Out {
                 status
             );
             if let Some(note) = &c.note {
-                println!("    {}", self.paint(YELLOW, note));
+                let _ = writeln!(out, "    {}", self.paint(YELLOW, note));
             }
             if !c.options_not_imported.is_empty() || c.unnamed_options_not_imported > 0 {
                 let mut parts: Vec<String> = c.options_not_imported.clone();
@@ -418,16 +443,24 @@ impl Out {
                     parts.push(t!("cli.import.options_not_imported_more", count = c.unnamed_options_not_imported as i64));
                 }
                 let list = parts.join(", ");
-                println!("    {}", self.paint(DIM, &t!("cli.import.options_not_imported", options = list)));
+                let _ = writeln!(out, "    {}", self.paint(DIM, &t!("cli.import.options_not_imported", options = list)));
             }
         }
-        if dry_run && found.iter().any(|(c, _)| c.saved_as.is_none()) {
-            println!();
-            println!("{}", self.paint(DIM, &format!("{} {}", t!("cli.import.dry_run"), t!("cli.import.run_again"))));
-        } else if saved.iter().any(|s| s.auth == AuthKind::PASSWORD) {
-            println!();
-            println!("{}", self.paint(DIM, &t!("cli.import.passwords")));
+        for notice in skipped {
+            let _ = writeln!(out, "  {}", self.paint(YELLOW, &notice.message));
         }
+        if dry_run && found.iter().any(|(c, _)| c.saved_as.is_none()) {
+            let _ = writeln!(out);
+            let _ = writeln!(
+                out,
+                "{}",
+                self.paint(DIM, &format!("{} {}", t!("cli.import.dry_run"), t!("cli.import.run_again")))
+            );
+        } else if saved.iter().any(|s| s.auth == AuthKind::PASSWORD) {
+            let _ = writeln!(out);
+            let _ = writeln!(out, "{}", self.paint(DIM, &t!("cli.import.passwords")));
+        }
+        out
     }
 
     pub fn server(&self, server: &ServerInfo) {

@@ -11,8 +11,8 @@ fn preview_file(ws: &Workspace, source: ImportSource, name: &str, text: &str) ->
     let input = tempfile::tempdir().unwrap();
     let file = input.path().join(name);
     std::fs::write(&file, text).unwrap();
-    let candidates = read_prepared_file_in(source, &file, crate::fixture_admission::fixture_roster()).unwrap();
-    ws.pending_imports.publish(candidates).unwrap()
+    let scan = read_prepared_file_in(source, &file, crate::fixture_admission::fixture_roster()).unwrap();
+    ws.pending_imports.publish_scan(scan).unwrap()
 }
 
 fn selection(candidate: &ImportCandidate, alias: &str) -> ImportRequest {
@@ -1082,6 +1082,18 @@ fn import_classifies_url_options_reports_not_imported_keys_and_marks_unparseable
             "{skipped_alias} must not appear as a coerced candidate"
         );
     }
+    let skipped = ws.last_import_skipped();
+    assert_eq!(skipped.len(), 3, "preview must record typed skip notices for all 3 auth-selector skips: {skipped:?}");
+    let conflict_notice = skipped.iter().find(|s| s.alias == "mssql-conflict-auth").unwrap();
+    assert_eq!(conflict_notice.reason, ImportSkipReason::ConflictingAuthSelector);
+    assert!(conflict_notice.message.contains("mssql-conflict-auth"));
+    let krb_notice = skipped.iter().find(|s| s.alias == "mssql-unsupported-auth").unwrap();
+    assert_eq!(krb_notice.reason, ImportSkipReason::UnsupportedAuthSelector { flow: Some("Kerberos".into()) });
+    assert!(krb_notice.message.contains("Kerberos"));
+    let hostile_notice = skipped.iter().find(|s| s.alias == "mssql-hostile-auth").unwrap();
+    assert_eq!(hostile_notice.reason, ImportSkipReason::UnsupportedAuthSelector { flow: None });
+    let skipped_json = serde_json::to_string(&skipped).unwrap();
+    assert!(!skipped_json.contains("CANARY_HOSTILE_AUTH"), "unrecognised selector value leaked: {skipped_json}");
 
     // 1. Undeclared security-looking key keeps row + safe default TLS policy, names key in options_not_imported,
     // counts unsafe/overlong key in unnamed_options_not_imported, and never echoes any value or overlong key.

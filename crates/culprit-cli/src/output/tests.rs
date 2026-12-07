@@ -1742,3 +1742,52 @@ fn redacted_report_masks_summary_identities_nested_operational_fields_and_snapsh
         }
     }
 }
+
+#[test]
+fn cli_import_review_renders_not_imported_options_counts_and_skipped_notices_without_leaking_values() {
+    let dir = std::env::temp_dir().join(format!("culprit-cli-import-review-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("dataSources.xml");
+    std::fs::write(
+        &file,
+        r#"<project>
+          <data-source name="pg-review"><driver-ref>postgresql</driver-ref>
+            <jdbc-url>jdbc:postgresql://orders.example/shop?connect_timeout=CANARY_TMO&amp;trustServerCertificate=CANARY_SPOOF&amp;bad%0aCANARY_NL=CANARY_UNSAFE_VAL</jdbc-url>
+          </data-source>
+          <data-source name="ms-krb"><driver-ref>sqlserver</driver-ref>
+            <jdbc-url>jdbc:sqlserver://krb.database.windows.net;database=shop;Authentication=Kerberos</jdbc-url>
+          </data-source>
+          <data-source name="ms-hostile"><driver-ref>sqlserver</driver-ref>
+            <jdbc-url>jdbc:sqlserver://hostile.database.windows.net;database=shop;Authentication=CANARY_RAW_SELECTOR</jdbc-url>
+          </data-source>
+        </project>"#,
+    )
+    .unwrap();
+    let roster = culprit_portable_roster::builtin_roster();
+    let scan = culprit_workspace::import::read_file_with_skipped(
+        culprit_workspace::ImportSource::Datagrip,
+        &file,
+        &roster,
+    )
+    .unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(scan.candidates.len(), 1);
+    assert_eq!(scan.skipped.len(), 2);
+    let rows: Vec<_> = scan
+        .candidates
+        .iter()
+        .map(|candidate| (candidate, roster.require(&candidate.engine).unwrap()))
+        .collect();
+    let out = Out { format: Format::Text, color: false };
+    let rendered = out.format_imported_text(&rows, &[], &scan.skipped, true);
+    assert!(rendered.contains("Options not imported:"), "{rendered}");
+    assert!(rendered.contains("connect_timeout"), "{rendered}");
+    assert!(rendered.contains("trustServerCertificate"), "{rendered}");
+    assert!(rendered.contains("1 other option"), "{rendered}");
+    assert!(rendered.contains("ms-krb"), "{rendered}");
+    assert!(rendered.contains("Kerberos"), "{rendered}");
+    assert!(rendered.contains("ms-hostile"), "{rendered}");
+    for secret in ["CANARY_TMO", "CANARY_SPOOF", "CANARY_NL", "CANARY_UNSAFE_VAL", "CANARY_RAW_SELECTOR"] {
+        assert!(!rendered.contains(secret), "CLI import review leaked `{secret}`: {rendered}");
+    }
+}

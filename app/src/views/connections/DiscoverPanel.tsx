@@ -7,6 +7,7 @@ import type { ConnectionInfo } from "../../gen/ConnectionInfo";
 import type { ImportSelection } from "../../gen/ImportSelection";
 import type { ImportCandidate } from "../../gen/ImportCandidate";
 import type { ImportSource } from "../../gen/ImportSource";
+import type { SkippedImport } from "../../gen/SkippedImport";
 import { api, errorMessage, type ApiError } from "../../lib/api";
 import { admitEngine, engineLabel, unsupportedEngineMessage } from "../../lib/engines";
 import { hostAndPort } from "../../lib/format";
@@ -212,7 +213,10 @@ const SOURCES: ImportSource[] = ["ads", "vscode", "dbeaver", "datagrip"];
 /** Personal tool lists are short; past this, nothing is pre-ticked. Production connections are never pre-ticked. */
 const IMPORT_PRESELECT_LIMIT = 25;
 
-type ImportState = { status: "busy" } | { status: "done"; items: ImportCandidate[] } | { status: "error"; error: ApiError };
+type ImportState =
+  | { status: "busy" }
+  | { status: "done"; items: ImportCandidate[]; skipped: SkippedImport[] }
+  | { status: "error"; error: ApiError };
 
 function reviewedTarget(row: Pick<ConnectionReview, "host" | "port" | "database"> & { default_port?: number }): string {
   return `${hostAndPort(row.host, row.port ?? row.default_port)}${row.database ? `/${row.database}` : ""}`;
@@ -248,7 +252,9 @@ export function ImportPanel({ onDone }: { onDone: () => void }) {
       if (!current()) return;
       const items = await client.importCandidates(null);
       if (!current()) return;
-      setImport({ status: "done", items });
+      const skipped = (await client.importSkipped?.()) ?? [];
+      if (!current()) return;
+      setImport({ status: "done", items, skipped });
       const fresh = items.filter((c) => c.environment !== "production" && canSelect(c));
       setPicked(fresh.length <= IMPORT_PRESELECT_LIMIT ? Object.fromEntries(fresh.map((c) => [importKey(c), true])) : {});
       setAliases({});
@@ -263,7 +269,9 @@ export function ImportPanel({ onDone }: { onDone: () => void }) {
   }, []);
 
   const items = state.status === "done" ? state.items : [];
+  const allSkipped = state.status === "done" ? state.skipped : [];
   const shown = items.filter((c) => source === null || c.source === source);
+  const shownSkipped = allSkipped.filter((s) => source === null || s.source === source);
   const selected = items.filter((c) => picked[importKey(c)] && canSelect(c));
   const selectedElsewhere = source === null ? [] : selected.filter((c) => c.source !== source);
   const counts = Object.fromEntries(SOURCES.map((s) => [s, items.filter((c) => c.source === s).length]));
@@ -328,13 +336,14 @@ export function ImportPanel({ onDone }: { onDone: () => void }) {
           </div>
         </div>
       )}
-      {state.status === "done" && items.length === 0 && (
+      {state.status === "done" && items.length === 0 && allSkipped.length === 0 && (
         <div className="notice" style={{ marginTop: 12 }}>
           <div>
             {withElements(t("ui.import_panel.none", { command: slot(0) }), [<span key="command" className="mono">culprit conn import --file …</span>])}
           </div>
         </div>
       )}
+      {shownSkipped.length > 0 && <SkippedImportNotices items={shownSkipped} />}
       {(shown.length > 0 || selectedElsewhere.length > 0) && (
         <div className="discover-list">
           {shown.map(renderRow)}
@@ -380,7 +389,23 @@ type CandidateRowProps = {
   onAlias: (alias: string) => void;
 };
 
-function CandidateRow({ row, alias, checked, busy, identity, title, note, onPick, onAlias }: CandidateRowProps) {
+export function SkippedImportNotices({ items }: { items: SkippedImport[] }) {
+  if (items.length === 0) return null;
+  return (
+    <div className="notice" style={{ marginTop: 12 }}>
+      <div>
+        <b>{t("ui.import_panel.skipped_heading", { count: items.length })}</b>
+        {items.map((item) => (
+          <div key={`${item.source}/${item.file}/${item.alias}`} className="import-note">
+            {item.message}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+export function CandidateRow({ row, alias, checked, busy, identity, title, note, onPick, onAlias }: CandidateRowProps) {
   const id = useId();
   const identityId = `${id}-identity`;
   const review = row.saved_as ? undefined : row.review;

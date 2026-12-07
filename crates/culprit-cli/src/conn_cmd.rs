@@ -224,14 +224,18 @@ pub(crate) async fn run(ws: &Workspace, command: ConnCommand, out: &Out) -> culp
                 ImportFrom::Dbeaver => Some(ImportSource::Dbeaver),
                 ImportFrom::Datagrip => Some(ImportSource::Datagrip),
             };
-            let mut found = if args.files.is_empty() {
-                ws.import_candidates_in(source)?
+            let (mut found, skipped) = if args.files.is_empty() {
+                let scan = ws.import_candidates_scan_in(source)?;
+                (scan.candidates, scan.skipped)
             } else {
                 let mut all = Vec::new();
+                let mut skipped = Vec::new();
                 for file in &args.files {
-                    all.extend(ws.import_file_in(file, source)?);
+                    let scan = ws.import_file_scan_in(file, source)?;
+                    all.extend(scan.candidates);
+                    skipped.extend(scan.skipped);
                 }
-                all
+                (all, skipped)
             };
             let terms: Vec<String> = args.terms.iter().map(|t| t.to_ascii_lowercase()).collect();
             found.retain(|c| {
@@ -242,7 +246,7 @@ pub(crate) async fn run(ws: &Workspace, command: ConnCommand, out: &Out) -> culp
             let new: Vec<_> = found.iter().filter(|c| c.saved_as.is_none()).cloned().collect();
             let saved = if args.dry_run || new.is_empty() { Vec::new() } else { ws.import_connections_in(&new)? };
             let rows = admitted_rows(&found, ws.roster(), |row| &row.engine)?;
-            out.imported(&rows, &saved, args.dry_run);
+            out.imported(&rows, &saved, &skipped, args.dry_run);
             Ok(0)
         }
         ConnCommand::SetPassword { name } => {

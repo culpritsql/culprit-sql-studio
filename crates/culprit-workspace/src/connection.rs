@@ -922,13 +922,13 @@ impl Connections<'_> {
     /// Connections other tools on this machine keep (all tools when `source` is `None`), marked with the saved connection that
     /// already points at the same database. Reads metadata only; never passwords.
     pub(crate) fn import_candidates(&self, source: Option<ImportSource>) -> Result<Vec<ImportCandidate>> {
-        Ok(self.prepared_import_candidates(source)?.into_iter().map(import::PreparedImport::into_candidate).collect())
+        Ok(self.prepared_import_candidates(source)?.candidates.into_iter().map(import::PreparedImport::into_candidate).collect())
     }
 
     pub(crate) fn prepared_import_candidates(
         &self,
         source: Option<ImportSource>,
-    ) -> Result<Vec<import::PreparedImport>> {
+    ) -> Result<import::PreparedImportScan> {
         self.prepared_import_candidates_in(source, None)
     }
 
@@ -936,14 +936,14 @@ impl Connections<'_> {
         &self,
         source: Option<ImportSource>,
         roster: Option<&Roster>,
-    ) -> Result<Vec<import::PreparedImport>> {
-        let mut found = import::scan_prepared_in(source, roster.unwrap_or(self.roster));
+    ) -> Result<import::PreparedImportScan> {
+        let mut scan = import::scan_prepared_in(source, roster.unwrap_or(self.roster));
         import::reconcile_in(
-            found.iter_mut().map(|candidate| &mut candidate.row),
+            scan.candidates.iter_mut().map(|candidate| &mut candidate.row),
             &self.store.list()?,
             roster.unwrap_or(self.roster),
         );
-        Ok(found)
+        Ok(scan)
     }
 
     /// Connections in one file another tool wrote (`settings.json`, `data-sources.json`, `dataSources.xml`).
@@ -961,17 +961,29 @@ impl Connections<'_> {
         source: Option<ImportSource>,
         roster: Option<&Roster>,
     ) -> Result<Vec<ImportCandidate>> {
+        Ok(self.import_file_scan_in(path, source, roster)?.candidates)
+    }
+
+    fn import_file_scan_in(
+        &self,
+        path: &std::path::Path,
+        source: Option<ImportSource>,
+        roster: Option<&Roster>,
+    ) -> Result<import::ImportScan> {
         let source = match source {
             Some(s) => s,
             None => import::guess_source(path)?,
         };
-        let mut found = import::read_prepared_file_in(source, path, roster.unwrap_or(self.roster))?;
+        let mut scan = import::read_prepared_file_in(source, path, roster.unwrap_or(self.roster))?;
         import::reconcile_in(
-            found.iter_mut().map(|candidate| &mut candidate.row),
+            scan.candidates.iter_mut().map(|candidate| &mut candidate.row),
             &self.store.list()?,
             roster.unwrap_or(self.roster),
         );
-        Ok(found.into_iter().map(import::PreparedImport::into_candidate).collect())
+        Ok(import::ImportScan {
+            candidates: scan.candidates.into_iter().map(import::PreparedImport::into_candidate).collect(),
+            skipped: scan.skipped,
+        })
     }
 
     /// Save imported connections. All are checked before any is written; password connections ask for their password later.
@@ -984,9 +996,7 @@ impl Connections<'_> {
         let rows = items
             .iter()
             .map(|candidate| {
-                let effective_auth =
-                    if candidate.auth == AuthKind::AWS_IAM { AuthKind::PASSWORD } else { candidate.auth.clone() };
-                self.establish_target(&candidate.engine, &effective_auth, Some(active_roster))?;
+                self.establish_target(&candidate.engine, &candidate.auth, Some(active_roster))?;
                 let (stored, _) = import::prepare_in(candidate, active_roster)?;
                 Ok((candidate.alias.clone(), stored))
             })
@@ -1720,16 +1730,27 @@ impl crate::Workspace {
     }
 
     pub fn import_candidates_in(&self, source: Option<ImportSource>) -> Result<Vec<ImportCandidate>> {
-        Ok(self
-            .connection_service()
-            .prepared_import_candidates_in(source, Some(self.roster()))?
-            .into_iter()
-            .map(import::PreparedImport::into_candidate)
-            .collect())
+        Ok(self.import_candidates_scan_in(source)?.candidates)
+    }
+
+    pub fn import_candidates_scan_in(&self, source: Option<ImportSource>) -> Result<import::ImportScan> {
+        let scan = self.connection_service().prepared_import_candidates_in(source, Some(self.roster()))?;
+        Ok(import::ImportScan {
+            candidates: scan.candidates.into_iter().map(import::PreparedImport::into_candidate).collect(),
+            skipped: scan.skipped,
+        })
     }
 
     pub fn import_file_in(&self, path: &std::path::Path, source: Option<ImportSource>) -> Result<Vec<ImportCandidate>> {
         self.connection_service().import_file_in(path, source, Some(self.roster()))
+    }
+
+    pub fn import_file_scan_in(
+        &self,
+        path: &std::path::Path,
+        source: Option<ImportSource>,
+    ) -> Result<import::ImportScan> {
+        self.connection_service().import_file_scan_in(path, source, Some(self.roster()))
     }
 
     pub fn import_connections_in(&self, items: &[ImportCandidate]) -> Result<Vec<ConnectionInfo>> {
@@ -1738,7 +1759,11 @@ impl crate::Workspace {
 
     pub fn preview_import_candidates_in(&self, source: Option<ImportSource>) -> Result<Vec<ImportCandidate>> {
         self.pending_imports
-            .publish(self.connection_service().prepared_import_candidates_in(source, Some(self.roster()))?)
+            .publish_scan(self.connection_service().prepared_import_candidates_in(source, Some(self.roster()))?)
+    }
+
+    pub fn last_import_skipped(&self) -> Vec<import::SkippedImport> {
+        self.pending_imports.last_skipped()
     }
 
     pub fn import_reviewed_connections_in(&self, requests: &[crate::ImportRequest]) -> Result<Vec<ConnectionInfo>> {

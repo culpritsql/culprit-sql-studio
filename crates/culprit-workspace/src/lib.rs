@@ -136,7 +136,7 @@ pub use culprit_core::SshConfig;
 pub use culprit_core::analysis::{query_runtime_fragments, query_wait_fragments, source_overhead};
 
 pub use discover::{Cloud, DiscoveredDatabase, DiscoveryResult};
-pub use import::{ImportCandidate, ImportRequest, ImportSelection, ImportSource};
+pub use import::{ImportCandidate, ImportRequest, ImportScan, ImportSelection, ImportSkipReason, ImportSource, SkippedImport};
 pub use marks::Mark;
 pub use operation::run_blocking;
 mod request_operation;
@@ -704,7 +704,7 @@ impl Workspace {
 
     /// Issue selection identifiers for the desktop's current import preview.
     pub fn preview_import_candidates(&self, source: Option<ImportSource>) -> Result<Vec<ImportCandidate>> {
-        self.pending_imports.publish(self.connection_service().prepared_import_candidates(source)?)
+        self.pending_imports.publish_scan(self.connection_service().prepared_import_candidates(source)?)
     }
 
     /// Save only data issued in the desktop preview, with the user's alias and environment choices.

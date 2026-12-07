@@ -26,13 +26,18 @@ struct ConnectionDraft {
     ignored_options: Vec<String>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum ImportAuthSelector {
+    Unseen,
+    Selected(AuthKind),
+    Conflicting,
+    Unsupported { known_flow: Option<&'static str> },
+}
+
 pub(crate) struct ImportedConnection {
     pub(crate) spec: ConnectionSpec,
-    /// Explicit authentication kind from a single valid declared `Authentication=` selector, if present.
-    pub(crate) explicit_auth: Option<AuthKind>,
-    /// True when `Authentication=` was present with a conflicting or unsupported value.
-    #[allow(dead_code)]
-    pub(crate) auth_selector_invalid: bool,
+    /// Outcome of any declared `Authentication=` selector in the connection string.
+    pub(crate) auth_selector: ImportAuthSelector,
     /// Safe key names (<= 64 printable ASCII identifier chars) not imported (never values).
     pub(crate) options_not_imported: Vec<String>,
     /// Count of non-imported option keys whose names were omitted as unsafe or overlong.
@@ -72,6 +77,8 @@ impl ConnectionDraft {
     }
 
     fn complete_for_import(mut self, profile: Option<&culprit_core::Profile>) -> ImportedConnection {
+        // URL credentials are never carried out of import parsing.
+        self.spec.password = None;
         let security = profile.and_then(culprit_core::Profile::connection_security);
         let mut options_not_imported = Vec::new();
         let mut unnamed_options_not_imported = 0u32;
@@ -79,7 +86,8 @@ impl ConnectionDraft {
         enum AuthSelectorState {
             Unseen,
             Single(&'static str, AuthKind),
-            Invalid,
+            Conflicting,
+            Unsupported(Option<&'static str>),
         }
         let mut auth_selector = AuthSelectorState::Unseen;
 
@@ -90,22 +98,21 @@ impl ConnectionDraft {
                         Some((canonical, kind)) => match &auth_selector {
                             AuthSelectorState::Unseen => auth_selector = AuthSelectorState::Single(canonical, kind),
                             AuthSelectorState::Single(existing, _) if *existing == canonical => {}
-                            AuthSelectorState::Single(_, _) | AuthSelectorState::Invalid => {
-                                auth_selector = AuthSelectorState::Invalid;
-                                record_not_imported_option(
-                                    &key,
-                                    &mut options_not_imported,
-                                    &mut unnamed_options_not_imported,
-                                );
+                            AuthSelectorState::Single(_, _)
+                            | AuthSelectorState::Conflicting
+                            | AuthSelectorState::Unsupported(_) => {
+                                auth_selector = AuthSelectorState::Conflicting;
                             }
                         },
                         None => {
-                            auth_selector = AuthSelectorState::Invalid;
-                            record_not_imported_option(
-                                &key,
-                                &mut options_not_imported,
-                                &mut unnamed_options_not_imported,
-                            );
+                            let known = profile.and_then(|p| p.unsupported_connection_auth_selector(&value));
+                            auth_selector = match &auth_selector {
+                                AuthSelectorState::Unseen => AuthSelectorState::Unsupported(known),
+                                AuthSelectorState::Unsupported(existing) if *existing == known && known.is_some() => {
+                                    AuthSelectorState::Unsupported(known)
+                                }
+                                _ => AuthSelectorState::Conflicting,
+                            };
                         }
                     }
                 }
@@ -147,8 +154,9 @@ impl ConnectionDraft {
             }
             // Credentials in the URL (user/password) and undeclared keys are never stored or echoed;
             // only safe key names (<= 64 printable ASCII identifier chars) are carried, others counted.
-            let _ = is_url_credential_key(&key);
-            record_not_imported_option(&key, &mut options_not_imported, &mut unnamed_options_not_imported);
+            if !is_url_credential_key(&key) {
+                record_not_imported_option(&key, &mut options_not_imported, &mut unnamed_options_not_imported);
+            }
         }
 
         for (canonical, value) in honoured {
@@ -156,18 +164,18 @@ impl ConnectionDraft {
                 self.spec.options.insert(canonical.into(), value);
             }
         }
-        let (explicit_auth, auth_selector_invalid) = match auth_selector {
-            AuthSelectorState::Unseen => (None, false),
+        let auth_selector = match auth_selector {
+            AuthSelectorState::Unseen => ImportAuthSelector::Unseen,
             AuthSelectorState::Single(_, kind) => {
                 self.spec.auth = kind.clone();
-                (Some(kind), false)
+                ImportAuthSelector::Selected(kind)
             }
-            AuthSelectorState::Invalid => (None, true),
+            AuthSelectorState::Conflicting => ImportAuthSelector::Conflicting,
+            AuthSelectorState::Unsupported(known_flow) => ImportAuthSelector::Unsupported { known_flow },
         };
         ImportedConnection {
             spec: self.spec,
-            explicit_auth,
-            auth_selector_invalid,
+            auth_selector,
             options_not_imported,
             unnamed_options_not_imported,
         }
@@ -179,9 +187,14 @@ pub fn parse_with_roster(input: &str, roster: &Roster) -> Result<ConnectionSpec>
 }
 
 /// Parse connection identity, classified options, and optional explicit auth selector for external tool import,
-/// where `import::tls::SourceTls` inspects the raw source properties independently for TLS settings.
-pub(crate) fn parse_for_import(input: &str, roster: &Roster) -> Result<ImportedConnection> {
-    let draft = select_engine(input, None)?;
+/// classifying options against the final engine (`picked` when supplied by the external tool's driver metadata).
+/// `import::tls::SourceTls` inspects the raw source properties independently for TLS settings.
+pub(crate) fn parse_for_import_as(
+    input: &str,
+    picked: Option<EngineId>,
+    roster: &Roster,
+) -> Result<ImportedConnection> {
+    let draft = select_engine(input, picked)?;
     let engine = draft.spec.engine.as_ref().map(|id| roster.require(id)).transpose()?;
     Ok(draft.complete_for_import(engine.map(|owner| owner.spec())))
 }

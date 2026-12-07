@@ -8,6 +8,7 @@ use culprit_core::Secret;
 use culprit_workspace::SshConfig;
 use culprit_workspace::{
     ConnectionInfo, ConnectionSettings, ImportCandidate, ImportRequest, ImportSource, NewConnection, ParsedConnection,
+    SkippedImport,
 };
 use tauri::State;
 use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
@@ -197,6 +198,10 @@ pub(crate) async fn import_candidates(
     source: Option<ImportSource>,
 ) -> Result<Vec<ImportCandidate>> {
     blocking_workspace(ws.inner().clone(), lang.current(), move |ws| ws.preview_import_candidates_in(source)).await
+}
+#[tauri::command]
+pub(crate) async fn import_skipped(ws: Ws<'_>, lang: AppLang<'_>) -> Result<Vec<SkippedImport>> {
+    blocking_workspace(ws.inner().clone(), lang.current(), move |ws| Ok(ws.last_import_skipped())).await
 }
 #[tauri::command]
 pub(crate) async fn import_connections(

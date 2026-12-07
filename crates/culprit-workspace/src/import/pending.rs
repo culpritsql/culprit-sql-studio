@@ -1,8 +1,10 @@
+use std::sync::Mutex;
+
 use culprit_core::{Environment, Error, Result, t};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use super::{ImportCandidate, PreparedImport};
+use super::{ImportCandidate, PreparedImport, PreparedImportScan, SkippedImport};
 use crate::{connection_preview::PendingPreview, store::StoredConnection};
 
 /// The desktop's choices for a row in its current import preview.
@@ -23,7 +25,10 @@ pub enum ImportRequest {
 }
 
 #[derive(Default)]
-pub(crate) struct PendingImports(PendingPreview<PendingImport>);
+pub(crate) struct PendingImports {
+    preview: PendingPreview<PendingImport>,
+    skipped: Mutex<Vec<SkippedImport>>,
+}
 
 #[derive(Clone, Serialize)]
 struct PendingImport {
@@ -32,8 +37,18 @@ struct PendingImport {
 }
 
 impl PendingImports {
+    pub(crate) fn publish_scan(&self, scan: PreparedImportScan) -> Result<Vec<ImportCandidate>> {
+        let published = self.publish(scan.candidates)?;
+        *self.skipped.lock().unwrap_or_else(|e| e.into_inner()) = scan.skipped;
+        Ok(published)
+    }
+
+    pub(crate) fn last_skipped(&self) -> Vec<SkippedImport> {
+        self.skipped.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
     pub(crate) fn publish(&self, mut candidates: Vec<PreparedImport>) -> Result<Vec<ImportCandidate>> {
-        self.0.publish(&mut candidates, preview_changed, |candidate, id| {
+        self.preview.publish(&mut candidates, preview_changed, |candidate, id| {
             candidate.row.candidate_id = Some(id);
             let echo = echo_digest(&candidate.row).ok_or_else(preview_changed)?;
             Ok(Some(PendingImport { row: candidate.stored.clone(), echo }))
@@ -48,7 +63,7 @@ impl PendingImports {
     ) -> Result<R> {
         let choices = requests.iter().map(choices).collect::<Result<Vec<_>>>()?;
         let ids = choices.iter().map(|(id, ..)| *id).collect::<Vec<_>>();
-        self.0.select(&ids, preview_changed, |rows, retire| {
+        self.preview.select(&ids, preview_changed, |rows, retire| {
             let candidates = rows
                 .into_iter()
                 .zip(choices)
@@ -66,7 +81,7 @@ impl PendingImports {
 
     #[cfg(test)]
     pub(crate) fn expire(&self) {
-        self.0.expire();
+        self.preview.expire();
     }
 }
 

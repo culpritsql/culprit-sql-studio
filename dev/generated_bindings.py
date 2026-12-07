@@ -142,8 +142,8 @@ PROTOCOL = frozenset(name + ".ts" for name in """
 WORKSPACE = frozenset(name + ".ts" for name in """
     AgentAccess ApprovalOutcome ApprovalRequest AuditEntry AuditOutcome
     Catalog CatalogColumn CatalogTable ConnectionInfo ConnectionSaveWarning ConnectionSettings
-    DeviceCodePrompt EventLog EventsRequest ImportCandidate ImportNotice ImportSelection ImportSource
-    Mark NewConnection ParsedConnection PopulationReports ReportSummary SaveQuery SavedQuery SignInEvent
+    DeviceCodePrompt EventLog EventsRequest ImportCandidate ImportNotice ImportSelection ImportSkipReason ImportSource
+    Mark NewConnection ParsedConnection PopulationReports ReportSummary SaveQuery SavedQuery SignInEvent SkippedImport
 """.split())
 CLOUD = frozenset({"Cloud.ts", "DiscoveredDatabase.ts", "DiscoveryResult.ts", "discovery.json"})
 CORE_REPLIES = frozenset({

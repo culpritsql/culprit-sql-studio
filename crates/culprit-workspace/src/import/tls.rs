@@ -54,8 +54,19 @@ impl SourceTls {
     }
 
     /// The parser's options map is lossy. Use the original property pairs to detect disagreement.
+    pub(super) fn apply_for_profile(&self, spec: &mut ConnectionSpec, profile: &culprit_core::Profile) -> ImportTls {
+        let kept = honoured_options(profile, &spec.options);
+        let security = profile.connection_security();
+        let result = self.apply_in(spec, security.as_ref());
+        for (key, value) in kept {
+            spec.options.entry(key).or_insert(value);
+        }
+        result
+    }
+
+    /// The parser's options map is lossy. Use the original property pairs to detect disagreement.
     pub(super) fn apply_in(&self, spec: &mut ConnectionSpec, security: Option<&ConnectionSecuritySpec>) -> ImportTls {
-        spec.options = application_intent(&spec.options);
+        spec.options.clear();
         let Some(security) = security else {
             return ImportTls { imported_mode: false, omitted: self.parse_failed };
         };
@@ -132,12 +143,23 @@ impl From<&BTreeMap<String, String>> for SourceTls {
     }
 }
 
-pub(super) fn application_intent(options: &BTreeMap<String, String>) -> BTreeMap<String, String> {
-    options
-        .iter()
-        .find(|(key, _)| key.eq_ignore_ascii_case("applicationIntent"))
-        .map(|(_, value)| BTreeMap::from([("applicationIntent".to_owned(), value.clone())]))
-        .unwrap_or_default()
+/// Keep only non-TLS options declared by `profile` (`connection_option` or `auth_option`), stored under
+/// their canonical key with trimmed non-empty values.
+pub(super) fn honoured_options(
+    profile: &culprit_core::Profile,
+    options: &BTreeMap<String, String>,
+) -> BTreeMap<String, String> {
+    let mut kept = BTreeMap::new();
+    for (key, value) in options {
+        let trimmed = value.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if let Some(canonical) = profile.connection_option(key).or_else(|| profile.auth_option(key)) {
+            kept.entry(canonical.to_owned()).or_insert_with(|| trimmed.to_owned());
+        }
+    }
+    kept
 }
 
 fn keys<'a>(name: &'a str, aliases: &'a [String]) -> impl Iterator<Item = &'a str> {
