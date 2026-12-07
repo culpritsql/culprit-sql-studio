@@ -698,3 +698,120 @@ fn option_map_conflicts_invalid_booleans_and_declared_aliases_are_refused_across
     );
     assert_eq!(review.ca_certificate, None);
 }
+
+#[test]
+#[cfg(not(target_family = "wasm"))]
+fn route_apply_uses_exact_declared_aliases_and_errors_name_option_without_leaking_values() {
+    let roster = culprit_portable_roster::builtin_roster();
+
+    // 1. apply_in clears exact ASCII case-insensitive declared spellings only, never foreign-engine or separator-mangled keys.
+    let mut mssql = spec(crate::engine_ids::MSSQL);
+    mssql.options = BTreeMap::from([
+        ("ENCRYPT".into(), "false".into()),
+        ("TRUSTSERVERCERTIFICATECA".into(), "/old.pem".into()),
+        ("sslrootcert".into(), "/foreign-pg.pem".into()),
+        ("region".into(), "eu-west-1".into()),
+    ]);
+    let mssql_owner = crate::test_support::engine(&roster, &crate::engine_ids::MSSQL);
+    ConnectionSecurity { mode: Some("true".into()), ..Default::default() }
+        .apply_in(&mut mssql, mssql_owner)
+        .unwrap();
+    assert_eq!(
+        mssql.options,
+        BTreeMap::from([
+            ("encrypt".into(), "true".into()),
+            ("sslrootcert".into(), "/foreign-pg.pem".into()),
+            ("region".into(), "eu-west-1".into()),
+        ]),
+        "MSSQL apply_in must not hardcode clearing PostgreSQL's sslrootcert"
+    );
+
+    let mut pg = spec(crate::engine_ids::POSTGRES);
+    pg.options = BTreeMap::from([
+        ("SSL-MODE".into(), "disable".into()),
+        ("SSL_CA".into(), "/old.pem".into()),
+        ("ssl--mode".into(), "mangled".into()),
+        ("trustServerCertificateCA".into(), "/foreign-mssql.pem".into()),
+        ("region".into(), "eu-west-1".into()),
+    ]);
+    let pg_owner = crate::test_support::engine(&roster, &crate::engine_ids::POSTGRES);
+    ConnectionSecurity { mode: Some("verify-full".into()), ..Default::default() }
+        .apply_in(&mut pg, pg_owner)
+        .unwrap();
+    assert_eq!(
+        pg.options,
+        BTreeMap::from([
+            ("sslmode".into(), "verify-full".into()),
+            ("ssl--mode".into(), "mangled".into()),
+            ("trustServerCertificateCA".into(), "/foreign-mssql.pem".into()),
+            ("region".into(), "eu-west-1".into()),
+        ]),
+        "PostgreSQL apply_in must clear declared spellings only (exact ASCII case-insensitive)"
+    );
+
+    // 2. validate_security errors across all five network engines name the option and never echo option values.
+    for (engine, options, expected_option, canaries) in [
+        (
+            crate::engine_ids::POSTGRES,
+            vec![("sslrootcert", "/CANARY_PG_A.pem"), ("ssl-ca", "/CANARY_PG_B.pem")],
+            "sslrootcert",
+            &["CANARY_PG_A", "CANARY_PG_B"][..],
+        ),
+        (
+            crate::engine_ids::YUGABYTE,
+            vec![("sslrootcert", "/CANARY_YB_A.pem"), ("ssl_ca", "/CANARY_YB_B.pem")],
+            "sslrootcert",
+            &["CANARY_YB_A", "CANARY_YB_B"][..],
+        ),
+        (
+            crate::engine_ids::MYSQL,
+            vec![("ssl-ca", "/CANARY_MY_A.pem"), ("sslca", "/CANARY_MY_B.pem")],
+            "ssl-ca",
+            &["CANARY_MY_A", "CANARY_MY_B"][..],
+        ),
+        (
+            crate::engine_ids::CLICKHOUSE,
+            vec![("sslrootcert", "/CANARY_CH_A.pem"), ("ssl-ca", "/CANARY_CH_B.pem")],
+            "sslrootcert",
+            &["CANARY_CH_A", "CANARY_CH_B"][..],
+        ),
+        (
+            crate::engine_ids::MSSQL,
+            vec![("TrustServerCertificateCA", "/CANARY_MS_A.pem"), ("trustServerCertificateCA", "/CANARY_MS_B.pem")],
+            "trustServerCertificateCA",
+            &["CANARY_MS_A", "CANARY_MS_B"][..],
+        ),
+        (
+            crate::engine_ids::MSSQL,
+            vec![("TrustServerCertificate", "CANARY_BAD_BOOL")],
+            "trustServerCertificate",
+            &["CANARY_BAD_BOOL"][..],
+        ),
+        (
+            crate::engine_ids::MSSQL,
+            vec![("HostNameInCertificate", "CANARY_HOST_A"), ("hostNameInCertificate", "CANARY_HOST_B")],
+            "hostNameInCertificate",
+            &["CANARY_HOST_A", "CANARY_HOST_B"][..],
+        ),
+    ] {
+        let mut s = spec(engine.clone());
+        for (k, v) in options {
+            s.options.insert(k.into(), v.into());
+        }
+        let err = crate::test_support::connection(&roster, &s)
+            .validate_security()
+            .expect_err(&format!("{engine} must refuse conflicting/invalid option `{expected_option}`"));
+        assert_eq!(err.code, crate::ErrorCode::InvalidInput, "{engine} {expected_option}");
+        let serialized = serde_json::to_string(&err).unwrap();
+        assert!(
+            serialized.contains(expected_option),
+            "{engine}: error must name `{expected_option}`, got: {serialized}"
+        );
+        for canary in canaries {
+            assert!(
+                !serialized.contains(canary),
+                "{engine}: error must never echo `{canary}`, got: {serialized}"
+            );
+        }
+    }
+}

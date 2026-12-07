@@ -1217,6 +1217,164 @@ mod tests {
         assert_eq!(mssql.option("trustServerCertificate"), Some("false"));
         assert_eq!(mssql.option("hostNameInCertificate"), Some("db.example"));
     }
+
+    #[test]
+    fn tls_options_are_engine_owned_isolated_non_leaking_and_free_of_generic_literals() {
+        let roster = culprit_portable_roster::builtin_roster();
+
+        // (a) Every network engine refuses conflicting CA spellings and never leaks option values.
+        for (engine_label, input, expected_option, canaries) in [
+            (
+                "postgres",
+                "postgres://u@db.example:5432/shop?sslrootcert=/secret/CANARY_PG_A.pem&ssl-ca=/secret/CANARY_PG_B.pem",
+                "sslrootcert",
+                &["CANARY_PG_A", "CANARY_PG_B"][..],
+            ),
+            (
+                "yugabyte",
+                "yugabyte://u@db.example:5433/shop?sslrootcert=/secret/CANARY_YB_A.pem&ssl_ca=/secret/CANARY_YB_B.pem",
+                "sslrootcert",
+                &["CANARY_YB_A", "CANARY_YB_B"][..],
+            ),
+            (
+                "mysql",
+                "mysql://u@db.example:3306/shop?ssl-ca=/secret/CANARY_MY_A.pem&sslca=/secret/CANARY_MY_B.pem",
+                "ssl-ca",
+                &["CANARY_MY_A", "CANARY_MY_B"][..],
+            ),
+            (
+                "clickhouse",
+                "clickhouse://u@db.example:8443/analytics?sslrootcert=/secret/CANARY_CH_A.pem&ssl-ca=/secret/CANARY_CH_B.pem",
+                "sslrootcert",
+                &["CANARY_CH_A", "CANARY_CH_B"][..],
+            ),
+            (
+                "mssql",
+                "Server=db.example;TrustServerCertificateCA=/secret/CANARY_MS_A.pem;trustServerCertificateCA=/secret/CANARY_MS_B.pem",
+                "trustServerCertificateCA",
+                &["CANARY_MS_A", "CANARY_MS_B"][..],
+            ),
+            (
+                "mssql-hostname",
+                "Server=db.example;HostNameInCertificate=CANARY_HOST_A.internal;hostNameInCertificate=CANARY_HOST_B.internal",
+                "hostNameInCertificate",
+                &["CANARY_HOST_A", "CANARY_HOST_B"][..],
+            ),
+            (
+                "mssql-trust-invalid",
+                "Server=db.example;TrustServerCertificate=CANARY_BAD_BOOL",
+                "trustServerCertificate",
+                &["CANARY_BAD_BOOL"][..],
+            ),
+        ] {
+            let err = parse_as_in(input, None, &roster)
+                .err()
+                .unwrap_or_else(|| panic!("{engine_label} must refuse conflicting/invalid security options"));
+            assert_eq!(err.code, culprit_core::ErrorCode::InvalidInput, "{engine_label}");
+            let serialized = serde_json::to_string(&err).unwrap();
+            assert!(
+                serialized.contains(expected_option),
+                "{engine_label}: error must name option `{expected_option}`, got: {serialized}"
+            );
+            for canary in canaries {
+                assert!(
+                    !serialized.contains(canary),
+                    "{engine_label}: error must never echo option value `{canary}`, got: {serialized}"
+                );
+            }
+        }
+
+        // (b) Cross-engine spellings and separator-mangled undeclared spellings are not treated as security options.
+        let mssql_foreign = parse_as_in(
+            "mssql://u@db.example:1433/shop?sslmode=disable&sslrootcert=/canary.pem&ssl-ca=/canary2.pem",
+            None,
+            &roster,
+        )
+        .unwrap()
+        .0;
+        assert!(
+            mssql_foreign.options.is_empty(),
+            "foreign TLS spellings must not populate MSSQL options: {:?}",
+            mssql_foreign.options
+        );
+
+        for url in [
+            "postgres://u@db.example:5432/shop?encrypt=false&trustServerCertificate=true&trustServerCertificateCA=/canary.pem&hostNameInCertificate=canary.internal",
+            "yugabyte://u@db.example:5433/shop?encrypt=false&trustServerCertificate=true&trustServerCertificateCA=/canary.pem&hostNameInCertificate=canary.internal",
+            "mysql://u@db.example:3306/shop?encrypt=false&trustServerCertificate=true&trustServerCertificateCA=/canary.pem&hostNameInCertificate=canary.internal",
+            "clickhouse://u@db.example:8443/analytics?encrypt=false&trustServerCertificate=true&trustServerCertificateCA=/canary.pem&hostNameInCertificate=canary.internal",
+        ] {
+            let foreign = parse_as_in(url, None, &roster).unwrap().0;
+            assert!(
+                foreign.options.is_empty(),
+                "MSSQL TLS spellings must not populate non-MSSQL options for {url}: {:?}",
+                foreign.options
+            );
+        }
+
+        for mangled in [
+            "clickhouse://u@db.example:8443/analytics?ssl--mode=disable&ssl---ca=/canary.pem",
+            "postgres://u@db.example:5432/shop?ssl--mode=disable&ssl---ca=/canary.pem",
+            "Server=db.example;trust_server_certificate=true;trust_server_certificate_ca=/canary.pem;host_name_in_certificate=canary.internal",
+        ] {
+            let parsed = parse_as_in(mangled, None, &roster).unwrap().0;
+            assert!(
+                parsed.options.is_empty(),
+                "separator-mangled undeclared spellings must not be absorbed as security options for {mangled}: {:?}",
+                parsed.options
+            );
+        }
+
+        // (c) Boundary: generic connstr.rs and route.rs must contain none of the hardcoded TLS option literals.
+        let connstr_src = include_str!("connstr.rs");
+        let connstr_prod = connstr_src.split("#[cfg(test)]").next().expect("connstr.rs has test module");
+        let route_src = include_str!("../../culprit-core/src/connection_security/route.rs");
+        let forbidden_literals = [
+            "\"sslmode\"",
+            "\"ssl-mode\"",
+            "\"ssl_mode\"",
+            "\"sslrootcert\"",
+            "\"sslca\"",
+            "\"ssl-ca\"",
+            "\"ssl_ca\"",
+            "\"encrypt\"",
+            "\"trustServerCertificate\"",
+            "\"trustServerCertificateCA\"",
+            "\"hostNameInCertificate\"",
+            "\"trustservercertificate\"",
+            "\"trustservercertificateca\"",
+            "\"hostnameincertificate\"",
+        ];
+        for (file, source) in [("connstr.rs", connstr_prod), ("route.rs", route_src)] {
+            for literal in forbidden_literals {
+                assert!(
+                    !source.contains(literal),
+                    "{file} must not hardcode TLS option literal {literal}"
+                );
+            }
+        }
+
+        // (d) Boundary: no engine may duplicate a declared security option inside connection_options.
+        for owner in roster.engines() {
+            let profile = owner.spec();
+            let Some(security) = profile.connection_security() else { continue };
+            let spellings = std::iter::once(security.mode_option.as_str())
+                .chain(security.mode_aliases.iter().map(String::as_str))
+                .chain(std::iter::once(security.ca_option.as_str()))
+                .chain(security.ca_aliases.iter().map(String::as_str))
+                .chain(security.trust_certificate_option.as_deref())
+                .chain(security.hostname_option.as_deref());
+            for spelling in spellings {
+                let norm = normalize_option_key(spelling);
+                assert!(
+                    profile.connection_option(&norm).is_none()
+                        && profile.connection_option(&spelling.to_ascii_lowercase()).is_none(),
+                    "{:?} must not duplicate declared security option `{spelling}` in connection_options",
+                    owner.id()
+                );
+            }
+        }
+    }
 }
 
 #[cfg(test)]
