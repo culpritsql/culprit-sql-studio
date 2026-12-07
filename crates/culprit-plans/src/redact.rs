@@ -454,7 +454,14 @@ pub fn redact_native_for_profile(
     redact_xml: impl FnOnce(&str, &GrammarProfile) -> String,
 ) -> String {
     let trimmed = raw.trim_start_matches('\u{feff}').trim_start();
-    if trimmed.starts_with('<') {
+    if trimmed.starts_with('<')
+        || (plan.redact_xml_plan
+            && (raw.contains("/>")
+                || raw.contains("</")
+                || raw.contains("<!--")
+                || raw.contains("<![CDATA[")
+                || raw.contains("<?xml")))
+    {
         return redact_xml(raw, grammar);
     }
     culprit_model::plan::redact_json_plan_for_profile(raw, plan, grammar)
