@@ -34,10 +34,11 @@ mod wait_counters;
 pub use plan::is_showplan_xml_document;
 pub(crate) use plan::redact_native_for_profile;
 pub use plan::{redact_native_in, redact_parameter_context_in, redact_plan_in};
-pub use sql::{MAX_REDACT_TOKENS, ProseSource, RedactLimit, redact_prose_for_grammar, strip_database};
+pub use sql::{MAX_REDACT_TOKENS, ProseSource, RedactLimit, redact_prose_for_grammar};
 pub use sql::{
     redact_expression_checked, redact_expression_for_grammar, redact_prose_checked, redact_prose_in_mode_for_grammar,
     redact_sql_checked, redact_sql_for_grammar, redact_sql_in_mode_for_grammar, redact_strings_for_grammar,
+    strip_database,
 };
 pub use visit::visit_snapshot_sensitive;
 
@@ -276,6 +277,7 @@ fn redact_snapshot_with<E>(
     let grammar = profile.grammar();
     // Never trust a snapshot's sql_mode to disable double-quote redaction: other sessions may run without ANSI_QUOTES.
     let redact_stmt = |text: &str| redact_sql_for_grammar(text, grammar);
+    let redact_expr = |text: &str| redact_expression_for_grammar(text, grammar);
     for failure in s.log_failures_mut() {
         failure.statement = redact_stmt(&failure.statement);
     }
@@ -355,14 +357,25 @@ fn redact_snapshot_with<E>(
         }
     }
     s.render_observation_messages();
+    let precomputed_expiry = crate::analysis::partition_tail::compute_partition_expiry_facts(&s, profile);
     for table in &mut s.tables {
         table.definition = table.definition.as_deref().map(redact_stmt);
         if let Some(storage) = &mut table.storage {
+            if let Some(existing) = &storage.partition_expiry
+                && !existing.is_valid()
+            {
+                storage.partition_expiry = None;
+            }
             for option in &mut storage.options {
                 if let Some(bound) = option.strip_prefix("partition_bound=") {
                     *option = format!("partition_bound={}", redact_partition_bound_for_grammar(bound, grammar));
                 }
             }
+        }
+    }
+    for (idx, facts) in precomputed_expiry {
+        if let Some(storage) = s.tables.get_mut(idx).and_then(|table| table.storage.as_mut()) {
+            storage.partition_expiry = Some(facts);
         }
     }
     for index in &mut s.indexes {
@@ -373,7 +386,7 @@ fn redact_snapshot_with<E>(
             facts.fingerprint = lookup.mask(SensitiveKind::FilterFingerprint, &facts.fingerprint);
             if let Some(equalities) = &mut facts.equalities {
                 for (_, value) in equalities {
-                    *value = redact_stmt(value);
+                    *value = redact_expr(value);
                 }
             }
         } else if let Some(filter) = &index.filter {
@@ -386,14 +399,14 @@ fn redact_snapshot_with<E>(
                     .map(|q| q.id.clone())
                     .collect(),
                 equalities: culprit_mssql::index_filter::filter_equalities(filter)
-                    .map(|pairs| pairs.into_iter().map(|(column, value)| (column, redact_stmt(&value))).collect()),
+                    .map(|pairs| pairs.into_iter().map(|(column, value)| (column, redact_expr(&value))).collect()),
             });
         }
-        index.filter = index.filter.as_deref().map(redact_stmt);
+        index.filter = index.filter.as_deref().map(redact_expr);
         index.definition = index.definition.as_deref().map(redact_stmt);
     }
     for column in &mut s.columns {
-        column.default = column.default.as_deref().map(redact_stmt);
+        column.default = column.default.as_deref().map(redact_expr);
     }
     for point in s.contention_before.iter_mut().flat_map(|baseline| baseline.indexes.values_mut()) {
         if let Some(owner) = &mut point.source_owner {
@@ -501,7 +514,7 @@ fn redact_snapshot_with<E>(
             });
         }
         for hint in &mut tuning.hints {
-            hint.hint = redact_stmt(&hint.hint);
+            hint.hint = redact_expr(&hint.hint);
             hint.last_failure_reason = hint.last_failure_reason.as_deref().map(|reason| {
                 match culprit_mssql::workload_advice::FailureReason::classify(reason) {
                     culprit_mssql::workload_advice::FailureReason::Code(code) => code.as_str().into(),

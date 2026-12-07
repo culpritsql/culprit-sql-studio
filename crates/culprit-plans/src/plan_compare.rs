@@ -655,13 +655,11 @@ fn stale(ctx: CatalogStatistics<'_>, target: &culprit_model::PlanRelationName) -
     })
 }
 
-/// The statement with literals replaced and whitespace and case folded, so the same query with other values compares
-/// equal.
+/// The statement fingerprinted under each plan's grammar, so the same query with other values compares equal.
 fn statement_shapes_differ(a: &str, b: &str, [pa, pb]: [PlanInput<'_>; 2]) -> bool {
-    let a = culprit_model::sql::redact_sql_for_grammar(a, pa.grammar());
-    let b = culprit_model::sql::redact_sql_for_grammar(b, pb.grammar());
-    let shape = |sql: &str| sql.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase();
-    shape(&a) != shape(&b)
+    let a = culprit_model::sql::fingerprint::fingerprint_for_grammar(a, pa.grammar()).key;
+    let b = culprit_model::sql::fingerprint::fingerprint_for_grammar(b, pb.grammar()).key;
+    a != b
 }
 
 /// Threads when the plan runs in parallel: SQL Server's DegreeOfParallelism, or parallelism operators (Gather).

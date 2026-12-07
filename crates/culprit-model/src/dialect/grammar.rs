@@ -98,7 +98,7 @@ pub struct GrammarProfile {
     /// Words that start a new statement at paren depth 0 inside an active template statement (S6).
     pub redact_implicit_boundary_words: &'static [&'static str],
     /// Closed clause-level exceptions to `redact_implicit_boundary_words` (S6).
-    pub redact_implicit_boundary_exceptions: &'static [&'static [&'static str]],
+    pub redact_implicit_boundary_exceptions: &'static [ImplicitBoundaryException],
     /// Cut clauses inside template statements at paren depth 0 as `(uppercase_words, requires_open_paren)` (S7).
     pub redact_cut_clauses: &'static [(&'static [&'static str], bool)],
     /// External relation functions matched as `name (` at any depth (lowercase ASCII; trailing `*` matches prefix) (S7).
@@ -111,6 +111,36 @@ pub struct GrammarProfile {
     pub two_part_relation_leads_with_database: bool,
     /// Fixed built-in leading qualifiers always kept under N2 (lowercase ASCII).
     pub redact_two_part_builtin_qualifiers: &'static [&'static str],
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ImplicitBoundaryException {
+    /// `SET` inside `UPDATE` or `MERGE ... THEN UPDATE` (once per update clause).
+    SetAfterUpdate,
+    /// `DROP`, `ADD`, `ENABLE`, or `DISABLE` inside `ALTER TABLE`.
+    AlterTableAction(&'static str),
+    /// `IF` immediately after `DROP <template-ddl-kind>`.
+    DropIf,
+    /// `END` or `ELSE` inside an open `CASE` expression at parenthesis depth 0.
+    CaseClause(&'static str),
+    /// `word` immediately following any of `prev` (uppercase ASCII), e.g. `FETCH` after `ROW`/`ROWS`.
+    AfterPreviousWord { word: &'static str, prev: &'static [&'static str] },
+    /// `word` immediately followed by `(`, e.g. `WITH (NOLOCK)`.
+    BeforeOpenParen(&'static str),
+    /// `word` immediately followed by any of `next` (uppercase ASCII), e.g. `WITH TIES`/`CHECK`/`GRANT`, `MERGE JOIN`.
+    BeforeNextWord { word: &'static str, next: &'static [&'static str] },
+    /// `SELECT` immediately after `UNION`/`EXCEPT`/`INTERSECT` (with optional `ALL`).
+    SelectAfterSetOp,
+    /// `word` as the main verb following a `WITH` CTE definition (`SELECT`/`INSERT`/`UPDATE`/`DELETE`/`MERGE`).
+    CteMainVerb(&'static str),
+    /// `SELECT` as the source query of `INSERT`.
+    InsertSourceSelect,
+    /// `SELECT` after `AS` in `CREATE VIEW`.
+    CreateViewAsSelect,
+    /// `word` after `THEN` in `MERGE` (`INSERT`/`UPDATE`/`DELETE`).
+    MergeThenAction(&'static str),
+    /// `word` after `ON` in `ALTER TABLE` (`DELETE`/`UPDATE`).
+    AlterTableOnAction(&'static str),
 }
 
 pub enum IdentifierQuote {

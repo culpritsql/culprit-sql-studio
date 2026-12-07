@@ -886,7 +886,8 @@ fn shared_snapshots_scrub_catalog_literals_and_all_retained_endpoint_references(
     let output = serde_json::to_string(&shared).unwrap();
     assert!(!output.contains("private-endpoint-canary"));
     assert!(!output.contains("literal-value-canary"));
-    assert!(output.contains("'2026-10-01'") && output.contains("'2026-11-01'"), "{output}");
+    assert!(!output.contains("'2026-10-01'") && !output.contains("'2026-11-01'"), "{output}");
+    assert!(output.contains("partition_bound=FOR VALUES FROM ('?') TO ('?')"), "{output}");
     assert_eq!(shared.server.database, snapshot.server.database, "database labels are intentional digest metadata");
     assert_eq!(shared.evictions_before.as_ref().unwrap().count, snapshot.evictions_before.as_ref().unwrap().count);
     assert_eq!(
@@ -1269,17 +1270,22 @@ fn scoped_partition_bounds_use_the_engines_default_quotes() {
     let shared = redact(&mysql);
     assert_eq!(
         shared.tables[0].storage.as_ref().unwrap().options,
-        [r#"partition_bound=FOR VALUES IN ("?", '2026-10-01')"#]
+        [r#"partition_bound=FOR VALUES IN ("?", '?')"#]
     );
     assert!(!serde_json::to_string(&shared).unwrap().contains("partition-marker"));
+    assert!(!serde_json::to_string(&shared).unwrap().contains("2026-10-01"));
     assert_eq!(serde_json::to_vec(&redact(&shared)).unwrap(), serde_json::to_vec(&shared).unwrap());
 
     let mut postgres: SnapshotDraft = serde_json::from_str(postgres).unwrap();
-    stamp_snapshot_for_test(&mut postgres);
-    let mut expected = redact(&postgres);
-    set_bound(&mut expected);
     set_bound(&mut postgres);
-    assert_eq!(serde_json::to_vec(&redact(&postgres)).unwrap(), serde_json::to_vec(&expected).unwrap());
+    stamp_snapshot_for_test(&mut postgres);
+    let pg_shared = redact(&postgres);
+    assert_eq!(
+        pg_shared.tables[0].storage.as_ref().unwrap().options,
+        [r#"partition_bound=FOR VALUES IN ("partition-marker", '?')"#]
+    );
+    assert!(!serde_json::to_string(&pg_shared).unwrap().contains("2026-10-01"));
+    assert_eq!(serde_json::to_vec(&redact(&pg_shared)).unwrap(), serde_json::to_vec(&pg_shared).unwrap());
 }
 
 fn finding_with_current_plan() -> (SnapshotDraft, Finding) {

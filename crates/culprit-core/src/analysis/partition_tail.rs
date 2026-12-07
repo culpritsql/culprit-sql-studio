@@ -2,6 +2,8 @@
 use super::support::parse_epoch_seconds;
 use crate::{EngineAccess, SnapshotDraft as Snapshot};
 use culprit_check_kit::partition_tail::ExpiringPartition;
+use culprit_model::Severity;
+use culprit_model::catalog::PartitionExpiryFacts;
 
 /// The range-partitioned tables whose last partition ends, or ended, within a week. sequence-capacity reports them on
 /// engines table-bloat doesn't run on.
@@ -9,6 +11,82 @@ pub(crate) fn expiring_partitions(snapshot: &Snapshot, access: EngineAccess) -> 
     if access.profile().partition_tail() != crate::engines::PartitionTail::FromCatalog {
         return Vec::new();
     }
+    let from_raw = expiring_from_raw_bounds(snapshot);
+    if !from_raw.is_empty() {
+        return from_raw;
+    }
+    // Redacted snapshots carry typed PartitionExpiryFacts derived before partition_bound literals were masked.
+    let mut seen_parents = std::collections::BTreeSet::new();
+    let mut out = Vec::new();
+    for t in &snapshot.tables {
+        let Some(facts) = t.storage.as_ref().and_then(|s| s.partition_expiry.as_ref()) else {
+            continue;
+        };
+        if !facts.is_valid() || !seen_parents.insert(facts.parent.clone()) {
+            continue;
+        }
+        out.push(ExpiringPartition {
+            parent: facts.parent.clone(),
+            parts: facts.parts as usize,
+            last_part: facts.last_part.clone(),
+            bound_literal: facts.ends_on.clone(),
+            days_remaining: facts.days_remaining,
+            severity: if facts.days_remaining <= 2.0 { Severity::High } else { Severity::Medium },
+        });
+    }
+    out
+}
+
+/// Compute typed partition-expiry facts from raw catalog bounds prior to redaction, paired with the table index that
+/// owns the expiring partition (the child partition row on PostgreSQL-family or the parent row on MySQL).
+pub(crate) fn compute_partition_expiry_facts(
+    snapshot: &Snapshot,
+    profile: &crate::Profile,
+) -> Vec<(usize, PartitionExpiryFacts)> {
+    if profile.partition_tail() != crate::engines::PartitionTail::FromCatalog {
+        return Vec::new();
+    }
+    let expiring = expiring_from_raw_bounds(snapshot);
+    let mut out = Vec::new();
+    for item in expiring {
+        let ends_on = item.bound_literal.get(..10).unwrap_or(&item.bound_literal).to_string();
+        let Ok(parts) = u32::try_from(item.parts) else {
+            continue;
+        };
+        let facts = PartitionExpiryFacts {
+            parent: item.parent.clone(),
+            parts,
+            last_part: item.last_part.clone(),
+            ends_on,
+            days_remaining: item.days_remaining,
+        };
+        if !facts.is_valid() {
+            continue;
+        }
+        let target_idx = snapshot
+            .tables
+            .iter()
+            .position(|t| {
+                if let Some(parent) = t.partition_of.as_deref() {
+                    let parent_qual = if parent.contains('.') || t.schema.is_empty() {
+                        parent.to_string()
+                    } else {
+                        format!("{}.{parent}", t.schema)
+                    };
+                    parent_qual == item.parent && t.name == item.last_part
+                } else {
+                    t.qualified() == item.parent
+                }
+            })
+            .or_else(|| snapshot.tables.iter().position(|t| t.qualified() == item.parent));
+        if let Some(idx) = target_idx {
+            out.push((idx, facts));
+        }
+    }
+    out
+}
+
+fn expiring_from_raw_bounds(snapshot: &Snapshot) -> Vec<ExpiringPartition> {
     let Some(now_epoch) = parse_epoch_seconds(snapshot.taken_at.as_str()) else {
         return Vec::new();
     };

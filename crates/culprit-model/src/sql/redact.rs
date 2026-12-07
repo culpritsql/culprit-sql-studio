@@ -8,10 +8,9 @@
 use std::collections::{HashSet, VecDeque};
 
 use super::scanner::{
-    ProseSpan, RawSpan, ScanOptions, Scanner, has_apparent_inner_block_opener, scan_prose, scan_spanned,
-    skip_quoted_closed_bytes,
+    RawSpan, ScanOptions, Scanner, has_apparent_inner_block_opener, is_guid,
 };
-use crate::dialect::{Backslash, DoubleQuote, GrammarProfile, LineCommentKind, SqlMode};
+use crate::dialect::{Backslash, DoubleQuote, GrammarProfile, ImplicitBoundaryException, LineCommentKind, SqlMode};
 
 /// Maximum byte length accepted by statement, expression, and prose redaction before failing closed.
 pub const MAX_REDACT_INPUT_BYTES: usize = crate::plan::MAX_PLAN_BYTES;
@@ -56,7 +55,7 @@ pub fn redact_sql_with_grammar(text: &str, grammar: &GrammarProfile) -> String {
 
 /// Redact SQL statements under the grammar (S1–S8, N1–N3), failing closed to `"…"` on any resource limit.
 pub fn redact_sql_for_grammar(text: &str, grammar: &GrammarProfile) -> String {
-    redact_sql_checked(text, grammar).unwrap_or_else(|_| crate::REDACTED_PLACEHOLDER.to_owned())
+    redact_sql_checked(text, grammar).unwrap_or_else(|_| "…".to_owned())
 }
 
 /// Redact SQL statements under the grammar, returning a typed limit error when a resource cap is exceeded.
@@ -72,49 +71,38 @@ pub fn redact_sql_in_mode_for_grammar(text: &str, grammar: &GrammarProfile, _ans
 /// Redact a SQL expression (plan predicate, index/partition expression, filter, default, check constraint)
 /// under the grammar, failing closed to `"…"` when a resource limit is exceeded (S9).
 pub fn redact_expression_for_grammar(text: &str, grammar: &GrammarProfile) -> String {
-    redact_expression_checked(text, grammar).unwrap_or_else(|_| crate::REDACTED_PLACEHOLDER.to_owned())
+    redact_expression_checked(text, grammar).unwrap_or_else(|_| "…".to_owned())
 }
 
 /// Redact a SQL expression under the grammar, returning a typed limit error when a resource cap is exceeded (S9).
-pub fn redact_expression_checked(text: &str, _grammar: &GrammarProfile) -> Result<String, RedactLimit> {
-    if text.len() > MAX_REDACT_INPUT_BYTES {
-        return Err(RedactLimit::InputTooLarge);
-    }
-    Ok(crate::REDACTED_PLACEHOLDER.to_owned())
+pub fn redact_expression_checked(text: &str, grammar: &GrammarProfile) -> Result<String, RedactLimit> {
+    redact_expression_checked_inner(text, grammar)
 }
 
 /// Redact prose under the grammar according to its declared source; there is no default source.
 /// `ProseSource::Engine` always returns the withheld placeholder whole.
 pub fn redact_prose_for_grammar(text: &str, grammar: &GrammarProfile, source: ProseSource) -> String {
-    redact_prose_checked(text, grammar, source).unwrap_or_else(|_| crate::REDACTED_PLACEHOLDER.to_owned())
+    redact_prose_checked(text, grammar, source).unwrap_or_else(|_| "…".to_owned())
 }
 
 /// Redact prose under the grammar according to its declared source, returning a typed limit error on overflow.
-pub fn redact_prose_checked(text: &str, grammar: &GrammarProfile, source: ProseSource) -> Result<String, RedactLimit> {
-    if matches!(source, ProseSource::Engine) {
-        return Ok(crate::REDACTED_PLACEHOLDER.to_owned());
-    }
-    if text.len() > MAX_REDACT_INPUT_BYTES {
-        return Err(RedactLimit::InputTooLarge);
-    }
-    Ok(redact_prose_spans(text, grammar, false, false))
+pub fn redact_prose_checked(text: &str, _grammar: &GrammarProfile, source: ProseSource) -> Result<String, RedactLimit> {
+    redact_prose_checked_inner(text, source, false)
 }
 
 pub fn redact_prose_in_mode_for_grammar(
     text: &str,
     grammar: &GrammarProfile,
-    ansi_quotes: bool,
+    _ansi_quotes: bool,
     source: ProseSource,
 ) -> String {
-    if matches!(source, ProseSource::Engine) {
-        return crate::REDACTED_PLACEHOLDER.to_owned();
-    }
-    redact_prose_spans(text, grammar, ansi_quotes, false)
+    redact_prose_for_grammar(text, grammar, source)
 }
 
-/// Keep existing code-span masking. An unmarked literal makes the whole label unfit to share.
-pub fn redact_finding_label_for_grammar(text: &str, grammar: &GrammarProfile) -> String {
-    redact_prose_spans(text, grammar, false, true)
+/// Keep existing clean labels. Any quoted literal span or source-disallowed token makes the whole label unfit to share.
+pub fn redact_finding_label_for_grammar(text: &str, _grammar: &GrammarProfile, source: ProseSource) -> String {
+    redact_prose_checked_inner(text, source, true)
+        .unwrap_or_else(|_| "…".to_owned())
 }
 
 // ---------------------------------------------------------------------------
@@ -188,8 +176,17 @@ enum TerminalState {
 
 impl<'a, 'grammar> MultiModeScanner<'a, 'grammar> {
     fn new(text: &'a str, grammar: &'grammar GrammarProfile) -> Self {
+        let mut modes: Vec<SqlMode> = grammar.modes.to_vec();
+        for &mode in grammar.modes {
+            if mode.backslash == Backslash::Escapes {
+                let literal_twin = SqlMode { backslash: Backslash::Literal, double_quote: mode.double_quote };
+                if !modes.contains(&literal_twin) {
+                    modes.push(literal_twin);
+                }
+            }
+        }
         let scanners =
-            grammar.modes.iter().map(|&mode| Scanner::new(text, ScanOptions::for_redact_mode(grammar, mode))).collect();
+            modes.into_iter().map(|mode| Scanner::new(text, ScanOptions::for_redact_mode(grammar, mode))).collect();
         Self { grammar, scanners, peek_buf: VecDeque::new(), terminal: None, tokens_seen: 0 }
     }
 
@@ -749,7 +746,7 @@ fn run_statements_checked(text: &str, grammar: &GrammarProfile) -> Result<Statem
     }
     if grammar.modes.is_empty() {
         return Ok(StatementRun {
-            out: crate::REDACTED_PLACEHOLDER.to_owned(),
+            out: "…".to_owned(),
             #[cfg(test)]
             max_paren_depth: 0,
             #[cfg(test)]
@@ -1677,7 +1674,7 @@ fn match_cut_clause(
     Ok(None)
 }
 
-/// Evaluate S6 implicit statement boundary + its closed clause-level exceptions at paren depth 0.
+/// Evaluate S6 implicit statement boundary + its grammar-declared structured clause-level exceptions at paren depth 0.
 fn starts_implicit_statement(
     scanner: &mut MultiModeScanner<'_, '_>,
     grammar: &GrammarProfile,
@@ -1687,73 +1684,94 @@ fn starts_implicit_statement(
     if !grammar.redact_implicit_boundary_words.iter().any(|kw| kw.eq_ignore_ascii_case(word)) {
         return Ok(false);
     }
-    let upper = word.to_ascii_uppercase();
     let prev = state.prev_word.unwrap_or("");
     let next_non_trivia = scanner.peek_non_trivia_from(1, 0)?;
 
-    let exempt = match upper.as_str() {
-        "SET" => {
-            if state.update_awaits_set {
-                state.update_awaits_set = false;
-                true
-            } else {
-                false
-            }
-        }
-        "DROP" | "ADD" | "ENABLE" | "DISABLE" => state.is_alter_table,
-        "IF" => state.drop_awaits_if,
-        "END" | "ELSE" => state.case_depth_0 > 0,
-        "FETCH" => matches!(prev, "ROW" | "ROWS"),
-        "WITH" => match next_non_trivia {
-            PeekNonTrivia::Token { tok: Token { kind: TokenKind::Punct("(") }, .. } => true,
-            PeekNonTrivia::Token { tok: Token { kind: TokenKind::Word(nw) }, .. } => {
-                nw.eq_ignore_ascii_case("TIES") || nw.eq_ignore_ascii_case("CHECK") || nw.eq_ignore_ascii_case("GRANT")
-            }
-            _ => false,
-        },
-        "SELECT" => {
-            if state.prev_was_set_op {
-                true
-            } else if state.cte_awaits_main {
-                state.cte_awaits_main = false;
-                true
-            } else if state.insert_awaits_source {
-                state.insert_awaits_source = false;
-                true
-            } else if state.create_view_awaits_as_select && prev == "AS" {
-                state.create_view_awaits_as_select = false;
-                true
-            } else {
-                false
-            }
-        }
-        "INSERT" | "UPDATE" | "DELETE" | "MERGE" => {
-            let merge_action = state.is_merge && prev == "THEN";
-            let join_hint = upper == "MERGE"
-                && matches!(
-                    next_non_trivia,
-                    PeekNonTrivia::Token { tok: Token { kind: TokenKind::Word(nw) }, .. }
-                        if nw.eq_ignore_ascii_case("JOIN")
-                );
-            let fk_action = state.is_alter_table && prev == "ON" && matches!(upper.as_str(), "DELETE" | "UPDATE");
-            let cte_dml = state.cte_awaits_main;
-            if cte_dml {
-                state.cte_awaits_main = false;
-                if upper == "MERGE" {
-                    state.is_merge = true;
-                }
-                if upper == "INSERT" {
-                    state.is_insert = true;
-                    state.insert_awaits_source = true;
+    let mut exempt = false;
+    for &rule in grammar.redact_implicit_boundary_exceptions {
+        let matched = match rule {
+            ImplicitBoundaryException::SetAfterUpdate => {
+                if word.eq_ignore_ascii_case("SET") && state.update_awaits_set {
+                    state.update_awaits_set = false;
+                    true
+                } else {
+                    false
                 }
             }
-            if upper == "UPDATE" && (merge_action || cte_dml) {
-                state.update_awaits_set = true;
+            ImplicitBoundaryException::AlterTableAction(kw) => {
+                state.is_alter_table && word.eq_ignore_ascii_case(kw)
             }
-            merge_action || join_hint || fk_action || cte_dml
+            ImplicitBoundaryException::DropIf => state.drop_awaits_if && word.eq_ignore_ascii_case("IF"),
+            ImplicitBoundaryException::CaseClause(kw) => state.case_depth_0 > 0 && word.eq_ignore_ascii_case(kw),
+            ImplicitBoundaryException::AfterPreviousWord { word: kw, prev: allowed_prev } => {
+                word.eq_ignore_ascii_case(kw) && allowed_prev.iter().any(|p| p.eq_ignore_ascii_case(prev))
+            }
+            ImplicitBoundaryException::BeforeOpenParen(kw) => {
+                word.eq_ignore_ascii_case(kw)
+                    && matches!(next_non_trivia, PeekNonTrivia::Token { tok: Token { kind: TokenKind::Punct("(") }, .. })
+            }
+            ImplicitBoundaryException::BeforeNextWord { word: kw, next } => {
+                word.eq_ignore_ascii_case(kw)
+                    && matches!(
+                        next_non_trivia,
+                        PeekNonTrivia::Token { tok: Token { kind: TokenKind::Word(nw) }, .. }
+                            if next.iter().any(|allowed| allowed.eq_ignore_ascii_case(nw))
+                    )
+            }
+            ImplicitBoundaryException::SelectAfterSetOp => {
+                word.eq_ignore_ascii_case("SELECT") && state.prev_was_set_op
+            }
+            ImplicitBoundaryException::CteMainVerb(kw) => {
+                if state.cte_awaits_main && word.eq_ignore_ascii_case(kw) {
+                    state.cte_awaits_main = false;
+                    if kw.eq_ignore_ascii_case("MERGE") {
+                        state.is_merge = true;
+                    } else if kw.eq_ignore_ascii_case("INSERT") {
+                        state.is_insert = true;
+                        state.insert_awaits_source = true;
+                    } else if kw.eq_ignore_ascii_case("UPDATE") {
+                        state.update_awaits_set = true;
+                    }
+                    true
+                } else {
+                    false
+                }
+            }
+            ImplicitBoundaryException::InsertSourceSelect => {
+                if word.eq_ignore_ascii_case("SELECT") && state.insert_awaits_source {
+                    state.insert_awaits_source = false;
+                    true
+                } else {
+                    false
+                }
+            }
+            ImplicitBoundaryException::CreateViewAsSelect => {
+                if word.eq_ignore_ascii_case("SELECT") && state.create_view_awaits_as_select && prev == "AS" {
+                    state.create_view_awaits_as_select = false;
+                    true
+                } else {
+                    false
+                }
+            }
+            ImplicitBoundaryException::MergeThenAction(kw) => {
+                if state.is_merge && prev == "THEN" && word.eq_ignore_ascii_case(kw) {
+                    if kw.eq_ignore_ascii_case("UPDATE") {
+                        state.update_awaits_set = true;
+                    }
+                    true
+                } else {
+                    false
+                }
+            }
+            ImplicitBoundaryException::AlterTableOnAction(kw) => {
+                state.is_alter_table && prev == "ON" && word.eq_ignore_ascii_case(kw)
+            }
+        };
+        if matched {
+            exempt = true;
+            break;
         }
-        _ => false,
-    };
+    }
 
     Ok(!exempt)
 }
@@ -1812,13 +1830,287 @@ fn skip_until_terminator<'a>(
 }
 
 // ---------------------------------------------------------------------------
-// Transitional Step 3 prose / strings / partition-bound / strip helpers
-// (Replaced / deleted in Step 4 per policy S9 and P1–P5.)
+// Expression Redactor (S9)
 // ---------------------------------------------------------------------------
 
+fn redact_expression_checked_inner(text: &str, grammar: &GrammarProfile) -> Result<String, RedactLimit> {
+    if text.len() > MAX_REDACT_INPUT_BYTES {
+        return Err(RedactLimit::InputTooLarge);
+    }
+    if grammar.modes.is_empty() {
+        return Ok("…".to_owned());
+    }
+
+    let mut scanner = MultiModeScanner::new(text, grammar);
+    let mut items: Vec<StmtItem<'_>> = Vec::new();
+    let mut paren_depth = 0usize;
+    let mut case_depth_0 = 0usize;
+    let mut prev_was_dot = false;
+    let mut prev_allows_null = false;
+    let mut prev_was_pattern_op = false;
+    let mut prev_was_line_start = true;
+    let mut withheld = false;
+
+    loop {
+        if paren_depth == 0 && is_peek_standalone_batch_terminator(&mut scanner, grammar, prev_was_line_start)? {
+            withheld = true;
+            break;
+        }
+        let tok = match scanner.peek(0)? {
+            RawStep::Eof => break,
+            RawStep::Withhold => {
+                withheld = true;
+                break;
+            }
+            RawStep::Token(tok) => tok,
+        };
+
+        if matches!(tok.kind, TokenKind::Semicolon) {
+            withheld = true;
+            break;
+        }
+
+        if tok.kind.is_trivia() {
+            let _ = scanner.pop()?;
+            update_line_start(tok.kind, &mut prev_was_line_start);
+            if let Some(t) = tok.kind.trivia_text() {
+                items.push(StmtItem::Trivia(t));
+            }
+            continue;
+        }
+
+        // S9: External relation functions cut at ANY paren depth (`name (`), bare or quoted.
+        if is_external_relation_call_head(tok.kind, grammar)
+            && matches!(
+                scanner.peek_non_trivia_from(1, 0)?,
+                PeekNonTrivia::Token { tok: Token { kind: TokenKind::Punct("(") }, .. }
+            )
+        {
+            withheld = true;
+            break;
+        }
+
+        // S9: S7 cut clauses and non-template statement leads withhold the remainder at depth 0 (never after `.`).
+        if paren_depth == 0 && !prev_was_dot && matches!(tok.kind, TokenKind::Word(_)) {
+            if match_cut_clause_expr(&mut scanner, grammar)?
+                || match_expr_non_template_lead(&mut scanner, grammar, case_depth_0)?
+            {
+                withheld = true;
+                break;
+            }
+        }
+
+        let _ = scanner.pop()?;
+        prev_was_line_start = false;
+
+        match tok.kind {
+            TokenKind::Punct("(") => {
+                paren_depth += 1;
+                if paren_depth > MAX_REDACT_PAREN_DEPTH {
+                    return Err(RedactLimit::NestingTooDeep);
+                }
+                items.push(StmtItem::Raw("("));
+                prev_was_dot = false;
+                prev_allows_null = false;
+                prev_was_pattern_op = false;
+            }
+            TokenKind::Punct(")") => {
+                paren_depth = paren_depth.saturating_sub(1);
+                items.push(StmtItem::Raw(")"));
+                prev_was_dot = false;
+                prev_allows_null = false;
+                prev_was_pattern_op = false;
+            }
+            TokenKind::Punct(p) if p == "." || p == "..." => {
+                items.push(StmtItem::Dot(p));
+                prev_was_dot = true;
+                prev_allows_null = false;
+                prev_was_pattern_op = false;
+            }
+            TokenKind::Punct("…") => {
+                items.push(StmtItem::Ellipsis);
+                prev_was_dot = false;
+                prev_allows_null = false;
+                prev_was_pattern_op = false;
+            }
+            TokenKind::Word(w) => {
+                if paren_depth == 0 && !prev_was_dot {
+                    if w.eq_ignore_ascii_case("CASE") {
+                        case_depth_0 += 1;
+                    } else if w.eq_ignore_ascii_case("END") && case_depth_0 > 0 {
+                        case_depth_0 -= 1;
+                    }
+                }
+                let allow_null = prev_allows_null;
+                let was_dot = prev_was_dot;
+                push_value_token(tok.kind, allow_null, false, &mut items);
+                prev_was_dot = false;
+                prev_allows_null = !was_dot && (w.eq_ignore_ascii_case("IS") || w.eq_ignore_ascii_case("NOT"));
+                prev_was_pattern_op = !was_dot && is_pattern_operator(grammar, w);
+            }
+            other => {
+                let was_dot = prev_was_dot;
+                let allow_wildcard = prev_was_pattern_op;
+                push_value_token(other, false, allow_wildcard, &mut items);
+                prev_was_dot = false;
+                prev_allows_null = false;
+                prev_was_pattern_op =
+                    !was_dot && matches!(other, TokenKind::Punct(p) if is_pattern_operator(grammar, p));
+            }
+        }
+    }
+
+    let mut out = String::with_capacity(text.len().min(64 * 1024));
+    flush_statement(&items, grammar, &mut out);
+    if withheld {
+        push_withhold_ellipsis(&mut out);
+    }
+    Ok(out)
+}
+
+fn match_cut_clause_expr(
+    scanner: &mut MultiModeScanner<'_, '_>,
+    grammar: &GrammarProfile,
+) -> Result<bool, RedactLimit> {
+    for &(words, requires_open_paren) in grammar.redact_cut_clauses {
+        let Some(after_idx) = match_token_sequence(scanner, 0, words)? else {
+            continue;
+        };
+        let next_is_open_paren = matches!(
+            scanner.peek_non_trivia_from(after_idx, 0)?,
+            PeekNonTrivia::Token { tok: Token { kind: TokenKind::Punct("(") }, .. }
+        );
+        if requires_open_paren == next_is_open_paren {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+fn match_expr_non_template_lead(
+    scanner: &mut MultiModeScanner<'_, '_>,
+    grammar: &GrammarProfile,
+    case_depth_0: usize,
+) -> Result<bool, RedactLimit> {
+    let RawStep::Token(Token { kind: TokenKind::Word(first_word) }) = scanner.peek(0)? else {
+        return Ok(false);
+    };
+    if case_depth_0 > 0 && (first_word.eq_ignore_ascii_case("ELSE") || first_word.eq_ignore_ascii_case("END")) {
+        return Ok(false);
+    }
+    let mut best: Option<(usize, usize)> = None;
+    for &lead in grammar.redact_known_non_template_leads {
+        if best.is_some_and(|(len, _)| len >= lead.len()) {
+            continue;
+        }
+        if let Some(after_idx) = match_token_sequence(scanner, 0, lead)? {
+            best = Some((lead.len(), after_idx));
+        }
+    }
+    let Some((lead_len, after_idx)) = best else {
+        return Ok(false);
+    };
+    match scanner.peek_non_trivia_from(after_idx, 0)? {
+        PeekNonTrivia::Eof => Ok(false),
+        PeekNonTrivia::Withhold => Ok(true),
+        PeekNonTrivia::Token { tok, .. } => {
+            if matches!(tok.kind, TokenKind::Punct("(")) {
+                return Ok(false);
+            }
+            if lead_len == 1 && is_expr_continuation_token(tok.kind) {
+                return Ok(false);
+            }
+            Ok(true)
+        }
+    }
+}
+
+fn is_expr_continuation_token(kind: TokenKind<'_>) -> bool {
+    match kind {
+        TokenKind::Punct(p) => matches!(
+            p,
+            "=" | "<"
+                | ">"
+                | "<="
+                | ">="
+                | "<>"
+                | "!="
+                | "+"
+                | "-"
+                | "*"
+                | "/"
+                | "%"
+                | ","
+                | ")"
+                | "]"
+                | "."
+                | "..."
+                | "::"
+                | "||"
+                | "&&"
+        ),
+        TokenKind::Word(w) => [
+            "IS", "IN", "NOT", "AND", "OR", "LIKE", "ILIKE", "BETWEEN", "THEN", "ELSE", "END", "ASC", "DESC", "AS",
+            "WHEN", "FROM",
+        ]
+        .iter()
+        .any(|kw| kw.eq_ignore_ascii_case(w)),
+        _ => false,
+    }
+}
+
+pub fn strip_database(text: &str) -> String {
+    strip_parts(text, 3)
+}
+
+pub fn strip_parts(text: &str, keep: usize) -> String {
+    if text.len() > MAX_REDACT_INPUT_BYTES {
+        return "…".to_owned();
+    }
+    let bytes = text.as_bytes();
+    let mut out = String::with_capacity(text.len());
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if bytes[i] != b'[' || (i > 0 && (bytes[i - 1] == b'.' || bytes[i - 1] == b']')) {
+            let ch = text[i..].chars().next().unwrap_or('\0');
+            out.push(ch);
+            i += ch.len_utf8();
+            continue;
+        }
+        let mut parts = Vec::new();
+        let mut j = i;
+        while j < bytes.len() && bytes[j] == b'[' && parts.len() < 4 {
+            let end = crate::dialect::lexical::skip_quoted_bytes(bytes, j, b']', false);
+            parts.push((j, end));
+            if bytes.get(end) == Some(&b'.') && bytes.get(end + 1) == Some(&b'[') {
+                j = end + 1;
+            } else {
+                break;
+            }
+        }
+        let from = if parts.len() > keep { parts[parts.len() - keep].0 } else { i };
+        let to = parts.last().map_or(i + 1, |p| p.1);
+        out.push_str(&text[from..to]);
+        i = to;
+    }
+    out
+}
+
+/// Redact literal values in a partition bound expression through the S9 expression entry point (keeps no dates).
+pub fn redact_partition_bound_for_grammar(bound: &str, grammar: &GrammarProfile) -> String {
+    if bound.len() > MAX_REDACT_INPUT_BYTES {
+        return "…".to_owned();
+    }
+    if bound.eq_ignore_ascii_case("default") || bound.eq_ignore_ascii_case("maxvalue") {
+        return bound.to_string();
+    }
+    redact_expression_for_grammar(bound, grammar)
+}
+
+/// Redact literals, comments, and markers in an identifier or fragment without statement classification or N2 stripping.
 pub fn redact_strings_for_grammar(text: &str, grammar: &GrammarProfile) -> String {
     if text.len() > MAX_REDACT_INPUT_BYTES || grammar.modes.is_empty() {
-        return crate::REDACTED_PLACEHOLDER.to_owned();
+        return "…".to_owned();
     }
     let mut scanner = MultiModeScanner::new(text, grammar);
     let mut out = String::with_capacity(text.len().min(64 * 1024));
@@ -1831,7 +2123,7 @@ pub fn redact_strings_for_grammar(text: &str, grammar: &GrammarProfile) -> Strin
                 push_withhold_ellipsis(&mut out);
                 break;
             }
-            Err(_) => return crate::REDACTED_PLACEHOLDER.to_owned(),
+            Err(_) => return "…".to_owned(),
             Ok(RawStep::Token(tok)) => match tok.kind {
                 TokenKind::Whitespace(ws) => out.push_str(ws),
                 TokenKind::LineComment(_) | TokenKind::BlockComment => {
@@ -1880,113 +2172,6 @@ pub fn redact_strings_for_grammar(text: &str, grammar: &GrammarProfile) -> Strin
     out
 }
 
-fn redact_prose_spans(text: &str, grammar: &GrammarProfile, ansi_quotes: bool, withhold_outer_literal: bool) -> String {
-    if text.len() > MAX_REDACT_INPUT_BYTES {
-        return "…".into();
-    }
-    let dq = double_quote_for(grammar, ansi_quotes);
-    let mut out = String::with_capacity(text.len());
-    let mut withheld = false;
-    scan_prose(text, grammar, dq, |_start, end, span| match span {
-        ProseSpan::Plain(chunk) => {
-            out.push_str(chunk);
-            Some(end)
-        }
-        ProseSpan::CodeFence { fence, content_start } => {
-            out.push_str(fence);
-            match text[content_start..].find(fence) {
-                Some(offset) => {
-                    let inner = &text[content_start..content_start + offset];
-                    let redacted = redact_sql_for_grammar(inner, grammar);
-                    out.push_str(&collapse_parameters(redacted));
-                    out.push_str(fence);
-                    Some(content_start + offset + fence.len())
-                }
-                None => {
-                    out.push('…');
-                    None
-                }
-            }
-        }
-        ProseSpan::UnicodeQuote => {
-            if withhold_outer_literal {
-                withheld = true;
-                return None;
-            }
-            out.push('…');
-            Some(end)
-        }
-        ProseSpan::OuterString { quote, is_e_quote, quote_start } => {
-            if withhold_outer_literal {
-                withheld = true;
-                return None;
-            }
-            let placeholder = if quote == '"' { "\"?\"" } else { "'?'" };
-            match scan_outer_quote(text, quote, quote_start, is_e_quote, grammar, dq) {
-                Some(literal_end) => {
-                    out.push_str(placeholder);
-                    Some(literal_end)
-                }
-                None => {
-                    out.push_str(placeholder);
-                    None
-                }
-            }
-        }
-        ProseSpan::DollarString { closed } => {
-            if withhold_outer_literal {
-                withheld = true;
-                return None;
-            }
-            out.push_str("'?'");
-            closed.then_some(end)
-        }
-        ProseSpan::Guid => {
-            out.push('?');
-            Some(end)
-        }
-    });
-    if withheld { "…".into() } else { out }
-}
-
-fn scan_outer_quote(
-    text: &str,
-    quote: char,
-    quote_pos: usize,
-    is_e_quote: bool,
-    grammar: &GrammarProfile,
-    double_quote: DoubleQuote,
-) -> Option<usize> {
-    let scan_from = if is_e_quote { quote_pos - 1 } else { quote_pos };
-    let slice = &text[scan_from..];
-    let modes = redact_backslash_modes(grammar);
-    let read_end = |backslash: Backslash| -> Option<usize> {
-        let mut found = None;
-        scan_spanned(
-            slice,
-            ScanOptions::for_redact_mode(grammar, SqlMode { backslash, double_quote }),
-            |_, end, span| match span {
-                RawSpan::StringLiteral { quote: q, closed: true, .. } if q == quote => {
-                    found = Some(scan_from + end);
-                    false
-                }
-                RawSpan::StringLiteral { closed: false, .. } => false,
-                RawSpan::Word(_) if is_e_quote => true,
-                _ => false,
-            },
-        );
-        found
-    };
-    let first = read_end(modes[0]?)?;
-    if let Some(alt) = modes[1] {
-        let second = read_end(alt)?;
-        if first != second {
-            return None;
-        }
-    }
-    Some(first)
-}
-
 pub(crate) fn redact_backslash_modes(grammar: &GrammarProfile) -> [Option<Backslash>; 2] {
     let default = if grammar.default_string_backslash_escapes { Backslash::Escapes } else { Backslash::Literal };
     let other = match default {
@@ -2001,63 +2186,891 @@ pub(crate) fn redact_backslash_modes(grammar: &GrammarProfile) -> [Option<Backsl
     }
 }
 
-fn collapse_parameters(span: String) -> String {
-    let items: Vec<&str> = span.split(", ").collect();
-    let placeholder = |item: &str| {
-        item.split_once(" = ").is_some_and(|(name, value)| {
-            name.starts_with(['@', '$', ':']) && matches!(value, "?" | "(?)" | "'?'" | "N'?'" | "E'?'")
-        })
-    };
-    if items.len() > 1 && items.iter().all(|i| placeholder(i)) { format!("{}, …", items[0]) } else { span }
+// ---------------------------------------------------------------------------
+// Prose Redactor v2 (P1–P5 + ProseSource)
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ProseOuterKind {
+    SingleQuote,
+    DoubleQuote,
+    Backtick(usize),
+    Bracket,
+    Unicode,
+    Dollar,
 }
 
-/// SQL Server names columns in plans as `[database].[schema].[table].[column]`. Transitional until Step 4 deletes it.
-pub fn strip_database(text: &str) -> String {
-    strip_parts(text, 3)
-}
-
-pub fn strip_parts(text: &str, keep: usize) -> String {
+fn redact_prose_checked_inner(
+    text: &str,
+    source: ProseSource,
+    withhold_on_span: bool,
+) -> Result<String, RedactLimit> {
     if text.len() > MAX_REDACT_INPUT_BYTES {
-        return "…".into();
+        return Err(RedactLimit::InputTooLarge);
     }
+    if matches!(source, ProseSource::Engine) {
+        return Ok("…".to_owned());
+    }
+
     let bytes = text.as_bytes();
-    let mut out = String::with_capacity(text.len());
+    let mut out = String::with_capacity(text.len().min(64 * 1024));
+    let mut tokens_seen = 0usize;
+    let mut plain_start = 0usize;
     let mut i = 0usize;
+
+    let withhold_from = |plain_start: usize,
+                         cut_at: usize,
+                         out: &mut String,
+                         tokens_seen: &mut usize|
+     -> Result<String, RedactLimit> {
+        if withhold_on_span {
+            return Ok("…".to_owned());
+        }
+        emit_plain_prose(&text[plain_start..cut_at], source, out, tokens_seen)?;
+        push_withhold_ellipsis(out);
+        Ok(std::mem::take(out))
+    };
+
     while i < bytes.len() {
-        if bytes[i] != b'[' || (i > 0 && (bytes[i - 1] == b'.' || bytes[i - 1] == b']')) {
-            let ch = text[i..].chars().next().unwrap_or('\0');
-            out.push(ch);
-            i += ch.len_utf8();
+        let ch = text[i..].chars().next().unwrap_or('\0');
+
+        // Backtick code fences (P2/P4): run of N backticks closes only at exact next run of N backticks.
+        if ch == '`' {
+            let run_end = prose_backtick_run_end(bytes, i);
+            let run_len = run_end - i;
+            let Some(close_start) = find_exact_backtick_run(bytes, run_end, run_len) else {
+                return withhold_from(plain_start, i, &mut out, &mut tokens_seen);
+            };
+            let body = &text[run_end..close_start];
+            if !check_inner_balance(body, ProseOuterKind::Backtick(run_len))? {
+                return withhold_from(plain_start, i, &mut out, &mut tokens_seen);
+            }
+            if withhold_on_span {
+                return Ok("…".to_owned());
+            }
+            emit_plain_prose(&text[plain_start..i], source, &mut out, &mut tokens_seen)?;
+            bump_prose_token(&mut tokens_seen)?;
+            let fence = &text[i..run_end];
+            out.push_str(fence);
+            out.push('…');
+            out.push_str(fence);
+            i = close_start + run_len;
+            plain_start = i;
             continue;
         }
-        let mut parts = Vec::new();
-        let mut j = i;
-        while j < bytes.len() && bytes[j] == b'[' && parts.len() < 4 {
-            let (end, _) = skip_quoted_closed_bytes(text, j, b']', false);
-            parts.push((j, end));
-            if bytes.get(end) == Some(&b'.') && bytes.get(end + 1) == Some(&b'[') {
-                j = end + 1;
-            } else {
-                break;
+
+        // Single quote or right single quotation mark: check P3 apostrophe vs P4 ambiguity vs P2 literal span.
+        if ch == '\'' || ch == '\u{2019}' {
+            let prefix_start = prose_quote_prefix_start(text, plain_start, i);
+            let prefix = &text[prefix_start..i];
+            let after_idx = i + ch.len_utf8();
+            let tail = &text[after_idx..];
+
+            if is_contraction_tail(tail) {
+                if is_valid_p3_apostrophe_prefix(prefix) {
+                    i = after_idx;
+                    continue;
+                }
+                // Contraction-shaped quote on a single-letter/non-alpha word (`Plan B's`): ambiguous under P4.
+                return withhold_from(plain_start, prefix_start, &mut out, &mut tokens_seen);
             }
+
+            // Plural possessive `<word>'` followed by whitespace or EOF outside a span -> P4 withhold.
+            if !prefix.is_empty() && tail.chars().next().is_none_or(char::is_whitespace) {
+                return withhold_from(plain_start, prefix_start, &mut out, &mut tokens_seen);
+            }
+
+            // Unmatched closing right single quote `’` outside a span -> P4 withhold.
+            if ch == '\u{2019}' {
+                return withhold_from(plain_start, prefix_start, &mut out, &mut tokens_seen);
+            }
+
+            // Opening ASCII single-quoted span (P2/P4).
+            let Some((body, end)) = scan_prose_ascii_quote(text, i, b'\'') else {
+                return withhold_from(plain_start, prefix_start, &mut out, &mut tokens_seen);
+            };
+            if !check_inner_balance(body, ProseOuterKind::SingleQuote)? {
+                return withhold_from(plain_start, prefix_start, &mut out, &mut tokens_seen);
+            }
+            if withhold_on_span {
+                return Ok("…".to_owned());
+            }
+            emit_plain_prose(&text[plain_start..prefix_start], source, &mut out, &mut tokens_seen)?;
+            bump_prose_token(&mut tokens_seen)?;
+            out.push_str("'?'");
+            i = end;
+            plain_start = i;
+            continue;
         }
-        let from = if parts.len() > keep { parts[parts.len() - keep].0 } else { i };
-        let to = parts.last().map_or(i + 1, |p| p.1);
-        out.push_str(&text[from..to]);
-        i = to;
+
+        // Double-quoted span (P2/P4).
+        if ch == '"' {
+            let prefix_start = prose_quote_prefix_start(text, plain_start, i);
+            let Some((body, end)) = scan_prose_ascii_quote(text, i, b'"') else {
+                return withhold_from(plain_start, prefix_start, &mut out, &mut tokens_seen);
+            };
+            if !check_inner_balance(body, ProseOuterKind::DoubleQuote)? {
+                return withhold_from(plain_start, prefix_start, &mut out, &mut tokens_seen);
+            }
+            if withhold_on_span {
+                return Ok("…".to_owned());
+            }
+            emit_plain_prose(&text[plain_start..prefix_start], source, &mut out, &mut tokens_seen)?;
+            bump_prose_token(&mut tokens_seen)?;
+            out.push_str("\"?\"");
+            i = end;
+            plain_start = i;
+            continue;
+        }
+
+        // Bracket span `[...]` on EVERY grammar (P2/P4).
+        if ch == '[' {
+            let Some((body, end)) = scan_prose_bracket(text, i) else {
+                return withhold_from(plain_start, i, &mut out, &mut tokens_seen);
+            };
+            if !check_inner_balance(body, ProseOuterKind::Bracket)? {
+                return withhold_from(plain_start, i, &mut out, &mut tokens_seen);
+            }
+            if withhold_on_span {
+                return Ok("…".to_owned());
+            }
+            emit_plain_prose(&text[plain_start..i], source, &mut out, &mut tokens_seen)?;
+            bump_prose_token(&mut tokens_seen)?;
+            out.push_str("[…]");
+            i = end;
+            plain_start = i;
+            continue;
+        }
+        if ch == ']' {
+            return withhold_from(plain_start, i, &mut out, &mut tokens_seen);
+        }
+
+        // Unicode quote pairs and fullwidth forms (P2/P4).
+        if let Some(closers) = unicode_quote_closers(ch) {
+            let prefix_start = prose_quote_prefix_start(text, plain_start, i);
+            let Some((body, end)) = scan_prose_unicode_quote(text, i, ch, closers) else {
+                return withhold_from(plain_start, prefix_start, &mut out, &mut tokens_seen);
+            };
+            if !check_inner_balance(body, ProseOuterKind::Unicode)? {
+                return withhold_from(plain_start, prefix_start, &mut out, &mut tokens_seen);
+            }
+            if withhold_on_span {
+                return Ok("…".to_owned());
+            }
+            emit_plain_prose(&text[plain_start..prefix_start], source, &mut out, &mut tokens_seen)?;
+            bump_prose_token(&mut tokens_seen)?;
+            out.push_str("'?'");
+            i = end;
+            plain_start = i;
+            continue;
+        }
+        if is_unmatched_unicode_closer(ch) {
+            return withhold_from(plain_start, i, &mut out, &mut tokens_seen);
+        }
+
+        // Dollar-quoted spans (`$$...$$` or `$tag$...$tag$`) on EVERY grammar (P2/P4).
+        if ch == '$'
+            && let Some(tag_len) = prose_dollar_tag_len(bytes, i)
+        {
+            let tag = &text[i..i + tag_len];
+            let Some((body, end)) = scan_prose_dollar_quote(text, i, tag) else {
+                return withhold_from(plain_start, i, &mut out, &mut tokens_seen);
+            };
+            if !check_inner_balance(body, ProseOuterKind::Dollar)? {
+                return withhold_from(plain_start, i, &mut out, &mut tokens_seen);
+            }
+            if withhold_on_span {
+                return Ok("…".to_owned());
+            }
+            emit_plain_prose(&text[plain_start..i], source, &mut out, &mut tokens_seen)?;
+            bump_prose_token(&mut tokens_seen)?;
+            out.push_str("'?'");
+            i = end;
+            plain_start = i;
+            continue;
+        }
+
+        i += ch.len_utf8();
     }
-    out
+
+    emit_plain_prose(&text[plain_start..], source, &mut out, &mut tokens_seen)?;
+    Ok(out)
 }
 
-/// Redact literal values in a partition bound expression. Transitional until Step 4 routes through S9.
-pub fn redact_partition_bound_for_grammar(bound: &str, grammar: &GrammarProfile) -> String {
-    if bound.len() > MAX_REDACT_INPUT_BYTES {
-        return "…".into();
+fn bump_prose_token(tokens_seen: &mut usize) -> Result<(), RedactLimit> {
+    *tokens_seen += 1;
+    if *tokens_seen > MAX_REDACT_TOKENS { Err(RedactLimit::TooManyTokens) } else { Ok(()) }
+}
+
+fn prose_backtick_run_end(bytes: &[u8], start: usize) -> usize {
+    let mut end = start;
+    while end < bytes.len() && bytes[end] == b'`' {
+        end += 1;
     }
-    if bound.eq_ignore_ascii_case("default") || bound.eq_ignore_ascii_case("maxvalue") {
-        return bound.to_string();
+    end
+}
+
+fn find_exact_backtick_run(bytes: &[u8], from: usize, target_len: usize) -> Option<usize> {
+    let mut i = from;
+    while i < bytes.len() {
+        if bytes[i] == b'`' {
+            let end = prose_backtick_run_end(bytes, i);
+            if end - i == target_len {
+                return Some(i);
+            }
+            i = end;
+        } else {
+            i += 1;
+        }
     }
-    redact_strings_for_grammar(bound, grammar)
+    None
+}
+
+fn prose_quote_prefix_start(text: &str, plain_start: usize, quote_pos: usize) -> usize {
+    let before = &text[plain_start..quote_pos];
+    // Handle `U&'...'` / `u&'...'` Unicode literal prefix directly adjacent to `'`.
+    if before.ends_with('&') {
+        let before_amp = &before[..before.len() - 1];
+        if before_amp.ends_with(['u', 'U']) {
+            let candidate = quote_pos - 2;
+            let preceded_by_word = text[plain_start..candidate]
+                .chars()
+                .next_back()
+                .is_some_and(|c| c.is_alphanumeric() || c == '_');
+            if !preceded_by_word {
+                return candidate;
+            }
+        }
+    }
+    let mut start = quote_pos;
+    for (rel, ch) in before.char_indices().rev() {
+        if ch.is_alphanumeric() || ch == '_' {
+            start = plain_start + rel;
+        } else {
+            break;
+        }
+    }
+    start
+}
+
+fn is_prose_quote_char(c: char) -> bool {
+    matches!(
+        c,
+        '\'' | '"'
+            | '`'
+            | '['
+            | ']'
+            | '\u{2018}'
+            | '\u{2019}'
+            | '\u{201c}'
+            | '\u{201d}'
+            | '\u{00ab}'
+            | '\u{00bb}'
+            | '\u{2039}'
+            | '\u{203a}'
+            | '\u{201e}'
+            | '\u{201a}'
+            | '\u{ff07}'
+            | '\u{ff02}'
+            | '\u{ff3b}'
+            | '\u{ff3d}'
+    )
+}
+
+fn is_valid_p3_apostrophe_prefix(prefix: &str) -> bool {
+    if prefix == "I" {
+        return true;
+    }
+    let mut count = 0usize;
+    for c in prefix.chars() {
+        if !c.is_alphabetic() {
+            return false;
+        }
+        count += 1;
+    }
+    count >= 2
+}
+
+fn is_contraction_tail(tail: &str) -> bool {
+    const SUFFIXES: &[&str] = &["re", "ve", "ll", "s", "t", "d", "m"];
+    let bytes = tail.as_bytes();
+    for &suffix in SUFFIXES {
+        if bytes.get(..suffix.len()).is_some_and(|head| head.eq_ignore_ascii_case(suffix.as_bytes())) {
+            let next = tail[suffix.len()..].chars().next();
+            let valid_boundary = match next {
+                None => true,
+                Some(c) => !c.is_alphanumeric() && c != '_' && !is_prose_quote_char(c),
+            };
+            if valid_boundary {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn has_odd_preceding_backslashes(bytes: &[u8], pos: usize, min_pos: usize) -> bool {
+    let mut count = 0usize;
+    let mut k = pos;
+    while k > min_pos && bytes[k - 1] == b'\\' {
+        count += 1;
+        k -= 1;
+    }
+    count % 2 == 1
+}
+
+/// Scan an ASCII single- or double-quoted span in prose (P2/P4). Returns `None` on any ambiguity (newline, unclosed,
+/// odd backslash run before quote, contraction-shaped quote inside open span, or closing quote followed by word char).
+fn scan_prose_ascii_quote(text: &str, open_pos: usize, quote: u8) -> Option<(&str, usize)> {
+    let bytes = text.as_bytes();
+    let mut j = open_pos + 1;
+    while j < bytes.len() {
+        let b = bytes[j];
+        if b == b'\n' || b == b'\r' {
+            return None;
+        }
+        if b == quote {
+            if has_odd_preceding_backslashes(bytes, j, open_pos + 1) {
+                return None;
+            }
+            if bytes.get(j + 1) == Some(&quote) {
+                j += 2;
+                continue;
+            }
+            if quote == b'\'' && is_contraction_tail(&text[j + 1..]) {
+                return None;
+            }
+            if text[j + 1..].chars().next().is_some_and(|c| c.is_alphanumeric() || c == '_') {
+                return None;
+            }
+            return Some((&text[open_pos + 1..j], j + 1));
+        }
+        j += text[j..].chars().next().map_or(1, char::len_utf8);
+    }
+    None
+}
+
+fn scan_prose_bracket(text: &str, open_pos: usize) -> Option<(&str, usize)> {
+    let bytes = text.as_bytes();
+    let mut j = open_pos + 1;
+    while j < bytes.len() {
+        let b = bytes[j];
+        if b == b'\n' || b == b'\r' {
+            return None;
+        }
+        if b == b']' {
+            if bytes.get(j + 1) == Some(&b']') {
+                j += 2;
+                continue;
+            }
+            return Some((&text[open_pos + 1..j], j + 1));
+        }
+        j += text[j..].chars().next().map_or(1, char::len_utf8);
+    }
+    None
+}
+
+fn unicode_quote_closers(open: char) -> Option<&'static [char]> {
+    match open {
+        '\u{2018}' => Some(&['\u{2019}']),
+        '\u{201c}' => Some(&['\u{201d}']),
+        '\u{00ab}' => Some(&['\u{00bb}']),
+        '\u{2039}' => Some(&['\u{203a}']),
+        '\u{201e}' => Some(&['\u{201c}', '\u{201d}']),
+        '\u{201a}' => Some(&['\u{2019}']),
+        '\u{ff07}' => Some(&['\u{ff07}']),
+        '\u{ff02}' => Some(&['\u{ff02}']),
+        '\u{ff3b}' => Some(&['\u{ff3d}']),
+        _ => None,
+    }
+}
+
+fn is_unmatched_unicode_closer(c: char) -> bool {
+    matches!(c, '\u{201d}' | '\u{00bb}' | '\u{203a}' | '\u{ff3d}')
+}
+
+fn scan_prose_unicode_quote<'a>(
+    text: &'a str,
+    open_pos: usize,
+    open: char,
+    closers: &[char],
+) -> Option<(&'a str, usize)> {
+    let bytes = text.as_bytes();
+    let body_start = open_pos + open.len_utf8();
+    let mut j = body_start;
+    while j < bytes.len() {
+        let ch = text[j..].chars().next()?;
+        if ch == '\n' || ch == '\r' {
+            return None;
+        }
+        if closers.contains(&ch) {
+            if has_odd_preceding_backslashes(bytes, j, body_start) {
+                return None;
+            }
+            let after = j + ch.len_utf8();
+            if ch == open && text[after..].starts_with(ch) {
+                j = after + ch.len_utf8();
+                continue;
+            }
+            if ch == '\u{2019}' && is_contraction_tail(&text[after..]) {
+                return None;
+            }
+            return Some((&text[body_start..j], after));
+        }
+        j += ch.len_utf8();
+    }
+    None
+}
+
+fn prose_dollar_tag_len(bytes: &[u8], start: usize) -> Option<usize> {
+    if bytes.get(start) != Some(&b'$') {
+        return None;
+    }
+    let mut j = start + 1;
+    while j < bytes.len() && (bytes[j].is_ascii_alphanumeric() || bytes[j] == b'_') {
+        j += 1;
+    }
+    if bytes.get(j) == Some(&b'$') { Some(j + 1 - start) } else { None }
+}
+
+fn scan_prose_dollar_quote<'a>(text: &'a str, open_pos: usize, tag: &str) -> Option<(&'a str, usize)> {
+    let body_start = open_pos + tag.len();
+    let rest = &text[body_start..];
+    let close_rel = rest.find(tag)?;
+    let body = &rest[..close_rel];
+    if body.contains(['\n', '\r']) {
+        return None;
+    }
+    Some((body, body_start + close_rel + tag.len()))
+}
+
+/// Verify that a closed prose span contains no unbalanced inner delimiter of another kind (P4) and stays within
+/// the parenthesis nesting limit.
+fn check_inner_balance(body: &str, outer: ProseOuterKind) -> Result<bool, RedactLimit> {
+    let bytes = body.as_bytes();
+    let mut i = 0usize;
+    let mut paren_depth = 0usize;
+    while i < bytes.len() {
+        let ch = body[i..].chars().next().unwrap_or('\0');
+
+        if ch == '(' {
+            paren_depth += 1;
+            if paren_depth > MAX_REDACT_PAREN_DEPTH {
+                return Err(RedactLimit::NestingTooDeep);
+            }
+            i += 1;
+            continue;
+        }
+        if ch == ')' {
+            paren_depth = paren_depth.saturating_sub(1);
+            i += 1;
+            continue;
+        }
+
+        // Unclosed block comment inside a backtick fence (e.g. `` `SELECT /* ` */ ...` ``).
+        if matches!(outer, ProseOuterKind::Backtick(_)) && bytes[i] == b'/' && bytes.get(i + 1) == Some(&b'*') {
+            let Some(close_rel) = body[i + 2..].find("*/") else {
+                return Ok(false);
+            };
+            i = i + 2 + close_rel + 2;
+            continue;
+        }
+
+        // Inner backtick run of a length different from the outer fence must pair up inside the span.
+        if ch == '`' {
+            let run_end = prose_backtick_run_end(bytes, i);
+            let run_len = run_end - i;
+            if outer != ProseOuterKind::Backtick(run_len) {
+                let Some(close_start) = find_exact_backtick_run(bytes, run_end, run_len) else {
+                    return Ok(false);
+                };
+                i = close_start + run_len;
+                continue;
+            }
+            i = run_end;
+            continue;
+        }
+
+        if ch == '\'' && outer != ProseOuterKind::SingleQuote {
+            let Some((_, end)) = scan_inner_ascii_quote(body, i, b'\'') else {
+                return Ok(false);
+            };
+            i = end;
+            continue;
+        }
+
+        if ch == '"' && outer != ProseOuterKind::DoubleQuote {
+            let Some((_, end)) = scan_inner_ascii_quote(body, i, b'"') else {
+                return Ok(false);
+            };
+            i = end;
+            continue;
+        }
+
+        if ch == '[' && outer != ProseOuterKind::Bracket {
+            let Some((_, end)) = scan_inner_bracket(body, i) else {
+                return Ok(false);
+            };
+            i = end;
+            continue;
+        }
+        if ch == ']' && outer != ProseOuterKind::Bracket {
+            return Ok(false);
+        }
+
+        if outer != ProseOuterKind::Unicode {
+            if let Some(closers) = unicode_quote_closers(ch) {
+                let Some((_, end)) = scan_inner_unicode_quote(body, i, ch, closers) else {
+                    return Ok(false);
+                };
+                i = end;
+                continue;
+            }
+            if ch == '\u{2019}' || is_unmatched_unicode_closer(ch) {
+                return Ok(false);
+            }
+        }
+
+        if ch == '$'
+            && outer != ProseOuterKind::Dollar
+            && let Some(tag_len) = prose_dollar_tag_len(bytes, i)
+        {
+            let tag = &body[i..i + tag_len];
+            let Some(close_rel) = body[i + tag_len..].find(tag) else {
+                return Ok(false);
+            };
+            i = i + tag_len + close_rel + tag_len;
+            continue;
+        }
+
+        i += ch.len_utf8();
+    }
+    Ok(true)
+}
+
+fn scan_inner_ascii_quote(body: &str, open_pos: usize, quote: u8) -> Option<(&str, usize)> {
+    let bytes = body.as_bytes();
+    let mut j = open_pos + 1;
+    while j < bytes.len() {
+        if bytes[j] == quote {
+            if has_odd_preceding_backslashes(bytes, j, open_pos + 1) {
+                return None;
+            }
+            if bytes.get(j + 1) == Some(&quote) {
+                j += 2;
+                continue;
+            }
+            return Some((&body[open_pos + 1..j], j + 1));
+        }
+        j += body[j..].chars().next().map_or(1, char::len_utf8);
+    }
+    None
+}
+
+fn scan_inner_bracket(body: &str, open_pos: usize) -> Option<(&str, usize)> {
+    let bytes = body.as_bytes();
+    let mut j = open_pos + 1;
+    while j < bytes.len() {
+        if bytes[j] == b']' {
+            if bytes.get(j + 1) == Some(&b']') {
+                j += 2;
+                continue;
+            }
+            return Some((&body[open_pos + 1..j], j + 1));
+        }
+        j += body[j..].chars().next().map_or(1, char::len_utf8);
+    }
+    None
+}
+
+fn scan_inner_unicode_quote<'a>(body: &'a str, open_pos: usize, open: char, closers: &[char]) -> Option<(&'a str, usize)> {
+    let body_start = open_pos + open.len_utf8();
+    let mut j = body_start;
+    while j < body.len() {
+        let ch = body[j..].chars().next()?;
+        if closers.contains(&ch) {
+            let after = j + ch.len_utf8();
+            if ch == open && body[after..].starts_with(ch) {
+                j = after + ch.len_utf8();
+                continue;
+            }
+            return Some((&body[body_start..j], after));
+        }
+        j += ch.len_utf8();
+    }
+    None
+}
+
+/// Emit plain prose outside quoted spans, applying P5 (Product) or all-number masking (User).
+fn emit_plain_prose(
+    chunk: &str,
+    source: ProseSource,
+    out: &mut String,
+    tokens_seen: &mut usize,
+) -> Result<(), RedactLimit> {
+    let bytes = chunk.as_bytes();
+    let mut i = 0usize;
+    let mut prev_is_word = false;
+
+    while i < bytes.len() {
+        let ch = chunk[i..].chars().next().unwrap_or('\0');
+        let tail = &chunk[i..];
+
+        if !prev_is_word {
+            if is_guid(tail) {
+                bump_prose_token(tokens_seen)?;
+                out.push('?');
+                i += 36;
+                prev_is_word = false;
+                continue;
+            }
+            if let Some(len) = match_ipv6(tail) {
+                bump_prose_token(tokens_seen)?;
+                out.push('?');
+                i += len;
+                prev_is_word = false;
+                continue;
+            }
+            if let Some(len) = match_ipv4_opt_port(tail) {
+                bump_prose_token(tokens_seen)?;
+                out.push('?');
+                i += len;
+                prev_is_word = false;
+                continue;
+            }
+            if let Some(len) = match_hex_literal(tail) {
+                bump_prose_token(tokens_seen)?;
+                out.push('?');
+                i += len;
+                prev_is_word = false;
+                continue;
+            }
+            if let Some(len) = match_currency(tail) {
+                bump_prose_token(tokens_seen)?;
+                out.push('?');
+                i += len;
+                prev_is_word = false;
+                continue;
+            }
+            if let Some(len) = match_hyphenated_digits(tail) {
+                bump_prose_token(tokens_seen)?;
+                out.push('?');
+                i += len;
+                prev_is_word = false;
+                continue;
+            }
+            if bytes[i].is_ascii_digit() {
+                let (num_len, digit_count) = scan_prose_number(&bytes[i..]);
+                bump_prose_token(tokens_seen)?;
+                let mask = match source {
+                    ProseSource::User => true,
+                    ProseSource::Product => digit_count >= 3 && !followed_by_p5_unit(&tail[num_len..]),
+                    ProseSource::Engine => true,
+                };
+                if mask {
+                    out.push('?');
+                } else {
+                    out.push_str(&tail[..num_len]);
+                }
+                i += num_len;
+                prev_is_word = false;
+                continue;
+            }
+        }
+
+        out.push(ch);
+        prev_is_word = ch.is_alphabetic() || ch == '_';
+        i += ch.len_utf8();
+    }
+    Ok(())
+}
+
+fn match_hex_literal(tail: &str) -> Option<usize> {
+    let bytes = tail.as_bytes();
+    if bytes.first() != Some(&b'0') || !matches!(bytes.get(1), Some(b'x' | b'X')) {
+        return None;
+    }
+    let mut i = 2usize;
+    let mut saw_hex = false;
+    while i < bytes.len() && (bytes[i].is_ascii_hexdigit() || bytes[i] == b'_') {
+        if bytes[i].is_ascii_hexdigit() {
+            saw_hex = true;
+        }
+        i += 1;
+    }
+    if !saw_hex {
+        return None;
+    }
+    if tail[i..].chars().next().is_some_and(|c| c.is_alphanumeric() || c == '_') {
+        return None;
+    }
+    Some(i)
+}
+
+fn match_currency(tail: &str) -> Option<usize> {
+    let first = tail.chars().next()?;
+    if !matches!(first, '$' | '\u{20ac}' | '\u{00a3}' | '\u{00a5}' | '\u{20b9}') {
+        return None;
+    }
+    let rest = &tail[first.len_utf8()..];
+    if !rest.as_bytes().first().is_some_and(u8::is_ascii_digit) {
+        return None;
+    }
+    let (num_len, _) = scan_prose_number(rest.as_bytes());
+    Some(first.len_utf8() + num_len)
+}
+
+fn match_ipv4_opt_port(tail: &str) -> Option<usize> {
+    let bytes = tail.as_bytes();
+    let mut i = 0usize;
+    for octet in 0..4 {
+        let start = i;
+        while i < bytes.len() && bytes[i].is_ascii_digit() && i - start < 3 {
+            i += 1;
+        }
+        if i == start {
+            return None;
+        }
+        if bytes.get(i).is_some_and(u8::is_ascii_digit) {
+            return None;
+        }
+        let val: u16 = tail[start..i].parse().ok()?;
+        if val > 255 {
+            return None;
+        }
+        if octet < 3 {
+            if bytes.get(i) != Some(&b'.') {
+                return None;
+            }
+            i += 1;
+        }
+    }
+    if bytes.get(i) == Some(&b'.') {
+        return None;
+    }
+    // Optional `:port` suffix (`10.20.30.40:5432`).
+    if bytes.get(i) == Some(&b':') && bytes.get(i + 1).is_some_and(u8::is_ascii_digit) {
+        let port_start = i + 1;
+        let mut p = port_start;
+        while p < bytes.len() && bytes[p].is_ascii_digit() {
+            p += 1;
+        }
+        if p - port_start <= 5 {
+            i = p;
+        }
+    }
+    if tail[i..].chars().next().is_some_and(|c| c.is_alphanumeric() || c == '_') {
+        return None;
+    }
+    Some(i)
+}
+
+fn match_ipv6(tail: &str) -> Option<usize> {
+    let bytes = tail.as_bytes();
+    if !bytes.first().is_some_and(|b| b.is_ascii_hexdigit() || *b == b':') {
+        return None;
+    }
+    let mut i = 0usize;
+    while i < bytes.len() && (bytes[i].is_ascii_hexdigit() || bytes[i] == b':') {
+        i += 1;
+    }
+    let cand = &tail[..i];
+    if cand.len() < 3 || !cand.contains(':') {
+        return None;
+    }
+    if tail[i..].chars().next().is_some_and(|c| c.is_alphanumeric() || c == '_') {
+        return None;
+    }
+    let colons = cand.bytes().filter(|&b| b == b':').count();
+    let has_double = cand.contains("::");
+    if colons < 2 || colons > 7 || (!has_double && colons != 7) {
+        return None;
+    }
+    if cand.contains(":::") || cand.matches("::").count() > 1 {
+        return None;
+    }
+    let mut any_hex = false;
+    for group in cand.split(':') {
+        if group.len() > 4 {
+            return None;
+        }
+        if !group.is_empty() {
+            any_hex = true;
+        }
+    }
+    any_hex.then_some(i)
+}
+
+fn match_hyphenated_digits(tail: &str) -> Option<usize> {
+    let bytes = tail.as_bytes();
+    if !bytes.first().is_some_and(u8::is_ascii_digit) {
+        return None;
+    }
+    let mut i = 0usize;
+    while i < bytes.len() && bytes[i].is_ascii_digit() {
+        i += 1;
+    }
+    let mut groups = 1usize;
+    while bytes.get(i) == Some(&b'-') && bytes.get(i + 1).is_some_and(u8::is_ascii_digit) {
+        i += 1;
+        while i < bytes.len() && bytes[i].is_ascii_digit() {
+            i += 1;
+        }
+        groups += 1;
+    }
+    if groups < 2 {
+        return None;
+    }
+    if tail[i..].chars().next().is_some_and(|c| c.is_alphanumeric() || c == '_') {
+        return None;
+    }
+    Some(i)
+}
+
+fn scan_prose_number(bytes: &[u8]) -> (usize, usize) {
+    let mut i = 0usize;
+    let mut digits = 0usize;
+    while i < bytes.len() && bytes[i].is_ascii_digit() {
+        i += 1;
+        digits += 1;
+    }
+    while bytes.get(i) == Some(&b',')
+        && bytes.get(i + 1..i + 4).is_some_and(|tri| tri.iter().all(u8::is_ascii_digit))
+        && !bytes.get(i + 4).is_some_and(u8::is_ascii_digit)
+    {
+        i += 4;
+        digits += 3;
+    }
+    if bytes.get(i) == Some(&b'.') && bytes.get(i + 1).is_some_and(u8::is_ascii_digit) {
+        i += 1;
+        while i < bytes.len() && bytes[i].is_ascii_digit() {
+            i += 1;
+            digits += 1;
+        }
+    }
+    (i, digits)
+}
+
+/// Closed measurement-unit allow-list for Product prose (P5).
+const P5_UNITS: &[&str] = &[
+    "seconds", "minutes", "sessions", "indexes", "columns", "queries", "threads", "workers", "blocks", "tables",
+    "hours", "pages", "calls", "scans", "plans", "/min", "/day", "rows", "runs", "days", "/hr", "KiB", "MiB", "GiB",
+    "TiB", "ms", "µs", "ns", "KB", "MB", "GB", "TB", "/s", "%", "×", "x", "B", "s",
+];
+
+fn followed_by_p5_unit(tail: &str) -> bool {
+    let rest = tail.strip_prefix(' ').unwrap_or(tail);
+    for &unit in P5_UNITS {
+        if let Some(after) = rest.strip_prefix(unit) {
+            let ends_alpha = unit.chars().next_back().is_some_and(char::is_alphabetic);
+            let boundary_ok =
+                if ends_alpha { !after.chars().next().is_some_and(|c| c.is_alphabetic() || c == '_') } else { true };
+            if boundary_ok {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 #[cfg(test)]

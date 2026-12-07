@@ -284,11 +284,7 @@ fn property_prose_redactor_hides_canaries_is_idempotent_and_enforces_limits() {
             }
 
             let oversize = "a".repeat(MAX_REDACT_INPUT_BYTES + 1);
-            if source == ProseSource::Engine {
-                assert_eq!(redact_prose_checked(&oversize, grammar, source), Ok("…".into()));
-            } else {
-                assert_eq!(redact_prose_checked(&oversize, grammar, source), Err(RedactLimit::InputTooLarge));
-            }
+            assert_eq!(redact_prose_checked(&oversize, grammar, source), Err(RedactLimit::InputTooLarge));
             assert_eq!(redact_prose_for_grammar(&oversize, grammar, source), "…");
         }
     }

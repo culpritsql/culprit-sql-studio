@@ -127,6 +127,7 @@ pub fn write_typescript(directory: &Path) -> Result<(), ExportError> {
     crate::catalog::NativeCatalogDefinition::export(&config)?;
     crate::catalog::NativeCatalogCounters::export(&config)?;
     crate::catalog::CatalogExpression::export(&config)?;
+    crate::catalog::PartitionExpiryFacts::export(&config)?;
     crate::catalog::StatisticsInfo::export(&config)?;
     crate::catalog::ColumnInfo::export(&config)?;
     crate::catalog::ForeignKey::export(&config)?;

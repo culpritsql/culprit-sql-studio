@@ -19,22 +19,22 @@ impl DerivedIncident {
         for value in [
             &mut self.victim_summary,
             &mut self.developer_action,
-            &mut self.verification,
             &mut self.entry.title,
-            &mut self.entry.phase,
             &mut self.entry.next_step,
         ] {
-            words(value, grammar, ProseSource::Product);
+            words(value, grammar, ProseSource::User);
         }
+        words(&mut self.verification, grammar, ProseSource::Product);
+        words(&mut self.entry.phase, grammar, ProseSource::Product);
         if let Some(value) = &mut self.mechanism {
-            words(value, grammar, ProseSource::Product);
+            words(value, grammar, ProseSource::User);
         }
         for evidence in &mut self.entry.evidence {
             words(&mut evidence.label, grammar, ProseSource::Product);
             words(&mut evidence.availability, grammar, ProseSource::Product);
         }
         for value in &mut self.entry.reasons {
-            words(value, grammar, ProseSource::Product);
+            words(value, grammar, ProseSource::User);
         }
         for query in
             self.affected_queries.iter_mut().chain(&mut self.culprit_queries).chain(&mut self.candidate_queries)
@@ -50,14 +50,14 @@ impl DerivedFinding {
             sql(&mut query.sql, grammar);
         }
         if let Some(cause) = &mut self.cause {
-            words(&mut cause.summary, grammar, ProseSource::Product);
+            words(&mut cause.summary, grammar, ProseSource::Engine);
         }
     }
 }
 impl DerivedChange {
     pub fn redact_for_grammar(&mut self, grammar: &GrammarProfile) {
         let source =
-            if self.change.source == crate::EventSource::Mark { ProseSource::User } else { ProseSource::Product };
+            if self.change.source == crate::EventSource::Mark { ProseSource::User } else { ProseSource::Engine };
         self.change.title.redact(|message| redact_event_message(message, grammar, source));
         if let Some(detail) = &mut self.change.detail {
             detail.redact(|message| redact_event_message(message, grammar, source));
@@ -71,7 +71,9 @@ fn redact_event_message(message: &mut crate::i18n::Message, grammar: &GrammarPro
     match message {
         Message::Text { text } => words(text, grammar, source),
         Message::Sequence { messages, separator } => {
-            words(separator, grammar, source);
+            if !matches!(separator.as_str(), " " | ", " | "; " | ": " | "\n") {
+                words(separator, grammar, source);
+            }
             for message in messages {
                 redact_event_message(message, grammar, source);
             }

@@ -216,6 +216,7 @@ fn table(name: &str) -> TableStat {
             counter_hours: None,
             options: Vec::new(),
             planner_rows: None,
+            partition_expiry: None,
         }),
         in_row_bytes: None,
         lob_bytes: Some(0.0),

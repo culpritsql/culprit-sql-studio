@@ -28,16 +28,17 @@ pub fn redact_finding_fields<F>(
     display_grammars: &[&GrammarProfile],
     evidence: Option<&CatalogNameEvidence<'_>>,
 ) {
-    let prose = |text: &str| {
-        mask_finding_text(text, grammars, |text, grammar| redact_prose_for_grammar(text, grammar, ProseSource::Product))
+    let user_prose = |text: &str| {
+        mask_finding_text(text, grammars, |text, grammar| redact_prose_for_grammar(text, grammar, ProseSource::User))
             .unwrap_or_else(|| "…".into())
     };
     let sql = |text: &str| mask_finding_text(text, grammars, redact_sql_for_grammar);
-    let redact_label = |text: &mut String| {
-        if display_grammars.iter().any(|grammar| redact_finding_label_for_grammar(text, grammar) != *text) {
+    let redact_label = |text: &mut String, source: ProseSource| {
+        if display_grammars.iter().any(|grammar| redact_finding_label_for_grammar(text, grammar, source) != *text) {
             *text = "…".into();
         }
     };
+    let check_id = finding.check.as_str();
     let facts = base_facts(&mut finding.facts);
     // Original editor locations authorize edits only in the original private document.
     facts.statement = None;
@@ -46,35 +47,44 @@ pub fn redact_finding_fields<F>(
             file.name_token.as_ref().map_or_else(|| REDACTED_PLACEHOLDER.to_owned(), |token| token.as_str().to_owned());
     }
     if let Some(title) = &mut facts.messages.title {
-        culprit_model::redact::redact_recorded_message(title, &prose);
+        culprit_model::redact::redact_recorded_message(title, &user_prose);
         finding.title = title.render();
     } else {
-        finding.title = prose(&finding.title);
+        finding.title = user_prose(&finding.title);
     }
     if let Some(summary) = &mut facts.messages.summary {
-        culprit_model::redact::redact_recorded_message(summary, &prose);
+        culprit_model::redact::redact_recorded_message(summary, &user_prose);
         finding.summary = summary.render();
     } else {
-        finding.summary = prose(&finding.summary);
+        finding.summary = user_prose(&finding.summary);
     }
-    finding.caveats = finding.caveats.iter().map(|c| prose(c)).collect();
-    finding.verify = finding.verify.iter().map(|v| prose(v)).collect();
-    redact_label(&mut finding.impact.label);
+    finding.caveats = finding.caveats.iter().map(|c| user_prose(c)).collect();
+    finding.verify = finding.verify.iter().map(|v| user_prose(v)).collect();
+    let impact_source =
+        if check_id == "log-reuse-blocked" { ProseSource::User } else { ProseSource::Product };
+    redact_label(&mut finding.impact.label, impact_source);
     for (idx, m) in finding.metrics.iter_mut().enumerate() {
-        redact_label(&mut m.label);
+        let metric_source = if m.key == "check.slow_storage.metric.native_file" {
+            ProseSource::Engine
+        } else if m.key.is_empty() && matches!(check_id, "storage-capacity" | "memory-queue") {
+            ProseSource::User
+        } else {
+            ProseSource::Product
+        };
+        redact_label(&mut m.label, metric_source);
         if let Some(recorded) = u32::try_from(idx).ok().and_then(|i| facts.messages.metric_texts.get_mut(&i)) {
-            culprit_model::redact::redact_recorded_value(recorded, &prose);
+            culprit_model::redact::redact_recorded_value(recorded, &user_prose);
             m.text = Some(recorded.render_text());
         } else {
-            m.text = m.text.as_deref().map(prose);
+            m.text = m.text.as_deref().map(user_prose);
         }
     }
     for q in &mut finding.queries {
-        q.note = q.note.as_deref().map(prose);
+        q.note = q.note.as_deref().map(user_prose);
     }
     if let Some(fix) = &mut finding.fix {
-        fix.summary = prose(&fix.summary);
-        fix.cost = fix.cost.as_deref().map(prose);
+        fix.summary = user_prose(&fix.summary);
+        fix.cost = fix.cost.as_deref().map(user_prose);
         fix.sql = fix.sql.as_deref().and_then(sql);
     }
     redact_display_names(&mut finding.subject, facts, evidence, display_grammars);

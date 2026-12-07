@@ -239,7 +239,7 @@ fn partition_bound_redaction_respects_comments_and_exact_iso_dates_across_all_si
             "FOR VALUES FROM ('2026-10-01') TO ('2026-11-01')",
             grammar,
         );
-        assert_eq!(exact, "FOR VALUES FROM ('2026-10-01') TO ('2026-11-01')", "{id:?} should keep exact ISO dates");
+        assert_eq!(exact, "FOR VALUES FROM ('?') TO ('?')", "{id:?} partition bounds must keep no dates");
     }
 }
 
@@ -496,7 +496,7 @@ fn prose_fences_outer_double_quotes_charset_prefixes_and_ansi_mode_never_leak() 
         if models_dq_string {
             for input in [r#"Deadlock on "SECRET_CANARY""#, r#"Deadlock on "SECRET_UNCLOSED"#] {
                 let prose = crate::redact::redact_prose_for_grammar(input, grammar, ProseSource::Product);
-                let label = culprit_model::sql::redact_finding_label_for_grammar(input, grammar);
+                let label = culprit_model::sql::redact_finding_label_for_grammar(input, grammar, ProseSource::Product);
                 assert!(!prose.contains("SECRET_"), "{id:?} outer prose leaked double-quoted literal: {prose:?}");
                 assert!(!label.contains("SECRET_"), "{id:?} finding label leaked double-quoted literal: {label:?}");
                 assert_eq!(
@@ -517,7 +517,7 @@ fn prose_fences_outer_double_quotes_charset_prefixes_and_ansi_mode_never_leak() 
             ("Error near X'DEADBEEF'", "DEADBEEF"),
         ] {
             let prose = crate::redact::redact_prose_for_grammar(input, grammar, ProseSource::Product);
-            let label = culprit_model::sql::redact_finding_label_for_grammar(input, grammar);
+            let label = culprit_model::sql::redact_finding_label_for_grammar(input, grammar, ProseSource::Product);
             assert!(!prose.contains(canary), "{id:?} outer prose leaked {canary}: {prose:?}");
             assert!(!label.contains(canary), "{id:?} finding label leaked {canary}: {label:?}");
             assert_eq!(

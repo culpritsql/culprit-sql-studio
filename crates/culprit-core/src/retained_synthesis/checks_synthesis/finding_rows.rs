@@ -64,7 +64,7 @@ pub(super) fn redact_links(projected: &mut DerivedFinding, grammar: &crate::dial
     }
     if let Some(cause) = &mut projected.cause {
         cause.summary =
-            crate::redact::redact_prose_for_grammar(&cause.summary, grammar, crate::redact::ProseSource::Product);
+            crate::redact::redact_prose_for_grammar(&cause.summary, grammar, crate::redact::ProseSource::Engine);
     }
 }
 

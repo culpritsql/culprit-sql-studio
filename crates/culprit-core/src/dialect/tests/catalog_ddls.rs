@@ -120,6 +120,7 @@ fn table_ddl_preserves_postgres_identity_generated_sqlite_virtual_and_yugabyte_s
         counter_hours: None,
         planner_rows: None,
         options: Vec::new(),
+        partition_expiry: None,
         hypertable: None,
         docdb: Some(DocdbTable { tablets: Some(3), hash_key_columns: Some(2), colocated: false, tablegroup: None }),
     });

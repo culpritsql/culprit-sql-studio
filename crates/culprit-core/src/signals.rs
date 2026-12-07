@@ -537,6 +537,9 @@ mod telemetry_signals {
         pub options: Vec<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
+        pub partition_expiry: Option<culprit_model::catalog::PartitionExpiryFacts>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
         pub hypertable: Option<HypertableStorage>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
