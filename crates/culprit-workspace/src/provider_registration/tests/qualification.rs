@@ -225,6 +225,102 @@ fn valid_client_accounting_and_a_matching_reference_cannot_replace_native_cost_m
     assert_eq!(factories.load(Ordering::SeqCst), 0);
 }
 
+#[test]
+fn unobserved_or_foreign_native_session_work_cannot_replace_native_cost_measurements() {
+    use culprit_core::telemetry::{
+        MssqlSessionReadWork, NativeReadSettlement, NativeReadWorkIssue, NativeSessionReadWork,
+    };
+
+    let build_empty_counter_fixture = |work: NativeSessionReadWork| {
+        let mut fixture = investigation_fixture();
+        let TelemetryRecord::Operational(culprit_core::Observation {
+            body: culprit_core::ObservationBody::CounterSet(point),
+            ..
+        }) = &mut fixture.record.record
+        else {
+            panic!()
+        };
+        point.counters.clear();
+        point.properties.insert("client_elapsed_ms".into(), "1.25".into());
+        assert!(fixture.record.record.is_valid());
+        let reference = DiagnosticEvidenceRef::from_export(
+            &fixture.source,
+            &fixture.intent.qualification.measured().unwrap().evidence.manifest_sha256,
+            &fixture.record,
+            fixture.intent.qualification.measured().unwrap().evidence.row_ordinal,
+        )
+        .unwrap();
+        let measured = fixture.intent.qualification.measured_mut().unwrap();
+        measured.evidence = reference;
+        measured.read_metrics.native_session_work = Some(Box::new(work));
+        assert!(measured.is_valid(), "receipt must pass structural validity to test cost qualification gate");
+        let RecipeAdmission::Measured(receipt) = &mut fixture.recipe.admission else { panic!() };
+        **receipt = measured.clone();
+        assert!(fixture.recipe.is_valid());
+        fixture
+    };
+
+    // 1. Valid Quiescent unobserved/unqualified native_session_work (interval: None, issue: NativeScopeUnqualified)
+    //    carries zero measured native cost and must NOT satisfy verify_cost.
+    let unobserved = NativeSessionReadWork::mssql(MssqlSessionReadWork {
+        qualification_work: None,
+        settlement: NativeReadSettlement::Quiescent,
+        issue: Some(NativeReadWorkIssue::NativeScopeUnqualified),
+        interval: None,
+    });
+    let fixture = build_empty_counter_fixture(unobserved);
+    let factories = Arc::new(AtomicUsize::new(0));
+    let registration = selected(&fixture, factories.clone());
+    assert!(
+        !registration
+            .verify_cost(fixture.intent.qualification.measured().unwrap(), &fixture.source, &fixture.record)
+            .unwrap(),
+        "unobserved NativeScopeUnqualified session work must not satisfy verify_cost"
+    );
+    assert_eq!(factories.load(Ordering::SeqCst), 0);
+
+    // 2. A valid settled native_session_work measured against a DIFFERENT target must NOT satisfy verify_cost.
+    let foreign_work = *culprit_core::evidence::test_support::native_source_overhead_read_metrics()
+        .native_session_work
+        .expect("fixture has settled native_session_work");
+    let foreign_fixture = build_empty_counter_fixture(foreign_work.clone());
+    let foreign_reg = selected(&foreign_fixture, factories.clone());
+    assert!(
+        !foreign_reg
+            .verify_cost(
+                foreign_fixture.intent.qualification.measured().unwrap(),
+                &foreign_fixture.source,
+                &foreign_fixture.record
+            )
+            .unwrap(),
+        "foreign-target native_session_work must not satisfy verify_cost"
+    );
+    assert_eq!(factories.load(Ordering::SeqCst), 0);
+
+    // 3. Positive control (with collector issuer): a valid settled native_session_work bound to fixture.source.target
+    //    with comparable counters DOES satisfy verify_cost even when operational point.counters is empty.
+    #[cfg(feature = "collector")]
+    {
+        let mut bound_work = foreign_work;
+        let base_fixture = investigation_fixture();
+        bound_work.as_mssql_mut().unwrap().interval.as_mut().unwrap().context.target =
+            base_fixture.source.target.clone();
+        let bound_fixture = build_empty_counter_fixture(bound_work);
+        let bound_reg = selected(&bound_fixture, factories.clone());
+        assert!(
+            bound_reg
+                .verify_cost(
+                    bound_fixture.intent.qualification.measured().unwrap(),
+                    &bound_fixture.source,
+                    &bound_fixture.record
+                )
+                .unwrap(),
+            "settled source-bound native_session_work with comparable counters should satisfy verify_cost"
+        );
+        assert_eq!(factories.load(Ordering::SeqCst), 0);
+    }
+}
+
 #[cfg(not(feature = "collector"))]
 #[test]
 fn verify_cost_and_verify_candidate_fail_closed_without_collector_native_issuer() {
