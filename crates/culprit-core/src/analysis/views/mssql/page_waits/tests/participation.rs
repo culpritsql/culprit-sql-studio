@@ -22,12 +22,15 @@ struct OriginalFrame {
 impl OriginalFrame {
     fn new(page: &mut PageWaitObservation) -> Self {
         page.request.statement_identity = page.statement_identity.clone();
-        page.request.wait.as_mut().unwrap().owners =
-            vec![ActivityWaitOwner::Session { id: "57".into(), generation: Some("original-login".into()) }];
+        page.request.wait.as_mut().unwrap().owners = vec![ActivityWaitOwner::Session {
+            id: "57".into(),
+            generation: Some("2020-01-01T07:00:57.1533333".into()),
+        }];
         let waiter = page.request.clone();
         let owners = (0..2).map(|index| {
             let mut owner = waiter.clone();
-            owner.key.session = NativeActivityIdentity { id: "57".into(), generation: "original-login".into() };
+            owner.key.session =
+                NativeActivityIdentity { id: "57".into(), generation: "2020-01-01T07:00:57.1533333".into() };
             owner.key.request.as_mut().unwrap().id = index.to_string();
             owner.state = "running".into();
             owner.command = Some(if index == 0 { "INSERT" } else { "SELECT" }.into());

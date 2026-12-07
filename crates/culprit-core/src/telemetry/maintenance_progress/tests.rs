@@ -46,7 +46,7 @@ fn base_pg_point() -> PostgresMaintenanceProgressObservation {
     PostgresMaintenanceProgressObservation {
         observed_at: "2020-01-01T12:00:00.5Z".into(),
         actor: ActivityKey {
-            session: NativeActivityIdentity { id: "42".into(), generation: "backend-start".into() },
+            session: NativeActivityIdentity { id: "42".into(), generation: "2020-01-01T11:55:00Z".into() },
             request: Some(NativeActivityIdentity { id: "statement".into(), generation: "query-start".into() }),
             transaction: None,
         },

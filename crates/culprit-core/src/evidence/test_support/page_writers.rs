@@ -88,8 +88,10 @@ pub fn page_writer_fixture(case: PageWriterCase) -> PageWriterFixture {
     page.request.statement_identity = page.statement_identity.clone();
     page.request.elapsed_ms = Some("1000".into());
     if case == PageWriterCase::ReportedBlockingSession {
-        page.request.wait.as_mut().unwrap().owners =
-            vec![ActivityWaitOwner::Session { id: "73".into(), generation: Some("original-writer-login".into()) }];
+        page.request.wait.as_mut().unwrap().owners = vec![ActivityWaitOwner::Session {
+            id: "73".into(),
+            generation: Some("2020-01-01T07:00:13.1533333".into()),
+        }];
     }
     qualify_target(page.target.as_mut().unwrap());
     if case == PageWriterCase::EndOfLeafInsert {
@@ -244,7 +246,7 @@ fn original_activity(
             sql,
             roster.require(&crate::engine_ids::MSSQL).unwrap().grammar(),
         ));
-        row.key.session = NativeActivityIdentity { id: "73".into(), generation: "original-writer-login".into() };
+        row.key.session = NativeActivityIdentity { id: "73".into(), generation: "2020-01-01T07:00:13.1533333".into() };
         row.key.request = Some(NativeActivityIdentity {
             id: index.to_string(),
             generation: format!("original-writer-request-{index}"),

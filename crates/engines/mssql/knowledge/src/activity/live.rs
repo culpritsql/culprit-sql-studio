@@ -199,7 +199,7 @@ mod tests {
             request_counters: request_id.map(|_| ActivityCounters::default()),
             session: None,
             key: ActivityKey {
-                session: NativeActivityIdentity { id: id.into(), generation: "2026-01-01T00:00:00Z".into() },
+                session: NativeActivityIdentity { id: id.into(), generation: "2026-01-01T00:00:00.0000000".into() },
                 request: request_id
                     .map(|req| NativeActivityIdentity { id: req.into(), generation: "2026-01-01T00:00:01Z".into() }),
                 transaction: None,

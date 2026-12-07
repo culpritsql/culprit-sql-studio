@@ -26,7 +26,7 @@ fn reference(id: &str) -> DiagnosticEvidenceRef {
         source_scope_id: digest(b"native scope"),
         stream: TelemetryStream::ActivityObservations,
         native_key: NativeRecordIdentity::Activity(ActivityKey {
-            session: NativeActivityIdentity { id: "42".into(), generation: "login".into() },
+            session: NativeActivityIdentity { id: "42".into(), generation: "2020-01-01T07:00:42.1533333".into() },
             request: Some(NativeActivityIdentity { id: "0".into(), generation: "request-start".into() }),
             transaction: None,
         }),
