@@ -39,11 +39,11 @@ fn classify_fix_statement(words: &[String]) -> Option<FixStatementClass> {
 pub const BRIEF_RULES: BriefRules = BriefRules {
     total_wait_metrics: &[],
     classify_fix_statement,
-    diagnostic_session_notice: |_| None,
+    diagnostic_session_notice: None,
     database_setting_syntax: Some("ALTER DATABASE"),
     local_setting_syntax: Some("SET LOCAL"),
     role_setting_syntax: Some("ALTER ROLE … SET"),
-    unwrap_guarded_statement: |statement| statement,
+    unwrap_guarded_tokens: |tokens| tokens,
     connection_close_upkeep_phrase: None,
     plan_pin_sentence: None,
     concurrent_ddl_note: Some(
