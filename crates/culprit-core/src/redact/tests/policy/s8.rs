@@ -75,6 +75,34 @@ fn s8_mode_disagreement_unterminated_spans_and_limits() {
             "SELECT …",
             "{engine:?}"
         );
+        // R42a-H1: non-ASCII dollar-quote tags must withhold on engines without dollar-quote support.
+        assert_eq!(
+            assert_sql_clean(&engine, "SELECT $ä$ secret_val $ä$ FROM orders", &["secret_val"]),
+            "SELECT …",
+            "{engine:?}"
+        );
+    }
+    // ClickHouse only accepts ASCII word dollar-quote tags, so non-ASCII `$ä$` must also withhold there.
+    assert_eq!(
+        assert_sql_clean(&crate::engine_ids::CLICKHOUSE, "SELECT $ä$ secret_val $ä$ FROM orders", &["secret_val"]),
+        "SELECT …"
+    );
+    // PG/YB support non-ASCII dollar-quote tags as string literals (masked to `'?'`).
+    for engine in [crate::engine_ids::POSTGRES, crate::engine_ids::YUGABYTE] {
+        assert_eq!(
+            assert_sql_clean(&engine, "SELECT $ä$ secret_val $ä$ FROM orders", &["secret_val"]),
+            "SELECT '?' FROM orders",
+            "{engine:?}"
+        );
+    }
+    // Prose must also mask non-ASCII dollar-quoted spans across all 6 engines.
+    for engine in all_engines() {
+        super::assert_prose_clean(
+            &engine,
+            crate::redact::ProseSource::Product,
+            "Observed $ä$ secret_val $ä$ on table",
+            &["secret_val"],
+        );
     }
     for engine in [crate::engine_ids::POSTGRES, crate::engine_ids::YUGABYTE, crate::engine_ids::MSSQL] {
         assert_eq!(assert_sql_clean(&engine, "SELECT `secret_val` FROM t", &["secret_val"]), "SELECT …", "{engine:?}");

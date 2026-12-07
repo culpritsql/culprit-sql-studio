@@ -100,4 +100,51 @@ fn s6_tsql_cut_statements_never_break_out_and_implicit_boundaries_respect_except
         "SELECT id FROM t ORDER BY id OFFSET ? ROWS FETCH NEXT ? ROWS ONLY"
     );
     assert_eq!(redact_sql_for_grammar("SELECT * FROM t WITH (NOLOCK)", grammar), "SELECT * FROM t WITH (NOLOCK)");
+
+    // R42a-C3: ALTER TABLE structured exceptions must NEVER let following DDL statements bypass S6.
+    for (sql, forbidden) in [
+        ("ALTER TABLE dbo.orders ADD col1 INT DROP USER secret_admin_login", "secret_admin_login"),
+        ("ALTER TABLE dbo.orders ADD col1 INT DROP LOGIN sa_prod_owner", "sa_prod_owner"),
+        ("ALTER TABLE dbo.orders ADD col1 INT DROP DATABASE prod_billing_db", "prod_billing_db"),
+        ("ALTER TABLE dbo.orders ADD col1 INT DROP CREDENTIAL prod_s3_cred", "prod_s3_cred"),
+        ("ALTER TABLE dbo.orders DROP USER secret_admin_login", "secret_admin_login"),
+        (
+            "ALTER TABLE dbo.orders ADD col1 INT ADD SIGNATURE TO OBJECT::dbo.p BY CERTIFICATE secret_cert",
+            "secret_cert",
+        ),
+        ("ALTER TABLE dbo.orders ADD col1 INT ENABLE TRIGGER secret_tr ON DATABASE", "secret_tr"),
+        ("ALTER TABLE dbo.orders ADD col1 INT ALTER LOGIN sa_prod WITH PASSWORD = 'pw'", "sa_prod"),
+    ] {
+        assert_sql_clean(&mssql, sql, &[forbidden]);
+    }
+    // Valid single ALTER TABLE actions still survive.
+    assert_eq!(redact_sql_for_grammar("ALTER TABLE dbo.orders ADD col1 INT", grammar), "ALTER TABLE dbo.orders ADD col1 INT");
+    assert_eq!(
+        redact_sql_for_grammar("ALTER TABLE dbo.orders DROP CONSTRAINT fk_orders", grammar),
+        "ALTER TABLE dbo.orders DROP CONSTRAINT fk_orders"
+    );
+    assert_eq!(
+        redact_sql_for_grammar("ALTER TABLE dbo.orders ALTER COLUMN col1 BIGINT", grammar),
+        "ALTER TABLE dbo.orders ALTER COLUMN col1 BIGINT"
+    );
+    assert_eq!(
+        redact_sql_for_grammar("ALTER TABLE dbo.orders ENABLE TRIGGER tr_orders", grammar),
+        "ALTER TABLE dbo.orders ENABLE TRIGGER tr_orders"
+    );
+    assert_eq!(
+        redact_sql_for_grammar(
+            "ALTER TABLE dbo.orders WITH CHECK ADD CONSTRAINT fk FOREIGN KEY (a) REFERENCES b(id) ON DELETE CASCADE",
+            grammar
+        ),
+        "ALTER TABLE dbo.orders WITH CHECK ADD CONSTRAINT fk FOREIGN KEY (a) REFERENCES b(id) ON DELETE CASCADE"
+    );
+
+    // R42a-M3: T-SQL GOTO labels with whitespace or comments before `:` must still be withheld.
+    for label_sql in [
+        "SELECT 1\nsecret_label: SELECT 2",
+        "SELECT 1\nsecret_label : SELECT 2",
+        "SELECT 1\nsecret_label /* comment */ : SELECT 2",
+    ] {
+        assert_sql_clean(&mssql, label_sql, &["secret_label", "comment"]);
+    }
 }

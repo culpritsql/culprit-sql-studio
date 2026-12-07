@@ -120,4 +120,61 @@ fn s7_cut_clauses_and_external_relation_functions() {
             "{engine:?}"
         );
     }
+
+    // R42a-C2: ClickHouse inline raw payloads must withhold to EOF even when another cut clause precedes FORMAT
+    // or when INSERT follows a WITH CTE.
+    for ch_insert in [
+        "INSERT INTO events SETTINGS async_insert = 1 FORMAT CSV\nrow1; SELECT leaked_col FROM leaked_tbl",
+        "INSERT INTO events ON CLUSTER prod_cl FORMAT CSV\nrow1; SELECT leaked_col FROM leaked_tbl",
+        "WITH c AS (SELECT 1) INSERT INTO events SETTINGS async_insert = 1 FORMAT CSV\nrow1; SELECT leaked_col FROM leaked_tbl",
+        "WITH c AS (SELECT 1) INSERT INTO events FORMAT CSV\nrow1; SELECT leaked_col FROM leaked_tbl",
+        "INSERT INTO FUNCTION s3(prod_secret) FORMAT CSV\nrow1; SELECT leaked_col FROM leaked_tbl",
+    ] {
+        assert_sql_clean(
+            &ch,
+            ch_insert,
+            &["async_insert", "prod_cl", "prod_secret", "CSV", "row1", "leaked_col", "leaked_tbl"],
+        );
+    }
+
+    // R42a-C4: SQL Server WITH (DATA_SOURCE / CREDENTIAL / FILE_FORMAT / PASSWORD = ...) cuts inside parens too.
+    for (sql, forbidden) in [
+        ("CREATE TABLE dbo.ext (id INT) WITH (DATA_SOURCE = prod_secret_datasource)", "prod_secret_datasource"),
+        ("CREATE TABLE dbo.ext (id INT) WITH (CREDENTIAL = prod_secret_cred)", "prod_secret_cred"),
+        ("CREATE TABLE dbo.ext (id INT) WITH (FILE_FORMAT = prod_secret_fmt)", "prod_secret_fmt"),
+        ("CREATE TABLE dbo.ext (id INT) WITH (PASSWORD = prod_secret_pw)", "prod_secret_pw"),
+    ] {
+        assert_sql_clean(&mssql, sql, &[forbidden]);
+    }
+    // Qualified `.data_source` / `.credential` column access must still NOT cut.
+    assert_eq!(
+        redact_sql_for_grammar("SELECT t.data_source, t.credential FROM t", grammar_of(&mssql)),
+        "SELECT t.data_source, t.credential FROM t"
+    );
+
+    // R42a-M2: MySQL ENGINE / SERVER cut clauses and ClickHouse external table-function variants.
+    let mysql = crate::engine_ids::MYSQL;
+    assert_eq!(
+        assert_sql_clean(
+            &mysql,
+            "CREATE TABLE t (id INT) ENGINE = FEDERATED CONNECTION = 'mysql://u:p@h/d'",
+            &["FEDERATED", "mysql", "u:p"],
+        ),
+        "CREATE TABLE t (id INT) …"
+    );
+    assert_eq!(
+        assert_sql_clean(&mysql, "CREATE TABLE t (id INT) SERVER = prod_federated_srv", &["prod_federated_srv"]),
+        "CREATE TABLE t (id INT) …"
+    );
+    for ch_variant in [
+        "SELECT * FROM icebergS3(prod_secret_collection)",
+        "SELECT * FROM icebergAzure(prod_secret_collection)",
+        "SELECT * FROM icebergLocal(prod_secret_collection)",
+        "SELECT * FROM deltaLakeS3(prod_secret_collection)",
+        "SELECT * FROM deltaLakeAzure(prod_secret_collection)",
+        "SELECT * FROM deltaLakeLocal(prod_secret_collection)",
+        "SELECT * FROM hudiS3(prod_secret_collection)",
+    ] {
+        assert_sql_clean(&ch, ch_variant, &["prod_secret_collection"]);
+    }
 }

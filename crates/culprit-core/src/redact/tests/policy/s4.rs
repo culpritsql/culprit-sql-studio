@@ -61,6 +61,12 @@ fn s4_gates_parameter_markers_per_grammar_and_blocks_numeric_or_attached_sigils(
             "SELECT alice@secretcorp.invalid, user:secret_pass, 2001:db8:cafe:babe::1 FROM t",
             &["@secretcorp", ":secret_pass", ":cafe", ":babe", "2001"],
         );
+        // R42a-L1: chained `@@@` sigil runs must mask the whole run, never emit `@` + `@@secret`.
+        assert_eq!(
+            assert_sql_clean(&engine, "SELECT @@@secret FROM t", &["secret", "@@secret"]),
+            "SELECT ? FROM t",
+            "{engine:?}"
+        );
     }
 
     for engine in [crate::engine_ids::MSSQL, crate::engine_ids::MYSQL, crate::engine_ids::SQLITE] {

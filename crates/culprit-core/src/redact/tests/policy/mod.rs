@@ -289,3 +289,55 @@ fn property_prose_redactor_hides_canaries_is_idempotent_and_enforces_limits() {
         }
     }
 }
+
+#[test]
+fn property_multibyte_utf8_never_panics_across_all_entry_points_and_engines() {
+    // R42a-C1 exact reviewer inputs + systematic multibyte insertion at every char boundary.
+    let templates = [
+        "SELECT aaaaaä(1)",
+        r#"SELECT "aaaaaä"(1)"#,
+        "SELECT dblin(1) FROM orders",
+        "SELECT iceber(1) FROM orders",
+        "SELECT a.b.c FROM orders WHERE x = 'val' /* note */",
+        "SELECT $tag$secret$tag$ FROM orders",
+        "SELECT secret_db...* FROM orders",
+        "don't touch 'value' or `code` or [item] or $tag$body$tag$",
+    ];
+    let multibyte = ["ä", "€", "😀"];
+
+    for engine in all_engines() {
+        let grammar = grammar_of(&engine);
+        for exact in ["SELECT aaaaaä(1)", r#"SELECT "aaaaaä"(1)"#] {
+            let out = assert_sql_clean(&engine, exact, &["1"]);
+            assert_eq!(redact_sql_checked(&out, grammar).unwrap(), out);
+            let e_out = assert_expr_clean(&engine, exact, &["1"]);
+            assert_eq!(redact_expression_checked(&e_out, grammar).unwrap(), e_out);
+        }
+        for template in templates {
+            let boundaries: Vec<usize> =
+                template.char_indices().map(|(idx, _)| idx).chain(std::iter::once(template.len())).collect();
+            for &pos in &boundaries {
+                for &mb in &multibyte {
+                    let mut mutated = String::with_capacity(template.len() + mb.len());
+                    mutated.push_str(&template[..pos]);
+                    mutated.push_str(mb);
+                    mutated.push_str(&template[pos..]);
+
+                    let sql_once = redact_sql_for_grammar(&mutated, grammar);
+                    let sql_twice = redact_sql_for_grammar(&sql_once, grammar);
+                    assert_eq!(sql_once, sql_twice, "{engine:?} sql UTF-8 idempotence for {mutated:?}");
+
+                    let expr_once = redact_expression_for_grammar(&mutated, grammar);
+                    let expr_twice = redact_expression_for_grammar(&expr_once, grammar);
+                    assert_eq!(expr_once, expr_twice, "{engine:?} expr UTF-8 idempotence for {mutated:?}");
+
+                    for source in [ProseSource::Product, ProseSource::User, ProseSource::Engine] {
+                        let prose_once = redact_prose_for_grammar(&mutated, grammar, source);
+                        let prose_twice = redact_prose_for_grammar(&prose_once, grammar, source);
+                        assert_eq!(prose_once, prose_twice, "{engine:?}/{source:?} prose UTF-8 idempotence for {mutated:?}");
+                    }
+                }
+            }
+        }
+    }
+}

@@ -9,6 +9,13 @@ fn s9_expressions_mask_values_allow_parenthesized_subqueries_and_withhold_cut_cl
     for engine in all_engines() {
         let grammar = grammar_of(&engine);
         assert_eq!(redact_expression_for_grammar("total > 0", grammar), "total > ?", "{engine:?}");
+        // Acceptance A1: IS NULL / IS NOT NULL stay intact in expressions (index filters, predicates), while
+        // NULL in value positions is masked.
+        assert_eq!(
+            redact_expression_for_grammar("col IS NOT NULL AND other IS NULL AND fallback = NULL", grammar),
+            "col IS NOT NULL AND other IS NULL AND fallback = ?",
+            "{engine:?}"
+        );
         assert_eq!(
             assert_expr_clean(&engine, "email = 'alice@corp.test' AND qty = 42", &["alice", "42"]),
             "email = '?' AND qty = ?",
@@ -65,6 +72,9 @@ fn s9_expressions_mask_values_allow_parenthesized_subqueries_and_withhold_cut_cl
     );
     assert_expr_clean(&mssql, "x = 1 EXEC dbo.p SECRET", &["SECRET", "dbo.p"]);
     assert_eq!(assert_expr_clean(&mssql, "OPENQUERY(prod_srv, 'SELECT 1')", &["prod_srv"]), "…");
+    // R42a-C4 in expression entry: any-depth cut clauses withhold inside parentheses too.
+    assert_expr_clean(&mssql, "(DATA_SOURCE = prod_secret_datasource)", &["prod_secret_datasource"]);
+    assert_expr_clean(&mssql, "(CREDENTIAL = prod_secret_cred)", &["prod_secret_cred"]);
 
     // Backslash mode disagreement withholds from the ambiguous span.
     for engine in [crate::engine_ids::POSTGRES, crate::engine_ids::YUGABYTE, crate::engine_ids::MYSQL] {

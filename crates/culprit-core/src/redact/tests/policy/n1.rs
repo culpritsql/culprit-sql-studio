@@ -46,5 +46,18 @@ fn n1_three_plus_part_names_keep_last_two_and_empty_parts_keep_only_last() {
             "SELECT ….orders.* FROM orders",
             "{engine:?}"
         );
+        // R42a-H2: empty parts before `*` (`secret_db...*`, `secret_db..*`, `secret_db....*`) keep only `*`.
+        for sql in [
+            "SELECT secret_db...* FROM orders",
+            "SELECT secret_db..* FROM orders",
+            "SELECT secret_db....* FROM orders",
+            "SELECT secret_srv.secret_db..* FROM orders",
+        ] {
+            assert_eq!(
+                assert_sql_clean(&engine, sql, &["secret_db", "secret_srv"]),
+                "SELECT ….* FROM orders",
+                "{engine:?} on {sql}"
+            );
+        }
     }
 }

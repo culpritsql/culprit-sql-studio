@@ -28,6 +28,12 @@ fn s2_always_masks_numbers_booleans_hex_uuids_and_typed_strings() {
             "CREATE TABLE t (a text DEFAULT CASE WHEN flag THEN char(65) ELSE varchar(54321) END)",
             &["65", "54321"],
         );
+        // R42a-L1: 16+ letter-only hex hashes are masked just like mixed-digit hex hashes.
+        assert_eq!(
+            assert_sql_clean(&engine, "SELECT deadbeefcafebabe FROM t", &["deadbeef", "cafebabe"]),
+            "SELECT ? FROM t",
+            "{engine:?}"
+        );
     }
 
     for engine in [crate::engine_ids::POSTGRES, crate::engine_ids::YUGABYTE, crate::engine_ids::CLICKHOUSE] {
