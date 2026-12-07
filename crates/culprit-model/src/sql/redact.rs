@@ -4,13 +4,23 @@
 //! MySQL `ANSI_QUOTES` mode agree with statement safety and fingerprinting.
 
 use super::scanner::{
-    ProseSpan, RawSpan, ScanOptions, has_apparent_inner_block_opener, scan_prose, scan_spanned,
+    ProseSpan, RawSpan, ScanOptions, Scanner, has_apparent_inner_block_opener, scan_prose, scan_spanned,
     skip_quoted_closed_bytes,
 };
 use crate::dialect::{Backslash, DoubleQuote, GrammarProfile, LineCommentKind, SqlMode};
 
 /// Maximum byte length accepted by statement, prose, and partition-bound redaction before failing closed.
 pub const MAX_REDACT_INPUT_BYTES: usize = crate::plan::MAX_PLAN_BYTES;
+
+/// Maximum parenthesis nesting depth tracked during SQL redaction before failing closed.
+pub const MAX_REDACT_PAREN_DEPTH: usize = 256;
+
+/// Resource bound reached during redaction; callers that require a redacted string fail closed to `"…"`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RedactLimit {
+    InputTooLarge,
+    NestingTooDeep,
+}
 
 /// Maximum integer size/precision kept inside a typed `SIZED_TYPES` specification (`nvarchar(4000)`, `decimal(12,2)`).
 const MAX_SIZED_TYPE_ARG: u32 = 65_535;
@@ -121,6 +131,11 @@ pub fn redact_sql_for_grammar(text: &str, grammar: &GrammarProfile) -> String {
     redact_sql_in_mode_for_grammar(text, grammar, false)
 }
 
+/// Redact SQL under the grammar, returning a typed fail-closed reason when an input size or nesting cap is exceeded.
+pub fn redact_sql_checked(text: &str, grammar: &GrammarProfile) -> Result<String, RedactLimit> {
+    redact_inner_checked(text, grammar, true, double_quote_for(grammar, false), false)
+}
+
 pub fn redact_sql_in_mode_for_grammar(text: &str, grammar: &GrammarProfile, ansi_quotes: bool) -> String {
     redact(text, grammar, true, double_quote_for(grammar, ansi_quotes))
 }
@@ -219,38 +234,13 @@ fn redact_code_span(
     grammar: &GrammarProfile,
     double_quote: DoubleQuote,
 ) -> CodeSpanResult {
-    let modes = redact_backslash_modes(grammar);
-    let primary =
-        redact_mode(tail, grammar, true, SqlMode { backslash: modes[0].unwrap(), double_quote }, fence_len, false);
-    let Some(alt_backslash) = modes[1] else {
-        return match primary.closed_backtick {
-            Some(at) if !primary.unclosed_or_cutoff => {
-                CodeSpanResult::Closed { text: primary.out, consumed_until_backtick: at }
-            }
-            _ => CodeSpanResult::FailClosedToEof(primary.out),
-        };
-    };
-    let alternative =
-        redact_mode(tail, grammar, true, SqlMode { backslash: alt_backslash, double_quote }, fence_len, false);
-    let common = common_piece_prefix(&primary, &alternative);
-    let all_pieces_match = common == primary.pieces.len() && common == alternative.pieces.len();
-    if all_pieces_match
-        && primary.closed_backtick == alternative.closed_backtick
-        && !primary.unclosed_or_cutoff
-        && !alternative.unclosed_or_cutoff
-        && let Some(at) = primary.closed_backtick
-    {
-        return CodeSpanResult::Closed { text: primary.out, consumed_until_backtick: at };
+    match redact_stream(tail, grammar, true, double_quote, fence_len, false) {
+        Ok(StreamedRun { out, closed_backtick: Some(at), unclosed_or_cutoff: false, .. }) => {
+            CodeSpanResult::Closed { text: out, consumed_until_backtick: at }
+        }
+        Ok(StreamedRun { out, .. }) => CodeSpanResult::FailClosedToEof(out),
+        Err(_) => CodeSpanResult::FailClosedToEof("…".into()),
     }
-    if all_pieces_match && primary.closed_backtick.is_none() && alternative.closed_backtick.is_none() {
-        return CodeSpanResult::FailClosedToEof(primary.out);
-    }
-    let prefix_end = if common == 0 { 0 } else { primary.pieces[common - 1].3 };
-    let mut out = primary.out[..prefix_end].to_owned();
-    if !out.ends_with('…') {
-        out.push('…');
-    }
-    CodeSpanResult::FailClosedToEof(out)
 }
 
 fn scan_outer_quote(
@@ -446,42 +436,29 @@ enum StatementLead {
     Other,
 }
 
-fn flush_sized_buffer(
-    buf: SizedTypeBuffer,
-    keep_numbers: bool,
-    out: &mut String,
-    pieces: &mut Vec<(usize, usize, usize, usize)>,
-) {
+fn flush_sized_buffer(buf: SizedTypeBuffer, keep_numbers: bool, out: &mut String) -> Option<(usize, usize)> {
+    let first_start = buf.spans.first()?.start;
+    let last_end = buf.spans.last()?.end;
     for item in buf.spans {
-        let out_start = out.len();
         if item.is_size_number && !keep_numbers {
             out.push('?');
         } else {
             out.push_str(&item.text);
         }
-        pieces.push((item.start, item.end, out_start, out.len()));
     }
+    Some((first_start, last_end))
 }
 
-struct RedactedRun {
+struct StreamedRun {
     out: String,
-    pieces: Vec<(usize, usize, usize, usize)>,
     closed_backtick: Option<usize>,
     unclosed_or_cutoff: bool,
-}
-
-fn common_piece_prefix(primary: &RedactedRun, alternative: &RedactedRun) -> usize {
-    let mut common = 0usize;
-    while common < primary.pieces.len() && common < alternative.pieces.len() {
-        let p0 = primary.pieces[common];
-        let p1 = alternative.pieces[common];
-        if (p0.0, p0.1) == (p1.0, p1.1) && primary.out[p0.2..p0.3] == alternative.out[p1.2..p1.3] {
-            common += 1;
-        } else {
-            break;
-        }
-    }
-    common
+    #[cfg(test)]
+    max_scratch_cap: usize,
+    #[cfg(test)]
+    max_parens_depth: usize,
+    #[cfg(test)]
+    scanner_steps: usize,
 }
 
 pub(crate) fn redact_backslash_modes(grammar: &GrammarProfile) -> [Option<Backslash>; 2] {
@@ -511,85 +488,268 @@ fn redact_inner(
     double_quote: DoubleQuote,
     preserve_iso_dates: bool,
 ) -> String {
-    if text.len() > MAX_REDACT_INPUT_BYTES {
-        return "…".into();
-    }
-    let modes = redact_backslash_modes(grammar);
-    let primary = redact_mode(
-        text,
-        grammar,
-        numbers,
-        SqlMode { backslash: modes[0].unwrap(), double_quote },
-        0,
-        preserve_iso_dates,
-    );
-    let Some(alt_backslash) = modes[1] else {
-        return primary.out;
-    };
-    let alternative =
-        redact_mode(text, grammar, numbers, SqlMode { backslash: alt_backslash, double_quote }, 0, preserve_iso_dates);
-    let common = common_piece_prefix(&primary, &alternative);
-    if common == primary.pieces.len() && common == alternative.pieces.len() {
-        return primary.out;
-    }
-    let prefix_end = if common == 0 { 0 } else { primary.pieces[common - 1].3 };
-    let mut out = primary.out[..prefix_end].to_owned();
-    if !out.ends_with('…') {
-        out.push('…');
-    }
-    out
+    redact_inner_checked(text, grammar, numbers, double_quote, preserve_iso_dates).unwrap_or_else(|_| "…".into())
 }
 
-fn redact_mode(
+fn redact_inner_checked(
     text: &str,
     grammar: &GrammarProfile,
+    numbers: bool,
+    double_quote: DoubleQuote,
+    preserve_iso_dates: bool,
+) -> Result<String, RedactLimit> {
+    Ok(redact_stream(text, grammar, numbers, double_quote, 0, preserve_iso_dates)?.out)
+}
+
+fn redact_stream(
+    text: &str,
+    grammar: &GrammarProfile,
+    numbers: bool,
+    double_quote: DoubleQuote,
+    stop_at_backtick_run: usize,
+    preserve_iso_dates: bool,
+) -> Result<StreamedRun, RedactLimit> {
+    if text.len() > MAX_REDACT_INPUT_BYTES {
+        return Err(RedactLimit::InputTooLarge);
+    }
+    let modes = redact_backslash_modes(grammar);
+    let primary_mode = SqlMode { backslash: modes[0].unwrap(), double_quote };
+    let mut out = String::with_capacity(text.len().min(64 * 1024));
+    let mut buf0 = String::new();
+    let mut closed_backtick = None;
+    let mut unclosed_or_cutoff = false;
+    let mut saw_unclosed_quote = false;
+    let mut first_backslash_quote_out: Option<usize> = None;
+
+    let run_dual = modes[1].is_some() && text.as_bytes().contains(&b'\\');
+    let mut r0 = ModeRedactor::new(text, grammar, numbers, primary_mode, stop_at_backtick_run, preserve_iso_dates);
+
+    if !run_dual {
+        loop {
+            match r0.next_piece(&mut buf0) {
+                StepOutcome::Limit(limit) => return Err(limit),
+                StepOutcome::Done => break,
+                StepOutcome::ClosedBacktick(at) => {
+                    closed_backtick = Some(at);
+                    break;
+                }
+                StepOutcome::Piece {
+                    unclosed_or_cutoff: piece_cutoff,
+                    saw_unclosed_quote: piece_unclosed,
+                    is_ambiguous_backslash_quote,
+                    ..
+                } => {
+                    if is_ambiguous_backslash_quote {
+                        first_backslash_quote_out.get_or_insert(out.len());
+                    }
+                    out.push_str(&buf0);
+                    unclosed_or_cutoff |= piece_cutoff;
+                    saw_unclosed_quote |= piece_unclosed;
+                }
+            }
+        }
+        if saw_unclosed_quote && let Some(at) = first_backslash_quote_out {
+            out.truncate(at);
+            if !out.ends_with('…') {
+                out.push('…');
+            }
+            unclosed_or_cutoff = true;
+            closed_backtick = None;
+        }
+        return Ok(StreamedRun {
+            out,
+            closed_backtick,
+            unclosed_or_cutoff,
+            #[cfg(test)]
+            max_scratch_cap: buf0.capacity(),
+            #[cfg(test)]
+            max_parens_depth: r0.max_parens_depth,
+            #[cfg(test)]
+            scanner_steps: r0.scanner.steps(),
+        });
+    }
+
+    let alt_mode = SqlMode { backslash: modes[1].unwrap(), double_quote };
+    let mut r1 = ModeRedactor::new(text, grammar, numbers, alt_mode, stop_at_backtick_run, preserve_iso_dates);
+    let mut buf1 = String::new();
+    loop {
+        let s0 = r0.next_piece(&mut buf0);
+        let s1 = r1.next_piece(&mut buf1);
+        match (s0, s1) {
+            (StepOutcome::Limit(limit), _) | (_, StepOutcome::Limit(limit)) => return Err(limit),
+            (StepOutcome::Done, StepOutcome::Done) => break,
+            (StepOutcome::ClosedBacktick(a), StepOutcome::ClosedBacktick(b)) if a == b => {
+                closed_backtick = Some(a);
+                break;
+            }
+            (
+                StepOutcome::Piece { start: a0, end: b0, unclosed_or_cutoff: u0, .. },
+                StepOutcome::Piece { start: a1, end: b1, unclosed_or_cutoff: u1, .. },
+            ) if a0 == a1 && b0 == b1 && buf0 == buf1 => {
+                out.push_str(&buf0);
+                unclosed_or_cutoff |= u0 || u1;
+            }
+            _ => {
+                if !out.ends_with('…') {
+                    out.push('…');
+                }
+                unclosed_or_cutoff = true;
+                closed_backtick = None;
+                break;
+            }
+        }
+    }
+    Ok(StreamedRun {
+        out,
+        closed_backtick,
+        unclosed_or_cutoff,
+        #[cfg(test)]
+        max_scratch_cap: buf0.capacity().max(buf1.capacity()),
+        #[cfg(test)]
+        max_parens_depth: r0.max_parens_depth.max(r1.max_parens_depth),
+        #[cfg(test)]
+        scanner_steps: r0.scanner.steps().saturating_add(r1.scanner.steps()),
+    })
+}
+
+enum StepOutcome {
+    Piece {
+        start: usize,
+        end: usize,
+        unclosed_or_cutoff: bool,
+        saw_unclosed_quote: bool,
+        is_ambiguous_backslash_quote: bool,
+    },
+    ClosedBacktick(usize),
+    Done,
+    Limit(RedactLimit),
+}
+
+struct ModeRedactor<'a, 'grammar> {
+    scanner: Scanner<'a, 'grammar>,
+    text: &'a str,
+    grammar: &'grammar GrammarProfile,
     numbers: bool,
     mode: SqlMode,
     stop_at_backtick_run: usize,
     preserve_iso_dates: bool,
-) -> RedactedRun {
-    let mut out = String::with_capacity(text.len());
-    let mut pieces = Vec::new();
-    let mut parens: Vec<ParenKind> = Vec::new();
-    let mut last_word = String::new();
-    let mut last_word_is_sized_type = false;
-    let mut last_word_can_open_option_clause = false;
-    let mut prev_allows_option_clause = false;
-    let mut after_explicit_type_intro = false;
-    let mut prev_token_allows_ddl_type = false;
-    let mut prev_was_dot = false;
-    let mut saw_any_token = false;
-    let mut stmt_lead = StatementLead::None;
-    let mut in_settings_clause = false;
-    let mut expect_setting_value = false;
-    let mut insert_has_payload = false;
-    let mut first_backslash_quote_out: Option<usize> = None;
-    let mut saw_unclosed_quote = false;
-    let mut unclosed_or_cutoff = false;
-    let mut closed_backtick = None;
+    parens: Vec<ParenKind>,
+    #[cfg(test)]
+    max_parens_depth: usize,
+    last_word: String,
+    last_word_is_sized_type: bool,
+    last_word_can_open_option_clause: bool,
+    prev_allows_option_clause: bool,
+    after_explicit_type_intro: bool,
+    prev_token_allows_ddl_type: bool,
+    prev_was_dot: bool,
+    saw_any_token: bool,
+    stmt_lead: StatementLead,
+    in_settings_clause: bool,
+    expect_setting_value: bool,
+    insert_has_payload: bool,
+    pending_span: Option<(usize, usize, RawSpan<'a>)>,
+    finished: bool,
+}
 
-    let options = if stop_at_backtick_run > 0 {
-        ScanOptions::for_redact_mode(grammar, mode).stop_at_backtick_run(stop_at_backtick_run)
-    } else {
-        ScanOptions::for_redact_mode(grammar, mode)
-    };
-    scan_spanned(text, options, |start, end, span| {
-        if stop_at_backtick_run > 0
-            && matches!(span, RawSpan::Punct(p) if p.len() == stop_at_backtick_run && p.bytes().all(|b| b == b'`'))
-        {
-            closed_backtick = Some(start);
-            return false;
+impl<'a, 'grammar> ModeRedactor<'a, 'grammar> {
+    fn new(
+        text: &'a str,
+        grammar: &'grammar GrammarProfile,
+        numbers: bool,
+        mode: SqlMode,
+        stop_at_backtick_run: usize,
+        preserve_iso_dates: bool,
+    ) -> Self {
+        let options = if stop_at_backtick_run > 0 {
+            ScanOptions::for_redact_mode(grammar, mode).stop_at_backtick_run(stop_at_backtick_run)
+        } else {
+            ScanOptions::for_redact_mode(grammar, mode)
+        };
+        Self {
+            scanner: Scanner::new(text, options),
+            text,
+            grammar,
+            numbers,
+            mode,
+            stop_at_backtick_run,
+            preserve_iso_dates,
+            parens: Vec::new(),
+            #[cfg(test)]
+            max_parens_depth: 0,
+            last_word: String::new(),
+            last_word_is_sized_type: false,
+            last_word_can_open_option_clause: false,
+            prev_allows_option_clause: false,
+            after_explicit_type_intro: false,
+            prev_token_allows_ddl_type: false,
+            prev_was_dot: false,
+            saw_any_token: false,
+            stmt_lead: StatementLead::None,
+            in_settings_clause: false,
+            expect_setting_value: false,
+            insert_has_payload: false,
+            pending_span: None,
+            finished: false,
         }
-        if matches!(parens.last(), Some(ParenKind::SizedType(_))) {
+    }
+
+    fn pull_span(&mut self) -> Option<(usize, usize, RawSpan<'a>)> {
+        self.pending_span.take().or_else(|| self.scanner.next_span())
+    }
+
+    fn is_closing_backtick(&self, span: RawSpan<'_>) -> bool {
+        self.stop_at_backtick_run > 0
+            && matches!(span, RawSpan::Punct(p) if p.len() == self.stop_at_backtick_run && p.bytes().all(|b| b == b'`'))
+    }
+
+    fn next_piece(&mut self, out: &mut String) -> StepOutcome {
+        out.clear();
+        if self.finished {
+            return StepOutcome::Done;
+        }
+
+        // Handle buffered sized-type parentheses cohesively (at most 7 tokens due to whitespace coalescing).
+        while matches!(self.parens.last(), Some(ParenKind::SizedType(_))) {
+            let Some((start, end, span)) = self.pull_span() else {
+                if let Some(ParenKind::SizedType(buf)) = self.parens.pop()
+                    && let Some((b_start, b_end)) = flush_sized_buffer(buf, false, out)
+                {
+                    return StepOutcome::Piece {
+                        start: b_start,
+                        end: b_end,
+                        unclosed_or_cutoff: false,
+                        saw_unclosed_quote: false,
+                        is_ambiguous_backslash_quote: false,
+                    };
+                }
+                return StepOutcome::Done;
+            };
+            if self.is_closing_backtick(span) {
+                if let Some(ParenKind::SizedType(buf)) = self.parens.pop()
+                    && let Some((b_start, b_end)) = flush_sized_buffer(buf, false, out)
+                {
+                    self.pending_span = Some((start, end, span));
+                    return StepOutcome::Piece {
+                        start: b_start,
+                        end: b_end,
+                        unclosed_or_cutoff: false,
+                        saw_unclosed_quote: false,
+                        is_ambiguous_backslash_quote: false,
+                    };
+                }
+                self.finished = true;
+                return StepOutcome::ClosedBacktick(start);
+            }
             match span {
                 RawSpan::Whitespace(ws) => {
-                    if let Some(ParenKind::SizedType(buf)) = parens.last_mut() {
+                    if let Some(ParenKind::SizedType(buf)) = self.parens.last_mut() {
                         buf.spans.push(BufferedSpan { start, end, text: ws.to_owned(), is_size_number: false });
                     }
-                    return true;
+                    continue;
                 }
                 RawSpan::Number(raw) if is_bare_type_size(raw) => {
-                    let accepted = if let Some(ParenKind::SizedType(buf)) = parens.last_mut()
+                    let accepted = if let Some(ParenKind::SizedType(buf)) = self.parens.last_mut()
                         && buf.expecting_num
                         && buf.num_count < 2
                     {
@@ -601,11 +761,11 @@ fn redact_mode(
                         false
                     };
                     if accepted {
-                        return true;
+                        continue;
                     }
                 }
                 RawSpan::Punct(",") => {
-                    let accepted = if let Some(ParenKind::SizedType(buf)) = parens.last_mut()
+                    let accepted = if let Some(ParenKind::SizedType(buf)) = self.parens.last_mut()
                         && !buf.expecting_num
                         && buf.num_count == 1
                     {
@@ -616,11 +776,11 @@ fn redact_mode(
                         false
                     };
                     if accepted {
-                        return true;
+                        continue;
                     }
                 }
                 RawSpan::Word(word) if word.eq_ignore_ascii_case("max") => {
-                    let accepted = if let Some(ParenKind::SizedType(buf)) = parens.last_mut()
+                    let accepted = if let Some(ParenKind::SizedType(buf)) = self.parens.last_mut()
                         && buf.expecting_num
                         && buf.num_count == 0
                     {
@@ -631,41 +791,71 @@ fn redact_mode(
                         false
                     };
                     if accepted {
-                        return true;
+                        continue;
                     }
                 }
                 RawSpan::Punct(")") => {
-                    if let Some(ParenKind::SizedType(buf)) = parens.pop() {
+                    let mut piece_start = start;
+                    if let Some(ParenKind::SizedType(buf)) = self.parens.pop() {
                         let keep = !buf.expecting_num;
-                        flush_sized_buffer(buf, keep, &mut out, &mut pieces);
+                        if let Some((b_start, _)) = flush_sized_buffer(buf, keep, out) {
+                            piece_start = b_start;
+                        }
                     }
-                    let out_start = out.len();
                     out.push(')');
-                    pieces.push((start, end, out_start, out.len()));
-                    last_word.clear();
-                    last_word_is_sized_type = false;
-                    last_word_can_open_option_clause = false;
-                    prev_allows_option_clause = true;
-                    after_explicit_type_intro = false;
-                    prev_token_allows_ddl_type = false;
-                    prev_was_dot = false;
-                    return true;
+                    self.last_word.clear();
+                    self.last_word_is_sized_type = false;
+                    self.last_word_can_open_option_clause = false;
+                    self.prev_allows_option_clause = true;
+                    self.after_explicit_type_intro = false;
+                    self.prev_token_allows_ddl_type = false;
+                    self.prev_was_dot = false;
+                    return StepOutcome::Piece {
+                        start: piece_start,
+                        end,
+                        unclosed_or_cutoff: false,
+                        saw_unclosed_quote: false,
+                        is_ambiguous_backslash_quote: false,
+                    };
                 }
                 _ => {}
             }
             // Anything else inside a candidate sized-type paren invalidates it: flush buffered digits as `?`.
-            if let Some(ParenKind::SizedType(buf)) = parens.pop() {
-                flush_sized_buffer(buf, false, &mut out, &mut pieces);
-                parens.push(ParenKind::Normal);
+            if let Some(ParenKind::SizedType(buf)) = self.parens.pop() {
+                self.parens.push(ParenKind::Normal);
+                if let Some((b_start, b_end)) = flush_sized_buffer(buf, false, out) {
+                    self.pending_span = Some((start, end, span));
+                    return StepOutcome::Piece {
+                        start: b_start,
+                        end: b_end,
+                        unclosed_or_cutoff: false,
+                        saw_unclosed_quote: false,
+                        is_ambiguous_backslash_quote: false,
+                    };
+                }
+                // Buffer was empty: process `(start, end, span)` right away.
+                self.pending_span = Some((start, end, span));
+                break;
             }
         }
 
-        let out_start = out.len();
-        let mut keep_going = true;
+        let Some((start, end, span)) = self.pull_span() else {
+            self.finished = true;
+            return StepOutcome::Done;
+        };
+        if self.is_closing_backtick(span) {
+            self.finished = true;
+            return StepOutcome::ClosedBacktick(start);
+        }
+
+        let mut unclosed_or_cutoff = false;
+        let mut saw_unclosed_quote = false;
+        let mut is_ambiguous_backslash_quote = false;
+
         match span {
             RawSpan::Whitespace(ws) => {
-                if matches!(stmt_lead, StatementLead::Copy { saw_stdin: true, .. })
-                    && parens.is_empty()
+                if matches!(self.stmt_lead, StatementLead::Copy { saw_stdin: true, .. })
+                    && self.parens.is_empty()
                     && let Some(nl) = ws.find(['\n', '\r'])
                 {
                     let nl_end = if ws.as_bytes().get(nl) == Some(&b'\r') && ws.as_bytes().get(nl + 1) == Some(&b'\n') {
@@ -674,33 +864,33 @@ fn redact_mode(
                         nl + 1
                     };
                     out.push_str(&ws[..nl_end]);
-                    if !text[start + nl_end..].trim().is_empty() {
+                    if !self.text[start + nl_end..].trim().is_empty() {
                         out.push('…');
                     }
                     unclosed_or_cutoff = true;
-                    keep_going = false;
+                    self.finished = true;
                 } else {
                     out.push_str(ws);
                 }
             }
-            RawSpan::LineComment { raw, kind } => mask_line_comment(&mut out, kind, raw),
+            RawSpan::LineComment { raw, kind } => mask_line_comment(out, kind, raw),
             RawSpan::OpaqueText(raw) => {
                 debug_assert!(!raw.is_empty());
                 out.push('…');
-                last_word.clear();
-                last_word_is_sized_type = false;
-                last_word_can_open_option_clause = false;
-                prev_allows_option_clause = true;
-                after_explicit_type_intro = false;
-                prev_token_allows_ddl_type = false;
-                prev_was_dot = false;
-                saw_any_token = true;
+                self.last_word.clear();
+                self.last_word_is_sized_type = false;
+                self.last_word_can_open_option_clause = false;
+                self.prev_allows_option_clause = true;
+                self.after_explicit_type_intro = false;
+                self.prev_token_allows_ddl_type = false;
+                self.prev_was_dot = false;
+                self.saw_any_token = true;
             }
             RawSpan::BlockComment { raw, body, closed } => {
-                mask_block_comment(&mut out, raw, body, closed, grammar, mode);
+                mask_block_comment(out, raw, body, closed, self.grammar, self.mode);
                 if !closed {
                     unclosed_or_cutoff = true;
-                    keep_going = false;
+                    self.finished = true;
                 }
             }
             RawSpan::StringLiteral { quote: '"', body, closed, .. } => {
@@ -708,26 +898,27 @@ fn redact_mode(
                     saw_unclosed_quote = true;
                     unclosed_or_cutoff = true;
                 } else if body.ends_with('\\') || body.contains("\\\"") {
-                    first_backslash_quote_out.get_or_insert(out_start);
+                    is_ambiguous_backslash_quote = true;
                 }
                 out.push_str("\"?\"");
-                last_word.clear();
-                last_word_is_sized_type = false;
-                last_word_can_open_option_clause = false;
-                prev_allows_option_clause = true;
-                after_explicit_type_intro = false;
-                prev_token_allows_ddl_type = false;
-                prev_was_dot = false;
-                saw_any_token = true;
+                self.last_word.clear();
+                self.last_word_is_sized_type = false;
+                self.last_word_can_open_option_clause = false;
+                self.prev_allows_option_clause = true;
+                self.after_explicit_type_intro = false;
+                self.prev_token_allows_ddl_type = false;
+                self.prev_was_dot = false;
+                self.saw_any_token = true;
             }
             RawSpan::StringLiteral { raw, body, closed, .. } => {
+                let is_e_literal = self.grammar.e_prefixed_string_escapes && self.last_word.eq_ignore_ascii_case("e");
                 if !closed {
                     saw_unclosed_quote = true;
                     unclosed_or_cutoff = true;
-                } else if body.ends_with('\\') || body.contains("\\'") {
-                    first_backslash_quote_out.get_or_insert(out_start);
+                } else if !is_e_literal && (body.ends_with('\\') || body.contains("\\'")) {
+                    is_ambiguous_backslash_quote = true;
                 }
-                if preserve_iso_dates && closed && is_exact_iso_date_or_timestamp(body) {
+                if self.preserve_iso_dates && closed && is_exact_iso_date_or_timestamp(body) {
                     out.push_str(raw);
                 } else {
                     // A pattern keeps where its wildcards are (`'%?%'`): that's its shape, not data, and a leading % is
@@ -743,32 +934,32 @@ fn redact_mode(
                     }
                     out.push('\'');
                 }
-                last_word.clear();
-                last_word_is_sized_type = false;
-                last_word_can_open_option_clause = false;
-                prev_allows_option_clause = true;
-                after_explicit_type_intro = false;
-                prev_token_allows_ddl_type = false;
-                prev_was_dot = false;
-                saw_any_token = true;
+                self.last_word.clear();
+                self.last_word_is_sized_type = false;
+                self.last_word_can_open_option_clause = false;
+                self.prev_allows_option_clause = true;
+                self.after_explicit_type_intro = false;
+                self.prev_token_allows_ddl_type = false;
+                self.prev_was_dot = false;
+                self.saw_any_token = true;
             }
             RawSpan::QuotedIdentifier { raw, closed, .. } => {
                 if !closed {
                     saw_unclosed_quote = true;
                     unclosed_or_cutoff = true;
                     out.push('…');
-                    keep_going = false;
+                    self.finished = true;
                 } else {
                     out.push_str(raw);
                 }
-                last_word.clear();
-                last_word_is_sized_type = false;
-                last_word_can_open_option_clause = false;
-                prev_allows_option_clause = true;
-                after_explicit_type_intro = false;
-                prev_token_allows_ddl_type = stmt_lead == StatementLead::Ddl;
-                prev_was_dot = false;
-                saw_any_token = true;
+                self.last_word.clear();
+                self.last_word_is_sized_type = false;
+                self.last_word_can_open_option_clause = false;
+                self.prev_allows_option_clause = true;
+                self.after_explicit_type_intro = false;
+                self.prev_token_allows_ddl_type = self.stmt_lead == StatementLead::Ddl;
+                self.prev_was_dot = false;
+                self.saw_any_token = true;
             }
             RawSpan::DollarString { closed, .. } => {
                 if !closed {
@@ -776,60 +967,60 @@ fn redact_mode(
                     unclosed_or_cutoff = true;
                 }
                 out.push_str("'?'");
-                last_word.clear();
-                last_word_is_sized_type = false;
-                last_word_can_open_option_clause = false;
-                prev_allows_option_clause = true;
-                after_explicit_type_intro = false;
-                prev_token_allows_ddl_type = false;
-                prev_was_dot = false;
-                saw_any_token = true;
+                self.last_word.clear();
+                self.last_word_is_sized_type = false;
+                self.last_word_can_open_option_clause = false;
+                self.prev_allows_option_clause = true;
+                self.after_explicit_type_intro = false;
+                self.prev_token_allows_ddl_type = false;
+                self.prev_was_dot = false;
+                self.saw_any_token = true;
             }
             RawSpan::Placeholder(raw) | RawSpan::Marker(raw) => {
                 out.push_str(raw);
-                last_word.clear();
-                last_word_is_sized_type = false;
-                last_word_can_open_option_clause = false;
-                prev_allows_option_clause = true;
-                after_explicit_type_intro = raw.starts_with('@');
-                prev_token_allows_ddl_type = false;
-                prev_was_dot = false;
-                saw_any_token = true;
+                self.last_word.clear();
+                self.last_word_is_sized_type = false;
+                self.last_word_can_open_option_clause = false;
+                self.prev_allows_option_clause = true;
+                self.after_explicit_type_intro = raw.starts_with('@');
+                self.prev_token_allows_ddl_type = false;
+                self.prev_was_dot = false;
+                self.saw_any_token = true;
             }
             RawSpan::Guid(_) => {
                 out.push('?');
-                last_word.clear();
-                last_word_is_sized_type = false;
-                last_word_can_open_option_clause = false;
-                prev_allows_option_clause = true;
-                after_explicit_type_intro = false;
-                prev_token_allows_ddl_type = false;
-                prev_was_dot = false;
-                saw_any_token = true;
+                self.last_word.clear();
+                self.last_word_is_sized_type = false;
+                self.last_word_can_open_option_clause = false;
+                self.prev_allows_option_clause = true;
+                self.after_explicit_type_intro = false;
+                self.prev_token_allows_ddl_type = false;
+                self.prev_was_dot = false;
+                self.saw_any_token = true;
             }
             RawSpan::Number(raw) => {
-                let in_option = matches!(parens.last(), Some(ParenKind::OptionClause));
+                let in_option = matches!(self.parens.last(), Some(ParenKind::OptionClause));
                 let hint = in_option
-                    && HINTS_WITH_A_NUMBER.iter().any(|h| h.eq_ignore_ascii_case(&last_word))
+                    && HINTS_WITH_A_NUMBER.iter().any(|h| h.eq_ignore_ascii_case(&self.last_word))
                     && raw.bytes().all(|b| b.is_ascii_digit())
                     && raw.parse::<u32>().is_ok_and(|n| n <= MAX_HINT_NUMBER);
-                if numbers && !hint {
+                if self.numbers && !hint {
                     out.push('?');
                 } else {
                     out.push_str(raw);
                 }
-                last_word.clear();
-                last_word_is_sized_type = false;
-                last_word_can_open_option_clause = false;
-                prev_allows_option_clause = true;
-                after_explicit_type_intro = false;
-                prev_token_allows_ddl_type = false;
-                prev_was_dot = false;
-                saw_any_token = true;
+                self.last_word.clear();
+                self.last_word_is_sized_type = false;
+                self.last_word_can_open_option_clause = false;
+                self.prev_allows_option_clause = true;
+                self.after_explicit_type_intro = false;
+                self.prev_token_allows_ddl_type = false;
+                self.prev_was_dot = false;
+                self.saw_any_token = true;
             }
             RawSpan::Word(word) => {
-                if stmt_lead == StatementLead::None && parens.is_empty() {
-                    stmt_lead = if word.eq_ignore_ascii_case("copy") {
+                if self.stmt_lead == StatementLead::None && self.parens.is_empty() {
+                    self.stmt_lead = if word.eq_ignore_ascii_case("copy") {
                         StatementLead::Copy { saw_from: false, saw_stdin: false }
                     } else if word.eq_ignore_ascii_case("set") {
                         StatementLead::Set
@@ -840,16 +1031,16 @@ fn redact_mode(
                     } else {
                         StatementLead::Other
                     };
-                } else if stmt_lead == StatementLead::Ddl
-                    && !matches!(parens.last(), Some(ParenKind::Cast))
+                } else if self.stmt_lead == StatementLead::Ddl
+                    && !matches!(self.parens.last(), Some(ParenKind::Cast))
                     && ["view", "as", "select", "with", "values", "from", "where", "begin", "return"]
                         .iter()
                         .any(|kw| word.eq_ignore_ascii_case(kw))
                 {
-                    stmt_lead = StatementLead::Other;
-                    prev_token_allows_ddl_type = false;
-                } else if let StatementLead::Copy { saw_from, saw_stdin } = &mut stmt_lead
-                    && parens.is_empty()
+                    self.stmt_lead = StatementLead::Other;
+                    self.prev_token_allows_ddl_type = false;
+                } else if let StatementLead::Copy { saw_from, saw_stdin } = &mut self.stmt_lead
+                    && self.parens.is_empty()
                 {
                     if word.eq_ignore_ascii_case("from") {
                         *saw_from = true;
@@ -858,215 +1049,211 @@ fn redact_mode(
                     }
                 }
 
-                if parens.is_empty()
+                if self.parens.is_empty()
                     && word.eq_ignore_ascii_case("settings")
-                    && !prev_was_dot
+                    && !self.prev_was_dot
                     && !["from", "join", "into", "update", "table", "view", "on"]
                         .iter()
-                        .any(|kw| last_word.eq_ignore_ascii_case(kw))
+                        .any(|kw| self.last_word.eq_ignore_ascii_case(kw))
                 {
-                    in_settings_clause = true;
-                    expect_setting_value = false;
-                } else if in_settings_clause
-                    && parens.is_empty()
-                    && !expect_setting_value
+                    self.in_settings_clause = true;
+                    self.expect_setting_value = false;
+                } else if self.in_settings_clause
+                    && self.parens.is_empty()
+                    && !self.expect_setting_value
                     && ["format", "union", "intersect", "except", "select", "into"]
                         .iter()
                         .any(|kw| word.eq_ignore_ascii_case(kw))
                 {
-                    in_settings_clause = false;
+                    self.in_settings_clause = false;
                 }
 
-                let in_pragma_args = parens.iter().any(|p| matches!(p, ParenKind::PragmaArgs));
-                let is_setting_rhs = (expect_setting_value || in_pragma_args) && !is_safe_setting_keyword(word);
+                let in_pragma_args = self.parens.iter().any(|p| matches!(p, ParenKind::PragmaArgs));
+                let is_setting_rhs = (self.expect_setting_value || in_pragma_args) && !is_safe_setting_keyword(word);
                 let mask_word =
-                    numbers && (is_boolean_or_null_word(word) || is_unquoted_hex_hash(word) || is_setting_rhs);
+                    self.numbers && (is_boolean_or_null_word(word) || is_unquoted_hex_hash(word) || is_setting_rhs);
                 if mask_word {
                     out.push('?');
                 } else {
                     out.push_str(word);
                 }
 
-                let in_convert_first = matches!(parens.last(), Some(ParenKind::ConvertFirstArg));
+                let in_convert_first = matches!(self.parens.last(), Some(ParenKind::ConvertFirstArg));
                 let is_sized_name = SIZED_TYPES.iter().any(|t| t.eq_ignore_ascii_case(word));
                 let is_func_colliding = FUNCTION_COLLIDING_SIZED_TYPES.iter().any(|t| t.eq_ignore_ascii_case(word));
-                let explicit_type_pos = after_explicit_type_intro || in_convert_first;
-                let standalone_type_pos = !saw_any_token && !is_func_colliding;
-                let ddl_type_pos = prev_token_allows_ddl_type;
-                last_word_is_sized_type = is_sized_name && (explicit_type_pos || standalone_type_pos || ddl_type_pos);
+                let explicit_type_pos = self.after_explicit_type_intro || in_convert_first;
+                let standalone_type_pos = !self.saw_any_token && !is_func_colliding;
+                let ddl_type_pos = self.prev_token_allows_ddl_type;
+                self.last_word_is_sized_type =
+                    is_sized_name && (explicit_type_pos || standalone_type_pos || ddl_type_pos);
 
-                if matches!(stmt_lead, StatementLead::Set) && parens.is_empty() && word.eq_ignore_ascii_case("to") {
-                    expect_setting_value = true;
+                if matches!(self.stmt_lead, StatementLead::Set)
+                    && self.parens.is_empty()
+                    && word.eq_ignore_ascii_case("to")
+                {
+                    self.expect_setting_value = true;
                 }
 
-                let in_cast = matches!(parens.last(), Some(ParenKind::Cast));
-                after_explicit_type_intro = ["type", "returns"].iter().any(|kw| word.eq_ignore_ascii_case(kw))
+                let in_cast = matches!(self.parens.last(), Some(ParenKind::Cast));
+                self.after_explicit_type_intro = ["type", "returns"].iter().any(|kw| word.eq_ignore_ascii_case(kw))
                     || (in_cast && word.eq_ignore_ascii_case("as"))
-                    || (after_explicit_type_intro && word.eq_ignore_ascii_case("character"));
-                prev_token_allows_ddl_type = stmt_lead == StatementLead::Ddl
+                    || (self.after_explicit_type_intro && word.eq_ignore_ascii_case("character"));
+                self.prev_token_allows_ddl_type = self.stmt_lead == StatementLead::Ddl
                     && !["create", "alter", "table", "column", "add", "as", "default", "constraint", "primary", "key"]
                         .iter()
                         .any(|kw| word.eq_ignore_ascii_case(kw));
-                last_word_can_open_option_clause =
-                    parens.is_empty() && prev_allows_option_clause && word.eq_ignore_ascii_case("option");
-                prev_allows_option_clause = ![
+                self.last_word_can_open_option_clause =
+                    self.parens.is_empty() && self.prev_allows_option_clause && word.eq_ignore_ascii_case("option");
+                self.prev_allows_option_clause = ![
                     "select", "distinct", "all", "where", "and", "or", "not", "case", "when", "then", "else", "on",
                     "set", "values", "from", "join", "into", "update", "delete", "return", "as", "by", "having", "in",
                     "like", "is", "between", "option",
                 ]
                 .iter()
                 .any(|kw| word.eq_ignore_ascii_case(kw));
-                prev_was_dot = false;
-                saw_any_token = true;
+                self.prev_was_dot = false;
+                self.saw_any_token = true;
 
-                last_word.clear();
-                last_word.push_str(word);
-                if grammar.insert_format_has_raw_payload && parens.is_empty() {
-                    insert_has_payload |= last_word.eq_ignore_ascii_case("insert");
-                    if insert_has_payload && last_word.eq_ignore_ascii_case("format") {
+                self.last_word.clear();
+                self.last_word.push_str(word);
+                if self.grammar.insert_format_has_raw_payload && self.parens.is_empty() {
+                    self.insert_has_payload |= self.last_word.eq_ignore_ascii_case("insert");
+                    if self.insert_has_payload && self.last_word.eq_ignore_ascii_case("format") {
                         // Raw input following INSERT FORMAT is not SQL and can contain unquoted application data.
                         out.push_str(" …");
                         unclosed_or_cutoff = true;
-                        keep_going = false;
+                        self.finished = true;
                     }
                 }
             }
             RawSpan::Semicolon => {
                 out.push(';');
-                if matches!(stmt_lead, StatementLead::Copy { saw_stdin: true, .. }) && !text[end..].trim().is_empty() {
+                if matches!(self.stmt_lead, StatementLead::Copy { saw_stdin: true, .. })
+                    && !self.text[end..].trim().is_empty()
+                {
                     out.push_str(" …");
                     unclosed_or_cutoff = true;
-                    keep_going = false;
+                    self.finished = true;
                 }
-                last_word.clear();
-                last_word_is_sized_type = false;
-                last_word_can_open_option_clause = false;
-                prev_allows_option_clause = false;
-                after_explicit_type_intro = false;
-                prev_token_allows_ddl_type = false;
-                prev_was_dot = false;
-                stmt_lead = StatementLead::None;
-                in_settings_clause = false;
-                expect_setting_value = false;
-                insert_has_payload = false;
-                saw_any_token = true;
+                self.last_word.clear();
+                self.last_word_is_sized_type = false;
+                self.last_word_can_open_option_clause = false;
+                self.prev_allows_option_clause = false;
+                self.after_explicit_type_intro = false;
+                self.prev_token_allows_ddl_type = false;
+                self.prev_was_dot = false;
+                self.stmt_lead = StatementLead::None;
+                self.in_settings_clause = false;
+                self.expect_setting_value = false;
+                self.insert_has_payload = false;
+                self.saw_any_token = true;
             }
             RawSpan::Punct("(") => {
-                let kind = if numbers && last_word_is_sized_type {
+                if self.parens.len() >= MAX_REDACT_PAREN_DEPTH {
+                    self.finished = true;
+                    return StepOutcome::Limit(RedactLimit::NestingTooDeep);
+                }
+                let kind = if self.numbers && self.last_word_is_sized_type {
                     ParenKind::SizedType(SizedTypeBuffer::new())
-                } else if last_word_can_open_option_clause {
+                } else if self.last_word_can_open_option_clause {
                     ParenKind::OptionClause
-                } else if ["cast", "try_cast"].iter().any(|f| last_word.eq_ignore_ascii_case(f)) {
+                } else if ["cast", "try_cast"].iter().any(|f| self.last_word.eq_ignore_ascii_case(f)) {
                     ParenKind::Cast
                 } else if ["convert", "convert_implicit", "try_convert"]
                     .iter()
-                    .any(|f| last_word.eq_ignore_ascii_case(f))
+                    .any(|f| self.last_word.eq_ignore_ascii_case(f))
                 {
                     ParenKind::ConvertFirstArg
-                } else if stmt_lead == StatementLead::Pragma && parens.is_empty() {
+                } else if self.stmt_lead == StatementLead::Pragma && self.parens.is_empty() {
                     ParenKind::PragmaArgs
                 } else {
                     ParenKind::Normal
                 };
-                parens.push(kind);
+                self.parens.push(kind);
+                #[cfg(test)]
+                {
+                    self.max_parens_depth = self.max_parens_depth.max(self.parens.len());
+                }
                 out.push('(');
-                last_word.clear();
-                last_word_is_sized_type = false;
-                last_word_can_open_option_clause = false;
-                prev_allows_option_clause = false;
-                after_explicit_type_intro = false;
-                prev_token_allows_ddl_type = false;
-                prev_was_dot = false;
-                saw_any_token = true;
+                self.last_word.clear();
+                self.last_word_is_sized_type = false;
+                self.last_word_can_open_option_clause = false;
+                self.prev_allows_option_clause = false;
+                self.after_explicit_type_intro = false;
+                self.prev_token_allows_ddl_type = false;
+                self.prev_was_dot = false;
+                self.saw_any_token = true;
             }
             RawSpan::Punct(")") => {
-                parens.pop();
+                self.parens.pop();
                 out.push(')');
-                last_word.clear();
-                last_word_is_sized_type = false;
-                last_word_can_open_option_clause = false;
-                prev_allows_option_clause = true;
-                after_explicit_type_intro = false;
-                prev_token_allows_ddl_type = false;
-                prev_was_dot = false;
-                saw_any_token = true;
+                self.last_word.clear();
+                self.last_word_is_sized_type = false;
+                self.last_word_can_open_option_clause = false;
+                self.prev_allows_option_clause = true;
+                self.after_explicit_type_intro = false;
+                self.prev_token_allows_ddl_type = false;
+                self.prev_was_dot = false;
+                self.saw_any_token = true;
             }
             RawSpan::Punct(",") => {
                 out.push(',');
-                if matches!(parens.last(), Some(ParenKind::ConvertFirstArg)) {
-                    *parens.last_mut().unwrap() = ParenKind::Normal;
+                if matches!(self.parens.last(), Some(ParenKind::ConvertFirstArg)) {
+                    *self.parens.last_mut().unwrap() = ParenKind::Normal;
                 }
-                if parens.is_empty() {
-                    expect_setting_value = false;
+                if self.parens.is_empty() {
+                    self.expect_setting_value = false;
                 }
-                last_word.clear();
-                last_word_is_sized_type = false;
-                last_word_can_open_option_clause = false;
-                prev_allows_option_clause = false;
-                after_explicit_type_intro = false;
-                prev_token_allows_ddl_type = false;
-                prev_was_dot = false;
-                saw_any_token = true;
+                self.last_word.clear();
+                self.last_word_is_sized_type = false;
+                self.last_word_can_open_option_clause = false;
+                self.prev_allows_option_clause = false;
+                self.after_explicit_type_intro = false;
+                self.prev_token_allows_ddl_type = false;
+                self.prev_was_dot = false;
+                self.saw_any_token = true;
             }
             RawSpan::Punct("::") => {
                 out.push_str("::");
-                last_word.clear();
-                last_word_is_sized_type = false;
-                last_word_can_open_option_clause = false;
-                prev_allows_option_clause = false;
-                after_explicit_type_intro = true;
-                prev_token_allows_ddl_type = false;
-                prev_was_dot = false;
-                saw_any_token = true;
+                self.last_word.clear();
+                self.last_word_is_sized_type = false;
+                self.last_word_can_open_option_clause = false;
+                self.prev_allows_option_clause = false;
+                self.after_explicit_type_intro = true;
+                self.prev_token_allows_ddl_type = false;
+                self.prev_was_dot = false;
+                self.saw_any_token = true;
             }
             RawSpan::Punct("=") => {
                 out.push('=');
-                if (matches!(stmt_lead, StatementLead::Set | StatementLead::Pragma) || in_settings_clause)
-                    && parens.is_empty()
+                if (matches!(self.stmt_lead, StatementLead::Set | StatementLead::Pragma) || self.in_settings_clause)
+                    && self.parens.is_empty()
                 {
-                    expect_setting_value = true;
+                    self.expect_setting_value = true;
                 }
-                last_word.clear();
-                last_word_is_sized_type = false;
-                last_word_can_open_option_clause = false;
-                prev_allows_option_clause = false;
-                after_explicit_type_intro = false;
-                prev_token_allows_ddl_type = false;
-                prev_was_dot = false;
-                saw_any_token = true;
+                self.last_word.clear();
+                self.last_word_is_sized_type = false;
+                self.last_word_can_open_option_clause = false;
+                self.prev_allows_option_clause = false;
+                self.after_explicit_type_intro = false;
+                self.prev_token_allows_ddl_type = false;
+                self.prev_was_dot = false;
+                self.saw_any_token = true;
             }
             RawSpan::Punct(other) => {
                 out.push_str(other);
-                prev_was_dot = other == ".";
-                last_word.clear();
-                last_word_is_sized_type = false;
-                last_word_can_open_option_clause = false;
-                prev_allows_option_clause = other == "*";
-                after_explicit_type_intro = false;
-                prev_token_allows_ddl_type = false;
-                saw_any_token = true;
+                self.prev_was_dot = other == ".";
+                self.last_word.clear();
+                self.last_word_is_sized_type = false;
+                self.last_word_can_open_option_clause = false;
+                self.prev_allows_option_clause = other == "*";
+                self.after_explicit_type_intro = false;
+                self.prev_token_allows_ddl_type = false;
+                self.saw_any_token = true;
             }
         }
-        pieces.push((start, end, out_start, out.len()));
-        keep_going
-    });
-
-    for paren in parens.into_iter().rev() {
-        if let ParenKind::SizedType(buf) = paren {
-            flush_sized_buffer(buf, false, &mut out, &mut pieces);
-        }
+        StepOutcome::Piece { start, end, unclosed_or_cutoff, saw_unclosed_quote, is_ambiguous_backslash_quote }
     }
-
-    if saw_unclosed_quote && let Some(at) = first_backslash_quote_out {
-        out.truncate(at);
-        if !out.ends_with('…') {
-            out.push('…');
-        }
-        pieces.retain(|piece| piece.3 <= at);
-        pieces.push((text.len(), text.len(), at, out.len()));
-        unclosed_or_cutoff = true;
-    }
-    RedactedRun { out, pieces, closed_backtick, unclosed_or_cutoff }
 }
 
 /// SQL Server names columns in plans as `[database].[schema].[table].[column]`. Drop the database part, so an export
@@ -1076,6 +1263,9 @@ pub fn strip_database(text: &str) -> String {
 }
 
 pub fn strip_parts(text: &str, keep: usize) -> String {
+    if text.len() > MAX_REDACT_INPUT_BYTES {
+        return "…".into();
+    }
     let bytes = text.as_bytes();
     let mut out = String::with_capacity(text.len());
     let mut i = 0usize;
@@ -1144,5 +1334,102 @@ fn is_exact_iso_date_or_timestamp(s: &str) -> bool {
         crate::format::epoch_seconds(&format!("{s}T00:00:00Z")).is_some()
     } else {
         crate::format::epoch_seconds(s).is_some()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::dialect::{
+        DashCommentRule, DollarQuote, HashLineComment, IdentifierQuote, LineCommentEnd, PredicateCase, PreviewLimit,
+        SettingTextLiteral,
+    };
+
+    fn dual_mode_grammar() -> GrammarProfile {
+        GrammarProfile {
+            editor_batch_word: None,
+            editor_configuration_section: None,
+            strict_identifier_quote: IdentifierQuote::DoubleQuoteDoubling,
+            modes: &[
+                SqlMode { backslash: Backslash::Literal, double_quote: DoubleQuote::Identifier },
+                SqlMode { backslash: Backslash::Escapes, double_quote: DoubleQuote::Identifier },
+            ],
+            default_double_quote: DoubleQuote::Identifier,
+            default_string_backslash_escapes: false,
+            ansi_quotes_sql_mode: false,
+            accept_bracket_identifiers: false,
+            accept_backtick_identifiers: false,
+            unambiguous_double_quoted_identifiers: true,
+            backtick_identifier_backslash_escapes: false,
+            double_quoted_identifier_backslash_escapes: false,
+            reject_identifier_backslashes_for_catalog_lookup: false,
+            lowercase_bare_catalog_identifiers: false,
+            catalog_identifier_case_may_be_ambiguous: false,
+            statement_word_extra_continue: b"",
+            predicate_case: PredicateCase::FoldAll,
+            bare_predicate_keywords: &[],
+            reserved_identifiers: &[],
+            dollar_quote: DollarQuote::Disabled,
+            as_dollar_routine_bodies: false,
+            unicode_quotes: None,
+            parenthesized_parameter_prefixes: b"",
+            e_prefixed_string_escapes: true,
+            escape_string_continuation_space: b"",
+            hash_line_comment: HashLineComment::Disabled,
+            slash_line_comments: false,
+            line_comment_end: LineCommentEnd::Lf,
+            read_dash_comment: DashCommentRule::Always,
+            span_dash_comment: DashCommentRule::Always,
+            nested_block_comments: false,
+            executable_comments: false,
+            unclosed_quote_after_separator_is_error: false,
+            fingerprint_named_parameters: b"",
+            fingerprint_dollar_number_parameters: false,
+            fingerprint_fold_unary_sign: true,
+            fingerprint_interval_unit_prefix: None,
+            insert_format_has_raw_payload: false,
+            setting_text_literal: SettingTextLiteral::DoubledQuote,
+            preview_limit: PreviewLimit::TrailingLimit,
+            limit_offset_comma: false,
+            counter_update_last_insert_id: false,
+            implicit_statement_boundary: None,
+            #[cfg(feature = "native-profile")]
+            maintenance: None,
+        }
+    }
+
+    #[test]
+    fn checked_redaction_returns_typed_limits_and_streams_with_bounded_scratch_and_depth() {
+        let grammar = dual_mode_grammar();
+
+        let oversize = "a".repeat(MAX_REDACT_INPUT_BYTES + 1);
+        assert_eq!(redact_sql_checked(&oversize, &grammar), Err(RedactLimit::InputTooLarge));
+
+        let at_cap = format!("SELECT {}1{}", "(".repeat(MAX_REDACT_PAREN_DEPTH), ")".repeat(MAX_REDACT_PAREN_DEPTH));
+        assert!(redact_sql_checked(&at_cap, &grammar).is_ok());
+
+        let over_cap =
+            format!("SELECT {}1{}", "(".repeat(MAX_REDACT_PAREN_DEPTH + 1), ")".repeat(MAX_REDACT_PAREN_DEPTH + 1));
+        assert_eq!(redact_sql_checked(&over_cap, &grammar), Err(RedactLimit::NestingTooDeep));
+        assert_eq!(redact_sql_for_grammar(&over_cap, &grammar), "…");
+
+        // 64 KiB of punctuation with a trailing contested backslash literal runs dual-mode streaming
+        // in O(1) per-token scratch space (no piece vectors) and linear scanner steps.
+        let mut wide = String::from("SELECT ");
+        for _ in 0..32_000 {
+            wide.push_str(", ");
+        }
+        wide.push_str("'a\\' CANARY'");
+        let run = redact_stream(&wide, &grammar, true, DoubleQuote::Identifier, 0, false).unwrap();
+        assert!(!run.out.contains("CANARY"));
+        assert!(run.out.ends_with('…'));
+        assert!(run.max_scratch_cap <= 64, "scratch buffer grew to {} bytes", run.max_scratch_cap);
+        assert!(run.max_parens_depth <= MAX_REDACT_PAREN_DEPTH);
+        assert!(
+            run.scanner_steps <= 4 * wide.len(),
+            "dual-mode streaming steps {} exceeded linear budget for {} bytes",
+            run.scanner_steps,
+            wide.len()
+        );
     }
 }

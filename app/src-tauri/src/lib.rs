@@ -92,6 +92,7 @@ pub fn run_app() -> std::result::Result<(), Box<dyn std::error::Error>> {
             commands::discovery::cancel_discovery,
             commands::discovery::discover_azure,
             commands::discovery::discover_aws,
+            commands::connections::validate_password_target,
             commands::connections::set_password,
             commands::discovery::add_discovered,
             commands::connections::import_candidates,
