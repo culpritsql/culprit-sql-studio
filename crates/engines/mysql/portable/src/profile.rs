@@ -803,6 +803,11 @@ static GRAMMAR: GrammarProfile = GrammarProfile {
     predicate_case: PredicateCase::FoldOnlyUnqualified,
     bare_predicate_keywords: &[],
     reserved_identifiers: &[],
+    // MySQL unquoted identifiers may start with a digit (an all-digits name still reads as a number) and admit `$`.
+    regular_identifier: culprit_model::dialect::RegularIdentifier {
+        start: culprit_model::dialect::IdentifierChars { letters: true, digits: true, extra: b"_" },
+        rest: culprit_model::dialect::IdentifierChars { letters: true, digits: true, extra: b"_$" },
+    },
     dollar_quote: culprit_model::dialect::DollarQuote::Disabled,
     as_dollar_routine_bodies: true,
     unicode_quotes: None,

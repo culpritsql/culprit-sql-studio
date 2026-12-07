@@ -111,7 +111,7 @@ fn tree_node_label_for_grammar(node: &PlanNode, grammar: &culprit_model::Grammar
             .iter()
             .chain(&relation.schema)
             .chain(std::iter::once(&relation.relation))
-            .any(|part| !culprit_model::plan::is_plain_unquoted_plan_ident(part.as_str()));
+            .any(|part| !grammar.is_regular_identifier(part.as_str()));
         if node.object.is_none() || has_non_plain {
             label.push(' ');
             label.push_str(&culprit_model::plan::format_plan_relation_for_grammar(relation, grammar));

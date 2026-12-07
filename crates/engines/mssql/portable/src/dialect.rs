@@ -141,6 +141,11 @@ pub static GRAMMAR: GrammarProfile = GrammarProfile {
         "collate", "exists", "distinct", "from",
     ],
     reserved_identifiers: &[],
+    // T-SQL regular identifiers: a letter, `_`, `@` or `#`, then letters, digits, `@`, `#`, `$` or `_`.
+    regular_identifier: culprit_model::dialect::RegularIdentifier {
+        start: culprit_model::dialect::IdentifierChars { letters: true, digits: false, extra: b"_@#" },
+        rest: culprit_model::dialect::IdentifierChars { letters: true, digits: true, extra: b"_@#$" },
+    },
     dollar_quote: culprit_model::dialect::DollarQuote::Disabled,
     as_dollar_routine_bodies: false,
     unicode_quotes: None,

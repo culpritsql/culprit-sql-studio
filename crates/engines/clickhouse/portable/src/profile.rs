@@ -63,6 +63,11 @@ static GRAMMAR: GrammarProfile = GrammarProfile {
     predicate_case: PredicateCase::Preserve,
     bare_predicate_keywords: &[],
     reserved_identifiers: &[],
+    // ClickHouse bare identifiers: a letter or `_`, then letters, digits or `_`.
+    regular_identifier: culprit_model::dialect::RegularIdentifier {
+        start: culprit_model::dialect::IdentifierChars { letters: true, digits: false, extra: b"_" },
+        rest: culprit_model::dialect::IdentifierChars { letters: true, digits: true, extra: b"_" },
+    },
     dollar_quote: culprit_model::dialect::DollarQuote::AsciiWordTag,
     as_dollar_routine_bodies: false,
     unicode_quotes: Some(culprit_model::dialect::UnicodeQuotes { string: ('‘', '’'), identifier: ('“', '”') }),

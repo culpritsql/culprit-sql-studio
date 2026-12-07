@@ -46,6 +46,8 @@ pub struct GrammarProfile {
     pub predicate_case: PredicateCase,
     pub bare_predicate_keywords: &'static [&'static str],
     pub reserved_identifiers: &'static [&'static str],
+    /// The engine's regular (unquoted) identifier rule: the only names rendered bare.
+    pub regular_identifier: RegularIdentifier,
     pub dollar_quote: DollarQuote,
     /// Whether `AS $$...$$` starts an opaque routine body even when ordinary dollar quoting is disabled.
     pub as_dollar_routine_bodies: bool,
@@ -109,6 +111,39 @@ pub struct GrammarProfile {
     pub two_part_relation_leads_with_database: bool,
     /// Fixed built-in leading qualifiers always kept under N2 (lowercase ASCII).
     pub redact_two_part_builtin_qualifiers: &'static [&'static str],
+}
+
+/// ASCII characters an engine admits at one position of a regular (unquoted) identifier.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct IdentifierChars {
+    pub letters: bool,
+    pub digits: bool,
+    /// Further ASCII bytes admitted at this position (`_`, `$`, `@`, `#`).
+    pub extra: &'static [u8],
+}
+
+impl IdentifierChars {
+    fn admits(self, c: char) -> bool {
+        c.is_ascii()
+            && ((self.letters && c.is_ascii_alphabetic())
+                || (self.digits && c.is_ascii_digit())
+                || self.extra.contains(&(c as u8)))
+    }
+}
+
+/// An engine's declared regular-identifier grammar: what may start a bare name and what may follow.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RegularIdentifier {
+    pub start: IdentifierChars,
+    pub rest: IdentifierChars,
+}
+
+impl RegularIdentifier {
+    /// `[A-Za-z_][A-Za-z0-9_]*`: the narrowest common rule, for portable fixtures that model no engine.
+    pub const ASCII_WORD: Self = Self {
+        start: IdentifierChars { letters: true, digits: false, extra: b"_" },
+        rest: IdentifierChars { letters: true, digits: true, extra: b"_" },
+    };
 }
 
 pub enum IdentifierQuote {
@@ -400,6 +435,26 @@ impl GrammarProfile {
         if text.as_bytes()[end] == b'\n' && text[..end].ends_with('\r') { end - 1 } else { end }
     }
 
+    /// Whether `name` may be rendered bare: the shared content predicate holds, every character fits this
+    /// grammar's declared regular-identifier start and continue sets, it does not read as a number (a
+    /// digit-leading name with no letter), and it is not a reserved word of this grammar. Everything else is
+    /// rendered through [`Self::quote_strict`].
+    pub fn is_regular_identifier(&self, name: &str) -> bool {
+        let rule = self.regular_identifier;
+        let mut chars = name.chars();
+        is_valid_quoted_identifier_content(name)
+            && chars.next().is_some_and(|c| rule.start.admits(c))
+            && chars.all(|c| rule.rest.admits(c))
+            && !reads_as_number(name)
+            && !self.is_reserved_identifier(name)
+    }
+
+    /// A single decoded name for text output: bare when [`Self::is_regular_identifier`], otherwise
+    /// [`Self::quote_strict`].
+    pub fn render_identifier(&self, name: &str) -> String {
+        if self.is_regular_identifier(name) { name.to_owned() } else { self.quote_strict(name) }
+    }
+
     pub fn quote_strict(&self, name: &str) -> String {
         match self.strict_identifier_quote {
             IdentifierQuote::BracketDoubling => format!("[{}]", name.replace(']', "]]")),
@@ -547,6 +602,34 @@ pub fn is_valid_quoted_identifier_content(raw: &str) -> bool {
     !raw.is_empty()
         && raw.len() <= MAX_IDENTIFIER_COMPONENT_BYTES
         && !raw.chars().any(is_forbidden_identifier_char)
+}
+
+/// Whether a bare name would be read as a numeric literal: it starts with an ASCII digit and either holds no
+/// ASCII letter (`123`, `1_000`, `1.5`), or is a hex (`0x1F`), binary (`0b101`) or exponent (`1e10`, `1.5e-3`,
+/// `2E+4`) literal. Such a name is never rendered bare, whatever an engine's identifier sets admit.
+fn reads_as_number(name: &str) -> bool {
+    let bytes = name.as_bytes();
+    if !bytes.first().is_some_and(u8::is_ascii_digit) {
+        return false;
+    }
+    if !bytes.iter().any(u8::is_ascii_alphabetic) {
+        return true;
+    }
+    let all = |run: &[u8], admit: fn(&u8) -> bool| !run.is_empty() && run.iter().all(admit);
+    match bytes {
+        [b'0', b'x' | b'X', hex @ ..] if all(hex, u8::is_ascii_hexdigit) => return true,
+        [b'0', b'b' | b'B', bits @ ..] if all(bits, |b| matches!(b, b'0' | b'1')) => return true,
+        _ => {}
+    }
+    let Some(at) = bytes.iter().position(|b| matches!(b, b'e' | b'E')) else { return false };
+    let (whole, fraction) = match bytes[..at].iter().position(|&b| b == b'.') {
+        Some(dot) => (&bytes[..dot], &bytes[dot + 1..at]),
+        None => (&bytes[..at], &[][..]),
+    };
+    let exponent = bytes[at + 1..].strip_prefix(b"+").or_else(|| bytes[at + 1..].strip_prefix(b"-"));
+    all(whole, u8::is_ascii_digit)
+        && fraction.iter().all(u8::is_ascii_digit)
+        && all(exponent.unwrap_or(&bytes[at + 1..]), u8::is_ascii_digit)
 }
 
 fn is_unsigned_decimal(value: &str) -> bool {

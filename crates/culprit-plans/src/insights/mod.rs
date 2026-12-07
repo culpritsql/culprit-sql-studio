@@ -796,13 +796,13 @@ fn node_table_label(policy: PlanPolicy, n: &PlanNode) -> Option<String> {
         .or_else(|| actionable_object_for_grammar(policy, n).map(|object| table_leaf(&object)))
 }
 
-fn has_non_plain_part(relation: &culprit_model::plan::PlanRelationName) -> bool {
+fn has_non_plain_part(relation: &culprit_model::plan::PlanRelationName, grammar: &culprit_model::GrammarProfile) -> bool {
     relation
         .catalog
         .iter()
         .chain(&relation.schema)
         .chain(std::iter::once(&relation.relation))
-        .any(|part| !culprit_model::plan::is_plain_unquoted_plan_ident(part.as_str()))
+        .any(|part| !grammar.is_regular_identifier(part.as_str()))
 }
 
 fn actionable_object_for_grammar(policy: PlanPolicy, n: &PlanNode) -> Option<String> {
@@ -813,7 +813,7 @@ fn actionable_object_for_grammar(policy: PlanPolicy, n: &PlanNode) -> Option<Str
         return Some(relation_label_for_grammar(parent, grammar));
     }
     if let Some(relation) = &n.names.relation
-        && (n.object.is_none() || has_non_plain_part(relation))
+        && (n.object.is_none() || has_non_plain_part(relation, grammar))
     {
         return Some(relation_label_for_grammar(relation, grammar));
     }

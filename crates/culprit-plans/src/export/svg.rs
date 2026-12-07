@@ -73,12 +73,12 @@ fn fit_where_for_grammar(
         .names
         .relation
         .as_ref()
-        .is_some_and(|rel| !culprit_model::plan::is_plain_unquoted_plan_ident(rel.relation.as_str()))
+        .is_some_and(|rel| !grammar.is_regular_identifier(rel.relation.as_str()))
         || node
             .names
             .index
             .as_ref()
-            .is_some_and(|idx| !culprit_model::plan::is_plain_unquoted_plan_ident(idx.as_str()));
+            .is_some_and(|idx| !grammar.is_regular_identifier(idx.as_str()));
     if !has_quoted_name {
         return fit(&full, width, glyph);
     }

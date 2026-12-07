@@ -660,28 +660,11 @@ pub fn is_valid_decoded_plan_ident(raw: &str) -> bool {
     is_valid_quoted_identifier_content(raw)
 }
 
-/// True iff a single decoded plan identifier can be rendered bare without quoting: a bounded plain
-/// ASCII identifier (`[A-Za-z_][A-Za-z0-9_]*`) or a single bounded digit-leading plan name token
-/// with at least one ASCII letter (such as `14_sensor_readings_pkey`). Everything else must render
-/// inside the engine grammar's strict identifier quotes.
-pub fn is_plain_unquoted_plan_ident(name: &str) -> bool {
-    if name.is_empty() || name.len() > MAX_IDENTIFIER_COMPONENT_BYTES {
-        return false;
-    }
-    let bytes = name.as_bytes();
-    if bytes[0].is_ascii_alphabetic() || bytes[0] == b'_' {
-        bytes[1..].iter().all(|b| b.is_ascii_alphanumeric() || *b == b'_')
-    } else if bytes[0].is_ascii_digit() {
-        is_name_slot_digit_token(name)
-    } else {
-        false
-    }
-}
-
-/// Render a single decoded plan identifier for text/label output: plain unquoted names stay bare;
-/// non-plain components are emitted inside `grammar.quote_strict` with internal quote chars doubled.
+/// Render a single decoded plan identifier for text/label output under the engine's declared
+/// regular-identifier grammar ([`GrammarProfile::render_identifier`]): regular names stay bare,
+/// everything else is emitted inside `grammar.quote_strict`.
 pub fn format_plan_ident_for_grammar(name: &str, grammar: &GrammarProfile) -> String {
-    if is_plain_unquoted_plan_ident(name) { name.to_owned() } else { grammar.quote_strict(name) }
+    grammar.render_identifier(name)
 }
 
 /// Render a [`crate::PlanRelationName`] for text/label output, quoting every non-plain component

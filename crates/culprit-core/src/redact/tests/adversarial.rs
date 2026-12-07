@@ -1537,7 +1537,8 @@ fn digit_prefixed_plan_identifiers_preserve_valid_names_and_mask_numbers() {
         total_cost: 1.0,
         root: PlanNode {
             id: 0,
-            names: PlanNodeNames { index: Some(SqlIdent::new(index).unwrap()), ..Default::default() },
+            // A control character is refused by `SqlIdent` itself (asserted below), so the typed slot stays empty.
+            names: PlanNodeNames { index: SqlIdent::new(index).ok(), ..Default::default() },
             op: op.into(),
             kind: NodeKind::Seek,
             detail: None,
@@ -1577,6 +1578,7 @@ fn digit_prefixed_plan_identifiers_preserve_valid_names_and_mask_numbers() {
 
         // 1. Digit-prefixed identifiers with `_` (e.g. TimescaleDB chunk indexes) survive in name slots on every engine.
         for valid in ["14_sensor_readings_pkey", "2026_01_events", "1_2_orders_idx", "0_orders"] {
+            assert!(make_plan(id.clone(), valid, op).root.names.index.is_some(), "{id:?} setup must type {valid:?}");
             let redacted = culprit_plans::redact::redact_portable_plan(&make_plan(id.clone(), valid, op), policy, None);
             assert_eq!(redacted.root.index.as_deref(), Some(valid), "{id:?} must keep {valid:?}");
             assert_eq!(
@@ -1613,6 +1615,10 @@ fn digit_prefixed_plan_identifiers_preserve_valid_names_and_mask_numbers() {
             "0o755",
             "0o999",
         ] {
+            assert!(
+                make_plan(id.clone(), slot_token, op).root.names.index.is_some(),
+                "{id:?} setup must type {slot_token:?}"
+            );
             let redacted =
                 culprit_plans::redact::redact_portable_plan(&make_plan(id.clone(), slot_token, op), policy, None);
             assert_eq!(redacted.root.index.as_deref(), Some(slot_token), "{id:?} name slot {slot_token:?}");
@@ -1651,11 +1657,13 @@ fn digit_prefixed_plan_identifiers_preserve_valid_names_and_mask_numbers() {
         ];
         assert!(!culprit_model::plan::is_valid_decoded_plan_ident(""));
         let overbound = "a".repeat(129);
+        assert!(make_plan(id.clone(), &overbound, op).root.names.index.is_some(), "{id:?} setup must type over-bound");
         let over_redacted = culprit_plans::redact::redact_portable_plan(&make_plan(id.clone(), &overbound, op), policy, None);
         assert_eq!(over_redacted.root.index, None, "{id:?} must drop over-bound Class-2 index");
         assert_eq!(over_redacted.root.names.index, None, "{id:?} must drop over-bound Class-1 names.index");
 
         for bad in bad_tokens {
+            assert!(make_plan(id.clone(), bad, op).root.names.index.is_some(), "{id:?} setup must type {bad:?}");
             let redacted = culprit_plans::redact::redact_portable_plan(&make_plan(id.clone(), bad, op), policy, None);
             assert_eq!(redacted.root.index, None, "{id:?} must drop non-identifier {bad:?}");
             assert_eq!(
@@ -1674,6 +1682,14 @@ fn digit_prefixed_plan_identifiers_preserve_valid_names_and_mask_numbers() {
 
             // Same 14 values with a format (`\u{202E}`) or control (`\x07`) char inserted are withheld in Class 1 too.
             for injected in [format!("{bad}\u{202E}x"), format!("{bad}\x07x")] {
+                if injected.contains('\x07') {
+                    assert!(SqlIdent::new(injected.as_str()).is_err(), "{id:?} SqlIdent must refuse Cc-bearing {injected:?}");
+                } else {
+                    assert!(
+                        make_plan(id.clone(), &injected, op).root.names.index.is_some(),
+                        "{id:?} setup must type Cf-bearing {injected:?}"
+                    );
+                }
                 let bad_redacted =
                     culprit_plans::redact::redact_portable_plan(&make_plan(id.clone(), &injected, op), policy, None);
                 assert_eq!(bad_redacted.root.index, None);

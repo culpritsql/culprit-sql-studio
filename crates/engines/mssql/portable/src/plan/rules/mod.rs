@@ -223,18 +223,18 @@ fn rows_read(n: &PlanNode) -> f64 {
     n.rows_read_total().unwrap_or_else(|| rows_out(n))
 }
 
-fn relation_has_non_plain(relation: &culprit_model::PlanRelationName) -> bool {
+fn relation_has_non_plain(relation: &culprit_model::PlanRelationName, grammar: &culprit_model::GrammarProfile) -> bool {
     relation
         .catalog
         .iter()
         .chain(&relation.schema)
         .chain(std::iter::once(&relation.relation))
-        .any(|part| !culprit_model::plan::is_plain_unquoted_plan_ident(part.as_str()))
+        .any(|part| !grammar.is_regular_identifier(part.as_str()))
 }
 
 fn object_label(n: &PlanNode, grammar: &culprit_model::GrammarProfile) -> Option<String> {
     if let Some(relation) = &n.names.relation
-        && (n.object.is_none() || relation_has_non_plain(relation))
+        && (n.object.is_none() || relation_has_non_plain(relation, grammar))
     {
         return Some(culprit_model::plan::format_plan_relation_for_grammar(relation, grammar));
     }

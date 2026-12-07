@@ -175,6 +175,11 @@ pub(crate) static GRAMMAR: GrammarProfile = GrammarProfile {
     predicate_case: PredicateCase::FoldAll,
     bare_predicate_keywords: &[],
     reserved_identifiers: RESERVED_IDENTIFIERS,
+    // YugabyteDB keeps PostgreSQL's rule: a letter or `_`, then letters, digits, `_` or `$`.
+    regular_identifier: culprit_model::dialect::RegularIdentifier {
+        start: culprit_model::dialect::IdentifierChars { letters: true, digits: false, extra: b"_" },
+        rest: culprit_model::dialect::IdentifierChars { letters: true, digits: true, extra: b"_$" },
+    },
     dollar_quote: culprit_model::dialect::DollarQuote::IdentifierTag,
     as_dollar_routine_bodies: false,
     unicode_quotes: None,
