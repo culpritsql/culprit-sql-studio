@@ -449,3 +449,189 @@ fn untrusted_sql_utf8_nul_deep_nesting_size_cap_and_missing_literal_families_fai
         );
     }
 }
+
+#[test]
+fn prose_fences_outer_double_quotes_charset_prefixes_and_ansi_mode_never_leak() {
+    let roster = culprit_portable_roster::builtin_roster();
+    for owner in roster.engines() {
+        let id = owner.id();
+        let grammar = owner.grammar();
+        let models_dq_string =
+            grammar.modes.iter().any(|m| m.double_quote == culprit_model::dialect::DoubleQuote::String);
+
+        // 1. Double-backtick and triple-backtick Markdown code spans across all 6 engines.
+        for fenced in [
+            "Check ``SELECT * FROM t WHERE pin = 987654321 AND hex = 0xDEADBEEF AND ok = true AND tok = \"SECRET_FENCE_DQ\"`` done",
+            "Check ```SELECT * FROM t WHERE pin = 987654321 AND hex = 0xDEADBEEF AND ok = true AND tok = \"SECRET_FENCE_DQ\"``` done",
+            "Check ``SELECT `id` FROM `orders` WHERE pin = 987654321`` done",
+            "Check ``SELECT * FROM t WHERE pin = 987654321 AND hex = 0xDEADBEEF",
+        ] {
+            let out = crate::redact::redact_prose_for_grammar(fenced, grammar);
+            let twice = crate::redact::redact_prose_for_grammar(&out, grammar);
+            assert_eq!(out, twice, "{id:?} prose fence must be idempotent: {fenced:?}");
+            assert!(!out.contains("987654321"), "{id:?} prose fence leaked pin: {out:?}");
+            assert!(!out.contains("DEADBEEF"), "{id:?} prose fence leaked hex: {out:?}");
+            if fenced.contains("ok = true") {
+                assert!(!out.contains("true"), "{id:?} prose fence leaked boolean: {out:?}");
+            }
+            if models_dq_string && fenced.contains("SECRET_FENCE_DQ") {
+                assert!(!out.contains("SECRET_FENCE_DQ"), "{id:?} prose fence leaked double-quoted literal: {out:?}");
+            }
+        }
+
+        // Backtick inside block comment inside single-backtick code span.
+        let comment_bt = "Failed on `SELECT /* ` */ x FROM t WHERE ssn = 987654321` done";
+        let comment_bt_out = crate::redact::redact_prose_for_grammar(comment_bt, grammar);
+        assert!(!comment_bt_out.contains("987654321"), "{id:?} comment backtick leaked: {comment_bt_out:?}");
+
+        // 2. Outer prose double-quoted strings on engines modeling DoubleQuote::String.
+        if models_dq_string {
+            for input in [r#"Deadlock on "SECRET_CANARY""#, r#"Deadlock on "SECRET_UNCLOSED"#] {
+                let prose = crate::redact::redact_prose_for_grammar(input, grammar);
+                let label = culprit_model::sql::redact_finding_label_for_grammar(input, grammar);
+                assert!(!prose.contains("SECRET_"), "{id:?} outer prose leaked double-quoted literal: {prose:?}");
+                assert!(!label.contains("SECRET_"), "{id:?} finding label leaked double-quoted literal: {label:?}");
+                assert_eq!(
+                    crate::redact::redact_prose_for_grammar(&prose, grammar),
+                    prose,
+                    "{id:?} outer prose double-quote must be idempotent"
+                );
+            }
+        }
+
+        // 3. Charset-prefixed and prefixed strings in outer prose across all 6 engines.
+        for (input, canary) in [
+            ("Error near _utf8mb4'SECRET_CANARY'", "SECRET_CANARY"),
+            ("Error near _latin1'SECRET_LATIN'", "SECRET_LATIN"),
+            ("Error near U&'SECRET_UNICODE'", "SECRET_UNICODE"),
+            ("Error near N'SECRET_N'", "SECRET_N"),
+            ("Error near E'SECRET_E'", "SECRET_E"),
+            ("Error near X'DEADBEEF'", "DEADBEEF"),
+        ] {
+            let prose = crate::redact::redact_prose_for_grammar(input, grammar);
+            let label = culprit_model::sql::redact_finding_label_for_grammar(input, grammar);
+            assert!(!prose.contains(canary), "{id:?} outer prose leaked {canary}: {prose:?}");
+            assert!(!label.contains(canary), "{id:?} finding label leaked {canary}: {label:?}");
+            assert_eq!(
+                crate::redact::redact_prose_for_grammar(&prose, grammar),
+                prose,
+                "{id:?} outer prose prefix must be idempotent"
+            );
+        }
+        // Ordinary English apostrophes in outer prose stay untouched.
+        let english = "Plan 7 isn't the table's fault; don't rebuild yet";
+        assert_eq!(crate::redact::redact_prose_for_grammar(english, grammar), english, "{id:?}");
+
+        // 4. Public ansi_quotes = true override must never weaken DoubleQuote::String masking.
+        if models_dq_string {
+            let sql_override =
+                crate::redact::redact_sql_in_mode_for_grammar(r#"SELECT "SECRET_CANARY" FROM t"#, grammar, true);
+            assert!(
+                !sql_override.contains("SECRET_CANARY"),
+                "{id:?} ansi_quotes=true override leaked double-quoted string: {sql_override:?}"
+            );
+            let prose_override =
+                crate::redact::redact_prose_in_mode_for_grammar(r#"Deadlock on "SECRET_CANARY""#, grammar, true);
+            assert!(
+                !prose_override.contains("SECRET_CANARY"),
+                "{id:?} prose ansi_quotes=true override leaked double-quoted string: {prose_override:?}"
+            );
+        }
+
+        // 5. Partition-bound backslash & UTF-8 escape fail-closed cases.
+        let part_bs = culprit_model::sql::redact_partition_bound_for_grammar(
+            r"FOR VALUES FROM ('2026-01-01\') TO ('CANARY_PART')",
+            grammar,
+        );
+        assert!(!part_bs.contains("CANARY_PART"), "{id:?} partition bound backslash leaked: {part_bs:?}");
+        let part_utf8 = culprit_model::sql::redact_partition_bound_for_grammar(r"FOR VALUES FROM ('\é')", grammar);
+        assert!(!part_utf8.contains('é'), "{id:?} partition bound utf8 escape leaked: {part_utf8:?}");
+    }
+}
+
+#[test]
+fn statement_state_machine_hints_ddl_option_dollars_settings_and_copy_never_leak() {
+    let roster = culprit_portable_roster::builtin_roster();
+    for owner in roster.engines() {
+        let id = owner.id();
+        let grammar = owner.grammar();
+
+        // 1. Optimizer hints: fail closed on SET_VAR expressions and unknown hint names.
+        for sql in [
+            "SELECT /*+ SET_VAR(x = -SECRET_CANARY) */ 1",
+            "SELECT /*+ SET_VAR(x = (SECRET_CANARY)) */ 1",
+            "SELECT /*+ SET_VAR(x = a.SECRET_CANARY) */ 1",
+            "SELECT /*+ HINT(SECRET_CANARY) */ 1",
+        ] {
+            assert_redacted_and_idempotent(&id, grammar, sql, "SECRET_CANARY");
+        }
+        assert_eq!(
+            crate::redact::redact_sql_for_grammar("SELECT /*+ NO_INDEX(o) */ 1", grammar),
+            "SELECT /*+ NO_INDEX(o) */ ?",
+            "{id:?} must keep allowlisted structural hint"
+        );
+
+        // 2. Sized types must leave DDL state at AS / SELECT.
+        for sql in [
+            "CREATE VIEW v AS SELECT char(83), interval(42, 10), varchar(54321)",
+            "CREATE TABLE t AS SELECT char(83), interval(42, 10), varchar(54321)",
+        ] {
+            for canary in ["83", "42", "10", "54321"] {
+                assert_redacted_and_idempotent(&id, grammar, sql, canary);
+            }
+        }
+        assert_eq!(
+            crate::redact::redact_sql_for_grammar("CREATE TABLE t (a varchar(50), b decimal(12,2))", grammar),
+            "CREATE TABLE t (a varchar(50), b decimal(12,2))",
+            "{id:?} must keep real DDL column sizes"
+        );
+
+        // 3. OPTION(...) requires clause context and bounded hint values.
+        assert_redacted_and_idempotent(&id, grammar, "SELECT option(fast 9876543210123456)", "9876543210123456");
+        assert_redacted_and_idempotent(&id, grammar, "SELECT option(fast 10)", "10");
+        assert_redacted_and_idempotent(
+            &id,
+            grammar,
+            "SELECT * FROM t OPTION (FAST 9876543210123456)",
+            "9876543210123456",
+        );
+        assert_eq!(
+            crate::redact::redact_sql_for_grammar("SELECT * FROM t WHERE id = 5 OPTION (MAXDOP 1, FAST 10)", grammar),
+            "SELECT * FROM t WHERE id = ? OPTION (MAXDOP 1, FAST 10)",
+            "{id:?} must keep bounded OPTION hint clause"
+        );
+
+        // 4. Dollar amounts vs bounded $N parameter markers.
+        for (sql, canary) in [
+            ("SELECT $987654321, $1,234.56, $0", "987654321"),
+            ("SELECT $987654321, $1,234.56, $0", "234"),
+            ("SELECT $987654321, $1,234.56, $0", "56"),
+            ("SELECT $987654321, $1,234.56, $0", "$1"),
+            ("SELECT $987654321, $1,234.56, $0", "$0"),
+        ] {
+            assert_redacted_and_idempotent(&id, grammar, sql, canary);
+        }
+        if grammar.dollar_quote != culprit_model::dialect::DollarQuote::Disabled {
+            assert_eq!(
+                crate::redact::redact_sql_for_grammar("SELECT $1, $2 FROM t WHERE a = $12", grammar),
+                "SELECT $1, $2 FROM t WHERE a = $12",
+                "{id:?} must keep bounded positional dollar markers"
+            );
+        }
+
+        // 5. SET / PRAGMA / SETTINGS preserve value masking across unary signs and nested parens.
+        for sql in [
+            "SET app.token = -SECRET_CANARY",
+            "SET app.token = (SECRET_CANARY)",
+            "PRAGMA key((SECRET_CANARY))",
+            "SELECT 1 SETTINGS log_comment = -SECRET_CANARY",
+        ] {
+            assert_redacted_and_idempotent(&id, grammar, sql, "SECRET_CANARY");
+        }
+
+        // 6. COPY ... FROM STDIN without semicolon cuts off at newline.
+        let copy_no_semi = "COPY t FROM STDIN\nSECRET_ROW\t987654321\n\\.";
+        assert_redacted_and_idempotent(&id, grammar, copy_no_semi, "SECRET_ROW");
+        assert_redacted_and_idempotent(&id, grammar, copy_no_semi, "987654321");
+    }
+}
