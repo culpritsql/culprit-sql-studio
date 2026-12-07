@@ -211,11 +211,9 @@ fn qualify(
     let known = frame.session_rows(&actor.session).collect::<Vec<_>>();
     if !frame.has_session_generation_authority(&actor.session)
         || known.is_empty()
-        || known.iter().any(|row| {
-            row.observation.key.request.is_some()
-                && !owner
-                    .matches_row(row.observation, frame.has_session_generation_authority(&row.observation.key.session))
-        })
+        || known
+            .iter()
+            .any(|row| row.observation.key.request.is_some() && !owner.matches_row(row.observation, frame.index()))
     {
         issues.insert(OutputBlockingIssue::PointChanged);
         return Ok(None);

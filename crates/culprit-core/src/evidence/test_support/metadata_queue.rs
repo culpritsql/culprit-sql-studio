@@ -67,7 +67,7 @@ pub fn metadata_queue_evidence(case: MetadataQueueCase) -> (CollectionDescriptio
         .collect::<Vec<_>>();
     let mut holder = rows[1].clone();
     holder.key.session.id = "44".into();
-    holder.key.session.generation = "2020-01-01T11:00:44Z".into();
+    holder.key.session.generation = "2020-01-01T11:00:44.000000Z".into();
     holder.statement = DefinitionPayload::sql_with_grammar(
         "SELECT id FROM unrelated_current_work WHERE tenant_id=9264",
         roster.require(&crate::engine_ids::POSTGRES).unwrap().grammar(),
@@ -125,7 +125,7 @@ pub fn metadata_queue_evidence(case: MetadataQueueCase) -> (CollectionDescriptio
         }
         MetadataQueueCase::OwnerPrefix => affected.blockers_complete = false,
         MetadataQueueCase::ReusedOwner => {
-            pending.blockers[0].actor.as_mut().unwrap().session.generation = "2020-01-01T11:01:44Z".into()
+            pending.blockers[0].actor.as_mut().unwrap().session.generation = "2020-01-01T11:01:44.000000Z".into()
         }
         MetadataQueueCase::PreparedOwner => {
             pending.blockers[0].native_pid = "0".into();

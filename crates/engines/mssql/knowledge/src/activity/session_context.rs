@@ -130,7 +130,7 @@ impl NativeSessionDetails for MssqlSessionContext {
     }
 
     fn key_has_established_generation(key: &ActivityKey) -> bool {
-        Self::login_is_established(&key.session.generation, SessionLifecycle::Unknown)
+        key.is_valid() && Self::login_is_established(&key.session.generation, SessionLifecycle::Unknown)
     }
 }
 

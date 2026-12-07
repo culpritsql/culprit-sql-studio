@@ -121,7 +121,8 @@ pub fn native_wait(row: &impl NativeRow) -> Option<String> {
 pub fn generation_timestamp(value: &str) -> Result<String> {
     let canonical = canonical_time(value)?;
     let microseconds = canonical.strip_suffix("000Z").ok_or_else(invalid)?;
-    Ok(format!("{microseconds}Z"))
+    let formatted = format!("{microseconds}Z");
+    culprit_model::time::is_canonical_utc_instant(&formatted).then_some(formatted).ok_or_else(invalid)
 }
 
 pub struct ActivityBatch<R> {
@@ -389,5 +390,13 @@ mod tests {
             let failure = ready(acquire::<Row<0>, _>("42", 1, |_| std::future::ready(Err(reason.error()))));
             assert_eq!(CollectionStop::from_error(&failure.err().unwrap()), reason);
         }
+    }
+
+    #[test]
+    fn generation_timestamp_emits_fixed_six_digit_utc_and_refuses_leap_seconds() {
+        assert_eq!(generation_timestamp("2020-01-01T11:50:00Z").unwrap(), "2020-01-01T11:50:00.000000Z");
+        assert_eq!(generation_timestamp("2020-01-01T11:50:00.000001+00:00").unwrap(), "2020-01-01T11:50:00.000001Z");
+        assert!(generation_timestamp("2020-01-01T11:50:60.000000Z").is_err());
+        assert!(generation_timestamp("2020-01-01T11:50:60Z").is_err());
     }
 }

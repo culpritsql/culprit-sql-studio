@@ -6,7 +6,7 @@ use crate::{
 use culprit_model::Result;
 use std::collections::VecDeque;
 pub const AT: &str = "2020-01-01T06:00:00Z";
-pub const STARTED: &str = "2020-01-01T05:00:00Z";
+pub const STARTED: &str = "2020-01-01T05:00:00.000000Z";
 pub const QUERY: &str = "2020-01-01T05:59:00Z";
 
 pub struct Reader {

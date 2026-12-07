@@ -150,7 +150,7 @@ async fn optional_copy_denial_is_unavailable_but_terminal_stops_never_read_the_a
 async fn duplicate_foreign_or_malformed_copy_rows_never_gain_a_complete_source() {
     for changes in [
         vec![("pid", Some("43"))],
-        vec![("backend_start", Some("2026-11-15T08:00:01Z"))],
+        vec![("backend_start", Some("2026-11-15T08:00:01.000000Z"))],
         vec![("query_start", Some("2026-11-15T09:00:01Z"))],
         vec![("database_oid", Some("16385"))],
         vec![("bytes_processed", Some("-1"))],
@@ -178,7 +178,7 @@ async fn final_request_backend_member_epoch_or_role_change_discards_all_copy_fac
         let mut io = progress_reader(180_000, 0, Some(copy_progress(&[])));
         match changed {
             "request" => io.replies[4] = Ok(vec![actor(BACKEND, "2026-11-15T09:00:01Z")]),
-            "backend" => io.replies[4] = Ok(vec![actor("2026-11-15T08:00:01Z", REQUEST)]),
+            "backend" => io.replies[4] = Ok(vec![actor("2026-11-15T08:00:01.000000Z", REQUEST)]),
             "member" => io.replies[6] = Ok(vec![member("127.0.0.2")]),
             "process" => io.replies[5] = Ok(vec![metadata_with("f", "2026-11-14T00:00:01Z")]),
             _ => io.replies[5] = Ok(vec![metadata_with("t", "2026-11-14T00:00:00Z")]),

@@ -154,7 +154,10 @@ fn reader(rows: Vec<Row>, visible: bool) -> Read {
 #[tokio::test]
 async fn metadata_baseline_keeps_short_waits_and_ordinary_backends_before_any_optional_reads() {
     let mut reader = reader(
-        vec![actor("11", "active", Some("2020-01-01T05:30:00Z")), actor("12", "idle", Some("2020-01-01T05:31:00Z"))],
+        vec![
+            actor("11", "active", Some("2020-01-01T05:30:00.000000Z")),
+            actor("12", "idle", Some("2020-01-01T05:31:00.000000Z")),
+        ],
         true,
     );
     let capture = capture(&mut reader, "fixture.invalid", 5432, &request(500)).await.unwrap();
@@ -182,7 +185,8 @@ async fn metadata_baseline_keeps_short_waits_and_ordinary_backends_before_any_op
 }
 #[tokio::test]
 async fn a_native_lock_point_at_forty_seconds_needs_neither_an_owner_walk_nor_an_invented_wait_duration() {
-    let row = actor_with_wait("11", "active", Some("2020-01-01T05:30:00Z"), Some(("Lock", "transactionid")), "40000");
+    let row =
+        actor_with_wait("11", "active", Some("2020-01-01T05:30:00.000000Z"), Some(("Lock", "transactionid")), "40000");
     let mut reader = reader(vec![row], true);
     let capture = capture(&mut reader, "fixture.invalid", 5432, &request(500)).await.unwrap();
     let TelemetryRecord::Activity(row) = &capture.records[0] else { panic!() };
@@ -201,7 +205,7 @@ async fn a_native_lock_point_at_forty_seconds_needs_neither_an_owner_walk_nor_an
 #[tokio::test]
 async fn unknown_extension_and_other_native_waits_are_not_a_proven_negative_lock_inventory() {
     for wait in [None, Some(("Extension", "DocDBWait")), Some(("IO", "DataFileRead")), Some(("Client", "ClientRead"))] {
-        let row = actor_with_wait("11", "active", Some("2020-01-01T05:30:00Z"), wait, "40000");
+        let row = actor_with_wait("11", "active", Some("2020-01-01T05:30:00.000000Z"), wait, "40000");
         let mut reader = reader(vec![row], true);
         let capture = capture(&mut reader, "fixture.invalid", 5432, &request(500)).await.unwrap();
         let TelemetryRecord::Activity(row) = &capture.records[0] else { panic!() };
@@ -213,7 +217,10 @@ async fn unknown_extension_and_other_native_waits_are_not_a_proven_negative_lock
 #[tokio::test]
 async fn a_drained_row_witness_retains_the_prefix_with_partial_native_coverage() {
     let mut reader = reader(
-        vec![actor("11", "active", Some("2020-01-01T05:30:00Z")), actor("12", "active", Some("2020-01-01T05:31:00Z"))],
+        vec![
+            actor("11", "active", Some("2020-01-01T05:30:00.000000Z")),
+            actor("12", "active", Some("2020-01-01T05:31:00.000000Z")),
+        ],
         true,
     );
     let capture = capture(&mut reader, "fixture.invalid", 5432, &request(1)).await.unwrap();
@@ -230,7 +237,7 @@ async fn a_drained_row_witness_retains_the_prefix_with_partial_native_coverage()
 async fn hidden_or_disabled_rows_cannot_become_fabricated_idle_sessions_or_complete_absence() {
     for state in ["client backend", "disabled"] {
         let mut reader =
-            reader(vec![actor("11", state, None), actor("12", "active", Some("2020-01-01T05:31:00Z"))], false);
+            reader(vec![actor("11", state, None), actor("12", "active", Some("2020-01-01T05:31:00.000000Z"))], false);
         let capture = capture(&mut reader, "fixture.invalid", 5432, &request(500)).await.unwrap();
         let native = capture.description.observation.activity().unwrap();
         assert_eq!(capture.records.len(), 1);
@@ -249,7 +256,7 @@ async fn final_source_change_and_terminal_failures_withhold_the_frame_without_op
         Err(CollectionStop::Cancelled.error()),
         Err(CollectionStop::CancellationUnconfirmed.error()),
     ] {
-        let mut reader = reader(vec![actor("11", "active", Some("2020-01-01T05:30:00Z"))], true);
+        let mut reader = reader(vec![actor("11", "active", Some("2020-01-01T05:30:00.000000Z"))], true);
         reader.replies[3] = final_read;
         assert!(capture(&mut reader, "fixture.invalid", 5432, &request(500)).await.is_err());
         assert_eq!(reader.calls.len(), 4);
@@ -261,7 +268,7 @@ async fn final_source_change_and_terminal_failures_withhold_the_frame_without_op
 async fn native_member_process_and_updateability_are_retained_from_both_original_read_bounds() {
     let roster = culprit_postgres_provider::native_test_support::inspection::roster();
     for (standby, writable) in [("f", true), ("t", false)] {
-        let mut reader = reader(vec![actor("11", "active", Some("2020-01-01T05:30:00Z"))], true);
+        let mut reader = reader(vec![actor("11", "active", Some("2020-01-01T05:30:00.000000Z"))], true);
         for phase in [0, 3] {
             reader.replies[phase] = Ok(vec![metadata_with_role(
                 if phase == 0 { "2020-01-01T06:00:00Z" } else { "2020-01-01T06:00:00.200000Z" },
@@ -307,7 +314,7 @@ async fn native_member_process_and_updateability_are_retained_from_both_original
 
 #[tokio::test]
 async fn hidden_activity_retains_independent_native_owner_without_claiming_complete_population() {
-    let mut reader = reader(vec![actor("11", "active", Some("2020-01-01T05:30:00Z"))], false);
+    let mut reader = reader(vec![actor("11", "active", Some("2020-01-01T05:30:00.000000Z"))], false);
     let capture = capture(&mut reader, "fixture.invalid", 5432, &request(500)).await.unwrap();
     let native = capture.description.observation.activity().unwrap();
     assert_eq!(native.database_writable, Some(true));
@@ -323,7 +330,7 @@ async fn hidden_activity_retains_independent_native_owner_without_claiming_compl
 async fn missing_null_or_malformed_native_role_never_defaults_to_primary_or_triggers_fallback_queries() {
     for role in [None, Some(None), Some(Some("unknown")), Some(Some(""))] {
         for phase in [0, 3] {
-            let mut reader = reader(vec![actor("11", "active", Some("2020-01-01T05:30:00Z"))], true);
+            let mut reader = reader(vec![actor("11", "active", Some("2020-01-01T05:30:00.000000Z"))], true);
             reader.replies[phase] = Ok(vec![metadata_with_role(
                 if phase == 0 { "2020-01-01T06:00:00Z" } else { "2020-01-01T06:00:00.200000Z" },
                 "2020-01-01T05:00:00Z",
@@ -341,7 +348,7 @@ async fn missing_null_or_malformed_native_role_never_defaults_to_primary_or_trig
 #[tokio::test]
 async fn promotion_or_recovery_role_flip_on_same_process_retires_all_provisional_baseline_rows() {
     for (before, after) in [("f", "t"), ("t", "f")] {
-        let mut reader = reader(vec![actor("11", "active", Some("2020-01-01T05:30:00Z"))], true);
+        let mut reader = reader(vec![actor("11", "active", Some("2020-01-01T05:30:00.000000Z"))], true);
         for (phase, role) in [(0, before), (3, after)] {
             reader.replies[phase] = Ok(vec![metadata_with_role(
                 if phase == 0 { "2020-01-01T06:00:00Z" } else { "2020-01-01T06:00:00.200000Z" },
@@ -365,7 +372,7 @@ async fn denied_or_unavailable_initial_native_identity_stays_partial_after_a_lat
         Ok(vec![member(None, "2020-01-01T06:00:00.050000Z")]),
         Ok(vec![member(Some("not-a-native-address"), "2020-01-01T06:00:00.050000Z")]),
     ] {
-        let mut reader = reader(vec![actor("11", "active", Some("2020-01-01T05:30:00Z"))], true);
+        let mut reader = reader(vec![actor("11", "active", Some("2020-01-01T05:30:00.000000Z"))], true);
         reader.replies[1] = initial;
         let captured = capture(&mut reader, "a-configured-route-is-not-a-member", 5432, &request(500)).await.unwrap();
         let frame = captured.description.observation.activity().unwrap();
@@ -402,7 +409,7 @@ async fn changed_or_lost_final_member_and_reversed_native_clocks_withhold_all_pr
         (4, Err(CollectionStop::CancellationUnconfirmed.error()), CollectionStop::CancellationUnconfirmed),
         (3, Ok(vec![metadata("2020-01-01T05:59:59Z", "2020-01-01T05:00:00Z", true)]), CollectionStop::SourceChanged),
     ] {
-        let mut reader = reader(vec![actor("11", "active", Some("2020-01-01T05:30:00Z"))], true);
+        let mut reader = reader(vec![actor("11", "active", Some("2020-01-01T05:30:00.000000Z"))], true);
         reader.replies[phase] = final_read;
         let error = capture(&mut reader, "fixture.invalid", 5432, &request(500)).await.err().unwrap();
         assert_eq!(CollectionStop::from_error(&error), expected);
@@ -412,7 +419,7 @@ async fn changed_or_lost_final_member_and_reversed_native_clocks_withhold_all_pr
 
 #[tokio::test]
 async fn lost_final_statistics_visibility_retains_the_owner_and_positive_rows_with_partial_coverage() {
-    let mut reader = reader(vec![actor("11", "active", Some("2020-01-01T05:30:00Z"))], true);
+    let mut reader = reader(vec![actor("11", "active", Some("2020-01-01T05:30:00.000000Z"))], true);
     reader.replies[3] = Ok(vec![metadata("2020-01-01T06:00:00.200000Z", "2020-01-01T05:00:00Z", false)]);
     let captured = capture(&mut reader, "fixture.invalid", 5432, &request(500)).await.unwrap();
     let frame = captured.description.observation.activity().unwrap();
@@ -425,7 +432,7 @@ async fn lost_final_statistics_visibility_retains_the_owner_and_positive_rows_wi
 
 #[tokio::test]
 async fn acquired_backend_oid_type_and_utc_start_survive_the_existing_five_reads_without_extra_discovery() {
-    let mut reader = reader(vec![actor("11", "idle", Some("2020-01-01T05:30:00Z"))], true);
+    let mut reader = reader(vec![actor("11", "idle", Some("2020-01-01T05:30:00.000000Z"))], true);
     let captured = capture(&mut reader, "fixture.invalid", 5432, &request(500)).await.unwrap();
     let TelemetryRecord::Activity(row) = &captured.records[0] else { panic!() };
     let Some(SessionNativeContext::Postgres(native)) = row.session_context.as_deref().unwrap().native.as_deref() else {
@@ -434,7 +441,7 @@ async fn acquired_backend_oid_type_and_utc_start_survive_the_existing_five_reads
     assert_eq!(native.database_oid.as_deref(), Some("42"));
     assert_eq!(native.database_name.as_deref(), Some("shop"));
     assert!(native.is_client_backend());
-    assert_eq!(row.key.session.generation, "2020-01-01T05:30:00Z");
+    assert_eq!(row.key.session.generation, "2020-01-01T05:30:00.000000Z");
     assert!(row.session_counters.logical_reads.is_none());
     assert_eq!(reader.calls.len(), 5);
     assert!(reader.calls[2].0.contains("a.backend_type"));
@@ -443,7 +450,7 @@ async fn acquired_backend_oid_type_and_utc_start_survive_the_existing_five_reads
 #[tokio::test]
 async fn native_parallel_internal_or_unknown_backend_types_remain_original_participants_without_client_authority() {
     for kind in [None, Some("parallel worker"), Some("autovacuum worker"), Some("yb-conn-mgr worker connection")] {
-        let point = participant("11", "active", Some("2020-01-01T05:30:00Z"), None, "100", kind);
+        let point = participant("11", "active", Some("2020-01-01T05:30:00.000000Z"), None, "100", kind);
         let native = culprit_core::telemetry::family_activity::bind_locked_point(
             activity::decode_row(point.clone(), "42").unwrap().facts.unwrap(),
         );
@@ -468,7 +475,7 @@ async fn client_only_selected_database_frame_refuses_foreign_or_unknown_native_b
             [
                 ("observed_at", Some("2020-01-01T06:00:00.100000Z")),
                 ("pid", Some("11")),
-                ("backend_start", Some("2020-01-01T05:30:00Z")),
+                ("backend_start", Some("2020-01-01T05:30:00.000000Z")),
                 ("query_start", Some("2020-01-01T06:00:00Z")),
                 ("state", Some("active")),
                 ("database_oid", oid),

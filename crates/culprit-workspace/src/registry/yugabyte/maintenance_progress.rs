@@ -65,7 +65,7 @@ async fn switched_request_backend_node_process_or_control_connection_never_publi
         let mut io = scripted_reader();
         match change {
             "request" => io.replies[5] = Ok(vec![actor(BACKEND, "2026-11-15T09:00:01Z")]),
-            "backend" => io.replies[5] = Ok(vec![actor("2026-11-15T08:00:01Z", REQUEST)]),
+            "backend" => io.replies[5] = Ok(vec![actor("2026-11-15T08:00:01.000000Z", REQUEST)]),
             "node" => io.replies[7] = Ok(vec![node("1123456789abcdef0123456789abcdef")]),
             "process" => io.replies[6] = Ok(vec![metadata("2026-11-14T00:00:01Z")]),
             "connection" => io.replies[8] = Ok(vec![row(&[("backend", Some("100"))])]),

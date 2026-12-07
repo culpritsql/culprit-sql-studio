@@ -78,7 +78,7 @@ async fn two_authenticated_reads_reuse_both_standalone_reports_and_keep_each_ori
             let head = &composed.report.blocking.blocking.as_ref().unwrap().chains[0].tree;
             assert_eq!(head.session, "43");
             let Some(ActivityWaitOwner::Session { generation, .. }) = &head.owner else { panic!() };
-            assert_eq!(generation.as_deref(), Some("2020-01-01T11:00:44Z"));
+            assert_eq!(generation.as_deref(), Some("2020-01-01T11:00:44.000000Z"));
             let wait = serde_json::to_value(&composed.report.maintenance.entries[0].wait).unwrap();
             assert!(wait.get("generation").is_none(), "the earlier PID never gains this later generation");
         }

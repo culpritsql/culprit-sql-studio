@@ -5,7 +5,7 @@ use crate::telemetry::{
 use culprit_model::{ActivityScopeBasis, NativeActivityIdentity};
 pub(in crate::telemetry) fn cache(count: Option<u32>, overflow: Option<bool>) -> PostgresSubtransactionCache {
     let mut actor = crate::telemetry::activity::tests::request("42");
-    actor.key.session.generation = "2020-01-01T10:00:00Z".into();
+    actor.key.session.generation = "2020-01-01T10:00:00.000000Z".into();
     actor.key.request =
         Some(NativeActivityIdentity { id: "statement".into(), generation: "2020-01-01T11:00:00Z".into() });
     actor.scope = ActivityScopeBasis::SessionDatabase;

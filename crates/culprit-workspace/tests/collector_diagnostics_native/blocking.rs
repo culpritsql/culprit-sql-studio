@@ -23,7 +23,7 @@ fn original(qualified: bool) -> Frame {
             .grammar(),
     ));
     waiter.key = ActivityKey {
-        session: NativeActivityIdentity { id: "42".into(), generation: "2020-01-01T11:00:00Z".into() },
+        session: NativeActivityIdentity { id: "42".into(), generation: "2020-01-01T11:00:00.000000Z".into() },
         request: Some(NativeActivityIdentity { id: "statement".into(), generation: "2020-01-01T11:59:20Z".into() }),
         transaction: None,
     };
