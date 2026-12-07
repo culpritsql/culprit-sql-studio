@@ -26,7 +26,11 @@ fn classify_fix_statement(words: &[String]) -> Option<FixStatementClass> {
         return Some(FixStatementClass { upkeep: true, ..Default::default() });
     }
     if matches!(first, "CREATE" | "ALTER") && word(1) == "EVENT" && word(2) == "SESSION" {
-        return Some(FixStatementClass { event_session: true, ..Default::default() });
+        return Some(FixStatementClass {
+            event_session: true,
+            starts_diagnostic_session: first == "CREATE",
+            ..Default::default()
+        });
     }
     if (first == "ALTER" && word(1) == "INDEX" && (has("REBUILD") || has("REORGANIZE")))
         || (first == "UPDATE" && word(1) == "STATISTICS")
@@ -41,41 +45,39 @@ fn classify_fix_statement(words: &[String]) -> Option<FixStatementClass> {
 }
 
 /// The statement a T-SQL `IF [NOT] EXISTS (…)` guard runs, without its condition; any other statement as it is.
-fn unwrap_if_exists_guard(statement: &str) -> &str {
-    let trimmed = statement.trim_start();
-    let is_if = trimmed.get(..3).is_some_and(|w| w.eq_ignore_ascii_case("if ") || w.eq_ignore_ascii_case("if\n"));
-    let Some(open) = trimmed.find('(').filter(|_| is_if) else { return statement };
-    let mut depth = 0;
-    for (at, c) in trimmed[open..].char_indices() {
-        match c {
-            '(' => depth += 1,
-            ')' => {
+/// Operates on already-lexed uppercase tokens so parentheses inside string literals or comments cannot close the guard.
+fn unwrap_if_exists_guard(tokens: &[String]) -> &[String] {
+    if tokens.first().map(String::as_str) != Some("IF") {
+        return tokens;
+    }
+    let Some(open) = tokens.iter().position(|token| token == "(") else { return tokens };
+    let mut depth = 0usize;
+    for (offset, token) in tokens[open..].iter().enumerate() {
+        match token.as_str() {
+            "(" => depth += 1,
+            ")" => {
                 depth -= 1;
                 if depth == 0 {
-                    return &trimmed[open + at + 1..];
+                    return &tokens[open + offset + 1..];
                 }
             }
             _ => {}
         }
     }
-    statement
-}
-
-fn diagnostic_session_notice(raw_sql: &str) -> Option<&'static str> {
-    raw_sql.contains("CREATE EVENT SESSION").then_some(
-        " If you start the optional diagnostic event session, remove it with the DROP statement supplied in the fix \
-         when collection is complete.",
-    )
+    tokens
 }
 
 pub const BRIEF_RULES: BriefRules = BriefRules {
     total_wait_metrics: TOTAL_WAIT_METRICS,
     classify_fix_statement,
-    diagnostic_session_notice,
+    diagnostic_session_notice: Some(
+        " If you start the optional diagnostic event session, remove it with the DROP statement supplied in the fix \
+         when collection is complete.",
+    ),
     database_setting_syntax: Some("ALTER DATABASE"),
     local_setting_syntax: None,
     role_setting_syntax: None,
-    unwrap_guarded_statement: unwrap_if_exists_guard,
+    unwrap_guarded_tokens: unwrap_if_exists_guard,
     connection_close_upkeep_phrase: None,
     plan_pin_sentence: Some(
         "The fix's Query Store procedure runs against the database (Query Store keeps the plan it forces or the hint \
