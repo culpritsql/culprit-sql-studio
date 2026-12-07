@@ -6,7 +6,8 @@ use serde_json::json;
 use super::{BLUE, BOLD, DIM, Format, GREEN, Out, RED, YELLOW, environment_word};
 
 pub(super) fn changes_json(c: &Changes) -> culprit_core::Result<serde_json::Value> {
-    Ok(json!(c))
+    let projected = super::disclosure::changes(c)?;
+    Ok(json!(projected))
 }
 
 impl Out {

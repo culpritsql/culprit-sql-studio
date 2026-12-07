@@ -633,7 +633,7 @@ fn verification_markdown_withholds_unredacted_fields_by_default_and_rebuilds_sum
             }],
         };
 
-        let redacted_md = verification_markdown(&v);
+        let redacted_md = verification_markdown(&v, &ExportOptions::default());
         for canary in [
             "canary-before-report-id",
             "canary-after-report-id",
@@ -659,5 +659,10 @@ fn verification_markdown_withholds_unredacted_fields_by_default_and_rebuilds_sum
         assert!(redacted_md.contains("✅ Fixed: …"), "{redacted_md}");
         assert!(redacted_md.contains("⏳ Still present: …"), "{redacted_md}");
         assert!(redacted_md.contains("🆕 New: …"), "{redacted_md}");
+
+        let raw_md = verification_markdown(&v, &ExportOptions { redact: false, ..Default::default() });
+        assert!(raw_md.contains("CANARY_FIXED_TITLE"), "{raw_md}");
+        assert!(raw_md.contains("CANARY_STILL_NOTE"), "{raw_md}");
+        assert!(raw_md.contains("CANARY_NEW_TITLE"), "{raw_md}");
     });
 }

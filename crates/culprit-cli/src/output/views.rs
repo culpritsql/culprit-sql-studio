@@ -22,7 +22,8 @@ fn plan_json(
 }
 
 pub(super) fn query_progress_json(progress: &culprit_core::QueryProgress, again: bool) -> culprit_core::Result<Value> {
-    let mut value = json!(progress);
+    let projected = super::disclosure::query_progress(progress)?;
+    let mut value = json!(projected);
     if again {
         value["plan"] = Value::Null;
     }
@@ -30,7 +31,8 @@ pub(super) fn query_progress_json(progress: &culprit_core::QueryProgress, again:
 }
 
 pub(super) fn index_advice_json(a: &culprit_core::IndexAdvice) -> culprit_core::Result<Value> {
-    Ok(json!(a))
+    let projected = super::disclosure::index_advice(a)?;
+    Ok(json!(projected))
 }
 
 impl Out {

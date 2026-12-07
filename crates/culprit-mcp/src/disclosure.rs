@@ -4,10 +4,10 @@ use std::collections::BTreeMap;
 
 use culprit_core::{
     Dashboard, Drift, EngineId, Finding, IndexAdvice, ItemKind, ResolvedEngine, ResolvedReport, Result, Roster,
-    TileKey, Verification, VerifyStatus, t,
+    TileKey, Verification, t,
 };
 use culprit_model::{
-    REDACTED_PLACEHOLDER, SensitiveKind,
+    SensitiveKind,
     disclosure::{QueryAccess, SqlDisclosure},
 };
 use culprit_workspace::{
@@ -108,36 +108,7 @@ pub(super) fn verification(
     policy: SqlDisclosure,
     masker: &IdentityMasker<'_>,
 ) {
-    if policy.allows_original() {
-        return;
-    }
-    for report_id in [&mut verification.before_report_id, &mut verification.after_report_id] {
-        if let Some(id) = report_id
-            && !is_timestamp_scan_id(id)
-        {
-            *id = masker.mask(SensitiveKind::ScanId, id);
-        }
-    }
-    for finding in &mut verification.findings {
-        if finding.status == VerifyStatus::Unknown && finding.before.is_none() && finding.after.is_none() {
-            finding.id = "[unknown]".into();
-            finding.title = REDACTED_PLACEHOLDER.into();
-            mask_optional_text(&mut finding.note, policy);
-            continue;
-        }
-        finding.id = masked_finding_ids.get(&finding.id).cloned().unwrap_or_else(|| "[unknown]".into());
-        finding.title = policy.opaque(&finding.title).to_owned();
-        mask_optional_text(&mut finding.before, policy);
-        mask_optional_text(&mut finding.after, policy);
-        mask_optional_text(&mut finding.note, policy);
-    }
-    for finding in &mut verification.new_findings {
-        finding.id = masked_finding_ids.get(&finding.id).cloned().unwrap_or_else(|| "[unknown]".into());
-        finding.title = policy.opaque(&finding.title).to_owned();
-        mask_optional_text(&mut finding.before, policy);
-        mask_optional_text(&mut finding.after, policy);
-        mask_optional_text(&mut finding.note, policy);
-    }
+    culprit_workspace::presentation::disclosure::verification(verification, Some(masked_finding_ids), policy, masker);
 }
 
 pub(super) fn drift(

@@ -26,8 +26,8 @@ use culprit_model::{NativeQueryIdentity, SensitiveKind};
 
 use crate::presentation::findings::{self, FixSql};
 use crate::presentation::mask::{
-    IdentityMasker, mask_activity_key, mask_finding_id_str, mask_native_identity, project_generic_section,
-    project_jobs_section,
+    IdentityMasker, is_timestamp_scan_id, mask_activity_key, mask_finding_id_str, mask_localized_text,
+    mask_native_identity, project_generic_section, project_jobs_section,
 };
 
 fn mask_string(value: &mut String, policy: SqlDisclosure) {
@@ -276,18 +276,22 @@ fn project_page_server_reads(report: &mut PageServerReadReport, policy: SqlDiscl
             }
         }
         mask_string(executions, policy);
-        let PageServerReadExplanation { availability: _, title, summary, metrics, limitations, investigate, verify } =
-            explanation;
-        mask_string(title, policy);
-        mask_string(summary, policy);
-        project_metrics(metrics, policy);
-        mask_strings(limitations, policy);
-        mask_string(investigate, policy);
-        mask_string(verify, policy);
+        project_page_server_read_explanation(explanation, policy);
         if let Some(statement) = statement {
             project_query_store_statement(statement, policy, masker);
         }
     }
+}
+
+fn project_page_server_read_explanation(explanation: &mut PageServerReadExplanation, policy: SqlDisclosure) {
+    let PageServerReadExplanation { availability: _, title, summary, metrics, limitations, investigate, verify } =
+        explanation;
+    mask_string(title, policy);
+    mask_string(summary, policy);
+    project_metrics(metrics, policy);
+    mask_strings(limitations, policy);
+    mask_string(investigate, policy);
+    mask_string(verify, policy);
 }
 
 fn project_summary(
@@ -958,6 +962,265 @@ pub fn index_advice(
         }
     }
     mask_strings(&mut advice.notes, policy);
+    Ok(())
+}
+
+/// One shared disclosure projection for [`culprit_core::Verification`] across MCP, CLI, and Markdown export.
+pub fn verification(
+    verification: &mut culprit_core::Verification,
+    masked_finding_ids: Option<&BTreeMap<String, String>>,
+    policy: SqlDisclosure,
+    masker: &IdentityMasker<'_>,
+) {
+    if policy.allows_original() {
+        return;
+    }
+    redact_verification(verification, masked_finding_ids, masker);
+}
+
+/// Redact a [`culprit_core::Verification`] unconditionally (used by [`verification`] and redacted Markdown export).
+pub fn redact_verification(
+    verification: &mut culprit_core::Verification,
+    masked_finding_ids: Option<&BTreeMap<String, String>>,
+    masker: &IdentityMasker<'_>,
+) {
+    use culprit_model::REDACTED_PLACEHOLDER;
+
+    let opaque = |value: &mut String| {
+        if !value.is_empty() {
+            *value = REDACTED_PLACEHOLDER.to_owned();
+        }
+    };
+    let opaque_opt = |value: &mut Option<String>| {
+        if let Some(text) = value
+            && !text.is_empty()
+        {
+            *text = REDACTED_PLACEHOLDER.to_owned();
+        }
+    };
+    let culprit_core::Verification {
+        connection: _,
+        before_report_id,
+        after_report_id,
+        before_taken_at,
+        after_taken_at,
+        summary,
+        findings,
+        new_findings,
+    } = verification;
+    for report_id in [before_report_id, after_report_id] {
+        if let Some(id) = report_id
+            && !is_timestamp_scan_id(id)
+        {
+            *id = masker.mask(SensitiveKind::ScanId, id);
+        }
+    }
+    for taken_at in [before_taken_at, after_taken_at] {
+        if culprit_model::parse_utc_instant(taken_at).is_err() {
+            opaque(taken_at);
+        }
+    }
+    for finding in findings.iter_mut() {
+        let culprit_core::VerifiedFinding { id, title, status, before, after, note } = finding;
+        if *status == culprit_core::VerifyStatus::Unknown && before.is_none() && after.is_none() {
+            *id = "[unknown]".into();
+            *title = REDACTED_PLACEHOLDER.into();
+            opaque_opt(note);
+            continue;
+        }
+        *id = masked_finding_ids
+            .and_then(|known| known.get(id.as_str()).cloned())
+            .unwrap_or_else(|| "[unknown]".into());
+        opaque(title);
+        opaque_opt(before);
+        opaque_opt(after);
+        opaque_opt(note);
+    }
+    for finding in new_findings.iter_mut() {
+        let culprit_core::VerifiedFinding { id, title, status: _, before, after, note } = finding;
+        *id = masked_finding_ids
+            .and_then(|known| known.get(id.as_str()).cloned())
+            .unwrap_or_else(|| "[unknown]".into());
+        opaque(title);
+        opaque_opt(before);
+        opaque_opt(after);
+        opaque_opt(note);
+    }
+    *summary = culprit_core::verification::summary(findings, new_findings.len());
+}
+
+/// One shared disclosure projection for [`culprit_core::Changes`] across CLI JSON and other surfaces.
+pub fn changes(
+    changes: &mut culprit_core::Changes,
+    policy: SqlDisclosure,
+    masker: &IdentityMasker<'_>,
+    roster: &culprit_core::Roster,
+) -> Result<()> {
+    let owner = roster.require(&changes.engine)?;
+    let policy = policy.for_owner(&owner.id(), owner.grammar());
+    if policy.allows_original() {
+        return Ok(());
+    }
+    let grammar = owner.grammar();
+    let keep_parts = usize::from(owner.spec().plan.plan_ident_keep_parts.max(1));
+    let culprit_core::Changes {
+        connection: _,
+        engine: _,
+        source: _,
+        population,
+        baseline: _,
+        recent: _,
+        baseline_total: _,
+        recent_total: _,
+        baseline_coverage: _,
+        min_executions: _,
+        threshold: _,
+        summary,
+        queries,
+        unchanged: _,
+        notes,
+        periods_from_scans,
+        events,
+    } = changes;
+
+    if let Some(id) = population {
+        *id = mask_native_identity(id, SensitiveKind::NativeIdentity, policy, masker);
+    }
+    mask_string(summary, policy);
+    mask_strings(notes, policy);
+    mask_opt_string(periods_from_scans, policy);
+
+    for query in queries {
+        let culprit_core::changes::QueryChange {
+            query_id: _,
+            text,
+            object_name,
+            status: _,
+            baseline: _,
+            recent: _,
+            ratio: _,
+            impact_ms: _,
+            recent_share: _,
+            plan_switch,
+            same_plan: _,
+            headline,
+            reason,
+            context,
+        } = query;
+        *text = policy.sql(text).into_owned();
+        if let Some(object) = object_name {
+            *object = sanitize_relation_identifier(object, grammar, 4, keep_parts);
+        }
+        if let Some(culprit_core::changes::PlanSwitch { from: _, to: _, from_label, to_label, at: _, what }) =
+            plan_switch
+        {
+            mask_opt_string(from_label, policy);
+            mask_opt_string(to_label, policy);
+            mask_opt_string(what, policy);
+        }
+        mask_string(headline, policy);
+        mask_opt_string(reason, policy);
+        for culprit_core::events::EventLink { event, why, strong: _ } in context {
+            *event = masker.mask_if(policy, SensitiveKind::NativeIdentity, event);
+            mask_string(why, policy);
+        }
+    }
+
+    for event in events {
+        let culprit_core::ChangeEvent {
+            id,
+            kind: _,
+            source: _,
+            action: _,
+            at: _,
+            after: _,
+            until: _,
+            title,
+            detail,
+            table,
+            object,
+            minor: _,
+            by,
+            job_execution,
+        } = event;
+        *id = masker.mask_if(policy, SensitiveKind::NativeIdentity, id);
+        mask_localized_text(title, policy, masker);
+        if let Some(detail) = detail {
+            mask_localized_text(detail, policy, masker);
+        }
+        *table = masker.mask_opt(policy, SensitiveKind::NativeIdentity, table.as_deref());
+        *object = masker.mask_opt(policy, SensitiveKind::NativeIdentity, object.as_deref());
+        *by = masker.mask_opt(policy, SensitiveKind::LoginName, by.as_deref());
+        *job_execution = None;
+    }
+
+    Ok(())
+}
+
+/// One shared disclosure projection for [`culprit_core::QueryProgress`] across CLI JSON and other surfaces.
+pub fn query_progress(
+    progress: &mut culprit_core::QueryProgress,
+    policy: SqlDisclosure,
+    masker: &IdentityMasker<'_>,
+    roster: &culprit_core::Roster,
+) -> Result<()> {
+    let owner = roster.require(&progress.engine)?;
+    let policy = policy.for_owner(&owner.id(), owner.grammar());
+    if policy.allows_original() {
+        return Ok(());
+    }
+    let culprit_core::QueryProgress {
+        session,
+        engine: _,
+        taken_at: _,
+        running: _,
+        state: _,
+        wait: _,
+        wait_ms: _,
+        elapsed_ms: _,
+        cpu_ms: _,
+        logical_reads: _,
+        page_server_reads,
+        page_server_reads_report,
+        rows_examined: _,
+        statement,
+        plan,
+        nodes: _,
+        percent: _,
+        percent_basis: _,
+        hot_node: _,
+        phase: _,
+        phase_percent: _,
+        phase_percent_basis: _,
+        note,
+        current_work,
+        current_work_report,
+        session_context,
+        request_key,
+    } = progress;
+
+    *session = masker.mask_if(policy, SensitiveKind::SessionId, session);
+    if let Some(reads) = page_server_reads
+        && (reads.is_empty() || !reads.bytes().all(|b| b.is_ascii_digit()))
+    {
+        *reads = culprit_model::REDACTED_PLACEHOLDER.to_owned();
+    }
+    if let Some(report) = page_server_reads_report {
+        project_page_server_read_explanation(report, policy);
+    }
+    if let Some(sql) = statement {
+        *sql = policy.sql(sql).into_owned();
+    }
+    if let Some(plan) = plan {
+        let plan_owner = roster.require(plan.engine_id())?;
+        let plan_policy = policy.for_owner(&plan_owner.id(), plan_owner.grammar());
+        *plan = culprit_model::disclosure::publish_plan(plan, plan_policy)?;
+    }
+    mask_opt_string(note, policy);
+    *current_work = None;
+    *current_work_report = None;
+    *session_context = None;
+    *request_key = masker.mask_opt(policy, SensitiveKind::NativeIdentity, request_key.as_deref());
     Ok(())
 }
 

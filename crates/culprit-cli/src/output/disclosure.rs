@@ -16,3 +16,38 @@ pub(super) fn drift(source: &culprit_core::Drift) -> Result<culprit_core::Drift>
     culprit_workspace::presentation::disclosure::drift(&mut drift, policy_a, policy_b, &masker, &masker, &roster)?;
     Ok(drift)
 }
+
+pub(super) fn changes(source: &culprit_core::Changes) -> Result<culprit_core::Changes> {
+    let roster = culprit_portable_roster::builtin_roster();
+    let policy = SqlDisclosure::redacted(roster.require(&source.engine)?.grammar());
+    let masker = culprit_workspace::presentation::mask::IdentityMasker::unstamped();
+    let mut projected = source.clone();
+    culprit_workspace::presentation::disclosure::changes(&mut projected, policy, &masker, &roster)?;
+    Ok(projected)
+}
+
+pub(super) fn query_progress(source: &culprit_core::QueryProgress) -> Result<culprit_core::QueryProgress> {
+    let roster = culprit_portable_roster::builtin_roster();
+    let policy = SqlDisclosure::redacted(roster.require(&source.engine)?.grammar());
+    let masker = culprit_workspace::presentation::mask::IdentityMasker::unstamped();
+    let mut projected = source.clone();
+    culprit_workspace::presentation::disclosure::query_progress(&mut projected, policy, &masker, &roster)?;
+    Ok(projected)
+}
+
+pub(super) fn index_advice(source: &culprit_core::IndexAdvice) -> Result<culprit_core::IndexAdvice> {
+    let roster = culprit_portable_roster::builtin_roster();
+    let engine = source.engine.as_ref().ok_or_else(|| culprit_core::telemetry::DeliveryProblem::InvalidContract.error())?;
+    let policy = SqlDisclosure::redacted(roster.require(engine)?.grammar());
+    let masker = culprit_workspace::presentation::mask::IdentityMasker::unstamped();
+    let mut projected = source.clone();
+    culprit_workspace::presentation::disclosure::index_advice(&mut projected, policy, &masker, None, &roster)?;
+    Ok(projected)
+}
+
+pub(crate) fn verification(source: &culprit_core::Verification) -> culprit_core::Verification {
+    let masker = culprit_workspace::presentation::mask::IdentityMasker::unstamped();
+    let mut projected = source.clone();
+    culprit_workspace::presentation::disclosure::redact_verification(&mut projected, None, &masker);
+    projected
+}
