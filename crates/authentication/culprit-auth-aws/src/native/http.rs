@@ -244,12 +244,23 @@ mod tests {
                 .body(ureq::Body::builder().data(b"private-metadata-canary".to_vec()))
                 .unwrap();
             let error = reply(Ok(response), MAX_REPLY_BYTES, unavailable).unwrap_err();
-            assert_eq!(
-                error.diagnostic().unwrap().class,
-                Some(FailureClass::Http(HttpFailure::Throttled { retry_after_seconds: Some(23) }))
-            );
+        assert_eq!(error.diagnostic().unwrap().class, Some(FailureClass::Http(HttpFailure::Throttled { retry_after_seconds: Some(23) })));
             assert!(!format!("{error:?}").contains("canary"));
         }
+    }
+
+    #[test]
+    fn reply_enforces_exact_cap_and_rejects_overcap_without_body_leak() {
+        let mut exact = b"CANARY_AWS_EXACT".to_vec();
+        exact.resize(MAX_REPLY_BYTES, b' ');
+        let ok = Response::builder().status(200).body(ureq::Body::builder().data(exact.clone())).unwrap();
+        assert_eq!(reply(Ok(ok), MAX_REPLY_BYTES, metadata_unavailable).unwrap().len(), MAX_REPLY_BYTES);
+
+        exact.push(b' ');
+        let over = Response::builder().status(200).body(ureq::Body::builder().data(exact)).unwrap();
+        let err = reply(Ok(over), MAX_REPLY_BYTES, metadata_unavailable).unwrap_err();
+        assert!(!format!("{err:?}").contains("CANARY_AWS_EXACT"));
+        assert!(!serde_json::to_string(&err).unwrap().contains("CANARY_AWS_EXACT"));
     }
 
     #[test]

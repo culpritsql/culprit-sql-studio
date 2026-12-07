@@ -152,32 +152,170 @@ pub async fn post_form(url: String, fields: Vec<(&'static str, culprit_model::Se
 #[cfg(test)]
 mod tests {
     use super::finish;
-    use culprit_model::ErrorCode;
+    use culprit_model::{
+        ErrorCode,
+        error::{FailureClass, HttpFailure},
+    };
+    use std::io::{self, Read};
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+
+    const EXPECTED_MAX_REPLY_BYTES: usize = 256 * 1024;
+
+    struct CountingReader {
+        prefix: Vec<u8>,
+        prefix_pos: usize,
+        remaining: usize,
+        read_total: Arc<AtomicUsize>,
+    }
+
+    impl Read for CountingReader {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            if self.prefix_pos < self.prefix.len() {
+                let n = (self.prefix.len() - self.prefix_pos).min(buf.len());
+                buf[..n].copy_from_slice(&self.prefix[self.prefix_pos..self.prefix_pos + n]);
+                self.prefix_pos += n;
+                self.read_total.fetch_add(n, Ordering::SeqCst);
+                return Ok(n);
+            }
+            if self.remaining == 0 {
+                return Ok(0);
+            }
+            let n = self.remaining.min(buf.len());
+            buf[..n].fill(b' ');
+            self.remaining -= n;
+            self.read_total.fetch_add(n, Ordering::SeqCst);
+            Ok(n)
+        }
+    }
+
+    struct FailingReader {
+        chunk: Vec<u8>,
+        sent: bool,
+    }
+
+    impl Read for FailingReader {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            if !self.sent {
+                self.sent = true;
+                let n = self.chunk.len().min(buf.len());
+                buf[..n].copy_from_slice(&self.chunk[..n]);
+                return Ok(n);
+            }
+            Err(io::Error::new(io::ErrorKind::UnexpectedEof, "stream-read-error-canary"))
+        }
+    }
+
+    fn assert_no_canary(error: &culprit_model::Error, canary: &str, label: &str) {
+        assert!(!error.message.contains(canary), "{label}: message leaked {canary}");
+        assert!(!error.to_string().contains(canary), "{label}: Display leaked {canary}");
+        assert!(!format!("{error:?}").contains(canary), "{label}: Debug leaked {canary}");
+        assert!(!serde_json::to_string(error).unwrap().contains(canary), "{label}: JSON leaked {canary}");
+    }
 
     #[test]
     fn signing_in_never_returns_the_transport_error_sentence() {
         let native = ureq::Error::Io(std::io::Error::other("private-http-canary"));
         let error = finish(Err(native)).err().expect("sign-in transport refused");
         assert_eq!(error.code, ErrorCode::ConnectionFailed);
-        assert!(!format!("{error:?}").contains("private-http-canary"));
-        assert!(!serde_json::to_string(&error).unwrap().contains("private-http-canary"));
+        assert_no_canary(&error, "private-http-canary", "transport");
     }
 
     #[test]
-    fn blocking_reader_extracts_private_fields_and_keeps_the_interactive_body_limit() {
-        let read = |size| {
-            let mut bytes = br#"{"device_code":"test-code","expires_in":"42","message":false}"#.to_vec();
-            bytes.resize(size, b' ');
-            let response = ureq::http::Response::builder().status(400).body(ureq::Body::builder().data(bytes)).unwrap();
-            finish(Ok(response)).unwrap()
-        };
-        let limit = 10 * 1024 * 1024;
-        let reply = read(limit);
+    fn blocking_reader_extracts_private_fields_and_enforces_bounded_typed_errors() {
+        let limit = EXPECTED_MAX_REPLY_BYTES;
+
+        // 1. Exact cap (256 KiB) succeeds and extracts private fields.
+        let mut exact = br#"{"device_code":"test-code","expires_in":"42","message":false}"#.to_vec();
+        exact.resize(limit, b' ');
+        let response = ureq::http::Response::builder().status(400).body(ureq::Body::builder().data(exact)).unwrap();
+        let reply = finish(Ok(response)).expect("reply at exact 256 KiB cap must succeed");
         assert_eq!(reply.status, 400);
         assert!(reply.device_code.is_some_and(|code| code.expose_secret() == "test-code"), "missing device credential");
         assert_eq!(reply.expires_in, Some(42));
-        let oversized = read(limit + 1);
-        assert_eq!(oversized.status, 400);
-        assert!(oversized.device_code.is_none());
+
+        // 2. Cap + 1 is refused with typed ConnectionFailed, status-only FailureClass, zero body echo,
+        // and bounded streaming read (never reads an unbounded 2 MiB body into memory).
+        let read_total = Arc::new(AtomicUsize::new(0));
+        let prefix = br#"{"device_code":"CANARY_OVERCAP_TOKEN"}"#.to_vec();
+        let reader = CountingReader {
+            remaining: 2 * 1024 * 1024,
+            prefix,
+            prefix_pos: 0,
+            read_total: read_total.clone(),
+        };
+        let oversized = ureq::http::Response::builder()
+            .status(400)
+            .body(ureq::Body::builder().reader(reader))
+            .unwrap();
+        let err = finish(Ok(oversized)).err().expect("reply over 256 KiB cap must return typed Err");
+        assert_eq!(err.code, ErrorCode::ConnectionFailed);
+        assert_eq!(err.diagnostic().and_then(|d| d.class), Some(FailureClass::Http(HttpFailure::Other)));
+        assert_no_canary(&err, "CANARY_OVERCAP_TOKEN", "over-cap");
+        assert!(
+            read_total.load(Ordering::SeqCst) <= limit + 8 * 1024,
+            "must stop reading near cap, read {} bytes",
+            read_total.load(Ordering::SeqCst)
+        );
+
+        let mut cap_plus_one = br#"{"device_code":"CANARY_CAP_PLUS_ONE"}"#.to_vec();
+        cap_plus_one.resize(limit + 1, b' ');
+        let response =
+            ureq::http::Response::builder().status(200).body(ureq::Body::builder().data(cap_plus_one)).unwrap();
+        let err = finish(Ok(response)).err().expect("cap + 1 must be refused");
+        assert_eq!(err.code, ErrorCode::ConnectionFailed);
+        assert_eq!(err.diagnostic().and_then(|d| d.class), None);
+        assert_no_canary(&err, "CANARY_CAP_PLUS_ONE", "cap+1");
+
+        // 3. Mid-stream read error / truncated transport returns typed Err with zero body or io::Error leak.
+        let failing = ureq::http::Response::builder()
+            .status(503)
+            .body(ureq::Body::builder().reader(FailingReader {
+                chunk: br#"{"access_token":"CANARY_STREAM_PARTIAL""#.to_vec(),
+                sent: false,
+            }))
+            .unwrap();
+        let err = finish(Ok(failing)).err().expect("mid-stream read error must return typed Err");
+        assert_eq!(err.code, ErrorCode::ConnectionFailed);
+        assert_eq!(err.diagnostic().and_then(|d| d.class), Some(FailureClass::Http(HttpFailure::Server)));
+        assert_no_canary(&err, "CANARY_STREAM_PARTIAL", "stream-error-body");
+        assert_no_canary(&err, "stream-read-error-canary", "stream-error-io");
+
+        // 4. Truncated JSON body returns typed Err with zero body leak.
+        let truncated = ureq::http::Response::builder()
+            .status(200)
+            .body(ureq::Body::builder().data(br#"{"access_token":"CANARY_TRUNCATED_JSON"#.to_vec()))
+            .unwrap();
+        let err = finish(Ok(truncated)).err().expect("truncated JSON must return typed Err");
+        assert_eq!(err.code, ErrorCode::ConnectionFailed);
+        assert_no_canary(&err, "CANARY_TRUNCATED_JSON", "truncated-json");
+
+        // 5. Non-UTF-8 body returns typed Err with zero body leak.
+        let mut non_utf8 = vec![0xff, 0xfe];
+        non_utf8.extend_from_slice(b"CANARY_NONUTF8_BODY");
+        let response = ureq::http::Response::builder()
+            .status(401)
+            .body(ureq::Body::builder().data(non_utf8))
+            .unwrap();
+        let err = finish(Ok(response)).err().expect("non-UTF-8 body must return typed Err");
+        assert_eq!(err.code, ErrorCode::ConnectionFailed);
+        assert_eq!(err.diagnostic().and_then(|d| d.class), Some(FailureClass::Http(HttpFailure::Authentication)));
+        assert_no_canary(&err, "CANARY_NONUTF8_BODY", "non-utf8");
+
+        // 6. Invalid JSON body on non-200 preserves status-only HttpFailure (including Retry-After) and leaks nothing.
+        let invalid = ureq::http::Response::builder()
+            .status(429)
+            .header("Retry-After", "19")
+            .body(ureq::Body::builder().data(b"not-json CANARY_INVALID_JSON".to_vec()))
+            .unwrap();
+        let err = finish(Ok(invalid)).err().expect("invalid JSON must return typed Err");
+        assert_eq!(err.code, ErrorCode::ConnectionFailed);
+        assert_eq!(
+            err.diagnostic().and_then(|d| d.class),
+            Some(FailureClass::Http(HttpFailure::Throttled { retry_after_seconds: Some(19) }))
+        );
+        assert_no_canary(&err, "CANARY_INVALID_JSON", "invalid-json");
     }
 }

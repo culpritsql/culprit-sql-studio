@@ -170,5 +170,11 @@ mod reply_tests {
         bytes.push(b' ');
         assert_eq!(read(bytes).err().unwrap().code, transport_error().code);
         assert_eq!(read(b"{".to_vec()).err().unwrap().code, authentication_error().code);
+        let mut non_utf8 = vec![0xff, 0xfe];
+        non_utf8.extend_from_slice(b"CANARY_ENDPOINT_NONUTF8");
+        let err = read(non_utf8).err().unwrap();
+        assert_eq!(err.code, authentication_error().code);
+        assert!(!format!("{err:?}").contains("CANARY_ENDPOINT_NONUTF8"));
+        assert!(!serde_json::to_string(&err).unwrap().contains("CANARY_ENDPOINT_NONUTF8"));
     }
 }
