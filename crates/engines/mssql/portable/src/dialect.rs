@@ -78,7 +78,13 @@ impl Dialect for Mssql {
         b.fragment(frag::NONCLUSTERED_INDEX)
             .schema_object(index.name, Engine)
             .fragment(frag::ON_NEWLINE)
-            .relation(index.target, &frag::ADVICE_SYNTAX, &GRAMMAR, Engine)
+            .relation(
+                index.target,
+                &frag::ADVICE_SYNTAX,
+                &GRAMMAR,
+                crate::profile::PROFILE.plan.plan_ident_keep_parts,
+                Engine,
+            )
             .fragment(frag::SPACE_OPEN_PAREN)
             .index_keys(index.keys, false, &frag::ADVICE_SYNTAX, Engine)
             .fragment(frag::CLOSE_PAREN)
@@ -101,7 +107,13 @@ impl Dialect for Mssql {
         b.fragment(frag::DROP_INDEX)
             .schema_object(index, Engine)
             .fragment(frag::ON_INLINE)
-            .qualified_relation(&[schema, table], &frag::ADVICE_SYNTAX, &GRAMMAR, Engine)
+            .qualified_relation(
+                &[schema, table],
+                &frag::ADVICE_SYNTAX,
+                &GRAMMAR,
+                crate::profile::PROFILE.plan.plan_ident_keep_parts,
+                Engine,
+            )
             .fragment(frag::SEMICOLON);
         Some(b.build())
     }
@@ -111,7 +123,13 @@ impl Dialect for Mssql {
         use culprit_model::{AdviceIdentifierQuote::Engine, AdviceSql};
         let mut b = AdviceSql::builder();
         b.fragment(frag::UPDATE_STATISTICS)
-            .relation(target, &frag::ADVICE_SYNTAX, &GRAMMAR, Engine)
+            .relation(
+                target,
+                &frag::ADVICE_SYNTAX,
+                &GRAMMAR,
+                crate::profile::PROFILE.plan.plan_ident_keep_parts,
+                Engine,
+            )
             .fragment(frag::SEMICOLON);
         Some(b.build())
     }

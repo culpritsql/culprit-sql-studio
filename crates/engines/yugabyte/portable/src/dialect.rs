@@ -158,7 +158,13 @@ impl Dialect for Yugabyte {
         b.fragment(fam::INDEX_KW)
             .schema_object(index.name, Engine)
             .fragment(fam::ON_NEWLINE)
-            .relation(index.target, &frag::ADVICE_SYNTAX, &crate::profile::GRAMMAR, Engine)
+            .relation(
+                index.target,
+                &frag::ADVICE_SYNTAX,
+                &crate::profile::GRAMMAR,
+                crate::profile::PROFILE.plan.plan_ident_keep_parts,
+                Engine,
+            )
             .fragment(fam::SPACE_OPEN_PAREN)
             .index_keys(index.keys, true, &frag::ADVICE_SYNTAX, Engine)
             .fragment(fam::CLOSE_PAREN)
@@ -175,7 +181,13 @@ impl Dialect for Yugabyte {
         use culprit_model::{AdviceIdentifierQuote::Engine, AdviceSql};
         let mut b = AdviceSql::builder();
         b.fragment(fam::DROP_INDEX)
-            .qualified_relation(&[schema, name], &frag::ADVICE_SYNTAX, &crate::profile::GRAMMAR, Engine)
+            .qualified_relation(
+                &[schema, name],
+                &frag::ADVICE_SYNTAX,
+                &crate::profile::GRAMMAR,
+                crate::profile::PROFILE.plan.plan_ident_keep_parts,
+                Engine,
+            )
             .fragment(fam::SEMICOLON);
         Some(b.build())
     }
@@ -185,7 +197,13 @@ impl Dialect for Yugabyte {
         use culprit_model::{AdviceIdentifierQuote::Engine, AdviceSql};
         let mut b = AdviceSql::builder();
         b.fragment(fam::ANALYZE)
-            .relation(target, &frag::ADVICE_SYNTAX, &crate::profile::GRAMMAR, Engine)
+            .relation(
+                target,
+                &frag::ADVICE_SYNTAX,
+                &crate::profile::GRAMMAR,
+                crate::profile::PROFILE.plan.plan_ident_keep_parts,
+                Engine,
+            )
             .fragment(fam::SEMICOLON);
         Some(b.build())
     }

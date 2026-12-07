@@ -1113,8 +1113,8 @@ fn redact_recorded_prose(
     }
 }
 
-fn deadlock_ident_keep_parts(grammar: &crate::dialect::GrammarProfile, plan_ident_keep_parts: u8) -> usize {
-    if grammar.two_part_relation_leads_with_database { 1 } else { usize::from(plan_ident_keep_parts.max(1)).min(2) }
+fn deadlock_ident_keep_parts(plan_ident_keep_parts: u8) -> usize {
+    usize::from(plan_ident_keep_parts.max(1)).min(2)
 }
 
 fn redact_processes_with_keep(
@@ -1157,7 +1157,7 @@ pub fn redact_processes_and_resources_in(
     profile: &crate::Profile,
 ) {
     let grammar = profile.grammar();
-    let keep_parts = deadlock_ident_keep_parts(grammar, profile.plan.plan_ident_keep_parts);
+    let keep_parts = deadlock_ident_keep_parts(profile.plan.plan_ident_keep_parts);
     redact_processes_with_keep(processes, grammar, keep_parts);
     redact_resources_with_keep(resources, grammar, keep_parts);
 }
@@ -1195,7 +1195,7 @@ fn redact_deadlock_body(
 pub fn redact_for(profile: &crate::Profile, deadlock: &mut Deadlock) {
     let dialect = profile.dialect();
     let grammar = profile.grammar();
-    let keep_parts = deadlock_ident_keep_parts(grammar, profile.plan.plan_ident_keep_parts);
+    let keep_parts = deadlock_ident_keep_parts(profile.plan.plan_ident_keep_parts);
     redact_deadlock_body(grammar, keep_parts, deadlock);
     for fix in &mut deadlock.fixes {
         fix.sql = fix.sql.as_ref().map(|sql| {
@@ -1211,7 +1211,7 @@ pub(crate) fn redact_with_parts(
     plan_ident_keep_parts: u8,
     deadlock: &mut Deadlock,
 ) -> crate::Result<()> {
-    let keep_parts = deadlock_ident_keep_parts(grammar, plan_ident_keep_parts);
+    let keep_parts = deadlock_ident_keep_parts(plan_ident_keep_parts);
     redact_deadlock_body(grammar, keep_parts, deadlock);
     for fix in &mut deadlock.fixes {
         if let Some(sql) = &fix.sql {

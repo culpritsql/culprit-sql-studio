@@ -79,7 +79,13 @@ impl Dialect for Sqlite {
                 if schema.is_empty() {
                     b.schema_object(index.name, Engine);
                 } else {
-                    b.qualified_relation(&[schema, index.name], &frag::ADVICE_SYNTAX, &GRAMMAR, Engine);
+                    b.qualified_relation(
+                        &[schema, index.name],
+                        &frag::ADVICE_SYNTAX,
+                        &GRAMMAR,
+                        crate::profile::PROFILE.plan.plan_ident_keep_parts,
+                        Engine,
+                    );
                 }
                 table
             }
@@ -89,7 +95,13 @@ impl Dialect for Sqlite {
                     Some((&table, prefix)) if !prefix.is_empty() => {
                         let mut index_parts = prefix.to_vec();
                         index_parts.push(index.name);
-                        b.qualified_relation(&index_parts, &frag::ADVICE_SYNTAX, &GRAMMAR, Engine);
+                        b.qualified_relation(
+                            &index_parts,
+                            &frag::ADVICE_SYNTAX,
+                            &GRAMMAR,
+                            crate::profile::PROFILE.plan.plan_ident_keep_parts,
+                            Engine,
+                        );
                         table
                     }
                     Some((&table, _)) => {
@@ -120,7 +132,13 @@ impl Dialect for Sqlite {
         use culprit_model::{AdviceIdentifierQuote::Engine, AdviceSql};
         let mut b = AdviceSql::builder();
         b.fragment(frag::DROP_INDEX_IF_EXISTS)
-            .qualified_relation(&[schema, index], &frag::ADVICE_SYNTAX, &GRAMMAR, Engine)
+            .qualified_relation(
+                &[schema, index],
+                &frag::ADVICE_SYNTAX,
+                &GRAMMAR,
+                crate::profile::PROFILE.plan.plan_ident_keep_parts,
+                Engine,
+            )
             .fragment(frag::SEMICOLON);
         Some(b.build())
     }
@@ -130,7 +148,13 @@ impl Dialect for Sqlite {
         use culprit_model::{AdviceIdentifierQuote::Engine, AdviceSql};
         let mut b = AdviceSql::builder();
         b.fragment(frag::ANALYZE)
-            .relation(target, &frag::ADVICE_SYNTAX, &GRAMMAR, Engine)
+            .relation(
+                target,
+                &frag::ADVICE_SYNTAX,
+                &GRAMMAR,
+                crate::profile::PROFILE.plan.plan_ident_keep_parts,
+                Engine,
+            )
             .fragment(frag::SEMICOLON);
         Some(b.build())
     }

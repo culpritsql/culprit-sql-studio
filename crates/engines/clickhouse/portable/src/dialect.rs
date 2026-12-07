@@ -32,7 +32,13 @@ impl Dialect for ClickHouse {
         use culprit_model::{AdviceIdentifierQuote::Engine, AdviceSql};
         let mut b = AdviceSql::builder();
         b.fragment(frag::ALTER_TABLE)
-            .qualified_relation(&[schema, table], &frag::ADVICE_SYNTAX, &crate::profile::GRAMMAR, Engine)
+            .qualified_relation(
+                &[schema, table],
+                &frag::ADVICE_SYNTAX,
+                &crate::profile::GRAMMAR,
+                crate::profile::PROFILE.plan.plan_ident_keep_parts,
+                Engine,
+            )
             .fragment(frag::DROP_INDEX_MID)
             .schema_object(index, Engine)
             .fragment(frag::SEMICOLON);

@@ -158,7 +158,13 @@ impl Dialect for Postgres {
         b.fragment(frag::INDEX_CONCURRENTLY)
             .schema_object(index.name, Engine)
             .fragment(fam::ON_NEWLINE)
-            .relation(index.target, &frag::ADVICE_SYNTAX, &crate::profile::GRAMMAR, Engine)
+            .relation(
+                index.target,
+                &frag::ADVICE_SYNTAX,
+                &crate::profile::GRAMMAR,
+                crate::profile::PROFILE.plan.plan_ident_keep_parts,
+                Engine,
+            )
             .fragment(fam::SPACE_OPEN_PAREN)
             .index_keys(index.keys, false, &frag::ADVICE_SYNTAX, Engine)
             .fragment(fam::CLOSE_PAREN)
@@ -175,7 +181,13 @@ impl Dialect for Postgres {
         use culprit_model::{AdviceIdentifierQuote::Engine, AdviceSql};
         let mut b = AdviceSql::builder();
         b.fragment(frag::DROP_INDEX_CONCURRENTLY)
-            .qualified_relation(&[schema, index], &frag::ADVICE_SYNTAX, &crate::profile::GRAMMAR, Engine)
+            .qualified_relation(
+                &[schema, index],
+                &frag::ADVICE_SYNTAX,
+                &crate::profile::GRAMMAR,
+                crate::profile::PROFILE.plan.plan_ident_keep_parts,
+                Engine,
+            )
             .fragment(fam::SEMICOLON);
         Some(b.build())
     }
@@ -185,7 +197,13 @@ impl Dialect for Postgres {
         use culprit_model::{AdviceIdentifierQuote::Engine, AdviceSql};
         let mut b = AdviceSql::builder();
         b.fragment(fam::ANALYZE)
-            .relation(target, &frag::ADVICE_SYNTAX, &crate::profile::GRAMMAR, Engine)
+            .relation(
+                target,
+                &frag::ADVICE_SYNTAX,
+                &crate::profile::GRAMMAR,
+                crate::profile::PROFILE.plan.plan_ident_keep_parts,
+                Engine,
+            )
             .fragment(fam::SEMICOLON);
         Some(b.build())
     }

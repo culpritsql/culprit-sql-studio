@@ -118,7 +118,7 @@ pub fn table_ddl_for(
             };
             let mut b = AdviceSql::builder();
             b.fragment(ddl.create_table)
-                .qualified_relation(&[table.schema, table.name], syntax, grammar, Strict)
+                .qualified_relation(&[table.schema, table.name], syntax, grammar, spec.plan.plan_ident_keep_parts, Strict)
                 .fragment(ddl.open_body);
             let mut line_count = 0usize;
             for c in columns {
@@ -166,7 +166,13 @@ pub fn table_ddl_for(
                     b.schema_object(col, Strict);
                 }
                 b.fragment(ddl.references_kw)
-                    .qualified_relation(&[&fk.ref_schema, &fk.ref_table], syntax, grammar, Strict)
+                    .qualified_relation(
+                        &[&fk.ref_schema, &fk.ref_table],
+                        syntax,
+                        grammar,
+                        spec.plan.plan_ident_keep_parts,
+                        Strict,
+                    )
                     .fragment(syntax.space_open_paren);
                 for (i, col) in fk.ref_columns.iter().enumerate() {
                     if i > 0 {
@@ -225,7 +231,7 @@ pub fn table_ddl_for(
         b.fragment(ddl.index_kw)
             .schema_object(idx.name, Strict)
             .fragment(ddl.on_kw)
-            .qualified_relation(&[table.schema, table.name], syntax, grammar, Strict)
+            .qualified_relation(&[table.schema, table.name], syntax, grammar, spec.plan.plan_ident_keep_parts, Strict)
             .fragment(syntax.space_open_paren);
         for (i, col) in idx.columns.iter().enumerate() {
             if i > 0 {
