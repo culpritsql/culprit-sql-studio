@@ -79,6 +79,11 @@ pub struct ConnectionProfile {
     pub validates_statements_on_server: bool,
     pub server_read_statements: &'static [&'static str],
     pub authentication: Option<&'static ConnectionAuthentication>,
+    /// Connection-string authentication selector option declared by this engine (for example, ADO.NET `Authentication`),
+    /// if this engine supports selecting authentication via a connection-string property.
+    pub connection_auth_selector: Option<&'static str>,
+    /// Canonical connection option key for application read-intent routing, if this engine declares one.
+    pub application_intent_option: Option<&'static str>,
     pub entra_allowed_host_suffixes: &'static [&'static str],
     /// Whether this engine admits a server-directed redirect `(origin_host, target_host, target_port, options)`.
     /// `None` refuses every redirect away from the configured destination.
@@ -753,7 +758,7 @@ impl Profile {
         let check = |kind: crate::AuthKind| {
             kind.declared_options().iter().copied().find(|opt| key.eq_ignore_ascii_case(opt))
         };
-        if (policy.aws_iam_token_supported || policy.aws_iam_token_refusal.is_some())
+        if policy.aws_iam_token_supported
             && let Some(canonical) = check(crate::AuthKind::AWS_IAM)
         {
             return Some(canonical);
@@ -766,10 +771,14 @@ impl Profile {
         None
     }
 
-    /// Whether this engine accepts the Entra connection-string authentication selector option.
+    /// Whether this engine declares the given connection-string authentication selector option.
     pub fn accepts_entra_selector(&self, key: &str) -> bool {
-        self.connection.authentication.is_some_and(|policy| policy.entra_resource.is_some())
-            && key.eq_ignore_ascii_case(crate::auth_kind::ENTRA_CONNECTION_AUTH_OPTION)
+        self.connection.connection_auth_selector.is_some_and(|opt| key.eq_ignore_ascii_case(opt))
+    }
+
+    /// Canonical application-intent connection option declared by this engine, if any.
+    pub fn application_intent_option(&self) -> Option<&'static str> {
+        self.connection.application_intent_option
     }
 
     pub fn default_database(&self) -> &'static str {

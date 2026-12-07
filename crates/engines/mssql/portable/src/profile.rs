@@ -48,6 +48,8 @@ static CONNECTION: ConnectionProfile = ConnectionProfile {
     connection_options: &[
         (crate::redirect::APPLICATION_INTENT_OPTION, crate::redirect::APPLICATION_INTENT_OPTION),
         ("application intent", crate::redirect::APPLICATION_INTENT_OPTION),
+        // AWS RDS SQL Server records the RDS region for CloudWatch/discovery metadata (not AWS IAM auth).
+        (culprit_model::auth_kind::AWS_REGION_OPTION, culprit_model::auth_kind::AWS_REGION_OPTION),
     ],
     ignored_connection_options: &[
         "connect timeout",
@@ -174,6 +176,8 @@ static CONNECTION: ConnectionProfile = ConnectionProfile {
     }),
     #[cfg(not(feature = "native-profile"))]
     authentication: None,
+    connection_auth_selector: Some(culprit_model::auth_kind::ENTRA_CONNECTION_AUTH_OPTION),
+    application_intent_option: Some(crate::redirect::APPLICATION_INTENT_OPTION),
     entra_allowed_host_suffixes: crate::redirect::CLOUD_HOST_SUFFIXES,
     allows_redirect_target: Some(crate::redirect::allows_redirect_target),
     azure_database_label: "Azure SQL",

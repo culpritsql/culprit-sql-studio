@@ -135,6 +135,7 @@
   "core.connection_security.trust_override_unsupported_hint": "Turn off {option} to use {mode}.",
   "core.connection_security.unknown_mode": "Unsupported TLS mode `{mode}`. Choose a mode supported by this database provider.",
   "core.connection_security.unknown_option": "Connection option `{option}` is not supported by this engine.",
+  "core.connection_security.unknown_option_unnamed": "An option is not supported by this engine.",
   "core.connection_security.unknown_raw_mode": "The TLS mode in {option} is not one this engine supports.",
   "core.connection_security.unknown_raw_mode_hint": "Use one of: {modes}.",
   "core.connection_security.unsupported_certificate_options": "These certificate settings are not supported by the selected TLS mode.",

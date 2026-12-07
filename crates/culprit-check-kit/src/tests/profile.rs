@@ -111,6 +111,8 @@ static CONNECTION: ConnectionProfile = ConnectionProfile {
         entra_username_from_token: false,
         custom_auth_kinds: &[],
     }),
+    connection_auth_selector: None,
+    application_intent_option: None,
     entra_allowed_host_suffixes: &[],
     allows_redirect_target: None,
     azure_database_label: "",

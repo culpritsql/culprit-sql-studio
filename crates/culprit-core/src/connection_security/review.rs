@@ -116,7 +116,10 @@ impl ConnectionReview {
             tls_mode,
             certificate_hostname,
             trust_server_certificate,
-            application_intent: spec.option("applicationIntent").map(str::to_owned),
+            application_intent: profile
+                .application_intent_option()
+                .and_then(|key| spec.option(key))
+                .map(str::to_owned),
             bundled_rds_ca,
             weaker_than_default,
             default_port: spec.port.is_none().then(|| profile.default_port()).flatten(),

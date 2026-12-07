@@ -359,16 +359,41 @@ pub fn invalid_option_value(option: &str) -> Error {
     Error::invalid(message!("core.connection_security.invalid_option_value", option = option))
 }
 
-/// Typed refusal naming an undeclared connection option key without ever echoing its value.
+/// Maximum byte length of an option key name safe to echo in diagnostics and review rows.
+pub const MAX_SAFE_OPTION_NAME_LEN: usize = 64;
+
+/// Whether an option key is safe to name in user-facing errors and review rows:
+/// 1..=64 printable ASCII identifier characters (`A-Z`, `a-z`, `0-9`, `_`, `-`, `.`, or single internal spaces).
+pub fn is_safe_option_name(option: &str) -> bool {
+    let bytes = option.as_bytes();
+    if bytes.is_empty() || bytes.len() > MAX_SAFE_OPTION_NAME_LEN {
+        return false;
+    }
+    let is_edge = |b: &u8| b.is_ascii_alphanumeric() || *b == b'_';
+    if !bytes.first().is_some_and(is_edge) || !bytes.last().is_some_and(is_edge) {
+        return false;
+    }
+    bytes.iter().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.' | b' '))
+        && !bytes.windows(2).any(|pair| pair == b"  ")
+}
+
+/// Typed refusal for an undeclared connection option key without ever echoing its value.
+/// Names the key only when [`is_safe_option_name`] holds; otherwise says "an option" without text.
 pub fn unknown_option_error(option: &str) -> Error {
-    Error::invalid(message!("core.connection_security.unknown_option", option = option))
+    if is_safe_option_name(option) {
+        Error::invalid(message!("core.connection_security.unknown_option", option = option))
+    } else {
+        Error::invalid(culprit_model::t!("core.connection_security.unknown_option_unnamed"))
+    }
 }
 
 /// Refuse any option in `spec.options` not declared by `profile`'s security spec, `connection_options`,
-/// or a supported authentication kind. Structured option maps have no ignored class.
+/// or a supported authentication kind, and refuse conflicting duplicates or empty auth option values.
+/// Structured option maps have no ignored class.
 pub fn validate_declared_options(profile: &culprit_model::Profile, spec: &ConnectionSpec) -> Result<()> {
     let security = profile.connection_security();
-    for key in spec.options.keys() {
+    let mut seen_non_security: std::collections::BTreeMap<&'static str, &str> = std::collections::BTreeMap::new();
+    for (key, value) in &spec.options {
         let is_security = security.as_ref().is_some_and(|sec| {
             key.eq_ignore_ascii_case(&sec.mode_option)
                 || sec.mode_aliases.iter().any(|name| key.eq_ignore_ascii_case(name))
@@ -377,10 +402,26 @@ pub fn validate_declared_options(profile: &culprit_model::Profile, spec: &Connec
                 || sec.trust_certificate_option.as_deref().is_some_and(|name| key.eq_ignore_ascii_case(name))
                 || sec.hostname_option.as_deref().is_some_and(|name| key.eq_ignore_ascii_case(name))
         });
-        if is_security || profile.connection_option(key).is_some() || profile.auth_option(key).is_some() {
+        if is_security {
             continue;
         }
-        return Err(unknown_option_error(key));
+        let (canonical, is_auth) = if let Some(canonical) = profile.auth_option(key) {
+            (canonical, true)
+        } else if let Some(canonical) = profile.connection_option(key) {
+            (canonical, false)
+        } else {
+            return Err(unknown_option_error(key));
+        };
+        if is_auth && value.trim().is_empty() {
+            return Err(invalid_option_value(canonical));
+        }
+        if let Some(&existing) = seen_non_security.get(canonical) {
+            if existing.trim() != value.trim() {
+                return Err(conflicting_option(canonical));
+            }
+        } else {
+            seen_non_security.insert(canonical, value.as_str());
+        }
     }
     Ok(())
 }

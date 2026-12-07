@@ -83,6 +83,8 @@ static CONNECTION: ConnectionProfile = ConnectionProfile {
     validates_statements_on_server: false,
     server_read_statements: &["SELECT"],
     authentication: None,
+    connection_auth_selector: None,
+    application_intent_option: None,
     entra_allowed_host_suffixes: &[],
     allows_redirect_target: None,
     azure_database_label: "",

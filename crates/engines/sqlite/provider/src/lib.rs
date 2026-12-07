@@ -73,6 +73,7 @@ impl SqliteProvider {
         if engine.id() != ID || spec.engine.as_ref().is_some_and(|id| id != &ID) {
             return Err(culprit_model::EngineRefusal::InvalidSource.into());
         }
+        culprit_protocol::connection::validate_declared_options(engine.spec(), spec)?;
         if spec.ssh.is_some() || spec.transport.is_some() {
             return Err(Error::new(ErrorCode::Unsupported, t!("provider.sqlite.open.no_ssh")));
         }

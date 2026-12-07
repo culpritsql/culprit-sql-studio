@@ -131,7 +131,6 @@ static CONNECTION: ConnectionProfile = ConnectionProfile {
         "socketTimeout",
         "max_execution_time",
         "client_name",
-        "http_connection_provider",
         "keep_alive_timeout",
     ],
     default_database: "default",
@@ -209,6 +208,8 @@ static CONNECTION: ConnectionProfile = ConnectionProfile {
     }),
     #[cfg(not(feature = "native-profile"))]
     authentication: None,
+    connection_auth_selector: None,
+    application_intent_option: None,
     entra_allowed_host_suffixes: &[],
     allows_redirect_target: None,
     azure_database_label: "ClickHouse on Azure",

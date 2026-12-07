@@ -999,7 +999,7 @@ impl Connections<'_> {
         rows: Vec<(String, StoredConnection)>,
         retire: &mut dyn FnMut(),
     ) -> Result<Vec<ConnectionInfo>> {
-        self.save_reviewed_rows_in(rows, retire, None)
+        self.save_reviewed_rows_in(rows, retire, Some(self.roster))
     }
 
     fn save_reviewed_rows_in(

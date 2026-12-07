@@ -234,18 +234,20 @@ fn parse_file_draft(input: &str, id: &EngineId, file: &FileConnection) -> Result
 }
 
 fn file_draft(id: &EngineId, file: &FileConnection, raw_input: &str, path: &str) -> Result<ConnectionDraft> {
-    let path = path.split('?').next().unwrap_or(path).trim();
-    if has_password_syntax(raw_input) || path.is_empty() {
+    let (file_path, query) = path.split_once('?').unwrap_or((path, ""));
+    let file_path = file_path.trim();
+    if has_password_syntax(raw_input) || file_path.is_empty() {
         return Err(Error::invalid(culprit_model::i18n::t(file.invalid_path, &[])));
     }
+    let options = if query.is_empty() { Vec::new() } else { url_properties(query)? };
     Ok(ConnectionDraft {
         spec: ConnectionSpec {
             engine: Some(id.clone()),
-            database: Some(path.to_owned()),
+            database: Some(file_path.to_owned()),
             auth: AuthKind::NONE,
             ..Default::default()
         },
-        options: Vec::new(),
+        options,
         ignored_options: Vec::new(),
     })
 }
@@ -322,7 +324,7 @@ pub(crate) fn source_properties(input: &str) -> Result<Vec<(String, String)>> {
         properties::parse(input, properties::Grammar::Ado)
     } else if let Some((_, address)) = input.split_once("://") {
         let query = address.split_once('?').map_or("", |(_, query)| query);
-        return Ok(url_properties(query, "").collect());
+        return url_properties(query);
     } else if input.contains('=') {
         properties::parse(input, properties::Grammar::Libpq)
             .or_else(|_| properties::parse(input, properties::Grammar::Ado))
@@ -332,11 +334,15 @@ pub(crate) fn source_properties(input: &str) -> Result<Vec<(String, String)>> {
     Ok(properties?.into_iter().map(|(key, value)| (key.to_owned(), value)).collect())
 }
 
-fn url_properties<'a>(query: &'a str, bare_value: &'static str) -> impl Iterator<Item = (String, String)> + 'a {
-    query.split('&').filter(|pair| !pair.is_empty()).map(move |pair| {
-        let (key, value) = pair.split_once('=').unwrap_or((pair, bare_value));
-        (decode(key), decode(value))
-    })
+fn url_properties(query: &str) -> Result<Vec<(String, String)>> {
+    let mut properties = Vec::new();
+    for pair in query.split('&').filter(|pair| !pair.is_empty()) {
+        let Some((key, value)) = pair.split_once('=') else {
+            return Err(invalid_url());
+        };
+        properties.push((decode(key), decode(value)));
+    }
+    Ok(properties)
 }
 
 fn parse_url(engine: EngineId, rest: &str) -> Result<ConnectionDraft> {
@@ -369,7 +375,7 @@ fn parse_url(engine: EngineId, rest: &str) -> Result<ConnectionDraft> {
     if !database.is_empty() {
         spec.database = Some(database);
     }
-    finish(spec, url_properties(query, "true").collect())
+    finish(spec, url_properties(query)?)
 }
 
 fn parse_ado(input: &str) -> Result<ConnectionDraft> {
@@ -659,6 +665,7 @@ fn validate_and_classify_options(
     security: Option<&culprit_core::ConnectionSecuritySpec>,
 ) -> Result<()> {
     let mut seen: std::collections::BTreeMap<SecuritySlot, &str> = std::collections::BTreeMap::new();
+    let mut seen_honoured: std::collections::BTreeMap<&'static str, &str> = std::collections::BTreeMap::new();
     for (key, value) in options {
         if let Some(slot) = security_slot(key, profile, security) {
             let option = slot_option_name(slot, security);
@@ -675,12 +682,39 @@ fn validate_and_classify_options(
             }
             continue;
         }
-        if let Some(profile) = profile
-            && (profile.connection_option(key).is_some()
-                || profile.auth_option(key).is_some()
-                || profile.is_ignored_connection_option(key))
-        {
-            continue;
+        if let Some(profile) = profile {
+            if let Some(canonical) = profile.auth_option(key) {
+                if value.trim().is_empty() {
+                    return Err(culprit_protocol::connection::invalid_option_value(canonical));
+                }
+                if let Some(&existing) = seen_honoured.get(canonical) {
+                    if existing.trim() != value.trim() {
+                        return Err(Error::invalid(culprit_core::message!(
+                            "core.connection_security.conflicting_option",
+                            option = canonical
+                        )));
+                    }
+                } else {
+                    seen_honoured.insert(canonical, value.as_str());
+                }
+                continue;
+            }
+            if let Some(canonical) = profile.connection_option(key) {
+                if let Some(&existing) = seen_honoured.get(canonical) {
+                    if existing.trim() != value.trim() {
+                        return Err(Error::invalid(culprit_core::message!(
+                            "core.connection_security.conflicting_option",
+                            option = canonical
+                        )));
+                    }
+                } else {
+                    seen_honoured.insert(canonical, value.as_str());
+                }
+                continue;
+            }
+            if profile.is_ignored_connection_option(key) {
+                continue;
+            }
         }
         return Err(culprit_protocol::connection::unknown_option_error(key));
     }
