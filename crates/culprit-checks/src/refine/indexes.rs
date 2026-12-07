@@ -310,14 +310,13 @@ pub fn apply<F: RefinableFinding, P: RefinePlan, C, V, W, T, Tb: RefineTable>(
     // Preserve the established order when several observations decorate the same foreign key.
     for d in decisions.iter().rev() {
         if let Action::Automatic { into, queries, .. } = &d.action {
-            let target = findings[*into].finding_mut();
-            target.summary.push(' ');
-            target.summary.push_str(&t!(
+            let sentence = culprit_model::message!(
                 "refine.indexes.built_on_every_run",
                 engine = cx.profile.label(),
                 n = queries.len(),
-                count = queries.len().to_string()
-            ));
+                count = culprit_model::i18n::MessageValue::Digits(queries.len().to_string())
+            );
+            super::append_summary_message(&mut findings[*into], sentence);
         }
     }
     for d in &decisions {

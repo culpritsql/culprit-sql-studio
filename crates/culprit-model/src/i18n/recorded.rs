@@ -121,6 +121,46 @@ impl Message {
         Self::sequence(messages, " ")
     }
 
+    /// Prepend `lead` ahead of `existing` in a space-separated paragraph, flattening space-separated sequences.
+    pub fn prepend_paragraph(lead: Message, existing: Message) -> Self {
+        let mut parts = Vec::new();
+        Self::push_paragraph_parts(lead, &mut parts);
+        Self::push_paragraph_parts(existing, &mut parts);
+        Self::paragraph(parts)
+    }
+
+    /// Append `tail` after `existing` in a space-separated paragraph, flattening space-separated sequences.
+    pub fn append_paragraph(existing: Message, tail: Message) -> Self {
+        let mut parts = Vec::new();
+        Self::push_paragraph_parts(existing, &mut parts);
+        Self::push_paragraph_parts(tail, &mut parts);
+        Self::paragraph(parts)
+    }
+
+    fn push_paragraph_parts(message: Message, out: &mut Vec<Message>) {
+        match message {
+            Self::Sequence { messages, separator } if separator == " " => {
+                for item in messages {
+                    Self::push_paragraph_parts(item, out);
+                }
+            }
+            other => out.push(other),
+        }
+    }
+
+    /// Replace occurrences of `from` with `to` across every rendered text leaf in this message.
+    pub fn replace_text(&mut self, from: &str, to: &str) {
+        self.visit_leaves_mut(&mut |leaf| match leaf {
+            MessageLeafMut::Text(text)
+            | MessageLeafMut::Argument(_, MessageValue::Text(text) | MessageValue::EngineError(text)) => {
+                if text.contains(from) {
+                    *text = text.replace(from, to);
+                }
+            }
+            MessageLeafMut::Argument(_, _) => {}
+        });
+    }
+
     pub fn list(messages: Vec<Message>) -> Self {
         Self::joined_list(&messages, crate::catalog_key!("common.list.pair"))
     }
@@ -188,7 +228,6 @@ impl Message {
     }
 
     /// Mutably walk every leaf `Message::Text` and every non-message catalog argument recursively.
-    #[cfg(test)]
     pub(crate) fn visit_leaves_mut(&mut self, visit: &mut dyn FnMut(MessageLeafMut<'_>)) {
         self.visit_leaves_mut_inner(None, visit);
     }

@@ -57,4 +57,56 @@ mod tests {
         assert!(!findings[0].summary.contains(&format!("[{}]", s.server.database)));
         assert_eq!(findings[0].caveats, ["Another caveat."]);
     }
+
+    #[test]
+    fn presentation_refine_keeps_recorded_finding_messages_in_sync_with_rendered_prose() {
+        let s: Snapshot = serde_json::from_str(include_str!("../../../../../fixtures/mssql-demo.json")).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&s.server.engine)).unwrap();
+        let owner = roster.require(&s.server.engine).unwrap();
+        let report = crate::analysis::analyze_admitted(s.clone(), &[], &roster, owner).unwrap();
+        let mut f = report.findings[0].clone();
+
+        let prefix = format!("[{}].[dbo].[orders]", s.server.database);
+        let initial_title = culprit_model::message!(
+            "check.failing_query.title.fails_with",
+            handle = format!("Query on {prefix}"),
+            tense = "present",
+            how_often = "share",
+            share = culprit_model::i18n::MessageValue::Percent(0.28),
+            error = culprit_model::i18n::MessageValue::EngineError("1205 lock wait timeout".into())
+        );
+        let initial_summary = culprit_model::i18n::Message::paragraph(vec![
+            culprit_model::message!(
+                "check.failing_query.summary.errors_recent",
+                failed = culprit_model::i18n::MessageValue::Count(12.0),
+                error = culprit_model::i18n::MessageValue::EngineError(format!("error on {prefix}"))
+            ),
+            culprit_model::message!("check.failing_query.summary.cost"),
+        ]);
+        f.facts.base.refine_role = None;
+        f.title = initial_title.render();
+        f.summary = initial_summary.render();
+        f.facts.base.messages.title = Some(initial_title);
+        f.facts.base.messages.summary = Some(initial_summary);
+
+        let mut findings = vec![f];
+        Rule(Policy::AbsoluteCost).refine_fixture(&s, &mut findings);
+        Rule(Policy::Names).refine_fixture(&s, &mut findings);
+
+        let refined = &findings[0];
+        let recorded_summary = refined.facts.base.messages.summary.as_ref().expect("recorded summary");
+        let recorded_title = refined.facts.base.messages.title.as_ref().expect("recorded title");
+        assert_eq!(recorded_summary.render(), refined.summary);
+        assert_eq!(recorded_title.render(), refined.title);
+        assert!(!refined.title.contains(&format!("[{}].", s.server.database)));
+        assert!(!refined.summary.contains(&format!("[{}].", s.server.database)));
+
+        let resolved = crate::ResolvedSnapshot::resolve(&s, &roster).unwrap();
+        let redacted = crate::redact::redact_finding_in(refined, &resolved).unwrap();
+        assert!(redacted.summary.starts_with("The associated statements used "), "{}", redacted.summary);
+        assert!(redacted.summary.contains("[redacted]"), "{}", redacted.summary);
+        assert!(!redacted.summary.contains("error on"), "{}", redacted.summary);
+        assert!(redacted.title.contains("[redacted]"), "{}", redacted.title);
+        assert!(!redacted.title.contains("1205 lock wait timeout"), "{}", redacted.title);
+    }
 }

@@ -578,6 +578,25 @@ pub fn title_with_cost(
     stopped: bool,
     profile: &Profile,
 ) -> Option<String> {
+    title_with_cost_message(
+        &culprit_model::i18n::Message::from(cost),
+        handle,
+        read_shape,
+        idle,
+        stopped,
+        profile,
+    )
+    .map(|message| message.render())
+}
+
+pub fn title_with_cost_message(
+    cost: &culprit_model::i18n::Message,
+    handle: &str,
+    read_shape: Option<(f64, f64)>,
+    idle: Option<&Idle>,
+    stopped: bool,
+    profile: &Profile,
+) -> Option<culprit_model::i18n::Message> {
     let per_row = read_shape.map(|(reads, rows)| reads / rows.max(1.0));
     let for_nothing = read_shape
         .filter(|(reads, rows)| *rows < 1.0 && *reads >= NOTHING_READS)
@@ -588,14 +607,14 @@ pub fn title_with_cost(
     let handle = culprit_check_kit::statement_handle::capitalize(handle);
     let tense = if stopped { "past" } else { "present" };
     Some(match idle {
-        Some(idle) => t!(
+        Some(idle) => culprit_model::message!(
             "check.heavy_query.title.cost_idle",
             handle = &handle,
             tense = tense,
             cost = cost,
             idle = idle.title_tail(profile)
         ),
-        None => t!("check.heavy_query.title.cost", handle = &handle, tense = tense, cost = cost),
+        None => culprit_model::message!("check.heavy_query.title.cost", handle = &handle, tense = tense, cost = cost),
     })
 }
 

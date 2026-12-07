@@ -909,11 +909,15 @@ pub struct StatementActivity {
 
 impl StatementActivity {
     pub fn runs_phrase(&self) -> String {
-        let (n, count) = (plural_runs(self.runs), format::count(self.runs));
+        self.runs_message().render()
+    }
+
+    pub fn runs_message(&self) -> Message {
+        let (n, count) = (plural_runs(self.runs), MessageValue::Count(self.runs));
         if self.incomplete {
-            t!("model.runs.observed_at_least", n = n, count = count, over = &self.over)
+            crate::message!("model.runs.observed_at_least", n = n, count = count, over = &self.over)
         } else {
-            t!("model.runs.observed", n = n, count = count, over = &self.over)
+            crate::message!("model.runs.observed", n = n, count = count, over = &self.over)
         }
     }
 }
