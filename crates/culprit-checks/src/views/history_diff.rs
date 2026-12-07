@@ -1209,6 +1209,8 @@ mod tests {
     fn describe_trigger_events_expands_dml_codes() {
         assert_eq!(describe_trigger_events("IUD"), "INSERT OR UPDATE OR DELETE");
         assert_eq!(describe_trigger_events("iu"), "INSERT OR UPDATE");
+        assert_eq!(describe_trigger_events("custom"), "custom");
+        assert_eq!(describe_trigger_events("TRUNCATE"), "TRUNCATE");
         assert_eq!(describe_trigger_events("ALTER"), "ALTER");
     }
 }
