@@ -136,6 +136,9 @@ pub struct PlanProfile {
     pub plan_ident_keep_parts: u8,
     pub plan_text_syntax: u8,
     pub plan_sensitive_operators: &'static [&'static str],
+    /// Whether this engine's SQL dialect allows unquoted identifiers starting with digits followed directly
+    /// by letters without an underscore (e.g. `2026orders`).
+    pub plan_allow_bare_digit_identifiers: bool,
 }
 
 /// Advice an owner can give for a leading wildcard on a filtered column.

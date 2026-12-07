@@ -259,6 +259,7 @@ static PLAN: PlanProfile = PlanProfile {
     plan_ident_keep_parts: 1,
     plan_text_syntax: culprit_model::plan::plan_redaction_codes::TEXT_SYNTAX_PARENTHESIZED,
     plan_sensitive_operators: crate::plan::redaction::SENSITIVE_OPERATORS,
+    plan_allow_bare_digit_identifiers: false,
 };
 
 static CATALOG: CatalogProfile = CatalogProfile {

@@ -171,6 +171,7 @@ static PLAN: PlanProfile = PlanProfile {
     plan_ident_keep_parts: 2,
     plan_text_syntax: 0,
     plan_sensitive_operators: &[],
+    plan_allow_bare_digit_identifiers: false,
 };
 
 static CATALOG: CatalogProfile = CatalogProfile {

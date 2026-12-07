@@ -90,6 +90,7 @@ struct PlanVocab<'a> {
     ident_keep_parts: usize,
     text_syntax: u8,
     sensitive_operators: &'a [&'a str],
+    allow_bare_digit_identifiers: bool,
 }
 
 impl<'a> PlanVocab<'a> {
@@ -105,6 +106,7 @@ impl<'a> PlanVocab<'a> {
             ident_keep_parts: usize::from(profile.plan_ident_keep_parts.max(1)),
             text_syntax: profile.plan_text_syntax,
             sensitive_operators: profile.plan_sensitive_operators,
+            allow_bare_digit_identifiers: profile.plan_allow_bare_digit_identifiers,
         }
     }
 
@@ -120,6 +122,7 @@ impl<'a> PlanVocab<'a> {
             ident_keep_parts: 2,
             text_syntax: codes::TEXT_SYNTAX_COSTED_TREE,
             sensitive_operators: &[],
+            allow_bare_digit_identifiers: false,
         }
     }
 }
@@ -488,6 +491,37 @@ pub fn sanitize_scanner_identifier_keep(
     keep_parts: usize,
     allow_marker: bool,
 ) -> Option<String> {
+    sanitize_scanner_identifier_impl(text, grammar, max_parts, keep_parts, allow_marker, false)
+}
+
+/// Validate a dotted SQL identifier under `plan`'s declared identifier policy and retain at most
+/// the trailing `keep_parts` segments.
+pub fn sanitize_scanner_identifier_for_profile(
+    text: &str,
+    plan: &PlanProfile,
+    grammar: &GrammarProfile,
+    max_parts: usize,
+    keep_parts: usize,
+    allow_marker: bool,
+) -> Option<String> {
+    sanitize_scanner_identifier_impl(
+        text,
+        grammar,
+        max_parts,
+        keep_parts,
+        allow_marker,
+        plan.plan_allow_bare_digit_identifiers,
+    )
+}
+
+fn sanitize_scanner_identifier_impl(
+    text: &str,
+    grammar: &GrammarProfile,
+    max_parts: usize,
+    keep_parts: usize,
+    allow_marker: bool,
+    allow_bare_digit_word: bool,
+) -> Option<String> {
     if text.is_empty() || text.len() > MAX_IDENTIFIER_BYTES || max_parts == 0 || keep_parts == 0 {
         return None;
     }
@@ -497,7 +531,7 @@ pub fn sanitize_scanner_identifier_keep(
     let double_quote = crate::sql::redact::double_quote_for(grammar, false);
     let modes = crate::sql::redact::redact_backslash_modes(grammar);
     let first_mode = SqlMode { backslash: modes[0]?, double_quote };
-    let first = scan_identifier_parts(text, grammar, first_mode, max_parts, allow_marker)?;
+    let first = scan_identifier_parts(text, grammar, first_mode, max_parts, allow_marker, allow_bare_digit_word)?;
     if let Some(alt_backslash) = modes[1] {
         let second = scan_identifier_parts(
             text,
@@ -505,6 +539,7 @@ pub fn sanitize_scanner_identifier_keep(
             SqlMode { backslash: alt_backslash, double_quote },
             max_parts,
             allow_marker,
+            allow_bare_digit_word,
         )?;
         if first != second {
             return None;
@@ -550,11 +585,44 @@ pub fn is_valid_subplan_name(value: &str, grammar: &GrammarProfile) -> bool {
     count > 0
 }
 
+fn is_digit_prefixed_identifier(token: &str, allow_bare_digit_word: bool) -> bool {
+    let bytes = token.as_bytes();
+    if bytes.is_empty() || !bytes.iter().all(|b| b.is_ascii_alphanumeric() || *b == b'_') {
+        return false;
+    }
+    let digit_len = bytes.iter().take_while(|b| b.is_ascii_digit()).count();
+    if digit_len == 0 || digit_len == bytes.len() {
+        return false;
+    }
+    let rest = &bytes[digit_len..];
+    if !rest.iter().any(u8::is_ascii_alphabetic) {
+        return false;
+    }
+    if digit_len == 1
+        && bytes[0] == b'0'
+        && ((matches!(rest[0], b'x' | b'X') && rest.get(1).is_some_and(u8::is_ascii_hexdigit))
+            || (matches!(rest[0], b'b' | b'B' | b'o' | b'O') && rest.get(1).is_some_and(u8::is_ascii_digit)))
+    {
+        return false;
+    }
+    if matches!(rest[0], b'e' | b'E')
+        && rest.len() > 1
+        && rest[1..].iter().all(|b| b.is_ascii_digit() || *b == b'_')
+    {
+        return false;
+    }
+    if rest[0] == b'_' {
+        return true;
+    }
+    allow_bare_digit_word && rest[0].is_ascii_alphabetic()
+}
+
 fn take_scanner_identifier_prefix<'a>(
     text: &'a str,
     grammar: &GrammarProfile,
     max_parts: usize,
     keep_parts: usize,
+    allow_bare_digit_word: bool,
 ) -> Option<(String, &'a str)> {
     if text.is_empty() || max_parts == 0 || keep_parts == 0 {
         return None;
@@ -562,10 +630,16 @@ fn take_scanner_identifier_prefix<'a>(
     let double_quote = crate::sql::redact::double_quote_for(grammar, false);
     let modes = crate::sql::redact::redact_backslash_modes(grammar);
     let first_mode = SqlMode { backslash: modes[0]?, double_quote };
-    let (parts, consumed_end) = scan_identifier_prefix_in_mode(text, grammar, first_mode, max_parts)?;
+    let (parts, consumed_end) =
+        scan_identifier_prefix_in_mode(text, grammar, first_mode, max_parts, allow_bare_digit_word)?;
     if let Some(alt_backslash) = modes[1] {
-        let second =
-            scan_identifier_prefix_in_mode(text, grammar, SqlMode { backslash: alt_backslash, double_quote }, max_parts)?;
+        let second = scan_identifier_prefix_in_mode(
+            text,
+            grammar,
+            SqlMode { backslash: alt_backslash, double_quote },
+            max_parts,
+            allow_bare_digit_word,
+        )?;
         if (parts.as_slice(), consumed_end) != (second.0.as_slice(), second.1) {
             return None;
         }
@@ -588,12 +662,12 @@ fn scan_identifier_prefix_in_mode(
     grammar: &GrammarProfile,
     mode: SqlMode,
     max_parts: usize,
+    allow_bare_digit_word: bool,
 ) -> Option<(Vec<(usize, usize)>, usize)> {
     let mut parts: Vec<(usize, usize)> = Vec::new();
     let mut expect_ident = true;
     let mut pending_hashes = 0usize;
     let mut pending_hash_start = 0usize;
-    let mut pending_digit_prefix: Option<(usize, usize)> = None;
     let mut consumed_end = 0usize;
     let mut valid = true;
     let allows_temp_hash = grammar.hash_line_comment == HashLineComment::Disabled;
@@ -601,28 +675,25 @@ fn scan_identifier_prefix_in_mode(
     scan_spanned(text, ScanOptions::for_redact_mode(grammar, mode), |start, end, span| {
         if expect_ident {
             match span {
-                RawSpan::Punct("#") if allows_temp_hash && pending_hashes < 2 && pending_digit_prefix.is_none() => {
+                RawSpan::Punct("#") if allows_temp_hash && pending_hashes < 2 => {
                     if pending_hashes == 0 {
                         pending_hash_start = start;
                     }
                     pending_hashes += 1;
                 }
                 RawSpan::Number(num)
-                    if pending_hashes == 0
-                        && pending_digit_prefix.is_none()
-                        && num.ends_with('_')
-                        && num.bytes().all(|b| b.is_ascii_digit() || b == b'_') =>
+                    if pending_hashes == 0 && is_digit_prefixed_identifier(num, allow_bare_digit_word) =>
                 {
-                    pending_digit_prefix = Some((start, end));
+                    if !parts.is_empty() && start != consumed_end + 1 {
+                        valid = false;
+                        return false;
+                    }
+                    parts.push((start, end));
+                    consumed_end = end;
+                    expect_ident = false;
                 }
                 RawSpan::Word(_) => {
-                    let part_start = if let Some((prefix_start, prefix_end)) = pending_digit_prefix.take() {
-                        if prefix_end != start {
-                            valid = false;
-                            return false;
-                        }
-                        prefix_start
-                    } else if pending_hashes > 0 {
+                    let part_start = if pending_hashes > 0 {
                         pending_hashes = 0;
                         pending_hash_start
                     } else {
@@ -636,9 +707,7 @@ fn scan_identifier_prefix_in_mode(
                     consumed_end = end;
                     expect_ident = false;
                 }
-                RawSpan::QuotedIdentifier { closed: true, .. }
-                    if pending_hashes == 0 && pending_digit_prefix.is_none() =>
-                {
+                RawSpan::QuotedIdentifier { closed: true, .. } if pending_hashes == 0 => {
                     if !parts.is_empty() && start != consumed_end + 1 {
                         valid = false;
                         return false;
@@ -661,6 +730,16 @@ fn scan_identifier_prefix_in_mode(
                 RawSpan::Punct(".") if start == consumed_end => {
                     expect_ident = true;
                 }
+                RawSpan::Number(num)
+                    if start == consumed_end
+                        && parts.len() < max_parts
+                        && num
+                            .strip_prefix('.')
+                            .is_some_and(|after| is_digit_prefixed_identifier(after, allow_bare_digit_word)) =>
+                {
+                    parts.push((start + 1, end));
+                    consumed_end = end;
+                }
                 RawSpan::Whitespace(_) | RawSpan::Punct("(" | ")" | ",") => {
                     return false;
                 }
@@ -673,13 +752,7 @@ fn scan_identifier_prefix_in_mode(
         true
     });
 
-    if valid
-        && !expect_ident
-        && pending_hashes == 0
-        && pending_digit_prefix.is_none()
-        && !parts.is_empty()
-        && parts.len() <= max_parts
-    {
+    if valid && !expect_ident && pending_hashes == 0 && !parts.is_empty() && parts.len() <= max_parts {
         Some((parts, consumed_end))
     } else {
         None
@@ -747,46 +820,49 @@ pub fn is_scanner_identifier(text: &str, grammar: &GrammarProfile, max_parts: us
     sanitize_scanner_identifier(text, grammar, max_parts, false, allow_marker).is_some()
 }
 
+/// True iff `text` is a valid SQL identifier under `plan`'s declared identifier policy.
+pub fn is_scanner_identifier_for_profile(
+    text: &str,
+    plan: &PlanProfile,
+    grammar: &GrammarProfile,
+    max_parts: usize,
+    allow_marker: bool,
+) -> bool {
+    sanitize_scanner_identifier_for_profile(text, plan, grammar, max_parts, max_parts, allow_marker).is_some()
+}
+
 fn scan_identifier_parts(
     text: &str,
     grammar: &GrammarProfile,
     mode: SqlMode,
     max_parts: usize,
     allow_marker: bool,
+    allow_bare_digit_word: bool,
 ) -> Option<Vec<(usize, usize)>> {
     let mut parts: Vec<(usize, usize)> = Vec::new();
     let mut expect_ident = true;
     let mut pending_hashes = 0usize;
     let mut pending_hash_start = 0usize;
-    let mut pending_digit_prefix: Option<(usize, usize)> = None;
     let mut valid = true;
     let allows_temp_hash = grammar.hash_line_comment == HashLineComment::Disabled;
 
     scan_spanned(text, ScanOptions::for_redact_mode(grammar, mode), |start, end, span| {
         if expect_ident {
             match span {
-                RawSpan::Punct("#") if allows_temp_hash && pending_hashes < 2 && pending_digit_prefix.is_none() => {
+                RawSpan::Punct("#") if allows_temp_hash && pending_hashes < 2 => {
                     if pending_hashes == 0 {
                         pending_hash_start = start;
                     }
                     pending_hashes += 1;
                 }
                 RawSpan::Number(num)
-                    if pending_hashes == 0
-                        && pending_digit_prefix.is_none()
-                        && num.ends_with('_')
-                        && num.bytes().all(|b| b.is_ascii_digit() || b == b'_') =>
+                    if pending_hashes == 0 && is_digit_prefixed_identifier(num, allow_bare_digit_word) =>
                 {
-                    pending_digit_prefix = Some((start, end));
+                    parts.push((start, end));
+                    expect_ident = false;
                 }
                 RawSpan::Word(_) => {
-                    let part_start = if let Some((prefix_start, prefix_end)) = pending_digit_prefix.take() {
-                        if prefix_end != start {
-                            valid = false;
-                            return false;
-                        }
-                        prefix_start
-                    } else if pending_hashes > 0 {
+                    let part_start = if pending_hashes > 0 {
                         pending_hashes = 0;
                         pending_hash_start
                     } else {
@@ -795,15 +871,11 @@ fn scan_identifier_parts(
                     parts.push((part_start, end));
                     expect_ident = false;
                 }
-                RawSpan::QuotedIdentifier { closed: true, .. }
-                    if pending_hashes == 0 && pending_digit_prefix.is_none() =>
-                {
+                RawSpan::QuotedIdentifier { closed: true, .. } if pending_hashes == 0 => {
                     parts.push((start, end));
                     expect_ident = false;
                 }
-                RawSpan::Marker(_)
-                    if allow_marker && pending_hashes == 0 && pending_digit_prefix.is_none() && parts.is_empty() =>
-                {
+                RawSpan::Marker(_) if allow_marker && pending_hashes == 0 && parts.is_empty() => {
                     parts.push((start, end));
                     expect_ident = false;
                 }
@@ -821,6 +893,14 @@ fn scan_identifier_parts(
                 RawSpan::Punct(".") if !allow_marker || parts.len() < max_parts => {
                     expect_ident = true;
                 }
+                RawSpan::Number(num)
+                    if parts.len() < max_parts
+                        && num
+                            .strip_prefix('.')
+                            .is_some_and(|after| is_digit_prefixed_identifier(after, allow_bare_digit_word)) =>
+                {
+                    parts.push((start + 1, end));
+                }
                 _ => {
                     valid = false;
                     return false;
@@ -830,13 +910,7 @@ fn scan_identifier_parts(
         true
     });
 
-    if valid
-        && !expect_ident
-        && pending_hashes == 0
-        && pending_digit_prefix.is_none()
-        && !parts.is_empty()
-        && parts.len() <= max_parts
-    {
+    if valid && !expect_ident && pending_hashes == 0 && !parts.is_empty() && parts.len() <= max_parts {
         Some(parts)
     } else {
         None
@@ -1103,15 +1177,29 @@ fn redact_json_value_by_role(
         },
         codes::JSON_IDENT => match val {
             serde_json::Value::String(s) => {
-                *s = sanitize_scanner_identifier(s, grammar, 3, vocab.redact_database_qualifiers, false)
-                    .unwrap_or_else(|| "…".into());
+                *s = sanitize_scanner_identifier_impl(
+                    s,
+                    grammar,
+                    3,
+                    vocab.ident_keep_parts,
+                    false,
+                    vocab.allow_bare_digit_identifiers,
+                )
+                .unwrap_or_else(|| "…".into());
             }
             serde_json::Value::Array(items) => {
                 for item in items.iter_mut() {
                     match item {
                         serde_json::Value::String(s) => {
-                            *s = sanitize_scanner_identifier(s, grammar, 3, vocab.redact_database_qualifiers, false)
-                                .unwrap_or_else(|| "…".into());
+                            *s = sanitize_scanner_identifier_impl(
+                                s,
+                                grammar,
+                                3,
+                                vocab.ident_keep_parts,
+                                false,
+                                vocab.allow_bare_digit_identifiers,
+                            )
+                            .unwrap_or_else(|| "…".into());
                         }
                         serde_json::Value::Null => {}
                         _ => *item = serde_json::Value::String("…".into()),
@@ -1460,19 +1548,32 @@ fn redact_costed_tree_operator_line(line: &str, grammar: &GrammarProfile, vocab:
     }
 
     if let Some(after) = strip_ascii_prefix(rest, "using ") {
-        let (idx, tail) = take_scanner_identifier_prefix(after.trim_start(), grammar, 4, vocab.ident_keep_parts)?;
+        let (idx, tail) = take_scanner_identifier_prefix(
+            after.trim_start(),
+            grammar,
+            4,
+            vocab.ident_keep_parts,
+            vocab.allow_bare_digit_identifiers,
+        )?;
         out.push_str(" using ");
         out.push_str(&idx);
         rest = tail.trim_start();
     }
 
     if let Some(after) = strip_ascii_prefix(rest, "on ") {
-        let (rel, tail) = take_scanner_identifier_prefix(after.trim_start(), grammar, 4, vocab.ident_keep_parts)?;
+        let (rel, tail) = take_scanner_identifier_prefix(
+            after.trim_start(),
+            grammar,
+            4,
+            vocab.ident_keep_parts,
+            vocab.allow_bare_digit_identifiers,
+        )?;
         out.push_str(" on ");
         out.push_str(&rel);
         rest = tail.trim_start();
         if !rest.is_empty() {
-            let (alias, alias_tail) = take_scanner_identifier_prefix(rest, grammar, 1, 1)?;
+            let (alias, alias_tail) =
+                take_scanner_identifier_prefix(rest, grammar, 1, 1, vocab.allow_bare_digit_identifiers)?;
             out.push(' ');
             out.push_str(&alias);
             rest = alias_tail.trim_start();
@@ -1593,7 +1694,13 @@ fn redact_arrow_tree_operator_line(line: &str, grammar: &GrammarProfile, vocab: 
             out.push_str(tag);
             rest = target_text[close + 1..].trim_start();
         } else {
-            let (rel, tail) = take_scanner_identifier_prefix(target_text, grammar, 4, vocab.ident_keep_parts)?;
+            let (rel, tail) = take_scanner_identifier_prefix(
+                target_text,
+                grammar,
+                4,
+                vocab.ident_keep_parts,
+                vocab.allow_bare_digit_identifiers,
+            )?;
             out.push_str(" on ");
             out.push_str(&rel);
             rest = tail.trim_start();
@@ -1601,7 +1708,13 @@ fn redact_arrow_tree_operator_line(line: &str, grammar: &GrammarProfile, vocab: 
     }
 
     if let Some(after) = strip_ascii_prefix(rest, "using ") {
-        let (idx, tail) = take_scanner_identifier_prefix(after.trim_start(), grammar, 2, vocab.ident_keep_parts)?;
+        let (idx, tail) = take_scanner_identifier_prefix(
+            after.trim_start(),
+            grammar,
+            2,
+            vocab.ident_keep_parts,
+            vocab.allow_bare_digit_identifiers,
+        )?;
         out.push_str(" using ");
         out.push_str(&idx);
         rest = tail.trim_start();
@@ -1644,7 +1757,13 @@ fn redact_bar_tree_operator_line(line: &str, grammar: &GrammarProfile, vocab: &P
         return PURPOSES.iter().any(|p| after.eq_ignore_ascii_case(p)).then(|| format!("{prefix}{body}"));
     }
     if let Some(after) = strip_ascii_prefix(body, "BLOOM FILTER ON ") {
-        let (rel, tail) = take_scanner_identifier_prefix(after.trim_start(), grammar, 3, vocab.ident_keep_parts)?;
+        let (rel, tail) = take_scanner_identifier_prefix(
+            after.trim_start(),
+            grammar,
+            3,
+            vocab.ident_keep_parts,
+            vocab.allow_bare_digit_identifiers,
+        )?;
         let (expr, rem) = take_balanced_parens(tail.trim_start(), grammar)?;
         return rem
             .trim()
@@ -1653,7 +1772,13 @@ fn redact_bar_tree_operator_line(line: &str, grammar: &GrammarProfile, vocab: &P
     }
     for auto_prefix in ["AUTOMATIC COVERING INDEX ON ", "AUTOMATIC INDEX ON "] {
         if let Some(after) = strip_ascii_prefix(body, auto_prefix) {
-            let (rel, tail) = take_scanner_identifier_prefix(after.trim_start(), grammar, 3, vocab.ident_keep_parts)?;
+            let (rel, tail) = take_scanner_identifier_prefix(
+                after.trim_start(),
+                grammar,
+                3,
+                vocab.ident_keep_parts,
+                vocab.allow_bare_digit_identifiers,
+            )?;
             let (expr, rem) = take_balanced_parens(tail.trim_start(), grammar)?;
             return rem
                 .trim()
@@ -1663,7 +1788,14 @@ fn redact_bar_tree_operator_line(line: &str, grammar: &GrammarProfile, vocab: &P
     }
     for named_op in ["CO-ROUTINE ", "MATERIALIZE "] {
         if let Some(after) = strip_ascii_prefix(body, named_op) {
-            let clean = sanitize_scanner_identifier_keep(after.trim(), grammar, 1, 1, false)?;
+            let clean = sanitize_scanner_identifier_impl(
+                after.trim(),
+                grammar,
+                1,
+                1,
+                false,
+                vocab.allow_bare_digit_identifiers,
+            )?;
             return Some(format!("{prefix}{named_op}{clean}"));
         }
     }
@@ -1707,13 +1839,25 @@ fn redact_bar_tree_operator_line(line: &str, grammar: &GrammarProfile, vocab: &P
         out.push_str(" TABLE");
         rest = after.trim_start();
     }
-    let (rel, tail) = take_scanner_identifier_prefix(rest, grammar, 3, vocab.ident_keep_parts)?;
+    let (rel, tail) = take_scanner_identifier_prefix(
+        rest,
+        grammar,
+        3,
+        vocab.ident_keep_parts,
+        vocab.allow_bare_digit_identifiers,
+    )?;
     out.push(' ');
     out.push_str(&rel);
     rest = tail.trim_start();
 
     if let Some(after) = strip_ascii_prefix(rest, "AS ") {
-        let (alias, alias_tail) = take_scanner_identifier_prefix(after.trim_start(), grammar, 1, 1)?;
+        let (alias, alias_tail) = take_scanner_identifier_prefix(
+            after.trim_start(),
+            grammar,
+            1,
+            1,
+            vocab.allow_bare_digit_identifiers,
+        )?;
         out.push_str(" AS ");
         out.push_str(&alias);
         rest = alias_tail.trim_start();
@@ -1731,7 +1875,13 @@ fn redact_bar_tree_operator_line(line: &str, grammar: &GrammarProfile, vocab: &P
         let mut matched_using = false;
         for idx_kw in ["COVERING INDEX ", "INDEX "] {
             if let Some(after_kw) = strip_ascii_prefix(rest, idx_kw) {
-                let (idx, idx_tail) = take_scanner_identifier_prefix(after_kw.trim_start(), grammar, 2, 1)?;
+                let (idx, idx_tail) = take_scanner_identifier_prefix(
+                    after_kw.trim_start(),
+                    grammar,
+                    2,
+                    1,
+                    vocab.allow_bare_digit_identifiers,
+                )?;
                 out.push_str(" USING ");
                 out.push_str(idx_kw.trim_end());
                 out.push(' ');
@@ -1804,7 +1954,14 @@ fn redact_parenthesized_operator_line(line: &str, grammar: &GrammarProfile, voca
     if vocab.sensitive_operators.iter().any(|op| op.eq_ignore_ascii_case(op_text)) {
         return Some(format!("{indent}{op_text} (…)"));
     }
-    if let Some(clean_ident) = sanitize_scanner_identifier_keep(inner.trim(), grammar, 3, vocab.ident_keep_parts, false) {
+    if let Some(clean_ident) = sanitize_scanner_identifier_impl(
+        inner.trim(),
+        grammar,
+        3,
+        vocab.ident_keep_parts,
+        false,
+        vocab.allow_bare_digit_identifiers,
+    ) {
         return Some(format!("{indent}{op_text} ({clean_ident})"));
     }
     if SAFE_PHASE_DESCRIPTIONS.iter().any(|desc| desc.eq_ignore_ascii_case(inner.trim())) {
