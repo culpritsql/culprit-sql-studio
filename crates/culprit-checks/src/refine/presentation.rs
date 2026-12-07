@@ -2,12 +2,15 @@
 
 use std::collections::BTreeSet;
 
-use culprit_check_kit::workload_finding::{query_cost_context, query_impact};
-use culprit_model::finding::{FindingRole, SubjectKind};
+use culprit_check_kit::workload_finding::{query_cost_message, query_impact};
+use culprit_model::finding::{FindingMessages, FindingRole, SubjectKind};
+use culprit_model::i18n::Message;
 use culprit_model::refinement::{PresentationAspect, RefinementDecision, RefinementOutcome};
-use culprit_model::t;
 
-use super::{RefinableFinding, RefineContext, RefinePlan, RefineTable, database_prefix};
+use super::{
+    PortableFacts, RefinableFinding, RefineContext, RefinePlan, RefineTable, append_summary_parts, database_prefix,
+    prepend_summary_parts, replace_prefix_parts, replace_title_parts,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Policy {
@@ -41,6 +44,7 @@ struct Prose<'a> {
     caveats: &'a mut Vec<String>,
     verify: &'a mut Vec<String>,
     fix_summary: Option<&'a mut String>,
+    messages: &'a mut FindingMessages,
 }
 
 impl<'a> Prose<'a> {
@@ -53,13 +57,14 @@ impl<'a> Prose<'a> {
             caveats: &mut f.caveats,
             verify: &mut f.verify,
             fix_summary: f.fix.as_mut().map(|fix| &mut fix.summary),
+            messages: &mut f.facts.portable_mut().messages,
         }
     }
 }
 
 enum Change {
-    Cost { cost: String, title: Option<String>, direct: bool },
-    Activity { runs: String, incomplete: bool },
+    Cost { cost: Message, title: Option<Message>, direct: bool },
+    Activity { runs: Message, incomplete: bool },
     Names { prefix: String, replacement: String },
     Caveats { replacement: Vec<String> },
 }
@@ -83,36 +88,41 @@ impl Change {
         match self {
             Self::Cost { cost, title, direct } => {
                 if let Some(title) = title {
-                    *prose.title = title.clone();
+                    replace_title_parts(prose.title, prose.messages, title.clone());
                 }
                 let lead = if *direct {
-                    t!("refine.presentation.cost", cost = cost)
+                    culprit_model::message!("refine.presentation.cost", cost = cost.clone())
                 } else {
-                    t!("refine.presentation.cost_of_the_statements", cost = cost)
+                    culprit_model::message!("refine.presentation.cost_of_the_statements", cost = cost.clone())
                 };
-                *prose.summary = [lead, std::mem::take(prose.summary)].join(" ");
+                prepend_summary_parts(prose.summary, prose.messages, lead);
                 if *direct {
-                    *prose.impact_label = cost.clone();
+                    *prose.impact_label = cost.render();
                 }
             }
             Self::Activity { runs, incomplete } => {
                 let coverage = if *incomplete {
-                    t!("refine.presentation.activity_incomplete")
+                    culprit_model::message!("refine.presentation.activity_incomplete")
                 } else {
-                    t!("refine.presentation.activity_counted")
+                    culprit_model::message!("refine.presentation.activity_counted")
                 };
-                prose.summary.push(' ');
-                prose.summary.push_str(&[t!("refine.presentation.latest_activity", runs = runs), coverage].join(" "));
+                let activity = Message::paragraph(vec![
+                    culprit_model::message!("refine.presentation.latest_activity", runs = runs.clone()),
+                    coverage,
+                ]);
+                append_summary_parts(prose.summary, prose.messages, activity);
             }
             Self::Names { prefix, replacement } => {
-                *prose.title = prose.title.replace(prefix, replacement);
-                *prose.summary = prose.summary.replace(prefix, replacement);
-                for line in prose.verify.iter_mut().chain(prose.caveats.iter_mut()) {
-                    *line = line.replace(prefix, replacement);
-                }
-                if let Some(summary) = prose.fix_summary {
-                    *summary = summary.replace(prefix, replacement);
-                }
+                replace_prefix_parts(
+                    prose.title,
+                    prose.summary,
+                    prose.verify,
+                    prose.caveats,
+                    prose.fix_summary,
+                    prose.messages,
+                    prefix,
+                    replacement,
+                );
             }
             Self::Caveats { replacement } => *prose.caveats = replacement.clone(),
         }
@@ -142,7 +152,7 @@ fn decide<F: RefinableFinding, P: RefinePlan, C, V, W, T, Tb: RefineTable>(
                 let same_share = query_impact(w, &queries)
                     .zip(f.impact.db_time_share)
                     .is_some_and(|(impact, share)| (impact.share - share).abs() < 1e-9);
-                if same_share && let Some(cost) = query_cost_context(Some(w), &queries) {
+                if same_share && let Some(cost) = query_cost_message(Some(w), &queries) {
                     let title = f
                         .impact
                         .db_time_share
@@ -166,7 +176,7 @@ fn decide<F: RefinableFinding, P: RefinePlan, C, V, W, T, Tb: RefineTable>(
                 {
                     out.push(Decision {
                         at,
-                        change: Change::Activity { runs: activity.runs_phrase(), incomplete: activity.incomplete },
+                        change: Change::Activity { runs: activity.runs_message(), incomplete: activity.incomplete },
                     });
                 }
             }
