@@ -375,7 +375,8 @@ fn redact_snapshot_with<E>(
     for table in &mut s.tables {
         table.definition = table.definition.as_deref().map(redact_stmt);
         if let Some(storage) = &mut table.storage {
-            storage.partition_expiry = storage.partition_expiry.as_ref().and_then(sanitize_expiry);
+            // Never trust a stored PartitionExpiryFacts; only facts recomputed from unredacted tables survive.
+            storage.partition_expiry = None;
             for option in &mut storage.options {
                 if let Some(bound) = option.strip_prefix("partition_bound=") {
                     *option = format!("partition_bound={}", redact_partition_bound_for_grammar(bound, grammar));

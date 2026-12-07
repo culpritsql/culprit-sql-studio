@@ -2193,19 +2193,47 @@ pub fn redact_partition_bound_for_grammar(bound: &str, grammar: &GrammarProfile)
     redact_expression_for_grammar(bound, grammar)
 }
 
-/// Validate and redact a standalone single dotted identifier chain (1..=4 parts, e.g. `dbo.orders` or
-/// `secret_db.dbo.orders`) through the canonical multi-mode scanner and N1/N2 database-qualifier rules.
+fn is_forbidden_identifier_char(ch: char) -> bool {
+    ch.is_control()
+        || matches!(
+            ch,
+            '\u{00AD}'
+                | '\u{0600}'..='\u{0605}'
+                | '\u{061C}'
+                | '\u{06DD}'
+                | '\u{070F}'
+                | '\u{0890}'..='\u{0891}'
+                | '\u{08E2}'
+                | '\u{180E}'
+                | '\u{200B}'..='\u{200F}'
+                | '\u{2028}'..='\u{202E}'
+                | '\u{2060}'..='\u{206F}'
+                | '\u{FEFF}'
+                | '\u{FFF9}'..='\u{FFFB}'
+                | '\u{110BD}'
+                | '\u{110CD}'
+                | '\u{13430}'..='\u{1343F}'
+                | '\u{1BCA0}'..='\u{1BCA3}'
+                | '\u{1D173}'..='\u{1D17A}'
+                | '\u{E0001}'
+                | '\u{E0020}'..='\u{E007F}'
+        )
+}
+
+/// Validate and redact a standalone single dotted relation identifier chain (1..=4 parts, e.g. `dbo.orders` or
+/// `secret_db.dbo.orders`) through the canonical multi-mode scanner.
+/// Keeps at most the grammar's trailing relation parts (`1` when two-part names lead with a database unless the
+/// leading qualifier is a declared two-part builtin, `2` otherwise), replacing any preceding qualifiers with `…`.
 /// Returns `None` if the input contains whitespace, comments, literals, quotes that can be strings in any modeled
-/// mode, control characters, extra punctuation, or anything other than an unambiguous identifier chain.
+/// mode, control or Unicode format/BiDi characters, extra punctuation, or anything other than an unambiguous chain.
 pub fn redact_identifier_chain_for_grammar(name: &str, grammar: &GrammarProfile) -> Option<String> {
-    if name.is_empty() || name.len() > 256 || name.chars().any(char::is_control) || grammar.modes.is_empty() {
+    if name.is_empty() || name.len() > 256 || name.chars().any(is_forbidden_identifier_char) || grammar.modes.is_empty()
+    {
         return None;
     }
     let mut scanner = MultiModeScanner::new(name, grammar);
-    let mut items: Vec<StmtItem<'_>> = Vec::with_capacity(7);
+    let mut parts: Vec<StmtItem<'_>> = Vec::with_capacity(4);
     let mut expect_part = true;
-    let mut parts = 0usize;
-    let mut saw_real_ident = false;
 
     loop {
         match scanner.pop().ok()? {
@@ -2214,30 +2242,18 @@ pub fn redact_identifier_chain_for_grammar(name: &str, grammar: &GrammarProfile)
             RawStep::Token(tok) => {
                 if expect_part {
                     match tok.kind {
-                        TokenKind::Word(w) => {
-                            items.push(StmtItem::Word(w));
-                            saw_real_ident = true;
-                        }
-                        TokenKind::QuotedIdentifier(raw) => {
-                            items.push(StmtItem::QuotedIdent(raw));
-                            saw_real_ident = true;
-                        }
-                        TokenKind::Punct("…") if parts == 0 => {
-                            items.push(StmtItem::Ellipsis);
-                        }
+                        TokenKind::Word(w) => parts.push(StmtItem::Word(w)),
+                        TokenKind::QuotedIdentifier(raw) => parts.push(StmtItem::QuotedIdent(raw)),
+                        TokenKind::Punct("…") if parts.is_empty() => parts.push(StmtItem::Ellipsis),
                         _ => return None,
                     }
-                    parts += 1;
-                    if parts > 4 {
+                    if parts.len() > 4 {
                         return None;
                     }
                     expect_part = false;
                 } else {
                     match tok.kind {
-                        TokenKind::Punct(".") => {
-                            items.push(StmtItem::Dot("."));
-                            expect_part = true;
-                        }
+                        TokenKind::Punct(".") => expect_part = true,
                         _ => return None,
                     }
                 }
@@ -2245,11 +2261,39 @@ pub fn redact_identifier_chain_for_grammar(name: &str, grammar: &GrammarProfile)
         }
     }
 
-    if expect_part || !saw_real_ident {
+    if expect_part {
         return None;
     }
+    let has_leading_ellipsis = matches!(parts.first(), Some(StmtItem::Ellipsis));
+    let ident_parts = if has_leading_ellipsis { &parts[1..] } else { &parts[..] };
+    if ident_parts.is_empty() {
+        return None;
+    }
+    let ident_keep_parts: usize = if grammar.two_part_relation_leads_with_database { 1 } else { 2 };
+    let is_declared_builtin_two_part = !has_leading_ellipsis
+        && grammar.two_part_relation_leads_with_database
+        && ident_parts.len() == 2
+        && item_n2_key(ident_parts[0], grammar).is_some_and(|key| {
+            grammar.redact_two_part_builtin_qualifiers.iter().any(|builtin| builtin.eq_ignore_ascii_case(&key))
+        });
+    let (prefix_ellipsis, kept) = if is_declared_builtin_two_part {
+        (false, ident_parts)
+    } else if has_leading_ellipsis || ident_parts.len() > ident_keep_parts {
+        let keep = ident_parts.len().min(ident_keep_parts);
+        (true, &ident_parts[ident_parts.len() - keep..])
+    } else {
+        (false, ident_parts)
+    };
     let mut out = String::with_capacity(name.len());
-    flush_statement(&items, grammar, &mut out);
+    if prefix_ellipsis {
+        out.push_str("….");
+    }
+    for (idx, part) in kept.iter().enumerate() {
+        if idx > 0 {
+            out.push('.');
+        }
+        out.push_str(part.text());
+    }
     (!out.is_empty() && out.len() <= 256).then_some(out)
 }
 
