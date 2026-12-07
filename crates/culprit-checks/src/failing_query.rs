@@ -213,6 +213,7 @@ fn words(wording: &Wording<'_>, runs: &FailingRuns<'_>, diagnosis: &FailureDiagn
     let (how_often, share) = (if rate >= 0.999 { "every" } else { "share" }, format::percent(rate));
     // A statement that stopped running is told in the past.
     let tense = if wording.tense() == Tense::Historical { "past" } else { "present" };
+    let mut title_message = None;
     let title = match (aborted > 0.0, failed > 0.0) {
         (true, true) => t!(
             "check.failing_query.title.fails_or_times_out",
@@ -239,14 +240,19 @@ fn words(wording: &Wording<'_>, runs: &FailingRuns<'_>, diagnosis: &FailureDiagn
             ),
         },
         _ => match &costs.top_error {
-            Some(e) => t!(
-                "check.failing_query.title.fails_with",
-                handle = &handle,
-                tense = tense,
-                how_often = how_often,
-                share = &share,
-                error = e
-            ),
+            Some(e) => {
+                let message = culprit_model::message!(
+                    "check.failing_query.title.fails_with",
+                    handle = &handle,
+                    tense = tense,
+                    how_often = how_often,
+                    share = culprit_model::i18n::MessageValue::Percent(rate),
+                    error = culprit_model::i18n::MessageValue::EngineError(e.clone())
+                );
+                let rendered = message.render();
+                title_message = Some(message);
+                rendered
+            }
             None => t!(
                 "check.failing_query.title.fails",
                 handle = &handle,
@@ -256,44 +262,72 @@ fn words(wording: &Wording<'_>, runs: &FailingRuns<'_>, diagnosis: &FailureDiagn
             ),
         },
     };
-    let (runs_all, ran) = (format::count(q.executions), workload_ran_phrase(Some(question.workload), q));
+    let ran = workload_ran_phrase(Some(question.workload), q);
     let mut parts = vec![if unfinished >= q.executions {
-        t!("check.failing_query.summary.none_finished", n = q.executions, runs = runs_all, ran = ran)
+        culprit_model::message!(
+            "check.failing_query.summary.none_finished",
+            n = q.executions,
+            runs = culprit_model::i18n::MessageValue::Count(q.executions),
+            ran = &ran
+        )
     } else {
-        t!(
+        culprit_model::message!(
             "check.failing_query.summary.unfinished",
             n = unfinished,
-            unfinished = format::count(unfinished),
-            runs = runs_all,
-            ran = ran
+            unfinished = culprit_model::i18n::MessageValue::Count(unfinished),
+            runs = culprit_model::i18n::MessageValue::Count(q.executions),
+            ran = &ran
         )
     }];
     if aborted > 0.0 {
-        let cancelled = format::count(aborted);
         parts.push(match (costs.aborted_mean_ms, timeout) {
-            (Some(ms), Some(_)) => {
-                t!("check.failing_query.summary.cancelled_timeout", cancelled = cancelled, after = format::duration(ms))
-            }
-            (Some(ms), None) => {
-                t!("check.failing_query.summary.cancelled_after", cancelled = cancelled, after = format::duration(ms))
-            }
-            (None, _) => t!("check.failing_query.summary.cancelled", cancelled = cancelled),
+            (Some(ms), Some(_)) => culprit_model::message!(
+                "check.failing_query.summary.cancelled_timeout",
+                cancelled = culprit_model::i18n::MessageValue::Count(aborted),
+                after = culprit_model::i18n::MessageValue::Duration(ms)
+            ),
+            (Some(ms), None) => culprit_model::message!(
+                "check.failing_query.summary.cancelled_after",
+                cancelled = culprit_model::i18n::MessageValue::Count(aborted),
+                after = culprit_model::i18n::MessageValue::Duration(ms)
+            ),
+            (None, _) => culprit_model::message!(
+                "check.failing_query.summary.cancelled",
+                cancelled = culprit_model::i18n::MessageValue::Count(aborted)
+            ),
         });
     }
     if failed > 0.0 {
         parts.push(match &costs.top_error {
-            Some(e) => t!("check.failing_query.summary.errors_recent", failed = format::count(failed), error = e),
-            None => t!("check.failing_query.summary.errors", failed = format::count(failed)),
+            Some(e) => culprit_model::message!(
+                "check.failing_query.summary.errors_recent",
+                failed = culprit_model::i18n::MessageValue::Count(failed),
+                error = culprit_model::i18n::MessageValue::EngineError(e.clone())
+            ),
+            None => culprit_model::message!(
+                "check.failing_query.summary.errors",
+                failed = culprit_model::i18n::MessageValue::Count(failed)
+            ),
         });
     }
-    parts.push(t!("check.failing_query.summary.cost"));
+    parts.push(culprit_model::message!("check.failing_query.summary.cost"));
+    let summary_message = culprit_model::i18n::Message::paragraph(parts);
     let mut f = Words {
         title,
-        summary: parts.join(" "),
+        summary: summary_message.render(),
         impact_label: t!("check.failing_query.impact", share = &share),
         ..Default::default()
     };
+    f.messages.title = title_message;
+    if failed > 0.0 && costs.top_error.is_some() {
+        f.messages.summary = Some(summary_message);
+    }
     let metrics = metrics(runs);
+    if let Some(error) = &costs.top_error
+        && let Some(idx) = u32::try_from(metrics.len().saturating_sub(1)).ok()
+    {
+        f.messages.metric_texts.insert(idx, culprit_model::i18n::MessageValue::EngineError(error.clone()));
+    }
     f.metric_labels = metrics
         .iter()
         .map(|metric| culprit_model::i18n::t(metric.key.as_ref().expect("labeled metric").as_str(), &[]))
