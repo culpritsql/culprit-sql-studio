@@ -534,4 +534,729 @@ mod tests {
             "flattened FindingFacts must refuse more than {limit} metric_texts entries"
         );
     }
+
+    #[derive(Clone, Debug, PartialEq, Eq)]
+    enum CapturedKey {
+        Str(String),
+        U32(u32),
+        Other,
+    }
+
+    #[derive(Debug)]
+    struct TestSerdeError(String);
+    impl std::fmt::Display for TestSerdeError {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str(&self.0)
+        }
+    }
+    impl std::error::Error for TestSerdeError {}
+    impl serde::ser::Error for TestSerdeError {
+        fn custom<T: std::fmt::Display>(msg: T) -> Self {
+            Self(msg.to_string())
+        }
+    }
+    impl serde::de::Error for TestSerdeError {
+        fn custom<T: std::fmt::Display>(msg: T) -> Self {
+            Self(msg.to_string())
+        }
+    }
+
+    /// Minimal non-JSON key-preserving serializer for `FindingMessages` (`metric_texts` only):
+    /// distinguishes `serialize_str` from `serialize_u32` so non-JSON format asymmetry is caught.
+    fn capture_metric_texts_non_json(
+        messages: &FindingMessages,
+    ) -> std::result::Result<Vec<(CapturedKey, serde_json::Value)>, TestSerdeError> {
+        struct StructSer;
+        struct StructState {
+            captured: Vec<(CapturedKey, serde_json::Value)>,
+        }
+        struct MapValueSer;
+        struct MapState {
+            entries: Vec<(CapturedKey, serde_json::Value)>,
+            pending_key: Option<CapturedKey>,
+        }
+        struct KeySer;
+
+        impl serde::Serializer for KeySer {
+            type Ok = CapturedKey;
+            type Error = TestSerdeError;
+            type SerializeSeq = serde::ser::Impossible<CapturedKey, TestSerdeError>;
+            type SerializeTuple = serde::ser::Impossible<CapturedKey, TestSerdeError>;
+            type SerializeTupleStruct = serde::ser::Impossible<CapturedKey, TestSerdeError>;
+            type SerializeTupleVariant = serde::ser::Impossible<CapturedKey, TestSerdeError>;
+            type SerializeMap = serde::ser::Impossible<CapturedKey, TestSerdeError>;
+            type SerializeStruct = serde::ser::Impossible<CapturedKey, TestSerdeError>;
+            type SerializeStructVariant = serde::ser::Impossible<CapturedKey, TestSerdeError>;
+
+            fn serialize_bool(self, _: bool) -> std::result::Result<CapturedKey, TestSerdeError> {
+                Ok(CapturedKey::Other)
+            }
+            fn serialize_i8(self, _: i8) -> std::result::Result<CapturedKey, TestSerdeError> {
+                Ok(CapturedKey::Other)
+            }
+            fn serialize_i16(self, _: i16) -> std::result::Result<CapturedKey, TestSerdeError> {
+                Ok(CapturedKey::Other)
+            }
+            fn serialize_i32(self, _: i32) -> std::result::Result<CapturedKey, TestSerdeError> {
+                Ok(CapturedKey::Other)
+            }
+            fn serialize_i64(self, _: i64) -> std::result::Result<CapturedKey, TestSerdeError> {
+                Ok(CapturedKey::Other)
+            }
+            fn serialize_u8(self, v: u8) -> std::result::Result<CapturedKey, TestSerdeError> {
+                Ok(CapturedKey::U32(u32::from(v)))
+            }
+            fn serialize_u16(self, v: u16) -> std::result::Result<CapturedKey, TestSerdeError> {
+                Ok(CapturedKey::U32(u32::from(v)))
+            }
+            fn serialize_u32(self, v: u32) -> std::result::Result<CapturedKey, TestSerdeError> {
+                Ok(CapturedKey::U32(v))
+            }
+            fn serialize_u64(self, _: u64) -> std::result::Result<CapturedKey, TestSerdeError> {
+                Ok(CapturedKey::Other)
+            }
+            fn serialize_f32(self, _: f32) -> std::result::Result<CapturedKey, TestSerdeError> {
+                Ok(CapturedKey::Other)
+            }
+            fn serialize_f64(self, _: f64) -> std::result::Result<CapturedKey, TestSerdeError> {
+                Ok(CapturedKey::Other)
+            }
+            fn serialize_char(self, v: char) -> std::result::Result<CapturedKey, TestSerdeError> {
+                Ok(CapturedKey::Str(v.to_string()))
+            }
+            fn serialize_str(self, v: &str) -> std::result::Result<CapturedKey, TestSerdeError> {
+                Ok(CapturedKey::Str(v.to_owned()))
+            }
+            fn serialize_bytes(self, _: &[u8]) -> std::result::Result<CapturedKey, TestSerdeError> {
+                Ok(CapturedKey::Other)
+            }
+            fn serialize_none(self) -> std::result::Result<CapturedKey, TestSerdeError> {
+                Ok(CapturedKey::Other)
+            }
+            fn serialize_some<T: ?Sized + Serialize>(self, _: &T) -> std::result::Result<CapturedKey, TestSerdeError> {
+                Ok(CapturedKey::Other)
+            }
+            fn serialize_unit(self) -> std::result::Result<CapturedKey, TestSerdeError> {
+                Ok(CapturedKey::Other)
+            }
+            fn serialize_unit_struct(self, _: &'static str) -> std::result::Result<CapturedKey, TestSerdeError> {
+                Ok(CapturedKey::Other)
+            }
+            fn serialize_unit_variant(
+                self,
+                _: &'static str,
+                _: u32,
+                _: &'static str,
+            ) -> std::result::Result<CapturedKey, TestSerdeError> {
+                Ok(CapturedKey::Other)
+            }
+            fn serialize_newtype_struct<T: ?Sized + Serialize>(
+                self,
+                _: &'static str,
+                v: &T,
+            ) -> std::result::Result<CapturedKey, TestSerdeError> {
+                v.serialize(self)
+            }
+            fn serialize_newtype_variant<T: ?Sized + Serialize>(
+                self,
+                _: &'static str,
+                _: u32,
+                _: &'static str,
+                _: &T,
+            ) -> std::result::Result<CapturedKey, TestSerdeError> {
+                Ok(CapturedKey::Other)
+            }
+            fn serialize_seq(self, _: Option<usize>) -> std::result::Result<Self::SerializeSeq, TestSerdeError> {
+                Err(TestSerdeError("unexpected seq key".into()))
+            }
+            fn serialize_tuple(self, _: usize) -> std::result::Result<Self::SerializeTuple, TestSerdeError> {
+                Err(TestSerdeError("unexpected tuple key".into()))
+            }
+            fn serialize_tuple_struct(
+                self,
+                _: &'static str,
+                _: usize,
+            ) -> std::result::Result<Self::SerializeTupleStruct, TestSerdeError> {
+                Err(TestSerdeError("unexpected tuple struct key".into()))
+            }
+            fn serialize_tuple_variant(
+                self,
+                _: &'static str,
+                _: u32,
+                _: &'static str,
+                _: usize,
+            ) -> std::result::Result<Self::SerializeTupleVariant, TestSerdeError> {
+                Err(TestSerdeError("unexpected tuple variant key".into()))
+            }
+            fn serialize_map(self, _: Option<usize>) -> std::result::Result<Self::SerializeMap, TestSerdeError> {
+                Err(TestSerdeError("unexpected map key".into()))
+            }
+            fn serialize_struct(
+                self,
+                _: &'static str,
+                _: usize,
+            ) -> std::result::Result<Self::SerializeStruct, TestSerdeError> {
+                Err(TestSerdeError("unexpected struct key".into()))
+            }
+            fn serialize_struct_variant(
+                self,
+                _: &'static str,
+                _: u32,
+                _: &'static str,
+                _: usize,
+            ) -> std::result::Result<Self::SerializeStructVariant, TestSerdeError> {
+                Err(TestSerdeError("unexpected struct variant key".into()))
+            }
+        }
+
+        impl serde::ser::SerializeMap for MapState {
+            type Ok = Vec<(CapturedKey, serde_json::Value)>;
+            type Error = TestSerdeError;
+            fn serialize_key<T: ?Sized + Serialize>(&mut self, key: &T) -> std::result::Result<(), TestSerdeError> {
+                self.pending_key = Some(key.serialize(KeySer)?);
+                Ok(())
+            }
+            fn serialize_value<T: ?Sized + Serialize>(&mut self, value: &T) -> std::result::Result<(), TestSerdeError> {
+                let key = self.pending_key.take().ok_or_else(|| TestSerdeError("missing key".into()))?;
+                let val = serde_json::to_value(value).map_err(|e| TestSerdeError(e.to_string()))?;
+                self.entries.push((key, val));
+                Ok(())
+            }
+            fn end(self) -> std::result::Result<Self::Ok, TestSerdeError> {
+                Ok(self.entries)
+            }
+        }
+
+        impl serde::Serializer for MapValueSer {
+            type Ok = Vec<(CapturedKey, serde_json::Value)>;
+            type Error = TestSerdeError;
+            type SerializeSeq = serde::ser::Impossible<Self::Ok, TestSerdeError>;
+            type SerializeTuple = serde::ser::Impossible<Self::Ok, TestSerdeError>;
+            type SerializeTupleStruct = serde::ser::Impossible<Self::Ok, TestSerdeError>;
+            type SerializeTupleVariant = serde::ser::Impossible<Self::Ok, TestSerdeError>;
+            type SerializeMap = MapState;
+            type SerializeStruct = serde::ser::Impossible<Self::Ok, TestSerdeError>;
+            type SerializeStructVariant = serde::ser::Impossible<Self::Ok, TestSerdeError>;
+
+            fn serialize_map(self, _: Option<usize>) -> std::result::Result<MapState, TestSerdeError> {
+                Ok(MapState { entries: Vec::new(), pending_key: None })
+            }
+            fn serialize_bool(self, _: bool) -> std::result::Result<Self::Ok, TestSerdeError> {
+                Err(TestSerdeError("expected map".into()))
+            }
+            fn serialize_i8(self, _: i8) -> std::result::Result<Self::Ok, TestSerdeError> {
+                Err(TestSerdeError("expected map".into()))
+            }
+            fn serialize_i16(self, _: i16) -> std::result::Result<Self::Ok, TestSerdeError> {
+                Err(TestSerdeError("expected map".into()))
+            }
+            fn serialize_i32(self, _: i32) -> std::result::Result<Self::Ok, TestSerdeError> {
+                Err(TestSerdeError("expected map".into()))
+            }
+            fn serialize_i64(self, _: i64) -> std::result::Result<Self::Ok, TestSerdeError> {
+                Err(TestSerdeError("expected map".into()))
+            }
+            fn serialize_u8(self, _: u8) -> std::result::Result<Self::Ok, TestSerdeError> {
+                Err(TestSerdeError("expected map".into()))
+            }
+            fn serialize_u16(self, _: u16) -> std::result::Result<Self::Ok, TestSerdeError> {
+                Err(TestSerdeError("expected map".into()))
+            }
+            fn serialize_u32(self, _: u32) -> std::result::Result<Self::Ok, TestSerdeError> {
+                Err(TestSerdeError("expected map".into()))
+            }
+            fn serialize_u64(self, _: u64) -> std::result::Result<Self::Ok, TestSerdeError> {
+                Err(TestSerdeError("expected map".into()))
+            }
+            fn serialize_f32(self, _: f32) -> std::result::Result<Self::Ok, TestSerdeError> {
+                Err(TestSerdeError("expected map".into()))
+            }
+            fn serialize_f64(self, _: f64) -> std::result::Result<Self::Ok, TestSerdeError> {
+                Err(TestSerdeError("expected map".into()))
+            }
+            fn serialize_char(self, _: char) -> std::result::Result<Self::Ok, TestSerdeError> {
+                Err(TestSerdeError("expected map".into()))
+            }
+            fn serialize_str(self, _: &str) -> std::result::Result<Self::Ok, TestSerdeError> {
+                Err(TestSerdeError("expected map".into()))
+            }
+            fn serialize_bytes(self, _: &[u8]) -> std::result::Result<Self::Ok, TestSerdeError> {
+                Err(TestSerdeError("expected map".into()))
+            }
+            fn serialize_none(self) -> std::result::Result<Self::Ok, TestSerdeError> {
+                Err(TestSerdeError("expected map".into()))
+            }
+            fn serialize_some<T: ?Sized + Serialize>(self, _: &T) -> std::result::Result<Self::Ok, TestSerdeError> {
+                Err(TestSerdeError("expected map".into()))
+            }
+            fn serialize_unit(self) -> std::result::Result<Self::Ok, TestSerdeError> {
+                Err(TestSerdeError("expected map".into()))
+            }
+            fn serialize_unit_struct(self, _: &'static str) -> std::result::Result<Self::Ok, TestSerdeError> {
+                Err(TestSerdeError("expected map".into()))
+            }
+            fn serialize_unit_variant(
+                self,
+                _: &'static str,
+                _: u32,
+                _: &'static str,
+            ) -> std::result::Result<Self::Ok, TestSerdeError> {
+                Err(TestSerdeError("expected map".into()))
+            }
+            fn serialize_newtype_struct<T: ?Sized + Serialize>(
+                self,
+                _: &'static str,
+                _: &T,
+            ) -> std::result::Result<Self::Ok, TestSerdeError> {
+                Err(TestSerdeError("expected map".into()))
+            }
+            fn serialize_newtype_variant<T: ?Sized + Serialize>(
+                self,
+                _: &'static str,
+                _: u32,
+                _: &'static str,
+                _: &T,
+            ) -> std::result::Result<Self::Ok, TestSerdeError> {
+                Err(TestSerdeError("expected map".into()))
+            }
+            fn serialize_seq(self, _: Option<usize>) -> std::result::Result<Self::SerializeSeq, TestSerdeError> {
+                Err(TestSerdeError("expected map".into()))
+            }
+            fn serialize_tuple(self, _: usize) -> std::result::Result<Self::SerializeTuple, TestSerdeError> {
+                Err(TestSerdeError("expected map".into()))
+            }
+            fn serialize_tuple_struct(
+                self,
+                _: &'static str,
+                _: usize,
+            ) -> std::result::Result<Self::SerializeTupleStruct, TestSerdeError> {
+                Err(TestSerdeError("expected map".into()))
+            }
+            fn serialize_tuple_variant(
+                self,
+                _: &'static str,
+                _: u32,
+                _: &'static str,
+                _: usize,
+            ) -> std::result::Result<Self::SerializeTupleVariant, TestSerdeError> {
+                Err(TestSerdeError("expected map".into()))
+            }
+            fn serialize_struct(
+                self,
+                _: &'static str,
+                _: usize,
+            ) -> std::result::Result<Self::SerializeStruct, TestSerdeError> {
+                Err(TestSerdeError("expected map".into()))
+            }
+            fn serialize_struct_variant(
+                self,
+                _: &'static str,
+                _: u32,
+                _: &'static str,
+                _: usize,
+            ) -> std::result::Result<Self::SerializeStructVariant, TestSerdeError> {
+                Err(TestSerdeError("expected map".into()))
+            }
+        }
+
+        impl serde::ser::SerializeStruct for StructState {
+            type Ok = Vec<(CapturedKey, serde_json::Value)>;
+            type Error = TestSerdeError;
+            fn serialize_field<T: ?Sized + Serialize>(
+                &mut self,
+                key: &'static str,
+                value: &T,
+            ) -> std::result::Result<(), TestSerdeError> {
+                if key == "metric_texts" {
+                    self.captured = value.serialize(MapValueSer)?;
+                }
+                Ok(())
+            }
+            fn end(self) -> std::result::Result<Self::Ok, TestSerdeError> {
+                Ok(self.captured)
+            }
+        }
+
+        impl serde::Serializer for StructSer {
+            type Ok = Vec<(CapturedKey, serde_json::Value)>;
+            type Error = TestSerdeError;
+            type SerializeSeq = serde::ser::Impossible<Self::Ok, TestSerdeError>;
+            type SerializeTuple = serde::ser::Impossible<Self::Ok, TestSerdeError>;
+            type SerializeTupleStruct = serde::ser::Impossible<Self::Ok, TestSerdeError>;
+            type SerializeTupleVariant = serde::ser::Impossible<Self::Ok, TestSerdeError>;
+            type SerializeMap = serde::ser::Impossible<Self::Ok, TestSerdeError>;
+            type SerializeStruct = StructState;
+            type SerializeStructVariant = serde::ser::Impossible<Self::Ok, TestSerdeError>;
+
+            fn serialize_struct(
+                self,
+                _: &'static str,
+                _: usize,
+            ) -> std::result::Result<StructState, TestSerdeError> {
+                Ok(StructState { captured: Vec::new() })
+            }
+            fn serialize_bool(self, _: bool) -> std::result::Result<Self::Ok, TestSerdeError> {
+                Err(TestSerdeError("expected struct".into()))
+            }
+            fn serialize_i8(self, _: i8) -> std::result::Result<Self::Ok, TestSerdeError> {
+                Err(TestSerdeError("expected struct".into()))
+            }
+            fn serialize_i16(self, _: i16) -> std::result::Result<Self::Ok, TestSerdeError> {
+                Err(TestSerdeError("expected struct".into()))
+            }
+            fn serialize_i32(self, _: i32) -> std::result::Result<Self::Ok, TestSerdeError> {
+                Err(TestSerdeError("expected struct".into()))
+            }
+            fn serialize_i64(self, _: i64) -> std::result::Result<Self::Ok, TestSerdeError> {
+                Err(TestSerdeError("expected struct".into()))
+            }
+            fn serialize_u8(self, _: u8) -> std::result::Result<Self::Ok, TestSerdeError> {
+                Err(TestSerdeError("expected struct".into()))
+            }
+            fn serialize_u16(self, _: u16) -> std::result::Result<Self::Ok, TestSerdeError> {
+                Err(TestSerdeError("expected struct".into()))
+            }
+            fn serialize_u32(self, _: u32) -> std::result::Result<Self::Ok, TestSerdeError> {
+                Err(TestSerdeError("expected struct".into()))
+            }
+            fn serialize_u64(self, _: u64) -> std::result::Result<Self::Ok, TestSerdeError> {
+                Err(TestSerdeError("expected struct".into()))
+            }
+            fn serialize_f32(self, _: f32) -> std::result::Result<Self::Ok, TestSerdeError> {
+                Err(TestSerdeError("expected struct".into()))
+            }
+            fn serialize_f64(self, _: f64) -> std::result::Result<Self::Ok, TestSerdeError> {
+                Err(TestSerdeError("expected struct".into()))
+            }
+            fn serialize_char(self, _: char) -> std::result::Result<Self::Ok, TestSerdeError> {
+                Err(TestSerdeError("expected struct".into()))
+            }
+            fn serialize_str(self, _: &str) -> std::result::Result<Self::Ok, TestSerdeError> {
+                Err(TestSerdeError("expected struct".into()))
+            }
+            fn serialize_bytes(self, _: &[u8]) -> std::result::Result<Self::Ok, TestSerdeError> {
+                Err(TestSerdeError("expected struct".into()))
+            }
+            fn serialize_none(self) -> std::result::Result<Self::Ok, TestSerdeError> {
+                Err(TestSerdeError("expected struct".into()))
+            }
+            fn serialize_some<T: ?Sized + Serialize>(self, _: &T) -> std::result::Result<Self::Ok, TestSerdeError> {
+                Err(TestSerdeError("expected struct".into()))
+            }
+            fn serialize_unit(self) -> std::result::Result<Self::Ok, TestSerdeError> {
+                Err(TestSerdeError("expected struct".into()))
+            }
+            fn serialize_unit_struct(self, _: &'static str) -> std::result::Result<Self::Ok, TestSerdeError> {
+                Err(TestSerdeError("expected struct".into()))
+            }
+            fn serialize_unit_variant(
+                self,
+                _: &'static str,
+                _: u32,
+                _: &'static str,
+            ) -> std::result::Result<Self::Ok, TestSerdeError> {
+                Err(TestSerdeError("expected struct".into()))
+            }
+            fn serialize_newtype_struct<T: ?Sized + Serialize>(
+                self,
+                _: &'static str,
+                _: &T,
+            ) -> std::result::Result<Self::Ok, TestSerdeError> {
+                Err(TestSerdeError("expected struct".into()))
+            }
+            fn serialize_newtype_variant<T: ?Sized + Serialize>(
+                self,
+                _: &'static str,
+                _: u32,
+                _: &'static str,
+                _: &T,
+            ) -> std::result::Result<Self::Ok, TestSerdeError> {
+                Err(TestSerdeError("expected struct".into()))
+            }
+            fn serialize_seq(self, _: Option<usize>) -> std::result::Result<Self::SerializeSeq, TestSerdeError> {
+                Err(TestSerdeError("expected struct".into()))
+            }
+            fn serialize_tuple(self, _: usize) -> std::result::Result<Self::SerializeTuple, TestSerdeError> {
+                Err(TestSerdeError("expected struct".into()))
+            }
+            fn serialize_tuple_struct(
+                self,
+                _: &'static str,
+                _: usize,
+            ) -> std::result::Result<Self::SerializeTupleStruct, TestSerdeError> {
+                Err(TestSerdeError("expected struct".into()))
+            }
+            fn serialize_tuple_variant(
+                self,
+                _: &'static str,
+                _: u32,
+                _: &'static str,
+                _: usize,
+            ) -> std::result::Result<Self::SerializeTupleVariant, TestSerdeError> {
+                Err(TestSerdeError("expected struct".into()))
+            }
+            fn serialize_map(self, _: Option<usize>) -> std::result::Result<Self::SerializeMap, TestSerdeError> {
+                Err(TestSerdeError("expected struct".into()))
+            }
+            fn serialize_struct_variant(
+                self,
+                _: &'static str,
+                _: u32,
+                _: &'static str,
+                _: usize,
+            ) -> std::result::Result<Self::SerializeStructVariant, TestSerdeError> {
+                Err(TestSerdeError("expected struct".into()))
+            }
+        }
+
+        messages.serialize(StructSer)
+    }
+
+    struct KeyTrackingStats {
+        keys_read: std::cell::Cell<usize>,
+        requested_owned_string: std::cell::Cell<bool>,
+    }
+
+    fn decode_metric_texts_non_json(
+        entries: &[(CapturedKey, serde_json::Value)],
+        stats: &KeyTrackingStats,
+    ) -> std::result::Result<BTreeMap<u32, MessageValue>, TestSerdeError> {
+        struct KeyDe<'a> {
+            key: &'a CapturedKey,
+            stats: &'a KeyTrackingStats,
+        }
+        impl<'de> serde::Deserializer<'de> for KeyDe<'de> {
+            type Error = TestSerdeError;
+            fn deserialize_any<V: serde::de::Visitor<'de>>(
+                self,
+                visitor: V,
+            ) -> std::result::Result<V::Value, TestSerdeError> {
+                self.stats.keys_read.set(self.stats.keys_read.get() + 1);
+                match self.key {
+                    CapturedKey::Str(s) => visitor.visit_borrowed_str(s),
+                    CapturedKey::U32(n) => visitor.visit_u32(*n),
+                    CapturedKey::Other => Err(TestSerdeError("other key".into())),
+                }
+            }
+            fn deserialize_str<V: serde::de::Visitor<'de>>(
+                self,
+                visitor: V,
+            ) -> std::result::Result<V::Value, TestSerdeError> {
+                self.deserialize_any(visitor)
+            }
+            fn deserialize_string<V: serde::de::Visitor<'de>>(
+                self,
+                visitor: V,
+            ) -> std::result::Result<V::Value, TestSerdeError> {
+                self.stats.requested_owned_string.set(true);
+                self.deserialize_any(visitor)
+            }
+            serde::forward_to_deserialize_any! {
+                bool i8 i16 i32 i64 u8 u16 u32 u64 f32 f64 char bytes byte_buf option unit
+                unit_struct newtype_struct seq tuple tuple_struct map struct enum identifier ignored_any
+            }
+        }
+        struct MapDe<'a> {
+            entries: &'a [(CapturedKey, serde_json::Value)],
+            pos: usize,
+            stats: &'a KeyTrackingStats,
+        }
+        impl<'de> serde::de::MapAccess<'de> for MapDe<'de> {
+            type Error = TestSerdeError;
+            fn next_key_seed<K: serde::de::DeserializeSeed<'de>>(
+                &mut self,
+                seed: K,
+            ) -> std::result::Result<Option<K::Value>, TestSerdeError> {
+                let Some((key, _)) = self.entries.get(self.pos) else {
+                    return Ok(None);
+                };
+                seed.deserialize(KeyDe { key, stats: self.stats }).map(Some)
+            }
+            fn next_value_seed<V: serde::de::DeserializeSeed<'de>>(
+                &mut self,
+                seed: V,
+            ) -> std::result::Result<V::Value, TestSerdeError> {
+                let (_, val) = &self.entries[self.pos];
+                self.pos += 1;
+                seed.deserialize(val).map_err(|e| TestSerdeError(e.to_string()))
+            }
+        }
+        struct RootDe<'a> {
+            entries: &'a [(CapturedKey, serde_json::Value)],
+            stats: &'a KeyTrackingStats,
+        }
+        impl<'de> serde::Deserializer<'de> for RootDe<'de> {
+            type Error = TestSerdeError;
+            fn deserialize_any<V: serde::de::Visitor<'de>>(
+                self,
+                visitor: V,
+            ) -> std::result::Result<V::Value, TestSerdeError> {
+                visitor.visit_map(MapDe { entries: self.entries, pos: 0, stats: self.stats })
+            }
+            serde::forward_to_deserialize_any! {
+                bool i8 i16 i32 i64 u8 u16 u32 u64 f32 f64 char str string bytes byte_buf option unit
+                unit_struct newtype_struct seq tuple tuple_struct map struct enum identifier ignored_any
+            }
+        }
+        decode_metric_texts(RootDe { entries, stats })
+    }
+
+    #[test]
+    fn finding_messages_metric_texts_rejects_plus_whitespace_empty_oversized_and_bounds_key_reads() {
+        let oversized_key = format!("1{}", "0".repeat(1024));
+        let oversized_json = format!(r#"{{"metric_texts":{{"{oversized_key}":{{"kind":"text","value":"x"}}}}}}"#);
+        for bad_json in [
+            r#"{"metric_texts":{"+1":{"kind":"text","value":"x"}}}"#,
+            r#"{"metric_texts":{" 1":{"kind":"text","value":"x"}}}"#,
+            r#"{"metric_texts":{"1 ":{"kind":"text","value":"x"}}}"#,
+            r#"{"metric_texts":{"":{"kind":"text","value":"x"}}}"#,
+            oversized_json.as_str(),
+        ] {
+            assert!(
+                serde_json::from_str::<FindingMessages>(bad_json).is_err(),
+                "direct FindingMessages must refuse {bad_json}"
+            );
+            let flattened_json = format!(r#"{{"histogram_columns":[],"index_keys":[],"messages":{bad_json}}}"#);
+            assert!(
+                serde_json::from_str::<FlattenedFindingFacts>(&flattened_json).is_err(),
+                "flattened FindingFacts must refuse {bad_json}"
+            );
+        }
+
+        // R43a-H4: keys must be decoded via borrowed `&str` (`deserialize_str`), never owned `String`,
+        // and entry #65 must fail before reading key #65.
+        let limit = crate::runtime_measurement::MAX_STATEMENT_METRICS;
+        let valid_entries: Vec<(CapturedKey, serde_json::Value)> = (0..limit)
+            .map(|i| (CapturedKey::Str(i.to_string()), serde_json::json!({"kind": "text", "value": format!("v{i}")})))
+            .collect();
+        let stats = KeyTrackingStats { keys_read: 0.into(), requested_owned_string: false.into() };
+        let decoded = decode_metric_texts_non_json(&valid_entries, &stats)
+            .expect("exact limit entries must decode via borrowed str");
+        assert_eq!(decoded.len(), limit);
+        assert!(!stats.requested_owned_string.get(), "decode_metric_texts must not request owned String keys");
+        assert_eq!(stats.keys_read.get(), limit);
+
+        let mut too_many = valid_entries;
+        too_many.push((
+            CapturedKey::Str(format!("1{}", "0".repeat(1024))),
+            serde_json::json!({"kind": "text", "value": "overflow"}),
+        ));
+        let stats_over = KeyTrackingStats { keys_read: 0.into(), requested_owned_string: false.into() };
+        assert!(
+            decode_metric_texts_non_json(&too_many, &stats_over).is_err(),
+            "more than MAX_STATEMENT_METRICS entries must fail"
+        );
+        assert_eq!(
+            stats_over.keys_read.get(),
+            limit,
+            "entry #65 must fail before reading key #65"
+        );
+        assert!(!stats_over.requested_owned_string.get());
+    }
+
+    #[test]
+    fn finding_messages_metric_texts_serialization_and_deserialization_agree_across_generated_maps_and_formats() {
+        let limit = crate::runtime_measurement::MAX_STATEMENT_METRICS;
+        let sample_value = |seed: u32| -> MessageValue {
+            match seed % 8 {
+                0 => MessageValue::Text(format!("table_{seed}")),
+                1 => MessageValue::EngineError(format!("err_{seed}")),
+                2 => MessageValue::Number(f64::from(seed) + 0.5),
+                3 => MessageValue::Count(f64::from(seed)),
+                4 => MessageValue::Duration(f64::from(seed) * 1.25),
+                5 => MessageValue::Bytes(f64::from(seed) * 1024.0),
+                6 => MessageValue::Digits(format!("{seed}000000000")),
+                _ => MessageValue::DateSpan { from: "2026-01-01".into(), to: "2026-01-02".into() },
+            }
+        };
+
+        // Property sweep over deterministic representable maps (0..=MAX_STATEMENT_METRICS entries,
+        // including boundary u32 indices 0, 9, 10, 99, u32::MAX - 1, u32::MAX).
+        let boundary_keys: [u32; 8] = [0, 1, 9, 10, 99, 1000, u32::MAX - 1, u32::MAX];
+        let mut state: u64 = 0x9E37_79B9_7F4A_7C15;
+        let mut next_u32 = || {
+            state ^= state >> 12;
+            state ^= state << 25;
+            state ^= state >> 27;
+            ((state.wrapping_mul(0x2545_F491_4F6C_DD1D)) >> 32) as u32
+        };
+
+        for (case_idx, size) in
+            [0usize, 1, 2, 3, 7, 8, 15, 31, 32, 63, limit, 1, 5, 16, 48, limit].into_iter().enumerate()
+        {
+            let mut metric_texts = BTreeMap::new();
+            if case_idx == 0 {
+                // empty
+            } else if size == boundary_keys.len() {
+                for &k in &boundary_keys {
+                    metric_texts.insert(k, sample_value(k));
+                }
+            } else {
+                let mut i = 0u32;
+                while metric_texts.len() < size {
+                    let key = if i < 2 && case_idx % 2 == 1 {
+                        boundary_keys[(case_idx + i as usize) % boundary_keys.len()]
+                    } else {
+                        next_u32()
+                    };
+                    metric_texts.entry(key).or_insert_with(|| sample_value(i.wrapping_add(case_idx as u32)));
+                    i = i.wrapping_add(1);
+                }
+            }
+
+            let msgs = FindingMessages { title: None, summary: None, metric_texts };
+
+            // 1. Direct JSON round-trip.
+            let json = serde_json::to_string(&msgs).expect("valid map must serialize to JSON");
+            let decoded: FindingMessages = serde_json::from_str(&json).expect("valid JSON must deserialize");
+            assert_eq!(decoded, msgs, "direct JSON mismatch on case {case_idx} (len={size})");
+
+            // 2. Flattened JSON round-trip.
+            let mut base = FindingFacts::default();
+            base.messages = msgs.clone();
+            let wrapped = FlattenedFindingFacts { base, extra: Some(format!("c{case_idx}")) };
+            let flat_json = serde_json::to_string(&wrapped).expect("valid flattened map must serialize");
+            let flat_decoded: FlattenedFindingFacts =
+                serde_json::from_str(&flat_json).expect("valid flattened JSON must deserialize");
+            assert_eq!(flat_decoded, wrapped, "flattened JSON mismatch on case {case_idx} (len={size})");
+
+            // 3. Non-JSON key-preserving format round-trip (catches integer-key serialization asymmetry).
+            let captured = capture_metric_texts_non_json(&msgs).expect("valid map must serialize to non-JSON format");
+            assert_eq!(captured.len(), size);
+            for (k, _) in &captured {
+                assert!(
+                    matches!(k, CapturedKey::Str(_)),
+                    "non-JSON serializer must emit canonical string keys, got {k:?}"
+                );
+            }
+            let stats = KeyTrackingStats { keys_read: 0.into(), requested_owned_string: false.into() };
+            let non_json_decoded =
+                decode_metric_texts_non_json(&captured, &stats).expect("non-JSON serialized map must deserialize");
+            assert_eq!(non_json_decoded, msgs.metric_texts, "non-JSON round-trip mismatch on case {case_idx}");
+            assert!(!stats.requested_owned_string.get());
+        }
+
+        // Oversized representable Rust maps (> MAX_STATEMENT_METRICS) must fail serialization too,
+        // matching deserialization's cap across JSON and non-JSON formats.
+        for over_size in [limit + 1, limit + 16] {
+            let metric_texts: BTreeMap<u32, MessageValue> =
+                (0..over_size as u32).map(|i| (i, MessageValue::Text(format!("v{i}")))).collect();
+            let msgs = FindingMessages { title: None, summary: None, metric_texts };
+            assert!(
+                serde_json::to_string(&msgs).is_err(),
+                "serializing FindingMessages with {over_size} entries must fail"
+            );
+            let mut base = FindingFacts::default();
+            base.messages = msgs.clone();
+            let wrapped = FlattenedFindingFacts { base, extra: None };
+            assert!(
+                serde_json::to_string(&wrapped).is_err(),
+                "serializing flattened FindingFacts with {over_size} entries must fail"
+            );
+            assert!(
+                capture_metric_texts_non_json(&msgs).is_err(),
+                "non-JSON serialization with {over_size} entries must fail"
+            );
+        }
+    }
 }
