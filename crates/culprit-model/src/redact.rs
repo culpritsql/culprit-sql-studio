@@ -259,50 +259,34 @@ pub fn is_valid_timestamp(raw: &str) -> bool {
 
 /// Retained observation labels carry private scope identifiers separately from translated words.
 pub fn redact_scoped_message(message: &mut Message, lookup: &StampLookup<'_>) {
-    match message {
-        Message::Text { text } => *text = redact_scope(text, lookup),
-        Message::Sequence { messages, separator } => {
-            if !is_allowed_sequence_separator(separator) {
-                *separator = " ".into();
-            }
-            for message in messages {
-                redact_scoped_message(message, lookup);
+    use crate::i18n::MessageLeafMut;
+    message.redact_leaves_mut(REDACTED_PLACEHOLDER, &mut |leaf| match leaf {
+        MessageLeafMut::Text(text) => *text = redact_scope(text, lookup),
+        MessageLeafMut::Argument(name, MessageValue::Text(text)) if name == "node" && !text.is_empty() => {
+            *text = lookup.mask(SensitiveKind::Node, text);
+        }
+        MessageLeafMut::Argument(name, MessageValue::Text(text)) if name == "role" && !text.is_empty() => {
+            *text = REDACTED_PLACEHOLDER.into();
+        }
+        MessageLeafMut::Argument(_, MessageValue::EngineError(text)) => {
+            *text = REDACTED_PLACEHOLDER.into();
+        }
+        MessageLeafMut::Argument(_, value @ MessageValue::Digits(_)) => {
+            if let MessageValue::Digits(raw) = value
+                && !is_valid_digits(raw)
+            {
+                *value = MessageValue::Text(REDACTED_PLACEHOLDER.into());
             }
         }
-        Message::Catalog { key, arguments } => {
-            let key_str = crate::i18n::catalog_key_text(crate::i18n::borrow_catalog_key(key));
-            let Some(branches) = crate::i18n::catalog_select_branches(key_str) else {
-                *message = Message::Text { text: REDACTED_PLACEHOLDER.into() };
-                return;
-            };
-            for (name, value) in arguments {
-                match value {
-                    MessageValue::Text(text) if name == "node" && !text.is_empty() => {
-                        *text = lookup.mask(SensitiveKind::Node, text);
-                    }
-                    MessageValue::Text(text) if name == "role" && !text.is_empty() => {
-                        *text = REDACTED_PLACEHOLDER.into();
-                    }
-                    MessageValue::Keyword(kw) => {
-                        if !branches.get(name).is_some_and(|allowed| allowed.contains(kw.as_str())) {
-                            kw.clamp_to_other();
-                        }
-                    }
-                    MessageValue::Digits(raw) if !is_valid_digits(raw) => {
-                        *value = MessageValue::Text(REDACTED_PLACEHOLDER.into());
-                    }
-                    MessageValue::DateSpan { from, to } if !(is_valid_timestamp(from) && is_valid_timestamp(to)) => {
-                        *value = MessageValue::Text(REDACTED_PLACEHOLDER.into());
-                    }
-                    MessageValue::EngineError(text) => {
-                        *text = REDACTED_PLACEHOLDER.into();
-                    }
-                    MessageValue::Message(message) => redact_scoped_message(message, lookup),
-                    _ => {}
-                }
+        MessageLeafMut::Argument(_, value @ MessageValue::DateSpan { .. }) => {
+            if let MessageValue::DateSpan { from, to } = value
+                && !(is_valid_timestamp(from) && is_valid_timestamp(to))
+            {
+                *value = MessageValue::Text(REDACTED_PLACEHOLDER.into());
             }
         }
-    }
+        MessageLeafMut::Argument(_, _) => {}
+    });
 }
 
 /// Redact a recorded catalog message by each argument's declared kind: unregistered catalog keys
@@ -310,34 +294,11 @@ pub fn redact_scoped_message(message: &mut Message, lookup: &StampLookup<'_>) {
 /// branches, engine error text is withheld, text arguments pass through `redact_text`, nested
 /// messages recurse, and validated measurements are kept.
 pub fn redact_recorded_message(message: &mut Message, redact_text: &impl Fn(&str) -> String) {
-    match message {
-        Message::Text { text } => *text = redact_text(text),
-        Message::Sequence { messages, separator } => {
-            if !is_allowed_sequence_separator(separator) {
-                *separator = " ".into();
-            }
-            for message in messages {
-                redact_recorded_message(message, redact_text);
-            }
-        }
-        Message::Catalog { key, arguments } => {
-            let key_str = crate::i18n::catalog_key_text(crate::i18n::borrow_catalog_key(key));
-            let Some(branches) = crate::i18n::catalog_select_branches(key_str) else {
-                *message = Message::Text { text: REDACTED_PLACEHOLDER.into() };
-                return;
-            };
-            for (name, value) in arguments.iter_mut() {
-                match value {
-                    MessageValue::Keyword(kw) => {
-                        if !branches.get(name).is_some_and(|allowed| allowed.contains(kw.as_str())) {
-                            kw.clamp_to_other();
-                        }
-                    }
-                    other => redact_recorded_value(other, redact_text),
-                }
-            }
-        }
-    }
+    use crate::i18n::MessageLeafMut;
+    message.redact_leaves_mut(REDACTED_PLACEHOLDER, &mut |leaf| match leaf {
+        MessageLeafMut::Text(text) => *text = redact_text(text),
+        MessageLeafMut::Argument(_, value) => redact_recorded_value(value, redact_text),
+    });
 }
 
 /// Redact one recorded message argument value by its declared kind.
@@ -366,25 +327,14 @@ pub fn redact_recorded_value(value: &mut MessageValue, redact_text: &impl Fn(&st
 }
 
 pub fn visit_scoped_message(message: &Message, visit: &mut dyn FnMut(SensitiveKind, &str)) {
-    match message {
-        Message::Text { text } => visit_scope(text, visit),
-        Message::Sequence { messages, .. } => {
-            for message in messages {
-                visit_scoped_message(message, visit);
-            }
+    use crate::i18n::MessageLeaf;
+    message.visit_leaves(&mut |leaf| match leaf {
+        MessageLeaf::Text(text) => visit_scope(text, visit),
+        MessageLeaf::Argument(name, MessageValue::Text(text)) if name == "node" && !text.is_empty() => {
+            visit(SensitiveKind::Node, text);
         }
-        Message::Catalog { arguments, .. } => {
-            for (name, value) in arguments {
-                match value {
-                    MessageValue::Text(text) if name == "node" && !text.is_empty() => {
-                        visit(SensitiveKind::Node, text);
-                    }
-                    MessageValue::Message(message) => visit_scoped_message(message, visit),
-                    _ => {}
-                }
-            }
-        }
-    }
+        MessageLeaf::Argument(_, _) => {}
+    });
 }
 
 pub fn visit_localized_text(text: &LocalizedText, visit: &mut dyn FnMut(SensitiveKind, &str)) {

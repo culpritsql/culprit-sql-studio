@@ -47,7 +47,7 @@ impl CollectorRuntime {
             return Err(culprit_core::EngineRefusal::InvalidSource.into());
         }
         if self.providers.iter().any(|(selected, _)| *selected == engine) {
-            return Err(culprit_core::Error::invalid(culprit_core::t!("engine.registry.invalid_qualification")));
+            return Err(culprit_core::Error::invalid(culprit_core::t!("engine.registry.duplicate_provider")));
         }
         self.providers.push((engine, registration));
         Ok(self)

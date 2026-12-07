@@ -211,7 +211,7 @@ pub const TRUSTED_EXTENSION_FUNCTION_SQL: &str = "SELECT EXISTS(SELECT 1 FROM pg
 pub const STATEMENT_EXTENSION_SCHEMA_SQL: &str = "SELECT n.nspname::text AS schema FROM pg_catalog.pg_extension e \
     JOIN pg_catalog.pg_namespace n ON n.oid=e.extnamespace WHERE e.extname='pg_stat_statements'";
 
-pub fn statement_relation(cluster: bool, schema: Option<&str>, profile: &Profile) -> QuotedRelation {
+pub fn statement_relation(cluster: bool, schema: Option<&str>, profile: &Profile) -> Result<QuotedRelation> {
     if cluster {
         QuotedRelation::pg_catalog(profile, "gv$pg_stat_statements")
     } else {
@@ -273,7 +273,7 @@ impl StatementLayout {
                     .columns(sql_bytes.min(CollectionBudget::upper_limits().max_sql_bytes as usize)),
             );
             (
-                QuotedRelation::strict_schema(grammar, schema, "pg_stat_statements"),
+                QuotedRelation::strict_schema(grammar, schema, "pg_stat_statements")?,
                 statement_role,
                 limit.min(culprit_model::limits::MAX_CAPTURE_ROWS as usize),
             )
@@ -458,10 +458,10 @@ mod tests {
         let profile = &culprit_yugabyte_portable::PROFILE;
         assert!(RELATION_COLUMNS_SQL.contains("pg_catalog.to_regclass(($1::text[])[1])"));
         assert!(TRUSTED_EXTENSION_FUNCTION_SQL.contains("n.nspname=($1::text[])[1]"));
-        let own = own_statement_sql(&statement_relation(false, Some("public"), profile));
-        assert!(own.contains("FROM public.pg_stat_statements "));
+        let own = own_statement_sql(&statement_relation(false, Some("public"), profile).unwrap());
+        assert!(own.contains("FROM \"public\".\"pg_stat_statements\" "));
         assert!(own.contains("queryid=($1::bigint[])[1]"));
-        let spaced = QuotedRelation::qualified(profile, "stats views", "gv$pg_settings");
+        let spaced = QuotedRelation::qualified(profile, "stats views", "gv$pg_settings").unwrap();
         assert!(global_metric_settings_sql(&spaced).contains(r#"FROM "stats views"."gv$pg_settings""#));
     }
 }

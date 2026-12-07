@@ -45,7 +45,7 @@ async fn lookup(
 ) -> Result<String> {
     let catalog = crate::read::query_one(reader, CATALOG_SQL).await?.ok_or_else(not_its_own)?;
     let columns = NativeColumns::from_row(&catalog, expected)?;
-    let mut rows = reader.query_text_array(&columns.query(profile), expected.parameters(), 2).await?;
+    let mut rows = reader.query_text_array(&columns.query(profile)?, expected.parameters(), 2).await?;
     if rows.len() != 1 {
         return Err(not_its_own());
     }

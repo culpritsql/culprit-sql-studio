@@ -30,6 +30,7 @@ pub(crate) use message::parse;
 pub use message::{Arg, LabelPosition, argument_kinds, format_message, format_number, select_only_branches};
 pub use plural::PluralRule;
 pub use recorded::{Message, MessageKeyword, MessageValue};
+pub(crate) use recorded::{MessageLeaf, MessageLeafMut};
 
 mod embedded_catalog {
     include!(concat!(env!("OUT_DIR"), "/catalogs.rs"));

@@ -287,3 +287,22 @@ fn showplan_redaction_closes_xml_decl_xmlns_scoped_attrs_split_text_ns_dups_and_
     let out = crate::redact::redact_native_in(&repeated, policy);
     assert_eq!(out, repeated);
 }
+
+#[test]
+fn round40_critical10_showplan_top_level_text_and_cdata_fail_closed() {
+    let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
+    let policy = crate::test_support::engine(&roster, &crate::engine_ids::MSSQL).plan_policy();
+    let failed = culprit_mssql_portable::plan::showplan::redaction_failed();
+
+    for (raw, canary) in [
+        ("<ShowPlanXML/>SELECT 'a <!-- c -->SECRET_CANARY'", "SECRET_CANARY"),
+        ("SELECT 'a <!-- c -->SECRET_PREFIX'<ShowPlanXML/>", "SECRET_PREFIX"),
+        ("<ShowPlanXML/> trailing SECRET_TAIL", "SECRET_TAIL"),
+        ("<ShowPlanXML/><![CDATA[SECRET_TOP_CDATA]]>", "SECRET_TOP_CDATA"),
+    ] {
+        let out = crate::redact::redact_native_in(raw, policy);
+        assert_eq!(out, failed, "top-level text/CDATA must fail closed: {raw:?} -> {out:?}");
+        assert!(!out.contains(canary), "leaked {canary} in {out:?}");
+        assert_eq!(crate::redact::redact_native_in(&out, policy), out);
+    }
+}

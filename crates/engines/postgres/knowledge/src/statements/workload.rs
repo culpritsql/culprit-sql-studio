@@ -297,8 +297,8 @@ mod tests {
     #[test]
     fn one_row_per_native_entry_keeps_roles_and_lifetimes_separate() {
         let profile = &culprit_postgres_portable::PROFILE;
-        let public_pgss = crate::probe::statements_relation("public", profile);
-        let schema_pgss = crate::probe::statements_relation("s", profile);
+        let public_pgss = crate::probe::statements_relation("public", profile).unwrap();
+        let schema_pgss = crate::probe::statements_relation("s", profile).unwrap();
         let base = statements_base(&public_pgss, 160_000, false);
         assert!(base.contains("GROUP BY queryid, userid, dbid, toplevel"), "{base}");
         assert!(base.contains("sum(calls) AS calls") && base.contains("sum(total_exec_time) AS total_ms"));
@@ -326,17 +326,17 @@ mod tests {
     #[test]
     fn dealloc_sql_handles_quoted_schemas_with_whitespace() {
         let profile = &culprit_postgres_portable::PROFILE;
-        let spaced = crate::probe::statements_info_relation("my schema", profile);
-        assert_eq!(dealloc_sql(&spaced), "SELECT dealloc FROM \"my schema\".pg_stat_statements_info");
-        let quoted = crate::probe::statements_info_relation("ops \"one\"", profile);
-        assert_eq!(dealloc_sql(&quoted), "SELECT dealloc FROM \"ops \"\"one\"\"\".pg_stat_statements_info");
+        let spaced = crate::probe::statements_info_relation("my schema", profile).unwrap();
+        assert_eq!(dealloc_sql(&spaced), "SELECT dealloc FROM \"my schema\".\"pg_stat_statements_info\"");
+        let quoted = crate::probe::statements_info_relation("ops \"one\"", profile).unwrap();
+        assert_eq!(dealloc_sql(&quoted), "SELECT dealloc FROM \"ops \"\"one\"\"\".\"pg_stat_statements_info\"");
         assert!(validated_reset("2026-01-01T10:00:00Z").is_ok());
         assert!(validated_reset("2026-01-01'; DROP TABLE x; --").is_err());
     }
 
     #[test]
     fn a_family_counts_texts_not_statement_ids() {
-        let relation = crate::probe::statements_relation("public", &culprit_postgres_portable::PROFILE);
+        let relation = crate::probe::statements_relation("public", &culprit_postgres_portable::PROFILE).unwrap();
         let sql = families_sql(&statements_base(&relation, 160_000, false));
         assert!(sql.contains("count(DISTINCT shape) AS variants"), "{sql}");
         assert!(sql.contains("HAVING count(DISTINCT shape) >= 5"));

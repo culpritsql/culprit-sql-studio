@@ -983,3 +983,190 @@ fn multiline_unlisted_label_fails_closed_without_operator_fallthrough_across_all
         }
     }
 }
+
+#[test]
+fn round40_criticals_explain_operators_multiline_comments_and_user_functions_never_leak() {
+    use culprit_model::plan::{NodeKind, PlanFacts, PlanKind, PlanNode, PlanNodeFacts, PlanNodeNames, PortablePlan};
+
+    let roster = culprit_portable_roster::builtin_roster();
+
+    // Critical #7: SQLite VIRTUAL TABLE INDEX tails and attached database qualifiers.
+    let sqlite_policy = roster.require(&crate::engine_ids::SQLITE).unwrap().plan_policy();
+    let sqlite_vtab = "|--SCAN vtab_csv VIRTUAL TABLE INDEX 0:filename=/etc/passwd&token=SECRET_VTAB";
+    let sqlite_vtab_out = crate::redact::redact_native_in(sqlite_vtab, sqlite_policy);
+    for canary in ["/etc/passwd", "SECRET_VTAB", "filename", "token"] {
+        assert!(!sqlite_vtab_out.contains(canary), "sqlite vtab leaked {canary}: {sqlite_vtab_out:?}");
+    }
+    assert_eq!(crate::redact::redact_native_in(&sqlite_vtab_out, sqlite_policy), sqlite_vtab_out);
+
+    let sqlite_attached = "|--SCAN attached_vault.orders";
+    let sqlite_attached_out = crate::redact::redact_native_in(sqlite_attached, sqlite_policy);
+    assert!(!sqlite_attached_out.contains("attached_vault"), "sqlite attached db leaked: {sqlite_attached_out:?}");
+    assert!(sqlite_attached_out.contains("orders"), "sqlite table should stay: {sqlite_attached_out:?}");
+    assert_eq!(crate::redact::redact_native_in(&sqlite_attached_out, sqlite_policy), sqlite_attached_out);
+
+    let sqlite_junk = "|--SCAN orders host=prod.internal /etc/passwd";
+    let sqlite_junk_out = crate::redact::redact_native_in(sqlite_junk, sqlite_policy);
+    assert!(!sqlite_junk_out.contains("prod.internal") && !sqlite_junk_out.contains("/etc/passwd"), "{sqlite_junk_out:?}");
+    assert_eq!(crate::redact::redact_native_in(&sqlite_junk_out, sqlite_policy), sqlite_junk_out);
+
+    // Critical #7: MySQL EXPLAIN TREE database qualifier stripping and arbitrary tail rejection.
+    let mysql_policy = roster.require(&crate::engine_ids::MYSQL).unwrap().plan_policy();
+    let mysql_tree = "-> Index lookup on prod_db.orders using ix (k='(cost=1 rows=1) SECRET_MYSQL')  (cost=1 rows=1)";
+    let mysql_out = crate::redact::redact_native_in(mysql_tree, mysql_policy);
+    for canary in ["prod_db", "SECRET_MYSQL"] {
+        assert!(!mysql_out.contains(canary), "mysql tree leaked {canary}: {mysql_out:?}");
+    }
+    assert!(mysql_out.contains("orders") && mysql_out.contains("(cost=1 rows=1)"), "{mysql_out:?}");
+    assert_eq!(crate::redact::redact_native_in(&mysql_out, mysql_policy), mysql_out);
+
+    let mysql_backtick = "-> Index lookup on `prod_db`.`orders` using `ix` (k='SECRET_BT')  (cost=1 rows=1)";
+    let mysql_bt_out = crate::redact::redact_native_in(mysql_backtick, mysql_policy);
+    assert!(!mysql_bt_out.contains("prod_db") && !mysql_bt_out.contains("SECRET_BT"), "{mysql_bt_out:?}");
+    assert_eq!(crate::redact::redact_native_in(&mysql_bt_out, mysql_policy), mysql_bt_out);
+
+    let mysql_junk = "-> Nested loop inner join host=prod.internal secret=CANARY_MY_JUNK  (cost=1 rows=1)";
+    let mysql_junk_out = crate::redact::redact_native_in(mysql_junk, mysql_policy);
+    assert!(!mysql_junk_out.contains("prod.internal") && !mysql_junk_out.contains("CANARY_MY_JUNK"), "{mysql_junk_out:?}");
+
+    // Critical #7: ClickHouse remote/URL endpoints and database qualifiers.
+    let ch_policy = roster.require(&crate::engine_ids::CLICKHOUSE).unwrap().plan_policy();
+    for (input, canaries) in [
+        (
+            "ReadFromRemote (prod-shard-01.internal:9000, secret_db.events)",
+            &["prod-shard", "internal", "9000", "secret_db"][..],
+        ),
+        (
+            "ReadFromRemoteParallelReplicas (prod-shard-02.internal:9440, secret_db.events)",
+            &["prod-shard", "internal", "9440", "secret_db"][..],
+        ),
+        ("ReadFromMergeTree (secret_db.events)", &["secret_db"][..]),
+    ] {
+        let out = crate::redact::redact_native_in(input, ch_policy);
+        for canary in canaries {
+            assert!(!out.contains(canary), "clickhouse leaked {canary} in {out:?} (from {input:?})");
+        }
+        assert_eq!(crate::redact::redact_native_in(&out, ch_policy), out);
+    }
+
+    // Critical #7: PostgreSQL / YugabyteDB InitPlan, CTE, and 3-/4-part Foreign/Seq Scan lines.
+    for id in [crate::engine_ids::POSTGRES, crate::engine_ids::YUGABYTE] {
+        let policy = roster.require(&id).unwrap().plan_policy();
+        let bad_initplan = "InitPlan 1 (host=prod.internal, secret=CANARY_IP)";
+        let out = crate::redact::redact_native_in(bad_initplan, policy);
+        assert!(!out.contains("prod.internal") && !out.contains("CANARY_IP"), "{id:?}: {out:?}");
+        assert_eq!(crate::redact::redact_native_in(&out, policy), out);
+
+        let good_initplan = "InitPlan 1 (returns $0, $1)";
+        assert_eq!(crate::redact::redact_native_in(good_initplan, policy), good_initplan);
+
+        let bad_cte = "CTE secret_host/etc/passwd";
+        let out = crate::redact::redact_native_in(bad_cte, policy);
+        assert!(!out.contains("secret_host") && !out.contains("/etc/passwd"), "{id:?}: {out:?}");
+
+        let good_cte = "CTE orders_cte";
+        assert_eq!(crate::redact::redact_native_in(good_cte, policy), good_cte);
+
+        let foreign = "Foreign Scan on prod_db.public.t  (cost=0.00..1.00 rows=1 width=4)";
+        let out = crate::redact::redact_native_in(foreign, policy);
+        assert!(!out.contains("prod_db"), "{id:?} foreign scan leaked db: {out:?}");
+        assert!(out.contains("public.t") && out.contains("(cost=0.00..1.00 rows=1 width=4)"), "{id:?}: {out:?}");
+        assert_eq!(crate::redact::redact_native_in(&out, policy), out);
+
+        let arbitrary = "Seq Scan on orders host=prod.internal secret=CANARY_PG_JUNK  (cost=0.00..1.00 rows=1 width=4)";
+        let out = crate::redact::redact_native_in(arbitrary, policy);
+        assert!(!out.contains("prod.internal") && !out.contains("CANARY_PG_JUNK"), "{id:?}: {out:?}");
+    }
+
+    // Critical #8: Multiline closed comment/quote on EXPLAIN operator line must not bypass fail-closed filtering.
+    for owner in roster.engines() {
+        let id = owner.id();
+        let policy = owner.plan_policy();
+        for (input, canaries) in [
+            ("Seq Scan on orders /* a\nb */  Remote Server: prod_billing_srv", &["Remote Server", "prod_billing_srv"][..]),
+            ("Seq Scan on orders 'a\nb'  Remote Server: prod_billing_srv", &["Remote Server", "prod_billing_srv"][..]),
+            ("Filter: (x = /* a\nb */ 1)  Remote Server: prod_billing_srv", &["Remote Server", "prod_billing_srv"][..]),
+        ] {
+            let out = crate::redact::redact_native_in(input, policy);
+            for canary in canaries {
+                assert!(!out.contains(canary), "{id:?} multiline bypass leaked {canary} in {out:?}");
+            }
+            assert_eq!(crate::redact::redact_native_in(&out, policy), out, "{id:?} not idempotent for {input:?}");
+        }
+    }
+
+    // Critical #9: PlanNode.facts.user_functions must strip server/DB qualifiers and drop non-identifiers on all 6 engines.
+    for owner in roster.engines() {
+        let id = owner.id();
+        let policy = owner.plan_policy();
+        let portable = PortablePlan {
+            engine: id.clone(),
+            kind: PlanKind::Estimated,
+            statement: None,
+            total_cost: 1.0,
+            root: PlanNode {
+                id: 0,
+                names: PlanNodeNames::default(),
+                op: policy.plan_profile().plan_operators.first().copied().unwrap_or("Scan").into(),
+                kind: NodeKind::Scan,
+                detail: None,
+                object: None,
+                index: None,
+                seek_predicate: None,
+                predicate: None,
+                est_rows: 1.0,
+                est_executions: 1.0,
+                act_rows: None,
+                act_executions: None,
+                rows_read: None,
+                table_rows: None,
+                subtree_cost: 1.0,
+                self_cost: 1.0,
+                act_time_ms: None,
+                runtime: None,
+                warnings: vec![],
+                props: culprit_model::Properties::new(),
+                facts: PlanNodeFacts {
+                    user_functions: vec![
+                        "prod_srv.prod_db.dbo.fn_x".into(),
+                        "[prod_srv].[prod_db].[dbo].[fn_y]".into(),
+                        "prod_db.fn_z".into(),
+                        "fn_ok".into(),
+                        "fn_bad; SELECT 'SECRET_UF'".into(),
+                    ],
+                    ..Default::default()
+                },
+                children: vec![],
+            },
+            warnings: vec![],
+            index_hints: vec![],
+            props: culprit_model::Properties::new(),
+            facts: PlanFacts::default(),
+            raw: None,
+            insights: None,
+            view: None,
+        };
+        let redacted = culprit_plans::redact::redact_portable_plan(&portable, policy, None);
+        let funcs = &redacted.root.facts.user_functions;
+        let wire = serde_json::to_string(funcs).unwrap();
+        assert!(!wire.contains("prod_srv"), "{id:?} user_functions leaked server: {wire}");
+        assert!(!wire.contains("SECRET_UF") && !wire.contains("fn_bad"), "{id:?} user_functions leaked non-ident: {wire}");
+        assert!(funcs.iter().any(|f| f == "fn_ok"), "{id:?} lost valid user function: {wire}");
+        if id == crate::engine_ids::MYSQL || id == crate::engine_ids::CLICKHOUSE || id == crate::engine_ids::SQLITE {
+            assert!(!wire.contains("prod_db"), "{id:?} user_functions leaked 2-part db qualifier: {wire}");
+            assert!(!wire.contains("dbo"), "{id:?} user_functions must keep 1 part: {wire}");
+            assert!(funcs.iter().any(|f| f == "fn_x"), "{id:?} expected fn_x: {wire}");
+            assert!(funcs.iter().any(|f| f == "fn_z"), "{id:?} expected fn_z: {wire}");
+        } else {
+            assert!(!wire.contains("prod_db.dbo"), "{id:?} user_functions leaked 3-/4-part db qualifier: {wire}");
+            assert!(funcs.iter().any(|f| f == "dbo.fn_x"), "{id:?} expected dbo.fn_x: {wire}");
+        }
+        if id == crate::engine_ids::MSSQL {
+            let plan = crate::Plan::new(portable).unwrap();
+            let full = crate::redact::redact_plan_in(crate::test_support::plan(&roster, &plan));
+            let full_wire = serde_json::to_string(&full.portable().root.facts.user_functions).unwrap();
+            assert!(!full_wire.contains("prod_srv") && !full_wire.contains("prod_db.dbo"), "{full_wire}");
+            assert!(full.portable().root.facts.user_functions.iter().any(|f| f == "[dbo].[fn_y]"), "{full_wire}");
+        }
+    }
+}

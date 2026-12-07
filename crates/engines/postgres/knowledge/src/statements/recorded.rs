@@ -106,13 +106,13 @@ impl NativeColumns {
         Ok(columns)
     }
 
-    pub fn query(&self, profile: &Profile) -> String {
+    pub fn query(&self, profile: &Profile) -> Result<String> {
         let top = if self.toplevel { "s.toplevel::text" } else { "NULL::text" };
         let since = if self.stats_since { iso_micros("s.stats_since") } else { "NULL::text".into() };
         let top_predicate = if self.toplevel { " AND s.toplevel=(($1::text[])[5])::boolean" } else { "" };
         let since_predicate = if self.stats_since { " AND s.stats_since=(($1::text[])[6])::timestamptz" } else { "" };
-        let relation = QuotedRelation::qualified(profile, &self.schema, "pg_stat_statements");
-        format!(
+        let relation = QuotedRelation::qualified(profile, &self.schema, "pg_stat_statements")?;
+        Ok(format!(
             "SELECT s.queryid::text AS queryid,s.userid::text AS userid,s.dbid::text AS dbid,
              {started} AS postmaster_started_at,{top} AS toplevel,{since} AS stats_since,s.query,
              CASE WHEN pg_catalog.pg_get_userbyid(s.userid)=session_user AND current_user=session_user THEN 't' ELSE 'f' END AS own_query
@@ -123,7 +123,7 @@ impl NativeColumns {
               AND pg_catalog.pg_postmaster_start_time()=(($1::text[])[4])::timestamptz{top_predicate}{since_predicate}
              LIMIT 2",
             started = iso_micros("pg_catalog.pg_postmaster_start_time()"),
-        )
+        ))
     }
 }
 
