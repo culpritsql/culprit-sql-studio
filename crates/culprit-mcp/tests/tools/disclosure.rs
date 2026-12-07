@@ -3053,6 +3053,10 @@ async fn verify_covers_all_subject_kinds_statuses_and_masks_before_after_impact_
             }
         }
 
+        fn evidence_in(&self, _: &culprit_core::SnapshotDraft, _: culprit_core::EngineAccess) -> culprit_core::CheckEvidence {
+            culprit_core::CheckEvidence::Available
+        }
+
         fn run_in(
             &self,
             _: &culprit_core::SnapshotDraft,
@@ -3108,29 +3112,51 @@ async fn verify_covers_all_subject_kinds_statuses_and_masks_before_after_impact_
         }
     }
 
-    let after_phase = Arc::new(AtomicBool::new(false));
-    let f = fixture_configured("verify-all-subjects-statuses", None, |ws| {
-        ws.with_check(Arc::new(AllSubjectVerifyCheck { after_phase: after_phase.clone() }))
-    });
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/mssql-demo.report.json");
-    let before_report = f.ws.analyze_file(&path).unwrap();
-    reports::save_for_connection(&f.ws, CONNECTION, &before_report).unwrap();
-    after_phase.store(true, Ordering::SeqCst);
-
-    let s = server(&f, Options::default());
+    let make_phase = |tag: &str| {
+        let after_phase = Arc::new(AtomicBool::new(false));
+        let f = fixture_configured(tag, None, |ws| {
+            ws.with_check(Arc::new(AllSubjectVerifyCheck { after_phase: after_phase.clone() }))
+        });
+        let before_report = f.ws.analyze_file(&path).unwrap();
+        reports::save_for_connection(&f.ws, CONNECTION, &before_report).unwrap();
+        assert!(
+            f.ws.latest_report(CONNECTION, None)
+                .unwrap()
+                .unwrap()
+                .findings
+                .iter()
+                .any(|finding| finding.id == "unused-index:dbo.secret_idx_fixed"),
+            "before_report must replace initial latest.json for {tag}"
+        );
+        after_phase.store(true, Ordering::SeqCst);
+        f
+    };
 
     // 1. Positive control on Query: before/after impact labels and all statuses are visible.
-    f.ws.set_agent_access(CONNECTION, AgentAccess::Query).unwrap();
-    let query_body = success(&s, "verify", json!({ "connection": CONNECTION })).await;
+    let f_query = make_phase("verify-all-subjects-query");
+    let s_query = server(&f_query, Options::default());
+    f_query.ws.set_agent_access(CONNECTION, AgentAccess::Query).unwrap();
+    let query_body = success(&s_query, "verify", json!({ "connection": CONNECTION })).await;
     let query_json = query_body.to_string();
     assert!(query_json.contains("CANARY_IMPACT_BEFORE_TABLE"), "Query verify should show before impact: {query_body}");
     assert!(query_json.contains("CANARY_IMPACT_AFTER_TABLE"), "Query verify should show after impact: {query_body}");
     assert!(query_json.contains("CANARY_IMPACT_NEW_INDEX"), "Query verify should show new impact: {query_body}");
+    let query_fixed = query_body["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["id"] == "unused-index:dbo.secret_idx_fixed")
+        .expect("Query verify should include fixed index finding");
+    assert_eq!(query_fixed["status"], "fixed");
+    assert_eq!(query_fixed["before"], "CANARY_IMPACT_BEFORE_INDEX");
+    assert!(query_fixed["after"].is_null());
 
-    // 2. Re-save before_report and verify at Stats: cover all 5 SubjectKinds, colonless ID, Fixed/StillPresent/New, and impact masking.
-    reports::save_for_connection(&f.ws, CONNECTION, &before_report).unwrap();
-    f.ws.set_agent_access(CONNECTION, AgentAccess::Stats).unwrap();
-    let stats_body = success(&s, "verify", json!({ "connection": CONNECTION })).await;
+    // 2. Fresh workspace at Stats: cover all 5 SubjectKinds, colonless ID, Fixed/StillPresent/New, and impact masking.
+    let f_stats = make_phase("verify-all-subjects-stats");
+    let s_stats = server(&f_stats, Options::default());
+    f_stats.ws.set_agent_access(CONNECTION, AgentAccess::Stats).unwrap();
+    let stats_body = success(&s_stats, "verify", json!({ "connection": CONNECTION })).await;
     let stats_json = stats_body.to_string();
     for secret in [
         "CANARY_IMPACT_BEFORE_TABLE",
@@ -3154,7 +3180,7 @@ async fn verify_covers_all_subject_kinds_statuses_and_masks_before_after_impact_
         assert!(!stats_json.contains(secret), "verify on Stats leaked `{secret}`: {stats_body}");
     }
 
-    let masker = f.ws.identity_masker();
+    let masker = f_stats.ws.identity_masker();
     let expected_table =
         format!("missing-index:{}", masker.mask(culprit_model::SensitiveKind::NativeIdentity, "dbo.secret_tbl_still"));
     let expected_index_fixed =
@@ -3205,9 +3231,11 @@ async fn verify_covers_all_subject_kinds_statuses_and_masks_before_after_impact_
     assert_eq!(new_entry["after"], "…");
 
     // 3. Explicit absent ID produces VerifyStatus::Unknown without leaking caller input.
-    reports::save_for_connection(&f.ws, CONNECTION, &before_report).unwrap();
+    let f_unknown = make_phase("verify-all-subjects-unknown");
+    let s_unknown = server(&f_unknown, Options::default());
+    f_unknown.ws.set_agent_access(CONNECTION, AgentAccess::Stats).unwrap();
     let unknown_body = success(
-        &s,
+        &s_unknown,
         "verify",
         json!({ "connection": CONNECTION, "finding_ids": ["test.all-subjects:absent_canary_id"] }),
     )
