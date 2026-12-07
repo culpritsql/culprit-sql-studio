@@ -49,4 +49,41 @@ fn s8_mode_disagreement_unterminated_spans_and_limits() {
     for engine in [crate::engine_ids::POSTGRES, crate::engine_ids::YUGABYTE, crate::engine_ids::CLICKHOUSE] {
         assert_eq!(assert_sql_clean(&engine, "SELECT $$unclosed SECRET", &["SECRET"]), "SELECT …", "{engine:?}");
     }
+
+    // Non-ASCII smart quotes and undeclared dollar/backtick delimiters withhold the rest of the statement.
+    for engine in [
+        crate::engine_ids::POSTGRES,
+        crate::engine_ids::YUGABYTE,
+        crate::engine_ids::MYSQL,
+        crate::engine_ids::MSSQL,
+        crate::engine_ids::SQLITE,
+    ] {
+        assert_eq!(
+            assert_sql_clean(&engine, "SELECT * FROM t WHERE name = \u{2018}Alice\u{2019}", &["Alice"]),
+            "SELECT * FROM t WHERE name = …",
+            "{engine:?}"
+        );
+    }
+    for engine in [crate::engine_ids::MYSQL, crate::engine_ids::MSSQL, crate::engine_ids::SQLITE] {
+        assert_eq!(
+            assert_sql_clean(&engine, "SELECT $$hello world$$", &["hello", "world"]),
+            "SELECT …",
+            "{engine:?}"
+        );
+        assert_eq!(
+            assert_sql_clean(&engine, "SELECT $tag$hello world$tag$", &["hello", "world"]),
+            "SELECT …",
+            "{engine:?}"
+        );
+    }
+    for engine in [crate::engine_ids::POSTGRES, crate::engine_ids::YUGABYTE, crate::engine_ids::MSSQL] {
+        assert_eq!(assert_sql_clean(&engine, "SELECT `secret_val` FROM t", &["secret_val"]), "SELECT …", "{engine:?}");
+    }
+    for engine in [crate::engine_ids::POSTGRES, crate::engine_ids::YUGABYTE] {
+        assert_eq!(
+            assert_sql_clean(&engine, "EXPLAIN (ANALYZE true, FORMAT JSON) SELECT 1", &["true", "1"]),
+            "EXPLAIN (ANALYZE ?, FORMAT JSON) SELECT ?",
+            "{engine:?}"
+        );
+    }
 }

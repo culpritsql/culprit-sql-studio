@@ -106,3 +106,29 @@ fn s2_null_is_masked_except_immediately_after_is_or_not() {
         }
     }
 }
+
+#[test]
+fn s2_wildcard_shape_applies_only_directly_after_declared_pattern_operators() {
+    for engine in all_engines() {
+        let grammar = grammar_of(&engine);
+        assert_eq!(
+            redact_sql_for_grammar(
+                "SELECT * FROM t WHERE a = '%secret%' AND b LIKE '%vip%' AND c LIKE '%tail' AND d LIKE 'head%' AND e LIKE 'exact'",
+                grammar,
+            ),
+            "SELECT * FROM t WHERE a = '?' AND b LIKE '%?%' AND c LIKE '%?' AND d LIKE '?%' AND e LIKE '?'",
+            "{engine:?}"
+        );
+    }
+    for engine in [crate::engine_ids::POSTGRES, crate::engine_ids::YUGABYTE] {
+        let grammar = grammar_of(&engine);
+        assert_eq!(
+            redact_sql_for_grammar(
+                "SELECT * FROM t WHERE a ILIKE '%x%' AND b ~~ '%y' AND c ~~* 'z%' AND d !~~ '%w%' AND e !~~* '%q'",
+                grammar,
+            ),
+            "SELECT * FROM t WHERE a ILIKE '%?%' AND b ~~ '%?' AND c ~~* '?%' AND d !~~ '%?%' AND e !~~* '%?'",
+            "{engine:?}"
+        );
+    }
+}

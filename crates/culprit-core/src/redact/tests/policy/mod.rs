@@ -100,41 +100,48 @@ fn property_statement_redactor_hides_canaries_is_idempotent_and_enforces_limits(
     let canary = "CANARY_STMT_987654321";
     let hex_canary = "deadbeef0123456789abcdef";
     let uuid_canary = "550e8400-e29b-41d4-a716-446655440000";
-    let value_slots: Vec<String> = vec![
-        format!("'{canary}'"),
-        format!("N'{canary}'"),
-        format!("E'{canary}'"),
-        format!("_utf8mb4'{canary}'"),
-        format!("DATE'{canary}'"),
-        format!("$${canary}$$"),
-        format!("$tag${canary}$tag$"),
-        format!("\u{2018}{canary}\u{2019}"),
-        "987654321".into(),
-        format!("0x{hex_canary}"),
-        hex_canary.into(),
-        uuid_canary.into(),
-        format!("/* {canary} */"),
-        format!("/*+ INDEX({canary}) */"),
-        format!("-- {canary}\n"),
-        format!("/*+ MAX_EXECUTION_TIME({canary}) */"),
-        format!("OPTION (FAST 987654321, USE HINT('{canary}'))"),
-    ];
-    let statement_forms: Vec<String> = vec![
-        format!("SET app.secret = {canary}"),
-        format!("SET @u := {canary}"),
-        format!("PRAGMA key = {canary}"),
-        format!("COPY users FROM STDIN\n{canary}\n\\."),
-        format!("SELECT * FROM {canary}_srv.{canary}_db.dbo.orders WHERE a = "),
-        format!("SELECT * FROM {canary}_db.public.orders WHERE a = "),
-        format!("{canary}_unknown_lead arg1, arg2"),
-        format!("GRANT SELECT ON {canary}_db.dbo.orders TO {canary}_user"),
-        format!("SELECT * FROM remote({canary}_cluster, {canary}_db, orders)"),
-        format!("SELECT * FROM OPENQUERY({canary}_srv, 'SELECT 1')"),
-        format!("SELECT * FROM dblink({canary}_srv, 'SELECT 1')"),
-    ];
     let mut rng = Rng::seeded(0x5EED_57A7_E001);
     for engine in all_engines() {
         let grammar = grammar_of(&engine);
+        let value_slots: Vec<String> = vec![
+            format!("'{canary}'"),
+            format!("N'{canary}'"),
+            format!("E'{canary}'"),
+            format!("_utf8mb4'{canary}'"),
+            format!("DATE'{canary}'"),
+            format!("$${canary}$$"),
+            format!("$tag${canary}$tag$"),
+            format!("\u{2018}{canary}\u{2019}"),
+            "987654321".into(),
+            format!("0x{hex_canary}"),
+            hex_canary.into(),
+            uuid_canary.into(),
+            format!("/* {canary} */"),
+            format!("/*+ INDEX({canary}) */"),
+            format!("-- {canary}\n"),
+            format!("/*+ MAX_EXECUTION_TIME({canary}) */"),
+            format!("OPTION (FAST 987654321, USE HINT('{canary}'))"),
+        ];
+        let mut statement_forms: Vec<String> = vec![
+            format!("SET app.secret = {canary}"),
+            format!("SET @u := {canary}"),
+            format!("PRAGMA key = {canary}"),
+            format!("COPY users FROM STDIN\n{canary}\n\\."),
+            format!("SELECT * FROM {canary}_srv.{canary}_db.dbo.orders WHERE a = "),
+            format!("SELECT * FROM {canary}_db.public.orders WHERE a = "),
+            format!("{canary}_unknown_lead arg1, arg2"),
+            format!("GRANT SELECT ON {canary}_db.dbo.orders TO {canary}_user"),
+            format!("SELECT * FROM remote('{canary}_cluster', '{canary}_db', 'orders')"),
+            format!("SELECT * FROM OPENQUERY('{canary}_srv', 'SELECT 1')"),
+            format!("SELECT * FROM dblink('{canary}_srv', 'SELECT 1')"),
+        ];
+        if engine == crate::engine_ids::CLICKHOUSE {
+            statement_forms.push(format!("SELECT * FROM remote({canary}_cluster, {canary}_db, orders)"));
+        } else if engine == crate::engine_ids::MSSQL {
+            statement_forms.push(format!("SELECT * FROM OPENQUERY({canary}_srv, 'SELECT 1')"));
+        } else if engine == crate::engine_ids::POSTGRES || engine == crate::engine_ids::YUGABYTE {
+            statement_forms.push(format!("SELECT * FROM dblink({canary}_srv, 'SELECT 1')"));
+        }
         for _ in 0..120 {
             let mut sql = String::from("SELECT id FROM orders WHERE ");
             let clauses = (rng.next_u64() % 4) + 1;
@@ -173,25 +180,33 @@ fn property_statement_redactor_hides_canaries_is_idempotent_and_enforces_limits(
 #[test]
 fn property_expression_redactor_hides_canaries_is_idempotent_and_enforces_limits() {
     let canary = "CANARY_EXPR_987654321";
-    let fragments: Vec<String> = vec![
-        format!("status = '{canary}'"),
-        format!("name = N'{canary}'"),
-        format!("body = $${canary}$$"),
-        "amount > 987654321".into(),
-        "raw = 0xDEADBEEF12345678".into(),
-        "uid = 550e8400-e29b-41d4-a716-446655440000".into(),
-        format!("/* {canary} */ a = 1"),
-        format!("/*+ INDEX({canary}) */ b = 2"),
-        format!("srv_{canary}.db_{canary}.dbo.orders = 1"),
-        format!("EXISTS (SELECT 1 FROM t WHERE tok = '{canary}')"),
-        format!("x = 1; SET app.k = {canary}"),
-        format!("OPENQUERY({canary}_srv, 'SELECT 1')"),
-        format!("remote({canary}_cl, {canary}_db, t)"),
-        format!("dblink({canary}_srv, 'SELECT 1')"),
-    ];
     let mut rng = Rng::seeded(0x5EED_E494_0002);
     for engine in all_engines() {
         let grammar = grammar_of(&engine);
+        let mut fragments: Vec<String> = vec![
+            format!("status = '{canary}'"),
+            format!("name = N'{canary}'"),
+            format!("body = $${canary}$$"),
+            format!("title = \u{2018}{canary}\u{2019}"),
+            "amount > 987654321".into(),
+            "raw = 0xDEADBEEF12345678".into(),
+            "uid = 550e8400-e29b-41d4-a716-446655440000".into(),
+            format!("/* {canary} */ a = 1"),
+            format!("/*+ INDEX({canary}) */ b = 2"),
+            format!("srv_{canary}.db_{canary}.dbo.orders = 1"),
+            format!("EXISTS (SELECT 1 FROM t WHERE tok = '{canary}')"),
+            format!("x = 1; SET app.k = {canary}"),
+            format!("OPENQUERY('{canary}_srv', 'SELECT 1')"),
+            format!("remote('{canary}_cl', '{canary}_db', 't')"),
+            format!("dblink('{canary}_srv', 'SELECT 1')"),
+        ];
+        if engine == crate::engine_ids::MSSQL {
+            fragments.push(format!("OPENQUERY({canary}_srv, 'SELECT 1')"));
+        } else if engine == crate::engine_ids::CLICKHOUSE {
+            fragments.push(format!("remote({canary}_cl, {canary}_db, t)"));
+        } else if engine == crate::engine_ids::POSTGRES || engine == crate::engine_ids::YUGABYTE {
+            fragments.push(format!("dblink({canary}_srv, 'SELECT 1')"));
+        }
         for _ in 0..120 {
             let mut expr = String::new();
             let count = (rng.next_u64() % 3) + 1;

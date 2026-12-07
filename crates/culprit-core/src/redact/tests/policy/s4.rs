@@ -36,10 +36,17 @@ fn s4_gates_parameter_markers_per_grammar_and_blocks_numeric_or_attached_sigils(
             "{engine:?}"
         );
         assert_eq!(
-            assert_sql_clean(&engine, "SELECT arr[1:987654321] FROM orders", &["987654321"]),
-            "SELECT arr[?:?] FROM orders",
+            assert_sql_clean(&engine, "SELECT 1:987654321 FROM orders", &["987654321"]),
+            "SELECT ?:? FROM orders",
             "{engine:?}"
         );
+        if !grammar_of(&engine).accept_bracket_identifiers {
+            assert_eq!(
+                assert_sql_clean(&engine, "SELECT arr[1:987654321] FROM orders", &["987654321"]),
+                "SELECT arr[?:?] FROM orders",
+                "{engine:?}"
+            );
+        }
         assert_eq!(
             assert_sql_clean(
                 &engine,

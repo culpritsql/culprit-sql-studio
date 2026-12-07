@@ -74,8 +74,28 @@ fn name_end(value: &str) -> Option<usize> {
     }
 }
 
+const MSSQL_SIZED_TYPES: &[&str] = &[
+    "char",
+    "varchar",
+    "nchar",
+    "nvarchar",
+    "binary",
+    "varbinary",
+    "decimal",
+    "numeric",
+    "float",
+    "datetime2",
+    "datetimeoffset",
+    "time",
+    "timestamp",
+    "timestamptz",
+    "varying",
+    "bit",
+    "interval",
+];
+
 fn valid_modifiers(name: &str, modifiers: &str) -> bool {
-    if !culprit_model::sql::SIZED_TYPES.iter().any(|sized| sized.eq_ignore_ascii_case(name)) {
+    if !MSSQL_SIZED_TYPES.iter().any(|sized| sized.eq_ignore_ascii_case(name)) {
         return false;
     }
     let Some(parameters) = modifiers.strip_prefix('(').and_then(|value| value.strip_suffix(')')) else { return false };

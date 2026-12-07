@@ -105,6 +105,8 @@ pub struct GrammarProfile {
     pub redact_external_relation_functions: &'static [&'static str],
     /// Declared parameter-marker forms kept by redaction (`"?"`, `"$N"`, `"@name"`, `":name"`) (S4).
     pub redact_parameter_markers: &'static [&'static str],
+    /// Declared pattern operators directly preceding a single-quoted literal whose `%` wildcard shape is kept (S2).
+    pub redact_pattern_operators: &'static [&'static str],
     /// Whether a two-part relation name leads with a database rather than a schema (N2).
     pub two_part_relation_leads_with_database: bool,
     /// Fixed built-in leading qualifiers always kept under N2 (lowercase ASCII).

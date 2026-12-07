@@ -39,4 +39,12 @@ fn n1_three_plus_part_names_keep_last_two_and_empty_parts_keep_only_last() {
         assert_sql_clean(&crate::engine_ids::MYSQL, "SELECT `shop`.`orders`.`id` FROM orders", &["shop"]),
         "SELECT ….`orders`.`id` FROM orders"
     );
+
+    for engine in super::all_engines() {
+        assert_eq!(
+            assert_sql_clean(&engine, "SELECT prod_db.orders.* FROM orders", &["prod_db"]),
+            "SELECT ….orders.* FROM orders",
+            "{engine:?}"
+        );
+    }
 }

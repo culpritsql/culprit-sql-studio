@@ -24,13 +24,18 @@ fn s9_expressions_mask_values_allow_parenthesized_subqueries_and_withhold_cut_cl
             "replace(code, '?', '?') = '?'",
             "{engine:?}"
         );
+        let expected_exists = if grammar.two_part_relation_leads_with_database {
+            "EXISTS (SELECT ? FROM other WHERE other.id = ….id AND other.tok = '?')"
+        } else {
+            "EXISTS (SELECT ? FROM other WHERE other.id = t.id AND other.tok = '?')"
+        };
         assert_eq!(
             assert_expr_clean(
                 &engine,
                 "EXISTS (SELECT 1 FROM other WHERE other.id = t.id AND other.tok = 'SECRET')",
                 &["SECRET"],
             ),
-            "EXISTS (SELECT ? FROM other WHERE other.id = t.id AND other.tok = '?')",
+            expected_exists,
             "{engine:?}"
         );
         assert_eq!(
