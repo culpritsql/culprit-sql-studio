@@ -154,10 +154,16 @@ fn unicode_quote_word_after_closer_and_nested_backtick_block_comments_r45a() {
         let out = assert_prose_clean(&engine, ProseSource::Product, nested_comment, &["SECRET_VALUE"]);
         assert_eq!(out, "…", "{engine:?} R45a-L1 nested block comment inside backtick");
         let balanced_nested = "`/* /* */ */` ok.";
+        let first = redact_prose_for_grammar(balanced_nested, grammar, ProseSource::Product);
         assert_eq!(
-            redact_prose_for_grammar(balanced_nested, grammar, ProseSource::Product),
-            "… ok.",
+            first,
+            "`…` ok.",
             "{engine:?} balanced nested block comment inside backtick"
+        );
+        assert_eq!(
+            redact_prose_for_grammar(&first, grammar, ProseSource::Product),
+            first,
+            "{engine:?} balanced nested block comment inside backtick must be idempotent"
         );
     }
 }

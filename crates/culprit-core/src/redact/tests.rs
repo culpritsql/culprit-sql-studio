@@ -2165,11 +2165,7 @@ fn redact_identifier_chain_respects_grammar_ident_keep_parts_and_rejects_bidi_r4
     let roster = culprit_portable_roster::builtin_roster();
 
     // Two-part-database engines (MySQL, ClickHouse, SQLite): ident_keep_parts = 1.
-    for (id, builtin) in [
-        (crate::engine_ids::MYSQL, "information_schema.tables"),
-        (crate::engine_ids::CLICKHOUSE, "system.parts"),
-        (crate::engine_ids::SQLITE, "main.orders"),
-    ] {
+    for id in [crate::engine_ids::MYSQL, crate::engine_ids::CLICKHOUSE, crate::engine_ids::SQLITE] {
         let g = crate::test_support::engine(&roster, &id).grammar();
         assert_eq!(culprit_model::sql::redact_identifier_chain_for_grammar("orders", g).as_deref(), Some("orders"));
         assert_eq!(
@@ -2197,12 +2193,50 @@ fn redact_identifier_chain_respects_grammar_ident_keep_parts_and_rejects_bidi_r4
             Some("….orders"),
             "{id:?} idempotent"
         );
-        assert_eq!(
-            culprit_model::sql::redact_identifier_chain_for_grammar(builtin, g).as_deref(),
-            Some(builtin),
-            "{id:?} declared builtin"
-        );
+        // Built-in two-part qualifiers come strictly from grammar data (Policy N2: SQLite `main` and `temp` only).
+        for &builtin_qualifier in g.redact_two_part_builtin_qualifiers {
+            let two_part = format!("{builtin_qualifier}.orders");
+            assert_eq!(
+                culprit_model::sql::redact_identifier_chain_for_grammar(&two_part, g).as_deref(),
+                Some(two_part.as_str()),
+                "{id:?} declared builtin {two_part:?} stays intact"
+            );
+            let three_part = format!("cat.{builtin_qualifier}.orders");
+            assert_eq!(
+                culprit_model::sql::redact_identifier_chain_for_grammar(&three_part, g).as_deref(),
+                Some("….orders"),
+                "{id:?} 3-part {three_part:?} strips leading qualifiers"
+            );
+        }
     }
+    // Policy N2 explicit checks: SQLite keeps `main` and `temp`, while MySQL `information_schema` and ClickHouse
+    // `system` are not declared two-part builtins and strip to `….<table>`.
+    let sqlite_g = crate::test_support::engine(&roster, &crate::engine_ids::SQLITE).grammar();
+    assert_eq!(sqlite_g.redact_two_part_builtin_qualifiers, &["main", "temp"]);
+    assert_eq!(
+        culprit_model::sql::redact_identifier_chain_for_grammar("main.orders", sqlite_g).as_deref(),
+        Some("main.orders")
+    );
+    assert_eq!(
+        culprit_model::sql::redact_identifier_chain_for_grammar("temp.orders", sqlite_g).as_deref(),
+        Some("temp.orders")
+    );
+    assert_eq!(
+        culprit_model::sql::redact_identifier_chain_for_grammar("cat.main.orders", sqlite_g).as_deref(),
+        Some("….orders")
+    );
+    let mysql_g = crate::test_support::engine(&roster, &crate::engine_ids::MYSQL).grammar();
+    assert!(mysql_g.redact_two_part_builtin_qualifiers.is_empty());
+    assert_eq!(
+        culprit_model::sql::redact_identifier_chain_for_grammar("information_schema.tables", mysql_g).as_deref(),
+        Some("….tables")
+    );
+    let clickhouse_g = crate::test_support::engine(&roster, &crate::engine_ids::CLICKHOUSE).grammar();
+    assert!(clickhouse_g.redact_two_part_builtin_qualifiers.is_empty());
+    assert_eq!(
+        culprit_model::sql::redact_identifier_chain_for_grammar("system.parts", clickhouse_g).as_deref(),
+        Some("….parts")
+    );
 
     // Schema-leading engines (PostgreSQL, YugabyteDB, MSSQL): ident_keep_parts = 2.
     for id in [crate::engine_ids::POSTGRES, crate::engine_ids::YUGABYTE, crate::engine_ids::MSSQL] {
