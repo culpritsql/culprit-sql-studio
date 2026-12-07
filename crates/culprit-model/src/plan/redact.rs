@@ -1356,12 +1356,20 @@ fn line_spans(raw: &str) -> Vec<(usize, usize)> {
     lines
 }
 
-/// Mark every line touched by a multi-line or unclosed SQL quote/comment span in ONE linear scanner
-/// pass over the full text per backslash mode.
-fn mark_multiline_spans(raw: &str, lines: &[(usize, usize)], grammar: &GrammarProfile) -> Vec<bool> {
-    let mut marked = vec![false; lines.len()];
+/// Collect sorted, disjoint inclusive line ranges `(start_line, end_line)` for every multi-line or
+/// unclosed SQL quote/comment span across all backslash modes of `grammar`.
+///
+/// Only genuinely overlapping ranges (`next.start <= cur.end`) are merged; merely adjacent ranges
+/// (`next.start == cur.end + 1`) stay separate so consecutive spans never bleed across line
+/// boundaries.
+fn collect_multiline_span_ranges(
+    raw: &str,
+    lines: &[(usize, usize)],
+    grammar: &GrammarProfile,
+) -> Vec<(usize, usize)> {
+    let mut ranges: Vec<(usize, usize)> = Vec::new();
     if lines.is_empty() {
-        return marked;
+        return ranges;
     }
     let double_quote = crate::sql::redact::double_quote_for(grammar, false);
     let modes = crate::sql::redact::redact_backslash_modes(grammar);
@@ -1369,41 +1377,43 @@ fn mark_multiline_spans(raw: &str, lines: &[(usize, usize)], grammar: &GrammarPr
         let mode = SqlMode { backslash, double_quote };
         let mut cursor = 0usize;
         scan_spanned(raw, ScanOptions::for_redact_mode(grammar, mode), |start, end, span| {
-            let unclosed_or_multiline = match span {
+            let closed = match span {
                 RawSpan::StringLiteral { closed, .. }
                 | RawSpan::DollarString { closed, .. }
                 | RawSpan::BlockComment { closed, .. }
-                | RawSpan::QuotedIdentifier { closed, .. } => !closed || raw[start..end].contains(['\n', '\r']),
-                _ => false,
+                | RawSpan::QuotedIdentifier { closed, .. } => closed,
+                _ => return true,
             };
-            if unclosed_or_multiline {
-                while cursor + 1 < lines.len() && lines[cursor + 1].0 <= start {
-                    cursor += 1;
+            while cursor + 1 < lines.len() && lines[cursor + 1].0 <= start {
+                cursor += 1;
+            }
+            let stop_line = if !closed {
+                lines.len() - 1
+            } else {
+                let mut last = cursor;
+                while last + 1 < lines.len() && lines[last + 1].0 < end {
+                    last += 1;
                 }
-                let is_unclosed = matches!(
-                    span,
-                    RawSpan::StringLiteral { closed: false, .. }
-                        | RawSpan::DollarString { closed: false, .. }
-                        | RawSpan::BlockComment { closed: false, .. }
-                        | RawSpan::QuotedIdentifier { closed: false, .. }
-                );
-                let stop_line = if is_unclosed {
-                    lines.len() - 1
-                } else {
-                    let mut last = cursor;
-                    while last + 1 < lines.len() && lines[last + 1].0 < end {
-                        last += 1;
-                    }
-                    last
-                };
-                for slot in &mut marked[cursor..=stop_line] {
-                    *slot = true;
-                }
+                last
+            };
+            if !closed || stop_line > cursor {
+                ranges.push((cursor, stop_line));
             }
             true
         });
     }
-    marked
+    ranges.sort_unstable();
+    let mut merged: Vec<(usize, usize)> = Vec::with_capacity(ranges.len());
+    for (s, e) in ranges {
+        if let Some(last) = merged.last_mut()
+            && s <= last.1
+        {
+            last.1 = last.1.max(e);
+        } else {
+            merged.push((s, e));
+        }
+    }
+    merged
 }
 
 fn redact_text_plan_with(raw: &str, grammar: &GrammarProfile, vocab: &PlanVocab<'_>) -> String {
@@ -1414,21 +1424,21 @@ fn redact_text_plan_with(raw: &str, grammar: &GrammarProfile, vocab: &PlanVocab<
     if lines.is_empty() {
         return String::new();
     }
-    let multiline = mark_multiline_spans(raw, &lines, grammar);
+    let ranges = collect_multiline_span_ranges(raw, &lines, grammar);
     let mut out = Vec::with_capacity(lines.len());
     let mut i = 0usize;
+    let mut range_idx = 0usize;
     let mut in_known_label = false;
 
     while i < lines.len() {
-        if multiline[i] {
-            let mut j = i + 1;
-            while j < lines.len() && multiline[j] {
-                j += 1;
-            }
-            let block_start = lines[i].0;
-            let block_end = lines[j - 1].1;
+        if let Some(&(span_start, span_end)) = ranges.get(range_idx)
+            && i == span_start
+        {
+            range_idx += 1;
+            let block_start = lines[span_start].0;
+            let block_end = lines[span_end].1;
             let block = &raw[block_start..block_end];
-            let first_line = &raw[lines[i].0..lines[i].1];
+            let first_line = &raw[lines[span_start].0..lines[span_start].1];
             let first_body = first_line.trim_start();
             let indent = &first_line[..first_line.len() - first_body.len()];
             let redacted = if let Some((key, _)) = first_body.split_once(": ") {
@@ -1449,7 +1459,7 @@ fn redact_text_plan_with(raw: &str, grammar: &GrammarProfile, vocab: &PlanVocab<
             };
             out.push(redacted);
             in_known_label = false;
-            i = j;
+            i = span_end + 1;
             continue;
         }
 
