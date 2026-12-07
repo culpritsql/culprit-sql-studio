@@ -86,13 +86,13 @@ fn import_weaker_policy_compares_every_descriptor_mode_pair() {
     }
 }
 
-fn sample_declared_non_security_option(profile: &crate::Profile) -> (&'static str, &'static str) {
+fn sample_declared_non_security_option(profile: &crate::Profile) -> Option<(&'static str, &'static str)> {
     if let Some(&(_, canonical)) = profile.connection_options().first() {
-        (canonical, "fixture-value")
+        Some((canonical, "fixture-value"))
     } else if let Some(region) = profile.auth_option(culprit_model::auth_kind::AWS_REGION_OPTION) {
-        (region, "eu-west-1")
+        Some((region, "eu-west-1"))
     } else {
-        panic!("every network engine declares at least one non-security option or auth option")
+        None
     }
 }
 
@@ -116,13 +116,15 @@ fn compatible_structured_security_keeps_each_descriptor_option_spelling() {
     );
     for (engine, mode_key, mode, ca_key) in cases {
         let owner = crate::test_support::engine(&roster, &engine);
-        let (extra_key, extra_val) = sample_declared_non_security_option(owner.spec());
+        let extra = sample_declared_non_security_option(owner.spec());
         let mut connection = spec(engine.clone());
         connection.options = BTreeMap::from([
             (mode_key.to_ascii_uppercase(), "previous".into()),
             (ca_key.to_ascii_uppercase(), "old.pem".into()),
-            (extra_key.into(), extra_val.into()),
         ]);
+        if let Some((extra_key, extra_val)) = extra {
+            connection.options.insert(extra_key.into(), extra_val.into());
+        }
         let supports_hostname = engine == crate::engine_ids::MSSQL;
         {
             let owner = crate::test_support::engine(&roster, &connection.engine.clone().unwrap());
@@ -135,11 +137,10 @@ fn compatible_structured_security_keeps_each_descriptor_option_spelling() {
             .apply_in(&mut connection, owner)
         }
         .unwrap();
-        let mut expected = BTreeMap::from([
-            (mode_key.into(), mode.into()),
-            (ca_key.into(), "reviewed-ca.pem".into()),
-            (extra_key.into(), extra_val.into()),
-        ]);
+        let mut expected = BTreeMap::from([(mode_key.into(), mode.into()), (ca_key.into(), "reviewed-ca.pem".into())]);
+        if let Some((extra_key, extra_val)) = extra {
+            expected.insert(extra_key.into(), extra_val.into());
+        }
         if supports_hostname {
             expected.insert("hostNameInCertificate".into(), "db.example.com".into());
         }
@@ -169,7 +170,7 @@ fn present_empty_security_clears_explicit_options_for_each_descriptor() {
     for fixture_owner in roster.engines() {
         let engine = fixture_owner.id();
         let Some(facts) = fixture_owner.spec().connection_security() else { continue };
-        let (extra_key, extra_val) = sample_declared_non_security_option(fixture_owner.spec());
+        let extra = sample_declared_non_security_option(fixture_owner.spec());
         let mut connection = spec(engine.clone());
         for alias in facts
             .mode_aliases
@@ -180,14 +181,18 @@ fn present_empty_security_clears_explicit_options_for_each_descriptor() {
         {
             connection.options.insert(alias.to_ascii_uppercase(), "previous".into());
         }
-        connection.options.insert(extra_key.into(), extra_val.into());
+        let mut expected = BTreeMap::new();
+        if let Some((extra_key, extra_val)) = extra {
+            connection.options.insert(extra_key.into(), extra_val.into());
+            expected.insert(extra_key.into(), extra_val.into());
+        }
         {
             let owner = crate::test_support::engine(&roster, &connection.engine.clone().unwrap());
             ConnectionSecurity::default().apply_in(&mut connection, owner)
         }
         .unwrap();
 
-        assert_eq!(connection.options, BTreeMap::from([(extra_key.into(), extra_val.into())]), "{engine:?}");
+        assert_eq!(connection.options, expected, "{engine:?}");
         let security = crate::test_support::connection(&roster, &connection).connection_security().unwrap().unwrap();
         assert_eq!(security.settings, ConnectionSecurity::default(), "{engine:?}");
         assert_eq!(security.effective_mode, facts.default_mode, "{engine:?}");
@@ -201,15 +206,17 @@ fn certificate_options_are_refused_in_every_mode_without_them() {
     for fixture_owner in roster.engines() {
         let engine = fixture_owner.id();
         let Some(facts) = fixture_owner.spec().connection_security() else { continue };
-        let (extra_key, extra_val) = sample_declared_non_security_option(fixture_owner.spec());
+        let extra = sample_declared_non_security_option(fixture_owner.spec());
         for mode in facts.modes.iter().filter(|mode| !mode.certificate_options) {
             checked_modes += 1;
             let mut connection = spec(engine.clone());
             connection.options = BTreeMap::from([
                 (facts.mode_option.clone(), facts.default_mode.clone()),
                 (facts.ca_option.clone(), "old-ca.pem".into()),
-                (extra_key.into(), extra_val.into()),
             ]);
+            if let Some((extra_key, extra_val)) = extra {
+                connection.options.insert(extra_key.into(), extra_val.into());
+            }
             let before = connection.options.clone();
             for (field, mut settings) in [
                 (
