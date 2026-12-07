@@ -470,6 +470,11 @@ pub trait Dialect: Send + Sync {
     /// A name quoted for a script, with its closing delimiter doubled so a name can never end the quoting early.
     fn quote(&self, ident: &str) -> String;
 
+    /// Quote an event-session identifier. Defaults to [`Dialect::quote`].
+    fn quote_event_session(&self, ident: &str) -> crate::Result<String> {
+        Ok(self.quote(ident))
+    }
+
     /// Names joined with dots, each quoted: `[dbo].[orders]`, `public.orders`.
     fn qualified(&self, parts: &[&str]) -> String {
         parts.iter().map(|p| self.quote(p)).collect::<Vec<_>>().join(".")

@@ -22,6 +22,10 @@ impl Dialect for Mssql {
         format!("[{}]", ident.replace(']', "]]"))
     }
 
+    fn quote_event_session(&self, ident: &str) -> culprit_model::Result<String> {
+        quote_event_session_identifier(ident)
+    }
+
     fn plan_column_reference_alias_suffix(&self) -> bool {
         true
     }

@@ -1,6 +1,7 @@
 //! Portable models and shared primitives for Culprit. The ownership derive is compiled on the host.
 
 pub mod actual;
+pub mod advice_sql;
 #[cfg(not(culprit_browser_catalog))]
 pub mod analysis_provenance;
 mod auth_kind;
@@ -116,6 +117,11 @@ pub mod derived_diagnosis;
 #[cfg(not(culprit_browser_catalog))]
 pub mod reports;
 
+pub use advice_sql::{
+    AdviceIdentifierQuote, AdviceLiteralStyle, AdvicePart, AdviceProductText, AdviceSizeUnit, AdviceSql,
+    AdviceSqlBuilder, MAX_ADVICE_EXPRESSION_BYTES, MAX_ADVICE_IDENTIFIER_BYTES, MAX_ADVICE_VALUE_BYTES,
+    StatementSqlSource, SuggestedSql,
+};
 #[cfg(not(culprit_browser_catalog))]
 pub use analysis_provenance::{
     AnalysisExtension, AnalysisOrigin, AnalysisProvenance, AnalysisStage, CollectionProvenance, PipelineProvenance,
