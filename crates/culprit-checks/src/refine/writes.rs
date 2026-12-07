@@ -195,10 +195,9 @@ pub fn apply<F: RefinableFinding, P: RefinePlan, C: RefineQueryCosts, V, W, T, T
         if let Evidence::Cold { once: true, .. } = d.evidence {
             findings[d.into].finding_mut().severity = Severity::Low;
         }
-        let target = findings[d.into].finding_mut();
         let mut note = None;
         match d.evidence {
-            Evidence::Bloat(bloat) => target.caveats.push(t!(
+            Evidence::Bloat(bloat) => findings[d.into].finding_mut().caveats.push(t!(
                 "refine.writes.bloat_caveat",
                 bytes = format::bytes(bloat.bytes),
                 table = leaf(&finding_table(&a.source)),
@@ -206,19 +205,25 @@ pub fn apply<F: RefinableFinding, P: RefinePlan, C: RefineQueryCosts, V, W, T, T
             )),
             Evidence::Cold { query, rows, log, once } => {
                 if let Some((w, q)) = s.workload.and_then(|w| Some((w, w.query(&query)?))) {
-                    let (handle, rows, bytes) =
-                        (cx.query_handle_of(q).leading_words(), format::count(rows), format::bytes(log.bytes));
-                    target.summary.push(' ');
-                    target.summary.push_str(&match log.per_row {
-                        Some(per_row) => t!(
+                    use culprit_model::i18n::MessageValue;
+                    let handle = cx.query_handle_of(q).leading_words();
+                    let sentence = match log.per_row {
+                        Some(per_row) => culprit_model::message!(
                             "refine.writes.cold_per_row",
                             handle = handle,
-                            rows = rows,
-                            bytes = &bytes,
-                            per_row = format::bytes(per_row)
+                            rows = MessageValue::Count(rows),
+                            bytes = MessageValue::Bytes(log.bytes),
+                            per_row = MessageValue::Bytes(per_row)
                         ),
-                        None => t!("refine.writes.cold", handle = handle, rows = rows, bytes = &bytes),
-                    });
+                        None => culprit_model::message!(
+                            "refine.writes.cold",
+                            handle = handle,
+                            rows = MessageValue::Count(rows),
+                            bytes = MessageValue::Bytes(log.bytes)
+                        ),
+                    };
+                    super::append_summary_message(&mut findings[d.into], sentence);
+                    let target = findings[d.into].finding_mut();
                     target.metrics.push(Metric::said(
                         key!("refine.writes.metric.wal_its_update_wrote"),
                         log.bytes,
@@ -227,11 +232,11 @@ pub fn apply<F: RefinableFinding, P: RefinePlan, C: RefineQueryCosts, V, W, T, T
                     if once {
                         target.caveats.insert(0, t!("refine.writes.cold_once", window = w.window_phrase()));
                     }
-                    note = Some(t!("refine.writes.cold_note", bytes = bytes));
+                    note = Some(t!("refine.writes.cold_note", bytes = format::bytes(log.bytes)));
                 }
             }
             Evidence::Large => {
-                joined.insert(target.id.clone());
+                joined.insert(findings[d.into].finding().id.clone());
             }
         }
         a.render(findings, note);
@@ -290,8 +295,7 @@ pub fn apply<F: RefinableFinding, P: RefinePlan, C: RefineQueryCosts, V, W, T, T
             let statements = listed.iter().map(|q| StatementUse { query: *q, writes: writes_rows(&q.text) }).collect();
             restate_large_rows(&table_context, &table, facts, statements)
         };
-        let f = f_entry.finding_mut();
-        f.summary = restated;
+        super::replace_summary_text(f_entry, restated);
         let writers: Vec<_> = listed
             .iter()
             .filter_map(|q| {
@@ -300,10 +304,10 @@ pub fn apply<F: RefinableFinding, P: RefinePlan, C: RefineQueryCosts, V, W, T, T
                 (written == table_key).then_some((*q, verb, bytes))
             })
             .collect();
-        if let Some(said) = log_of_writers(cx, &writers) {
-            f.summary.push(' ');
-            f.summary.push_str(&said);
+        if let Some(said) = log_of_writers_message(cx, &writers) {
+            super::append_summary_message(f_entry, said);
         }
+        let f = f_entry.finding_mut();
         let total = writers.iter().map(|(_, _, bytes)| bytes).sum();
         let metric = key!("refine.writes.metric.log_written_by_its_writes");
         match f.metrics.iter_mut().find(|m| m.is(metric)) {
@@ -324,8 +328,12 @@ pub fn apply<F: RefinableFinding, P: RefinePlan, C: RefineQueryCosts, V, W, T, T
 
 /// What the engine calls its log, as a sentence names it.
 fn log_name(profile: &Profile) -> String {
+    log_name_message(profile).render()
+}
+
+fn log_name_message(profile: &Profile) -> culprit_model::i18n::Message {
     let log = profile.statement_metrics().log;
-    t!("refine.writes.log_name", log = wire_name(&log))
+    culprit_model::message!("refine.writes.log_name", log = wire_name(&log))
 }
 
 /// Log a statement wrote for each row it changed, when it counted them.
@@ -334,20 +342,25 @@ fn per_row<P, C, V, W, T>(q: &QueryStat<P, C, V, W, T>, bytes: f64) -> Option<f6
 }
 
 /// The log the writes of a large-rows table made, said once for all of them.
-fn log_of_writers<F, P: RefinePlan, C, V, W, T, Tb: RefineTable>(
+fn log_of_writers_message<F, P: RefinePlan, C, V, W, T, Tb: RefineTable>(
     cx: &RefineContext<'_, F, P, C, V, W, T, Tb>,
     writers: &[(&QueryStat<P, C, V, W, T>, &'static str, f64)],
-) -> Option<String> {
-    let log = log_name(cx.profile);
-    let a_row = |bytes: f64, rows: Option<f64>| rows.filter(|r| *r > 0.0).map(|r| format::bytes(bytes / r));
+) -> Option<culprit_model::i18n::Message> {
+    use culprit_model::i18n::{Message, MessageValue};
+    let log = log_name_message(cx.profile);
+    let a_row = |bytes: f64, rows: Option<f64>| rows.filter(|r| *r > 0.0).map(|r| MessageValue::Bytes(bytes / r));
     if let [(q, _, bytes)] = writers {
-        let (handle, bytes, per_row) =
-            (cx.query_handle_of(q).leading_words(), format::bytes(*bytes), a_row(*bytes, q.rows));
+        let (handle, bytes_val, per_row) =
+            (cx.query_handle_of(q).leading_words(), MessageValue::Bytes(*bytes), a_row(*bytes, q.rows));
         return Some(match per_row {
-            Some(per_row) => {
-                t!("refine.writes.one_writer_per_row", handle = handle, bytes = bytes, log = log, per_row = per_row)
-            }
-            None => t!("refine.writes.one_writer", handle = handle, bytes = bytes, log = log),
+            Some(per_row) => culprit_model::message!(
+                "refine.writes.one_writer_per_row",
+                handle = handle,
+                bytes = bytes_val,
+                log = log,
+                per_row = per_row
+            ),
+            None => culprit_model::message!("refine.writes.one_writer", handle = handle, bytes = bytes_val, log = log),
         });
     }
     let mut kinds: Vec<(&'static str, usize, f64, Option<f64>)> = Vec::new();
@@ -367,9 +380,9 @@ fn log_of_writers<F, P: RefinePlan, C, V, W, T, Tb: RefineTable>(
         [] => return None,
         [(verb, n, bytes, rows)] => {
             let per_row = a_row(*bytes, *rows);
-            let (count, bytes) = (n.to_string(), format::bytes(*bytes));
+            let (count, bytes) = (MessageValue::Digits(n.to_string()), MessageValue::Bytes(*bytes));
             match per_row {
-                Some(per_row) => t!(
+                Some(per_row) => culprit_model::message!(
                     "refine.writes.one_kind_per_row",
                     n = *n,
                     count = count,
@@ -378,32 +391,48 @@ fn log_of_writers<F, P: RefinePlan, C, V, W, T, Tb: RefineTable>(
                     log = log,
                     per_row = per_row
                 ),
-                None => t!("refine.writes.one_kind", n = *n, count = count, verb = *verb, bytes = bytes, log = log),
+                None => culprit_model::message!(
+                    "refine.writes.one_kind",
+                    n = *n,
+                    count = count,
+                    verb = *verb,
+                    bytes = bytes,
+                    log = log
+                ),
             }
         }
         _ => {
-            let parts: Vec<String> = kinds
+            let parts: Vec<Message> = kinds
                 .iter()
                 .map(|(verb, n, bytes, rows)| {
-                    let writes = t!("refine.writes.writes", verb = *verb, n = *n, count = n.to_string());
+                    let writes = culprit_model::message!(
+                        "refine.writes.writes",
+                        verb = *verb,
+                        n = *n,
+                        count = MessageValue::Digits(n.to_string())
+                    );
                     match a_row(*bytes, *rows) {
-                        Some(per_row) => t!(
+                        Some(per_row) => culprit_model::message!(
                             "refine.writes.logged_by_per_row",
-                            bytes = format::bytes(*bytes),
+                            bytes = MessageValue::Bytes(*bytes),
                             writes = writes,
                             per_row = per_row
                         ),
-                        None => t!("refine.writes.logged_by", bytes = format::bytes(*bytes), writes = writes),
+                        None => culprit_model::message!(
+                            "refine.writes.logged_by",
+                            bytes = MessageValue::Bytes(*bytes),
+                            writes = writes
+                        ),
                     }
                 })
                 .collect();
-            t!(
+            culprit_model::message!(
                 "refine.writes.kinds",
                 n = writers.len(),
-                count = writers.len().to_string(),
-                total = format::bytes(total),
+                count = MessageValue::Digits(writers.len().to_string()),
+                total = MessageValue::Bytes(total),
                 log = log,
-                parts = format::list(&parts)
+                parts = Message::list(parts)
             )
         }
     })

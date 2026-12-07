@@ -104,6 +104,114 @@ impl RefinableFinding for Finding<FindingFacts> {
     }
 }
 
+/// Prepend a typed catalog message ahead of a finding's summary text and recorded summary message together.
+pub(crate) fn prepend_summary_parts(
+    summary: &mut String,
+    messages: &mut culprit_model::finding::FindingMessages,
+    lead: culprit_model::i18n::Message,
+) {
+    let rendered = lead.render();
+    *summary = [rendered, std::mem::take(summary)].join(" ");
+    if let Some(existing) = messages.summary.take() {
+        messages.summary = Some(culprit_model::i18n::Message::prepend_paragraph(lead, existing));
+    }
+}
+
+/// Append a typed catalog message after a finding's summary text and recorded summary message together.
+pub(crate) fn append_summary_parts(
+    summary: &mut String,
+    messages: &mut culprit_model::finding::FindingMessages,
+    tail: culprit_model::i18n::Message,
+) {
+    let rendered = tail.render();
+    let trimmed = summary.trim_end();
+    if trimmed.len() != summary.len() {
+        summary.truncate(trimmed.len());
+    }
+    if !summary.is_empty() {
+        summary.push(' ');
+    }
+    summary.push_str(&rendered);
+    if let Some(existing) = messages.summary.take() {
+        messages.summary = Some(culprit_model::i18n::Message::append_paragraph(existing, tail));
+    }
+}
+
+/// Append a typed catalog message to a refinable finding's summary and recorded summary message together.
+pub(crate) fn append_summary_message<F: RefinableFinding>(f: &mut F, tail: culprit_model::i18n::Message) {
+    let finding = f.finding_mut();
+    append_summary_parts(&mut finding.summary, &mut finding.facts.portable_mut().messages, tail);
+}
+
+/// Replace a finding's title text and recorded title message together.
+pub(crate) fn replace_title_parts(
+    title: &mut String,
+    messages: &mut culprit_model::finding::FindingMessages,
+    replacement: culprit_model::i18n::Message,
+) {
+    *title = replacement.render();
+    if messages.title.is_some() {
+        messages.title = Some(replacement);
+    }
+}
+
+/// Replace a finding's summary wholesale with plain text, clearing any stale recorded summary message.
+pub(crate) fn replace_summary_text<F: RefinableFinding>(f: &mut F, replacement: String) {
+    let finding = f.finding_mut();
+    finding.summary = replacement;
+    finding.facts.portable_mut().messages.summary = None;
+}
+
+/// Strip a quoted database qualifier prefix across display prose and recorded title/summary messages together.
+pub(crate) fn replace_prefix_parts(
+    title: &mut String,
+    summary: &mut String,
+    verify: &mut [String],
+    caveats: &mut [String],
+    fix_summary: Option<&mut String>,
+    messages: &mut culprit_model::finding::FindingMessages,
+    prefix: &str,
+    replacement: &str,
+) {
+    *title = title.replace(prefix, replacement);
+    *summary = summary.replace(prefix, replacement);
+    for line in verify.iter_mut().chain(caveats.iter_mut()) {
+        *line = line.replace(prefix, replacement);
+    }
+    if let Some(fix) = fix_summary {
+        *fix = fix.replace(prefix, replacement);
+    }
+    if let Some(recorded) = &mut messages.title {
+        recorded.replace_text(prefix, replacement);
+    }
+    if let Some(recorded) = &mut messages.summary {
+        recorded.replace_text(prefix, replacement);
+    }
+}
+
+/// Copy matching metrics from `source` onto `target`, keeping recorded `metric_texts` aligned by index.
+pub(crate) fn extend_metrics_from<F: RefinableFinding>(
+    target: &mut F,
+    source: &F,
+    mut keep: impl FnMut(&culprit_model::Metric, &[culprit_model::Metric]) -> bool,
+) {
+    let src_finding = source.finding();
+    let src_texts = &source.facts().messages.metric_texts;
+    let dst_finding = target.finding_mut();
+    for (src_idx, metric) in src_finding.metrics.iter().enumerate() {
+        if !keep(metric, &dst_finding.metrics) {
+            continue;
+        }
+        let dst_idx = dst_finding.metrics.len();
+        dst_finding.metrics.push(metric.clone());
+        if let Some(recorded) = u32::try_from(src_idx).ok().and_then(|i| src_texts.get(&i))
+            && let Ok(dst_key) = u32::try_from(dst_idx)
+        {
+            dst_finding.facts.portable_mut().messages.metric_texts.insert(dst_key, recorded.clone());
+        }
+    }
+}
+
 /// A query plan value that can expose its admitted portable plan to refinement.
 pub trait RefinePlan {
     fn admitted_portable(&self, plans: Option<CheckPlans<'_>>) -> Option<&PortablePlan>;
@@ -436,7 +544,8 @@ pub struct RefineHost<'a, F> {
     /// Re-run plan insights on a subset of query IDs when an automatic-index finding splits.
     pub rebuild_plan_insights: Option<&'a dyn Fn(&[String], &FindingId) -> Option<F>>,
     /// Restate a heavy-query title with absolute cost in place of its time share.
-    pub title_with_cost: Option<&'a dyn Fn(&str, f64, &str) -> Option<String>>,
+    pub title_with_cost:
+        Option<&'a dyn Fn(&str, f64, &culprit_model::i18n::Message) -> Option<culprit_model::i18n::Message>>,
     /// Engine-declared predicate recognizing engine-native maintenance fixes that already refresh statistics.
     pub fix_refreshes_statistics: Option<fn(&str, &GrammarProfile) -> bool>,
 }

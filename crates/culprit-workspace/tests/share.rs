@@ -515,3 +515,154 @@ fn the_browser_demos_finding_exports_are_the_exports_of_the_demo_reports() {
     let stale: Vec<&String> = saved.keys().filter(|k| !expected.contains(*k)).collect();
     assert!(stale.is_empty(), "findings the demo reports no longer have: {stale:?}");
 }
+
+fn collect_catalog_message_ids(message: &culprit_model::i18n::Message, out: &mut Vec<String>) {
+    use culprit_model::i18n::{Message, MessageValue, borrow_catalog_key, catalog_key_text};
+    match message {
+        Message::Text { .. } => {}
+        Message::Catalog { key, arguments } => {
+            out.push(catalog_key_text(borrow_catalog_key(key)).to_owned());
+            for value in arguments.values() {
+                if let MessageValue::Message(nested) = value {
+                    collect_catalog_message_ids(nested, out);
+                }
+            }
+        }
+        Message::Sequence { messages, .. } => {
+            for item in messages {
+                collect_catalog_message_ids(item, out);
+            }
+        }
+    }
+}
+
+fn message_ids(message: &culprit_model::i18n::Message) -> Vec<String> {
+    let mut ids = Vec::new();
+    collect_catalog_message_ids(message, &mut ids);
+    ids
+}
+
+fn sentence_count(text: &str) -> usize {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return 0;
+    }
+    let bytes = trimmed.as_bytes();
+    let mut count = 0usize;
+    for (idx, &b) in bytes.iter().enumerate() {
+        if matches!(b, b'.' | b'!' | b'?') && bytes.get(idx + 1).is_none_or(u8::is_ascii_whitespace) {
+            count += 1;
+        }
+    }
+    count.max(1)
+}
+
+#[test]
+fn demo_findings_redacted_recorded_messages_match_granted_sentences_and_ids() {
+    let roster = culprit_portable_roster::builtin_roster();
+    let demos = [
+        ("postgres-demo.json", include_str!("../../../fixtures/postgres-demo.json")),
+        ("mysql-demo.json", include_str!("../../../fixtures/mysql-demo.json")),
+        ("mssql-demo.json", include_str!("../../../fixtures/mssql-demo.json")),
+        ("sqlite-demo.json", include_str!("../../../fixtures/sqlite-demo.json")),
+        ("clickhouse-demo.json", include_str!("../../../fixtures/clickhouse-demo.json")),
+        ("yugabyte-demo.json", include_str!("../../../fixtures/yugabyte-demo.json")),
+    ];
+
+    let mut saw_mysql_failing_query = false;
+    for (fixture_name, raw) in demos {
+        let snapshot: culprit_core::SnapshotDraft = serde_json::from_str(raw).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        let report = culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap();
+        let resolved = culprit_core::ResolvedSnapshot::resolve(&report.snapshot, &roster).unwrap();
+
+        for finding in &report.findings {
+            let redacted = culprit_core::redact::redact_finding_in(finding, &resolved).unwrap();
+
+            if let Some(granted_summary) = &finding.facts.base.messages.summary {
+                assert_eq!(
+                    granted_summary.render(),
+                    finding.summary,
+                    "{fixture_name} {}: recorded summary must match granted summary text",
+                    finding.id
+                );
+                let redacted_summary = redacted.facts.base.messages.summary.as_ref().unwrap_or_else(|| {
+                    panic!("{fixture_name} {}: redacted finding lost recorded summary message", finding.id)
+                });
+                assert_eq!(
+                    redacted_summary.render(),
+                    redacted.summary,
+                    "{fixture_name} {}: redacted recorded summary must match redacted summary text",
+                    finding.id
+                );
+                assert_eq!(
+                    message_ids(redacted_summary),
+                    message_ids(granted_summary),
+                    "{fixture_name} {}: redacted summary message ids must match granted message ids",
+                    finding.id
+                );
+                assert_eq!(
+                    sentence_count(&redacted.summary),
+                    sentence_count(&finding.summary),
+                    "{fixture_name} {}: redacted summary sentence count must match granted summary\ngranted:  {}\nredacted: {}",
+                    finding.id,
+                    finding.summary,
+                    redacted.summary
+                );
+
+                if fixture_name == "mysql-demo.json" && finding.check.as_str() == "failing-query" {
+                    saw_mysql_failing_query = true;
+                    let ids = message_ids(redacted_summary);
+                    assert!(
+                        ids.starts_with(&[
+                            "refine.presentation.cost_of_the_statements".to_owned(),
+                            "support.cost.time_over".to_owned(),
+                        ]),
+                        "mysql failing-query recorded summary must lead with refine's cost message: {ids:?}"
+                    );
+                    assert!(
+                        redacted.summary.starts_with("The associated statements used "),
+                        "mysql failing-query redacted summary lost refine's cost lead: {}",
+                        redacted.summary
+                    );
+                    assert!(
+                        redacted.summary.contains("[redacted]"),
+                        "mysql failing-query redacted summary must mask engine error: {}",
+                        redacted.summary
+                    );
+                    assert!(
+                        !redacted.summary.contains("1205 lock wait timeout"),
+                        "mysql failing-query redacted summary leaked engine error: {}",
+                        redacted.summary
+                    );
+                }
+            }
+
+            if let Some(granted_title) = &finding.facts.base.messages.title {
+                assert_eq!(
+                    granted_title.render(),
+                    finding.title,
+                    "{fixture_name} {}: recorded title must match granted title text",
+                    finding.id
+                );
+                let redacted_title = redacted.facts.base.messages.title.as_ref().unwrap_or_else(|| {
+                    panic!("{fixture_name} {}: redacted finding lost recorded title message", finding.id)
+                });
+                assert_eq!(
+                    redacted_title.render(),
+                    redacted.title,
+                    "{fixture_name} {}: redacted recorded title must match redacted title text",
+                    finding.id
+                );
+                assert_eq!(
+                    message_ids(redacted_title),
+                    message_ids(granted_title),
+                    "{fixture_name} {}: redacted title message ids must match granted message ids",
+                    finding.id
+                );
+            }
+        }
+    }
+
+    assert!(saw_mysql_failing_query, "expected mysql-demo.json to emit a failing-query finding with recorded summary");
+}

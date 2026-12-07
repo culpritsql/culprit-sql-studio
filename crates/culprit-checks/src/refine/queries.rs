@@ -3,13 +3,16 @@
 use culprit_check_kit::statement_handle::app_queries_with_profile;
 use culprit_check_kit::workload_finding::slow_log_only;
 use culprit_model::finding::{FindingPlanChange, FindingRole};
+use culprit_model::i18n::{Message, MessageValue};
 use culprit_model::refinement::RefinementDecision;
 use culprit_model::workload::QueryStat;
-use culprit_model::{format, t};
 
-use crate::regression::regression_timeline_with;
+use crate::regression::regression_timeline_message_with;
 
-use super::{RefinableFinding, RefineContext, RefinePlan, RefinePlanVariant, RefineTable, merge, query_is_history};
+use super::{
+    RefinableFinding, RefineContext, RefinePlan, RefinePlanVariant, RefineTable, append_summary_message,
+    extend_metrics_from, merge, query_is_history,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Policy {
@@ -70,14 +73,14 @@ impl ReadChange {
         (after > before * 2.0).then(|| Self { from: change.from.clone(), to: change.to.clone(), before, after })
     }
 
-    fn render(&self, history: bool) -> String {
-        t!(
+    fn message(&self, history: bool) -> Message {
+        culprit_model::message!(
             "refine.queries.scan_came_with_plan_change",
             from = &self.from,
-            before = format::count(self.before),
+            before = MessageValue::Count(self.before),
             to = &self.to,
             history = if history { "yes" } else { "no" },
-            after = format::count(self.after)
+            after = MessageValue::Count(self.after)
         )
     }
 }
@@ -139,13 +142,9 @@ fn decide<F: RefinableFinding, P: RefinePlan, C, V: RefinePlanVariant, W, T, Tb:
 }
 
 pub fn add_metrics<F: RefinableFinding>(target: &mut F, source: &F) {
-    let target = target.finding_mut();
-    for m in &source.finding().metrics {
-        let already_present = !m.key.is_empty() && target.metrics.iter().any(|metric| metric.is(&m.key));
-        if !already_present {
-            target.metrics.push(m.clone());
-        }
-    }
+    extend_metrics_from(target, source, |m, existing| {
+        m.key.is_empty() || !existing.iter().any(|metric| metric.is(&m.key))
+    });
 }
 
 /// The step in the runs a regression finding (`source`) tells, as the finding that takes it in says it,
@@ -155,16 +154,27 @@ pub fn timeline<F: RefinableFinding, P: RefinePlan, C, V: RefinePlanVariant, W, 
     source: &F,
     named: bool,
 ) -> Option<String> {
+    timeline_message(cx, source, named).map(|message| message.render())
+}
+
+/// Typed catalog-message form of [`timeline`].
+pub fn timeline_message<F: RefinableFinding, P: RefinePlan, C, V: RefinePlanVariant, W, T, Tb: RefineTable>(
+    cx: &RefineContext<'_, F, P, C, V, W, T, Tb>,
+    source: &F,
+    named: bool,
+) -> Option<Message> {
     let query = single(source)?;
     let facts = source.facts();
     match facts.refine_role {
         Some(FindingRole::Regression) => {
             let workload = cx.snapshot.workload?;
-            let time_noun =
-                t!("queries.time_noun", of = if slow_log_only(Some(workload)) { "slow_log" } else { "database" });
+            let time_noun = culprit_model::message!(
+                "queries.time_noun",
+                of = if slow_log_only(Some(workload)) { "slow_log" } else { "database" }
+            );
             let app_queries: Vec<&QueryStat<P, C, V, W, T>> =
                 app_queries_with_profile(cx.snapshot.queries(), cx.profile, cx.host.is_monitoring_text).collect();
-            regression_timeline_with(
+            regression_timeline_message_with(
                 workload,
                 cx.snapshot.server.started_at.as_deref(),
                 query,
@@ -177,7 +187,7 @@ pub fn timeline<F: RefinableFinding, P: RefinePlan, C, V: RefinePlanVariant, W, 
             if wording.query != query || facts.plan_change.as_ref() != Some(&wording.change) {
                 return None;
             }
-            Some(if named { &wording.named_query } else { &wording.single_query }.clone())
+            Some(Message::from(if named { &wording.named_query } else { &wording.single_query }))
         }
         _ => None,
     }
@@ -208,9 +218,8 @@ pub fn apply<F: RefinableFinding, P: RefinePlan, C, V: RefinePlanVariant, W, T, 
         }
         match d.action {
             Action::Timeline => {
-                if let Some(sentence) = timeline(cx, &source, false) {
-                    let target = findings[d.into].finding_mut();
-                    target.summary = format!("{} {sentence}", target.summary.trim_end());
+                if let Some(sentence) = timeline_message(cx, &source, false) {
+                    append_summary_message(&mut findings[d.into], sentence);
                 }
                 add_metrics(&mut findings[d.into], &source);
                 let src = source.finding();
@@ -231,15 +240,14 @@ pub fn apply<F: RefinableFinding, P: RefinePlan, C, V: RefinePlanVariant, W, T, 
                     continue;
                 };
                 let named = findings[d.into].finding().queries.len() > 1;
-                let sentence = timeline(cx, &source, named);
+                let sentence = timeline_message(cx, &source, named);
                 let history = query_is_history(s.workload, s.workload_absence_problem, q);
-                let target = findings[d.into].finding_mut();
-                target.summary = [target.summary.trim_end()]
-                    .into_iter()
-                    .chain(sentence.as_deref())
-                    .chain([reads.render(history).as_str()])
-                    .collect::<Vec<_>>()
-                    .join(" ");
+                let mut added = Vec::new();
+                if let Some(sentence) = sentence {
+                    added.push(sentence);
+                }
+                added.push(reads.message(history));
+                append_summary_message(&mut findings[d.into], Message::paragraph(added));
                 add_metrics(&mut findings[d.into], &source);
             }
         }
