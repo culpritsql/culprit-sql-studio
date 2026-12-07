@@ -812,7 +812,35 @@ mod tests {
         assert!(!is_timestamp_scan_id("20261011T120001.1234567890Z"));
 
         // Depth 1, 2, 3 nested Text leaves and raw forms are withheld through mask_localized_text.
-        let sample_key = english.keys().next().expect("catalog has keys").to_owned();
+        let (sample_key, sample_arg) = english
+            .keys()
+            .find_map(|key| {
+                let template = english.message(key)?;
+                let arg_kinds = culprit_model::i18n::argument_kinds(template).ok()?;
+                let arg = arg_kinds.keys().find(|arg| {
+                    let probe = Message::Catalog {
+                        key: key.to_owned(),
+                        arguments: BTreeMap::from([(arg.to_string(), MessageValue::Text(CANARY.to_owned()))]),
+                    };
+                    probe.render().contains(CANARY)
+                })?;
+                Some((key.to_owned(), arg.clone()))
+            })
+            .expect("catalog has at least one key that renders a text argument");
+        let depth_3 = Message::Catalog {
+            key: sample_key.clone(),
+            arguments: BTreeMap::from([(
+                sample_arg.clone(),
+                MessageValue::Message(Box::new(Message::Sequence {
+                    messages: vec![Message::Text { text: CANARY.to_owned() }],
+                    separator: ", ".to_owned(),
+                })),
+            )]),
+        };
+        assert!(
+            depth_3.render().contains(CANARY),
+            "depth-3 sample key `{sample_key}` arg `{sample_arg}` must interpolate into render() before masking"
+        );
         let depth_values = [
             (1, MessageValue::Message(Box::new(Message::Text { text: CANARY.to_owned() }))),
             (
@@ -822,19 +850,7 @@ mod tests {
                     separator: " ".to_owned(),
                 })),
             ),
-            (
-                3,
-                MessageValue::Message(Box::new(Message::Catalog {
-                    key: sample_key.clone(),
-                    arguments: BTreeMap::from([(
-                        "nested".to_owned(),
-                        MessageValue::Message(Box::new(Message::Sequence {
-                            messages: vec![Message::Text { text: CANARY.to_owned() }],
-                            separator: ", ".to_owned(),
-                        })),
-                    )]),
-                })),
-            ),
+            (3, MessageValue::Message(Box::new(depth_3))),
         ];
         for key in english.keys() {
             let template = english.message(key).expect("english key has template");

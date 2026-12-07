@@ -396,15 +396,27 @@ impl Journal {
         Ok(())
     }
 
+    pub(super) const MAX_SCOPED_OBSERVATION_IDS: usize = 10_000;
+
     pub(super) fn scoped_observation_ids(&self, id: &str, revision: &str) -> Result<Vec<String>> {
+        self.scoped_observation_ids_limited(id, revision, Self::MAX_SCOPED_OBSERVATION_IDS)
+    }
+
+    pub(super) fn scoped_observation_ids_limited(
+        &self,
+        id: &str,
+        revision: &str,
+        limit: usize,
+    ) -> Result<Vec<String>> {
+        let cap = i64::try_from(limit).unwrap_or(i64::MAX);
         let mut stmt = self
             .conn
             .prepare(
-                "SELECT observation_id FROM captures WHERE saved_id=?1 AND saved_generation=?2 ORDER BY epoch, sequence",
+                "SELECT observation_id FROM captures WHERE saved_id=?1 AND saved_generation=?2 ORDER BY epoch DESC, sequence DESC LIMIT ?3",
             )
             .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         let mut rows = stmt
-            .query(params![id, revision])
+            .query(params![id, revision, cap])
             .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         let mut ids = Vec::new();
         while let Some(row) = rows

@@ -1038,5 +1038,31 @@ async fn list_scoped_observation_ids_returns_empty_on_uninitialized_outbox_and_f
         "partially damaged outbox must fail closed"
     );
 
+    // 4. Scoped listing enforces an explicit row LIMIT (newest first).
+    let bounded = base.join("bounded");
+    let mut outbox =
+        Outbox::create(crate::capture::test_capture_admission(), &bounded, OutboxLimits::default()).unwrap();
+    outbox.recover().await.unwrap();
+    let mut created_ids = Vec::new();
+    for _ in 0..3 {
+        let mut active = outbox.reserve_saved("fixture", &request(), route).await.unwrap();
+        created_ids.push(active.identity().observation_id.clone());
+        sealed(&mut active).await;
+        active.finish().await.unwrap();
+    }
+    drop(outbox);
+    let identity = read_identity(&bounded).unwrap();
+    let journal = repository::Journal::open_scoped(
+        &bounded.join(crate::journal_open::CAPTURE_JOURNAL_FILENAME),
+        &identity.id,
+    )
+    .unwrap();
+    let limited = journal.scoped_observation_ids_limited(route.id, route.generation, 2).unwrap();
+    assert_eq!(limited.len(), 2, "scoped_observation_ids_limited must cap returned rows");
+    assert_eq!(limited, vec![created_ids[2].clone(), created_ids[1].clone()]);
+    let all = journal.scoped_observation_ids(route.id, route.generation).unwrap();
+    assert_eq!(all.len(), 3);
+    assert!(repository::Journal::MAX_SCOPED_OBSERVATION_IDS > 0);
+
     let _ = std::fs::remove_dir_all(&base);
 }

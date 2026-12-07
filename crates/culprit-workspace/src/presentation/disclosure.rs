@@ -618,7 +618,21 @@ fn typed_numeric_version(raw: &str) -> Option<&str> {
     if token.is_empty() || token.len() > 32 {
         return None;
     }
-    token.split('.').all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit())).then_some(token)
+    let mut parts = 0usize;
+    let mut first_len = 0usize;
+    for part in token.split('.') {
+        parts += 1;
+        if parts > 4 || part.is_empty() || part.len() > 6 || !part.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        if parts == 1 {
+            first_len = part.len();
+        }
+    }
+    if parts == 1 && first_len > 4 {
+        return None;
+    }
+    Some(token)
 }
 
 /// Format `product` and `version` for a scan header, withholding any raw server banner beyond the engine's declared

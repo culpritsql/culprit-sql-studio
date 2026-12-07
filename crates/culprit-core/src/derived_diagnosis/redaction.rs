@@ -93,17 +93,24 @@ fn redact_event_message(message: &mut crate::i18n::Message, grammar: &GrammarPro
                             kw.clamp_to_other();
                         }
                     }
-                    MessageValue::Digits(raw) if !culprit_model::redact::is_valid_digits(raw) => {
-                        *value = MessageValue::Text(culprit_model::REDACTED_PLACEHOLDER.into());
+                    MessageValue::Digits(raw) => {
+                        if !culprit_model::redact::is_valid_digits(raw) {
+                            *value = MessageValue::Text(culprit_model::REDACTED_PLACEHOLDER.into());
+                        }
                     }
-                    MessageValue::DateSpan { from, to }
+                    MessageValue::DateSpan { from, to } => {
                         if !(culprit_model::redact::is_valid_timestamp(from)
-                            && culprit_model::redact::is_valid_timestamp(to)) =>
-                    {
-                        *value = MessageValue::Text(culprit_model::REDACTED_PLACEHOLDER.into());
+                            && culprit_model::redact::is_valid_timestamp(to))
+                        {
+                            *value = MessageValue::Text(culprit_model::REDACTED_PLACEHOLDER.into());
+                        }
                     }
                     MessageValue::Message(message) => redact_event_message(message, grammar, source),
-                    _ => {}
+                    MessageValue::Number(_)
+                    | MessageValue::Count(_)
+                    | MessageValue::Duration(_)
+                    | MessageValue::Bytes(_)
+                    | MessageValue::Percent(_) => {}
                 }
             }
         }

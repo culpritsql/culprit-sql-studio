@@ -109,6 +109,16 @@ impl Outbox {
                 if operation.remaining().is_zero() {
                     return Err(CollectionStop::TimedOut.error());
                 }
+                let is_missing = |path: &Path| {
+                    matches!(std::fs::symlink_metadata(path), Err(err) if err.kind() == std::io::ErrorKind::NotFound)
+                };
+                if is_missing(&directory.join("captures"))
+                    && is_missing(&directory.join("identity.json"))
+                    && is_missing(&directory.join(crate::journal_open::CAPTURE_JOURNAL_FILENAME))
+                {
+                    authority()?;
+                    return Ok(Vec::new());
+                }
                 let identity = read_identity(&directory)?;
                 let journal = repository::Journal::open_scoped(
                     &directory.join(crate::journal_open::CAPTURE_JOURNAL_FILENAME),

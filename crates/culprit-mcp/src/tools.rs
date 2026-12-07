@@ -1321,17 +1321,31 @@ impl CulpritMcp {
                 let source = self.start_agent_read(&connections, &a.connection)?;
                 let report = self.report_for(&source, &a.connection, None, None)?;
                 let snapshot = culprit_workspace::resolve_snapshot(&report.snapshot, self.roster())?;
-                let policy = self.publication_sql(&source, &a.connection)?;
-                let findings = if policy.allows_original() {
-                    culprit_workspace::lint_sql_in(&snapshot, &a.sql)
+                let initial_policy = self.publication_sql(&source, &a.connection)?;
+                let lint_for =
+                    |policy: culprit_model::disclosure::SqlDisclosure| -> Result<Vec<culprit_core::Finding>> {
+                    if policy.allows_original() {
+                        culprit_workspace::lint_sql_in(&snapshot, &a.sql)
+                    } else {
+                        let redacted = culprit_core::redact::redact_snapshot_in(&snapshot)?;
+                        let redacted = culprit_workspace::resolve_snapshot(&redacted, self.roster())?;
+                        culprit_workspace::lint_sql_in(&redacted, &a.sql)
+                    }
+                };
+                let findings = lint_for(initial_policy);
+                #[cfg(test)]
+                if let Some(probe) = &self.saved_report_probe {
+                    probe();
+                }
+                let publication_policy = self.publication_sql(&source, &a.connection)?;
+                let findings = if initial_policy.allows_original() != publication_policy.allows_original() {
+                    lint_for(publication_policy)
                 } else {
-                    let redacted = culprit_core::redact::redact_snapshot_in(&snapshot)?;
-                    let redacted = culprit_workspace::resolve_snapshot(&redacted, self.roster())?;
-                    culprit_workspace::lint_sql_in(&redacted, &a.sql)
+                    findings
                 };
                 let findings = self.authorized_result(&source, &a.connection, findings)?;
                 let masker = source.identity_masker();
-                Ok(view::lint_sql(&report, &findings, self.publication_sql(&source, &a.connection)?, &masker))
+                Ok(view::lint_sql(&report, &findings, publication_policy, &masker))
             }
             Some(ToolId::Drift) => {
                 let a = input.checked(|a: DriftArgs| {

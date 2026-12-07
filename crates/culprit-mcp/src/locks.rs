@@ -84,20 +84,20 @@ fn sanitize_deadlock_source(raw: &str, policy: SqlDisclosure) -> &str {
     if policy.allows_original() || raw.is_empty() {
         return raw;
     }
-    match raw {
-        "system_health"
-        | "system_health event files"
-        | "Database-scoped deadlock event session"
-        | "InnoDB status"
-        | "pg_stat_database"
-        | "ring_buffer"
-        | "event_file"
-        | "deadlock_history"
-        | "telemetry"
-        | "supplied-extended-events-xel"
-        | "pasted" => raw,
-        _ => culprit_model::REDACTED_PLACEHOLDER,
-    }
+    const ALLOWED: &[&str] = &[
+        "system_health",
+        "system_health event files",
+        "Database-scoped deadlock event session",
+        "InnoDB status",
+        "pg_stat_database",
+        "ring_buffer",
+        "event_file",
+        "deadlock_history",
+        "telemetry",
+        "supplied-extended-events-xel",
+        "pasted",
+    ];
+    ALLOWED.iter().copied().find(|&known| raw == known).unwrap_or(culprit_model::REDACTED_PLACEHOLDER)
 }
 
 fn sanitize_isolation(raw: &str, policy: SqlDisclosure) -> &str {
@@ -117,11 +117,11 @@ fn sanitize_isolation(raw: &str, policy: SqlDisclosure) -> &str {
         "read_committed",
         "repeatable_read",
     ];
-    if ALLOWED.iter().any(|known| trimmed.eq_ignore_ascii_case(known)) {
-        raw
-    } else {
-        culprit_model::REDACTED_PLACEHOLDER
-    }
+    ALLOWED
+        .iter()
+        .copied()
+        .find(|&known| trimmed.eq_ignore_ascii_case(known))
+        .unwrap_or(culprit_model::REDACTED_PLACEHOLDER)
 }
 
 fn sanitize_resource_kind(raw: &str, policy: SqlDisclosure) -> &str {
@@ -147,8 +147,8 @@ fn sanitize_resource_kind(raw: &str, policy: SqlDisclosure) -> &str {
         "memorynode",
         "buildclr",
         "subresource",
-        "record",
-        "table",
+        "RECORD",
+        "TABLE",
         "auto-inc",
         "relation",
         "extend",
@@ -164,11 +164,11 @@ fn sanitize_resource_kind(raw: &str, policy: SqlDisclosure) -> &str {
         "advisory",
         "applytransaction",
     ];
-    if ALLOWED.iter().any(|known| trimmed.eq_ignore_ascii_case(known)) {
-        raw
-    } else {
-        culprit_model::REDACTED_PLACEHOLDER
-    }
+    ALLOWED
+        .iter()
+        .copied()
+        .find(|&known| trimmed.eq_ignore_ascii_case(known))
+        .unwrap_or(culprit_model::REDACTED_PLACEHOLDER)
 }
 
 fn sanitize_lock_mode(raw: &str, policy: SqlDisclosure) -> &str {
@@ -211,20 +211,36 @@ fn sanitize_lock_mode(raw: &str, policy: SqlDisclosure) -> &str {
         "ExclusiveLock",
         "AccessExclusiveLock",
         "SIReadLock",
+        "S (row)",
+        "X (row)",
+        "IS (row)",
+        "IX (row)",
+        "AUTO-INC (row)",
+        "AI (row)",
+        "S (gap)",
+        "X (gap)",
+        "IS (gap)",
+        "IX (gap)",
+        "AUTO-INC (gap)",
+        "AI (gap)",
+        "S (row and gap)",
+        "X (row and gap)",
+        "IS (row and gap)",
+        "IX (row and gap)",
+        "AUTO-INC (row and gap)",
+        "AI (row and gap)",
+        "S (insert intention)",
+        "X (insert intention)",
+        "IS (insert intention)",
+        "IX (insert intention)",
+        "AUTO-INC (insert intention)",
+        "AI (insert intention)",
     ];
-    if EXACT.iter().any(|known| trimmed.eq_ignore_ascii_case(known)) {
-        return raw;
-    }
-    const INNODB_BASE: &[&str] = &["S", "X", "IS", "IX", "AUTO-INC", "AI"];
-    const INNODB_SUFFIX: &[&str] = &[" (row)", " (gap)", " (row and gap)", " (insert intention)"];
-    for suffix in INNODB_SUFFIX {
-        if let Some(base) = trimmed.strip_suffix(suffix)
-            && INNODB_BASE.iter().any(|known| base.eq_ignore_ascii_case(known))
-        {
-            return raw;
-        }
-    }
-    culprit_model::REDACTED_PLACEHOLDER
+    EXACT
+        .iter()
+        .copied()
+        .find(|&known| trimmed.eq_ignore_ascii_case(known))
+        .unwrap_or(culprit_model::REDACTED_PLACEHOLDER)
 }
 
 pub fn deadlocks(

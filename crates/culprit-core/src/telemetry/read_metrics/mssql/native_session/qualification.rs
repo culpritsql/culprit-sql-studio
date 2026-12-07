@@ -71,6 +71,7 @@ impl MssqlQualificationReadWork {
         self.is_valid()
             && settled(&self.preparation.metrics)
             && settled(&self.preparation.session_setup)
+            && native(&self.preparation.metrics).is_none_or(|work| work.issue.is_none())
             && settled(&self.observer.metrics)
             && settled(&self.observer.session_setup)
             && native(&self.observer.metrics).is_some_and(|work| {

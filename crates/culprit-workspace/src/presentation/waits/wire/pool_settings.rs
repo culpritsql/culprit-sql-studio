@@ -87,6 +87,10 @@ pub(crate) fn captured_with(
     for field in report["fields"].as_array_mut().into_iter().flatten() {
         let name = field["key"].as_str().ok_or_else(|| culprit_core::telemetry::DeliveryProblem::Integrity.error())?;
         let reference = analysis.reference(name)?.key()?;
+        let reference = match policy {
+            Some(policy) if !policy.allows_original() => masker.mask(SensitiveKind::NativeIdentity, &reference),
+            _ => reference,
+        };
         field["reference"] = json!(reference);
     }
     let original = analysis.report();

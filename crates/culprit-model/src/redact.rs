@@ -414,10 +414,22 @@ pub fn visit_scoped_message(message: &Message, visit: &mut dyn FnMut(SensitiveKi
     use crate::i18n::MessageLeaf;
     message.visit_leaves(&mut |leaf| match leaf {
         MessageLeaf::Text(text) => visit_scope(text, visit),
-        MessageLeaf::Argument(name, MessageValue::Text(text)) if name == "node" && !text.is_empty() => {
-            visit(SensitiveKind::Node, text);
-        }
-        MessageLeaf::Argument(_, _) => {}
+        MessageLeaf::Argument(name, value) => match value {
+            MessageValue::Text(text) if name == "node" && !text.is_empty() => {
+                visit(SensitiveKind::Node, text);
+            }
+            MessageValue::Text(_)
+            | MessageValue::EngineError(_)
+            | MessageValue::Keyword(_)
+            | MessageValue::Number(_)
+            | MessageValue::Count(_)
+            | MessageValue::Duration(_)
+            | MessageValue::Bytes(_)
+            | MessageValue::Percent(_)
+            | MessageValue::Digits(_)
+            | MessageValue::DateSpan { .. }
+            | MessageValue::Message(_) => {}
+        },
     });
 }
 
@@ -1150,9 +1162,37 @@ mod tests {
             visit(SensitiveKind::Node, CANARY);
         });
         let lookup = stamps.lookup();
-        let sample_key = english.keys().next().expect("catalog has keys").to_owned();
+        let (sample_key, sample_arg) = english
+            .keys()
+            .find_map(|key| {
+                let template = english.message(key)?;
+                let arg_kinds = crate::i18n::argument_kinds(template).ok()?;
+                let arg = arg_kinds.keys().find(|arg| {
+                    let probe = Message::Catalog {
+                        key: key.to_owned(),
+                        arguments: BTreeMap::from([(arg.to_string(), MessageValue::Text(CANARY.to_owned()))]),
+                    };
+                    probe.render().contains(CANARY)
+                })?;
+                Some((key.to_owned(), arg.clone()))
+            })
+            .expect("catalog has at least one key that renders a text argument");
 
         // Depth 1, 2, and 3 nested uncataloged Message::Text leaves in every argument of every registered key.
+        let depth_3 = Message::Catalog {
+            key: sample_key.clone(),
+            arguments: BTreeMap::from([(
+                sample_arg.clone(),
+                MessageValue::Message(Box::new(Message::Sequence {
+                    messages: vec![Message::Text { text: CANARY.to_owned() }],
+                    separator: ", ".to_owned(),
+                })),
+            )]),
+        };
+        assert!(
+            depth_3.render().contains(CANARY),
+            "depth-3 sample key `{sample_key}` arg `{sample_arg}` must interpolate into render() before redaction"
+        );
         let depth_values = [
             (1, MessageValue::Message(Box::new(Message::Text { text: CANARY.to_owned() }))),
             (
@@ -1162,19 +1202,7 @@ mod tests {
                     separator: " ".to_owned(),
                 })),
             ),
-            (
-                3,
-                MessageValue::Message(Box::new(Message::Catalog {
-                    key: sample_key.clone(),
-                    arguments: BTreeMap::from([(
-                        "nested".to_owned(),
-                        MessageValue::Message(Box::new(Message::Sequence {
-                            messages: vec![Message::Text { text: CANARY.to_owned() }],
-                            separator: ", ".to_owned(),
-                        })),
-                    )]),
-                })),
-            ),
+            (3, MessageValue::Message(Box::new(depth_3))),
         ];
 
         for key in english.keys() {
