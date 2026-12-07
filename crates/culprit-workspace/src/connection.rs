@@ -104,9 +104,8 @@ pub struct Connections<'a> {
     pub(crate) secrets: &'a dyn SecretStore,
     pub(crate) authentication: &'a crate::credentials::AuthenticationRegistry,
     pub(crate) cloud: &'a culprit_cloud::CloudServices,
-    pub(crate) connection_tokens:
-        &'a std::collections::BTreeMap<String, std::sync::Arc<dyn culprit_auth::DatabaseTokenProvider>>,
-    pub(crate) database_tokens: Option<&'a dyn culprit_auth::DatabaseTokenProvider>,
+    pub(crate) connection_tokens: &'a std::collections::BTreeMap<String, crate::RegisteredTokenProvider>,
+    pub(crate) database_tokens: Option<&'a crate::RegisteredTokenProvider>,
     pub(crate) providers: &'a [(EngineId, ProviderRegistration)],
     pub(crate) provider_pool: &'a std::sync::Mutex<std::collections::BTreeMap<String, CachedProvider>>,
     pub(crate) ssh: &'a crate::ssh::Manager,
@@ -706,11 +705,11 @@ impl Connections<'_> {
 
     fn validate_token_provider(&self, name: Option<&str>, _target: &EstablishedTarget, auth: &AuthKind) -> Result<()> {
         if auth.uses_token_provider() {
-            if let Some(provider) = name
-                .and_then(|name| self.connection_tokens.get(name).map(std::sync::Arc::as_ref))
+            if let Some(registered) = name
+                .and_then(|name| self.connection_tokens.get(name))
                 .or(self.database_tokens)
             {
-                if provider.auth_kind() != *auth {
+                if registered.auth_kind() != *auth {
                     return Err(Error::invalid(t!("engine.credentials.invalid_profile")));
                 }
             } else if !self.authentication.has_provider(auth) {
@@ -1603,13 +1602,13 @@ impl Connections<'_> {
             username: spec.user.as_deref(),
             region: spec.option("region"),
         };
-        let credential = if let Some(provider) =
-            name.and_then(|name| self.connection_tokens.get(name).map(std::sync::Arc::as_ref)).or(self.database_tokens)
+        let credential = if let Some(registered) =
+            name.and_then(|name| self.connection_tokens.get(name)).or(self.database_tokens)
         {
-            if provider.auth_kind() != spec.auth {
+            if registered.auth_kind() != spec.auth {
                 return Err(Error::invalid(t!("engine.credentials.invalid_profile")));
             }
-            provider.database_token(request).await?
+            registered.provider().database_token(request).await?
         } else {
             self.authentication.credential_in(ResolvedConnection::open(spec, owner)?, self.secrets).await?
         };

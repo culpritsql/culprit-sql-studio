@@ -177,6 +177,29 @@ struct LintSnapshot {
     snapshot: Arc<culprit_core::SnapshotDraft>,
 }
 
+pub(crate) struct RegisteredTokenProvider {
+    auth_kind: culprit_core::AuthKind,
+    provider: Arc<dyn culprit_auth::DatabaseTokenProvider>,
+}
+
+impl RegisteredTokenProvider {
+    fn new(provider: Arc<dyn culprit_auth::DatabaseTokenProvider>) -> Result<Self> {
+        let auth_kind = provider.auth_kind();
+        if !auth_kind.uses_token_provider() {
+            return Err(Error::invalid(culprit_core::t!("engine.credentials.invalid_profile")));
+        }
+        Ok(Self { auth_kind, provider })
+    }
+
+    pub(crate) fn auth_kind(&self) -> culprit_core::AuthKind {
+        self.auth_kind.clone()
+    }
+
+    pub(crate) fn provider(&self) -> &dyn culprit_auth::DatabaseTokenProvider {
+        self.provider.as_ref()
+    }
+}
+
 pub struct Workspace {
     roster: Arc<culprit_core::Roster>,
     #[cfg(feature = "evidence")]
@@ -190,8 +213,8 @@ pub struct Workspace {
     secrets_configured: bool,
     authentication: credentials::AuthenticationRegistry,
     cloud: culprit_cloud::CloudServices,
-    connection_tokens: std::collections::BTreeMap<String, Arc<dyn culprit_auth::DatabaseTokenProvider>>,
-    database_tokens: Option<Arc<dyn culprit_auth::DatabaseTokenProvider>>,
+    connection_tokens: std::collections::BTreeMap<String, RegisteredTokenProvider>,
+    database_tokens: Option<RegisteredTokenProvider>,
     extra_checks: Vec<Arc<dyn Check>>,
     providers: Vec<(EngineId, ProviderRegistration)>,
     provider_pool: std::sync::Mutex<std::collections::BTreeMap<String, connection::CachedProvider>>,
@@ -297,7 +320,7 @@ impl Workspace {
             authentication: &self.authentication,
             cloud: &self.cloud,
             connection_tokens: &self.connection_tokens,
-            database_tokens: self.database_tokens.as_deref(),
+            database_tokens: self.database_tokens.as_ref(),
             providers: &self.providers,
             provider_pool: &self.provider_pool,
             ssh: &self.ssh,
@@ -365,7 +388,8 @@ impl Workspace {
         Ok(self)
     }
     /// Bind an unattended credential owner to one connection. Other connections retain their own identities.
-    /// Set-once per connection: a second call for the same connection is refused.
+    /// Set-once per connection: a second call for the same connection is refused. Freezes `provider.auth_kind()`
+    /// at registration and refuses non-token kinds (`PASSWORD`, `NONE`).
     pub fn with_connection_tokens(
         mut self,
         connection: &str,
@@ -374,11 +398,12 @@ impl Workspace {
         if self.connection_tokens.contains_key(connection) {
             return Err(Error::invalid(culprit_core::t!("engine.credentials.invalid_profile")));
         }
-        self.connection_tokens.insert(connection.into(), provider);
+        let registered = RegisteredTokenProvider::new(provider)?;
+        self.connection_tokens.insert(connection.into(), registered);
         Ok(self)
     }
     #[cfg(feature = "collector")]
-    fn tokens_for(&self, connection: &str) -> Option<&Arc<dyn culprit_auth::DatabaseTokenProvider>> {
+    fn tokens_for(&self, connection: &str) -> Option<&RegisteredTokenProvider> {
         self.connection_tokens.get(connection).or(self.database_tokens.as_ref())
     }
 
@@ -395,7 +420,8 @@ impl Workspace {
         Ok(self)
     }
     /// Unattended database token authentication uses this explicit provider without interactive fallback.
-    /// Set-once: a second call is refused.
+    /// Set-once: a second call is refused. Freezes `credential.auth_kind()` at registration and refuses
+    /// non-token kinds (`PASSWORD`, `NONE`).
     pub fn with_database_tokens(
         mut self,
         credential: Arc<dyn culprit_auth::DatabaseTokenProvider>,
@@ -403,7 +429,8 @@ impl Workspace {
         if self.database_tokens.is_some() {
             return Err(Error::invalid(culprit_core::t!("engine.credentials.invalid_profile")));
         }
-        self.database_tokens = Some(credential);
+        let registered = RegisteredTokenProvider::new(credential)?;
+        self.database_tokens = Some(registered);
         Ok(self)
     }
 
