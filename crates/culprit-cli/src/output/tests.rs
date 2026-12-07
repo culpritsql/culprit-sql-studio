@@ -1742,3 +1742,91 @@ fn redacted_report_masks_summary_identities_nested_operational_fields_and_snapsh
         }
     }
 }
+
+#[test]
+fn drift_disclosure_sanitizes_identifiers_renders_catalog_messages_and_withholds_banners_and_database() {
+    use culprit_core::{Drift, DriftItem, DriftKind, DriftPresence, DriftSide, Environment};
+
+    let side = |conn: &str, db: &str, product: &str, version: &str| DriftSide {
+        connection: conn.into(),
+        environment: Environment::Staging,
+        engine: culprit_core::engine_ids::MSSQL,
+        product: product.into(),
+        version: version.into(),
+        database: db.into(),
+        taken_at: "2026-10-11T12:00:00Z".into(),
+    };
+    let drift = Drift {
+        a: side("primary", "canary_secret_db_a", "SQL Server 2022", "16.0.4295.3 (CANARY_BANNER_HOST_A)"),
+        b: side("staging", "canary_secret_db_b", "SQL Server 2022", "16.0.4175.1"),
+        summary: "POISONED_DRIFT_SUMMARY_CANARY".into(),
+        items: vec![
+            DriftItem {
+                kind: DriftKind::Index,
+                presence: DriftPresence::OnlyA,
+                subject: "canary_secret_db_a.shop.orders.ix_orders_cust".into(),
+                title: "raw title canary_secret_db_a".into(),
+                a: Some("ix_orders_cust (customer_id)".into()),
+                b: None,
+                sql: Some("CREATE INDEX ix_orders_cust ON canary_secret_db_a.shop.orders (customer_id)".into()),
+                sql_for: Some("staging".into()),
+            },
+            DriftItem {
+                kind: DriftKind::Table,
+                presence: DriftPresence::OnlyB,
+                subject: "canary_secret_db_b.shop.orders".into(),
+                title: "raw title canary_secret_db_b".into(),
+                a: None,
+                b: Some("100 rows, 1 index".into()),
+                sql: None,
+                sql_for: None,
+            },
+            DriftItem {
+                kind: DriftKind::Table,
+                presence: DriftPresence::OnlyA,
+                subject: "orders'; DROP TABLE secret_non_ident_canary --".into(),
+                title: "raw title".into(),
+                a: None,
+                b: None,
+                sql: None,
+                sql_for: None,
+            },
+            DriftItem {
+                kind: DriftKind::Version,
+                presence: DriftPresence::Different,
+                subject: "version".into(),
+                title: "primary runs SQL Server 2022 16.0.4295.3 (CANARY_BANNER_HOST_A) and staging runs SQL Server 2022 16.0.4175.1.".into(),
+                a: Some("SQL Server 2022 16.0.4295.3 (CANARY_BANNER_HOST_A)".into()),
+                b: Some("SQL Server 2022 16.0.4175.1".into()),
+                sql: None,
+                sql_for: None,
+            },
+        ],
+    };
+
+    let projected = disclosure::drift(&drift).unwrap();
+    let serialized = serde_json::to_string(&projected).unwrap();
+    for canary in [
+        "canary_secret_db_a",
+        "canary_secret_db_b",
+        "CANARY_BANNER_HOST_A",
+        "POISONED_DRIFT_SUMMARY_CANARY",
+        "secret_non_ident_canary",
+    ] {
+        assert!(!serialized.contains(canary), "projected drift leaked `{canary}`: {serialized}");
+    }
+
+    // Ordinary schema-qualified object names stay readable with database qualifier stripped.
+    assert_eq!(projected.items[0].subject, "shop.orders.ix_orders_cust");
+    assert_ne!(projected.items[0].title, projected.items[0].subject, "title must be product message, not subject clone");
+    assert!(projected.items[0].title.contains("shop.orders.ix_orders_cust"), "{}", projected.items[0].title);
+    assert_eq!(projected.items[1].subject, "shop.orders");
+    assert_ne!(projected.items[1].title, projected.items[1].subject);
+    assert_eq!(projected.items[2].subject, "…");
+    // Version item renders typed numeric versions only, withholding raw server banner.
+    assert_eq!(projected.items[3].a.as_deref(), Some("16.0.4295.3"));
+    assert_eq!(projected.items[3].b.as_deref(), Some("16.0.4175.1"));
+    assert!(projected.items[3].title.contains("16.0.4295.3") && projected.items[3].title.contains("16.0.4175.1"));
+    // Summary is rebuilt from typed counts.
+    assert!(projected.summary.contains("4 differences"), "{}", projected.summary);
+}

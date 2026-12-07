@@ -1197,3 +1197,507 @@ async fn verify_masks_finding_ids_by_typed_subject_not_check_name_heuristic() {
         "query-subject finding with unlisted check name must stay unmasked by Subject: {body}"
     );
 }
+
+struct CanarySweepProvider {
+    inner: Replay,
+}
+
+#[async_trait]
+impl Provider for CanarySweepProvider {
+    fn engine(&self) -> culprit_core::ResolvedEngine {
+        self.inner.engine()
+    }
+    async fn probe(&self) -> Result<ServerInfo> {
+        self.inner.probe().await
+    }
+    async fn acquire(&self, name: &str, options: &SnapshotOptions) -> Result<culprit_core::SnapshotAcquisition> {
+        self.inner.acquire(name, options).await
+    }
+    async fn run(&self, sql: &str, limit: usize) -> Result<ResultSet> {
+        self.inner.run(sql, limit).await
+    }
+    async fn explain(&self, sql: &str, mode: ExplainMode) -> Result<Plan> {
+        self.inner.explain(sql, mode).await
+    }
+    async fn stored_plan(&self, query_id: &str, plan_id: &str) -> Result<Option<Plan>> {
+        self.inner.stored_plan(query_id, plan_id).await
+    }
+    async fn live(&self) -> Result<LiveState> {
+        let mut live = self.inner.live().await?;
+        live.notes = vec!["CANARY_ENGINE_ERR_LIVE_NOTE_3319".into()];
+        live.sessions = [
+            json!({
+                "id": "9876542",
+                "state": "running",
+                "user": "canary_secret_login_9214",
+                "host": "canary_secret_host_6352.internal",
+                "application": "canary_secret_app_5109",
+                "sql": SQL,
+            }),
+            json!({
+                "id": "9876543",
+                "state": "waiting",
+                "blocked_by": "9876542",
+                "user": "canary_secret_login_9214",
+                "host": "canary_secret_host_6352.internal",
+                "application": "canary_secret_app_5109",
+                "sql": SQL,
+            }),
+        ]
+        .map(|row| serde_json::from_value(row).unwrap())
+        .into();
+        live.blocking = culprit_core::blocking::analyze_in(self.engine().spec(), &live.sessions, &[], &[]);
+        Ok(live)
+    }
+    async fn deadlocks_in(
+        &self,
+        since_hours: f64,
+        _engine: culprit_core::EngineAccess,
+    ) -> Result<culprit_core::DeadlockReport> {
+        use culprit_core::{Deadlock, DeadlockFix, DeadlockPattern, DeadlockProcess, DeadlockReport, DeadlockResource, LockHolder, MeasurementScope};
+        Ok(DeadlockReport {
+            scope: Some(MeasurementScope::Database),
+            source: "system_health".into(),
+            since_hours,
+            counted: Some(1.0),
+            counted_since: Some("2026-10-11T00:00:00Z".into()),
+            note: Some("CANARY_ENGINE_ERR_DEADLOCK_NOTE_3319".into()),
+            deadlocks: vec![Deadlock {
+                id: "deadlock-9876543-canary_secret_host_6352.internal".into(),
+                at: Some("2026-10-11T12:00:00Z".into()),
+                source: "system_health".into(),
+                pattern: DeadlockPattern::Cycle,
+                objects: vec!["canary_secret_database_8471.shop.orders".into()],
+                headline: "Deadlock involving canary_secret_login_9214 on canary_secret_database_8471".into(),
+                explanation: "Session 9876543 from canary_secret_app_5109".into(),
+                processes: vec![DeadlockProcess {
+                    id: "9876543".into(),
+                    session: Some("9876543".into()),
+                    victim: true,
+                    statement: Some(SQL.into()),
+                    procedure: Some("canary_secret_database_8471.shop.sp_order".into()),
+                    login: Some("canary_secret_login_9214".into()),
+                    host: Some("canary_secret_host_6352.internal".into()),
+                    application: Some("canary_secret_app_5109".into()),
+                    database: Some("canary_secret_database_8471".into()),
+                    isolation: Some("read committed".into()),
+                    wait_mode: Some("U".into()),
+                    log_used: Some(4096.0),
+                }],
+                resources: vec![DeadlockResource {
+                    id: "res1".into(),
+                    kind: "keylock".into(),
+                    object: Some("canary_secret_database_8471.shop.orders".into()),
+                    index: Some("canary_secret_database_8471.shop.orders.ix_orders_cust".into()),
+                    holders: vec![LockHolder { process: "9876542".into(), mode: Some("X".into()) }],
+                    waiters: vec![LockHolder { process: "9876543".into(), mode: Some("S".into()) }],
+                }],
+                fixes: vec![DeadlockFix {
+                    title: "Fix for canary_secret_table_7731".into(),
+                    detail: "Detail for canary_secret_login_9214".into(),
+                    sql: Some(SQL.into()),
+                    finding: Some("missing-index:shop.canary_secret_table_7731(id)".into()),
+                    kind: None,
+                }],
+            }],
+            ..Default::default()
+        })
+    }
+    async fn query_progress(&self, session: &str, _with_plan: bool) -> Result<culprit_core::QueryProgress> {
+        use culprit_core::{DatabaseIdentity, DatabaseLocation};
+        use culprit_core::telemetry::{CollectionTarget, NativeReadContext, SourcePartition};
+        let mut progress = culprit_core::QueryProgress::unobserved(
+            session,
+            culprit_core::engine_ids::MSSQL,
+            "2026-10-11T12:00:00Z".into(),
+        );
+        progress.running = Some(true);
+        progress.elapsed_ms = Some(125.0);
+        progress.statement = Some(SQL.into());
+        progress.request_key = Some("canary_req_key_4027".into());
+        progress.note = Some("CANARY_ENGINE_ERR_PROGRESS_NOTE_3319".into());
+        progress.session_context = Some(Box::new(culprit_core::SessionProgressContext {
+            source: "sys.dm_exec_requests".into(),
+            context: NativeReadContext {
+                target: CollectionTarget::Database(DatabaseIdentity {
+                    engine: culprit_core::engine_ids::MSSQL,
+                    database: "canary_secret_database_8471".into(),
+                    location: DatabaseLocation::Server {
+                        host: "canary_secret_host_6352.internal".into(),
+                        port: 1433,
+                        instance: None,
+                    },
+                    incarnation: None,
+                }),
+                partition: SourcePartition::Target,
+                observed_from: "2026-10-11T11:59:00Z".into(),
+                observed_until: "2026-10-11T12:01:00Z".into(),
+                database_writable: Some(true),
+            },
+            observed_at: "2026-10-11T12:00:00Z".into(),
+            session: session.into(),
+            database: "canary_secret_database_8471".into(),
+        }));
+        Ok(progress)
+    }
+    async fn period_stats(
+        &self,
+        baseline: &culprit_core::changes::Period,
+        recent: &culprit_core::changes::Period,
+        _population: Option<&culprit_core::telemetry::NativeIdentity>,
+    ) -> Result<Option<culprit_core::changes::PeriodData>> {
+        use culprit_core::changes::{PeriodData, PeriodStats, QueryPeriods};
+        Ok(Some(PeriodData {
+            source: culprit_core::TimelineSource::IntervalHistory,
+            population: None,
+            baseline: baseline.clone(),
+            recent: recent.clone(),
+            baseline_total: PeriodStats::measured(100.0, 200.0),
+            recent_total: PeriodStats::measured(100.0, 8000.0),
+            baseline_coverage: 1.0,
+            queries: vec![QueryPeriods {
+                query_id: QUERY_ID.into(),
+                text: SQL.into(),
+                baseline: Some(PeriodStats::measured(100.0, 200.0)),
+                recent: Some(PeriodStats::measured(100.0, 8000.0)),
+                ..Default::default()
+            }],
+            notes: vec!["CANARY_ENGINE_ERR_CHANGES_NOTE_3319".into()],
+            unavailable: None,
+            periods_from_scans: None,
+        }))
+    }
+    async fn recorded_changes_in(
+        &self,
+        _since: &str,
+        _engine: culprit_core::EngineAccess,
+    ) -> Result<Vec<culprit_core::events::ChangeEvent>> {
+        let mut ev = culprit_core::events::ChangeEvent::new(
+            culprit_core::EventKind::Mark,
+            culprit_core::EventSource::Mark,
+            "canary_secret_app_5109",
+            "2026-10-11T11:30:00Z",
+            "Deploy by canary_secret_login_9214",
+        )
+        .table("canary_secret_database_8471.shop.orders")
+        .object("canary_secret_app_5109")
+        .detail("CANARY_ENGINE_ERR_EVENT_DETAIL_3319");
+        ev.by = Some("canary_secret_login_9214".into());
+        Ok(vec![ev])
+    }
+}
+
+struct CanaryFindingCheck;
+
+impl culprit_core::Check for CanaryFindingCheck {
+    fn info_in(&self, _: culprit_core::CheckEngines<'_>) -> culprit_core::CheckInfo {
+        culprit_core::CheckInfo {
+            id: culprit_core::CheckId::parse("test.canary-table").unwrap(),
+            title: "Canary table finding".into(),
+            category: culprit_core::Category::Indexes,
+            engines: vec![culprit_core::engine_ids::MSSQL],
+            requires: vec![],
+            description: String::new(),
+        }
+    }
+    fn run_in(
+        &self,
+        _: &culprit_core::SnapshotDraft,
+        _: culprit_core::EngineAccess,
+        _: culprit_core::CheckPlans<'_>,
+    ) -> Vec<culprit_core::Finding> {
+        let check = culprit_core::CheckId::parse("test.canary-table").unwrap();
+        vec![culprit_core::Finding::from(culprit_model::finding::Finding {
+            id: culprit_core::FindingId::new(&check, "shop.canary_secret_table_7731").unwrap(),
+            check,
+            category: culprit_core::Category::Indexes,
+            severity: culprit_core::Severity::High,
+            actionability: Default::default(),
+            confidence: culprit_core::Confidence::High,
+            title: "Missing index on shop.canary_secret_table_7731".into(),
+            summary: "Reads scan shop.canary_secret_table_7731".into(),
+            subject: culprit_core::Subject {
+                kind: culprit_core::SubjectKind::Table,
+                name: "shop.canary_secret_table_7731".into(),
+            },
+            impact: Default::default(),
+            metrics: vec![],
+            queries: vec![],
+            fix: None,
+            verify: vec![],
+            verification_basis: Default::default(),
+            caveats: vec![],
+            last_seen: None,
+            inactive: false,
+            facts: Default::default(),
+        })]
+    }
+}
+
+#[tokio::test]
+async fn every_mcp_tool_on_stats_masks_planted_canaries_across_all_identities() {
+    const DATABASE_CANARY: &str = "canary_secret_database_8471";
+    const LOGIN_CANARY: &str = "canary_secret_login_9214";
+    const HOST_CANARY: &str = "canary_secret_host_6352.internal";
+    const APPLICATION_CANARY: &str = "canary_secret_app_5109";
+    const SESSION_CANARY: &str = "9876543";
+    const BLOCKER_SESSION: &str = "9876542";
+    const REQUEST_KEY_CANARY: &str = "canary_req_key_4027";
+    const FINDING_ID_CANARY: &str = "canary_secret_table_7731";
+    const ENGINE_ERR_CANARY: &str = "CANARY_ENGINE_ERR_";
+    const CANARY_CONN: &str = "canary-primary";
+    const CANARY_STAGING: &str = "canary-staging";
+
+    let mut base = report();
+    base.snapshot.id = "custom_scan_canary_secret_database_8471".into();
+    base.snapshot.server.database = DATABASE_CANARY.into();
+    base.snapshot.server.version = format!("16.0.4295.3 ({HOST_CANARY})");
+    if let Some(identity) = base.snapshot.identity.as_mut() {
+        identity.database = DATABASE_CANARY.into();
+    }
+    if let Some(source) = base
+        .snapshot
+        .sources
+        .iter_mut()
+        .find(|source| source.source == culprit_core::source_id::TABLES)
+    {
+        source.state = culprit_core::SourceState::Partial;
+        source.reason = Some(culprit_core::LocalizedText::raw("CANARY_ENGINE_ERR_TABLES_SOURCE_3319"));
+    }
+    base.snapshot.tables[0].mssql_mut().full_text = Some(culprit_core::telemetry::MssqlTableFullText {
+        availability: culprit_core::telemetry::MssqlCatalogAvailability::Available,
+        index: Some(culprit_core::telemetry::MssqlFullTextIndex {
+            unique_index_id: Some(1),
+            catalog_id: Some(2),
+            enabled: Some(true),
+            change_tracking: Some(culprit_core::telemetry::MssqlFullTextChangeTracking::Automatic),
+            last_crawl_completed: Some(true),
+        }),
+    });
+    let table_name = base.snapshot.tables[0].qualified();
+    let replay_report = Arc::new(base.clone());
+    let factory: culprit_workspace::ProviderFactory = Arc::new(move |_, _| {
+        Ok(Box::new(CanarySweepProvider { inner: Replay { report: replay_report.clone() } }))
+    });
+    let f = fixture_configured("stats-all-tools-canary-sweep", Some(factory), |ws| {
+        ws.with_check(Arc::new(CanaryFindingCheck))
+    });
+    for (alias, db) in [(CANARY_CONN, DATABASE_CANARY), (CANARY_STAGING, DATABASE_CANARY)] {
+        f.ws.add_connection(NewConnection {
+            name: alias.into(),
+            input: format!("Server={HOST_CANARY},1433;Database={db}").into(),
+            engine: Some(culprit_core::engine_ids::MSSQL),
+            auth: Some(AuthKind::PASSWORD),
+            ..Default::default()
+        })
+        .unwrap();
+        f.ws.set_agent_access(alias, AgentAccess::Stats).unwrap();
+    }
+    let analyzed = culprit_core::analysis::analyze_admitted(
+        base.snapshot.clone(),
+        &[Arc::new(CanaryFindingCheck) as Arc<dyn culprit_core::Check>],
+        f.ws.roster(),
+        f.ws.roster().require(&culprit_core::engine_ids::MSSQL).unwrap(),
+    )
+    .unwrap();
+    let mut staging_snap = base.snapshot.clone();
+    staging_snap.server.version = "16.0.4175.1".into();
+    let staging_report = culprit_core::analysis::analyze_admitted(
+        staging_snap,
+        &[],
+        f.ws.roster(),
+        f.ws.roster().require(&culprit_core::engine_ids::MSSQL).unwrap(),
+    )
+    .unwrap();
+    reports::save_for_connection(&f.ws, CANARY_CONN, &analyzed).unwrap();
+    reports::save_for_connection(&f.ws, CANARY_STAGING, &staging_report).unwrap();
+    f.ws.set_agent_access(CONNECTION, AgentAccess::Stats).unwrap();
+
+    let s = server(&f, Options::default());
+    let masker = f.ws.identity_masker();
+    let expected_db_token = masker.mask(culprit_model::SensitiveKind::DatabaseName, DATABASE_CANARY);
+    let expected_session_token = masker.mask(culprit_model::SensitiveKind::SessionId, SESSION_CANARY);
+    let expected_blocker_token = masker.mask(culprit_model::SensitiveKind::SessionId, BLOCKER_SESSION);
+    let expected_finding_token = format!(
+        "test.canary-table:{}",
+        masker.mask(culprit_model::SensitiveKind::NativeIdentity, "shop.canary_secret_table_7731")
+    );
+
+    let all_canaries = [
+        DATABASE_CANARY,
+        LOGIN_CANARY,
+        HOST_CANARY,
+        APPLICATION_CANARY,
+        SESSION_CANARY,
+        BLOCKER_SESSION,
+        REQUEST_KEY_CANARY,
+        FINDING_ID_CANARY,
+        ENGINE_ERR_CANARY,
+    ];
+
+    let invocations: Vec<(&str, Value, bool)> = vec![
+        ("list_connections", json!({}), true),
+        ("scan", json!({ "connection": CANARY_CONN }), true),
+        ("dashboard", json!({ "connection": CANARY_CONN, "live": true }), true),
+        ("findings", json!({ "connection": CANARY_CONN, "limit": 100 }), true),
+        ("finding", json!({ "connection": CANARY_CONN, "id": &expected_finding_token }), true),
+        ("top_queries", json!({ "connection": CANARY_CONN }), true),
+        ("query", json!({ "connection": CANARY_CONN, "query_id": QUERY_ID }), true),
+        ("query_plan", json!({ "connection": CANARY_CONN, "query_id": QUERY_ID }), true),
+        ("plan_insights", json!({ "connection": CANARY_CONN, "query_id": QUERY_ID }), true),
+        ("last_actual_plan", json!({ "connection": CANARY_CONN, "query_id": QUERY_ID }), false),
+        ("what_changed", json!({ "connection": CANARY_CONN }), true),
+        ("events", json!({ "connection": CANARY_CONN }), true),
+        ("cloud_metrics", json!({ "connection": CANARY_CONN }), false),
+        ("mark", json!({ "connection": CANARY_CONN, "text": "deploy v2" }), true),
+        ("explain", json!({ "connection": CANARY_CONN, "sql": "SELECT id FROM shop.orders WHERE id = 1" }), true),
+        ("live", json!({ "connection": CANARY_CONN }), true),
+        ("blocking", json!({ "connection": CANARY_CONN }), true),
+        ("deadlocks", json!({ "connection": CANARY_CONN }), true),
+        ("waits", json!({ "connection": CANARY_CONN }), true),
+        ("query_progress", json!({ "connection": CANARY_CONN, "session": SESSION_CANARY }), true),
+        ("schema", json!({ "connection": CANARY_CONN, "table": &table_name }), true),
+        ("index_advice", json!({ "connection": CANARY_CONN }), true),
+        ("verify", json!({ "connection": CANARY_CONN }), true),
+        ("export_finding", json!({ "connection": CANARY_CONN, "finding_id": &expected_finding_token }), true),
+        ("lint_sql", json!({ "connection": CANARY_CONN, "sql": "CREATE INDEX ix_test ON shop.orders (id);" }), true),
+        ("drift", json!({ "a": CANARY_CONN, "b": CANARY_STAGING }), true),
+        ("run_query", json!({ "connection": CANARY_CONN, "sql": "SELECT 1" }), false),
+        ("window", json!({ "resource": "missing" }), false),
+        ("artifacts", json!({ "resource": "missing" }), false),
+        ("incident", json!({ "resource": "missing" }), false),
+        ("resources", json!({}), false),
+        ("fleet_attention", json!({}), false),
+        ("warehouse_plan_insights", json!({ "resource": "missing" }), false),
+        ("warehouse_plan_compare", json!({ "resource": "missing" }), false),
+        ("analyze_capture", json!({ "connection": CANARY_CONN, "observation_id": "missing", "analysis": "source_overhead" }), false),
+        ("analyze_event_xml", json!({ "xml": "<event/>" }), false),
+        ("analyze_event_xel", json!({ "xel_base64": "AAAA" }), false),
+    ];
+
+    let mut seen = std::collections::BTreeSet::new();
+    let mut live_reply = Value::Null;
+    let mut blocking_reply = Value::Null;
+    let mut progress_reply = Value::Null;
+    for (tool, args, must_succeed) in &invocations {
+        assert!(seen.insert(*tool), "duplicate tool in canary sweep: {tool}");
+        let (failed, body) = call(&s, tool, args.clone()).await;
+        if *must_succeed {
+            assert!(!failed, "expected `{tool}` to succeed in canary sweep: {body}");
+        }
+        let serialized = body.to_string();
+        for canary in all_canaries {
+            assert!(
+                !serialized.contains(canary),
+                "tool `{tool}` on Stats leaked canary `{canary}`: {body}"
+            );
+        }
+        match *tool {
+            "list_connections" => {
+                let row = body["connections"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|c| c["name"] == CANARY_CONN)
+                    .expect("canary connection listed");
+                assert_eq!(row["database"], expected_db_token, "list_connections must mask database on Stats: {row}");
+            }
+            "dashboard" => {
+                assert_eq!(body["database"], expected_db_token, "dashboard must mask database on Stats: {body}");
+                assert_ne!(body["report_id"], base.snapshot.id, "dashboard must mask non-timestamp report_id");
+            }
+            "findings" | "top_queries" | "query" | "schema" => {
+                assert_eq!(body["scan"]["database"], expected_db_token, "{tool} scan_header must mask database");
+                if *tool == "schema" {
+                    assert!(body["full_text"]["source_reason"].is_null(), "schema leaked full_text.source_reason");
+                }
+            }
+            "live" => live_reply = body,
+            "blocking" => blocking_reply = body,
+            "query_progress" => progress_reply = body,
+            "deadlocks" => {
+                assert!(body["deadlocks"][0]["objects"].as_array().unwrap().contains(&json!("shop.orders")));
+                assert_eq!(body["deadlocks"][0]["processes"][0]["session"], expected_session_token);
+            }
+            "drift" => {
+                assert_eq!(body["a"]["database"], expected_db_token);
+                assert_eq!(body["b"]["database"], expected_db_token);
+            }
+            _ => {}
+        }
+    }
+    // Also exercise schema list mode (no `table` argument).
+    let schema_list = success(&s, "schema", json!({ "connection": CANARY_CONN })).await;
+    assert_eq!(schema_list["scan"]["database"], expected_db_token);
+    assert!(!schema_list.to_string().contains(DATABASE_CANARY));
+
+    // Verify stable session-token linkage across `live`, `blocking`, and `query_progress`.
+    assert_eq!(progress_reply["session"], expected_session_token);
+    assert!(progress_reply["session_context"].is_null(), "query_progress must withhold session_context on Stats");
+    assert_eq!(
+        progress_reply["request_key"],
+        masker.mask(culprit_model::SensitiveKind::NativeIdentity, REQUEST_KEY_CANARY)
+    );
+    let live_sessions = live_reply["sessions"].as_array().unwrap();
+    let live_waiter = live_sessions.iter().find(|s| s["id"] == expected_session_token).expect("waiter token in live");
+    assert_eq!(live_waiter["blocked_by"], expected_blocker_token, "live blocked_by must link to blocker token");
+    assert!(live_sessions.iter().any(|s| s["id"] == expected_blocker_token), "blocker token in live");
+    let chain = &blocking_reply["chains"][0];
+    assert_eq!(chain["head"], expected_blocker_token, "blocking head must match live blocker token");
+    assert_eq!(chain["tree"]["session"], expected_blocker_token);
+    assert_eq!(chain["tree"]["blocks"][0]["session"], expected_session_token);
+    assert_eq!(chain["tree"]["blocks"][0]["waits_for"], expected_blocker_token);
+
+    assert_eq!(seen.len(), 37, "canary sweep must cover every registered MCP tool");
+}
+
+#[tokio::test]
+async fn dashboard_on_stats_fails_closed_when_saved_report_is_corrupt() {
+    struct CorruptDuringLive {
+        inner: Replay,
+        report_path: PathBuf,
+    }
+    #[async_trait]
+    impl Provider for CorruptDuringLive {
+        fn engine(&self) -> culprit_core::ResolvedEngine {
+            self.inner.engine()
+        }
+        async fn probe(&self) -> Result<ServerInfo> {
+            self.inner.probe().await
+        }
+        async fn acquire(&self, name: &str, options: &SnapshotOptions) -> Result<culprit_core::SnapshotAcquisition> {
+            self.inner.acquire(name, options).await
+        }
+        async fn run(&self, sql: &str, limit: usize) -> Result<ResultSet> {
+            self.inner.run(sql, limit).await
+        }
+        async fn explain(&self, sql: &str, mode: ExplainMode) -> Result<Plan> {
+            self.inner.explain(sql, mode).await
+        }
+        async fn stored_plan(&self, query_id: &str, plan_id: &str) -> Result<Option<Plan>> {
+            self.inner.stored_plan(query_id, plan_id).await
+        }
+        async fn live(&self) -> Result<LiveState> {
+            // Corrupt the saved report after `dashboard_on` read it, so the follow-up `source.report` fails.
+            std::fs::write(&self.report_path, b"{corrupt json").unwrap();
+            self.inner.live().await
+        }
+    }
+
+    let path_slot: Arc<Mutex<Option<PathBuf>>> = Arc::new(Mutex::new(None));
+    let slot = path_slot.clone();
+    let replay = Arc::new(report());
+    let factory: culprit_workspace::ProviderFactory = Arc::new(move |_, _| {
+        let report_path = slot.lock().unwrap().clone().expect("report path set");
+        Ok(Box::new(CorruptDuringLive { inner: Replay { report: replay.clone() }, report_path }))
+    });
+    let f = fixture_with_factory("dashboard-corrupt-report", Some(factory));
+    f.ws.set_agent_access(CONNECTION, AgentAccess::Stats).unwrap();
+    let dir = f.ws.connection_reports_dir(CONNECTION);
+    let report_id = f.ws.report_history(CONNECTION).unwrap()[0].id.clone();
+    *path_slot.lock().unwrap() = Some(dir.join(format!("{report_id}.json")));
+
+    let s = server(&f, Options::default());
+    let (failed, body) = call(&s, "dashboard", json!({ "connection": CONNECTION, "live": true })).await;
+    assert!(failed, "dashboard on Stats must not swallow saved-report read errors: {body}");
+}

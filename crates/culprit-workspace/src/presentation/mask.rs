@@ -795,4 +795,68 @@ mod tests {
         assert!(!forced_unknown.text().contains("alice@corp.invalid"));
         assert!(forced_unknown.text().contains(REDACTED_PLACEHOLDER));
     }
+
+    #[test]
+    fn finding_id_classification_uses_typed_subject_and_fails_closed_on_unknown_or_unparseable_ids() {
+        let policy = redacted_pg();
+        let masker = IdentityMasker::unstamped();
+        let make = |id: &str, kind: SubjectKind, name: &str| -> Finding {
+            Finding::from(culprit_model::finding::Finding {
+                id: FindingId::parse(id).unwrap(),
+                check: culprit_core::CheckId::parse(id.split_once(':').unwrap().0).unwrap(),
+                category: culprit_core::Category::Configuration,
+                severity: culprit_core::Severity::Low,
+                actionability: Default::default(),
+                confidence: culprit_core::Confidence::Medium,
+                title: "Test".into(),
+                summary: "Test".into(),
+                subject: culprit_core::Subject { kind, name: name.into() },
+                impact: Default::default(),
+                metrics: vec![],
+                queries: vec![],
+                fix: None,
+                verify: vec![],
+                verification_basis: Default::default(),
+                caveats: vec![],
+                last_seen: None,
+                inactive: false,
+                facts: Default::default(),
+            })
+        };
+
+        // Typed SubjectKind governs identity classification (never punctuation or check-name heuristics).
+        assert!(finding_id_embeds_identity(&make("held-cleanup:secret_slot_name", SubjectKind::Database, "other")));
+        assert!(finding_id_embeds_identity(&make("sql-agent:nightly_payroll_job", SubjectKind::Database, "other")));
+        assert!(finding_id_embeds_identity(&make("missing-index:shop.orders", SubjectKind::Table, "shop.orders")));
+        assert!(finding_id_embeds_identity(&make("unused-index:ix_orders", SubjectKind::Index, "ix_orders")));
+        assert!(!finding_id_embeds_identity(&make("heavy-query:42", SubjectKind::Query, "42")));
+        assert!(!finding_id_embeds_identity(&make("config:work_mem", SubjectKind::Setting, "work_mem")));
+
+        // String-only fallback has no leaky heuristics and fails closed on unknown, colon-less, or `:query-N` IDs.
+        for raw in [
+            "custom-check:secret_schema.secret_table:query-42",
+            "config:secret_table_name",
+            "heavy-query:secret_table_name",
+            "colonless_secret_id",
+            "bad\nsecret_id",
+        ] {
+            assert!(finding_id_str_embeds_identity(raw), "{raw} must be treated as identity-bearing");
+            let masked = mask_finding_id_str(raw, policy, &masker, None);
+            assert!(!masked.contains("secret"), "mask_finding_id_str leaked `{raw}` -> `{masked}`");
+            assert_ne!(masked, raw, "mask_finding_id_str returned raw `{raw}`");
+        }
+
+        // When masking a typed FindingId would fail FindingId::parse (> 512 bytes), return a safe sentinel, never raw.
+        let long_check = "c".repeat(490);
+        let raw_long = format!("{long_check}:secret_table");
+        let long_finding = make(&raw_long, SubjectKind::Table, "secret_table");
+        let ingress = RedactionIngress::from_test_secret(&culprit_core::Secret::from("42".repeat(32))).unwrap();
+        let keyed_masker = IdentityMasker::keyed(ingress);
+        let masked_long = mask_finding_id(&long_finding, policy, &keyed_masker);
+        assert!(
+            !masked_long.as_str().contains("secret_table"),
+            "mask_finding_id fell back to raw finding.id on parse failure: {masked_long}"
+        );
+        assert_ne!(masked_long, long_finding.id);
+    }
 }

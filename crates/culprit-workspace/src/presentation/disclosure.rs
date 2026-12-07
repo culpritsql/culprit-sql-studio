@@ -600,3 +600,46 @@ pub fn report(source: &ResolvedReport<'_>) -> Result<Report> {
 
     Ok(report)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::redaction_ingress::RedactionIngress;
+
+    #[test]
+    fn index_note_with_unparseable_masked_finding_id_becomes_none() {
+        let mut report: Report = serde_json::from_str(include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../fixtures/mssql-demo.report.json"
+        )))
+        .unwrap();
+        let long_check = "a".repeat(480);
+        let raw_id = format!("{long_check}:secret_idx_target");
+        let long_id = culprit_core::FindingId::parse(&raw_id).unwrap();
+        report.summary.index_notes.push(IndexNote {
+            schema: "shop".into(),
+            table: "orders".into(),
+            index: "ix_orders_secret".into(),
+            tone: culprit_core::Severity::Low,
+            text: "Unused index".into(),
+            finding: Some(long_id),
+        });
+        let ingress = RedactionIngress::from_test_secret(&culprit_core::Secret::from("42".repeat(32))).unwrap();
+        let mut entries = BTreeMap::new();
+        entries.insert(
+            (SensitiveKind::NativeIdentity, "secret_idx_target".into()),
+            ingress.stamp_kind(SensitiveKind::NativeIdentity, "secret_idx_target"),
+        );
+        report.snapshot.redaction_stamps = Some(culprit_model::redaction_token::RedactionStamps::from_entries(entries));
+
+        let roster = culprit_portable_roster::builtin_roster();
+        let admitted = crate::resolve_report(&report, &roster).unwrap();
+        let published = super::report(&admitted).unwrap();
+        let note = published.summary.index_notes.last().unwrap();
+        assert!(
+            note.finding.is_none(),
+            "unparseable masked IndexNote.finding must become None, not raw id: {:?}",
+            note.finding
+        );
+    }
+}
