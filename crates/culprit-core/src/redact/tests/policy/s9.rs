@@ -81,3 +81,43 @@ fn s9_expressions_mask_values_allow_parenthesized_subqueries_and_withhold_cut_cl
         assert_eq!(assert_expr_clean(&engine, r"x = 'a\'b' AND y = 'SECRET'", &["SECRET"]), "x = …", "{engine:?}");
     }
 }
+
+#[test]
+fn s9_round43b_c2_parenthesized_non_template_statements_and_copy_withhold_while_ordinary_names_stay() {
+    // Positive cases on all 6 engines: ordinary column names and function calls inside parens stay intact.
+    for engine in all_engines() {
+        let grammar = grammar_of(&engine);
+        assert_eq!(redact_expression_for_grammar("(set = 1)", grammar), "(set = ?)", "{engine:?}");
+        assert_eq!(redact_expression_for_grammar("(grant + 1)", grammar), "(grant + ?)", "{engine:?}");
+        assert_eq!(
+            redact_expression_for_grammar("(replace(code, 'a', 'b') = 'x')", grammar),
+            "(replace(code, '?', '?') = '?')",
+            "{engine:?}"
+        );
+        // Parenthesized non-subquery statements must withhold across all 6 engines.
+        assert_expr_clean(&engine, "(CREATE USER secret_user)", &["secret_user"]);
+        assert_expr_clean(&engine, "(CREATE TABLE secret_tbl (a INT))", &["secret_tbl"]);
+        assert_expr_clean(&engine, "(INSERT INTO secret_tbl VALUES (1))", &["secret_tbl"]);
+    }
+
+    // Exact R43b-C2 repros on their declaring engines.
+    assert_expr_clean(&crate::engine_ids::MSSQL, "(EXEC sp_secret secret_arg)", &["sp_secret", "secret_arg"]);
+    assert_expr_clean(&crate::engine_ids::SQLITE, "(PRAGMA key = secret_key)", &["secret_key"]);
+
+    for engine in [
+        crate::engine_ids::POSTGRES,
+        crate::engine_ids::YUGABYTE,
+        crate::engine_ids::MYSQL,
+        crate::engine_ids::MSSQL,
+        crate::engine_ids::CLICKHOUSE,
+    ] {
+        assert_expr_clean(&engine, "(GRANT ALL ON orders TO secret_role)", &["secret_role"]);
+        assert_expr_clean(&engine, "(SET search_path = secret_schema)", &["secret_schema"]);
+        assert_expr_clean(&engine, "(a = 1 AND (SET search_path = secret_schema))", &["secret_schema"]);
+    }
+
+    for engine in [crate::engine_ids::POSTGRES, crate::engine_ids::YUGABYTE] {
+        assert_expr_clean(&engine, "COPY (SELECT id FROM t) TO secret_dest", &["secret_dest"]);
+        assert_expr_clean(&engine, "COPY FROM secret_file", &["secret_file"]);
+    }
+}

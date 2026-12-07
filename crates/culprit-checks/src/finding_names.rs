@@ -380,4 +380,37 @@ mod tests {
         assert_eq!(verified_subject.name, "app.'real_table'");
         assert_eq!(verified_facts.table.as_deref(), Some("app.'real_table'"));
     }
+
+    #[test]
+    fn unknown_and_plugin_check_labels_default_to_user_source_and_mask_numbers_r43b_h1() {
+        use culprit_model::finding::{Actionability, Category, Confidence, Impact, VerificationBasis};
+        use culprit_model::{CheckId, FindingId, Metric, Severity, Unit};
+        let mut finding = Finding {
+            id: FindingId::parse("custom-plugin-check:orders").unwrap(),
+            check: CheckId::parse("custom-plugin-check").unwrap(),
+            category: Category::Indexes,
+            severity: Severity::Medium,
+            actionability: Actionability::NeedsAttention,
+            confidence: Confidence::High,
+            title: "Plugin title".into(),
+            summary: "Plugin summary".into(),
+            subject: Subject { kind: SubjectKind::Table, name: "orders".into() },
+            impact: Impact { score: 1.0, label: "7 tables affected (42 ms)".into(), ..Default::default() },
+            metrics: vec![Metric::new("250 rows scanned", 250.0, Unit::Count)],
+            queries: vec![],
+            fix: None,
+            verify: vec![],
+            verification_basis: VerificationBasis::Rescan,
+            caveats: vec![],
+            last_seen: None,
+            inactive: false,
+            facts: FindingFacts::default(),
+        };
+        redact_finding_fields(&mut finding, |f| f, &[&TEST_GRAMMAR], &[&TEST_GRAMMAR], None);
+        assert_eq!(finding.impact.label, "…", "unknown/plugin check impact label must not get ProseSource::Product");
+        assert_eq!(
+            finding.metrics[0].label, "…",
+            "unknown/plugin check metric label must not get ProseSource::Product"
+        );
+    }
 }

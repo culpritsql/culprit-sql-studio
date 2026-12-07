@@ -2026,3 +2026,88 @@ fn redacted_failing_query_finding_withholds_raw_top_error_text() {
         "raw top_error text leaked into shared snapshot"
     );
 }
+
+#[test]
+fn tampered_partition_expiry_facts_cannot_smuggle_literals_database_qualifiers_or_invalid_dates_r43b_h2() {
+    let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
+    let base: SnapshotDraft = serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
+
+    // Case 1: exact R43b-H2 tampered JSON payload (impossible calendar date 2026-02-31 + smuggled literals & DB qualifier).
+    let mut snap1 = base.clone();
+    snap1.tables[0].storage = Some(crate::TableStorage {
+        partition_expiry: Some(culprit_model::catalog::PartitionExpiryFacts {
+            parent: "secret_db.dbo.orders 'SECRET'".into(),
+            parts: 1,
+            last_part: "p1 'CANARY'".into(),
+            ends_on: "2026-02-31".into(),
+            days_remaining: 1.0,
+        }),
+        ..Default::default()
+    });
+    let red1 = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snap1)).unwrap();
+    let wire1 = serde_json::to_string(&red1).unwrap();
+    for leak in ["SECRET", "CANARY", "secret_db", "2026-02-31"] {
+        assert!(!wire1.contains(leak), "Case 1 leaked {leak:?} in {wire1}");
+    }
+    assert!(red1.tables[0].storage.as_ref().and_then(|s| s.partition_expiry.as_ref()).is_none());
+
+    // Case 2: valid calendar date 2026-02-28 with smuggled quotes/literals.
+    let mut snap2 = base.clone();
+    snap2.tables[0].storage = Some(crate::TableStorage {
+        partition_expiry: Some(culprit_model::catalog::PartitionExpiryFacts {
+            parent: "secret_db.dbo.orders 'SECRET'".into(),
+            parts: 1,
+            last_part: "p1 'CANARY'".into(),
+            ends_on: "2026-02-28".into(),
+            days_remaining: 1.0,
+        }),
+        ..Default::default()
+    });
+    let red2 = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snap2)).unwrap();
+    let wire2 = serde_json::to_string(&red2).unwrap();
+    for leak in ["SECRET", "CANARY", "secret_db"] {
+        assert!(!wire2.contains(leak), "Case 2 leaked {leak:?} in {wire2}");
+    }
+    assert!(red2.tables[0].storage.as_ref().and_then(|s| s.partition_expiry.as_ref()).is_none());
+
+    // Case 3: valid calendar date with 3-part DB-qualified identifiers -> DB qualifier cut.
+    let mut snap3 = base.clone();
+    snap3.tables[0].storage = Some(crate::TableStorage {
+        partition_expiry: Some(culprit_model::catalog::PartitionExpiryFacts {
+            parent: "secret_db.dbo.orders".into(),
+            parts: 3,
+            last_part: "secret_db.dbo.p1".into(),
+            ends_on: "2026-02-28".into(),
+            days_remaining: 5.0,
+        }),
+        ..Default::default()
+    });
+    let red3 = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snap3)).unwrap();
+    let wire3 = serde_json::to_string(&red3).unwrap();
+    assert!(!wire3.contains("secret_db"), "Case 3 leaked DB qualifier in {wire3}");
+    let sanitized = red3.tables[0].storage.as_ref().and_then(|s| s.partition_expiry.as_ref());
+    if let Some(facts) = sanitized {
+        assert_eq!(facts.parent, "….dbo.orders");
+        assert_eq!(facts.last_part, "….dbo.p1");
+    }
+
+    // Case 4: out-of-bounds parts / invalid leap date 2025-02-29 dropped.
+    for (parts, date) in [(0, "2026-02-28"), (100_001, "2026-02-28"), (2, "2025-02-29")] {
+        let mut snap4 = base.clone();
+        snap4.tables[0].storage = Some(crate::TableStorage {
+            partition_expiry: Some(culprit_model::catalog::PartitionExpiryFacts {
+                parent: "dbo.orders".into(),
+                parts,
+                last_part: "p1".into(),
+                ends_on: date.into(),
+                days_remaining: 2.0,
+            }),
+            ..Default::default()
+        });
+        let red4 = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snap4)).unwrap();
+        assert!(
+            red4.tables[0].storage.as_ref().and_then(|s| s.partition_expiry.as_ref()).is_none(),
+            "parts={parts} date={date} must be rejected"
+        );
+    }
+}

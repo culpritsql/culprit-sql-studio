@@ -20,12 +20,18 @@ fn prose_sources_enforce_strict_engine_user_and_product_rules() {
             "{engine:?}"
         );
 
-        // User prose runs P1–P4 and masks EVERY number (zero measurement exemption).
+        // User prose runs P1–P4 and masks EVERY number (zero measurement exemption), including word-attached digits (R43b-M1).
         assert_prose_clean(
             &engine,
             ProseSource::User,
             "Deploy 7 uses 94% of 4.2 GB (12 ms) for customer 987654321",
             &["7", "94", "4.2", "12", "987654321"],
+        );
+        assert_prose_clean(
+            &engine,
+            ProseSource::User,
+            "Check ticket123456 and order_987654 on v1.4.2",
+            &["123456", "987654", "1", "4", "2"],
         );
 
         // Product prose keeps unit-attached measurements while masking bare >= 3-digit numbers.
