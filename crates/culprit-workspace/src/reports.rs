@@ -908,13 +908,30 @@ pub(crate) fn load_saved_input_in(
     row: Option<&crate::store::StoredConnection>,
     roster: Option<&Roster>,
 ) -> Result<(crate::analysis::Input, bool)> {
+    load_saved_input_for(path, row, roster, storage::ReplayPurpose::Analyze)
+}
+
+pub(crate) fn load_saved_selection_input(
+    path: &Path,
+    row: Option<&crate::store::StoredConnection>,
+    roster: &Roster,
+) -> Result<(crate::analysis::Input, bool)> {
+    load_saved_input_for(path, row, Some(roster), storage::ReplayPurpose::Select)
+}
+
+fn load_saved_input_for(
+    path: &Path,
+    row: Option<&crate::store::StoredConnection>,
+    roster: Option<&Roster>,
+    purpose: storage::ReplayPurpose,
+) -> Result<(crate::analysis::Input, bool)> {
     let bytes = fs::read(path).map_err(|e| Error::not_found(format!("{}: {e}", path.display())))?;
     let value = analysis_json(path, &bytes)?;
     let owned = match (row, value.get(storage::OWNER_KEY).and_then(serde_json::Value::as_str)) {
         (Some(row), Some(owner)) if culprit_core::telemetry::valid_digest(owner) => owner == report_route(row)?,
         _ => false,
     };
-    let input = decode_analysis_input(path, value, roster, storage::ReplayPurpose::Analyze)?;
+    let input = decode_analysis_input(path, value, roster, purpose)?;
     Ok((input, owned))
 }
 
@@ -939,7 +956,7 @@ pub(crate) fn load_route_input(
     route: &crate::connection::SavedRoute,
     roster: &Roster,
     purpose: ReplayPurpose,
-) -> Result<(crate::analysis::Input, Option<DeferredCollection>)> {
+) -> Result<(crate::analysis::Input, Option<DeferredCollection>, bool)> {
     use std::io::Read;
     let read = |file: &Path| {
         private_fs::open_regular(file).and_then(|mut file| {
@@ -962,7 +979,7 @@ pub(crate) fn load_route_input(
     if purpose != ReplayPurpose::SelectRoute {
         check_report_route(owner.as_ref(), route)?;
     }
-    Ok((input, collected))
+    Ok((input, collected, owner.is_some()))
 }
 
 fn check_report_route(owner: Option<&serde_json::Value>, route: &crate::connection::SavedRoute) -> Result<()> {
