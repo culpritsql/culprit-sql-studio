@@ -19,7 +19,7 @@ pub const COLUMNS: &[(&str, bool)] = &[
 pub fn layout_query() -> String {
     let columns = COLUMNS
         .iter()
-        .map(|(name, _)| culprit_mysql_portable::quote_string_literal(name))
+        .map(|(name, _)| culprit_mysql_portable::quote_string_literal(name).expect("static MySQL column literal"))
         .collect::<Vec<_>>()
         .join(",");
     format!(

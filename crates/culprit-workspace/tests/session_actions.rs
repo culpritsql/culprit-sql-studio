@@ -171,14 +171,13 @@ struct Credentials {
     release: tokio::sync::Notify,
 }
 #[async_trait]
-impl culprit_auth::DatabaseAuthentication for Credentials {
+impl culprit_auth::DatabaseTokenProvider for Credentials {
     fn auth_kind(&self) -> AuthKind {
         AuthKind::ENTRA
     }
-    async fn credential(
+    async fn database_token(
         &self,
-        _: culprit_auth::AuthenticationInput<'_>,
-        _: &dyn culprit_auth::SecretStore,
+        _: culprit_auth::DatabaseTokenRequest<'_>,
     ) -> Result<culprit_auth::DatabaseCredential> {
         self.calls.fetch_add(1, Ordering::SeqCst);
         if self.hold.load(Ordering::Acquire) {
@@ -244,7 +243,7 @@ async fn a_saved_route_change_refuses_before_credentials_factory_or_new_admissio
     let directory = tempfile::tempdir().unwrap();
     let state = Arc::new(State::default());
     let credentials = Arc::new(Credentials::default());
-    let workspace = workspace(directory.path(), &state).with_authentication_provider(credentials.clone());
+    let workspace = workspace(directory.path(), &state).with_database_tokens(credentials.clone());
     add(&workspace, Environment::Development, AuthKind::ENTRA);
     let request = request(&workspace, SessionAction::Cancel).await;
     let factories = state.factories.load(Ordering::SeqCst);
@@ -264,7 +263,7 @@ async fn a_route_replaced_during_credential_acquisition_cannot_reach_a_provider_
     let directory = tempfile::tempdir().unwrap();
     let state = Arc::new(State::default());
     let credentials = Arc::new(Credentials::default());
-    let workspace = Arc::new(workspace(directory.path(), &state).with_authentication_provider(credentials.clone()));
+    let workspace = Arc::new(workspace(directory.path(), &state).with_database_tokens(credentials.clone()));
     add(&workspace, Environment::Development, AuthKind::ENTRA);
     let request = request(&workspace, SessionAction::Cancel).await;
     let factories = state.factories.load(Ordering::SeqCst);

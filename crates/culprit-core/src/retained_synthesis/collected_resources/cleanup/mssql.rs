@@ -1,6 +1,6 @@
 use super::source_id;
-use crate::telemetry::{CounterNature, CounterUnit};
 use culprit_model::StateSourceCoverage;
+use culprit_mssql::synthesis::cleanup::is_version_store_space_counter;
 
 pub(super) trait RetainedCleanupCoverage {
     fn accepts_retained_cleanup(&self, rows: &[&crate::Observation]) -> bool;
@@ -27,12 +27,14 @@ impl RetainedCleanupCoverage for StateSourceCoverage {
             }),
             source_id::VERSION_STORE => rows.iter().all(|row| {
                 matches!(&row.body, crate::ObservationBody::CounterSample(counter)
-                            if counter.scope == crate::MeasurementScope::Database
-                                && counter.key == "tempdb-version-store"
-                                && counter.unit == CounterUnit::Kibibytes
-                                && counter.nature == CounterNature::Gauge
-                                && counter.native_object == "sys.dm_tran_version_store_space_usage"
-                                && counter.native_name == "reserved_space_kb")
+                if is_version_store_space_counter(
+                    counter.scope,
+                    &counter.key,
+                    counter.unit,
+                    counter.nature,
+                    &counter.native_object,
+                    &counter.native_name,
+                ))
             }),
             _ => false,
         }

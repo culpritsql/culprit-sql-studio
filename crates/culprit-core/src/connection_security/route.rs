@@ -8,7 +8,7 @@ use crate::{
 
 use culprit_protocol::connection::{effective_raw_mode, requires_verified_tls};
 #[cfg(not(target_family = "wasm"))]
-use culprit_protocol::connection::{exclusive_ca_hint, resolve_raw_mode};
+use culprit_protocol::connection::{exclusive_ca_hint, resolve_ca_option, resolve_raw_mode};
 pub(super) use culprit_protocol::connection::{option, route_default};
 
 /// Describe the options and defaults for a route using the supplied TLS descriptor.
@@ -81,7 +81,7 @@ impl ConnectionSecuritySpecExt for ConnectionSecuritySpec {
         let trust_override = self.trust_certificate_option.as_deref().and_then(|key| spec.flag(key)).unwrap_or(false);
         let hostname = self.hostname_option.as_deref().and_then(|key| spec.option(key));
         // A native client can receive a raw path as supplied, including a whitespace-only filename.
-        let ca = self.ca_aliases.iter().find_map(|name| spec.option(name)).filter(|value| !value.is_empty());
+        let ca = resolve_ca_option(self, spec)?.map(|(_, value)| value);
         self.validate_certificate_options(Some(mode), ca, hostname, trust_override)?;
         validate_verified_authentication(spec, mode, trust_override)
     }

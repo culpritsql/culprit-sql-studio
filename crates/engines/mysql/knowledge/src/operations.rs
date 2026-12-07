@@ -90,7 +90,10 @@ pub fn setting_names(flavor: Flavor) -> impl Iterator<Item = &'static str> {
 }
 
 fn show_global(kind: &str, names: impl Iterator<Item = &'static str>) -> String {
-    let names = names.map(culprit_mysql_portable::quote_string_literal).collect::<Vec<_>>().join(", ");
+    let names = names
+        .map(|name| culprit_mysql_portable::quote_string_literal(name).expect("static MySQL variable literal"))
+        .collect::<Vec<_>>()
+        .join(", ");
     format!("/* culprit */ SHOW GLOBAL {kind} WHERE Variable_name IN ({names})")
 }
 

@@ -187,7 +187,11 @@ impl Connections<'_> {
         roster: Option<&Roster>,
     ) -> Result<ProviderRegistration> {
         let engine = roster.unwrap_or(self.roster).require(&stored.engine)?;
-        self.registration_in(engine)
+        let registration = self.registration_in(engine)?;
+        #[cfg(feature = "collector")]
+        let registration =
+            registration.with_installed(self.qualification_bindings.receipts(_name, &route::revision(stored)?)?)?;
+        Ok(registration)
     }
 
     #[cfg(feature = "collector")]
@@ -225,7 +229,7 @@ impl Connections<'_> {
             return Err(culprit_core::telemetry::CollectionStop::SourceChanged.error());
         }
         let engine = roster.require(&stored.engine)?;
-        let registration = self.registration_in(engine)?;
+        let registration = self.registration_in(engine)?.with_installed(installed)?;
         registration.validate_profile(request, profile)?;
         Ok(registration)
     }

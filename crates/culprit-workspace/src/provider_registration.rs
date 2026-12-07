@@ -3,8 +3,8 @@ use crate::ProviderFactory;
 use culprit_core::{
     ComponentVersion, ConnectionSpec, EngineId, Error, Provider, ProviderOperationObservation, Result,
     telemetry::{
-        CollectionDescription, ExportedRecord, RecipeAdmission, RecipeCostReceipt, RecipeDescriptor,
-        recipe_catalog_is_valid,
+        CollectionDescription, DiagnosticEvidenceRef, ExportedRecord, RecipeAdmission, RecipeCostReceipt,
+        RecipeDescriptor, qualification_component_is_valid, recipe_catalog_is_valid,
     },
 };
 use std::sync::Arc;
@@ -14,6 +14,11 @@ mod profile;
 use culprit_core::telemetry::{
     CollectionRequest, RecipePurpose, RecipeSelector, SourceProfileAdmission, TelemetrySource,
 };
+
+/// Interpret authenticated native cost facts for this source implementation. The verifier must substantiate
+/// native work and receipt accounting; a bounded request or successful client timing alone is insufficient.
+pub type RecipeCostVerifier =
+    Arc<dyn Fn(&RecipeCostReceipt, &CollectionDescription, &ExportedRecord) -> Result<bool> + Send + Sync>;
 
 #[cfg(feature = "collector")]
 pub type RecipeQualificationFactory = Arc<
@@ -64,11 +69,18 @@ pub enum ProviderConstructionPolicy {
 }
 
 #[derive(Clone)]
+struct QualificationAuthority {
+    component: ComponentVersion,
+    verifier: RecipeCostVerifier,
+}
+
+#[derive(Clone)]
 pub struct ProviderRegistration {
     engine: EngineId,
     factory: ProviderFactory,
     construction: ProviderConstructionPolicy,
     recipes: Vec<RecipeDescriptor>,
+    qualification: Option<QualificationAuthority>,
     builtin_safety: Option<(ComponentVersion, BuiltinSafetyVerifier)>,
     #[cfg(feature = "collector")]
     profile_source: Option<ProfileSourceIntake>,
@@ -94,6 +106,7 @@ impl ProviderRegistration {
             factory,
             construction,
             recipes,
+            qualification: None,
             builtin_safety: None,
             #[cfg(feature = "collector")]
             profile_source: None,
@@ -112,9 +125,26 @@ impl ProviderRegistration {
         &self.recipes
     }
 
+    /// Attach a pure authority to this exact selected registration. Construction performs no source work.
+    pub fn with_qualification_authority(
+        mut self,
+        component: ComponentVersion,
+        verifier: RecipeCostVerifier,
+    ) -> Result<Self> {
+        if !qualification_component_is_valid(&component)
+            || self.builtin_safety.as_ref().is_some_and(|(selected, _)| selected != &component)
+        {
+            return Err(Error::invalid(culprit_core::t!("engine.registry.invalid_qualification")));
+        }
+        self.qualification = Some(QualificationAuthority { component, verifier });
+        Ok(self)
+    }
+
     /// Trusted source code supplies this verifier. Structural/deserialized policy data cannot install it.
     pub fn with_builtin_safety(mut self, component: ComponentVersion, verifier: BuiltinSafetyVerifier) -> Result<Self> {
-        if !culprit_core::telemetry::BuiltinRecipeSafety::component_is_valid(&component) {
+        if !culprit_core::telemetry::BuiltinRecipeSafety::component_is_valid(&component)
+            || self.qualification.as_ref().is_some_and(|authority| authority.component != component)
+        {
             return Err(Error::invalid(culprit_core::t!("engine.registry.invalid_qualification")));
         }
         self.builtin_safety = Some((component, verifier));
@@ -166,6 +196,7 @@ impl ProviderRegistration {
             recipe.purpose == RecipePurpose::Baseline && recipe.accepts(request) && profile.matches_recipe(recipe)
         });
         let authority = match (profile.qualification(), profile.builtin_policy()) {
+            (Some(receipt), None) => self.qualification_component() == Some(&receipt.component),
             (None, Some(policy)) => self.verify_builtin_safety(policy)?,
             _ => false,
         };
@@ -196,18 +227,85 @@ impl ProviderRegistration {
     }
 
     pub fn qualification_component(&self) -> Option<&ComponentVersion> {
-        self.builtin_safety.as_ref().map(|(component, _)| component)
+        self.qualification
+            .as_ref()
+            .map(|authority| &authority.component)
+            .or_else(|| self.builtin_safety.as_ref().map(|(component, _)| component))
     }
 
-    /// Measured-receipt cost verification fails closed because no production provider registers a
-    /// standalone measured cost authority.
+    /// The caller first authenticates the artifact's manifest membership and ordinal through outbox/recovery.
+    /// This gate checks exact selected receipt/source/payload consistency, then invokes only this registration's
+    /// pure native-cost verifier. It never runs the factory, discovers credentials or authorizes live native work.
     pub fn verify_cost(
         &self,
-        _receipt: &RecipeCostReceipt,
-        _source: &CollectionDescription,
-        _record: &ExportedRecord,
+        receipt: &RecipeCostReceipt,
+        source: &CollectionDescription,
+        record: &ExportedRecord,
     ) -> Result<bool> {
-        Ok(false)
+        let Some(authority) = &self.qualification else {
+            return Ok(false);
+        };
+        if !receipt.is_valid() || receipt.component != authority.component {
+            return Ok(false);
+        }
+        let Some(recipe) = self
+            .recipes
+            .iter()
+            .find(|recipe| recipe.id == receipt.recipe_id && recipe.version == receipt.recipe_version)
+        else {
+            return Ok(false);
+        };
+        let RecipeAdmission::Measured(selected) = &recipe.admission else {
+            return Ok(false);
+        };
+        if !receipt.matches_recipe(recipe)
+            || receipt.key()? != selected.key()?
+            || !source.target.is_valid()
+            || source.target.telemetry_id()? != receipt.scope.target().telemetry_id()?
+        {
+            return Ok(false);
+        }
+        self.verify_candidate(receipt, source, record)
+    }
+
+    /// Bootstrap only through selected trusted native issuance code. This does not install or activate a recipe.
+    pub(crate) fn verify_candidate(
+        &self,
+        receipt: &RecipeCostReceipt,
+        source: &CollectionDescription,
+        record: &ExportedRecord,
+    ) -> Result<bool> {
+        let Some(authority) = &self.qualification else {
+            return Ok(false);
+        };
+        let Some(recipe) = self
+            .recipes
+            .iter()
+            .find(|recipe| recipe.id == receipt.recipe_id && recipe.version == receipt.recipe_version)
+        else {
+            return Ok(false);
+        };
+        if !receipt.is_valid()
+            || receipt.component != authority.component
+            || !receipt.matches_recipe(recipe)
+            || source.target.telemetry_id()? != receipt.scope.target().telemetry_id()?
+            || receipt.evidence.validate_canonical_record(source, &record.record).is_err()
+        {
+            return Ok(false);
+        }
+        let reference = match DiagnosticEvidenceRef::from_export(
+            source,
+            &receipt.evidence.manifest_sha256,
+            record,
+            receipt.evidence.row_ordinal,
+        ) {
+            Ok(reference) => reference,
+            Err(_) => return Ok(false),
+        };
+        if reference != receipt.evidence {
+            return Ok(false);
+        }
+        (authority.verifier)(receipt, source, record)
     }
 
     #[cfg(feature = "collector")]
@@ -239,6 +337,30 @@ impl ProviderRegistration {
     #[cfg(feature = "collector")]
     pub(crate) fn native_issuer(&self) -> Option<RecipeQualificationIssuer> {
         self.issuer.clone()
+    }
+
+    #[cfg(feature = "collector")]
+    pub(crate) fn with_installed(mut self, receipts: impl IntoIterator<Item = RecipeCostReceipt>) -> Result<Self> {
+        for receipt in receipts {
+            let Some(authority) = &self.qualification else {
+                continue;
+            };
+            if receipt.component != authority.component {
+                continue;
+            }
+            if let Some(recipe) = self
+                .recipes
+                .iter_mut()
+                .find(|recipe| recipe.id == receipt.recipe_id && recipe.version == receipt.recipe_version)
+                && receipt.matches_recipe(recipe)
+            {
+                recipe.admission = RecipeAdmission::Measured(Box::new(receipt));
+            }
+        }
+        if !recipe_catalog_is_valid(&self.recipes) {
+            return Err(Error::invalid(culprit_core::t!("engine.registry.invalid_qualification")));
+        }
+        Ok(self)
     }
 
     pub(crate) fn open(&self, spec: &ConnectionSpec) -> Result<Box<dyn Provider>> {

@@ -13,7 +13,7 @@ use culprit_protocol::connection::AuthKind;
 use culprit_protocol::{
     SourceShutdown,
     connection::{
-        ConnectionEndpoint, ConnectionSpec, ConnectionTransport, exclusive_ca_hint, requires_verified_tls,
+        ConnectionEndpoint, ConnectionSpec, ConnectionTransport, exclusive_ca_hint, resolve_ca_option,
         resolve_raw_mode, transport_error, validate_certificate_options,
     },
 };
@@ -47,11 +47,15 @@ impl Bootstrap {
     }
 }
 
-/// Every session is read-only, gives up on locks after two seconds and never runs a statement for more than ten
-/// seconds. Settings a server refuses are skipped; read-only and UTC are required.
+/// Every session is read-only, runs in UTC with standard backslash escaping, gives up on locks after two seconds,
+/// and never runs a statement for more than ten seconds. Settings a server refuses are skipped; read-only, UTC,
+/// and clearing `NO_BACKSLASH_ESCAPES` are required.
 pub(crate) const SESSION_SETUP: [(&str, bool); 4] = [
     ("SET SESSION TRANSACTION READ ONLY", true),
-    ("SET SESSION time_zone = '+00:00'", true),
+    (
+        "SET SESSION time_zone = '+00:00', sql_mode = TRIM(BOTH ',' FROM REPLACE(CONCAT(',', @@SESSION.sql_mode, ','), ',NO_BACKSLASH_ESCAPES,', ','))",
+        true,
+    ),
     ("SET SESSION lock_wait_timeout = 2", false),
     ("SET SESSION innodb_lock_wait_timeout = 2", false),
 ];
@@ -91,15 +95,6 @@ fn configured_tls_mode<'a>(
     security: &'a ConnectionSecuritySpec,
 ) -> Result<(Tls, &'a ConnectionSecurityMode)> {
     let mode = resolve_raw_mode(security, spec)?;
-    if requires_verified_tls(spec)
-        && (!mode.verifies_identity
-            || security
-                .raw_mode_options(&spec.options)
-                .filter_map(|(_, value)| security.raw_mode(value))
-                .any(|requested| !requested.verifies_identity))
-    {
-        return Err(Error::invalid(t!("core.connection_security.verified_required")));
-    }
     let tls = match mode.value.as_str() {
         "DISABLED" => Tls::Disabled,
         "PREFERRED" => Tls::Preferred,
@@ -200,20 +195,9 @@ impl Connector {
         })?;
         let security = profile.connection_security().expect("MySQL has network security settings");
         let (tls, mode) = configured_tls_mode(spec, &security)?;
-        let root_cert = ["sslrootcert", "ssl-ca", "ssl_ca"]
-            .into_iter()
-            .find_map(|key| spec.option(key).map(|value| (key, value)))
-            .filter(|(_, path)| !path.is_empty());
+        let root_cert = resolve_ca_option(&security, spec)?;
         let ca_path = root_cert.map(|(_, path)| path);
-        let system_ca = ca_path.is_some_and(|path| security.is_system_ca(path) || path == "system");
-        if system_ca && !mode.verifies_identity {
-            return Err(Error::invalid(t!("core.connection_security.unsupported_certificate_options")).with_hint(
-                culprit_model::message!(
-                    "core.connection_security.system_ca_needs_identity_hint",
-                    option = &security.ca_option
-                ),
-            ));
-        }
+        let system_ca = ca_path.is_some_and(|path| security.is_system_ca(path));
         validate_certificate_options(&security, Some(mode), ca_path, None, false)?;
         let file_ca = root_cert.filter(|_| !system_ca);
         let verifier_ca_key =
@@ -1147,6 +1131,71 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn system_ca_selector_is_case_insensitive_and_rejects_conflicting_ca_aliases() {
+        for value in ["SYSTEM", "System"] {
+            for key in ["sslrootcert", "ssl-ca", "ssl_ca"] {
+                let mut verified = spec();
+                verified.options.insert("ssl-mode".into(), "VERIFY_IDENTITY".into());
+                verified.options.insert(key.into(), value.into());
+                let connector = Connector::new(&verified).unwrap();
+                assert_eq!(connector.root_cert, None, "{key}={value} must not become a literal file path");
+                let ssl = connector.ssl_opts(connector.tls).unwrap();
+                assert!(!ssl.disable_built_in_roots(), "{key}={value} must keep built-in roots");
+                assert!(ssl.root_certs().is_empty(), "{key}={value} must not add a literal file path");
+
+                for mode in ["DISABLED", "PREFERRED", "REQUIRED", "VERIFY_CA"] {
+                    let mut weaker = spec();
+                    weaker.options.insert("ssl-mode".into(), mode.into());
+                    weaker.options.insert(key.into(), value.into());
+                    let error = Connector::new(&weaker)
+                        .err()
+                        .unwrap_or_else(|| panic!("{key}={value} with {mode} must be rejected"));
+                    assert_eq!(error.code, ErrorCode::InvalidInput, "{key}={value} with {mode}");
+                    assert_eq!(
+                        error.message,
+                        t!("core.connection_security.unsupported_certificate_options"),
+                        "{key}={value} with {mode}"
+                    );
+                }
+            }
+        }
+
+        for (first, second) in [
+            (("sslrootcert", "/test/a.pem"), ("ssl-ca", "/test/b.pem")),
+            (("ssl-ca", "/test/a.pem"), ("ssl_ca", "/test/b.pem")),
+            (("sslrootcert", "system"), ("ssl-ca", "/test/b.pem")),
+        ] {
+            let mut conflict = spec();
+            conflict.options.insert("ssl-mode".into(), "VERIFY_IDENTITY".into());
+            conflict.options.insert(first.0.into(), first.1.into());
+            conflict.options.insert(second.0.into(), second.1.into());
+            let error = Connector::new(&conflict)
+                .err()
+                .unwrap_or_else(|| panic!("conflicting CA aliases {first:?} and {second:?} must be rejected"));
+            assert_eq!(error.code, ErrorCode::InvalidInput);
+            assert_eq!(error.message, t!("core.connection_security.unsupported_certificate_options"));
+        }
+
+        let mut same_system = spec();
+        same_system.options.insert("ssl-mode".into(), "VERIFY_IDENTITY".into());
+        same_system.options.insert("sslrootcert".into(), "system".into());
+        same_system.options.insert("ssl-ca".into(), "SYSTEM".into());
+        let connector = Connector::new(&same_system).unwrap();
+        assert_eq!(connector.root_cert, None);
+    }
+
+    #[test]
+    fn session_setup_clears_no_backslash_escapes() {
+        let clears = SESSION_SETUP.iter().find(|(sql, required)| {
+            *required && sql.contains("sql_mode") && sql.contains("NO_BACKSLASH_ESCAPES") && !sql.contains('\\')
+        });
+        assert!(
+            clears.is_some(),
+            "SESSION_SETUP must require clearing NO_BACKSLASH_ESCAPES without using backslash escapes"
+        );
     }
 
     #[test]

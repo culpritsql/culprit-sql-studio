@@ -20,3 +20,29 @@ fn provider_rejects_foreign_engines_and_cloud_bearer_credentials() {
     spec.engine = Some(culprit_model::EngineId::from_static("postgres"));
     assert!(YugabyteProvider::new(&spec).is_err());
 }
+
+#[test]
+fn token_authentication_refuses_non_verifying_tls_modes() {
+    let custom = AuthKind::parse("custom-idp").unwrap();
+    for auth in [AuthKind::ENTRA, AuthKind::AWS_IAM, custom] {
+        for mode in ["disable", "prefer", "require", "verify-ca"] {
+            let mut spec = ConnectionSpec {
+                engine: Some(ID),
+                host: "db.example.com".into(),
+                auth: auth.clone(),
+                token: Some("t".into()),
+                ..Default::default()
+            };
+            spec.options.insert("sslmode".into(), mode.into());
+            let error = crate::wire::connector(&spec, fixture_owner())
+                .err()
+                .unwrap_or_else(|| panic!("yugabyte wire connector must refuse {auth:?} with sslmode={mode}"));
+            assert_eq!(error.code, ErrorCode::InvalidInput, "{auth:?} with {mode}");
+            assert_eq!(
+                error.message,
+                culprit_model::t!("core.connection_security.verified_required"),
+                "{auth:?} with {mode}"
+            );
+        }
+    }
+}

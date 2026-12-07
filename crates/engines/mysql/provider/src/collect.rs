@@ -138,7 +138,7 @@ async fn acquire_with_event_validation(
                 &mut statement_work,
                 e,
                 probe.performance_schema,
-                &probe.grant_target(),
+                probe.grant_target().ok().as_deref(),
             );
             None
         }
@@ -151,7 +151,11 @@ async fn acquire_with_event_validation(
             coverage.completed(&sources::INDEXES, indexes.len());
             if let Some(message) = usage_note {
                 coverage.note("index_usage", message.clone());
-                coverage.lost(Capability::IndexUsage, message, Some(format!("{PS_GRANT} {};", probe.grant_target())));
+                coverage.lost(
+                    Capability::IndexUsage,
+                    message,
+                    probe.grant_target().ok().map(|target| format!("{PS_GRANT} {target};")),
+                );
             }
             indexes
         })
@@ -274,7 +278,7 @@ fn record_statement_failure(
     counters: &mut StatementOutcomeRead,
     error: Error,
     performance_schema: bool,
-    grant_target: &str,
+    grant_target: Option<&str>,
 ) {
     if performance_schema {
         let stopped = match &error.detail {
@@ -287,11 +291,14 @@ fn record_statement_failure(
     coverage.source_failed(&sources::STATEMENTS, &error);
 }
 
-fn statement_error(error: Error, performance_schema: bool, grant_target: &str) -> Error {
+fn statement_error(error: Error, performance_schema: bool, grant_target: Option<&str>) -> Error {
     if error.code != ErrorCode::PermissionDenied || matches!(error.detail, Some(ErrorDetail::CollectionStopped(_))) {
         return error;
     }
-    error.with_hint(statement_permission_hint(performance_schema, grant_target))
+    match grant_target {
+        Some(target) => error.with_hint(statement_permission_hint(performance_schema, target)),
+        None => error,
+    }
 }
 
 #[cfg(any(test, feature = "native-test-support"))]
@@ -396,7 +403,7 @@ mod tests {
                 &mut counters,
                 Error::new(ErrorCode::PermissionDenied, "native permission denied"),
                 instrumented,
-                "'monitor'@'%'",
+                Some("'monitor'@'%'"),
             );
             let outcome =
                 coverage.outcomes().into_iter().find(|outcome| outcome.source == sources::STATEMENTS.name).unwrap();
@@ -441,14 +448,20 @@ mod tests {
         for original in errors {
             let original = original.with_hint("native recovery guidance");
             for instrumented in [false, true] {
-                let error = statement_error(original.clone(), instrumented, "'monitor'@'%'");
+                let error = statement_error(original.clone(), instrumented, Some("'monitor'@'%'"));
                 assert_eq!(
                     (error.code, error.detail, &error.message, &error.hint),
                     (original.code, original.detail, &original.message, &original.hint)
                 );
                 let mut coverage = Coverage::with(vec![Capability::PerformanceSchema], vec![]);
                 let mut counters = StatementOutcomeRead::default();
-                record_statement_failure(&mut coverage, &mut counters, original.clone(), instrumented, "'monitor'@'%'");
+                record_statement_failure(
+                    &mut coverage,
+                    &mut counters,
+                    original.clone(),
+                    instrumented,
+                    Some("'monitor'@'%'"),
+                );
                 let outcome =
                     coverage.outcomes().into_iter().find(|outcome| outcome.source == sources::STATEMENTS.name).unwrap();
                 assert_eq!(outcome.state, SourceState::Unavailable);

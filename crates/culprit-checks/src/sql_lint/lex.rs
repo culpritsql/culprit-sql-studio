@@ -281,7 +281,12 @@ pub fn clean_identifier_for_grammar(raw: &str, grammar: &GrammarProfile) -> Stri
     if let Some(inner) = strip('"', '"') {
         return inner;
     }
-    raw.to_string()
+    raw.trim_matches(|c| {
+        c == '"'
+            || (grammar.accept_bracket_identifiers && matches!(c, '[' | ']'))
+            || (grammar.accept_backtick_identifiers && c == '`')
+    })
+    .to_string()
 }
 
 pub fn identifier_parts_for_grammar(value: &str, grammar: &GrammarProfile) -> Option<Vec<String>> {
@@ -318,7 +323,7 @@ pub fn identifier_parts_for_grammar(value: &str, grammar: &GrammarProfile) -> Op
         return None;
     }
     parts.push(clean_identifier_for_grammar(&part, grammar));
-    Some(parts)
+    (!parts.iter().any(String::is_empty)).then_some(parts)
 }
 
 pub fn unquote_ident_for_grammar(raw: &str, grammar: &GrammarProfile) -> String {
