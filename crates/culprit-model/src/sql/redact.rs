@@ -2397,6 +2397,10 @@ fn redact_prose_checked_inner(
     let mut tokens_seen = 0usize;
     let mut plain_start = 0usize;
     let mut i = 0usize;
+    // Output length right before the opener of the most recent closed span whose closer can also open a span
+    // (e.g. German low-9 `„` closed by English opener `“`). A later stray closing quote outside any span withholds
+    // from that opener rather than from the stray closer (R46b-M3).
+    let mut ambiguous_closer_opener_out_len: Option<usize> = None;
 
     let withhold_from = |plain_start: usize,
                          cut_at: usize,
@@ -2405,6 +2409,25 @@ fn redact_prose_checked_inner(
      -> Result<String, RedactLimit> {
         if withhold_on_span {
             return Ok("…".to_owned());
+        }
+        emit_plain_prose(&text[plain_start..cut_at], source, out, tokens_seen)?;
+        push_withhold_ellipsis(out);
+        Ok(std::mem::take(out))
+    };
+
+    let withhold_stray_closer = |plain_start: usize,
+                                 cut_at: usize,
+                                 ambiguous_out_len: Option<usize>,
+                                 out: &mut String,
+                                 tokens_seen: &mut usize|
+     -> Result<String, RedactLimit> {
+        if withhold_on_span {
+            return Ok("…".to_owned());
+        }
+        if let Some(opener_len) = ambiguous_out_len {
+            out.truncate(opener_len);
+            push_withhold_ellipsis(out);
+            return Ok(std::mem::take(out));
         }
         emit_plain_prose(&text[plain_start..cut_at], source, out, tokens_seen)?;
         push_withhold_ellipsis(out);
@@ -2454,12 +2477,27 @@ fn redact_prose_checked_inner(
 
             // Plural possessive `<word>'` followed by whitespace or EOF outside a span -> P4 withhold.
             if !prefix.is_empty() && tail.chars().next().is_none_or(char::is_whitespace) {
+                if ch == '\u{2019}' {
+                    return withhold_stray_closer(
+                        plain_start,
+                        prefix_start,
+                        ambiguous_closer_opener_out_len,
+                        &mut out,
+                        &mut tokens_seen,
+                    );
+                }
                 return withhold_from(plain_start, prefix_start, &mut out, &mut tokens_seen);
             }
 
             // Unmatched closing right single quote `’` outside a span -> P4 withhold.
             if ch == '\u{2019}' {
-                return withhold_from(plain_start, prefix_start, &mut out, &mut tokens_seen);
+                return withhold_stray_closer(
+                    plain_start,
+                    prefix_start,
+                    ambiguous_closer_opener_out_len,
+                    &mut out,
+                    &mut tokens_seen,
+                );
             }
 
             // Opening ASCII single-quoted span (P2/P4).
@@ -2510,27 +2548,42 @@ fn redact_prose_checked_inner(
             continue;
         }
         if ch == ']' {
-            return withhold_from(plain_start, i, &mut out, &mut tokens_seen);
+            return withhold_stray_closer(
+                plain_start,
+                i,
+                ambiguous_closer_opener_out_len,
+                &mut out,
+                &mut tokens_seen,
+            );
         }
 
         // Unicode quote pairs and fullwidth forms (P2/P4).
         if let Some(closers) = unicode_quote_closers(ch) {
-            let prefix_start = prose_quote_prefix_start(text, plain_start, i);
-            let Some(end) = scan_prose_unicode_quote(text, i, ch, closers) else {
-                return withhold_from(plain_start, prefix_start, &mut out, &mut tokens_seen);
+            let span_start = if ch == '\u{ff3b}' { i } else { prose_quote_prefix_start(text, plain_start, i) };
+            let Some((end, closer)) = scan_prose_unicode_quote(text, i, ch, closers) else {
+                return withhold_from(plain_start, span_start, &mut out, &mut tokens_seen);
             };
             if withhold_on_span {
                 return Ok("…".to_owned());
             }
-            emit_plain_prose(&text[plain_start..prefix_start], source, &mut out, &mut tokens_seen)?;
+            emit_plain_prose(&text[plain_start..span_start], source, &mut out, &mut tokens_seen)?;
+            if closer != ch && unicode_quote_closers(closer).is_some() {
+                ambiguous_closer_opener_out_len = Some(out.len());
+            }
             bump_prose_token(&mut tokens_seen)?;
-            out.push_str("'?'");
+            out.push_str(if ch == '\u{ff3b}' { "[…]" } else { "'?'" });
             i = end;
             plain_start = i;
             continue;
         }
         if is_unmatched_unicode_closer(ch) {
-            return withhold_from(plain_start, i, &mut out, &mut tokens_seen);
+            return withhold_stray_closer(
+                plain_start,
+                i,
+                ambiguous_closer_opener_out_len,
+                &mut out,
+                &mut tokens_seen,
+            );
         }
 
         // Dollar-quoted spans (`$$...$$` or `$tag$...$tag$`) on EVERY grammar (P2/P4).
@@ -2777,8 +2830,8 @@ fn is_unmatched_unicode_closer(c: char) -> bool {
 }
 
 /// Scan a Unicode-quoted prose span (P2/P4, 10:37 Amendment): rejects newlines, backslashes, and any inner delimiter
-/// other than its own closer (and doubled symmetric closer).
-fn scan_prose_unicode_quote(text: &str, open_pos: usize, open: char, closers: &[char]) -> Option<usize> {
+/// other than its own closer (and doubled symmetric closer). Returns the byte end index and the matched closer char.
+fn scan_prose_unicode_quote(text: &str, open_pos: usize, open: char, closers: &[char]) -> Option<(usize, char)> {
     let bytes = text.as_bytes();
     let body_start = open_pos + open.len_utf8();
     let mut j = body_start;
@@ -2796,12 +2849,15 @@ fn scan_prose_unicode_quote(text: &str, open_pos: usize, open: char, closers: &[
             if ch == '\u{2019}' && is_contraction_tail(&text[after..]) {
                 return None;
             }
-            if !matches!(open, '\u{ff07}' | '\u{ff02}' | '\u{ff3b}')
-                && text[after..].chars().next().is_some_and(|c| c.is_alphanumeric() || c == '_')
-            {
+            let word_after_closer = if open == '\u{ff3b}' {
+                text[after..].chars().next().is_some_and(|c| c.is_ascii_alphanumeric() || c == '_')
+            } else {
+                text[after..].chars().next().is_some_and(|c| c.is_alphanumeric() || c == '_')
+            };
+            if word_after_closer {
                 return None;
             }
-            return Some(after);
+            return Some((after, ch));
         }
         if is_prose_quote_char(ch) {
             return None;
