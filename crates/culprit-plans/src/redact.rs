@@ -1011,15 +1011,40 @@ mod tests {
         Html,
     }
 
-    /// One helper for every text rendering of a plan: strip every valid quoted (and format-escaped) form
-    /// of every hostile name, then assert no raw (or unquoted format-escaped) hostile name remains.
+    /// One helper for every text rendering of a plan:
+    /// 1. Positively assert every name in `required_present` appears in its strictly quoted and
+    ///    format-escaped form (so a rendering that drops a name cannot pass vacuously).
+    /// 2. Strip every valid quoted (and format-escaped) form of `hostile_names`, then assert no
+    ///    raw (or unquoted format-escaped) hostile name remains.
     fn assert_never_unquoted(
         rendered: &str,
         grammar: &culprit_model::GrammarProfile,
         hostile_names: &[&str],
+        required_present: &[&str],
         format: RenderFormat,
         context: &str,
     ) {
+        for &req in required_present {
+            let q = grammar.quote_strict(req);
+            let present = match format {
+                RenderFormat::Plain => rendered.contains(&q),
+                RenderFormat::Markdown => {
+                    rendered.contains(&crate::export::markdown::text(&q))
+                        || rendered.contains(&crate::export::markdown::code(&q))
+                        || hostile_names.iter().any(|&other| {
+                            let qo = grammar.quote_strict(other);
+                            rendered.contains(&crate::export::markdown::code(&format!("{q}.{qo}")))
+                                || rendered.contains(&crate::export::markdown::code(&format!("{qo}.{q}")))
+                        })
+                }
+                RenderFormat::Html => rendered.contains(&crate::export::svg::escape(&q)),
+            };
+            assert!(
+                present,
+                "{context}: required hostile name {req:?} missing in quoted+escaped form ({q:?}):\n{rendered}"
+            );
+        }
+
         let mut quoted_forms: Vec<String> = Vec::new();
         for &name in hostile_names {
             let q = grammar.quote_strict(name);
@@ -1386,53 +1411,102 @@ mod tests {
             }];
             let opts = ExportOptions { redact: true, notes };
 
-            // 1. Tree
+            let q_rel = grammar.quote_strict(rel);
+            let q_idx = grammar.quote_strict(idx);
+            let q_schema = grammar.quote_strict(schema);
+            let q_rel_full = format!("{q_schema}.{q_rel}");
+            let q_hint_rel_full = format!("{q_schema}.{}", grammar.quote_strict(hint_rel_raw));
+
+            // 1. Tree (surfaces schema, relation, index; not alias, partition_parent, hints, or changed_columns).
             let tree = crate::export::format_plan_tree_in(input);
-            assert!(tree.contains(&grammar.quote_strict(rel)), "{case_label} tree: {tree}");
-            assert!(tree.contains(&grammar.quote_strict(idx)), "{case_label} tree: {tree}");
-            assert_never_unquoted(&tree, grammar, all_ten, RenderFormat::Plain, &format!("{case_label} tree"));
+            assert!(tree.contains(&q_rel_full), "{case_label} tree: {tree}");
+            assert!(tree.contains(&q_idx), "{case_label} tree: {tree}");
+            assert_never_unquoted(
+                &tree,
+                grammar,
+                all_ten,
+                &[schema, rel, idx],
+                RenderFormat::Plain,
+                &format!("{case_label} tree"),
+            );
 
-            // 2. where_for_grammar / table_for_grammar / node_label_for_grammar
+            // 2. where_for_grammar (leaf relation + index) & node_label_for_grammar (leaf relation only).
             let where_text = crate::export::where_for_grammar(&redacted.root, grammar);
-            assert!(where_text.contains(&grammar.quote_strict(rel)));
-            assert!(where_text.contains(&grammar.quote_strict(idx)));
-            assert_never_unquoted(&where_text, grammar, all_ten, RenderFormat::Plain, &format!("{case_label} where"));
+            assert_never_unquoted(
+                &where_text,
+                grammar,
+                all_ten,
+                &[rel, idx],
+                RenderFormat::Plain,
+                &format!("{case_label} where"),
+            );
             let node_lbl = crate::export::node_label_for_grammar(&redacted.root, grammar);
-            assert_never_unquoted(&node_lbl, grammar, all_ten, RenderFormat::Plain, &format!("{case_label} node_label"));
+            assert_never_unquoted(
+                &node_lbl,
+                grammar,
+                all_ten,
+                &[rel],
+                RenderFormat::Plain,
+                &format!("{case_label} node_label"),
+            );
 
-            // 3. Markdown (with notes) + escaping integrity
+            // 3. Markdown (with notes): surfaces schema, relation, index, and all 4 index_hint names.
+            //    Lookup-only fields (`alias`, `changed_columns`) and `partition_parent` (insights-only) are not rendered here.
             let md = crate::export::plan_markdown_in(
                 crate::insights::PlanInput::for_policy(&plan, policy),
                 "Plan",
                 &opts,
                 "2026-12-07T00:00:00Z",
             );
-            assert_never_unquoted(&md, grammar, all_ten, RenderFormat::Markdown, &format!("{case_label} markdown"));
+            assert!(md.contains(&crate::export::markdown::text(&q_rel)), "{case_label} md cell rel: {md}");
+            assert!(md.contains(&crate::export::markdown::text(&q_idx)), "{case_label} md cell idx: {md}");
+            assert!(md.contains(&crate::export::markdown::code(&q_hint_rel_full)), "{case_label} md hint target: {md}");
+            assert_never_unquoted(
+                &md,
+                grammar,
+                all_ten,
+                &[schema, rel, idx, hint_rel_raw, hint_eq_raw, hint_ineq_raw, hint_inc_raw],
+                RenderFormat::Markdown,
+                &format!("{case_label} markdown"),
+            );
             assert_markdown_escaping_intact(&md, &format!("{case_label} markdown"));
 
-            // 4. HTML (with notes) + escaping integrity
+            // 4. HTML (with notes): surfaces leaf relation and index (HTML plan export does not render schema,
+            //    alias, partition_parent, index_hints, or changed_columns).
             let html = crate::export::plan_html_in(
                 crate::insights::PlanInput::for_policy(&plan, policy),
                 "Plan",
                 &opts,
                 "2026-12-07T00:00:00Z",
             );
-            assert_never_unquoted(&html, grammar, all_ten, RenderFormat::Html, &format!("{case_label} html"));
+            assert!(html.contains(&crate::export::svg::escape(&q_rel)), "{case_label} html rel: {html}");
+            assert!(html.contains(&crate::export::svg::escape(&q_idx)), "{case_label} html idx: {html}");
+            assert_never_unquoted(
+                &html,
+                grammar,
+                all_ten,
+                &[rel, idx],
+                RenderFormat::Html,
+                &format!("{case_label} html"),
+            );
             assert_html_and_svg_escaping_intact(&html, &format!("{case_label} html"));
 
-            // 5. Standalone SVG
+            // 5. Standalone SVG: `fit_where_for_grammar` renders full `rel · idx` if <= 27 chars,
+            //    falls back to `rel` alone if <= 27 chars, or omits the overflowing quoted label cleanly (R47a-L1).
             let svg = crate::export::svg::diagram_in(input, &std::collections::HashMap::new(), None, "Plan", "p");
-            assert_never_unquoted(&svg, grammar, all_ten, RenderFormat::Html, &format!("{case_label} svg"));
+            let full_where = format!("{q_rel} · {q_idx}");
+            let svg_req: Vec<&str> = if full_where.chars().count() <= 27 {
+                vec![rel, idx]
+            } else if q_rel.chars().count() <= 27 {
+                vec![rel]
+            } else {
+                assert!(svg.contains("></text>"), "{case_label} long quoted SVG label must be omitted, not cut: {svg}");
+                vec![]
+            };
+            assert_never_unquoted(&svg, grammar, all_ten, &svg_req, RenderFormat::Html, &format!("{case_label} svg"));
             assert_html_and_svg_escaping_intact(&svg, &format!("{case_label} svg"));
-            if rel == fmt_hostile {
-                // Short format-breaking name fits inside SVG box and stays quoted + escaped.
-                assert!(
-                    svg.contains(&crate::export::svg::escape(&grammar.quote_strict(fmt_hostile))),
-                    "{case_label} svg must render short quoted hostile name escaped: {svg}"
-                );
-            }
 
-            // 6. Plan diff & plan compare text + diff markdown & diff HTML
+            // 6. Plan diff & plan compare text + diff markdown & diff HTML (surface leaf relation and index).
             let mut plan_b = redacted.clone();
             plan_b.root.kind = NodeKind::Scan;
             plan_b.root.names.index = None;
@@ -1465,7 +1539,14 @@ mod tests {
                 }
             }
             assert!(!diff.headlines.is_empty(), "{case_label} expected diff headlines");
-            assert_never_unquoted(&diff_text, grammar, all_ten, RenderFormat::Plain, &format!("{case_label} diff"));
+            assert_never_unquoted(
+                &diff_text,
+                grammar,
+                all_ten,
+                &[rel, idx],
+                RenderFormat::Plain,
+                &format!("{case_label} diff"),
+            );
 
             let comparison = crate::export::DiffExport {
                 before: &plan,
@@ -1476,14 +1557,31 @@ mod tests {
             };
             let diff_md =
                 crate::export::markdown::diff_markdown_for(&comparison, &opts, "2026-12-07T00:00:00Z", [policy, policy]);
-            assert_never_unquoted(&diff_md, grammar, all_ten, RenderFormat::Markdown, &format!("{case_label} diff md"));
+            assert_never_unquoted(
+                &diff_md,
+                grammar,
+                all_ten,
+                &[rel, idx],
+                RenderFormat::Markdown,
+                &format!("{case_label} diff md"),
+            );
             assert_markdown_escaping_intact(&diff_md, &format!("{case_label} diff md"));
             let diff_html =
                 crate::export::html::diff_html_for(&comparison, &opts, "2026-12-07T00:00:00Z", [policy, policy]);
-            assert_never_unquoted(&diff_html, grammar, all_ten, RenderFormat::Html, &format!("{case_label} diff html"));
+            assert_never_unquoted(
+                &diff_html,
+                grammar,
+                all_ten,
+                &[rel, idx],
+                RenderFormat::Html,
+                &format!("{case_label} diff html"),
+            );
             assert_html_and_svg_escaping_intact(&diff_html, &format!("{case_label} diff html"));
 
-            // 7. Insights text (portable insights + stale_index_statistics_detail)
+            // 7. Insights text (portable insights on the redacted plan, plus `scan_filter` `has_index`
+            //    with catalog-attached `table_indexes` so index names are also surfaced on portable-test;
+            //    `stale_index_statistics_in` requires MSSQL-owned `columns_without_statistics` and is
+            //    tested end-to-end on the MSSQL owner in `adversarial.rs`).
             let insights = crate::insights::insights_in(input);
             assert!(!insights.is_empty(), "{case_label} expected insights to fire on hostile plan");
             let mut insights_text = String::new();
@@ -1497,22 +1595,53 @@ mod tests {
                 insights_text.push_str(&item.verify);
                 insights_text.push('\n');
             }
-            if let Some(stale) = crate::insights::stale_index_statistics_in(input) {
-                insights_text.push_str(&stale.table);
+            let mut with_catalog_idx = redacted.clone();
+            with_catalog_idx.root.children[0].facts.table_indexes =
+                Some(vec![culprit_model::plan::PlanIndexColumns {
+                    name: idx.into(),
+                    columns: vec!["status".into()],
+                    hash_columns: None,
+                }]);
+            for item in crate::insights::insights_in(crate::insights::PlanInput::for_policy(&with_catalog_idx, policy)) {
+                insights_text.push_str(&item.fix);
                 insights_text.push('\n');
-                insights_text.push_str(&crate::insights::stale_index_statistics_detail(&stale, None));
             }
-            assert!(
-                insights_text.contains(&grammar.quote_strict(rel)),
-                "{case_label} insights must include quoted relation: {insights_text}"
-            );
             assert_never_unquoted(
                 &insights_text,
                 grammar,
                 all_ten,
+                &[schema, rel, idx],
                 RenderFormat::Plain,
                 &format!("{case_label} insights"),
             );
         }
+
+        // R49a-L1: non-plain column names in `scan_filter` `has_index` (`keys[0]`) render strictly
+        // quoted via `format_plan_ident_for_grammar` (end-to-end MSSQL `stale_index_statistics_in`
+        // coverage runs in `culprit-core`'s all-engines adversarial suite).
+        let hostile_col = "bad col";
+        let mut scan_idx_plan = build_plan(rel_raw, idx_raw, schema_raw);
+        let scan_child = &mut scan_idx_plan.root.children[0];
+        scan_child.predicate = Some(format!(r#""{hostile_col}" = '?'"#));
+        scan_child.facts.table_indexes = Some(vec![culprit_model::plan::PlanIndexColumns {
+            name: idx_raw.into(),
+            columns: vec![hostile_col.into()],
+            hash_columns: None,
+        }]);
+        let scan_idx_input = crate::insights::PlanInput::for_policy(&scan_idx_plan, policy);
+        let scan_insights = crate::insights::insights_in(scan_idx_input);
+        let has_idx_fix = scan_insights
+            .iter()
+            .map(|i| i.fix.as_str())
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert_never_unquoted(
+            &has_idx_fix,
+            grammar,
+            &[hostile_col, idx_raw],
+            &[hostile_col, idx_raw],
+            RenderFormat::Plain,
+            "R49a-L1 scan_filter has_index hostile leading key",
+        );
     }
 }

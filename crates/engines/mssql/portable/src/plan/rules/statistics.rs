@@ -35,10 +35,15 @@ pub(super) fn missing_statistics(cx: &Cx) -> Vec<Draft> {
         .map(|(n, columns)| {
             let mut d = Draft::new(MssqlPlanRule::MissingStatistics.id(), InsightArea::Statistics, cx.subtree(n), vec![n.id]);
             d.cap = Severity::Low;
+            let grammar = cx.policy.grammar();
+            let formatted_columns: Vec<String> = columns
+                .iter()
+                .map(|c| culprit_model::plan::format_plan_ident_for_grammar(c, grammar))
+                .collect();
             d.title = t!(
                 "insight.missing_statistics.title",
-                named = known(!columns.is_empty()),
-                columns = columns.join(", ")
+                named = known(!formatted_columns.is_empty()),
+                columns = formatted_columns.join(", ")
             );
             d.detail = match keys_without_statistics(cx, n, columns) {
                 Some(context) => stale_index_statistics_detail(&context, None),
@@ -79,12 +84,14 @@ fn keys_without_statistics(cx: &Cx, n: &PlanNode, columns: &[String]) -> Option<
     let grammar = cx.policy.grammar();
     let table = object_label(n, grammar)?;
     let leaf = node_leaf_raw(n).unwrap_or_else(|| table_leaf(&table));
-    let columns: Vec<String> = columns.iter().map(|c| c.trim().to_string()).filter(|c| !c.is_empty()).collect();
-    if columns.is_empty() {
+    let raw_columns: Vec<String> = columns.iter().map(|c| c.trim().to_string()).filter(|c| !c.is_empty()).collect();
+    if raw_columns.is_empty() {
         return None;
     }
-    let mut indexes = columns.iter().map(|c| index_seeked_on(cx, &leaf, c)).collect::<Option<Vec<_>>>()?;
+    let mut indexes = raw_columns.iter().map(|c| index_seeked_on(cx, &leaf, c)).collect::<Option<Vec<_>>>()?;
     indexes.dedup();
+    let columns: Vec<String> =
+        raw_columns.iter().map(|c| culprit_model::plan::format_plan_ident_for_grammar(c, grammar)).collect();
     let table_rows = n.table_rows.or_else(|| {
         cx.nodes
             .iter()

@@ -243,12 +243,14 @@ fn keys_without_statistics(cx: &Cx, n: &PlanNode, columns: &[String]) -> Option<
     let policy = cx.input.policy();
     let table = actionable_object_for_grammar(policy, n)?;
     let raw_leaf = node_table_leaf_raw(policy.plan, n).unwrap_or_else(|| table_leaf(&table));
-    let columns: Vec<String> = columns.iter().map(|c| c.trim().to_string()).filter(|c| !c.is_empty()).collect();
-    if columns.is_empty() {
+    let raw_columns: Vec<String> = columns.iter().map(|c| c.trim().to_string()).filter(|c| !c.is_empty()).collect();
+    if raw_columns.is_empty() {
         return None;
     }
-    let mut indexes = columns.iter().map(|c| index_seeked_on(cx, &raw_leaf, c)).collect::<Option<Vec<_>>>()?;
+    let mut indexes = raw_columns.iter().map(|c| index_seeked_on(cx, &raw_leaf, c)).collect::<Option<Vec<_>>>()?;
     indexes.dedup();
+    let columns: Vec<String> =
+        raw_columns.iter().map(|c| culprit_model::plan::format_plan_ident_for_grammar(c, policy.grammar())).collect();
     let table_rows = n.table_rows.or_else(|| {
         cx.nodes
             .iter()

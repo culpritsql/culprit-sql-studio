@@ -187,7 +187,8 @@ pub(super) fn scan_filter(cx: &Cx) -> Vec<Draft> {
         match has {
             Some(Some((index, keys))) => {
                 let index = culprit_model::plan::format_plan_ident_for_grammar(&index, grammar);
-                d.fix = t!("insight.scan_filter.fix.has_index", index = &index, key = &keys[0], table = &leaf);
+                let key = culprit_model::plan::format_plan_ident_for_grammar(&keys[0], grammar);
+                d.fix = t!("insight.scan_filter.fix.has_index", index = &index, key = &key, table = &leaf);
                 d.fix_sql = n
                     .advice_relation(cx.input.policy().plan)
                     .and_then(|name| cx.input.qualified(name))
