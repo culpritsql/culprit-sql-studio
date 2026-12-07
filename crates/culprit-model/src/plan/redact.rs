@@ -1239,24 +1239,34 @@ fn redact_json_value_by_role(
 }
 
 /// Collect line byte spans `(start, end_without_eol)` linearly across `raw`, splitting on `\r\n`,
-/// `\n`, and lone `\r`.
+/// `\n`, lone `\r`, vertical tab (`\x0b`), form feed (`\x0c`), NUL (`\0`), U+0085 (NEL),
+/// U+2028 (Line Separator), and U+2029 (Paragraph Separator).
 fn line_spans(raw: &str) -> Vec<(usize, usize)> {
     let mut lines = Vec::new();
     let bytes = raw.as_bytes();
     let mut start = 0usize;
     let mut i = 0usize;
     while i < bytes.len() {
-        if bytes[i] == b'\n' {
-            lines.push((start, i));
-            start = i + 1;
-            i += 1;
-        } else if bytes[i] == b'\r' {
-            lines.push((start, i));
-            if bytes.get(i + 1) == Some(&b'\n') {
-                i += 2;
-            } else {
-                i += 1;
+        let sep_len = match bytes[i] {
+            b'\n' | b'\x0b' | b'\x0c' | b'\0' => 1,
+            b'\r' => {
+                if bytes.get(i + 1) == Some(&b'\n') {
+                    2
+                } else {
+                    1
+                }
             }
+            0xC2 if bytes.get(i + 1) == Some(&0x85) => 2,
+            0xE2 if bytes.get(i + 1) == Some(&0x80)
+                && matches!(bytes.get(i + 2), Some(&0xA8) | Some(&0xA9)) =>
+            {
+                3
+            }
+            _ => 0,
+        };
+        if sep_len > 0 {
+            lines.push((start, i));
+            i += sep_len;
             start = i;
         } else {
             i += 1;
@@ -1353,7 +1363,9 @@ fn redact_text_plan_with(raw: &str, grammar: &GrammarProfile, vocab: &PlanVocab<
             let first_line = &raw[lines[span_start].0..lines[span_start].1];
             let first_body = first_line.trim_start();
             let indent = &first_line[..first_line.len() - first_body.len()];
-            let redacted = if let Some((key, _)) = first_body.split_once(": ") {
+            let redacted = if block.as_bytes().contains(&b'\0') {
+                format!("{indent}…")
+            } else if let Some((key, _)) = first_body.split_once(": ") {
                 if is_known_text_label(key.trim(), vocab) {
                     let prefix_len = indent.len() + key.len() + 2;
                     let value_block = &block[prefix_len..];
@@ -1390,11 +1402,15 @@ fn redact_text_plan_with(raw: &str, grammar: &GrammarProfile, vocab: &PlanVocab<
 /// declared `:name` parameter form of `grammar`, and stripping leading server/database qualifiers
 /// using the owner's `ident_keep_parts` rule.
 fn redact_text_plan_expression(expr: &str, grammar: &GrammarProfile, vocab: &PlanVocab<'_>) -> Option<String> {
-    if expression_contains_disallowed_colon(expr, grammar) {
+    if expr.as_bytes().contains(&b'\0') || expression_contains_disallowed_colon(expr, grammar) {
         return None;
     }
     let redacted = redact_sql_for_grammar(expr, grammar);
-    Some(strip_expression_db_qualifiers(&redacted, grammar, vocab.ident_keep_parts))
+    let stripped = strip_expression_db_qualifiers(&redacted, grammar, vocab.ident_keep_parts);
+    if stripped.chars().any(|c| matches!(c, '\0' | '\x0b' | '\x0c' | '\u{0085}' | '\u{2028}' | '\u{2029}')) {
+        return None;
+    }
+    Some(stripped)
 }
 
 /// Strip leading server/database qualifier components from dotted identifier chains inside an
