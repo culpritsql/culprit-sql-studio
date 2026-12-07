@@ -365,4 +365,57 @@ mod tests {
             "custom non_config_settings policy must filter out custom_non_config_metric from history_diff"
         );
     }
+
+    #[test]
+    fn brief_unwraps_guards_for_owner_only_and_classifies_clickhouse_analyze_as_upkeep() {
+        let mut report: Report =
+            serde_json::from_str(include_str!("../../../../../../fixtures/pg-demo.report.json")).unwrap();
+        let all_roster = culprit_portable_roster::builtin_roster();
+        let pg_admitted = ResolvedReport::resolve(&report, &all_roster).unwrap();
+        let mut pg_finding = report.findings[0].clone();
+        pg_finding.queries.clear();
+        pg_finding.inactive = false;
+        pg_finding.actionability = crate::Actionability::NeedsAttention;
+        pg_finding.facts.fix_kind = None;
+        pg_finding.fix = Some(Fix {
+            summary: "Guarded non-owner DDL.".into(),
+            sql: Some(
+                "IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'ix') CREATE INDEX ix ON public.orders (id);"
+                    .into(),
+            ),
+            cost: None,
+        });
+        let pg_brief = agent_brief_in(&pg_admitted, &pg_finding).unwrap();
+        assert!(
+            !pg_brief.contains("migration"),
+            "non-owner IF NOT EXISTS guard unwrapper must not unwrap SQL for PostgreSQL: {pg_brief}"
+        );
+
+        report.snapshot.server.engine = crate::engine_ids::CLICKHOUSE;
+        report.snapshot.workload = None;
+        let ch_roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::CLICKHOUSE]).unwrap();
+        let ch_owner = ch_roster.require(&crate::engine_ids::CLICKHOUSE).unwrap();
+        let ch_rules = crate::engines::builtin_analysis_policies().brief_rules_for(ch_owner);
+        assert!(
+            (ch_rules.classify_fix_statement)(&["ANALYZE".into(), "TABLE".into(), "DEFAULT.EVENTS".into()])
+                .is_some_and(|class| class.upkeep),
+            "ClickHouse's own BriefRules must classify ANALYZE as upkeep"
+        );
+        let ch_admitted = ResolvedReport::resolve(&report, &ch_roster).unwrap();
+        let mut ch_finding = report.findings[0].clone();
+        ch_finding.queries.clear();
+        ch_finding.inactive = false;
+        ch_finding.actionability = crate::Actionability::NeedsAttention;
+        ch_finding.facts.fix_kind = None;
+        ch_finding.fix = Some(Fix {
+            summary: "Refresh table statistics.".into(),
+            sql: Some("ANALYZE TABLE default.events;".into()),
+            cost: None,
+        });
+        let ch_brief = agent_brief_in(&ch_admitted, &ch_finding).unwrap();
+        assert!(
+            ch_brief.contains("upkeep of the database"),
+            "ClickHouse owner brief rules must classify ANALYZE as database upkeep: {ch_brief}"
+        );
+    }
 }

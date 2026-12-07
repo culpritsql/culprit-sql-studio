@@ -1409,4 +1409,31 @@ mod tests {
         assert!(names_table_for_grammar("[Shop].[Orders]", "shop", "orders", &ci_like));
         assert!(super::same_table_ref("[Shop].[Orders]", "shop.orders", &ci_like));
     }
+
+    #[test]
+    fn identifier_matching_uses_grammar_scanner_for_backslash_escapes_and_double_quote_mode() {
+        let mut backslash_ident_grammar =
+            test_grammar(IdentifierQuote::BacktickBackslash, false, true, HashLineComment::SpaceOrBang);
+        backslash_ident_grammar.backtick_identifier_backslash_escapes = true;
+        backslash_ident_grammar.double_quoted_identifier_backslash_escapes = true;
+        backslash_ident_grammar.lowercase_bare_catalog_identifiers = false;
+        backslash_ident_grammar.catalog_identifier_case_may_be_ambiguous = false;
+
+        assert!(names_table_for_grammar(r"`db\.name`.`tbl`", "db.name", "tbl", &backslash_ident_grammar));
+        assert!(names_table_for_grammar(r"`a\\`.`b`", r"a\", "b", &backslash_ident_grammar));
+        assert!(names_table_for_grammar(r"`a\`b`.`tbl`", "a`b", "tbl", &backslash_ident_grammar));
+        assert!(!names_table_for_grammar(r"`a\`", "a", "a", &backslash_ident_grammar));
+        assert!(super::same_table_ref(r"`db\.name`.`tbl`", r"`db.name`.`tbl`", &backslash_ident_grammar));
+        assert!(super::same_table_ref(r"`a\\`.`b`", r"`a\\`.`b`", &backslash_ident_grammar));
+
+        let mut string_dq_grammar =
+            test_grammar(IdentifierQuote::BacktickDoubling, false, true, HashLineComment::Always);
+        string_dq_grammar.default_double_quote = DoubleQuote::String;
+        string_dq_grammar.catalog_identifier_case_may_be_ambiguous = true;
+        assert!(names_table_for_grammar("`shop`.`orders`", "shop", "orders", &string_dq_grammar));
+        assert!(
+            !names_table_for_grammar(r#""shop"."orders""#, "shop", "orders", &string_dq_grammar),
+            "double quotes must not be treated as identifiers when the grammar defaults them to strings"
+        );
+    }
 }
