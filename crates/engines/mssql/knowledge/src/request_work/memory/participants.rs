@@ -133,6 +133,7 @@ pub fn qualified_participants<'a, Request: RequestObservation + ActivityFramePar
     observations: &[&'a ExecutionGrantObservation<Request>],
     source: Option<&SourceOutcome>,
     native_wait_type: impl Fn(&Request) -> Option<&str>,
+    has_session_generation_authority: impl Fn(&Request) -> bool,
 ) -> Result<Vec<Participant<'a, Request>>> {
     let Some(database) = context.target.database() else { return Err(invalid()) };
     if !context.is_valid()
@@ -143,8 +144,11 @@ pub fn qualified_participants<'a, Request: RequestObservation + ActivityFramePar
     {
         return Err(invalid());
     }
-    let disqualified =
-        ActivityIndex::new(observations.iter().filter_map(|row| row.request.as_ref()))?.into_disqualified_sessions();
+    let disqualified = ActivityIndex::with_authority(
+        observations.iter().filter_map(|row| row.request.as_ref()),
+        has_session_generation_authority,
+    )?
+    .into_disqualified_sessions();
     let mut keys = BTreeSet::new();
     let bounds = ObservationBounds::new(&context.observed_from, &context.observed_until).ok_or_else(invalid)?;
     let mut point = None;
