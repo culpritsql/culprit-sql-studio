@@ -40,6 +40,7 @@ NATIVE_PLAN = {
         MssqlExtendedEventKind MssqlExtendedEventObservation MssqlObjectIdentity MssqlPlanFacts
         PlanPageServerIo PlanPageServerIoIssue PlanPageServerMetric
     """.split()),
+    "mysql": frozenset({"RuntimeDistributionExplanation.ts", "RuntimeDistributionReport.ts"}),
     "yugabyte": frozenset({"DocdbMetrics.ts", "StatementRetryCounts.ts", "YugabytePlanFacts.ts"}),
     "clickhouse": frozenset({"ClickHouseOperatorShape.ts", "ClickHousePlanFacts.ts"}),
     "postgres": frozenset({"PostgresFailureKind.ts"}),
@@ -171,6 +172,7 @@ WRITERS = {
     "roster": ("culprit-portable-roster", ("export_roster_bindings",)),
     "plans": ("culprit-plans", ("::export_types",)),
     "mssql": ("culprit-mssql-portable", ("export_bindings_",)),
+    "mysql": ("culprit-mysql-portable", ("export_bindings_",)),
     "yugabyte": ("culprit-yugabyte-portable", ("export_bindings_",)),
     "clickhouse": ("culprit-clickhouse-portable", ("export_bindings_",)),
     "postgres": ("culprit-postgres-portable", ("export_bindings_",)),
@@ -331,7 +333,7 @@ def binding_owners():
             MysqlScheduledEvent MysqlEventCatalogLayout MysqlEventStatus MysqlEventType MysqlEventSchedulerSetting
             MysqlGroupMember MysqlGroupReplicationMetadata MysqlGroupReplicationPoint MysqlGroupStatistics
             ClusterHealth MariadbGaleraMetadata MariadbGaleraPoint InnodbPurgeBacklog InnodbPurgeReading
-            InnodbWait InnodbWaitInterval InnodbWaitReading RuntimeDistributionExplanation RuntimeDistributionReport
+            InnodbWait InnodbWaitInterval InnodbWaitReading
         """.split()),
         "sqlite-knowledge": frozenset({"SqliteFact.ts", "SqliteFileHealth.ts"}),
         "core-replies": CORE_REPLIES,
