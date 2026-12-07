@@ -132,7 +132,7 @@ async fn canonical_native_key_and_request_generation_reach_only_the_local_guarde
 async fn different_backend_request_node_or_process_cannot_inherit_the_observed_target() {
     let target = original_target().await;
     for (backend, request, node, started) in [
-        ("2020-01-01T05:30:01Z", REQUEST, NODE, "2020-01-01T05:00:00Z"),
+        ("2020-01-01T05:30:01.000000Z", REQUEST, NODE, "2020-01-01T05:00:00Z"),
         (BACKEND, "2020-01-01T05:59:01Z", NODE, "2020-01-01T05:00:00Z"),
         (BACKEND, REQUEST, OTHER_NODE, "2020-01-01T05:00:00Z"),
         (BACKEND, REQUEST, NODE, "2020-01-01T05:00:01Z"),

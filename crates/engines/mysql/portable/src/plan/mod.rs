@@ -16,6 +16,7 @@ mod json_members;
 #[cfg(feature = "plan-codecs")]
 mod plan_maria;
 pub mod portable_facts;
+pub(crate) mod redaction;
 mod shape;
 #[cfg(all(test, feature = "plan-codecs"))]
 mod temporary_tests;

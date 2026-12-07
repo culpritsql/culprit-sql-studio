@@ -31,6 +31,8 @@ pub enum Message {
 #[engine_owners(api = crate, generic_id)]
 pub enum MessageValue {
     Text(String),
+    /// Raw engine or driver error text: rendered at the granted level and replaced with a withheld placeholder on redaction.
+    EngineError(String),
     Number(f64),
     Count(f64),
     Duration(f64),
@@ -112,7 +114,7 @@ impl Message {
 impl MessageValue {
     fn render(&self) -> Arg {
         match self {
-            Self::Text(value) => value.into(),
+            Self::Text(value) | Self::EngineError(value) => value.into(),
             Self::Number(value) => (*value).into(),
             Self::Count(value) => crate::format::count(*value).into(),
             Self::Duration(value) => crate::format::duration(*value).into(),
@@ -121,6 +123,20 @@ impl MessageValue {
             Self::Digits(value) => crate::format::digits(value.clone()).into(),
             Self::DateSpan { from, to } => crate::span_when(from, to).into(),
             Self::Message(message) => message.render().into(),
+        }
+    }
+
+    /// Render a standalone recorded value into plain text in the active language.
+    pub fn render_text(&self) -> String {
+        match self {
+            Self::Text(value) | Self::EngineError(value) => value.clone(),
+            Self::Number(value) | Self::Count(value) => crate::format::count(*value),
+            Self::Duration(value) => crate::format::duration(*value),
+            Self::Bytes(value) => crate::format::bytes(*value),
+            Self::Percent(value) => crate::format::percent(*value),
+            Self::Digits(value) => crate::format::digits(value.clone()),
+            Self::DateSpan { from, to } => crate::span_when(from, to),
+            Self::Message(message) => message.render(),
         }
     }
 }

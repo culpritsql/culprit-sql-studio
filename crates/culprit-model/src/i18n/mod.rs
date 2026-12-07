@@ -263,6 +263,49 @@ pub fn t(key: CatalogKey<'_>, args: &[(&str, Arg)]) -> String {
     LanguageContext::current().t(key, args)
 }
 
+/// True iff `value` equals the exact catalog text of `key` in any bundled language.
+pub fn matches_catalog_phrase(key: CatalogKey<'_>, value: &str) -> bool {
+    let key_str = catalog_key_text(key);
+    all().values().any(|lang| lang.message_by_text(key_str) == Some(value))
+}
+
+/// True iff `value` matches the catalog template of `key` in any bundled language, with every
+/// `{placeholder}` filled solely by a signed 64-bit ASCII integer.
+pub fn matches_catalog_signed_ints(key: CatalogKey<'_>, value: &str) -> bool {
+    let key_str = catalog_key_text(key);
+    all()
+        .values()
+        .any(|lang| lang.message_by_text(key_str).is_some_and(|template| template_matches_signed_ints(template, value)))
+}
+
+fn template_matches_signed_ints(template: &str, value: &str) -> bool {
+    let mut tpl = template;
+    let mut val = value;
+    let mut placeholders = 0usize;
+    while let Some(open) = tpl.find('{') {
+        let literal = &tpl[..open];
+        let Some(after_literal) = val.strip_prefix(literal) else { return false };
+        let Some(close_rel) = tpl[open + 1..].find('}') else { return false };
+        let placeholder = &tpl[open + 1..open + 1 + close_rel];
+        if placeholder.is_empty() || !placeholder.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
+            return false;
+        }
+        let bytes = after_literal.as_bytes();
+        let mut idx = usize::from(bytes.first() == Some(&b'-'));
+        let digit_start = idx;
+        while idx < bytes.len() && bytes[idx].is_ascii_digit() {
+            idx += 1;
+        }
+        if idx == digit_start || idx > 20 || after_literal[..idx].parse::<i64>().is_err() {
+            return false;
+        }
+        val = &after_literal[idx..];
+        tpl = &tpl[open + 1 + close_rel + 1..];
+        placeholders += 1;
+    }
+    placeholders > 0 && val == tpl
+}
+
 /// `key!("common.noun.time")`: a message key handed on rather than said here (to [`t`] later, by the code it is given
 /// to). It is the key itself; the macro marks it as one, so the catalogs' tests know it is used.
 #[cfg(not(culprit_browser_catalog))]

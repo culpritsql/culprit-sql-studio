@@ -1755,3 +1755,233 @@ fn f70_plain_double_quoted_labels_are_withheld_without_requiring_code_spans() {
     assert_eq!(shared.metrics[1], finding.metrics[1]);
     assert!(!serde_json::to_string(&shared).unwrap().contains("label-canary"));
 }
+
+#[test]
+fn recommendation_reason_unquoted_canary_is_omitted_from_shared_snapshot() {
+    let roster = culprit_portable_roster::builtin_roster();
+    let mut snapshot: SnapshotDraft =
+        serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
+    snapshot.tuning = Some(crate::TuningAdvice {
+        recommendations: vec![crate::TuningRecommendation {
+            name: "rec-unquoted".into(),
+            kind: "DropIndex".into(),
+            reason: Some("Secret tenant_vault_99 index bloat observed".into()),
+            ..Default::default()
+        }],
+        ..Default::default()
+    });
+    let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot)).unwrap();
+    let wire = serde_json::to_string(&shared).unwrap();
+    assert!(
+        !wire.contains("tenant_vault_99"),
+        "unquoted recommendation reason canary leaked into shared snapshot: {wire}"
+    );
+    assert!(!wire.contains("Secret"), "unquoted recommendation reason prose leaked into shared snapshot: {wire}");
+    assert_eq!(
+        shared.tuning.as_ref().unwrap().recommendations[0].reason.as_deref(),
+        Some("Recommendation details omitted from shared data.")
+    );
+    let again = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &shared)).unwrap();
+    assert_eq!(serde_json::to_value(&shared).unwrap(), serde_json::to_value(&again).unwrap());
+}
+
+#[test]
+fn redacted_replica_lag_finding_keeps_last_error_sentence_and_withholds_error_text() {
+    let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MYSQL]).unwrap();
+    let owner = roster.require(&crate::engine_ids::MYSQL).unwrap();
+    let mut snapshot: SnapshotDraft =
+        serde_json::from_str(include_str!("../../../../fixtures/mysql-demo.json")).unwrap();
+    let mut stopped = crate::Replica::new("from 10.0.0.7", crate::ReplicaRole::ThisServer);
+    stopped.state = Some("stopped (SQL thread error)".into());
+    stopped.condition = crate::ReplicaCondition::Stopped;
+    stopped.error = Some("1062 duplicate entry".into());
+    snapshot.pressure.get_or_insert_default().replicas = vec![stopped];
+
+    let report = crate::analysis::analyze_admitted(snapshot.clone(), &[], &roster, owner).unwrap();
+    let finding = report
+        .findings
+        .iter()
+        .find(|f| f.check.as_str() == "replica-lag")
+        .expect("replica-lag finding must fire for stopped replica");
+    assert!(
+        finding.summary.contains("The last error was 1062 duplicate entry."),
+        "granted level must keep the engine error text: {}",
+        finding.summary
+    );
+
+    let admitted = crate::ResolvedSnapshot::open(&snapshot, &roster, owner).unwrap();
+    let redacted = redact_finding_in(finding, &admitted).unwrap();
+    let redacted_wire = serde_json::to_string(&redacted).unwrap();
+    assert!(
+        redacted.summary.contains("The last error was [redacted]."),
+        "redacted level must keep the last_error catalog sentence with withheld placeholder: {}",
+        redacted.summary
+    );
+    assert!(
+        !redacted_wire.contains("1062 duplicate entry") && !redacted_wire.contains("duplicate entry"),
+        "redacted replica-lag finding must withhold raw error text: {redacted_wire}"
+    );
+}
+
+#[test]
+fn tuning_failure_reason_keeps_known_code_and_withholds_other_text_on_redaction() {
+    let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
+    let owner = roster.require(&crate::engine_ids::MSSQL).unwrap();
+    let mut snapshot: SnapshotDraft =
+        serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
+    let mut drop_ix = snapshot.indexes.iter().find(|i| !i.is_primary_key && !i.is_unique).cloned().unwrap();
+    drop_ix.name = "ix_orders_canary_drop".into();
+    drop_ix.columns = vec!["canary_col".into()];
+    drop_ix.reads = Some(50.0);
+    let drop_schema = drop_ix.schema.clone();
+    let drop_table = drop_ix.table.clone();
+    snapshot.indexes.push(drop_ix);
+    snapshot.tuning = Some(crate::TuningAdvice {
+        plan_scope: crate::QueryStoreScope::Local,
+        forced_plans: vec![
+            crate::ForcedPlan {
+                query_id: "7001".into(),
+                plan_id: "47001".into(),
+                failures: 12.0,
+                last_failure_reason: Some("NO_INDEX".into()),
+                ..Default::default()
+            },
+            crate::ForcedPlan {
+                query_id: "7002".into(),
+                plan_id: "47002".into(),
+                failures: 15.0,
+                last_failure_reason: Some("Secret forcing failure on tenant_vault_88".into()),
+                ..Default::default()
+            },
+        ],
+        hints: vec![
+            crate::QueryHint {
+                hint_id: "8001".into(),
+                query_id: "7001".into(),
+                scope: crate::QueryStoreScope::Local,
+                hint: "OPTION (MAXDOP 1)".into(),
+                failures: 4.0,
+                last_failure_reason: Some("QUERY_HINT_ERROR".into()),
+            },
+            crate::QueryHint {
+                hint_id: "8002".into(),
+                query_id: "7002".into(),
+                scope: crate::QueryStoreScope::Local,
+                hint: "OPTION (RECOMPILE)".into(),
+                failures: 5.0,
+                last_failure_reason: Some("Secret hint failure on tenant_vault_77".into()),
+            },
+        ],
+        recommendations: vec![crate::TuningRecommendation {
+            name: "rec-drop-canary".into(),
+            kind: "DropIndex".into(),
+            state: Some("Active".into()),
+            score: Some(25.0),
+            reason: Some("Secret recommendation reason for tenant_vault_66".into()),
+            index: Some(crate::RecommendedIndex {
+                schema: drop_schema,
+                table: drop_table,
+                name: Some("ix_orders_canary_drop".into()),
+                columns: Vec::new(),
+                include: Vec::new(),
+            }),
+            ..Default::default()
+        }],
+        ..Default::default()
+    });
+
+    let report = crate::analysis::analyze_admitted(snapshot.clone(), &[], &roster, owner).unwrap();
+    let find = |needle: &str| {
+        report
+            .findings
+            .iter()
+            .find(|f| f.id.as_str().contains(needle))
+            .unwrap_or_else(|| panic!("missing finding containing {needle}"))
+    };
+    let forced_known = find("forced-failing:7001");
+    let forced_other = find("forced-failing:7002");
+    let hint_known = find("hint-failing:7001");
+    let hint_other = find("hint-failing:7002");
+    let drop_rec = find("ix_orders_canary_drop");
+
+    // Granted level retains both known codes and unknown text without dropping owner data.
+    assert!(forced_known.title.contains("NO_INDEX") && forced_known.summary.contains("NO_INDEX"));
+    assert!(forced_other.title.contains("tenant_vault_88") && forced_other.summary.contains("tenant_vault_88"));
+    assert!(hint_known.title.contains("QUERY_HINT_ERROR"));
+    assert!(hint_other.title.contains("tenant_vault_77"));
+    assert!(drop_rec.summary.contains("tenant_vault_66"));
+
+    // Redacted findings keep known state codes and withhold arbitrary error prose.
+    let admitted = crate::ResolvedSnapshot::open(&snapshot, &roster, owner).unwrap();
+    let red_forced_known = redact_finding_in(forced_known, &admitted).unwrap();
+    let red_forced_other = redact_finding_in(forced_other, &admitted).unwrap();
+    let red_hint_known = redact_finding_in(hint_known, &admitted).unwrap();
+    let red_hint_other = redact_finding_in(hint_other, &admitted).unwrap();
+    let red_drop = redact_finding_in(drop_rec, &admitted).unwrap();
+
+    assert!(red_forced_known.title.contains("NO_INDEX") && red_forced_known.summary.contains("NO_INDEX"));
+    assert_eq!(red_forced_known.metrics[1].text.as_deref(), Some("NO_INDEX"));
+    assert!(red_hint_known.title.contains("QUERY_HINT_ERROR"));
+
+    for (label, finding, canary) in [
+        ("forced_other", &red_forced_other, "tenant_vault_88"),
+        ("hint_other", &red_hint_other, "tenant_vault_77"),
+        ("drop_rec", &red_drop, "tenant_vault_66"),
+    ] {
+        let wire = serde_json::to_string(finding).unwrap();
+        assert!(!wire.contains(canary), "{label}: raw prose canary leaked into redacted finding: {wire}");
+    }
+    assert!(red_forced_other.summary.contains("most recently because of [redacted]."), "{}", red_forced_other.summary);
+    assert_eq!(red_forced_other.metrics[1].text.as_deref(), Some("[redacted]"));
+    assert!(red_hint_other.title.contains("([redacted])"), "{}", red_hint_other.title);
+
+    // Snapshot redaction also preserves known Query Store failure codes and omits other text.
+    let shared_snap = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot)).unwrap();
+    let shared_tuning = shared_snap.tuning.as_ref().unwrap();
+    assert_eq!(shared_tuning.forced_plans[0].last_failure_reason.as_deref(), Some("NO_INDEX"));
+    assert_eq!(shared_tuning.hints[0].last_failure_reason.as_deref(), Some("QUERY_HINT_ERROR"));
+    let shared_wire = serde_json::to_string(&shared_snap).unwrap();
+    for canary in ["tenant_vault_88", "tenant_vault_77", "tenant_vault_66"] {
+        assert!(!shared_wire.contains(canary), "canary {canary} leaked into shared snapshot");
+    }
+}
+
+#[test]
+fn redacted_failing_query_finding_withholds_raw_top_error_text() {
+    let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MYSQL]).unwrap();
+    let owner = roster.require(&crate::engine_ids::MYSQL).unwrap();
+    let mut snapshot: SnapshotDraft =
+        serde_json::from_str(include_str!("../../../../fixtures/mysql-demo.json")).unwrap();
+    let query = &mut snapshot.workload.as_mut().unwrap().queries[0];
+    query.executions = 200.0;
+    query.costs = Some(crate::QueryCosts {
+        failed: Some(50.0),
+        top_error: Some("1062 private_table_canary".into()),
+        ..Default::default()
+    });
+
+    let report = crate::analysis::analyze_admitted(snapshot.clone(), &[], &roster, owner).unwrap();
+    let finding =
+        report.findings.iter().find(|f| f.check.as_str() == "failing-query").expect("failing-query finding must fire");
+    assert!(finding.title.contains("1062 private_table_canary"));
+    assert!(finding.summary.contains("1062 private_table_canary"));
+
+    let admitted = crate::ResolvedSnapshot::open(&snapshot, &roster, owner).unwrap();
+    let redacted = redact_finding_in(finding, &admitted).unwrap();
+    let redacted_wire = serde_json::to_string(&redacted).unwrap();
+    assert!(
+        !redacted_wire.contains("private_table_canary"),
+        "raw top_error text leaked into redacted failing-query finding: {redacted_wire}"
+    );
+    assert!(
+        redacted.summary.contains("the recent ones were [redacted]."),
+        "redacted failing-query summary must preserve catalog sentence: {}",
+        redacted.summary
+    );
+
+    let shared_snap = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot)).unwrap();
+    assert!(
+        !serde_json::to_string(&shared_snap).unwrap().contains("private_table_canary"),
+        "raw top_error text leaked into shared snapshot"
+    );
+}

@@ -1430,7 +1430,7 @@ fn activity_rows(scenario: Scenario, step: usize) -> Vec<culprit_core::telemetry
     }
     let mut row = activity_row();
     if matches!(scenario, Scenario::ActivityQualifiedSequence) {
-        row.key.session.generation = "2020-01-01T05:00:00Z".into();
+        row.key.session.generation = "2020-01-01T05:00:00.000000Z".into();
         let request_start = "2020-01-01T05:58:20Z";
         row.key.request = Some(NativeActivityIdentity { id: "statement".into(), generation: request_start.into() });
         row.scope = ActivityScopeBasis::SessionDatabase;

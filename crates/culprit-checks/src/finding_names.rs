@@ -41,14 +41,29 @@ pub fn redact_finding_fields<F>(
         file.name =
             file.name_token.as_ref().map_or_else(|| REDACTED_PLACEHOLDER.to_owned(), |token| token.as_str().to_owned());
     }
-    finding.title = prose(&finding.title);
-    finding.summary = prose(&finding.summary);
+    if let Some(title) = &mut facts.messages.title {
+        culprit_model::redact::redact_recorded_message(title, &prose);
+        finding.title = title.render();
+    } else {
+        finding.title = prose(&finding.title);
+    }
+    if let Some(summary) = &mut facts.messages.summary {
+        culprit_model::redact::redact_recorded_message(summary, &prose);
+        finding.summary = summary.render();
+    } else {
+        finding.summary = prose(&finding.summary);
+    }
     finding.caveats = finding.caveats.iter().map(|c| prose(c)).collect();
     finding.verify = finding.verify.iter().map(|v| prose(v)).collect();
     redact_label(&mut finding.impact.label);
-    for m in &mut finding.metrics {
+    for (idx, m) in finding.metrics.iter_mut().enumerate() {
         redact_label(&mut m.label);
-        m.text = m.text.as_deref().map(prose);
+        if let Some(recorded) = u32::try_from(idx).ok().and_then(|i| facts.messages.metric_texts.get_mut(&i)) {
+            culprit_model::redact::redact_recorded_value(recorded, &prose);
+            m.text = Some(recorded.render_text());
+        } else {
+            m.text = m.text.as_deref().map(prose);
+        }
     }
     for q in &mut finding.queries {
         q.note = q.note.as_deref().map(prose);

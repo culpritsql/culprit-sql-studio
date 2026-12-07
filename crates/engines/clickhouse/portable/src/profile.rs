@@ -232,6 +232,16 @@ static PLAN: PlanProfile = PlanProfile {
     redact_function_to_two_parts: false,
     redact_parameter_type_schema: false,
     redact_xml_plan: false,
+    plan_operators: crate::plan::redaction::OPERATORS,
+    plan_text_labels: crate::plan::redaction::TEXT_LABELS,
+    plan_text_measures: crate::plan::redaction::TEXT_MEASURES,
+    plan_trailing_metric_keys: crate::plan::redaction::TRAILING_METRIC_KEYS,
+    plan_json_keys: crate::plan::redaction::JSON_KEYS,
+    plan_json_enums: crate::plan::redaction::JSON_ENUMS,
+    plan_prop_keys: crate::plan::redaction::PROP_KEYS,
+    plan_prop_enums: crate::plan::redaction::PROP_ENUMS,
+    plan_fact_enums: crate::plan::redaction::FACT_ENUMS,
+    plan_fact_catalog_keys: crate::plan::redaction::FACT_CATALOG_KEYS,
 };
 
 static CATALOG: CatalogProfile = CatalogProfile {

@@ -34,7 +34,7 @@ impl Pair {
         let (later, mut rows) = evidence(qualified);
         let (native, result) = later.observation.focused_blocking_result().unwrap();
         rows[1].key.session.id = "44".into();
-        rows[1].key.session.generation = "2020-01-01T11:00:44Z".into();
+        rows[1].key.session.generation = "2020-01-01T11:00:44.000000Z".into();
         let generation = rows[1].key.session.generation.clone();
         rows[0].wait.as_mut().unwrap().owners =
             vec![ActivityWaitOwner::Session { id: "44".into(), generation: Some(generation) }];

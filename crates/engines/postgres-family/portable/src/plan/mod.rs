@@ -11,6 +11,7 @@ mod json;
 #[cfg(feature = "plan-codecs")]
 mod parameters;
 pub mod portable_facts;
+pub mod redaction;
 
 #[cfg(feature = "plan-codecs")]
 pub use json::from_value;

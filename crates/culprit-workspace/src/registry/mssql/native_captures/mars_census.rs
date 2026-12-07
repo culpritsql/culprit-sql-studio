@@ -7,11 +7,33 @@ use culprit_core::{
 use culprit_mssql::{activity::MssqlActivityPoint, row::invalid_data};
 use culprit_mssql_provider::{
     MssqlProvider, SourceReadMetrics,
-    native_test_support::{CensusArchive, MeasurementReceipt, receipt_directory, run_mars_case, save_cost_receipt},
+    native_test_support::{
+        CensusArchive, MarsActorChild, MeasurementReceipt, receipt_directory, run_mars_case, save_cost_receipt,
+    },
 };
 use culprit_protocol::activity::ActivityFrame;
 use culprit_read::cancellation::CollectionCancellation;
 use serde_json::json;
+use std::{ffi::OsString, path::Path, process::Stdio};
+
+struct OwnedMarsActor(culprit_process::OwnedChild);
+
+#[async_trait::async_trait(?Send)]
+impl MarsActorChild for OwnedMarsActor {
+    fn try_wait(&mut self) -> std::io::Result<Option<std::process::ExitStatus>> {
+        let status = self.0.child.try_wait()?;
+        if status.is_some() {
+            self.0.finished = true;
+        }
+        Ok(status)
+    }
+
+    async fn wait(&mut self) -> std::io::Result<std::process::ExitStatus> {
+        let status = self.0.child.wait().await?;
+        self.0.finished = true;
+        Ok(status)
+    }
+}
 
 #[derive(Default)]
 struct WorkspaceArchive(Option<OwnedCaptures>);
@@ -51,6 +73,23 @@ impl CensusArchive for WorkspaceArchive {
             true,
         )?;
         Ok(())
+    }
+
+    fn spawn_actor(&self, dll: &Path, envs: &[(&str, OsString)]) -> std::io::Result<Box<dyn MarsActorChild>> {
+        let mut command = culprit_process::command_with_env_sets(
+            "dotnet",
+            &[
+                culprit_process::BASE_ENV,
+                &["PATH", "DOTNET_ROOT", "DOTNET_CLI_HOME", "LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH"],
+            ],
+        );
+        command
+            .arg(dll)
+            .envs(envs.iter().map(|(key, value)| (*key, value.as_os_str())))
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        Ok(Box::new(OwnedMarsActor(culprit_process::OwnedChild::spawn(command)?)))
     }
 
     async fn capture(

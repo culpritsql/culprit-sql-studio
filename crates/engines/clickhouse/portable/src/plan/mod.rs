@@ -6,6 +6,7 @@ use culprit_model::plan::{Claim, CodecRegistration, PlanContributions};
 mod json;
 mod native;
 mod recorded;
+pub(crate) mod redaction;
 mod shape;
 
 #[cfg(feature = "plan-codecs")]
@@ -60,7 +61,7 @@ impl culprit_model::plan::PlanCodec for ClickHouseJson {
         raw: &str,
         policy: &'static culprit_model::PlanPolicy,
     ) -> culprit_model::Result<Option<String>> {
-        Ok(culprit_model::plan::redact_json_plan(raw, policy.grammar()))
+        Ok(culprit_model::plan::redact_json_plan_for_policy(raw, policy))
     }
 }
 

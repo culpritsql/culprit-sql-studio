@@ -13,6 +13,7 @@ mod native;
 mod native_clock;
 mod ownership;
 mod parameter_types;
+pub(crate) mod redaction;
 mod rules;
 mod shape;
 mod type_schema;
