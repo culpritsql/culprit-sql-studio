@@ -1312,3 +1312,99 @@ fn digit_prefixed_plan_identifiers_preserve_valid_names_and_mask_numbers() {
     );
     assert!(!mysql_text.contains("prod_db") && !mysql_text.contains("42"), "MySQL EXPLAIN text leaked: {mysql_text}");
 }
+
+#[test]
+fn round42b_t1_c1_lone_cr_same_line_labels_and_nospace_colons_withhold_across_engines() {
+    let roster = culprit_portable_roster::builtin_roster();
+
+    // Cross-engine checks: lone `\r`, same-line label after quote/comment, no-space `:` and `:=`.
+    for owner in roster.engines() {
+        let id = owner.id();
+        let policy = owner.plan_policy();
+        for (input, canaries) in [
+            ("Filter: (x = 1)\rRemote Server: prod_billing_srv", &["Remote Server", "prod_billing_srv"][..]),
+            ("Seq Scan on orders\rRemote Server: prod_billing_srv", &["Remote Server", "prod_billing_srv"][..]),
+            ("Filter: (x = 'a')  Remote Server: prod_billing_srv", &["Remote Server", "prod_billing_srv"][..]),
+            (
+                "Filter: (x = 'a')  Remote Server: prod_billing_srv /*\nend */",
+                &["Remote Server", "prod_billing_srv"][..],
+            ),
+            (
+                "Filter: (x = /* a /* b */ c */ 1)  Remote Server: prod_billing_srv",
+                &["Remote Server", "prod_billing_srv"][..],
+            ),
+            (
+                "Filter: (x = /* outer /* inner\n */ outer */ 1)  Remote:prod_billing_srv",
+                &["Remote", "prod_billing_srv"][..],
+            ),
+            (
+                "Seq Scan on orders /* a\nb */  Remote:prod_billing_srv",
+                &["Remote", "prod_billing_srv"][..],
+            ),
+            ("Filter: (x = 1)  Remote:=prod_billing_srv", &["Remote", "prod_billing_srv"][..]),
+        ] {
+            let out = crate::redact::redact_native_in(input, policy);
+            for canary in canaries {
+                assert!(!out.contains(canary), "{id:?} R42b-T1-C1 leaked {canary} in {out:?} (from {input:?})");
+            }
+            assert_eq!(crate::redact::redact_native_in(&out, policy), out, "{id:?} not idempotent for {input:?}");
+        }
+    }
+
+    // PostgreSQL & YugabyteDB: `::` casts and colons inside string literals stay intact.
+    for id in [crate::engine_ids::POSTGRES, crate::engine_ids::YUGABYTE] {
+        let policy = roster.require(&id).unwrap().plan_policy();
+        assert_eq!(
+            crate::redact::redact_native_in("Filter: (x::text = 'secret:val')", policy),
+            "Filter: (x::text = '?')",
+            "{id:?} must keep :: cast and mask colon inside string literal"
+        );
+        let crlf = crate::redact::redact_native_in("Filter: (x = 1)\r\nRemote Server: prod_billing_srv", policy);
+        assert!(!crlf.contains("Remote Server") && !crlf.contains("prod_billing_srv"), "{id:?}: {crlf:?}");
+        assert!(crlf.contains("Filter: (x = ?)"), "{id:?}: {crlf:?}");
+    }
+
+    // MySQL: operator line without `: `, same-line `-> Filter:`, lone `\r`, and no-space `:`.
+    let mysql = roster.require(&crate::engine_ids::MYSQL).unwrap().plan_policy();
+    for (input, canaries) in [
+        (
+            "-> Index lookup on orders using ix (k = 'a\nb'  Remote:prod_billing_srv)  (cost=1 rows=1)",
+            &["Remote", "prod_billing_srv"][..],
+        ),
+        (
+            "-> Index lookup on orders using ix (k = 'a'  Remote:prod_billing_srv)  (cost=1 rows=1)",
+            &["Remote", "prod_billing_srv"][..],
+        ),
+        (
+            "-> Filter: (k = 'a')  Remote Server: prod_billing_srv  (cost=1 rows=1)",
+            &["Remote Server", "prod_billing_srv"][..],
+        ),
+        ("-> Filter: (k = 1)\rRemote Server: prod_billing_srv", &["Remote Server", "prod_billing_srv"][..]),
+    ] {
+        let out = crate::redact::redact_native_in(input, mysql);
+        for canary in canaries {
+            assert!(!out.contains(canary), "MySQL R42b-T1-C1 leaked {canary} in {out:?} (from {input:?})");
+        }
+        assert_eq!(crate::redact::redact_native_in(&out, mysql), out, "MySQL not idempotent for {input:?}");
+    }
+
+    // SQLite: operator line without `: `, lone `\r`, BLOOM FILTER no-space `:`, and valid `:id` parameter survival.
+    let sqlite = roster.require(&crate::engine_ids::SQLITE).unwrap().plan_policy();
+    for (input, canaries) in [
+        ("|--SEARCH orders USING INDEX ix (k = 'a\nb'  Remote:prod_secret)", &["Remote", "prod_secret"][..]),
+        ("|--SEARCH orders USING INDEX ix (k = 1\rRemote:prod_secret)", &["Remote", "prod_secret"][..]),
+        ("|--BLOOM FILTER ON orders (k = 'a'  Remote:prod_secret)", &["Remote", "prod_secret"][..]),
+        ("|--SEARCH orders USING INDEX ix (k = 'a'  :prod_secret)", &["prod_secret"][..]),
+    ] {
+        let out = crate::redact::redact_native_in(input, sqlite);
+        for canary in canaries {
+            assert!(!out.contains(canary), "SQLite R42b-T1-C1 leaked {canary} in {out:?} (from {input:?})");
+        }
+        assert_eq!(crate::redact::redact_native_in(&out, sqlite), out, "SQLite not idempotent for {input:?}");
+    }
+    assert_eq!(
+        crate::redact::redact_native_in("|--SEARCH orders USING INDEX ix (k = :id)", sqlite),
+        "|--SEARCH orders USING INDEX ix (k = :id)",
+        "SQLite must preserve valid :name bind parameter"
+    );
+}
