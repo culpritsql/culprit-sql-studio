@@ -3,11 +3,12 @@
 use culprit_model::i18n::{matches_catalog_phrase, matches_catalog_signed_ints};
 use culprit_model::plan::{
     MAX_PLAN_BYTES, PlanAutomaticIndex, PlanConversionIssue, PlanExecutionMode, PlanIndexColumns, PlanNode,
-    PlanParentRelationship, PortablePlan as Plan, is_hex_hash, is_iso_timestamp, is_scanner_identifier_for_profile,
-    is_server_version, is_valid_subplan_name, plan_redaction_codes as codes, redact_json_prop_for_profile,
-    redact_plan_expression_for_grammar, sanitize_scanner_identifier_for_profile, sanitize_sql_type_name,
+    PlanParentRelationship, PortablePlan as Plan, is_hex_hash, is_iso_timestamp, is_server_version,
+    is_valid_decoded_plan_ident, is_valid_subplan_name, plan_redaction_codes as codes, redact_json_prop_for_profile,
+    redact_plan_expression_for_grammar, sanitize_plan_index_hint, sanitize_plan_relation_name,
+    sanitize_scanner_identifier_for_profile, sanitize_sql_type_name,
 };
-use culprit_model::{PlanPolicy, PlanProfile, PlanRelationName, Properties, catalog_key, dialect::GrammarProfile};
+use culprit_model::{PlanPolicy, PlanProfile, Properties, catalog_key, dialect::GrammarProfile};
 
 pub use culprit_model::plan::is_measurement;
 use culprit_model::sql::{redact_sql_for_grammar, strip_database, strip_parts};
@@ -208,22 +209,6 @@ fn redact_plan_text(text: &str, policy: PlanRedaction) -> String {
     if policy.redact_database_qualifiers { strip_database(&redacted) } else { redacted }
 }
 
-fn sanitize_relation_name(
-    relation: &PlanRelationName,
-    plan: &PlanProfile,
-    grammar: &GrammarProfile,
-) -> Option<PlanRelationName> {
-    if !is_scanner_identifier_for_profile(relation.relation.as_str(), plan, grammar, 1, true) {
-        return None;
-    }
-    let schema = relation
-        .schema
-        .as_ref()
-        .filter(|s| is_scanner_identifier_for_profile(s.as_str(), plan, grammar, 1, false))
-        .cloned();
-    Some(PlanRelationName { catalog: None, schema, relation: relation.relation.clone() })
-}
-
 fn sanitize_index_columns(
     list: &[PlanIndexColumns],
     plan: &PlanProfile,
@@ -355,19 +340,11 @@ fn redact_plan_for(plan: &Plan, policy: PlanRedaction) -> Plan {
             f
         };
         let mut names = n.names.clone();
-        names.relation = names.relation.as_ref().and_then(|r| sanitize_relation_name(r, policy.plan, policy.grammar));
+        names.relation = names.relation.as_ref().and_then(|r| sanitize_plan_relation_name(r, policy.plan));
         names.partition_parent =
-            names.partition_parent.as_ref().and_then(|r| sanitize_relation_name(r, policy.plan, policy.grammar));
-        names.index = names
-            .index
-            .as_ref()
-            .filter(|i| is_scanner_identifier_for_profile(i.as_str(), policy.plan, policy.grammar, 1, false))
-            .cloned();
-        names.alias = names
-            .alias
-            .as_ref()
-            .filter(|a| is_scanner_identifier_for_profile(a.as_str(), policy.plan, policy.grammar, 1, false))
-            .cloned();
+            names.partition_parent.as_ref().and_then(|r| sanitize_plan_relation_name(r, policy.plan));
+        names.index = names.index.as_ref().filter(|i| is_valid_decoded_plan_ident(i.as_str(), policy.plan)).cloned();
+        names.alias = names.alias.as_ref().filter(|a| is_valid_decoded_plan_ident(a.as_str(), policy.plan)).cloned();
         let op = if is_known_operator(&n.op, policy.plan.plan_operators) { n.op.clone() } else { "…".into() };
         let object = n.object.as_deref().and_then(|v| {
             sanitize_scanner_identifier_for_profile(v, policy.plan, policy.grammar, 4, policy.ident_keep_parts, true)
@@ -423,16 +400,16 @@ fn redact_plan_for(plan: &Plan, policy: PlanRedaction) -> Plan {
             }
         }
         f.changed_columns.retain_mut(|col| {
-            if !is_scanner_identifier_for_profile(col.table.as_str(), policy.plan, policy.grammar, 1, false)
-                || !is_scanner_identifier_for_profile(col.column.as_str(), policy.plan, policy.grammar, 1, false)
+            if !is_valid_decoded_plan_ident(col.table.as_str(), policy.plan)
+                || !is_valid_decoded_plan_ident(col.column.as_str(), policy.plan)
             {
                 return false;
             }
-            col.schema = col
-                .schema
-                .as_ref()
-                .filter(|s| is_scanner_identifier_for_profile(s.as_str(), policy.plan, policy.grammar, 1, false))
-                .cloned();
+            col.schema = if policy.plan.plan_ident_keep_parts >= 2 {
+                col.schema.as_ref().filter(|s| is_valid_decoded_plan_ident(s.as_str(), policy.plan)).cloned()
+            } else {
+                None
+            };
             col.data_type = sanitize_sql_type_name(&col.data_type, policy.grammar, policy.redact_parameter_type_schema)
                 .unwrap_or_else(|| "…".into());
             true
@@ -468,11 +445,7 @@ fn redact_plan_for(plan: &Plan, policy: PlanRedaction) -> Plan {
         }
     }
     for hint in &mut portable.index_hints {
-        hint.target = hint.target.as_ref().and_then(|target| sanitize_relation_name(target, policy.plan, policy.grammar));
-        hint.equality.retain(|c| is_scanner_identifier_for_profile(c.as_str(), policy.plan, policy.grammar, 1, false));
-        hint.inequality
-            .retain(|c| is_scanner_identifier_for_profile(c.as_str(), policy.plan, policy.grammar, 1, false));
-        hint.include.retain(|c| is_scanner_identifier_for_profile(c.as_str(), policy.plan, policy.grammar, 1, false));
+        sanitize_plan_index_hint(hint, policy.plan);
     }
     portable.render_recorded_messages();
     portable

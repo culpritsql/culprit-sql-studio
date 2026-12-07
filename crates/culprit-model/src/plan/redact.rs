@@ -290,12 +290,12 @@ pub fn redact_plan_expression_for_grammar(text: &str, grammar: &GrammarProfile) 
         && !spans.is_empty()
     {
         let second = scan_subplan_refs(text, grammar, SqlMode { backslash: alt_bs, double_quote });
-        spans.retain(|span| second.contains(span));
+        spans = intersect_sorted_spans(&spans, &second);
     }
     if spans.is_empty() {
         return redact_sql_for_grammar(text, grammar);
     }
-    let prefix = unique_subplan_sentinel(text);
+    let prefix = fixed_subplan_sentinel(text);
     let mut mapped = String::with_capacity(text.len() + spans.len() * (prefix.len() + 8));
     let mut cursor = 0usize;
     let mut originals = Vec::with_capacity(spans.len());
@@ -345,6 +345,7 @@ fn scan_subplan_refs(text: &str, grammar: &GrammarProfile, mode: SqlMode) -> Vec
             RawSpan::Word(word) if word == "SubPlan" => {
                 pending_word = Some((start, end));
             }
+            RawSpan::Whitespace(ws) if ws == " " && pending_word.is_some() => {}
             RawSpan::Number(_) => {
                 if let Some((word_start, word_end)) = pending_word.take()
                     && text.get(word_end..start) == Some(" ")
@@ -362,22 +363,38 @@ fn scan_subplan_refs(text: &str, grammar: &GrammarProfile, mode: SqlMode) -> Vec
     out
 }
 
-fn unique_subplan_sentinel(text: &str) -> String {
-    const BASE: &str = "__culprit_subplan";
-    let mut max_run = 0usize;
-    let mut pos = 0usize;
-    while let Some(rel) = text[pos..].find(BASE) {
-        let after = pos + rel + BASE.len();
-        let run = text[after..].bytes().take_while(|&b| b == b'_').count();
-        max_run = max_run.max(run);
-        pos = after + run;
+fn intersect_sorted_spans(a: &[(usize, usize)], b: &[(usize, usize)]) -> Vec<(usize, usize)> {
+    let mut out = Vec::with_capacity(a.len().min(b.len()));
+    let (mut i, mut j) = (0usize, 0usize);
+    while i < a.len() && j < b.len() {
+        match a[i].cmp(&b[j]) {
+            std::cmp::Ordering::Equal => {
+                out.push(a[i]);
+                i += 1;
+                j += 1;
+            }
+            std::cmp::Ordering::Less => i += 1,
+            std::cmp::Ordering::Greater => j += 1,
+        }
     }
-    let mut prefix = String::with_capacity(BASE.len() + max_run + 2);
-    prefix.push_str(BASE);
-    for _ in 0..=max_run {
-        prefix.push('_');
+    out
+}
+
+fn fixed_subplan_sentinel(text: &str) -> String {
+    // Fixed 22-byte identifier-shaped sentinel (`__culprit_sp_XXXXXXXX_`) chosen absent from `text`
+    // so mapped buffer growth stays strictly O(N) even on adversarial sentinel prefixes.
+    let mut nonce: u32 = 0x811c_9dc5;
+    for &b in text.as_bytes() {
+        nonce ^= u32::from(b);
+        nonce = nonce.wrapping_mul(0x0100_0193);
     }
-    prefix
+    loop {
+        let candidate = format!("__culprit_sp_{nonce:08x}_");
+        if !text.contains(&candidate) {
+            return candidate;
+        }
+        nonce = nonce.wrapping_add(1);
+    }
 }
 
 /// Validate a SQL column/parameter type name (e.g. `nvarchar(200)`, `numeric(10, 2)`,
@@ -421,6 +438,9 @@ fn scan_sql_type_tokens(text: &str, grammar: &GrammarProfile, mode: SqlMode) -> 
     let mut saw_word = false;
 
     scan_spanned(text, ScanOptions::for_redact_mode(grammar, mode), |start, end, span| {
+        if matches!(span, RawSpan::Whitespace(_)) {
+            return true;
+        }
         tokens += 1;
         if tokens > 32 {
             valid = false;
@@ -501,6 +521,59 @@ pub fn sanitize_scanner_identifier_keep(
     allow_marker: bool,
 ) -> Option<String> {
     sanitize_scanner_identifier_impl(text, grammar, max_parts, keep_parts, allow_marker, false)
+}
+
+/// Validate a single already-decoded SQL identifier stored in a typed [`crate::SqlIdent`] field
+/// (`PlanRelationName`, `PlanNodeNames`, `PlanIndexHint`, `ChangedColumn`).
+///
+/// A decoded `SqlIdent` may legitimately contain characters that required quoting in SQL (such as
+/// a single `.` in `[s.on]` / `[a.b]` or `"` in `[x"y]`), while still rejecting control characters,
+/// whitespace, path/URL/SQL-statement delimiters, multi-dot qualified chains, and plain numeric
+/// literals.
+pub fn is_valid_decoded_plan_ident(raw: &str, plan: &PlanProfile) -> bool {
+    if raw.is_empty() || raw.len() > MAX_IDENTIFIER_BYTES {
+        return false;
+    }
+    if raw.chars().any(|c| {
+        c.is_control()
+            || c.is_whitespace()
+            || matches!(c, '/' | '\\' | ';' | '\'' | ':' | '=' | ',' | '(' | ')' | '*' | '?' | '$')
+    }) {
+        return false;
+    }
+    if raw.starts_with('.') || raw.ends_with('.') || raw.contains("..") || raw.matches('.').count() > 1 {
+        return false;
+    }
+    if raw.as_bytes()[0].is_ascii_digit() {
+        return is_digit_prefixed_identifier(raw, plan.plan_allow_bare_digit_identifiers);
+    }
+    true
+}
+
+/// Sanitize a typed [`crate::PlanRelationName`] under `plan`'s identifier-keeping rule:
+/// always strips `catalog`, strips `schema` on single-part engines (`plan_ident_keep_parts <= 1`),
+/// and validates surviving decoded `SqlIdent` components.
+pub fn sanitize_plan_relation_name(
+    relation: &crate::PlanRelationName,
+    plan: &PlanProfile,
+) -> Option<crate::PlanRelationName> {
+    if !is_valid_decoded_plan_ident(relation.relation.as_str(), plan) {
+        return None;
+    }
+    let schema = if plan.plan_ident_keep_parts >= 2 {
+        relation.schema.as_ref().filter(|s| is_valid_decoded_plan_ident(s.as_str(), plan)).cloned()
+    } else {
+        None
+    };
+    Some(crate::PlanRelationName { catalog: None, schema, relation: relation.relation.clone() })
+}
+
+/// Sanitize a [`super::PlanIndexHint`] in place using the shared decoded identifier rules.
+pub fn sanitize_plan_index_hint(hint: &mut super::PlanIndexHint, plan: &PlanProfile) {
+    hint.target = hint.target.as_ref().and_then(|target| sanitize_plan_relation_name(target, plan));
+    hint.equality.retain(|c| is_valid_decoded_plan_ident(c.as_str(), plan));
+    hint.inequality.retain(|c| is_valid_decoded_plan_ident(c.as_str(), plan));
+    hint.include.retain(|c| is_valid_decoded_plan_ident(c.as_str(), plan));
 }
 
 /// Validate a dotted SQL identifier under `plan`'s declared identifier policy and retain at most
