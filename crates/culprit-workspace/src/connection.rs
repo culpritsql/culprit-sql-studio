@@ -556,7 +556,7 @@ impl Connections<'_> {
         };
         self.validate_supported_auth(owner, &spec.auth)?;
         let password_env = new.password_env.clone().filter(|v| !v.is_empty());
-        let password = spec.password.as_ref().filter(|p| !p.expose_secret().is_empty() && password_env.is_none());
+        let password = spec.password.as_ref().filter(|p| !p.is_empty() && password_env.is_none());
         if password.is_some() {
             self.registration_in(owner)?;
         }
@@ -630,13 +630,7 @@ impl Connections<'_> {
     }
 
     pub(crate) fn validate_supported_auth(&self, engine: ResolvedEngine, auth: &AuthKind) -> Result<()> {
-        if !engine.spec().supports_auth_kind(auth) {
-            return Err(engine
-                .spec()
-                .auth_kind_refusal(auth)
-                .unwrap_or_else(|| Error::new(ErrorCode::Unsupported, t!("engine.credentials.auth_unavailable"))));
-        }
-        Ok(())
+        engine.spec().require_auth_kind(auth.as_str(), &t!("engine.credentials.auth_unavailable"))
     }
 
     fn validate_auth_for_target(&self, name: Option<&str>, engine: ResolvedEngine, auth: &AuthKind) -> Result<()> {
@@ -674,7 +668,7 @@ impl Connections<'_> {
         roster: Option<&Roster>,
     ) -> Result<ConnectionInfo> {
         let stored = self.validate_password_target_with_roster(name, roster)?;
-        if password.expose_secret().is_empty() {
+        if password.is_empty() {
             return Err(Error::invalid(t!("engine.connection.empty_password")));
         }
         let revision = self.revision_for(name, &stored)?;
@@ -1309,7 +1303,7 @@ impl Connections<'_> {
         self.registration_in(engine)?;
         self.validate_auth_for_target(None, engine, &spec.auth)?;
         if spec.auth.is_password()
-            && new.password.as_ref().is_none_or(|p| p.expose_secret().is_empty())
+            && new.password.as_ref().is_none_or(Secret::is_empty)
             && let Some(var) = new.password_env.as_deref().filter(|v| !v.is_empty())
         {
             spec.password = std::env::var(var).ok().map(Into::into).or(spec.password);
@@ -1792,13 +1786,13 @@ fn merge_with_roster(new: &NewConnection, roster: &Roster) -> Result<(Connection
     if let Some(user) = new.user.clone().filter(|u| !u.is_empty()) {
         spec.user = Some(user);
     }
-    if let Some(password) = new.password.as_ref().filter(|p| !p.expose_secret().is_empty()) {
+    if let Some(password) = new.password.as_ref().filter(|p| !p.is_empty()) {
         spec.password = Some(password.copy_secret());
     }
     if let Some(auth) = &new.auth {
         spec.auth = auth.clone();
     }
-    let has_password_input = spec.password.as_ref().is_some_and(|p| !p.expose_secret().is_empty())
+    let has_password_input = spec.password.as_ref().is_some_and(|p| !p.is_empty())
         || new.password_env.as_deref().is_some_and(|v| !v.is_empty());
     if has_password_input && !spec.auth.is_password() {
         return Err(Error::invalid(t!("engine.connection.not_password_auth", name = &new.name)));
