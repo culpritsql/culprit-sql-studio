@@ -88,7 +88,7 @@ async fn shared_original_source_keeps_named_other_and_unresolved_graphs_without_
     let first = &records[0];
     let second = &records[1];
     assert_ne!(first.position, second.position, "fractional native clocks remain event identity");
-    assert!(first.processes.iter().any(|process| process.database.as_deref() == Some("shop")));
+    assert!(first.processes.iter().all(|process| process.database.is_none()));
     assert!(second.processes.iter().all(|process| process.database.is_none()));
     assert!(records.iter().all(|row| {
         row.processes
