@@ -1,9 +1,13 @@
 use super::{ENTRY_LIMIT, entry_reference as reference, focused_original, single_source_fact, summary};
-use crate::{LocalSnapshotAnalysis, presentation::waits::wire};
+use crate::{
+    LocalSnapshotAnalysis,
+    presentation::{mask::IdentityMasker, waits::wire},
+};
 use culprit_core::{
     Result,
     telemetry::{DeliveryProblem, GrantStatementRelationship},
 };
+use culprit_model::disclosure::SqlDisclosure;
 use serde_json::{Value, json};
 
 mod backup_history;
@@ -18,7 +22,12 @@ mod table_temporal;
 mod tempdb_metadata_memory;
 
 use culprit_core::local_capture_analysis::MssqlSnapshotReport;
-pub(super) fn snapshot(analysis: &LocalSnapshotAnalysis, report: &MssqlSnapshotReport) -> Result<Value> {
+pub(super) fn snapshot_with(
+    analysis: &LocalSnapshotAnalysis,
+    report: &MssqlSnapshotReport,
+    policy: Option<SqlDisclosure>,
+    masker: &IdentityMasker<'_>,
+) -> Result<Value> {
     Ok(match report {
         MssqlSnapshotReport::PerformanceCounters(report) => wire::performance_counters::value(report),
         MssqlSnapshotReport::Cdc(report) => {
@@ -27,19 +36,32 @@ pub(super) fn snapshot(analysis: &LocalSnapshotAnalysis, report: &MssqlSnapshotR
             value
         }
         MssqlSnapshotReport::ChangeFeed(report) => change_capture::value(analysis, report.as_ref().into()),
-        MssqlSnapshotReport::TableMemory(report) => table_memory::value(analysis, report)?,
+        MssqlSnapshotReport::TableMemory(report) => table_memory::value_with(analysis, report, policy, masker)?,
         MssqlSnapshotReport::ColumnstoreRowgroups(report) => columnstore_rowgroups::value(analysis, report),
         MssqlSnapshotReport::FullTextPopulations(report) => full_text_populations::value(analysis, report),
         MssqlSnapshotReport::BackupHistory(report) => backup_history::value(analysis, report),
         MssqlSnapshotReport::TempdbMetadataMemory(report) => tempdb_metadata_memory::value(analysis, report),
-        MssqlSnapshotReport::InstanceResources(report) => wire::instance_resources::value(report),
+        MssqlSnapshotReport::InstanceResources(report) => match policy {
+            Some(policy) => wire::instance_resources::value_with(report, policy, masker),
+            None => wire::instance_resources::local_operator_value(report),
+        },
         MssqlSnapshotReport::DatabaseProperties(report) => database_properties(report),
         MssqlSnapshotReport::SuspectPages(report) => {
-            json!(culprit_model::presentation::section::public_generic(report))
+            let mut section = culprit_model::presentation::section::public_generic(report);
+            if let Some(policy) = policy {
+                crate::presentation::mask::project_generic_section(&mut section, policy, masker);
+            }
+            json!(section)
         }
         MssqlSnapshotReport::TableFullText(report) => table_full_text::value(report),
-        MssqlSnapshotReport::IndexedViews(report) => wire::indexed_views::value(report),
-        MssqlSnapshotReport::IndexConfiguration(report) => wire::index_configuration::value(report),
+        MssqlSnapshotReport::IndexedViews(report) => match policy {
+            Some(policy) => wire::indexed_views::value_with(report, policy, masker),
+            None => wire::indexed_views::local_operator_value(report),
+        },
+        MssqlSnapshotReport::IndexConfiguration(report) => match policy {
+            Some(policy) => wire::index_configuration::value_with(report, policy, masker),
+            None => wire::index_configuration::local_operator_value(report),
+        },
         MssqlSnapshotReport::TableTemporal(report) => table_temporal::value(report),
         MssqlSnapshotReport::Compilation(report) => compilation(analysis, report),
         MssqlSnapshotReport::ConfiguredLogRates(report) => wire::configured_log_rates::value(report),
@@ -252,16 +274,20 @@ fn qualified_grant_request<'a>(
     }
 }
 
-pub(super) fn captured(analysis: crate::MssqlCapturedAnalysis) -> Result<Value> {
+pub(super) fn captured_with(
+    analysis: crate::MssqlCapturedAnalysis,
+    policy: Option<SqlDisclosure>,
+    masker: &IdentityMasker<'_>,
+) -> Result<Value> {
     use crate::MssqlCapturedAnalysis;
     Ok(match analysis {
         MssqlCapturedAnalysis::ManagedInstanceResources(analysis) => {
-            wire::managed_instance_resources::captured(&analysis)
+            wire::managed_instance_resources::captured_with(&analysis, policy)
         }
-        MssqlCapturedAnalysis::PageServerReads(analysis) => wire::page_server_reads::captured(&analysis)?,
+        MssqlCapturedAnalysis::PageServerReads(analysis) => wire::page_server_reads::captured_with(&analysis, policy)?,
         MssqlCapturedAnalysis::MemoryClerks(analysis) => memory_clerks::captured(&analysis)?,
         MssqlCapturedAnalysis::HyperscaleLogComponents(analysis) => hyperscale_log_components::captured(&analysis)?,
-        MssqlCapturedAnalysis::PoolSettings(analysis) => wire::pool_settings::captured(&analysis)?,
+        MssqlCapturedAnalysis::PoolSettings(analysis) => wire::pool_settings::captured_with(&analysis, policy, masker)?,
         MssqlCapturedAnalysis::WaitCounters(analysis) => wire::wait_counters::captured(&analysis)?,
     })
 }

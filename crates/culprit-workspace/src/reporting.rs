@@ -100,6 +100,14 @@ impl<'a> ReportSelection<'a> {
         self.0.findings.iter().position(|finding| finding.id == id)
     }
 
+    pub fn finding_index_with_masker(
+        &self,
+        id: &str,
+        masker: &crate::presentation::mask::IdentityMasker<'_>,
+    ) -> Option<usize> {
+        self.0.findings.iter().position(|finding| crate::presentation::mask::matches_finding_id(finding, id, masker))
+    }
+
     /// `None` means there is no query history. Otherwise, whether that history contains the id.
     pub fn contains_query(&self, id: &str) -> Option<bool> {
         self.0.snapshot.workload.as_ref().map(|workload| workload.query(id).is_some())

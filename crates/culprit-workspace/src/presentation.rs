@@ -6,6 +6,7 @@ pub mod catalog;
 pub mod disclosure;
 pub mod findings;
 pub mod local_capture;
+pub mod mask;
 pub mod native;
 pub mod plan_schema;
 pub mod query_history;

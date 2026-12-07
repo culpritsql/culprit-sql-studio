@@ -259,76 +259,89 @@ pub(crate) async fn run(ws: &Workspace, command: ConnCommand, out: &Out) -> culp
             Ok(0)
         }
         ConnCommand::Add(args) => {
-            let engine = args.engine.clone();
-            let argv_warning = args.argv_password_warning(engine.clone());
-            if let Some(warning) = &argv_warning {
-                out.warning(warning);
-            }
-            if !args.replace && ws.connection_id(&args.name).is_ok() {
-                return Err(Error::invalid(culprit_core::t!("engine.connection.name_taken", name = &args.name))
-                    .with_hint(culprit_core::t!("engine.connection.replace_hint")));
-            }
-            let auth = args.auth.map(|a| match a {
-                AuthArg::Password => AuthKind::PASSWORD,
-                AuthArg::Entra => AuthKind::ENTRA,
-                AuthArg::AwsIam => AuthKind::AWS_IAM,
-                AuthArg::None => AuthKind::NONE,
-            });
-            let mut new = NewConnection {
-                security: None,
-                name: args.name.clone(),
-                input: std::sync::Arc::try_unwrap(args.url).unwrap_or_else(|shared| shared.copy_secret()),
-                environment: match args.env {
-                    EnvArg::Production => Environment::Production,
-                    EnvArg::Staging => Environment::Staging,
-                    EnvArg::Development => Environment::Development,
-                    EnvArg::Local => Environment::Local,
-                },
-                engine,
-                ssh: args.ssh.config(),
-                database: args.database,
-                user: args.user,
-                password: None,
-                password_env: args.password_env,
-                auth,
-            };
-            read_password_stdin_if_requested(ws, &mut new, args.password_stdin, std::io::stdin())?;
-            let attempt = if args.no_test {
-                None
-            } else {
-                out.progress(&culprit_core::t!("cli.testing", name = &args.name));
-                let observation = ws.begin_provider_read(culprit_core::ProviderReadKind::Probe)?;
-                let result = ws.test_connection_in(&new, observation.operation()?).await;
-                let attempt =
-                    culprit_workspace::project_probe_attempt_in(observation.finish_call(result), ws.roster())?;
-                if let Err(error) = attempt.require_connected() {
-                    out.observed_probe(&attempt);
-                    return Err(error);
-                }
-                Some(attempt)
-            };
-            let (mut info, cleanup_warning) =
-                if args.replace { ws.replace_connection_in(new)? } else { (ws.add_connection_in(new)?, None) };
-            if let Some(log) = args.query_log.as_deref() {
-                info = cleanup_result(ws.set_query_log(&info.name, Some(log)), cleanup_warning.as_deref())?;
-            }
-            if let Some(warning) = &cleanup_warning {
-                out.warning(warning);
-            }
-            let warnings: Vec<_> = argv_warning.into_iter().chain(cleanup_warning).collect();
-            let owner = ws.roster().require(&info.engine)?;
-            let server = attempt
-                .as_ref()
-                .and_then(|attempt| attempt.require_connected().ok())
-                .map(|server| ResolvedServer::open(server, owner))
-                .transpose()?;
-            out.connection_added(&info, owner, server, attempt.as_ref().map(|attempt| &attempt.acquisition), &warnings);
-            if let Some(attempt) = &attempt {
-                out.current_acquisition(&attempt.acquisition);
-            }
-            Ok(0)
+            run_add_command(ws, args, out, std::io::stdin(), |warning| out.warning(warning)).await
         }
     }
+}
+
+async fn run_add_command(
+    ws: &Workspace,
+    args: AddArgs,
+    out: &Out,
+    stdin: impl std::io::Read,
+    emit_warning: impl FnOnce(&str),
+) -> culprit_core::Result<u8> {
+    let engine = args.engine.clone();
+    let argv_warning = args.argv_password_warning(engine.clone());
+    if !args.replace && ws.connection_id(&args.name).is_ok() {
+        return Err(Error::invalid(culprit_core::t!("engine.connection.name_taken", name = &args.name))
+            .with_hint(culprit_core::t!("engine.connection.replace_hint")));
+    }
+    let auth = args.auth.map(|a| match a {
+        AuthArg::Password => AuthKind::PASSWORD,
+        AuthArg::Entra => AuthKind::ENTRA,
+        AuthArg::AwsIam => AuthKind::AWS_IAM,
+        AuthArg::None => AuthKind::NONE,
+    });
+    let mut new = NewConnection {
+        security: None,
+        name: args.name.clone(),
+        input: std::sync::Arc::try_unwrap(args.url).unwrap_or_else(|shared| shared.copy_secret()),
+        environment: match args.env {
+            EnvArg::Production => Environment::Production,
+            EnvArg::Staging => Environment::Staging,
+            EnvArg::Development => Environment::Development,
+            EnvArg::Local => Environment::Local,
+        },
+        engine,
+        ssh: args.ssh.config(),
+        database: args.database,
+        user: args.user,
+        password: None,
+        password_env: args.password_env,
+        auth,
+    };
+    if args.password_stdin {
+        read_password_stdin_if_requested(ws, &mut new, true, stdin)?;
+    } else {
+        ws.validate_connection_draft_in(&new)?;
+    }
+    if let Some(warning) = &argv_warning {
+        emit_warning(warning);
+    }
+    let attempt = if args.no_test {
+        None
+    } else {
+        out.progress(&culprit_core::t!("cli.testing", name = &args.name));
+        let observation = ws.begin_provider_read(culprit_core::ProviderReadKind::Probe)?;
+        let result = ws.test_connection_in(&new, observation.operation()?).await;
+        let attempt = culprit_workspace::project_probe_attempt_in(observation.finish_call(result), ws.roster())?;
+        if let Err(error) = attempt.require_connected() {
+            out.observed_probe(&attempt);
+            return Err(error);
+        }
+        Some(attempt)
+    };
+    let (mut info, cleanup_warning) =
+        if args.replace { ws.replace_connection_in(new)? } else { (ws.add_connection_in(new)?, None) };
+    if let Some(log) = args.query_log.as_deref() {
+        info = cleanup_result(ws.set_query_log(&info.name, Some(log)), cleanup_warning.as_deref())?;
+    }
+    if let Some(warning) = &cleanup_warning {
+        out.warning(warning);
+    }
+    let warnings: Vec<_> = argv_warning.into_iter().chain(cleanup_warning).collect();
+    let owner = ws.roster().require(&info.engine)?;
+    let server = attempt
+        .as_ref()
+        .and_then(|attempt| attempt.require_connected().ok())
+        .map(|server| ResolvedServer::open(server, owner))
+        .transpose()?;
+    out.connection_added(&info, owner, server, attempt.as_ref().map(|attempt| &attempt.acquisition), &warnings);
+    if let Some(attempt) = &attempt {
+        out.current_acquisition(&attempt.acquisition);
+    }
+    Ok(0)
 }
 
 async fn run_set_password<F, Fut>(ws: &Workspace, name: &str, out: &Out, read_password: F) -> culprit_core::Result<u8>
@@ -765,5 +778,47 @@ mod tests {
             ErrorCode::Unsupported
         );
         assert_eq!(prompts.load(Ordering::SeqCst), 0, "refused set-password must never prompt");
+    }
+
+    #[tokio::test]
+    async fn add_command_validates_draft_before_emitting_argv_password_warning() {
+        use super::{AddArgs, AuthArg, EnvArg, Workspace, ssh::SshArgs};
+        use crate::output::Out;
+        use culprit_core::{ErrorCode, Secret};
+        use std::sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        };
+
+        let home = crate::test_home::home("conn-cmd-add-warning-order");
+        let ws = Workspace::open_in(&home.0, Arc::new(culprit_portable_roster::builtin_roster()));
+        let warnings = Arc::new(AtomicUsize::new(0));
+        let out = Out::new(crate::output::Format::Json);
+        let args = AddArgs {
+            name: "mssql-none".into(),
+            url: Arc::new(Secret::from("mssql://reader:pw@db.invalid:1433/shop")),
+            engine: None,
+            env: EnvArg::Development,
+            database: None,
+            user: None,
+            password_stdin: false,
+            password_env: None,
+            auth: Some(AuthArg::None),
+            ssh: SshArgs { ssh: None, ssh_port: None, ssh_key: None },
+            query_log: None,
+            no_test: true,
+            replace: false,
+        };
+        let err = super::run_add_command(&ws, args, &out, std::io::empty(), |_| {
+            warnings.fetch_add(1, Ordering::SeqCst);
+        })
+        .await
+        .unwrap_err();
+        assert_eq!(err.code, ErrorCode::Unsupported);
+        assert_eq!(
+            warnings.load(Ordering::SeqCst),
+            0,
+            "argv-password warning must not print before draft validation succeeds"
+        );
     }
 }

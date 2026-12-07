@@ -24,7 +24,7 @@ fn withdrawn_history_retains_unknown_scope_without_fabricated_bounds_or_referenc
         entries: vec![],
         sources: vec![],
     }]);
-    let response = crate::presentation::waits::wire::render_fixture_report(&scan).unwrap();
+    let response = crate::presentation::waits::wire::render_granted_fixture_report(&scan).unwrap();
     let value = &response["change_capture"]["change_feed"][0];
     assert!(value["original_read_bounds"].is_null());
     assert_eq!(value["read_complete"], false);
@@ -63,7 +63,7 @@ fn compact_fields_remain_nullable_bounded_and_independent_of_private_observation
             None,
         )],
     }]);
-    let response = crate::presentation::waits::wire::render_fixture_report(&scan).unwrap();
+    let response = crate::presentation::waits::wire::render_granted_fixture_report(&scan).unwrap();
     let value = &response["change_capture"]["cdc"][0];
     assert_eq!(value["sources"][0]["error_code"], json!(culprit_core::ErrorCode::PermissionDenied));
     assert_eq!(value["entries_available"], 7);
@@ -98,8 +98,53 @@ fn the_explicit_family_group_preserves_absent_and_empty_children_without_legacy_
     let mut report = culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, engine).unwrap();
     report.change_capture = culprit_core::reports::mssql::ChangeCaptureReports { cdc: Some(vec![]), change_feed: None };
     let mut response = json!({});
-    super::super::write_prepared(&mut response, &report.operational);
+    let engine = roster.require(&culprit_core::engine_ids::MSSQL).unwrap();
+    super::super::write_prepared(&mut response, &report.operational, SqlDisclosure::redacted(engine.grammar()));
     assert_eq!(response, json!({"change_capture":{"cdc":[]}}));
     assert!(response.get("cdc").is_none() && response.get("change_feed").is_none());
     assert!(response["change_capture"].get("change_feed").is_none());
+}
+
+#[test]
+fn redacted_change_capture_masks_identities_and_withholds_free_text_while_keeping_bounds() {
+    let entry = ChangeCaptureEntry {
+        source: "history".into(),
+        observation_key: "private-original-reference".into(),
+        kind: ChangeCaptureEntryKind::Error,
+        observed_at: "2020-01-01T00:00:00Z".into(),
+        title: "CANARY_CDC_TITLE".into(),
+        explanation: "CANARY_CDC_ERROR_TEXT".into(),
+        fields: vec![
+            ChangeCaptureField { key: "table".into(), label: "Table".into(), value: Some("secret_orders".into()) },
+            ChangeCaptureField { key: "error_count".into(), label: "Errors".into(), value: Some("42".into()) },
+        ],
+        investigation: "CANARY_CDC_INVESTIGATE".into(),
+        verify: "CANARY_CDC_VERIFY".into(),
+    };
+    let (source, _) = cdc_evidence(CdcCase::ErrorAndProgress);
+    let mut scan = scan();
+    scan.change_capture.cdc = Some(vec![CdcReport {
+        title: "History".into(),
+        summary: "Recorded".into(),
+        source_state: SourceState::Partial,
+        read_complete: false,
+        enabled: None,
+        context: Some(source.snapshot_read_context().unwrap()),
+        limitations: vec![],
+        entries: vec![entry],
+        sources: vec![culprit_core::telemetry::StateSourceCoverage::unavailable(
+            "Native errors".into(),
+            culprit_core::ErrorCode::PermissionDenied,
+            None,
+        )],
+    }]);
+    let response = crate::presentation::waits::wire::render_redacted_fixture_report(&scan).unwrap();
+    let value = &response["change_capture"]["cdc"][0];
+    assert_eq!(value["sources"][0]["error_code"], json!(culprit_core::ErrorCode::PermissionDenied));
+    assert_eq!(value["entries"][0]["observed_at"], "2020-01-01T00:00:00Z");
+    assert_eq!(value["entries"][0]["fields"][1]["value"], "42");
+    let encoded = value.to_string();
+    for secret in ["secret_orders", "CANARY_CDC_TITLE", "CANARY_CDC_ERROR_TEXT", "private-original-reference"] {
+        assert!(!encoded.contains(secret), "redacted change_capture leaked `{secret}`");
+    }
 }

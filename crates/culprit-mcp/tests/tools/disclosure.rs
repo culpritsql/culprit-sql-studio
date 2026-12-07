@@ -230,21 +230,41 @@ async fn finding_list_detail_and_export_disclose_fix_sql_by_current_grant() {
     if original_list["scan"]["headline"] != "" {
         original_list["scan"]["headline"] = json!("…");
     }
-    assert_eq!(success(&server, "findings", list_args).await, original_list);
+    let stats_list = success(&server, "findings", list_args).await;
+    assert!(!stats_list.to_string().contains("orders"), "redacted findings list leaked table name: {stats_list}");
+    let stats_entry = stats_list["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["id"].as_str().is_some_and(|s| s.starts_with("test.unbound-fix:redacted-")))
+        .expect("redacted findings list must carry tokenized finding id");
+    let tokenized_id = stats_entry["id"].as_str().unwrap().to_owned();
+    assert_ne!(tokenized_id, id);
+    let orig_entry = original_list["findings"].as_array().unwrap().iter().find(|entry| entry["id"] == id).unwrap();
+    for field in ["severity", "confidence", "category", "title", "impact", "db_time_pct", "inactive"] {
+        assert_eq!(stats_entry[field], orig_entry[field], "field {field} must match across levels");
+    }
+
+    let stats_detail = success(&server, "finding", json!({"connection": FIX_CONNECTION, "id": &tokenized_id})).await;
+    assert!(!stats_detail.to_string().contains("orders"), "redacted finding detail leaked table name: {stats_detail}");
+    original_detail["id"] = json!(&tokenized_id);
     original_detail["title"] = json!("…");
     original_detail["brief"] = json!("…");
     original_detail["fix_sql"] = Value::Null;
-    assert_eq!(success(&server, "finding", detail_args).await, original_detail);
+    assert_eq!(stats_detail, original_detail);
+
     let (failed, denied) = call(&server, "export_finding", export_args).await;
     assert!(failed, "{denied}");
     assert_eq!(denied["error"]["code"], "permission_denied");
-    let redacted = success(&server, "export_finding", json!({"connection": FIX_CONNECTION, "finding_id": id})).await;
+    let redacted =
+        success(&server, "export_finding", json!({"connection": FIX_CONNECTION, "finding_id": &tokenized_id})).await;
     assert_eq!(redacted["redacted"], true);
     let markdown = redacted["markdown"].as_str().unwrap();
     assert!(markdown.starts_with("## "));
     assert!(!markdown.contains("fixture_literal"));
+    assert!(!markdown.contains("orders"), "redacted finding markdown leaked table name: {markdown}");
     assert!(!markdown.contains("```sql"));
-    assert!(markdown.contains(id) && markdown.contains("low · Optional improvement"));
+    assert!(markdown.contains(&tokenized_id) && markdown.contains("low · Optional improvement"));
     assert!(original_markdown.contains(id) && original_markdown.contains("Optional improvement · low impact"));
     let saved = reports::latest(&f.ws.connection_reports_dir(FIX_CONNECTION), None).unwrap().unwrap();
     assert_eq!(saved.findings.iter().find(|entry| entry.id == finding.id), Some(&finding));
@@ -267,10 +287,18 @@ async fn dashboard_statistics_withholds_the_same_finding_fix_on_stats() {
     let stats = tile(&stats);
     assert_eq!(full["items"][0]["finding_id"], finding.id.as_str());
     assert_eq!(full["fix_sql"], UNBOUND_FIX_SQL);
-    assert_eq!(stats["items"][0]["finding_id"], full["items"][0]["finding_id"]);
+    let tokenized_id = stats["items"][0]["finding_id"].as_str().unwrap();
+    assert!(
+        tokenized_id.starts_with("test.unbound-fix:redacted-"),
+        "expected tokenized finding_id, got {tokenized_id}"
+    );
+    assert_ne!(tokenized_id, finding.id.as_str());
     assert_eq!(stats["items"][0]["status"], full["items"][0]["status"]);
     assert_eq!(stats.get("fix_sql"), Some(&Value::Null));
     assert!(!stats.to_string().contains("fixture_literal"));
+    assert!(!stats.to_string().contains("orders"), "redacted dashboard tile leaked table name: {stats}");
+    let resolved = success(&server, "finding", json!({"connection": FIX_CONNECTION, "id": tokenized_id})).await;
+    assert_eq!(resolved["id"], tokenized_id);
 }
 
 #[tokio::test]
@@ -317,7 +345,51 @@ async fn lint_withholds_both_fix_sql_fields_on_stats() {
 
     f.ws.set_agent_access(name, AgentAccess::Stats).unwrap();
     let stats = success(&s, "lint_sql", args).await;
+    assert!(!stats["findings"].to_string().contains("public.orders"), "redacted lint_sql leaked object name: {stats}");
+    let tokenized_id = stats["findings"][0]["id"].as_str().unwrap();
+    assert!(tokenized_id.starts_with("sql-lint:redacted-"), "expected tokenized lint finding id, got {tokenized_id}");
+    full["findings"][0]["id"] = json!(tokenized_id);
     assert_eq!(stats, full);
+}
+
+#[tokio::test]
+async fn no_workload_note_is_masked_on_stats_and_disclosed_on_query() {
+    const CANARY: &str = "CANARY_NO_WORKLOAD_DATABASE_SECRET";
+    let f = fixture("no-workload-disclosure");
+    let mut saved = report();
+    saved.snapshot.workload = None;
+    saved.summary.no_workload = Some(CANARY.into());
+    reports::save_for_connection(&f.ws, "replay-demo", &saved).unwrap();
+    let s = server(&f, Options::default());
+
+    f.ws.set_agent_access("replay-demo", AgentAccess::Stats).unwrap();
+    let top_stats = success(&s, "top_queries", json!({"connection": "replay-demo"})).await;
+    assert_eq!(top_stats["note"], "…");
+    assert!(!top_stats.to_string().contains(CANARY));
+    let conns_stats = success(&s, "list_connections", json!({})).await;
+    let demo_stats =
+        conns_stats["connections"].as_array().unwrap().iter().find(|c| c["name"] == "replay-demo").unwrap();
+    assert_eq!(demo_stats["latest_scan"]["no_query_history"], "…");
+    assert!(!conns_stats.to_string().contains(CANARY));
+
+    f.ws.set_agent_access("replay-demo", AgentAccess::Query).unwrap();
+    let top_query = success(&s, "top_queries", json!({"connection": "replay-demo"})).await;
+    assert_eq!(top_query["note"], CANARY);
+    let conns_query = success(&s, "list_connections", json!({})).await;
+    let demo_query =
+        conns_query["connections"].as_array().unwrap().iter().find(|c| c["name"] == "replay-demo").unwrap();
+    assert_eq!(demo_query["latest_scan"]["no_query_history"], CANARY);
+}
+
+#[tokio::test]
+async fn deadlocks_tool_rejects_out_of_range_since_hours() {
+    let f = fixture("deadlocks-since-bounds");
+    let s = server(&f, Options::default());
+    for bad in [0.0, 0.001, -1.0, 2161.0, 99999.0] {
+        let (failed, body) = call(&s, "deadlocks", json!({"connection": "replay-demo", "since_hours": bad})).await;
+        assert!(failed, "since_hours={bad} must be rejected: {body}");
+        assert_eq!(body["error"]["code"], "invalid_input", "since_hours={bad}: {body}");
+    }
 }
 
 #[tokio::test]

@@ -351,6 +351,7 @@ pub fn write_typescript(directory: &Path) -> Result<(), ExportError> {
     crate::reports::jobs::JobExecutionPlacement::export(&config)?;
     crate::reports::jobs::JobExecutionSourceCoverage::export(&config)?;
     crate::reports::jobs::JobExecutionAssessment::export(&config)?;
+    crate::reports::statement_outcomes::StatementOutcomeCounts::<()>::export(&config)?;
     crate::derived_diagnosis::DerivedDiagnosisCounts::export(&config)?;
     crate::derived_diagnosis::DerivedOutputGap::export(&config)?;
     crate::derived_diagnosis::DerivedOutputCoverage::export(&config)?;

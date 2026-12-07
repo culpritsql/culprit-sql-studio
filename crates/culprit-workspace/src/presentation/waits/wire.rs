@@ -1,14 +1,18 @@
 //! Compact JSON for the `waits` tool: categories with their meaning and top queries, and the pressure signals.
 
-use crate::presentation::reference;
-use crate::{
-    presentation::sections::ReportSections,
-    presentation::waits::{self, WaitDetail},
+use crate::presentation::{
+    mask::{
+        IdentityMasker, is_exact_measurement, is_timestamp_scan_id, mask_activity_identity, mask_native_identity,
+        mask_source_outcome,
+    },
+    reference,
+    sections::ReportSections,
+    waits::{self, WaitDetail},
 };
 #[cfg(test)]
 use culprit_core::Report;
-use culprit_core::{FileIo, Signal, SnapshotDraft, WaitSample, WaitsReport, format};
-use culprit_model::disclosure::SqlDisclosure;
+use culprit_core::{FileIo, Replica, Signal, SnapshotDraft, WaitSample, WaitsReport, format};
+use culprit_model::{SensitiveKind, disclosure::SqlDisclosure};
 use serde_json::{Value, json};
 
 const COMPILATION_ENTRIES: usize = 5;
@@ -48,44 +52,73 @@ mod compiler_admission_tests;
 mod replication_tests;
 
 /// Bounded projections of the same prepared sections used in terminal and Markdown reports.
-pub fn write_prepared(response: &mut Value, report: &culprit_core::OperationalReports) {
+pub fn write_prepared(response: &mut Value, report: &culprit_core::OperationalReports, policy: SqlDisclosure) {
+    write_prepared_with(response, report, policy, &IdentityMasker::unstamped());
+}
+
+pub fn write_prepared_with(
+    response: &mut Value,
+    report: &culprit_core::OperationalReports,
+    policy: SqlDisclosure,
+    masker: &IdentityMasker<'_>,
+) {
     use crate::presentation::native::{PreparedSection, prepared_sections};
     let mut changes = json!({});
     for section in prepared_sections(report) {
         match section {
             PreparedSection::ManagedInstance(view) => {
-                response["managed_instance_resources"] = managed_instance_resources::value(view)
+                response["managed_instance_resources"] = managed_instance_resources::value(view, policy)
             }
-            PreparedSection::Pool(view) => response["pool_settings"] = pool_settings::value(view),
+            PreparedSection::Pool(view) => response["pool_settings"] = pool_settings::value_with(view, policy, masker),
             PreparedSection::Numa(views) => {
-                response["numa_nodes"] = json!(views.iter().map(instance_resources::value).collect::<Vec<_>>())
+                response["numa_nodes"] = json!(
+                    views.iter().map(|view| instance_resources::value_with(view, policy, masker)).collect::<Vec<_>>()
+                )
             }
             PreparedSection::Cdc(views) => {
-                changes["cdc"] = json!(views.iter().map(|view| change_capture::value(view.into())).collect::<Vec<_>>())
+                changes["cdc"] = json!(
+                    views
+                        .iter()
+                        .map(|view| change_capture::value_with(view.into(), policy, masker))
+                        .collect::<Vec<_>>()
+                )
             }
             PreparedSection::ChangeFeed(views) => {
-                changes["change_feed"] =
-                    json!(views.iter().map(|view| change_capture::value(view.into())).collect::<Vec<_>>())
+                changes["change_feed"] = json!(
+                    views
+                        .iter()
+                        .map(|view| change_capture::value_with(view.into(), policy, masker))
+                        .collect::<Vec<_>>()
+                )
             }
             PreparedSection::GroupReplication(views) => {
                 response["group_replication"] = json!(
-                    views.iter().map(|report| member_replication::value(report.public_view())).collect::<Vec<_>>()
+                    views
+                        .iter()
+                        .map(|report| member_replication::value_with(report.public_view(), policy, masker))
+                        .collect::<Vec<_>>()
                 )
             }
             PreparedSection::Galera(views) => {
                 response["galera"] = json!(
-                    views.iter().map(|report| member_replication::value(report.public_view())).collect::<Vec<_>>()
+                    views
+                        .iter()
+                        .map(|report| member_replication::value_with(report.public_view(), policy, masker))
+                        .collect::<Vec<_>>()
                 )
             }
             PreparedSection::TableMemory(views) => {
-                response["table_memory"] = json!(views.iter().map(table_memory::value).collect::<Vec<_>>())
+                response["table_memory"] =
+                    json!(views.iter().map(|view| table_memory::value_with(view, policy, masker)).collect::<Vec<_>>())
             }
             PreparedSection::IndexedViews(views) => {
-                response["indexed_views"] = json!(views.iter().map(indexed_views::value).collect::<Vec<_>>())
+                response["indexed_views"] =
+                    json!(views.iter().map(|view| indexed_views::value_with(view, policy, masker)).collect::<Vec<_>>())
             }
             PreparedSection::IndexConfiguration(views) => {
-                response["index_configuration"] =
-                    json!(views.iter().map(index_configuration::value).collect::<Vec<_>>())
+                response["index_configuration"] = json!(
+                    views.iter().map(|view| index_configuration::value_with(view, policy, masker)).collect::<Vec<_>>()
+                )
             }
             // Saved paths qualify these against the retained original or its coverage.
             PreparedSection::QueryHistory(_)
@@ -159,7 +192,7 @@ fn signal(s: &Signal) -> Value {
 }
 
 /// One file's average latency since startup, in words an agent can quote.
-fn file(f: &FileIo) -> Value {
+fn file(f: &FileIo, policy: SqlDisclosure, masker: &IdentityMasker<'_>) -> Value {
     let valid = f.context.is_valid();
     let avg = |ms: Option<f64>, n: f64| {
         ms.filter(|ms| valid && n.is_finite() && n > 0.0 && ms.is_finite() && *ms >= 0.0)
@@ -167,9 +200,9 @@ fn file(f: &FileIo) -> Value {
             .map(format::storage_latency)
     };
     json!({
-        "file": f.name,
+        "file": masker.mask_if(policy, SensitiveKind::FilePath, &f.name),
         "kind": f.kind,
-        "database": f.database,
+        "database": f.database.as_deref().map(|db| masker.mask_if(policy, SensitiveKind::DatabaseName, db)),
         "scope": f.scope,
         "read_accounting": f.context.read,
         "write_accounting": f.context.write,
@@ -178,6 +211,17 @@ fn file(f: &FileIo) -> Value {
         "writes": f.writes,
         "avg_write": avg(f.write_ms, f.writes),
     })
+}
+
+fn replica(r: &Replica, policy: SqlDisclosure, masker: &IdentityMasker<'_>) -> Replica {
+    if policy.allows_original() {
+        return r.clone();
+    }
+    let mut masked = r.clone();
+    masked.name = masker.mask(SensitiveKind::Replica, &r.name);
+    masked.error = None;
+    masked.database = r.database.as_deref().map(|db| masker.mask(SensitiveKind::DatabaseName, db));
+    masked
 }
 
 /// Keep the original display preview for Query. For Stats, project the complete
@@ -203,7 +247,26 @@ fn query_preview(
 }
 
 #[cfg(test)]
-fn render_fixture_report(report: &Report) -> culprit_core::Result<Value> {
+pub(crate) fn granted_policy_for(engine: culprit_core::ResolvedEngine) -> SqlDisclosure {
+    struct TestGrant;
+    impl culprit_model::disclosure::QueryAccess for TestGrant {
+        fn allows_original_sql(&self, _: &culprit_core::EngineId) -> bool {
+            true
+        }
+    }
+    SqlDisclosure::at_publication(engine, &TestGrant)
+}
+
+#[cfg(test)]
+pub(crate) fn render_granted_fixture_report(report: &Report) -> culprit_core::Result<Value> {
+    let roster = culprit_portable_roster::builtin_roster();
+    let report = crate::resolve_report(report, &roster)?;
+    let snapshot = report.snapshot();
+    report_in(&report, crate::explain_waits_in(snapshot), granted_policy_for(snapshot.engine()))
+}
+
+#[cfg(test)]
+pub(crate) fn render_redacted_fixture_report(report: &Report) -> culprit_core::Result<Value> {
     let roster = culprit_portable_roster::builtin_roster();
     let report = crate::resolve_report(report, &roster)?;
     let snapshot = report.snapshot();
@@ -215,6 +278,18 @@ pub fn report_in(
     waits: Option<WaitsReport>,
     policy: SqlDisclosure,
 ) -> culprit_core::Result<Value> {
+    let masker = IdentityMasker::from_snapshot(admitted.snapshot().wire());
+    report_in_with(admitted, waits, policy, &masker)
+}
+
+pub fn report_in_with(
+    admitted: &culprit_core::ResolvedReport<'_>,
+    waits: Option<WaitsReport>,
+    policy: SqlDisclosure,
+    masker: &IdentityMasker<'_>,
+) -> culprit_core::Result<Value> {
+    let owner = admitted.snapshot().engine();
+    let policy = policy.for_owner(&owner.id(), owner.grammar());
     let report = admitted.wire();
     let snapshot = &report.snapshot;
     let overview = waits::overview::RetainedOverview::from_snapshot(admitted.snapshot());
@@ -271,15 +346,18 @@ pub fn report_in(
             notes
         }),
         "signals": snapshot.pressure.as_ref().map(|p| p.signals.iter().map(signal).collect::<Vec<_>>()).unwrap_or_default(),
-        "storage": snapshot.pressure.as_ref().map(|p| p.files.iter().take(12).map(file).collect::<Vec<_>>()).unwrap_or_default(),
-        "replication": snapshot.pressure.as_ref().map(|p| p.replicas.clone()).unwrap_or_default(),
+        "storage": snapshot.pressure.as_ref().map(|p| p.files.iter().take(12).map(|f| file(f, policy, masker)).collect::<Vec<_>>()).unwrap_or_default(),
+        "replication": snapshot.pressure.as_ref().map(|p| p.replicas.iter().map(|r| replica(r, policy, masker)).collect::<Vec<_>>()).unwrap_or_default(),
         "operations": overview.operations(),
         "oldest_open_transaction": snapshot.pressure.as_ref().and_then(|p| p.oldest_transaction.as_ref()).map(|t| json!({
-            "session": t.session, "open_for": format::duration(t.seconds * 1000.0), "state": t.state_words(), "program": t.program,
+            "session": masker.mask_if(policy, SensitiveKind::SessionId, &t.session),
+            "open_for": format::duration(t.seconds * 1000.0),
+            "state": t.state_words(),
+            "program": t.program.as_deref().map(|p| masker.mask_if(policy, SensitiveKind::NativeIdentity, p)),
         })),
     });
-    write_retained(&mut response, admitted, policy)?;
-    ReportSections::retained(admitted)?.write_json(&mut response, Some(JOB_ENTRY_LIMIT));
+    write_retained_with(&mut response, admitted, policy, masker)?;
+    ReportSections::retained(admitted)?.write_json_with(&mut response, Some(JOB_ENTRY_LIMIT), policy, masker);
     if let Some(activity) = activity {
         response["activity"] = activity;
     }
@@ -292,28 +370,38 @@ pub fn write_retained(
     admitted: &culprit_core::ResolvedReport<'_>,
     policy: SqlDisclosure,
 ) -> culprit_core::Result<()> {
+    let masker = IdentityMasker::from_snapshot(admitted.snapshot().wire());
+    write_retained_with(response, admitted, policy, &masker)
+}
+
+pub fn write_retained_with(
+    response: &mut Value,
+    admitted: &culprit_core::ResolvedReport<'_>,
+    policy: SqlDisclosure,
+    masker: &IdentityMasker<'_>,
+) -> culprit_core::Result<()> {
     let owner = admitted.snapshot().engine();
     let policy = policy.for_owner(&owner.id(), owner.grammar());
     let report = admitted.wire();
     let snapshot = &report.snapshot;
     statement_work::attach(response, report)?;
-    completed_spills::attach(response, report);
-    page_server_reads::attach(response, report)?;
+    completed_spills::attach(response, report, policy, masker);
+    page_server_reads::attach(response, report, policy)?;
     connection_outcomes::attach(response, report)?;
     counter_ratios::attach(response, report);
     wait_counters::attach(response, report);
     performance_counters::attach(response, report);
-    write_prepared(response, &report.operational);
+    write_prepared_with(response, &report.operational, policy, masker);
     crate::presentation::query_history::RetainedHistory::from_report(admitted)
         .write_json(response)
         .inspect_err(|_| crate::RequestOperation::presentation_failed())?;
     source_acquisitions::attach(response, report);
     configured_log_rates::attach(response, report);
-    instance_resources::attach(response, report);
+    instance_resources::attach(response, report, policy, masker);
     if let Some(native) = snapshot.pressure.as_ref().and_then(|pressure| pressure.native.replication.as_deref()) {
         match crate::explain_replication(native, true, REPLICATION_ENTRIES) {
             Ok(evidence) => {
-                response["replication_evidence"] = replication_value(&evidence);
+                response["replication_evidence"] = replication_value_with(&evidence, policy, masker);
             }
             Err(_) => {
                 response["replication_evidence_unavailable"] =
@@ -324,38 +412,90 @@ pub fn write_retained(
     for detail in waits::details(admitted) {
         let key = detail.key();
         match detail {
-            WaitDetail::Compilation(compilation) => response[key] = compilation_value(compilation, policy)?,
-            WaitDetail::CompilerAdmission(admission) => response[key] = compiler_admission_value(admission),
-            WaitDetail::PageWaits(pages) => response[key] = page_waits_value_in(pages, policy.allows_original()),
-            WaitDetail::TaskSpace(tasks) => response[key] = task_space_value_in(tasks, policy.allows_original()),
-            WaitDetail::Cleanup(cleanup) => response[key] = cleanup_value(cleanup),
+            WaitDetail::Compilation(compilation) => {
+                response[key] = compilation_value_with(compilation, policy, masker)?
+            }
+            WaitDetail::CompilerAdmission(admission) => {
+                response[key] = compiler_admission_value_with(admission, policy, masker)
+            }
+            WaitDetail::PageWaits(pages) => response[key] = page_waits_value_with(pages, policy, masker),
+            WaitDetail::TaskSpace(tasks) => response[key] = task_space_value_with(tasks, policy, masker),
+            WaitDetail::Cleanup(cleanup) => response[key] = cleanup_value_with(cleanup, policy, masker),
         }
     }
     waits::yugabyte::ClusterWaits::from_snapshot(admitted.snapshot()).write_json(response);
     Ok(())
 }
 
+fn mask_query_identity(
+    identity: &culprit_core::telemetry::NativeQueryIdentity,
+    policy: SqlDisclosure,
+    masker: &IdentityMasker<'_>,
+) -> culprit_core::telemetry::NativeQueryIdentity {
+    if policy.allows_original() {
+        return identity.clone();
+    }
+    culprit_core::telemetry::NativeQueryIdentity {
+        query_id: if is_exact_measurement(&identity.query_id) {
+            identity.query_id.clone()
+        } else {
+            masker.mask(SensitiveKind::NativeIdentity, &identity.query_id)
+        },
+        qualifiers: identity
+            .qualifiers
+            .iter()
+            .map(|(k, v)| (k.clone(), masker.mask(SensitiveKind::NativeQualifierValue, v)))
+            .collect(),
+    }
+}
+
 pub fn compilation_value(
     compilation: &culprit_core::CompilationReport,
     policy: SqlDisclosure,
+) -> culprit_core::Result<Value> {
+    compilation_value_with(compilation, policy, &IdentityMasker::unstamped())
+}
+
+pub fn compilation_value_with(
+    compilation: &culprit_core::CompilationReport,
+    policy: SqlDisclosure,
+    masker: &IdentityMasker<'_>,
 ) -> culprit_core::Result<Value> {
     let mut value = json!({
         "title": compilation.title,
         "summary": compilation.summary,
         "source_state": compilation.source_state,
-        "source_reason": compilation.source_reason,
+        "source_reason": compilation.source_reason.as_deref().filter(|_| policy.allows_original()),
         "entries_retained": compilation.entries.len(),
         "entries": compilation.entries.iter().take(COMPILATION_ENTRIES)
-            .map(|entry| compilation_entry(entry, policy))
+            .map(|entry| compilation_entry(entry, policy, masker))
             .collect::<culprit_core::Result<Vec<_>>>()?,
         "limitations": compilation.limitations,
         "comparison": compilation.comparison.as_ref().map(|comparison| json!({
             "title":comparison.title,"summary":comparison.summary,
             "observed_from":comparison.observed_from,"observed_until":comparison.observed_until,
-            "baseline":comparison.baseline.as_ref().map(|reference|json!({"id":reference.id,"taken_at":reference.taken_at})),
+            "baseline":comparison.baseline.as_ref().map(|reference|json!({
+                "id": reference.id.as_deref().map(|id| {
+                    if policy.allows_original() || is_timestamp_scan_id(id) {
+                        id.to_owned()
+                    } else {
+                        masker.mask(SensitiveKind::ScanId, id)
+                    }
+                }),
+                "taken_at": reference.taken_at,
+            })),
             "missing_before":comparison.missing_before,"missing_after":comparison.missing_after,
             "issues":comparison.issues,"entries_retained":comparison.entries.len(),
-            "entries":comparison.entries.iter().take(COMPILATION_ENTRIES).collect::<Vec<_>>(),
+            "entries":comparison.entries.iter().take(COMPILATION_ENTRIES).map(|change| {
+                let mut change = change.clone();
+                if !policy.allows_original() {
+                    change.observation_key = masker.mask(SensitiveKind::ObservationId, &change.observation_key);
+                    change.baseline_observation_key =
+                        masker.mask(SensitiveKind::ObservationId, &change.baseline_observation_key);
+                    change.identity = mask_query_identity(&change.identity, policy, masker);
+                }
+                change
+            }).collect::<Vec<_>>(),
             "limitations":comparison.limitations,
         })),
     });
@@ -365,77 +505,179 @@ pub fn compilation_value(
     Ok(value)
 }
 
-pub fn compiler_admission_value(admission: &culprit_core::CompilerAdmissionReport) -> Value {
+pub fn compiler_admission_value(admission: &culprit_core::CompilerAdmissionReport, policy: SqlDisclosure) -> Value {
+    compiler_admission_value_with(admission, policy, &IdentityMasker::unstamped())
+}
+
+pub fn compiler_admission_value_with(
+    admission: &culprit_core::CompilerAdmissionReport,
+    policy: SqlDisclosure,
+    masker: &IdentityMasker<'_>,
+) -> Value {
     json!({
         "title": admission.title, "summary": admission.summary,
-        "source_state": admission.source_state, "source_reason": admission.source_reason,
+        "source_state": admission.source_state,
+        "source_reason": admission.source_reason.as_deref().filter(|_| policy.allows_original()),
         "waiters_retained": admission.waiters.len(), "gateways_retained": admission.gateways.len(),
         "waiters": admission.waiters.iter().take(COMPILER_ADMISSION_ENTRIES).map(|entry| json!({
-            "observation_key": entry.observation_key, "title": entry.title, "explanation": entry.explanation,
+            "observation_key": masker.mask_if(policy, SensitiveKind::ObservationId, &entry.observation_key),
+            "title": entry.title, "explanation": entry.explanation,
             "investigation": entry.investigation, "verify": entry.verify,
         })).collect::<Vec<_>>(),
         "gateways": admission.gateways.iter().take(COMPILER_ADMISSION_ENTRIES).map(|entry| json!({
-            "observation_key": entry.observation_key, "title": entry.title, "explanation": entry.explanation,
+            "observation_key": masker.mask_if(policy, SensitiveKind::ObservationId, &entry.observation_key),
+            "title": entry.title, "explanation": entry.explanation,
         })).collect::<Vec<_>>(),
         "limitations": admission.limitations,
     })
 }
 
-pub fn page_waits_value(pages: &culprit_core::PageWaitReport) -> Value {
-    page_waits_value_in(pages, false)
+pub fn page_waits_value(pages: &culprit_core::PageWaitReport, policy: SqlDisclosure) -> Value {
+    page_waits_value_with(pages, policy, &IdentityMasker::unstamped())
 }
 
-fn page_waits_value_in(pages: &culprit_core::PageWaitReport, disclose_client: bool) -> Value {
+pub fn page_waits_value_with(
+    pages: &culprit_core::PageWaitReport,
+    policy: SqlDisclosure,
+    masker: &IdentityMasker<'_>,
+) -> Value {
     json!({
         "title": pages.title,
         "summary": pages.summary,
         "source_state": pages.source_state,
-        "source_reason": pages.source_reason,
-        "recorded_incident": pages.recorded_incident.as_ref().map(|incident| page_waits::recorded_incident(incident, disclose_client)),
+        "source_reason": pages.source_reason.as_deref().filter(|_| policy.allows_original()),
+        "recorded_incident": pages.recorded_incident.as_ref().map(|incident| page_waits::recorded_incident(incident, policy, masker)),
         "entries_retained": pages.entries.len(),
-        "entries": pages.entries.iter().take(PARTICIPANT_ENTRIES).map(|entry| page_waits::entry(entry, disclose_client)).collect::<Vec<_>>(),
+        "entries": pages.entries.iter().take(PARTICIPANT_ENTRIES).map(|entry| page_waits::entry(entry, policy, masker)).collect::<Vec<_>>(),
         "limitations": pages.limitations,
     })
 }
 
-pub fn task_space_value(tasks: &culprit_core::TaskSpaceReport) -> Value {
-    task_space_value_in(tasks, false)
+pub fn task_space_value(tasks: &culprit_core::TaskSpaceReport, policy: SqlDisclosure) -> Value {
+    task_space_value_with(tasks, policy, &IdentityMasker::unstamped())
 }
 
-fn task_space_value_in(tasks: &culprit_core::TaskSpaceReport, disclose_client: bool) -> Value {
+pub fn task_space_value_with(
+    tasks: &culprit_core::TaskSpaceReport,
+    policy: SqlDisclosure,
+    masker: &IdentityMasker<'_>,
+) -> Value {
     json!({
         "title": tasks.title,
         "summary": tasks.summary,
         "source_state": tasks.source_state,
-        "source_reason": tasks.source_reason,
+        "source_reason": tasks.source_reason.as_deref().filter(|_| policy.allows_original()),
         "entries_retained": tasks.entries.len(),
-        "entries": tasks.entries.iter().take(PARTICIPANT_ENTRIES).map(|entry| task_space::entry_in(entry, disclose_client)).collect::<Vec<_>>(),
+        "entries": tasks.entries.iter().take(PARTICIPANT_ENTRIES).map(|entry| task_space::entry_in(entry, policy, masker)).collect::<Vec<_>>(),
         "limitations": tasks.limitations,
     })
 }
 
-pub fn cleanup_value(cleanup: &culprit_core::CleanupReport) -> Value {
+fn mask_cleanup_reference(
+    reference: &culprit_core::CleanupReference,
+    policy: SqlDisclosure,
+    masker: &IdentityMasker<'_>,
+) -> culprit_core::CleanupReference {
+    if policy.allows_original() {
+        return reference.clone();
+    }
+    culprit_core::CleanupReference {
+        source: reference.source.clone(),
+        observation_key: masker.mask(SensitiveKind::ObservationId, &reference.observation_key),
+        identity: reference
+            .identity
+            .as_ref()
+            .map(|id| mask_native_identity(id, SensitiveKind::NativeIdentity, policy, masker)),
+    }
+}
+
+pub fn cleanup_value(cleanup: &culprit_core::CleanupReport, policy: SqlDisclosure) -> Value {
+    cleanup_value_with(cleanup, policy, &IdentityMasker::unstamped())
+}
+
+pub fn cleanup_value_with(
+    cleanup: &culprit_core::CleanupReport,
+    policy: SqlDisclosure,
+    masker: &IdentityMasker<'_>,
+) -> Value {
+    let sources: Vec<_> = cleanup.sources.iter().map(|s| mask_source_outcome(s, policy, masker)).collect();
+    let entries: Vec<_> = cleanup
+        .entries
+        .iter()
+        .take(CLEANUP_ENTRIES)
+        .map(|entry| {
+            if policy.allows_original() {
+                return entry.clone();
+            }
+            let mut masked = entry.clone();
+            masked.reference = mask_cleanup_reference(&entry.reference, policy, masker);
+            masked.title = policy.opaque(&entry.title).to_owned();
+            masked
+        })
+        .collect();
     json!({
         "title": cleanup.title,
         "summary": cleanup.summary,
-        "sources": cleanup.sources,
+        "sources": sources,
         "entries_retained": cleanup.entries.len(),
-        "entries": cleanup.entries.iter().take(CLEANUP_ENTRIES).collect::<Vec<_>>(),
+        "entries": entries,
         "boundaries": cleanup.boundaries.iter().map(|boundary| json!({
             "horizon": boundary.horizon,
             "complete": boundary.complete,
             "oldest_observed_retained": boundary.oldest_observed.len(),
-            "oldest_observed": boundary.oldest_observed.iter().take(CLEANUP_BOUNDARY_REFERENCES).collect::<Vec<_>>(),
+            "oldest_observed": boundary.oldest_observed.iter().take(CLEANUP_BOUNDARY_REFERENCES).map(|r| mask_cleanup_reference(r, policy, masker)).collect::<Vec<_>>(),
         })).collect::<Vec<_>>(),
         "limitations": cleanup.limitations,
     })
 }
 
-pub fn replication_value(evidence: &culprit_core::ReplicationReport) -> Value {
+pub fn replication_value(evidence: &culprit_core::ReplicationReport, policy: SqlDisclosure) -> Value {
+    replication_value_with(evidence, policy, &IdentityMasker::unstamped())
+}
+
+pub fn replication_value_with(
+    evidence: &culprit_core::ReplicationReport,
+    policy: SqlDisclosure,
+    masker: &IdentityMasker<'_>,
+) -> Value {
     let (from, until) = evidence.context.bounds();
+    let sources: Vec<_> = evidence.sources.iter().map(|s| mask_source_outcome(s, policy, masker)).collect();
+    let entries: Vec<_> = evidence
+        .entries
+        .iter()
+        .take(REPLICATION_ENTRIES)
+        .map(|entry| {
+            if policy.allows_original() {
+                return entry.clone();
+            }
+            let mut masked = entry.clone();
+            masked.reference.observation_key =
+                masker.mask(SensitiveKind::ObservationId, &entry.reference.observation_key);
+            masked.title = policy.opaque(&entry.title).to_owned();
+            masked.fields =
+                entry.fields.iter().map(|f| member_replication::mask_replication_field(f, policy, masker)).collect();
+            masked.groups = entry
+                .groups
+                .iter()
+                .map(|g| culprit_core::ReplicationFieldGroup {
+                    title: g.title.clone(),
+                    fields: g
+                        .fields
+                        .iter()
+                        .map(|f| member_replication::mask_replication_field(f, policy, masker))
+                        .collect(),
+                })
+                .collect();
+            masked.session =
+                entry.session.as_ref().map(|s| mask_activity_identity(s, SensitiveKind::SessionId, policy, masker));
+            masked.unresolved_session_id =
+                entry.unresolved_session_id.as_deref().map(|s| masker.mask(SensitiveKind::SessionId, s));
+            masked
+        })
+        .collect();
     json!({
         "title": evidence.title, "summary": evidence.summary,
-        "sources": evidence.sources, "read_complete": evidence.read_complete,
+        "sources": sources, "read_complete": evidence.read_complete,
         "read_context": {
             "native": evidence.context.native().is_some(),
             "observed_from": from, "observed_until": until,
@@ -445,7 +687,7 @@ pub fn replication_value(evidence: &culprit_core::ReplicationReport) -> Value {
         "entries_available": evidence.entries.len(),
         "entries_presented": evidence.entries.len().min(REPLICATION_ENTRIES),
         "entries_limited": evidence.entries_limited || evidence.entries.len() > REPLICATION_ENTRIES,
-        "entries": evidence.entries.iter().take(REPLICATION_ENTRIES).collect::<Vec<_>>(),
+        "entries": entries,
         "limitations": evidence.limitations,
     })
 }
@@ -453,10 +695,11 @@ pub fn replication_value(evidence: &culprit_core::ReplicationReport) -> Value {
 fn compilation_entry(
     entry: &culprit_core::CompilationExplanation,
     policy: SqlDisclosure,
+    masker: &IdentityMasker<'_>,
 ) -> culprit_core::Result<Value> {
     let mut value = json!({
-        "observation_key": entry.observation_key,
-        "identity": entry.identity,
+        "observation_key": masker.mask_if(policy, SensitiveKind::ObservationId, &entry.observation_key),
+        "identity": mask_query_identity(&entry.identity, policy, masker),
         "title": entry.title,
         "explanation": entry.explanation,
         "metrics": entry.metrics,
@@ -476,8 +719,8 @@ fn compilation_entry(
                 .map(|preview| crate::presentation::statement::bounded_text(preview, 512)),
             "preview_truncated": statement.preview_truncated,
             "unavailable": statement.unavailable,
-            "unavailable_explanation": statement.unavailable_explanation,
-            "explanation": statement.explanation,
+            "unavailable_explanation": statement.unavailable_explanation.as_deref().map(|text| policy.opaque(text)),
+            "explanation": policy.opaque(&statement.explanation),
         });
     }
     Ok(value)
@@ -676,7 +919,7 @@ mod tests {
                 observations: vec![],
             }),
         );
-        let response = render_fixture_report(&data).unwrap();
+        let response = render_granted_fixture_report(&data).unwrap();
         for (name, count) in [("page_waits", PARTICIPANT_ENTRIES + 2), ("task_space", PARTICIPANT_ENTRIES + 3)] {
             assert_eq!(response[name]["entries_retained"], count);
             assert_eq!(response[name]["entries"].as_array().unwrap().len(), PARTICIPANT_ENTRIES);
@@ -724,7 +967,7 @@ mod tests {
                 limitations: vec!["Unknown counters are not zero.".into()],
                 entries: vec![],
             });
-            let response = render_fixture_report(&data).unwrap();
+            let response = render_granted_fixture_report(&data).unwrap();
             for name in ["page_waits", "task_space"] {
                 assert_eq!(response[name]["source_state"], serde_json::to_value(state).unwrap());
                 assert_eq!(response[name]["entries_retained"], 0);
@@ -838,7 +1081,7 @@ mod tests {
     fn compilation_output_bounds_entries_preserves_exact_metrics_and_omits_raw_native_and_sql_bodies() {
         let data = compilation_report_data(COMPILATION_ENTRIES + 3);
         let original = data.query_compilation.as_ref().unwrap();
-        let response = render_fixture_report(&data).unwrap();
+        let response = render_granted_fixture_report(&data).unwrap();
         let compilation = &response["query_compilation"];
         assert_eq!(compilation["entries_retained"], original.entries.len());
         assert_eq!(compilation["entries"].as_array().unwrap().len(), COMPILATION_ENTRIES);
@@ -903,7 +1146,15 @@ mod tests {
         let mut query = query["query_compilation"]["entries"][0].clone();
         assert_eq!(query["statement"]["preview"], sql_prefix);
         assert!(stats["statement"]["preview"].is_null());
+        assert_ne!(stats["observation_key"], query["observation_key"]);
+        assert_ne!(stats["identity"]["qualifiers"], query["identity"]["qualifiers"]);
+        assert_eq!(stats["identity"]["query_id"], query["identity"]["query_id"]);
+        assert_eq!(stats["statement"]["explanation"], "…");
+        assert_eq!(query["statement"]["explanation"], "Recorded definition");
         query["statement"]["preview"] = Value::Null;
+        query["statement"]["explanation"] = stats["statement"]["explanation"].clone();
+        query["observation_key"] = stats["observation_key"].clone();
+        query["identity"]["qualifiers"] = stats["identity"]["qualifiers"].clone();
         assert_eq!(query, *stats);
     }
 
@@ -917,7 +1168,7 @@ mod tests {
             let mut data = compilation_report_data(0);
             let original = data.query_compilation.as_mut().unwrap();
             original.source_state = Some(state);
-            let response = render_fixture_report(&data).unwrap();
+            let response = render_granted_fixture_report(&data).unwrap();
             let compilation = &response["query_compilation"];
             assert_eq!(compilation["source_state"], serde_json::to_value(state).unwrap());
             assert_eq!(compilation["source_reason"], "native visibility was not qualified");
@@ -966,7 +1217,7 @@ mod tests {
                 })
                 .collect(),
         });
-        let response = render_fixture_report(&data).unwrap();
+        let response = render_granted_fixture_report(&data).unwrap();
         let output = &response["query_compilation"]["comparison"];
         assert_eq!(output["entries_retained"], COMPILATION_ENTRIES + 3);
         assert_eq!(output["entries"].as_array().unwrap().len(), COMPILATION_ENTRIES);
@@ -1082,7 +1333,7 @@ mod tests {
         data.snapshot.workload.as_mut().unwrap().queries[0].text =
             "SELECT private_value FROM cleanup_sql_body_canary".into();
         let original = data.cleanup.as_ref().unwrap();
-        let response = render_fixture_report(&data).unwrap();
+        let response = render_granted_fixture_report(&data).unwrap();
         let cleanup = &response["cleanup"];
         assert_eq!(cleanup["entries_retained"], CLEANUP_ENTRIES + 3);
         assert_eq!(cleanup["entries"].as_array().unwrap().len(), CLEANUP_ENTRIES);
@@ -1138,7 +1389,7 @@ mod tests {
                 boundaries: vec![],
                 entries: vec![],
             });
-            let response = render_fixture_report(&data).unwrap();
+            let response = render_granted_fixture_report(&data).unwrap();
             let cleanup = &response["cleanup"];
             assert_eq!(cleanup["sources"], serde_json::to_value(&data.cleanup.as_ref().unwrap().sources).unwrap());
             assert_eq!(cleanup["sources"][0]["state"], serde_json::to_value(state).unwrap());
@@ -1170,7 +1421,7 @@ mod tests {
             wait_ms: Some(4000.0),
             tasks: None,
         }];
-        let rendered = render_fixture_report(&data).unwrap();
+        let rendered = render_granted_fixture_report(&data).unwrap();
         let category = rendered["categories"].as_array().unwrap().iter().find(|c| c["key"] == "lock").unwrap();
         let query = &category["queries"][0];
         assert_eq!(query["recorded_ms"], 4000.0);
@@ -1194,12 +1445,20 @@ mod tests {
         source.read_ms = Some(50.0);
         source.writes = 100.0;
         source.write_ms = Some(0.0);
-        let rendered = file(&source);
+        let roster = culprit_portable_roster::builtin_roster();
+        let engine = roster.require(&culprit_core::engine_ids::MSSQL).unwrap();
+        let granted = granted_policy_for(engine);
+        let masker = IdentityMasker::unstamped();
+        let rendered = file(&source, granted, &masker);
         assert_eq!(rendered["avg_read"], "500 µs");
         assert_eq!(rendered["avg_write"], "0 ms");
+        let redacted = file(&source, SqlDisclosure::redacted(engine.grammar()), &masker);
+        assert_eq!(redacted["avg_read"], "500 µs");
+        assert_eq!(redacted["avg_write"], "0 ms");
+        assert_eq!(redacted["file"], culprit_model::REDACTED_PLACEHOLDER);
         source.read_ms = None;
         source.writes = 0.0;
-        let rendered = file(&source);
+        let rendered = file(&source, granted, &masker);
         assert!(rendered["avg_read"].is_null());
         assert!(rendered["avg_write"].is_null());
     }
@@ -1241,7 +1500,7 @@ mod tests {
         failed.cpu_user_fraction = None;
         failed.cpu_system_fraction = None;
         resources.nodes.push(failed);
-        let value = render_fixture_report(&data).unwrap();
+        let value = render_granted_fixture_report(&data).unwrap();
         let resources = &value["node_resources"];
         assert_eq!(resources["nodes"].as_array().unwrap().len(), 12);
         assert_eq!(resources["nodes_retained"], 10_001);
@@ -1286,7 +1545,7 @@ mod tests {
         let mut older = history.events[0].clone();
         older.reason = culprit_core::TerminationReason::Sigsegv;
         history.events.push(older);
-        let value = render_fixture_report(&data).unwrap();
+        let value = render_granted_fixture_report(&data).unwrap();
         let history = &value["terminations"];
         assert_eq!(history["events"].as_array().unwrap().len(), 12);
         assert_eq!(history["records_retained"], 10_001);
@@ -1337,7 +1596,7 @@ mod tests {
                     .collect(),
             }),
         );
-        let result = render_fixture_report(&data).unwrap();
+        let result = render_granted_fixture_report(&data).unwrap();
         assert!(result["activity"]["period"]["partial"].as_bool().unwrap());
         let category = &result["activity"]["categories"][0];
         assert_eq!(category["events"].as_array().unwrap().len(), 8);
@@ -1376,12 +1635,198 @@ mod tests {
             };
             let engine = culprit_portable_roster::builtin_roster().require(&sampled.engine).unwrap();
             for response in [
-                render_fixture_report(&report_data).unwrap(),
+                render_granted_fixture_report(&report_data).unwrap(),
                 LiveSample::new(&sampled, engine).unwrap().compact_json(),
             ] {
                 assert_eq!(response["signals"][0]["value"].as_f64(), Some(value));
                 assert_eq!(response["signals"][0]["unit"], serde_json::to_value(unit).unwrap());
             }
+        }
+    }
+
+    #[test]
+    fn redacted_waits_wire_masks_identities_and_withholds_free_text_while_keeping_measurements() {
+        use culprit_core::{
+            CleanupBoundary, CleanupExplanation, CleanupMechanism, CleanupReference, CleanupReport, Metric,
+            ObservedWaitResource, PageWaitExplanation, PageWaitReport, PageWaitTaskReference, SourceOutcome,
+            SourceState, TaskAllocationActivity, TaskSpaceExplanation, TaskSpaceReport, WaitResourceKind, t,
+            telemetry::*,
+        };
+        let mut data = compilation_report_data(2);
+        let pool_ev = culprit_core::evidence::test_support::pool_settings_evidence(
+            culprit_core::evidence::test_support::PoolSettingsCase::Exact,
+        );
+        let pool_rows = pool_ev
+            .1
+            .iter()
+            .map(|r| {
+                let TelemetryRecord::Setting(row) = r else { panic!() };
+                row
+            })
+            .collect::<Vec<_>>();
+        data.pool_settings = Some(Box::new(
+            culprit_core::analysis::pool_settings::explain(
+                culprit_core::analysis::pool_settings::PoolSettingsEvidence {
+                    source: &pool_ev.0,
+                    observations: &pool_rows,
+                    read_complete: true,
+                },
+            )
+            .unwrap(),
+        ));
+        let idx_ev = culprit_core::evidence::test_support::index_configuration_evidence(
+            culprit_core::evidence::test_support::IndexConfigurationCase::Partial,
+        );
+        let idx_cov = &idx_ev.0.observation.snapshot().unwrap().sources[0];
+        let idx_src = culprit_core::SourceOutcome {
+            source: culprit_core::coverage::SourceId::parse(&idx_cov.source).unwrap(),
+            state: idx_cov.state,
+            reason: None,
+        };
+        let idx_obs = idx_ev
+            .1
+            .iter()
+            .map(|r| {
+                let TelemetryRecord::Operational(row) = r else { panic!() };
+                row
+            })
+            .collect::<Vec<_>>();
+        let mut idx_report = culprit_core::analysis::index_configuration::explain(
+            culprit_core::analysis::table_catalog::MssqlCatalogEvidence {
+                description: &idx_ev.0,
+                observations: &idx_obs,
+                source: &idx_src,
+                read_complete: true,
+            },
+        )
+        .unwrap();
+        idx_report.source_reason = Some("CANARY_IDX_SOURCE_REASON".into());
+        idx_report.entries[0].parent_schema = "canary_idx_schema".into();
+        idx_report.entries[0].parent_name = "canary_idx_table".into();
+        idx_report.entries[0].index_name = Some("canary_idx_name".into());
+        data.index_configuration = vec![idx_report];
+
+        let key = ActivityKey {
+            session: NativeActivityIdentity { id: "42".into(), generation: "canary-login-gen".into() },
+            request: Some(NativeActivityIdentity { id: "0".into(), generation: "canary-req-gen".into() }),
+            transaction: None,
+        };
+        data.page_waits = Some(PageWaitReport {
+            source_state: Some(SourceState::Partial),
+            source_reason: Some("CANARY_PAGE_SOURCE_REASON".into()),
+            title: "Page waits".into(),
+            summary: "Distinct task waits.".into(),
+            recorded_incident: None,
+            limitations: vec![],
+            entries: vec![PageWaitExplanation {
+                recorded_request: None,
+                observation_key: "canary-page-obs-key".into(),
+                request_key: key.clone(),
+                task: Some(PageWaitTaskReference { task_address: "deadbeefcafebabe".into(), execution_context_id: 7 }),
+                resource: ObservedWaitResource {
+                    kind: WaitResourceKind::MemoryPage,
+                    native: NativeIdentity::new("5:1:4242"),
+                },
+                title: "Observed task wait".into(),
+                blocking: culprit_core::PageWaitBlockingParticipation::unavailable(),
+                explanation: "Coordinator context.".into(),
+                investigation: "Inspect.".into(),
+                verify: "Compare.".into(),
+            }],
+        });
+        data.task_space = Some(TaskSpaceReport {
+            source_state: Some(SourceState::Partial),
+            source_reason: Some("CANARY_TASK_SOURCE_REASON".into()),
+            title: "Temporary activity".into(),
+            summary: "Native allocation.".into(),
+            limitations: vec![],
+            entries: vec![TaskSpaceExplanation {
+                observation_key: "canary-task-obs-key".into(),
+                task: TaskSpaceIdentity {
+                    session_id: "42".into(),
+                    request_id: "0".into(),
+                    execution_context_id: "3".into(),
+                },
+                activity: TaskAllocationActivity::InternalObjects,
+                current_request: None,
+                title: "Internal-object activity".into(),
+                explanation: "No spill.".into(),
+                investigation: "Inspect.".into(),
+                verify: "Verify.".into(),
+            }],
+        });
+        let cleanup_ref = CleanupReference {
+            source: "native-retainer-source".into(),
+            observation_key: "canary-cleanup-obs-key".into(),
+            identity: Some(NativeIdentity::new("canary-cleanup-holder").qualified("gen", "canary-cleanup-gen")),
+        };
+        data.cleanup = Some(CleanupReport {
+            sources: vec![SourceOutcome {
+                source: culprit_core::coverage::SourceId::parse("native-retainer-source").unwrap(),
+                state: SourceState::Partial,
+                reason: Some(culprit_core::LocalizedText::raw("CANARY_CLEANUP_RAW_REASON")),
+            }],
+            title: t!("view.cleanup.title"),
+            summary: t!("view.cleanup.summary.entries", n = 1, count = "1"),
+            limitations: vec![t!("view.cleanup.limit.ownership")],
+            boundaries: vec![CleanupBoundary {
+                horizon: CleanupHorizon::Data,
+                complete: false,
+                oldest_observed: vec![cleanup_ref.clone()],
+            }],
+            entries: vec![CleanupExplanation {
+                reference: cleanup_ref,
+                mechanisms: vec![CleanupMechanism::ReplicationSlotHorizon],
+                title: t!("view.cleanup.retainer.title", name = "canary-cleanup-holder"),
+                explanation: t!("view.cleanup.retainer.slot"),
+                metrics: vec![
+                    Metric::text("Native transaction distance", "9007199254740993").keyed("native-distance:xmin"),
+                ],
+                investigation: t!("view.cleanup.retainer.investigate"),
+                verify: t!("view.cleanup.retainer.verify"),
+            }],
+        });
+
+        let roster = culprit_portable_roster::builtin_roster();
+        let admitted = crate::resolve_report(&data, &roster).unwrap();
+        let policy = SqlDisclosure::redacted(admitted.snapshot().engine().grammar());
+        let response = report_in(&admitted, None, policy).unwrap();
+
+        // Exact measurements survive redaction.
+        assert_eq!(response["pool_settings"]["fields"][0]["native_value"], "0");
+        assert_eq!(response["cleanup"]["entries"][0]["metrics"][0]["text"], "9007199254740993");
+        assert_eq!(response["page_waits"]["entries"][0]["task"]["execution_context_id"], 7);
+        assert_eq!(response["query_compilation"]["entries"][0]["metrics"][0]["text"], "9007199254740993");
+
+        // Free-text source reasons are withheld.
+        assert!(response["query_compilation"]["source_reason"].is_null());
+        assert!(response["page_waits"]["source_reason"].is_null());
+        assert!(response["task_space"]["source_reason"].is_null());
+        assert!(response["index_configuration"][0]["source_reason"].is_null());
+
+        let encoded = serde_json::to_string(&response).unwrap();
+        for canary in [
+            "recorded-member",
+            "pool-logical-server",
+            "canary_idx_schema",
+            "canary_idx_table",
+            "canary_idx_name",
+            "CANARY_IDX_SOURCE_REASON",
+            "CANARY_PAGE_SOURCE_REASON",
+            "CANARY_TASK_SOURCE_REASON",
+            "canary-login-gen",
+            "canary-req-gen",
+            "canary-page-obs-key",
+            "deadbeefcafebabe",
+            "5:1:4242",
+            "canary-task-obs-key",
+            "canary-cleanup-obs-key",
+            "canary-cleanup-holder",
+            "canary-cleanup-gen",
+            "CANARY_CLEANUP_RAW_REASON",
+            "native visibility was not qualified",
+        ] {
+            assert!(!encoded.contains(canary), "redacted waits wire output leaked `{canary}`");
         }
     }
 }

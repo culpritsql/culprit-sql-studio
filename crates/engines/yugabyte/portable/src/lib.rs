@@ -1,6 +1,8 @@
 //! Portable YugabyteDB profile and dialect.
 
 pub mod plan;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod reports;
 
 use culprit_model::EngineId;
 

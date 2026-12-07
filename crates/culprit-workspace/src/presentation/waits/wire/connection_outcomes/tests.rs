@@ -176,7 +176,7 @@ fn sharing_and_file_reanalysis_preserve_a_withheld_carrier_as_an_explicit_mcp_ga
     );
     // A stale prepared view cannot replace the explicit gap in the current shared input.
     reanalyzed.connection_outcomes = Some(Box::new(stale));
-    let response = crate::presentation::waits::wire::render_fixture_report(&reanalyzed).unwrap();
+    let response = crate::presentation::waits::wire::render_redacted_fixture_report(&reanalyzed).unwrap();
     assert_eq!(response["connection_outcomes_unavailable"], culprit_core::t!("view.connection_outcomes.invalid"));
     assert!(response.get("connection_outcomes").is_none());
     assert!(response["connection_outcomes_unavailable"].is_string());

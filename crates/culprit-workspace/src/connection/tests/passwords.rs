@@ -642,3 +642,186 @@ async fn password_env_is_not_read_during_merge_before_driver_and_auth_validation
     assert!(call.into_result().is_err());
     assert_eq!(observed_password.lock().unwrap().as_deref(), std::env::var("PATH").ok().as_deref());
 }
+
+#[tokio::test]
+async fn target_establishment_precedes_password_tls_ssh_and_keychain_work_and_remove_cleans_orphans() {
+    use culprit_core::ConnectionSecurity;
+
+    static NO_DRIVER_ID: culprit_core::EngineId = culprit_core::EngineId::from_static("fixture-order-nodriver");
+    static NO_DRIVER_PROFILE: std::sync::OnceLock<&'static culprit_core::Profile> = std::sync::OnceLock::new();
+    let nodriver_profile = *NO_DRIVER_PROFILE.get_or_init(|| {
+        let base = culprit_portable_roster::builtin_roster().require(&engine_ids::MSSQL).unwrap().spec();
+        Box::leak(Box::new(culprit_core::Profile {
+            id: &NO_DRIVER_ID,
+            debug_name: "FixtureOrderNoDriver",
+            products: base.products,
+            connection: base.connection,
+            plan: base.plan,
+            grammar: base.grammar,
+            wire_sql_syntax: base.wire_sql_syntax,
+            catalog: base.catalog,
+            capabilities: base.capabilities,
+            reporting: base.reporting,
+        }))
+    });
+
+    let home = tempfile::tempdir().unwrap();
+    let keychain = Arc::new(Refusing::default());
+    let nodriver_roster = Arc::new(culprit_core::Roster::new([nodriver_profile], &[&NO_DRIVER_ID]).unwrap());
+    let seeder = Workspace::open_in(home.path(), nodriver_roster.clone())
+        .with_secrets(keychain.clone())
+        .with_provider(
+            NO_DRIVER_ID.clone(),
+            crate::ProviderRegistration::new(
+                NO_DRIVER_ID.clone(),
+                Arc::new(|_, _| Err(Error::internal("seeder factory must not run"))),
+                crate::ProviderConstructionPolicy::DeferredNativeWork,
+                vec![],
+            )
+            .unwrap(),
+        )
+        .unwrap();
+    seeder
+        .add_connection_in(NewConnection {
+            name: "nodriver-saved".into(),
+            input: "reader:seed-pw@db.invalid:1433/shop".into(),
+            engine: Some(NO_DRIVER_ID.clone()),
+            auth: Some(AuthKind::PASSWORD),
+            ..Default::default()
+        })
+        .unwrap();
+    let seeded_account = seeder.store.get("nodriver-saved").unwrap().password_account.unwrap();
+    assert!(keychain.secrets.get(&seeded_account).unwrap().is_some());
+
+    // Workspace with NO driver installed for NO_DRIVER_ID.
+    let ws = Workspace::open_in(home.path(), nodriver_roster).with_secrets(keychain.clone());
+    let bad_ssh = culprit_core::SshConfig { destination: "host;bad".into(), port: None, identity_file: None };
+    let bad_security = ConnectionSecurity { ca_certificate: Some("/nonexistent/ca.pem".into()), ..Default::default() };
+
+    // 1. Draft paths must fail on missing driver (Unsupported) BEFORE password-vs-kind, TLS, or SSH (InvalidInput).
+    let nodriver_draft = || NewConnection {
+        name: "draft-nodriver".into(),
+        input: "reader:pw@db.invalid:1433/shop".into(),
+        engine: Some(NO_DRIVER_ID.clone()),
+        auth: Some(AuthKind::NONE),
+        security: Some(bad_security.clone()),
+        ssh: Some(bad_ssh.clone()),
+        ..Default::default()
+    };
+    assert_eq!(ws.add_connection_in(nodriver_draft()).unwrap_err().code, ErrorCode::Unsupported);
+    assert_eq!(ws.validate_connection_draft_in(&nodriver_draft()).unwrap_err().code, ErrorCode::Unsupported);
+    assert_eq!(ws.validate_connection_password_draft_in(&nodriver_draft()).unwrap_err().code, ErrorCode::Unsupported);
+    let obs = ws.begin_provider_read(culprit_core::ProviderReadKind::Probe).unwrap();
+    assert_eq!(
+        ws.test_connection_in(&nodriver_draft(), obs.operation().unwrap())
+            .await
+            .unwrap()
+            .into_result()
+            .unwrap_err()
+            .code,
+        ErrorCode::Unsupported
+    );
+
+    // 2. With MSSQL driver present, unsupported auth kind (NONE) must fail (Unsupported) BEFORE password-vs-kind, TLS, or SSH.
+    let full_home = tempfile::tempdir().unwrap();
+    let full = Workspace::open_in(full_home.path(), Arc::new(culprit_portable_roster::builtin_roster()))
+        .with_secrets(keychain.clone());
+    let unsupported_mssql_draft = || NewConnection {
+        name: "mssql-none".into(),
+        input: "mssql://reader:pw@db.invalid:1433/shop".into(),
+        auth: Some(AuthKind::NONE),
+        security: Some(bad_security.clone()),
+        ssh: Some(bad_ssh.clone()),
+        ..Default::default()
+    };
+    assert_eq!(full.add_connection_in(unsupported_mssql_draft()).unwrap_err().code, ErrorCode::Unsupported);
+    assert_eq!(full.validate_connection_draft_in(&unsupported_mssql_draft()).unwrap_err().code, ErrorCode::Unsupported);
+    assert_eq!(
+        full.validate_connection_password_draft_in(&unsupported_mssql_draft()).unwrap_err().code,
+        ErrorCode::Unsupported
+    );
+    let obs = full.begin_provider_read(culprit_core::ProviderReadKind::Probe).unwrap();
+    assert_eq!(
+        full.test_connection_in(&unsupported_mssql_draft(), obs.operation().unwrap())
+            .await
+            .unwrap()
+            .into_result()
+            .unwrap_err()
+            .code,
+        ErrorCode::Unsupported
+    );
+
+    // 3. replace_connection_in with password_env or token kind must NOT save or run keychain cleanup when no driver is installed.
+    let deletes_before = keychain.deletions.load(Ordering::SeqCst);
+    for replacement in [
+        NewConnection {
+            name: "nodriver-saved".into(),
+            input: "reader@db.invalid:1433/shop".into(),
+            engine: Some(NO_DRIVER_ID.clone()),
+            password_env: Some("PATH".into()),
+            auth: Some(AuthKind::PASSWORD),
+            ..Default::default()
+        },
+        NewConnection {
+            name: "nodriver-saved".into(),
+            input: "reader@db.invalid:1433/shop".into(),
+            engine: Some(NO_DRIVER_ID.clone()),
+            auth: Some(AuthKind::ENTRA),
+            ..Default::default()
+        },
+    ] {
+        assert_eq!(ws.replace_connection_in(replacement).unwrap_err().code, ErrorCode::Unsupported);
+    }
+    assert_eq!(
+        keychain.deletions.load(Ordering::SeqCst),
+        deletes_before,
+        "missing driver must not trigger keychain cleanup"
+    );
+    assert!(keychain.secrets.get(&seeded_account).unwrap().is_some());
+
+    // 4. set_ssh and set_connection_settings must check driver AND auth kind BEFORE SSH/TLS validation.
+    let bad_settings = crate::ConnectionSettings {
+        environment: culprit_core::Environment::Development,
+        security: Some(bad_security.clone()),
+    };
+    assert_eq!(ws.set_ssh("nodriver-saved", Some(bad_ssh.clone())).unwrap_err().code, ErrorCode::Unsupported);
+    assert_eq!(
+        ws.set_connection_settings_in("nodriver-saved", &bad_settings).unwrap_err().code,
+        ErrorCode::Unsupported
+    );
+
+    full.add_connection_in(NewConnection {
+        name: "mssql-legacy".into(),
+        input: "mssql://reader@db.invalid:1433/shop".into(),
+        auth: Some(AuthKind::PASSWORD),
+        ..Default::default()
+    })
+    .unwrap();
+    full.store.update("mssql-legacy", |row| row.auth = AuthKind::NONE).unwrap();
+    assert_eq!(full.set_ssh("mssql-legacy", Some(bad_ssh)).unwrap_err().code, ErrorCode::Unsupported);
+    assert_eq!(
+        full.set_connection_settings_in("mssql-legacy", &bad_settings).unwrap_err().code,
+        ErrorCode::Unsupported
+    );
+
+    // 5. remove_connection intentionally cleans up orphaned keychain secrets even when the engine is no longer admitted.
+    full.add_connection_in(NewConnection {
+        name: "pg-orphan".into(),
+        input: "postgres://reader:orphan-pw@db.invalid:5432/shop".into(),
+        auth: Some(AuthKind::PASSWORD),
+        ..Default::default()
+    })
+    .unwrap();
+    let orphan_account = full.store.get("pg-orphan").unwrap().password_account.unwrap();
+    assert!(keychain.secrets.get(&orphan_account).unwrap().is_some());
+    let sqlite_only = Workspace::open_in(
+        full_home.path(),
+        Arc::new(culprit_portable_roster::builtin_subset(&[engine_ids::SQLITE]).unwrap()),
+    )
+    .with_secrets(keychain.clone());
+    let deletes_before_rm = keychain.deletions.load(Ordering::SeqCst);
+    let removed = sqlite_only.remove_connection("pg-orphan").unwrap();
+    assert!(removed.warning.is_none());
+    assert!(keychain.deletions.load(Ordering::SeqCst) > deletes_before_rm);
+    assert!(keychain.secrets.get(&orphan_account).unwrap().is_none());
+}

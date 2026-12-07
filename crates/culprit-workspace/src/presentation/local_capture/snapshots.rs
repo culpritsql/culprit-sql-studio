@@ -1,17 +1,22 @@
 //! Bounded historical report values and proven redacted statement previews, without private receipt internals.
-use crate::presentation::statement::public_json as statement_context;
+use crate::presentation::{mask::IdentityMasker, statement::public_json as statement_context};
 use crate::{LocalSnapshotAnalysis, LocalSnapshotReport};
 use culprit_core::{
     Result,
     telemetry::{CollectionTarget, DeliveryProblem},
 };
+use culprit_model::disclosure::SqlDisclosure;
 use serde_json::{Value, json};
 
 use crate::presentation::local_capture::{
-    ENTRY_LIMIT, entry_reference as reference, focused_original, native_snapshot, single_source_fact, summary,
+    ENTRY_LIMIT, entry_reference as reference, focused_original, native_snapshot_with, single_source_fact, summary,
 };
 
-pub(super) fn captured(analysis: &LocalSnapshotAnalysis) -> Result<Value> {
+pub(super) fn captured_with(
+    analysis: &LocalSnapshotAnalysis,
+    policy: Option<SqlDisclosure>,
+    masker: &IdentityMasker<'_>,
+) -> Result<Value> {
     let original = analysis.original();
     let read = original.read();
     let native = read.description.observation.snapshot().ok_or_else(|| DeliveryProblem::Integrity.error())?;
@@ -35,21 +40,25 @@ pub(super) fn captured(analysis: &LocalSnapshotAnalysis) -> Result<Value> {
         DeliveryProblem::Integrity.error()
     })?;
     let name = name.as_str().ok_or_else(|| DeliveryProblem::Integrity.error())?;
-    value[name] = report_value(analysis)?;
+    value[name] = report_value(analysis, policy, masker)?;
     Ok(value)
 }
 
-fn report_value(analysis: &LocalSnapshotAnalysis) -> Result<Value> {
+fn report_value(
+    analysis: &LocalSnapshotAnalysis,
+    policy: Option<SqlDisclosure>,
+    masker: &IdentityMasker<'_>,
+) -> Result<Value> {
     Ok(match analysis.report() {
         LocalSnapshotReport::ConnectionOutcomes(report) => connection_outcomes(analysis, report),
-        LocalSnapshotReport::Jobs { report, section } => jobs(analysis, report, section)?,
+        LocalSnapshotReport::Jobs { report, section } => jobs(analysis, report, section, policy, masker)?,
         LocalSnapshotReport::CurrentRequestWork(report) => current_request_work(analysis, report)?,
         LocalSnapshotReport::StatementWork(report) => {
             crate::presentation::waits::wire::statement_work::captured(analysis, report)?
         }
         LocalSnapshotReport::MaintenanceProgress(report) => maintenance_progress(analysis, report),
         LocalSnapshotReport::Storage(report) => storage(analysis, report),
-        _ => return native_snapshot(analysis),
+        _ => return native_snapshot_with(analysis, policy, masker),
     })
 }
 
@@ -82,23 +91,30 @@ fn jobs(
     analysis: &LocalSnapshotAnalysis,
     report: &culprit_core::JobsReport,
     section: &culprit_model::JobsSection<culprit_model::JobEntryRow>,
+    policy: Option<SqlDisclosure>,
+    masker: &IdentityMasker<'_>,
 ) -> Result<Value> {
     use culprit_model::presentation::section::public_jobs;
 
-    let section = public_jobs(section);
+    let mut section = public_jobs(section);
+    let raw_keys: Vec<_> = section.rows.iter().map(|row| (row.source.clone(), row.observation_key.clone())).collect();
+    if let Some(policy) = policy {
+        crate::presentation::mask::project_jobs_section(&mut section, policy, masker);
+    }
     let entries = section
         .rows
         .iter()
+        .zip(&raw_keys)
         .take(ENTRY_LIMIT)
-        .map(|row| {
+        .map(|(row, (raw_source, raw_key))| {
             let kind = report
                 .entries
                 .iter()
-                .find(|entry| entry.row.source == row.source && entry.row.observation_key == row.observation_key)
+                .find(|entry| &entry.row.source == raw_source && &entry.row.observation_key == raw_key)
                 .ok_or_else(|| DeliveryProblem::Integrity.error())?
                 .kind;
             Ok(json!({
-                "reference":reference(analysis,&row.observation_key),"job_id":row.job_id,"kind":kind,
+                "reference":reference(analysis,raw_key),"job_id":row.job_id,"kind":kind,
                 "state":row.state,"occurred_at":row.occurred_at,"entry":row.entry,"metrics":row.metrics,
             }))
         })
