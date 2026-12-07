@@ -581,7 +581,8 @@ mod tests {
 
         // 4. Invalid DateSpan bounds must never pass arbitrary text through.
         let mut bad_dates = LocalizedText::new(culprit_model::message!(
-            "engine.workload.window",
+            "model.scans.over_when",
+            span = culprit_model::message!("model.span.hours", n = 24.0, count = MessageValue::Count(24.0)),
             when = MessageValue::DateSpan {
                 from: "secret-date-from-canary".into(),
                 to: "secret-date-to-canary".into(),
@@ -596,7 +597,8 @@ mod tests {
             vec![
                 culprit_model::message!("view.tuning.summary.rows", count = MessageValue::Digits("42".into())),
                 culprit_model::message!(
-                    "engine.workload.window",
+                    "model.scans.over_when",
+                    span = culprit_model::message!("model.span.hours", n = 24.0, count = MessageValue::Count(24.0)),
                     when = MessageValue::DateSpan {
                         from: "2026-10-01T00:00:00Z".into(),
                         to: "2026-10-02T00:00:00Z".into(),
@@ -618,22 +620,27 @@ mod tests {
         // 1. Historical failing_query recorded message must keep past tense ("failed") and "every", while masking engine error.
         let report_fixture: culprit_core::Report = serde_json::from_str(include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../../fixtures/pg-demo.report.json"
+            "/../../fixtures/mysql-demo.report.json"
         )))
         .unwrap();
         let mut snapshot = report_fixture.snapshot;
         snapshot.taken_at = "2026-10-20T12:00:00Z".into();
         let workload = snapshot.workload.as_mut().unwrap();
+        workload.window_start = Some("2026-10-01T00:00:00Z".into());
+        workload.window_end = Some("2026-10-20T12:00:00Z".into());
+        workload.window_hours = Some(19.5 * 24.0);
         workload.queries.truncate(1);
         let q = &mut workload.queries[0];
         q.executions = 500.0;
-        q.last_seen = Some("2026-10-01T12:00:00Z".into());
+        q.first_seen = Some("2026-10-01T00:00:00Z".into());
+        q.last_seen = Some("2026-10-02T00:00:00Z".into());
         let costs = q.costs.get_or_insert_default();
         costs.failed = Some(500.0);
         costs.aborted = None;
         costs.top_error = Some("DETAIL: Key (email)=(alice@secret.invalid) already exists".into());
         let roster = culprit_portable_roster::builtin_roster();
-        let owner = roster.require(&culprit_core::engine_ids::POSTGRES).unwrap();
+        let owner = roster.require(&culprit_core::engine_ids::MYSQL).unwrap();
+        let mysql_policy = SqlDisclosure::redacted(owner.grammar());
         let report = culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap();
         let mut failing = report
             .findings
@@ -644,7 +651,7 @@ mod tests {
         assert!(failing.title.contains("failed"), "fixture must produce past-tense title: {}", failing.title);
         crate::presentation::findings::project_with(
             &mut failing,
-            policy,
+            mysql_policy,
             crate::presentation::findings::FixSql::ReportGrammar,
             &masker,
         );
