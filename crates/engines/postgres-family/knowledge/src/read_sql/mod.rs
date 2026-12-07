@@ -140,3 +140,26 @@ impl ExplainCapabilities {
         Some(format!("EXPLAIN ({options}) {statement}\n{suffix} /* culprit */"))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn quoted_relation_constructors_always_quote_and_never_emit_nul_or_empty_parts() {
+        let profile = &culprit_yugabyte_portable::PROFILE;
+        let grammar = profile.grammar();
+
+        assert_eq!(QuotedRelation::strict_schema(grammar, "public", "select").as_str(), "\"public\".\"select\"");
+        assert_eq!(
+            QuotedRelation::qualified(profile, "public", "pg_stat_statements").as_str(),
+            "\"public\".\"pg_stat_statements\""
+        );
+        assert_eq!(
+            QuotedRelation::pg_catalog(profile, "pg_stat_statements").as_str(),
+            "\"pg_catalog\".\"pg_stat_statements\""
+        );
+        assert!(!QuotedRelation::strict_schema(grammar, "a\0b", "t").as_str().contains('\0'));
+        assert!(!QuotedRelation::qualified(profile, "", "t").as_str().starts_with("\"\""));
+    }
+}
