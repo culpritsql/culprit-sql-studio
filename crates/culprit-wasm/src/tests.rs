@@ -1166,3 +1166,44 @@ fn precomputed_plan_shares_match_per_node_share_and_reason_queries() {
         assert!(!html.contents.is_empty() && !md.contents.is_empty(), "{label}");
     }
 }
+
+#[test]
+fn presented_plan_round_trips_through_diff_and_export_without_trusting_advice_text() {
+    let raw = r#"[{"Plan":{"Node Type":"Seq Scan","Schema":"public","Relation Name":"orders","Startup Cost":0.0,"Total Cost":420.5,"Plan Rows":500,"Plan Width":8,"Filter":"(status = 'open')","Rows Removed by Filter":20000,"Actual Rows":500,"Actual Loops":1,"Actual Total Time":12.5}}]"#;
+    let parsed = response(parse_plan(raw, r#""postgres""#));
+    let mut plan_value = parsed["Ok"].clone();
+    let presented_json = serde_json::to_string(&plan_value).unwrap();
+    {
+        let items = plan_value["insights"]["items"].as_array().expect("presented plan has insights");
+        let scan = items.iter().find(|item| item["rule"] == "scan-filter").expect("scan-filter insight");
+        assert!(
+            scan["fix_sql"].is_string(),
+            "parsePlanJson must present fix_sql as a rendered string, got {}",
+            scan["fix_sql"]
+        );
+    }
+    assert!(
+        serde_json::from_str::<BuiltinPlan>(&presented_json).is_err(),
+        "saved wire BuiltinPlan must refuse bare-string fix_sql from presented JSON"
+    );
+
+    // Tamper caller-supplied advice text; diffPlansJson and exportPlanJson must ignore it and re-derive insights.
+    let items = plan_value["insights"]["items"].as_array_mut().expect("presented plan has insights");
+    let scan = items.iter_mut().find(|item| item["rule"] == "scan-filter").expect("scan-filter insight");
+    scan["fix_sql"] = serde_json::Value::String("TAMPERED_ADVICE_CANARY".into());
+    let tampered_json = serde_json::to_string(&plan_value).unwrap();
+
+    let diff = response(diff_plans(&tampered_json, "before", &tampered_json, "after", "{}"));
+    assert!(diff.get("Ok").is_some(), "diffPlansJson must accept presented plan input: {diff}");
+    assert!(!diff.to_string().contains("TAMPERED_ADVICE_CANARY"));
+
+    let exported = response(export_plan(
+        &tampered_json,
+        "Plan",
+        r#""markdown""#,
+        r#"{"redact":true,"notes":[]}"#,
+        "2026-12-01 00:00 UTC",
+    ));
+    assert!(exported.get("Ok").is_some(), "exportPlanJson must accept presented plan input: {exported}");
+    assert!(!exported.to_string().contains("TAMPERED_ADVICE_CANARY"));
+}

@@ -92,6 +92,48 @@ fn legacy_bare_string_advice_in_saved_wire_types_is_refused() {
         serde_json::from_str::<culprit_model::catalog::TableDdlItem>(r#"{"sql":"CREATE TABLE t (id int);"}"#).is_err(),
         "legacy string TableDdlItem.sql must be refused with a typed error"
     );
+    assert!(
+        serde_json::from_str::<culprit_model::plan::PlanInsight>(
+            r#"{"rule":"scan-filter","area":"index","severity":"high","impact":0.5,"fixed_weight":false,"nodes":[0],"title":"t","detail":"d","fix":"f","fix_sql":"CREATE INDEX ix ON t(a);","verify":"v"}"#
+        )
+        .is_err(),
+        "legacy string PlanInsight.fix_sql must be refused with a typed error"
+    );
+    assert!(
+        serde_json::from_str::<culprit_core::Tile>(
+            r#"{"key":"statistics","title":"Query statistics","status":"watch","takeaway":"t","detail":null,"metrics":[],"items":[],"fix_sql":"ALTER DATABASE CURRENT SET QUERY_STORE = ON;","next":null}"#
+        )
+        .is_err(),
+        "legacy string Tile.fix_sql must be refused with a typed error"
+    );
+    assert!(
+        serde_json::from_str::<culprit_core::IndexCandidate>(
+            r#"{"schema":"public","table":"orders","keys":["a"],"include":[],"source":"plan-scan","reason":"r","sql":"CREATE INDEX ix ON public.orders (a);","widens":null,"queries":[],"requests":[],"db_time_share":null,"lookups":null,"estimated_improvement":null,"table_rows":null,"writes_per_day":null,"write_cost":null,"verify":[],"finding_id":null}"#
+        )
+        .is_err(),
+        "legacy string IndexCandidate.sql must be refused with a typed error"
+    );
+    assert!(
+        serde_json::from_str::<culprit_core::IndexCleanup>(
+            r#"{"kind":"unused","schema":"public","table":"orders","index":"ix","keys":["a"],"other":null,"other_keys":[],"size_bytes":null,"reads":null,"writes":null,"reason":"r","sql":"DROP INDEX public.ix;","caveats":[],"finding_id":null}"#
+        )
+        .is_err(),
+        "legacy string IndexCleanup.sql must be refused with a typed error"
+    );
+    assert!(
+        serde_json::from_str::<culprit_core::TableAdvice>(
+            r#"{"kind":"scan-heavy","schema":"public","table":"orders","reason":"r","rows":null,"indexes":null,"writes_per_day":null,"full_scans_per_day":null,"rows_scanned_per_day":null,"forwarded_per_day":null,"sql":"ANALYZE public.orders;","queries":[],"finding_id":null}"#
+        )
+        .is_err(),
+        "legacy string TableAdvice.sql must be refused with a typed error"
+    );
+    assert!(
+        serde_json::from_str::<culprit_core::DriftItem>(
+            r#"{"kind":"index","presence":"only-a","subject":"ix","title":"t","a":null,"b":null,"sql":"CREATE INDEX ix ON public.orders (a);","sql_for":"b"}"#
+        )
+        .is_err(),
+        "legacy string DriftItem.sql must be refused with a typed error"
+    );
 }
 
 #[test]
@@ -321,4 +363,97 @@ fn redacted_advice_preserves_product_sql_and_withholds_database_and_value_canari
         "SET PERSIST slow_query_log = 'ON';\nSET PERSIST long_query_time = 1;\nSET PERSIST log_output = ?;"
     );
     assert!(!slow_redacted_sql.contains("CANARY_LOG_TARGET") && !slow_redacted_sql.contains("canary_log_target"));
+}
+
+#[test]
+fn redacted_wire_report_contains_no_database_or_value_canaries_and_masks_two_part_database_qualifiers() {
+    let mut ms = snapshot("mssql-demo.json");
+    ms.server.database = "canary_mssql_wire_db".into();
+    set_setting(&mut ms, "is_read_committed_snapshot_on", "0");
+    let ms_report = analyze(ms);
+    let ms_roster = culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap();
+    let ms_resolved = ResolvedReport::resolve(&ms_report, &ms_roster).unwrap();
+    let ms_redacted = culprit_workspace::presentation::disclosure::report(&ms_resolved).unwrap();
+    let ms_wire = serde_json::to_string(&ms_redacted).expect("wire json");
+    assert!(
+        !ms_wire.contains("canary_mssql_wire_db"),
+        "redacted wire report must not retain sensitive database canary in AdviceSql parts"
+    );
+
+    let mut my = snapshot("mysql-demo.json");
+    set_setting(&mut my, "log_output", "canary_wire_log_target");
+    let my_report = analyze(my);
+    let my_roster = culprit_portable_roster::builtin_subset(&[engine_ids::MYSQL]).unwrap();
+    let my_resolved = ResolvedReport::resolve(&my_report, &my_roster).unwrap();
+    let my_redacted = culprit_workspace::presentation::disclosure::report(&my_resolved).unwrap();
+    let my_wire = serde_json::to_string(&my_redacted).expect("wire json");
+    assert!(
+        !my_wire.contains("canary_wire_log_target") && !my_wire.contains("CANARY_WIRE_LOG_TARGET"),
+        "redacted wire report must not retain user value canary in AdviceSql parts"
+    );
+}
+
+#[test]
+fn fixtures_reports_are_typed_wire_and_demo_sidecars_match_presentation() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let fixtures = root.join("fixtures");
+    let mut report_paths = Vec::new();
+    for dir in [fixtures.clone(), fixtures.join("report-sections")] {
+        for entry in std::fs::read_dir(&dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.file_name().is_some_and(|n| n.to_string_lossy().ends_with(".report.json")) {
+                report_paths.push(path);
+            }
+        }
+    }
+    report_paths.sort();
+    assert!(!report_paths.is_empty(), "expected checked-in report fixtures");
+
+    for wire_path in &report_paths {
+        let rel = wire_path.strip_prefix(&fixtures).unwrap();
+        let wire_text = std::fs::read_to_string(wire_path).unwrap();
+        let wire_value: serde_json::Value = serde_json::from_str(&wire_text).unwrap();
+        // Saved wire form must never carry bare string advice SQL in findings, insights, or table DDLs.
+        for finding in wire_value["findings"].as_array().into_iter().flatten() {
+            if let Some(sql) = finding.pointer("/fix/sql")
+                && !sql.is_null()
+            {
+                assert!(sql.is_object(), "{}: finding fix.sql must be typed wire object, got {sql}", rel.display());
+            }
+        }
+        for ddl in wire_value.pointer("/summary/table_ddls").and_then(|v| v.as_array()).into_iter().flatten() {
+            if let Some(text) = ddl.get("text").and_then(|v| v.as_str()) {
+                assert!(text.is_empty(), "{}: saved wire TableDdl.text must be empty", rel.display());
+            }
+            for item in ddl["items"].as_array().into_iter().flatten() {
+                if let Some(sql) = item.get("sql")
+                    && !sql.is_null()
+                {
+                    assert!(
+                        sql.is_object(),
+                        "{}: TableDdlItem.sql must be typed wire object, got {sql}",
+                        rel.display()
+                    );
+                }
+            }
+        }
+
+        let sidecar_path = fixtures.join("demo").join(rel);
+        assert!(
+            sidecar_path.is_file(),
+            "missing presented browser sidecar {} for {}",
+            sidecar_path.display(),
+            rel.display()
+        );
+        let sidecar_text = std::fs::read_to_string(&sidecar_path).unwrap();
+        let sidecar_value: serde_json::Value = serde_json::from_str(&sidecar_text).unwrap();
+        // Presented browser sidecar renders SQL advice to plain strings.
+        for finding in sidecar_value["findings"].as_array().into_iter().flatten() {
+            if let Some(sql) = finding.pointer("/fix/sql")
+                && !sql.is_null()
+            {
+                assert!(sql.is_string(), "{}: presented sidecar fix.sql must be string, got {sql}", rel.display());
+            }
+        }
+    }
 }
