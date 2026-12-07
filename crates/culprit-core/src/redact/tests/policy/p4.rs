@@ -167,3 +167,63 @@ fn unicode_quote_word_after_closer_and_nested_backtick_block_comments_r45a() {
         );
     }
 }
+
+/// R46b-M3 & R46b-L2:
+/// - R46b-M3: a stray closing quote outside any span withholds from the opener of the most recent closed span whose
+///   closer can also open a span (e.g. German low-9 `„` closing on English opener `“`), or from the stray closer if
+///   none exists.
+/// - R46b-L2: fullwidth quotes followed by an ASCII word character withhold from the opener while fullwidth brackets
+///   followed by CJK particles stay idempotent.
+#[test]
+fn stray_closer_after_ambiguous_closer_and_fullwidth_word_after_closer_r46b() {
+    for engine in all_engines() {
+        let grammar = grammar_of(&engine);
+
+        // R46b-M3: space, paren, prefixed, intermediate-span, and multiple-ambiguous-span cases.
+        for (input, expected) in [
+            ("\u{201e}outer \u{201c} SECRET_VALUE\u{201d}", "…"),
+            ("\u{201e}outer \u{201c}(SECRET_VALUE)\u{201d}", "…"),
+            ("Prefix \u{201e}outer \u{201c} SECRET_VALUE\u{201d}", "Prefix …"),
+            ("Prefix \u{201e}outer \u{201c}(SECRET_VALUE)\u{201d}", "Prefix …"),
+            ("Prefix \u{201e}outer \u{201c} 'mid' SECRET_VALUE\u{201d}", "Prefix …"),
+            (
+                "First \u{201e}a\u{201c} ok. Second \u{201e}outer \u{201c} SECRET_VALUE\u{201d}",
+                "First '?' ok. Second …",
+            ),
+            ("Normal text stray \u{201d}SECRET_VALUE", "Normal text stray …"),
+        ] {
+            let out = assert_prose_clean(&engine, ProseSource::Product, input, &["SECRET_VALUE", "outer", "mid"]);
+            assert_eq!(out, expected, "{engine:?} R46b-M3 repro {input:?}");
+        }
+        // Positive control: German low-9 closed cleanly with no stray closer keeps trailing text.
+        assert_eq!(
+            assert_prose_clean(&engine, ProseSource::Product, "\u{201e}value\u{201c} ok.", &["value"]),
+            "'?' ok.",
+            "{engine:?} German low-9 without stray closer"
+        );
+
+        // R46b-L2: fullwidth quotes followed by ASCII word chars withhold from opener.
+        for input in [
+            "\u{ff02}outer\u{ff02}SECRET_VALUE",
+            "\u{ff07}outer\u{ff07}SECRET_VALUE",
+            "\u{ff3b}outer\u{ff3d}SECRET_VALUE",
+            "Prefix \u{ff02}outer\u{ff02}_secret",
+        ] {
+            let expected = if input.starts_with("Prefix ") { "Prefix …" } else { "…" };
+            let out = assert_prose_clean(&engine, ProseSource::Product, input, &["SECRET_VALUE", "_secret", "outer"]);
+            assert_eq!(out, expected, "{engine:?} R46b-L2 fullwidth word-after-closer {input:?}");
+        }
+        // Positive controls: fullwidth quote before whitespace, and Japanese fullwidth bracket before CJK particle.
+        assert_eq!(
+            assert_prose_clean(&engine, ProseSource::Product, "\u{ff02}value\u{ff02} ok.", &["value"]),
+            "'?' ok.",
+            "{engine:?} fullwidth quote before space"
+        );
+        assert_eq!(
+            assert_prose_clean(&engine, ProseSource::Product, "\u{ff3b}値\u{ff3d}に", &["値"]),
+            "[…]に",
+            "{engine:?} fullwidth bracket before CJK particle stays idempotent"
+        );
+        let _ = grammar;
+    }
+}
