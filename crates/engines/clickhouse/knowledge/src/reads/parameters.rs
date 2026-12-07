@@ -162,3 +162,19 @@ pub fn worker_pool_admission<'a>(
         ],
     }))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn window_ending_refuses_zero_and_above_ceiling_minutes_without_clamping() {
+        let now = parse_utc("2026-10-15 12:00:00.000000").unwrap();
+        for invalid_minutes in [0, culprit_model::window::MAX_WINDOW_MINUTES + 1] {
+            let err = Window::ending(now, invalid_minutes)
+                .err()
+                .expect("out-of-range window minutes must be refused without clamping");
+            assert_eq!(err.code, culprit_model::ErrorCode::InvalidInput, "minutes={invalid_minutes}");
+        }
+    }
+}

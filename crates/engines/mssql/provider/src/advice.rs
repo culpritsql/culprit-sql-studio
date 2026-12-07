@@ -344,6 +344,20 @@ mod tests {
             assert!(decode_family(&replace(&row, &[(column, value)]), FamilySource::QueryStore).is_err());
         }
     }
+
+    #[tokio::test]
+    async fn query_families_refuses_zero_and_above_ceiling_windows_without_clamping() {
+        use crate::resources::test_support::FakeRead;
+        for invalid_minutes in [0, culprit_model::window::MAX_WINDOW_MINUTES + 1] {
+            let mut cache = FakeRead::new(vec![]);
+            let err = query_families(&mut cache, invalid_minutes, None::<&mut crate::query_store::Reader<FakeRead>>)
+                .await
+                .err()
+                .expect("out-of-range advice window must be refused without clamping");
+            assert_eq!(err.code, culprit_model::ErrorCode::InvalidInput, "minutes={invalid_minutes}");
+            assert!(cache.calls.is_empty(), "invalid window must fail before querying");
+        }
+    }
 }
 
 #[cfg(test)]

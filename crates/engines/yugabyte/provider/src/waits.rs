@@ -107,4 +107,21 @@ mod tests {
         assert_eq!(category("WaitOnCondition", "LockedBatchEntry_Lock"), "Lock");
         assert_eq!(category("", ""), "Other");
     }
+
+    #[tokio::test]
+    async fn sample_refuses_zero_and_above_ceiling_seconds_without_clamping() {
+        let spec = culprit_protocol::connection::ConnectionSpec {
+            host: "127.0.0.1".into(),
+            port: Some(1),
+            database: Some("app".into()),
+            ..Default::default()
+        };
+        let connector = crate::wire::connector(&spec, crate::fixture_owner()).unwrap();
+        for invalid_seconds in [0, 61, u32::MAX] {
+            let err = sample(&connector, invalid_seconds)
+                .await
+                .expect_err("out-of-range sample duration must be refused without clamping");
+            assert_eq!(err.code, culprit_model::ErrorCode::InvalidInput, "seconds={invalid_seconds}");
+        }
+    }
 }

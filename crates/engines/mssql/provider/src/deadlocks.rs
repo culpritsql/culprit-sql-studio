@@ -288,6 +288,18 @@ pub(crate) mod tests {
         assert!(report.deadlocks.is_empty() && report.recent_only && report.note.is_some());
         assert_eq!(io.calls.len(), 4);
     }
+
+    #[tokio::test]
+    async fn recent_refuses_invalid_and_out_of_range_windows_without_clamping() {
+        for invalid_hours in [0.0, 0.5, -1.0, f64::NAN, f64::INFINITY, 24.0 * 30.0 + 1.0] {
+            let mut io = FakeRead::new(vec![]);
+            let err = recent(&mut io, invalid_hours)
+                .await
+                .expect_err("out-of-range deadlock window must be refused without clamping");
+            assert_eq!(err.code, culprit_model::ErrorCode::InvalidInput, "hours={invalid_hours}");
+            assert!(io.calls.is_empty(), "invalid window must fail before querying");
+        }
+    }
 }
 
 #[cfg(test)]

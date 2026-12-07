@@ -242,4 +242,62 @@ mod tests {
         assert!(window.contains(&at("2026-11-15T10:00:00.123455Z")));
         assert!(!window.contains(&at(until)));
     }
+
+    struct UnusedRead;
+
+    #[async_trait::async_trait]
+    impl culprit_pgwire_host::QueryRead for UnusedRead {
+        async fn query(&mut self, _: &str, _: usize) -> Result<Vec<culprit_pgwire::rows::Row>> {
+            panic!("invalid window must fail before issuing a query")
+        }
+        async fn query_array_rows(
+            &mut self,
+            _: &str,
+            _: ArrayParameter,
+            _: usize,
+        ) -> Result<Vec<culprit_pgwire::rows::Row>> {
+            panic!("invalid window must fail before issuing a query")
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl NoticeRead for UnusedRead {
+        fn notices(&self) -> u64 {
+            0
+        }
+    }
+
+    fn probe_fixture() -> Probe {
+        Probe {
+            now: "2026-11-15T10:00:00Z".into(),
+            started: None,
+            version: "2.20.0.0".into(),
+            compatibility: 110_200,
+            database: "app".into(),
+            oid: 1,
+            node: None,
+            cluster: false,
+            global: false,
+            statements: false,
+            statement_schema: None,
+            statement_info: false,
+            metrics: false,
+            rpc_metrics: false,
+            ash_request_ids: false,
+            statement_role: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn read_history_refuses_zero_and_above_ceiling_windows_without_clamping() {
+        let probe = probe_fixture();
+        for invalid_minutes in [0, culprit_model::window::MAX_WINDOW_MINUTES + 1] {
+            let options = SnapshotOptions { window_minutes: invalid_minutes, ..SnapshotOptions::default() };
+            let mut io = UnusedRead;
+            let err = read_from(&mut io, &probe, &options, 10)
+                .await
+                .expect_err("out-of-range window must be refused without clamping");
+            assert_eq!(err.code, culprit_model::ErrorCode::InvalidInput, "minutes={invalid_minutes}");
+        }
+    }
 }
