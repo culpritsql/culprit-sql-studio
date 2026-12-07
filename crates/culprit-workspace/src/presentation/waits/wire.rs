@@ -179,10 +179,6 @@ pub fn collected_section(context: &culprit_core::collected_analysis::CollectedEv
     json!({"context": collected_context(context), "report": report})
 }
 
-fn signal(s: &Signal) -> Value {
-    signal_with(s, None)
-}
-
 fn signal_with(s: &Signal, policy: Option<SqlDisclosure>) -> Value {
     let (label, healthy) = match policy {
         Some(policy) if !policy.allows_original() => {
@@ -365,7 +361,7 @@ pub fn report_in_with(
             notes.extend(overview.activity_unavailable().map(str::to_owned));
             notes
         }),
-        "signals": snapshot.pressure.as_ref().map(|p| p.signals.iter().map(signal).collect::<Vec<_>>()).unwrap_or_default(),
+        "signals": snapshot.pressure.as_ref().map(|p| p.signals.iter().map(|sig| signal_with(sig, Some(policy))).collect::<Vec<_>>()).unwrap_or_default(),
         "storage": snapshot.pressure.as_ref().map(|p| p.files.iter().take(12).map(|f| file(f, policy, masker)).collect::<Vec<_>>()).unwrap_or_default(),
         "replication": snapshot.pressure.as_ref().map(|p| p.replicas.iter().map(|r| replica(r, policy, masker)).collect::<Vec<_>>()).unwrap_or_default(),
         "operations": overview.operations(),
