@@ -352,7 +352,12 @@ mod tests {
         assert!(!serialized_a2.contains("CANARY_TRAILING_VERIFY_999"), "trailing verify leaked: {serialized_a2}");
         assert_eq!(a2.facts.base.messages.verify.len(), 2);
         assert!(a2.verify[0].contains("pick \"Last run\""), "A2 Last run lost: {}", a2.verify[0]);
-        assert!(a2.verify[1].contains("Find \"deadlock detected\""), "A2 deadlock detected lost: {}", a2.verify[1]);
+        assert!(
+            a2.fix.as_ref().unwrap().summary.contains("Find \"deadlock detected\""),
+            "A2 deadlock detected lost: {}",
+            a2.fix.as_ref().unwrap().summary
+        );
+        assert_eq!(a2.verify[1], "Re-scan later: the counter stops growing.");
     }
 
     #[test]

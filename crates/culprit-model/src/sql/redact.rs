@@ -2590,14 +2590,15 @@ fn redact_prose_checked_inner(
         if ch == '$'
             && let Some(tag_len) = prose_dollar_tag_len(bytes, i)
         {
+            let prefix_start = prose_quote_prefix_start(text, plain_start, i);
             let tag = &text[i..i + tag_len];
             let Some(end) = scan_prose_dollar_quote(text, i, tag) else {
-                return withhold_from(plain_start, i, &mut out, &mut tokens_seen);
+                return withhold_from(plain_start, prefix_start, &mut out, &mut tokens_seen);
             };
             if withhold_on_span {
                 return Ok("…".to_owned());
             }
-            emit_plain_prose(&text[plain_start..i], source, &mut out, &mut tokens_seen)?;
+            emit_plain_prose(&text[plain_start..prefix_start], source, &mut out, &mut tokens_seen)?;
             bump_prose_token(&mut tokens_seen)?;
             out.push_str("'?'");
             i = end;
@@ -2893,7 +2894,11 @@ fn scan_prose_dollar_quote(text: &str, open_pos: usize, tag: &str) -> Option<usi
         }
         if ch == '$' {
             if text[j..].starts_with(tag) {
-                return Some(j + tag.len());
+                let after = j + tag.len();
+                if text[after..].chars().next().is_some_and(|c| c.is_alphanumeric() || c == '_') {
+                    return None;
+                }
+                return Some(after);
             }
             if prose_dollar_tag_len(bytes, j).is_some() {
                 return None;
