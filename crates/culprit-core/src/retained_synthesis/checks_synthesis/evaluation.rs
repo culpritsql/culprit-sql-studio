@@ -203,10 +203,9 @@ fn check_states(
         states.push(DerivedCheckEvaluation {
             check: assessment.check.clone(),
             status: assessment.status,
-            reason: assessment
-                .reason
-                .as_ref()
-                .map(|reason| crate::redact::redact_prose_for_grammar(reason, engine.grammar())),
+            reason: assessment.reason.as_ref().map(|reason| {
+                crate::redact::redact_prose_for_grammar(reason, engine.grammar(), crate::redact::ProseSource::Product)
+            }),
             missing: vec![],
             assessed_queries: assessment.assessed_queries.len().try_into().map_err(|_| capacity())?,
         });

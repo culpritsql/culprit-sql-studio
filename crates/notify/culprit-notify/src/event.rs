@@ -1,7 +1,7 @@
 use crate::{AlertCategory, AlertSeverity, AlertTransition, sanitize_text, validate_deep_link};
 use culprit_model::{
     Roster,
-    sql::{redact_prose_for_grammar, redact_sql_for_grammar},
+    sql::{ProseSource, redact_prose_for_grammar, redact_sql_for_grammar},
 };
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
@@ -55,13 +55,16 @@ impl RedactedAlertEvent {
         if let Some(engine) = self.engine.as_ref().and_then(|owner| roster.resolve(owner).ok()) {
             let grammar = engine.grammar();
             self.culprit_query = self.culprit_query.map(|sql| redact_sql_for_grammar(&sql, grammar));
-            self.headline = redact_prose_for_grammar(&self.headline, grammar);
-            self.summary = redact_prose_for_grammar(&self.summary, grammar);
-            self.victim_summary = self.victim_summary.map(|text| redact_prose_for_grammar(&text, grammar));
-            self.developer_action = self.developer_action.map(|text| redact_prose_for_grammar(&text, grammar));
-            self.verification = self.verification.map(|text| redact_prose_for_grammar(&text, grammar));
+            self.headline = redact_prose_for_grammar(&self.headline, grammar, ProseSource::Product);
+            self.summary = redact_prose_for_grammar(&self.summary, grammar, ProseSource::Product);
+            self.victim_summary =
+                self.victim_summary.map(|text| redact_prose_for_grammar(&text, grammar, ProseSource::Product));
+            self.developer_action =
+                self.developer_action.map(|text| redact_prose_for_grammar(&text, grammar, ProseSource::Product));
+            self.verification =
+                self.verification.map(|text| redact_prose_for_grammar(&text, grammar, ProseSource::Product));
             for mark in &mut self.proximity_marks {
-                *mark = redact_prose_for_grammar(mark, grammar);
+                *mark = redact_prose_for_grammar(mark, grammar, ProseSource::User);
             }
         } else {
             self.culprit_query = None;
