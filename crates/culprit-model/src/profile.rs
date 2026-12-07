@@ -1338,12 +1338,15 @@ impl Profile {
             && auth == crate::AuthKind::AWS_IAM.as_str()
         {
             if let Some(key) = policy.aws_iam_connection_refusal {
-                return Err(crate::Error::invalid(i18n::t(key, &[])));
+                return Err(crate::Error::invalid(TextSpec { key, args: &[] }.render()));
             }
             if let Some(refusal) = &policy.aws_iam_token_refusal {
-                let mut error = crate::Error::new(crate::ErrorCode::Unsupported, i18n::t(refusal.message, &[]));
+                let mut error = crate::Error::new(
+                    crate::ErrorCode::Unsupported,
+                    TextSpec { key: refusal.message, args: &[] }.render(),
+                );
                 if let Some(hint) = refusal.hint {
-                    error = error.with_hint(i18n::t(hint, &[]));
+                    error = error.with_hint(TextSpec { key: hint, args: &[] }.render());
                 }
                 return Err(error);
             }
