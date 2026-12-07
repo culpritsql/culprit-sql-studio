@@ -116,15 +116,89 @@ pub struct FindingMessages {
     #[serde(
         default,
         skip_serializing_if = "std::collections::BTreeMap::is_empty",
+        serialize_with = "encode_metric_texts",
         deserialize_with = "decode_metric_texts"
     )]
     #[ts(as = "Option<std::collections::BTreeMap<String, crate::i18n::MessageValue>>", optional)]
     pub metric_texts: std::collections::BTreeMap<u32, crate::i18n::MessageValue>,
 }
 
+fn format_canonical_u32(mut value: u32, buf: &mut [u8; 10]) -> &str {
+    if value == 0 {
+        buf[9] = b'0';
+        return std::str::from_utf8(&buf[9..]).expect("ASCII digit");
+    }
+    let mut i = buf.len();
+    while value > 0 {
+        i -= 1;
+        buf[i] = b'0' + (value % 10) as u8;
+        value /= 10;
+    }
+    std::str::from_utf8(&buf[i..]).expect("ASCII digits")
+}
+
+fn parse_canonical_metric_index(raw: &str) -> Option<u32> {
+    let bytes = raw.as_bytes();
+    if bytes.is_empty() || bytes.len() > 10 {
+        return None;
+    }
+    if bytes.len() > 1 && bytes[0] == b'0' {
+        return None;
+    }
+    if !bytes.iter().all(u8::is_ascii_digit) {
+        return None;
+    }
+    raw.parse::<u32>().ok()
+}
+
+fn encode_metric_texts<S: serde::Serializer>(
+    entries: &std::collections::BTreeMap<u32, crate::i18n::MessageValue>,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    use serde::ser::{Error as _, SerializeMap as _};
+    if entries.len() > crate::runtime_measurement::MAX_STATEMENT_METRICS {
+        return Err(S::Error::custom("too many finding metric texts"));
+    }
+    let mut map = serializer.serialize_map(Some(entries.len()))?;
+    for (&index, value) in entries {
+        let mut buf = [0u8; 10];
+        let key = format_canonical_u32(index, &mut buf);
+        map.serialize_entry(key, value)?;
+    }
+    map.end()
+}
+
 fn decode_metric_texts<'de, D: serde::Deserializer<'de>>(
     input: D,
 ) -> Result<std::collections::BTreeMap<u32, crate::i18n::MessageValue>, D::Error> {
+    struct MetricKeySeed {
+        remaining: usize,
+    }
+    struct CanonicalMetricKey;
+
+    impl serde::de::Visitor<'_> for CanonicalMetricKey {
+        type Value = u32;
+
+        fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            formatter.write_str("a canonical decimal metric index string")
+        }
+
+        fn visit_str<E: serde::de::Error>(self, value: &str) -> Result<Self::Value, E> {
+            parse_canonical_metric_index(value).ok_or_else(|| E::custom("invalid finding metric index"))
+        }
+    }
+
+    impl<'de> serde::de::DeserializeSeed<'de> for MetricKeySeed {
+        type Value = u32;
+
+        fn deserialize<K: serde::Deserializer<'de>>(self, deserializer: K) -> Result<Self::Value, K::Error> {
+            if self.remaining == 0 {
+                return Err(serde::de::Error::custom("too many finding metric texts"));
+            }
+            deserializer.deserialize_str(CanonicalMetricKey)
+        }
+    }
+
     struct MetricTexts;
     impl<'de> serde::de::Visitor<'de> for MetricTexts {
         type Value = std::collections::BTreeMap<u32, crate::i18n::MessageValue>;
@@ -135,15 +209,9 @@ fn decode_metric_texts<'de, D: serde::Deserializer<'de>>(
 
         fn visit_map<A: serde::de::MapAccess<'de>>(self, mut source: A) -> Result<Self::Value, A::Error> {
             let mut entries = std::collections::BTreeMap::new();
-            while let Some(key) = source.next_key::<String>()? {
-                if entries.len() >= crate::runtime_measurement::MAX_STATEMENT_METRICS {
-                    return Err(serde::de::Error::custom("too many finding metric texts"));
-                }
-                let idx = key
-                    .parse::<u32>()
-                    .ok()
-                    .filter(|id| id.to_string() == key)
-                    .ok_or_else(|| serde::de::Error::custom("invalid finding metric index"))?;
+            while let Some(idx) = source.next_key_seed(MetricKeySeed {
+                remaining: crate::runtime_measurement::MAX_STATEMENT_METRICS.saturating_sub(entries.len()),
+            })? {
                 match entries.entry(idx) {
                     std::collections::btree_map::Entry::Vacant(slot) => {
                         slot.insert(source.next_value()?);
