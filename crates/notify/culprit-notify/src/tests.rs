@@ -984,3 +984,143 @@ fn throttle_observations_bound_both_delays_at_construction() {
     assert_eq!(facts.retry_after_seconds(), Some(86_400));
     assert_eq!(facts.exhausted_reset_seconds(), Some(86_400));
 }
+
+#[test]
+fn alert_prose_fields_redact_sql_and_literals_using_engine_grammar() {
+    let roster = culprit_portable_roster::builtin_roster();
+
+    let pg_event = RedactedAlertEvent {
+        dedup_key: "culprit:incident:pg-prose".into(),
+        category: AlertCategory::Incident,
+        transition: AlertTransition::Triggered,
+        severity: AlertSeverity::Critical,
+        engine: Some(culprit_model::EngineId::from_static("postgres")),
+        resource_alias: "orders-prod".into(),
+        database_name: Some("orders".into()),
+        environment: Some("production".into()),
+        headline: "Lock wait on `SELECT * FROM orders WHERE email = 'canary-head@example.test'`".into(),
+        summary: "Compiled for $$canary-dollar-summary$$ and tenant 12345678-1234-1234-1234-123456789abc".into(),
+        culprit_query: Some("SELECT * FROM orders WHERE secret = 'canary-sql'".into()),
+        victim_summary: Some("Blocked on 'canary-victim-literal'".into()),
+        developer_action: Some("Review predicate `WHERE token = 'canary-action-literal'`".into()),
+        verification: Some("Confirm `SELECT 1 WHERE k = 'canary-verify-literal'` drops".into()),
+        proximity_marks: vec!["deploy marker for 'canary-mark-literal'".into()],
+        observed_at: "2026-11-25T12:00:00Z".into(),
+        deep_link: None,
+    }
+    .sanitized_in(&roster);
+    let pg_json = serde_json::to_string(&pg_event).unwrap();
+    for canary in [
+        "canary-head@example.test",
+        "canary-dollar-summary",
+        "12345678-1234-1234-1234-123456789abc",
+        "canary-sql",
+        "canary-victim-literal",
+        "canary-action-literal",
+        "canary-verify-literal",
+        "canary-mark-literal",
+    ] {
+        assert!(!pg_json.contains(canary), "postgres alert prose leaked {canary}: {pg_json}");
+    }
+    assert!(pg_event.headline.contains("Lock wait on"));
+    assert!(pg_event.summary.contains("Compiled for"));
+
+    let mysql_event = RedactedAlertEvent {
+        dedup_key: "culprit:high-finding:mysql-prose".into(),
+        category: AlertCategory::HighFinding,
+        transition: AlertTransition::Triggered,
+        severity: AlertSeverity::High,
+        engine: Some(culprit_model::EngineId::from_static("mysql")),
+        resource_alias: "billing-prod".into(),
+        database_name: Some("billing".into()),
+        environment: Some("production".into()),
+        headline: r#"Slow lookup on "canary-mysql-dq""#.into(),
+        summary: r#"Predicate `WHERE code = "canary-mysql-code"` scanned table"#.into(),
+        culprit_query: None,
+        victim_summary: None,
+        developer_action: None,
+        verification: None,
+        proximity_marks: Vec::new(),
+        observed_at: "2026-11-25T12:00:00Z".into(),
+        deep_link: None,
+    }
+    .sanitized_in(&roster);
+    let mysql_json = serde_json::to_string(&mysql_event).unwrap();
+    assert!(!mysql_json.contains("canary-mysql-dq"), "mysql double-quoted prose leaked: {mysql_json}");
+    assert!(!mysql_json.contains("canary-mysql-code"), "mysql code-span prose leaked: {mysql_json}");
+}
+
+#[test]
+fn alert_prose_fields_are_withheld_when_engine_is_missing_or_unadmitted() {
+    let pg_only = culprit_portable_roster::builtin_subset(&[culprit_model::EngineId::from_static("postgres")]).unwrap();
+    for engine in [None, Some(culprit_model::EngineId::from_static("mssql"))] {
+        let sanitized = RedactedAlertEvent {
+            dedup_key: "culprit:incident:unadmitted".into(),
+            category: AlertCategory::Incident,
+            transition: AlertTransition::Triggered,
+            severity: AlertSeverity::Critical,
+            engine,
+            resource_alias: "orders-prod".into(),
+            database_name: Some("orders".into()),
+            environment: Some("production".into()),
+            headline: "Incident on 'canary-unknown-head'".into(),
+            summary: "Details with 'canary-unknown-summary'".into(),
+            culprit_query: Some("SELECT 'canary-unknown-sql'".into()),
+            victim_summary: Some("Victim 'canary-unknown-victim'".into()),
+            developer_action: Some("Fix 'canary-unknown-action'".into()),
+            verification: Some("Verify 'canary-unknown-verify'".into()),
+            proximity_marks: vec!["Mark 'canary-unknown-mark'".into()],
+            observed_at: "2026-11-25T12:00:00Z".into(),
+            deep_link: None,
+        }
+        .sanitized_in(&pg_only);
+        assert!(sanitized.culprit_query.is_none());
+        assert!(sanitized.headline.is_empty(), "headline must be withheld: {:?}", sanitized.headline);
+        assert!(sanitized.summary.is_empty(), "summary must be withheld: {:?}", sanitized.summary);
+        assert!(sanitized.victim_summary.is_none());
+        assert!(sanitized.developer_action.is_none());
+        assert!(sanitized.verification.is_none());
+        assert!(sanitized.proximity_marks.is_empty());
+        let json = serde_json::to_string(&sanitized).unwrap();
+        assert!(!json.contains("canary-unknown"), "unadmitted event leaked prose: {json}");
+    }
+
+    // Tampered journal with engine=null and non-empty prose must be rejected on load.
+    let dir = tempfile::tempdir().unwrap();
+    let store = DurableFileDeduplicationStore::open(dir.path()).unwrap();
+    let forged = serde_json::json!({
+        "format": "culprit.notify.v4",
+        "state": {
+            "episodes": [],
+            "findings": {},
+            "regressions": {},
+            "availability": {},
+            "pending_deliveries": [{
+                "route": "ops",
+                "queued_at": "2026-11-25T12:00:00Z",
+                "event": {
+                    "dedup_key": "culprit:regression:forged",
+                    "category": "regression",
+                    "transition": "triggered",
+                    "severity": "high",
+                    "engine": null,
+                    "resource_alias": "orders-prod",
+                    "database_name": null,
+                    "environment": null,
+                    "headline": "Forged 'canary-forged-prose'",
+                    "summary": "Unredacted summary",
+                    "culprit_query": null,
+                    "victim_summary": null,
+                    "developer_action": null,
+                    "verification": null,
+                    "proximity_marks": [],
+                    "observed_at": "2026-11-25T12:00:00Z",
+                    "deep_link": null
+                }
+            }]
+        }
+    });
+    std::fs::write(dir.path().join("notify-dedup.json"), serde_json::to_vec(&forged).unwrap()).unwrap();
+    let loaded = store.load().unwrap();
+    assert!(loaded.requires_replacement, "engine=null journal event with unwithheld prose must be rejected");
+}

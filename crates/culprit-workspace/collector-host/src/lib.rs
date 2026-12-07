@@ -23,7 +23,19 @@ mod journal_open {
 
     #[cfg(test)]
     pub(crate) mod tests {
-        pub use culprit_collector::journal_open::tests::{assert_wal_preserved, leave_abandoned_wal, sidecars};
+        pub use culprit_collector::journal_open::tests::{assert_wal_preserved, sidecars};
+        use std::path::Path;
+
+        #[allow(clippy::disallowed_types, reason = "test fixture spawns a child process")]
+        pub fn leave_abandoned_wal(path: &Path, version: u32) {
+            let child = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "journal_open::tests::abandoned_journal_child"])
+                .env(culprit_collector::journal_open::tests::CRASH_PATH, path)
+                .env(culprit_collector::journal_open::tests::CRASH_FORMAT, version.to_string())
+                .output()
+                .unwrap();
+            assert_eq!(child.status.code(), Some(73), "{}", String::from_utf8_lossy(&child.stdout));
+        }
 
         #[test]
         fn abandoned_journal_child() {

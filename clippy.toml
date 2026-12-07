@@ -1,6 +1,8 @@
 disallowed-types = [
     { path = "std::process::Command", reason = "Spawn child processes through culprit-process for cleared environments, bounded output, and process-group reaping." },
     { path = "tokio::process::Command", reason = "Spawn child processes through culprit-process for cleared environments, bounded output, and process-group reaping." },
+    { path = "process_wrap::std::CommandWrap", reason = "Spawn child processes through culprit-process for cleared environments, bounded output, and process-group reaping." },
+    { path = "process_wrap::tokio::CommandWrap", reason = "Spawn child processes through culprit-process for cleared environments, bounded output, and process-group reaping." },
 ]
 
 disallowed-methods = [

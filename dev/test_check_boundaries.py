@@ -1621,6 +1621,8 @@ class ArchitectureCeilingTests(unittest.TestCase):
             'disallowed-types = [\n'
             '  { path = "std::process::Command" },\n'
             '  { path = "tokio::process::Command" },\n'
+            '  { path = "process_wrap::std::CommandWrap" },\n'
+            '  { path = "process_wrap::tokio::CommandWrap" },\n'
             ']\n'
             'disallowed-methods = [\n'
             + "".join(f'  {{ path = "libc::{fn}" }},\n' for fn in BOUNDARIES.LIBC_PROCESS_FNS)
@@ -1648,6 +1650,16 @@ class ArchitectureCeilingTests(unittest.TestCase):
         )
         with self.assertRaisesRegex(RuntimeError, r"renamed tokio dependency 'rt'"):
             BOUNDARIES.verify_process_spawn_boundary(self.root, BOUNDARIES.RustSources(self.root))
+
+        # 2b. process-wrap dependency is forbidden outside culprit-process (direct and renamed).
+        ws_manifest.write_text('[package]\nname = "culprit-workspace"\n[dependencies]\nprocess-wrap = "10"\n')
+        with self.assertRaisesRegex(RuntimeError, r"process-wrap dependency is reserved for culprit-process"):
+            BOUNDARIES.verify_process_spawn_boundary(self.root, BOUNDARIES.RustSources(self.root))
+        ws_manifest.write_text(
+            '[package]\nname = "culprit-workspace"\n[dependencies]\npw = { package = "process-wrap", version = "10" }\n'
+        )
+        with self.assertRaisesRegex(RuntimeError, r"process-wrap dependency is reserved for culprit-process"):
+            BOUNDARIES.verify_process_spawn_boundary(self.root, BOUNDARIES.RustSources(self.root))
         ws_manifest.write_text('[package]\nname = "culprit-workspace"\n')
 
         # 3. culprit-core cannot depend on culprit-process or process-wrap.
@@ -1659,16 +1671,37 @@ class ArchitectureCeilingTests(unittest.TestCase):
             BOUNDARIES.verify_process_spawn_boundary(self.root, BOUNDARIES.RustSources(self.root))
         core_manifest.unlink()
 
-        # 4. Production allow attribute outside culprit-process and the two justified sites is forbidden.
-        prod.write_text('#[allow(clippy::disallowed_types)]\npub fn sneak() {}\n')
-        with self.assertRaisesRegex(RuntimeError, r"production #\[allow\(clippy::disallowed_types\|methods\)\]"):
-            BOUNDARIES.verify_process_spawn_boundary(self.root, BOUNDARIES.RustSources(self.root))
+        # 4. Production and feature-gated allow attributes outside culprit-process and justified sites are forbidden.
+        for bad_allow in (
+            '#[allow(clippy::disallowed_types)]\npub fn sneak() {}\n',
+            '#[cfg(any(test, feature = "test-support"))]\npub mod t { #[allow(clippy::disallowed_types)] pub fn sneak() {} }\n',
+            '#[cfg(feature = "native-test-support")]\npub mod t { #[allow(clippy::disallowed_types)] pub fn sneak() {} }\n',
+        ):
+            with self.subTest(bad_allow=bad_allow):
+                prod.write_text(bad_allow)
+                with self.assertRaisesRegex(RuntimeError, r"production #\[allow\(clippy::disallowed_types\|methods\)\]"):
+                    BOUNDARIES.verify_process_spawn_boundary(self.root, BOUNDARIES.RustSources(self.root))
+
+        # 4b. process_wrap:: and CommandWrap:: calls/imports outside culprit-process are caught.
+        for bad_wrap in (
+            'pub fn sneak() { let _ = process_wrap::tokio::CommandWrap::with_new("sh", |_| {}); }\n',
+            'use process_wrap::std::CommandWrap;\npub fn sneak() {}\n',
+            '#[cfg(feature = "test-support")]\npub fn sneak() { let _ = std::process::Command::new("sh"); }\n',
+        ):
+            with self.subTest(bad_wrap=bad_wrap):
+                prod.write_text(bad_wrap)
+                sites = BOUNDARIES.raw_process_spawn_sites(self.root, BOUNDARIES.RustSources(self.root))
+                self.assertGreaterEqual(len(sites), 1)
+
         prod.write_text('#[cfg(test)]\nmod tests { #[allow(clippy::disallowed_types)] fn ok() {} }\n')
         BOUNDARIES.verify_process_spawn_boundary(self.root, BOUNDARIES.RustSources(self.root))
 
         # 5. Missing clippy.toml entries fail closed.
-        clippy.write_text('disallowed-types = [{ path = "std::process::Command" }]\ndisallowed-methods = []\n')
-        with self.assertRaisesRegex(RuntimeError, r"clippy\.toml missing disallowed-types entries: tokio::process::Command"):
+        clippy.write_text(
+            'disallowed-types = [{ path = "std::process::Command" }, { path = "tokio::process::Command" }]\n'
+            'disallowed-methods = []\n'
+        )
+        with self.assertRaisesRegex(RuntimeError, r"clippy\.toml missing disallowed-types entries:.*process_wrap::tokio::CommandWrap"):
             BOUNDARIES.verify_process_spawn_boundary(self.root, BOUNDARIES.RustSources(self.root))
         clippy.unlink()
         ws_manifest.unlink()

@@ -6,9 +6,16 @@
 //! headers or payloads.
 use chrono::{DateTime, Utc};
 use culprit_model::error::{FailureClass, HttpFailure};
-use std::{sync::Arc, time::Duration};
+use std::{
+    ffi::OsString,
+    net::{Ipv4Addr, Ipv6Addr},
+    sync::Arc,
+    time::{Duration, Instant},
+};
 use ureq::{
-    http::Response,
+    Agent, Body, Proxy, ProxyProtocol, SendBody,
+    http::{Method, Request, Response, Uri, header},
+    middleware::{Middleware, MiddlewareNext},
     tls::{Certificate, RootCerts, TlsConfig},
 };
 
@@ -114,27 +121,393 @@ impl HttpClientOptions {
 
     /// Build a `ureq::Agent` enforcing verified TLS and all configured limits.
     pub fn build(&self) -> ureq::Agent {
+        self.build_with_env(|name| std::env::var_os(name))
+    }
+
+    /// Build a `ureq::Agent` using an explicit environment reader for ambient proxy resolution.
+    pub fn build_with_env(&self, env: impl Fn(&str) -> Option<OsString>) -> ureq::Agent {
         // Non-HTTPS-only agents never follow redirects, and HTTPS-only agents reject any non-HTTPS redirect hop.
         let effective_max_redirects = if self.https_only { self.max_redirects.min(MAX_REDIRECTS) } else { 0 };
-        let mut builder = ureq::Agent::config_builder()
-            .https_only(self.https_only)
-            .max_redirects(effective_max_redirects)
-            .redirect_auth_headers(ureq::config::RedirectAuthHeaders::Never)
-            .http_status_as_error(false)
-            .timeout_connect(self.connect_timeout)
-            .timeout_recv_response(self.read_timeout)
-            .timeout_recv_body(self.read_timeout)
-            .timeout_global(self.global_timeout);
-        if self.proxy == ProxyPolicy::Direct {
-            builder = builder.proxy(None);
+        let ambient_proxy = match self.proxy {
+            ProxyPolicy::Direct => Ok(None),
+            ProxyPolicy::Ambient => resolve_ambient_proxy(&env),
+        };
+        let proxy_invalid = ambient_proxy.is_err();
+        let resolved_proxy = ambient_proxy.ok().flatten();
+
+        let make_builder = |max_redirects: u32, proxy: Option<Proxy>| {
+            let mut builder = ureq::Agent::config_builder()
+                .https_only(self.https_only)
+                .max_redirects(max_redirects)
+                .redirect_auth_headers(ureq::config::RedirectAuthHeaders::Never)
+                .http_status_as_error(false)
+                .timeout_connect(self.connect_timeout)
+                .timeout_recv_response(self.read_timeout)
+                .timeout_recv_body(self.read_timeout)
+                .timeout_global(self.global_timeout)
+                .proxy(proxy);
+            if let Some(user_agent) = self.user_agent {
+                builder = builder.user_agent(user_agent);
+            }
+            if let Some(certs) = &self.root_certs {
+                builder =
+                    builder.tls_config(TlsConfig::builder().root_certs(RootCerts::Specific(certs.clone())).build());
+            }
+            builder
+        };
+
+        let mut outer = make_builder(effective_max_redirects, resolved_proxy.clone());
+        if proxy_invalid {
+            outer = outer.middleware(RejectInvalidAmbientProxy);
+        } else if effective_max_redirects > 0 {
+            let inner: Agent = make_builder(0, resolved_proxy).build().into();
+            outer = outer.middleware(SafeRedirectMiddleware {
+                inner,
+                max_redirects: effective_max_redirects,
+                https_only: self.https_only,
+                global_timeout: self.global_timeout,
+            });
         }
-        if let Some(user_agent) = self.user_agent {
-            builder = builder.user_agent(user_agent);
+        outer.build().into()
+    }
+}
+
+const AMBIENT_PROXY_ENV: &[&str] =
+    &["ALL_PROXY", "all_proxy", "HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"];
+const AMBIENT_NO_PROXY_ENV: &[&str] = &["NO_PROXY", "no_proxy"];
+
+fn is_valid_dns_host(host: &str) -> bool {
+    if host.is_empty() || host.len() > 253 || host.starts_with('.') || host.ends_with('.') {
+        return false;
+    }
+    let mut last = "";
+    for label in host.split('.') {
+        if label.is_empty()
+            || label.len() > 63
+            || label.starts_with('-')
+            || label.ends_with('-')
+            || !label.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+        {
+            return false;
         }
-        if let Some(certs) = &self.root_certs {
-            builder = builder.tls_config(TlsConfig::builder().root_certs(RootCerts::Specific(certs.clone())).build());
+        last = label;
+    }
+    !last.bytes().all(|byte| byte.is_ascii_digit())
+}
+
+fn parse_proxy_port(port: &str) -> std::result::Result<u16, ureq::Error> {
+    if port.is_empty() || !port.bytes().all(|byte| byte.is_ascii_digit()) {
+        return Err(ureq::Error::InvalidProxyUrl);
+    }
+    port.parse::<u16>().ok().filter(|&p| p > 0).ok_or(ureq::Error::InvalidProxyUrl)
+}
+
+fn parse_proxy_url(raw: &str) -> std::result::Result<(ProxyProtocol, &str, Option<u16>), ureq::Error> {
+    if raw.is_empty() || raw.bytes().any(|byte| byte <= 0x20 || byte >= 0x7f) || raw.contains('\\') {
+        return Err(ureq::Error::InvalidProxyUrl);
+    }
+    let (scheme, rest) = raw.split_once("://").ok_or(ureq::Error::InvalidProxyUrl)?;
+    let protocol = match scheme.to_ascii_lowercase().as_str() {
+        "http" => ProxyProtocol::Http,
+        "https" => ProxyProtocol::Https,
+        "socks4" => ProxyProtocol::Socks4,
+        "socks4a" => ProxyProtocol::Socks4A,
+        "socks5" => ProxyProtocol::Socks5,
+        "socks5h" => ProxyProtocol::Socks5h,
+        _ => return Err(ureq::Error::InvalidProxyUrl),
+    };
+    if rest.contains('?') || rest.contains('#') {
+        return Err(ureq::Error::InvalidProxyUrl);
+    }
+    let authority = match rest.split_once('/') {
+        Some((authority, "")) => authority,
+        Some(_) => return Err(ureq::Error::InvalidProxyUrl),
+        None => rest,
+    };
+    if authority.is_empty() || authority.contains('@') || authority.contains('%') {
+        return Err(ureq::Error::InvalidProxyUrl);
+    }
+    if let Some(ipv6_rest) = authority.strip_prefix('[') {
+        let (addr, tail) = ipv6_rest.split_once(']').ok_or(ureq::Error::InvalidProxyUrl)?;
+        if addr.parse::<Ipv6Addr>().is_err() {
+            return Err(ureq::Error::InvalidProxyUrl);
         }
-        builder.build().into()
+        let port = if tail.is_empty() {
+            None
+        } else {
+            let port_str = tail.strip_prefix(':').ok_or(ureq::Error::InvalidProxyUrl)?;
+            Some(parse_proxy_port(port_str)?)
+        };
+        let bracketed_host = &authority[..=addr.len() + 1];
+        Ok((protocol, bracketed_host, port))
+    } else {
+        let (host, port) = match authority.split_once(':') {
+            Some((host, port_str)) => {
+                if port_str.contains(':') {
+                    return Err(ureq::Error::InvalidProxyUrl);
+                }
+                (host, Some(parse_proxy_port(port_str)?))
+            }
+            None => (authority, None),
+        };
+        if host.parse::<Ipv4Addr>().is_err() && !is_valid_dns_host(host) {
+            return Err(ureq::Error::InvalidProxyUrl);
+        }
+        Ok((protocol, host, port))
+    }
+}
+
+/// Validate a proxy URL, rejecting embedded credentials, queries, fragments, non-root paths,
+/// control characters, and malformed hosts or ports without echoing the URL.
+pub fn validate_proxy_url(raw: &str) -> std::result::Result<&str, ureq::Error> {
+    parse_proxy_url(raw)?;
+    Ok(raw)
+}
+
+fn validate_no_proxy(raw: &str) -> std::result::Result<&str, ureq::Error> {
+    if raw.bytes().any(|byte| byte < 0x20 || byte >= 0x7f)
+        || raw.contains('@')
+        || raw.contains('%')
+        || raw.contains('?')
+        || raw.contains('#')
+        || raw.contains('\\')
+        || raw.contains("://")
+    {
+        return Err(ureq::Error::InvalidProxyUrl);
+    }
+    for entry in raw.split(',') {
+        let entry = entry.trim();
+        if entry.is_empty() || entry == "*" {
+            continue;
+        }
+        if entry.bytes().any(|byte| byte.is_ascii_whitespace())
+            || entry.contains("//")
+            || !entry.bytes().all(|byte| {
+                byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b':' | b'[' | b']' | b'*' | b'/')
+            })
+        {
+            return Err(ureq::Error::InvalidProxyUrl);
+        }
+    }
+    Ok(raw)
+}
+
+fn resolve_ambient_proxy(env: &impl Fn(&str) -> Option<OsString>) -> std::result::Result<Option<Proxy>, ureq::Error> {
+    let mut no_proxy_value: Option<String> = None;
+    for &name in AMBIENT_NO_PROXY_ENV {
+        let Some(raw) = env(name) else {
+            continue;
+        };
+        let text = raw.to_str().ok_or(ureq::Error::InvalidProxyUrl)?;
+        if text.is_empty() {
+            continue;
+        }
+        let validated = validate_no_proxy(text)?;
+        if no_proxy_value.is_none() {
+            no_proxy_value = Some(validated.to_owned());
+        }
+    }
+
+    let mut chosen: Option<String> = None;
+    for &name in AMBIENT_PROXY_ENV {
+        let Some(raw) = env(name) else {
+            continue;
+        };
+        let text = raw.to_str().ok_or(ureq::Error::InvalidProxyUrl)?;
+        if text.is_empty() {
+            continue;
+        }
+        validate_proxy_url(text)?;
+        if chosen.is_none() {
+            chosen = Some(text.to_owned());
+        }
+    }
+
+    let Some(proxy_url) = chosen else {
+        return Ok(None);
+    };
+    let (protocol, host, port) = parse_proxy_url(&proxy_url)?;
+    let mut builder = Proxy::builder(protocol).host(host);
+    if let Some(port) = port {
+        builder = builder.port(port);
+    }
+    if let Some(no_proxy) = &no_proxy_value {
+        for entry in no_proxy.split(',').map(str::trim).filter(|entry| !entry.is_empty()) {
+            builder = builder.no_proxy(entry);
+        }
+    }
+    Ok(Some(builder.build()?))
+}
+
+struct RejectInvalidAmbientProxy;
+
+impl Middleware for RejectInvalidAmbientProxy {
+    fn handle(
+        &self,
+        _request: Request<SendBody>,
+        _next: MiddlewareNext,
+    ) -> std::result::Result<Response<Body>, ureq::Error> {
+        Err(ureq::Error::InvalidProxyUrl)
+    }
+}
+
+struct SafeRedirectMiddleware {
+    inner: Agent,
+    max_redirects: u32,
+    https_only: bool,
+    global_timeout: Option<Duration>,
+}
+
+fn uri_origin(uri: &Uri) -> Option<(String, String, u16)> {
+    let scheme = uri.scheme_str()?.to_ascii_lowercase();
+    let host = uri.host()?.to_ascii_lowercase();
+    let port = uri.port_u16().unwrap_or(match scheme.as_str() {
+        "https" => 443,
+        "http" => 80,
+        _ => 0,
+    });
+    Some((scheme, host, port))
+}
+
+fn resolve_redirect_uri(base: &Uri, location: &str) -> std::result::Result<Uri, ureq::Error> {
+    let raw = location.trim();
+    let without_fragment = raw.split('#').next().unwrap_or(raw);
+    if without_fragment.is_empty() {
+        return Err(ureq::Error::RedirectFailed);
+    }
+    let resolved = if let Some(rest) = without_fragment.strip_prefix("//") {
+        let scheme = base.scheme_str().ok_or(ureq::Error::RedirectFailed)?;
+        format!("{scheme}://{rest}").parse::<Uri>().map_err(|_| ureq::Error::RedirectFailed)?
+    } else if without_fragment.contains("://")
+        || without_fragment.split_once(':').is_some_and(|(s, _)| {
+            !s.is_empty() && s.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.'))
+        })
+    {
+        without_fragment.parse::<Uri>().map_err(|_| ureq::Error::RedirectFailed)?
+    } else {
+        let scheme = base.scheme().ok_or(ureq::Error::RedirectFailed)?.clone();
+        let authority = base.authority().ok_or(ureq::Error::RedirectFailed)?.clone();
+        let path_and_query = if without_fragment.starts_with('/') {
+            without_fragment.to_owned()
+        } else if without_fragment.starts_with('?') {
+            format!("{}{without_fragment}", base.path())
+        } else {
+            let base_path = base.path();
+            let prefix = match base_path.rfind('/') {
+                Some(idx) => &base_path[..=idx],
+                None => "/",
+            };
+            format!("{prefix}{without_fragment}")
+        };
+        Uri::builder()
+            .scheme(scheme)
+            .authority(authority)
+            .path_and_query(path_and_query.as_str())
+            .build()
+            .map_err(|_| ureq::Error::RedirectFailed)?
+    };
+    if resolved.scheme().is_none() || resolved.authority().is_none() {
+        return Err(ureq::Error::RedirectFailed);
+    }
+    Ok(resolved)
+}
+
+impl Middleware for SafeRedirectMiddleware {
+    fn handle(
+        &self,
+        request: Request<SendBody>,
+        _next: MiddlewareNext,
+    ) -> std::result::Result<Response<Body>, ureq::Error> {
+        let mut current_method = request.method().clone();
+        let mut current_uri = request.uri().clone();
+        let mut current_headers = request.headers().clone();
+        let deadline = self.global_timeout.map(|budget| Instant::now() + budget);
+
+        let mut response = self.inner.run(request)?;
+        for hop in 0..=self.max_redirects {
+            let status = response.status().as_u16();
+            if !matches!(status, 301 | 302 | 303 | 307 | 308) {
+                return Ok(response);
+            }
+            let Some(location_value) = response.headers().get(header::LOCATION) else {
+                return Ok(response);
+            };
+            if hop == self.max_redirects {
+                return Err(ureq::Error::TooManyRedirects);
+            }
+            if deadline.is_some_and(|limit| Instant::now() >= limit) {
+                return Err(ureq::Error::Timeout(ureq::Timeout::Global));
+            }
+            let location = location_value.to_str().map_err(|_| ureq::Error::RedirectFailed)?;
+            let next_uri = resolve_redirect_uri(&current_uri, location)?;
+            if self.https_only && !next_uri.scheme_str().is_some_and(|scheme| scheme.eq_ignore_ascii_case("https")) {
+                return Err(ureq::Error::RequireHttpsOnly(next_uri.to_string()));
+            }
+            match status {
+                301 | 302 | 303 => {
+                    if current_method != Method::HEAD {
+                        current_method = Method::GET;
+                    }
+                    current_headers.remove(header::CONTENT_LENGTH);
+                    current_headers.remove(header::CONTENT_TYPE);
+                    current_headers.remove(header::TRANSFER_ENCODING);
+                }
+                307 | 308 => {
+                    if matches!(current_method, Method::POST | Method::PUT | Method::PATCH) {
+                        return Err(ureq::Error::RedirectFailed);
+                    }
+                }
+                _ => unreachable!(),
+            }
+            // Never forward Authorization across redirects, and strip Cookie and Proxy-Authorization on cross-origin hops.
+            current_headers.remove(header::AUTHORIZATION);
+            current_headers.remove(header::HOST);
+            if uri_origin(&current_uri) != uri_origin(&next_uri) {
+                current_headers.remove(header::COOKIE);
+                current_headers.remove(header::PROXY_AUTHORIZATION);
+            }
+            drop(response);
+
+            let mut next_builder = Request::builder().method(current_method.clone()).uri(next_uri.clone());
+            if let Some(headers_mut) = next_builder.headers_mut() {
+                *headers_mut = current_headers.clone();
+            }
+            let next_request = next_builder.body(()).map_err(ureq::Error::Http)?;
+            current_uri = next_uri;
+            response = self.inner.run(next_request)?;
+        }
+        Err(ureq::Error::TooManyRedirects)
+    }
+}
+
+/// Classify a `ureq::Error` into a fixed, non-sensitive summary without echoing raw URLs,
+/// headers, proxy settings, or OS/TLS error text.
+pub fn safe_error_reason(error: &ureq::Error) -> &'static str {
+    match error {
+        ureq::Error::Timeout(_) => "request timed out",
+        ureq::Error::HostNotFound => "host could not be resolved",
+        ureq::Error::InvalidProxyUrl => "invalid proxy configuration",
+        ureq::Error::RequireHttpsOnly(_) => "non-HTTPS redirect rejected",
+        ureq::Error::TooManyRedirects => "too many redirects",
+        ureq::Error::RedirectFailed => "redirect rejected",
+        ureq::Error::BodyExceedsLimit(_) => "response exceeded size limit",
+        ureq::Error::LargeResponseHeader(_, _) => "response header exceeded size limit",
+        ureq::Error::Tls(_) | ureq::Error::Pem(_) | ureq::Error::Rustls(_) => {
+            "TLS handshake or certificate verification failed"
+        }
+        ureq::Error::ConnectionFailed => "connection failed",
+        ureq::Error::BadUri(_) => "invalid request URI",
+        ureq::Error::Protocol(_) | ureq::Error::Http(_) => "HTTP protocol error",
+        ureq::Error::Io(io) => match io.kind() {
+            std::io::ErrorKind::TimedOut => "request timed out",
+            std::io::ErrorKind::ConnectionRefused => "connection refused",
+            std::io::ErrorKind::ConnectionReset => "connection reset",
+            std::io::ErrorKind::ConnectionAborted => "connection aborted",
+            std::io::ErrorKind::NotConnected => "not connected",
+            std::io::ErrorKind::UnexpectedEof => "unexpected end of stream",
+            _ => "network I/O error",
+        },
+        _ => "HTTP request failed",
     }
 }
 
@@ -192,34 +565,35 @@ mod tests {
 
     const TEST_CA_PEM: &[u8] = b"\
 -----BEGIN CERTIFICATE-----\n\
-MIIBeTCCASCgAwIBAgIUK691SXhkQs4do4Vb7tMLpVAO+/UwCgYIKoZIzj0EAwIw\n\
-GjEYMBYGA1UEAwwPY3VscHJpdC10ZXN0LWNhMCAXDTIwMDEwMTAwMDAwMFoYDzIx\n\
-MjUwMTAxMDAwMDAwWjAaMRgwFgYDVQQDDA9jdWxwcml0LXRlc3QtY2EwWTATBgcq\n\
-hkjOPQIBBggqhkjOPQMBBwNCAAQkop94mh03+Hl0xZLiKOd2j7nTrUITi1vryirP\n\
-1TII5AkfTYIufPKP5n+QGZPieQ0OLMdizy+DSjtdUi/Nu33lo0IwQDAdBgNVHQ4E\n\
-FgQUENHzsPbx07b0j1EiNh1W5qobUpgwDwYDVR0TAQH/BAUwAwEB/zAOBgNVHQ8B\n\
-Af8EBAMCAgQwCgYIKoZIzj0EAwIDRwAwRAIgCHfw6pAB11393Ag6xqzIH//6yzYe\n\
-UpbnVDim/i0cUNQCIDskj61OF6lj9CnNwccKNgm5rRlCaecBUhJw6DvRcXjO\n\
+MIIBaDCCAQ6gAwIBAgICEAAwCgYIKoZIzj0EAwIwGjEYMBYGA1UEAwwPY3VscHJp\n\
+dC10ZXN0LWNhMCAXDTIwMDEwMTAwMDAwMFoYDzIxMjUwMTAxMDAwMDAwWjAaMRgw\n\
+FgYDVQQDDA9jdWxwcml0LXRlc3QtY2EwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNC\n\
+AAQmn8h8Jj8LWAv8SuBE735PiGR9HLVN83ylSNC4g4nlb4swNLukdmkPtWlQcg6w\n\
+j17pjY+hJTmsfEvqyOTx/n4Go0IwQDAdBgNVHQ4EFgQUtK8DtFu1CZhQzeWMrPjn\n\
+ofI4dAwwDwYDVR0TAQH/BAUwAwEB/zAOBgNVHQ8BAf8EBAMCAQYwCgYIKoZIzj0E\n\
+AwIDSAAwRQIgJ+6yRXX6i8lZMssdgvPNs6Pd5/Pn1FQqIcmOGC+RUbICIQDk1eF5\n\
++s8vornG/opsLe9xvemWAV1IBMt+ikAhcw/dgg==\n\
 -----END CERTIFICATE-----\n";
 
     const TEST_LEAF_PEM: &[u8] = b"\
 -----BEGIN CERTIFICATE-----\n\
-MIIBljCCATugAwIBAgIURA5Dj01jIrcljjfcp2DHxJ7GzcQwCgYIKoZIzj0EAwIw\n\
-GjEYMBYGA1UEAwwPY3VscHJpdC10ZXN0LWNhMCAXDTIwMDEwMTAwMDAwMFoYDzIx\n\
-MjUwMTAxMDAwMDAwWjAUMRIwEAYDVQQDDAlsb2NhbGhvc3QwWTATBgcqhkjOPQIB\n\
-BggqhkjOPQMBBwNCAATkTk6mlTV7LkRldJtko6mGnMQU8x4UDwPFwb6bqP+iEe48\n\
-2x/N44b0aC1+Fm6y5OuCmTJGleSL9pxh9QDCfYvho2MwYTAMBgNVHRMBAf8EAjAA\n\
-MA4GA1UdDwEB/wQEAwIHgDATBgNVHSUEDDAKBggrBgEFBQcDATAaBgNVHREEEzAR\n\
-gglsb2NhbGhvc3SHBH8AAAGHEAAAAAAAAAAAAAAAAAAAAAEwCgYIKoZIzj0EAwID\n\
-SQAwRgIhAMwDkjxt9gYqUelgWVD35ifucGKdUY3eblUWioGfWuTkAiEA+Ngr1DE8\n\
-ixAWVduLc5U4XNk5LoABzxwSgkE7vmvRGYk=\n\
+MIIBxTCCAWugAwIBAgICEAEwCgYIKoZIzj0EAwIwGjEYMBYGA1UEAwwPY3VscHJp\n\
+dC10ZXN0LWNhMCAXDTIwMDEwMTAwMDAwMFoYDzIxMjUwMTAxMDAwMDAwWjAUMRIw\n\
+EAYDVQQDDAlsb2NhbGhvc3QwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAASTZbbI\n\
+lBbwwtvL2WLV38Vz01awCMpm99E8LL7J0MCWUcszy2Or5E9pww6BwPYwDt24hxz1\n\
+7S/c6kcZ+vjpJ2jko4GkMIGhMAwGA1UdEwEB/wQCMAAwDgYDVR0PAQH/BAQDAgeA\n\
+MBMGA1UdJQQMMAoGCCsGAQUFBwMBMCwGA1UdEQQlMCOCCWxvY2FsaG9zdIcEfwAA\n\
+AYcQAAAAAAAAAAAAAAAAAAAAATAdBgNVHQ4EFgQUi1YNj1rjzpaz6AHVyIo4OQRU\n\
+82gwHwYDVR0jBBgwFoAUtK8DtFu1CZhQzeWMrPjnofI4dAwwCgYIKoZIzj0EAwID\n\
+SAAwRQIgSKx8d5DFcZj7BHXsNSsP1oK02F2VPRBwkd/s3VyP87YCIQDQ/E1+hR82\n\
+uB4X0/uJI3LSAiyVMhXA++OKUn6l9pCY4g==\n\
 -----END CERTIFICATE-----\n";
 
     const TEST_KEY_PEM: &[u8] = b"\
 -----BEGIN PRIVATE KEY-----\n\
-MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgqQsN1teu3lSej+Zh\n\
-iohcEP2UXmxRxw+oWr1HfUkAfo2hRANCAATkTk6mlTV7LkRldJtko6mGnMQU8x4U\n\
-DwPFwb6bqP+iEe482x/N44b0aC1+Fm6y5OuCmTJGleSL9pxh9QDCfYvh\n\
+MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgtbM+UC2rjjmIKEB+\n\
+0rTXbCIK+C7OmEeoh5OkKAp5HMWhRANCAASTZbbIlBbwwtvL2WLV38Vz01awCMpm\n\
+99E8LL7J0MCWUcszy2Or5E9pww6BwPYwDt24hxz17S/c6kcZ+vjpJ2jk\n\
 -----END PRIVATE KEY-----\n";
 
     fn test_root_certs() -> Arc<Vec<Certificate<'static>>> {
@@ -302,6 +676,134 @@ DwPFwb6bqP+iEe482x/N44b0aC1+Fm6y5OuCmTJGleSL9pxh9QDCfYvh\n\
         assert!(origin_request.to_ascii_lowercase().contains("authorization: bearer canary-redirect-token"));
         assert!(!target_request.to_ascii_lowercase().contains("authorization:"));
         assert!(!target_request.contains("canary-redirect-token"));
+    }
+
+    #[test]
+    fn cross_origin_redirect_strips_authorization_cookie_and_proxy_authorization() {
+        let target_listener = TcpListener::bind("localhost:0").unwrap();
+        let target_port = target_listener.local_addr().unwrap().port();
+        let target_handle = spawn_tls_once(
+            target_listener,
+            "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok".into(),
+        );
+
+        let origin_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let origin_port = origin_listener.local_addr().unwrap().port();
+        let origin_handle = spawn_tls_once(
+            origin_listener,
+            format!(
+                "HTTP/1.1 302 Found\r\nLocation: https://localhost:{target_port}/target\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            ),
+        );
+
+        let agent =
+            HttpClientOptions::direct(Duration::from_secs(5)).root_certs(test_root_certs()).max_redirects(3).build();
+
+        let response = agent
+            .get(&format!("https://127.0.0.1:{origin_port}/start"))
+            .header("Authorization", "Bearer canary-auth-token")
+            .header("Cookie", "session=canary-session-cookie")
+            .header("Proxy-Authorization", "Basic canary-proxy-creds")
+            .call()
+            .unwrap();
+        assert_eq!(response.status().as_u16(), 200);
+
+        let origin_request = origin_handle.join().unwrap().unwrap();
+        let target_request = target_handle.join().unwrap().unwrap();
+        let origin_lower = origin_request.to_ascii_lowercase();
+        let target_lower = target_request.to_ascii_lowercase();
+        assert!(origin_lower.contains("authorization: bearer canary-auth-token"));
+        assert!(origin_lower.contains("cookie: session=canary-session-cookie"));
+        assert!(origin_lower.contains("proxy-authorization: basic canary-proxy-creds"));
+
+        assert!(!target_lower.contains("authorization:"), "target leaked Authorization: {target_request}");
+        assert!(!target_lower.contains("cookie:"), "target leaked Cookie: {target_request}");
+        assert!(!target_lower.contains("proxy-authorization:"), "target leaked Proxy-Authorization: {target_request}");
+        for canary in ["canary-auth-token", "canary-session-cookie", "canary-proxy-creds"] {
+            assert!(!target_request.contains(canary), "target leaked {canary}");
+        }
+    }
+
+    #[test]
+    fn ambient_proxy_rejects_credentialed_and_malformed_urls_without_connecting_direct() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        listener.set_nonblocking(true).unwrap();
+        let hits = Arc::new(AtomicUsize::new(0));
+        let hits_clone = hits.clone();
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let stop_clone = stop.clone();
+        let config = test_server_config();
+        let server = std::thread::spawn(move || {
+            while !stop_clone.load(Ordering::Relaxed) {
+                if let Ok((mut tcp, _)) = listener.accept() {
+                    hits_clone.fetch_add(1, Ordering::Relaxed);
+                    let _ = tcp.set_read_timeout(Some(Duration::from_secs(2)));
+                    let _ = tcp.set_write_timeout(Some(Duration::from_secs(2)));
+                    if let Ok(mut conn) = rustls::ServerConnection::new(config.clone()) {
+                        let mut tls = rustls::Stream::new(&mut conn, &mut tcp);
+                        let _ = read_http_head(&mut tls);
+                        let _ = tls.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\nConnection: close\r\n\r\nleak");
+                        let _ = tls.flush();
+                    }
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        });
+
+        for bad in [
+            "http://alice:canary-proxy-pass@proxy.invalid:8080",
+            "https://canary-token@proxy.invalid:8443",
+            "http://proxy.invalid:8080/path",
+            "http://proxy.invalid:8080?q=canary",
+            "http://proxy.invalid:8080#canary",
+            "http://-bad.invalid:8080",
+            "http://..:8080",
+            "http://proxy.invalid:0",
+            "ftp://proxy.invalid:21",
+        ] {
+            let agent = HttpClientOptions::direct(Duration::from_secs(5))
+                .root_certs(test_root_certs())
+                .proxy(ProxyPolicy::Ambient)
+                .build_with_env(|name| (name == "HTTPS_PROXY").then(|| bad.into()));
+            let err = agent.get(&format!("https://127.0.0.1:{port}/check")).call().unwrap_err();
+            assert!(matches!(err, ureq::Error::InvalidProxyUrl), "bad={bad} got {err:?}");
+            assert!(!err.to_string().contains("canary"), "error echoed secret for {bad}: {err}");
+        }
+
+        for bad_no_proxy in ["localhost\r\nX-Inject: canary", "http://user:canary@proxy.invalid:8080"] {
+            let agent = HttpClientOptions::direct(Duration::from_secs(5))
+                .root_certs(test_root_certs())
+                .proxy(ProxyPolicy::Ambient)
+                .build_with_env(|name| match name {
+                    "HTTPS_PROXY" => Some("https://proxy.example.test:8443".into()),
+                    "NO_PROXY" => Some(bad_no_proxy.into()),
+                    _ => None,
+                });
+            let err = agent.get(&format!("https://127.0.0.1:{port}/check")).call().unwrap_err();
+            assert!(matches!(err, ureq::Error::InvalidProxyUrl), "bad_no_proxy={bad_no_proxy} got {err:?}");
+            assert!(!err.to_string().contains("canary"));
+        }
+
+        assert_eq!(hits.load(Ordering::Relaxed), 0, "invalid ambient proxy must fail closed without connecting direct");
+
+        let valid_agent =
+            HttpClientOptions::direct(Duration::from_secs(5)).proxy(ProxyPolicy::Ambient).build_with_env(|name| {
+                match name {
+                    "HTTPS_PROXY" => Some("https://proxy.example.test:8443/".into()),
+                    "NO_PROXY" => Some("localhost,127.0.0.1".into()),
+                    _ => None,
+                }
+            });
+        let proxy = valid_agent.config().proxy().expect("valid credential-free ambient proxy should configure");
+        assert_eq!(proxy.host(), "proxy.example.test");
+        assert_eq!(proxy.port(), 8443);
+        assert!(proxy.username().is_none());
+        assert!(proxy.password().is_none());
+        assert!(proxy.is_no_proxy(&"https://127.0.0.1/check".parse().unwrap()));
+
+        stop.store(true, Ordering::Relaxed);
+        let _ = server.join();
     }
 
     #[test]

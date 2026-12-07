@@ -164,8 +164,8 @@ pub mod tests {
     use super::*;
     use std::path::PathBuf;
 
-    const CRASH_PATH: &str = "CULPRIT_TEST_ABANDONED_JOURNAL";
-    const CRASH_FORMAT: &str = "CULPRIT_TEST_ABANDONED_FORMAT";
+    pub const CRASH_PATH: &str = "CULPRIT_TEST_ABANDONED_JOURNAL";
+    pub const CRASH_FORMAT: &str = "CULPRIT_TEST_ABANDONED_FORMAT";
 
     pub fn sidecars(path: &Path) -> [Option<Vec<u8>>; 4] {
         ["", "-wal", "-shm", "-journal"].map(|suffix| match std::fs::read(sidecar(path, suffix)) {
@@ -175,6 +175,7 @@ pub mod tests {
         })
     }
 
+    #[cfg(test)]
     #[allow(clippy::disallowed_types, reason = "test fixture spawns a child process")]
     pub fn leave_abandoned_wal(path: &Path, version: u32) {
         let child = std::process::Command::new(std::env::current_exe().unwrap())
