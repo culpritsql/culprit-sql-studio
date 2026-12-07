@@ -143,6 +143,9 @@ pub struct PlanProfile {
     pub plan_table_operators: &'static [&'static str],
     /// Closed set of static phase descriptions allowed verbatim inside parenthesized-syntax operators / JSON descriptions.
     pub plan_safe_descriptions: &'static [&'static str],
+    /// Text-plan `Key: value` labels whose value is a comma-separated list of object names (capped at `plan_ident_keep_parts`)
+    /// rather than a SQL expression (e.g. `Relation`, `Trigger`, `Conflict Arbiter Indexes`).
+    pub plan_object_labels: &'static [&'static str],
 }
 
 /// Advice an owner can give for a leading wildcard on a filtered column.

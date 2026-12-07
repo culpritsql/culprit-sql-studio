@@ -6,7 +6,6 @@ use crate::{
     sql::{
         redact_sql_for_grammar,
         scanner::{RawSpan, ScanOptions, scan_spanned},
-        strip_database,
     },
 };
 
@@ -89,13 +88,13 @@ struct PlanVocab<'a> {
     trailing_metric_keys: &'a [&'a str],
     json_keys: &'a [(&'a str, u8)],
     json_enums: &'a [(&'a str, &'a [&'a str])],
-    redact_database_qualifiers: bool,
     ident_keep_parts: usize,
     text_syntax: u8,
     sensitive_operators: &'a [&'a str],
     synthetic_targets: &'a [&'a str],
     table_operators: &'a [&'a str],
     safe_descriptions: &'a [&'a str],
+    object_labels: &'a [&'a str],
 }
 
 impl<'a> PlanVocab<'a> {
@@ -107,13 +106,13 @@ impl<'a> PlanVocab<'a> {
             trailing_metric_keys: profile.plan_trailing_metric_keys,
             json_keys: profile.plan_json_keys,
             json_enums: profile.plan_json_enums,
-            redact_database_qualifiers: profile.redact_database_qualifiers,
             ident_keep_parts: usize::from(profile.plan_ident_keep_parts.max(1)),
             text_syntax: profile.plan_text_syntax,
             sensitive_operators: profile.plan_sensitive_operators,
             synthetic_targets: profile.plan_synthetic_targets,
             table_operators: profile.plan_table_operators,
             safe_descriptions: profile.plan_safe_descriptions,
+            object_labels: profile.plan_object_labels,
         }
     }
 
@@ -125,13 +124,13 @@ impl<'a> PlanVocab<'a> {
             trailing_metric_keys: DEFAULT_TRAILING_METRIC_KEYS,
             json_keys: DEFAULT_JSON_KEYS,
             json_enums: &[],
-            redact_database_qualifiers: false,
             ident_keep_parts: 2,
             text_syntax: codes::TEXT_SYNTAX_COSTED_TREE,
             sensitive_operators: &[],
             synthetic_targets: &[],
             table_operators: &[],
             safe_descriptions: &[],
+            object_labels: &[],
         }
     }
 }
@@ -1211,15 +1210,15 @@ fn redact_json_value_by_role(
         },
         codes::JSON_EXPR => match val {
             serde_json::Value::String(s) => {
-                let redacted = redact_sql_for_grammar(s, grammar);
-                *s = if vocab.redact_database_qualifiers { strip_database(&redacted) } else { redacted };
+                *s = strip_expression_db_qualifiers(s, grammar, vocab.ident_keep_parts)
+                    .map_or_else(|| "…".into(), |stripped| redact_sql_for_grammar(&stripped, grammar));
             }
             serde_json::Value::Array(items) => {
                 for item in items.iter_mut() {
                     match item {
                         serde_json::Value::String(s) => {
-                            let redacted = redact_sql_for_grammar(s, grammar);
-                            *s = if vocab.redact_database_qualifiers { strip_database(&redacted) } else { redacted };
+                            *s = strip_expression_db_qualifiers(s, grammar, vocab.ident_keep_parts)
+                                .map_or_else(|| "…".into(), |stripped| redact_sql_for_grammar(&stripped, grammar));
                         }
                         serde_json::Value::Null => {}
                         _ => *item = serde_json::Value::String("…".into()),
@@ -1366,7 +1365,12 @@ fn redact_text_plan_with(raw: &str, grammar: &GrammarProfile, vocab: &PlanVocab<
             let redacted = if block.as_bytes().contains(&b'\0') {
                 format!("{indent}…")
             } else if let Some((key, _)) = first_body.split_once(": ") {
-                if is_known_text_label(key.trim(), vocab) {
+                if is_object_text_label(key.trim(), vocab) {
+                    let prefix_len = indent.len() + key.len() + 2;
+                    let value_block = &block[prefix_len..];
+                    redact_object_label_list(value_block, grammar, vocab.ident_keep_parts)
+                        .map_or_else(|| format!("{indent}…"), |val| format!("{indent}{key}: {val}"))
+                } else if is_known_text_label(key.trim(), vocab) {
                     let prefix_len = indent.len() + key.len() + 2;
                     let value_block = &block[prefix_len..];
                     redact_text_plan_expression(value_block, grammar, vocab)
@@ -1397,130 +1401,641 @@ fn redact_text_plan_with(raw: &str, grammar: &GrammarProfile, vocab: &PlanVocab<
     out.join("\n")
 }
 
-/// Redact a text-plan SQL expression value, withholding (`None`) whenever the expression contains
-/// any colon outside string literals, comments, and quoted identifiers that is neither `::` nor a
-/// declared `:name` parameter form of `grammar`, and stripping leading server/database qualifiers
-/// using the owner's `ident_keep_parts` rule.
+/// Redact a text-plan SQL expression value: withhold (`None`) on NUL or any disallowed colon,
+/// strip leading server/database qualifiers on the raw token stream BEFORE masking using the
+/// owner's `ident_keep_parts` rule, then mask SQL literals/comments.
 fn redact_text_plan_expression(expr: &str, grammar: &GrammarProfile, vocab: &PlanVocab<'_>) -> Option<String> {
     if expr.as_bytes().contains(&b'\0') || expression_contains_disallowed_colon(expr, grammar) {
         return None;
     }
-    let redacted = redact_sql_for_grammar(expr, grammar);
-    let stripped = strip_expression_db_qualifiers(&redacted, grammar, vocab.ident_keep_parts);
-    if stripped.chars().any(|c| matches!(c, '\0' | '\x0b' | '\x0c' | '\u{0085}' | '\u{2028}' | '\u{2029}')) {
+    let stripped = strip_expression_db_qualifiers(expr, grammar, vocab.ident_keep_parts)?;
+    let redacted = redact_sql_for_grammar(&stripped, grammar);
+    if redacted.chars().any(|c| matches!(c, '\0' | '\x0b' | '\x0c' | '\u{0085}' | '\u{2028}' | '\u{2029}')) {
         return None;
     }
-    Some(stripped)
+    Some(redacted)
 }
 
-/// Strip leading server/database qualifier components from dotted identifier chains inside an
-/// already-redacted SQL expression according to `keep_parts`:
-/// - relation targets (`FROM`/`JOIN`/`INTO`/`UPDATE`/`TABLE`), function calls (`chain(`), and
-///   wildcards (`chain.*`) keep at most `keep_parts` parts (`1` for `table`, `2` for `schema.table`);
-/// - column references keep at most `keep_parts + 1` parts (`2` for `table.col`, `3` for `schema.table.col`);
-/// - chains with empty middle components (`db..table`) keep only the final part.
-pub(crate) fn strip_expression_db_qualifiers(expr: &str, grammar: &GrammarProfile, keep_parts: usize) -> String {
-    const RELATION_KEYWORDS: &[&str] = &["FROM", "JOIN", "INTO", "UPDATE", "TABLE"];
-    #[derive(Clone, Copy)]
-    enum ExprTok<'a> {
-        Ident(Option<&'a str>),
-        Dot,
-        LParen,
-        Star,
-        Other,
-    }
-    struct Tok<'a> {
-        start: usize,
-        end: usize,
-        kind: ExprTok<'a>,
-    }
+fn is_object_text_label(key: &str, vocab: &PlanVocab<'_>) -> bool {
+    vocab.object_labels.iter().any(|known| known.eq_ignore_ascii_case(key))
+}
 
+fn redact_object_label_list(value: &str, grammar: &GrammarProfile, keep_parts: usize) -> Option<String> {
+    let mut rest = value.trim();
+    if rest.is_empty() || rest.contains(['\r', '\n', '\0']) {
+        return None;
+    }
+    let mut items = Vec::new();
+    loop {
+        let (item, after) = take_scanner_identifier_prefix(rest, grammar, 4, keep_parts)?;
+        items.push(item);
+        let after = after.trim_start();
+        if after.is_empty() {
+            break;
+        }
+        let next = after.strip_prefix(',')?.trim_start();
+        if next.is_empty() {
+            return None;
+        }
+        rest = next;
+    }
+    Some(items.join(", "))
+}
+
+/// Strip leading server/database qualifier components from dotted identifier chains on the raw
+/// SQL token stream BEFORE masking, skipping comments like whitespace:
+/// - relation targets (`FROM`/`JOIN`/`STRAIGHT_JOIN`/`INTO`/`UPDATE`/`TABLE`, including through
+///   `,`, `ONLY`, `LATERAL`, and an opening parenthesis of the same table list), type targets
+///   (after `::`, after `AS` inside `CAST`), function calls (`chain(`), and wildcards (`chain.*`)
+///   keep at most `keep_parts` parts (`1` for `table`, `2` for `schema.table`);
+/// - plain column references keep at most `keep_parts + 1` parts (`2` for `table.col`, `3` for
+///   `schema.table.col`);
+/// - chains with an empty part (`db..table`, `db..*`, `db...*`) drop everything up to and
+///   including the empty part regardless of length, then enforce the position cap on any tail;
+/// - backstop: returns `None` (withhold expression) on unclosed strings/comments, mode
+///   disagreement, unclassifiable tokens or dangling dots in a chain, or if a post-strip
+///   verification pass still finds any chain exceeding its cap or any empty part.
+pub fn strip_expression_db_qualifiers(expr: &str, grammar: &GrammarProfile, keep_parts: usize) -> Option<String> {
+    if expr.len() > super::MAX_PLAN_BYTES || expr.as_bytes().contains(&b'\0') {
+        return None;
+    }
     let keep_parts = keep_parts.max(1);
-    let double_quote = crate::sql::redact::double_quote_for(grammar, false);
-    let Some(backslash) = crate::sql::redact::redact_backslash_modes(grammar)[0] else {
-        return expr.to_owned();
-    };
-    let mode = SqlMode { backslash, double_quote };
-    let mut tokens: Vec<Tok<'_>> = Vec::new();
-    scan_spanned(expr, ScanOptions::for_redact_mode(grammar, mode), |start, end, span| {
-        let kind = match span {
-            RawSpan::Whitespace(_) => return true,
-            RawSpan::Word(w) => ExprTok::Ident(Some(w)),
-            RawSpan::QuotedIdentifier { closed: true, .. } => ExprTok::Ident(None),
-            RawSpan::Punct(".") => ExprTok::Dot,
-            RawSpan::Punct("(") => ExprTok::LParen,
-            RawSpan::Punct("*") => ExprTok::Star,
-            _ => ExprTok::Other,
-        };
-        tokens.push(Tok { start, end, kind });
-        true
-    });
-
-    let mut drop_ranges: Vec<(usize, usize)> = Vec::new();
-    let mut i = 0usize;
-    while i < tokens.len() {
-        if !matches!(tokens[i].kind, ExprTok::Ident(_)) {
-            i += 1;
-            continue;
-        }
-        let mut parts: Vec<(usize, usize)> = vec![(tokens[i].start, tokens[i].end)];
-        let mut has_empty_part = false;
-        let mut k = i + 1;
-        while k < tokens.len() && matches!(tokens[k].kind, ExprTok::Dot) {
-            let mut dots = 0usize;
-            while k < tokens.len() && matches!(tokens[k].kind, ExprTok::Dot) {
-                dots += 1;
-                k += 1;
-            }
-            if dots > 1 {
-                has_empty_part = true;
-            }
-            if k < tokens.len() && matches!(tokens[k].kind, ExprTok::Ident(_)) {
-                parts.push((tokens[k].start, tokens[k].end));
-                k += 1;
-            } else {
-                if dots == 1 {
-                    k -= 1;
-                }
-                break;
-            }
-        }
-        if parts.len() >= 2 {
-            let prev_is_rel_kw = i > 0
-                && matches!(
-                    tokens[i - 1].kind,
-                    ExprTok::Ident(Some(w)) if RELATION_KEYWORDS.iter().any(|kw| w.eq_ignore_ascii_case(kw))
-                );
-            let next_is_lparen = k < tokens.len() && matches!(tokens[k].kind, ExprTok::LParen);
-            let next_is_dot_star = k + 1 < tokens.len()
-                && matches!(tokens[k].kind, ExprTok::Dot)
-                && matches!(tokens[k + 1].kind, ExprTok::Star);
-            let max_keep = if has_empty_part {
-                1
-            } else if prev_is_rel_kw || next_is_lparen || next_is_dot_star {
-                keep_parts
-            } else {
-                keep_parts + 1
-            };
-            if parts.len() > max_keep {
-                let keep_from = parts[parts.len() - max_keep].0;
-                drop_ranges.push((parts[0].0, keep_from));
-            }
-        }
-        i = k;
-    }
-
+    let drop_ranges = compute_qualifier_drop_ranges(expr, grammar, keep_parts)?;
     if drop_ranges.is_empty() {
-        return expr.to_owned();
+        return Some(expr.to_owned());
     }
     let mut out = String::with_capacity(expr.len());
     let mut cursor = 0usize;
     for (start, end) in drop_ranges {
+        if start < cursor || end > expr.len() || start > end {
+            return None;
+        }
         out.push_str(&expr[cursor..start]);
         cursor = end;
     }
     out.push_str(&expr[cursor..]);
-    out
+    // Backstop verification: re-scan stripped output and withhold if any chain still exceeds its
+    // cap, retains an empty part, or fails classification across modes.
+    let verify = compute_qualifier_drop_ranges(&out, grammar, keep_parts)?;
+    if !verify.is_empty() {
+        return None;
+    }
+    Some(out)
+}
+
+fn compute_qualifier_drop_ranges(
+    expr: &str,
+    grammar: &GrammarProfile,
+    keep_parts: usize,
+) -> Option<Vec<(usize, usize)>> {
+    let modes = grammar.modes;
+    if modes.is_empty() {
+        return compute_qualifier_drop_ranges_in_mode(
+            expr,
+            grammar,
+            SqlMode {
+                backslash: crate::dialect::Backslash::Literal,
+                double_quote: crate::dialect::DoubleQuote::Identifier,
+            },
+            keep_parts,
+        );
+    }
+    let first = compute_qualifier_drop_ranges_in_mode(expr, grammar, modes[0], keep_parts)?;
+    for &mode in &modes[1..] {
+        let next = compute_qualifier_drop_ranges_in_mode(expr, grammar, mode, keep_parts)?;
+        if next != first {
+            return None;
+        }
+    }
+    Some(first)
+}
+
+fn compute_qualifier_drop_ranges_in_mode(
+    expr: &str,
+    grammar: &GrammarProfile,
+    mode: SqlMode,
+    keep_parts: usize,
+) -> Option<Vec<(usize, usize)>> {
+    const RELATION_MODIFIERS: &[&str] = &[
+        "ONLY", "LATERAL", "NATURAL", "LEFT", "RIGHT", "FULL", "INNER", "OUTER", "CROSS", "SEMI", "ANTI", "ANY", "ALL",
+        "ASOF", "GLOBAL",
+    ];
+    const CLAUSE_TERMINATORS: &[&str] = &[
+        "WHERE", "GROUP", "HAVING", "ORDER", "LIMIT", "OFFSET", "FETCH", "WINDOW", "SET", "VALUES", "SELECT", "WITH",
+        "UNION", "INTERSECT", "EXCEPT", "RETURNING", "FOR", "QUALIFY", "SETTINGS", "FORMAT",
+    ];
+
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum RawKind<'a> {
+        Word(&'a str),
+        QuotedIdent,
+        DoubleQuoted,
+        NumberNoDot,
+        NumberWithDot,
+        NumberLeadingDot,
+        NumberTrailingDot,
+        MaskedPlaceholder,
+        Dot,
+        DoubleColon,
+        LParen,
+        RParen,
+        Comma,
+        Star,
+        Semicolon,
+        Other,
+        Unclassifiable,
+    }
+    #[derive(Clone, Copy)]
+    struct RawTok<'a> {
+        start: usize,
+        end: usize,
+        kind: RawKind<'a>,
+    }
+
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum TokKind<'a> {
+        Word(&'a str),
+        ChainPart,
+        Dot,
+        DoubleColon,
+        LParen,
+        RParen,
+        Comma,
+        Star,
+        Semicolon,
+        Other,
+        Unclassifiable,
+    }
+    #[derive(Clone, Copy)]
+    struct Tok<'a> {
+        start: usize,
+        end: usize,
+        kind: TokKind<'a>,
+    }
+
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum ParenKind {
+        Normal,
+        FromGroup,
+        CastBeforeAs,
+        CastAfterAs,
+    }
+    #[derive(Clone, Copy)]
+    struct ParenFrame {
+        kind: ParenKind,
+        in_from_clause: bool,
+        expect_relation: bool,
+    }
+
+    let mut raw_tokens: Vec<RawTok<'_>> = Vec::new();
+    let mut saw_unclosed = false;
+    scan_spanned(expr, ScanOptions::for_redact_mode(grammar, mode), |start, end, span| {
+        match span {
+            RawSpan::Whitespace(_)
+            | RawSpan::BlockComment { closed: true, .. }
+            | RawSpan::LineComment { .. } => return true,
+            RawSpan::StringLiteral { closed: false, .. }
+            | RawSpan::QuotedIdentifier { closed: false, .. }
+            | RawSpan::DollarString { closed: false, .. }
+            | RawSpan::BlockComment { closed: false, .. } => {
+                saw_unclosed = true;
+                return false;
+            }
+            RawSpan::Punct(p) if !p.is_empty() && p.bytes().all(|b| b == b'.') => {
+                for offset in 0..p.len() {
+                    raw_tokens.push(RawTok { start: start + offset, end: start + offset + 1, kind: RawKind::Dot });
+                }
+                return true;
+            }
+            _ => {}
+        }
+        let kind = match span {
+            RawSpan::Word(w) => RawKind::Word(w),
+            RawSpan::QuotedIdentifier { closed: true, .. } => RawKind::QuotedIdent,
+            RawSpan::StringLiteral { quote: '"', closed: true, .. } => RawKind::DoubleQuoted,
+            RawSpan::Number(raw) => {
+                if raw.starts_with('.') {
+                    RawKind::NumberLeadingDot
+                } else if raw.ends_with('.') {
+                    RawKind::NumberTrailingDot
+                } else if raw.as_bytes().contains(&b'.') {
+                    RawKind::NumberWithDot
+                } else {
+                    RawKind::NumberNoDot
+                }
+            }
+            RawSpan::Marker("?") => RawKind::MaskedPlaceholder,
+            RawSpan::Punct("::") => RawKind::DoubleColon,
+            RawSpan::Punct("(") => RawKind::LParen,
+            RawSpan::Punct(")") => RawKind::RParen,
+            RawSpan::Punct(",") => RawKind::Comma,
+            RawSpan::Punct("*") => RawKind::Star,
+            RawSpan::Punct(p) if p.as_bytes().contains(&b'.') => RawKind::Unclassifiable,
+            RawSpan::Semicolon => RawKind::Semicolon,
+            RawSpan::OpaqueText(_) => RawKind::Unclassifiable,
+            _ => RawKind::Other,
+        };
+        raw_tokens.push(RawTok { start, end, kind });
+        true
+    });
+    if saw_unclosed {
+        return None;
+    }
+
+    // Resolve dot-bearing numeric spans into `Dot` + `ChainPart` whenever they participate in a
+    // dotted chain (e.g. `prod_db.2026orders.k`, `prod_db..2026orders`, `2026.orders`), while
+    // leaving standalone decimal literals (`SELECT .5`, `THEN 1.5`, `1. FROM t`, `1. + 2`) as
+    // `Other`.
+    let is_plain_decimal_tail = |tail: &str| -> bool {
+        let bytes = tail.as_bytes();
+        let mut idx = 0usize;
+        while idx < bytes.len() && bytes[idx].is_ascii_digit() {
+            idx += 1;
+        }
+        if idx == 0 {
+            return false;
+        }
+        if idx == bytes.len() {
+            return true;
+        }
+        if matches!(bytes[idx], b'e' | b'E') {
+            idx += 1;
+            if idx < bytes.len() && matches!(bytes[idx], b'+' | b'-') {
+                idx += 1;
+            }
+            let exp_start = idx;
+            while idx < bytes.len() && bytes[idx].is_ascii_digit() {
+                idx += 1;
+            }
+            return idx > exp_start && idx == bytes.len();
+        }
+        false
+    };
+    let mut tokens: Vec<Tok<'_>> = Vec::with_capacity(raw_tokens.len());
+    for (idx, rt) in raw_tokens.iter().copied().enumerate() {
+        let prev_is_dot = tokens.last().is_some_and(|t| matches!(t.kind, TokKind::Dot));
+        let prev_part_adjacent_or_comment = tokens.last().is_some_and(|t| {
+            let is_non_kw_part = match t.kind {
+                TokKind::ChainPart => true,
+                TokKind::Word(w) => {
+                    t.end == rt.start
+                        || !(CLAUSE_TERMINATORS.iter().any(|kw| w.eq_ignore_ascii_case(kw))
+                            || matches!(
+                                w.to_ascii_uppercase().as_str(),
+                                "FROM"
+                                    | "JOIN"
+                                    | "STRAIGHT_JOIN"
+                                    | "INTO"
+                                    | "UPDATE"
+                                    | "TABLE"
+                                    | "AS"
+                                    | "ON"
+                                    | "USING"
+                                    | "AND"
+                                    | "OR"
+                                    | "NOT"
+                                    | "IN"
+                                    | "IS"
+                                    | "CASE"
+                                    | "WHEN"
+                                    | "THEN"
+                                    | "ELSE"
+                                    | "BETWEEN"
+                                    | "LIKE"
+                                    | "ILIKE"
+                                    | "BY"
+                            ))
+                }
+                _ => false,
+            };
+            if !is_non_kw_part {
+                return false;
+            }
+            t.end == rt.start || expr[t.end..rt.start].contains("/*") || expr[t.end..rt.start].contains("--")
+        });
+        let next_is_dot = raw_tokens
+            .get(idx + 1)
+            .is_some_and(|t| matches!(t.kind, RawKind::Dot | RawKind::NumberLeadingDot));
+        let next_adjacent_chain_or_star = raw_tokens.get(idx + 1).is_some_and(|t| {
+            let chain_like = matches!(
+                t.kind,
+                RawKind::Word(_)
+                    | RawKind::QuotedIdent
+                    | RawKind::DoubleQuoted
+                    | RawKind::NumberNoDot
+                    | RawKind::NumberWithDot
+                    | RawKind::NumberLeadingDot
+                    | RawKind::NumberTrailingDot
+                    | RawKind::MaskedPlaceholder
+                    | RawKind::Star
+            );
+            chain_like
+                && (t.start == rt.end || expr[rt.end..t.start].contains("/*") || expr[rt.end..t.start].contains("--"))
+        });
+        match rt.kind {
+            RawKind::Word(w) => tokens.push(Tok { start: rt.start, end: rt.end, kind: TokKind::Word(w) }),
+            RawKind::QuotedIdent | RawKind::DoubleQuoted | RawKind::NumberNoDot | RawKind::MaskedPlaceholder => {
+                tokens.push(Tok { start: rt.start, end: rt.end, kind: TokKind::ChainPart });
+            }
+            RawKind::NumberLeadingDot => {
+                let tail = &expr[rt.start + 1..rt.end];
+                if prev_is_dot || prev_part_adjacent_or_comment || next_is_dot || !is_plain_decimal_tail(tail) {
+                    tokens.push(Tok { start: rt.start, end: rt.start + 1, kind: TokKind::Dot });
+                    if rt.start + 1 < rt.end {
+                        tokens.push(Tok { start: rt.start + 1, end: rt.end, kind: TokKind::ChainPart });
+                    }
+                } else {
+                    tokens.push(Tok { start: rt.start, end: rt.end, kind: TokKind::Other });
+                }
+            }
+            RawKind::NumberTrailingDot => {
+                if prev_is_dot || next_is_dot || next_adjacent_chain_or_star {
+                    if rt.start < rt.end - 1 {
+                        tokens.push(Tok { start: rt.start, end: rt.end - 1, kind: TokKind::ChainPart });
+                    }
+                    tokens.push(Tok { start: rt.end - 1, end: rt.end, kind: TokKind::Dot });
+                } else {
+                    tokens.push(Tok { start: rt.start, end: rt.end, kind: TokKind::Other });
+                }
+            }
+            RawKind::NumberWithDot => {
+                let slice = &expr[rt.start..rt.end];
+                let dot_off = slice.find('.').unwrap_or(0);
+                let after_dot_starts_ident = slice
+                    .as_bytes()
+                    .get(dot_off + 1)
+                    .is_some_and(|b| b.is_ascii_alphabetic() || *b == b'_');
+                if prev_is_dot || next_is_dot || after_dot_starts_ident {
+                    tokens.push(Tok { start: rt.start, end: rt.start + dot_off, kind: TokKind::ChainPart });
+                    tokens.push(Tok {
+                        start: rt.start + dot_off,
+                        end: rt.start + dot_off + 1,
+                        kind: TokKind::Dot,
+                    });
+                    tokens.push(Tok { start: rt.start + dot_off + 1, end: rt.end, kind: TokKind::ChainPart });
+                } else {
+                    tokens.push(Tok { start: rt.start, end: rt.end, kind: TokKind::Other });
+                }
+            }
+            RawKind::Dot => tokens.push(Tok { start: rt.start, end: rt.end, kind: TokKind::Dot }),
+            RawKind::DoubleColon => tokens.push(Tok { start: rt.start, end: rt.end, kind: TokKind::DoubleColon }),
+            RawKind::LParen => tokens.push(Tok { start: rt.start, end: rt.end, kind: TokKind::LParen }),
+            RawKind::RParen => tokens.push(Tok { start: rt.start, end: rt.end, kind: TokKind::RParen }),
+            RawKind::Comma => tokens.push(Tok { start: rt.start, end: rt.end, kind: TokKind::Comma }),
+            RawKind::Star => tokens.push(Tok { start: rt.start, end: rt.end, kind: TokKind::Star }),
+            RawKind::Semicolon => tokens.push(Tok { start: rt.start, end: rt.end, kind: TokKind::Semicolon }),
+            RawKind::Other => tokens.push(Tok { start: rt.start, end: rt.end, kind: TokKind::Other }),
+            RawKind::Unclassifiable => tokens.push(Tok { start: rt.start, end: rt.end, kind: TokKind::Unclassifiable }),
+        }
+    }
+
+    let mut stack = vec![ParenFrame { kind: ParenKind::Normal, in_from_clause: false, expect_relation: false }];
+    let mut expect_cast_lparen = false;
+    let mut expect_type = false;
+    let mut drop_ranges: Vec<(usize, usize)> = Vec::new();
+    let mut i = 0usize;
+
+    while i < tokens.len() {
+        let tok = tokens[i];
+        match tok.kind {
+            TokKind::Unclassifiable => {
+                let adj_dot = (i > 0 && matches!(tokens[i - 1].kind, TokKind::Dot))
+                    || tokens.get(i + 1).is_some_and(|t| matches!(t.kind, TokKind::Dot));
+                if adj_dot {
+                    return None;
+                }
+                stack.last_mut().expect("non-empty stack").expect_relation = false;
+                expect_cast_lparen = false;
+                expect_type = false;
+                i += 1;
+            }
+            TokKind::Dot => {
+                // Only valid unattached dot is composite field access right after `)` (e.g. `(rec).field`).
+                let after_rparen = i > 0 && matches!(tokens[i - 1].kind, TokKind::RParen);
+                if !after_rparen {
+                    return None;
+                }
+                let mut dots = 0usize;
+                let mut k = i;
+                while k < tokens.len() && matches!(tokens[k].kind, TokKind::Dot) {
+                    dots += 1;
+                    k += 1;
+                }
+                if dots != 1 || k >= tokens.len() || !matches!(tokens[k].kind, TokKind::Word(_) | TokKind::ChainPart) {
+                    return None;
+                }
+                let mut parts: Vec<(usize, usize)> = vec![(tokens[k].start, tokens[k].end)];
+                k += 1;
+                while k < tokens.len() && matches!(tokens[k].kind, TokKind::Dot) {
+                    let mut mid_dots = 0usize;
+                    while k < tokens.len() && matches!(tokens[k].kind, TokKind::Dot) {
+                        mid_dots += 1;
+                        k += 1;
+                    }
+                    if mid_dots != 1 || k >= tokens.len() || !matches!(tokens[k].kind, TokKind::Word(_) | TokKind::ChainPart) {
+                        return None;
+                    }
+                    parts.push((tokens[k].start, tokens[k].end));
+                    k += 1;
+                }
+                if parts.len() > keep_parts {
+                    let keep_from = parts[parts.len() - keep_parts].0;
+                    drop_ranges.push((parts[0].0, keep_from));
+                }
+                stack.last_mut().expect("non-empty stack").expect_relation = false;
+                expect_cast_lparen = false;
+                expect_type = false;
+                i = k;
+            }
+            TokKind::Word(w) if !tokens.get(i + 1).is_some_and(|t| matches!(t.kind, TokKind::Dot)) => {
+                let frame = stack.last_mut().expect("non-empty stack");
+                if !frame.expect_relation
+                    && !expect_type
+                    && (w.eq_ignore_ascii_case("CAST")
+                        || w.eq_ignore_ascii_case("TRY_CAST")
+                        || w.eq_ignore_ascii_case("SAFE_CAST"))
+                {
+                    expect_cast_lparen = true;
+                    i += 1;
+                    continue;
+                }
+                if frame.kind == ParenKind::CastBeforeAs && w.eq_ignore_ascii_case("AS") {
+                    frame.kind = ParenKind::CastAfterAs;
+                    expect_type = true;
+                    expect_cast_lparen = false;
+                    i += 1;
+                    continue;
+                }
+                if w.eq_ignore_ascii_case("FROM")
+                    || w.eq_ignore_ascii_case("JOIN")
+                    || w.eq_ignore_ascii_case("STRAIGHT_JOIN")
+                    || w.eq_ignore_ascii_case("UPDATE")
+                {
+                    frame.in_from_clause = true;
+                    frame.expect_relation = true;
+                    expect_type = false;
+                    expect_cast_lparen = false;
+                    i += 1;
+                    continue;
+                }
+                if w.eq_ignore_ascii_case("INTO") || w.eq_ignore_ascii_case("TABLE") {
+                    frame.expect_relation = true;
+                    expect_type = false;
+                    expect_cast_lparen = false;
+                    i += 1;
+                    continue;
+                }
+                if frame.expect_relation && RELATION_MODIFIERS.iter().any(|kw| w.eq_ignore_ascii_case(kw)) {
+                    expect_type = false;
+                    expect_cast_lparen = false;
+                    i += 1;
+                    continue;
+                }
+                if w.eq_ignore_ascii_case("ON") || w.eq_ignore_ascii_case("USING") {
+                    frame.expect_relation = false;
+                    expect_type = false;
+                    expect_cast_lparen = false;
+                    i += 1;
+                    continue;
+                }
+                if CLAUSE_TERMINATORS.iter().any(|kw| w.eq_ignore_ascii_case(kw)) {
+                    frame.in_from_clause = false;
+                    frame.expect_relation = false;
+                    expect_type = false;
+                    expect_cast_lparen = false;
+                    i += 1;
+                    continue;
+                }
+                // Standalone 1-part identifier/word consumes single-shot relation/type expectations.
+                frame.expect_relation = false;
+                expect_type = false;
+                expect_cast_lparen = false;
+                i += 1;
+            }
+            TokKind::Word(_) | TokKind::ChainPart => {
+                let mut parts: Vec<(usize, usize)> = vec![(tok.start, tok.end)];
+                let mut after_last_empty: Option<usize> = None;
+                let mut next_is_dot_star = false;
+                let mut drop_to_star: Option<usize> = None;
+                let mut k = i + 1;
+                while k < tokens.len() && matches!(tokens[k].kind, TokKind::Dot) {
+                    let mut dots = 0usize;
+                    while k < tokens.len() && matches!(tokens[k].kind, TokKind::Dot) {
+                        dots += 1;
+                        k += 1;
+                    }
+                    if k < tokens.len() && matches!(tokens[k].kind, TokKind::Word(_) | TokKind::ChainPart) {
+                        if dots > 1 {
+                            after_last_empty = Some(parts.len());
+                        }
+                        parts.push((tokens[k].start, tokens[k].end));
+                        k += 1;
+                    } else if k < tokens.len() && matches!(tokens[k].kind, TokKind::Star) {
+                        if dots > 1 {
+                            drop_to_star = Some(tokens[k].start);
+                        } else {
+                            next_is_dot_star = true;
+                        }
+                        k += 1;
+                        break;
+                    } else {
+                        // Dangling `.` / `..` or unclassifiable token immediately after `.`.
+                        return None;
+                    }
+                }
+                let next_is_lparen = !next_is_dot_star
+                    && drop_to_star.is_none()
+                    && k < tokens.len()
+                    && matches!(tokens[k].kind, TokKind::LParen);
+                let next_is_rparen_dot = !next_is_dot_star
+                    && drop_to_star.is_none()
+                    && k + 1 < tokens.len()
+                    && matches!(tokens[k].kind, TokKind::RParen)
+                    && matches!(tokens[k + 1].kind, TokKind::Dot);
+                let frame = stack.last_mut().expect("non-empty stack");
+                let in_relation_pos = frame.expect_relation;
+                let in_type_pos = expect_type;
+                frame.expect_relation = false;
+                expect_type = false;
+                expect_cast_lparen = false;
+
+                if let Some(star_start) = drop_to_star {
+                    drop_ranges.push((parts[0].0, star_start));
+                } else {
+                    let max_keep = if in_relation_pos
+                        || in_type_pos
+                        || next_is_lparen
+                        || next_is_dot_star
+                        || next_is_rparen_dot
+                    {
+                        keep_parts
+                    } else {
+                        keep_parts + 1
+                    };
+                    let base = after_last_empty.unwrap_or(0);
+                    let keep_from_idx = if parts.len() - base > max_keep { parts.len() - max_keep } else { base };
+                    if keep_from_idx > 0 {
+                        drop_ranges.push((parts[0].0, parts[keep_from_idx].0));
+                    }
+                }
+                i = k;
+            }
+            TokKind::DoubleColon => {
+                expect_type = true;
+                expect_cast_lparen = false;
+                i += 1;
+            }
+            TokKind::LParen => {
+                if stack.len() > crate::sql::MAX_REDACT_PAREN_DEPTH {
+                    return None;
+                }
+                let frame = stack.last_mut().expect("non-empty stack");
+                let next_frame = if expect_cast_lparen {
+                    ParenFrame { kind: ParenKind::CastBeforeAs, in_from_clause: false, expect_relation: false }
+                } else if frame.expect_relation {
+                    frame.expect_relation = false;
+                    ParenFrame { kind: ParenKind::FromGroup, in_from_clause: true, expect_relation: true }
+                } else {
+                    ParenFrame { kind: ParenKind::Normal, in_from_clause: false, expect_relation: false }
+                };
+                stack.push(next_frame);
+                expect_cast_lparen = false;
+                expect_type = false;
+                i += 1;
+            }
+            TokKind::RParen => {
+                if stack.len() > 1 {
+                    stack.pop();
+                }
+                expect_cast_lparen = false;
+                expect_type = false;
+                i += 1;
+            }
+            TokKind::Comma => {
+                let frame = stack.last_mut().expect("non-empty stack");
+                frame.expect_relation = frame.in_from_clause;
+                expect_cast_lparen = false;
+                expect_type = false;
+                i += 1;
+            }
+            TokKind::Semicolon => {
+                let frame = stack.last_mut().expect("non-empty stack");
+                frame.in_from_clause = false;
+                frame.expect_relation = false;
+                expect_cast_lparen = false;
+                expect_type = false;
+                i += 1;
+            }
+            TokKind::Star | TokKind::Other => {
+                stack.last_mut().expect("non-empty stack").expect_relation = false;
+                expect_cast_lparen = false;
+                expect_type = false;
+                i += 1;
+            }
+        }
+    }
+
+    Some(drop_ranges)
 }
 
 fn expression_contains_disallowed_colon(expr: &str, grammar: &GrammarProfile) -> bool {
@@ -2148,6 +2663,12 @@ fn redact_single_text_line_depth(
             }
             return (format!("{indent}{key}: …"), false);
         }
+        if is_object_text_label(trimmed_key, vocab) {
+            return match redact_object_label_list(value, grammar, vocab.ident_keep_parts) {
+                Some(redacted) => (format!("{indent}{key}: {redacted}"), false),
+                None => (format!("{indent}…"), false),
+            };
+        }
         if is_known_text_label(trimmed_key, vocab) {
             return match redact_text_plan_expression(value, grammar, vocab) {
                 Some(redacted) => (format!("{indent}{key}: {redacted}"), true),
@@ -2161,6 +2682,7 @@ fn redact_single_text_line_depth(
     if let Some(header) = body.strip_suffix(':') {
         let trimmed_header = header.trim();
         if vocab.text_measures.iter().any(|(m, _)| m.eq_ignore_ascii_case(trimmed_header))
+            || is_object_text_label(trimmed_header, vocab)
             || is_known_text_label(trimmed_header, vocab)
             || (worker_depth == 0 && is_parallel_worker_label(trimmed_header, vocab))
         {

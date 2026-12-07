@@ -6,18 +6,17 @@ use culprit_model::plan::{
     PlanParentRelationship, PortablePlan as Plan, is_hex_hash, is_iso_timestamp, is_server_version,
     is_valid_decoded_plan_ident, is_valid_subplan_name, plan_redaction_codes as codes, redact_json_prop_for_profile,
     redact_plan_expression_for_grammar, sanitize_plan_index_hint, sanitize_plan_relation_name,
-    sanitize_scanner_identifier_keep, sanitize_sql_type_name,
+    sanitize_scanner_identifier_keep, sanitize_sql_type_name, strip_expression_db_qualifiers,
 };
 use culprit_model::{PlanPolicy, PlanProfile, Properties, catalog_key, dialect::GrammarProfile};
 
 pub use culprit_model::plan::is_measurement;
-use culprit_model::sql::{redact_sql_for_grammar, strip_database, strip_parts};
+use culprit_model::sql::{redact_sql_for_grammar, strip_parts};
 
 #[derive(Clone, Copy)]
 struct PlanRedaction {
     grammar: &'static GrammarProfile,
     plan: &'static PlanProfile,
-    redact_database_qualifiers: bool,
     preserve_subplan_references: bool,
     redact_parameter_type_schema: bool,
     ident_keep_parts: usize,
@@ -29,7 +28,6 @@ impl PlanRedaction {
         Self {
             grammar: policy.grammar(),
             plan: policy.plan_profile(),
-            redact_database_qualifiers: policy.redact_database_qualifiers(),
             preserve_subplan_references: policy.preserve_subplan_references(),
             redact_parameter_type_schema: policy.redact_parameter_type_schema(),
             ident_keep_parts: policy.plan_ident_keep_parts(),
@@ -198,12 +196,14 @@ fn redact_plan_text(text: &str, policy: PlanRedaction) -> String {
     if text.len() > MAX_PLAN_BYTES {
         return "…".into();
     }
-    let redacted = if policy.preserve_subplan_references {
-        redact_plan_expression(text, policy)
-    } else {
-        redact_sql_for_grammar(text, policy.grammar)
+    let Some(stripped) = strip_expression_db_qualifiers(text, policy.grammar, policy.ident_keep_parts) else {
+        return "…".into();
     };
-    if policy.redact_database_qualifiers { strip_database(&redacted) } else { redacted }
+    if policy.preserve_subplan_references {
+        redact_plan_expression(&stripped, policy)
+    } else {
+        redact_sql_for_grammar(&stripped, policy.grammar)
+    }
 }
 
 fn sanitize_index_columns(list: &[PlanIndexColumns], grammar: &GrammarProfile) -> Vec<PlanIndexColumns> {
@@ -640,6 +640,7 @@ mod tests {
         plan_synthetic_targets: &[],
         plan_table_operators: &[],
         plan_safe_descriptions: &[],
+        plan_object_labels: &[],
     };
 
     fn test_policy() -> PlanPolicy {

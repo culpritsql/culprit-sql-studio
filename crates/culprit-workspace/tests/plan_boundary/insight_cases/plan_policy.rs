@@ -550,6 +550,7 @@ fn fixture_policy(
         plan_synthetic_targets: base.plan.plan_synthetic_targets,
         plan_table_operators: base.plan.plan_table_operators,
         plan_safe_descriptions: base.plan.plan_safe_descriptions,
+        plan_object_labels: base.plan.plan_object_labels,
     }));
     culprit_core::PlanPolicy { plan, ..base }
 }

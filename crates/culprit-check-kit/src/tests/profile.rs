@@ -174,6 +174,7 @@ static PLAN: PlanProfile = PlanProfile {
     plan_synthetic_targets: &[],
     plan_table_operators: &[],
     plan_safe_descriptions: &[],
+    plan_object_labels: &[],
 };
 
 static CATALOG: CatalogProfile = CatalogProfile {
