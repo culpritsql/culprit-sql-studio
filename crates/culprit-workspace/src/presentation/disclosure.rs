@@ -1,21 +1,34 @@
 //! Project an admitted report for publication without rerunning its checks.
 //!
-//! Both [`Report`] and [`OperationalReports`] are destructured exhaustively (no `..`) so adding any new field
-//! breaks the build until an explicit disclosure rule is assigned to it.
+//! [`Report`], [`OperationalReports`], and every retained nested projection struct are destructured
+//! exhaustively (no `..`) so adding any new field breaks the build until an explicit disclosure rule
+//! is assigned to it.
 
 use std::collections::BTreeMap;
 
-use culprit_core::page_server_read_report::{PageServerReadEntryIdentity, PageServerReadReport};
-use culprit_core::{
-    CompilationReport, OperationalReports, PageWaitReport, RefinementDecision, RefinementOutcome, Report,
-    ResolvedReport, Result, TaskSpaceReport,
+use culprit_core::page_server_read_report::{
+    PageServerReadEntry, PageServerReadEntryIdentity, PageServerReadExplanation, PageServerReadReport,
 };
-use culprit_model::SensitiveKind;
+use culprit_core::reports::query_store_statement_report::QueryStoreStatementExplanation;
+use culprit_core::telemetry::TaskSpaceIdentity;
+use culprit_core::{
+    CheckAssessment, CompilationExplanation, CompilationReport, LockedCheck, ObservedWaitResource, OperationalReports,
+    PageWaitActivityReference, PageWaitBlockingContext, PageWaitBlockingParticipation, PageWaitExplanation,
+    PageWaitReport, PageWaitTaskReference, RefinementDecision, RefinementOutcome, Report, ResolvedReport, Result,
+    TaskSpaceCurrentRequest, TaskSpaceExplanation, TaskSpaceReport,
+};
+use culprit_model::catalog::{TableDdl, TableDdlItem};
 use culprit_model::disclosure::SqlDisclosure;
+use culprit_model::finding::{ForeignKeyIndex, IndexNote, PlanIndexUse, RunsSaid, Summary};
 use culprit_model::plan::DefinitionPayload;
+use culprit_model::workload::{StatementActivity, StatementCost};
+use culprit_model::{NativeQueryIdentity, SensitiveKind};
 
 use crate::presentation::findings::{self, FixSql};
-use crate::presentation::mask::{IdentityMasker, mask_finding_id_str, project_generic_section, project_jobs_section};
+use crate::presentation::mask::{
+    IdentityMasker, mask_activity_key, mask_finding_id_str, mask_native_identity, project_generic_section,
+    project_jobs_section,
+};
 
 fn mask_string(value: &mut String, policy: SqlDisclosure) {
     *value = policy.opaque(value).into();
@@ -34,101 +47,324 @@ fn mask_strings(values: &mut [String], policy: SqlDisclosure) {
 }
 
 fn project_definition(payload: &mut DefinitionPayload, policy: SqlDisclosure) {
-    if let DefinitionPayload::Available { text, .. } = payload {
-        *payload = DefinitionPayload::from_redacted_text(policy.sql(text).into_owned());
+    match payload {
+        DefinitionPayload::Available { text, sha256: _, redaction_version: _ } => {
+            *payload = DefinitionPayload::from_redacted_text(policy.sql(text).into_owned());
+        }
+        DefinitionPayload::Unavailable { reason: _ } => {}
     }
 }
 
 fn project_metrics(metrics: &mut [culprit_core::Metric], policy: SqlDisclosure) {
-    for metric in metrics {
-        mask_string(&mut metric.label, policy);
-        mask_opt_string(&mut metric.text, policy);
+    for culprit_core::Metric { label, value: _, unit: _, text, key: _ } in metrics {
+        mask_string(label, policy);
+        mask_opt_string(text, policy);
     }
 }
 
-fn project_task_space(report: &mut TaskSpaceReport, policy: SqlDisclosure) {
-    mask_opt_string(&mut report.source_reason, policy);
-    mask_string(&mut report.title, policy);
-    mask_string(&mut report.summary, policy);
-    mask_strings(&mut report.limitations, policy);
-    for entry in &mut report.entries {
-        if let Some(current) = &mut entry.current_request {
-            project_definition(&mut current.statement, policy);
-            current.client = None;
+fn project_query_store_statement(
+    statement: &mut QueryStoreStatementExplanation,
+    policy: SqlDisclosure,
+    masker: &IdentityMasker<'_>,
+) {
+    let QueryStoreStatementExplanation {
+        binding: _,
+        definition,
+        origin: _,
+        monitoring_template_id,
+        preview,
+        preview_truncated: _,
+        unavailable: _,
+        unavailable_explanation,
+        explanation,
+    } = statement;
+    *definition = None;
+    *monitoring_template_id = masker.mask_opt(policy, SensitiveKind::NativeIdentity, monitoring_template_id.as_deref());
+    *preview = preview.as_deref().map(|sql| policy.sql(sql).into_owned());
+    mask_opt_string(unavailable_explanation, policy);
+    mask_string(explanation, policy);
+}
+
+fn project_task_space(report: &mut TaskSpaceReport, policy: SqlDisclosure, masker: &IdentityMasker<'_>) {
+    let TaskSpaceReport { source_state: _, source_reason, title, summary, limitations, entries } = report;
+    mask_opt_string(source_reason, policy);
+    mask_string(title, policy);
+    mask_string(summary, policy);
+    mask_strings(limitations, policy);
+    for entry in entries {
+        let TaskSpaceExplanation {
+            observation_key,
+            task,
+            activity: _,
+            current_request,
+            title,
+            explanation,
+            investigation,
+            verify,
+        } = entry;
+        *observation_key = masker.mask_if(policy, SensitiveKind::ObservationId, observation_key);
+        let TaskSpaceIdentity { session_id, request_id, execution_context_id } = task;
+        *session_id = masker.mask_if(policy, SensitiveKind::SessionId, session_id);
+        *request_id = masker.mask_if(policy, SensitiveKind::NativeIdentity, request_id);
+        *execution_context_id = masker.mask_if(policy, SensitiveKind::NativeIdentity, execution_context_id);
+        if let Some(current) = current_request {
+            let TaskSpaceCurrentRequest { request, observed_from: _, observed_until: _, statement, client } = current;
+            *request = mask_activity_key(request, policy, masker);
+            project_definition(statement, policy);
+            *client = None;
         }
-        mask_string(&mut entry.title, policy);
-        mask_string(&mut entry.explanation, policy);
-        mask_string(&mut entry.investigation, policy);
-        mask_string(&mut entry.verify, policy);
+        mask_string(title, policy);
+        mask_string(explanation, policy);
+        mask_string(investigation, policy);
+        mask_string(verify, policy);
     }
 }
 
-fn project_page_waits(report: &mut PageWaitReport, policy: SqlDisclosure) {
-    mask_opt_string(&mut report.source_reason, policy);
-    mask_string(&mut report.title, policy);
-    mask_string(&mut report.summary, policy);
-    mask_strings(&mut report.limitations, policy);
+fn project_page_waits(report: &mut PageWaitReport, policy: SqlDisclosure, masker: &IdentityMasker<'_>) {
+    let PageWaitReport { source_state: _, source_reason, title, summary, recorded_incident, limitations, entries } =
+        report;
+    mask_opt_string(source_reason, policy);
+    mask_string(title, policy);
+    mask_string(summary, policy);
+    mask_strings(limitations, policy);
     // Recorded incidents and requests carry non-optional DiagnosticEvidenceRef (manifest_sha256,
     // source_scope_id, native_key) alongside raw SQL and ActivityClient PII; withdraw them whole.
-    report.recorded_incident = None;
-    for entry in &mut report.entries {
-        entry.recorded_request = None;
-        entry.blocking.basis = None;
-        for context in &mut entry.blocking.contexts {
-            context.reference.evidence = None;
+    *recorded_incident = None;
+    for entry in entries {
+        let PageWaitExplanation {
+            observation_key,
+            request_key,
+            task,
+            resource,
+            recorded_request,
+            blocking,
+            title,
+            explanation,
+            investigation,
+            verify,
+        } = entry;
+        *observation_key = masker.mask_if(policy, SensitiveKind::ObservationId, observation_key);
+        *request_key = mask_activity_key(request_key, policy, masker);
+        if let Some(PageWaitTaskReference { task_address, execution_context_id: _ }) = task {
+            *task_address = masker.mask_if(policy, SensitiveKind::NativeIdentity, task_address);
         }
-        mask_string(&mut entry.title, policy);
-        mask_string(&mut entry.explanation, policy);
-        mask_string(&mut entry.investigation, policy);
-        mask_string(&mut entry.verify, policy);
+        let ObservedWaitResource { kind: _, native } = resource;
+        *native = mask_native_identity(native, SensitiveKind::NativeIdentity, policy, masker);
+        *recorded_request = None;
+        let PageWaitBlockingParticipation { basis, reported_owners, contexts, context_count: _, issues: _ } = blocking;
+        *basis = None;
+        reported_owners.clear();
+        for context in contexts {
+            let PageWaitBlockingContext { reference, scope: _, state, command } = context;
+            let PageWaitActivityReference { activity, statement, evidence } = reference;
+            *activity = mask_activity_key(activity, policy, masker);
+            if let Some(stmt) = statement {
+                *stmt = mask_native_identity(stmt, SensitiveKind::NativeIdentity, policy, masker);
+            }
+            *evidence = None;
+            mask_string(state, policy);
+            mask_opt_string(command, policy);
+        }
+        mask_string(title, policy);
+        mask_string(explanation, policy);
+        mask_string(investigation, policy);
+        mask_string(verify, policy);
     }
 }
 
-fn project_query_compilation(report: &mut CompilationReport, policy: SqlDisclosure) {
-    mask_opt_string(&mut report.source_reason, policy);
-    mask_string(&mut report.title, policy);
-    mask_string(&mut report.summary, policy);
-    mask_strings(&mut report.limitations, policy);
-    report.definition_read = None;
-    report.comparison = None;
-    for entry in &mut report.entries {
-        mask_string(&mut entry.title, policy);
-        mask_string(&mut entry.explanation, policy);
-        project_metrics(&mut entry.metrics, policy);
-        mask_string(&mut entry.investigation, policy);
-        mask_string(&mut entry.verify, policy);
-        if let Some(statement) = &mut entry.statement {
-            statement.definition = None;
-            statement.preview = statement.preview.as_deref().map(|sql| policy.sql(sql).into_owned());
-            mask_opt_string(&mut statement.unavailable_explanation, policy);
-            mask_string(&mut statement.explanation, policy);
+fn project_query_compilation(report: &mut CompilationReport, policy: SqlDisclosure, masker: &IdentityMasker<'_>) {
+    let CompilationReport {
+        source_state: _,
+        source_reason,
+        title,
+        summary,
+        limitations,
+        entries,
+        definition_read,
+        comparison,
+    } = report;
+    mask_opt_string(source_reason, policy);
+    mask_string(title, policy);
+    mask_string(summary, policy);
+    mask_strings(limitations, policy);
+    *definition_read = None;
+    *comparison = None;
+    for entry in entries {
+        let CompilationExplanation {
+            observation_key,
+            identity,
+            title,
+            explanation,
+            metrics,
+            investigation,
+            verify,
+            statement,
+        } = entry;
+        *observation_key = masker.mask_if(policy, SensitiveKind::ObservationId, observation_key);
+        let NativeQueryIdentity { query_id, qualifiers } = identity;
+        *query_id = masker.mask_if(policy, SensitiveKind::NativeIdentity, query_id);
+        for value in qualifiers.values_mut() {
+            *value = masker.mask_if(policy, SensitiveKind::NativeQualifierValue, value);
+        }
+        mask_string(title, policy);
+        mask_string(explanation, policy);
+        project_metrics(metrics, policy);
+        mask_string(investigation, policy);
+        mask_string(verify, policy);
+        if let Some(statement) = statement {
+            project_query_store_statement(statement, policy, masker);
         }
     }
 }
 
-fn project_page_server_reads(report: &mut PageServerReadReport, policy: SqlDisclosure) {
-    mask_opt_string(&mut report.source_reason, policy);
-    mask_string(&mut report.title, policy);
-    mask_string(&mut report.summary, policy);
-    mask_strings(&mut report.limitations, policy);
-    report.runtime_read = None;
-    report.reference_coverage = None;
-    report.definition_read = None;
+fn project_page_server_reads(report: &mut PageServerReadReport, policy: SqlDisclosure, masker: &IdentityMasker<'_>) {
+    let PageServerReadReport {
+        source,
+        availability: _,
+        read_complete: _,
+        selected_rows: _,
+        observed_rows: _,
+        presentation_limited: _,
+        source_state: _,
+        source_reason,
+        title,
+        summary,
+        limitations,
+        entries,
+        runtime_read,
+        reference_coverage,
+        definition_read,
+    } = report;
+    mask_string(source, policy);
+    mask_opt_string(source_reason, policy);
+    mask_string(title, policy);
+    mask_string(summary, policy);
+    mask_strings(limitations, policy);
+    *runtime_read = None;
+    *reference_coverage = None;
+    *definition_read = None;
     // RuntimeFragment entries carry non-optional CapturedRecordReference (manifest/scope/record receipts).
-    report.entries.retain(|entry| matches!(entry.identity, PageServerReadEntryIdentity::RecordedPlan { .. }));
-    for entry in &mut report.entries {
-        mask_string(&mut entry.explanation.title, policy);
-        mask_string(&mut entry.explanation.summary, policy);
-        project_metrics(&mut entry.explanation.metrics, policy);
-        mask_strings(&mut entry.explanation.limitations, policy);
-        mask_string(&mut entry.explanation.investigate, policy);
-        mask_string(&mut entry.explanation.verify, policy);
-        if let Some(statement) = &mut entry.statement {
-            statement.definition = None;
-            statement.preview = statement.preview.as_deref().map(|sql| policy.sql(sql).into_owned());
-            mask_opt_string(&mut statement.unavailable_explanation, policy);
-            mask_string(&mut statement.explanation, policy);
+    entries.retain(|entry| match &entry.identity {
+        PageServerReadEntryIdentity::RuntimeFragment { reference: _, native: _ } => false,
+        PageServerReadEntryIdentity::RecordedPlan {
+            query_label: _,
+            plan_label: _,
+            native_plan: _,
+            native_fragment: _,
+            native_fragments: _,
+            execution_type: _,
+        } => true,
+    });
+    for entry in entries {
+        let PageServerReadEntry { identity, executions, explanation, statement } = entry;
+        match identity {
+            PageServerReadEntryIdentity::RuntimeFragment { reference: _, native: _ } => {}
+            PageServerReadEntryIdentity::RecordedPlan {
+                query_label,
+                plan_label,
+                native_plan,
+                native_fragment,
+                native_fragments,
+                execution_type,
+            } => {
+                mask_string(query_label, policy);
+                mask_string(plan_label, policy);
+                *native_plan = None;
+                *native_fragment = None;
+                mask_string(native_fragments, policy);
+                mask_opt_string(execution_type, policy);
+            }
         }
+        mask_string(executions, policy);
+        let PageServerReadExplanation { availability: _, title, summary, metrics, limitations, investigate, verify } =
+            explanation;
+        mask_string(title, policy);
+        mask_string(summary, policy);
+        project_metrics(metrics, policy);
+        mask_strings(limitations, policy);
+        mask_string(investigate, policy);
+        mask_string(verify, policy);
+        if let Some(statement) = statement {
+            project_query_store_statement(statement, policy, masker);
+        }
+    }
+}
+
+fn project_summary(
+    summary: &mut Summary,
+    finding_ids: &BTreeMap<String, String>,
+    policy: SqlDisclosure,
+    masker: &IdentityMasker<'_>,
+) {
+    let Summary {
+        opportunities: _,
+        by_category: _,
+        by_severity: _,
+        top_share: _,
+        headline,
+        no_workload,
+        runs_said,
+        over_scans,
+        index_notes,
+        index_counting,
+        foreign_key_indexes,
+        table_ddls,
+        index_usage,
+        no_workload_capability: _,
+        takeaway,
+        headline_message,
+        takeaway_message,
+        no_workload_message,
+    } = summary;
+
+    mask_string(headline, policy);
+    *headline_message = None;
+    mask_opt_string(takeaway, policy);
+    *takeaway_message = None;
+    mask_opt_string(no_workload, policy);
+    *no_workload_message = None;
+    for RunsSaid { query: _, runs } in runs_said {
+        mask_string(runs, policy);
+    }
+    for StatementCost { query: _, share: _, runs, runs_per_day: _, counted: _, mean_ms: _, over, totals, activity } in
+        over_scans
+    {
+        mask_string(runs, policy);
+        mask_opt_string(over, policy);
+        mask_opt_string(totals, policy);
+        if let Some(StatementActivity { runs: _, time_ms: _, incomplete: _, over }) = activity {
+            mask_string(over, policy);
+        }
+    }
+    mask_string(index_counting, policy);
+    for IndexNote { schema, table, index, tone: _, text, finding } in index_notes {
+        *schema = masker.mask_if(policy, SensitiveKind::NativeIdentity, schema);
+        *table = masker.mask_if(policy, SensitiveKind::NativeIdentity, table);
+        *index = masker.mask_if(policy, SensitiveKind::NativeIdentity, index);
+        mask_string(text, policy);
+        if let Some(finding_id) = finding {
+            let mapped = mask_finding_id_str(finding_id.as_str(), policy, masker, Some(finding_ids));
+            if let Ok(parsed) = culprit_core::FindingId::parse(&mapped) {
+                *finding_id = parsed;
+            }
+        }
+    }
+    for ForeignKeyIndex { schema, table, name, indexed: _ } in foreign_key_indexes {
+        *schema = masker.mask_if(policy, SensitiveKind::NativeIdentity, schema);
+        *table = masker.mask_if(policy, SensitiveKind::NativeIdentity, table);
+        *name = masker.mask_if(policy, SensitiveKind::NativeIdentity, name);
+    }
+    for TableDdl { schema, table, original: _, text, items } in table_ddls {
+        *schema = masker.mask_if(policy, SensitiveKind::NativeIdentity, schema);
+        *table = masker.mask_if(policy, SensitiveKind::NativeIdentity, table);
+        *text = policy.sql(text).into_owned();
+        for TableDdlItem { sql, note } in items {
+            *sql = sql.as_deref().map(|raw| policy.sql(raw).into_owned());
+            *note = None;
+        }
+    }
+    for PlanIndexUse { key, query_id: _, ops: _ } in index_usage {
+        *key = masker.mask_if(policy, SensitiveKind::NativeIdentity, key);
     }
 }
 
@@ -188,16 +424,16 @@ fn project_operational(operational: &mut OperationalReports, policy: SqlDisclosu
         project_jobs_section(section, policy, masker);
     }
     if let Some(report) = task_space {
-        project_task_space(report, policy);
+        project_task_space(report, policy, masker);
     }
     if let Some(report) = page_waits {
-        project_page_waits(report, policy);
+        project_page_waits(report, policy, masker);
     }
     if let Some(report) = query_compilation {
-        project_query_compilation(report, policy);
+        project_query_compilation(report, policy, masker);
     }
     if let Some(report) = page_server_reads {
-        project_page_server_reads(report, policy);
+        project_page_server_reads(report, policy, masker);
     }
 
     // Withheld whole: carry non-optional NativeReadContext/ObservationReadContext/CollectionTarget,
@@ -342,34 +578,13 @@ pub fn report(source: &ResolvedReport<'_>) -> Result<Report> {
         finding_ids.insert(original, finding.id.to_string());
     }
 
-    // `locked` holds only static check catalog titles and missing capability enums (no database text).
-    let _ = locked;
+    // `locked` holds only static check IDs and missing capability enums (no database text).
+    for LockedCheck { check: _, missing: _ } in locked.iter() {}
 
-    mask_string(&mut summary.headline, policy);
-    summary.headline_message = None;
-    mask_opt_string(&mut summary.takeaway, policy);
-    summary.takeaway_message = None;
-    mask_opt_string(&mut summary.no_workload, policy);
-    summary.no_workload_message = None;
-    for note in &mut summary.index_notes {
-        mask_string(&mut note.text, policy);
-        if let Some(finding_id) = &mut note.finding {
-            let mapped = mask_finding_id_str(finding_id.as_str(), policy, &masker, Some(&finding_ids));
-            if let Ok(parsed) = culprit_core::FindingId::parse(&mapped) {
-                *finding_id = parsed;
-            }
-        }
-    }
-    for ddl in &mut summary.table_ddls {
-        ddl.text = policy.sql(&ddl.text).into_owned();
-        for item in &mut ddl.items {
-            item.sql = item.sql.as_deref().map(|sql| policy.sql(sql).into_owned());
-            item.note = None;
-        }
-    }
+    project_summary(summary, &finding_ids, policy, &masker);
 
-    for assessment in assessments {
-        mask_opt_string(&mut assessment.reason, policy);
+    for CheckAssessment { check: _, title: _, status: _, reason, assessed_queries: _ } in assessments {
+        mask_opt_string(reason, policy);
     }
 
     project_refinement(refinement, &finding_ids, policy, &masker);

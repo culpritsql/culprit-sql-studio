@@ -21,4 +21,15 @@ impl MssqlCapturedAnalysis {
             Self::ManagedInstanceResources(_) => MssqlCaptureAnalysis::ManagedInstanceResources,
         }
     }
+
+    #[cfg(feature = "collector")]
+    pub(super) fn captured_engine(&self) -> Option<culprit_core::EngineId> {
+        match self {
+            Self::ManagedInstanceResources(resources) => Some(resources.read().description.target.engine()),
+            Self::MemoryClerks(clerks) => Some(clerks.original().read().description.target.engine()),
+            Self::HyperscaleLogComponents(components) => Some(components.original().read().description.target.engine()),
+            Self::PoolSettings(pool) => Some(pool.read().description.target.engine()),
+            Self::PageServerReads(_) | Self::WaitCounters(_) => None,
+        }
+    }
 }

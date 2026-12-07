@@ -12,6 +12,12 @@ pub use culprit_model::window::{MAX_WINDOW_DAYS, MAX_WINDOW_MINUTES, MIN_WINDOW_
 pub const MIN_SINCE_HOURS: f64 = (MIN_WINDOW_MINUTES as f64) / 60.0;
 /// Longest accepted `--since` lookback in hours: 90 days (`2160.0` hours).
 pub const MAX_SINCE_HOURS: f64 = (MAX_WINDOW_DAYS as f64) * 24.0;
+/// Shortest accepted live wait sample duration in seconds.
+pub const MIN_WAIT_SAMPLE_SECONDS: u32 = 1;
+/// Longest accepted live wait sample duration in seconds on local/CLI/desktop surfaces.
+pub const MAX_WAIT_SAMPLE_SECONDS: u32 = 60;
+/// Longest accepted live wait sample duration in seconds on MCP agent surfaces.
+pub const MAX_AGENT_WAIT_SAMPLE_SECONDS: u32 = 30;
 
 /// A workload history window guaranteed to lie within `MIN_WINDOW_MINUTES..=MAX_WINDOW_MINUTES`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -94,6 +100,17 @@ pub fn validate_since_hours(hours: f64) -> culprit_core::Result<f64> {
     Ok(hours)
 }
 
+/// Validate a live wait-sample duration (`MIN_WAIT_SAMPLE_SECONDS..=max_seconds`), rejecting `0` or above ceiling.
+pub fn validate_wait_sample_seconds(seconds: u32, max_seconds: u32) -> culprit_core::Result<u32> {
+    if (MIN_WAIT_SAMPLE_SECONDS..=max_seconds).contains(&seconds) {
+        return Ok(seconds);
+    }
+    if seconds < MIN_WAIT_SAMPLE_SECONDS {
+        return Err(Error::invalid(culprit_core::parse_window("0m").unwrap_err()));
+    }
+    Err(Error::invalid(format!("wait sample duration {seconds}s exceeds the {max_seconds}s maximum")))
+}
+
 /// Format the localized over-ceiling error message for a rejected duration string.
 pub fn too_long_message(given: &str) -> String {
     match culprit_core::parse_window("91d") {
@@ -137,6 +154,9 @@ pub fn parse_since_hours(text: &str) -> Result<f64, SinceParseError> {
     };
     if !hours.is_finite() || hours > MAX_SINCE_HOURS {
         return Err(SinceParseError::TooLong(trimmed.to_owned()));
+    }
+    if !hours.is_normal() || hours < MIN_SINCE_HOURS {
+        return Err(SinceParseError::NotPositive);
     }
     Ok(hours)
 }
