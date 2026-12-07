@@ -2687,9 +2687,19 @@ fn round44a_h3_h4_qualifier_cutting_matrix_across_all_positions_quotes_comments_
         let keep = policy.plan_ident_keep_parts();
         let op = policy.plan_profile().plan_operators[0];
 
-        for with_comment in [false, true] {
-            let cm = if with_comment { "/*c*/" } else { "" };
-            let sep = if with_comment { "/*c*/./*c*/" } else { "." };
+        for comment_mode in ["none", "block", "line"] {
+            let cm = match comment_mode {
+                "none" => "",
+                "block" => "/*c*/",
+                "line" => "-- c\n",
+                _ => unreachable!(),
+            };
+            let sep = match comment_mode {
+                "none" => ".",
+                "block" => "/*c*/./*c*/",
+                "line" => "-- c\n.-- c\n",
+                _ => unreachable!(),
+            };
 
             for quote_mode in ["bare", "double_quote", "native_quote", "mixed_double_quote"] {
                 let q = |ident: &str| -> String {
@@ -2710,6 +2720,11 @@ fn round44a_h3_h4_qualifier_cutting_matrix_across_all_positions_quotes_comments_
                 let join = |parts: &[&str]| -> String { parts.iter().map(|p| q(p)).collect::<Vec<_>>().join(sep) };
 
                 let rel = if keep >= 2 { join(&["canary_db", "public", "orders"]) } else { join(&["canary_db", "orders"]) };
+                let over_rel = if keep >= 2 {
+                    join(&["srv_a", "cat_b", "canary_db", "public", "orders"])
+                } else {
+                    join(&["srv_a", "cat_b", "canary_db", "orders"])
+                };
                 let ty = if keep >= 2 { join(&["canary_db", "public", "my_type"]) } else { join(&["canary_db", "my_type"]) };
                 let fun = if keep >= 2 { join(&["canary_db", "public", "my_fn"]) } else { join(&["canary_db", "my_fn"]) };
                 let col = if keep >= 2 {
@@ -2717,33 +2732,45 @@ fn round44a_h3_h4_qualifier_cutting_matrix_across_all_positions_quotes_comments_
                 } else {
                     join(&["canary_db", "orders", "k"])
                 };
+                let over_col = if keep >= 2 {
+                    join(&["srv_a", "cat_b", "canary_db", "public", "orders", "k"])
+                } else {
+                    join(&["srv_a", "cat_b", "canary_db", "orders", "k"])
+                };
                 let q_canary = q("canary_db");
                 let q_orders = q("orders");
                 let q_k = q("k");
 
-                let cases: Vec<(&str, String)> = vec![
-                    ("from", format!("(EXISTS (SELECT 1 FROM {cm} {rel}))")),
-                    ("join", format!("(EXISTS (SELECT 1 FROM a JOIN {cm} {rel} ON a.id = orders.id))")),
-                    ("into", format!("(INSERT INTO {cm} {rel} VALUES (1))")),
-                    ("update", format!("(UPDATE {cm} {rel} SET k = 1)")),
-                    ("table", format!("(TABLE {cm} {rel})")),
-                    ("from_comma", format!("(EXISTS (SELECT 1 FROM a, {cm} {rel}))")),
-                    ("from_only", format!("(EXISTS (SELECT 1 FROM ONLY {cm} {rel}))")),
-                    ("from_lateral", format!("(EXISTS (SELECT 1 FROM LATERAL {cm} {rel}))")),
-                    ("from_paren", format!("(EXISTS (SELECT 1 FROM ({cm} {rel})))")),
-                    ("from_paren_comma", format!("(EXISTS (SELECT 1 FROM (a, {cm} {rel})))")),
-                    ("cast_double_colon", format!("(x::{cm}{ty} = 1)")),
-                    ("cast_as", format!("(CAST(x AS {cm} {ty}) = 1)")),
-                    ("function", format!("({fun}{cm}(1) = 1)")),
-                    ("wildcard", format!("(SELECT {rel}{cm}.{cm}* FROM a)")),
-                    ("empty_star", format!("(SELECT {q_canary}{cm}..{cm}* FROM a)")),
-                    ("empty_triple_star", format!("(SELECT {q_canary}{cm}...{cm}* FROM a)")),
-                    ("empty_table", format!("(EXISTS (SELECT 1 FROM {q_canary}{cm}..{cm}{q_orders}))")),
-                    ("empty_col", format!("({q_canary}{cm}..{cm}{q_orders}{sep}{q_k} = 1)")),
-                    ("plain_col", format!("({col} = 1)")),
+                let cases: Vec<(&str, String, Option<&str>)> = vec![
+                    ("from", format!("(EXISTS (SELECT 1 FROM {cm} {rel}))"), Some("orders")),
+                    ("join", format!("(EXISTS (SELECT 1 FROM a JOIN {cm} {rel} ON a.id = orders.id))"), Some("orders")),
+                    ("into", format!("(INSERT INTO {cm} {rel} VALUES (1))"), Some("orders")),
+                    ("update", format!("(UPDATE {cm} {rel} SET k = 1)"), Some("orders")),
+                    ("table", format!("(TABLE {cm} {rel})"), Some("orders")),
+                    ("using_delete", format!("(DELETE FROM a USING {cm} {rel} WHERE a.id = 1)"), Some("orders")),
+                    ("using_merge", format!("(MERGE INTO a USING {cm} {rel} ON a.id = 1)"), Some("orders")),
+                    ("using_comma", format!("(DELETE FROM a USING b, {cm} {rel} WHERE a.id = 1)"), Some("orders")),
+                    ("from_comma", format!("(EXISTS (SELECT 1 FROM a, {cm} {rel}))"), Some("orders")),
+                    ("from_only", format!("(EXISTS (SELECT 1 FROM ONLY {cm} {rel}))"), Some("orders")),
+                    ("from_lateral", format!("(EXISTS (SELECT 1 FROM LATERAL {cm} {rel}))"), Some("orders")),
+                    ("from_paren", format!("(EXISTS (SELECT 1 FROM ({cm} {rel})))"), Some("orders")),
+                    ("from_paren_comma", format!("(EXISTS (SELECT 1 FROM (a, {cm} {rel})))"), Some("orders")),
+                    ("over_cap_rel", format!("(EXISTS (SELECT 1 FROM {cm} {over_rel}))"), Some("orders")),
+                    ("cast_double_colon", format!("(x::{cm}{ty} = 1)"), Some("my_type")),
+                    ("cast_as", format!("(CAST(x AS {cm} {ty}) = 1)"), Some("my_type")),
+                    ("function", format!("({fun}{cm}(1) = 1)"), Some("my_fn")),
+                    ("wildcard", format!("(SELECT {rel}{cm}.{cm}* FROM a)"), Some("orders")),
+                    ("double_paren_field", format!("((({rel})).{q_k} = 1)"), Some("orders")),
+                    ("triple_paren_field", format!("(((({rel}))).{q_k} = 1)"), Some("orders")),
+                    ("empty_star", format!("(SELECT {q_canary}{cm}..{cm}* FROM a)"), None),
+                    ("empty_triple_star", format!("(SELECT {q_canary}{cm}...{cm}* FROM a)"), None),
+                    ("empty_table", format!("(EXISTS (SELECT 1 FROM {q_canary}{cm}..{cm}{q_orders}))"), Some("orders")),
+                    ("empty_col", format!("({q_canary}{cm}..{cm}{q_orders}{sep}{q_k} = 1)"), Some("orders")),
+                    ("plain_col", format!("({col} = 1)"), Some("orders")),
+                    ("over_cap_col", format!("({over_col} = 1)"), Some("orders")),
                 ];
 
-                for (pos, expr) in cases {
+                for (pos, expr, expected_kept_leaf) in cases {
                     // 1. Portable plan expression redaction across ALL 6 engines.
                     let plan = PortablePlan {
                         engine: id.clone(),
@@ -2786,16 +2813,33 @@ fn round44a_h3_h4_qualifier_cutting_matrix_across_all_positions_quotes_comments_
                     let once = culprit_plans::redact::redact_portable_plan(&plan, policy, None);
                     let pred_once = once.root.predicate.as_deref().unwrap_or("");
                     assert!(
-                        !pred_once.contains("canary_db"),
-                        "{id:?} portable {pos} ({quote_mode}, comment={with_comment}) leaked canary_db in {pred_once:?} (from {expr:?})"
+                        !pred_once.contains("canary_db") && !pred_once.contains("srv_a") && !pred_once.contains("cat_b"),
+                        "{id:?} portable {pos} ({quote_mode}, comment={comment_mode}) leaked DB qualifier in {pred_once:?} (from {expr:?})"
                     );
+                    assert!(
+                        pred_once.contains("…."),
+                        "{id:?} portable {pos} ({quote_mode}, comment={comment_mode}) must replace dropped prefix with ONE `….`: {pred_once:?}"
+                    );
+                    assert!(
+                        !pred_once.contains("….…."),
+                        "{id:?} portable {pos} ({quote_mode}, comment={comment_mode}) emitted multiple leading ellipses: {pred_once:?}"
+                    );
+                    if quote_mode == "bare" && let Some(leaf) = expected_kept_leaf {
+                        assert!(
+                            pred_once.contains(leaf),
+                            "{id:?} portable {pos} ({quote_mode}, comment={comment_mode}) withheld instead of preserving {leaf:?}: {pred_once:?}"
+                        );
+                    }
                     let twice = culprit_plans::redact::redact_portable_plan(&once, policy, None);
                     assert_eq!(
                         twice.root.predicate, once.root.predicate,
-                        "{id:?} portable {pos} ({quote_mode}, comment={with_comment}) not idempotent: {pred_once:?}"
+                        "{id:?} portable {pos} ({quote_mode}, comment={comment_mode}) not idempotent: {pred_once:?}"
                     );
 
                     // 2. Native text / JSON plan redaction on every engine with text/JSON expression carriers.
+                    //    Line-comment (`-- c\n`) cases contain newlines that intentionally split single-line
+                    //    SQLite text lines, so keep those in JSON/PG/MySQL multiline carriers while running
+                    //    single-line block/none modes across all native carriers.
                     let native_inputs: Vec<String> = if id == crate::engine_ids::POSTGRES || id == crate::engine_ids::YUGABYTE {
                         vec![
                             format!("Filter: {expr}"),
@@ -2812,7 +2856,7 @@ fn round44a_h3_h4_qualifier_cutting_matrix_across_all_positions_quotes_comments_
                                 serde_json::to_string(&expr).unwrap()
                             ),
                         ]
-                    } else if id == crate::engine_ids::SQLITE {
+                    } else if id == crate::engine_ids::SQLITE && comment_mode != "line" {
                         vec![format!("|--SEARCH orders USING INDEX ix {expr}")]
                     } else if id == crate::engine_ids::CLICKHOUSE {
                         vec![format!(
@@ -2826,13 +2870,13 @@ fn round44a_h3_h4_qualifier_cutting_matrix_across_all_positions_quotes_comments_
                     for native_in in native_inputs {
                         let out = crate::redact::redact_native_in(&native_in, policy);
                         assert!(
-                            !out.contains("canary_db"),
-                            "{id:?} native {pos} ({quote_mode}, comment={with_comment}) leaked canary_db in {out:?} (from {native_in:?})"
+                            !out.contains("canary_db") && !out.contains("srv_a") && !out.contains("cat_b"),
+                            "{id:?} native {pos} ({quote_mode}, comment={comment_mode}) leaked DB qualifier in {out:?} (from {native_in:?})"
                         );
                         assert_eq!(
                             crate::redact::redact_native_in(&out, policy),
                             out,
-                            "{id:?} native {pos} ({quote_mode}, comment={with_comment}) not idempotent: {out:?}"
+                            "{id:?} native {pos} ({quote_mode}, comment={comment_mode}) not idempotent: {out:?}"
                         );
                     }
                 }
@@ -3462,6 +3506,25 @@ fn round44b_h1_class1_hostile_names_survive_single_component_and_render_strictly
             } else {
                 q_rel.clone()
             };
+            let q_hint_rel = grammar.quote_strict(hint_rel_raw);
+            let q_hint_eq = grammar.quote_strict(hint_eq_raw);
+            let q_hint_ineq = grammar.quote_strict(hint_ineq_raw);
+            let q_hint_inc = grammar.quote_strict(hint_inc_raw);
+            let q_parent = grammar.quote_strict(parent_raw);
+            // Lookup-only Class-1 fields (`names.alias` and `facts.changed_columns`) are not interpolated into
+            // plan text renderings; verify their structural survival directly on the redacted portable plan.
+            if keep_schema {
+                assert_eq!(
+                    redacted.facts.changed_columns[0].schema.as_ref().map(SqlIdent::as_str),
+                    Some(chg_sch_raw),
+                    "{id:?} must keep Class-1 changed_columns schema"
+                );
+            } else {
+                assert!(
+                    redacted.facts.changed_columns[0].schema.is_none(),
+                    "{id:?} must drop changed_columns schema when ident_keep_parts == 1"
+                );
+            }
             let notes = vec![ExportNote {
                 title: "Step note".into(),
                 detail: Some("Step detail".into()),
@@ -3477,11 +3540,12 @@ fn round44b_h1_class1_hostile_names_survive_single_component_and_render_strictly
             assert!(tree.contains(&q_idx), "{id:?} tree must quote index {q_idx:?}: {tree}");
             assert_plan_never_unquoted(&tree, grammar, all_ten, PlanRenderFormat::Plain, &format!("{id:?} tree"));
 
-            // 2. `where_for_grammar`, `table_for_grammar`, `node_label_for_grammar`.
+            // 2. `where_for_grammar`, `table_for_grammar`, `node_label_for_grammar` (leaf relation + index).
             let where_text = culprit_plans::export::where_for_grammar(&redacted.root, grammar);
             assert!(where_text.contains(&q_rel) && where_text.contains(&q_idx), "{id:?} where: {where_text}");
             assert_plan_never_unquoted(&where_text, grammar, all_ten, PlanRenderFormat::Plain, &format!("{id:?} where"));
             let node_lbl = culprit_plans::export::node_label_for_grammar(&redacted.root, grammar);
+            assert!(node_lbl.contains(&q_rel), "{id:?} node_label must quote relation: {node_lbl}");
             assert_plan_never_unquoted(
                 &node_lbl,
                 grammar,
@@ -3490,50 +3554,119 @@ fn round44b_h1_class1_hostile_names_survive_single_component_and_render_strictly
                 &format!("{id:?} node_label"),
             );
 
-            // 3. Markdown rendering (`plan_markdown_in` with redact: true + notes) + escaping check.
+            // 3. Markdown rendering (`plan_markdown_in` with redact: true + notes) + positive presence + escaping.
+            let q_hint_rel_full = if keep_schema {
+                format!("{}.{q_hint_rel}", grammar.quote_strict(schema_raw))
+            } else {
+                q_hint_rel.clone()
+            };
             let md = culprit_plans::export::plan_markdown_in(
                 culprit_plans::insights::PlanInput::for_policy(&plan, policy),
                 "Plan",
                 &opts,
                 "2026-12-07T00:00:00Z",
             );
+            assert!(
+                md.contains(&culprit_plans::export::markdown::text(&q_rel_full))
+                    || md.contains(&culprit_plans::export::markdown::code(&q_rel_full)),
+                "{id:?} markdown must quote+escape relation {q_rel_full:?}: {md}"
+            );
+            assert!(
+                md.contains(&culprit_plans::export::markdown::text(&q_idx))
+                    || md.contains(&culprit_plans::export::markdown::code(&q_idx)),
+                "{id:?} markdown must quote+escape index {q_idx:?}: {md}"
+            );
+            assert!(
+                md.contains(&culprit_plans::export::markdown::code(&q_hint_rel_full)),
+                "{id:?} markdown must quote+escape hint target {q_hint_rel_full:?}: {md}"
+            );
+            for (label, hint_q) in [
+                ("hint_eq", &q_hint_eq),
+                ("hint_ineq", &q_hint_ineq),
+                ("hint_inc", &q_hint_inc),
+            ] {
+                assert!(
+                    md.contains(&culprit_plans::export::markdown::text(hint_q))
+                        || md.contains(&culprit_plans::export::markdown::code(hint_q)),
+                    "{id:?} markdown must quote+escape {label} {hint_q:?}: {md}"
+                );
+            }
             assert_plan_never_unquoted(&md, grammar, all_ten, PlanRenderFormat::Markdown, &format!("{id:?} markdown"));
             assert_md_escaping_intact(&md, &format!("{id:?} markdown"));
 
-            // 4. HTML + embedded SVG rendering (`plan_html_in` with redact: true + notes) + escaping check.
+            // 4. HTML + embedded SVG rendering (`plan_html_in` with redact: true + notes) + positive presence + escaping.
+            //    HTML plan exports render leaf relation and index (not `index_hints` or `schema`).
             let html = culprit_plans::export::plan_html_in(
                 culprit_plans::insights::PlanInput::for_policy(&plan, policy),
                 "Plan",
                 &opts,
                 "2026-12-07T00:00:00Z",
             );
+            for (label, expected_q) in [("relation", &q_rel), ("index", &q_idx)] {
+                assert!(
+                    html.contains(&culprit_plans::export::svg::escape(expected_q)),
+                    "{id:?} html must quote+escape {label} {expected_q:?}: {html}"
+                );
+            }
             assert_plan_never_unquoted(&html, grammar, all_ten, PlanRenderFormat::Html, &format!("{id:?} html"));
             assert_html_svg_escaping_intact(&html, &format!("{id:?} html"));
 
             // 5. Standalone SVG rendering (`svg::diagram_in`).
+            //    SVG renders `table_for_grammar` (`q_rel`) and omits quoted labels longer than its 27-char
+            //    node-box budget (R47a-L1) so quotes are never cut mid-identifier.
             let svg = culprit_plans::export::svg::diagram_in(input, &std::collections::HashMap::new(), None, "Plan", "p");
             assert_plan_never_unquoted(&svg, grammar, all_ten, PlanRenderFormat::Html, &format!("{id:?} svg"));
             assert_html_svg_escaping_intact(&svg, &format!("{id:?} svg"));
-            if rel_raw == fmt_hostile {
+            if q_rel.chars().count() <= 27 {
                 assert!(
                     svg.contains(&culprit_plans::export::svg::escape(&q_rel)),
-                    "{id:?} svg must render short format-breaking name quoted + escaped: {svg}"
+                    "{id:?} svg must render short quoted relation {q_rel:?}: {svg}"
                 );
             }
 
             // 6. Plan diff & plan compare text + diff markdown & diff HTML.
-            let mut plan_b = plan.clone();
-            plan_b.root.kind = NodeKind::Scan;
-            plan_b.root.names.index = None;
-            plan_b.root.index = None;
-            plan_b.total_cost = 2_000.0;
-            plan_b.root.subtree_cost = 2_000.0;
-            plan_b.root.self_cost = 2_000.0;
-            let wire_a = crate::Plan::from_parts(plan.clone(), None).unwrap();
-            let wire_b = crate::Plan::from_parts(plan_b.clone(), None).unwrap();
-            let wire_a_redacted = crate::Plan::from_parts(redacted.clone(), None).unwrap();
+            //    `Plan::from_parts` enforces engine ownership (`validate_portable`): keep MSSQL-owned facts
+            //    (`index_hints`, `changed_columns`, `MissingStatistics`, `columns_without_statistics`) only
+            //    on MSSQL and Postgres-owned `heap_fetches` only on Postgres; portable fields run on all 6.
+            let scope_to_owner = |src: &PortablePlan| -> PortablePlan {
+                let mut owned = src.clone();
+                let is_mssql = id == crate::engine_ids::MSSQL;
+                let is_pg = id == crate::engine_ids::POSTGRES;
+                if !is_mssql {
+                    owned.index_hints.clear();
+                    owned.facts.changed_columns.clear();
+                }
+                fn strip_node_facts(node: &mut PlanNode, is_mssql: bool, is_pg: bool) {
+                    if !is_mssql {
+                        node.warnings.retain(|w| *w != PlanWarning::MissingStatistics);
+                        node.facts.columns_without_statistics.clear();
+                    }
+                    if !is_pg {
+                        node.facts.heap_fetches = None;
+                    }
+                    for child in &mut node.children {
+                        strip_node_facts(child, is_mssql, is_pg);
+                    }
+                }
+                strip_node_facts(&mut owned.root, is_mssql, is_pg);
+                owned
+            };
+
+            let wire_plan_a = scope_to_owner(&plan);
+            let mut wire_plan_b = wire_plan_a.clone();
+            wire_plan_b.root.kind = NodeKind::Scan;
+            wire_plan_b.root.names.index = None;
+            wire_plan_b.root.index = None;
+            wire_plan_b.total_cost = 2_000.0;
+            wire_plan_b.root.subtree_cost = 2_000.0;
+            wire_plan_b.root.self_cost = 2_000.0;
+            let wire_a = crate::Plan::from_parts(wire_plan_a.clone(), None).unwrap();
+            let wire_b = crate::Plan::from_parts(wire_plan_b.clone(), None).unwrap();
+            let wire_a_redacted =
+                crate::Plan::from_parts(culprit_plans::redact::redact_portable_plan(&wire_plan_a, policy, None), None)
+                    .unwrap();
             let wire_b_redacted =
-                crate::Plan::from_parts(culprit_plans::redact::redact_portable_plan(&plan_b, policy, None), None)
+                crate::Plan::from_parts(culprit_plans::redact::redact_portable_plan(&wire_plan_b, policy, None), None)
                     .unwrap();
             let diff = culprit_plans::compare_in(
                 (&wire_a_redacted, "Before"),
@@ -3560,6 +3693,10 @@ fn round44b_h1_class1_hostile_names_survive_single_component_and_render_strictly
                 }
             }
             assert!(!diff.headlines.is_empty(), "{id:?} expected diff headlines");
+            assert!(
+                diff_text.contains(&q_rel) && diff_text.contains(&q_idx),
+                "{id:?} diff text must positively render quoted relation {q_rel:?} and index {q_idx:?}: {diff_text}"
+            );
             assert_plan_never_unquoted(&diff_text, grammar, all_ten, PlanRenderFormat::Plain, &format!("{id:?} diff"));
 
             let diff_md = culprit_plans::export_diff_in(
@@ -3573,6 +3710,16 @@ fn round44b_h1_class1_hostile_names_survive_single_component_and_render_strictly
             )
             .unwrap()
             .contents;
+            assert!(
+                diff_md.contains(&culprit_plans::export::markdown::text(&q_rel))
+                    || diff_md.contains(&culprit_plans::export::markdown::code(&q_rel)),
+                "{id:?} diff md must positively render quoted+escaped relation: {diff_md}"
+            );
+            assert!(
+                diff_md.contains(&culprit_plans::export::markdown::text(&q_idx))
+                    || diff_md.contains(&culprit_plans::export::markdown::code(&q_idx)),
+                "{id:?} diff md must positively render quoted+escaped index: {diff_md}"
+            );
             assert_plan_never_unquoted(
                 &diff_md,
                 grammar,
@@ -3593,6 +3740,11 @@ fn round44b_h1_class1_hostile_names_survive_single_component_and_render_strictly
             )
             .unwrap()
             .contents;
+            assert!(
+                diff_html.contains(&culprit_plans::export::svg::escape(&q_rel))
+                    && diff_html.contains(&culprit_plans::export::svg::escape(&q_idx)),
+                "{id:?} diff html must positively render quoted+escaped relation & index: {diff_html}"
+            );
             assert_plan_never_unquoted(
                 &diff_html,
                 grammar,
@@ -3623,9 +3775,24 @@ fn round44b_h1_class1_hostile_names_survive_single_component_and_render_strictly
                 insights_text.push_str(&culprit_plans::insights::stale_index_statistics_detail(&stale, None));
             }
             assert!(
-                insights_text.contains(&q_rel) || insights_text.contains(&grammar.quote_strict(parent_raw)),
-                "{id:?} insights must quote hostile relation/parent: {insights_text}"
+                insights_text.contains(&q_rel),
+                "{id:?} insights must positively quote hostile relation {q_rel:?}: {insights_text}"
             );
+            if parent_kind.is_some() {
+                assert!(
+                    insights_text.contains(&q_parent),
+                    "{id:?} insights must positively quote hostile partition parent {q_parent:?}: {insights_text}"
+                );
+            }
+            if id == crate::engine_ids::MSSQL {
+                assert!(
+                    insights_text.contains(&q_hint_rel)
+                        && insights_text.contains(&q_hint_eq)
+                        && insights_text.contains(&q_hint_ineq)
+                        && insights_text.contains(&q_hint_inc),
+                    "{id:?} MSSQL insights must positively quote index hint names: {insights_text}"
+                );
+            }
             assert_plan_never_unquoted(
                 &insights_text,
                 grammar,
@@ -3749,14 +3916,15 @@ fn round44b_h2_subplan_sentinel_is_linear_on_adversarial_collision_chain() {
     // 1. Exact FNV-1a-32 preimage hashing to 0x0000_0000 with 4096 sequential sentinel collisions.
     //    The old retry loop performs 4097 full-text scans; a linear one-pass algorithm does 1.
     let mut crafted: String = (0..4096u32).map(|n| format!("__culprit_sp_{n:08x}_")).collect();
-    crafted.push_str(" (SubPlan 1) AND x = 42 /*ax1qbd1*/");
+    crafted.push_str(" (SubPlan 1) AND x = 987654321 /*ax1qbd1*/");
+    assert!(crafted.contains("987654321"), "canary must appear in crafted input before redaction");
     let (sentinel, scans) = culprit_model::plan::find_subplan_sentinel_with_stats(&crafted);
     assert_eq!(scans, 1, "sentinel selection must complete in 1 linear scan, got {scans}");
     assert!(!crafted.contains(&sentinel), "chosen sentinel {sentinel:?} appears in input");
 
     let redacted = culprit_model::plan::redact_plan_expression_for_grammar(&crafted, pg);
     assert!(redacted.contains("(SubPlan 1)"), "SubPlan 1 must survive: tail={:?}", &redacted[redacted.len().saturating_sub(80)..]);
-    assert!(!redacted.contains("42") && !redacted.contains("ax1qbd1"), "expression values must mask");
+    assert!(!redacted.contains("987654321") && !redacted.contains("ax1qbd1"), "expression values must mask");
     assert_eq!(culprit_model::plan::redact_plan_expression_for_grammar(&redacted, pg), redacted);
 
     // 2. 21-byte overlapped chain where trailing `_` of slot N is leading `_` of slot N+1.
@@ -3773,4 +3941,262 @@ fn round44b_h2_subplan_sentinel_is_linear_on_adversarial_collision_chain() {
     let (sentinel_po, scans_po) = culprit_model::plan::find_subplan_sentinel_with_stats(prefix_overlap);
     assert_eq!(scans_po, 1, "prefix-overlap input must complete in 1 scan, got {scans_po}");
     assert!(!prefix_overlap.contains(&sentinel_po), "chosen sentinel {sentinel_po:?} appears in prefix-overlap input");
+}
+
+#[test]
+fn round47a_h2_m1_l1_and_round46b_m1_m2_r46a_m4_predicate_qualifiers_and_backslash_safety() {
+    use culprit_model::plan::{
+        NodeKind, PlanFacts, PlanKind, PlanNode, PlanNodeFacts, PlanNodeNames, PortablePlan,
+        is_valid_decoded_plan_ident, redact_plan_expression_for_grammar, sanitize_sql_type_name,
+        strip_expression_db_qualifiers,
+    };
+
+    let roster = culprit_portable_roster::builtin_roster();
+
+    // 1. Shared Class-1 predicate bound (128 bytes) & forbidden chars (`Cc`, `Cf`, `U+2028`, `U+2029`).
+    assert!(!is_valid_decoded_plan_ident(""));
+    assert!(is_valid_decoded_plan_ident(&"a".repeat(128)));
+    assert!(!is_valid_decoded_plan_ident(&"a".repeat(129)));
+    for bad_ch in ['\x00', '\x07', '\n', '\r', '\u{202E}', '\u{200B}', '\u{2028}', '\u{2029}'] {
+        assert!(!is_valid_decoded_plan_ident(&format!("orders{bad_ch}CANARY")));
+    }
+
+    // 2. R47a-H2: every closed quoted-identifier site in `plan/redact.rs` (`scan_sql_type_tokens`,
+    //    `strip_expression_db_qualifiers`, `redact_plan_expression_for_grammar`) enforces the shared
+    //    predicate and turns rejected quoted identifiers into `…` across all 6 roster engines.
+    let overbound_ident = "a".repeat(129);
+    let bad_bodies: Vec<String> = vec![
+        "orders\u{202E}CANARY".into(),
+        "orders\x07CANARY".into(),
+        "orders\u{2028}CANARY".into(),
+        "orders\u{2029}CANARY".into(),
+        overbound_ident.clone(),
+    ];
+    for owner in roster.engines() {
+        let id = owner.id();
+        let policy = owner.plan_policy();
+        let grammar = policy.grammar();
+        let keep = policy.plan_ident_keep_parts();
+
+        for body in &bad_bodies {
+            let quoted = grammar.quote_strict(body);
+            // `scan_sql_type_tokens` (:488)
+            assert!(
+                sanitize_sql_type_name(&quoted, grammar, false).is_none(),
+                "{id:?} sanitize_sql_type_name must reject invalid quoted type {quoted:?}"
+            );
+            assert!(
+                sanitize_sql_type_name(&format!("public.{quoted}"), grammar, true).is_none(),
+                "{id:?} sanitize_sql_type_name must reject schema-qualified invalid quoted type {quoted:?}"
+            );
+
+            // `strip_expression_db_qualifiers` (:1713) — standalone and in dotted chain.
+            for expr in [
+                format!("({quoted} = 1)"),
+                format!("(prod_db.public.{quoted} = 1)"),
+                format!("(prod_db.public.orders.{quoted} = 1)"),
+            ] {
+                let stripped = strip_expression_db_qualifiers(&expr, grammar, keep);
+                if let Some(ref s) = stripped {
+                    assert!(
+                        !s.contains("CANARY") && !s.contains(&overbound_ident),
+                        "{id:?} strip_expression_db_qualifiers leaked invalid quoted ident in {s:?} (from {expr:?})"
+                    );
+                    assert!(s.contains('…'), "{id:?} rejected quoted ident must become `…`: {s:?}");
+                    assert_eq!(
+                        strip_expression_db_qualifiers(s, grammar, keep).as_deref(),
+                        Some(s.as_str()),
+                        "{id:?} strip_expression_db_qualifiers not idempotent on {s:?}"
+                    );
+                }
+
+                // `redact_plan_expression_for_grammar` direct call (R47a-H2 repro).
+                let expr_out = redact_plan_expression_for_grammar(&expr, grammar);
+                assert!(
+                    !expr_out.contains("CANARY") && !expr_out.contains(&overbound_ident),
+                    "{id:?} redact_plan_expression_for_grammar leaked invalid quoted ident in {expr_out:?} (from {expr:?})"
+                );
+                assert!(expr_out.contains('…'), "{id:?} redact_plan_expression_for_grammar must emit `…`: {expr_out:?}");
+                assert_eq!(
+                    redact_plan_expression_for_grammar(&expr_out, grammar),
+                    expr_out,
+                    "{id:?} redact_plan_expression_for_grammar not idempotent on {expr_out:?}"
+                );
+            }
+        }
+
+        // 3. Coordinator condition 3: backslash-ambiguous literal before DB-qualified name never leaks `prod_db`
+        //    and is idempotent on all 6 engines.
+        for tricky in [
+            "x = 'C:\\' AND prod_db.public.orders.k = 1 AND y = '",
+            "x = 'C:\\' AND y = ' AND prod_db.public.orders.k = 1",
+        ] {
+            let plan = PortablePlan {
+                engine: id.clone(),
+                kind: PlanKind::Estimated,
+                statement: None,
+                total_cost: 1.0,
+                root: PlanNode {
+                    id: 0,
+                    names: PlanNodeNames::default(),
+                    op: policy.plan_profile().plan_operators[0].to_owned(),
+                    kind: NodeKind::Scan,
+                    detail: None,
+                    object: None,
+                    index: None,
+                    seek_predicate: None,
+                    predicate: Some(tricky.into()),
+                    est_rows: 1.0,
+                    est_executions: 1.0,
+                    act_rows: None,
+                    act_executions: None,
+                    rows_read: None,
+                    table_rows: None,
+                    subtree_cost: 1.0,
+                    self_cost: 1.0,
+                    act_time_ms: None,
+                    runtime: None,
+                    warnings: vec![],
+                    props: Default::default(),
+                    facts: PlanNodeFacts::default(),
+                    children: vec![],
+                },
+                warnings: vec![],
+                index_hints: vec![],
+                props: Default::default(),
+                facts: PlanFacts::default(),
+                raw: None,
+                insights: None,
+                view: None,
+            };
+            let once = culprit_plans::redact::redact_portable_plan(&plan, policy, None);
+            let pred = once.root.predicate.as_deref().unwrap_or("");
+            assert!(
+                !pred.contains("prod_db"),
+                "{id:?} backslash-ambiguous literal leaked prod_db in {pred:?} (from {tricky:?})"
+            );
+            let twice = culprit_plans::redact::redact_portable_plan(&once, policy, None);
+            assert_eq!(twice.root.predicate, once.root.predicate, "{id:?} not idempotent on {pred:?}");
+        }
+    }
+
+    // 4. R46a-M4 + R47a-M1 (2nd half): U+2028/U+2029 inside quoted identifiers on operator lines withhold
+    //    and never emit raw U+2028/U+2029 or trailing payload.
+    let pg = roster.require(&crate::engine_ids::POSTGRES).unwrap().plan_policy();
+    let yb = roster.require(&crate::engine_ids::YUGABYTE).unwrap().plan_policy();
+    let mysql = roster.require(&crate::engine_ids::MYSQL).unwrap().plan_policy();
+    let sqlite = roster.require(&crate::engine_ids::SQLITE).unwrap().plan_policy();
+    let ch = roster.require(&crate::engine_ids::CLICKHOUSE).unwrap().plan_policy();
+    let mssql = roster.require(&crate::engine_ids::MSSQL).unwrap().plan_policy();
+
+    for sep in ['\u{2028}', '\u{2029}'] {
+        for (label, policy, raw) in [
+            ("pg", pg, format!("Seq Scan on \"orders{sep}prod_billing_srv\"  (cost=0.00..1.00 rows=1 width=4)")),
+            ("mysql", mysql, format!("-> Table scan on `orders{sep}prod_billing_srv`  (cost=1.0 rows=1)")),
+            ("sqlite", sqlite, format!("|--SCAN \"orders{sep}prod_billing_srv\"")),
+            ("clickhouse", ch, format!("ReadFromMergeTree (\"orders{sep}prod_billing_srv\")")),
+        ] {
+            let out = crate::redact::redact_native_in(&raw, policy);
+            assert!(
+                !out.contains(sep) && !out.contains("prod_billing_srv"),
+                "{label} operator line leaked U+{:04X} or payload in {out:?}",
+                sep as u32
+            );
+            assert_eq!(crate::redact::redact_native_in(&out, policy), out);
+        }
+    }
+
+    // 5. R47a-L1 (Showplan): oversized bracketed identifier rejected to `…` without huge allocation.
+    let huge_ident = format!("[{}]", "a".repeat(20_000));
+    let huge_xml = format!(
+        r#"<ShowPlanXML xmlns="http://schemas.microsoft.com/sqlserver/2004/07/showplan"><BatchSequence><Batch><Statements><StmtSimple><QueryPlan><RelOp NodeId="0" PhysicalOp="Index Scan" LogicalOp="Index Scan"><IndexScan><Object Table="{huge_ident}" /></IndexScan></RelOp></QueryPlan></StmtSimple></Statements></Batch></BatchSequence></ShowPlanXML>"#
+    );
+    let redacted_huge_xml = crate::redact::redact_native_in(&huge_xml, mssql);
+    assert!(
+        !redacted_huge_xml.contains(&"a".repeat(129)) && redacted_huge_xml.contains(r#"Table="…""#),
+        "Showplan must withhold oversized bracketed identifier to `…`: {redacted_huge_xml}"
+    );
+
+    // 6. R46b-M1 (`USING` relation vs `USING (` column list), R46b-M2 item 1 (ONE `…` for dropped leading
+    //    parts, idempotency, `?` adjacent to `.`), R46b-M2 item 3 (multiple `)` before `.`), and
+    //    Coordinator condition 2 (PG & YB jsonb `?`, `?|`, `?&` operators).
+    for (name, policy) in [("postgres", pg), ("yugabyte", yb)] {
+        assert_eq!(
+            crate::redact::redact_native_in("Filter: (DELETE FROM a USING canary_db.public.orders WHERE id = 1)", policy),
+            "Filter: (DELETE FROM a USING ….public.orders WHERE id = ?)"
+        );
+        assert_eq!(
+            crate::redact::redact_native_in("Filter: (MERGE INTO a USING canary_db.public.orders ON a.id = 1)", policy),
+            "Filter: (MERGE INTO a USING ….public.orders ON a.id = ?)"
+        );
+        assert_eq!(
+            crate::redact::redact_native_in("Filter: (SELECT 1 FROM a JOIN b USING (id))", policy),
+            "Filter: (SELECT ? FROM a JOIN b USING (id))"
+        );
+        assert_eq!(
+            crate::redact::redact_native_in("Filter: (srv.cat.prod_db.public.orders.k = 1)", policy),
+            "Filter: (….public.orders.k = ?)"
+        );
+        assert_eq!(
+            crate::redact::redact_native_in("Filter: (….public.orders.k = ?)", policy),
+            "Filter: (….public.orders.k = ?)"
+        );
+        assert_eq!(
+            crate::redact::redact_native_in("Filter: (….prod_db.public.orders.k = 1)", policy),
+            "Filter: (….public.orders.k = ?)"
+        );
+        assert_eq!(
+            crate::redact::redact_native_in("Filter: (….….public.orders.k = 1)", policy),
+            "Filter: (….public.orders.k = ?)"
+        );
+        assert_eq!(
+            crate::redact::redact_native_in("Filter: (EXISTS (SELECT 1 FROM ?.prod_db.public.orders))", policy),
+            "Filter: (EXISTS (SELECT ? FROM ….public.orders))"
+        );
+        assert_eq!(
+            crate::redact::redact_native_in("Filter: (((prod_db.public.orders)).k = 1)", policy),
+            "Filter: (((….public.orders)).k = ?)"
+        );
+        assert_eq!(
+            crate::redact::redact_native_in("Filter: (SELECT prod_db..* FROM t)", policy),
+            "Filter: (SELECT ….* FROM t)"
+        );
+        assert_eq!(
+            crate::redact::redact_native_in("Filter: (SELECT ….* FROM t)", policy),
+            "Filter: (SELECT ….* FROM t)"
+        );
+        // PG & YB jsonb operators `?`, `?|`, `?&` survive with literals masked and pass Pass 2 unchanged.
+        for (raw, expected) in [
+            ("Filter: (data ? 'secret_k')", "Filter: (data ? '?')"),
+            ("Filter: (data ?| array['secret_a','secret_b'])", "Filter: (data ?| array['?','?'])"),
+            ("Filter: (t.data ?& array['secret_a'])", "Filter: (t.data ?& array['?'])"),
+        ] {
+            let pass1 = crate::redact::redact_native_in(raw, policy);
+            assert_eq!(pass1, expected, "{name} jsonb operator mangled/withheld: {raw:?} -> {pass1:?}");
+            let pass2 = crate::redact::redact_native_in(&pass1, policy);
+            assert_eq!(pass2, pass1, "{name} jsonb operator not idempotent: {pass1:?} -> {pass2:?}");
+        }
+    }
+
+    // MySQL 1-part keep_parts: USING, multi-paren, `?.prod_db.orders`, and `prod_db.2026orders.k` idempotency.
+    assert_eq!(
+        crate::redact::redact_native_in("-> Filter: (DELETE FROM a USING canary_db.orders WHERE id = 1)", mysql),
+        "-> Filter: (DELETE FROM a USING ….orders WHERE id = ?)"
+    );
+    assert_eq!(
+        crate::redact::redact_native_in("-> Filter: (EXISTS (SELECT 1 FROM ?.prod_db.orders))", mysql),
+        "-> Filter: (EXISTS (SELECT ? FROM ….orders))"
+    );
+    assert_eq!(
+        crate::redact::redact_native_in("-> Filter: ((((prod_db.orders))).k = 1)", mysql),
+        "-> Filter: ((((….orders))).k = ?)"
+    );
+    let mysql_digit = crate::redact::redact_native_in(
+        "-> Index lookup on orders using ix (prod_db.2026orders.k = 1)  (cost=1.0 rows=1)",
+        mysql,
+    );
+    assert_eq!(mysql_digit, "-> Index lookup on orders using ix (….k = ?)  (cost=1.0 rows=1)");
+    assert_eq!(crate::redact::redact_native_in(&mysql_digit, mysql), mysql_digit);
+    let mysql_q = "-> Index lookup on orders using ix (?.k = ?)  (cost=1.0 rows=1)";
+    assert_eq!(crate::redact::redact_native_in(mysql_q, mysql), mysql_q);
 }
