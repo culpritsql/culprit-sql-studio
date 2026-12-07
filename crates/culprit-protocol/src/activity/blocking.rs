@@ -199,7 +199,7 @@ mod tests {
             statement: context.statement.clone(),
             unscoped_authority: false,
         };
-        assert!(context.matches_row(&unscoped_denied, true));
+        assert!(!context.matches_row(&unscoped_denied, true));
         assert!(!context.matches_row(&unscoped_denied, false));
 
         let unscoped_allowed = StubRow {

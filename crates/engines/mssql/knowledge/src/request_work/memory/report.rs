@@ -621,4 +621,91 @@ mod tests {
         assert!(presentation.entries[0].explanation.contains(&t!("view.request_memory.queue.next")));
         assert!(presentation.limitations.contains(&t!("view.request_memory.limit.unowned")));
     }
+
+    #[test]
+    fn qualified_participants_enforces_mssql_generation_authority_against_unestablished_and_foreign_generations() {
+        use culprit_model::{
+            ActivityKey, ActivityScopeBasis, NativeActivityIdentity,
+            plan::{DefinitionPayload, PayloadUnavailable},
+        };
+        use culprit_protocol::activity::{ActivityBlockingStatus, ActivityCounters};
+
+        let ctx = context();
+        let make_obs = |generation: &str| {
+            let point = crate::activity::MssqlActivityPoint {
+                key: ActivityKey {
+                    session: NativeActivityIdentity { id: "51".into(), generation: generation.into() },
+                    request: Some(NativeActivityIdentity {
+                        id: "0".into(),
+                        generation: "2020-01-01T08:00:30.000".into(),
+                    }),
+                    transaction: None,
+                },
+                idle: false,
+                blocking_status: ActivityBlockingStatus::Known,
+                scope: ActivityScopeBasis::RequestDatabase,
+                state: "running".into(),
+                database: Some("shop".into()),
+                command: Some("SELECT".into()),
+                last_request_age_ms: None,
+                open_transactions: Some(0),
+                elapsed_ms: Some("100".into()),
+                transaction_age_ms: None,
+                session_counters: ActivityCounters::default(),
+                request_counters: Some(ActivityCounters::default()),
+                wait: None,
+                waiting_on_lock: None,
+                query_hash: None,
+                statement_identity: Some(NativeIdentity::new("stmt-1")),
+                client: None,
+                statement: DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
+                session: None,
+            };
+            ExecutionGrantObservation {
+                source: "current-request-memory".into(),
+                identity: NativeIdentity::new("1").qualified("requested_without_offset", "2020-01-01T10:00:00.003"),
+                observed_at: "2020-01-01T08:01:00Z".into(),
+                state: ExecutionGrantState::Granted,
+                scope: None,
+                resource: None,
+                request: Some(point),
+                request_association: RequestGrantAssociation::GenerationChecked,
+                statement_relationship: GrantStatementRelationship::Unresolved,
+                requested_without_offset: "2020-01-01T10:00:00.003".into(),
+                granted_without_offset: Some("2020-01-01T10:00:00.006".into()),
+                requested_kibibytes: Some("2048".into()),
+                granted_kibibytes: Some("1024".into()),
+                required_kibibytes: None,
+                used_kibibytes: Some("0".into()),
+                maximum_used_kibibytes: None,
+                ideal_kibibytes: None,
+                wait_ms: None,
+                timeout_seconds: None,
+                degree_of_parallelism: None,
+                reserved_workers: None,
+                used_workers: None,
+                maximum_used_workers: None,
+                workload_group: None,
+                queue: ExecutionGrantQueue { identity: None, position: None, next_candidate: None, small: None },
+                resource_observation: None,
+                workload_group_tempdb: None,
+                native_properties: Default::default(),
+                available_columns: vec![],
+                native_null_columns: vec![],
+            }
+        };
+        let source = SourceOutcome {
+            source: SourceId::parse("current-request-memory").unwrap(),
+            state: SourceState::Collected,
+            reason: None,
+        };
+        for rejected in ["1900-01-01T00:00:00.0000000", "2020-01-01T11:50:00.000000Z"] {
+            let obs = make_obs(rejected);
+            let cases = qualified_participants(&ctx, &[&obs], Some(&source), |_| None, |_| true).unwrap();
+            assert!(cases[0].qualified_request().is_none(), "must reject {rejected:?} despite caller claim");
+        }
+        let established = make_obs("2020-01-01T07:00:00.1533333");
+        let cases = qualified_participants(&ctx, &[&established], Some(&source), |_| None, |_| true).unwrap();
+        assert!(cases[0].qualified_request().is_some());
+    }
 }
