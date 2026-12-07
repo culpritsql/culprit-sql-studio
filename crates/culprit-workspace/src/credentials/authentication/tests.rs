@@ -383,3 +383,150 @@ async fn register_refuses_password_none_duplicates_and_builtin_shadowing() {
         assert_eq!(shadow_sign_outs.load(Ordering::SeqCst), 0);
     }
 }
+
+#[test]
+fn sign_out_scopes_each_provider_to_its_own_connections_and_secret_namespace_including_excluded_engines() {
+    type SeenOption = (Option<String>, Option<String>, Option<String>);
+    struct RecordingSignOutProvider {
+        kind: AuthKind,
+        seen: Arc<std::sync::Mutex<Vec<SeenOption>>>,
+        saw_foreign_secret: Arc<std::sync::atomic::AtomicBool>,
+    }
+
+    #[async_trait::async_trait]
+    impl DatabaseAuthentication for RecordingSignOutProvider {
+        fn auth_kind(&self) -> AuthKind {
+            self.kind.clone()
+        }
+
+        async fn credential(&self, _: AuthenticationInput<'_>, _: &dyn SecretStore) -> Result<DatabaseCredential> {
+            Err(Error::invalid("unused"))
+        }
+
+        fn sign_out(&self, options: &[AuthenticationOptions<'_>], secrets: &dyn SecretStore) -> Result<usize> {
+            let mut guard = self.seen.lock().unwrap();
+            for option in options {
+                guard.push((
+                    option.tenant.map(str::to_owned),
+                    option.client_id.map(str::to_owned),
+                    option.login.map(str::to_owned),
+                ));
+            }
+            if secrets.get("raw-password-account")?.is_some() {
+                self.saw_foreign_secret.store(true, Ordering::SeqCst);
+            }
+            let had_own = secrets.get("refresh")?.is_some();
+            secrets.delete("refresh")?;
+            Ok(usize::from(had_own))
+        }
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let secrets = Arc::new(culprit_auth::Memory::default());
+    secrets.set("raw-password-account", &culprit_core::Secret::from("pw-canary")).unwrap();
+    let custom_b = AuthKind::parse("provider-b").unwrap();
+    ScopedSecretStore::new(CredentialProfileKind::parse("entra").unwrap(), secrets.as_ref())
+        .set("refresh", &culprit_core::Secret::from("entra-refresh"))
+        .unwrap();
+    ScopedSecretStore::new(CredentialProfileKind::parse("provider-b").unwrap(), secrets.as_ref())
+        .set("refresh", &culprit_core::Secret::from("provider-b-refresh"))
+        .unwrap();
+
+    // Seed stored connections of multiple auth kinds on Postgres.
+    let store = crate::store::Store::new(&crate::store::Paths {
+        config: dir.path().to_path_buf(),
+        data: dir.path().to_path_buf(),
+    });
+    let make_row = |name: &str, auth: AuthKind, tenant: &str, client_id: &str, login: &str| {
+        let mut options = std::collections::BTreeMap::new();
+        options.insert("entra-tenant".into(), tenant.into());
+        options.insert("entra-client-id".into(), client_id.into());
+        options.insert("entra-login".into(), login.into());
+        store
+            .put(
+                name,
+                crate::store::StoredConnection {
+                    id: format!("id-{name}"),
+                    generation: String::new(),
+                    engine: engine_ids::POSTGRES,
+                    environment: culprit_core::Environment::Development,
+                    host: "db.invalid".into(),
+                    port: Some(5432),
+                    database: Some("orders".into()),
+                    user: Some("reader".into()),
+                    auth,
+                    password_env: None,
+                    password_account: None,
+                    options,
+                    ssh: None,
+                    agent: None,
+                    query_log: None,
+                    no_query_log: false,
+                },
+            )
+            .unwrap();
+    };
+    make_row("pg-entra", AuthKind::ENTRA, "tenant-entra", "client-entra", "user-entra");
+    make_row("pg-pw", AuthKind::PASSWORD, "tenant-pw-canary", "client-pw-canary", "user-pw-canary");
+    make_row("pg-custom-b", custom_b.clone(), "tenant-b", "client-b", "user-b");
+    make_row("pg-aws", AuthKind::AWS_IAM, "tenant-aws-canary", "client-aws-canary", "user-aws-canary");
+
+    // Open a workspace whose roster excludes Postgres, verifying sign-out still clears every provider's
+    // own credentials while scoping each provider strictly to its own connections and secret namespace.
+    let entra_seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let entra_foreign = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let b_seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let b_foreign = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let excluded_ws = Workspace::open_empty_in(
+        dir.path(),
+        Arc::new(culprit_portable_roster::builtin_subset(&[engine_ids::SQLITE]).unwrap()),
+    )
+    .with_secrets(secrets.clone())
+    .with_authentication_provider(Arc::new(RecordingSignOutProvider {
+        kind: AuthKind::ENTRA,
+        seen: entra_seen.clone(),
+        saw_foreign_secret: entra_foreign.clone(),
+    }))
+    .unwrap()
+    .with_authentication_provider(Arc::new(RecordingSignOutProvider {
+        kind: custom_b.clone(),
+        seen: b_seen.clone(),
+        saw_foreign_secret: b_foreign.clone(),
+    }))
+    .unwrap();
+
+    assert_eq!(excluded_ws.sign_out().unwrap(), 2);
+    assert_eq!(
+        *entra_seen.lock().unwrap(),
+        vec![(Some("tenant-entra".into()), Some("client-entra".into()), Some("user-entra".into()))]
+    );
+    assert_eq!(
+        *b_seen.lock().unwrap(),
+        vec![(Some("tenant-b".into()), Some("client-b".into()), Some("user-b".into()))]
+    );
+    assert!(!entra_foreign.load(Ordering::SeqCst));
+    assert!(!b_foreign.load(Ordering::SeqCst));
+    assert!(
+        ScopedSecretStore::new(CredentialProfileKind::parse("entra").unwrap(), secrets.as_ref())
+            .get("refresh")
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        ScopedSecretStore::new(CredentialProfileKind::parse("provider-b").unwrap(), secrets.as_ref())
+            .get("refresh")
+            .unwrap()
+            .is_none()
+    );
+    assert!(secrets.get("raw-password-account").unwrap().is_some(), "sign_out must not touch password secrets");
+
+    // Untagged non-empty options through AuthenticationService::sign_out must be refused instead of broadcast.
+    let err = excluded_ws
+        .authentication
+        .sign_out(
+            &[AuthenticationOptions { tenant: Some("unscoped-tenant"), client_id: None, login: None }],
+            secrets.as_ref(),
+        )
+        .unwrap_err();
+    assert_eq!(err.code, ErrorCode::InvalidInput);
+}

@@ -68,13 +68,22 @@ impl AuthenticationRegistry {
             .ok_or_else(|| Error::new(ErrorCode::Unsupported, t!("engine.credentials.auth_unavailable")))
     }
 
+    /// Sign out every registered authentication provider, handing each provider only the options of
+    /// connections that use its own `AuthKind` and only its own scoped secret namespace.
     pub(crate) fn sign_out_connections(
         &self,
         connections: &[ConnectionSpec],
         secrets: &dyn SecretStore,
     ) -> Result<usize> {
-        let options: Vec<_> = connections.iter().map(options_for).collect();
-        self.sign_out(&options, secrets)
+        let mut removed = 0;
+        for provider in &self.0 {
+            let adapter = provider.adapter();
+            let kind = adapter.auth_kind();
+            let options: Vec<_> = connections.iter().filter(|spec| spec.auth == kind).map(options_for).collect();
+            let scoped = ScopedSecretStore::new(auth_kind_namespace(&kind)?, secrets);
+            removed += adapter.sign_out(&options, &scoped)?;
+        }
+        Ok(removed)
     }
 
     pub(crate) async fn credential_in(
@@ -120,11 +129,14 @@ impl AuthenticationService for AuthenticationRegistry {
         }
     }
     fn sign_out(&self, options: &[AuthenticationOptions<'_>], secrets: &dyn SecretStore) -> Result<usize> {
+        if !options.is_empty() {
+            return Err(Error::invalid(t!("engine.credentials.invalid_profile")));
+        }
         let mut removed = 0;
         for provider in &self.0 {
             let adapter = provider.adapter();
             let scoped = ScopedSecretStore::new(auth_kind_namespace(&adapter.auth_kind())?, secrets);
-            removed += adapter.sign_out(options, &scoped)?;
+            removed += adapter.sign_out(&[], &scoped)?;
         }
         Ok(removed)
     }

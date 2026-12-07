@@ -8,13 +8,6 @@ use crate::{CheckEngines, Finding, PlanNode, QueryRef, QueryStat, Report, Resolv
 use culprit_checks::views::brief::{self as portable, BriefInput};
 use culprit_model::Metric;
 
-/// Metrics that total a wait, by key: said to the second under an hour, matching their findings' titles and summaries.
-pub const TOTAL_WAIT_METRICS: &[&str] = &[
-    culprit_mssql_portable::TOTAL_WAIT_METRICS[0],
-    culprit_mssql_portable::TOTAL_WAIT_METRICS[1],
-    culprit_mysql_portable::TOTAL_WAIT_METRICS[0],
-];
-
 pub fn agent_brief_in(report: &ResolvedReport<'_>, finding: &Finding) -> crate::Result<String> {
     let snapshot = report.snapshot();
     let owner = snapshot.engine();
@@ -60,10 +53,15 @@ pub fn query_share(workload: &Workload, finding: &Finding, q: &QueryStat) -> f64
     portable::query_share(workload, &finding.base, q)
 }
 
+/// A finding's metric as its *Evidence* line says it, using the admitted roster's engine policies.
+pub fn metric_text_in(m: &Metric, policies: &culprit_check_kit::engine_policy::AnalysisPolicies) -> String {
+    let rules = policies.all_brief_rules();
+    portable::metric_text(m, &rules)
+}
+
 /// A finding's metric as its *Evidence* line says it, on every surface that lists one (the brief, the exports).
 pub fn metric_text(m: &Metric) -> String {
-    let rules = crate::engines::builtin_analysis_policies().all_brief_rules();
-    portable::metric_text(m, &rules)
+    metric_text_in(m, crate::engines::builtin_analysis_policies())
 }
 
 pub fn finding_step_in<'a>(
@@ -202,5 +200,89 @@ mod tests {
         assert!(guidance("extension-capacity", true).contains("batch small writes into fewer transactions"));
         assert!(!guidance("tier-limit", false).contains("batch small writes into fewer transactions"));
         assert!(guidance("tier-limit", false).contains("ship any index changes as migrations"));
+    }
+
+    #[test]
+    fn brief_sql_classification_and_diagnostic_notice_ignore_comments_strings_and_over_bound_input() {
+        let mut pg_report: Report =
+            serde_json::from_str(include_str!("../../../../../../fixtures/pg-demo.report.json")).unwrap();
+        let pg_roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::POSTGRES]).unwrap();
+        let pg_admitted = ResolvedReport::resolve(&pg_report, &pg_roster).unwrap();
+        let mut pg_finding = pg_report.findings[0].clone();
+        pg_finding.queries.clear();
+        pg_finding.inactive = false;
+        pg_finding.actionability = crate::Actionability::NeedsAttention;
+        pg_finding.facts.fix_kind = None;
+        for sql in [
+            "/* ALTER DATABASE prod SET work_mem = '64MB'; */ SELECT 1;",
+            "SELECT 'a; ALTER DATABASE prod SET work_mem = ''64MB''';",
+        ] {
+            pg_finding.fix = Some(Fix { summary: "Check query.".into(), sql: Some(sql.into()), cost: None });
+            let brief = agent_brief_in(&pg_admitted, &pg_finding).unwrap();
+            assert!(
+                !brief.contains("kept in this database alone"),
+                "commented or quoted ALTER DATABASE must not classify as a database setting: {brief}"
+            );
+        }
+
+        let oversized_db_setting = format!(
+            "ALTER DATABASE prod SET work_mem = '64MB'; {}",
+            " ".repeat(culprit_checks::sql_lint::MAX_LINT_SQL_BYTES)
+        );
+        pg_finding.fix = Some(Fix { summary: "Oversized fix.".into(), sql: Some(oversized_db_setting), cost: None });
+        let oversized_brief = agent_brief_in(&pg_admitted, &pg_finding).unwrap();
+        assert!(
+            !oversized_brief.contains("kept in this database alone"),
+            "over-bound fix SQL must fail closed rather than parsing unboundedly: {oversized_brief}"
+        );
+
+        pg_report.snapshot.server.engine = crate::engine_ids::MSSQL;
+        pg_report.snapshot.workload = None;
+        let mssql_roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
+        let mssql_admitted = ResolvedReport::resolve(&pg_report, &mssql_roster).unwrap();
+        let mut obs = pg_report.findings[0].clone();
+        obs.queries.clear();
+        obs.inactive = false;
+        obs.actionability = crate::Actionability::Information;
+        for sql in [
+            "-- Optional note: CREATE EVENT SESSION trace_me ON SERVER;",
+            "/* CREATE EVENT SESSION trace_me ON SERVER; */ SELECT 1;",
+            "SELECT 'CREATE EVENT SESSION trace_me ON SERVER';",
+        ] {
+            obs.fix = Some(Fix { summary: "Inspect first.".into(), sql: Some(sql.into()), cost: None });
+            let brief = agent_brief_in(&mssql_admitted, &obs).unwrap();
+            assert!(
+                !brief.contains("optional diagnostic event session"),
+                "commented or quoted CREATE EVENT SESSION must not trigger diagnostic session notice: {brief}"
+            );
+        }
+        obs.fix = Some(Fix {
+            summary: "Inspect first.".into(),
+            sql: Some("CREATE EVENT SESSION trace_me ON SERVER;".into()),
+            cost: None,
+        });
+        let real_event_session = agent_brief_in(&mssql_admitted, &obs).unwrap();
+        assert!(
+            real_event_session.contains("optional diagnostic event session"),
+            "real CREATE EVENT SESSION must still trigger diagnostic session notice: {real_event_session}"
+        );
+
+        let mut guarded = pg_report.findings[0].clone();
+        guarded.queries.clear();
+        guarded.inactive = false;
+        guarded.actionability = crate::Actionability::NeedsAttention;
+        guarded.facts.fix_kind = None;
+        guarded.fix = Some(Fix {
+            summary: "Add index.".into(),
+            sql: Some(
+                "IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'ix)') CREATE INDEX ix ON orders (id);".into(),
+            ),
+            cost: None,
+        });
+        let guarded_brief = agent_brief_in(&mssql_admitted, &guarded).unwrap();
+        assert!(
+            guarded_brief.contains("migration"),
+            "guarded T-SQL CREATE INDEX with ')' inside string literal must still classify as schema migration: {guarded_brief}"
+        );
     }
 }
