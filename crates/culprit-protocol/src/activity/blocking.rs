@@ -86,12 +86,12 @@ impl NativeBlockingOwnerContext {
                 }
             })
     }
-    pub fn matches_row(&self, row: &impl ActivityFrameParticipant) -> bool {
+    pub fn matches_row(&self, row: &impl ActivityFrameParticipant, has_session_generation_authority: bool) -> bool {
         self.is_valid()
             && self.actor.as_ref() == Some(row.activity_key())
             && self.statement.is_some()
             && self.statement.as_ref() == row.current_statement_identity()
-            && row.has_session_generation_authority()
+            && has_session_generation_authority
     }
     pub fn has_single_current_request(&self) -> bool {
         self.complete_request_population
@@ -165,6 +165,49 @@ mod tests {
         let mut mismatch = original;
         mismatch.owner = ActivityWaitOwner::Session { id: "56".into(), generation: Some("native-login".into()) };
         assert!(!mismatch.is_valid());
+    }
+
+    struct StubRow {
+        key: ActivityKey,
+        statement: Option<NativeIdentity>,
+        unscoped_authority: bool,
+    }
+
+    impl ActivityFrameParticipant for StubRow {
+        fn blocking_owners(&self) -> &[ActivityWaitOwner] {
+            &[]
+        }
+        fn activity_key(&self) -> &ActivityKey {
+            &self.key
+        }
+        fn current_statement_identity(&self) -> Option<&NativeIdentity> {
+            self.statement.as_ref()
+        }
+        fn is_valid(&self) -> bool {
+            true
+        }
+        fn has_session_generation_authority(&self) -> bool {
+            self.unscoped_authority
+        }
+    }
+
+    #[test]
+    fn matches_row_honors_caller_established_session_generation_authority() {
+        let context = point();
+        let unscoped_denied = StubRow {
+            key: context.actor.clone().unwrap(),
+            statement: context.statement.clone(),
+            unscoped_authority: false,
+        };
+        assert!(context.matches_row(&unscoped_denied, true));
+        assert!(!context.matches_row(&unscoped_denied, false));
+
+        let unscoped_allowed = StubRow {
+            key: context.actor.clone().unwrap(),
+            statement: context.statement.clone(),
+            unscoped_authority: true,
+        };
+        assert!(!context.matches_row(&unscoped_allowed, false));
     }
 }
 
