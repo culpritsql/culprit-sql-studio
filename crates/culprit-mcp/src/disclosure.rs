@@ -1,10 +1,20 @@
 //! Bind SQL publication to the grant checked for the operation's saved connection.
 
+use std::collections::BTreeMap;
+
 use culprit_core::{
-    Dashboard, Drift, DriftKind, EngineId, Finding, IndexAdvice, ResolvedEngine, ResolvedReport, Result, TileKey, t,
+    Dashboard, Drift, DriftKind, EngineId, Finding, IndexAdvice, ItemKind, ResolvedEngine, ResolvedReport, Result,
+    TileKey, Verification, t,
 };
-use culprit_model::disclosure::{QueryAccess, SqlDisclosure, SqlFragment};
-use culprit_workspace::{AgentAccess, agent::AgentConnectionMetadata};
+use culprit_model::{
+    SensitiveKind,
+    disclosure::{QueryAccess, SqlDisclosure, SqlFragment},
+};
+use culprit_workspace::{
+    AgentAccess,
+    agent::AgentConnectionMetadata,
+    presentation::mask::{IdentityMasker, mask_finding_id, mask_finding_id_str},
+};
 
 struct CurrentGrant<'a>(&'a AgentConnectionMetadata);
 
@@ -29,10 +39,21 @@ fn mask_optional_text(text: &mut Option<String>, policy: SqlDisclosure) {
     }
 }
 
-pub(super) fn dashboard(dashboard: &mut Dashboard, policy: SqlDisclosure) {
+pub(super) fn dashboard(
+    dashboard: &mut Dashboard,
+    policy: SqlDisclosure,
+    masker: &IdentityMasker<'_>,
+    findings: Option<&[Finding]>,
+) {
     if policy.allows_original() {
         return;
     }
+    let known: BTreeMap<String, String> = findings
+        .into_iter()
+        .flatten()
+        .map(|f| (f.id.to_string(), mask_finding_id(f, policy, masker).to_string()))
+        .collect();
+    let known_ref = (!known.is_empty()).then_some(&known);
     dashboard.headline = policy.opaque(&dashboard.headline).into();
     for tile in &mut dashboard.tiles {
         tile.takeaway = policy.opaque(&tile.takeaway).into();
@@ -46,11 +67,42 @@ pub(super) fn dashboard(dashboard: &mut Dashboard, policy: SqlDisclosure) {
         for item in &mut tile.items {
             item.label = policy.opaque(&item.label).into();
             mask_optional_text(&mut item.value, policy);
+            if let Some(finding_id) = &mut item.finding_id {
+                *finding_id = mask_finding_id_str(finding_id, policy, masker, known_ref);
+            }
+            match item.kind {
+                ItemKind::Finding => {
+                    item.id = mask_finding_id_str(&item.id, policy, masker, known_ref);
+                }
+                ItemKind::Session => {
+                    item.id = masker.mask(SensitiveKind::SessionId, &item.id);
+                }
+                ItemKind::IndexAdd | ItemKind::IndexCleanup => {
+                    item.id = masker.mask(SensitiveKind::NativeIdentity, &item.id);
+                }
+                ItemKind::Query
+                | ItemKind::Wait
+                | ItemKind::Signal
+                | ItemKind::Deadlock
+                | ItemKind::Rule
+                | ItemKind::PlanChange
+                | ItemKind::Capability => {}
+            }
         }
         for metric in &mut tile.metrics {
             metric.label = policy.opaque(&metric.label).into();
             metric.text = policy.opaque(&metric.text).into();
         }
+    }
+}
+
+pub(super) fn verification(verification: &mut Verification, policy: SqlDisclosure, masker: &IdentityMasker<'_>) {
+    if policy.allows_original() {
+        return;
+    }
+    for finding in verification.findings.iter_mut().chain(&mut verification.new_findings) {
+        finding.id = mask_finding_id_str(&finding.id, policy, masker, None);
+        finding.title = policy.opaque(&finding.title).to_owned();
     }
 }
 
@@ -114,6 +166,7 @@ pub(super) fn finding_markdown(
     report: &ResolvedReport<'_>,
     original: &Finding,
     policy: SqlDisclosure,
+    masker: &IdentityMasker<'_>,
 ) -> Result<String> {
     use culprit_plans::export::markdown::{code, fence, footer, text};
     use std::fmt::Write as _;
@@ -125,7 +178,7 @@ pub(super) fn finding_markdown(
 
     let mut finding = original.clone();
     use culprit_workspace::presentation::findings::{self, FixSql};
-    findings::project(&mut finding, policy, FixSql::Unproven);
+    findings::project_with(&mut finding, policy, FixSql::Unproven, masker);
     let mut out = String::new();
     let _ = writeln!(out, "## {}\n", text(&finding.title));
     let severity = match finding.severity {

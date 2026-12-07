@@ -5,14 +5,11 @@
 //! - Every front door and every input form (`window`, `window_days`, `window_minutes`, `since`, Workspace reporting,
 //!   and provider reads) rejects out-of-range values with a typed error. Nothing is clamped silently.
 
-use culprit_core::{Error, MAX_WINDOW_MINUTES as MODEL_MAX_WINDOW_MINUTES, MINUTES_PER_DAY};
+use culprit_core::Error;
+pub use culprit_model::window::{MAX_WINDOW_DAYS, MAX_WINDOW_MINUTES, MIN_WINDOW_MINUTES, MINUTES_PER_DAY};
 
-/// Shortest accepted workload window: 1 minute.
-pub const MIN_WINDOW_MINUTES: u32 = 1;
-/// Longest accepted workload window in whole days: 90 days.
-pub const MAX_WINDOW_DAYS: u32 = 90;
-/// Longest accepted workload window in minutes: 90 days (`129_600` minutes).
-pub const MAX_WINDOW_MINUTES: u32 = MODEL_MAX_WINDOW_MINUTES;
+/// Shortest accepted `--since` lookback in hours: 1 minute (`1/60` hour).
+pub const MIN_SINCE_HOURS: f64 = (MIN_WINDOW_MINUTES as f64) / 60.0;
 /// Longest accepted `--since` lookback in hours: 90 days (`2160.0` hours).
 pub const MAX_SINCE_HOURS: f64 = (MAX_WINDOW_DAYS as f64) * 24.0;
 
@@ -84,6 +81,17 @@ pub fn validate_optional_minutes(window_minutes: Option<u32>) -> culprit_core::R
     window_minutes
         .map(|minutes| WindowMinutes::from_minutes(minutes).map(WindowMinutes::minutes).map_err(Error::invalid))
         .transpose()
+}
+
+/// Validate a raw lookback duration in hours (`1m..=90d`), rejecting non-finite, subnormal, `< 1m`, or `> 90d`.
+pub fn validate_since_hours(hours: f64) -> culprit_core::Result<f64> {
+    if !hours.is_finite() || !hours.is_normal() || hours < MIN_SINCE_HOURS {
+        return Err(Error::invalid(culprit_core::parse_window("0m").unwrap_err()));
+    }
+    if hours > MAX_SINCE_HOURS {
+        return Err(Error::invalid(too_long_message(&format!("{hours}h"))));
+    }
+    Ok(hours)
 }
 
 /// Format the localized over-ceiling error message for a rejected duration string.
@@ -218,5 +226,23 @@ mod tests {
         assert_eq!(ws.latest_report("shop", Some(1)).unwrap().unwrap().snapshot.id, "20261001T010000");
         assert_eq!(ws.latest_report("shop", Some(MAX_WINDOW_MINUTES)).unwrap().unwrap().snapshot.id, "20261001T020000");
         assert_eq!(ws.latest_report("shop", Some(u32::MAX)).unwrap().unwrap().snapshot.id, "20261001T020000");
+    }
+
+    #[tokio::test]
+    async fn deadlocks_rejects_out_of_range_and_non_finite_since_hours() {
+        let dir = tempfile::tempdir().unwrap();
+        let roster = std::sync::Arc::new(culprit_portable_roster::builtin_roster());
+        let ws = crate::Workspace::open_in(dir.path(), roster);
+        ws.add_connection(crate::NewConnection {
+            name: "shop".into(),
+            input: "postgres://reader@fixture.invalid/shop".into(),
+            auth: Some(culprit_core::AuthKind::NONE),
+            ..Default::default()
+        })
+        .unwrap();
+        for bad in [0.0, 0.001, -1.0, f64::MIN_POSITIVE, 1e-320, f64::NAN, f64::INFINITY, f64::NEG_INFINITY, 2160.1] {
+            let err = ws.deadlocks("shop", bad).await.unwrap_err();
+            assert_eq!(err.code, culprit_core::ErrorCode::InvalidInput, "deadlocks since_hours={bad}: {err:?}");
+        }
     }
 }

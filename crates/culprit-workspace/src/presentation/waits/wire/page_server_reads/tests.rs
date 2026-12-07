@@ -57,16 +57,21 @@ fn data(count: usize) -> Box<Report> {
     data
 }
 
+fn redacted_policy() -> SqlDisclosure {
+    let engine = culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap();
+    SqlDisclosure::redacted(engine.grammar())
+}
+
 fn compact(data: &Report) -> Value {
     let mut response = json!({});
-    attach(&mut response, data).unwrap();
+    attach(&mut response, data, redacted_policy()).unwrap();
     response
 }
 
 #[test]
 fn compact_output_reanalyzes_raw_facts_bounds_entries_and_keeps_exact_text_without_numeric_placeholders() {
     let data = data(8);
-    let value = super::super::render_fixture_report(&data).unwrap();
+    let value = super::super::render_redacted_fixture_report(&data).unwrap();
     let view = &value["page_server_reads"];
     assert_eq!(view["entries_retained"], 8);
     assert_eq!(view["observed_rows"], 8);
@@ -268,19 +273,23 @@ fn captured_transport_keeps_the_binders_typed_statement_and_bounded_preview_with
         unavailable_explanation: None,
         explanation: String::new(),
     }));
-    let value = super::compact(&report, Origin::Capture(&read)).unwrap();
+    let value = super::compact(&report, Origin::Capture(&read), None).unwrap();
     assert_eq!(value["definition_read"]["namespace"], "unverified");
     assert_eq!(value["entries"][0]["statement_binding"], "captured");
     assert_eq!(value["entries"][0]["sql_preview"], preview);
     assert_eq!(value["entries"][0]["sql_preview_truncated"], true);
     assert_eq!(value["entries"][0]["executions"], "9007199254740993");
     assert!(!serde_json::to_string(&value).unwrap().contains("manifest_sha256"));
+    let redacted = super::compact(&report, Origin::Capture(&read), Some(redacted_policy())).unwrap();
+    assert!(redacted["definition_read"].is_null());
+    assert!(redacted["entries"][0]["sql_preview"].is_null());
+    assert_eq!(redacted["entries"][0]["executions"], "9007199254740993");
     let statement = report.entries[0].statement.as_mut().unwrap();
     statement.binding = QueryStoreStatementBinding::IdentityUnavailable;
     statement.preview = None;
     statement.preview_truncated = false;
     statement.unavailable = Some(PayloadUnavailable::NotCollected);
-    let value = super::compact(&report, Origin::Capture(&read)).unwrap();
+    let value = super::compact(&report, Origin::Capture(&read), None).unwrap();
     assert_eq!(value["entries"][0]["statement_binding"], "identity-unavailable");
     assert!(value["entries"][0]["sql_preview"].is_null());
     assert_eq!(value["entries"][0]["sql_preview_truncated"], false);

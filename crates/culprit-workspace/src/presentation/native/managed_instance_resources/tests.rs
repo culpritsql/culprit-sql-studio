@@ -2,6 +2,12 @@ use super::*;
 use crate::presentation::waits::wire::managed_instance_resources::value as public_json;
 use culprit_core::evidence::test_support::ManagedInstanceResourceCase;
 use culprit_core::evidence::test_support::managed_instance_resource_case;
+use culprit_model::disclosure::SqlDisclosure;
+
+fn granted_policy() -> SqlDisclosure {
+    let engine = culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap();
+    crate::presentation::waits::wire::granted_policy_for(engine)
+}
 fn report(case: ManagedInstanceResourceCase) -> ManagedInstanceResourceReport {
     let (source, rows) = managed_instance_resource_case(case);
     let rows = rows
@@ -36,7 +42,7 @@ fn native_interval_cli_keeps_qualified_wide_totals_null_unavailable_and_no_curre
     for case in ManagedInstanceResourceCase::ALL {
         let report = report(case);
         let output = managed_instance_resources(&report);
-        let compact = public_json(&report);
+        let compact = public_json(&report, granted_policy());
         assert!(output.contains(&report.title));
         assert_eq!(compact["scope"], "shared-instance-history");
         assert_eq!(compact["source_state"], serde_json::to_value(report.source_state).unwrap());
@@ -70,7 +76,7 @@ fn terminal_native_labels_and_compact_intervals_are_bounded_escaped_and_leave_or
     report.intervals.extend(report.intervals.clone());
     let original = serde_json::to_value(&report).unwrap();
     let output = managed_instance_resources(&report);
-    let compact = public_json(&report);
+    let compact = public_json(&report, granted_policy());
     assert_eq!(compact["intervals"].as_array().unwrap().len(), 3);
     assert!(!output.contains('\u{1b}'));
     assert!(!output.contains("line\n"));
@@ -79,7 +85,7 @@ fn terminal_native_labels_and_compact_intervals_are_bounded_escaped_and_leave_or
     assert_eq!(serde_json::to_value(&report).unwrap(), original);
     let unavailable =
         ManagedInstanceResourceReport::unavailable(&culprit_core::message!("view.mi_resources.sharing_withheld"));
-    let value = public_json(&unavailable);
+    let value = public_json(&unavailable, granted_policy());
     assert!(value["native_rows"].is_null());
     assert!(value["recorded_rows"].is_null());
     assert!(value["observed_at"].is_null());

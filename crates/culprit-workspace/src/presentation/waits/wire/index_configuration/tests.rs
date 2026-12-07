@@ -2,6 +2,25 @@ use super::*;
 use culprit_core::evidence::test_support::IndexConfigurationCase;
 use culprit_core::evidence::test_support::index_configuration_evidence;
 use culprit_core::telemetry::*;
+use culprit_model::disclosure::QueryAccess;
+
+struct GrantedAccess;
+impl QueryAccess for GrantedAccess {
+    fn allows_original_sql(&self, _: &culprit_core::EngineId) -> bool {
+        true
+    }
+}
+
+fn redacted_policy() -> SqlDisclosure {
+    let engine = culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap();
+    SqlDisclosure::redacted(engine.grammar())
+}
+
+fn granted_policy() -> SqlDisclosure {
+    let engine = culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap();
+    SqlDisclosure::at_publication(engine, &GrantedAccess)
+}
+
 fn report() -> IndexConfigurationReport {
     let (description, records) = index_configuration_evidence(IndexConfigurationCase::Partial);
     let coverage = &description.observation.snapshot().unwrap().sources[0];
@@ -28,18 +47,23 @@ fn report() -> IndexConfigurationReport {
 #[test]
 fn compact_original_keeps_partition_scope_and_partiality_without_native_owner_or_receipt() {
     let report = report();
-    let output = value(&report);
-    assert_eq!(output["historical_context"], true);
-    assert_eq!(output["source_state"], "partial");
-    assert_eq!(output["entries"][0]["retained_partitions"], 64);
-    assert_eq!(output["entries"][0]["returned_partitions"], PARTITION_LIMIT);
-    assert_eq!(output["entries"][0]["partitions_complete"], false);
-    assert_eq!(output["entries"][0]["partitions_limited"], true);
-    assert_eq!(output["entries"][0]["partitions"][0]["partition_id"], report.entries[0].partitions[0].partition_id);
-    assert_eq!(output["limitations"], json!(report.limitations));
-    for private in ["observation_key", "manifest_sha256", "source_sha256", "namespace", "epoch", "login_time"] {
-        assert!(!output.to_string().contains(private), "{private}");
+    let redacted = value(&report, redacted_policy());
+    let granted = value(&report, granted_policy());
+    for output in [&redacted, &granted] {
+        assert_eq!(output["historical_context"], true);
+        assert_eq!(output["source_state"], "partial");
+        assert_eq!(output["entries"][0]["retained_partitions"], 64);
+        assert_eq!(output["entries"][0]["returned_partitions"], PARTITION_LIMIT);
+        assert_eq!(output["entries"][0]["partitions_complete"], false);
+        assert_eq!(output["entries"][0]["partitions_limited"], true);
+        assert_eq!(output["entries"][0]["partitions"][0]["partition_id"], report.entries[0].partitions[0].partition_id);
+        assert_eq!(output["limitations"], json!(report.limitations));
+        for private in ["observation_key", "manifest_sha256", "source_sha256", "namespace", "epoch", "login_time"] {
+            assert!(!output.to_string().contains(private), "{private}");
+        }
     }
+    assert_eq!(redacted["entries"][0]["parent_name"], culprit_model::REDACTED_PLACEHOLDER);
+    assert_eq!(granted["entries"][0]["parent_name"], report.entries[0].parent_name);
 }
 #[test]
 fn compact_presentation_caps_do_not_mutate_original_or_infer_whole_index_state() {
@@ -47,9 +71,11 @@ fn compact_presentation_caps_do_not_mutate_original_or_infer_whole_index_state()
     report.entries = vec![report.entries[0].clone(); 10];
     report.entries[0].parent_name = "界".repeat(2000);
     let before = json!(&report);
-    let output = value(&report);
-    assert_eq!(output["returned_rows"], ENTRY_LIMIT);
-    assert_eq!(output["entries_limited"], true);
-    assert!(output["entries"][0]["parent_name"].as_str().unwrap().chars().count() <= 256);
+    for policy in [redacted_policy(), granted_policy()] {
+        let output = value(&report, policy);
+        assert_eq!(output["returned_rows"], ENTRY_LIMIT);
+        assert_eq!(output["entries_limited"], true);
+        assert!(output["entries"][0]["parent_name"].as_str().unwrap().chars().count() <= 256);
+    }
     assert_eq!(json!(report), before);
 }

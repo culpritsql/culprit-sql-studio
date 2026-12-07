@@ -84,15 +84,16 @@ fn data() -> Report {
 #[test]
 fn compiler_admission_summary_bounds_both_lanes_and_never_serializes_raw_sql_or_native_owner_context() {
     let data = data();
-    let value = render_fixture_report(&data).unwrap();
+    let value = render_redacted_fixture_report(&data).unwrap();
     let admission = &value["compiler_admission"];
     assert_eq!(admission["waiters_retained"], COMPILER_ADMISSION_ENTRIES + 3);
     assert_eq!(admission["gateways_retained"], COMPILER_ADMISSION_ENTRIES + 2);
     assert_eq!(admission["waiters"].as_array().unwrap().len(), COMPILER_ADMISSION_ENTRIES);
     assert_eq!(admission["gateways"].as_array().unwrap().len(), COMPILER_ADMISSION_ENTRIES);
     assert_eq!(admission["source_state"], "partial");
-    assert_eq!(admission["source_reason"], "Synthetic partial native gateway read.");
+    assert!(admission["source_reason"].is_null(), "free-text source_reason must be withheld under redacted disclosure");
     let body = serde_json::to_string(admission).unwrap();
+    assert!(!body.contains("Synthetic partial native gateway read."));
     assert!(body.contains("9007199254740993"));
     for private in [
         "compiler_raw_sql_body_canary",
@@ -116,7 +117,7 @@ fn empty_partial_and_unavailable_compiler_reads_keep_their_original_coverage_in_
         original.source_state = Some(state);
         original.waiters.clear();
         original.gateways.clear();
-        let value = render_fixture_report(&data).unwrap();
+        let value = render_redacted_fixture_report(&data).unwrap();
         assert_eq!(value["compiler_admission"]["source_state"], serde_json::to_value(state).unwrap());
         assert_eq!(value["compiler_admission"]["waiters_retained"], 0);
         assert_eq!(value["compiler_admission"]["gateways_retained"], 0);

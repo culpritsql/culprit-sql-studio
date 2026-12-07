@@ -880,6 +880,7 @@ impl Execution<'_> {
     }
 
     pub(crate) async fn deadlocks_on(&self, route: &SavedRoute, since_hours: f64) -> Result<DeadlockReport> {
+        let since_hours = crate::window::validate_since_hours(since_hours)?;
         self.connections.require_current_route(route)?;
         let observed = self.connections.observed_provider_at_route_in(route, self.reports.roster).await?;
         let provider = observed.provider();
@@ -888,9 +889,7 @@ impl Execution<'_> {
             let mut report = self.connections.forget_rejected_on(
                 &route.name,
                 Some(route),
-                provider
-                    .deadlocks_in(since_hours.clamp(1.0, 24.0 * 30.0), culprit_core::EngineAccess::admitted(engine))
-                    .await,
+                provider.deadlocks_in(since_hours, culprit_core::EngineAccess::admitted(engine)).await,
             )?;
             self.connections.require_current_route(route)?;
             let selection = route.clone();

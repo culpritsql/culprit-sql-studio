@@ -3,14 +3,19 @@
 //! Both [`Report`] and [`OperationalReports`] are destructured exhaustively (no `..`) so adding any new field
 //! breaks the build until an explicit disclosure rule is assigned to it.
 
+use std::collections::BTreeMap;
+
 use culprit_core::page_server_read_report::{PageServerReadEntryIdentity, PageServerReadReport};
 use culprit_core::{
-    CompilationReport, OperationalReports, PageWaitReport, Report, ResolvedReport, Result, TaskSpaceReport,
+    CompilationReport, OperationalReports, PageWaitReport, RefinementDecision, RefinementOutcome, Report,
+    ResolvedReport, Result, TaskSpaceReport,
 };
+use culprit_model::SensitiveKind;
 use culprit_model::disclosure::SqlDisclosure;
 use culprit_model::plan::DefinitionPayload;
 
 use crate::presentation::findings::{self, FixSql};
+use crate::presentation::mask::{IdentityMasker, mask_finding_id_str, project_generic_section, project_jobs_section};
 
 fn mask_string(value: &mut String, policy: SqlDisclosure) {
     *value = policy.opaque(value).into();
@@ -127,7 +132,7 @@ fn project_page_server_reads(report: &mut PageServerReadReport, policy: SqlDiscl
     }
 }
 
-fn project_operational(operational: &mut OperationalReports, policy: SqlDisclosure) {
+fn project_operational(operational: &mut OperationalReports, policy: SqlDisclosure, masker: &IdentityMasker<'_>) {
     let OperationalReports {
         index_configuration,
         indexed_views,
@@ -177,10 +182,10 @@ fn project_operational(operational: &mut OperationalReports, policy: SqlDisclosu
 
     // Projected sections (safe field-level disclosure without forging original contexts/identities).
     for section in sections.iter_mut().flatten() {
-        section.header.withhold_database_identity();
+        project_generic_section(section, policy, masker);
     }
     if let Some(section) = job_section {
-        section.header.withhold_database_identity();
+        project_jobs_section(section, policy, masker);
     }
     if let Some(report) = task_space {
         project_task_space(report, policy);
@@ -258,9 +263,56 @@ fn project_provenance(provenance: &mut culprit_core::AnalysisProvenance, policy:
     }
 }
 
+fn project_refinement(
+    decisions: &mut [RefinementDecision],
+    finding_ids: &BTreeMap<String, String>,
+    policy: SqlDisclosure,
+    masker: &IdentityMasker<'_>,
+) {
+    for decision in decisions {
+        let RefinementDecision { rule: _, finding, outcome, queries: _, tables } = decision;
+        if let Some(id) = finding {
+            *id = mask_finding_id_str(id, policy, masker, Some(finding_ids));
+        }
+        for table in tables {
+            *table = masker.mask_if(policy, SensitiveKind::NativeIdentity, table);
+        }
+        match outcome {
+            RefinementOutcome::Historical { basis: _, last_seen: _, quiet_seconds: _ }
+            | RefinementOutcome::Quiet { last_seen: _, seconds: _ }
+            | RefinementOutcome::LastExecution { last_seen: _ }
+            | RefinementOutcome::InsufficientEvidence { missing_queries: _ }
+            | RefinementOutcome::FixWithheld { basis: _ }
+            | RefinementOutcome::HistoricalVerification
+            | RefinementOutcome::Presentation { aspect: _ }
+            | RefinementOutcome::RuleApplied => {}
+            RefinementOutcome::Absorbed { into } => {
+                *into = mask_finding_id_str(into, policy, masker, Some(finding_ids));
+            }
+            RefinementOutcome::EvidenceTransferred { into, queries: _ } => {
+                *into = mask_finding_id_str(into, policy, masker, Some(finding_ids));
+            }
+            RefinementOutcome::ColumnsCovered { by, columns } => {
+                for id in by {
+                    *id = mask_finding_id_str(id, policy, masker, Some(finding_ids));
+                }
+                for col in columns {
+                    *col = masker.mask_if(policy, SensitiveKind::NativeIdentity, col);
+                }
+            }
+            RefinementOutcome::Covered { by } => {
+                for id in by {
+                    *id = mask_finding_id_str(id, policy, masker, Some(finding_ids));
+                }
+            }
+        }
+    }
+}
+
 /// Project an admitted report using the grammar-aware [`SqlDisclosure::redacted`] policy.
 pub fn report(source: &ResolvedReport<'_>) -> Result<Report> {
     let policy = SqlDisclosure::redacted(source.snapshot().engine().grammar());
+    let masker = IdentityMasker::from_snapshot(source.snapshot().wire());
     let mut report = source.wire().clone();
     let Report { operational, snapshot, findings, locked, summary, assessments, refinement, provenance, evidence } =
         &mut report;
@@ -283,8 +335,11 @@ pub fn report(source: &ResolvedReport<'_>) -> Result<Report> {
         index.filter = index.filter.as_deref().map(|sql| policy.sql(sql).into_owned());
     }
 
+    let mut finding_ids = BTreeMap::new();
     for finding in findings {
-        findings::project(finding, policy, FixSql::ReportGrammar);
+        let original = finding.id.to_string();
+        findings::project_with(finding, policy, FixSql::ReportGrammar, &masker);
+        finding_ids.insert(original, finding.id.to_string());
     }
 
     // `locked` holds only static check catalog titles and missing capability enums (no database text).
@@ -298,6 +353,12 @@ pub fn report(source: &ResolvedReport<'_>) -> Result<Report> {
     summary.no_workload_message = None;
     for note in &mut summary.index_notes {
         mask_string(&mut note.text, policy);
+        if let Some(finding_id) = &mut note.finding {
+            let mapped = mask_finding_id_str(finding_id.as_str(), policy, &masker, Some(&finding_ids));
+            if let Ok(parsed) = culprit_core::FindingId::parse(&mapped) {
+                *finding_id = parsed;
+            }
+        }
     }
     for ddl in &mut summary.table_ddls {
         ddl.text = policy.sql(&ddl.text).into_owned();
@@ -311,9 +372,7 @@ pub fn report(source: &ResolvedReport<'_>) -> Result<Report> {
         mask_opt_string(&mut assessment.reason, policy);
     }
 
-    // `refinement` records typed rule decisions, finding/query IDs, and schema/table/column identifiers
-    // without raw SQL text, literals, or server addresses.
-    let _ = refinement;
+    project_refinement(refinement, &finding_ids, policy, &masker);
 
     if let Some(provenance) = provenance {
         project_provenance(provenance, policy);
@@ -322,7 +381,7 @@ pub fn report(source: &ResolvedReport<'_>) -> Result<Report> {
     // Raw replay snapshots and recorded change events stay private to the saved report on disk.
     *evidence = None;
 
-    project_operational(operational, policy);
+    project_operational(operational, policy, &masker);
 
     Ok(report)
 }

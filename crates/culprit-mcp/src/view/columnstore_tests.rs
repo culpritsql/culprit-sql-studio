@@ -104,5 +104,5 @@ fn a_foreign_publication_owner_refuses_the_original_catalog() {
     let name = format!("{}.{}", index.schema, index.table);
     let policy = test_policy(foreign, AgentAccess::Query);
     assert!(NativeCatalog::from_snapshot(&report.snapshot, foreign).is_none());
-    assert!(table_at_publication(&report, &name, foreign, policy).is_err());
+    assert!(table_at_publication(&report, &name, foreign, policy, &IdentityMasker::unstamped()).is_err());
 }

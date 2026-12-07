@@ -64,7 +64,9 @@ impl CulpritMcp {
             return Err(DeliveryProblem::InvalidContract.error().into());
         }
         check_operation(&operation)?;
-        let value = culprit_workspace::presentation::local_capture::public_json(analysis)?;
+        let policy = self.publication_sql(&source, &args.connection)?;
+        let masker = source.identity_masker();
+        let value = culprit_workspace::presentation::local_capture::public_json_with(analysis, policy, &masker)?;
         let value = super::response::bounded(value)?;
         check_operation(&operation)?;
         self.authorized_result(&source, &args.connection, Ok(value)).map_err(Into::into)
