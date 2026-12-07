@@ -1,7 +1,6 @@
 //! Connection metadata, provider resolution and authentication. Dependencies are explicit; scan analysis and
 //! query execution do not belong to this service.
 
-use culprit_core::ConnectionSecuritySpecExt;
 use culprit_core::cloud::aws;
 use culprit_core::engine_ids;
 use culprit_core::{
@@ -647,6 +646,15 @@ impl Connections<'_> {
         roster: Option<&Roster>,
     ) -> Result<EstablishedTarget> {
         let engine = roster.unwrap_or(self.roster).require(engine_id)?;
+        self.establish_target_for_engine(engine, auth)
+    }
+
+    /// Establish a target for a caller-admitted engine: driver installed -> profile supports auth kind.
+    fn establish_target_for_engine(
+        &self,
+        engine: ResolvedEngine,
+        auth: &AuthKind,
+    ) -> Result<EstablishedTarget> {
         let registration = self.registration_in(engine)?;
         self.validate_supported_auth(engine, auth)?;
         Ok(EstablishedTarget { engine, registration })
@@ -664,6 +672,21 @@ impl Connections<'_> {
         Ok((stored, target))
     }
 
+    /// Parse draft identity and establish its target before password-vs-kind, TLS/security, or SSH checks.
+    fn establish_draft_target(
+        &self,
+        new: &NewConnection,
+        roster: Option<&Roster>,
+    ) -> Result<(ConnectionSpec, EstablishedTarget)> {
+        let active_roster = roster.unwrap_or(self.roster);
+        let (spec, _) = parse_draft_identity(new, active_roster)?;
+        let engine_id = spec.engine.clone().ok_or_else(|| {
+            Error::invalid(t!("engine.connection.unknown_engine")).with_hint(t!("engine.connection.choose_engine_hint"))
+        })?;
+        let target = self.establish_target(&engine_id, &spec.auth, Some(active_roster))?;
+        Ok((spec, target))
+    }
+
     /// Establish a draft target in strict order:
     /// parse identity -> roster admission -> driver installed -> profile supports auth kind,
     /// and only then validate password-vs-kind, TLS/security, and SSH against the established target.
@@ -672,12 +695,7 @@ impl Connections<'_> {
         new: &NewConnection,
         roster: Option<&Roster>,
     ) -> Result<(ConnectionSpec, EstablishedTarget)> {
-        let active_roster = roster.unwrap_or(self.roster);
-        let (mut spec, _) = parse_draft_identity(new, active_roster)?;
-        let engine_id = spec.engine.clone().ok_or_else(|| {
-            Error::invalid(t!("engine.connection.unknown_engine")).with_hint(t!("engine.connection.choose_engine_hint"))
-        })?;
-        let target = self.establish_target(&engine_id, &spec.auth, Some(active_roster))?;
+        let (mut spec, target) = self.establish_draft_target(new, roster)?;
         finalize_draft_spec(new, &mut spec, &target)?;
         Ok((spec, target))
     }
@@ -962,14 +980,18 @@ impl Connections<'_> {
     }
 
     fn import_connections_in(&self, items: &[ImportCandidate], roster: Option<&Roster>) -> Result<Vec<ConnectionInfo>> {
+        let active_roster = roster.unwrap_or(self.roster);
         let rows = items
             .iter()
             .map(|candidate| {
-                let (stored, _) = import::prepare_in(candidate, roster.unwrap_or(self.roster))?;
+                let effective_auth =
+                    if candidate.auth == AuthKind::AWS_IAM { AuthKind::PASSWORD } else { candidate.auth.clone() };
+                self.establish_target(&candidate.engine, &effective_auth, Some(active_roster))?;
+                let (stored, _) = import::prepare_in(candidate, active_roster)?;
                 Ok((candidate.alias.clone(), stored))
             })
             .collect::<Result<Vec<_>>>()?;
-        self.save_reviewed_rows_in(rows, &mut || {}, roster)
+        self.save_reviewed_rows_in(rows, &mut || {}, Some(active_roster))
     }
 
     pub(crate) fn save_reviewed_rows(
@@ -989,13 +1011,11 @@ impl Connections<'_> {
         let security = rows
             .iter()
             .map(|(_, row)| {
+                let target = self.establish_target(&row.engine, &row.auth, roster)?;
+                let engine = target.engine();
                 let spec = row.spec();
-                let engine = roster.map(|roster| roster.require(&row.engine)).transpose()?;
-                let security = security_for_route(engine);
-                if let Some(engine) = engine {
-                    ResolvedConnection::open(&spec, engine)?.validate_security()?;
-                }
-                Ok((security, engine))
+                ResolvedConnection::open(&spec, engine)?.validate_security()?;
+                Ok((security_for_route(Some(engine)), Some(engine)))
             })
             .collect::<Result<Vec<_>>>()?;
         #[cfg(test)]
@@ -1231,6 +1251,14 @@ impl Connections<'_> {
         self.require_current_route(route)?;
         spec.map(|(spec, _)| spec)
     }
+
+    async fn spec_at_route_for_engine(&self, route: &SavedRoute, engine: ResolvedEngine) -> Result<ConnectionSpec> {
+        self.require_current_route(route)?;
+        let spec = self.saved_spec_for_engine(&route.name, &route.stored, route.stored.ssh.clone(), engine).await;
+        self.require_current_route(route)?;
+        spec.map(|(spec, _)| spec)
+    }
+
     pub(crate) async fn normal_provider_on(
         &self,
         route: &SavedRoute,
@@ -1240,7 +1268,7 @@ impl Connections<'_> {
         if route.stored.engine != engine.id() {
             return Err((route.changed)(&route.name));
         }
-        let spec = self.spec_at_route_in(route, None).await?;
+        let spec = self.spec_at_route_for_engine(route, engine).await?;
         let connection = culprit_core::ResolvedConnection::open(&spec, engine)?;
         let registration = self
             .selected_driver_registration(&connection.engine().id())
@@ -1336,6 +1364,27 @@ impl Connections<'_> {
         roster: Option<&Roster>,
     ) -> Result<(ConnectionSpec, EstablishedTarget)> {
         let target = self.establish_target(&stored.engine, &stored.auth, roster)?;
+        self.prepare_saved_spec(name, stored, ssh, target).await
+    }
+
+    async fn saved_spec_for_engine(
+        &self,
+        name: &str,
+        stored: &StoredConnection,
+        ssh: Option<culprit_core::SshConfig>,
+        engine: ResolvedEngine,
+    ) -> Result<(ConnectionSpec, EstablishedTarget)> {
+        let target = self.establish_target_for_engine(engine, &stored.auth)?;
+        self.prepare_saved_spec(name, stored, ssh, target).await
+    }
+
+    async fn prepare_saved_spec(
+        &self,
+        name: &str,
+        stored: &StoredConnection,
+        ssh: Option<culprit_core::SshConfig>,
+        target: EstablishedTarget,
+    ) -> Result<(ConnectionSpec, EstablishedTarget)> {
         let mut spec = stored.spec();
         self.validate_token_provider(Some(name), &target, &spec.auth)?;
         spec.ssh = ssh;
@@ -1708,15 +1757,18 @@ impl crate::Workspace {
     }
 
     pub fn validate_connection_draft_in(&self, draft: &NewConnection) -> Result<()> {
+        store::validate_name(&draft.name)?;
         self.connection_service().establish_draft(draft, Some(self.roster())).map(|_| ())
     }
 
     /// Validate a draft connection that will read a password (e.g. `--password-stdin`) before reading stdin.
     pub fn validate_connection_password_draft_in(&self, draft: &NewConnection) -> Result<()> {
-        let (spec, _target) = self.connection_service().establish_draft(draft, Some(self.roster()))?;
+        store::validate_name(&draft.name)?;
+        let (mut spec, target) = self.connection_service().establish_draft_target(draft, Some(self.roster()))?;
         if !spec.auth.is_password() {
             return Err(Error::invalid(t!("engine.connection.not_password_auth", name = &draft.name)));
         }
+        finalize_draft_spec(draft, &mut spec, &target)?;
         Ok(())
     }
 
