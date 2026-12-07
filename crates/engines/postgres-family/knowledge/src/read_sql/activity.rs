@@ -390,4 +390,12 @@ mod tests {
             assert_eq!(CollectionStop::from_error(&failure.err().unwrap()), reason);
         }
     }
+
+    #[test]
+    fn generation_timestamp_emits_fixed_six_digit_utc_and_refuses_leap_seconds() {
+        assert_eq!(generation_timestamp("2020-01-01T11:50:00Z").unwrap(), "2020-01-01T11:50:00.000000Z");
+        assert_eq!(generation_timestamp("2020-01-01T11:50:00.000001+00:00").unwrap(), "2020-01-01T11:50:00.000001Z");
+        assert!(generation_timestamp("2020-01-01T11:50:60.000000Z").is_err());
+        assert!(generation_timestamp("2020-01-01T11:50:60Z").is_err());
+    }
 }

@@ -152,10 +152,17 @@ mod tests {
             request: None,
             transaction: None,
         };
+        assert!(sample.has_session_generation_authority(&key("2020-01-01T11:50:00.000000Z")));
         assert!(sample.has_session_generation_authority(&key("2020-01-01T11:50:00.000001Z")));
-        assert!(sample.has_session_generation_authority(&key("2020-01-01T11:50:00Z")));
         for invalid in [
             "",
+            "2020-01-01T11:50:00Z",
+            "2020-01-01T11:50:00.0Z",
+            "2020-01-01T11:50:00.00000Z",
+            "2020-01-01T11:50:00.0000000Z",
+            "2020-01-01T11:50:00.000000000Z",
+            "2020-01-01T11:50:60.000000Z",
+            "2020-01-01T11:50:60Z",
             "2020-01-01T11:50:00",
             "2020-01-01T11:50:00+02:00",
             "2020-01-01T11:50:00-05:00",
