@@ -262,7 +262,6 @@ static PLAN: PlanProfile = PlanProfile {
     plan_synthetic_targets: &[],
     plan_table_operators: crate::plan::redaction::TABLE_OPERATORS,
     plan_safe_descriptions: crate::plan::redaction::SAFE_DESCRIPTIONS,
-    plan_allow_bare_digit_identifiers: false,
 };
 
 static CATALOG: CatalogProfile = CatalogProfile {

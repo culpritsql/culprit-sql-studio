@@ -90,10 +90,6 @@ impl PlanPolicy {
         usize::from(self.plan.plan_ident_keep_parts.max(1))
     }
 
-    pub fn plan_allow_bare_digit_identifiers(self) -> bool {
-        self.plan.plan_allow_bare_digit_identifiers
-    }
-
     pub fn plan_profile(self) -> &'static PlanProfile {
         self.plan
     }

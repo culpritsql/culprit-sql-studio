@@ -6,7 +6,7 @@ use culprit_model::plan::{
     PlanParentRelationship, PortablePlan as Plan, is_hex_hash, is_iso_timestamp, is_server_version,
     is_valid_decoded_plan_ident, is_valid_subplan_name, plan_redaction_codes as codes, redact_json_prop_for_profile,
     redact_plan_expression_for_grammar, sanitize_plan_index_hint, sanitize_plan_relation_name,
-    sanitize_scanner_identifier_for_profile, sanitize_sql_type_name,
+    sanitize_scanner_identifier_keep, sanitize_sql_type_name,
 };
 use culprit_model::{PlanPolicy, PlanProfile, Properties, catalog_key, dialect::GrammarProfile};
 
@@ -106,17 +106,14 @@ fn redact_prop_value(key: &str, value: &str, policy: PlanRedaction) -> String {
                     "…".into()
                 }
             }
-            codes::PROP_IDENT => {
-                sanitize_scanner_identifier_for_profile(
-                    value,
-                    policy.plan,
-                    policy.grammar,
-                    4,
-                    policy.ident_keep_parts,
-                    true,
-                )
-                .unwrap_or_else(|| "…".into())
-            }
+            codes::PROP_IDENT => sanitize_scanner_identifier_keep(
+                value,
+                policy.grammar,
+                4,
+                policy.ident_keep_parts,
+                true,
+            )
+            .unwrap_or_else(|| "…".into()),
             codes::PROP_TIMESTAMP => {
                 if is_iso_timestamp(value) {
                     value.to_owned()
@@ -209,23 +206,14 @@ fn redact_plan_text(text: &str, policy: PlanRedaction) -> String {
     if policy.redact_database_qualifiers { strip_database(&redacted) } else { redacted }
 }
 
-fn sanitize_index_columns(
-    list: &[PlanIndexColumns],
-    plan: &PlanProfile,
-    grammar: &GrammarProfile,
-) -> Vec<PlanIndexColumns> {
+fn sanitize_index_columns(list: &[PlanIndexColumns], grammar: &GrammarProfile) -> Vec<PlanIndexColumns> {
     list.iter()
         .filter_map(|entry| {
-            let name = sanitize_scanner_identifier_for_profile(&entry.name, plan, grammar, 2, 2, false)?;
-            let columns = entry
-                .columns
-                .iter()
-                .filter_map(|c| sanitize_scanner_identifier_for_profile(c, plan, grammar, 1, 1, false))
-                .collect();
+            let name = sanitize_scanner_identifier_keep(&entry.name, grammar, 2, 2, false)?;
+            let columns =
+                entry.columns.iter().filter_map(|c| sanitize_scanner_identifier_keep(c, grammar, 1, 1, false)).collect();
             let hash_columns = entry.hash_columns.as_ref().map(|cols| {
-                cols.iter()
-                    .filter_map(|c| sanitize_scanner_identifier_for_profile(c, plan, grammar, 1, 1, false))
-                    .collect()
+                cols.iter().filter_map(|c| sanitize_scanner_identifier_keep(c, grammar, 1, 1, false)).collect()
             });
             Some(PlanIndexColumns { name, columns, hash_columns })
         })
@@ -264,16 +252,13 @@ fn redact_plan_for(plan: &Plan, policy: PlanRedaction) -> Plan {
                 .join_buffer_join_type
                 .as_deref()
                 .and_then(|v| match_fact_enum(policy.plan, "join_buffer_join_type", v));
-            f.table_alias = f
-                .table_alias
-                .as_deref()
-                .and_then(|v| sanitize_scanner_identifier_for_profile(v, policy.plan, policy.grammar, 1, 1, false));
+            f.table_alias = f.table_alias.as_deref().and_then(|v| sanitize_scanner_identifier_keep(v, policy.grammar, 1, 1, false));
             f.subplan_name =
                 f.subplan_name.as_deref().filter(|v| is_valid_subplan_name(v, policy.grammar)).map(str::to_owned);
             f.aggregate_strategy =
                 f.aggregate_strategy.as_deref().and_then(|v| match_fact_enum(policy.plan, "aggregate_strategy", v));
             f.table_missing = f.table_missing.as_deref().and_then(|v| {
-                sanitize_scanner_identifier_for_profile(v, policy.plan, policy.grammar, 4, policy.ident_keep_parts, true)
+                sanitize_scanner_identifier_keep(v, policy.grammar, 4, policy.ident_keep_parts, true)
             });
             f.conditions = f.conditions.iter().map(|v| redact_plan_text(v, policy)).collect();
             f.columns_without_statistics =
@@ -282,24 +267,18 @@ fn redact_plan_for(plan: &Plan, policy: PlanRedaction) -> Plan {
             f.possible_index_names = f
                 .possible_index_names
                 .iter()
-                .filter_map(|v| sanitize_scanner_identifier_for_profile(v, policy.plan, policy.grammar, 2, 2, false))
+                .filter_map(|v| sanitize_scanner_identifier_keep(v, policy.grammar, 2, 2, false))
                 .collect();
             f.possible_index_columns =
-                f.possible_index_columns.as_deref().map(|list| sanitize_index_columns(list, policy.plan, policy.grammar));
-            f.table_indexes = f.table_indexes.as_deref().map(|list| sanitize_index_columns(list, policy.plan, policy.grammar));
+                f.possible_index_columns.as_deref().map(|list| sanitize_index_columns(list, policy.grammar));
+            f.table_indexes = f.table_indexes.as_deref().map(|list| sanitize_index_columns(list, policy.grammar));
             f.automatic_index = f.automatic_index.as_ref().and_then(|auto| {
-                let table = sanitize_scanner_identifier_for_profile(
-                    &auto.table,
-                    policy.plan,
-                    policy.grammar,
-                    3,
-                    policy.ident_keep_parts,
-                    false,
-                )?;
+                let table =
+                    sanitize_scanner_identifier_keep(&auto.table, policy.grammar, 3, policy.ident_keep_parts, false)?;
                 let columns = auto
                     .columns
                     .iter()
-                    .filter_map(|c| sanitize_scanner_identifier_for_profile(c, policy.plan, policy.grammar, 1, 1, false))
+                    .filter_map(|c| sanitize_scanner_identifier_keep(c, policy.grammar, 1, 1, false))
                     .collect();
                 Some(PlanAutomaticIndex { table, columns })
             });
@@ -308,16 +287,7 @@ fn redact_plan_for(plan: &Plan, policy: PlanRedaction) -> Plan {
             f.user_functions = f
                 .user_functions
                 .iter()
-                .filter_map(|v| {
-                    sanitize_scanner_identifier_for_profile(
-                        v,
-                        policy.plan,
-                        policy.grammar,
-                        4,
-                        policy.ident_keep_parts,
-                        false,
-                    )
-                })
+                .filter_map(|v| sanitize_scanner_identifier_keep(v, policy.grammar, 4, policy.ident_keep_parts, false))
                 .collect();
             for c in &mut f.conversions {
                 c.expression = redact_plan_text(&c.expression, policy);
@@ -343,14 +313,14 @@ fn redact_plan_for(plan: &Plan, policy: PlanRedaction) -> Plan {
         names.relation = names.relation.as_ref().and_then(|r| sanitize_plan_relation_name(r, policy.plan));
         names.partition_parent =
             names.partition_parent.as_ref().and_then(|r| sanitize_plan_relation_name(r, policy.plan));
-        names.index = names.index.as_ref().filter(|i| is_valid_decoded_plan_ident(i.as_str(), policy.plan)).cloned();
-        names.alias = names.alias.as_ref().filter(|a| is_valid_decoded_plan_ident(a.as_str(), policy.plan)).cloned();
+        names.index = names.index.as_ref().filter(|i| is_valid_decoded_plan_ident(i.as_str())).cloned();
+        names.alias = names.alias.as_ref().filter(|a| is_valid_decoded_plan_ident(a.as_str())).cloned();
         let op = if is_known_operator(&n.op, policy.plan.plan_operators) { n.op.clone() } else { "…".into() };
         let object = n.object.as_deref().and_then(|v| {
-            sanitize_scanner_identifier_for_profile(v, policy.plan, policy.grammar, 4, policy.ident_keep_parts, true)
+            sanitize_scanner_identifier_keep(v, policy.grammar, 4, policy.ident_keep_parts, true)
         });
         let index = n.index.as_deref().and_then(|v| {
-            sanitize_scanner_identifier_for_profile(v, policy.plan, policy.grammar, 2, 2, false)
+            sanitize_scanner_identifier_keep(v, policy.grammar, 2, 2, false)
                 .or_else(|| match_fact_enum(policy.plan, "synthetic_index", v))
         });
         PlanNode {
@@ -400,13 +370,11 @@ fn redact_plan_for(plan: &Plan, policy: PlanRedaction) -> Plan {
             }
         }
         f.changed_columns.retain_mut(|col| {
-            if !is_valid_decoded_plan_ident(col.table.as_str(), policy.plan)
-                || !is_valid_decoded_plan_ident(col.column.as_str(), policy.plan)
-            {
+            if !is_valid_decoded_plan_ident(col.table.as_str()) || !is_valid_decoded_plan_ident(col.column.as_str()) {
                 return false;
             }
             col.schema = if policy.plan.plan_ident_keep_parts >= 2 {
-                col.schema.as_ref().filter(|s| is_valid_decoded_plan_ident(s.as_str(), policy.plan)).cloned()
+                col.schema.as_ref().filter(|s| is_valid_decoded_plan_ident(s.as_str())).cloned()
             } else {
                 None
             };
@@ -434,13 +402,13 @@ fn redact_plan_for(plan: &Plan, policy: PlanRedaction) -> Plan {
         f.virtual_indexes = f
             .virtual_indexes
             .iter()
-            .filter_map(|v| sanitize_scanner_identifier_for_profile(v, policy.plan, policy.grammar, 2, 2, false))
+            .filter_map(|v| sanitize_scanner_identifier_keep(v, policy.grammar, 2, 2, false))
             .collect();
         for trigger in &mut f.trigger_timings {
-            trigger.name = sanitize_scanner_identifier_for_profile(&trigger.name, policy.plan, policy.grammar, 2, 2, false)
+            trigger.name = sanitize_scanner_identifier_keep(&trigger.name, policy.grammar, 2, 2, false)
                 .unwrap_or_else(|| "…".into());
             trigger.relation = trigger.relation.as_deref().and_then(|r| {
-                sanitize_scanner_identifier_for_profile(r, policy.plan, policy.grammar, 3, policy.ident_keep_parts, false)
+                sanitize_scanner_identifier_keep(r, policy.grammar, 3, policy.ident_keep_parts, false)
             });
         }
     }
@@ -665,7 +633,6 @@ mod tests {
         plan_synthetic_targets: &[],
         plan_table_operators: &[],
         plan_safe_descriptions: &[],
-        plan_allow_bare_digit_identifiers: false,
     };
 
     fn test_policy() -> PlanPolicy {

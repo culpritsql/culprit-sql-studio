@@ -143,9 +143,6 @@ pub struct PlanProfile {
     pub plan_table_operators: &'static [&'static str],
     /// Closed set of static phase descriptions allowed verbatim inside parenthesized-syntax operators / JSON descriptions.
     pub plan_safe_descriptions: &'static [&'static str],
-    /// Whether this engine's SQL dialect allows unquoted identifiers starting with digits followed directly
-    /// by letters without an underscore (e.g. `2026orders`).
-    pub plan_allow_bare_digit_identifiers: bool,
 }
 
 /// Advice an owner can give for a leading wildcard on a filtered column.

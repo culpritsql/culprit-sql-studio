@@ -1571,11 +1571,11 @@ fn digit_prefixed_plan_identifiers_preserve_valid_names_and_mask_numbers() {
 
     for owner in roster.engines() {
         let id = owner.id();
+        let grammar = owner.grammar();
         let policy = owner.plan_policy();
-        let allows_bare_digit_word = id == crate::engine_ids::MYSQL;
         let op = policy.plan_profile().plan_operators[0];
 
-        // 1. Digit-prefixed identifiers with `_` (e.g. TimescaleDB chunk indexes) survive on every engine.
+        // 1. Digit-prefixed identifiers with `_` (e.g. TimescaleDB chunk indexes) survive in name slots on every engine.
         for valid in ["14_sensor_readings_pkey", "2026_01_events", "1_2_orders_idx", "0_orders"] {
             let redacted = culprit_plans::redact::redact_portable_plan(&make_plan(id.clone(), valid, op), policy, None);
             assert_eq!(redacted.root.index.as_deref(), Some(valid), "{id:?} must keep {valid:?}");
@@ -1598,19 +1598,39 @@ fn digit_prefixed_plan_identifiers_preserve_valid_names_and_mask_numbers() {
             "{id:?} must keep schema-qualified digit-prefixed index"
         );
 
-        // 2. Bare digits followed directly by letters without `_` survive only where the engine allows them (MySQL).
-        for bare in ["2026orders", "1a", "42idx"] {
-            let redacted = culprit_plans::redact::redact_portable_plan(&make_plan(id.clone(), bare, op), policy, None);
-            let expected = allows_bare_digit_word.then_some(bare);
-            assert_eq!(redacted.root.index.as_deref(), expected, "{id:?} bare digit-prefixed ident {bare:?}");
+        // 2. Position decides, not shape: single bounded digit-leading identifier tokens with a letter
+        //    survive in closed name slots on every engine, and are masked whole in expression text on every engine.
+        for slot_token in [
+            "2026orders",
+            "1a",
+            "42idx",
+            "1e10",
+            "5E3",
+            "0xDEADBEEF",
+            "0xDEAD_BEEF",
+            "0x1Ap2",
+            "0b1010",
+            "0o755",
+            "0o999",
+        ] {
+            let redacted =
+                culprit_plans::redact::redact_portable_plan(&make_plan(id.clone(), slot_token, op), policy, None);
+            assert_eq!(redacted.root.index.as_deref(), Some(slot_token), "{id:?} name slot {slot_token:?}");
             assert_eq!(
                 redacted.root.names.index.as_ref().map(SqlIdent::as_str),
-                expected,
-                "{id:?} names.index bare digit-prefixed ident {bare:?}"
+                Some(slot_token),
+                "{id:?} names.index slot {slot_token:?}"
+            );
+            let expr = format!("(x = {slot_token})");
+            assert_eq!(
+                culprit_model::plan::redact_plan_expression_for_grammar(&expr, grammar),
+                "(x = ?)",
+                "{id:?} expression must mask {slot_token:?} whole"
             );
         }
 
-        // 3. Non-identifier numbers, radix/scientific literals, and number-followed-by-word must always be dropped.
+        // 3. Pure numbers, underscore-grouped digits, decimals, signed exponents, and multi-token inputs
+        //    are never valid single identifier tokens and are always withheld even in name slots.
         for bad in [
             "123",
             "987654321",
@@ -1619,16 +1639,8 @@ fn digit_prefixed_plan_identifiers_preserve_valid_names_and_mask_numbers() {
             "14_",
             "1.5",
             "1.5foo",
-            "1e10",
-            "5E3",
             "1e-3",
             "1e+3foo",
-            "0xDEADBEEF",
-            "0xDEAD_BEEF",
-            "0x1Ap2",
-            "0b1010",
-            "0o755",
-            "0o999",
             "123 orders",
             "14 sensor_readings_pkey",
             "14_sensor orders",
@@ -1641,19 +1653,21 @@ fn digit_prefixed_plan_identifiers_preserve_valid_names_and_mask_numbers() {
         }
     }
 
-    // EXPLAIN JSON and text plans on PostgreSQL and MySQL also preserve valid digit-prefixed identifiers
-    // while stripping DB qualifiers and rejecting numeric/word sequences.
+    // EXPLAIN JSON and text plans preserve single bounded digit-leading names in name slots
+    // while stripping DB qualifiers and masking digit-leading tokens in expressions and non-identifiers.
     let pg = roster.require(&crate::engine_ids::POSTGRES).unwrap().plan_policy();
     let pg_json = crate::redact::redact_native_in(
         r#"{"Plan":{"Node Type":"Index Scan","Index Name":"14_sensor_readings_pkey","Relation Name":"_hyper_1_14_chunk"}}"#,
         pg,
     );
     assert!(pg_json.contains("14_sensor_readings_pkey"), "PG JSON lost 14_sensor_readings_pkey: {pg_json}");
-    let pg_bad_json = crate::redact::redact_native_in(
-        r#"{"Plan":{"Node Type":"Index Scan","Index Name":"123 orders","Relation Name":"2026orders"}}"#,
+    let pg_mixed_json = crate::redact::redact_native_in(
+        r#"{"Plan":{"Node Type":"Index Scan","Index Name":"123 orders","Relation Name":"2026orders","Filter":"(x = 2026orders)"}}"#,
         pg,
     );
-    assert!(!pg_bad_json.contains("123") && !pg_bad_json.contains("2026orders"), "PG JSON leaked: {pg_bad_json}");
+    assert!(!pg_mixed_json.contains("123"), "PG JSON leaked multi-token Index Name: {pg_mixed_json}");
+    assert!(pg_mixed_json.contains(r#""Relation Name": "2026orders""#), "PG JSON Relation Name slot: {pg_mixed_json}");
+    assert!(pg_mixed_json.contains(r#""Filter": "(x = ?)""#), "PG JSON Filter must mask 2026orders: {pg_mixed_json}");
 
     let mysql = roster.require(&crate::engine_ids::MYSQL).unwrap().plan_policy();
     let mysql_text = crate::redact::redact_native_in(

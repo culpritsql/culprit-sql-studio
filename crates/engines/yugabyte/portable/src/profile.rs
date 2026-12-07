@@ -149,7 +149,6 @@ pub(crate) static PLAN: PlanProfile = PlanProfile {
     plan_synthetic_targets: &[],
     plan_table_operators: &[],
     plan_safe_descriptions: &[],
-    plan_allow_bare_digit_identifiers: false,
 };
 
 pub(crate) static GRAMMAR: GrammarProfile = GrammarProfile {
