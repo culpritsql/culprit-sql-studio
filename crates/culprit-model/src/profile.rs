@@ -32,11 +32,14 @@ pub struct Profile {
 }
 
 pub struct ConnectionAuthentication {
+    pub password_supported: bool,
+    pub none_supported: bool,
     pub aws_iam_token_supported: bool,
     pub aws_iam_token_refusal: Option<RefusalKeys>,
     pub aws_iam_connection_refusal: Option<CatalogKey<'static>>,
     pub entra_resource: Option<&'static str>,
     pub entra_username_from_token: bool,
+    pub custom_auth_kinds: &'static [&'static str],
 }
 
 pub struct ConnectionDisplay {
@@ -1304,6 +1307,46 @@ impl Profile {
 
     pub fn unqualified_monitoring_relations(&self) -> &'static [&'static str] {
         self.reporting.unqualified_monitoring_relations
+    }
+
+    /// Whether this engine's connection policy accepts `auth`. Deny by default.
+    pub fn supports_auth_kind(&self, auth: &crate::AuthKind) -> bool {
+        let Some(policy) = self.connection.authentication else {
+            return false;
+        };
+        if auth == &crate::AuthKind::PASSWORD {
+            policy.password_supported
+        } else if auth == &crate::AuthKind::NONE {
+            policy.none_supported
+        } else if auth == &crate::AuthKind::AWS_IAM {
+            policy.aws_iam_token_supported
+        } else if auth == &crate::AuthKind::ENTRA {
+            policy.entra_resource.is_some()
+        } else {
+            policy.custom_auth_kinds.contains(&auth.as_str())
+        }
+    }
+
+    /// Engine-declared refusal for an unsupported authentication kind, when one is configured.
+    #[cfg(feature = "native-profile")]
+    pub fn auth_kind_refusal(&self, auth: &crate::AuthKind) -> Option<crate::Error> {
+        if self.supports_auth_kind(auth) {
+            return None;
+        }
+        let policy = self.connection.authentication?;
+        if auth == &crate::AuthKind::AWS_IAM {
+            if let Some(key) = policy.aws_iam_connection_refusal {
+                return Some(crate::Error::invalid(i18n::t(key, &[])));
+            }
+            if let Some(refusal) = &policy.aws_iam_token_refusal {
+                let mut error = crate::Error::new(crate::ErrorCode::Unsupported, i18n::t(refusal.message, &[]));
+                if let Some(hint) = refusal.hint {
+                    error = error.with_hint(i18n::t(hint, &[]));
+                }
+                return Some(error);
+            }
+        }
+        None
     }
 }
 

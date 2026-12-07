@@ -66,12 +66,20 @@ fn runtime_registration_and_replacement_never_inherit_builtin_catalogs_for_any_e
         assert_eq!(listed, vec![declared.clone()]);
         listed[0].id = "caller-modified".into();
         assert_eq!(workspace.telemetry_recipes("metadata").unwrap(), vec![declared]);
-        let workspace = workspace
+        let duplicate = workspace
+            .with_provider(engine.clone(), registration(engine.clone(), calls.clone(), Vec::new()).unwrap())
+            .err()
+            .expect("second provider registration for the same engine must be refused");
+        assert_eq!(duplicate.code, ErrorCode::InvalidInput);
+
+        let empty_dir = tempfile::tempdir().unwrap();
+        let empty_workspace = Workspace::open_in(empty_dir.path(), Arc::clone(&roster))
             .with_provider(engine.clone(), registration(engine.clone(), calls.clone(), Vec::new()).unwrap())
             .unwrap();
+        saved(&empty_workspace, engine.clone());
         assert!(
-            workspace.telemetry_recipes("metadata").unwrap().is_empty(),
-            "{engine:?}: empty override is undeclared, not built-in fallback"
+            empty_workspace.telemetry_recipes("metadata").unwrap().is_empty(),
+            "{engine:?}: empty registration is undeclared, not built-in fallback"
         );
         assert_eq!(calls.load(Ordering::SeqCst), 0);
     }
@@ -80,26 +88,31 @@ fn runtime_registration_and_replacement_never_inherit_builtin_catalogs_for_any_e
 #[tokio::test]
 async fn metadata_and_native_construction_select_the_same_bound_registration() {
     let directory = tempfile::tempdir().unwrap();
-    let old = Arc::new(AtomicUsize::new(0));
-    let current = Arc::new(AtomicUsize::new(0));
+    let first = Arc::new(AtomicUsize::new(0));
+    let second = Arc::new(AtomicUsize::new(0));
     let workspace =
         Workspace::open_in(directory.path(), std::sync::Arc::new(culprit_portable_roster::builtin_roster()))
             .with_provider(
                 engine_ids::POSTGRES,
-                registration(engine_ids::POSTGRES, old.clone(), vec![recipe("external.old")]).unwrap(),
-            )
-            .unwrap()
-            .with_provider(
-                engine_ids::POSTGRES,
-                registration(engine_ids::POSTGRES, current.clone(), vec![recipe("external.current")]).unwrap(),
+                registration(engine_ids::POSTGRES, first.clone(), vec![recipe("external.first")]).unwrap(),
             )
             .unwrap();
     saved(&workspace, engine_ids::POSTGRES);
-    assert_eq!(workspace.telemetry_recipes("metadata").unwrap()[0].id, "external.current");
-    assert_eq!((old.load(Ordering::SeqCst), current.load(Ordering::SeqCst)), (0, 0));
+    assert_eq!(workspace.telemetry_recipes("metadata").unwrap()[0].id, "external.first");
+    assert_eq!((first.load(Ordering::SeqCst), second.load(Ordering::SeqCst)), (0, 0));
     let error = workspace.connection_service().provider("metadata").await.err().unwrap();
     assert_eq!(error.message, "selected provider factory reached");
-    assert_eq!((old.load(Ordering::SeqCst), current.load(Ordering::SeqCst)), (0, 1));
+    assert_eq!((first.load(Ordering::SeqCst), second.load(Ordering::SeqCst)), (1, 0));
+
+    let duplicate = workspace
+        .with_provider(
+            engine_ids::POSTGRES,
+            registration(engine_ids::POSTGRES, second.clone(), vec![recipe("external.second")]).unwrap(),
+        )
+        .err()
+        .expect("duplicate provider registration for POSTGRES must be refused");
+    assert_eq!(duplicate.code, ErrorCode::InvalidInput);
+    assert_eq!(second.load(Ordering::SeqCst), 0);
 }
 
 #[test]

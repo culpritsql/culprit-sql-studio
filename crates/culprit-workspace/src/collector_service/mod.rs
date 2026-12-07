@@ -135,10 +135,13 @@ fn bind_sources(
         .collect();
     for connection in routes {
         if file_feeds::file_only_route(config, connection) {
-            workspace.store.get(connection)?;
+            workspace.validate_target_route(connection)?;
             continue;
         }
-        if let Some(profile) = config.source_credentials.get(connection) {
+        let stored = workspace.validate_target_route(connection)?;
+        if stored.auth.uses_token_provider()
+            && let Some(profile) = config.source_credentials.get(connection)
+        {
             workspace = workspace.with_connection_tokens(connection, credentials.database(profile)?);
         }
         workspace.validate_target(connection)?;

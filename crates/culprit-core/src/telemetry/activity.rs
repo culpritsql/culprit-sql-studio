@@ -128,12 +128,18 @@ impl ActivityObservation {
     /// Unscoped session-generation authority is deny-by-default: an absent session context or absent native
     /// details never grants authority. Consumers that know the owning engine use the engine-scoped checks below.
     pub fn has_session_generation_authority(&self) -> bool {
+        if !self.key.is_valid() {
+            return false;
+        }
         culprit_protocol::activity::ActivitySession::has_session_generation_authority(&self.session_context, &self.key)
     }
 
     /// Engine-scoped session-generation authority: present native details enforce their stricter owner contract;
     /// when native details are absent, the owning profile's declared generation rule decides (refusing if none).
     pub fn has_session_generation_authority_for_profile(&self, profile: &crate::Profile) -> bool {
+        if !self.key.is_valid() {
+            return false;
+        }
         match self.session_context.as_deref() {
             Some(context) => {
                 if matches!(context.lifecycle, SessionLifecycle::PoolResetPrelogin | SessionLifecycle::Connecting) {

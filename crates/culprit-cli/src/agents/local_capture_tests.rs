@@ -77,7 +77,7 @@ fn server_and_workspace(
             name: "local-evidence".into(),
             input: input.into(),
             engine: Some(engine),
-            auth: Some(AuthKind::NONE),
+            auth: Some(AuthKind::PASSWORD),
             ..Default::default()
         })
         .unwrap();

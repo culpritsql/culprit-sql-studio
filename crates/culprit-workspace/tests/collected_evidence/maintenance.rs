@@ -209,7 +209,10 @@ async fn original_maintenance_roles_keep_upstream_and_downstream_references_and_
         if matches!(direction, MaintenanceDirection::Waiting | MaintenanceDirection::Both) {
             assert_eq!(
                 entry.waiting_on,
-                vec![ActivityWaitOwner::Session { id: "83".into(), generation: Some("native-login-83".into()) }]
+                vec![ActivityWaitOwner::Session {
+                    id: "83".into(),
+                    generation: Some("2020-01-01T07:00:23.1533333".into())
+                }]
             );
         } else {
             assert!(entry.waiting_on.is_empty());

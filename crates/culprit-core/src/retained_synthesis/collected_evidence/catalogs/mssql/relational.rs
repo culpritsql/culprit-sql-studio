@@ -1,18 +1,15 @@
 //! Project native relationships/options only after the original complete-scope and generation checks.
-use super::super::{
-    CatalogContext, CatalogExpression, DefinitionPayload, MssqlObjectIdentity, ObjectDefinitionFact, SnapshotDataset,
-    SourceOutcome, SourceState,
+use super::super::{CatalogContext, ObjectDefinitionFact, SnapshotDataset};
+use crate::{DerivedContextIssue as Issue, source_id};
+use culprit_mssql::synthesis::catalog_projection::{
+    MssqlTableOption, PartitionProjection, TriggerProjection, constraints_source_outcome, project_partition_option,
+    project_trigger_option,
 };
-use crate::{DerivedContextIssue as Issue, LocalizedText, source_id};
 
-pub(in crate::retained_synthesis::collected_evidence::catalogs) struct TableOption {
-    parent: MssqlObjectIdentity,
-    option: String,
-}
 #[derive(Default)]
 pub(crate) struct Relations {
     pub(super) table_positions: std::collections::BTreeMap<(u32, u32), usize>,
-    table_options: Vec<TableOption>,
+    table_options: Vec<MssqlTableOption>,
 }
 
 impl CatalogContext {
@@ -84,37 +81,35 @@ impl CatalogContext {
                 ObjectDefinitionFact::Engine(crate::facts::EngineFact::Mssql(
                     crate::facts::MssqlFact::MssqlDmlTrigger(trigger),
                 )),
-            ) => {
-                if !trigger.event_metadata_complete() {
+            ) => match project_trigger_option(trigger) {
+                TriggerProjection::PartialCatalog => {
                     self.issue(Issue::PartialCatalog);
-                    return false;
+                    false
                 }
-                if let Some(option) = trigger.table_storage_option() {
-                    relations.table_options.push(TableOption { parent: trigger.parent.clone(), option });
+                TriggerProjection::Complete(option) => {
+                    if let Some(option) = option {
+                        relations.table_options.push(option);
+                    }
+                    true
                 }
-                true
-            }
+            },
             (
                 SnapshotDataset::Partitions,
                 ObjectDefinitionFact::Engine(crate::facts::EngineFact::Mssql(
                     crate::facts::MssqlFact::MssqlPartitionBoundary(boundary),
                 )),
-            ) => {
-                if boundary.index_id > 1 || boundary.boundary_id.is_none() {
-                    return true;
-                }
-                let Some(CatalogExpression { payload: DefinitionPayload::Available { text, .. }, .. }) =
-                    &boundary.display_value
-                else {
+            ) => match project_partition_option(boundary) {
+                PartitionProjection::Skip => true,
+                PartitionProjection::PartialCatalog => {
                     self.issue(Issue::PartialCatalog);
-                    return false;
-                };
-                let Some(option) = boundary.display_storage_option(Some(text)) else {
-                    return false;
-                };
-                relations.table_options.push(TableOption { parent: boundary.table.clone(), option });
-                true
-            }
+                    false
+                }
+                PartitionProjection::Invalid => false,
+                PartitionProjection::Option(option) => {
+                    relations.table_options.push(option);
+                    true
+                }
+            },
             // This metadata supplies exact subject kind/generation for the shared coherence guard only.
             // It supplies neither SQL module definitions nor a UTC create/alter event.
             (
@@ -146,18 +141,7 @@ impl CatalogContext {
             .iter()
             .any(|source| matches!(source.source.as_str(), source_id::FOREIGN_KEYS | source_id::CHECK_CONSTRAINTS));
         if any {
-            self.sources.push(SourceOutcome {
-                source: crate::coverage::SourceId::parse(source_id::CONSTRAINTS).expect("a valid source identifier"),
-                state: if !assessed {
-                    SourceState::Partial
-                } else if self.constraints.is_empty() {
-                    SourceState::Empty
-                } else {
-                    SourceState::Collected
-                },
-                reason: (!assessed)
-                    .then(|| LocalizedText::new(crate::message!("view.synthesis.context.constraint_scope"))),
-            });
+            self.sources.push(constraints_source_outcome(assessed, self.constraints.is_empty()));
         }
     }
 }

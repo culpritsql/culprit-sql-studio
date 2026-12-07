@@ -1,8 +1,8 @@
 use super::super::{
-    CatalogContext, CatalogExpression, DefinitionPayload, MssqlIndexParentKind, MssqlIndexPresentation,
-    ObjectDefinitionFact, ObjectDefinitionRecord, SnapshotDataset, TelemetryRecord, relational,
+    CatalogContext, MssqlIndexParentKind, ObjectDefinitionFact, ObjectDefinitionRecord, SnapshotDataset,
+    TelemetryRecord, relational,
 };
-use culprit_model::catalog::IndexFilterFacts;
+use culprit_mssql::synthesis::catalog_projection::{project_column_info, project_index_presentation};
 impl CatalogContext {
     pub(in crate::retained_synthesis::collected_evidence::catalogs) fn project_mssql_record(
         &mut self,
@@ -54,24 +54,9 @@ impl CatalogContext {
                 if index.parent_kind == MssqlIndexParentKind::IndexedView {
                     return true;
                 }
-                let (filter, facts) = match &index.filter {
-                    None => (None, None),
-                    Some(CatalogExpression {
-                        native_sha256: Some(fingerprint),
-                        payload: DefinitionPayload::Available { text, .. },
-                    }) => (
-                        Some(text.clone()),
-                        Some(IndexFilterFacts {
-                            fingerprint: fingerprint.as_str().to_owned(),
-                            matching_queries: vec![],
-                            equalities: None,
-                        }),
-                    ),
-                    Some(_) => {
-                        return false;
-                    }
+                let Some(presentation) = project_index_presentation(index) else {
+                    return false;
                 };
-                let presentation = MssqlIndexPresentation { filter, filter_facts: facts, last_read: None };
                 if let Some(projected_index) =
                     crate::IndexStat::from_mssql_catalog(index.as_ref().clone(), presentation)
                 {
@@ -100,16 +85,9 @@ impl CatalogContext {
                     ..
                 }),
             ) => {
-                let default = match &column.default {
-                    None => None,
-                    Some(CatalogExpression { payload: DefinitionPayload::Available { text, .. }, .. }) => {
-                        Some(text.clone())
-                    }
-                    Some(_) => {
-                        return false;
-                    }
+                let Some(projected_col) = project_column_info(column) else {
+                    return false;
                 };
-                let projected_col = column.as_ref().clone().into_column_info(default);
                 crate::retained_synthesis::collected_evidence::record_provenance(
                     &mut self.provenance,
                     crate::CatalogObjectRef::Column {

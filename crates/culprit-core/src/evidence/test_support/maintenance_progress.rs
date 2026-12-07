@@ -179,6 +179,7 @@ fn original_focus(source: &CollectionDescription) -> ActivityRequestFocus {
     actor.command = None;
     actor.state = "active".into();
     actor.wait = None;
+    actor.key.session.generation = "2020-01-01T11:55:00Z".into();
     actor.key.request.as_mut().unwrap().id = "statement".into();
     actor.statement_identity = Some(NativeIdentity::new("private-maintenance-native-statement"));
     let capture = fixture().0.capture;

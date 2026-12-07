@@ -175,11 +175,14 @@ static CONNECTION: ConnectionProfile = ConnectionProfile {
     server_read_statements: &["SELECT"],
     #[cfg(feature = "native-profile")]
     authentication: Some(&culprit_model::profile::ConnectionAuthentication {
+        password_supported: true,
+        none_supported: true,
         aws_iam_token_supported: false,
         aws_iam_token_refusal: None,
         aws_iam_connection_refusal: Some(culprit_model::catalog_key!("provider.clickhouse.auth")),
         entra_resource: None,
         entra_username_from_token: false,
+        custom_auth_kinds: &[],
     }),
     #[cfg(not(feature = "native-profile"))]
     authentication: None,

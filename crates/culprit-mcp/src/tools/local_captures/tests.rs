@@ -31,12 +31,13 @@ impl Host {
         ));
         let workspace =
             Arc::new(Workspace::open_in(&directory, std::sync::Arc::new(culprit_portable_roster::builtin_roster())));
+        let auth = if engine == culprit_core::engine_ids::SQLITE { AuthKind::NONE } else { AuthKind::PASSWORD };
         workspace
             .add_connection(NewConnection {
                 name: "local-evidence".into(),
                 input: input.into(),
                 engine: Some(engine),
-                auth: Some(AuthKind::NONE),
+                auth: Some(auth),
                 ..Default::default()
             })
             .unwrap();
@@ -297,7 +298,7 @@ async fn excluded_local_capture_routes_have_the_same_complete_reply_as_a_hidden_
                         name: ALIAS.into(),
                         input: "mssql://reader@replacement.example.test/orders".into(),
                         engine: Some(culprit_core::engine_ids::MSSQL),
-                        auth: Some(AuthKind::NONE),
+                        auth: Some(AuthKind::PASSWORD),
                         ..Default::default()
                     })
                     .unwrap();
@@ -319,7 +320,7 @@ async fn excluded_local_capture_routes_have_the_same_complete_reply_as_a_hidden_
                     name: ALIAS.into(),
                     input: "mssql://reader@replacement.example.test/orders".into(),
                     engine: Some(culprit_core::engine_ids::MSSQL),
-                    auth: Some(AuthKind::NONE),
+                    auth: Some(AuthKind::PASSWORD),
                     ..Default::default()
                 })
                 .unwrap();

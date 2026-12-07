@@ -45,7 +45,9 @@ impl CollectorRuntime {
         if registration.engine() != &admitted.id() {
             return Err(culprit_core::EngineRefusal::InvalidSource.into());
         }
-        self.providers.retain(|(selected, _)| *selected != engine);
+        if self.providers.iter().any(|(selected, _)| *selected == engine) {
+            return Err(culprit_core::Error::invalid(culprit_core::t!("engine.registry.invalid_qualification")));
+        }
         self.providers.push((engine, registration));
         Ok(self)
     }

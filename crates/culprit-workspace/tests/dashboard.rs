@@ -371,7 +371,7 @@ async fn a_dashboard_is_pinned_to_the_displayed_report_when_another_window_finis
     f.ws.add_connection(NewConnection {
         name: "windowed".into(),
         input: "mssql://reader@replay.invalid/culprit_demo".into(),
-        auth: Some(AuthKind::NONE),
+        auth: Some(AuthKind::PASSWORD),
         ..Default::default()
     })
     .unwrap();

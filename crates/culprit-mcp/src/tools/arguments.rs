@@ -119,7 +119,7 @@ fn matches_shape(value: &Value, schema: &Value, root: &JsonObject) -> bool {
 
 pub(crate) enum AuditFields {
     Connection(String),
-    Statement { sql: String, indexes: Option<Vec<String>> },
+    Statement { sql: String, sql_len: usize, raw_for_fingerprint: String, indexes: Option<Vec<String>> },
 }
 
 /// Read the submitted connection from the decoded arguments. Tools with zero or two
@@ -257,10 +257,14 @@ impl EngineAdmission {
         }
         let classification = classify(statement, engine);
         if let Some(audit) = self.0 {
+            let policy = culprit_model::disclosure::SqlDisclosure::redacted(grammar);
             audit
                 .send(AuditFields::Statement {
-                    sql: text.to_owned(),
-                    indexes: (!indexes.is_empty()).then(|| indexes.to_vec()),
+                    sql: policy.sql(text).into_owned(),
+                    sql_len: text.len(),
+                    raw_for_fingerprint: text.to_owned(),
+                    indexes: (!indexes.is_empty())
+                        .then(|| indexes.iter().map(|ddl| policy.sql(ddl).into_owned()).collect()),
                 })
                 .map_err(|_| culprit_core::telemetry::CollectionStop::Cancelled.error())?;
         }

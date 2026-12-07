@@ -607,7 +607,14 @@ mod tests {
             reason: None,
         };
         let obs = [&granted, &waiting];
-        let cases = qualified_participants(&ctx, &obs, Some(&source), |_| None).unwrap();
+        let cases = qualified_participants(
+            &ctx,
+            &obs,
+            Some(&source),
+            |_| None,
+            culprit_protocol::activity::ActivityFrameParticipant::has_session_generation_authority,
+        )
+        .unwrap();
         let presentation = render_participants(&ctx, &obs, cases, Some(&source), |_| false);
         assert_eq!(presentation.entries.len(), 2);
         assert_eq!(presentation.entries[0].observation_identity.id, "2");
