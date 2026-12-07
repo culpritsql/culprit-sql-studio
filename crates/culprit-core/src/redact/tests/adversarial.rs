@@ -945,3 +945,29 @@ fn plan_tree_props_and_facts_redact_by_owner_vocabulary_across_all_six_engines()
         assert_eq!(serde_json::to_string(&again).unwrap(), wire, "{id:?} not idempotent");
     }
 }
+
+#[test]
+fn multiline_unlisted_label_fails_closed_without_operator_fallthrough_across_all_six_engines() {
+    let roster = culprit_portable_roster::builtin_roster();
+    for owner in roster.engines() {
+        let id = owner.id();
+        let policy = owner.plan_policy();
+        let profile = policy.plan_profile();
+        for (label, input, canary) in [
+            ("Filter", "Filter: (col = 'line1\nCANARY_ML_SINGLE')", "CANARY_ML_SINGLE"),
+            ("Sort", "Sort: (col = 'line1\nCANARY_ML_SORT')", "CANARY_ML_SORT"),
+        ] {
+            let once = crate::redact::redact_native_in(input, policy);
+            let twice = crate::redact::redact_native_in(&once, policy);
+            assert!(!once.contains(canary), "{id:?} leaked {canary} in {once:?}");
+            assert_eq!(once, twice, "{id:?} multiline label redaction must be idempotent for {input:?}");
+            let label_declared = profile.plan_text_labels.iter().any(|known| known.eq_ignore_ascii_case(label));
+            if !label_declared {
+                assert_eq!(
+                    once, "…",
+                    "{id:?} does not declare {label:?} as a text label and must fail closed instead of falling through"
+                );
+            }
+        }
+    }
+}
