@@ -174,8 +174,8 @@ mod tests {
 
     fn sample(calls: &str, observed_at: &str) -> StatementCounterSample {
         let mut qualifiers = BTreeMap::new();
-        qualifiers.insert("stats_since".into(), "2026-10-01T00:00:00Z".into());
-        qualifiers.insert("postmaster_started_at".into(), "2026-10-01T00:00:00Z".into());
+        qualifiers.insert("stats_since".into(), "2026-10-01T00:00:00.000000000Z".into());
+        qualifiers.insert("postmaster_started_at".into(), "2026-10-01T00:00:00.000000000Z".into());
         qualifiers.insert("dbid".into(), "16384".into());
         qualifiers.insert("userid".into(), "10".into());
         qualifiers.insert("toplevel".into(), "true".into());
@@ -184,7 +184,7 @@ mod tests {
             scope: MeasurementScope::Database,
             identity: NativeQueryIdentity { query_id: "42".into(), qualifiers },
             observed_at: observed_at.into(),
-            reset: ResetMarker::At("2026-10-01T00:00:00Z".into()),
+            reset: ResetMarker::At("2026-10-01T00:00:00.000000000Z".into()),
             totals: vec![
                 StatementCounter {
                     key: RuntimeMetricKey::Executions,
@@ -213,8 +213,8 @@ mod tests {
 
     #[test]
     fn guards_differences_and_projects_postgres_statement_counters() {
-        let before = sample("10", "2026-10-01T01:00:00Z");
-        let after = sample("25", "2026-10-01T02:00:00Z");
+        let before = sample("10", "2026-10-01T01:00:00.000000000Z");
+        let after = sample("25", "2026-10-01T02:00:00.000000000Z");
         assert!(entry_is_guarded(&before));
         assert!(is_top_level(&before));
         assert_eq!(exact_calls(&before), Some(10));
