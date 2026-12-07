@@ -1197,3 +1197,140 @@ fn describe_and_review_enforce_strict_booleans_raw_modes_and_refuse_empty_option
         );
     }
 }
+
+#[test]
+#[cfg(not(target_family = "wasm"))]
+fn auth_option_support_flags_duplicate_option_conflicts_safe_key_bounds_and_review_literals() {
+    let roster = culprit_portable_roster::builtin_roster();
+
+    // R43b-H9: auth_option gates AWS_IAM options strictly on aws_iam_token_supported (never refusal keys),
+    // and accepts_entra_selector is enabled ONLY on engines that declare ADO.NET Authentication= (SQL Server).
+    for (engine, expected_aws_auth_opt, expected_entra_auth_opt, expected_selector) in [
+        (crate::engine_ids::MSSQL, false, true, true),
+        (crate::engine_ids::POSTGRES, true, true, false),
+        (crate::engine_ids::MYSQL, true, true, false),
+        (crate::engine_ids::YUGABYTE, false, false, false),
+        (crate::engine_ids::CLICKHOUSE, false, false, false),
+        (crate::engine_ids::SQLITE, false, false, false),
+    ] {
+        let profile = crate::test_support::engine(&roster, &engine).spec();
+        assert_eq!(
+            profile.auth_option(culprit_model::auth_kind::AWS_REGION_OPTION).is_some(),
+            expected_aws_auth_opt,
+            "{engine}: auth_option(region)"
+        );
+        assert_eq!(
+            profile.auth_option("entra-tenant").is_some(),
+            expected_entra_auth_opt,
+            "{engine}: auth_option(entra-tenant)"
+        );
+        assert_eq!(
+            profile.accepts_entra_selector("Authentication"),
+            expected_selector,
+            "{engine}: accepts_entra_selector"
+        );
+    }
+
+    // R43b-H11: structured option maps refuse conflicting duplicate case/alias variants of honoured
+    // auth and engine options, and refuse empty auth option values.
+    for (label, engine, pairs, expected_key, canaries) in [
+        (
+            "pg-conflict-entra-tenant",
+            crate::engine_ids::POSTGRES,
+            vec![("entra-tenant", "CANARY_CORP_TENANT"), ("ENTRA-TENANT", "CANARY_EVIL_TENANT")],
+            "entra-tenant",
+            vec!["CANARY_CORP_TENANT", "CANARY_EVIL_TENANT"],
+        ),
+        (
+            "pg-conflict-region",
+            crate::engine_ids::POSTGRES,
+            vec![("region", "us-east-1"), ("REGION", "eu-west-1")],
+            "region",
+            vec!["us-east-1", "eu-west-1"],
+        ),
+        (
+            "mssql-conflict-intent",
+            crate::engine_ids::MSSQL,
+            vec![("applicationIntent", "ReadOnly"), ("application intent", "ReadWrite")],
+            "applicationIntent",
+            vec!["ReadOnly", "ReadWrite"],
+        ),
+        (
+            "ch-conflict-endpoints",
+            crate::engine_ids::CLICKHOUSE,
+            vec![("culprit_endpoints", "CANARY_SITE_A"), ("culpritendpoints", "CANARY_SITE_B")],
+            "culprit_endpoints",
+            vec!["CANARY_SITE_A", "CANARY_SITE_B"],
+        ),
+        (
+            "pg-empty-entra-tenant",
+            crate::engine_ids::POSTGRES,
+            vec![("entra-tenant", "   ")],
+            "entra-tenant",
+            vec![],
+        ),
+    ] {
+        let mut s = spec(engine.clone());
+        for (k, v) in pairs {
+            s.options.insert(k.into(), v.into());
+        }
+        let owner = crate::test_support::engine(&roster, &engine);
+        let err = culprit_protocol::connection::validate_declared_options(owner.spec(), &s)
+            .expect_err(&format!("{label}: validate_declared_options must refuse"));
+        assert_eq!(err.code, crate::ErrorCode::InvalidInput, "{label}");
+        let serialized = serde_json::to_string(&err).unwrap();
+        assert!(serialized.contains(expected_key), "{label}: must name `{expected_key}`: {serialized}");
+        for canary in canaries {
+            assert!(!serialized.contains(canary), "{label}: must not echo `{canary}`: {serialized}");
+        }
+    }
+
+    // R43b-M5: unknown_option_error names only keys that are <= 64 printable ASCII identifier chars;
+    // longer or non-identifier keys say "an option" without echoing caller text.
+    let ok_64 = "a".repeat(64);
+    let err_64 = culprit_protocol::connection::unknown_option_error(&ok_64);
+    assert!(err_64.message.contains(&ok_64), "64-byte ASCII identifier must be named: {err_64}");
+    let too_long_65 = "b".repeat(65);
+    for (label, bad_key) in [
+        ("65-bytes", too_long_65.as_str()),
+        ("colon-secret", "password:CANARY_COLON"),
+        ("ansi-escape", "bad\x1b[31mCANARY_ANSI"),
+        ("newline", "bad\nCANARY_NL"),
+        ("nul-byte", "bad\0CANARY_NUL"),
+        ("empty", ""),
+    ] {
+        let err = culprit_protocol::connection::unknown_option_error(bad_key);
+        assert_eq!(err.code, crate::ErrorCode::InvalidInput, "{label}");
+        assert!(
+            err.message.to_ascii_lowercase().contains("an option"),
+            "{label}: expected generic 'an option' wording, got: {}",
+            err.message
+        );
+        if !bad_key.is_empty() {
+            let serialized = serde_json::to_string(&err).unwrap();
+            assert!(!serialized.contains(bad_key), "{label}: must not echo unsafe key: {serialized}");
+            assert!(!serialized.contains("CANARY"), "{label}: must not echo canary: {serialized}");
+        }
+    }
+
+    // R43b-M7: review.rs must not hardcode engine option literals, and unknown_option exists in all 9 locales.
+    let review_src = include_str!("review.rs");
+    assert!(!review_src.contains("\"applicationIntent\""), "review.rs must not hardcode applicationIntent");
+    assert!(!review_src.contains("\"region\""), "review.rs must not hardcode region");
+    for (locale, json) in [
+        ("de", include_str!("../../locales/core/de.json")),
+        ("en", include_str!("../../locales/core/en.json")),
+        ("es", include_str!("../../locales/core/es.json")),
+        ("fr", include_str!("../../locales/core/fr.json")),
+        ("ja", include_str!("../../locales/core/ja.json")),
+        ("ko", include_str!("../../locales/core/ko.json")),
+        ("pt-BR", include_str!("../../locales/core/pt-BR.json")),
+        ("ru", include_str!("../../locales/core/ru.json")),
+        ("zh-Hans", include_str!("../../locales/core/zh-Hans.json")),
+    ] {
+        assert!(
+            json.contains("\"core.connection_security.unknown_option\""),
+            "locale {locale} is missing core.connection_security.unknown_option"
+        );
+    }
+}

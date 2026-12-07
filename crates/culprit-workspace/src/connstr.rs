@@ -2061,4 +2061,172 @@ mod credential_boundaries {
         let error = parse_fixture("db.invalid:example-password").err().expect("invalid port must fail");
         assert_eq!(error.message, t!("engine.connstr.bad_port"));
     }
+
+    #[test]
+    fn round_43b_auth_scope_sqlite_queries_duplicate_option_conflicts_and_safe_error_keys() {
+        let roster = culprit_portable_roster::builtin_roster();
+
+        // R43b-H9: ADO.NET Authentication= is accepted only on engines that declare it (SQL Server),
+        // never on PostgreSQL or MySQL; unsupported auth options are refused on YugabyteDB/ClickHouse/SQLite.
+        for (label, input, expected_key, canary) in [
+            (
+                "pg-authentication-selector",
+                "postgres://u@db.example:5432/shop?Authentication=CANARY_PG_AD",
+                "Authentication",
+                "CANARY_PG_AD",
+            ),
+            (
+                "mysql-authentication-selector",
+                "mysql://u@db.example:3306/shop?Authentication=CANARY_MY_AD",
+                "Authentication",
+                "CANARY_MY_AD",
+            ),
+            (
+                "yb-region",
+                "yugabyte://u@db.example:5433/shop?region=CANARY_YB_REG",
+                "region",
+                "CANARY_YB_REG",
+            ),
+            (
+                "yb-entra-tenant",
+                "yugabyte://u@db.example:5433/shop?entra-tenant=CANARY_YB_TENANT",
+                "entra-tenant",
+                "CANARY_YB_TENANT",
+            ),
+            (
+                "ch-entra-tenant",
+                "clickhouse://u@db.example:8443/analytics?entra-tenant=CANARY_CH_TENANT",
+                "entra-tenant",
+                "CANARY_CH_TENANT",
+            ),
+            // R43b-H10: SQLite URI ?query parameters are never silently stripped.
+            (
+                "sqlite-file-sslmode-cipher",
+                "file:/tmp/app.db?sslmode=verify-full&cipher=CANARY_SQLITE_CIPHER",
+                "sslmode",
+                "CANARY_SQLITE_CIPHER",
+            ),
+            (
+                "sqlite-uri-unknown",
+                "sqlite:///tmp/app.db?unknown=CANARY_SQLITE_OPT",
+                "unknown",
+                "CANARY_SQLITE_OPT",
+            ),
+            // R43b-M4: ClickHouse http_connection_provider leaves ignored list and is refused.
+            (
+                "ch-http-connection-provider",
+                "clickhouse://u@db.example:8443/analytics?http_connection_provider=CANARY_CH_HTTP_PROV",
+                "http_connection_provider",
+                "CANARY_CH_HTTP_PROV",
+            ),
+        ] {
+            let err = parse_as_in(input, None, &roster)
+                .err()
+                .unwrap_or_else(|| panic!("{label}: must be refused"));
+            assert_eq!(err.code, culprit_core::ErrorCode::InvalidInput, "{label}");
+            let serialized = serde_json::to_string(&err).unwrap();
+            assert!(serialized.contains(expected_key), "{label}: must name `{expected_key}`: {serialized}");
+            assert!(!serialized.contains(canary), "{label}: must not echo `{canary}`: {serialized}");
+        }
+
+        // R43b-M4 ruling: MultiSubnetFailover stays in SQL Server's ignored list.
+        let (mssql, _, mssql_ignored) = parse_as_with_ignored_in(
+            "Server=db.example;Database=shop;Encrypt=True;MultiSubnetFailover=True",
+            None,
+            &roster,
+        )
+        .unwrap();
+        assert!(!mssql.options.contains_key("MultiSubnetFailover"));
+        assert!(mssql_ignored.iter().any(|k| k.eq_ignore_ascii_case("MultiSubnetFailover")));
+
+        // R43b-H11: conflicting duplicate honoured auth or engine options are typed conflicts, never last-wins.
+        for (label, input, expected_key, canaries) in [
+            (
+                "pg-entra-tenant-conflict",
+                "postgres://u@db.example/shop?entra-tenant=CANARY_CORP&ENTRA-TENANT=CANARY_EVIL",
+                "entra-tenant",
+                vec!["CANARY_CORP", "CANARY_EVIL"],
+            ),
+            (
+                "pg-entra-client-conflict",
+                "postgres://u@db.example/shop?entra-client-id=CANARY_GOOD&entra-client-id=CANARY_BAD",
+                "entra-client-id",
+                vec!["CANARY_GOOD", "CANARY_BAD"],
+            ),
+            (
+                "pg-region-conflict",
+                "postgres://u@db.example/shop?region=us-east-1&REGION=eu-west-1",
+                "region",
+                vec!["us-east-1", "eu-west-1"],
+            ),
+            (
+                "mssql-intent-conflict",
+                "Server=db.example;ApplicationIntent=ReadOnly;Application Intent=ReadWrite",
+                "applicationIntent",
+                vec!["ReadOnly", "ReadWrite"],
+            ),
+            (
+                "ch-endpoints-conflict",
+                "clickhouse://u@db.example/analytics?culprit_endpoints=CANARY_A&culpritendpoints=CANARY_B",
+                "culprit_endpoints",
+                vec!["CANARY_A", "CANARY_B"],
+            ),
+            (
+                "pg-empty-entra-tenant",
+                "postgres://u@db.example/shop?entra-tenant=",
+                "entra-tenant",
+                vec![],
+            ),
+        ] {
+            let err = parse_as_in(input, None, &roster)
+                .err()
+                .unwrap_or_else(|| panic!("{label}: must be refused"));
+            assert_eq!(err.code, culprit_core::ErrorCode::InvalidInput, "{label}");
+            let serialized = serde_json::to_string(&err).unwrap();
+            assert!(serialized.contains(expected_key), "{label}: must name `{expected_key}`: {serialized}");
+            for canary in canaries {
+                assert!(!serialized.contains(canary), "{label}: must not echo `{canary}`: {serialized}");
+            }
+        }
+        // Agreeing duplicates of honoured auth/engine options are accepted.
+        let agreeing = parse_as_in(
+            "postgres://u@db.example/shop?entra-tenant=corp-tenant&ENTRA-TENANT=corp-tenant",
+            None,
+            &roster,
+        )
+        .unwrap()
+        .0;
+        assert_eq!(agreeing.option("entra-tenant"), Some("corp-tenant"));
+
+        // R43b-M5: bare query segment without '=' is a fixed invalid-URL error echoing nothing,
+        // and unsafe/long option keys say "an option" without echoing text.
+        for (label, input, canary) in [
+            ("bare-secret", "postgres://db.example/shop?CANARY_API_TOKEN_123", "CANARY_API_TOKEN_123"),
+            ("bare-colon", "postgres://db.example/shop?password:CANARY_COLON_SECRET", "CANARY_COLON_SECRET"),
+            ("sqlite-bare", "sqlite:///tmp/app.db?CANARY_SQLITE_BARE", "CANARY_SQLITE_BARE"),
+        ] {
+            let err = parse_as_in(input, None, &roster)
+                .err()
+                .unwrap_or_else(|| panic!("{label}: bare query segment must be refused"));
+            assert_eq!(err.message, t!("engine.connstr.invalid_url"), "{label}");
+            assert!(!serde_json::to_string(&err).unwrap().contains(canary), "{label}: must not echo {canary}");
+        }
+        let long_key = format!("CANARY_{}", "x".repeat(60));
+        for (label, input, canary) in [
+            ("long-key", format!("postgres://db.example/shop?{long_key}=val"), "CANARY_"),
+            ("ansi-key", "postgres://db.example/shop?bad%1b%5b31mCANARY_ANSI=val".into(), "CANARY_ANSI"),
+            ("newline-key", "postgres://db.example/shop?bad%0aCANARY_NL=val".into(), "CANARY_NL"),
+        ] {
+            let err = parse_as_in(&input, None, &roster)
+                .err()
+                .unwrap_or_else(|| panic!("{label}: unsafe key must be refused"));
+            assert_eq!(err.code, culprit_core::ErrorCode::InvalidInput, "{label}");
+            assert!(
+                err.message.to_ascii_lowercase().contains("an option"),
+                "{label}: expected generic 'an option' message, got: {}",
+                err.message
+            );
+            assert!(!serde_json::to_string(&err).unwrap().contains(canary), "{label}: must not echo {canary}");
+        }
+    }
 }
