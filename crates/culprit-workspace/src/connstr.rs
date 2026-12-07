@@ -1025,6 +1025,86 @@ mod tests {
         assert_eq!(said("db.example:abc"), "The database port must be a number between 0 and 65535.");
         assert_eq!(said("postgres://"), "Use a complete database URL with a supported scheme.");
     }
+
+    #[test]
+    fn conflicting_or_invalid_security_options_are_refused_across_all_aliases_and_syntaxes() {
+        let roster = culprit_portable_roster::builtin_roster();
+        for input in [
+            "mysql://u@db.example:3306/shop?sslmode=verify-identity&ssl-mode=disabled",
+            "mysql://u@db.example:3306/shop?ssl-mode=VERIFY_IDENTITY&ssl_mode=DISABLED",
+            "postgres://u@db.example:5432/shop?sslmode=verify-full&sslmode=disable",
+            "postgres://u@db.example:5432/shop?sslmode=verify-full&ssl-mode=disable",
+            "yugabyte://u@db.example:5433/shop?sslmode=verify-full&ssl_mode=disable",
+            "clickhouse://u@db.example:8443/analytics?sslmode=verify-full&ssl-mode=disable",
+            "Server=db.example;Encrypt=strict;Encrypt=false",
+            "Server=db.example;Encrypt=true;encrypt=optional",
+            "jdbc:sqlserver://db.example:1433;databaseName=shop;encrypt=strict;encrypt=false",
+            "Server=db.example;TrustServerCertificate=false;TrustServerCertificate=true",
+            "Server=db.example;TrustServerCertificate=false;trust_server_certificate=true",
+            "mssql://u@db.example:1433/shop?trustServerCertificate=false&trust-server-certificate=true",
+            "Server=db.example;TrustServerCertificate=invalid",
+            "mssql://u@db.example:1433/shop?trustServerCertificate=maybe",
+            "Server=db.example;TrustServerCertificateCA=/good.pem;TrustServerCertificateCA=/evil.pem",
+            "Server=db.example;TrustServerCertificateCA=/good.pem;trust_server_certificate_ca=/Good.pem",
+            "Server=db.example;HostNameInCertificate=good.example;HostNameInCertificate=evil.example",
+            "Server=db.example;HostNameInCertificate=good.example;host_name_in_certificate=",
+            "postgres://u@db.example/shop?sslmode=verify-full&sslrootcert=/good.pem&sslca=/evil.pem",
+            "postgres://u@db.example/shop?sslrootcert=/good.pem&sslrootcert=/Good.pem",
+            "mysql://u@db.example/shop?ssl-mode=VERIFY_IDENTITY&ssl-ca=/good.pem&ssl_ca=/evil.pem",
+            "clickhouse://u@db.example:8443/analytics?sslrootcert=/good.pem&sslca=/evil.pem",
+            "host=db.example dbname=shop sslmode=verify-full sslmode=disable",
+            "host=db.example dbname=shop sslrootcert=/good.pem sslca=/evil.pem",
+            "Server=db.example;Authentication=ActiveDirectoryDefault;Authentication=SqlPassword",
+            "postgres://u@db.example/shop?sslmode=verify-full&sslmode=",
+            "postgres://u@db.example/shop?sslrootcert=&sslca=/evil.pem",
+            "Server=db.example;Encrypt=strict;Encrypt=bogus",
+        ] {
+            let err = parse_as_in(input, None, &roster)
+                .err()
+                .unwrap_or_else(|| panic!("must refuse conflicting or invalid security options: {input}"));
+            assert_eq!(err.code, culprit_core::ErrorCode::InvalidInput, "{input}");
+        }
+
+        // Agreeing duplicate security options remain accepted.
+        let pg = parse_as_in(
+            "postgres://u@db.example:5432/shop?sslmode=verify-full&ssl-mode=VERIFY-FULL&sslrootcert=/good.pem&sslca=/good.pem",
+            None,
+            &roster,
+        )
+        .unwrap()
+        .0;
+        assert_eq!(pg.option("sslmode"), Some("verify-full"));
+        assert_eq!(pg.option("sslrootcert"), Some("/good.pem"));
+
+        let pg_sys = parse_as_in(
+            "postgres://u@db.example:5432/shop?sslmode=verify-full&sslrootcert=system&sslca=SYSTEM",
+            None,
+            &roster,
+        )
+        .unwrap()
+        .0;
+        assert_eq!(pg_sys.option("sslrootcert"), Some("system"));
+
+        let mysql = parse_as_in(
+            "mysql://u@db.example:3306/shop?sslmode=VERIFY_IDENTITY&ssl-mode=verify-identity",
+            None,
+            &roster,
+        )
+        .unwrap()
+        .0;
+        assert_eq!(mysql.option("sslmode"), Some("VERIFY_IDENTITY"));
+
+        let mssql = parse_as_in(
+            "Server=db.example;Encrypt=true;encrypt=TRUE;TrustServerCertificate=false;trust_server_certificate=FALSE;HostNameInCertificate=db.example;hostNameInCertificate=DB.EXAMPLE",
+            None,
+            &roster,
+        )
+        .unwrap()
+        .0;
+        assert_eq!(mssql.option("encrypt"), Some("true"));
+        assert_eq!(mssql.option("trustServerCertificate"), Some("false"));
+        assert_eq!(mssql.option("hostNameInCertificate"), Some("db.example"));
+    }
 }
 
 #[cfg(test)]
