@@ -186,16 +186,16 @@ pub fn autovacuum_sql(database_oid: u32, limit: u32) -> String {
 }
 
 /// Discovery and access to the extension-owned catalog precede construction of this query.
-pub fn cron_jobs_sql(extension_schema: &str, limit: u32) -> String {
+pub fn cron_jobs_sql(extension_schema: &str, limit: u32) -> culprit_model::Result<String> {
     let relation = crate::family::QuotedRelation::strict_schema(
         culprit_postgres_portable::PROFILE.grammar(),
         extension_schema,
         "job",
-    );
+    )?;
     let limit = crate::bounded_rows(limit);
-    format!(
+    Ok(format!(
         "SELECT jobid::text,schedule,active FROM {relation} WHERE database=current_database() ORDER BY jobid LIMIT {limit}"
-    )
+    ))
 }
 
 /// Requires a complete column population per estimated heap.

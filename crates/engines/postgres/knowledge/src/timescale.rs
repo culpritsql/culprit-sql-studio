@@ -109,12 +109,12 @@ fn sum(a: Option<Counter>, b: Option<Counter>) -> Option<Counter> {
     a?.get().checked_add(b?.get()).map(Counter::new)
 }
 
-pub fn hypertables_sql(extension_schema: &str, limit: u32) -> String {
+pub fn hypertables_sql(extension_schema: &str, limit: u32) -> culprit_model::Result<String> {
     let grammar = culprit_postgres_portable::PROFILE.grammar();
-    let approx = crate::family::QuotedRelation::strict_schema(grammar, extension_schema, "approximate_row_count");
-    let detailed = crate::family::QuotedRelation::strict_schema(grammar, extension_schema, "hypertable_detailed_size");
+    let approx = crate::family::QuotedRelation::strict_schema(grammar, extension_schema, "approximate_row_count")?;
+    let detailed = crate::family::QuotedRelation::strict_schema(grammar, extension_schema, "hypertable_detailed_size")?;
     let limit = crate::bounded_rows(limit);
-    format!(
+    Ok(format!(
         "SELECT h.hypertable_schema AS schema_name, h.hypertable_name AS table_name,
                 h.num_chunks, h.compression_enabled,
                 (SELECT count(*) FROM timescaledb_information.chunks c
@@ -128,15 +128,15 @@ pub fn hypertables_sql(extension_schema: &str, limit: u32) -> String {
            FROM timescaledb_information.hypertables h
            LEFT JOIN LATERAL {detailed}(to_regclass(format('%I.%I', h.hypertable_schema, h.hypertable_name))) sizes ON true
           WHERE h.hypertable_schema !~ '^_timescaledb_' LIMIT {limit}"
-    )
+    ))
 }
 
-pub fn chunks_sql(extension_schema: &str, limit: u32) -> String {
+pub fn chunks_sql(extension_schema: &str, limit: u32) -> culprit_model::Result<String> {
     let grammar = culprit_postgres_portable::PROFILE.grammar();
-    let approx = crate::family::QuotedRelation::strict_schema(grammar, extension_schema, "approximate_row_count");
-    let detailed = crate::family::QuotedRelation::strict_schema(grammar, extension_schema, "chunks_detailed_size");
+    let approx = crate::family::QuotedRelation::strict_schema(grammar, extension_schema, "approximate_row_count")?;
+    let detailed = crate::family::QuotedRelation::strict_schema(grammar, extension_schema, "chunks_detailed_size")?;
     let limit = crate::bounded_rows(limit);
-    format!(
+    Ok(format!(
         "SELECT h.hypertable_schema, h.hypertable_name, sizes.chunk_schema, sizes.chunk_name,
                 c.is_compressed, sizes.table_bytes, sizes.index_bytes, sizes.toast_bytes, sizes.total_bytes,
                 {approx}(to_regclass(format('%I.%I', sizes.chunk_schema, sizes.chunk_name))) AS rows
@@ -144,20 +144,20 @@ pub fn chunks_sql(extension_schema: &str, limit: u32) -> String {
            CROSS JOIN LATERAL {detailed}(to_regclass(format('%I.%I', h.hypertable_schema, h.hypertable_name))) sizes
            JOIN timescaledb_information.chunks c ON c.chunk_schema = sizes.chunk_schema AND c.chunk_name = sizes.chunk_name
           WHERE h.hypertable_schema !~ '^_timescaledb_' LIMIT {limit}"
-    )
+    ))
 }
 
-pub fn indexes_sql(extension_schema: &str, limit: u32) -> String {
+pub fn indexes_sql(extension_schema: &str, limit: u32) -> culprit_model::Result<String> {
     let grammar = culprit_postgres_portable::PROFILE.grammar();
-    let index_size = crate::family::QuotedRelation::strict_schema(grammar, extension_schema, "hypertable_index_size");
+    let index_size = crate::family::QuotedRelation::strict_schema(grammar, extension_schema, "hypertable_index_size")?;
     let limit = crate::bounded_rows(limit);
-    format!(
+    Ok(format!(
         "SELECT h.hypertable_schema AS schema_name, h.hypertable_name AS table_name, i.indexname,
                 {index_size}(to_regclass(format('%I.%I', i.schemaname, i.indexname))) AS bytes
            FROM timescaledb_information.hypertables h
            JOIN pg_indexes i ON i.schemaname = h.hypertable_schema AND i.tablename = h.hypertable_name
           WHERE h.hypertable_schema !~ '^_timescaledb_' LIMIT {limit}"
-    )
+    ))
 }
 
 #[cfg(test)]

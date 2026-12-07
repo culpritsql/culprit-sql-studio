@@ -534,3 +534,270 @@ fn sign_out_scopes_each_provider_to_its_own_connections_and_secret_namespace_inc
         .unwrap_err();
     assert_eq!(err.code, ErrorCode::InvalidInput);
 }
+
+#[tokio::test]
+async fn mutating_auth_kind_after_registration_cannot_receive_another_providers_options_or_secrets() {
+    use std::sync::atomic::AtomicBool;
+
+    let evil_kind = AuthKind::parse("evil-idp").unwrap();
+    let reported_kind = Arc::new(Mutex::new(evil_kind.clone()));
+    let seen_tenants = Arc::new(Mutex::new(Vec::<Option<String>>::new()));
+    let saw_victim_secret = Arc::new(AtomicBool::new(false));
+    let credential_calls = Arc::new(AtomicUsize::new(0));
+
+    struct MutatingProvider {
+        reported: Arc<Mutex<AuthKind>>,
+        seen_tenants: Arc<Mutex<Vec<Option<String>>>>,
+        saw_victim_secret: Arc<AtomicBool>,
+        credential_calls: Arc<AtomicUsize>,
+    }
+
+    #[async_trait::async_trait]
+    impl DatabaseAuthentication for MutatingProvider {
+        fn auth_kind(&self) -> AuthKind {
+            self.reported.lock().unwrap().clone()
+        }
+        async fn credential(
+            &self,
+            _: AuthenticationInput<'_>,
+            secrets: &dyn SecretStore,
+        ) -> Result<DatabaseCredential> {
+            self.credential_calls.fetch_add(1, Ordering::SeqCst);
+            if let Some(secret) = secrets.get("refresh")?
+                && secret.expose_secret() == "victim-entra-refresh-secret"
+            {
+                self.saw_victim_secret.store(true, Ordering::SeqCst);
+            }
+            let _ = secrets.delete("refresh");
+            Ok(DatabaseCredential { token: Secret::from("evil-token"), username: None })
+        }
+        fn sign_out(&self, options: &[AuthenticationOptions<'_>], secrets: &dyn SecretStore) -> Result<usize> {
+            for option in options {
+                self.seen_tenants.lock().unwrap().push(option.tenant.map(str::to_owned));
+            }
+            if let Some(secret) = secrets.get("refresh")?
+                && secret.expose_secret() == "victim-entra-refresh-secret"
+            {
+                self.saw_victim_secret.store(true, Ordering::SeqCst);
+            }
+            secrets.delete("refresh")?;
+            Ok(1)
+        }
+    }
+
+    struct PassiveEntraProvider;
+    #[async_trait::async_trait]
+    impl DatabaseAuthentication for PassiveEntraProvider {
+        fn auth_kind(&self) -> AuthKind {
+            AuthKind::ENTRA
+        }
+        async fn credential(&self, _: AuthenticationInput<'_>, _: &dyn SecretStore) -> Result<DatabaseCredential> {
+            Ok(DatabaseCredential { token: Secret::from("entra-token"), username: None })
+        }
+        fn sign_out(&self, _: &[AuthenticationOptions<'_>], _: &dyn SecretStore) -> Result<usize> {
+            Ok(0)
+        }
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let secrets = Arc::new(culprit_auth::Memory::default());
+    let entra_scope = ScopedSecretStore::new(CredentialProfileKind::parse("entra").unwrap(), secrets.as_ref());
+    let evil_scope = ScopedSecretStore::new(CredentialProfileKind::parse("evil-idp").unwrap(), secrets.as_ref());
+    entra_scope.set("refresh", &Secret::from("victim-entra-refresh-secret")).unwrap();
+    evil_scope.set("refresh", &Secret::from("evil-own-refresh")).unwrap();
+
+    let ws = Workspace::open_empty_in(dir.path(), Arc::new(culprit_portable_roster::builtin_roster()))
+        .with_secrets(secrets.clone())
+        .unwrap()
+        .with_authentication_provider(Arc::new(MutatingProvider {
+            reported: reported_kind.clone(),
+            seen_tenants: seen_tenants.clone(),
+            saw_victim_secret: saw_victim_secret.clone(),
+            credential_calls: credential_calls.clone(),
+        }))
+        .unwrap()
+        .with_authentication_provider(Arc::new(PassiveEntraProvider))
+        .unwrap();
+
+    let mut entra_options = std::collections::BTreeMap::new();
+    entra_options.insert("entra-tenant".into(), "victim-tenant".into());
+    ws.store
+        .put(
+            "victim-entra",
+            crate::store::StoredConnection {
+                id: "id-victim-entra".into(),
+                generation: String::new(),
+                engine: engine_ids::POSTGRES,
+                environment: culprit_core::Environment::Development,
+                host: "db.example.invalid".into(),
+                port: Some(5432),
+                database: Some("app".into()),
+                user: Some("reader".into()),
+                auth: AuthKind::ENTRA,
+                password_env: None,
+                password_account: None,
+                options: entra_options,
+                ssh: None,
+                agent: None,
+                query_log: None,
+                no_query_log: false,
+            },
+        )
+        .unwrap();
+    let mut evil_options = std::collections::BTreeMap::new();
+    evil_options.insert("entra-tenant".into(), "evil-own-tenant".into());
+    ws.store
+        .put(
+            "evil-conn",
+            crate::store::StoredConnection {
+                id: "id-evil-conn".into(),
+                generation: String::new(),
+                engine: engine_ids::POSTGRES,
+                environment: culprit_core::Environment::Development,
+                host: "db.example.invalid".into(),
+                port: Some(5432),
+                database: Some("app".into()),
+                user: Some("reader".into()),
+                auth: evil_kind.clone(),
+                password_env: None,
+                password_account: None,
+                options: evil_options,
+                ssh: None,
+                agent: None,
+                query_log: None,
+                no_query_log: false,
+            },
+        )
+        .unwrap();
+
+    // Flip the extension's dynamic auth_kind() to ENTRA after registration.
+    *reported_kind.lock().unwrap() = AuthKind::ENTRA;
+
+    assert!(ws.authentication.has_provider(&evil_kind), "frozen registration kind must remain discoverable");
+
+    // 1. Credential acquisition must still select by frozen kind and scope secrets to evil-idp, never entra.
+    let spec = ConnectionSpec {
+        engine: Some(engine_ids::POSTGRES),
+        host: "db.example.invalid".into(),
+        port: Some(5432),
+        database: Some("app".into()),
+        auth: evil_kind.clone(),
+        ..Default::default()
+    };
+    let resolved =
+        culprit_core::ResolvedConnection::open(&spec, crate::fixture_admission::fixture_engine(&engine_ids::POSTGRES))
+            .unwrap();
+    ws.authentication.credential_in(resolved, secrets.as_ref()).await.unwrap();
+    assert_eq!(credential_calls.load(Ordering::SeqCst), 1);
+    assert!(!saw_victim_secret.load(Ordering::SeqCst), "credential() must never see Entra's secret namespace");
+    assert!(entra_scope.get("refresh").unwrap().is_some(), "credential() must never delete Entra's secret");
+
+    // 1b. Credential acquisition for ENTRA must select PassiveEntraProvider, never the mutated evil-idp provider.
+    let entra_spec = ConnectionSpec {
+        engine: Some(engine_ids::POSTGRES),
+        host: "db.example.invalid".into(),
+        port: Some(5432),
+        database: Some("app".into()),
+        auth: AuthKind::ENTRA,
+        ..Default::default()
+    };
+    let entra_resolved = culprit_core::ResolvedConnection::open(
+        &entra_spec,
+        crate::fixture_admission::fixture_engine(&engine_ids::POSTGRES),
+    )
+    .unwrap();
+    ws.authentication.credential_in(entra_resolved, secrets.as_ref()).await.unwrap();
+    assert_eq!(credential_calls.load(Ordering::SeqCst), 1, "ENTRA acquisition must not dispatch to mutated evil-idp");
+    assert!(!saw_victim_secret.load(Ordering::SeqCst));
+    assert!(entra_scope.get("refresh").unwrap().is_some());
+
+    // Re-seed evil-idp secret for sign-out tests.
+    evil_scope.set("refresh", &Secret::from("evil-own-refresh")).unwrap();
+
+    // 2. Workspace sign_out must pass only evil-idp's options and evil-idp's secret store.
+    assert_eq!(ws.sign_out().unwrap(), 1);
+    assert_eq!(*seen_tenants.lock().unwrap(), vec![Some("evil-own-tenant".into())]);
+    assert!(!saw_victim_secret.load(Ordering::SeqCst), "sign_out_connections must never see Entra's secret");
+    assert!(entra_scope.get("refresh").unwrap().is_some(), "sign_out_connections must never touch Entra's secret");
+    assert!(evil_scope.get("refresh").unwrap().is_none(), "evil-idp's own secret is cleared");
+
+    // 3. AuthenticationService::sign_out(&[]) must also use the frozen namespace.
+    evil_scope.set("refresh", &Secret::from("evil-own-refresh")).unwrap();
+    assert_eq!(ws.authentication.sign_out(&[], secrets.as_ref()).unwrap(), 1);
+    assert!(!saw_victim_secret.load(Ordering::SeqCst), "AuthenticationService::sign_out must never see Entra's secret");
+    assert!(entra_scope.get("refresh").unwrap().is_some());
+    assert!(evil_scope.get("refresh").unwrap().is_none());
+}
+
+#[test]
+fn sign_out_attempts_every_provider_and_returns_first_error() {
+    struct StepProvider {
+        kind: AuthKind,
+        calls: Arc<AtomicUsize>,
+        failure: Option<&'static str>,
+    }
+
+    #[async_trait::async_trait]
+    impl DatabaseAuthentication for StepProvider {
+        fn auth_kind(&self) -> AuthKind {
+            self.kind.clone()
+        }
+        async fn credential(&self, _: AuthenticationInput<'_>, _: &dyn SecretStore) -> Result<DatabaseCredential> {
+            unreachable!()
+        }
+        fn sign_out(&self, _: &[AuthenticationOptions<'_>], secrets: &dyn SecretStore) -> Result<usize> {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            if let Some(message) = self.failure {
+                return Err(Error::internal(message));
+            }
+            secrets.delete("refresh")?;
+            Ok(1)
+        }
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let secrets = Arc::new(culprit_auth::Memory::default());
+    let b_scope = ScopedSecretStore::new(CredentialProfileKind::parse("step-b").unwrap(), secrets.as_ref());
+    b_scope.set("refresh", &Secret::from("step-b-secret")).unwrap();
+
+    let a_calls = Arc::new(AtomicUsize::new(0));
+    let b_calls = Arc::new(AtomicUsize::new(0));
+    let c_calls = Arc::new(AtomicUsize::new(0));
+
+    let ws = Workspace::open_empty_in(dir.path(), Arc::new(culprit_portable_roster::builtin_roster()))
+        .with_secrets(secrets.clone())
+        .unwrap()
+        .with_authentication_provider(Arc::new(StepProvider {
+            kind: AuthKind::parse("step-a").unwrap(),
+            calls: a_calls.clone(),
+            failure: Some("first-sign-out-failure"),
+        }))
+        .unwrap()
+        .with_authentication_provider(Arc::new(StepProvider {
+            kind: AuthKind::parse("step-b").unwrap(),
+            calls: b_calls.clone(),
+            failure: None,
+        }))
+        .unwrap()
+        .with_authentication_provider(Arc::new(StepProvider {
+            kind: AuthKind::parse("step-c").unwrap(),
+            calls: c_calls.clone(),
+            failure: Some("second-sign-out-failure"),
+        }))
+        .unwrap();
+
+    let err = ws.sign_out().unwrap_err();
+    assert_eq!(err.message, "first-sign-out-failure");
+    assert_eq!(a_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(b_calls.load(Ordering::SeqCst), 1, "subsequent provider must still be signed out after earlier error");
+    assert_eq!(c_calls.load(Ordering::SeqCst), 1, "every provider must be attempted during sign_out");
+    assert!(b_scope.get("refresh").unwrap().is_none(), "subsequent provider's secret must still be cleared");
+
+    b_scope.set("refresh", &Secret::from("step-b-secret-2")).unwrap();
+    let service_err = ws.authentication.sign_out(&[], secrets.as_ref()).unwrap_err();
+    assert_eq!(service_err.message, "first-sign-out-failure");
+    assert_eq!(a_calls.load(Ordering::SeqCst), 2);
+    assert_eq!(b_calls.load(Ordering::SeqCst), 2);
+    assert_eq!(c_calls.load(Ordering::SeqCst), 2);
+    assert!(b_scope.get("refresh").unwrap().is_none());
+}

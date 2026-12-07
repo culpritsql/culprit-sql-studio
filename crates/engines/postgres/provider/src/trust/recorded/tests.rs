@@ -52,7 +52,7 @@ fn full_native_entry_returns_only_the_native_text_and_uses_bound_values() {
     let row = current_row(&identity);
     assert_eq!(expected.text(&row, true).unwrap(), "SELECT native_own_copy($1)");
     let columns = NativeColumns::from_row(&catalog(true, true), &expected).unwrap();
-    let sql = columns.query(crate::fixture_owner().spec());
+    let sql = columns.query(crate::fixture_owner().spec()).unwrap();
     for predicate in [
         "s.queryid=(($1::text[])[1])::bigint",
         "s.userid=(($1::text[])[2])::oid",
@@ -66,7 +66,7 @@ fn full_native_entry_returns_only_the_native_text_and_uses_bound_values() {
     ] {
         assert!(sql.contains(predicate), "{predicate}");
     }
-    assert!(sql.contains("\"actual\"\"extension\".pg_stat_statements"));
+    assert!(sql.contains("\"actual\"\"extension\".\"pg_stat_statements\""));
     assert!(!sql.contains("untrusted_input") && !sql.contains("opaque/composite") && !sql.contains("-777"));
     assert_eq!(expected.parameters()[0], identity.query_id);
 }

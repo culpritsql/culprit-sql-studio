@@ -249,11 +249,11 @@ pub fn ensure_postgres(build: &str) -> culprit_model::Result<()> {
     crate::family::require_member(crate::family::FamilyMember::Postgres, build).map(|_| ())
 }
 
-pub fn statements_relation(schema: &str, profile: &Profile) -> QuotedRelation {
+pub fn statements_relation(schema: &str, profile: &Profile) -> culprit_model::Result<QuotedRelation> {
     QuotedRelation::qualified(profile, schema, "pg_stat_statements")
 }
 
-pub fn statements_info_relation(schema: &str, profile: &Profile) -> QuotedRelation {
+pub fn statements_info_relation(schema: &str, profile: &Profile) -> culprit_model::Result<QuotedRelation> {
     QuotedRelation::qualified(profile, schema, "pg_stat_statements_info")
 }
 
@@ -477,8 +477,8 @@ mod tests {
             )
         );
         let mut old = probe(StatementsAccess::Usable {
-            relation: statements_relation("public", &culprit_postgres_portable::PROFILE),
-            info_relation: statements_info_relation("public", &culprit_postgres_portable::PROFILE),
+            relation: statements_relation("public", &culprit_postgres_portable::PROFILE).unwrap(),
+            info_relation: statements_info_relation("public", &culprit_postgres_portable::PROFILE).unwrap(),
             info: None,
             parallel_workers: false,
         });
@@ -516,17 +516,20 @@ mod tests {
     fn quoted_relation_quotes_special_and_empty_identifiers() {
         let profile = &culprit_postgres_portable::PROFILE;
         assert_eq!(
-            QuotedRelation::qualified(profile, "public", "pg_stat_statements").as_str(),
-            "public.pg_stat_statements"
+            QuotedRelation::qualified(profile, "public", "pg_stat_statements").unwrap().as_str(),
+            "\"public\".\"pg_stat_statements\""
         );
         assert_eq!(
-            QuotedRelation::qualified(profile, "ops \"one\"", "gv$pg_settings").as_str(),
+            QuotedRelation::qualified(profile, "ops \"one\"", "gv$pg_settings").unwrap().as_str(),
             "\"ops \"\"one\"\"\".\"gv$pg_settings\""
         );
-        assert_eq!(QuotedRelation::qualified(profile, "", "t").as_str(), "\"\".t");
         assert_eq!(
-            statements_access_sql(&statements_relation("my schema", profile)),
-            "SELECT 1 FROM \"my schema\".pg_stat_statements LIMIT 1"
+            QuotedRelation::qualified(profile, "", "t").unwrap_err().code,
+            culprit_model::ErrorCode::InvalidInput
+        );
+        assert_eq!(
+            statements_access_sql(&statements_relation("my schema", profile).unwrap()),
+            "SELECT 1 FROM \"my schema\".\"pg_stat_statements\" LIMIT 1"
         );
     }
 }

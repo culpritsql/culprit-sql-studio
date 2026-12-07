@@ -94,9 +94,10 @@ fn extension_columns_qualify_timers_independently_of_server_version() {
 
 #[test]
 fn scan_adds_native_columns_to_the_existing_database_aggregate_without_extra_reads_or_sorts() {
-    let relation = culprit_postgres_knowledge::probe::statements_relation("public", crate::fixture_owner().spec());
+    let relation =
+        culprit_postgres_knowledge::probe::statements_relation("public", crate::fixture_owner().spec()).unwrap();
     let sql = statements_base(&relation, 150_000, false);
-    assert_eq!(sql.matches("FROM public.pg_stat_statements").count(), 1);
+    assert_eq!(sql.matches("FROM \"public\".\"pg_stat_statements\"").count(), 1);
     assert!(sql.contains("sum(temp_blks_read)::text AS temp_blks_read"));
     assert!(sql.contains("sum(temp_blks_written)::text AS temp_blks_written"));
     assert!(sql.contains("sum(temp_blk_read_time) AS temp_blk_read_time"));
@@ -110,7 +111,7 @@ fn scan_adds_native_columns_to_the_existing_database_aggregate_without_extra_rea
 #[test]
 fn native_capture_omits_text_and_keeps_database_bound_and_limit_with_typed_temp_metrics() {
     let sql = query(&metadata(170_000), false, 101, 1024, crate::fixture_owner().spec()).unwrap();
-    assert!(sql.contains("public.pg_stat_statements(false) s WHERE s.dbid=16384 LIMIT 101"));
+    assert!(sql.contains("\"public\".\"pg_stat_statements\"(false) s WHERE s.dbid=16384 LIMIT 101"));
     assert!(!sql.contains("s.query AS") && !sql.contains("octet_length"));
     for name in ["temp_blks_read", "temp_blks_written", "temp_blk_read_time", "temp_blk_write_time"] {
         assert_eq!(sql.matches(&format!("s.{name}::text AS {name}")).count(), 1);
