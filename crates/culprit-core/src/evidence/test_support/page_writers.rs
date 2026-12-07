@@ -242,10 +242,9 @@ fn original_activity(
     };
     let candidates = (0..2).map(|index| {
         let sql = original_sql(case, index);
-        let mut row = activity_observation(DefinitionPayload::sql_with_grammar(
-            sql,
-            roster.require(&crate::engine_ids::MSSQL).unwrap().grammar(),
-        ));
+        let grammar = roster.require(&crate::engine_ids::MSSQL).unwrap().grammar();
+        let mut row = activity_observation(DefinitionPayload::sql_with_grammar(sql, grammar));
+        row.statement_maintenance = Some(culprit_model::StatementMaintenance::classify_for_grammar(sql, grammar));
         row.key.session = NativeActivityIdentity { id: "73".into(), generation: "2020-01-01T07:00:13.1533333".into() };
         row.key.request = Some(NativeActivityIdentity {
             id: index.to_string(),

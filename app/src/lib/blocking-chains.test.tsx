@@ -92,3 +92,13 @@ test("qualified SQL and client metadata remain text", () => {
   expect(html).not.toContain("<script id=blocking-sql-canary>");
   expect(html).not.toContain("<img id=blocking-client-canary>");
 });
+
+test("a blocker whose maintenance SQL is redacted still displays its typed maintenance kind", () => {
+  const live = blockingEvidence();
+  const context = live.blocking!.chains[0]!.tree.context!;
+  context.sql = "…";
+  context.maintenance = "vacuum";
+  const html = markup(live);
+  expect(html).toContain(t("view.maintenance.kind.vacuum"));
+  expect(html).toContain('<span class="block-sql mono">…</span>');
+});

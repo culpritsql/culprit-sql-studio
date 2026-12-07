@@ -155,10 +155,9 @@ pub fn maintenance_activity_evidence(direction: MaintenanceDirection) -> (Collec
     let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
     let (mut source, _) = activity_evidence_cases().remove(0);
     let current = |session: &str, sql: &str| {
-        let mut row = activity_observation(DefinitionPayload::sql_with_grammar(
-            sql,
-            roster.require(&crate::engine_ids::MSSQL).unwrap().grammar(),
-        ));
+        let grammar = roster.require(&crate::engine_ids::MSSQL).unwrap().grammar();
+        let mut row = activity_observation(DefinitionPayload::sql_with_grammar(sql, grammar));
+        row.statement_maintenance = Some(culprit_model::StatementMaintenance::classify_for_grammar(sql, grammar));
         row.key.session.id = session.into();
         row.key.session.generation =
             format!("2020-01-01T07:00:{:02}.1533333", session.parse::<u32>().unwrap_or(0) % 60);

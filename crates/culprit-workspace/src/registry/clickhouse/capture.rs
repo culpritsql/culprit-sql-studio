@@ -296,5 +296,6 @@ fn activity_row(row: CurrentRequestWork) -> ActivityObservation {
         query_hash: None,
         client: None,
         statement: row.statement,
+        statement_maintenance: None,
     }
 }

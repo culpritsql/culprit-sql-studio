@@ -94,7 +94,10 @@ fn decode(
         let mut actor = native::activity::decode(row, &meta.connection.database_name, instrumented)?
             .ok_or_else(|| CollectionStop::SourceUnavailable.error())?;
         if let Some((max_sql, grammar)) = sql.filter(|_| actor.key.request.is_some()) {
-            actor.statement = native::activity::payload::decode(row, max_sql, grammar)?.0;
+            let (payload, raw_sql) = native::activity::payload::decode(row, max_sql, grammar)?;
+            actor.statement = payload;
+            actor.statement_maintenance =
+                raw_sql.as_deref().map(|raw| culprit_model::StatementMaintenance::classify_for_grammar(raw, grammar));
         }
         if !actor.is_valid() {
             return Err(native::invalid());

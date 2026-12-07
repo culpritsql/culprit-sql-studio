@@ -115,6 +115,7 @@ fn node_value(
         "context_available":node.context.is_some(),
         "participant_context":participant,
         "state":node.context.as_ref().map(|context|context.state.as_str()),
+        "maintenance":node.context.as_ref().and_then(|context|context.maintenance),
         "sql_preview":preview,
         "sql_preview_truncated":truncated,
     }))

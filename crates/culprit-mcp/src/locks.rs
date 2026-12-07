@@ -32,6 +32,7 @@ fn node(n: &BlockNode) -> Value {
         "elapsed_ms": s.and_then(|s| s.elapsed_ms).map(round),
         "transaction_ms": s.and_then(|s| s.transaction_ms).map(round),
         "sql": s.and_then(|s| s.sql.as_deref()).map(clip),
+        "maintenance": s.and_then(|s| s.maintenance),
         "blocks": n.children.iter().map(node).collect::<Vec<_>>(),
     })
 }

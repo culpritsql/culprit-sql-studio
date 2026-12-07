@@ -11,6 +11,17 @@ use crate::SourceState;
 use culprit_model::MeasurementScope;
 
 pub(in crate::analysis::views) fn current(session: &str, sql: &str) -> ActivityObservation {
+    let engine_id = crate::engine_ids::MSSQL;
+    let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
+    let owner = roster.require(&engine_id).unwrap();
+    current_for_grammar(session, sql, owner.grammar())
+}
+
+pub(in crate::analysis::views) fn current_for_grammar(
+    session: &str,
+    sql: &str,
+    grammar: &crate::dialect::GrammarProfile,
+) -> ActivityObservation {
     ActivityObservation {
         session_context: None,
         blocking_status: ActivityBlockingStatus::Known,
@@ -42,12 +53,8 @@ pub(in crate::analysis::views) fn current(session: &str, sql: &str) -> ActivityO
         query_hash: None,
         statement_identity: Some(NativeIdentity::new(format!("statement-{session}"))),
         client: None,
-        statement: {
-            let engine_id = crate::engine_ids::MSSQL;
-            let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
-            let owner = roster.require(&engine_id).unwrap();
-            crate::telemetry::DefinitionPayload::sql_with_grammar(sql, owner.grammar())
-        },
+        statement: crate::telemetry::DefinitionPayload::sql_with_grammar(sql, grammar),
+        statement_maintenance: Some(culprit_model::StatementMaintenance::classify_for_grammar(sql, grammar)),
     }
 }
 
@@ -437,12 +444,9 @@ fn all_source_grammars_use_the_same_directional_report_without_native_command_gu
             "sqlite" => "REINDEX ix",
             _ => unreachable!("fixture requires a built-in engine"),
         };
-        let mut row = current("57", sql);
-        row.statement = {
-            let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine)).unwrap();
-            let owner = roster.require(&engine).unwrap();
-            crate::telemetry::DefinitionPayload::sql_with_grammar(sql, owner.grammar())
-        };
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine)).unwrap();
+        let owner = roster.require(&engine).unwrap();
+        let row = current_for_grammar("57", sql, owner.grammar());
         let mut source = frame(1);
         let CollectionTarget::Database(database) = &mut source.target else { unreachable!() };
         database.engine = engine.clone();

@@ -262,6 +262,7 @@ mod tests {
             statement_identity: Some(NativeIdentity::new("stmt-1")),
             client: None,
             statement,
+            statement_maintenance: None,
         }
     }
 

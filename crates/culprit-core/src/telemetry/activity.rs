@@ -63,6 +63,11 @@ pub struct ActivityObservation {
     pub statement_identity: Option<NativeIdentity>,
     pub client: Option<ActivityClient>,
     pub statement: DefinitionPayload,
+    /// Typed maintenance classification derived once at ingress from the original statement text
+    /// before S5 cuts maintenance statements. Carries only a closed enum, never SQL text or relation names.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub statement_maintenance: Option<culprit_model::StatementMaintenance>,
 }
 // The owner decides what a joined request can qualify without owning the cross-engine activity graph.
 impl culprit_mssql::request_work::participant::RequestObservation for ActivityObservation {
@@ -136,6 +141,7 @@ impl ActivityObservation {
             statement_identity: point.statement_identity,
             client: point.client,
             statement: point.statement,
+            statement_maintenance: point.statement_maintenance,
         }
     }
 
@@ -237,6 +243,9 @@ impl ActivityObservation {
 
     pub fn redact_for_grammar(&mut self, grammar: &crate::dialect::GrammarProfile) {
         self.statement.redact_for_grammar(grammar);
+        if !self.statement.is_available() {
+            self.statement_maintenance = None;
+        }
     }
     pub fn counters(&self) -> &ActivityCounters {
         self.request_counters.as_ref().unwrap_or(&self.session_counters)

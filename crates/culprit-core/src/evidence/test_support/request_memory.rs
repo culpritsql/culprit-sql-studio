@@ -228,10 +228,12 @@ pub fn maintenance_memory_evidence_cases() -> Vec<(CollectionDescription, Vec<Te
                     unreachable!()
                 };
                 if grant.state == maintenance_state {
-                    grant.request.as_mut().unwrap().statement = DefinitionPayload::sql_with_grammar(
-                        "ALTER INDEX ix_orders_customer ON dbo.orders REBUILD",
-                        roster.require(&crate::engine_ids::MSSQL).unwrap().grammar(),
-                    );
+                    let grammar = roster.require(&crate::engine_ids::MSSQL).unwrap().grammar();
+                    let raw = "ALTER INDEX ix_orders_customer ON dbo.orders REBUILD";
+                    let request = grant.request.as_mut().unwrap();
+                    request.statement = DefinitionPayload::sql_with_grammar(raw, grammar);
+                    request.statement_maintenance =
+                        Some(crate::maintenance::StatementMaintenance::classify_for_grammar(raw, grammar));
                 }
             }
             let mut source = source.clone();

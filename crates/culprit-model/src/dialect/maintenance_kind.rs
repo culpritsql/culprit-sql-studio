@@ -1,6 +1,8 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+pub const MAX_MAINTENANCE_STATEMENT_BYTES: usize = 64 * 1024;
+
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[derive(crate::EngineOwners)]
@@ -16,4 +18,71 @@ pub enum MaintenanceKind {
     Statistics,
     TableOptimize,
     TableRepair,
+}
+
+impl MaintenanceKind {
+    pub const fn label_key(self) -> &'static str {
+        match self {
+            Self::IndexCreate => "view.maintenance.kind.index_create",
+            Self::IndexReplace => "view.maintenance.kind.index_replace",
+            Self::IndexRebuild => "view.maintenance.kind.index_rebuild",
+            Self::IndexReorganize => "view.maintenance.kind.index_reorganize",
+            Self::IndexReindex => "view.maintenance.kind.index_reindex",
+            Self::Cluster => "view.maintenance.kind.cluster",
+            Self::Vacuum => "view.maintenance.kind.vacuum",
+            Self::Statistics => "view.maintenance.kind.statistics",
+            Self::TableOptimize => "view.maintenance.kind.table_optimize",
+            Self::TableRepair => "view.maintenance.kind.table_repair",
+        }
+    }
+
+    #[cfg(not(culprit_browser_catalog))]
+    pub fn label(self) -> String {
+        match self {
+            Self::IndexCreate => crate::t!("view.maintenance.kind.index_create"),
+            Self::IndexReplace => crate::t!("view.maintenance.kind.index_replace"),
+            Self::IndexRebuild => crate::t!("view.maintenance.kind.index_rebuild"),
+            Self::IndexReorganize => crate::t!("view.maintenance.kind.index_reorganize"),
+            Self::IndexReindex => crate::t!("view.maintenance.kind.index_reindex"),
+            Self::Cluster => crate::t!("view.maintenance.kind.cluster"),
+            Self::Vacuum => crate::t!("view.maintenance.kind.vacuum"),
+            Self::Statistics => crate::t!("view.maintenance.kind.statistics"),
+            Self::TableOptimize => crate::t!("view.maintenance.kind.table_optimize"),
+            Self::TableRepair => crate::t!("view.maintenance.kind.table_repair"),
+        }
+    }
+}
+
+/// Typed maintenance classification derived once at ingress from the original statement text
+/// before S5 cuts maintenance statements. Carries only a closed enum, never SQL text or relation names.
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(tag = "state", rename_all = "kebab-case")]
+#[derive(crate::EngineOwners)]
+#[engine_owners(api = crate, generic_id)]
+pub enum StatementMaintenance {
+    Maintenance { kind: MaintenanceKind },
+    OtherStatement,
+    InvalidStatement,
+    StatementTooLarge,
+}
+
+impl StatementMaintenance {
+    #[cfg(not(culprit_browser_catalog))]
+    pub fn classify_for_grammar(raw: &str, grammar: &crate::GrammarProfile) -> Self {
+        if raw.len() > MAX_MAINTENANCE_STATEMENT_BYTES {
+            return Self::StatementTooLarge;
+        }
+        match crate::sql::maintenance_statement_for_grammar(raw, grammar) {
+            Ok(Some(kind)) => Self::Maintenance { kind },
+            Ok(None) => Self::OtherStatement,
+            Err(_) => Self::InvalidStatement,
+        }
+    }
+
+    pub const fn maintenance_kind(self) -> Option<MaintenanceKind> {
+        match self {
+            Self::Maintenance { kind } => Some(kind),
+            Self::OtherStatement | Self::InvalidStatement | Self::StatementTooLarge => None,
+        }
+    }
 }

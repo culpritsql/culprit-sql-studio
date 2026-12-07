@@ -220,6 +220,7 @@ async fn the_source_offers_actions_only_for_qualified_rows_and_retains_the_produ
         cpu_ms: None,
         reads: None,
         sql: None,
+        maintenance: None,
         waiting_on_lock: None,
     };
     assert_eq!(

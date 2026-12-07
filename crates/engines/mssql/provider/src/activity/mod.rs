@@ -187,9 +187,12 @@ impl ActivityRecord {
     }
     pub(crate) fn into_redacted_point(self) -> MssqlActivityPoint {
         let mut observation = self.facts;
-        observation.statement = match self.current_sql {
-            NativeStatement::Available(text) => DefinitionPayload::sql_with_grammar(&text, self.engine.grammar()),
-            NativeStatement::Unavailable(reason) => DefinitionPayload::Unavailable { reason },
+        (observation.statement, observation.statement_maintenance) = match self.current_sql {
+            NativeStatement::Available(text) => (
+                DefinitionPayload::sql_with_grammar(&text, self.engine.grammar()),
+                Some(culprit_model::StatementMaintenance::classify_for_grammar(&text, self.engine.grammar())),
+            ),
+            NativeStatement::Unavailable(reason) => (DefinitionPayload::Unavailable { reason }, None),
         };
         observation
     }

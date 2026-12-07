@@ -1423,6 +1423,7 @@ fn activity_row() -> culprit_core::telemetry::ActivityObservation {
             redaction_version: 1,
             recompile_on_execution: None,
         },
+        statement_maintenance: None,
     }
 }
 fn activity_rows(scenario: Scenario, step: usize) -> Vec<culprit_core::telemetry::ActivityObservation> {
