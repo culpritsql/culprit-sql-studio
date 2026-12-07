@@ -4,10 +4,11 @@ import type { Metric } from "./Metric";
 import type { NativeQueryIdentity } from "./NativeQueryIdentity";
 import type { ResetMarker } from "./ResetMarker";
 import type { StatementOutcomeCounts } from "./StatementOutcomeCounts";
+import type { StatementRetryCounts } from "./StatementRetryCounts";
 import type { TemporaryWorkExplanation } from "./TemporaryWorkExplanation";
 
 export type StatementWorkEntry = { source: string, observation_key: string, identity: NativeQueryIdentity, 
 /**
  * The population declared by this native point, independent from the member that read it.
  */
-scope: MeasurementScope, observed_at: string, reset: ResetMarker, work: Array<TemporaryWorkExplanation>, outcomes: StatementOutcomeCounts, outcome_metrics: Array<Metric>, };
+scope: MeasurementScope, observed_at: string, reset: ResetMarker, work: Array<TemporaryWorkExplanation>, outcomes: StatementOutcomeCounts<StatementRetryCounts>, outcome_metrics: Array<Metric>, };

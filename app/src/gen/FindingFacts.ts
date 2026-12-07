@@ -10,6 +10,7 @@ import type { FindingCause } from "./FindingCause";
 import type { FindingLargeRows } from "./FindingLargeRows";
 import type { FindingLockWait } from "./FindingLockWait";
 import type { FindingLogWrite } from "./FindingLogWrite";
+import type { FindingMessages } from "./FindingMessages";
 import type { FindingPlanChange } from "./FindingPlanChange";
 import type { FindingPlanRecommendation } from "./FindingPlanRecommendation";
 import type { FindingRole } from "./FindingRole";
@@ -93,4 +94,8 @@ signal_slot?: DashboardSignalSlot,
  * Whether this finding concerns where a query's plan spends its work (so brief/export views may fall back to the
  * plan's working step when no explicit `plan_node` is pinned).
  */
-focuses_plan_view?: boolean, };
+focuses_plan_view?: boolean, 
+/**
+ * Recorded catalog messages for finding fields whose arguments carry classified values (such as engine error text).
+ */
+messages?: FindingMessages, };
