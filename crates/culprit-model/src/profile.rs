@@ -1311,6 +1311,9 @@ impl Profile {
 
     /// Whether this engine's connection policy accepts authentication kind `auth`. Deny by default.
     pub fn supports_auth_kind(&self, auth: &str) -> bool {
+        if !crate::auth_kind::valid_auth_kind(auth) {
+            return false;
+        }
         let Some(policy) = self.connection.authentication else {
             return false;
         };
