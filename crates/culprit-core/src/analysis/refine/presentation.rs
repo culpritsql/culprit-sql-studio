@@ -68,8 +68,10 @@ mod tests {
 
         let prefix = format!("[{}].[dbo].[orders]", s.server.database);
         let initial_title = culprit_model::message!(
-            "check.failing_query.title.error",
+            "check.failing_query.title.fails_with",
             handle = format!("Query on {prefix}"),
+            tense = "present",
+            how_often = "share",
             share = culprit_model::i18n::MessageValue::Percent(0.28),
             error = culprit_model::i18n::MessageValue::EngineError("1205 lock wait timeout".into())
         );
