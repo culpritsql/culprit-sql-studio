@@ -2331,6 +2331,47 @@ fn mysql_hash_comments_cannot_supply_lint_statements() {
 }
 
 #[test]
+fn postgres_array_brackets_neither_hide_nor_invent_statement_boundaries() {
+    let lint_in = |snapshot: &Snapshot, sql: &str| {
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        crate::analysis::lint_sql_in(
+            snapshot,
+            sql,
+            crate::EngineAccess::admitted(owner),
+            crate::CheckEngines::Admitted(&roster).plans(),
+        )
+        .unwrap()
+    };
+    let apply_in = |snapshot: &Snapshot, sql: &str| {
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        crate::analysis::apply_sql_fixes_in(
+            snapshot,
+            sql,
+            crate::EngineAccess::admitted(owner),
+            crate::CheckEngines::Admitted(&roster).plans(),
+        )
+        .unwrap()
+    };
+
+    // PostgreSQL has no bracket-quoted identifiers and E'...' always enables backslash escapes in
+    // every modeled mode, so input 1 is two deterministic statements (VACUUM FULL is rewritten) and
+    // input 2 is one SELECT containing VACUUM FULL inside the E'...' literal (zero findings, no edit).
+    let snapshot = lint_target_snapshot("public", "orders");
+    let sql = r"SELECT ARRAY[E'C:\'];still inside']; VACUUM FULL orders;";
+    let findings = lint_in(&snapshot, sql);
+    assert_eq!(findings.len(), 1);
+    assert_eq!(findings[0].id, "sql-lint:vacuum-full:public.orders");
+    assert_eq!(findings[0].fix.as_ref().unwrap().sql.as_deref(), Some("VACUUM (ANALYZE) orders;"));
+    assert_eq!(apply_in(&snapshot, sql), (r"SELECT ARRAY[E'C:\'];still inside']; VACUUM (ANALYZE) orders;".into(), 1));
+
+    let sql = r"SELECT ARRAY[E'C:\']; VACUUM FULL orders; still inside'];";
+    assert!(lint_in(&snapshot, sql).is_empty());
+    assert_eq!(apply_in(&snapshot, sql), (sql.into(), 0));
+}
+
+#[test]
 fn postgres_array_boundaries_cannot_supply_editable_statements() {
     let lint_in = |snapshot: &Snapshot, sql: &str| {
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
@@ -2364,21 +2405,23 @@ fn postgres_array_boundaries_cannot_supply_editable_statements() {
         assert_eq!(apply_in(snapshot, sql), (sql.into(), 0), "{:?}: {sql}", snapshot.server.engine);
     };
 
-    // 1. Grammar-true PostgreSQL array + E'...' escape-string boundaries:
-    //    PostgreSQL has no bracket-quoted identifiers, so input 1 is two valid statements
-    //    (and VACUUM FULL orders; is confirmed and rewritten) while input 2 is one SELECT
-    //    containing VACUUM FULL orders; inside a single E'...' string literal (zero findings).
+    // 1. Plain (non-E') strings inside ARRAY[...] where modeled standard_conforming_strings modes
+    //    disagree about where the literal ends never supply an editable statement on PostgreSQL or YugabyteDB.
     let snapshot = lint_target_snapshot("public", "orders");
-    let sql = r"SELECT ARRAY[E'C:\'];still inside']; VACUUM FULL orders;";
-    let findings = lint_in(&snapshot, sql);
-    assert_eq!(findings.len(), 1);
-    assert_eq!(findings[0].id, "sql-lint:vacuum-full:public.orders");
-    assert_eq!(findings[0].fix.as_ref().unwrap().sql.as_deref(), Some("VACUUM (ANALYZE) orders;"));
-    assert_eq!(apply_in(&snapshot, sql), (r"SELECT ARRAY[E'C:\'];still inside']; VACUUM (ANALYZE) orders;".into(), 1));
-
-    let sql = r"SELECT ARRAY[E'C:\']; VACUUM FULL orders; still inside'];";
-    assert!(lint_in(&snapshot, sql).is_empty());
-    assert_eq!(apply_in(&snapshot, sql), (sql.into(), 0));
+    for sql in [
+        r"SELECT ARRAY['C:\'];still inside']; VACUUM FULL orders;",
+        r"SELECT ARRAY['C:\']; VACUUM FULL orders; still inside'];",
+    ] {
+        assert_no_edit(&snapshot, sql);
+    }
+    let mut yugabyte_array = lint_target_snapshot("main", "orders");
+    yugabyte_array.server.engine = crate::engine_ids::YUGABYTE;
+    for sql in [
+        r"SELECT ARRAY['C:\'];still inside']; ALTER TABLE orders ADD FOREIGN KEY (ParentId) REFERENCES parent (id);",
+        r"SELECT ARRAY['C:\']; ALTER TABLE orders ADD FOREIGN KEY (ParentId) REFERENCES parent (id); still inside'];",
+    ] {
+        assert_no_edit(&yugabyte_array, sql);
+    }
 
     // 2a. Plain (not E-prefixed) strings with backslash-quote where modeled backslash modes diverge
     //     never supply an automatic edit (even when semicolons happen to align across modes).
