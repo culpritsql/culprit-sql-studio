@@ -161,20 +161,20 @@ fn step(id: i64, detail: &str, grammar: &GrammarProfile) -> PlanNode {
     } else if let Some(rest) = strip_word(text, &upper, "BLOOM FILTER ON") {
         // `BLOOM FILTER ON i (product_id=?)`: a quick membership test before each probe of the table.
         let mut n = node(id, "Bloom Filter", NodeKind::Other);
-        n.object = rest.split_whitespace().next().map(str::to_string);
         n.names.relation = identifier_prefix(rest, grammar)
             .filter(|(_, tail)| tail.trim_start().starts_with('('))
             .map(|(name, _)| unqualified(name));
+        n.object = n.names.relation.as_ref().map(|r| r.relation.as_str().to_string());
         n
     } else if upper.starts_with("AUTOMATIC") {
         // SQLite built a throwaway index for this statement because none fits: `AUTOMATIC COVERING INDEX ON t(x)`.
         let mut n = node(id, "Automatic Index", NodeKind::Other);
         if let Some(at) = upper.find(" ON ") {
             let on = text[at + 4..].trim();
-            n.object = on.split('(').next().map(|t| t.trim().to_string());
             n.names.relation = identifier_prefix(on, grammar)
                 .filter(|(_, tail)| tail.trim_start().starts_with('('))
                 .map(|(name, _)| unqualified(name));
+            n.object = n.names.relation.as_ref().map(|r| r.relation.as_str().to_string());
             n.facts_mut().automatic_index = PlanAutomaticIndex::from_description(on);
             n.props.insert(AUTOMATIC_INDEX.into(), on.to_string());
         }
@@ -238,7 +238,8 @@ fn identifier_prefix<'a>(text: &'a str, grammar: &GrammarProfile) -> Option<(Sql
     let token = statement_identifier_prefix_for_grammar(grammar, text)?;
     let mut parts = catalog_identifier_parts_for_grammar(grammar, token)?;
     let name = parts.pop()?.into_parts().0;
-    (parts.is_empty()).then_some((SqlIdent::new(name).ok()?, &text[token.len()..]))
+    (parts.is_empty() && culprit_model::plan::is_valid_decoded_plan_ident(&name))
+        .then_some((SqlIdent::new(name).ok()?, &text[token.len()..]))
 }
 
 fn unqualified(relation: SqlIdent) -> PlanRelationName {
@@ -270,28 +271,14 @@ fn strip_keyword<'a>(text: &'a str, keyword: &str) -> Option<&'a str> {
 /// `orders USING INDEX ix (customer_id=?)` → the table, the index and what it searches by.
 fn access(n: &mut PlanNode, rest: &str, grammar: &GrammarProfile) {
     let parsed = scan_names(n, rest, grammar);
-    let upper = rest.to_ascii_uppercase();
-    let (table, using) = match upper.find(" USING ") {
-        Some(at) => (rest[..at].trim(), Some(rest[at + 7..].trim())),
-        None => (rest.trim(), None),
-    };
-    // `orders AS o`: the table, not its alias.
-    n.object = Some(
-        n.names
-            .relation
-            .as_ref()
-            .map_or_else(|| table.split_whitespace().next().unwrap_or(table), |name| name.relation.as_str())
-            .to_string(),
-    );
-    let using = if let Some(tail) = parsed {
-        if tail.eq_ignore_ascii_case("LEFT-JOIN") {
-            join_flag(n, tail);
-        }
-        strip_keyword(tail, "USING ").map(str::trim_start)
-    } else {
-        using
-    };
-    let Some(using) = using else { return };
+    // Only populate `n.object` from the validated Class-2 `names.relation`; never fall back to raw
+    // whitespace-splitting unvalidated text.
+    n.object = n.names.relation.as_ref().map(|name| name.relation.as_str().to_string());
+    let Some(tail) = parsed else { return };
+    if tail.eq_ignore_ascii_case("LEFT-JOIN") {
+        join_flag(n, tail);
+    }
+    let Some(using) = strip_keyword(tail, "USING ").map(str::trim_start) else { return };
     let upper = using.to_ascii_uppercase();
     // `USING AUTOMATIC COVERING INDEX (product_id=?)`: SQLite built this index for the statement because none fits.
     if upper.starts_with("AUTOMATIC") {
@@ -319,23 +306,29 @@ fn access(n: &mut PlanNode, rest: &str, grammar: &GrammarProfile) {
     for prefix in ["COVERING INDEX ", "INDEX ", "INTEGER PRIMARY KEY", "PRIMARY KEY"] {
         if upper.starts_with(prefix) {
             let tail = using[prefix.len()..].trim();
-            let mut display_name = tail.find('(').map_or(tail, |at| tail[..at].trim());
-            let mut search = tail;
-            if matches!(prefix, "COVERING INDEX " | "INDEX ")
-                && let Some((name, suffix)) = identifier_prefix(tail, grammar)
-                && (suffix.trim_start().starts_with('(') || suffix.trim().is_empty())
-            {
-                display_name = &tail[..tail.len() - suffix.len()];
-                n.names.index = Some(name);
-                search = suffix;
+            if matches!(prefix, "COVERING INDEX " | "INDEX ") {
+                if let Some((name, suffix)) = identifier_prefix(tail, grammar) {
+                    let suffix_trimmed = suffix.trim_start();
+                    if suffix_trimmed.starts_with('(')
+                        || suffix_trimmed.is_empty()
+                        || suffix_trimmed.eq_ignore_ascii_case("LEFT-JOIN")
+                    {
+                        let display_name = &tail[..tail.len() - suffix.len()];
+                        n.names.index = Some(name);
+                        n.index = Some(display_name.to_string());
+                        let (by, after) = parenthesized(suffix);
+                        join_flag(n, after);
+                        if upper.starts_with("COVERING") {
+                            n.props.insert("Covering".into(), "true".into());
+                        }
+                        n.seek_predicate = by;
+                    }
+                }
+                return;
             }
-            let (by, after) = parenthesized(search);
+            let (by, after) = parenthesized(tail);
             join_flag(n, after);
-            n.index = Some(if display_name.is_empty() {
-                prefix.trim().to_ascii_lowercase()
-            } else {
-                display_name.to_string()
-            });
+            n.index = Some(prefix.trim().to_ascii_lowercase());
             if upper.starts_with("COVERING") {
                 n.props.insert("Covering".into(), "true".into());
             }

@@ -379,23 +379,56 @@ fn intersect_sorted_spans(a: &[(usize, usize)], b: &[(usize, usize)]) -> Vec<(us
     out
 }
 
+fn parse_ascii_hex_u32(bytes: &[u8]) -> Option<u32> {
+    if bytes.len() != 8 {
+        return None;
+    }
+    let mut value = 0u32;
+    for &b in bytes {
+        let digit = match b {
+            b'0'..=b'9' => b - b'0',
+            b'a'..=b'f' => b - b'a' + 10,
+            b'A'..=b'F' => b - b'A' + 10,
+            _ => return None,
+        };
+        value = (value << 4) | u32::from(digit);
+    }
+    Some(value)
+}
+
 /// Choose a fixed 22-byte identifier-shaped sentinel (`__culprit_sp_XXXXXXXX_`) guaranteed absent
-/// from `text`, returning `(sentinel, scan_count)`.
+/// from `text`, in one strictly O(N) linear scan with zero input-steerable retries.
 pub fn find_subplan_sentinel_with_stats(text: &str) -> (String, usize) {
-    let mut nonce: u32 = 0x811c_9dc5;
-    for &b in text.as_bytes() {
-        nonce ^= u32::from(b);
-        nonce = nonce.wrapping_mul(0x0100_0193);
-    }
-    let mut scans = 0usize;
-    loop {
-        scans += 1;
-        let candidate = format!("__culprit_sp_{nonce:08x}_");
-        if !text.contains(&candidate) {
-            return (candidate, scans);
+    // Two valid occurrences of `__culprit_sp_XXXXXXXX_` can share at most their boundary `_`
+    // (`__culprit_sp_00000000__culprit_sp_00000001_`), so the minimum stride between distinct
+    // occurrences is 21 bytes. By the pigeonhole principle, `text` contains at most
+    // `text.len() / 21` occurrences, so `slots = text.len() / 21 + 2` always leaves an unused slot.
+    const PREFIX: &str = "__culprit_sp_";
+    const MIN_STRIDE: usize = 21;
+    let slots = text.len() / MIN_STRIDE + 2;
+    let mut used = vec![false; slots];
+    let bytes = text.as_bytes();
+    let mut pos = 0usize;
+    while let Some(rel) = text[pos..].find(PREFIX) {
+        let hit = pos + rel;
+        let hex_start = hit + PREFIX.len();
+        let hex_end = hex_start + 8;
+        if hex_end < bytes.len()
+            && bytes[hex_end] == b'_'
+            && let Some(n) = parse_ascii_hex_u32(&bytes[hex_start..hex_end])
+        {
+            let idx = n as usize;
+            if idx < slots {
+                used[idx] = true;
+            }
         }
-        nonce = nonce.wrapping_add(1);
+        // The only proper suffix of `__culprit_sp_` that is also a prefix is its trailing `_`,
+        // so advancing by `PREFIX.len() - 1` (12 bytes) never skips a self-overlapping prefix or
+        // an overlapped 21-byte occurrence while scanning strictly O(N).
+        pos = hit + PREFIX.len() - 1;
     }
+    let chosen = used.iter().position(|&taken| !taken).expect("pigeonhole guarantees an unused slot");
+    (format!("{PREFIX}{chosen:08x}_"), 1)
 }
 
 fn fixed_subplan_sentinel(text: &str) -> String {
@@ -529,7 +562,7 @@ pub fn sanitize_scanner_identifier_keep(
     if text.is_empty() || text.len() > MAX_IDENTIFIER_BYTES || max_parts == 0 || keep_parts == 0 {
         return None;
     }
-    if text.contains(['/', '\\']) || text.chars().any(char::is_control) {
+    if text.contains(['/', '\\']) || text.chars().any(|c| c.is_control() || is_unicode_format_char(c)) {
         return None;
     }
     let double_quote = crate::sql::redact::double_quote_for(grammar, false);
@@ -556,34 +589,83 @@ pub fn sanitize_scanner_identifier_keep(
     }
 }
 
-/// Validate a single already-decoded SQL identifier stored in a typed [`crate::SqlIdent`] name slot
-/// (`PlanRelationName`, `PlanNodeNames`, `PlanIndexHint`, `ChangedColumn`).
-///
-/// A decoded `SqlIdent` may legitimately contain characters that required quoting in SQL (such as
-/// a single `.` in `[s.on]` / `[a.b]` or `"` in `[x"y]`), while still rejecting control characters,
-/// whitespace, path/URL/SQL-statement delimiters, multi-dot qualified chains, and plain numeric
-/// literals. Position decides for digit-leading tokens: only single bounded identifier tokens with
-/// at least one letter are kept.
+/// True iff `c` is a Unicode Format (`Cf`) character (BiDi overrides/isolates, zero-width
+/// spaces/joiners, soft hyphen, BOM, tag characters, etc.).
+pub fn is_unicode_format_char(c: char) -> bool {
+    matches!(
+        c as u32,
+        0x00AD
+            | 0x0600..=0x0605
+            | 0x061C
+            | 0x06DD
+            | 0x070F
+            | 0x0890..=0x0891
+            | 0x08E2
+            | 0x180E
+            | 0x200B..=0x200F
+            | 0x202A..=0x202E
+            | 0x2060..=0x206F
+            | 0xFEFF
+            | 0xFFF9..=0xFFFB
+            | 0x110BD
+            | 0x110CD
+            | 0x13430..=0x1343F
+            | 0x1BCA0..=0x1BCA3
+            | 0x1D173..=0x1D17A
+            | 0xE0001
+            | 0xE0020..=0xE007F
+    )
+}
+
+/// Validate a single format-delimited (Class-1) SQL identifier component (`SqlIdent`, JSON
+/// single-name identifier key, Showplan bracketed attribute, or decoded quoted identifier token):
+/// non-empty, within `MAX_IDENTIFIER_BYTES`, and free of Unicode control (`Cc`) and format (`Cf`)
+/// characters. Dots, spaces, quotes, and digits are valid component characters; database
+/// qualifiers are cut structurally and non-plain components render quoted via `quote_strict`.
 pub fn is_valid_decoded_plan_ident(raw: &str) -> bool {
-    if raw.is_empty() || raw.len() > MAX_IDENTIFIER_BYTES {
+    !raw.is_empty()
+        && raw.len() <= MAX_IDENTIFIER_BYTES
+        && !raw.chars().any(|c| c.is_control() || is_unicode_format_char(c))
+}
+
+/// True iff a single decoded plan identifier can be rendered bare without quoting: a bounded plain
+/// ASCII identifier (`[A-Za-z_][A-Za-z0-9_]*`) or a single bounded digit-leading plan name token
+/// with at least one ASCII letter (such as `14_sensor_readings_pkey`). Everything else must render
+/// inside the engine grammar's strict identifier quotes.
+pub fn is_plain_unquoted_plan_ident(name: &str) -> bool {
+    if name.is_empty() || name.len() > MAX_IDENTIFIER_PART_CHARS {
         return false;
     }
-    if raw.chars().any(|c| {
-        c.is_control()
-            || c.is_whitespace()
-            || matches!(c, '/' | '\\' | ';' | '\'' | ':' | '=' | ',' | '(' | ')' | '*' | '?' | '$')
-    }) {
-        return false;
+    let bytes = name.as_bytes();
+    if bytes[0].is_ascii_alphabetic() || bytes[0] == b'_' {
+        bytes[1..].iter().all(|b| b.is_ascii_alphanumeric() || *b == b'_')
+    } else if bytes[0].is_ascii_digit() {
+        is_name_slot_digit_token(name)
+    } else {
+        false
     }
-    if raw.starts_with('.') || raw.ends_with('.') || raw.contains("..") || raw.matches('.').count() > 1 {
-        return false;
-    }
-    if raw.as_bytes()[0].is_ascii_digit() {
-        return raw.chars().count() <= MAX_IDENTIFIER_PART_CHARS
-            && raw.chars().all(|c| c.is_alphanumeric() || c == '_')
-            && raw.chars().any(char::is_alphabetic);
-    }
-    true
+}
+
+/// Render a single decoded plan identifier for text/label output: plain unquoted names stay bare;
+/// non-plain components are emitted inside `grammar.quote_strict` with internal quote chars doubled.
+pub fn format_plan_ident_for_grammar(name: &str, grammar: &GrammarProfile) -> String {
+    if is_plain_unquoted_plan_ident(name) { name.to_owned() } else { grammar.quote_strict(name) }
+}
+
+/// Render a [`crate::PlanRelationName`] for text/label output, quoting every non-plain component
+/// with `grammar.quote_strict` before joining with `.`.
+pub fn format_plan_relation_for_grammar(
+    relation: &crate::PlanRelationName,
+    grammar: &GrammarProfile,
+) -> String {
+    relation
+        .catalog
+        .iter()
+        .chain(&relation.schema)
+        .chain(std::iter::once(&relation.relation))
+        .map(|part| format_plan_ident_for_grammar(part.as_str(), grammar))
+        .collect::<Vec<_>>()
+        .join(".")
 }
 
 /// Sanitize a typed [`crate::PlanRelationName`] under `plan`'s identifier-keeping rule:
@@ -680,7 +762,10 @@ fn take_scanner_identifier_prefix<'a>(
         }
     }
     let raw = &text[..consumed_end];
-    if raw.len() > MAX_IDENTIFIER_BYTES || raw.contains(['/', '\\']) || raw.chars().any(char::is_control) {
+    if raw.len() > MAX_IDENTIFIER_BYTES
+        || raw.contains(['/', '\\'])
+        || raw.chars().any(|c| c.is_control() || is_unicode_format_char(c))
+    {
         return None;
     }
     let stripped = if parts.len() > keep_parts {
@@ -739,7 +824,10 @@ fn scan_identifier_prefix_in_mode(
                     consumed_end = end;
                     expect_ident = false;
                 }
-                RawSpan::QuotedIdentifier { closed: true, .. } if pending_hashes == 0 => {
+                RawSpan::QuotedIdentifier { closed: true, .. }
+                    if pending_hashes == 0
+                        && is_valid_decoded_plan_ident(&crate::dialect::clean_identifier(&text[start..end])) =>
+                {
                     if !parts.is_empty() && start != consumed_end + 1 {
                         valid = false;
                         return false;
@@ -887,7 +975,10 @@ fn scan_identifier_parts(
                     parts.push((part_start, end));
                     expect_ident = false;
                 }
-                RawSpan::QuotedIdentifier { closed: true, .. } if pending_hashes == 0 => {
+                RawSpan::QuotedIdentifier { closed: true, .. }
+                    if pending_hashes == 0
+                        && is_valid_decoded_plan_ident(&crate::dialect::clean_identifier(&text[start..end])) =>
+                {
                     parts.push((start, end));
                     expect_ident = false;
                 }
@@ -1190,15 +1281,17 @@ fn redact_json_value_by_role(
         },
         codes::JSON_IDENT => match val {
             serde_json::Value::String(s) => {
-                *s = sanitize_scanner_identifier_keep(s, grammar, 3, vocab.ident_keep_parts, false)
-                    .unwrap_or_else(|| "…".into());
+                if !is_valid_decoded_plan_ident(s) {
+                    *s = "…".into();
+                }
             }
             serde_json::Value::Array(items) => {
                 for item in items.iter_mut() {
                     match item {
                         serde_json::Value::String(s) => {
-                            *s = sanitize_scanner_identifier_keep(s, grammar, 3, vocab.ident_keep_parts, false)
-                                .unwrap_or_else(|| "…".into());
+                            if !is_valid_decoded_plan_ident(s) {
+                                *s = "…".into();
+                            }
                         }
                         serde_json::Value::Null => {}
                         _ => *item = serde_json::Value::String("…".into()),

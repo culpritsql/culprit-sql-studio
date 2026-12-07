@@ -1,5 +1,5 @@
 //! Markdown plan/diff rendering and escaped text primitives with an explicit caller-owned footer time.
-use super::{ExportNote, ExportOptions, estimated_cost, kind_inline, rows_text, where_};
+use super::{ExportNote, ExportOptions, estimated_cost, kind_inline, node_label_for_grammar, rows_text, where_for_grammar};
 use crate::ChangeKind;
 use culprit_model::plan::{PlanNode, PortablePlan as Plan};
 use culprit_model::{format, t};
@@ -97,9 +97,13 @@ pub fn plan_markdown_in(
 }
 
 fn plan_body_for(out: &mut String, plan: &Plan, notes: &[ExportNote], policy: culprit_model::PlanPolicy) {
+    let grammar = policy.grammar();
     let shares = super::shares::PlanShares::new(super::plan_with_policy(plan, policy));
-    let costs: Vec<String> =
-        shares.top_costs(4).iter().map(|(n, s)| format!("**{}** {}", format::percent(*s), cell(&label(n)))).collect();
+    let costs: Vec<String> = shares
+        .top_costs(4)
+        .iter()
+        .map(|(n, s)| format!("**{}** {}", format::percent(*s), cell(&node_label_for_grammar(n, grammar))))
+        .collect();
     if !costs.is_empty() {
         let _ = writeln!(out, "**{}** {}\n", t!("engine.export.md.where_cost_goes"), costs.join(" · "));
     }
@@ -133,7 +137,7 @@ fn plan_body_for(out: &mut String, plan: &Plan, notes: &[ExportNote], policy: cu
             out,
             "| {indent}{arrow}{} | {} | {} | {} | {} |",
             cell(&node.op),
-            cell(&where_(node)),
+            cell(&where_for_grammar(node, grammar)),
             stated.map(format::percent).unwrap_or_else(|| "—".into()),
             rows_text(node),
             cell(&notes_cell.join(", "))
@@ -153,12 +157,19 @@ fn plan_body_for(out: &mut String, plan: &Plan, notes: &[ExportNote], policy: cu
         .flat_map(|(n, _)| {
             let mut lines = Vec::new();
             if let Some(p) = &n.seek_predicate {
-                let line =
-                    t!("engine.export.seeks_on", step = cell(&label(n)), predicate = code(&format::predicate(p)));
+                let line = t!(
+                    "engine.export.seeks_on",
+                    step = cell(&node_label_for_grammar(n, grammar)),
+                    predicate = code(&format::predicate(p))
+                );
                 lines.push(format!("- {line}"));
             }
             if let Some(p) = &n.predicate {
-                let line = t!("engine.export.filters", step = cell(&label(n)), predicate = code(&format::predicate(p)));
+                let line = t!(
+                    "engine.export.filters",
+                    step = cell(&node_label_for_grammar(n, grammar)),
+                    predicate = code(&format::predicate(p))
+                );
                 lines.push(format!("- {line}"));
             }
             lines
@@ -175,20 +186,30 @@ fn plan_body_for(out: &mut String, plan: &Plan, notes: &[ExportNote], policy: cu
         let _ = writeln!(out, "**{}**\n", t!("engine.export.index_hints_heading"));
         for h in &plan.index_hints {
             let Some(name) = &h.target else { continue };
-            let keys: Vec<_> = h.equality.iter().chain(h.inequality.iter()).map(|key| key.as_str()).collect();
-            let table = code(&crate::insights::relation_label(name));
+            let keys: Vec<_> = h
+                .equality
+                .iter()
+                .chain(h.inequality.iter())
+                .map(|key| culprit_model::plan::format_plan_ident_for_grammar(key.as_str(), grammar))
+                .collect();
+            let table = code(&crate::insights::relation_label_for_grammar(name, grammar));
             let (keys, percent) = (keys.join(", "), format::percent(h.impact_pct / 100.0));
             let hint = if h.include.is_empty() {
                 t!("engine.export.index_hint", table = table, keys = keys, percent = percent)
             } else {
-                let columns = h.include.iter().map(|column| column.as_str()).collect::<Vec<_>>().join(", ");
+                let columns = h
+                    .include
+                    .iter()
+                    .map(|column| culprit_model::plan::format_plan_ident_for_grammar(column.as_str(), grammar))
+                    .collect::<Vec<_>>()
+                    .join(", ");
                 t!("engine.export.index_hint_include", table = table, keys = keys, columns = columns, percent = percent)
             };
             let _ = writeln!(out, "- {hint}");
         }
         let _ = writeln!(out);
     }
-    notes_section(out, notes, plan);
+    notes_section_for(out, notes, plan, Some(grammar));
     if let Some(statement) = &plan.statement {
         let _ = writeln!(out, "<details><summary>{}</summary>\n", t!("engine.export.statement"));
         fence(out, "sql", statement);
@@ -197,6 +218,15 @@ fn plan_body_for(out: &mut String, plan: &Plan, notes: &[ExportNote], policy: cu
 }
 
 pub fn notes_section(out: &mut String, notes: &[ExportNote], plan: &Plan) {
+    notes_section_for(out, notes, plan, None);
+}
+
+fn notes_section_for(
+    out: &mut String,
+    notes: &[ExportNote],
+    plan: &Plan,
+    grammar: Option<&culprit_model::GrammarProfile>,
+) {
     if notes.is_empty() {
         return;
     }
@@ -206,7 +236,14 @@ pub fn notes_section(out: &mut String, notes: &[ExportNote], plan: &Plan) {
     }
     let _ = writeln!(out, "**{}**\n", t!("engine.export.insights"));
     for n in notes {
-        let on = n.node.and_then(|id| by_id.get(&id).copied()).map(|x| format!(" ({})", label(x))).unwrap_or_default();
+        let on = n
+            .node
+            .and_then(|id| by_id.get(&id).copied())
+            .map(|x| {
+                let lbl = grammar.map_or_else(|| super::node_label(x), |g| node_label_for_grammar(x, g));
+                format!(" ({lbl})")
+            })
+            .unwrap_or_default();
         let _ = writeln!(
             out,
             "- **{}**{on}{}",
@@ -225,10 +262,6 @@ fn walk<'a>(node: &'a PlanNode, depth: usize, out: &mut Vec<(&'a PlanNode, usize
     for c in &node.children {
         walk(c, depth + 1, out);
     }
-}
-
-fn label(node: &PlanNode) -> String {
-    super::node_label(node)
 }
 
 /// Two plans compared: the lead sentence, the numbers side by side, what changed, why the optimizer may have chosen
@@ -297,7 +330,7 @@ pub(super) fn diff_markdown_for(
         plan_body_for(&mut out, plan, &[], policy);
         let _ = writeln!(out, "</details>\n");
     }
-    notes_section(&mut out, &options.notes, &b);
+    notes_section_for(&mut out, &options.notes, &b, Some(policy_b.grammar()));
     footer(&mut out, None, exported_at);
     out
 }

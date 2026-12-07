@@ -853,15 +853,15 @@ mod tests {
             names: PlanNodeNames {
                 relation: Some(PlanRelationName {
                     catalog: Some(SqlIdent::new("CANARY_CATALOG").unwrap()),
-                    schema: Some(SqlIdent::new("CANARY_SCHEMA'").unwrap()),
-                    relation: SqlIdent::new("orders WHERE x = 'CANARY_REL'").unwrap(),
+                    schema: Some(SqlIdent::new("CANARY_SCHEMA\u{202E}'").unwrap()),
+                    relation: SqlIdent::new("orders WHERE x = '\u{200B}CANARY_REL'").unwrap(),
                 }),
-                index: Some(SqlIdent::new("ix; CANARY_NAMES_IDX").unwrap()),
-                alias: Some(SqlIdent::new("a; CANARY_NAMES_ALIAS").unwrap()),
+                index: Some(SqlIdent::new("ix; \u{202E}CANARY_NAMES_IDX").unwrap()),
+                alias: Some(SqlIdent::new("a; \u{200B}CANARY_NAMES_ALIAS").unwrap()),
                 partition_parent: Some(PlanRelationName {
                     catalog: Some(SqlIdent::new("CANARY_PARENT_CAT").unwrap()),
                     schema: None,
-                    relation: SqlIdent::new("parent WHERE s = 'CANARY_PARENT'").unwrap(),
+                    relation: SqlIdent::new("parent WHERE s = '\u{202E}CANARY_PARENT'").unwrap(),
                 }),
             },
             op: "Custom CANARY_NODE_OP".into(),
@@ -934,11 +934,14 @@ mod tests {
                 target: Some(PlanRelationName {
                     catalog: Some(SqlIdent::new("CANARY_HINT_CAT").unwrap()),
                     schema: None,
-                    relation: SqlIdent::new("bad; CANARY_HINT_REL").unwrap(),
+                    relation: SqlIdent::new("bad; \u{202E}CANARY_HINT_REL").unwrap(),
                 }),
-                equality: vec![SqlIdent::new("good_eq").unwrap(), SqlIdent::new("bad; CANARY_HINT_EQ").unwrap()],
-                inequality: vec![SqlIdent::new("bad; CANARY_HINT_INEQ").unwrap()],
-                include: vec![SqlIdent::new("bad; CANARY_HINT_INC").unwrap()],
+                equality: vec![
+                    SqlIdent::new("good_eq").unwrap(),
+                    SqlIdent::new("bad; \u{200B}CANARY_HINT_EQ").unwrap(),
+                ],
+                inequality: vec![SqlIdent::new("bad; \u{202E}CANARY_HINT_INEQ").unwrap()],
+                include: vec![SqlIdent::new("bad; \u{200B}CANARY_HINT_INC").unwrap()],
                 impact_pct: 50.0,
             }],
             props: Properties::new(),
@@ -963,7 +966,7 @@ mod tests {
                     expression: "y = 'CANARY_PLAN_CONV_EXPR'".into(),
                 }],
                 changed_columns: vec![PlanChangedColumn {
-                    schema: Some(SqlIdent::new("bad; CANARY_CHG_SCH").unwrap()),
+                    schema: Some(SqlIdent::new("bad; \u{202E}CANARY_CHG_SCH").unwrap()),
                     table: SqlIdent::new("orders").unwrap(),
                     column: SqlIdent::new("email").unwrap(),
                     data_type: "varchar(200) /* CANARY_CHG_TYPE */".into(),
@@ -989,5 +992,153 @@ mod tests {
         assert_eq!(redacted.index_hints[0].equality, vec![SqlIdent::new("good_eq").unwrap()]);
         let again = redact_portable_plan(&redacted, test_policy(), None);
         assert_eq!(serde_json::to_string(&again).unwrap(), wire);
+    }
+
+    #[test]
+    fn class1_typed_hostile_names_survive_single_component_and_render_strictly_quoted() {
+        use culprit_model::plan::{ExportOptions, PlanChangedColumn, PlanIndexHint};
+
+        let schema_raw = "CANARY_SCHEMA'";
+        let rel_raw = "orders WHERE x = 'CANARY_REL'";
+        let idx_raw = "ix; CANARY_NAMES_IDX";
+        let alias_raw = "a; CANARY_NAMES_ALIAS";
+        let parent_raw = "parent WHERE s = 'CANARY_PARENT'";
+        let hint_rel_raw = "bad; CANARY_HINT_REL";
+        let hint_eq_raw = "bad; CANARY_HINT_EQ";
+        let hint_ineq_raw = "bad; CANARY_HINT_INEQ";
+        let hint_inc_raw = "bad; CANARY_HINT_INC";
+        let chg_sch_raw = "bad; CANARY_CHG_SCH";
+
+        let root = PlanNode {
+            id: 0,
+            names: PlanNodeNames {
+                relation: Some(PlanRelationName {
+                    catalog: Some(SqlIdent::new("CANARY_CATALOG").unwrap()),
+                    schema: Some(SqlIdent::new(schema_raw).unwrap()),
+                    relation: SqlIdent::new(rel_raw).unwrap(),
+                }),
+                index: Some(SqlIdent::new(idx_raw).unwrap()),
+                alias: Some(SqlIdent::new(alias_raw).unwrap()),
+                partition_parent: Some(PlanRelationName {
+                    catalog: Some(SqlIdent::new("CANARY_PARENT_CAT").unwrap()),
+                    schema: None,
+                    relation: SqlIdent::new(parent_raw).unwrap(),
+                }),
+            },
+            op: "Index Scan".into(),
+            kind: NodeKind::Seek,
+            detail: None,
+            object: Some(rel_raw.into()),
+            index: Some(idx_raw.into()),
+            seek_predicate: None,
+            predicate: None,
+            est_rows: 10.0,
+            est_executions: 1.0,
+            act_rows: None,
+            act_executions: None,
+            rows_read: None,
+            table_rows: None,
+            subtree_cost: 1.0,
+            self_cost: 1.0,
+            act_time_ms: None,
+            runtime: None,
+            warnings: vec![],
+            props: Properties::new(),
+            facts: PlanNodeFacts::default(),
+            children: vec![],
+        };
+        let plan = PortablePlan {
+            engine: TEST_ENGINE.clone(),
+            kind: PlanKind::Estimated,
+            statement: None,
+            total_cost: 1.0,
+            root,
+            warnings: vec![],
+            index_hints: vec![PlanIndexHint {
+                target: Some(PlanRelationName {
+                    catalog: Some(SqlIdent::new("CANARY_HINT_CAT").unwrap()),
+                    schema: None,
+                    relation: SqlIdent::new(hint_rel_raw).unwrap(),
+                }),
+                equality: vec![SqlIdent::new("good_eq").unwrap(), SqlIdent::new(hint_eq_raw).unwrap()],
+                inequality: vec![SqlIdent::new(hint_ineq_raw).unwrap()],
+                include: vec![SqlIdent::new(hint_inc_raw).unwrap()],
+                impact_pct: 50.0,
+            }],
+            props: Properties::new(),
+            facts: PlanFacts {
+                changed_columns: vec![PlanChangedColumn {
+                    schema: Some(SqlIdent::new(chg_sch_raw).unwrap()),
+                    table: SqlIdent::new("orders").unwrap(),
+                    column: SqlIdent::new("email").unwrap(),
+                    data_type: "varchar(200)".into(),
+                }],
+                ..Default::default()
+            },
+            raw: None,
+            insights: None,
+            view: None,
+        };
+
+        let policy = test_policy();
+        let redacted = redact_portable_plan(&plan, policy, None);
+        // Class-2 string mirrors drop hostile strings; Class-1 typed components stay single components with catalogs dropped.
+        assert_eq!(redacted.root.object, None);
+        assert_eq!(redacted.root.index, None);
+        let rel = redacted.root.names.relation.as_ref().unwrap();
+        assert_eq!(rel.catalog, None);
+        assert_eq!(rel.schema.as_ref().map(SqlIdent::as_str), Some(schema_raw));
+        assert_eq!(rel.relation.as_str(), rel_raw);
+        assert_eq!(redacted.root.names.index.as_ref().map(SqlIdent::as_str), Some(idx_raw));
+        assert_eq!(redacted.root.names.alias.as_ref().map(SqlIdent::as_str), Some(alias_raw));
+        assert_eq!(redacted.root.names.partition_parent.as_ref().unwrap().catalog, None);
+        assert_eq!(redacted.root.names.partition_parent.as_ref().unwrap().relation.as_str(), parent_raw);
+        assert_eq!(redacted.index_hints[0].target.as_ref().unwrap().catalog, None);
+        assert_eq!(redacted.index_hints[0].target.as_ref().unwrap().relation.as_str(), hint_rel_raw);
+        assert_eq!(redacted.index_hints[0].equality.len(), 2);
+        assert_eq!(redacted.index_hints[0].inequality[0].as_str(), hint_ineq_raw);
+        assert_eq!(redacted.index_hints[0].include[0].as_str(), hint_inc_raw);
+        assert_eq!(redacted.facts.changed_columns[0].schema.as_ref().map(SqlIdent::as_str), Some(chg_sch_raw));
+
+        let q_rel = TEST_GRAMMAR.quote_strict(rel_raw);
+        let q_sch = TEST_GRAMMAR.quote_strict(schema_raw);
+        let q_idx = TEST_GRAMMAR.quote_strict(idx_raw);
+        let q_hint_rel = TEST_GRAMMAR.quote_strict(hint_rel_raw);
+        let q_hint_eq = TEST_GRAMMAR.quote_strict(hint_eq_raw);
+
+        let tree = crate::export::format_plan_tree_in(crate::insights::PlanInput::for_policy(&redacted, policy));
+        assert!(tree.contains(&format!("{q_sch}.{q_rel}")), "{tree}");
+        assert!(tree.contains(&q_idx), "{tree}");
+        assert!(!tree.replace(&q_rel, "").contains(rel_raw), "{tree}");
+        assert!(!tree.replace(&q_idx, "").contains(idx_raw), "{tree}");
+
+        let md = crate::export::plan_markdown_in(
+            crate::insights::PlanInput::for_policy(&plan, policy),
+            "Plan",
+            &ExportOptions { redact: true, notes: vec![] },
+            "2026-12-07T00:00:00Z",
+        );
+        let md_rel = crate::export::markdown::cell(&q_rel);
+        let md_idx = crate::export::markdown::cell(&q_idx);
+        assert!(md.contains(&md_rel) && md.contains(&md_idx) && md.contains(&q_hint_rel) && md.contains(&q_hint_eq), "{md}");
+        let md_stripped = md
+            .replace(&md_rel, "")
+            .replace(&md_idx, "")
+            .replace(&q_hint_rel, "")
+            .replace(&q_hint_eq, "");
+        assert!(!md_stripped.contains(rel_raw) && !md_stripped.contains(idx_raw), "{md}");
+
+        let html = crate::export::plan_html_in(
+            crate::insights::PlanInput::for_policy(&plan, policy),
+            "Plan",
+            &ExportOptions { redact: true, notes: vec![] },
+            "2026-12-07T00:00:00Z",
+        );
+        let html_rel = crate::export::svg::escape(&q_rel);
+        let html_idx = crate::export::svg::escape(&q_idx);
+        assert!(html.contains(&html_rel) && html.contains(&html_idx));
+        let html_stripped = html.replace(&html_rel, "").replace(&html_idx, "");
+        assert!(!html_stripped.contains(&crate::export::svg::escape(rel_raw)));
+        assert!(!html_stripped.contains(&crate::export::svg::escape(idx_raw)));
     }
 }

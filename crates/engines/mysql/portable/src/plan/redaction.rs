@@ -152,7 +152,6 @@ pub const JSON_KEYS: &[(&str, u8)] = &[
     ("rows", c::JSON_METRIC),
     ("rows_examined_per_scan", c::JSON_METRIC),
     ("rows_produced_per_join", c::JSON_METRIC),
-    ("schema_name", c::JSON_IDENT),
     ("select_id", c::JSON_METRIC),
     ("select_list_subqueries", c::JSON_CONTAINER),
     ("sort_cost", c::JSON_METRIC),

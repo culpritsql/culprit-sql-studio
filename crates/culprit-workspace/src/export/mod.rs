@@ -6,7 +6,7 @@ use culprit_core::{
     Confidence, Environment, Finding, Plan, Report, ResolvedSnapshot, Result, Severity, engines::PlanView, t,
 };
 pub use culprit_plans::export::{file_stem, native_extension};
-pub(crate) use culprit_plans::export::{node_label, rows_phrase};
+pub(crate) use culprit_plans::export::{node_label_for_grammar, rows_phrase};
 pub use html::{finding_html_in, report_html_in};
 pub(crate) use markdown::finding_detail_shared_in;
 pub use markdown::{finding_detail_in, finding_markdown_in, report_markdown_in, verification_markdown};

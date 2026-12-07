@@ -838,9 +838,23 @@ pub fn relation_label(name: &culprit_model::plan::PlanRelationName) -> String {
         .iter()
         .chain(&name.schema)
         .chain(std::iter::once(&name.relation))
-        .map(culprit_model::plan::SqlIdent::as_str)
+        .map(|part| {
+            let raw = part.as_str();
+            if culprit_model::plan::is_plain_unquoted_plan_ident(raw) {
+                raw.to_owned()
+            } else {
+                format!("\"{}\"", raw.replace('"', "\"\""))
+            }
+        })
         .collect::<Vec<_>>()
         .join(".")
+}
+
+pub fn relation_label_for_grammar(
+    name: &culprit_model::plan::PlanRelationName,
+    grammar: &culprit_model::GrammarProfile,
+) -> String {
+    culprit_model::plan::format_plan_relation_for_grammar(name, grammar)
 }
 
 pub(super) fn qualified_relation(

@@ -9,7 +9,7 @@ use std::fmt::Write;
 use culprit_model::plan::{NodeKind, PlanNode, PortablePlan as Plan};
 use culprit_model::{format, t};
 
-use super::{rows_out, table};
+use super::{rows_out, where_for_grammar};
 use crate::insights::PlanInput;
 
 const W: f64 = 200.0;
@@ -142,12 +142,13 @@ pub(super) fn diagram_for(
     policy: culprit_model::PlanPolicy,
 ) -> String {
     let shares = super::shares::PlanShares::new(PlanInput::for_policy(plan, policy));
-    diagram_with_shares(plan, &shares, marks, focus, label, id)
+    diagram_with_shares(plan, &shares, policy.grammar(), marks, focus, label, id)
 }
 
 pub(super) fn diagram_with_shares(
     plan: &Plan,
     shares: &super::shares::PlanShares<'_>,
+    grammar: &culprit_model::GrammarProfile,
     marks: &HashMap<u32, Mark>,
     focus: Option<u32>,
     label: &str,
@@ -295,11 +296,7 @@ pub(super) fn diagram_with_shares(
             y + 37.0,
             escape(&fit(&n.op, W - 24.0, SANS * 1.05))
         );
-        let object = match (table(n), n.index.as_deref()) {
-            (Some(t), Some(i)) => format!("{t} · {i}"),
-            (Some(t), None) => t,
-            (None, _) => n.detail.clone().unwrap_or_default(),
-        };
+        let object = where_for_grammar(n, grammar);
         let _ = write!(
             svg,
             r#"<text class="obj" x="{:.1}" y="{:.1}">{}</text>"#,

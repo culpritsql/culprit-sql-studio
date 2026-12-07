@@ -1,7 +1,10 @@
 //! Self-contained HTML plan exports and shared escaped page primitives; no clock or source access.
 use super::markdown::{change_word, rows_column};
 use super::svg::{Mark, escape, heat_class};
-use super::{ExportNote, ExportOptions, estimated_cost, kind_inline, kind_label, node_label, rows_text, where_};
+use super::{
+    ExportNote, ExportOptions, estimated_cost, kind_inline, kind_label, node_label, node_label_for_grammar, rows_text,
+    where_for_grammar,
+};
 use crate::{ChangeKind, PlanDiff, ScenarioKind};
 use culprit_model::plan::{PlanNode, PortablePlan as Plan};
 use culprit_model::{format, t};
@@ -151,7 +154,7 @@ pub fn page(title: &str, chips: &[String], body: &str, options: &ExportOptions, 
     )
 }
 
-fn strip(shares: &super::shares::PlanShares<'_>) -> String {
+fn strip(shares: &super::shares::PlanShares<'_>, grammar: &culprit_model::GrammarProfile) -> String {
     let costs = shares.top_costs(6);
     // A plan that states no share for any step (no costs, or a step it doesn't cost) has no strip, only why.
     let note = shares
@@ -166,19 +169,20 @@ fn strip(shares: &super::shares::PlanShares<'_>) -> String {
         format!(r#"<div class="strip" role="img" aria-label="{}">"#, attribute(&t!("engine.export.page.strip_label")));
     let mut legend = String::from(r#"<ul class="legend">"#);
     for (n, s) in &costs {
+        let lbl = node_label_for_grammar(n, grammar);
         let _ = write!(
             bar,
             r#"<span class="{}" style="flex:{:.4}" title="{}"></span>"#,
             heat_class(*s),
             s,
-            escape(&format!("{} {}", node_label(n), format::percent(*s)))
+            escape(&format!("{lbl} {}", format::percent(*s)))
         );
         let _ = write!(
             legend,
             r#"<li><span class="sw {}"></span><b>{}</b> {}</li>"#,
             heat_class(*s),
             format::percent(*s),
-            escape(&node_label(n))
+            escape(&lbl)
         );
     }
     let rest: f64 = 1.0 - costs.iter().map(|(_, s)| s).sum::<f64>();
@@ -190,7 +194,7 @@ fn strip(shares: &super::shares::PlanShares<'_>) -> String {
     format!("{bar}{legend}{note}")
 }
 
-fn steps_for(plan: &Plan, shares: &super::shares::PlanShares<'_>) -> String {
+fn steps_for(plan: &Plan, shares: &super::shares::PlanShares<'_>, grammar: &culprit_model::GrammarProfile) -> String {
     let mut rows = Vec::new();
     fn walk<'a>(n: &'a PlanNode, depth: usize, out: &mut Vec<(&'a PlanNode, usize)>) {
         out.push((n, depth));
@@ -217,7 +221,7 @@ fn steps_for(plan: &Plan, shares: &super::shares::PlanShares<'_>) -> String {
             if Some(n.id) == hot && s >= 0.05 { r#" class="hotrow""# } else { "" },
             12 + depth * 16,
             escape(&n.op),
-            escape(&where_(n)),
+            escape(&where_for_grammar(n, grammar)),
             heat_class(s),
             (s * 100.0).clamp(0.0, 100.0),
             stated.map(format::percent).unwrap_or_else(|| "—".into()),
@@ -237,6 +241,10 @@ fn statement(plan: &Plan) -> String {
 }
 
 pub fn notes_html(notes: &[ExportNote], plan: &Plan) -> String {
+    notes_html_for(notes, plan, None)
+}
+
+fn notes_html_for(notes: &[ExportNote], plan: &Plan, grammar: Option<&culprit_model::GrammarProfile>) -> String {
     if notes.is_empty() {
         return String::new();
     }
@@ -246,7 +254,10 @@ pub fn notes_html(notes: &[ExportNote], plan: &Plan) -> String {
     }
     let mut out = format!(r#"<h2>{}</h2><ul class="scen">"#, escape(&t!("engine.export.insights")));
     for n in notes {
-        let on = n.node.and_then(|id| by_id.get(&id).copied()).map(node_label);
+        let on = n
+            .node
+            .and_then(|id| by_id.get(&id).copied())
+            .map(|node| grammar.map_or_else(|| node_label(node), |g| node_label_for_grammar(node, g)));
         let _ = write!(
             out,
             r#"<li><span class="tag">{}</span><div><div class="t">{}</div>{}{}</div></li>"#,
@@ -267,7 +278,11 @@ pub fn notes_html(notes: &[ExportNote], plan: &Plan) -> String {
     out
 }
 
-fn plan_figures_for(plan: &Plan, shares: &super::shares::PlanShares<'_>) -> String {
+fn plan_figures_for(
+    plan: &Plan,
+    shares: &super::shares::PlanShares<'_>,
+    grammar: &culprit_model::GrammarProfile,
+) -> String {
     let mut out = String::from(r#"<div class="figures">"#);
     if shares.weighed() || plan.facts().estimated_cost_unavailable {
         out.push_str(&figure(&estimated_cost(plan), &t!("engine.export.page.figure.estimated_cost")));
@@ -277,7 +292,7 @@ fn plan_figures_for(plan: &Plan, shares: &super::shares::PlanShares<'_>) -> Stri
         out.push_str(&figure(&format::duration(time), &t!("engine.export.page.figure.actual_time")));
     }
     if let Some((hot, s)) = plan.hottest().and_then(|hot| Some((hot, shares.share(hot)?))) {
-        let label = t!("engine.export.page.figure.in_step", step = node_label(hot));
+        let label = t!("engine.export.page.figure.in_step", step = node_label_for_grammar(hot, grammar));
         out.push_str(&figure(&format::percent(s), &escape(&label)));
     }
     out.push_str("</div>");
@@ -302,6 +317,7 @@ pub fn plan_html_in(
     exported_at: &str,
 ) -> String {
     let policy = view.policy();
+    let grammar = policy.grammar();
     let plan = super::prepared_in(view, options);
     let shares = super::shares::PlanShares::new(super::plan_with_policy(&plan, policy));
     let mut body = String::new();
@@ -312,16 +328,16 @@ pub fn plan_html_in(
         escape(super::plan_engine_label_for(&plan, policy)),
         escape(&kind_label(plan.kind))
     );
-    body.push_str(&plan_figures_for(&plan, &shares));
-    let _ = write!(body, "<h2>{}</h2>{}", escape(&t!("engine.export.where_cost_goes")), strip(&shares));
+    body.push_str(&plan_figures_for(&plan, &shares, grammar));
+    let _ = write!(body, "<h2>{}</h2>{}", escape(&t!("engine.export.where_cost_goes")), strip(&shares, grammar));
     let _ = write!(
         body,
         r#"<h2>{}</h2><div class="wrap">{}</div>"#,
         escape(&t!("engine.export.plan")),
-        super::svg::diagram_with_shares(&plan, &shares, &HashMap::new(), None, title, "p")
+        super::svg::diagram_with_shares(&plan, &shares, grammar, &HashMap::new(), None, title, "p")
     );
-    let _ = write!(body, "<h2>{}</h2>{}", escape(&t!("engine.export.steps")), steps_for(&plan, &shares));
-    body.push_str(&notes_html(&options.notes, &plan));
+    let _ = write!(body, "<h2>{}</h2>{}", escape(&t!("engine.export.steps")), steps_for(&plan, &shares, grammar));
+    body.push_str(&notes_html_for(&options.notes, &plan, Some(grammar)));
     body.push_str(&statement(&plan));
     page(
         title,
@@ -521,7 +537,7 @@ pub(super) fn diff_html_for(
             super::svg::diagram_for(plan, marks, None, name, id, policy)
         );
     }
-    body.push_str(&notes_html(&options.notes, &b));
+    body.push_str(&notes_html_for(&options.notes, &b, Some(policy_b.grammar())));
     if let Some(s) = b.statement.as_deref().or(a.statement.as_deref()) {
         let _ = write!(body, "<h2>{}</h2><pre>{}</pre>", escape(&t!("engine.export.statement")), escape(s.trim()));
     }

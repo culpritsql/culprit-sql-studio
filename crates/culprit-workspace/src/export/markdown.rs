@@ -1,5 +1,8 @@
 //! Finding/report/verification wording retains its Checks and report-reanalysis owners.
-use super::{ExportOptions, ReportExport, exported_at, finding_line, node_label, rows_phrase, server_line, stats_line};
+use super::{
+    ExportOptions, ReportExport, exported_at, finding_line, node_label_for_grammar, rows_phrase, server_line,
+    stats_line,
+};
 use culprit_core::{Finding, Metric, Report, Verification, VerifyStatus, format, t};
 use culprit_plans::export::markdown::{cell, code, fence, footer, notes_section, redaction_note, text};
 use std::fmt::Write;
@@ -88,12 +91,18 @@ fn detail_plan(
     let view = PlanView::resolve(&plan, snapshot.roster())?;
     let Some(node) = culprit_core::analysis::finding_step_in(finding, reference, view) else { return Ok(None) };
     let share = culprit_core::analysis::finding_step_share_in(view, node);
+    let grammar = view.policy().grammar();
     let mut line = match (plan.weighed(), share) {
         (true, Some(share)) => {
-            format!("{}: {} of the plan's cost, {}", node_label(node), format::percent(share), rows_phrase(node))
+            format!(
+                "{}: {} of the plan's cost, {}",
+                node_label_for_grammar(node, grammar),
+                format::percent(share),
+                rows_phrase(node)
+            )
         }
-        (true, None) => format!("{}: {}", node_label(node), rows_phrase(node)),
-        (false, _) => node_label(node),
+        (true, None) => format!("{}: {}", node_label_for_grammar(node, grammar), rows_phrase(node)),
+        (false, _) => node_label_for_grammar(node, grammar),
     };
     if let Some(predicate) = node.predicate.as_deref().or(node.seek_predicate.as_deref()) {
         let _ = write!(line, ", on `{}`", format::predicate(predicate));
@@ -148,7 +157,7 @@ fn finding_section(
             let view = export.plan_view(&plan)?;
             // The step the finding names, else its plan's working step where the finding is about one.
             if let Some(node) = culprit_core::analysis::finding_step_in(finding, r, view) {
-                let step = format!("**{}**", node_label(node));
+                let step = format!("**{}**", node_label_for_grammar(node, view.policy().grammar()));
                 let predicate =
                     node.predicate.as_deref().or(node.seek_predicate.as_deref()).map(|p| code(&format::predicate(p)));
                 let share = plan.weighed().then(|| culprit_core::analysis::finding_step_share_in(view, node));

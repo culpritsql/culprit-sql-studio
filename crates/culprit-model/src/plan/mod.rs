@@ -45,8 +45,9 @@ pub use node_map::decode_node_map;
 pub use parse_failure::json_parse_message;
 pub use portable::*;
 pub use redact::{
-    find_subplan_sentinel_with_stats, is_hex_hash, is_iso_timestamp, is_measurement, is_scanner_identifier,
-    is_server_version, is_valid_decoded_plan_ident, is_valid_subplan_name, plan_redaction_codes, redact_json_plan,
+    find_subplan_sentinel_with_stats, format_plan_ident_for_grammar, format_plan_relation_for_grammar, is_hex_hash,
+    is_iso_timestamp, is_measurement, is_plain_unquoted_plan_ident, is_scanner_identifier, is_server_version,
+    is_unicode_format_char, is_valid_decoded_plan_ident, is_valid_subplan_name, plan_redaction_codes, redact_json_plan,
     redact_json_plan_for_policy, redact_json_plan_for_profile, redact_json_prop_for_profile,
     redact_plan_expression_for_grammar, redact_text_plan, redact_text_plan_for_policy, redact_text_plan_for_profile,
     sanitize_plan_index_hint, sanitize_plan_relation_name, sanitize_scanner_identifier,

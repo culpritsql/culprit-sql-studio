@@ -5,7 +5,8 @@ use std::ops::Range;
 
 use culprit_model::GrammarProfile;
 use culprit_model::plan::{
-    MAX_PLAN_BYTES, is_iso_timestamp, is_scanner_identifier, sanitize_scanner_identifier, sanitize_sql_type_name,
+    MAX_PLAN_BYTES, is_iso_timestamp, is_scanner_identifier, is_valid_decoded_plan_ident, sanitize_scanner_identifier,
+    sanitize_sql_type_name,
 };
 use culprit_model::sql::{redact_sql_for_grammar, strip_database};
 
@@ -936,7 +937,7 @@ fn redact_attr_value(element: &str, attr: &str, decoded: &str, grammar: &Grammar
         AttrClass::ParameterType => Some(xml_escape(&parameter_types::redact(decoded).unwrap_or_default())),
         AttrClass::TextSql => Some(xml_escape(&strip_database(&redact_sql_for_grammar(decoded, grammar)))),
         AttrClass::SqlIdent => {
-            if is_scanner_identifier(decoded, grammar, 2, true) {
+            if is_valid_showplan_ident(decoded, grammar) {
                 None
             } else {
                 Some("…".to_string())
@@ -965,6 +966,34 @@ fn redact_attr_value(element: &str, attr: &str, decoded: &str, grammar: &Grammar
         }
         AttrClass::Mask => Some("…".to_string()),
     }
+}
+
+fn is_valid_showplan_ident(decoded: &str, grammar: &GrammarProfile) -> bool {
+    // A single bracket- or double-quoted Showplan attribute (`[s.on]`, `[PK]]_Orders]`, `[x"y]`) is
+    // a Class-1 delimited component decided by the shared `is_valid_decoded_plan_ident` rule.
+    if let Some((open, close)) = match decoded.as_bytes().first() {
+        Some(b'[') => Some(('[', ']')),
+        Some(b'"') => Some(('"', '"')),
+        _ => None,
+    } && let Some(body) = decoded.strip_prefix(open).and_then(|s| s.strip_suffix(close))
+    {
+        let mut chars = body.chars();
+        let mut unescaped = String::with_capacity(body.len());
+        let mut single_component = true;
+        while let Some(c) = chars.next() {
+            if c == close {
+                if chars.next() != Some(close) {
+                    single_component = false;
+                    break;
+                }
+            }
+            unescaped.push(c);
+        }
+        if single_component {
+            return is_valid_decoded_plan_ident(&unescaped);
+        }
+    }
+    is_scanner_identifier(decoded, grammar, 2, true)
 }
 
 fn is_nonnegative_number(s: &str) -> bool {

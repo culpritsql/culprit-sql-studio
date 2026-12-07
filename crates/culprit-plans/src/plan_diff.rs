@@ -247,6 +247,7 @@ fn compare(
 
     let comparable = a.engine == b.engine;
     let comparable_costs = comparable && !a.facts().estimated_cost_unavailable && !b.facts().estimated_cost_unavailable;
+    let [ga, gb] = [policies[0].grammar(), policies[1].grammar()];
     let mut changes = Vec::new();
     let mut same_shape = true;
     for (i, j) in m.a.iter().enumerate().filter_map(|(i, j)| j.map(|j| (i, j))) {
@@ -255,7 +256,7 @@ fn compare(
         let reshaped = na.op != nb.op || !same_name(na.names.index.as_ref(), nb.names.index.as_ref());
         if reshaped {
             same_shape = false;
-            changes.push(reshape_change(na, nb, sa, sb, comparable_costs));
+            changes.push(reshape_change(na, nb, sa, sb, comparable_costs, ga, gb));
         } else if comparable_costs && (sb - sa).abs() >= SHARE_SHIFT {
             changes.push(PlanChange {
                 kind: ChangeKind::Cost,
@@ -263,7 +264,7 @@ fn compare(
                 b: Some(nb.id),
                 title: t!(
                     "core.plan_diff.change.cost_share",
-                    step = label(nb),
+                    step = label_for(nb, gb),
                     before = format::percent(sa),
                     after = format::percent(sb)
                 ),
@@ -282,7 +283,7 @@ fn compare(
                 b: Some(nb.id),
                 title: t!(
                     "core.plan_diff.change.time",
-                    step = label(nb),
+                    step = label_for(nb, gb),
                     before = format::duration(ta),
                     after = format::duration(tb)
                 ),
@@ -290,14 +291,14 @@ fn compare(
                 weight: (fa.time_share(na) - fb.time_share(nb)).abs().max(0.05),
             });
         }
-        if !reshaped || na.object.is_some() {
-            rows_change(&mut changes, na, nb, sa.max(sb));
+        if !reshaped || has_relation(na) {
+            rows_change(&mut changes, na, nb, sa.max(sb), gb);
         }
         for w in nb.warnings.iter().filter(|w| !na.warnings.contains(w)) {
-            changes.push(warning_change(*w, Some(na.id), Some(nb.id), nb, true, sb));
+            changes.push(warning_change(*w, Some(na.id), Some(nb.id), nb, true, sb, gb));
         }
         for w in na.warnings.iter().filter(|w| !nb.warnings.contains(w)) {
-            changes.push(warning_change(*w, Some(na.id), Some(nb.id), nb, false, sa));
+            changes.push(warning_change(*w, Some(na.id), Some(nb.id), nb, false, sa, gb));
         }
     }
 
@@ -306,10 +307,10 @@ fn compare(
     same_shape &= only_a.is_empty() && only_b.is_empty();
     // A whole new branch is one change: report its top operator and count the rest.
     for &i in only_a.iter().filter(|&&i| fa.parent[i].is_none_or(|p| m.a[p].is_some())) {
-        changes.push(presence_change(ChangeKind::Removed, &fa, i, &m.a));
+        changes.push(presence_change(ChangeKind::Removed, &fa, i, &m.a, ga));
     }
     for &j in only_b.iter().filter(|&&j| fb.parent[j].is_none_or(|p| m.b[p].is_some())) {
-        changes.push(presence_change(ChangeKind::Added, &fb, j, &m.b));
+        changes.push(presence_change(ChangeKind::Added, &fb, j, &m.b, gb));
     }
 
     let warnings_a = all_warnings(a);
@@ -583,10 +584,22 @@ fn same_kind(x: &PlanNode, y: &PlanNode) -> bool {
     x.kind == y.kind && x.kind != NodeKind::Other
 }
 
-fn reshape_change(na: &PlanNode, nb: &PlanNode, sa: f64, sb: f64, comparable: bool) -> PlanChange {
-    let access = na.object.is_some() && nb.object.is_some();
+fn has_relation(node: &PlanNode) -> bool {
+    node.names.relation.is_some() || node.object.is_some()
+}
+
+fn reshape_change(
+    na: &PlanNode,
+    nb: &PlanNode,
+    sa: f64,
+    sb: f64,
+    comparable: bool,
+    ga: &culprit_model::GrammarProfile,
+    gb: &culprit_model::GrammarProfile,
+) -> PlanChange {
+    let access = has_relation(na) && has_relation(nb);
     let title = if access {
-        t!("core.plan_diff.change.access", table = table(nb), before = how(na), after = how(nb))
+        t!("core.plan_diff.change.access", table = table_for(nb, gb), before = how_for(na, ga), after = how_for(nb, gb))
     } else {
         t!("core.plan_diff.change.operator", before = &na.op, after = &nb.op)
     };
@@ -602,7 +615,13 @@ fn reshape_change(na: &PlanNode, nb: &PlanNode, sa: f64, sb: f64, comparable: bo
     }
 }
 
-fn rows_change(changes: &mut Vec<PlanChange>, na: &PlanNode, nb: &PlanNode, share: f64) {
+fn rows_change(
+    changes: &mut Vec<PlanChange>,
+    na: &PlanNode,
+    nb: &PlanNode,
+    share: f64,
+    gb: &culprit_model::GrammarProfile,
+) {
     let (ea, eb) = (na.est_rows_total(), nb.est_rows_total());
     if !na.facts().estimated_rows_unavailable
         && !nb.facts().estimated_rows_unavailable
@@ -615,7 +634,7 @@ fn rows_change(changes: &mut Vec<PlanChange>, na: &PlanNode, nb: &PlanNode, shar
             b: Some(nb.id),
             title: t!(
                 "core.plan_diff.change.estimated_rows",
-                step = label(nb),
+                step = label_for(nb, gb),
                 before = format::count(ea),
                 after = format::count(eb)
             ),
@@ -633,7 +652,7 @@ fn rows_change(changes: &mut Vec<PlanChange>, na: &PlanNode, nb: &PlanNode, shar
             b: Some(nb.id),
             title: t!(
                 "core.plan_diff.change.actual_rows",
-                step = label(nb),
+                step = label_for(nb, gb),
                 before = format::count(ra),
                 after = format::count(rb)
             ),
@@ -650,15 +669,16 @@ fn warning_change(
     node: &PlanNode,
     added: bool,
     share: f64,
+    grammar: &culprit_model::GrammarProfile,
 ) -> PlanChange {
     PlanChange {
         kind: ChangeKind::Warning,
         a,
         b,
         title: if added {
-            t!("core.plan_diff.change.warning", warning = w.label(), step = label(node))
+            t!("core.plan_diff.change.warning", warning = w.label(), step = label_for(node, grammar))
         } else {
-            t!("core.plan_diff.change.warning_gone", warning = w.phrase(), step = label(node))
+            t!("core.plan_diff.change.warning_gone", warning = w.phrase(), step = label_for(node, grammar))
         },
         detail: None,
         weight: share * 0.5 + if added { 0.03 } else { 0.015 },
@@ -680,11 +700,17 @@ fn plan_warning_change(w: PlanWarning, added: bool) -> PlanChange {
     }
 }
 
-fn presence_change(kind: ChangeKind, flat: &Flat, index: usize, matched: &[Option<usize>]) -> PlanChange {
+fn presence_change(
+    kind: ChangeKind,
+    flat: &Flat,
+    index: usize,
+    matched: &[Option<usize>],
+    grammar: &culprit_model::GrammarProfile,
+) -> PlanChange {
     let node = flat.nodes[index];
     let branch = flat.branch(index, matched);
     let share = flat.branch_share(&branch);
-    let steps = branch_words(flat, &branch);
+    let steps = branch_words(flat, &branch, grammar);
     let (a, b, title) = match kind {
         ChangeKind::Removed => (Some(node.id), None, t!("core.plan_diff.change.only_in_a", steps = steps)),
         _ => (None, Some(node.id), t!("core.plan_diff.change.only_in_b", steps = steps)),
@@ -700,8 +726,8 @@ fn presence_change(kind: ChangeKind, flat: &Flat, index: usize, matched: &[Optio
 }
 
 /// The operators of a branch only one plan has: "Sort and Compute Scalar", or the first and how many are below it.
-fn branch_words(flat: &Flat, branch: &[usize]) -> String {
-    let names: Vec<String> = branch.iter().map(|d| label(flat.nodes[*d])).collect();
+fn branch_words(flat: &Flat, branch: &[usize], grammar: &culprit_model::GrammarProfile) -> String {
+    let names: Vec<String> = branch.iter().map(|d| label_for(flat.nodes[*d], grammar)).collect();
     if names.len() <= 3 {
         format::list(&names)
     } else {
@@ -731,6 +757,7 @@ fn headlines(
     [name_a, name_b]: [&PlanName<'_>; 2],
     policies: [PlanPolicy; 2],
 ) -> Vec<String> {
+    let [ga, gb] = [policies[0].grammar(), policies[1].grammar()];
     let mut out = Vec::new();
     if !diff.comparable {
         let [label_a, label_b] =
@@ -756,17 +783,17 @@ fn headlines(
                 if m.b_worse {
                     t!(
                         "core.plan_diff.because.access_worse",
-                        verb = verb(y, &fb.nodes),
+                        verb = verb_for(y, &fb.nodes, Some(gb)),
                         share = format::percent(fb.share(y)),
                         other = name_a,
-                        other_verb = verb(x, &fa.nodes)
+                        other_verb = verb_for(x, &fa.nodes, Some(ga))
                     )
                 } else {
                     t!(
                         "core.plan_diff.because.access_better",
-                        verb = verb(y, &fb.nodes),
+                        verb = verb_for(y, &fb.nodes, Some(gb)),
                         other = name_a,
-                        other_verb = verb(x, &fa.nodes),
+                        other_verb = verb_for(x, &fa.nodes, Some(ga)),
                         share = format::percent(fa.share(x))
                     )
                 }
@@ -819,9 +846,9 @@ fn headlines(
                 t!(
                     "core.plan_diff.headline.access",
                     plan = plan,
-                    verb = verb(y, &fb.nodes),
+                    verb = verb_for(y, &fb.nodes, Some(gb)),
                     other = name_a,
-                    other_verb = verb(x, &fa.nodes)
+                    other_verb = verb_for(x, &fa.nodes, Some(ga))
                 )
             }
             (ChangeKind::Added | ChangeKind::Removed, x, y)
@@ -853,12 +880,12 @@ fn headlines(
                     "core.plan_diff.headline.adds",
                     plan = plan,
                     initial = initial(&y.op),
-                    steps = branch_words(fb, &branch),
+                    steps = branch_words(fb, &branch, gb),
                     share = format::percent(fb.branch_share(&branch))
                 )
             }
             (ChangeKind::Removed, Some(x), _) => {
-                let steps = branch_words(fa, &fa.branch_of(x.id, &diff.only_a));
+                let steps = branch_words(fa, &fa.branch_of(x.id, &diff.only_a), ga);
                 t!("core.plan_diff.headline.has_no", plan = plan, steps = steps, other = name_a)
             }
             _ => continue,
@@ -926,10 +953,25 @@ fn magnitude_of(diff: &PlanDiff) -> Option<Magnitude> {
 
 /// How an operator reads its table, as a verb phrase: "seeks ix_orders_customer", "scans orders". A lookup names the
 /// seek on the same table that feeds it.
+#[cfg_attr(not(test), allow(dead_code))]
 fn verb(node: &PlanNode, plan: &[&PlanNode]) -> String {
-    let table = table(node);
+    verb_for(node, plan, None)
+}
+
+fn verb_for(node: &PlanNode, plan: &[&PlanNode], grammar: Option<&culprit_model::GrammarProfile>) -> String {
+    let table = grammar.map_or_else(|| table(node), |g| table_for(node, g));
+    let fmt_index = |n: &PlanNode| {
+        n.names
+            .index
+            .as_ref()
+            .map(|idx| match grammar {
+                Some(g) => culprit_model::plan::format_plan_ident_for_grammar(idx.as_str(), g),
+                None => format_ident_fallback(idx.as_str()),
+            })
+            .or_else(|| n.index.clone())
+    };
     match node.kind {
-        NodeKind::Seek => match node.index.as_deref() {
+        NodeKind::Seek => match fmt_index(node) {
             Some(index) => t!("core.plan_diff.verb.seeks", index = index),
             None => t!("core.plan_diff.verb.seeks_into", table = table),
         },
@@ -944,7 +986,7 @@ fn verb(node: &PlanNode, plan: &[&PlanNode]) -> String {
                         .zip(node.names.relation.as_ref())
                         .is_some_and(|(seek, lookup)| seek == lookup)
             });
-            match feeder.and_then(|n| n.index.as_deref()) {
+            match feeder.and_then(|n| fmt_index(n)) {
                 Some(index) => t!("core.plan_diff.verb.seeks_and_looks_up", index = index, table = table),
                 None => t!("core.plan_diff.verb.looks_up", table = table),
             }
@@ -958,32 +1000,54 @@ fn branch_tables(flat: &Flat, id: u32, only: &[u32]) -> Vec<String> {
     let Some(start) = flat.nodes.iter().position(|n| n.id == id) else { return Vec::new() };
     (start..start + flat.size[start])
         .map(|d| flat.nodes[d])
-        .filter(|n| only.contains(&n.id) && n.object.is_some())
+        .filter(|n| only.contains(&n.id) && has_relation(n))
         .map(|n| normalize(&table(n)))
         .collect()
 }
 
+fn format_ident_fallback(name: &str) -> String {
+    if culprit_model::plan::is_plain_unquoted_plan_ident(name) {
+        name.to_owned()
+    } else {
+        format!("\"{}\"", name.replace('"', "\"\""))
+    }
+}
+
 /// "Index Seek (ix_customers_email)" for the change list, where the table is already named.
-fn how(node: &PlanNode) -> String {
-    match node.index.as_deref() {
+fn how_for(node: &PlanNode, grammar: &culprit_model::GrammarProfile) -> String {
+    let index = node
+        .names
+        .index
+        .as_ref()
+        .map(|idx| culprit_model::plan::format_plan_ident_for_grammar(idx.as_str(), grammar))
+        .or_else(|| node.index.clone());
+    match index {
         Some(index) => t!("core.plan_diff.step_index", op = &node.op, index = index),
         None => node.op.clone(),
     }
 }
 
 /// "Key Lookup on customers", "Sort".
-fn label(node: &PlanNode) -> String {
-    match node.object.as_deref() {
-        Some(_) => t!("core.plan_diff.step_on", op = &node.op, table = table(node)),
-        None => node.op.clone(),
+fn label_for(node: &PlanNode, grammar: &culprit_model::GrammarProfile) -> String {
+    if has_relation(node) {
+        t!("core.plan_diff.step_on", op = &node.op, table = table_for(node, grammar))
+    } else {
+        node.op.clone()
     }
 }
 
 pub(crate) fn table(node: &PlanNode) -> String {
-    node.names
-        .relation
-        .as_ref()
-        .map_or_else(|| node.object.as_deref().unwrap_or("?").to_owned(), |target| target.relation.as_str().to_owned())
+    node.names.relation.as_ref().map_or_else(
+        || node.object.as_deref().unwrap_or("?").to_owned(),
+        |target| format_ident_fallback(target.relation.as_str()),
+    )
+}
+
+pub(crate) fn table_for(node: &PlanNode, grammar: &culprit_model::GrammarProfile) -> String {
+    node.names.relation.as_ref().map_or_else(
+        || node.object.as_deref().unwrap_or("?").to_owned(),
+        |target| culprit_model::plan::format_plan_ident_for_grammar(target.relation.as_str(), grammar),
+    )
 }
 
 fn all_warnings(plan: &Plan) -> Vec<PlanWarning> {

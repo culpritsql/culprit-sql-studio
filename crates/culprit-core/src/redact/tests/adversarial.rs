@@ -1630,8 +1630,10 @@ fn digit_prefixed_plan_identifiers_preserve_valid_names_and_mask_numbers() {
         }
 
         // 3. Pure numbers, underscore-grouped digits, decimals, signed exponents, and multi-token inputs
-        //    are never valid single identifier tokens and are always withheld even in name slots.
-        for bad in [
+        //    are never valid Class-2 tokens (`root.index == None`), while Class-1 delimited `names.index`
+        //    keeps each valid component intact and renders it strictly quoted via `grammar.quote_strict`,
+        //    withholding only empty, over-bound (>128B), control (`Cc`), or format (`Cf`) characters.
+        let bad_tokens = [
             "123",
             "987654321",
             "1_234",
@@ -1646,11 +1648,102 @@ fn digit_prefixed_plan_identifiers_preserve_valid_names_and_mask_numbers() {
             "14_sensor orders",
             "public.123",
             "public.1_234",
-        ] {
+        ];
+        assert!(!culprit_model::plan::is_valid_decoded_plan_ident(""));
+        let overbound = "a".repeat(129);
+        let over_redacted = culprit_plans::redact::redact_portable_plan(&make_plan(id.clone(), &overbound, op), policy, None);
+        assert_eq!(over_redacted.root.index, None, "{id:?} must drop over-bound Class-2 index");
+        assert_eq!(over_redacted.root.names.index, None, "{id:?} must drop over-bound Class-1 names.index");
+
+        for bad in bad_tokens {
             let redacted = culprit_plans::redact::redact_portable_plan(&make_plan(id.clone(), bad, op), policy, None);
             assert_eq!(redacted.root.index, None, "{id:?} must drop non-identifier {bad:?}");
-            assert_eq!(redacted.root.names.index, None, "{id:?} names.index must drop non-identifier {bad:?}");
+            assert_eq!(
+                redacted.root.names.index.as_ref().map(SqlIdent::as_str),
+                Some(bad),
+                "{id:?} Class-1 names.index keeps single component {bad:?}"
+            );
+            let quoted = grammar.quote_strict(bad);
+            let tree = culprit_plans::export::format_plan_tree_in(culprit_plans::insights::PlanInput::for_policy(
+                &redacted, policy,
+            ));
+            assert!(tree.contains(&quoted), "{id:?} tree must quote Class-1 index {quoted:?}: {tree}");
+            assert!(
+                !tree.replace(&quoted, "").contains(bad),
+                "{id:?} tree must never render Class-1 index {bad:?} unquoted: {tree}"
+            );
+            let where_text = culprit_plans::export::where_for_grammar(&redacted.root, grammar);
+            assert!(where_text.contains(&quoted), "{id:?} where_for_grammar must quote {quoted:?}: {where_text}");
+            assert!(
+                !where_text.replace(&quoted, "").contains(bad),
+                "{id:?} where_for_grammar rendered {bad:?} unquoted: {where_text}"
+            );
+
+            // Same 14 values with a format (`\u{202E}`) or control (`\x07`) char inserted are withheld in Class 1 too.
+            for injected in [format!("{bad}\u{202E}x"), format!("{bad}\x07x")] {
+                let bad_redacted =
+                    culprit_plans::redact::redact_portable_plan(&make_plan(id.clone(), &injected, op), policy, None);
+                assert_eq!(bad_redacted.root.index, None);
+                assert_eq!(
+                    bad_redacted.root.names.index, None,
+                    "{id:?} Class-1 names.index must withhold Cc/Cf-bearing {injected:?}"
+                );
+            }
         }
+    }
+
+    // Provenance check across all text plan decoders: feeding each of the 14 Class-2-rejected tokens
+    // into an unquoted text-plan index slot produces NEITHER `index` NOR `names.index`.
+    let scope = crate::analysis::plan_presentation::scope(&roster);
+    for bad in [
+        "123",
+        "987654321",
+        "1_234",
+        "14_000",
+        "14_",
+        "1.5",
+        "1.5foo",
+        "1e-3",
+        "1e+3foo",
+        "123 orders",
+        "14 sensor_readings_pkey",
+        "14_sensor orders",
+        "public.123",
+        "public.1_234",
+    ] {
+        let pg_parsed = culprit_plans::read_plan_in(
+            &format!("Index Scan using {bad} on orders  (cost=0.00..1.00 rows=1 width=4)"),
+            culprit_plans::PlanSource::Hint(&crate::engine_ids::POSTGRES),
+            true,
+            scope,
+            |_, _| {},
+        )
+        .unwrap();
+        assert_eq!(pg_parsed.portable().root.index, None, "PG text index must reject {bad:?}");
+        assert_eq!(pg_parsed.portable().root.names.index, None, "PG text names.index must reject {bad:?}");
+
+        let mysql_parsed = culprit_plans::read_plan_in(
+            &format!("-> Index lookup on orders using {bad} (k=1)  (cost=1.0 rows=1)"),
+            culprit_plans::PlanSource::Hint(&crate::engine_ids::MYSQL),
+            true,
+            scope,
+            |_, _| {},
+        )
+        .unwrap();
+        assert_eq!(mysql_parsed.portable().root.index, None, "MySQL TREE index must reject {bad:?}");
+        assert_eq!(mysql_parsed.portable().root.names.index, None, "MySQL TREE names.index must reject {bad:?}");
+
+        let sqlite_parsed = culprit_plans::read_plan_in(
+            &format!("QUERY PLAN\n|--SEARCH orders USING INDEX {bad} (k=?)"),
+            culprit_plans::PlanSource::Hint(&crate::engine_ids::SQLITE),
+            true,
+            scope,
+            |_, _| {},
+        )
+        .unwrap();
+        let step = &sqlite_parsed.portable().root.children[0];
+        assert_eq!(step.index, None, "SQLite text index must reject {bad:?}");
+        assert_eq!(step.names.index, None, "SQLite text names.index must reject {bad:?}");
     }
 
     // EXPLAIN JSON and text plans preserve single bounded digit-leading names in name slots
@@ -1662,12 +1755,22 @@ fn digit_prefixed_plan_identifiers_preserve_valid_names_and_mask_numbers() {
     );
     assert!(pg_json.contains("14_sensor_readings_pkey"), "PG JSON lost 14_sensor_readings_pkey: {pg_json}");
     let pg_mixed_json = crate::redact::redact_native_in(
-        r#"{"Plan":{"Node Type":"Index Scan","Index Name":"123 orders","Relation Name":"2026orders","Filter":"(x = 2026orders)"}}"#,
+        r#"{"Plan":{"Node Type":"Index Scan","Index Name":"123\u202Eorders","Relation Name":"2026orders","Filter":"(x = 2026orders)"}}"#,
         pg,
     );
-    assert!(!pg_mixed_json.contains("123"), "PG JSON leaked multi-token Index Name: {pg_mixed_json}");
+    assert!(!pg_mixed_json.contains("123"), "PG JSON leaked Cf-bearing Index Name: {pg_mixed_json}");
     assert!(pg_mixed_json.contains(r#""Relation Name": "2026orders""#), "PG JSON Relation Name slot: {pg_mixed_json}");
     assert!(pg_mixed_json.contains(r#""Filter": "(x = ?)""#), "PG JSON Filter must mask 2026orders: {pg_mixed_json}");
+    let pg_class1_json = crate::redact::redact_native_in(
+        r#"{"Plan":{"Node Type":"Index Scan","Index Name":"123 orders","Relation Name":"2026orders"}}"#,
+        pg,
+    );
+    assert!(pg_class1_json.contains(r#""Index Name": "123 orders""#), "PG Class-1 JSON Index Name: {pg_class1_json}");
+    let pg_class2_text = crate::redact::redact_native_in(
+        "Index Scan using 123 orders on orders  (cost=0.00..1.00 rows=1 width=4)",
+        pg,
+    );
+    assert!(!pg_class2_text.contains("123"), "PG Class-2 text leaked multi-token Index Name: {pg_class2_text}");
 
     let mysql = roster.require(&crate::engine_ids::MYSQL).unwrap().plan_policy();
     let mysql_text = crate::redact::redact_native_in(
