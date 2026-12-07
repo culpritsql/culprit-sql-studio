@@ -308,11 +308,17 @@ fn provisioned_workspace(home: &std::path::Path, roster: culprit_core::Roster) -
 
 fn workspace_with_roster(home: &std::path::Path, state: &Arc<State>, roster: culprit_core::Roster) -> Workspace {
     let state = state.clone();
-    provisioned_workspace(home, roster)
+    let engine = state.engine.clone().unwrap_or(engine_ids::POSTGRES);
+    let admitted = roster.resolve(&engine).is_ok();
+    let workspace = provisioned_workspace(home, roster);
+    if !admitted {
+        return workspace;
+    }
+    workspace
         .with_provider(
-            state.engine.clone().unwrap_or(engine_ids::POSTGRES),
+            engine.clone(),
             crate::ProviderRegistration::new(
-                state.engine.clone().unwrap_or(engine_ids::POSTGRES),
+                engine,
                 Arc::new(move |_, _context| {
                     state.factories.fetch_add(1, Ordering::Relaxed);
                     Ok(Box::new(FixtureProvider(state.clone())))
