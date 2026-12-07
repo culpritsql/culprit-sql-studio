@@ -668,13 +668,19 @@ fn grammar_ident_keep_parts(grammar: &crate::dialect::GrammarProfile) -> usize {
     if grammar.two_part_relation_leads_with_database { 1 } else { 2 }
 }
 
+fn redact_deadlock_statement(sql: &str, grammar: &crate::dialect::GrammarProfile, keep_parts: usize) -> String {
+    let redacted = crate::sql::redact_sql_for_grammar(sql, grammar);
+    strip_qualified_identifiers_in_plain(&redacted, grammar, keep_parts)
+}
+
 fn redact_processes_with_keep(
     processes: &mut [DeadlockProcess],
     grammar: &crate::dialect::GrammarProfile,
     keep_parts: usize,
 ) {
     for process in processes {
-        process.statement = process.statement.as_deref().map(|sql| crate::sql::redact_sql_for_grammar(sql, grammar));
+        process.statement =
+            process.statement.as_deref().map(|sql| redact_deadlock_statement(sql, grammar, keep_parts));
         process.procedure = process
             .procedure
             .as_deref()
@@ -773,8 +779,8 @@ pub(crate) fn redact_with_parts(
     for process in &deadlock.processes {
         if let Some(raw_sql) = process.statement.as_deref() {
             let raw_clip = clip_statement(raw_sql);
-            let redacted_sql = crate::sql::redact_sql_for_grammar(raw_sql, grammar);
-            let redacted_clip = redact_clipped_statement(&redacted_sql, grammar);
+            let redacted_sql = redact_deadlock_statement(raw_sql, grammar, keep_parts);
+            let redacted_clip = redact_clipped_statement(&redacted_sql, grammar, keep_parts);
             if raw_clip != redacted_clip {
                 clip_replacements.push((raw_clip, redacted_clip));
             }
@@ -805,11 +811,15 @@ pub(crate) fn redact_with_parts(
     }
 }
 
-fn redact_clipped_statement(redacted_sql: &str, grammar: &crate::dialect::GrammarProfile) -> String {
+fn redact_clipped_statement(
+    redacted_sql: &str,
+    grammar: &crate::dialect::GrammarProfile,
+    keep_parts: usize,
+) -> String {
     let clipped = clip_statement(redacted_sql);
     // Re-run statement redaction after clipping so a clip cutting mid-token (e.g. inside `'?'`)
     // settles on pass 1 and remains idempotent on pass 2.
-    crate::sql::redact_sql_for_grammar(&clipped, grammar)
+    redact_deadlock_statement(&clipped, grammar, keep_parts)
 }
 
 fn redact_deadlock_prose(
@@ -827,17 +837,25 @@ fn redact_deadlock_prose(
     while let Some(rel_open) = text[cursor..].find('\u{201C}') {
         let open = cursor + rel_open;
         let plain = &text[cursor..open];
-        out.push_str(&redact_deadlock_plain(plain, ident_replacements, grammar, keep_parts));
+        let plain_clean = redact_deadlock_plain(plain, ident_replacements, grammar, keep_parts);
+        out.push_str(&crate::sql::redact_prose_for_grammar(&plain_clean, grammar, crate::sql::ProseSource::Product));
         let body_start = open + '\u{201C}'.len_utf8();
-        if let Some(rel_close) = text[body_start..].find('\u{201D}') {
+        let rest = &text[body_start..];
+        let matched_clip = clip_replacements.iter().find_map(|(raw, replacement)| {
+            let after_raw = rest.strip_prefix(raw.as_str())?;
+            after_raw.starts_with('\u{201D}').then(|| (raw.len(), replacement.as_str()))
+        });
+        if let Some((raw_len, replacement)) = matched_clip {
+            out.push('\u{201C}');
+            out.push_str(&redact_deadlock_plain(replacement, ident_replacements, grammar, keep_parts));
+            out.push('\u{201D}');
+            cursor = body_start + raw_len + '\u{201D}'.len_utf8();
+        } else if let Some(rel_close) = rest.find('\u{201D}') {
             let close = body_start + rel_close;
             let inner = &text[body_start..close];
+            let redacted_inner = redact_deadlock_statement(inner, grammar, keep_parts);
             out.push('\u{201C}');
-            if let Some((_, replacement)) = clip_replacements.iter().find(|(raw, _)| raw == inner) {
-                out.push_str(replacement);
-            } else {
-                out.push_str(&crate::sql::redact_sql_for_grammar(inner, grammar));
-            }
+            out.push_str(&redact_deadlock_plain(&redacted_inner, ident_replacements, grammar, keep_parts));
             out.push('\u{201D}');
             cursor = close + '\u{201D}'.len_utf8();
         } else {
@@ -848,9 +866,10 @@ fn redact_deadlock_prose(
         }
     }
     if cursor < text.len() {
-        out.push_str(&redact_deadlock_plain(&text[cursor..], ident_replacements, grammar, keep_parts));
+        let plain_clean = redact_deadlock_plain(&text[cursor..], ident_replacements, grammar, keep_parts);
+        out.push_str(&crate::sql::redact_prose_for_grammar(&plain_clean, grammar, crate::sql::ProseSource::Product));
     }
-    crate::sql::redact_prose_for_grammar(&out, grammar, crate::sql::ProseSource::Product)
+    out
 }
 
 fn redact_deadlock_plain(
@@ -928,10 +947,19 @@ fn strip_qualified_identifiers_in_plain(
     let mut out = String::with_capacity(text.len());
     let mut i = 0usize;
     let mut prev_char: Option<char> = None;
+    let ellipsis_prefix_len = "….".len();
     while i < text.len() {
         let can_start = prev_char.is_none_or(|c| !is_ident_boundary_char(c) && !matches!(c, '.' | '/' | '\\' | '\''));
-        if can_start && let Some(first_len) = consume_prose_ident_part(&text[i..], grammar) {
-            let mut end = i + first_len;
+        let mut ellipsis_prefixes = 0usize;
+        let mut part_start = i;
+        if can_start {
+            while text[part_start..].starts_with("….") {
+                ellipsis_prefixes += 1;
+                part_start += ellipsis_prefix_len;
+            }
+        }
+        if can_start && let Some(first_len) = consume_prose_ident_part(&text[part_start..], grammar) {
+            let mut end = part_start + first_len;
             let mut parts_count = 1usize;
             let mut had_empty_component = false;
             loop {
@@ -956,9 +984,9 @@ fn strip_qualified_identifiers_in_plain(
                 }
                 break;
             }
-            if parts_count >= 2 {
+            if parts_count >= 2 || ellipsis_prefixes > 0 {
                 let candidate = &text[i..end];
-                if had_empty_component {
+                if had_empty_component || ellipsis_prefixes > 1 {
                     out.push_str(crate::REDACTED_PLACEHOLDER);
                 } else if let Some(clean) =
                     crate::plan::redact::sanitize_deadlock_identifier(candidate, grammar, keep_parts)

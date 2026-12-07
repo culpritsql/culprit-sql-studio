@@ -58,7 +58,7 @@ impl TelemetryRecord {
             Self::Deadlock(row) => {
                 row.at = canonical_time(&row.at)
                     .map_err(|error| locate_error!(error, "telemetry.export.deadlock_time_valid"))?;
-                row.redact_for_grammar(grammar);
+                row.redact_in(profile);
                 require_rule(source.observation.events().is_some_and(|history| history.accepts(&row.at)), || {
                     locate_error!(invalid_page(), "telemetry.export.deadlock_matches_history")
                 })?;
