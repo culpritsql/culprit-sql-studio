@@ -48,20 +48,20 @@ pub(super) fn query(
             budget.max_sql_bytes as usize,
             profile,
         ),
-        Recipe::Operational => Ok(native::operational::selected_query(
+        Recipe::Operational => native::operational::selected_query(
             meta,
             limit,
             native::operational::Selection::Database,
             memory_access,
             profile,
-        )),
-        Recipe::InstanceOperational => Ok(native::operational::selected_query(
+        ),
+        Recipe::InstanceOperational => native::operational::selected_query(
             meta,
             limit,
             native::operational::Selection::Instance,
             memory_access,
             profile,
-        )),
+        ),
         Recipe::Settings => Ok(native::settings::capture_query(limit)),
         Recipe::Catalog(kind) => Ok(native::catalog::DefinitionRead::new(
             kind,

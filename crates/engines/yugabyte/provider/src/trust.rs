@@ -14,13 +14,13 @@ pub(crate) async fn own_ysql_text_from(
         return Ok(None);
     };
     let relation = if cluster {
-        statement_relation(true, None, profile)
+        statement_relation(true, None, profile)?
     } else {
         let rows = reader.query(STATEMENT_EXTENSION_SCHEMA_SQL, 2).await?;
         let Some(schema) = rows.first().and_then(|row| row.text("schema")) else {
             return Ok(None);
         };
-        statement_relation(false, Some(&schema), profile)
+        statement_relation(false, Some(&schema), profile)?
     };
     Ok(reader
         .query_array_rows(&own_statement_sql(&relation), ArrayParameter::Signed(vec![id]), 1)

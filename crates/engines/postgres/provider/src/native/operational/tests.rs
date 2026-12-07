@@ -60,18 +60,20 @@ fn native_version_and_ownership_select_one_disjoint_source_set() {
             Selection::Database,
             crate::native::memory::Access::Available,
             crate::fixture_owner().spec(),
-        );
+        )
+        .unwrap();
         let instance_sql = selected_query(
             &meta,
             51,
             Selection::Instance,
             crate::native::memory::Access::Available,
             crate::fixture_owner().spec(),
-        );
+        )
+        .unwrap();
         assert!(database_sql.contains("WHERE s.datid=42") && database_sql.ends_with("LIMIT 51"));
         assert!(!database_sql.contains("pg_stat_bgwriter") && !database_sql.contains("pg_stat_statements_info"));
         assert!(!instance_sql.contains("WHERE s.datid=") && !instance_sql.contains("pg_stat_database"));
-        assert!(instance_sql.contains("diagnostic.pg_stat_statements_info"));
+        assert!(instance_sql.contains("\"diagnostic\".\"pg_stat_statements_info\""));
     }
     assert!(!selected_sources(&metadata(180_000, false), Selection::Instance).contains(&"pg_stat_statements_info"));
 }
@@ -87,9 +89,10 @@ fn denied_shared_memory_remains_declared_but_does_not_remove_other_instance_sour
         Selection::Instance,
         super::super::memory::Access::Restricted,
         crate::fixture_owner().spec(),
-    );
+    )
+    .unwrap();
     assert!(!query.contains("pg_shmem_allocations"));
-    assert!(query.contains("pg_catalog.pg_stat_bgwriter") && query.contains("pg_catalog.pg_stat_wal"));
+    assert!(query.contains("\"pg_catalog\".\"pg_stat_bgwriter\"") && query.contains("\"pg_catalog\".\"pg_stat_wal\""));
     let memory = serde_json::json!({"name":"Buffer Blocks","off":"4096","size":"8192","allocated_size":"8192"});
     let row = Row::from_fields([
         ("native_source".into(), Some(super::super::memory::SOURCE_NAME.into())),
@@ -190,6 +193,7 @@ fn recovery_conflicts_use_the_database_reset_only_with_a_consistent_statistics_r
             super::super::memory::Access::Restricted,
             crate::fixture_owner().spec(),
         )
+        .unwrap()
     };
     let legacy = sql(140_000);
     assert!(legacy.contains("pg_catalog.pg_stat_get_db_stat_reset_time(s.datid)"));
@@ -243,9 +247,10 @@ fn inaccessible_control_metadata_is_omitted_from_the_statement_before_postgres_c
         Selection::Database,
         super::super::memory::Access::Restricted,
         crate::fixture_owner().spec(),
-    );
+    )
+    .unwrap();
     assert!(!sql.contains("pg_control_system"));
     assert!(sql.contains("SELECT NULL::jsonb AS member"));
-    assert!(sql.contains("pg_catalog.pg_stat_subscription_stats"));
-    assert!(sql.contains("pg_catalog.pg_stat_database_conflicts"));
+    assert!(sql.contains("\"pg_catalog\".\"pg_stat_subscription_stats\""));
+    assert!(sql.contains("\"pg_catalog\".\"pg_stat_database_conflicts\""));
 }

@@ -110,7 +110,7 @@ async fn reset_capability_uses_native_extension_ownership_and_access_in_the_exis
         ] {
             assert!(sql.contains(guard), "missing native reset capability guard {guard}");
         }
-        assert!(!reader.sql.iter().any(|sql| sql.contains("FROM public.pg_stat_statements_info")));
+        assert!(!reader.sql.iter().any(|sql| sql.contains("pg_stat_statements_info")));
     }
 }
 

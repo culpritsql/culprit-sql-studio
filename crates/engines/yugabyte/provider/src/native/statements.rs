@@ -48,7 +48,7 @@ impl Layout {
             .as_deref()
             .ok_or_else(|| Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.unsupported")))?;
         let function =
-            culprit_yugabyte_knowledge::family::QuotedRelation::qualified(profile, schema, "pg_stat_statements");
+            culprit_yugabyte_knowledge::family::QuotedRelation::qualified(profile, schema, "pg_stat_statements")?;
         let members = reader
             .query_array_rows(TRUSTED_EXTENSION_FUNCTION_SQL, ArrayParameter::Text(vec![schema.to_owned()]), 2)
             .await?;
