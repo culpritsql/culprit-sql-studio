@@ -1335,3 +1335,45 @@ fn auth_option_support_flags_duplicate_option_conflicts_safe_key_bounds_and_revi
         );
     }
 }
+
+#[test]
+#[cfg(not(target_family = "wasm"))]
+fn review_resolves_spaced_application_intent_alias_and_refuses_blank_connection_options() {
+    let roster = culprit_portable_roster::builtin_roster();
+
+    // R45a-M5: ConnectionReview resolves SQL Server's declared spaced alias "application intent" on structured specs.
+    for (key, value) in [("application intent", "ReadOnly"), ("Application Intent", " ReadOnly ")] {
+        let mut s = spec(crate::engine_ids::MSSQL);
+        s.options.insert(key.into(), value.into());
+        let review = super::ConnectionReview::from_preview_in(
+            crate::test_support::connection(&roster, &s),
+            false,
+            false,
+        )
+        .expect("declared spaced application-intent alias must be accepted");
+        assert_eq!(
+            review.application_intent.as_deref(),
+            Some("ReadOnly"),
+            "ConnectionReview must resolve declared alias `{key}`"
+        );
+    }
+
+    // R45a-M4: blank declared connection_options (including MSSQL region and applicationIntent) are refused.
+    for (engine, key, blank) in [
+        (crate::engine_ids::MSSQL, "region", ""),
+        (crate::engine_ids::MSSQL, "region", "   "),
+        (crate::engine_ids::MSSQL, "applicationIntent", "   "),
+        (crate::engine_ids::MSSQL, "application intent", ""),
+    ] {
+        let mut s = spec(engine.clone());
+        s.options.insert(key.into(), blank.into());
+        let admitted = crate::test_support::connection(&roster, &s);
+        let val_err = admitted
+            .validate_security()
+            .expect_err(&format!("{engine} must refuse blank `{key}`"));
+        assert_eq!(val_err.code, crate::ErrorCode::InvalidInput, "{engine} {key}");
+        let rev_err = super::ConnectionReview::from_preview_in(admitted, false, false)
+            .expect_err(&format!("{engine} ConnectionReview must refuse blank `{key}`"));
+        assert_eq!(rev_err.code, crate::ErrorCode::InvalidInput, "{engine} review {key}");
+    }
+}

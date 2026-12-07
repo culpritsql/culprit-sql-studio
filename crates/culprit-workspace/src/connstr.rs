@@ -2582,4 +2582,60 @@ mod credential_boundaries {
             "culprit-protocol/src/connection.rs must not expose dead error-swallowing ConnectionSpec::flag"
         );
     }
+
+    #[test]
+    fn round_45a_source_properties_braced_values_blank_declared_options_and_trimmed_duplicates() {
+        let roster = culprit_portable_roster::builtin_roster();
+
+        // R45a-H5: source_properties refuses malformed JDBC SQL Server properties including unterminated `{`.
+        for malformed in [
+            "jdbc:sqlserver://orders.example;encrypt=true;unterminated={abc",
+            "jdbc:sqlserver://orders.example;encrypt=true;databaseName={shop;encrypt=false}",
+            "jdbc:sqlserver://orders.example;encrypt=true;app='unterminated",
+            "jdbc:sqlserver://orders.example;encrypt=true;barekey",
+        ] {
+            assert!(
+                source_properties(malformed).is_err(),
+                "source_properties must refuse malformed JDBC SQL Server input: {malformed}"
+            );
+        }
+
+        // R45a-M4: empty or blank declared connection options are refused on every engine (including MSSQL region=).
+        for (label, input) in [
+            ("mssql-region-empty", "Server=db.example;region="),
+            ("mssql-region-blank", "Server=db.example;region=   "),
+            ("mssql-intent-empty", "Server=db.example;ApplicationIntent="),
+            ("mssql-intent-spaced-blank", "Server=db.example;Application Intent=\"   \""),
+            ("pg-region-blank", "postgres://u@db.example/shop?region=%20%20"),
+            ("ch-endpoints-blank", "clickhouse://u@db.example:8443/analytics?culprit_endpoints=%20"),
+        ] {
+            let err = parse_as_in(input, None, &roster).err().unwrap_or_else(|| panic!("{label}: must refuse blank"));
+            assert_eq!(err.code, culprit_core::ErrorCode::InvalidInput, "{label}");
+        }
+
+        // R45a-L3: whitespace-differing duplicates agree and store the trimmed value, never untrimmed last-wins.
+        let (mssql, _) = parse_as_in(
+            "Server=db.example;ApplicationIntent=ReadOnly;Application Intent=\" ReadOnly \"",
+            None,
+            &roster,
+        )
+        .unwrap();
+        assert_eq!(mssql.option("applicationIntent"), Some("ReadOnly"));
+
+        let (mssql_first_padded, _) = parse_as_in(
+            "Server=db.example;region=\" us-east-1 \";REGION=us-east-1",
+            None,
+            &roster,
+        )
+        .unwrap();
+        assert_eq!(mssql_first_padded.option("region"), Some("us-east-1"));
+
+        let (pg, _) = parse_as_in(
+            "postgres://u@db.example/shop?entra-login=auto&ENTRA-LOGIN=%20auto%20",
+            None,
+            &roster,
+        )
+        .unwrap();
+        assert_eq!(pg.option("entra-login"), Some("auto"));
+    }
 }

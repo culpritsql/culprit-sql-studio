@@ -1091,25 +1091,24 @@ fn import_classifies_url_options_reports_not_imported_keys_and_marks_unparseable
     assert!(ms_not_imported.iter().any(|k| k == "applicationIntent"), "missing conflicted intent: {ms_json}");
     assert!(ms_not_imported.iter().any(|k| k.eq_ignore_ascii_case("MultiSubnetFailover")), "{ms_json}");
 
-    // 3. R42b-M3: SourceTls::from_url marks omitted = true when source_properties fails (malformed URL or #fragment).
-    for bad_url in [
-        "jdbc:postgresql://orders.example/shop?sslmode=verify-full#frag",
-        "jdbc:sqlserver://orders.example;encrypt=true;unterminated={abc",
+    // 3. R42b-M3 + R45a-H5: SourceTls::from_url marks omitted = true and leaves spec.options empty
+    // when source_properties fails (malformed URL, unterminated `{`, unterminated quote, bare key, or #fragment),
+    // paired with each URL's matching engine.
+    for (engine, bad_url) in [
+        (culprit_core::engine_ids::POSTGRES, "jdbc:postgresql://orders.example/shop?sslmode=verify-full#frag"),
+        (culprit_core::engine_ids::MSSQL, "jdbc:sqlserver://orders.example;encrypt=true;unterminated={abc"),
+        (culprit_core::engine_ids::MSSQL, "jdbc:sqlserver://orders.example;encrypt=true;app='unterminated"),
+        (culprit_core::engine_ids::MSSQL, "jdbc:sqlserver://orders.example;encrypt=true;barekey"),
     ] {
         let mut spec = ConnectionSpec {
-            engine: Some(culprit_core::engine_ids::POSTGRES),
+            engine: Some(engine.clone()),
             host: "orders.example".into(),
             ..Default::default()
         };
-        let security = ws
-            .roster()
-            .require(&culprit_core::engine_ids::POSTGRES)
-            .unwrap()
-            .spec()
-            .connection_security()
-            .unwrap();
+        let security = ws.roster().require(&engine).unwrap().spec().connection_security().unwrap();
         let tls = SourceTls::from_url(Some(bad_url));
         let result = tls.apply_in(&mut spec, Some(&security));
         assert!(result.omitted, "SourceTls::from_url must set omitted=true on malformed URL: {bad_url}");
+        assert!(spec.options.is_empty(), "malformed URL must not carry any TLS option: {bad_url}: {:?}", spec.options);
     }
 }
