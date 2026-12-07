@@ -12,8 +12,8 @@ pub(super) fn drift(source: &culprit_core::Drift) -> Result<culprit_core::Drift>
     use culprit_model::disclosure::SqlFragment;
 
     let roster = culprit_portable_roster::builtin_roster();
-    let policy_a = SqlDisclosure::redacted(roster.require(&source.a.engine)?.grammar());
-    let policy_b = SqlDisclosure::redacted(roster.require(&source.b.engine)?.grammar());
+    let policy_a = SqlDisclosure::redacted(roster.require(&source.a.engine)?);
+    let policy_b = SqlDisclosure::redacted(roster.require(&source.b.engine)?);
     let mut drift = source.clone();
     for item in &mut drift.items {
         let value = |text: &str, policy: SqlDisclosure| match item.kind {

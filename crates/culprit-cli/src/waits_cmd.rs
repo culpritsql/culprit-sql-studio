@@ -99,7 +99,7 @@ fn print_snapshot(name: &str, admitted: &culprit_core::ResolvedReport<'_>, out: 
                 "pressure": snapshot.pressure.as_ref().map(|pressure| &pressure.base),
                 "operations": overview.operations(),
             });
-            let policy = SqlDisclosure::redacted(admitted.snapshot().engine().grammar());
+            let policy = SqlDisclosure::redacted(admitted.snapshot().engine());
             wire::write_retained(&mut value, admitted, policy)?;
             sections.write_json(&mut value, None);
             let notes = overview.notes().collect::<Vec<_>>();

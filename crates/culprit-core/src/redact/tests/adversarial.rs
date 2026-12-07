@@ -357,7 +357,7 @@ fn unquoted_uuids_hex_tokens_booleans_and_nulls_redact_with_disclosure_parity_ac
         for lit in ["CANARY_VAL", "true", "false", "null"] {
             assert_redacted_and_idempotent(&id, grammar, val_sql, lit);
         }
-        let disclosure = culprit_model::disclosure::SqlDisclosure::redacted(grammar);
+        let disclosure = culprit_model::disclosure::SqlDisclosure::redacted(owner);
         for sample in [
             uuid_sql,
             val_sql,

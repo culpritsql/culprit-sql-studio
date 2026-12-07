@@ -38,7 +38,7 @@ impl Out {
         found: &culprit_core::PlanInsights,
         stated_share: impl Fn(&culprit_core::PlanInsight) -> Option<f64>,
     ) {
-        let policy = SqlDisclosure::redacted(view.policy().grammar());
+        let policy = SqlDisclosure::redacted(view.policy());
         let published = match publish_plan(view.wire(), policy) {
             Ok(plan) => plan,
             Err(error) => return self.error(&error),

@@ -1162,8 +1162,8 @@ fn sql_disclosure_for_owner_and_redacted_always_pair_same_owner_dialect_and_gram
 
     // 1. Switching owner from Postgres to MSSQL (from both granted and redacted disclosures) must
     // drop the Postgres grant AND switch BOTH dialect and grammar to MSSQL.
-    for pg_policy in [SqlDisclosure::at_publication(pg, &GrantAll), SqlDisclosure::redacted_for_engine(pg)] {
-        let switched = pg_policy.for_owner(&mssql.id(), mssql.grammar());
+    for pg_policy in [SqlDisclosure::at_publication(pg, &GrantAll), SqlDisclosure::redacted(pg)] {
+        let switched = pg_policy.for_owner(mssql);
         assert!(!switched.allows_original(), "for_owner across engines must drop original grant");
         let rendered_index = switched.present_advice(&mssql_index).unwrap();
         assert!(
@@ -1178,7 +1178,7 @@ fn sql_disclosure_for_owner_and_redacted_always_pair_same_owner_dialect_and_gram
 
     // 2. Redacted disclosure constructed via SqlDisclosure::redacted must carry the owner's dialect
     // and never silently drop advice SQL.
-    let pg_redacted = SqlDisclosure::redacted(pg.grammar());
+    let pg_redacted = SqlDisclosure::redacted(pg);
     let rendered_pg = pg_redacted.present_advice(&pg_index).unwrap();
     assert!(
         rendered_pg.contains("CREATE INDEX") && rendered_pg.contains("orders"),

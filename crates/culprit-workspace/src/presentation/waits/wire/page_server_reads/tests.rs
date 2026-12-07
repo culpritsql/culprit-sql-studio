@@ -59,7 +59,7 @@ fn data(count: usize) -> Box<Report> {
 
 fn redacted_policy() -> SqlDisclosure {
     let engine = culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap();
-    SqlDisclosure::redacted(engine.grammar())
+    SqlDisclosure::redacted(engine)
 }
 
 fn compact(data: &Report) -> Value {

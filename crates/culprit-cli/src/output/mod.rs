@@ -702,7 +702,7 @@ impl Out {
     }
 
     pub fn show_in(&self, admitted: &culprit_core::ResolvedReport<'_>, finding: &Finding) -> culprit_core::Result<()> {
-        let policy = SqlDisclosure::redacted(admitted.snapshot().engine().grammar());
+        let policy = SqlDisclosure::redacted(admitted.snapshot().engine());
         let report = admitted.wire();
         let mut finding = finding.clone();
         culprit_workspace::presentation::findings::project(
@@ -766,7 +766,7 @@ impl Out {
         };
         println!("{}", self.paint(DIM, &header));
         for q in queries {
-            let sql = SqlDisclosure::redacted(admitted.snapshot().engine().grammar()).sql(&q.text);
+            let sql = SqlDisclosure::redacted(admitted.snapshot().engine()).sql(&q.text);
             let text = sql.split_whitespace().collect::<Vec<_>>().join(" ");
             let short: String = text.chars().take(90).collect();
             // A burst, or fewer runs than days, has no rate a day: when it ran is said after the statement.
@@ -838,7 +838,7 @@ impl Out {
 }
 
 fn query_json_in(admitted: &culprit_core::ResolvedReport<'_>, q: &QueryStat) -> culprit_core::Result<Value> {
-    let policy = SqlDisclosure::redacted(admitted.snapshot().engine().grammar());
+    let policy = SqlDisclosure::redacted(admitted.snapshot().engine());
     let report = admitted.wire();
     let w = report.snapshot.workload.as_ref();
     let view = q
@@ -853,7 +853,7 @@ fn query_json_in(admitted: &culprit_core::ResolvedReport<'_>, q: &QueryStat) -> 
             "op": format!("{:?}", n.kind),
             "object": n.object,
             "index": n.index,
-            "predicate": n.predicate.as_deref().map(|sql| SqlDisclosure::redacted(view.policy().grammar()).sql(sql)),
+            "predicate": n.predicate.as_deref().map(|sql| SqlDisclosure::redacted(view.policy()).sql(sql)),
             "cost_share": match share {
                 StepShare::EstimatedCost(cost) => Some(cost),
                 StepShare::MeasuredTime { .. } => culprit_core::analysis::plan_presentation::PlanInput::from_view(view).step_share(n),

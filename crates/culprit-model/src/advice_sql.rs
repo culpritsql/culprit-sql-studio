@@ -365,8 +365,8 @@ impl AdvicePart {
 
 /// Explicit disclosure level required whenever product advice SQL is rendered or redacted.
 ///
-/// There is no default: callers must pass either an explicit [`SqlDisclosure`] or an explicit
-/// [`AdviceDisclosure`] level.
+/// There is no default: callers must pass an explicit [`AdviceDisclosure`] level (or call the
+/// single-owner methods directly on [`SqlDisclosure`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AdviceDisclosure {
     Granted,
@@ -395,11 +395,11 @@ pub struct AdvicePresentation {
 
 impl AdvicePresentation {
     pub fn new(
-        disclosure: impl Into<AdviceDisclosure>,
+        disclosure: AdviceDisclosure,
         dialect: &'static dyn Dialect,
         grammar: &'static GrammarProfile,
     ) -> Self {
-        Self { disclosure: disclosure.into(), dialect, grammar }
+        Self { disclosure, dialect, grammar }
     }
 
     pub fn granted(dialect: &'static dyn Dialect, grammar: &'static GrammarProfile) -> Self {
@@ -656,7 +656,7 @@ pub(crate) fn with_engine_presentation<R>(engine: &EngineId, f: impl FnOnce() ->
 /// The ONE presentation function for product-generated [`AdviceSql`].
 pub fn present_advice(
     sql: &AdviceSql,
-    disclosure: impl Into<AdviceDisclosure>,
+    disclosure: AdviceDisclosure,
     dialect: &dyn Dialect,
     grammar: &GrammarProfile,
 ) -> Result<String> {
@@ -666,7 +666,7 @@ pub fn present_advice(
 /// The ONE presentation function for [`SuggestedSql`] (product advice or user/engine statement).
 pub fn present_suggested(
     sql: &SuggestedSql,
-    disclosure: impl Into<AdviceDisclosure>,
+    disclosure: AdviceDisclosure,
     dialect: &dyn Dialect,
     grammar: &GrammarProfile,
 ) -> Result<String> {
@@ -722,9 +722,8 @@ pub fn present_json_pretty_with_map<T: Serialize + ?Sized>(
 /// Build per-engine presentation targets from an admitted [`crate::Roster`] at `disclosure`.
 pub fn presentation_map_for_roster(
     roster: &crate::Roster,
-    disclosure: impl Into<AdviceDisclosure>,
+    disclosure: AdviceDisclosure,
 ) -> Vec<(EngineId, AdvicePresentation)> {
-    let disclosure = disclosure.into();
     roster
         .engines()
         .map(|engine| (engine.id(), AdvicePresentation::new(disclosure, engine.dialect(), engine.grammar())))
@@ -737,9 +736,8 @@ pub fn present_json_for_engine<T: Serialize + ?Sized>(
     value: &T,
     default_engine: crate::Engine,
     roster: &crate::Roster,
-    disclosure: impl Into<AdviceDisclosure>,
+    disclosure: AdviceDisclosure,
 ) -> Result<serde_json::Value> {
-    let disclosure = disclosure.into();
     let default = AdvicePresentation::new(disclosure, default_engine.dialect(), default_engine.grammar());
     present_json_value_with_map(value, default, presentation_map_for_roster(roster, disclosure))
 }
@@ -753,11 +751,10 @@ pub fn present_json_for_engine<T: Serialize + ?Sized>(
 pub fn present_json_for_owners<T: Serialize + crate::EngineOwners<EngineId> + ?Sized>(
     value: &T,
     roster: &crate::Roster,
-    disclosure: impl Into<AdviceDisclosure>,
+    disclosure: AdviceDisclosure,
 ) -> Result<serde_json::Value> {
     roster.admit_value(value)?;
     let claims = crate::OwnerVisitor::collect(value).map_err(|_| crate::invalid_source())?;
-    let disclosure = disclosure.into();
     let default = match claims.owners() {
         [only] => {
             let engine = roster.require(only)?;
@@ -855,11 +852,10 @@ impl AdviceSql {
     /// or literal refused by the quoter turns the entire advice into a typed refusal, never partial SQL.
     pub fn render(
         &self,
-        policy: impl Into<AdviceDisclosure>,
+        disclosure: AdviceDisclosure,
         dialect: &dyn Dialect,
         grammar: &GrammarProfile,
     ) -> Result<String> {
-        let disclosure = policy.into();
         let fragments = dialect.advice_fragments();
         let mut out = String::new();
         for part in &self.parts {
@@ -926,11 +922,10 @@ impl AdviceSql {
     /// unregistered product fragments.
     pub fn redact(
         &self,
-        policy: impl Into<AdviceDisclosure>,
+        disclosure: AdviceDisclosure,
         dialect: &dyn Dialect,
         grammar: &GrammarProfile,
     ) -> Result<Self> {
-        let disclosure = policy.into();
         let fragments = dialect.advice_fragments();
         if disclosure.allows_original() {
             for part in &self.parts {
@@ -1322,11 +1317,10 @@ impl SuggestedSql {
 
     pub fn render(
         &self,
-        policy: impl Into<AdviceDisclosure>,
+        disclosure: AdviceDisclosure,
         dialect: &dyn Dialect,
         grammar: &GrammarProfile,
     ) -> Result<String> {
-        let disclosure = policy.into();
         match self {
             Self::Advice(sql) => sql.render(disclosure, dialect, grammar),
             Self::Statement { text, .. } => {
@@ -1342,11 +1336,10 @@ impl SuggestedSql {
     /// Scrub sensitive data in place so redacted wire JSON carries zero canary bytes.
     pub fn redact(
         &self,
-        policy: impl Into<AdviceDisclosure>,
+        disclosure: AdviceDisclosure,
         dialect: &dyn Dialect,
         grammar: &GrammarProfile,
     ) -> Result<Self> {
-        let disclosure = policy.into();
         if disclosure.allows_original() {
             return Ok(self.clone());
         }
@@ -1929,14 +1922,13 @@ mod tests {
             .fragment(SEMICOLON);
         let advice = b.build();
 
-        let granted = advice.render(granted_disclosure(), &QuoteDoubleDialect, &TEST_GRAMMAR).unwrap();
+        let granted = granted_disclosure().present_advice(&advice).unwrap();
         assert_eq!(
             granted,
             "-- keep guidance comment\nALTER DATABASE \"canary_prod_db\" SET fillfactor = 85, memory = '4GB';\nCREATE INDEX \"ix_orders_status\" ON \"public\".\"orders\" (\"status\") WHERE tenant = 'canary_expr_secret' AND log_output = 'canary_val_secret';"
         );
 
-        let redacted =
-            advice.render(SqlDisclosure::redacted(&TEST_GRAMMAR), &QuoteDoubleDialect, &TEST_GRAMMAR).unwrap();
+        let redacted = advice.render(AdviceDisclosure::Redacted, &QuoteDoubleDialect, &TEST_GRAMMAR).unwrap();
         assert_eq!(
             redacted,
             "-- keep guidance comment\nALTER DATABASE [database] SET fillfactor = 85, memory = '4GB';\nCREATE INDEX \"ix_orders_status\" ON \"public\".\"orders\" (\"status\") WHERE … AND log_output = ?;"
@@ -1953,11 +1945,11 @@ mod tests {
             b.fragment(ANALYZE_KW).schema_object(bad, AdviceIdentifierQuote::Engine).fragment(SEMICOLON);
             let advice = b.build();
             assert!(
-                advice.render(granted_disclosure(), &QuoteDoubleDialect, &TEST_GRAMMAR).is_err(),
+                advice.render(AdviceDisclosure::Granted, &QuoteDoubleDialect, &TEST_GRAMMAR).is_err(),
                 "must refuse invalid schema identifier {bad:?}"
             );
             assert!(
-                advice.render(SqlDisclosure::redacted(&TEST_GRAMMAR), &QuoteDoubleDialect, &TEST_GRAMMAR).is_err(),
+                advice.render(AdviceDisclosure::Redacted, &QuoteDoubleDialect, &TEST_GRAMMAR).is_err(),
                 "must refuse invalid schema identifier {bad:?} even at redacted level"
             );
 
@@ -1967,11 +1959,11 @@ mod tests {
                 .fragment(SEMICOLON);
             let sadvice = sb.build();
             assert!(
-                sadvice.render(granted_disclosure(), &QuoteDoubleDialect, &TEST_GRAMMAR).is_err(),
+                sadvice.render(AdviceDisclosure::Granted, &QuoteDoubleDialect, &TEST_GRAMMAR).is_err(),
                 "must refuse invalid sensitive identifier {bad:?}"
             );
             assert!(
-                sadvice.render(SqlDisclosure::redacted(&TEST_GRAMMAR), &QuoteDoubleDialect, &TEST_GRAMMAR).is_err(),
+                sadvice.render(AdviceDisclosure::Redacted, &QuoteDoubleDialect, &TEST_GRAMMAR).is_err(),
                 "must refuse invalid sensitive identifier {bad:?} even at redacted level"
             );
         }

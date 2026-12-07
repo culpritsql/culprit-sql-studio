@@ -99,7 +99,7 @@ fn the_explicit_family_group_preserves_absent_and_empty_children_without_legacy_
     report.change_capture = culprit_core::reports::mssql::ChangeCaptureReports { cdc: Some(vec![]), change_feed: None };
     let mut response = json!({});
     let engine = roster.require(&culprit_core::engine_ids::MSSQL).unwrap();
-    super::super::write_prepared(&mut response, &report.operational, SqlDisclosure::redacted(engine.grammar()));
+    super::super::write_prepared(&mut response, &report.operational, SqlDisclosure::redacted(engine));
     assert_eq!(response, json!({"change_capture":{"cdc":[]}}));
     assert!(response.get("cdc").is_none() && response.get("change_feed").is_none());
     assert!(response["change_capture"].get("change_feed").is_none());

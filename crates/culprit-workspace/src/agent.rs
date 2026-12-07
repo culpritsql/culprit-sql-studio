@@ -1091,12 +1091,11 @@ impl Workspace {
 
         if !already_redacted && (sanitized.sql.is_some() || sanitized.with_indexes.is_some()) {
             // Never fall back to another engine's grammar when the connection cannot be resolved.
-            let grammar = sanitized
+            let engine = sanitized
                 .connection
                 .as_deref()
                 .and_then(|name| self.store.get(name).ok())
-                .and_then(|conn| self.roster.resolve(&conn.engine).ok())
-                .map(|engine| engine.grammar());
+                .and_then(|conn| self.roster.resolve(&conn.engine).ok());
             if let Some(raw) = sanitized.sql.as_deref() {
                 if sanitized.sql_len.is_none() {
                     sanitized.sql_len = Some(raw.len());
@@ -1104,15 +1103,15 @@ impl Workspace {
                 if sanitized.sql_fingerprint.is_none() {
                     sanitized.sql_fingerprint = self.audit_sql_fingerprint(raw);
                 }
-                sanitized.sql = Some(match grammar {
-                    Some(grammar) => culprit_model::disclosure::SqlDisclosure::redacted(grammar).sql(raw).into_owned(),
+                sanitized.sql = Some(match engine {
+                    Some(engine) => culprit_model::disclosure::SqlDisclosure::redacted(engine).sql(raw).into_owned(),
                     None => "…".into(),
                 });
             }
             if let Some(indexes) = sanitized.with_indexes.as_ref() {
-                sanitized.with_indexes = Some(match grammar {
-                    Some(grammar) => {
-                        let policy = culprit_model::disclosure::SqlDisclosure::redacted(grammar);
+                sanitized.with_indexes = Some(match engine {
+                    Some(engine) => {
+                        let policy = culprit_model::disclosure::SqlDisclosure::redacted(engine);
                         indexes.iter().take(MAX_AUDIT_INDEXES).map(|ddl| policy.sql(ddl).into_owned()).collect()
                     }
                     None => indexes.iter().take(MAX_AUDIT_INDEXES).map(|_| "…".into()).collect(),

@@ -257,7 +257,7 @@ impl EngineAdmission {
         }
         let classification = classify(statement, engine);
         if let Some(audit) = self.0 {
-            let policy = culprit_model::disclosure::SqlDisclosure::redacted(grammar);
+            let policy = culprit_model::disclosure::SqlDisclosure::redacted(engine);
             audit
                 .send(AuditFields::Statement {
                     sql: policy.sql(text).into_owned(),

@@ -12,7 +12,7 @@ fn shared_prepared_json_distinguishes_an_empty_native_population_from_no_section
     let mut report = report();
     let roster = culprit_portable_roster::builtin_roster();
     let engine = roster.require(&report.snapshot.server.engine).unwrap();
-    let policy = culprit_model::disclosure::SqlDisclosure::redacted(engine.grammar());
+    let policy = culprit_model::disclosure::SqlDisclosure::redacted(engine);
     report.operational = Default::default();
     let mut missing = json!({});
     culprit_workspace::presentation::waits::wire::write_prepared(&mut missing, &report.operational, policy);

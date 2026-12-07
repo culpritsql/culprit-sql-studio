@@ -86,7 +86,7 @@ async fn both_cli_histories_retain_original_scope_sources_and_clocks_through_off
         assert_eq!(calls.load(Ordering::SeqCst), 1);
         let mut compact = serde_json::json!({});
         let policy = culprit_model::disclosure::SqlDisclosure::redacted(
-            culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap().grammar(),
+            culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap(),
         );
         culprit_workspace::presentation::waits::wire::write_prepared(&mut compact, &report.operational, policy);
         let key = if flag == "--cdc-capture" { "cdc" } else { "change_feed" };

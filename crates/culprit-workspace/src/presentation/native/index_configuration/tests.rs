@@ -68,7 +68,7 @@ fn public_json_bounds_entries_and_excludes_private_source_identity() {
     report.entries = vec![report.entries[0].clone(); 10];
     let before = serde_json::to_value(&report).unwrap();
     let engine = culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap();
-    let compact = public_json(&report, culprit_model::disclosure::SqlDisclosure::redacted(engine.grammar()));
+    let compact = public_json(&report, culprit_model::disclosure::SqlDisclosure::redacted(engine));
     assert_eq!(compact["returned_rows"], ENTRY_LIMIT);
     assert_eq!(compact["entries"][0]["returned_partitions"], PARTITION_LIMIT);
     assert_eq!(compact["entries"][0]["retained_partitions"], 64);
