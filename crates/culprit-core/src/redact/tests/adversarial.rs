@@ -1408,3 +1408,163 @@ fn round42b_t1_c1_lone_cr_same_line_labels_and_nospace_colons_withhold_across_en
         "SQLite must preserve valid :name bind parameter"
     );
 }
+
+#[test]
+fn round42b_t1_h1_worker_synthetic_clickhouse_qualifiers_and_continuations() {
+    let roster = culprit_portable_roster::builtin_roster();
+
+    // 1. PostgreSQL & YugabyteDB: `Worker N:` recurses into single-line redaction on its body,
+    //    never passing arbitrary unlisted labels to SQL redaction; DB qualifiers in expressions
+    //    are stripped to 2-part relations / 3-part columns; continuation lines refuse labels.
+    for id in [crate::engine_ids::POSTGRES, crate::engine_ids::YUGABYTE] {
+        let policy = roster.require(&id).unwrap().plan_policy();
+
+        for (input, canaries) in [
+            ("Worker 0:  Remote Server: prod_billing_srv", &["Remote Server", "prod_billing_srv"][..]),
+            ("Worker 0:  Worker 1:  Remote Server: prod_billing_srv", &["Remote Server", "prod_billing_srv"][..]),
+            ("Worker 0:  Sort Method: secret_sort_host", &["secret_sort_host"][..]),
+            ("Worker 0:  actual time=0.123..1.456 secret=prod_host", &["secret", "prod_host"][..]),
+            ("Worker 0:  /* a\nb */  Remote Server: prod_billing_srv", &["Remote Server", "prod_billing_srv"][..]),
+        ] {
+            let out = crate::redact::redact_native_in(input, policy);
+            for canary in canaries {
+                assert!(!out.contains(canary), "{id:?} Worker N leaked {canary} in {out:?}");
+            }
+            assert_eq!(crate::redact::redact_native_in(&out, policy), out, "{id:?} not idempotent for {input:?}");
+        }
+
+        for good in [
+            "Worker 0:",
+            "Worker 0:  Sort Method: quicksort  Memory: 25kB",
+            "Worker 0:  Buffers: shared hit=5",
+            "Worker 0:  actual time=0.123..1.456 rows=42 loops=1",
+        ] {
+            assert_eq!(
+                crate::redact::redact_native_in(good, policy),
+                good,
+                "{id:?} valid Worker line should survive"
+            );
+        }
+
+        let qual = crate::redact::redact_native_in("Filter: (prod_db.public.orders.k = 1)", policy);
+        assert!(!qual.contains("prod_db"), "{id:?} leaked DB qualifier in Filter: {qual:?}");
+        assert!(qual.contains("public.orders.k = ?"), "{id:?} lost schema.table.col: {qual:?}");
+        assert_eq!(
+            crate::redact::redact_native_in("Filter: (public.orders.k = 1)", policy),
+            "Filter: (public.orders.k = ?)"
+        );
+        let subq = crate::redact::redact_native_in(
+            "Filter: (EXISTS (SELECT 1 FROM prod_db.public.orders WHERE prod_db.public.orders.k = 1))",
+            policy,
+        );
+        assert!(!subq.contains("prod_db"), "{id:?} leaked DB qualifier in subquery: {subq:?}");
+        assert!(subq.contains("public.orders") && subq.contains("public.orders.k = ?"), "{id:?}: {subq:?}");
+
+        for (cont, canaries) in [
+            ("Filter: (x = 1)\n  AND Remote Server: prod_billing_srv", &["Remote Server", "prod_billing_srv"][..]),
+            ("Filter: (x = 1)\n  AND Remote:prod_billing_srv", &["Remote", "prod_billing_srv"][..]),
+        ] {
+            let out = crate::redact::redact_native_in(cont, policy);
+            assert!(out.contains("Filter: (x = ?)"), "{id:?} lost Filter line: {out:?}");
+            for canary in canaries {
+                assert!(!out.contains(canary), "{id:?} continuation leaked {canary} in {out:?}");
+            }
+            assert_eq!(crate::redact::redact_native_in(&out, policy), out);
+        }
+        let cont_qual =
+            crate::redact::redact_native_in("Filter: (x = 1)\n  AND (prod_db.public.orders.y = 2)", policy);
+        assert!(!cont_qual.contains("prod_db"), "{id:?} continuation leaked DB qualifier: {cont_qual:?}");
+        assert!(cont_qual.contains("public.orders.y = ?"), "{id:?}: {cont_qual:?}");
+    }
+
+    // 2. MySQL: closed declared `<...>` synthetic target set; DB qualifiers stripped in expressions;
+    //    continuation lines refuse labels.
+    let mysql = roster.require(&crate::engine_ids::MYSQL).unwrap().plan_policy();
+    for good in [
+        "-> Table scan on <temporary>  (cost=1.0 rows=1)",
+        "-> Table scan on <union temporary>  (cost=1.0 rows=1)",
+        "-> Table scan on <subquery2>  (cost=1.0 rows=1)",
+        "-> Table scan on <derived1>  (cost=1.0 rows=1)",
+        "-> Table scan on <materialized_subquery>  (cost=1.0 rows=1)",
+    ] {
+        assert_eq!(crate::redact::redact_native_in(good, mysql), good, "MySQL synthetic target must survive");
+    }
+    for (bad, canary) in [
+        ("-> Table scan on <prod_billing_db_secret_token_42>  (cost=1.0 rows=1)", "prod_billing_db_secret_token_42"),
+        ("-> Table scan on <subquery_secret>  (cost=1.0 rows=1)", "subquery_secret"),
+        ("-> Table scan on <derived1abc>  (cost=1.0 rows=1)", "derived1abc"),
+        ("-> Table scan on <derived>  (cost=1.0 rows=1)", "<derived>"),
+    ] {
+        let out = crate::redact::redact_native_in(bad, mysql);
+        assert!(!out.contains(canary), "MySQL synthetic target leaked {canary} in {out:?}");
+        assert_eq!(crate::redact::redact_native_in(&out, mysql), out);
+    }
+
+    let mysql_paren = crate::redact::redact_native_in(
+        "-> Index lookup on orders using ix (prod_db.orders.k = 1)  (cost=1.0 rows=1)",
+        mysql,
+    );
+    assert!(!mysql_paren.contains("prod_db"), "MySQL paren leaked DB qualifier: {mysql_paren:?}");
+    assert!(mysql_paren.contains("orders.k = ?"), "MySQL paren lost table.col: {mysql_paren:?}");
+    let mysql_quoted_paren = crate::redact::redact_native_in(
+        "-> Index lookup on orders using ix (`prod_db`.`orders`.`k` = 1)  (cost=1.0 rows=1)",
+        mysql,
+    );
+    assert!(!mysql_quoted_paren.contains("prod_db"), "MySQL quoted paren leaked DB qualifier: {mysql_quoted_paren:?}");
+    assert!(mysql_quoted_paren.contains("`orders`.`k` = ?"), "MySQL quoted paren lost table.col: {mysql_quoted_paren:?}");
+    let mysql_filter =
+        crate::redact::redact_native_in("-> Filter: (prod_db.orders.k = 1 AND o.customer_id = 7)", mysql);
+    assert!(!mysql_filter.contains("prod_db"), "MySQL Filter leaked DB qualifier: {mysql_filter:?}");
+    assert!(
+        mysql_filter.contains("orders.k = ?") && mysql_filter.contains("o.customer_id = ?"),
+        "MySQL Filter lost table.col: {mysql_filter:?}"
+    );
+    for (cont, canaries) in [
+        ("-> Filter: (x = 1)\n  AND Remote Server: prod_billing_srv", &["Remote Server", "prod_billing_srv"][..]),
+        ("-> Filter: (x = 1)\n  AND Remote:prod_billing_srv", &["Remote", "prod_billing_srv"][..]),
+    ] {
+        let out = crate::redact::redact_native_in(cont, mysql);
+        for canary in canaries {
+            assert!(!out.contains(canary), "MySQL continuation leaked {canary} in {out:?}");
+        }
+        assert_eq!(crate::redact::redact_native_in(&out, mysql), out);
+    }
+
+    // 3. SQLite: DB qualifiers stripped inside parenthesized expressions (`ident_keep_parts = 1`).
+    let sqlite = roster.require(&crate::engine_ids::SQLITE).unwrap().plan_policy();
+    for (input, expected_frag) in [
+        ("|--SEARCH orders USING INDEX ix (attached_vault.orders.k = 1)", "orders.k = ?"),
+        ("|--BLOOM FILTER ON orders (attached_vault.orders.k = 1)", "orders.k = ?"),
+    ] {
+        let out = crate::redact::redact_native_in(input, sqlite);
+        assert!(!out.contains("attached_vault"), "SQLite paren leaked DB qualifier: {out:?}");
+        assert!(out.contains(expected_frag), "SQLite paren lost table.col: {out:?}");
+        assert_eq!(crate::redact::redact_native_in(&out, sqlite), out);
+    }
+
+    // 4. ClickHouse: `Operator (ident)` echoes table names ONLY on declared table-reading operators,
+    //    safe phase descriptions where declared, and `(…)` otherwise; sensitive storage/URL operators
+    //    mask their target to `(…)`.
+    let ch = roster.require(&crate::engine_ids::CLICKHOUSE).unwrap().plan_policy();
+    assert_eq!(crate::redact::redact_native_in("ReadFromMergeTree (secret_db.events)", ch), "ReadFromMergeTree (events)");
+    assert_eq!(crate::redact::redact_native_in("ReadFromTable (secret_db.orders)", ch), "ReadFromTable (orders)");
+    assert_eq!(
+        crate::redact::redact_native_in("ReadFromMemoryStorage (secret_db.tmp_buf)", ch),
+        "ReadFromMemoryStorage (tmp_buf)"
+    );
+    assert_eq!(crate::redact::redact_native_in("Expression (Before ORDER BY)", ch), "Expression (Before ORDER BY)");
+    assert_eq!(crate::redact::redact_native_in("Filter (Where)", ch), "Filter (Where)");
+    for (input, expected, canary) in [
+        ("Expression (prod_secret_host)", "Expression (…)", "prod_secret_host"),
+        ("Filter (internal_cluster_token)", "Filter (…)", "internal_cluster_token"),
+        ("ReadFromPreparedSource (secret_source)", "ReadFromPreparedSource (…)", "secret_source"),
+        ("ReadFromFile (/var/lib/clickhouse/secret_tenant.csv)", "ReadFromFile (…)", "secret_tenant"),
+        ("ReadFromS3 (https://s3.internal/secret-bucket/key.parquet)", "ReadFromS3 (…)", "secret-bucket"),
+        ("ReadFromURL (https://secret.internal/feed)", "ReadFromURL (…)", "secret.internal"),
+    ] {
+        let out = crate::redact::redact_native_in(input, ch);
+        assert_eq!(out, expected, "ClickHouse R42b-T1-H1 mismatch for {input:?}");
+        assert!(!out.contains(canary), "ClickHouse leaked {canary} in {out:?}");
+        assert_eq!(crate::redact::redact_native_in(&out, ch), out);
+    }
+}
