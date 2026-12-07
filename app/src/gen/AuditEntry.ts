@@ -2,6 +2,6 @@
 import type { AuditOutcome } from "./AuditOutcome";
 
 /**
- * One tool call by a coding agent. SQL text is recorded for tools that send SQL to the database.
+ * One tool call by a coding agent. SQL text is recorded in grammar-redacted template form only.
  */
 export type AuditEntry = { ts: string, client: string, tool: string, connection?: string | null, outcome: AuditOutcome, duration_ms: number, sql?: string | null, with_indexes?: Array<string> | null, message?: string | null, };
