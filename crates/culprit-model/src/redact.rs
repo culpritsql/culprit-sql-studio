@@ -202,16 +202,42 @@ pub fn redact_scoped_message(message: &mut Message, lookup: &StampLookup<'_>) {
     use crate::i18n::MessageLeafMut;
     message.visit_leaves_mut(&mut |leaf| match leaf {
         MessageLeafMut::Text(text) => *text = redact_scope(text, lookup),
-        MessageLeafMut::Argument(name, MessageValue::Text(text)) if name == "node" && !text.is_empty() => {
-            *text = lookup.mask(SensitiveKind::Node, text);
-        }
-        MessageLeafMut::Argument(name, MessageValue::Text(text)) if name == "role" && !text.is_empty() => {
-            *text = REDACTED_PLACEHOLDER.into();
-        }
-        MessageLeafMut::Argument(_, MessageValue::EngineError(text)) => {
-            *text = REDACTED_PLACEHOLDER.into();
-        }
-        MessageLeafMut::Argument(_, _) => {}
+        MessageLeafMut::Argument(name, value) => match value {
+            MessageValue::Text(text) => {
+                if name == "node" && !text.is_empty() {
+                    *text = lookup.mask(SensitiveKind::Node, text);
+                } else if name == "role" && !text.is_empty() {
+                    *text = REDACTED_PLACEHOLDER.into();
+                }
+            }
+            MessageValue::EngineError(text) => {
+                *text = REDACTED_PLACEHOLDER.into();
+            }
+            MessageValue::Timestamp(text) => {
+                if !is_valid_message_timestamp(text) {
+                    *text = REDACTED_PLACEHOLDER.into();
+                }
+            }
+            MessageValue::DateSpan { from, to } => {
+                if !is_valid_message_timestamp(from) {
+                    *from = REDACTED_PLACEHOLDER.into();
+                }
+                if !is_valid_message_timestamp(to) {
+                    *to = REDACTED_PLACEHOLDER.into();
+                }
+            }
+            MessageValue::Digits(text) => {
+                if !is_valid_message_digits(text) {
+                    *text = REDACTED_PLACEHOLDER.into();
+                }
+            }
+            MessageValue::Number(_)
+            | MessageValue::Count(_)
+            | MessageValue::Duration(_)
+            | MessageValue::Bytes(_)
+            | MessageValue::Percent(_)
+            | MessageValue::Message(_) => {}
+        },
     });
 }
 
@@ -257,14 +283,14 @@ pub fn redact_recorded_value(value: &mut MessageValue, redact_text: &impl Fn(&st
     }
 }
 
-fn is_valid_message_timestamp(value: &str) -> bool {
+/// Validate a timestamp carried in a typed [`MessageValue::Timestamp`] or [`MessageValue::DateSpan`].
+pub fn is_valid_message_timestamp(value: &str) -> bool {
     crate::time::parse_utc_instant(value).is_ok() || crate::time::valid_local_time(value)
 }
 
-fn is_valid_message_digits(value: &str) -> bool {
-    if value.is_empty() || value.len() > 64 {
-        return false;
-    }
+/// Validate a decimal wire value carried in [`MessageValue::Digits`] (at most 39 ASCII digits).
+pub fn is_valid_message_digits(value: &str) -> bool {
+    const MAX_MESSAGE_DIGITS: usize = 39;
     let unsigned = value.strip_prefix('-').unwrap_or(value);
     if unsigned.is_empty() {
         return false;
@@ -273,10 +299,11 @@ fn is_valid_message_digits(value: &str) -> bool {
         Some((int, frac)) => {
             !int.is_empty()
                 && !frac.is_empty()
+                && int.len().saturating_add(frac.len()) <= MAX_MESSAGE_DIGITS
                 && int.bytes().all(|b| b.is_ascii_digit())
                 && frac.bytes().all(|b| b.is_ascii_digit())
         }
-        None => unsigned.bytes().all(|b| b.is_ascii_digit()),
+        None => unsigned.len() <= MAX_MESSAGE_DIGITS && unsigned.bytes().all(|b| b.is_ascii_digit()),
     }
 }
 
@@ -284,10 +311,23 @@ pub fn visit_scoped_message(message: &Message, visit: &mut dyn FnMut(SensitiveKi
     use crate::i18n::MessageLeaf;
     message.visit_leaves(&mut |leaf| match leaf {
         MessageLeaf::Text(text) => visit_scope(text, visit),
-        MessageLeaf::Argument(name, MessageValue::Text(text)) if name == "node" && !text.is_empty() => {
-            visit(SensitiveKind::Node, text);
-        }
-        MessageLeaf::Argument(_, _) => {}
+        MessageLeaf::Argument(name, value) => match value {
+            MessageValue::Text(text) => {
+                if name == "node" && !text.is_empty() {
+                    visit(SensitiveKind::Node, text);
+                }
+            }
+            MessageValue::EngineError(_)
+            | MessageValue::Number(_)
+            | MessageValue::Count(_)
+            | MessageValue::Duration(_)
+            | MessageValue::Bytes(_)
+            | MessageValue::Percent(_)
+            | MessageValue::Digits(_)
+            | MessageValue::Timestamp(_)
+            | MessageValue::DateSpan { .. }
+            | MessageValue::Message(_) => {}
+        },
     });
 }
 

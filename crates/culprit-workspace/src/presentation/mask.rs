@@ -348,12 +348,23 @@ fn mask_message(message: &mut Message, policy: SqlDisclosure, masker: &IdentityM
                     | MessageValue::Count(_)
                     | MessageValue::Duration(_)
                     | MessageValue::Bytes(_)
-                    | MessageValue::Percent(_)
-                    | MessageValue::Digits(_)
-                    | MessageValue::DateSpan { .. } => {}
+                    | MessageValue::Percent(_) => {}
+                    MessageValue::Digits(raw) => {
+                        if !culprit_model::redact::is_valid_message_digits(raw) {
+                            *raw = culprit_model::REDACTED_PLACEHOLDER.to_owned();
+                        }
+                    }
+                    MessageValue::DateSpan { from, to } => {
+                        if !culprit_model::redact::is_valid_message_timestamp(from) {
+                            *from = culprit_model::REDACTED_PLACEHOLDER.to_owned();
+                        }
+                        if !culprit_model::redact::is_valid_message_timestamp(to) {
+                            *to = culprit_model::REDACTED_PLACEHOLDER.to_owned();
+                        }
+                    }
                     MessageValue::Message(nested) => mask_message(nested, policy, masker),
                     MessageValue::Timestamp(raw) => {
-                        if !is_timestamp(raw) {
+                        if !culprit_model::redact::is_valid_message_timestamp(raw) {
                             *raw = culprit_model::REDACTED_PLACEHOLDER.to_owned();
                         }
                     }

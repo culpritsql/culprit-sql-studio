@@ -83,7 +83,18 @@ fn redact_event_message(message: &mut crate::i18n::Message, grammar: &GrammarPro
             for value in arguments.values_mut() {
                 match value {
                     MessageValue::Message(message) => redact_event_message(message, grammar, source),
-                    other => culprit_model::redact::redact_recorded_value(other, &redact_text),
+                    MessageValue::Text(_)
+                    | MessageValue::EngineError(_)
+                    | MessageValue::Timestamp(_)
+                    | MessageValue::DateSpan { .. }
+                    | MessageValue::Digits(_)
+                    | MessageValue::Number(_)
+                    | MessageValue::Count(_)
+                    | MessageValue::Duration(_)
+                    | MessageValue::Bytes(_)
+                    | MessageValue::Percent(_) => {
+                        culprit_model::redact::redact_recorded_value(value, &redact_text);
+                    }
                 }
             }
         }
