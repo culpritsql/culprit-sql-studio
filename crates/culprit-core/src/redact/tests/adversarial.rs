@@ -2473,3 +2473,107 @@ fn round43b_h4_h5_sqlite_opaque_text_and_strict_ascii_colon_params() {
     assert!(qnum.starts_with("|--SEARCH orders USING INDEX ix (k = ?"), "SQLite ?1 must not withhold: {qnum:?}");
     assert_eq!(crate::redact::redact_native_in(&qnum, sqlite), qnum);
 }
+
+fn assert_separator_splits_text_plan(sep: char, label: &str) {
+    let roster = culprit_portable_roster::builtin_roster();
+
+    let op_tail = format!("Seq Scan on orders{sep}prod_billing_srv");
+    let label_split = format!("Filter: (x = 1){sep}Remote Server: prod_billing_srv");
+    let ml_quote = format!("Filter: (x = 'a{sep}CANARY_SEP_SECRET')");
+    let ml_comment = format!("Seq Scan on orders /* a{sep}b */  Remote Server: prod_billing_srv");
+
+    for owner in roster.engines() {
+        let id = owner.id();
+        let policy = owner.plan_policy();
+        let grammar = owner.grammar();
+
+        for (case, input, canaries) in [
+            ("op_tail", op_tail.as_str(), &["prod_billing_srv"][..]),
+            ("label_split", label_split.as_str(), &["Remote Server", "prod_billing_srv"][..]),
+            ("ml_quote", ml_quote.as_str(), &["CANARY_SEP_SECRET"][..]),
+            ("ml_comment", ml_comment.as_str(), &["Remote Server", "prod_billing_srv"][..]),
+        ] {
+            let native = crate::redact::redact_native_in(input, policy);
+            for &canary in canaries {
+                assert!(!native.contains(canary), "{id:?} {label} {case} native leaked {canary}: {native:?}");
+            }
+            assert!(!native.contains(sep), "{id:?} {label} {case} native kept separator {sep:?}: {native:?}");
+            assert_eq!(crate::redact::redact_native_in(&native, policy), native, "{id:?} {label} {case} native not idempotent");
+
+            let text = culprit_model::plan::redact_text_plan(input, grammar);
+            for &canary in canaries {
+                assert!(!text.contains(canary), "{id:?} {label} {case} text leaked {canary}: {text:?}");
+            }
+            assert!(!text.contains(sep), "{id:?} {label} {case} text kept separator {sep:?}: {text:?}");
+            assert_eq!(culprit_model::plan::redact_text_plan(&text, grammar), text, "{id:?} {label} {case} text not idempotent");
+        }
+
+        if id == crate::engine_ids::POSTGRES || id == crate::engine_ids::YUGABYTE {
+            assert_eq!(
+                crate::redact::redact_native_in(&op_tail, policy),
+                "Seq Scan on orders\n…",
+                "{id:?} {label} must split operator line from trailing piece"
+            );
+            assert_eq!(
+                crate::redact::redact_native_in(&label_split, policy),
+                "Filter: (x = ?)\n…",
+                "{id:?} {label} must split known label from unlisted label"
+            );
+            let q = crate::redact::redact_native_in(&ml_quote, policy);
+            if sep == '\0' {
+                assert!(matches!(q.as_str(), "Filter: …" | "…"), "{id:?} {label} NUL in quote must withhold: {q:?}");
+            } else {
+                assert_eq!(q, "Filter: (x = '?')", "{id:?} {label} multiline quote must mask cleanly");
+            }
+        }
+    }
+
+    let mysql = roster.require(&crate::engine_ids::MYSQL).unwrap().plan_policy();
+    assert_eq!(
+        crate::redact::redact_native_in(&format!("-> Table scan on orders{sep}prod_billing_srv"), mysql),
+        "-> Table scan on orders\n…",
+        "MySQL {label} must split operator line"
+    );
+    let sqlite = roster.require(&crate::engine_ids::SQLITE).unwrap().plan_policy();
+    assert_eq!(
+        crate::redact::redact_native_in(&format!("|--SCAN orders{sep}prod_billing_srv"), sqlite),
+        "|--SCAN orders\n…",
+        "SQLite {label} must split operator line"
+    );
+    let ch = roster.require(&crate::engine_ids::CLICKHOUSE).unwrap().plan_policy();
+    assert_eq!(
+        crate::redact::redact_native_in(&format!("ReadFromMergeTree (orders){sep}prod_billing_srv"), ch),
+        "ReadFromMergeTree (orders)\n…",
+        "ClickHouse {label} must split operator line"
+    );
+}
+
+#[test]
+fn round43b_m2_splits_line_separator_u2028_like_line_break() {
+    assert_separator_splits_text_plan('\u{2028}', "U+2028");
+}
+
+#[test]
+fn round43b_m2_splits_paragraph_separator_u2029_like_line_break() {
+    assert_separator_splits_text_plan('\u{2029}', "U+2029");
+}
+
+#[test]
+fn round43b_m2_splits_next_line_u0085_like_line_break() {
+    assert_separator_splits_text_plan('\u{0085}', "U+0085");
+}
+
+#[test]
+fn round43b_m2_splits_vertical_tab_vt_like_line_break() {
+    assert_separator_splits_text_plan('\x0b', "VT");
+}
+
+#[test]
+fn round43b_m2_splits_form_feed_ff_like_line_break() {
+    assert_separator_splits_text_plan('\x0c', "FF");
+}
+
+#[test]
+fn round43b_m2_splits_nul_like_line_break() {
+    assert_separator_splits_text_plan('\0', "NUL");
+}
