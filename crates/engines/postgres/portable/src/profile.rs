@@ -233,6 +233,9 @@ pub(crate) static PLAN: PlanProfile = PlanProfile {
     plan_prop_enums: family::plan::redaction::PROP_ENUMS,
     plan_fact_enums: family::plan::redaction::FACT_ENUMS,
     plan_fact_catalog_keys: family::plan::redaction::POSTGRES_FACT_CATALOG_KEYS,
+    plan_ident_keep_parts: 2,
+    plan_text_syntax: culprit_model::plan::plan_redaction_codes::TEXT_SYNTAX_COSTED_TREE,
+    plan_sensitive_operators: &[],
 };
 
 pub(crate) static GRAMMAR: GrammarProfile = GrammarProfile {

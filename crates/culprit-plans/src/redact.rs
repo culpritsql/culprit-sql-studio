@@ -4,8 +4,9 @@ use culprit_model::i18n::{matches_catalog_phrase, matches_catalog_signed_ints};
 use culprit_model::plan::{
     MAX_PLAN_BYTES, PlanAutomaticIndex, PlanConversionIssue, PlanExecutionMode, PlanIndexColumns, PlanNode,
     PlanParentRelationship, PortablePlan as Plan, is_hex_hash, is_iso_timestamp, is_scanner_identifier,
-    is_server_version, plan_redaction_codes as codes, redact_json_prop_for_profile, redact_plan_expression_for_grammar,
-    sanitize_scanner_identifier, sanitize_sql_type_name,
+    is_server_version, is_valid_subplan_name, plan_redaction_codes as codes, redact_json_prop_for_profile,
+    redact_plan_expression_for_grammar, sanitize_scanner_identifier, sanitize_scanner_identifier_keep,
+    sanitize_sql_type_name,
 };
 use culprit_model::{PlanPolicy, PlanProfile, PlanRelationName, Properties, catalog_key, dialect::GrammarProfile};
 
@@ -18,8 +19,8 @@ struct PlanRedaction {
     plan: &'static PlanProfile,
     redact_database_qualifiers: bool,
     preserve_subplan_references: bool,
-    redact_function_to_two_parts: bool,
     redact_parameter_type_schema: bool,
+    ident_keep_parts: usize,
     redact_parameter_type: Option<fn(&str) -> Option<String>>,
 }
 
@@ -30,8 +31,8 @@ impl PlanRedaction {
             plan: policy.plan_profile(),
             redact_database_qualifiers: policy.redact_database_qualifiers(),
             preserve_subplan_references: policy.preserve_subplan_references(),
-            redact_function_to_two_parts: policy.redact_function_to_two_parts(),
             redact_parameter_type_schema: policy.redact_parameter_type_schema(),
+            ident_keep_parts: policy.plan_ident_keep_parts(),
             redact_parameter_type,
         }
     }
@@ -201,34 +202,6 @@ fn redact_plan_text(text: &str, policy: PlanRedaction) -> String {
     if policy.redact_database_qualifiers { strip_database(&redacted) } else { redacted }
 }
 
-fn is_valid_subplan_name(value: &str, grammar: &GrammarProfile) -> bool {
-    let trimmed = value.trim();
-    if let Some(cte_name) = trimmed.strip_prefix("CTE ") {
-        return is_scanner_identifier(cte_name, grammar, 1, false);
-    }
-    let rest = trimmed.strip_prefix("SubPlan ").or_else(|| trimmed.strip_prefix("InitPlan "));
-    let Some(rest) = rest else { return false };
-    let (num_str, tail) = rest.split_once(' ').map_or((rest, ""), |(n, t)| (n, t));
-    if num_str.parse::<u16>().ok().is_none_or(|n| n == 0) {
-        return false;
-    }
-    if tail.is_empty() {
-        return true;
-    }
-    let Some(returns) = tail.strip_prefix("(returns ").and_then(|s| s.strip_suffix(')')) else {
-        return false;
-    };
-    let mut count = 0usize;
-    for part in returns.split(',') {
-        let Some(param_num) = part.trim().strip_prefix('$') else { return false };
-        if param_num.parse::<u16>().ok().is_none_or(|n| n == 0) {
-            return false;
-        }
-        count += 1;
-    }
-    count > 0
-}
-
 fn sanitize_relation_name(relation: &PlanRelationName, grammar: &GrammarProfile) -> Option<PlanRelationName> {
     if !is_scanner_identifier(relation.relation.as_str(), grammar, 1, true) {
         return None;
@@ -324,10 +297,7 @@ fn redact_plan_for(plan: &Plan, policy: PlanRedaction) -> Plan {
             f.user_functions = f
                 .user_functions
                 .iter()
-                .map(|v| {
-                    let value = redact_plan_text(v, policy);
-                    if policy.redact_function_to_two_parts { strip_parts(&value, 2) } else { value }
-                })
+                .filter_map(|v| sanitize_scanner_identifier_keep(v, policy.grammar, 4, policy.ident_keep_parts, false))
                 .collect();
             for c in &mut f.conversions {
                 c.expression = redact_plan_text(&c.expression, policy);
@@ -672,6 +642,9 @@ mod tests {
         plan_prop_enums: &[],
         plan_fact_enums: &[],
         plan_fact_catalog_keys: &[],
+        plan_ident_keep_parts: 2,
+        plan_text_syntax: culprit_model::plan::plan_redaction_codes::TEXT_SYNTAX_COSTED_TREE,
+        plan_sensitive_operators: &[],
     };
 
     fn test_policy() -> PlanPolicy {
