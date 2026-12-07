@@ -6,10 +6,10 @@ use culprit_model::dialect::GrammarProfile;
 use culprit_model::finding::{Actionability, Category, Confidence, SubjectKind};
 use culprit_model::{Fix, Severity, t};
 
-use super::lex::{compact_sql, parse_paren_list, split_top_level_commas, tokenize};
+use super::lex::{compact_sql, parse_paren_list, split_top_level_commas};
 use super::{
-    LintStatementContext, LintSubject, LintTable, SqlLintOutcome, find_table, is_large_table, lint_finding,
-    push_table_metrics, table_bytes, table_rows, table_size_label,
+    LintStatementContext, LintSubject, LintTable, ScriptTokens, SqlLintContribution, SqlLintOutcome, find_table,
+    is_large_table, lint_finding, push_table_metrics, table_bytes, table_rows, table_size_label,
 };
 
 pub(super) fn check_drop_or_truncate(ctx: &LintStatementContext<'_>, outcome: &mut SqlLintOutcome) {
@@ -76,7 +76,12 @@ pub(super) fn check_workload_references(
     action: &str,
     outcome: &mut SqlLintOutcome,
 ) {
-    let active = ctx.workload.active_queries_touching(table.schema, table.name, column);
+    let active = ctx.workload.active_queries_touching_with_limitations(
+        table.schema,
+        table.name,
+        column,
+        &mut outcome.limitations,
+    );
     if active.is_empty() {
         return;
     }
@@ -125,77 +130,95 @@ pub(super) fn check_workload_references(
     outcome.findings.push(f);
 }
 
-pub(super) fn collect_script_indexes(statements: &[String], grammar: &GrammarProfile) -> Vec<(String, Vec<String>)> {
+pub(super) fn collect_script_indexes(
+    script_tokens: &[Option<ScriptTokens>],
+    grammar: &GrammarProfile,
+    contribution: &SqlLintContribution,
+) -> Vec<(String, Vec<String>)> {
     let mut out = Vec::new();
-    for stmt in statements {
-        let Some(tokens) = tokenize(stmt, grammar) else { continue };
-        let upper: Vec<String> = tokens.iter().map(|t| t.to_ascii_uppercase()).collect();
-        match upper.first().map(String::as_str) {
-            Some("CREATE") => {
-                if !upper.iter().take(4).any(|t| t == "INDEX") {
+    for entry in script_tokens.iter().flatten() {
+        collect_statement_indexes(&entry.tokens, &entry.upper, grammar, contribution, &mut out);
+    }
+    out
+}
+
+pub(super) fn collect_statement_indexes(
+    tokens: &[String],
+    upper: &[String],
+    grammar: &GrammarProfile,
+    contribution: &SqlLintContribution,
+    out: &mut Vec<(String, Vec<String>)>,
+) {
+    match upper.first().map(String::as_str) {
+        Some("CREATE") => {
+            if !upper.iter().take(4).any(|t| t == "INDEX") {
+                return;
+            }
+            let Some(on_pos) = upper.iter().position(|t| t == "ON") else {
+                return;
+            };
+            let after_on =
+                if upper.get(on_pos + 1).map(String::as_str) == Some("ONLY") { on_pos + 2 } else { on_pos + 1 };
+            let Some(table) = tokens.get(after_on) else {
+                return;
+            };
+            let mut col_start = after_on + 1;
+            if upper.get(col_start).map(String::as_str) == Some("USING") {
+                col_start += 2;
+            }
+            if let Some((cols, _)) = parse_paren_list(tokens, col_start, grammar) {
+                out.push((table.clone(), cols));
+            }
+        }
+        Some("ALTER") if upper.get(1).map(String::as_str) == Some("TABLE") => {
+            let mut pos = 2;
+            if upper.get(pos).map(String::as_str) == Some("IF")
+                && upper.get(pos + 1).map(String::as_str) == Some("EXISTS")
+            {
+                pos += 2;
+            }
+            if upper.get(pos).map(String::as_str) == Some("ONLY") {
+                pos += 1;
+            }
+            let Some(table) = tokens.get(pos) else {
+                return;
+            };
+            for (clause_tokens, clause_upper) in split_top_level_commas(&tokens[pos + 1..], &upper[pos + 1..]) {
+                if clause_upper.first().map(String::as_str) != Some("ADD") {
                     continue;
                 }
-                let Some(on_pos) = upper.iter().position(|t| t == "ON") else {
-                    continue;
-                };
-                let after_on =
-                    if upper.get(on_pos + 1).map(String::as_str) == Some("ONLY") { on_pos + 2 } else { on_pos + 1 };
-                let Some(table) = tokens.get(after_on) else {
-                    continue;
-                };
-                let mut col_start = after_on + 1;
-                if upper.get(col_start).map(String::as_str) == Some("USING") {
-                    col_start += 2;
+                let mut idx = 1;
+                if let Some(modifier) = clause_upper.get(idx).map(String::as_str)
+                    && (modifier == "UNIQUE"
+                        || contribution.alter_add_index_modifiers.iter().any(|kw| kw.eq_ignore_ascii_case(modifier)))
+                {
+                    idx += 1;
                 }
-                if let Some((cols, _)) = parse_paren_list(&tokens, col_start, grammar) {
+                let is_index_kw = clause_upper.get(idx).map(String::as_str).is_some_and(|kw| {
+                    kw == "INDEX" || contribution.alter_add_index_keywords.iter().any(|k| k.eq_ignore_ascii_case(kw))
+                });
+                if !is_index_kw {
+                    continue;
+                }
+                idx += 1;
+                if clause_upper.get(idx).map(String::as_str) == Some("IF")
+                    && clause_upper.get(idx + 1).map(String::as_str) == Some("NOT")
+                    && clause_upper.get(idx + 2).map(String::as_str) == Some("EXISTS")
+                {
+                    idx += 3;
+                }
+                // Optional index name before '(' or 'USING'.
+                if clause_tokens.get(idx).is_some_and(|t| t != "(" && !t.eq_ignore_ascii_case("USING")) {
+                    idx += 1;
+                }
+                if clause_upper.get(idx).map(String::as_str) == Some("USING") {
+                    idx += 2;
+                }
+                if let Some((cols, _)) = parse_paren_list(clause_tokens, idx, grammar) {
                     out.push((table.clone(), cols));
                 }
             }
-            Some("ALTER") if upper.get(1).map(String::as_str) == Some("TABLE") => {
-                let mut pos = 2;
-                if upper.get(pos).map(String::as_str) == Some("IF")
-                    && upper.get(pos + 1).map(String::as_str) == Some("EXISTS")
-                {
-                    pos += 2;
-                }
-                if upper.get(pos).map(String::as_str) == Some("ONLY") {
-                    pos += 1;
-                }
-                let Some(table) = tokens.get(pos) else {
-                    continue;
-                };
-                for (clause_tokens, clause_upper) in split_top_level_commas(&tokens[pos + 1..], &upper[pos + 1..]) {
-                    if clause_upper.first().map(String::as_str) != Some("ADD") {
-                        continue;
-                    }
-                    let mut idx = 1;
-                    if matches!(clause_upper.get(idx).map(String::as_str), Some("UNIQUE" | "FULLTEXT" | "SPATIAL")) {
-                        idx += 1;
-                    }
-                    if !matches!(clause_upper.get(idx).map(String::as_str), Some("INDEX" | "KEY")) {
-                        continue;
-                    }
-                    idx += 1;
-                    if clause_upper.get(idx).map(String::as_str) == Some("IF")
-                        && clause_upper.get(idx + 1).map(String::as_str) == Some("NOT")
-                        && clause_upper.get(idx + 2).map(String::as_str) == Some("EXISTS")
-                    {
-                        idx += 3;
-                    }
-                    // Optional index name before '(' or 'USING'.
-                    if clause_tokens.get(idx).is_some_and(|t| t != "(" && !t.eq_ignore_ascii_case("USING")) {
-                        idx += 1;
-                    }
-                    if clause_upper.get(idx).map(String::as_str) == Some("USING") {
-                        idx += 2;
-                    }
-                    if let Some((cols, _)) = parse_paren_list(clause_tokens, idx, grammar) {
-                        out.push((table.clone(), cols));
-                    }
-                }
-            }
-            _ => {}
         }
+        _ => {}
     }
-    out
 }

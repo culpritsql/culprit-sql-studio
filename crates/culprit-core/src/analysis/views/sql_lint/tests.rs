@@ -922,6 +922,44 @@ fn lint_and_apply_refuse_scripts_over_the_input_byte_bound() {
     assert!(super::apply_sql_fixes_in(&snapshot, &oversized, access, plans).is_err());
 }
 
+#[test]
+fn lint_sql_in_surfaces_subject_statement_and_workload_bound_limitations() {
+    let mut snapshot = lint_target_snapshot("public", "orders");
+    let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
+    let owner = roster.require(&snapshot.server.engine).unwrap();
+    let access = crate::EngineAccess::admitted(owner);
+    let plans = crate::CheckEngines::Admitted(&roster).plans();
+
+    let huge_col = "a".repeat(600);
+    let oversized_subject = format!("ALTER TABLE public.orders ADD COLUMN \"{huge_col}\" INT NOT NULL;");
+    assert!(
+        super::lint_sql_in(&snapshot, &oversized_subject, access, plans).is_err(),
+        "lint_sql_in must not silently drop subject validation limitations"
+    );
+
+    let many_statements = "SELECT 1;".repeat(2_049);
+    assert!(
+        super::lint_sql_in(&snapshot, &many_statements, access, plans).is_err(),
+        "lint_sql_in must refuse scripts over the statement cap"
+    );
+
+    if let Some(workload) = snapshot.workload.as_mut()
+        && let Some(query) = workload.queries.first_mut()
+    {
+        query.text = format!(
+            "SELECT {} FROM public.orders WHERE id = 1",
+            "a, ".repeat((culprit_checks::sql_lint::MAX_LINT_SQL_BYTES / 3) + 16)
+        );
+        query.plan = None;
+        query.last_seen = None;
+        query.executions = query.executions.max(5.0);
+    }
+    assert!(
+        super::lint_sql_in(&snapshot, "ALTER TABLE public.orders DROP COLUMN id;", access, plans).is_err(),
+        "oversized workload SQL must report a limitation instead of silently passing as clean"
+    );
+}
+
 fn lint_target_snapshot(schema: &str, name: &str) -> Snapshot {
     let mut snapshot = postgres_snapshot();
     let mut table = snapshot.tables[0].clone();

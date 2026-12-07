@@ -332,6 +332,7 @@ const fn make_grammar(
         bare_predicate_keywords: &[],
         reserved_identifiers: &[],
         dollar_quote,
+        as_dollar_routine_bodies: false,
         unicode_quotes: None,
         parenthesized_parameter_prefixes: b"",
         e_prefixed_string_escapes: false,
@@ -626,4 +627,27 @@ fn confirmed_spans_fail_closed_on_mode_ambiguity_and_unclosed_delimiters() {
     ] {
         assert!(confirmed_statement_spans(sql, &DUAL_BACKSLASH_GRAMMAR).is_empty(), "{sql}");
     }
+}
+
+#[test]
+fn script_over_statement_cap_and_statement_over_token_cap_are_bounded() {
+    let many_statements = "SELECT 1;".repeat(2_049);
+    assert_eq!(
+        try_split_statement_spans(&many_statements, &GRAMMAR).err(),
+        Some(SqlLintRefusal::TooManyStatements { max_statements: super::MAX_LINT_STATEMENTS }),
+        "scripts over the statement cap must be refused before unbounded allocation"
+    );
+    assert_eq!(
+        try_confirmed_statement_spans(&many_statements, &GRAMMAR),
+        Err(SqlLintRefusal::TooManyStatements { max_statements: super::MAX_LINT_STATEMENTS }),
+    );
+
+    let wide_statement = format!("SELECT {};", "1, ".repeat(9_000));
+    assert!(wide_statement.len() <= MAX_LINT_SQL_BYTES);
+    let outcome = lint(&wide_statement);
+    assert_eq!(
+        outcome.limitations,
+        vec![SqlLintLimitation::TooManyTokens { max_tokens: super::MAX_LINT_TOKENS_PER_STATEMENT }],
+        "statements over the token cap must record a typed limitation instead of allocating unbounded tokens"
+    );
 }

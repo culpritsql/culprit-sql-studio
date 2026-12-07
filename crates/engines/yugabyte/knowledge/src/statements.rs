@@ -273,7 +273,7 @@ impl StatementLayout {
                     .columns(sql_bytes.min(CollectionBudget::upper_limits().max_sql_bytes as usize)),
             );
             (
-                format!("{}.pg_stat_statements", grammar.quote_strict(schema)),
+                QuotedRelation::strict_schema(grammar, schema, "pg_stat_statements"),
                 statement_role,
                 limit.min(culprit_model::limits::MAX_CAPTURE_ROWS as usize),
             )
@@ -282,7 +282,7 @@ impl StatementLayout {
                 point_metrics(self, instruments).iter().map(|metric| format!("s.{0}::text AS {0}", metric.column)),
             );
             fields.push(projection(&self.columns, Projection::Point));
-            (self.function.as_str().to_owned(), None, limit)
+            (self.function.clone(), None, limit)
         };
         // This capture retains cumulative native counters from one node.
         Ok(family::point_sql(&function, database_oid, user_oid, definitions, &fields, limit))

@@ -51,7 +51,7 @@ async fn collect_with_base(
     client: &mut impl QueryRead,
     probe: &Probe,
     options: &SnapshotOptions,
-    base: &str,
+    base: &culprit_postgres_knowledge::statements::StatementsBase,
     info_relation: &culprit_postgres_knowledge::family::QuotedRelation,
     reset: Option<&str>,
 ) -> Result<Option<CollectedWorkload>> {
@@ -139,7 +139,10 @@ async fn window(
     Ok(knowledge::decode_window(row.as_ref()))
 }
 
-async fn query_families(client: &mut impl QueryRead, base: &str) -> Result<Vec<QueryFamily>> {
+async fn query_families(
+    client: &mut impl QueryRead,
+    base: &culprit_postgres_knowledge::statements::StatementsBase,
+) -> Result<Vec<QueryFamily>> {
     Ok(query(client, &knowledge::families_sql(base)).await?.iter().map(knowledge::family_of).collect())
 }
 
