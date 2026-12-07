@@ -1110,3 +1110,128 @@ fn deadlock_redaction_uses_one_path_scrubbing_fix_sql_and_process_database_acros
     let event_json = serde_json::to_string(&event).unwrap();
     assert!(!event_json.contains(canary_event), "redacted DeadlockEvent leaked db canary: {event_json}");
 }
+
+#[test]
+fn sql_disclosure_for_owner_and_redacted_always_pair_same_owner_dialect_and_grammar() {
+    use culprit_core::engine_ids::{MSSQL, POSTGRES};
+    use culprit_model::{
+        AdviceRelation, NewIndexSpec, Online, Properties,
+        disclosure::{QueryAccess, SqlDisclosure, publish_plan},
+        plan::{NodeKind, PlanFacts, PlanKind, PlanNode, PlanNodeFacts, PlanNodeNames, PortablePlan},
+    };
+
+    struct GrantAll;
+    impl QueryAccess for GrantAll {
+        fn allows_original_sql(&self, _owner: &culprit_model::EngineId) -> bool {
+            true
+        }
+    }
+
+    let roster = culprit_portable_roster::builtin_roster();
+    let pg = roster.require(&POSTGRES).unwrap();
+    let mssql = roster.require(&MSSQL).unwrap();
+
+    let mssql_index = mssql
+        .dialect()
+        .create_index_advice(&NewIndexSpec {
+            target: AdviceRelation::Qualified { schema: "dbo", table: "orders" },
+            unique: false,
+            name: "idx_orders_customer",
+            keys: &["customer_id".into()],
+            include: &[],
+            filter: None,
+            online: Online::No,
+        })
+        .expect("mssql creates index advice");
+    let mssql_stats = mssql
+        .dialect()
+        .refresh_statistics_advice(AdviceRelation::Parts(&["canary_mssql_db", "dbo", "orders"]))
+        .expect("mssql creates refresh statistics advice");
+    let pg_index = pg
+        .dialect()
+        .create_index_advice(&NewIndexSpec {
+            target: AdviceRelation::Qualified { schema: "public", table: "orders" },
+            unique: false,
+            name: "idx_orders_customer",
+            keys: &["customer_id".into()],
+            include: &[],
+            filter: None,
+            online: Online::No,
+        })
+        .expect("postgres creates index advice");
+
+    // 1. Switching owner from Postgres to MSSQL (from both granted and redacted disclosures) must
+    // drop the Postgres grant AND switch BOTH dialect and grammar to MSSQL.
+    for pg_policy in [SqlDisclosure::at_publication(pg, &GrantAll), SqlDisclosure::redacted_for_engine(pg)] {
+        let switched = pg_policy.for_owner(&mssql.id(), mssql.grammar());
+        assert!(!switched.allows_original(), "for_owner across engines must drop original grant");
+        let rendered_index = switched.present_advice(&mssql_index).unwrap();
+        assert!(
+            rendered_index.contains("[dbo].[orders]") && !rendered_index.contains("\"dbo\""),
+            "for_owner must quote with the target owner's dialect, got: {rendered_index}"
+        );
+        assert_eq!(
+            switched.present_advice(&mssql_stats).unwrap(),
+            "UPDATE STATISTICS [database].[dbo].[orders];"
+        );
+    }
+
+    // 2. Redacted disclosure constructed via SqlDisclosure::redacted must carry the owner's dialect
+    // and never silently drop advice SQL.
+    let pg_redacted = SqlDisclosure::redacted(pg.grammar());
+    let rendered_pg = pg_redacted.present_advice(&pg_index).unwrap();
+    assert!(
+        rendered_pg.contains("CREATE INDEX") && rendered_pg.contains("orders"),
+        "SqlDisclosure::redacted must render advice SQL for its owner, got: {rendered_pg}"
+    );
+
+    // 3. publish_plan must refuse a SqlDisclosure belonging to a different engine rather than
+    // silently redacting under the wrong owner's grammar.
+    let mssql_plan = culprit_core::Plan::from_parts(
+        PortablePlan {
+            engine: mssql.id(),
+            kind: PlanKind::Estimated,
+            statement: Some("SELECT 'secret' FROM [dbo].[orders]".into()),
+            total_cost: 1.0,
+            root: PlanNode {
+                id: 0,
+                names: PlanNodeNames::default(),
+                op: "TableScan".into(),
+                kind: NodeKind::Scan,
+                detail: None,
+                object: None,
+                index: None,
+                seek_predicate: None,
+                predicate: None,
+                est_rows: 1.0,
+                est_executions: 1.0,
+                act_rows: None,
+                act_executions: None,
+                rows_read: None,
+                table_rows: None,
+                subtree_cost: 1.0,
+                self_cost: 1.0,
+                act_time_ms: None,
+                runtime: None,
+                warnings: Vec::new(),
+                props: Properties::default(),
+                facts: PlanNodeFacts::default(),
+                children: Vec::new(),
+            },
+            warnings: Vec::new(),
+            index_hints: Vec::new(),
+            props: Properties::default(),
+            facts: PlanFacts::default(),
+            raw: None,
+            insights: None,
+            view: None,
+        },
+        None,
+    )
+    .unwrap();
+    let pg_granted = SqlDisclosure::at_publication(pg, &GrantAll);
+    assert!(
+        publish_plan(&mssql_plan, pg_granted).is_err(),
+        "publish_plan must refuse a SqlDisclosure owned by a different engine"
+    );
+}
