@@ -139,8 +139,9 @@ impl ActivityObservation {
         }
     }
 
-    /// Unscoped session-generation authority is deny-by-default: an absent session context or absent native
-    /// details never grants authority. Consumers that know the owning engine use the engine-scoped checks below.
+    /// Unscoped session-generation authority is test-only and deny-by-default: an absent session context or absent
+    /// native details never grants authority. Production consumers must use the engine-scoped checks below.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn has_session_generation_authority(&self) -> bool {
         if !self.key.is_valid() {
             return false;
@@ -255,6 +256,7 @@ impl ActivityObservation {
                 .and_then(|value| value.parse::<u64>().ok())
                 .is_some_and(|age| age >= policy.blocked_after_ms.into())
     }
+    #[cfg(any(test, feature = "test-support"))]
     pub fn conditions(&self, policy: &ActivityPolicy) -> Vec<ActivityCondition> {
         self.conditions_in_frame(policy, false, self.has_session_generation_authority())
     }
@@ -332,10 +334,10 @@ impl ActivityEvidence {
         blocking_observations(frame.index(), &rows)
     }
     pub fn validate(rows: &[ActivityObservation]) -> Result<()> {
-        ActivityIndex::new(rows).map(|_| ())
+        ActivityIndex::validate(rows)
     }
     pub fn validate_references<'a>(rows: impl IntoIterator<Item = &'a ActivityObservation>) -> Result<()> {
-        ActivityIndex::new(rows).map(|_| ())
+        ActivityIndex::validate(rows)
     }
     /// Validate one supplied population and return only its recorded native-generation refusals. Absence from
     /// this set supplies no source, scope, complete-population or positive generation authority.
@@ -421,8 +423,10 @@ impl ActivityEvidence {
     ) -> BTreeSet<ActivityKey> {
         culprit_protocol::activity::all_observed(&roots.iter().cloned().collect::<Vec<_>>(), frame.index())
     }
+    #[cfg(any(test, feature = "test-support"))]
     pub fn select(rows: &[ActivityObservation], policy: &ActivityPolicy) -> Result<Self> {
-        Self::select_index(&ActivityIndex::new(rows)?, policy, false)
+        let index = ActivityIndex::with_authority(rows, ActivityObservation::has_session_generation_authority)?;
+        Self::select_index(&index, policy, false)
     }
     pub fn select_for_profile(
         rows: &[ActivityObservation],
@@ -504,7 +508,7 @@ fn blocking_observations(index: &ActivityIndex<'_>, rows: &[ActivityObservation]
 
 pub(super) type ActivityIndex<'a> = culprit_protocol::activity::ActivityIndex<'a, ActivityObservation>;
 
-impl culprit_protocol::activity::ActivityFrameParticipant for ActivityObservation {
+impl culprit_protocol::activity::ActivityFrameEntry for ActivityObservation {
     fn activity_key(&self) -> &ActivityKey {
         &self.key
     }
@@ -517,12 +521,8 @@ impl culprit_protocol::activity::ActivityFrameParticipant for ActivityObservatio
         self.statement_identity.as_ref()
     }
 
-    fn is_valid(&self) -> bool {
+    fn entry_is_valid(&self) -> bool {
         ActivityObservation::is_valid(self)
-    }
-
-    fn has_session_generation_authority(&self) -> bool {
-        ActivityObservation::has_session_generation_authority(self)
     }
 }
 

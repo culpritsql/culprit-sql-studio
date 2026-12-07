@@ -23,7 +23,7 @@ pub use context::{
     bounded_context_for, bounded_context_for_index,
 };
 mod index;
-pub use index::{ActivityFrameParticipant, ActivityIndex};
+pub use index::{ActivityFrameEntry, ActivityFrameParticipant, ActivityIndex};
 mod session;
 mod session_progress;
 pub use session::{ActivitySessionContext, NativeSessionDetails};

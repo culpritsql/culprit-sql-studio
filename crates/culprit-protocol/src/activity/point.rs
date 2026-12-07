@@ -7,7 +7,8 @@ use culprit_model::{
 };
 
 use super::{
-    ActivityBlockingStatus, ActivityCounters, ActivityFrameParticipant, ActivityLock, ActivityWait, ActivityWaitOwner,
+    ActivityBlockingStatus, ActivityCounters, ActivityFrameEntry, ActivityFrameParticipant, ActivityLock, ActivityWait,
+    ActivityWaitOwner,
 };
 
 /// Native validation for a session in this reader's own engine.
@@ -63,7 +64,7 @@ impl<S: ActivitySession> ActivitySession for Option<Box<S>> {
     }
 }
 
-impl<Session: ActivitySession, Lock: ActivityLock> ActivityFrameParticipant for ActivityPoint<Session, Lock> {
+impl<Session: ActivitySession, Lock: ActivityLock> ActivityFrameEntry for ActivityPoint<Session, Lock> {
     fn blocking_owners(&self) -> &[ActivityWaitOwner] {
         self.wait.as_ref().map_or(&[], |wait| wait.owners.as_slice())
     }
@@ -76,7 +77,7 @@ impl<Session: ActivitySession, Lock: ActivityLock> ActivityFrameParticipant for 
         self.statement_identity.as_ref()
     }
 
-    fn is_valid(&self) -> bool {
+    fn entry_is_valid(&self) -> bool {
         ActivityIdentity {
             key: &self.key,
             idle: self.idle,
@@ -97,7 +98,9 @@ impl<Session: ActivitySession, Lock: ActivityLock> ActivityFrameParticipant for 
             && self.session.is_valid(&self.key, self.idle)
             && self.wait.as_ref().is_none_or(|wait| wait.is_valid_for(&self.key))
     }
+}
 
+impl<Session: ActivitySession, Lock: ActivityLock> ActivityFrameParticipant for ActivityPoint<Session, Lock> {
     fn has_session_generation_authority(&self) -> bool {
         self.key.is_valid() && self.session.has_session_generation_authority(&self.key)
     }
