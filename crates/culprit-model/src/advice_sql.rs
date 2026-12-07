@@ -1347,6 +1347,9 @@ mod tests {
             plan_prop_enums: &[],
             plan_fact_enums: &[],
             plan_fact_catalog_keys: &[],
+            plan_ident_keep_parts: 2,
+            plan_text_syntax: 0,
+            plan_sensitive_operators: &[],
         };
         static CATALOG: CatalogProfile = CatalogProfile {
             tables_dataset_proves_statistics_coverage: false,
