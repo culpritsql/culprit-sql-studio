@@ -1707,7 +1707,9 @@ mod tests {
             candidate_id: None,
         };
 
-        // R42b-H7: to_stored_in preserves AWS_IAM on supported engines and refuses unsupported auth kinds.
+        // R42b-H7 / R47a-H5: to_stored_in preserves AWS_IAM on supported engines and refuses unsupported auth kinds
+        // with each engine's declared refusal code.
+        let roster = crate::fixture_admission::fixture_roster();
         let pg_stored = to_stored(&make("pg-iam", engine_ids::POSTGRES, "db.rds.amazonaws.com", AuthKind::AWS_IAM))
             .expect("Postgres supports AWS_IAM");
         assert_eq!(pg_stored.auth, AuthKind::AWS_IAM);
@@ -1720,27 +1722,64 @@ mod tests {
             ("ch-aws-iam", engine_ids::CLICKHOUSE, AuthKind::AWS_IAM),
             ("mssql-none", engine_ids::MSSQL, AuthKind::NONE),
         ] {
+            let expected_code =
+                roster.require(&engine).unwrap().spec().require_auth_kind(auth.as_str(), "").unwrap_err().code;
             let err = to_stored(&make(label, engine, "db.example", auth))
                 .err()
                 .unwrap_or_else(|| panic!("{label}: to_stored must refuse unsupported auth"));
-            assert_eq!(err.code, culprit_core::ErrorCode::Unsupported, "{label}");
+            assert_eq!(err.code, expected_code, "{label}");
         }
 
-        // R42b-H7: unknown external auth providers are skipped, never coerced to PASSWORD.
+        // R42b-H7 / R47a-H6: unknown external auth providers are skipped with typed notices, never coerced to PASSWORD.
+        // Recognised-but-unsupported spellings are named; hostile/unrecognised values are never echoed.
         let ads_unknown = r#"{"datasource.connections":[
             {"providerName":"MSSQL","options":{"server":"sql.example","authenticationType":"Kerberos","connectionName":"ads-krb"}},
             {"providerName":"MSSQL","options":{"server":"sql.example","authenticationType":"ActiveDirectoryIntegrated","connectionName":"ads-adi"}},
             {"providerName":"PGSQL","options":{"server":"pg.example","authenticationType":"GSSAPI","connectionName":"ads-gss"}},
             {"providerName":"PGSQL","options":{"server":"pg.example","authenticationType":"CANARY_UNKNOWN_ADS","connectionName":"ads-hostile"}}
         ]}"#;
-        assert!(parse_vscode_settings(ImportSource::Ads, ads_unknown, "settings.json").unwrap().is_empty());
+        let ads_parsed = super::parse_vscode_settings(ImportSource::Ads, ads_unknown, "settings.json", roster).unwrap();
+        assert!(ads_parsed.candidates.is_empty());
+        assert_eq!(ads_parsed.skipped.len(), 4);
+        assert_eq!(
+            ads_parsed.skipped.iter().find(|s| s.alias == "ads-krb").unwrap().reason,
+            ImportSkipReason::UnsupportedAuthProvider { provider: Some("Kerberos".into()) }
+        );
+        assert_eq!(
+            ads_parsed.skipped.iter().find(|s| s.alias == "ads-adi").unwrap().reason,
+            ImportSkipReason::UnsupportedAuthProvider { provider: Some("ActiveDirectoryIntegrated".into()) }
+        );
+        assert_eq!(
+            ads_parsed.skipped.iter().find(|s| s.alias == "ads-gss").unwrap().reason,
+            ImportSkipReason::UnsupportedAuthProvider { provider: Some("GSSAPI".into()) }
+        );
+        assert_eq!(
+            ads_parsed.skipped.iter().find(|s| s.alias == "ads-hostile").unwrap().reason,
+            ImportSkipReason::UnsupportedAuthProvider { provider: None }
+        );
+        assert!(!serde_json::to_string(&ads_parsed.skipped).unwrap().contains("CANARY_UNKNOWN_ADS"));
 
         let dbeaver_unknown = r#"{"connections":{
             "a":{"provider":"sqlserver","name":"db-krb","configuration":{"host":"sql.example","auth-model":"sqlserver_kerberos"}},
             "b":{"provider":"postgresql","name":"db-x509","configuration":{"host":"pg.example","auth-model":"x509"}},
             "c":{"provider":"mysql","name":"db-hostile","configuration":{"host":"my.example","auth-model":"CANARY_UNKNOWN_DB"}}
         }}"#;
-        assert!(parse_dbeaver(dbeaver_unknown, "data-sources.json").unwrap().is_empty());
+        let db_parsed = super::parse_dbeaver(dbeaver_unknown, "data-sources.json", roster).unwrap();
+        assert!(db_parsed.candidates.is_empty());
+        assert_eq!(db_parsed.skipped.len(), 3);
+        assert_eq!(
+            db_parsed.skipped.iter().find(|s| s.alias == "db-krb").unwrap().reason,
+            ImportSkipReason::UnsupportedAuthProvider { provider: Some("Kerberos".into()) }
+        );
+        assert_eq!(
+            db_parsed.skipped.iter().find(|s| s.alias == "db-x509").unwrap().reason,
+            ImportSkipReason::UnsupportedAuthProvider { provider: Some("x509".into()) }
+        );
+        assert_eq!(
+            db_parsed.skipped.iter().find(|s| s.alias == "db-hostile").unwrap().reason,
+            ImportSkipReason::UnsupportedAuthProvider { provider: None }
+        );
+        assert!(!serde_json::to_string(&db_parsed.skipped).unwrap().contains("CANARY_UNKNOWN_DB"));
 
         let datagrip_unknown = r#"<project>
             <data-source name="dg-krb"><driver-ref>postgresql</driver-ref><auth-provider>kerberos</auth-provider>
@@ -1750,32 +1789,79 @@ mod tests {
             <data-source name="dg-hostile"><driver-ref>mysql</driver-ref><auth-provider>CANARY_UNKNOWN_DG</auth-provider>
               <jdbc-url>jdbc:mysql://my.example/shop</jdbc-url></data-source>
         </project>"#;
-        assert!(parse_datagrip(datagrip_unknown, "dataSources.xml", &BTreeMap::new()).unwrap().is_empty());
+        let dg_parsed = super::parse_datagrip(datagrip_unknown, "dataSources.xml", &BTreeMap::new(), roster).unwrap();
+        assert!(dg_parsed.candidates.is_empty());
+        assert_eq!(dg_parsed.skipped.len(), 3);
+        assert_eq!(
+            dg_parsed.skipped.iter().find(|s| s.alias == "dg-krb").unwrap().reason,
+            ImportSkipReason::UnsupportedAuthProvider { provider: Some("Kerberos".into()) }
+        );
+        assert_eq!(
+            dg_parsed.skipped.iter().find(|s| s.alias == "dg-okta").unwrap().reason,
+            ImportSkipReason::UnsupportedAuthProvider { provider: Some("Okta".into()) }
+        );
+        assert_eq!(
+            dg_parsed.skipped.iter().find(|s| s.alias == "dg-hostile").unwrap().reason,
+            ImportSkipReason::UnsupportedAuthProvider { provider: None }
+        );
+        assert!(!serde_json::to_string(&dg_parsed.skipped).unwrap().contains("CANARY_UNKNOWN_DG"));
 
-        // R42b-H7: aws-iam maps to AuthKind::AWS_IAM when engine supports it, else skipped (never PASSWORD).
+        // R42b-H7: aws-iam maps to AuthKind::AWS_IAM when engine supports it, else skipped with typed notice.
         let dbeaver_iam = r#"{"connections":{
             "pg":{"provider":"postgresql","name":"pg-iam","configuration":{"host":"pg.rds.amazonaws.com","database":"shop","user":"iam_user","auth-model":"aws-iam"}},
             "my":{"provider":"mysql","name":"my-iam","configuration":{"host":"my.rds.amazonaws.com","database":"shop","user":"iam_user","auth-model":"aws_iam"}},
             "ms":{"provider":"sqlserver","name":"ms-iam","configuration":{"host":"ms.rds.amazonaws.com","database":"shop","auth-model":"aws-iam"}},
             "yb":{"provider":"postgresql","driver":"yugabytedb","name":"yb-iam","configuration":{"host":"yb.example","database":"shop","auth-model":"aws-iam"}}
         }}"#;
-        let iam_rows = parse_dbeaver(dbeaver_iam, "data-sources.json").unwrap();
+        let iam_parsed = super::parse_dbeaver(dbeaver_iam, "data-sources.json", roster).unwrap();
+        let iam_rows = finish(iam_parsed.candidates).unwrap();
         assert_eq!(iam_rows.len(), 2, "only PG and MySQL support aws-iam: {iam_rows:?}");
         for row in &iam_rows {
             assert_eq!(row.auth, AuthKind::AWS_IAM, "{}", row.alias);
         }
+        assert_eq!(iam_parsed.skipped.len(), 2);
+        for skipped_alias in ["ms-iam", "yb-iam"] {
+            assert_eq!(
+                iam_parsed.skipped.iter().find(|s| s.alias == skipped_alias).unwrap().reason,
+                ImportSkipReason::UnsupportedEngineAuth { auth: AuthKind::AWS_IAM },
+                "{skipped_alias}"
+            );
+        }
 
-        // R42b-H7: Authentication= in embedded connection strings survives parse_for_import,
-        // and conflicting/unsupported Authentication= selectors are skipped, never coerced to PASSWORD.
+        // R42b-H7 / R47a-H6: Authentication= in embedded connection strings survives parse_for_import,
+        // and conflicting (including structured-vs-URL) or unsupported selectors are skipped with typed notices.
         let ads_connstr_auth = r#"{"datasource.connections":[
             {"providerName":"MSSQL","options":{"connectionString":"Server=shop.database.windows.net;Database=shop;Authentication=Active Directory Default","connectionName":"ads-entra-cs"}},
             {"providerName":"MSSQL","options":{"connectionString":"Server=shop.database.windows.net;Database=shop;Authentication=ActiveDirectoryDefault;Authentication=SqlPassword","connectionName":"ads-conflict-cs"}},
-            {"providerName":"MSSQL","options":{"connectionString":"Server=shop.database.windows.net;Database=shop;Authentication=ActiveDirectoryIntegrated","connectionName":"ads-adi-cs"}}
+            {"providerName":"MSSQL","options":{"authenticationType":"SqlLogin","connectionString":"Server=shop.database.windows.net;Database=shop;Authentication=ActiveDirectoryDefault","connectionName":"ads-struct-vs-url"}},
+            {"providerName":"MSSQL","options":{"connectionString":"Server=shop.database.windows.net;Database=shop;Authentication=ActiveDirectoryIntegrated","connectionName":"ads-adi-cs"}},
+            {"providerName":"MSSQL","options":{"connectionString":"Server=shop.database.windows.net;Database=shop;Authentication=CANARY_HOSTILE_CS","connectionName":"ads-hostile-cs"}}
         ]}"#;
-        let cs_rows = parse_vscode_settings(ImportSource::Ads, ads_connstr_auth, "settings.json").unwrap();
+        let cs_parsed = super::parse_vscode_settings(ImportSource::Ads, ads_connstr_auth, "settings.json", roster).unwrap();
+        let cs_rows = finish(cs_parsed.candidates).unwrap();
         assert_eq!(cs_rows.len(), 1, "only valid Authentication= survives: {cs_rows:?}");
         assert_eq!(cs_rows[0].alias, "ads-entra-cs");
         assert_eq!(cs_rows[0].auth, AuthKind::ENTRA);
+        assert_eq!(cs_parsed.skipped.len(), 4);
+        assert_eq!(
+            cs_parsed.skipped.iter().find(|s| s.alias == "ads-conflict-cs").unwrap().reason,
+            ImportSkipReason::ConflictingAuthSelector
+        );
+        assert_eq!(
+            cs_parsed.skipped.iter().find(|s| s.alias == "ads-struct-vs-url").unwrap().reason,
+            ImportSkipReason::ConflictingAuthSelector
+        );
+        let adi_notice = cs_parsed.skipped.iter().find(|s| s.alias == "ads-adi-cs").unwrap();
+        assert_eq!(
+            adi_notice.reason,
+            ImportSkipReason::UnsupportedAuthSelector { flow: Some("ActiveDirectoryIntegrated".into()) }
+        );
+        assert!(adi_notice.message.contains("ActiveDirectoryIntegrated"));
+        assert_eq!(
+            cs_parsed.skipped.iter().find(|s| s.alias == "ads-hostile-cs").unwrap().reason,
+            ImportSkipReason::UnsupportedAuthSelector { flow: None }
+        );
+        assert!(!serde_json::to_string(&cs_parsed.skipped).unwrap().contains("CANARY_HOSTILE_CS"));
 
         // Final-engine classification: YugabyteDB entry with jdbc:postgresql:// URL classifies options against YUGABYTE.
         let yb_region = r#"<project><data-source name="yb-region"><driver-ref>yugabytedb</driver-ref>

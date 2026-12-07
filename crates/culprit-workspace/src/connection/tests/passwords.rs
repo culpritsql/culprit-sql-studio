@@ -1089,18 +1089,27 @@ fn import_connections_never_coerces_aws_iam_and_refuses_unsupported_engine_auth(
         assert_eq!(stored.auth, AuthKind::AWS_IAM, "{alias} stored row must retain AWS_IAM");
     }
 
-    // R44a-H2: engines that do not support AWS_IAM refuse it with Unsupported (never coerce to PASSWORD).
+    // R44a-H2 / R47a-H5: engines that do not support AWS_IAM refuse it with each engine's declared refusal code
+    // (never coerce to PASSWORD).
     for (alias, engine, host) in [
         ("mssql-iam", engine_ids::MSSQL, "reports.abc.us-east-1.rds.amazonaws.com"),
         ("yb-iam", engine_ids::YUGABYTE, "yb.example.invalid"),
         ("ch-iam", engine_ids::CLICKHOUSE, "ch.example.invalid"),
     ] {
+        let expected_code = ws
+            .roster()
+            .require(&engine)
+            .unwrap()
+            .spec()
+            .require_auth_kind(AuthKind::AWS_IAM.as_str(), "")
+            .unwrap_err()
+            .code;
         let row = make_candidate(alias, engine, host, AuthKind::AWS_IAM);
         let err = ws
             .import_connections_in(&[row])
             .err()
             .unwrap_or_else(|| panic!("{alias}: unsupported AWS_IAM must be refused"));
-        assert_eq!(err.code, ErrorCode::Unsupported, "{alias}");
+        assert_eq!(err.code, expected_code, "{alias}");
         assert!(ws.store.get(alias).is_err(), "{alias} must not be stored on refusal");
     }
 }
