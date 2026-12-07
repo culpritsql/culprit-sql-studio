@@ -479,3 +479,130 @@ async fn analyze_capture_on_stats_redacts_blocking_sql_and_identities_and_refuse
         host.server.handle("fixture", LOCAL_CAPTURE_TOOL, census_args.as_object().unwrap().clone()).await;
     assert_ne!(query_census.is_error, Some(true), "{}", body(&query_census));
 }
+
+#[tokio::test]
+async fn analyze_capture_checks_grant_before_lookup_requires_token_on_stats_and_masks_blocking_prose_and_refs() {
+    use culprit_collector_host::{
+        analytical::test_support::LocalCaptureFixture,
+        outbox::{CaptureRoute, CompletedCaptureBudget},
+    };
+    use culprit_core::evidence::test_support::blocking_evidence_with_backend_context;
+    use culprit_core::telemetry::SourceShutdown;
+    use culprit_workspace::OutboxCaptureReader;
+
+    // 1. Grant check runs BEFORE touching the reader/outbox: an absent observation_id with an unprojected
+    //    analysis (`session_census`) on Stats must return PermissionDenied with 0 reader invocations (no oracle).
+    let mut host = Host::new();
+    let counter_reader = Arc::new(RefusedReader(AtomicUsize::new(0)));
+    host.server = host.server.clone().with_local_captures(counter_reader.clone());
+    host.server.ws.set_agent_access("local-evidence", AgentAccess::Stats).unwrap();
+    let absent_unprojected = json!({
+        "connection": "local-evidence",
+        "observation_id": "f".repeat(32),
+        "analysis": "session_census",
+    });
+    let denied = host
+        .server
+        .handle("fixture", LOCAL_CAPTURE_TOOL, absent_unprojected.as_object().unwrap().clone())
+        .await;
+    assert_eq!(denied.is_error, Some(true), "{}", body(&denied));
+    assert_eq!(body(&denied)["error"]["code"], "permission_denied", "{}", body(&denied));
+    assert_eq!(
+        counter_reader.0.load(Ordering::SeqCst),
+        0,
+        "unprojected analysis on Stats must be refused before invoking LocalCaptureReader"
+    );
+
+    // 2. On Stats, raw observation_id, malformed string, and absent token all return identical NotFound,
+    //    while the keyed ObservationId token succeeds, masks blocking/metadata_queue prose, and keys references.
+    let (source, rows) = blocking_evidence_with_backend_context();
+    let mut host = Host::with_saved_connection(culprit_core::engine_ids::POSTGRES, "postgres://reader@localhost/shop");
+    host.server.ws.set_agent_access("local-evidence", AgentAccess::Stats).unwrap();
+    let admitted = host.server.ws.agent_read("local-evidence").unwrap();
+    let saved = admitted.local_capture_route();
+    let route = CaptureRoute { id: saved.id, generation: saved.generation };
+    let masker = admitted.identity_masker();
+    let blocking_fixture =
+        LocalCaptureFixture::with_shutdown_on(source, rows, SourceShutdown::Quiescent, route).await;
+    drop(admitted);
+    host.server = host.server.clone().with_local_captures(Arc::new(
+        OutboxCaptureReader::delivery(
+            blocking_fixture.outbox.as_ref().unwrap().delivery(),
+            CompletedCaptureBudget::default(),
+            Arc::new(culprit_portable_roster::builtin_roster()),
+        )
+        .unwrap(),
+    ));
+    let raw_id = blocking_fixture.manifest.capture.observation_id.clone();
+    let valid_token = masker.mask(culprit_model::SensitiveKind::ObservationId, &raw_id);
+    let absent_token = masker.mask(culprit_model::SensitiveKind::ObservationId, "absent-capture-id");
+
+    let call_blocking = |id: &str| {
+        let server = host.server.clone();
+        let args = json!({
+            "connection": "local-evidence",
+            "observation_id": id,
+            "analysis": "blocking",
+        })
+        .as_object()
+        .unwrap()
+        .clone();
+        async move { server.handle("fixture", LOCAL_CAPTURE_TOOL, args).await }
+    };
+
+    let raw_reply = call_blocking(&raw_id).await;
+    let malformed_reply = call_blocking("not-a-valid-token").await;
+    let absent_reply = call_blocking(&absent_token).await;
+    assert_eq!(raw_reply.is_error, Some(true), "raw observation_id must be refused on Stats: {}", body(&raw_reply));
+    assert_eq!(body(&raw_reply)["error"]["code"], "not_found", "{}", body(&raw_reply));
+    assert_eq!(
+        serde_json::to_value(&raw_reply).unwrap(),
+        serde_json::to_value(&malformed_reply).unwrap(),
+        "raw observation_id and malformed id must produce identical NotFound replies on Stats"
+    );
+    assert_eq!(
+        serde_json::to_value(&raw_reply).unwrap(),
+        serde_json::to_value(&absent_reply).unwrap(),
+        "raw observation_id and absent token must produce identical NotFound replies on Stats"
+    );
+
+    let token_reply = call_blocking(&valid_token).await;
+    assert_ne!(token_reply.is_error, Some(true), "keyed observation token must succeed on Stats: {}", body(&token_reply));
+    let payload = body(&token_reply);
+    for field in ["title", "summary", "investigation", "verify"] {
+        let text = payload["blocking"][field].as_str().unwrap_or_default();
+        assert!(text.is_empty() || text == "…", "blocking.{field} was not masked on Stats: {text:?}");
+    }
+    for line in payload["blocking"]["limitations"].as_array().into_iter().flatten() {
+        let text = line.as_str().unwrap_or_default();
+        assert!(text.is_empty() || text == "…", "blocking.limitations entry not masked on Stats: {text:?}");
+    }
+    let mq = &payload["blocking"]["metadata_queue"];
+    let mq_summary = mq["summary"].as_str().unwrap_or_default();
+    assert!(mq_summary.is_empty() || mq_summary == "…", "metadata_queue.summary not masked: {mq_summary:?}");
+    for line in mq["limitations"].as_array().into_iter().flatten() {
+        let text = line.as_str().unwrap_or_default();
+        assert!(text.is_empty() || text == "…", "metadata_queue.limitations not masked: {text:?}");
+    }
+    for exp in mq["explanations"].as_array().into_iter().flatten() {
+        for field in ["investigation", "verify"] {
+            let text = exp[field].as_str().unwrap_or_default();
+            assert!(text.is_empty() || text == "…", "metadata_queue.explanations[].{field} not masked: {text:?}");
+        }
+    }
+    // References under Stats must be keyed tokens (`redacted-...`), never bare unkeyed SHA-256 hex digests.
+    for ptr in ["/original/reference", "/followup/reference"] {
+        let reference = payload.pointer(ptr).and_then(Value::as_str).unwrap_or_default();
+        assert!(
+            reference.starts_with("redacted-"),
+            "{ptr} must use keyed IdentityMasker token on Stats, got `{reference}`"
+        );
+    }
+    if let Some(chain) = payload["blocking"]["chains"].as_array().and_then(|arr| arr.first()) {
+        let reference = chain["reference"].as_str().unwrap_or_default();
+        assert!(
+            reference.starts_with("redacted-"),
+            "blocking chain reference must use keyed IdentityMasker token on Stats, got `{reference}`"
+        );
+    }
+}

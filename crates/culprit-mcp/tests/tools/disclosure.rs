@@ -1765,3 +1765,256 @@ async fn dashboard_on_stats_fails_closed_when_saved_report_is_corrupt() {
     let (failed, body) = call(&s, "dashboard", json!({ "connection": CONNECTION, "live": true })).await;
     assert!(failed, "dashboard on Stats must not swallow saved-report read errors: {body}");
 }
+
+#[tokio::test]
+async fn what_changed_refuses_workload_population_on_stats_before_any_read() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct CountingChangesProvider {
+        inner: Replay,
+        period_calls: Arc<AtomicUsize>,
+    }
+    #[async_trait]
+    impl Provider for CountingChangesProvider {
+        fn engine(&self) -> culprit_core::ResolvedEngine {
+            self.inner.engine()
+        }
+        async fn probe(&self) -> Result<ServerInfo> {
+            self.inner.probe().await
+        }
+        async fn acquire(&self, name: &str, options: &SnapshotOptions) -> Result<culprit_core::SnapshotAcquisition> {
+            self.inner.acquire(name, options).await
+        }
+        async fn run(&self, sql: &str, limit: usize) -> Result<ResultSet> {
+            self.inner.run(sql, limit).await
+        }
+        async fn explain(&self, sql: &str, mode: ExplainMode) -> Result<Plan> {
+            self.inner.explain(sql, mode).await
+        }
+        async fn stored_plan(&self, query_id: &str, plan_id: &str) -> Result<Option<Plan>> {
+            self.inner.stored_plan(query_id, plan_id).await
+        }
+        async fn live(&self) -> Result<LiveState> {
+            self.inner.live().await
+        }
+        async fn period_stats(
+            &self,
+            _baseline: &culprit_core::Period,
+            _recent: &culprit_core::Period,
+            _population: Option<&culprit_core::telemetry::NativeIdentity>,
+        ) -> Result<Option<culprit_core::changes::PeriodData>> {
+            self.period_calls.fetch_add(1, Ordering::SeqCst);
+            Ok(None)
+        }
+    }
+
+    let calls = Arc::new(AtomicUsize::new(0));
+    let calls_ref = calls.clone();
+    let replay = Arc::new(report());
+    let factory: culprit_workspace::ProviderFactory = Arc::new(move |_, _| {
+        Ok(Box::new(CountingChangesProvider {
+            inner: Replay { report: replay.clone() },
+            period_calls: calls_ref.clone(),
+        }))
+    });
+    let f = fixture_with_factory("what-changed-pop-oracle", Some(factory));
+    f.ws.set_agent_access(CONNECTION, AgentAccess::Stats).unwrap();
+    let s = server(&f, Options::default());
+
+    let (failed, body) = call(
+        &s,
+        "what_changed",
+        json!({ "connection": CONNECTION, "workload_population": "secret_population_canary" }),
+    )
+    .await;
+    assert!(failed, "what_changed with workload_population must be refused on Stats: {body}");
+    assert_eq!(body["error"]["code"], "permission_denied", "{body}");
+    assert_eq!(calls.load(Ordering::SeqCst), 0, "provider must not be invoked when workload_population is denied");
+}
+
+#[tokio::test]
+async fn query_progress_requires_session_token_on_stats_and_refuses_raw_identically_to_absent() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct CountingProgressProvider {
+        inner: Replay,
+        live_calls: Arc<AtomicUsize>,
+        progress_calls: Arc<AtomicUsize>,
+    }
+    #[async_trait]
+    impl Provider for CountingProgressProvider {
+        fn engine(&self) -> culprit_core::ResolvedEngine {
+            self.inner.engine()
+        }
+        async fn probe(&self) -> Result<ServerInfo> {
+            self.inner.probe().await
+        }
+        async fn acquire(&self, name: &str, options: &SnapshotOptions) -> Result<culprit_core::SnapshotAcquisition> {
+            self.inner.acquire(name, options).await
+        }
+        async fn run(&self, sql: &str, limit: usize) -> Result<ResultSet> {
+            self.inner.run(sql, limit).await
+        }
+        async fn explain(&self, sql: &str, mode: ExplainMode) -> Result<Plan> {
+            self.inner.explain(sql, mode).await
+        }
+        async fn stored_plan(&self, query_id: &str, plan_id: &str) -> Result<Option<Plan>> {
+            self.inner.stored_plan(query_id, plan_id).await
+        }
+        async fn live(&self) -> Result<LiveState> {
+            self.live_calls.fetch_add(1, Ordering::SeqCst);
+            let mut live = self.inner.live().await?;
+            live.sessions = vec![
+                serde_json::from_value(json!({
+                    "id": "42",
+                    "state": "active",
+                    "user": "alice",
+                    "host": "app.internal",
+                    "application": "orders-api",
+                    "sql": "SELECT 1",
+                }))
+                .unwrap(),
+            ];
+            Ok(live)
+        }
+        async fn query_progress(&self, session: &str, _with_plan: bool) -> Result<culprit_core::QueryProgress> {
+            self.progress_calls.fetch_add(1, Ordering::SeqCst);
+            Ok(culprit_core::QueryProgress::unobserved(
+                session,
+                self.inner.engine().id(),
+                "2026-10-11T12:00:00Z".into(),
+            ))
+        }
+    }
+
+    let live_calls = Arc::new(AtomicUsize::new(0));
+    let progress_calls = Arc::new(AtomicUsize::new(0));
+    let lc = live_calls.clone();
+    let pc = progress_calls.clone();
+    let replay = Arc::new(report());
+    let factory: culprit_workspace::ProviderFactory = Arc::new(move |_, _| {
+        Ok(Box::new(CountingProgressProvider {
+            inner: Replay { report: replay.clone() },
+            live_calls: lc.clone(),
+            progress_calls: pc.clone(),
+        }))
+    });
+    let f = fixture_with_factory("progress-token-oracle", Some(factory));
+    f.ws.set_agent_access(CONNECTION, AgentAccess::Stats).unwrap();
+    let masker = f.ws.identity_masker();
+    let valid_token = masker.mask(culprit_model::SensitiveKind::SessionId, "42");
+    let absent_token = masker.mask(culprit_model::SensitiveKind::SessionId, "9999");
+    let s = server(&f, Options::default());
+
+    let (raw_failed, raw_body) = call(&s, "query_progress", json!({ "connection": CONNECTION, "session": "42" })).await;
+    let (bad_failed, bad_body) =
+        call(&s, "query_progress", json!({ "connection": CONNECTION, "session": "invalid session" })).await;
+    assert!(raw_failed && bad_failed, "raw and malformed sessions must fail on Stats: {raw_body} / {bad_body}");
+    assert_eq!(raw_body["error"]["code"], "not_found", "{raw_body}");
+    assert_eq!(raw_body, bad_body, "raw session and malformed session must return identical NotFound on Stats");
+    assert_eq!(live_calls.load(Ordering::SeqCst), 0, "non-token session must not call provider.live()");
+    assert_eq!(progress_calls.load(Ordering::SeqCst), 0, "non-token session must not call provider.query_progress()");
+
+    let (absent_failed, absent_body) =
+        call(&s, "query_progress", json!({ "connection": CONNECTION, "session": absent_token })).await;
+    assert!(absent_failed, "absent session token must fail on Stats: {absent_body}");
+    assert_eq!(absent_body, raw_body, "absent token and raw session must return identical NotFound on Stats");
+    assert_eq!(progress_calls.load(Ordering::SeqCst), 0);
+
+    let (ok_failed, ok_body) =
+        call(&s, "query_progress", json!({ "connection": CONNECTION, "session": valid_token })).await;
+    assert!(!ok_failed, "valid live session token must succeed on Stats: {ok_body}");
+    assert_eq!(ok_body["session"], valid_token);
+    assert_eq!(progress_calls.load(Ordering::SeqCst), 1);
+
+    // At Query, raw session ID works directly as before.
+    f.ws.set_agent_access(CONNECTION, AgentAccess::Query).unwrap();
+    let (query_failed, query_body) =
+        call(&s, "query_progress", json!({ "connection": CONNECTION, "session": "42" })).await;
+    assert!(!query_failed, "raw session id must work on Query: {query_body}");
+    assert_eq!(query_body["session"], "42");
+}
+
+#[tokio::test]
+async fn lint_sql_on_stats_ignores_masked_snapshot_canaries_and_matches_query_schema_findings() {
+    let roster = culprit_portable_roster::builtin_roster();
+    let pg = roster.require(&culprit_core::engine_ids::POSTGRES).unwrap();
+
+    let make_host = |tag: &str, plant_canaries: bool| {
+        let mut snap: culprit_core::SnapshotDraft =
+            serde_json::from_str(include_str!("../../../../fixtures/postgres-demo.json")).unwrap();
+        if plant_canaries {
+            snap.server.database = "canary_lint_db_secret".into();
+            snap.server.version = "PostgreSQL 16.4 (canary_lint_host_secret)".into();
+            if let Some(col) = snap.columns.first_mut() {
+                col.default = Some("'canary_lint_default_secret'".into());
+            }
+            if let Some(q) = snap.workload.as_mut().and_then(|w| w.queries.first_mut()) {
+                q.text = "SELECT id FROM canary_lint_db_qualifier.public.orders WHERE note = 'canary_lint_literal_secret'"
+                    .into();
+            }
+        }
+        let analyzed = culprit_core::analysis::analyze_admitted(snap, &[], &roster, pg).unwrap();
+        let f = fixture_with_factory(tag, None);
+        f.ws.add_connection(NewConnection {
+            name: "pg-lint".into(),
+            input: "postgres://reader@localhost/shop".into(),
+            engine: Some(culprit_core::engine_ids::POSTGRES),
+            ..Default::default()
+        })
+        .unwrap();
+        f.ws.set_agent_access("pg-lint", AgentAccess::Stats).unwrap();
+        culprit_workspace::reports::save_for_connection(&f.ws, "pg-lint", &analyzed).unwrap();
+        f
+    };
+
+    let clean = make_host("lint-stats-clean", false);
+    let canary = make_host("lint-stats-canary", true);
+    let s_clean = server(&clean, Options::default());
+    let s_canary = server(&canary, Options::default());
+
+    // Probing a column named after the planted 3-part DB qualifier must NOT change lint output on Stats.
+    let probe_sql = "ALTER TABLE public.orders DROP COLUMN canary_lint_db_qualifier;";
+    let (clean_failed, clean_probe) =
+        call(&s_clean, "lint_sql", json!({ "connection": "pg-lint", "sql": probe_sql })).await;
+    let (canary_failed, canary_probe) =
+        call(&s_canary, "lint_sql", json!({ "connection": "pg-lint", "sql": probe_sql })).await;
+    assert_eq!(clean_failed, canary_failed, "lint_sql error status changed when masked canary was planted");
+    assert_eq!(
+        clean_probe["findings"], canary_probe["findings"],
+        "lint_sql findings on Stats must not depend on masked snapshot properties"
+    );
+    assert_eq!(
+        clean_probe["error"], canary_probe["error"],
+        "lint_sql error text on Stats must not depend on masked snapshot properties"
+    );
+    let serialized = canary_probe.to_string();
+    for secret in [
+        "canary_lint_db_secret",
+        "canary_lint_host_secret",
+        "canary_lint_default_secret",
+        "canary_lint_literal_secret",
+    ] {
+        assert!(!serialized.contains(secret), "lint_sql on Stats leaked `{secret}`: {serialized}");
+    }
+
+    // Ordinary schema/table/column/index lint findings match between Stats and Query on the demo snapshot.
+    let ordinary_sql = "CREATE INDEX idx_orders_created_at ON public.orders (created_at);";
+    let stats_ordinary = success(&s_clean, "lint_sql", json!({ "connection": "pg-lint", "sql": ordinary_sql })).await;
+    clean.ws.set_agent_access("pg-lint", AgentAccess::Query).unwrap();
+    let query_ordinary = success(&s_clean, "lint_sql", json!({ "connection": "pg-lint", "sql": ordinary_sql })).await;
+    let stats_checks: Vec<_> = stats_ordinary["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| (f["check"].clone(), f["severity"].clone()))
+        .collect();
+    let query_checks: Vec<_> = query_ordinary["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| (f["check"].clone(), f["severity"].clone()))
+        .collect();
+    assert!(!stats_checks.is_empty(), "expected lint_sql findings on demo snapshot");
+    assert_eq!(stats_checks, query_checks, "ordinary lint_sql schema findings must match between Stats and Query");
+}
