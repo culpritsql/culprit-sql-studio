@@ -44,7 +44,7 @@ fn saved(workspace: &Workspace, name: &str) {
         .add_connection(NewConnection {
             name: name.into(),
             input: "mssql://reader@fixture.invalid/sample".into(),
-            auth: Some(AuthKind::NONE),
+            auth: Some(AuthKind::PASSWORD),
             ..Default::default()
         })
         .unwrap();

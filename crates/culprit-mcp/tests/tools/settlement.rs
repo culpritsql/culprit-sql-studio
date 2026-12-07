@@ -338,7 +338,7 @@ async fn assert_approved_read_settlement(loss: Option<QueryGrantLoss>, provider_
                 ws.add_connection(culprit_workspace::NewConnection {
                     name: alias.into(),
                     input: "mssql://reader@replacement.invalid/orders".into(),
-                    auth: Some(culprit_core::AuthKind::NONE),
+                    auth: Some(culprit_core::AuthKind::PASSWORD),
                     ..Default::default()
                 })
                 .unwrap();

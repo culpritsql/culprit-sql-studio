@@ -276,7 +276,10 @@ async fn registered_authentication_providers_cannot_read_each_others_stored_secr
 
 #[tokio::test]
 async fn unknown_provider_auth_kind_refuses_connection_without_reading_password_secrets() {
-    let fixture = fixture(AuthKind::parse("unregistered-idp").unwrap(), None);
+    let fixture = fixture(AuthKind::NONE, None);
+    let mut stored = fixture.workspace.store.get("fixture").unwrap();
+    stored.auth = AuthKind::parse("unregistered-idp").unwrap();
+    fixture.workspace.store.put("fixture", stored).unwrap();
     let error = fixture.workspace.connection_service().provider("fixture").await.err().unwrap();
     assert_eq!(error.code, ErrorCode::Unsupported);
     assert_eq!(fixture.factories.load(Ordering::SeqCst), 0);

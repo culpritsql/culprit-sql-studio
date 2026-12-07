@@ -122,13 +122,15 @@ fn explicit_saved_password_is_cleaned_up_for_non_password_auth() {
             keychain.clone(),
             std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
         );
+        // Seed a legacy stored row with non-password auth and an existing staged password account.
         ws.add_connection(NewConnection {
             name: "shop".into(),
             input: "mssql://reader:example-password@db.invalid/shop".into(),
-            auth: Some(AuthKind::ENTRA),
+            auth: Some(AuthKind::PASSWORD),
             ..Default::default()
         })
         .unwrap();
+        ws.store.update("shop", |stored| stored.auth = AuthKind::ENTRA).unwrap();
         let saved = ws.store.get("shop").unwrap();
         assert_eq!(saved.auth, AuthKind::ENTRA);
         let account = saved.password_account.unwrap();
@@ -143,6 +145,70 @@ fn explicit_saved_password_is_cleaned_up_for_non_password_auth() {
         let warning = warning.expect("cleanup must attempt to delete the saved password");
         assert!(warning.contains(&account));
         assert!(!warning.contains("example-password"));
+    }
+}
+
+#[test]
+fn save_connection_rejects_password_and_password_env_for_non_password_auth() {
+    let home = tempfile::tempdir().unwrap();
+    let keychain = Arc::new(Refusing::default());
+    let ws = Workspace::with_paths(
+        Paths { config: home.path().into(), data: home.path().into() },
+        keychain.clone(),
+        std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
+    );
+    let cases = [
+        (
+            "url-password-entra",
+            NewConnection {
+                name: "url-entra".into(),
+                input: "postgres://canary_user:canary-secret-pw@canary-host.invalid:5432/shop".into(),
+                auth: Some(AuthKind::ENTRA),
+                ..Default::default()
+            },
+        ),
+        (
+            "url-password-none",
+            NewConnection {
+                name: "url-none".into(),
+                input: "postgres://canary_user:canary-secret-pw@canary-host.invalid:5432/shop".into(),
+                auth: Some(AuthKind::NONE),
+                ..Default::default()
+            },
+        ),
+        (
+            "explicit-password-aws",
+            NewConnection {
+                name: "explicit-aws".into(),
+                input: "postgres://canary_user@canary-host.invalid:5432/shop".into(),
+                password: Some("canary-secret-pw".into()),
+                auth: Some(AuthKind::AWS_IAM),
+                ..Default::default()
+            },
+        ),
+        (
+            "password-env-entra",
+            NewConnection {
+                name: "env-entra".into(),
+                input: "postgres://canary_user@canary-host.invalid:5432/shop".into(),
+                password_env: Some("PATH".into()),
+                auth: Some(AuthKind::ENTRA),
+                ..Default::default()
+            },
+        ),
+    ];
+    for (label, draft) in cases {
+        let name = draft.name.clone();
+        let err = ws.add_connection(draft).err().unwrap_or_else(|| {
+            panic!("{label}: add_connection must reject supplied password/password_env when auth != PASSWORD")
+        });
+        assert_eq!(err.code, ErrorCode::InvalidInput, "{label}");
+        let encoded = serde_json::to_string(&err).unwrap();
+        for canary in ["canary-secret-pw", "canary-host.invalid", "canary_user", "postgres://"] {
+            assert!(!encoded.contains(canary), "{label}: refusal leaked {canary}: {encoded}");
+        }
+        assert!(ws.store.get_optional(&name).unwrap().is_none(), "{label}: refused connection must not be saved");
+        assert!(ws.store.unclaimed_password_accounts().unwrap().is_empty(), "{label}: keychain must not be staged");
     }
 }
 
@@ -534,4 +600,45 @@ fn password_cleanup_rechecks_the_declaration_and_a_retired_account_stays_unusabl
     let reopened = Store::new(workspace.paths());
     assert_eq!(reopened.check_integrity().unwrap_err().code, ErrorCode::InvalidInput);
     assert_eq!(keychain.deletions.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn password_env_is_not_read_during_merge_before_driver_and_auth_validation() {
+    let roster = culprit_portable_roster::builtin_roster();
+    let draft = NewConnection {
+        name: "env-order".into(),
+        input: "postgres://reader@db.invalid:5432/shop".into(),
+        password_env: Some("PATH".into()),
+        auth: Some(AuthKind::PASSWORD),
+        ..Default::default()
+    };
+    let (merged, _) = merge_with_roster(&draft, &roster).unwrap();
+    assert!(
+        merged.password.is_none(),
+        "merge_with_roster must not read password_env before driver and auth validation"
+    );
+
+    // Valid Postgres PASSWORD draft probe still resolves password_env after validation.
+    let home = tempfile::tempdir().unwrap();
+    let observed_password = Arc::new(std::sync::Mutex::new(None));
+    let capture = observed_password.clone();
+    let ws = Workspace::open_in(home.path(), Arc::new(roster))
+        .with_provider(
+            engine_ids::POSTGRES,
+            crate::ProviderRegistration::new(
+                engine_ids::POSTGRES,
+                Arc::new(move |spec, _| {
+                    *capture.lock().unwrap() = spec.password.as_ref().map(|s| s.expose_secret().to_owned());
+                    Err(Error::internal("reached validated factory"))
+                }),
+                crate::ProviderConstructionPolicy::DeferredNativeWork,
+                vec![],
+            )
+            .unwrap(),
+        )
+        .unwrap();
+    let observation = ws.begin_provider_read(culprit_core::ProviderReadKind::Probe).unwrap();
+    let call = ws.test_connection_in(&draft, observation.operation().unwrap()).await.unwrap();
+    assert!(call.into_result().is_err());
+    assert_eq!(observed_password.lock().unwrap().as_deref(), std::env::var("PATH").ok().as_deref());
 }
