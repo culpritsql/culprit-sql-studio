@@ -125,7 +125,8 @@ pub use advice_sql::{
     present_json_for_owners, present_json_pretty_with_map, present_json_string, present_json_string_with_map,
     present_json_value, present_json_value_with_map, present_suggested, presentation_map_for_roster,
     resolve_read_advice_fragments, with_advice_fragments, with_engine_advice_fragments,
-    with_optional_advice_fragments, with_presentation, with_presentation_map, with_roster_advice_fragments,
+    with_optional_advice_fragments, with_optional_engine_advice_fragments, with_presentation, with_presentation_map,
+    with_roster_advice_fragments,
 };
 #[cfg(not(culprit_browser_catalog))]
 pub use analysis_provenance::{

@@ -139,7 +139,7 @@ impl DeadlockFixKind {
     }
 }
 
-#[derive(Deserialize, TS, Clone, Debug, crate::EngineOwners)]
+#[derive(TS, Clone, Debug, PartialEq, crate::EngineOwners)]
 #[engine_owners(api = crate)]
 pub struct Deadlock {
     /// Stable for the same event: time plus participants.
@@ -156,30 +156,83 @@ pub struct Deadlock {
     pub headline: String,
     pub explanation: String,
     pub fixes: Vec<DeadlockFix>,
-    /// Owner that classified this deadlock's advice SQL, used to scope front-door presentation
-    /// inside multi-owner containers (e.g. `WindowTelemetry`). Not serialized on the wire.
-    #[serde(skip)]
-    #[ts(skip)]
+    /// Owner that classified this deadlock's advice SQL, persisted on the wire and validated
+    /// against the active roster/engine fragment registry on read and presentation.
+    #[ts(optional)]
     advice_engine: Option<crate::EngineId>,
 }
 
-impl PartialEq for Deadlock {
-    fn eq(&self, other: &Self) -> bool {
-        self.id == other.id
-            && self.at == other.at
-            && self.source == other.source
-            && self.processes == other.processes
-            && self.resources == other.resources
-            && self.pattern == other.pattern
-            && self.objects == other.objects
-            && self.headline == other.headline
-            && self.explanation == other.explanation
-            && self.fixes == other.fixes
+impl<'de> Deserialize<'de> for Deadlock {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        use serde::de;
+
+        #[derive(Deserialize)]
+        struct DeadlockFixWire {
+            title: String,
+            detail: String,
+            sql: Option<crate::advice_sql::DeferredAdviceSql>,
+            finding: Option<String>,
+            #[serde(default)]
+            kind: Option<DeadlockFixKind>,
+        }
+
+        #[derive(Deserialize)]
+        struct DeadlockWire {
+            id: String,
+            at: Option<String>,
+            source: String,
+            processes: Vec<DeadlockProcess>,
+            resources: Vec<DeadlockResource>,
+            pattern: DeadlockPattern,
+            objects: Vec<String>,
+            headline: String,
+            explanation: String,
+            fixes: Vec<DeadlockFixWire>,
+            #[serde(default)]
+            advice_engine: Option<crate::EngineId>,
+        }
+
+        let wire = DeadlockWire::deserialize(deserializer)?;
+        let has_advice_sql = wire.fixes.iter().any(|fix| fix.sql.is_some());
+        if has_advice_sql && wire.advice_engine.is_none() {
+            return Err(de::Error::custom("deadlock advice sql requires an owning advice_engine"));
+        }
+        let fragments = match &wire.advice_engine {
+            Some(owner) => crate::advice_sql::resolve_deadlock_owner_fragments(owner, has_advice_sql)
+                .map_err(de::Error::custom)?,
+            None => None,
+        };
+        let mut fixes = Vec::with_capacity(wire.fixes.len());
+        for fix in wire.fixes {
+            let sql = match fix.sql {
+                Some(deferred) => {
+                    let set = fragments.ok_or_else(|| {
+                        de::Error::custom("deadlock advice sql requires an admitted engine fragment scope")
+                    })?;
+                    Some(deferred.resolve(set).map_err(de::Error::custom)?)
+                }
+                None => None,
+            };
+            fixes.push(DeadlockFix { title: fix.title, detail: fix.detail, sql, finding: fix.finding, kind: fix.kind });
+        }
+        Ok(Deadlock {
+            id: wire.id,
+            at: wire.at,
+            source: wire.source,
+            processes: wire.processes,
+            resources: wire.resources,
+            pattern: wire.pattern,
+            objects: wire.objects,
+            headline: wire.headline,
+            explanation: wire.explanation,
+            fixes,
+            advice_engine: wire.advice_engine,
+        })
     }
 }
 
-impl Serialize for Deadlock {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+impl Deadlock {
+    fn serialize_wire<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         #[derive(Serialize)]
         struct Wire<'a> {
             id: &'a str,
@@ -192,8 +245,10 @@ impl Serialize for Deadlock {
             headline: &'a str,
             explanation: &'a str,
             fixes: &'a [DeadlockFix],
+            #[serde(skip_serializing_if = "Option::is_none")]
+            advice_engine: &'a Option<crate::EngineId>,
         }
-        let wire = Wire {
+        Wire {
             id: &self.id,
             at: &self.at,
             source: &self.source,
@@ -204,11 +259,34 @@ impl Serialize for Deadlock {
             headline: &self.headline,
             explanation: &self.explanation,
             fixes: &self.fixes,
+            advice_engine: &self.advice_engine,
+        }
+        .serialize(serializer)
+    }
+}
+
+impl Serialize for Deadlock {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let serialize_scoped = || match crate::advice_sql::active_presentation_state() {
+            Some(crate::advice_sql::ActivePresentation::Target(target)) if !target.disclosure.allows_original() => {
+                // Presentation at a redacted level applies the idempotent redaction transform
+                // itself so no caller can accidentally emit unredacted deadlock fields.
+                let mut redacted = self.clone();
+                redact_with_parts(target.dialect, target.grammar, target.ident_keep_parts, &mut redacted);
+                redacted.serialize_wire(serializer)
+            }
+            Some(crate::advice_sql::ActivePresentation::Unscoped)
+                if self.advice_engine.is_some()
+                    || crate::advice_sql::active_presentation_disclosure() == Some(crate::AdviceDisclosure::Redacted) =>
+            {
+                Err(serde::ser::Error::custom("unscoped deadlock in front-door presentation"))
+            }
+            _ => self.serialize_wire(serializer),
         };
         if let Some(engine) = &self.advice_engine {
-            crate::advice_sql::with_engine_presentation(engine, || wire.serialize(serializer))
+            crate::advice_sql::with_engine_presentation(engine, serialize_scoped)
         } else {
-            wire.serialize(serializer)
+            serialize_scoped()
         }
     }
 }
@@ -649,9 +727,16 @@ pub fn redact_processes_and_resources_in(
 /// indexes, derived `objects`, prose fields (`headline`, `explanation`, `fixes[].title/detail`),
 /// and every `DeadlockFix.sql` in place, and is idempotent across repeated invocations.
 pub fn redact_for(profile: &crate::Profile, deadlock: &mut Deadlock) {
-    let grammar = profile.grammar();
-    let dialect = profile.dialect();
-    let keep_parts = deadlock_ident_keep_parts(grammar, profile.plan.plan_ident_keep_parts);
+    redact_with_parts(profile.dialect(), profile.grammar(), profile.plan.plan_ident_keep_parts, deadlock);
+}
+
+pub(crate) fn redact_with_parts(
+    dialect: &dyn crate::Dialect,
+    grammar: &crate::dialect::GrammarProfile,
+    plan_ident_keep_parts: u8,
+    deadlock: &mut Deadlock,
+) {
+    let keep_parts = deadlock_ident_keep_parts(grammar, plan_ident_keep_parts);
 
     // Collect pre-mutation replacements so derived prose loses every stripped qualifier or
     // malformed identifier that classification previously copied from resources/processes.

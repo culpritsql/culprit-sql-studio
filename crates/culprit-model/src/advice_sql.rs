@@ -392,6 +392,7 @@ pub struct AdvicePresentation {
     pub disclosure: AdviceDisclosure,
     pub dialect: &'static dyn Dialect,
     pub grammar: &'static GrammarProfile,
+    pub ident_keep_parts: u8,
 }
 
 impl AdvicePresentation {
@@ -400,7 +401,8 @@ impl AdvicePresentation {
         dialect: &'static dyn Dialect,
         grammar: &'static GrammarProfile,
     ) -> Self {
-        Self { engine: None, disclosure, dialect, grammar }
+        let ident_keep_parts = if grammar.two_part_relation_leads_with_database { 1 } else { 2 };
+        Self { engine: None, disclosure, dialect, grammar, ident_keep_parts }
     }
 
     pub fn for_owner(disclosure: AdviceDisclosure, owner: impl crate::disclosure::SqlOwner) -> Self {
@@ -409,6 +411,7 @@ impl AdvicePresentation {
             disclosure,
             dialect: owner.sql_dialect(),
             grammar: owner.sql_grammar(),
+            ident_keep_parts: owner.sql_ident_keep_parts(),
         }
     }
 
@@ -421,11 +424,11 @@ impl AdvicePresentation {
     }
 
     pub fn granted(dialect: &'static dyn Dialect, grammar: &'static GrammarProfile) -> Self {
-        Self { engine: None, disclosure: AdviceDisclosure::Granted, dialect, grammar }
+        Self::new(AdviceDisclosure::Granted, dialect, grammar)
     }
 
     pub fn redacted(dialect: &'static dyn Dialect, grammar: &'static GrammarProfile) -> Self {
-        Self { engine: None, disclosure: AdviceDisclosure::Redacted, dialect, grammar }
+        Self::new(AdviceDisclosure::Redacted, dialect, grammar)
     }
 }
 
@@ -497,6 +500,7 @@ impl<'a> SettingValue<'a> {
 
 struct AdviceReadFrame {
     current: Option<AdviceFragmentSet>,
+    current_engine: Option<String>,
     by_engine: Option<Vec<(EngineId, AdviceFragmentSet)>>,
 }
 
@@ -522,6 +526,49 @@ fn intern_for_active_read(candidate: &str) -> Option<AdviceFragment> {
     })
 }
 
+/// Resolve the owning engine's [`AdviceFragmentSet`] for a deserialized deadlock.
+///
+/// - When an explicit roster map is active on the read stack, `owner` MUST be admitted by that
+///   roster (even if the deadlock has no advice SQL) and its own fragment registry is returned.
+/// - When a single engine scope is active without a roster map, `owner` MUST match that engine.
+/// - When no fragment scope is active, returns `Err` if `has_advice_sql` is true (fail closed).
+pub(crate) fn resolve_deadlock_owner_fragments(
+    owner: &EngineId,
+    has_advice_sql: bool,
+) -> std::result::Result<Option<AdviceFragmentSet>, &'static str> {
+    ADVICE_READ_STACK.with(|stack| {
+        let borrow = stack.borrow();
+        let Some(top) = borrow.last() else {
+            return if has_advice_sql {
+                Err("deadlock advice sql requires an admitted engine fragment scope")
+            } else {
+                Ok(None)
+            };
+        };
+        if let Some(map) = &top.by_engine {
+            return match map.iter().find(|(id, _)| id == owner) {
+                Some((_, set)) => Ok(Some(*set)),
+                None => Err("deadlock advice_engine is not admitted by the active roster"),
+            };
+        }
+        if let Some(active) = &top.current_engine {
+            if active.as_str() != owner.as_str() {
+                return Err("deadlock advice_engine does not match the enclosing engine");
+            }
+            return match top.current {
+                Some(set) => Ok(Some(set)),
+                None if has_advice_sql => Err("deadlock advice_engine has no registered advice fragments"),
+                None => Ok(None),
+            };
+        }
+        if has_advice_sql {
+            Err("deadlock advice sql requires an admitted engine or roster read scope")
+        } else {
+            Ok(None)
+        }
+    })
+}
+
 /// Resolve the active [`AdviceFragmentSet`] for an engine tag during deserialization.
 ///
 /// When an explicit roster read scope is installed on the stack, resolves strictly within that
@@ -544,17 +591,31 @@ pub fn resolve_read_advice_fragments(
 
 /// Deserialize advice SQL within a single engine's closed [`AdviceFragmentSet`].
 pub fn with_advice_fragments<R>(fragments: AdviceFragmentSet, f: impl FnOnce() -> R) -> R {
-    with_optional_advice_fragments(Some(fragments), f)
+    with_optional_engine_advice_fragments(None, Some(fragments), f)
 }
 
 /// Deserialize advice SQL with an optional engine fragment set (`None` refuses every product part).
 /// Preserves any enclosing roster map for nested lookups.
 pub fn with_optional_advice_fragments<R>(fragments: Option<AdviceFragmentSet>, f: impl FnOnce() -> R) -> R {
+    with_optional_engine_advice_fragments(None, fragments, f)
+}
+
+/// Deserialize advice SQL for an optional engine tag and its fragment set.
+/// Preserves any enclosing roster map for nested lookups.
+pub fn with_optional_engine_advice_fragments<R>(
+    engine_tag: Option<&str>,
+    fragments: Option<AdviceFragmentSet>,
+    f: impl FnOnce() -> R,
+) -> R {
     let inherited_map = ADVICE_READ_STACK.with(|stack| {
         stack.borrow().last().and_then(|frame| frame.by_engine.clone())
     });
     ADVICE_READ_STACK.with(|stack| {
-        stack.borrow_mut().push(AdviceReadFrame { current: fragments, by_engine: inherited_map });
+        stack.borrow_mut().push(AdviceReadFrame {
+            current: fragments,
+            current_engine: engine_tag.map(str::to_owned),
+            by_engine: inherited_map,
+        });
     });
     let _guard = AdviceReadGuard;
     f()
@@ -562,13 +623,17 @@ pub fn with_optional_advice_fragments<R>(fragments: Option<AdviceFragmentSet>, f
 
 /// Deserialize advice SQL for one admitted [`crate::Engine`].
 pub fn with_engine_advice_fragments<R>(engine: crate::Engine, f: impl FnOnce() -> R) -> R {
-    with_advice_fragments(engine.dialect().advice_fragments(), f)
+    with_optional_engine_advice_fragments(
+        Some(engine.spec().id.as_str()),
+        Some(engine.dialect().advice_fragments()),
+        f,
+    )
 }
 
 /// Deserialize advice SQL using an explicit [`crate::Roster`] (and optional default engine).
 ///
-/// While active, container deserializers (`Report`, `SnapshotDraft`) resolve their engine's
-/// fragment set strictly from `roster`.
+/// While active, container deserializers (`Report`, `SnapshotDraft`, `Deadlock`) resolve their
+/// engine's fragment set strictly from `roster`.
 pub fn with_roster_advice_fragments<R>(
     roster: &crate::Roster,
     default_engine: Option<crate::Engine>,
@@ -577,11 +642,159 @@ pub fn with_roster_advice_fragments<R>(
     let map: Vec<(EngineId, AdviceFragmentSet)> =
         roster.engines().map(|engine| (engine.id(), engine.dialect().advice_fragments())).collect();
     let current = default_engine.map(|engine| engine.dialect().advice_fragments());
+    let current_engine = default_engine.map(|engine| engine.spec().id.as_str().to_owned());
     ADVICE_READ_STACK.with(|stack| {
-        stack.borrow_mut().push(AdviceReadFrame { current, by_engine: Some(map) });
+        stack.borrow_mut().push(AdviceReadFrame { current, current_engine, by_engine: Some(map) });
     });
     let _guard = AdviceReadGuard;
     f()
+}
+
+/// Crate-internal bounded wire buffer for [`AdviceSql`] used only by [`crate::Deadlock`]'s
+/// deserializer so JSON key order (`fixes` before `advice_engine`) never bypasses per-owner
+/// fragment interning. Cannot construct an [`AdviceSql`] without interning every product
+/// fragment against the owning engine's [`AdviceFragmentSet`].
+pub(crate) struct DeferredAdviceSql {
+    parts: Vec<DeferredAdvicePart>,
+}
+
+const MAX_DEFERRED_ADVICE_PARTS: usize = 2048;
+const MAX_DEFERRED_ADVICE_TOTAL_BYTES: usize = 256 * 1024;
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
+enum DeferredAdvicePart {
+    Product { text: String },
+    ProductNumber { value: i64 },
+    ProductSize { value: u64, unit: AdviceSizeUnit },
+    SchemaObject {
+        name: String,
+        #[serde(default)]
+        quote: AdviceIdentifierQuote,
+    },
+    SensitiveIdentifier {
+        sensitive: SensitiveKind,
+        value: String,
+        #[serde(default)]
+        quote: AdviceIdentifierQuote,
+    },
+    UserExpression { text: String },
+    UserValue {
+        value: String,
+        #[serde(default)]
+        style: AdviceLiteralStyle,
+    },
+    RedactedIdentifier { sensitive: SensitiveKind },
+    RedactedValue,
+}
+
+impl DeferredAdvicePart {
+    fn byte_len(&self) -> usize {
+        match self {
+            Self::Product { text } | Self::UserExpression { text } => text.len(),
+            Self::SchemaObject { name, .. } => name.len(),
+            Self::SensitiveIdentifier { value, .. } | Self::UserValue { value, .. } => value.len(),
+            Self::ProductNumber { .. }
+            | Self::ProductSize { .. }
+            | Self::RedactedIdentifier { .. }
+            | Self::RedactedValue => 0,
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for DeferredAdviceSql {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
+        use serde::de::{self, MapAccess, SeqAccess, Visitor};
+
+        struct PartsVisitor;
+        impl<'de> Visitor<'de> for PartsVisitor {
+            type Value = Vec<DeferredAdvicePart>;
+
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("a bounded array of advice SQL parts")
+            }
+
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> std::result::Result<Self::Value, A::Error> {
+                let cap = seq.size_hint().unwrap_or(0).min(MAX_DEFERRED_ADVICE_PARTS);
+                let mut parts = Vec::with_capacity(cap);
+                let mut total_bytes = 0usize;
+                while let Some(part) = seq.next_element::<DeferredAdvicePart>()? {
+                    if parts.len() >= MAX_DEFERRED_ADVICE_PARTS {
+                        return Err(de::Error::custom("advice SQL exceeds part limit"));
+                    }
+                    total_bytes = total_bytes.saturating_add(part.byte_len());
+                    if total_bytes > MAX_DEFERRED_ADVICE_TOTAL_BYTES {
+                        return Err(de::Error::custom("advice SQL exceeds byte limit"));
+                    }
+                    parts.push(part);
+                }
+                Ok(parts)
+            }
+        }
+
+        struct PartsSeed;
+        impl<'de> de::DeserializeSeed<'de> for PartsSeed {
+            type Value = Vec<DeferredAdvicePart>;
+
+            fn deserialize<D: serde::Deserializer<'de>>(self, deserializer: D) -> std::result::Result<Self::Value, D::Error> {
+                deserializer.deserialize_seq(PartsVisitor)
+            }
+        }
+
+        struct SqlVisitor;
+        impl<'de> Visitor<'de> for SqlVisitor {
+            type Value = DeferredAdviceSql;
+
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("an advice SQL wire object")
+            }
+
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> std::result::Result<Self::Value, A::Error> {
+                let mut parts: Option<Vec<DeferredAdvicePart>> = None;
+                while let Some(key) = map.next_key::<String>()? {
+                    if key == "parts" {
+                        if parts.is_some() {
+                            return Err(de::Error::duplicate_field("parts"));
+                        }
+                        parts = Some(map.next_value_seed(PartsSeed)?);
+                    } else {
+                        return Err(de::Error::unknown_field(&key, &["parts"]));
+                    }
+                }
+                let parts = parts.ok_or_else(|| de::Error::missing_field("parts"))?;
+                Ok(DeferredAdviceSql { parts })
+            }
+        }
+
+        deserializer.deserialize_struct("AdviceSql", &["parts"], SqlVisitor)
+    }
+}
+
+impl DeferredAdviceSql {
+    pub(crate) fn resolve(self, fragments: AdviceFragmentSet) -> std::result::Result<AdviceSql, &'static str> {
+        let mut out = Vec::with_capacity(self.parts.len());
+        for part in self.parts {
+            let resolved = match part {
+                DeferredAdvicePart::Product { text } => {
+                    let fragment =
+                        fragments.intern(&text).ok_or("unregistered or unscoped advice product fragment")?;
+                    AdvicePart::fragment(fragment)
+                }
+                DeferredAdvicePart::ProductNumber { value } => AdvicePart::ProductNumber { value },
+                DeferredAdvicePart::ProductSize { value, unit } => AdvicePart::ProductSize { value, unit },
+                DeferredAdvicePart::SchemaObject { name, quote } => AdvicePart::SchemaObject { name, quote },
+                DeferredAdvicePart::SensitiveIdentifier { sensitive, value, quote } => {
+                    AdvicePart::SensitiveIdentifier { sensitive, value, quote }
+                }
+                DeferredAdvicePart::UserExpression { text } => AdvicePart::UserExpression { text },
+                DeferredAdvicePart::UserValue { value, style } => AdvicePart::UserValue { value, style },
+                DeferredAdvicePart::RedactedIdentifier { sensitive } => AdvicePart::RedactedIdentifier { sensitive },
+                DeferredAdvicePart::RedactedValue => AdvicePart::RedactedValue,
+            };
+            out.push(resolved);
+        }
+        Ok(AdviceSql { parts: out })
+    }
 }
 
 /// Front-door JSON payload already serialized through the ONE advice presentation function.
@@ -590,6 +803,7 @@ pub fn with_roster_advice_fragments<R>(
 pub struct PresentedJson(pub serde_json::Value);
 
 struct PresentationFrame {
+    disclosure: AdviceDisclosure,
     current: Option<AdvicePresentation>,
     by_engine: Vec<(EngineId, AdvicePresentation)>,
 }
@@ -625,6 +839,11 @@ pub fn active_presentation_state() -> Option<ActivePresentation> {
     })
 }
 
+/// Read the active front-door presentation disclosure level, if any.
+pub fn active_presentation_disclosure() -> Option<AdviceDisclosure> {
+    PRESENTATION_STACK.with(|stack| stack.borrow().last().map(|frame| frame.disclosure))
+}
+
 /// Read the active front-door presentation target, if any.
 pub fn active_presentation() -> Option<AdvicePresentation> {
     PRESENTATION_STACK.with(|stack| stack.borrow().last().and_then(|frame| frame.current))
@@ -642,16 +861,17 @@ pub fn with_presentation_map<R>(
     by_engine: Vec<(EngineId, AdvicePresentation)>,
     f: impl FnOnce() -> R,
 ) -> R {
-    with_optional_presentation_map(Some(default), by_engine, f)
+    with_optional_presentation_map(default.disclosure, Some(default), by_engine, f)
 }
 
 fn with_optional_presentation_map<R>(
+    disclosure: AdviceDisclosure,
     default: Option<AdvicePresentation>,
     by_engine: Vec<(EngineId, AdvicePresentation)>,
     f: impl FnOnce() -> R,
 ) -> R {
     PRESENTATION_STACK.with(|stack| {
-        stack.borrow_mut().push(PresentationFrame { current: default, by_engine });
+        stack.borrow_mut().push(PresentationFrame { disclosure, current: default, by_engine });
     });
     let _guard = PresentationGuard;
     f()
@@ -666,15 +886,15 @@ pub fn with_engine_presentation<R>(engine: &EngineId, f: impl FnOnce() -> R) -> 
         let borrow = stack.borrow();
         let top = borrow.last()?;
         if let Some((_, target)) = top.by_engine.iter().find(|(id, _)| id == engine) {
-            return Some((Some(*target), top.by_engine.clone()));
+            return Some((top.disclosure, Some(*target), top.by_engine.clone()));
         }
         if top.current.and_then(|target| target.engine).is_some_and(|current| current == engine) {
-            return Some((top.current, top.by_engine.clone()));
+            return Some((top.disclosure, top.current, top.by_engine.clone()));
         }
-        Some((None, top.by_engine.clone()))
+        Some((top.disclosure, None, top.by_engine.clone()))
     });
     match next_frame {
-        Some((target, map)) => with_optional_presentation_map(target, map, f),
+        Some((disclosure, target, map)) => with_optional_presentation_map(disclosure, target, map, f),
         None => f(),
     }
 }
@@ -789,7 +1009,7 @@ pub fn present_json_for_owners<T: Serialize + crate::EngineOwners<EngineId> + ?S
         _ => None,
     };
     let by_engine = presentation_map_for_roster(roster, disclosure);
-    with_optional_presentation_map(default, by_engine, || {
+    with_optional_presentation_map(disclosure, default, by_engine, || {
         serde_json::to_value(value).map_err(|_| crate::invalid_source())
     })
 }

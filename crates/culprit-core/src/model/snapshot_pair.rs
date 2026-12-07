@@ -438,11 +438,9 @@ impl Serialize for SnapshotDraft {
 
 fn deserialize_snapshot_wire<'de, D: Deserializer<'de>>(input: D) -> std::result::Result<SnapshotDraft, D::Error> {
     let value = serde_json::Value::deserialize(input)?;
-    let fragments = value
-        .pointer("/server/engine")
-        .and_then(serde_json::Value::as_str)
-        .and_then(crate::engines::advice_fragments_for_read);
-    culprit_model::with_optional_advice_fragments(fragments, || {
+    let engine_tag = value.pointer("/server/engine").and_then(serde_json::Value::as_str).map(str::to_owned);
+    let fragments = engine_tag.as_deref().and_then(crate::engines::advice_fragments_for_read);
+    culprit_model::with_optional_engine_advice_fragments(engine_tag.as_deref(), fragments, || {
         serde_json::from_value::<SnapshotWire>(value).map(|wire| wire.0).map_err(serde::de::Error::custom)
     })
 }

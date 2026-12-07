@@ -12,6 +12,7 @@ pub trait SqlOwner: Copy {
     fn owner_id(self) -> &'static EngineId;
     fn sql_dialect(self) -> &'static dyn Dialect;
     fn sql_grammar(self) -> &'static GrammarProfile;
+    fn sql_ident_keep_parts(self) -> u8;
 }
 
 impl SqlOwner for Engine {
@@ -26,6 +27,10 @@ impl SqlOwner for Engine {
     fn sql_grammar(self) -> &'static GrammarProfile {
         self.grammar()
     }
+
+    fn sql_ident_keep_parts(self) -> u8 {
+        self.spec().plan.plan_ident_keep_parts
+    }
 }
 
 impl SqlOwner for PlanPolicy {
@@ -39,6 +44,10 @@ impl SqlOwner for PlanPolicy {
 
     fn sql_grammar(self) -> &'static GrammarProfile {
         self.grammar()
+    }
+
+    fn sql_ident_keep_parts(self) -> u8 {
+        self.plan.plan_ident_keep_parts
     }
 }
 
@@ -56,6 +65,7 @@ pub struct SqlDisclosure {
     owner: &'static EngineId,
     dialect: &'static dyn Dialect,
     grammar: &'static GrammarProfile,
+    ident_keep_parts: u8,
     original_owner: Option<Engine>,
 }
 
@@ -71,6 +81,7 @@ impl SqlDisclosure {
             owner: owner.owner_id(),
             dialect: owner.sql_dialect(),
             grammar: owner.sql_grammar(),
+            ident_keep_parts: owner.sql_ident_keep_parts(),
             original_owner: None,
         }
     }
@@ -80,6 +91,7 @@ impl SqlDisclosure {
             owner: engine.spec().id,
             dialect: engine.dialect(),
             grammar: engine.grammar(),
+            ident_keep_parts: engine.spec().plan.plan_ident_keep_parts,
             original_owner: access.allows_original_sql(&engine.id()).then_some(engine),
         }
     }
@@ -93,6 +105,7 @@ impl SqlDisclosure {
             owner: target_id,
             dialect: owner.sql_dialect(),
             grammar: owner.sql_grammar(),
+            ident_keep_parts: owner.sql_ident_keep_parts(),
             original_owner: same_owner,
         }
     }
@@ -115,6 +128,7 @@ impl SqlDisclosure {
             disclosure: self.disclosure_level(),
             dialect: self.dialect,
             grammar: self.grammar,
+            ident_keep_parts: self.ident_keep_parts,
         }
     }
 

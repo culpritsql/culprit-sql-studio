@@ -3,6 +3,7 @@ import type { DeadlockFix } from "./DeadlockFix";
 import type { DeadlockPattern } from "./DeadlockPattern";
 import type { DeadlockProcess } from "./DeadlockProcess";
 import type { DeadlockResource } from "./DeadlockResource";
+import type { Engine } from "./Engine";
 
 export type Deadlock = { 
 /**
@@ -20,4 +21,9 @@ source: string, processes: Array<DeadlockProcess>, resources: Array<DeadlockReso
 /**
  * Tables involved, `schema.table`.
  */
-objects: Array<string>, headline: string, explanation: string, fixes: Array<DeadlockFix>, };
+objects: Array<string>, headline: string, explanation: string, fixes: Array<DeadlockFix>, 
+/**
+ * Owner that classified this deadlock's advice SQL, persisted on the wire and validated
+ * against the active roster/engine fragment registry on read and presentation.
+ */
+advice_engine?: Engine, };
