@@ -122,3 +122,42 @@ fn p4_round43b_c1_any_inner_delimiter_or_backslash_withholds_from_opener() {
         }
     }
 }
+
+/// R45a-M1 & R45a-L1: Unicode quote closers followed by a word character withhold from the opener
+/// (preventing German low-9 + English double-quote early close), and nested block comments inside
+/// a backtick fence track depth rather than a single boolean flag.
+#[test]
+fn unicode_quote_word_after_closer_and_nested_backtick_block_comments_r45a() {
+    for engine in all_engines() {
+        let grammar = grammar_of(&engine);
+
+        // R45a-M1: German low-9 + English double quote nesting and word-attached Unicode closers withhold.
+        for input in [
+            "\u{201e}outer \u{201c}SECRET_VALUE\u{201d}",
+            "\u{201e}outer \u{201c}inner\u{201d} SECRET_VALUE\u{201d}",
+            "\u{201c}outer\u{201d}SECRET_VALUE",
+            "Prefix \u{201e}outer \u{201c}SECRET_VALUE\u{201d}",
+        ] {
+            let expected = if input.starts_with("Prefix ") { "Prefix …" } else { "…" };
+            let out = assert_prose_clean(&engine, ProseSource::Product, input, &["SECRET_VALUE", "outer", "inner"]);
+            assert_eq!(out, expected, "{engine:?} R45a-M1 repro {input:?}");
+        }
+        // Positive control: German low-9 span closed before whitespace/punctuation still masks cleanly.
+        assert_eq!(
+            redact_prose_for_grammar("\u{201e}value\u{201c} ok.", grammar, ProseSource::Product),
+            "'?' ok.",
+            "{engine:?} German low-9 positive control"
+        );
+
+        // R45a-L1: nested block comments inside backtick fence must track nesting depth.
+        let nested_comment = "`/* /* */` SECRET_VALUE */";
+        let out = assert_prose_clean(&engine, ProseSource::Product, nested_comment, &["SECRET_VALUE"]);
+        assert_eq!(out, "…", "{engine:?} R45a-L1 nested block comment inside backtick");
+        let balanced_nested = "`/* /* */ */` ok.";
+        assert_eq!(
+            redact_prose_for_grammar(balanced_nested, grammar, ProseSource::Product),
+            "… ok.",
+            "{engine:?} balanced nested block comment inside backtick"
+        );
+    }
+}
