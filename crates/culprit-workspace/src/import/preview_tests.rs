@@ -11,7 +11,7 @@ fn preview_file(ws: &Workspace, source: ImportSource, name: &str, text: &str) ->
     let input = tempfile::tempdir().unwrap();
     let file = input.path().join(name);
     std::fs::write(&file, text).unwrap();
-    let scan = read_prepared_file_in(source, &file, crate::fixture_admission::fixture_roster()).unwrap();
+    let scan = read_prepared_file_in(source, &file, ws.roster()).unwrap();
     ws.pending_imports.publish_scan(scan).unwrap()
 }
 
@@ -1398,4 +1398,147 @@ fn round_45b_structured_properties_jtds_bare_flags_final_engine_and_dedupe_confl
             "dedupe must name conflicting option `region` on {host}: {row:?}"
         );
     }
+}
+
+#[test]
+fn round_47b_conflicting_url_engine_dbeaver_url_props_conflict_and_pending_clear() {
+    use culprit_core::engine_ids;
+
+    // 1. R47b-H3 & R47b-M3: explicit URL scheme disagreeing with picked engine (other than Yugabyte/Postgres)
+    // is skipped with a typed notice on BOTH full roster and MySQL-only roster — never guessed or silently dropped,
+    // and never derives ENTRA on MySQL from an MSSQL-only key.
+    let ads_mismatch = r#"{"datasource.connections":[
+        {"providerName":"MYSQL","options":{
+            "connectionName":"ads-mysql-sqlserver-url",
+            "connectionString":"jdbc:sqlserver://db.mysql.database.azure.com;Database=shop;Authentication=ActiveDirectoryDefault;ApplicationIntent=ReadOnly"
+        }}
+    ]}"#;
+    let dbeaver_mismatch = json!({
+        "mysql-sqlserver-url": {
+            "provider": "mysql",
+            "name": "db-mysql-sqlserver-url",
+            "configuration": {
+                "configurationType": "URL",
+                "url": "jdbc:sqlserver://db.mysql.database.azure.com;Database=shop;Authentication=ActiveDirectoryDefault;ApplicationIntent=ReadOnly"
+            }
+        },
+        "mysql-jtds-url": {
+            "provider": "mysql",
+            "name": "db-mysql-jtds-url",
+            "configuration": {
+                "configurationType": "URL",
+                "url": "jdbc:jtds:sqlserver://reports.example/shop"
+            }
+        }
+    });
+    let datagrip_mismatch = r#"<project>
+        <data-source name="dg-mysql-sqlserver-url">
+            <driver-ref>mysql</driver-ref>
+            <jdbc-url>jdbc:sqlserver://db.mysql.database.azure.com;Database=shop;Authentication=ActiveDirectoryDefault;ApplicationIntent=ReadOnly</jdbc-url>
+        </data-source>
+    </project>"#;
+
+    for (roster_label, roster) in [
+        ("full-roster", std::sync::Arc::new(culprit_portable_roster::builtin_roster())),
+        (
+            "mysql-only-roster",
+            std::sync::Arc::new(culprit_portable_roster::builtin_subset(&[engine_ids::MYSQL]).unwrap()),
+        ),
+    ] {
+        let home = tempfile::tempdir().unwrap();
+        let ws = Workspace::open_in(home.path(), roster);
+
+        let ads_rows = preview_file(&ws, ImportSource::Ads, "settings.json", ads_mismatch);
+        assert!(ads_rows.is_empty(), "{roster_label}: ADS conflicting URL scheme must be skipped: {ads_rows:?}");
+        let ads_skipped = ws.last_import_skipped();
+        assert_eq!(ads_skipped.len(), 1, "{roster_label}: ADS conflicting URL scheme must not vanish silently");
+        assert_eq!(ads_skipped[0].alias, "ads-mysql-sqlserver-url", "{roster_label}");
+        assert_eq!(ads_skipped[0].engine, engine_ids::MYSQL, "{roster_label}");
+
+        let db_rows = preview_dbeaver(&ws, dbeaver_mismatch.clone());
+        assert!(db_rows.is_empty(), "{roster_label}: DBeaver conflicting URL schemes must be skipped: {db_rows:?}");
+        let db_skipped = ws.last_import_skipped();
+        assert_eq!(db_skipped.len(), 2, "{roster_label}: DBeaver conflicting URL schemes must emit 2 notices");
+        for alias in ["db-mysql-sqlserver-url", "db-mysql-jtds-url"] {
+            let notice = db_skipped.iter().find(|s| s.alias == alias).unwrap_or_else(|| {
+                panic!("{roster_label}: missing skip notice for {alias} in {db_skipped:?}")
+            });
+            assert_eq!(notice.engine, engine_ids::MYSQL, "{roster_label}: {alias}");
+        }
+
+        let dg_rows = preview_file(&ws, ImportSource::Datagrip, "dataSources.xml", datagrip_mismatch);
+        assert!(dg_rows.is_empty(), "{roster_label}: DataGrip conflicting URL scheme must be skipped: {dg_rows:?}");
+        let dg_skipped = ws.last_import_skipped();
+        assert_eq!(dg_skipped.len(), 1, "{roster_label}: DataGrip conflicting URL scheme must emit notice");
+        assert_eq!(dg_skipped[0].alias, "dg-mysql-sqlserver-url", "{roster_label}");
+        assert_eq!(dg_skipped[0].engine, engine_ids::MYSQL, "{roster_label}");
+    }
+
+    // 2. R47b-M2: DBeaver URL vs configuration.properties conflict omits the honoured option and names it.
+    let home = tempfile::tempdir().unwrap();
+    let ws = Workspace::open_in(home.path(), std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
+    let conflict_rows = preview_dbeaver(
+        &ws,
+        json!({
+            "pg-url-props-conflict": {
+                "provider": "postgresql",
+                "name": "db-pg-url-conflict",
+                "configuration": {
+                    "configurationType": "URL",
+                    "url": "jdbc:postgresql://pg-url-conflict.example/shop?region=us-east-1",
+                    "properties": {
+                        "region": "eu-west-1"
+                    }
+                }
+            }
+        }),
+    );
+    assert_eq!(conflict_rows.len(), 1);
+    assert!(
+        !conflict_rows[0].options.contains_key("region"),
+        "URL vs DBeaver properties conflict must omit region: {:?}",
+        conflict_rows[0].options
+    );
+    assert!(
+        conflict_rows[0].options_not_imported.iter().any(|k| k == "region"),
+        "URL vs DBeaver properties conflict must name region: {:?}",
+        conflict_rows[0].options_not_imported
+    );
+
+    // 3. R47b-M2: PendingImports clears stale skipped notices on expiration AND on failed publish.
+    let skipped_scan = r#"<project>
+        <data-source name="krb-skip"><driver-ref>sqlserver</driver-ref>
+            <jdbc-url>jdbc:sqlserver://krb.database.windows.net;database=shop;Authentication=Kerberos</jdbc-url>
+        </data-source>
+    </project>"#;
+    let _ = preview_file(&ws, ImportSource::Datagrip, "dataSources.xml", skipped_scan);
+    assert_eq!(ws.last_import_skipped().len(), 1, "skipped notice published");
+    ws.pending_imports.expire();
+    assert!(
+        ws.last_import_skipped().is_empty(),
+        "expired import scan must not retain stale skipped notices"
+    );
+
+    let _ = preview_file(&ws, ImportSource::Datagrip, "dataSources.xml", skipped_scan);
+    assert_eq!(ws.last_import_skipped().len(), 1, "skipped notice published before failed publish");
+    // Build a >512-row scan so PendingPreview::publish fails with preview_too_large.
+    let over_cap_dir = tempfile::tempdir().unwrap();
+    let over_cap_path = over_cap_dir.path().join("over-cap.xml");
+    let mut xml = String::from("<project>");
+    for idx in 0..513 {
+        xml.push_str(&format!(
+            r#"<data-source name="pg-{idx}"><driver-ref>postgresql</driver-ref><jdbc-url>jdbc:postgresql://pg-{idx}.example/shop</jdbc-url></data-source>"#
+        ));
+    }
+    xml.push_str("</project>");
+    std::fs::write(&over_cap_path, xml).unwrap();
+    let over_cap_scan = read_prepared_file_in(ImportSource::Datagrip, &over_cap_path, ws.roster()).unwrap();
+    assert!(
+        ws.pending_imports.publish_scan(over_cap_scan).is_err(),
+        "513 candidates must fail PendingPreview::publish"
+    );
+    assert!(
+        ws.last_import_skipped().is_empty(),
+        "failed publish_scan must clear stale skipped notices"
+    );
 }

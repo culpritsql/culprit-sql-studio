@@ -2751,6 +2751,8 @@ mod credential_boundaries {
             "jdbc:sqlserver://orders.example#CANARY_FRAG",
             "jdbc:jtds:sqlserver://orders.example#CANARY_FRAG",
             "jdbc:sqlserver://orders.example#CANARY_FRAG;encrypt=true",
+            "jdbc:sqlserver://orders.example;database=shop#CANARY_FRAG",
+            "jdbc:jtds:sqlserver://orders.example/shop;domain=x#CANARY_FRAG",
         ] {
             let err = source_properties(malformed)
                 .err()
@@ -2760,11 +2762,24 @@ mod credential_boundaries {
                 "source_properties error leaked fragment: {err:?}"
             );
         }
-        let jdbc_frag_err = parse_as_in("jdbc:sqlserver://orders.example#CANARY_FRAG", None, &roster)
-            .err()
-            .expect("JDBC SQL Server URL with #fragment must be refused");
-        assert_eq!(jdbc_frag_err.message, t!("engine.connstr.invalid_url"));
-        assert!(!serde_json::to_string(&jdbc_frag_err).unwrap().contains("CANARY_FRAG"));
+        for jdbc_frag in [
+            "jdbc:sqlserver://orders.example#CANARY_FRAG",
+            "jdbc:sqlserver://orders.example;database=shop#CANARY_FRAG",
+        ] {
+            let jdbc_frag_err = parse_as_in(jdbc_frag, None, &roster)
+                .err()
+                .unwrap_or_else(|| panic!("JDBC SQL Server URL with #fragment must be refused: {jdbc_frag}"));
+            assert_eq!(jdbc_frag_err.message, t!("engine.connstr.invalid_url"), "{jdbc_frag}");
+            assert!(!serde_json::to_string(&jdbc_frag_err).unwrap().contains("CANARY_FRAG"), "{jdbc_frag}");
+        }
+        let jtds_frag_err = parse_jtds_for_import_as(
+            "jdbc:jtds:sqlserver://orders.example/shop;domain=x#CANARY_FRAG",
+            None,
+            &roster,
+        )
+        .err()
+        .expect("jTDS SQL Server URL with #fragment in property tail must be refused");
+        assert!(!serde_json::to_string(&jtds_frag_err).unwrap().contains("CANARY_FRAG"));
 
         // R45a-M4: empty or blank declared connection options are refused on every engine (including MSSQL region=).
         for (label, input) in [

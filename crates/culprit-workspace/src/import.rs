@@ -1876,6 +1876,92 @@ mod tests {
             yb_rows[0].options_not_imported
         );
     }
+
+    #[test]
+    fn round_47b_no_auth_coercion_integrated_and_non_azure_entra_are_skipped() {
+        let roster = crate::fixture_admission::fixture_roster();
+
+        // R47b-H2: structured SqlLogin + URL ActiveDirectoryDefault -> ConflictingAuthSelector;
+        // Integrated + URL SqlPassword -> skipped (never PASSWORD);
+        // ActiveDirectoryDefault / AzureMFA on non-admitted host -> skipped (never PASSWORD, no raw host leak);
+        // Integrated on PostgreSQL -> skipped (never PASSWORD).
+        let ads = r#"{"datasource.connections":[
+            {"providerName":"MSSQL","options":{
+                "connectionName":"sql-vs-entra",
+                "authenticationType":"SqlLogin",
+                "connectionString":"Server=shop.database.windows.net;Database=shop;Authentication=ActiveDirectoryDefault"
+            }},
+            {"providerName":"MSSQL","options":{
+                "connectionName":"integrated-vs-sql",
+                "authenticationType":"Integrated",
+                "connectionString":"Server=shop.example;Database=shop;Authentication=SqlPassword"
+            }},
+            {"providerName":"MSSQL","options":{
+                "connectionName":"non-azure-entra-url",
+                "connectionString":"jdbc:sqlserver://CANARY_ONPREM_URL.corp.local;database=shop;Authentication=ActiveDirectoryDefault"
+            }},
+            {"providerName":"MSSQL","options":{
+                "connectionName":"non-azure-entra-struct",
+                "server":"CANARY_ONPREM_STRUCT.corp.local",
+                "database":"shop",
+                "authenticationType":"AzureMFA"
+            }},
+            {"providerName":"PGSQL","options":{
+                "connectionName":"pg-integrated",
+                "host":"pg.example",
+                "dbname":"shop",
+                "authenticationType":"Integrated"
+            }}
+        ]}"#;
+        let parsed = super::parse_vscode_settings(ImportSource::Ads, ads, "settings.json", roster).unwrap();
+        assert!(
+            parsed.candidates.is_empty(),
+            "none of these rows may be coerced to PASSWORD or imported: {:?}",
+            parsed.candidates.iter().map(|c| (&c.row.alias, &c.row.auth)).collect::<Vec<_>>()
+        );
+        assert_eq!(parsed.skipped.len(), 5, "all 5 rows must produce typed skip notices: {:?}", parsed.skipped);
+        assert_eq!(
+            parsed.skipped.iter().find(|s| s.alias == "sql-vs-entra").unwrap().reason,
+            ImportSkipReason::ConflictingAuthSelector
+        );
+        let int_vs_sql = parsed.skipped.iter().find(|s| s.alias == "integrated-vs-sql").unwrap();
+        assert!(
+            matches!(
+                int_vs_sql.reason,
+                ImportSkipReason::ConflictingAuthSelector
+                    | ImportSkipReason::UnsupportedAuthProvider { provider: Some(_) }
+            ),
+            "Integrated + SqlPassword must report conflict or unsupported provider: {int_vs_sql:?}"
+        );
+        let pg_int = parsed.skipped.iter().find(|s| s.alias == "pg-integrated").unwrap();
+        assert_eq!(
+            pg_int.reason,
+            ImportSkipReason::UnsupportedAuthProvider { provider: Some("Integrated".into()) }
+        );
+        for alias in ["non-azure-entra-url", "non-azure-entra-struct"] {
+            assert!(
+                parsed.skipped.iter().any(|s| s.alias == alias),
+                "{alias} must emit a typed skip notice: {:?}",
+                parsed.skipped
+            );
+        }
+        let skipped_json = serde_json::to_string(&parsed.skipped).unwrap();
+        assert!(!skipped_json.contains("CANARY_ONPREM_URL"), "skip notice leaked raw host: {skipped_json}");
+        assert!(!skipped_json.contains("CANARY_ONPREM_STRUCT"), "skip notice leaked raw host: {skipped_json}");
+
+        // Same non-admitted Entra host check via DataGrip JDBC URL.
+        let dg = r#"<project>
+            <data-source name="dg-non-azure-entra">
+                <driver-ref>sqlserver</driver-ref>
+                <jdbc-url>jdbc:sqlserver://CANARY_DG_ONPREM.corp.local;database=shop;Authentication=ActiveDirectoryDefault</jdbc-url>
+            </data-source>
+        </project>"#;
+        let dg_parsed = super::parse_datagrip(dg, "dataSources.xml", &BTreeMap::new(), roster).unwrap();
+        assert!(dg_parsed.candidates.is_empty(), "DataGrip non-Azure Entra must not coerce to PASSWORD");
+        assert_eq!(dg_parsed.skipped.len(), 1);
+        assert_eq!(dg_parsed.skipped[0].alias, "dg-non-azure-entra");
+        assert!(!serde_json::to_string(&dg_parsed.skipped).unwrap().contains("CANARY_DG_ONPREM"));
+    }
 }
 
 #[cfg(test)]
