@@ -14,6 +14,7 @@ pub mod connection_security;
 pub mod deadlock;
 pub mod dialect;
 pub mod engines;
+pub use culprit_check_kit::engine_policy::AnalysisPolicies;
 pub use culprit_model::{Engine, EngineId, ResolvedEngine};
 pub use engines::ids as engine_ids;
 pub mod export;

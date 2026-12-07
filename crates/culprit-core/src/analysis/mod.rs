@@ -60,8 +60,7 @@ use culprit_model::{Capability, ServerInfo};
 
 pub use advisor::index_advice_in;
 pub use brief::{
-    TOTAL_WAIT_METRICS, agent_brief_in, finding_step_in, finding_step_share_in, gone_after_rescan, metric_text,
-    query_share,
+    agent_brief_in, finding_step_in, finding_step_share_in, gone_after_rescan, metric_text, metric_text_in, query_share,
 };
 pub use dashboard::dashboard_in;
 pub use digest::{digest_in, digest_since_in};
