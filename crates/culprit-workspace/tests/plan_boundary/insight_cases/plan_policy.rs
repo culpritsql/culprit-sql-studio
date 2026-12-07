@@ -547,6 +547,9 @@ fn fixture_policy(
         plan_ident_keep_parts: base.plan.plan_ident_keep_parts,
         plan_text_syntax: base.plan.plan_text_syntax,
         plan_sensitive_operators: base.plan.plan_sensitive_operators,
+        plan_synthetic_targets: base.plan.plan_synthetic_targets,
+        plan_table_operators: base.plan.plan_table_operators,
+        plan_safe_descriptions: base.plan.plan_safe_descriptions,
         plan_allow_bare_digit_identifiers: base.plan.plan_allow_bare_digit_identifiers,
     }));
     culprit_core::PlanPolicy { plan, ..base }

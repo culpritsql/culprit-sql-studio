@@ -90,6 +90,9 @@ struct PlanVocab<'a> {
     ident_keep_parts: usize,
     text_syntax: u8,
     sensitive_operators: &'a [&'a str],
+    synthetic_targets: &'a [&'a str],
+    table_operators: &'a [&'a str],
+    safe_descriptions: &'a [&'a str],
     allow_bare_digit_identifiers: bool,
 }
 
@@ -106,6 +109,9 @@ impl<'a> PlanVocab<'a> {
             ident_keep_parts: usize::from(profile.plan_ident_keep_parts.max(1)),
             text_syntax: profile.plan_text_syntax,
             sensitive_operators: profile.plan_sensitive_operators,
+            synthetic_targets: profile.plan_synthetic_targets,
+            table_operators: profile.plan_table_operators,
+            safe_descriptions: profile.plan_safe_descriptions,
             allow_bare_digit_identifiers: profile.plan_allow_bare_digit_identifiers,
         }
     }
@@ -122,6 +128,9 @@ impl<'a> PlanVocab<'a> {
             ident_keep_parts: 2,
             text_syntax: codes::TEXT_SYNTAX_COSTED_TREE,
             sensitive_operators: &[],
+            synthetic_targets: &[],
+            table_operators: &[],
+            safe_descriptions: &[],
             allow_bare_digit_identifiers: false,
         }
     }
@@ -1353,7 +1362,7 @@ fn redact_text_plan_with(raw: &str, grammar: &GrammarProfile, vocab: &PlanVocab<
                 if is_known_text_label(key.trim(), vocab) {
                     let prefix_len = indent.len() + key.len() + 2;
                     let value_block = &block[prefix_len..];
-                    redact_text_plan_expression(value_block, grammar)
+                    redact_text_plan_expression(value_block, grammar, vocab)
                         .map_or_else(|| format!("{indent}…"), |val| format!("{indent}{key}: {val}"))
                 } else {
                     format!("{indent}…")
@@ -1383,12 +1392,137 @@ fn redact_text_plan_with(raw: &str, grammar: &GrammarProfile, vocab: &PlanVocab<
 
 /// Redact a text-plan SQL expression value, withholding (`None`) whenever the expression contains
 /// any colon outside string literals, comments, and quoted identifiers that is neither `::` nor a
-/// declared `:name` parameter form of `grammar`.
-fn redact_text_plan_expression(expr: &str, grammar: &GrammarProfile) -> Option<String> {
+/// declared `:name` parameter form of `grammar`, and stripping leading server/database qualifiers
+/// using the owner's `ident_keep_parts` rule.
+fn redact_text_plan_expression(expr: &str, grammar: &GrammarProfile, vocab: &PlanVocab<'_>) -> Option<String> {
     if expression_contains_disallowed_colon(expr, grammar) {
         return None;
     }
-    Some(redact_sql_for_grammar(expr, grammar))
+    let redacted = redact_sql_for_grammar(expr, grammar);
+    Some(strip_expression_db_qualifiers(
+        &redacted,
+        grammar,
+        vocab.ident_keep_parts,
+        vocab.allow_bare_digit_identifiers,
+    ))
+}
+
+/// Strip leading server/database qualifier components from dotted identifier chains inside an
+/// already-redacted SQL expression according to `keep_parts`:
+/// - relation targets (`FROM`/`JOIN`/`INTO`/`UPDATE`/`TABLE`), function calls (`chain(`), and
+///   wildcards (`chain.*`) keep at most `keep_parts` parts (`1` for `table`, `2` for `schema.table`);
+/// - column references keep at most `keep_parts + 1` parts (`2` for `table.col`, `3` for `schema.table.col`);
+/// - chains with empty middle components (`db..table`) keep only the final part.
+pub(crate) fn strip_expression_db_qualifiers(
+    expr: &str,
+    grammar: &GrammarProfile,
+    keep_parts: usize,
+    allow_bare_digit_identifiers: bool,
+) -> String {
+    const RELATION_KEYWORDS: &[&str] = &["FROM", "JOIN", "INTO", "UPDATE", "TABLE"];
+    #[derive(Clone, Copy)]
+    enum ExprTok<'a> {
+        Ident(Option<&'a str>),
+        Dot,
+        LParen,
+        Star,
+        Other,
+    }
+    struct Tok<'a> {
+        start: usize,
+        end: usize,
+        kind: ExprTok<'a>,
+    }
+
+    let keep_parts = keep_parts.max(1);
+    let double_quote = crate::sql::redact::double_quote_for(grammar, false);
+    let Some(backslash) = crate::sql::redact::redact_backslash_modes(grammar)[0] else {
+        return expr.to_owned();
+    };
+    let mode = SqlMode { backslash, double_quote };
+    let mut tokens: Vec<Tok<'_>> = Vec::new();
+    scan_spanned(expr, ScanOptions::for_redact_mode(grammar, mode), |start, end, span| {
+        let kind = match span {
+            RawSpan::Whitespace(_) => return true,
+            RawSpan::Word(w) => ExprTok::Ident(Some(w)),
+            RawSpan::QuotedIdentifier { closed: true, .. } => ExprTok::Ident(None),
+            RawSpan::Number(raw) if is_digit_prefixed_identifier(raw, allow_bare_digit_identifiers) => {
+                ExprTok::Ident(None)
+            }
+            RawSpan::Punct(".") => ExprTok::Dot,
+            RawSpan::Punct("(") => ExprTok::LParen,
+            RawSpan::Punct("*") => ExprTok::Star,
+            _ => ExprTok::Other,
+        };
+        tokens.push(Tok { start, end, kind });
+        true
+    });
+
+    let mut drop_ranges: Vec<(usize, usize)> = Vec::new();
+    let mut i = 0usize;
+    while i < tokens.len() {
+        if !matches!(tokens[i].kind, ExprTok::Ident(_)) {
+            i += 1;
+            continue;
+        }
+        let mut parts: Vec<(usize, usize)> = vec![(tokens[i].start, tokens[i].end)];
+        let mut has_empty_part = false;
+        let mut k = i + 1;
+        while k < tokens.len() && matches!(tokens[k].kind, ExprTok::Dot) {
+            let mut dots = 0usize;
+            while k < tokens.len() && matches!(tokens[k].kind, ExprTok::Dot) {
+                dots += 1;
+                k += 1;
+            }
+            if dots > 1 {
+                has_empty_part = true;
+            }
+            if k < tokens.len() && matches!(tokens[k].kind, ExprTok::Ident(_)) {
+                parts.push((tokens[k].start, tokens[k].end));
+                k += 1;
+            } else {
+                if dots == 1 {
+                    k -= 1;
+                }
+                break;
+            }
+        }
+        if parts.len() >= 2 {
+            let prev_is_rel_kw = i > 0
+                && matches!(
+                    tokens[i - 1].kind,
+                    ExprTok::Ident(Some(w)) if RELATION_KEYWORDS.iter().any(|kw| w.eq_ignore_ascii_case(kw))
+                );
+            let next_is_lparen = k < tokens.len() && matches!(tokens[k].kind, ExprTok::LParen);
+            let next_is_dot_star = k + 1 < tokens.len()
+                && matches!(tokens[k].kind, ExprTok::Dot)
+                && matches!(tokens[k + 1].kind, ExprTok::Star);
+            let max_keep = if has_empty_part {
+                1
+            } else if prev_is_rel_kw || next_is_lparen || next_is_dot_star {
+                keep_parts
+            } else {
+                keep_parts + 1
+            };
+            if parts.len() > max_keep {
+                let keep_from = parts[parts.len() - max_keep].0;
+                drop_ranges.push((parts[0].0, keep_from));
+            }
+        }
+        i = k;
+    }
+
+    if drop_ranges.is_empty() {
+        return expr.to_owned();
+    }
+    let mut out = String::with_capacity(expr.len());
+    let mut cursor = 0usize;
+    for (start, end) in drop_ranges {
+        out.push_str(&expr[cursor..start]);
+        cursor = end;
+    }
+    out.push_str(&expr[cursor..]);
+    out
 }
 
 fn expression_contains_disallowed_colon(expr: &str, grammar: &GrammarProfile) -> bool {
@@ -1459,14 +1593,12 @@ fn is_known_text_label(key: &str, vocab: &PlanVocab<'_>) -> bool {
     {
         return true;
     }
-    // Parallel worker label such as `Worker 0` (costed-tree EXPLAIN text only).
-    if vocab.text_syntax == codes::TEXT_SYNTAX_COSTED_TREE
-        && let Some(rest) = key.strip_prefix("Worker ")
-        && is_unsigned_int(rest)
-    {
-        return true;
-    }
     false
+}
+
+fn is_parallel_worker_label(key: &str, vocab: &PlanVocab<'_>) -> bool {
+    vocab.text_syntax == codes::TEXT_SYNTAX_COSTED_TREE
+        && key.strip_prefix("Worker ").is_some_and(is_unsigned_int)
 }
 
 fn split_tree_prefix(line: &str, allow_bar_prefixes: bool) -> (&str, &str) {
@@ -1506,13 +1638,17 @@ fn match_longest_operator<'a>(text: &'a str, operators: &[&str]) -> Option<(&'a 
     (best_len > 0).then(|| (&text[..best_len], &text[best_len..]))
 }
 
-fn is_synthetic_angle_target(token: &str) -> bool {
-    let Some(inner) = token.strip_prefix('<').and_then(|s| s.strip_suffix('>')) else {
-        return false;
-    };
-    let mut bytes = inner.bytes();
-    bytes.next().is_some_and(|b| b.is_ascii_lowercase())
-        && bytes.all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'_' | b','))
+fn is_declared_synthetic_target(token: &str, patterns: &[&str]) -> bool {
+    patterns.iter().any(|pattern| {
+        if let Some((prefix, suffix)) = pattern.split_once('#') {
+            token
+                .strip_prefix(prefix)
+                .and_then(|rest| rest.strip_suffix(suffix))
+                .is_some_and(|digits| !digits.is_empty() && digits.len() <= 10 && digits.bytes().all(|b| b.is_ascii_digit()))
+        } else {
+            token.eq_ignore_ascii_case(pattern)
+        }
+    })
 }
 
 fn redact_operator_line_with_figures(line: &str, grammar: &GrammarProfile, vocab: &PlanVocab<'_>) -> Option<String> {
@@ -1550,7 +1686,7 @@ fn redact_costed_tree_operator_line(line: &str, grammar: &GrammarProfile, vocab:
         && let Some((key, value)) = body.split_once(": ")
         && vocab.text_labels.iter().any(|known| known.eq_ignore_ascii_case(key.trim()))
     {
-        let redacted = redact_text_plan_expression(value, grammar)?;
+        let redacted = redact_text_plan_expression(value, grammar, vocab)?;
         return Some(format!("{prefix}{key}: {redacted}"));
     }
     // Canonical SubPlan / InitPlan / CTE headers only.
@@ -1702,7 +1838,7 @@ fn redact_arrow_tree_operator_line(line: &str, grammar: &GrammarProfile, vocab: 
     // Labelled EXPLAIN TREE lines: `-> Filter: (o.customer_id = 7)`, `-> Sort: o.total DESC`, `-> Limit: 10 row(s)`.
     if let Some((key, value)) = body.split_once(": ") {
         if vocab.text_labels.iter().any(|known| known.eq_ignore_ascii_case(key.trim())) {
-            let redacted = redact_text_plan_expression(value, grammar)?;
+            let redacted = redact_text_plan_expression(value, grammar, vocab)?;
             return Some(format!("{prefix}{key}: {redacted}"));
         }
         return None;
@@ -1718,7 +1854,7 @@ fn redact_arrow_tree_operator_line(line: &str, grammar: &GrammarProfile, vocab: 
         let target_text = after.trim_start();
         if let Some(close) = target_text.starts_with('<').then(|| target_text.find('>')).flatten() {
             let tag = &target_text[..=close];
-            if !is_synthetic_angle_target(tag) {
+            if !is_declared_synthetic_target(tag, vocab.synthetic_targets) {
                 return None;
             }
             out.push_str(" on ");
@@ -1756,7 +1892,7 @@ fn redact_arrow_tree_operator_line(line: &str, grammar: &GrammarProfile, vocab: 
         if !tail.trim().is_empty() {
             return None;
         }
-        let redacted = redact_text_plan_expression(expr, grammar)?;
+        let redacted = redact_text_plan_expression(expr, grammar, vocab)?;
         out.push_str(" over ");
         out.push_str(&redacted);
         return Some(out);
@@ -1767,7 +1903,7 @@ fn redact_arrow_tree_operator_line(line: &str, grammar: &GrammarProfile, vocab: 
         if !tail.trim().is_empty() {
             return None;
         }
-        let redacted = redact_text_plan_expression(expr, grammar)?;
+        let redacted = redact_text_plan_expression(expr, grammar, vocab)?;
         out.push(' ');
         out.push_str(&redacted);
         return Some(out);
@@ -1801,7 +1937,7 @@ fn redact_bar_tree_operator_line(line: &str, grammar: &GrammarProfile, vocab: &P
         if !rem.trim().is_empty() {
             return None;
         }
-        let redacted = redact_text_plan_expression(expr, grammar)?;
+        let redacted = redact_text_plan_expression(expr, grammar, vocab)?;
         return Some(format!("{prefix}BLOOM FILTER ON {rel} {redacted}"));
     }
     for auto_prefix in ["AUTOMATIC COVERING INDEX ON ", "AUTOMATIC INDEX ON "] {
@@ -1817,7 +1953,7 @@ fn redact_bar_tree_operator_line(line: &str, grammar: &GrammarProfile, vocab: &P
             if !rem.trim().is_empty() {
                 return None;
             }
-            let redacted = redact_text_plan_expression(expr, grammar)?;
+            let redacted = redact_text_plan_expression(expr, grammar, vocab)?;
             return Some(format!("{prefix}{auto_prefix}{rel}{redacted}"));
         }
     }
@@ -1944,7 +2080,7 @@ fn redact_bar_tree_operator_line(line: &str, grammar: &GrammarProfile, vocab: &P
         }
         if rest.starts_with('(') {
             let (expr, expr_tail) = take_balanced_parens(rest, grammar)?;
-            let redacted = redact_text_plan_expression(expr, grammar)?;
+            let redacted = redact_text_plan_expression(expr, grammar, vocab)?;
             out.push(' ');
             out.push_str(&redacted);
             rest = expr_tail.trim_start();
@@ -1966,18 +2102,6 @@ fn redact_bar_tree_operator_line(line: &str, grammar: &GrammarProfile, vocab: &P
 }
 
 fn redact_parenthesized_operator_line(line: &str, grammar: &GrammarProfile, vocab: &PlanVocab<'_>) -> Option<String> {
-    const SAFE_PHASE_DESCRIPTIONS: &[&str] = &[
-        "After GROUP BY",
-        "Before GROUP BY",
-        "Before LIMIT BY",
-        "Before ORDER BY",
-        "Before WINDOW",
-        "Change column names to column identifiers",
-        "Having",
-        "Projection",
-        "Where",
-        "…",
-    ];
     let body = line.trim_start();
     let indent = &line[..line.len() - body.len()];
     let body = body.trim_end();
@@ -1990,17 +2114,20 @@ fn redact_parenthesized_operator_line(line: &str, grammar: &GrammarProfile, voca
     if vocab.sensitive_operators.iter().any(|op| op.eq_ignore_ascii_case(op_text)) {
         return Some(format!("{indent}{op_text} (…)"));
     }
-    if let Some(clean_ident) = sanitize_scanner_identifier_impl(
-        inner.trim(),
-        grammar,
-        3,
-        vocab.ident_keep_parts,
-        false,
-        vocab.allow_bare_digit_identifiers,
-    ) {
-        return Some(format!("{indent}{op_text} ({clean_ident})"));
+    if vocab.table_operators.iter().any(|op| op.eq_ignore_ascii_case(op_text)) {
+        if let Some(clean_ident) = sanitize_scanner_identifier_impl(
+            inner.trim(),
+            grammar,
+            3,
+            vocab.ident_keep_parts,
+            false,
+            vocab.allow_bare_digit_identifiers,
+        ) {
+            return Some(format!("{indent}{op_text} ({clean_ident})"));
+        }
+        return Some(format!("{indent}{op_text} (…)"));
     }
-    if SAFE_PHASE_DESCRIPTIONS.iter().any(|desc| desc.eq_ignore_ascii_case(inner.trim())) {
+    if vocab.safe_descriptions.iter().any(|desc| desc.eq_ignore_ascii_case(inner.trim())) {
         return Some(format!("{indent}{op_text} ({})", inner.trim()));
     }
     Some(format!("{indent}{op_text} (…)"))
@@ -2018,6 +2145,16 @@ fn redact_single_text_line(
     grammar: &GrammarProfile,
     vocab: &PlanVocab<'_>,
     in_known_label: bool,
+) -> (String, bool) {
+    redact_single_text_line_depth(line, grammar, vocab, in_known_label, 0)
+}
+
+fn redact_single_text_line_depth(
+    line: &str,
+    grammar: &GrammarProfile,
+    vocab: &PlanVocab<'_>,
+    in_known_label: bool,
+    worker_depth: usize,
 ) -> (String, bool) {
     let body = line.trim_start();
     if body.is_empty() {
@@ -2037,6 +2174,15 @@ fn redact_single_text_line(
 
     if let Some((key, value)) = body.split_once(": ") {
         let trimmed_key = key.trim();
+        if worker_depth == 0 && is_parallel_worker_label(trimmed_key, vocab) {
+            let trimmed_val = value.trim_start();
+            let extra_gap = &value[..value.len() - trimmed_val.len()];
+            if is_bare_worker_figures(trimmed_val, vocab.trailing_metric_keys) {
+                return (line.to_owned(), false);
+            }
+            let (inner, opens) = redact_single_text_line_depth(trimmed_val, grammar, vocab, false, worker_depth + 1);
+            return (format!("{indent}{key}: {extra_gap}{inner}"), opens);
+        }
         if let Some((_, code)) = vocab.text_measures.iter().find(|(m, _)| m.eq_ignore_ascii_case(trimmed_key)) {
             if matches_measure_grammar(value, *code) {
                 return (line.to_owned(), false);
@@ -2044,7 +2190,7 @@ fn redact_single_text_line(
             return (format!("{indent}{key}: …"), false);
         }
         if is_known_text_label(trimmed_key, vocab) {
-            return match redact_text_plan_expression(value, grammar) {
+            return match redact_text_plan_expression(value, grammar, vocab) {
                 Some(redacted) => (format!("{indent}{key}: {redacted}"), true),
                 None => (format!("{indent}…"), false),
             };
@@ -2057,6 +2203,7 @@ fn redact_single_text_line(
         let trimmed_header = header.trim();
         if vocab.text_measures.iter().any(|(m, _)| m.eq_ignore_ascii_case(trimmed_header))
             || is_known_text_label(trimmed_header, vocab)
+            || (worker_depth == 0 && is_parallel_worker_label(trimmed_header, vocab))
         {
             return (line.to_owned(), false);
         }
@@ -2070,7 +2217,7 @@ fn redact_single_text_line(
     // Wrapped SQL predicate continuation immediately below a validated expression label
     // (for example `  AND (col = 1)` below `  Filter: ...`).
     if in_known_label && is_sql_continuation_start(body) {
-        return match redact_text_plan_expression(body, grammar) {
+        return match redact_text_plan_expression(body, grammar, vocab) {
             Some(redacted) => (format!("{indent}{redacted}"), true),
             None => (format!("{indent}…"), false),
         };
@@ -2147,6 +2294,40 @@ fn find_trailing_figures_in_mode(
     if valid_prefix { candidate } else { None }
 }
 
+fn is_bare_worker_figures(val: &str, metric_keys: &[&str]) -> bool {
+    let trimmed = val.trim_end_matches(' ');
+    if trimmed == "(never executed)" {
+        return true;
+    }
+    trimmed.starts_with("actual ") && is_trailing_figure_group_inner(trimmed, metric_keys)
+}
+
+fn is_trailing_figure_group_inner(inner: &str, metric_keys: &[&str]) -> bool {
+    if inner.contains(['(', ')', '\t', '\r', '\n']) {
+        return false;
+    }
+    let mut tokens = inner.split(' ').filter(|token| !token.is_empty()).peekable();
+    if tokens.peek() == Some(&"actual") {
+        tokens.next();
+    }
+    let mut saw_pair = false;
+    let mut seen_keys: Vec<&str> = Vec::new();
+    for token in tokens {
+        let Some((key, value)) = token.split_once('=') else {
+            return false;
+        };
+        if !metric_keys.contains(&key) || seen_keys.contains(&key) {
+            return false;
+        }
+        if !is_valid_trailing_metric_value(key, value) {
+            return false;
+        }
+        seen_keys.push(key);
+        saw_pair = true;
+    }
+    saw_pair
+}
+
 fn is_trailing_plan_figures(tail: &str, metric_keys: &[&str]) -> bool {
     let mut rest = tail.trim_end_matches(' ');
     if rest.is_empty() || rest.contains('\t') {
@@ -2164,30 +2345,7 @@ fn is_trailing_plan_figures(tail: &str, metric_keys: &[&str]) -> bool {
             if !["(cost=", "(actual ", "(rows="].iter().any(|prefix| group.starts_with(prefix)) {
                 return false;
             }
-            let inner = &rest[1..close];
-            if inner.contains(['(', '\t', '\r', '\n']) {
-                return false;
-            }
-            let mut tokens = inner.split(' ').filter(|token| !token.is_empty()).peekable();
-            if tokens.peek() == Some(&"actual") {
-                tokens.next();
-            }
-            let mut saw_pair = false;
-            let mut seen_keys: Vec<&str> = Vec::new();
-            for token in tokens {
-                let Some((key, value)) = token.split_once('=') else {
-                    return false;
-                };
-                if !metric_keys.contains(&key) || seen_keys.contains(&key) {
-                    return false;
-                }
-                if !is_valid_trailing_metric_value(key, value) {
-                    return false;
-                }
-                seen_keys.push(key);
-                saw_pair = true;
-            }
-            if !saw_pair {
+            if !is_trailing_figure_group_inner(&rest[1..close], metric_keys) {
                 return false;
             }
         }

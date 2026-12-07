@@ -253,6 +253,9 @@ static PLAN: PlanProfile = PlanProfile {
     plan_ident_keep_parts: 1,
     plan_text_syntax: culprit_model::plan::plan_redaction_codes::TEXT_SYNTAX_ARROW_TREE,
     plan_sensitive_operators: &[],
+    plan_synthetic_targets: crate::plan::redaction::SYNTHETIC_TARGETS,
+    plan_table_operators: &[],
+    plan_safe_descriptions: &[],
     plan_allow_bare_digit_identifiers: true,
 };
 

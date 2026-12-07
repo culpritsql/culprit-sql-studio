@@ -136,6 +136,13 @@ pub struct PlanProfile {
     pub plan_ident_keep_parts: u8,
     pub plan_text_syntax: u8,
     pub plan_sensitive_operators: &'static [&'static str],
+    /// Closed set of synthetic angle-bracket targets (`<temporary>`, `<derived#>`, etc.) allowed on operator lines.
+    /// `#` matches 1..=10 ASCII digits.
+    pub plan_synthetic_targets: &'static [&'static str],
+    /// Parenthesized-syntax operators whose `(...)` argument names a table identifier (stripped to `plan_ident_keep_parts`).
+    pub plan_table_operators: &'static [&'static str],
+    /// Closed set of static phase descriptions allowed verbatim inside parenthesized-syntax operators / JSON descriptions.
+    pub plan_safe_descriptions: &'static [&'static str],
     /// Whether this engine's SQL dialect allows unquoted identifiers starting with digits followed directly
     /// by letters without an underscore (e.g. `2026orders`).
     pub plan_allow_bare_digit_identifiers: bool,
