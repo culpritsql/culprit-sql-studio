@@ -275,7 +275,7 @@ impl ProviderRegistration {
                 || !receipt.matches_recipe(recipe)
                 || source.target.telemetry_id()? != receipt.scope.target().telemetry_id()?
                 || receipt.evidence.validate_canonical_record(source, &record.record).is_err()
-                || !has_native_cost_measurement(receipt, record)
+                || !has_native_cost_measurement(receipt, source, record)
             {
                 return Ok(false);
             }
@@ -420,8 +420,27 @@ impl ProviderRegistration {
 
 /// Require native server-side cost measurements rather than client-only accounting properties.
 #[cfg(feature = "collector")]
-fn has_native_cost_measurement(receipt: &RecipeCostReceipt, record: &ExportedRecord) -> bool {
-    if receipt.read_metrics.native_session_work.is_some() {
+fn has_native_cost_measurement(
+    receipt: &RecipeCostReceipt,
+    source: &CollectionDescription,
+    record: &ExportedRecord,
+) -> bool {
+    if let Some(work) = receipt.read_metrics.native_session_work.as_deref()
+        && let Ok(summary) = work.summary(Some(source))
+        && summary.state == culprit_core::telemetry::NativeReadWorkState::Settled
+        && summary.issue.is_none()
+        && summary.binding != culprit_core::telemetry::NativeReadOwnerBinding::Contradictory
+        && summary.interval.is_some()
+        && work.as_mssql().is_some_and(|mssql| {
+            mssql.issue.is_none()
+                && mssql.settlement == culprit_core::telemetry::NativeReadSettlement::Quiescent
+                && mssql.interval.as_deref().is_some_and(|interval| {
+                    interval.context.target == source.target
+                        && interval.latest.is_some()
+                        && interval.has_comparable_counters()
+                })
+        })
+    {
         return true;
     }
     match &record.record {
