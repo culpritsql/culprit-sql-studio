@@ -222,6 +222,41 @@ mod tests {
         let empty_index = super::super::ActivityIndex::<StubRow>::new(std::iter::empty()).unwrap();
         assert!(!context.matches_row(&established, &empty_index));
     }
+
+    #[test]
+    fn matches_row_refuses_cloned_forged_and_mutated_rows_not_in_index() {
+        let context = point();
+        let established = StubRow {
+            key: context.actor.clone().unwrap(),
+            statement: context.statement.clone(),
+            unscoped_authority: true,
+        };
+        let index = super::super::ActivityIndex::new([&established]).unwrap();
+        assert!(context.matches_row(&established, &index));
+
+        // Cloned row has identical fields and an authorized session key, but is not the indexed row.
+        let cloned = established.clone();
+        assert!(!context.matches_row(&cloned, &index));
+
+        // Forged row borrowing an authorized session key with an unindexed request id.
+        let mut forged_key = context.clone();
+        forged_key.actor.as_mut().unwrap().request.as_mut().unwrap().id = "99".into();
+        let forged_row = StubRow {
+            key: forged_key.actor.clone().unwrap(),
+            statement: forged_key.statement.clone(),
+            unscoped_authority: true,
+        };
+        assert!(!forged_key.matches_row(&forged_row, &index));
+
+        // Indexed row has a different statement; a forged clone bearing context.statement must not match.
+        let different_stmt = StubRow {
+            key: context.actor.clone().unwrap(),
+            statement: Some(NativeIdentity::new("other-statement")),
+            unscoped_authority: true,
+        };
+        let different_index = super::super::ActivityIndex::new([&different_stmt]).unwrap();
+        assert!(!context.matches_row(&established, &different_index));
+    }
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
