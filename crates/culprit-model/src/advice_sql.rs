@@ -2219,6 +2219,65 @@ mod tests {
     }
 
     #[test]
+    fn qualified_relation_two_part_db_grammar_masks_all_non_leaf_parts_for_three_and_four_part_names() {
+        static TWO_PART_DB_GRAMMAR: GrammarProfile = test_grammar(true, &["main", "temp"]);
+
+        // 3-part on a two-part-db grammar: both catalog and database qualifiers (`idx < len - 1`)
+        // are sensitive database qualifiers; only the leaf table stays SchemaObject.
+        for three_part in [
+            &["def", "secret_db", "orders"][..],
+            &[" ", "secret_db", "orders"][..],
+            &["def", "main", "orders"][..],
+        ] {
+            let mut b = AdviceSql::builder();
+            b.qualified_relation(three_part, &TEST_SYNTAX, &TWO_PART_DB_GRAMMAR, AdviceIdentifierQuote::Engine);
+            let sql = b.build();
+            let rendered = sql.render(AdviceDisclosure::Redacted, &QuoteDoubleDialect, &TWO_PART_DB_GRAMMAR).unwrap();
+            assert_eq!(
+                rendered, "[database].[database].\"orders\"",
+                "3-part name {three_part:?} on two-part-db grammar must mask both non-leaf parts, got {rendered}"
+            );
+            assert!(!rendered.contains("secret_db"), "3-part name leaked secret_db: {rendered}");
+            let scrubbed = sql.redact(AdviceDisclosure::Redacted, &QuoteDoubleDialect, &TWO_PART_DB_GRAMMAR).unwrap();
+            let wire = serde_json::to_string(&scrubbed).unwrap();
+            assert!(!wire.contains("secret_db"), "scrubbed wire leaked secret_db: {wire}");
+        }
+
+        // 4-part on a two-part-db grammar: all three non-leaf components are sensitive.
+        let mut four = AdviceSql::builder();
+        four.qualified_relation(
+            &["srv", "def", "secret_db", "orders"],
+            &TEST_SYNTAX,
+            &TWO_PART_DB_GRAMMAR,
+            AdviceIdentifierQuote::Engine,
+        );
+        let four_sql = four.build();
+        let four_rendered =
+            four_sql.render(AdviceDisclosure::Redacted, &QuoteDoubleDialect, &TWO_PART_DB_GRAMMAR).unwrap();
+        assert_eq!(four_rendered, "[database].[database].[database].\"orders\"");
+        assert!(!four_rendered.contains("secret_db"));
+
+        // 2-part controls on the same grammar: builtin `main` preserved, non-builtin `secret_db` masked.
+        let mut builtin = AdviceSql::builder();
+        builtin.qualified_relation(&["main", "orders"], &TEST_SYNTAX, &TWO_PART_DB_GRAMMAR, AdviceIdentifierQuote::Engine);
+        assert_eq!(
+            builtin.build().render(AdviceDisclosure::Redacted, &QuoteDoubleDialect, &TWO_PART_DB_GRAMMAR).unwrap(),
+            "\"main\".\"orders\""
+        );
+        let mut non_builtin = AdviceSql::builder();
+        non_builtin.qualified_relation(
+            &["secret_db", "orders"],
+            &TEST_SYNTAX,
+            &TWO_PART_DB_GRAMMAR,
+            AdviceIdentifierQuote::Engine,
+        );
+        assert_eq!(
+            non_builtin.build().render(AdviceDisclosure::Redacted, &QuoteDoubleDialect, &TWO_PART_DB_GRAMMAR).unwrap(),
+            "[database].\"orders\""
+        );
+    }
+
+    #[test]
     fn with_engine_presentation_fails_closed_for_foreign_engine_absent_from_map() {
         struct ScopedAdvice {
             engine: EngineId,
