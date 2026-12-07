@@ -1520,32 +1520,60 @@ fn expression_contains_disallowed_colon(expr: &str, grammar: &GrammarProfile) ->
         let mode = SqlMode { backslash, double_quote };
         let mut disallowed = false;
         let mut last_non_ws_allows_param = true;
-        scan_spanned(expr, ScanOptions::for_redact_mode(grammar, mode), |start, _end, span| {
+        let mut saw_semicolon = false;
+        scan_spanned(expr, ScanOptions::for_redact_mode(grammar, mode), |start, end, span| {
             match span {
                 RawSpan::Whitespace(_) | RawSpan::BlockComment { .. } | RawSpan::LineComment { .. } => {}
                 RawSpan::Punct("::") => {
+                    if saw_semicolon {
+                        disallowed = true;
+                        return false;
+                    }
                     last_non_ws_allows_param = false;
                 }
                 RawSpan::Punct(p) if p.contains(':') => {
                     disallowed = true;
                     return false;
                 }
-                RawSpan::Marker(m) if m.starts_with(':') => {
-                    let valid_param_body = m[1..].chars().next().is_some_and(|c| c.is_alphabetic() || c == '_');
-                    let glued_to_value = expr[..start]
-                        .chars()
-                        .next_back()
-                        .is_some_and(|c| c.is_alphanumeric() || matches!(c, '_' | '\'' | '"' | '`' | ']' | ')'));
-                    if !allows_colon_param || !valid_param_body || glued_to_value || !last_non_ws_allows_param {
+                RawSpan::OpaqueText(raw) => {
+                    if raw.contains(':') {
                         disallowed = true;
                         return false;
                     }
                     last_non_ws_allows_param = false;
                 }
-                RawSpan::Punct(")" | "]") => {
+                RawSpan::Marker(m) if m.starts_with(':') => {
+                    let rest = &m.as_bytes()[1..];
+                    let valid_ascii_ident = !rest.is_empty()
+                        && (rest[0].is_ascii_alphabetic() || rest[0] == b'_')
+                        && rest[1..].iter().all(|b| b.is_ascii_alphanumeric() || *b == b'_');
+                    let glued_to_prev = expr[..start]
+                        .chars()
+                        .next_back()
+                        .is_some_and(|c| c.is_alphanumeric() || matches!(c, '_' | '\'' | '"' | '`' | ']' | ')'));
+                    let glued_to_next = expr[end..].chars().next().is_some_and(|c| {
+                        c.is_alphanumeric() || matches!(c, '_' | ':' | '@' | '#' | '$' | '(')
+                    });
+                    if saw_semicolon
+                        || !allows_colon_param
+                        || !valid_ascii_ident
+                        || glued_to_prev
+                        || glued_to_next
+                        || !last_non_ws_allows_param
+                    {
+                        disallowed = true;
+                        return false;
+                    }
                     last_non_ws_allows_param = false;
                 }
-                RawSpan::Punct(_) | RawSpan::Semicolon => {
+                RawSpan::Semicolon => {
+                    saw_semicolon = true;
+                    last_non_ws_allows_param = false;
+                }
+                RawSpan::Punct(")" | "]" | ".") => {
+                    last_non_ws_allows_param = false;
+                }
+                RawSpan::Punct(_) => {
                     last_non_ws_allows_param = true;
                 }
                 RawSpan::Word(w) => {
