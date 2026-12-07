@@ -2572,3 +2572,137 @@ fn deadlock_story_redacts_recorded_messages_across_every_locale_and_withholds_un
     culprit_model::deadlock::redact_in(&mut unrecorded, pg.spec());
     assert_eq!(serde_json::to_vec(&unrecorded).unwrap(), once_unrec);
 }
+
+#[test]
+fn deadlock_pinned_engine_refuses_foreign_owner_under_roster_and_redacted_presentation_fails_closed_on_advice_error() {
+    use culprit_core::{
+        Report, Snapshot,
+        deadlock::{Deadlock, DeadlockProcess, DeadlockReport, DeadlockResource, LockHolder},
+        engine_ids::{MSSQL, POSTGRES},
+    };
+    use culprit_model::{AdviceDisclosure, AdviceIdentifierQuote, AdviceSql, MeasurementScope, SensitiveKind};
+
+    let roster = culprit_portable_roster::builtin_roster();
+    let mssql_only = culprit_portable_roster::builtin_subset(&[MSSQL]).unwrap();
+    let mssql = roster.require(&MSSQL).unwrap();
+    let pg = roster.require(&POSTGRES).unwrap();
+
+    let mut mssql_dl = Deadlock::new(
+        "system_health",
+        Some("2026-10-25T03:30:00Z".into()),
+        vec![
+            DeadlockProcess {
+                id: "p1".into(),
+                session: Some("61".into()),
+                victim: true,
+                database: Some("canary_r48a_db".into()),
+                ..Default::default()
+            },
+            DeadlockProcess {
+                id: "p2".into(),
+                session: Some("64".into()),
+                victim: false,
+                database: Some("canary_r48a_db".into()),
+                ..Default::default()
+            },
+        ],
+        vec![
+            DeadlockResource {
+                id: "r1".into(),
+                kind: "keylock".into(),
+                object: Some("dbo.orders".into()),
+                index: Some("ix_orders_status".into()),
+                holders: vec![LockHolder { process: "p1".into(), mode: Some("S".into()) }],
+                waiters: vec![LockHolder { process: "p2".into(), mode: Some("X".into()) }],
+            },
+            DeadlockResource {
+                id: "r2".into(),
+                kind: "keylock".into(),
+                object: Some("dbo.orders".into()),
+                index: Some("PK_orders".into()),
+                holders: vec![LockHolder { process: "p2".into(), mode: Some("X".into()) }],
+                waiters: vec![LockHolder { process: "p1".into(), mode: Some("S".into()) }],
+            },
+        ],
+    );
+    culprit_core::deadlock::classify_in(mssql.spec(), &mut mssql_dl);
+    let mssql_wire = serde_json::to_string(&mssql_dl).unwrap();
+
+    // 1. R48a-H1: Single-engine container (Report, Snapshot, or nested with_engine_advice_fragments)
+    // must refuse a foreign deadlock advice_engine even when a roster admitting both engines is active.
+    let mut pg_report = analyze(snapshot("postgres-demo.json"));
+    pg_report.snapshot.deadlocks = Some(DeadlockReport {
+        scope: Some(MeasurementScope::Database),
+        deadlocks: vec![mssql_dl.clone()],
+        source: "pg_log".into(),
+        since_hours: 24.0,
+        ..Default::default()
+    });
+    let pg_report_val = serde_json::to_value(&pg_report).unwrap();
+    let pg_snap_val = serde_json::to_value(&pg_report.snapshot).unwrap();
+
+    for (label, active_roster) in [("full_roster", &roster), ("mssql_only", &mssql_only)] {
+        assert!(
+            culprit_model::with_roster_advice_fragments(active_roster, None, || {
+                serde_json::from_value::<Report>(pg_report_val.clone())
+            })
+            .is_err(),
+            "PostgreSQL Report carrying MSSQL deadlock must be refused under {label}"
+        );
+        assert!(
+            culprit_model::with_roster_advice_fragments(active_roster, None, || {
+                serde_json::from_value::<Snapshot>(pg_snap_val.clone())
+            })
+            .is_err(),
+            "PostgreSQL Snapshot carrying MSSQL deadlock must be refused under {label}"
+        );
+        assert!(
+            culprit_model::with_roster_advice_fragments(active_roster, None, || {
+                culprit_model::with_engine_advice_fragments(pg, || serde_json::from_str::<Deadlock>(&mssql_wire))
+            })
+            .is_err(),
+            "nested with_engine_advice_fragments(pg) must refuse MSSQL deadlock under {label}"
+        );
+    }
+
+    // Positive multi-owner roster control (cf321ca60 clause 6): with_roster_advice_fragments with
+    // a default engine still accepts another roster-admitted owner when no single-engine container pins it.
+    let multi_owner_ok: Deadlock = culprit_model::with_roster_advice_fragments(&roster, Some(pg), || {
+        serde_json::from_str(&mssql_wire)
+    })
+    .expect("multi-owner roster scope must still accept an admitted engine's deadlock");
+    assert_eq!(multi_owner_ok, mssql_dl);
+
+    // 2. R48a-M2: Redacted presentation must propagate AdviceSql::redact errors (fail closed)
+    // identically to Granted presentation, never silently emitting `"sql": null` or leaking SQL text.
+    let mut bad_ident_sql = AdviceSql::builder();
+    bad_ident_sql
+        .fragment(culprit_mssql_portable::advice_fragments::ALTER_DATABASE)
+        .sensitive(SensitiveKind::DatabaseName, "bad\0CANARY_ERR_IDENT", AdviceIdentifierQuote::Strict)
+        .fragment(culprit_mssql_portable::advice_fragments::SET_RCSI_WITH_ROLLBACK);
+    let mut bad_ident_dl = mssql_dl.clone();
+    bad_ident_dl.fixes.iter_mut().find(|f| f.sql.is_some()).unwrap().sql = Some(bad_ident_sql.build());
+
+    let foreign_frag_sql =
+        AdviceSql::from_fragment(culprit_postgres_portable::advice_fragments::DROP_INDEX_CONCURRENTLY);
+    let mut foreign_frag_dl = mssql_dl.clone();
+    foreign_frag_dl.fixes.iter_mut().find(|f| f.sql.is_some()).unwrap().sql = Some(foreign_frag_sql);
+
+    for (case_name, bad_dl) in [("malformed_identifier", &bad_ident_dl), ("foreign_fragment", &foreign_frag_dl)] {
+        for disclosure in [AdviceDisclosure::Granted, AdviceDisclosure::Redacted] {
+            let err_engine = culprit_model::present_json_for_engine(bad_dl, mssql, &roster, disclosure)
+                .expect_err(&format!("{case_name} must fail closed in present_json_for_engine at {disclosure:?}"));
+            let err_owners = culprit_model::present_json_for_owners(bad_dl, &roster, disclosure)
+                .expect_err(&format!("{case_name} must fail closed in present_json_for_owners at {disclosure:?}"));
+            for err in [err_engine, err_owners] {
+                let debug = format!("{err:?}");
+                for forbidden in ["CANARY_ERR_IDENT", "DROP INDEX CONCURRENTLY", "ALTER DATABASE"] {
+                    assert!(
+                        !err.message.contains(forbidden) && !debug.contains(forbidden),
+                        "{case_name} at {disclosure:?} leaked `{forbidden}` in error: {debug}"
+                    );
+                }
+            }
+        }
+    }
+}
