@@ -192,13 +192,13 @@ pub fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {
 }
 
 fn constant_time_eq_steps(left: &[u8], right: &[u8]) -> (bool, usize) {
-    if left.len() != right.len() {
-        return (false, 0);
-    }
-    let mut diff = 0u8;
+    let mut diff = std::hint::black_box(left.len() ^ right.len());
+    let len = left.len().max(right.len());
     let mut steps = 0usize;
-    for (&a, &b) in left.iter().zip(right.iter()) {
-        diff |= std::hint::black_box(a ^ b);
+    for index in 0..len {
+        let a = left.get(index).copied().unwrap_or(0);
+        let b = right.get(index).copied().unwrap_or(0);
+        diff |= usize::from(std::hint::black_box(a) ^ std::hint::black_box(b));
         steps += 1;
     }
     (std::hint::black_box(diff) == 0, steps)
