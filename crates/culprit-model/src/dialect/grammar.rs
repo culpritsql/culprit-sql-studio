@@ -35,6 +35,7 @@ pub struct GrammarProfile {
     pub ansi_quotes_sql_mode: bool,
     pub accept_bracket_identifiers: bool,
     pub accept_backtick_identifiers: bool,
+    /// A double-quoted token in a name position is an identifier in every modeled mode; expression positions may still fall back to a string.
     pub unambiguous_double_quoted_identifiers: bool,
     pub backtick_identifier_backslash_escapes: bool,
     pub double_quoted_identifier_backslash_escapes: bool,
