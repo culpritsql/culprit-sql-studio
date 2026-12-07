@@ -687,7 +687,7 @@ async fn target_establishment_precedes_password_tls_ssh_and_keychain_work_and_re
     seeder
         .add_connection_in(NewConnection {
             name: "nodriver-saved".into(),
-            input: "reader:seed-pw@db.invalid:1433/shop".into(),
+            input: "Server=db.invalid,1433;Database=shop;User ID=reader;Password=seed-pw".into(),
             engine: Some(NO_DRIVER_ID.clone()),
             auth: Some(AuthKind::PASSWORD),
             ..Default::default()
@@ -704,7 +704,7 @@ async fn target_establishment_precedes_password_tls_ssh_and_keychain_work_and_re
     // 1. Draft paths must fail on missing driver (Unsupported) BEFORE password-vs-kind, TLS, or SSH (InvalidInput).
     let nodriver_draft = || NewConnection {
         name: "draft-nodriver".into(),
-        input: "reader:pw@db.invalid:1433/shop".into(),
+        input: "Server=db.invalid,1433;Database=shop;User ID=reader;Password=pw".into(),
         engine: Some(NO_DRIVER_ID.clone()),
         auth: Some(AuthKind::NONE),
         security: Some(bad_security.clone()),
@@ -760,7 +760,7 @@ async fn target_establishment_precedes_password_tls_ssh_and_keychain_work_and_re
     for replacement in [
         NewConnection {
             name: "nodriver-saved".into(),
-            input: "reader@db.invalid:1433/shop".into(),
+            input: "Server=db.invalid,1433;Database=shop;User ID=reader".into(),
             engine: Some(NO_DRIVER_ID.clone()),
             password_env: Some("PATH".into()),
             auth: Some(AuthKind::PASSWORD),
@@ -768,7 +768,7 @@ async fn target_establishment_precedes_password_tls_ssh_and_keychain_work_and_re
         },
         NewConnection {
             name: "nodriver-saved".into(),
-            input: "reader@db.invalid:1433/shop".into(),
+            input: "Server=db.invalid,1433;Database=shop;User ID=reader".into(),
             engine: Some(NO_DRIVER_ID.clone()),
             auth: Some(AuthKind::ENTRA),
             ..Default::default()

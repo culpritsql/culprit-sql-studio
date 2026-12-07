@@ -2137,7 +2137,7 @@ async fn opaque_database_names_reach_the_provider_and_stay_masked_on_reopen() {
     let home = tempfile::tempdir().unwrap();
     let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
     let captured = seen.clone();
-    let ws = workspace(home.path(), &Arc::new(State::default()))
+    let ws = provisioned_workspace(home.path(), culprit_portable_roster::builtin_roster())
         .with_provider(
             engine_ids::POSTGRES,
             crate::ProviderRegistration::new(

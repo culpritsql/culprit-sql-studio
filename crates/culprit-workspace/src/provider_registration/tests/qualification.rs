@@ -299,6 +299,10 @@ fn provider_registration_authority_and_intake_builders_are_set_once() {
     {
         let mut baseline_recipe = fixture.recipe.clone();
         baseline_recipe.purpose = culprit_core::telemetry::RecipePurpose::Baseline;
+        baseline_recipe.selector = culprit_core::telemetry::RecipeSelector::Collection(
+            culprit_core::telemetry::TelemetryCollection::Activity,
+        );
+        baseline_recipe.admission = culprit_core::telemetry::RecipeAdmission::Unqualified;
         let selector = baseline_recipe.selector.clone();
         let second_profile_source = registration(engine.clone(), factories.clone(), vec![baseline_recipe])
             .unwrap()
