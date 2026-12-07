@@ -1,8 +1,9 @@
 import { KeyRound } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { ConnectionInfo } from "../gen/ConnectionInfo";
 import { api, errorMessage } from "../lib/api";
 import { t } from "../lib/i18n";
+import { requestPasswordPrompt } from "../lib/password-prompt";
 import { NativeErrorDetail } from "./NativeErrorDetail";
 import { loadConnections, prepareScan } from "../lib/store";
 
@@ -27,6 +28,25 @@ export function PasswordNeeded({ connection, message, nativeDetail }: { connecti
   const [value, setValue] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [canPrompt, setCanPrompt] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    setCanPrompt(false);
+    setError(null);
+    void (async () => {
+      const result = await requestPasswordPrompt(connection.name, await api());
+      if (!active) return;
+      if (result.ok) {
+        setCanPrompt(true);
+      } else {
+        setError(result.error);
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [connection.name]);
 
   const save = async () => {
     const password = passwordFrom(value);
@@ -56,17 +76,19 @@ export function PasswordNeeded({ connection, message, nativeDetail }: { connecti
             ? t("ui.password_needed.explain", { user: connection.user, host: connection.host })
             : t("ui.password_needed.explain_saved_user", { host: connection.host })}
         </p>
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            void save();
-          }}
-        >
-          <input type="password" autoFocus value={value} placeholder={t("ui.password_needed.placeholder")} onChange={(e) => setValue(e.target.value)} autoComplete="off" spellCheck={false} />
-          <button className="btn primary" type="submit" disabled={!value.trim() || busy}>
-            {busy ? t("ui.password_needed.signing_in") : t("ui.password_needed.save_and_scan")}
-          </button>
-        </form>
+        {canPrompt && (
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              void save();
+            }}
+          >
+            <input type="password" autoFocus value={value} placeholder={t("ui.password_needed.placeholder")} onChange={(e) => setValue(e.target.value)} autoComplete="off" spellCheck={false} />
+            <button className="btn primary" type="submit" disabled={!value.trim() || busy}>
+              {busy ? t("ui.password_needed.signing_in") : t("ui.password_needed.save_and_scan")}
+            </button>
+          </form>
+        )}
         {(error ?? message) && <p className="muted small">{error ?? message}</p>}
         {!error && <NativeErrorDetail text={nativeDetail} />}
       </div>

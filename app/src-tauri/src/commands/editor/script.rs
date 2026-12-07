@@ -70,6 +70,7 @@ fn span_len(span: RawSpan<'_>) -> usize {
         | RawSpan::OpaqueText(raw)
         | RawSpan::Placeholder(raw)
         | RawSpan::Marker(raw)
+        | RawSpan::Guid(raw)
         | RawSpan::Number(raw)
         | RawSpan::Word(raw)
         | RawSpan::Punct(raw)
