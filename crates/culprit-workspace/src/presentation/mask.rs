@@ -84,10 +84,10 @@ impl crate::Workspace {
     }
 }
 
-/// True when `value` is a pure ASCII signed integer, decimal, or grouped integer (such as `format::digits`).
+/// True when `value` is a bounded ASCII signed integer, decimal, or grouped integer (such as `format::digits`).
 pub fn is_exact_measurement(value: &str) -> bool {
     let trimmed = value.trim();
-    if trimmed.is_empty() {
+    if trimmed.is_empty() || trimmed.len() > 64 {
         return false;
     }
     let body = trimmed.strip_prefix('-').unwrap_or(trimmed);
@@ -96,6 +96,9 @@ pub fn is_exact_measurement(value: &str) -> bool {
     for ch in body.chars() {
         if ch.is_ascii_digit() {
             digits += 1;
+            if digits > culprit_model::redact::MAX_VALID_DIGITS {
+                return false;
+            }
         } else if ch == '.' && !saw_dot && digits > 0 {
             saw_dot = true;
         } else if matches!(ch, ',' | '_' | ' ' | '\u{a0}' | '\u{202f}') && digits > 0 {
@@ -107,61 +110,47 @@ pub fn is_exact_measurement(value: &str) -> bool {
     digits > 0
 }
 
-/// True when `value` is an ISO-8601 / RFC-3339 or SQL offset-free timestamp (`YYYY-MM-DD[T ]HH:MM:SS...`).
+/// True when `value` is a validated ISO-8601 / RFC-3339 or SQL offset-free timestamp (`YYYY-MM-DD[T ]HH:MM:SS...`).
 pub fn is_timestamp(value: &str) -> bool {
-    let bytes = value.as_bytes();
-    if bytes.len() < 19 {
-        return false;
-    }
-    let digits = |range: std::ops::Range<usize>| bytes[range].iter().all(u8::is_ascii_digit);
-    if !(digits(0..4)
-        && bytes[4] == b'-'
-        && digits(5..7)
-        && bytes[7] == b'-'
-        && digits(8..10)
-        && matches!(bytes[10], b'T' | b' ')
-        && digits(11..13)
-        && bytes[13] == b':'
-        && digits(14..16)
-        && bytes[16] == b':'
-        && digits(17..19))
-    {
-        return false;
-    }
-    let mut rest = &bytes[19..];
-    if let Some(after_dot) = rest.strip_prefix(b".") {
-        let frac = after_dot.iter().take_while(|b| b.is_ascii_digit()).count();
-        if frac == 0 {
-            return false;
-        }
-        rest = &after_dot[frac..];
-    }
-    rest.is_empty()
-        || rest == b"Z"
-        || (rest.len() == 6
-            && matches!(rest[0], b'+' | b'-')
-            && rest[1..3].iter().all(u8::is_ascii_digit)
-            && rest[3] == b':'
-            && rest[4..6].iter().all(u8::is_ascii_digit))
+    culprit_model::redact::is_valid_timestamp(value)
 }
 
-/// True when `scan_id` is strictly a product timestamp-shaped scan ID (e.g. `20261011T120001.000Z` or RFC-3339).
+/// True when `scan_id` is strictly a validated product timestamp-shaped scan ID (`YYYYMMDDTHHMMSS[.f{1..=9}][Z]` or RFC-3339).
 pub fn is_timestamp_scan_id(value: &str) -> bool {
     if is_timestamp(value) {
         return true;
     }
     let bytes = value.as_bytes();
-    if bytes.len() < 15 {
+    if bytes.len() < 15 || bytes[8] != b'T' {
         return false;
     }
-    if !(bytes[0..8].iter().all(u8::is_ascii_digit) && bytes[8] == b'T' && bytes[9..15].iter().all(u8::is_ascii_digit))
-    {
+    let parse = |slice: &[u8]| -> Option<u16> {
+        let mut out = 0u16;
+        for &b in slice {
+            if !b.is_ascii_digit() {
+                return None;
+            }
+            out = out.checked_mul(10)?.checked_add(u16::from(b - b'0'))?;
+        }
+        Some(out)
+    };
+    let (Some(year), Some(month), Some(day), Some(hour), Some(minute), Some(second)) = (
+        parse(&bytes[0..4]),
+        parse(&bytes[4..6]),
+        parse(&bytes[6..8]),
+        parse(&bytes[9..11]),
+        parse(&bytes[11..13]),
+        parse(&bytes[13..15]),
+    ) else {
+        return false;
+    };
+    if !culprit_model::redact::is_valid_calendar_clock(year, month, day, hour, minute, second) {
         return false;
     }
     let mut rest = &bytes[15..];
     if let Some(after_dot) = rest.strip_prefix(b".") {
         let frac = after_dot.iter().take_while(|b| b.is_ascii_digit()).count();
-        if frac == 0 {
+        if !(1..=9).contains(&frac) {
             return false;
         }
         rest = &after_dot[frac..];

@@ -192,7 +192,7 @@ async fn read_history(
     }
     let source_message = culprit_model::message!(
         "model.observation.source.ysql",
-        relation = "yb_active_session_history",
+        relation = culprit_model::i18n::MessageValue::keyword("yb_active_session_history"),
         scope = culprit_model::i18n::MessageValue::keyword(if probe.global {
             "cluster"
         } else if probe.node.is_some() {

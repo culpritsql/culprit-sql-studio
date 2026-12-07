@@ -5758,7 +5758,7 @@
   "model.limits.timeout_hint": "Use a more selective query or try again. If this statement changes data, check its outcome before retrying.",
   "model.limits.timeout_too_large": "The execution timeout is too large",
   "model.no_query_history": "This scan has no query history.",
-  "model.observation.source.ysql": "{relation} ({scope, select, cluster {configured cluster views} node {node {node}} other {node identity unknown}}){limited, select, yes {, role {role} only} other {}}",
+  "model.observation.source.ysql": "{relation, select, yb_active_session_history {yb_active_session_history} yb_pg_stat_plans {yb_pg_stat_plans} yb_terminated_queries {yb_terminated_queries} other {[redacted]}} ({scope, select, cluster {configured cluster views} node {node {node}} other {node identity unknown}}){limited, select, yes {, role {role} only} other {}}",
   "model.platform.preload.azure_database": "Add {library} to shared_preload_libraries and azure.extensions in the server parameters, restart, then run CREATE EXTENSION {library};",
   "model.platform.preload.google_alloydb": "Run CREATE EXTENSION {library}; in this database. If its view then asks for shared_preload_libraries, add {library} with the instance's database flags.",
   "model.platform.preload.parameter_group": "Add {library} to shared_preload_libraries in the DB parameter group, reboot the instance, then run CREATE EXTENSION {library};",

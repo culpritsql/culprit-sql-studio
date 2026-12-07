@@ -21,7 +21,7 @@ pub(crate) fn authorize(probe: &Probe) -> Result<()> {
 pub async fn collect(session: &mut impl NoticeRead, probe: &Probe, workload: &mut Workload, coverage: &mut Coverage) {
     let source_message = culprit_model::message!(
         "model.observation.source.ysql",
-        relation = "yb_pg_stat_plans",
+        relation = culprit_model::i18n::MessageValue::keyword("yb_pg_stat_plans"),
         scope = culprit_model::i18n::MessageValue::keyword(if probe.global {
             "cluster"
         } else if probe.node.is_some() {

@@ -202,7 +202,10 @@ pub fn is_allowed_sequence_separator(separator: &str) -> bool {
     matches!(separator, "" | " " | ", " | "\n" | " · ")
 }
 
-/// True when `raw` is a canonical ASCII signed integer or decimal (`^-?[0-9]+(\.[0-9]+)?$`).
+/// Maximum total ASCII digits accepted in [`is_valid_digits`] (matches `u128::MAX` width).
+pub const MAX_VALID_DIGITS: usize = 39;
+
+/// True when `raw` is a canonical bounded ASCII signed integer or decimal (`^-?[0-9]+(\.[0-9]+)?$`, <= 39 digits).
 pub fn is_valid_digits(raw: &str) -> bool {
     let body = raw.strip_prefix('-').unwrap_or(raw);
     if body.is_empty() {
@@ -211,53 +214,104 @@ pub fn is_valid_digits(raw: &str) -> bool {
     match body.split_once('.') {
         Some((whole, frac)) => {
             !whole.is_empty()
-                && whole.bytes().all(|b| b.is_ascii_digit())
                 && !frac.is_empty()
+                && whole.len().saturating_add(frac.len()) <= MAX_VALID_DIGITS
+                && whole.bytes().all(|b| b.is_ascii_digit())
                 && frac.bytes().all(|b| b.is_ascii_digit())
         }
-        None => body.bytes().all(|b| b.is_ascii_digit()),
+        None => body.len() <= MAX_VALID_DIGITS && body.bytes().all(|b| b.is_ascii_digit()),
     }
 }
 
-/// True when `raw` is an ISO-8601 / RFC-3339 or SQL offset-free timestamp (`YYYY-MM-DD[T ]HH:MM:SS...`).
+fn parse_ascii_u16(bytes: &[u8]) -> Option<u16> {
+    if bytes.is_empty() {
+        return None;
+    }
+    let mut value = 0u16;
+    for &b in bytes {
+        if !b.is_ascii_digit() {
+            return None;
+        }
+        value = value.checked_mul(10)?.checked_add(u16::from(b - b'0'))?;
+    }
+    Some(value)
+}
+
+fn days_in_month(year: u16, month: u16) -> u16 {
+    match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 => {
+            if (year % 4 == 0 && year % 100 != 0) || (year % 400 == 0) {
+                29
+            } else {
+                28
+            }
+        }
+        _ => 0,
+    }
+}
+
+/// True when calendar/clock components represent a real date and time (supporting leap second `60`).
+pub fn is_valid_calendar_clock(year: u16, month: u16, day: u16, hour: u16, minute: u16, second: u16) -> bool {
+    (1..=12).contains(&month)
+        && (1..=days_in_month(year, month)).contains(&day)
+        && hour <= 23
+        && minute <= 59
+        && second <= 60
+}
+
+/// True when `raw` is a validated ISO-8601 / RFC-3339 or SQL offset-free timestamp (`YYYY-MM-DD[T ]HH:MM:SS[.f{1..=9}][Z|±HH:MM]`).
 pub fn is_valid_timestamp(raw: &str) -> bool {
     let bytes = raw.as_bytes();
     if bytes.len() < 19 {
         return false;
     }
-    let digits = |range: std::ops::Range<usize>| bytes[range].iter().all(u8::is_ascii_digit);
-    if !(digits(0..4)
-        && bytes[4] == b'-'
-        && digits(5..7)
+    if !(bytes[4] == b'-'
         && bytes[7] == b'-'
-        && digits(8..10)
         && matches!(bytes[10], b'T' | b' ')
-        && digits(11..13)
         && bytes[13] == b':'
-        && digits(14..16)
-        && bytes[16] == b':'
-        && digits(17..19))
+        && bytes[16] == b':')
     {
+        return false;
+    }
+    let (Some(year), Some(month), Some(day), Some(hour), Some(minute), Some(second)) = (
+        parse_ascii_u16(&bytes[0..4]),
+        parse_ascii_u16(&bytes[5..7]),
+        parse_ascii_u16(&bytes[8..10]),
+        parse_ascii_u16(&bytes[11..13]),
+        parse_ascii_u16(&bytes[14..16]),
+        parse_ascii_u16(&bytes[17..19]),
+    ) else {
+        return false;
+    };
+    if !is_valid_calendar_clock(year, month, day, hour, minute, second) {
         return false;
     }
     let mut rest = &bytes[19..];
     if let Some(after_dot) = rest.strip_prefix(b".") {
         let frac = after_dot.iter().take_while(|b| b.is_ascii_digit()).count();
-        if frac == 0 {
+        if !(1..=9).contains(&frac) {
             return false;
         }
         rest = &after_dot[frac..];
     }
-    rest.is_empty()
-        || rest == b"Z"
-        || (rest.len() == 6
-            && matches!(rest[0], b'+' | b'-')
-            && rest[1..3].iter().all(u8::is_ascii_digit)
-            && rest[3] == b':'
-            && rest[4..6].iter().all(u8::is_ascii_digit))
+    if rest.is_empty() || rest == b"Z" {
+        return true;
+    }
+    if rest.len() == 6 && matches!(rest[0], b'+' | b'-') && rest[3] == b':' {
+        if let (Some(tz_hour), Some(tz_minute)) = (parse_ascii_u16(&rest[1..3]), parse_ascii_u16(&rest[4..6])) {
+            return tz_hour <= 23 && tz_minute <= 59;
+        }
+    }
+    false
 }
 
 /// Retained observation labels carry private scope identifiers separately from translated words.
+///
+/// Every non-empty `MessageValue::Text` argument is masked by default (`node` via `SensitiveKind::Node`,
+/// every other text argument with [`REDACTED_PLACEHOLDER`]); closed static strings must be carried as
+/// validated [`MessageValue::Keyword`] select branches.
 pub fn redact_scoped_message(message: &mut Message, lookup: &StampLookup<'_>) {
     use crate::i18n::MessageLeafMut;
     message.redact_leaves_mut(REDACTED_PLACEHOLDER, &mut |leaf| match leaf {
@@ -265,8 +319,10 @@ pub fn redact_scoped_message(message: &mut Message, lookup: &StampLookup<'_>) {
         MessageLeafMut::Argument(name, MessageValue::Text(text)) if name == "node" && !text.is_empty() => {
             *text = lookup.mask(SensitiveKind::Node, text);
         }
-        MessageLeafMut::Argument(name, MessageValue::Text(text)) if name == "role" && !text.is_empty() => {
-            *text = REDACTED_PLACEHOLDER.into();
+        MessageLeafMut::Argument(_, MessageValue::Text(text)) => {
+            if !text.is_empty() {
+                *text = REDACTED_PLACEHOLDER.into();
+            }
         }
         MessageLeafMut::Argument(_, MessageValue::EngineError(text)) => {
             *text = REDACTED_PLACEHOLDER.into();
@@ -285,7 +341,16 @@ pub fn redact_scoped_message(message: &mut Message, lookup: &StampLookup<'_>) {
                 *value = MessageValue::Text(REDACTED_PLACEHOLDER.into());
             }
         }
-        MessageLeafMut::Argument(_, _) => {}
+        MessageLeafMut::Argument(
+            _,
+            MessageValue::Number(_)
+            | MessageValue::Count(_)
+            | MessageValue::Duration(_)
+            | MessageValue::Bytes(_)
+            | MessageValue::Percent(_)
+            | MessageValue::Keyword(_)
+            | MessageValue::Message(_),
+        ) => {}
     });
 }
 

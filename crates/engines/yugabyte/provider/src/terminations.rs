@@ -132,7 +132,7 @@ pub(crate) async fn read_from(
     }
     let source_message = culprit_model::message!(
         "model.observation.source.ysql",
-        relation = "yb_terminated_queries",
+        relation = culprit_model::i18n::MessageValue::keyword("yb_terminated_queries"),
         scope = culprit_model::i18n::MessageValue::keyword(if cluster {
             "cluster"
         } else if probe.node.is_some() {

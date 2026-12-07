@@ -1,7 +1,7 @@
 {
   "_meta": {
     "source_hashes": {
-      "model.observation.source.ysql": "62177e87517fb57c3728110a98bca6a3042a8fea42f0cd39f99776d946884baa",
+      "model.observation.source.ysql": "acab4e92475c2359267b045ba894b046760c5b6b7abf0167bd86f4462eb9e1fa",
       "model.workload.source.ysql": "f6b1e005e9bb24fdf5cdff95cd0e765192b351a00e36567999848b62e679f090",
       "provider.yugabyte.activity.buffer": "3d9dc71cd03a8f42cf46f4cd058f0a8231728c1a0fc379fe1b5b3cc3729ec5df",
       "provider.yugabyte.activity.partial": "b69a6b49a5a533e054578e21c639db1458b6b61217a6b345a6528c35e5768253",
@@ -155,7 +155,7 @@
       "provider.yugabyte.waits.weighted": "d0ece8c73d36fae13a2fcf9701b899048464bb954924d3afc0fc29d705f4cb4d"
     }
   },
-  "model.observation.source.ysql": "{relation} ({scope, select, cluster {vistas de clúster configuradas} node {nodo {node}} other {identidad del nodo desconocida}}){limited, select, yes {, solo el rol {role}} other {}}",
+  "model.observation.source.ysql": "{relation, select, yb_active_session_history {yb_active_session_history} yb_pg_stat_plans {yb_pg_stat_plans} yb_terminated_queries {yb_terminated_queries} other {[redacted]}} ({scope, select, cluster {vistas de clúster configuradas} node {nodo {node}} other {identidad del nodo desconocida}}){limited, select, yes {, solo el rol {role}} other {}}",
   "model.workload.source.ysql": "YSQL pg_stat_statements {scope, select, cluster {(clúster)} node {(nodo {node})} other {(identidad del nodo desconocida)}}{limited, select, yes {; solo el rol {role}} other {}}",
   "provider.yugabyte.activity.buffer": "El búfer circular puede expulsar observaciones, las tareas cortas pueden caer entre muestras y la cadencia de muestreo puede cambiar. La primera y la última muestra no demuestran una cobertura continua del periodo solicitado.",
   "provider.yugabyte.activity.partial": "Esta lectura fue parcial; los porcentajes describen solo las observaciones conservadas.",
