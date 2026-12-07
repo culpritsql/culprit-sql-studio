@@ -87,21 +87,75 @@ impl LocalCapturedAnalysis {
         }
     }
 
-    #[cfg(feature = "collector")]
-    pub(crate) fn captured_engine(&self) -> Option<culprit_core::EngineId> {
+    /// The owner recorded by the original capture. A missing identity fails closed; source acquisition metadata
+    /// whose engine was never established is admitted only through [`Self::admit_in`].
+    pub fn captured_engine(&self) -> Result<culprit_core::EngineId> {
         match self {
-            Self::SourceOverhead(source) => source.original().and_then(|original| original.summary.engine.clone()),
-            Self::Snapshot(snapshot) => Some(snapshot.original().read().description.target.engine()),
+            Self::SourceOverhead(source) => source.captured_engine().ok_or_else(missing_owner),
+            Self::Snapshot(snapshot) => Ok(snapshot.original().read().description.target.engine()),
             Self::Mssql(analysis) => analysis.captured_engine(),
-            Self::IncidentHistory(_)
-            | Self::QueryWaitFragments(_)
-            | Self::RuntimeFragments(_)
-            | Self::Catalog(_)
-            | Self::Blocking(_)
-            | Self::SessionCensus(_)
-            | Self::Replication(_) => None,
+            Self::IncidentHistory(history) => Ok(history.engine.clone()),
+            Self::QueryWaitFragments(fragments) => Ok(fragments.read.description.target.engine()),
+            Self::RuntimeFragments(fragments) => Ok(fragments.read.description.target.engine()),
+            Self::Catalog(catalog) => Ok(catalog.section.header.provenance.engine.clone()),
+            Self::Blocking(blocking) => {
+                let original = blocking.original.source.target.engine();
+                if blocking.followup.source.target.engine() != original {
+                    return Err(missing_owner());
+                }
+                Ok(original)
+            }
+            Self::SessionCensus(census) => Ok(census.original.source.target.engine()),
+            Self::Replication(replication) => Ok(replication.source.target.engine()),
         }
     }
+
+    /// Admit a fresh local analysis: its owner must be admitted by `roster` and, when a route is known, equal the
+    /// route's engine. Source acquisition metadata follows the one shared engine invariant.
+    pub fn admit_in(
+        &self,
+        roster: &culprit_core::Roster,
+        route_engine: Option<&culprit_core::EngineId>,
+    ) -> Result<()> {
+        match self {
+            Self::SourceOverhead(source) => source.admit_in(roster, route_engine),
+            other => require_owner(&other.captured_engine()?, roster, route_engine),
+        }
+    }
+
+    /// Admission for attaching to a scan through the saved id: every kind needs its owner to equal the route's
+    /// engine; engine-less acquisition metadata must be sealed, incomplete and carry the route's id and generation.
+    #[cfg(feature = "collector")]
+    pub(crate) fn admit_for_scan(
+        &self,
+        roster: &culprit_core::Roster,
+        route: &crate::connection::SavedRoute,
+    ) -> Result<()> {
+        match self {
+            Self::SourceOverhead(source) => source.admit_for_scan(
+                roster,
+                &route.stored.engine,
+                source_overhead::RouteProof::SavedRoute { id: &route.stored.id, generation: &route.stored.generation },
+            ),
+            other => other.admit_in(roster, Some(&route.stored.engine)),
+        }
+    }
+}
+
+pub(crate) fn require_owner(
+    engine: &culprit_core::EngineId,
+    roster: &culprit_core::Roster,
+    route_engine: Option<&culprit_core::EngineId>,
+) -> Result<()> {
+    roster.require(engine)?;
+    if route_engine.is_some_and(|route| route != engine) {
+        return Err(culprit_core::telemetry::DeliveryProblem::InvalidContract.error());
+    }
+    Ok(())
+}
+
+fn missing_owner() -> culprit_core::Error {
+    culprit_core::telemetry::DeliveryProblem::InvalidContract.error()
 }
 
 /// Presentation of one verified catalog capture, retaining its independent client and native clocks.
@@ -170,7 +224,10 @@ pub trait LocalCaptureReader: Send + Sync {
     fn analyze_authorized<'a>(&'a self, request: AuthorizedLocalCaptureRequest<'a>) -> LocalCaptureTask<'a> {
         Box::pin(async move {
             (request.authority.check)()?;
-            self.analyze(request.lookup()).await
+            request.authority.roster.require(&request.authority.engine)?;
+            let analysis = self.analyze(request.lookup()).await?;
+            analysis.admit_in(&request.authority.roster, Some(&request.authority.engine))?;
+            Ok(analysis)
         })
     }
 
@@ -220,9 +277,7 @@ pub(crate) struct CaptureReadAuthority {
     pub(crate) id: String,
     pub(crate) generation: String,
     pub(crate) check: std::sync::Arc<dyn Fn() -> Result<()> + Send + Sync>,
-    #[cfg(feature = "collector")]
     pub(crate) roster: std::sync::Arc<culprit_core::Roster>,
-    #[cfg(feature = "collector")]
     pub(crate) engine: culprit_core::EngineId,
 }
 
