@@ -766,10 +766,7 @@ fn ssh_settings_that_cannot_be_used_say_why_in_english() {
         config::Target::new("", 5432).unwrap_err().message,
         "SSH forwarding needs a database hostname or IP address and a nonzero TCP port"
     );
-    assert_eq!(
-        t!("engine.ssh.target_refused"),
-        "Refusing to forward this SSH tunnel to an unapproved target"
-    );
+    assert_eq!(t!("engine.ssh.target_refused"), "Refusing to forward this SSH tunnel to an unapproved target");
     let mut unknown = ConnectionSpec { engine: None, ..spec() };
     assert_eq!(
         validate_spec_in(&mut unknown, None).unwrap_err().message,
@@ -951,10 +948,13 @@ async fn refusal_paths_never_materialize_certs_invoke_ssh_factory_or_clean_passw
         let ssh_calls = Arc::new(AtomicUsize::new(0));
         let ssh_counter = ssh_calls.clone();
         let token_calls = Arc::new(AtomicUsize::new(0));
+        // A token provider is registered on every case so `token_calls` stays a live check. Registration refuses the
+        // PASSWORD and NONE kinds, so those cases register a token kind the connection does not use.
+        let token_kind = if auth.uses_token_provider() { auth.clone() } else { AuthKind::ENTRA };
         let mut ws = crate::Workspace::open_in(dir.path(), Arc::new(roster))
             .with_secrets(secrets.clone())
             .unwrap()
-            .with_database_tokens(Arc::new(CountingTokens { kind: auth.clone(), calls: token_calls.clone() }))
+            .with_database_tokens(Arc::new(CountingTokens { kind: token_kind, calls: token_calls.clone() }))
             .unwrap();
         ws.ssh = Manager {
             factory: Arc::new(move |_, _| {
@@ -1056,9 +1056,11 @@ async fn ssh_route_endpoint_enforces_configured_destination_engine_redirect_poli
         ("169.254.169.254", 80),
         ("127.0.0.1", 5432),
     ] {
-        let err = pg_route.endpoint(host, port).await.err().unwrap_or_else(|| {
-            panic!("postgres SSH route must refuse forwarding to {host}:{port}")
-        });
+        let err = pg_route
+            .endpoint(host, port)
+            .await
+            .err()
+            .unwrap_or_else(|| panic!("postgres SSH route must refuse forwarding to {host}:{port}"));
         assert_no_host_leak(&err, host);
     }
 
@@ -1104,9 +1106,11 @@ async fn ssh_route_endpoint_enforces_configured_destination_engine_redirect_poli
         ("169.254.169.254", 80),
         ("worker.database.windows.net", 0),
     ] {
-        let err = azure_route.endpoint(host, port).await.err().unwrap_or_else(|| {
-            panic!("Azure SQL SSH route must refuse forwarding to {host}:{port}")
-        });
+        let err = azure_route
+            .endpoint(host, port)
+            .await
+            .err()
+            .unwrap_or_else(|| panic!("Azure SQL SSH route must refuse forwarding to {host}:{port}"));
         assert_no_host_leak(&err, host);
     }
 
@@ -1122,9 +1126,11 @@ async fn ssh_route_endpoint_enforces_configured_destination_engine_redirect_poli
     let onprem_rw_route = onprem_rw.transport.as_ref().unwrap();
     assert!(onprem_rw_route.endpoint("sql01.corp.local", 1433).await.is_ok());
     for (host, port) in [("sql02.corp.local", 1433), ("169.254.169.254", 80), ("sql01.corp.local", 1434)] {
-        let err = onprem_rw_route.endpoint(host, port).await.err().unwrap_or_else(|| {
-            panic!("non-ReadOnly MSSQL SSH route must refuse redirect to {host}:{port}")
-        });
+        let err = onprem_rw_route
+            .endpoint(host, port)
+            .await
+            .err()
+            .unwrap_or_else(|| panic!("non-ReadOnly MSSQL SSH route must refuse redirect to {host}:{port}"));
         assert_no_host_leak(&err, host);
     }
 
@@ -1183,9 +1189,10 @@ async fn ssh_route_endpoint_enforces_configured_destination_engine_redirect_poli
         ("0177.0.0.1", 1433),
         ("sql02.corp.local", 0),
     ] {
-        let err = onprem_ro_route.endpoint(host, port).await.err().unwrap_or_else(|| {
-            panic!("ReadOnly MSSQL SSH route must refuse forbidden redirect target {host}:{port}")
-        });
+        let err =
+            onprem_ro_route.endpoint(host, port).await.err().unwrap_or_else(|| {
+                panic!("ReadOnly MSSQL SSH route must refuse forbidden redirect target {host}:{port}")
+            });
         assert_no_host_leak(&err, host);
     }
 }
