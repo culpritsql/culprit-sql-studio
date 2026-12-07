@@ -1048,5 +1048,18 @@ mod tests {
             agreed.options.insert(k2.into(), "VERIFY-FULL".into());
             assert_eq!(tls_policy(&agreed).unwrap(), (SslMode::Require, Verification::Full, None));
         }
+
+        // Undeclared option keys are refused at connector construction naming the key and never the value.
+        let roster = crate::fixture::roster();
+        let postgres = roster.require(&engine_ids::POSTGRES).unwrap();
+        let mut undeclared = spec(Some("verify-full"));
+        undeclared.options.insert("channel_binding".into(), "CANARY_PG_CB".into());
+        let err = admitted_connector(&undeclared, postgres)
+            .err()
+            .expect("pgwire connector must refuse undeclared option channel_binding");
+        assert_eq!(err.code, ErrorCode::InvalidInput);
+        let serialized = serde_json::to_string(&err).unwrap();
+        assert!(serialized.contains("channel_binding"), "{serialized}");
+        assert!(!serialized.contains("CANARY_PG_CB"), "{serialized}");
     }
 }

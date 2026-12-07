@@ -955,5 +955,13 @@ mod tests {
         agreeing.options.insert("HostNameInCertificate".into(), "db.example".into());
         agreeing.options.insert("hostNameInCertificate".into(), "DB.EXAMPLE".into());
         assert!(build_config(&agreeing).is_ok());
+
+        let mut undeclared = base();
+        undeclared.options.insert("ColumnEncryptionSetting".into(), "CANARY_MS_CE".into());
+        let err = build_config(&undeclared).err().expect("MSSQL connector must refuse undeclared option");
+        assert_eq!(err.code, ErrorCode::InvalidInput);
+        let serialized = serde_json::to_string(&err).unwrap();
+        assert!(serialized.contains("ColumnEncryptionSetting"), "{serialized}");
+        assert!(!serialized.contains("CANARY_MS_CE"), "{serialized}");
     }
 }

@@ -585,5 +585,16 @@ mod failure_tests {
         mode_agree.options.insert("sslmode".into(), "verify-full".into());
         mode_agree.options.insert("ssl-mode".into(), "VERIFY-FULL".into());
         assert!(Client::new(&mode_agree, crate::test_owner(), None).is_ok());
+
+        // Undeclared option keys are refused naming the key and never the value.
+        let mut undeclared = base();
+        undeclared.options.insert("sslcert".into(), "/secret/CANARY_CH_CERT.pem".into());
+        let err = Client::new(&undeclared, crate::test_owner(), None)
+            .err()
+            .expect("ClickHouse client must refuse undeclared option sslcert");
+        assert_eq!(err.code, ErrorCode::InvalidInput);
+        let serialized = serde_json::to_string(&err).unwrap();
+        assert!(serialized.contains("sslcert"), "{serialized}");
+        assert!(!serialized.contains("CANARY_CH_CERT"), "{serialized}");
     }
 }

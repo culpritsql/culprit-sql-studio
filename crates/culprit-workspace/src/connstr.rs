@@ -1414,6 +1414,214 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn unknown_and_unhonoured_options_are_refused_while_real_world_ignored_keys_stay_unstored() {
+        let roster = culprit_portable_roster::builtin_roster();
+
+        // 1. Real-world strings mixing honoured options + recognised-without-effect driver keys succeed without storing ignored keys.
+        let mssql = parse_as_in(
+            "Server=tcp:shop.database.windows.net,1433;Database=shop;User ID=reader;Encrypt=True;ApplicationIntent=ReadOnly;Connection Timeout=30;MultipleActiveResultSets=False;Persist Security Info=False",
+            None,
+            &roster,
+        )
+        .unwrap()
+        .0;
+        assert_eq!(mssql.option("encrypt"), Some("True"));
+        assert_eq!(mssql.option("applicationIntent"), Some("ReadOnly"));
+        assert_eq!(mssql.options.len(), 2, "ignored ADO keys must not be stored: {:?}", mssql.options);
+
+        let pg = parse_as_in(
+            "postgres://reader@db.example:5432/shop?sslmode=verify-full&culprit_aggregate_freshness=1&connect_timeout=10&application_name=myapp&keepalives=1",
+            None,
+            &roster,
+        )
+        .unwrap()
+        .0;
+        assert_eq!(pg.option("sslmode"), Some("verify-full"));
+        assert_eq!(pg.option("culprit_aggregate_freshness"), Some("1"));
+        assert_eq!(pg.options.len(), 2, "ignored libpq keys must not be stored: {:?}", pg.options);
+
+        let yb = parse_as_in(
+            "yugabyte://reader@db.example:5433/shop?sslmode=verify-full&connect_timeout=10&application_name=myapp",
+            None,
+            &roster,
+        )
+        .unwrap()
+        .0;
+        assert_eq!(yb.option("sslmode"), Some("verify-full"));
+        assert_eq!(yb.options.len(), 1, "ignored YSQL keys must not be stored: {:?}", yb.options);
+
+        let mysql = parse_as_in(
+            "mysql://reader@db.example:3306/shop?ssl-mode=VERIFY_IDENTITY&connectTimeout=5000&characterEncoding=utf8mb4&serverTimezone=UTC",
+            None,
+            &roster,
+        )
+        .unwrap()
+        .0;
+        assert_eq!(mysql.option("ssl-mode"), Some("VERIFY_IDENTITY"));
+        assert_eq!(mysql.options.len(), 1, "ignored MySQL keys must not be stored: {:?}", mysql.options);
+
+        let ch = parse_as_in(
+            "clickhouse://reader@db.example:8443/analytics?sslmode=verify-full&culprit_endpoints=site-a&connect_timeout=10&socket_timeout=30",
+            None,
+            &roster,
+        )
+        .unwrap()
+        .0;
+        assert_eq!(ch.option("sslmode"), Some("verify-full"));
+        assert_eq!(ch.option("culprit_endpoints"), Some("site-a"));
+        assert_eq!(ch.options.len(), 2, "ignored ClickHouse keys must not be stored: {:?}", ch.options);
+
+        // 2. Unhonoured security keys, foreign-engine keys, and separator-mangled keys are typed refusals naming the key and never the value.
+        for (label, input, expected_key, canary_value) in [
+            (
+                "mssql-column-encryption",
+                "Server=db.example;Database=shop;Encrypt=True;ColumnEncryptionSetting=CANARY_CE_VAL",
+                "ColumnEncryptionSetting",
+                "CANARY_CE_VAL",
+            ),
+            (
+                "mssql-integrated-security",
+                "Server=db.example;Database=shop;Integrated Security=CANARY_IS_VAL",
+                "Integrated Security",
+                "CANARY_IS_VAL",
+            ),
+            (
+                "mssql-foreign-sslmode",
+                "mssql://u@db.example:1433/shop?sslmode=CANARY_PG_MODE",
+                "sslmode",
+                "CANARY_PG_MODE",
+            ),
+            (
+                "mssql-mangled-trust",
+                "Server=db.example;trust_server_certificate=CANARY_MANGLED_TSC",
+                "trust_server_certificate",
+                "CANARY_MANGLED_TSC",
+            ),
+            (
+                "pg-sslcert",
+                "postgres://u@db.example:5432/shop?sslmode=verify-full&sslcert=/secret/CANARY_PG_CERT.pem",
+                "sslcert",
+                "CANARY_PG_CERT",
+            ),
+            (
+                "pg-channel-binding",
+                "postgres://u@db.example:5432/shop?channel_binding=CANARY_PG_CB",
+                "channel_binding",
+                "CANARY_PG_CB",
+            ),
+            (
+                "pg-foreign-encrypt",
+                "postgres://u@db.example:5432/shop?encrypt=CANARY_MS_ENC",
+                "encrypt",
+                "CANARY_MS_ENC",
+            ),
+            (
+                "pg-libpq-sslcert",
+                "host=db.example dbname=shop sslcert=/secret/CANARY_LIBPQ_CERT.pem",
+                "sslcert",
+                "CANARY_LIBPQ_CERT",
+            ),
+            (
+                "yb-channel-binding",
+                "yugabyte://u@db.example:5433/shop?channel_binding=CANARY_YB_CB",
+                "channel_binding",
+                "CANARY_YB_CB",
+            ),
+            (
+                "yb-pg-only-freshness",
+                "yugabyte://u@db.example:5433/shop?culprit_aggregate_freshness=CANARY_YB_FRESH",
+                "culprit_aggregate_freshness",
+                "CANARY_YB_FRESH",
+            ),
+            (
+                "mysql-use-ssl",
+                "mysql://u@db.example:3306/shop?useSSL=CANARY_MY_USESSL",
+                "useSSL",
+                "CANARY_MY_USESSL",
+            ),
+            (
+                "mysql-sslcert",
+                "mysql://u@db.example:3306/shop?sslCert=/secret/CANARY_MY_CERT.pem",
+                "sslCert",
+                "CANARY_MY_CERT",
+            ),
+            (
+                "mysql-foreign-encrypt",
+                "mysql://u@db.example:3306/shop?encrypt=CANARY_MY_ENC",
+                "encrypt",
+                "CANARY_MY_ENC",
+            ),
+            (
+                "clickhouse-sslcert",
+                "clickhouse://u@db.example:8443/analytics?sslcert=/secret/CANARY_CH_CERT.pem",
+                "sslcert",
+                "CANARY_CH_CERT",
+            ),
+            (
+                "clickhouse-skip-verify",
+                "clickhouse://u@db.example:8443/analytics?skip_verify=CANARY_CH_SKIP",
+                "skip_verify",
+                "CANARY_CH_SKIP",
+            ),
+            (
+                "clickhouse-region",
+                "clickhouse://u@db.example:8443/analytics?region=CANARY_CH_REGION",
+                "region",
+                "CANARY_CH_REGION",
+            ),
+        ] {
+            let err = parse_as_in(input, None, &roster)
+                .err()
+                .unwrap_or_else(|| panic!("{label}: undeclared option `{expected_key}` must be refused"));
+            assert_eq!(err.code, culprit_core::ErrorCode::InvalidInput, "{label}");
+            let serialized = serde_json::to_string(&err).unwrap();
+            assert!(
+                serialized.contains(expected_key),
+                "{label}: refusal must name `{expected_key}`, got: {serialized}"
+            );
+            assert!(
+                !serialized.contains(canary_value),
+                "{label}: refusal must never echo `{canary_value}`, got: {serialized}"
+            );
+        }
+
+        // 3. Boundary: generic connstr.rs and route.rs contain no engine or auth option literals,
+        // and engine portable crates contain no auth option literals.
+        let connstr_prod = include_str!("connstr.rs").split("#[cfg(test)]").next().unwrap();
+        let route_src = include_str!("../../culprit-core/src/connection_security/route.rs");
+        for (file, source) in [("connstr.rs", connstr_prod), ("route.rs", route_src)] {
+            for literal in [
+                "\"applicationIntent\"",
+                "\"applicationintent\"",
+                "\"connectTimeout\"",
+                "\"connecttimeout\"",
+                "\"connectiontimeout\"",
+                "\"logintimeout\"",
+                "\"authentication\"",
+                "\"region\"",
+                "\"entra-tenant\"",
+                "\"entra-client-id\"",
+                "\"entra-login\"",
+            ] {
+                assert!(!source.contains(literal), "{file} must not hardcode engine/auth option literal {literal}");
+            }
+        }
+        for (file, source) in [
+            ("mssql/portable/profile.rs", include_str!("../../engines/mssql/portable/src/profile.rs")),
+            ("postgres/portable/profile.rs", include_str!("../../engines/postgres/portable/src/profile.rs")),
+            ("yugabyte/portable/profile.rs", include_str!("../../engines/yugabyte/portable/src/profile.rs")),
+            ("mysql/portable/profile.rs", include_str!("../../engines/mysql/portable/src/profile.rs")),
+            ("clickhouse/portable/profile.rs", include_str!("../../engines/clickhouse/portable/src/profile.rs")),
+            ("sqlite/portable/profile.rs", include_str!("../../engines/sqlite/portable/src/profile.rs")),
+        ] {
+            let prod = source.split("#[cfg(test)]").next().unwrap_or(source);
+            for literal in ["\"region\"", "\"entra-tenant\"", "\"entra-client-id\"", "\"entra-login\""] {
+                assert!(!prod.contains(literal), "{file} must not contain auth option literal {literal}");
+            }
+        }
+    }
 }
 
 #[cfg(test)]

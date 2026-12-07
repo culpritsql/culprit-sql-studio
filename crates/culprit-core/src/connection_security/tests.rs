@@ -882,3 +882,65 @@ fn route_apply_uses_exact_declared_aliases_and_errors_name_option_without_leakin
         }
     }
 }
+
+#[test]
+#[cfg(not(target_family = "wasm"))]
+fn option_map_refuses_undeclared_foreign_and_ignored_driver_keys_across_all_engines() {
+    let roster = culprit_portable_roster::builtin_roster();
+
+    // Structured option maps have NO ignored class: foreign security spellings, unhonoured security keys,
+    // and even pasted-string-ignored driver keys are refused naming the key and never the value.
+    for (engine, key, canary) in [
+        (crate::engine_ids::MSSQL, "sslrootcert", "CANARY_MS_FOREIGN_CA"),
+        (crate::engine_ids::MSSQL, "ColumnEncryptionSetting", "CANARY_MS_CE"),
+        (crate::engine_ids::MSSQL, "MultipleActiveResultSets", "CANARY_MS_MARS"),
+        (crate::engine_ids::POSTGRES, "trustServerCertificateCA", "CANARY_PG_FOREIGN_CA"),
+        (crate::engine_ids::POSTGRES, "sslcert", "CANARY_PG_CERT"),
+        (crate::engine_ids::POSTGRES, "channel_binding", "CANARY_PG_CB"),
+        (crate::engine_ids::POSTGRES, "application_name", "CANARY_PG_APP"),
+        (crate::engine_ids::YUGABYTE, "trustServerCertificate", "CANARY_YB_FOREIGN_TSC"),
+        (crate::engine_ids::YUGABYTE, "culprit_aggregate_freshness", "CANARY_YB_PG_OPT"),
+        (crate::engine_ids::YUGABYTE, "connect_timeout", "CANARY_YB_TIMEOUT"),
+        (crate::engine_ids::MYSQL, "encrypt", "CANARY_MY_FOREIGN_ENC"),
+        (crate::engine_ids::MYSQL, "useSSL", "CANARY_MY_USESSL"),
+        (crate::engine_ids::MYSQL, "connectTimeout", "CANARY_MY_TIMEOUT"),
+        (crate::engine_ids::CLICKHOUSE, "trustServerCertificateCA", "CANARY_CH_FOREIGN_CA"),
+        (crate::engine_ids::CLICKHOUSE, "sslcert", "CANARY_CH_CERT"),
+        (crate::engine_ids::CLICKHOUSE, "region", "CANARY_CH_REGION"),
+        (crate::engine_ids::CLICKHOUSE, "connect_timeout", "CANARY_CH_TIMEOUT"),
+        (crate::engine_ids::SQLITE, "sslmode", "CANARY_SQLITE_TLS"),
+    ] {
+        let mut s = spec(engine.clone());
+        s.options.insert(key.into(), canary.into());
+        let admitted = crate::test_support::connection(&roster, &s);
+
+        for (surface, err) in [
+            ("validate_security", admitted.validate_security().expect_err(&format!("{engine} validate_security {key}"))),
+            (
+                "connection_security",
+                admitted.connection_security().expect_err(&format!("{engine} connection_security {key}")),
+            ),
+            (
+                "ConnectionReview",
+                super::ConnectionReview::from_preview_in(admitted, false, false)
+                    .expect_err(&format!("{engine} ConnectionReview {key}")),
+            ),
+        ] {
+            assert_eq!(err.code, crate::ErrorCode::InvalidInput, "{engine} {surface} {key}");
+            let serialized = serde_json::to_string(&err).unwrap();
+            assert!(serialized.contains(key), "{engine} {surface}: error must name `{key}`: {serialized}");
+            assert!(!serialized.contains(canary), "{engine} {surface}: error must never echo `{canary}`: {serialized}");
+        }
+
+        let mut mutable = s.copy_with_credentials();
+        let owner = crate::test_support::engine(&roster, &engine);
+        let apply_err = ConnectionSecurity::default()
+            .apply_in(&mut mutable, owner)
+            .expect_err(&format!("{engine} apply_in must refuse undeclared `{key}`"));
+        assert_eq!(apply_err.code, crate::ErrorCode::InvalidInput, "{engine} apply_in {key}");
+        let serialized = serde_json::to_string(&apply_err).unwrap();
+        assert!(serialized.contains(key), "{engine} apply_in: error must name `{key}`: {serialized}");
+        assert!(!serialized.contains(canary), "{engine} apply_in: error must never echo `{canary}`: {serialized}");
+        assert_eq!(mutable.options, s.options, "{engine} apply_in must not mutate options on refusal");
+    }
+}
