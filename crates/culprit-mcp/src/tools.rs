@@ -816,9 +816,10 @@ impl CulpritMcp {
                     Ok(policy) => policy,
                     Err(hidden) => return Ok(ToolOutput::HiddenScan(hidden)),
                 };
+                let engine = self.roster().require(&successor.engine())?;
                 let masker = successor.identity_masker();
                 Ok(ToolOutput::ProviderScan(
-                    call?.map(move |report| view::findings(&report, None, Severity::Low, 30, policy, &masker)),
+                    call?.map(move |report| view::findings(&report, engine, None, Severity::Low, 30, policy, &masker)),
                 ))
             }),
             Some(ToolId::Dashboard) => tool_task(move || async move {
@@ -837,7 +838,7 @@ impl CulpritMcp {
                         .map_err(|error| saved_report_error(&a.connection, error))?;
                     report.map(|report| report.findings)
                 };
-                crate::disclosure::dashboard(&mut dashboard, policy, &masker, findings.as_deref());
+                crate::disclosure::dashboard(&mut dashboard, engine, policy, &masker, findings.as_deref());
                 for tile in &mut dashboard.tiles {
                     tile.next = next_tool(tile, engine.spec()).map(|tool| tool.name().to_owned());
                 }
@@ -1158,9 +1159,11 @@ impl CulpritMcp {
                     probe();
                 }
                 let report = self.report_for(&source, &a.connection, window, a.report_id.as_deref())?;
+                let engine = self.roster().require(&source.engine())?;
                 let masker = source.identity_masker();
                 Ok(view::findings(
                     &report,
+                    engine,
                     a.category,
                     a.min_severity.unwrap_or(Severity::Low),
                     a.limit.unwrap_or(30).clamp(1, 100),
@@ -1189,10 +1192,12 @@ impl CulpritMcp {
                 let (a, window) = input.checked(with_window!(TopArgs))?;
                 let source = self.start_agent_read(&connections, &a.connection)?;
                 let report = self.report_for(&source, &a.connection, window, a.report_id.as_deref())?;
+                let engine = self.roster().require(&source.engine())?;
                 let policy = self.publication_sql(&source, &a.connection)?;
                 let masker = source.identity_masker();
                 Ok(view::top_queries(
                     &report,
+                    engine,
                     a.by.unwrap_or_default(),
                     a.limit.unwrap_or(15).clamp(1, 50),
                     policy,
@@ -1247,12 +1252,10 @@ impl CulpritMcp {
                 let report = self.report_for(&source, &a.connection, window, a.report_id.as_deref())?;
                 let policy = self.publication_sql(&source, &a.connection)?;
                 let masker = source.identity_masker();
+                let owner = self.roster().require(&source.engine())?;
                 match a.table.as_deref() {
-                    Some(table) => {
-                        let owner = self.roster().require(&source.engine())?;
-                        Ok(view::table_at_publication(&report, table, owner, policy, &masker)?)
-                    }
-                    None => Ok(view::tables(&report, policy, &masker)),
+                    Some(table) => Ok(view::table_at_publication(&report, table, owner, policy, &masker)?),
+                    None => Ok(view::tables(&report, owner, policy, &masker)),
                 }
             }
             Some(ToolId::IndexAdvice) => {
@@ -1422,7 +1425,13 @@ impl CulpritMcp {
                 "agent_access": c.agent_access,
                 "latest_scan": latest.map(|r| json!({
                     "taken_at": r.taken_at,
-                    "product": r.product,
+                    "product": r.product.as_deref().map(|product| {
+                        if policy.allows_original() {
+                            product.to_owned()
+                        } else {
+                            culprit_workspace::presentation::disclosure::sanitize_product_label(product, engine)
+                        }
+                    }),
                     "opportunities": r.opportunities,
                     "headline": policy.opaque(&r.headline),
                     "no_query_history": r.no_workload.as_deref().map(|text| policy.opaque(text)),

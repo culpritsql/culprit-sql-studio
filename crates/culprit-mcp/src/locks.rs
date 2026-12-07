@@ -80,6 +80,153 @@ pub fn blocking(live: &LiveState, policy: SqlDisclosure, masker: &IdentityMasker
     response
 }
 
+fn sanitize_deadlock_source(raw: &str, policy: SqlDisclosure) -> &str {
+    if policy.allows_original() || raw.is_empty() {
+        return raw;
+    }
+    match raw {
+        "system_health"
+        | "system_health event files"
+        | "Database-scoped deadlock event session"
+        | "InnoDB status"
+        | "pg_stat_database"
+        | "ring_buffer"
+        | "event_file"
+        | "deadlock_history"
+        | "telemetry"
+        | "supplied-extended-events-xel"
+        | "pasted" => raw,
+        _ => culprit_model::REDACTED_PLACEHOLDER,
+    }
+}
+
+fn sanitize_isolation(raw: &str, policy: SqlDisclosure) -> &str {
+    if policy.allows_original() || raw.is_empty() {
+        return raw;
+    }
+    let trimmed = raw.trim();
+    const ALLOWED: &[&str] = &[
+        "read uncommitted",
+        "read committed",
+        "repeatable read",
+        "serializable",
+        "snapshot",
+        "chaos",
+        "unspecified",
+        "read_uncommitted",
+        "read_committed",
+        "repeatable_read",
+    ];
+    if ALLOWED.iter().any(|known| trimmed.eq_ignore_ascii_case(known)) {
+        raw
+    } else {
+        culprit_model::REDACTED_PLACEHOLDER
+    }
+}
+
+fn sanitize_resource_kind(raw: &str, policy: SqlDisclosure) -> &str {
+    if policy.allows_original() || raw.is_empty() {
+        return raw;
+    }
+    let trimmed = raw.trim();
+    const ALLOWED: &[&str] = &[
+        "keylock",
+        "pagelock",
+        "ridlock",
+        "objectlock",
+        "hoblock",
+        "hobtlock",
+        "allocationunitlock",
+        "extentlock",
+        "databaselock",
+        "filelock",
+        "metadatalock",
+        "applicationlock",
+        "exchangeevent",
+        "threadpool",
+        "memorynode",
+        "buildclr",
+        "subresource",
+        "record",
+        "table",
+        "auto-inc",
+        "relation",
+        "extend",
+        "frozenid",
+        "page",
+        "tuple",
+        "transaction",
+        "transactionid",
+        "virtualxid",
+        "spectokentuple",
+        "object",
+        "userlock",
+        "advisory",
+        "applytransaction",
+    ];
+    if ALLOWED.iter().any(|known| trimmed.eq_ignore_ascii_case(known)) {
+        raw
+    } else {
+        culprit_model::REDACTED_PLACEHOLDER
+    }
+}
+
+fn sanitize_lock_mode(raw: &str, policy: SqlDisclosure) -> &str {
+    if policy.allows_original() || raw.is_empty() {
+        return raw;
+    }
+    let trimmed = raw.trim();
+    const EXACT: &[&str] = &[
+        "S",
+        "U",
+        "X",
+        "IS",
+        "IU",
+        "IX",
+        "SIU",
+        "SIX",
+        "UIX",
+        "Sch-S",
+        "Sch-M",
+        "BU",
+        "RangeS-S",
+        "RangeS-U",
+        "RangeI-N",
+        "RangeI-S",
+        "RangeI-U",
+        "RangeI-X",
+        "RangeX-S",
+        "RangeX-U",
+        "RangeX-X",
+        "NL",
+        "Wait",
+        "AUTO-INC",
+        "AI",
+        "AccessShareLock",
+        "RowShareLock",
+        "RowExclusiveLock",
+        "ShareUpdateExclusiveLock",
+        "ShareLock",
+        "ShareRowExclusiveLock",
+        "ExclusiveLock",
+        "AccessExclusiveLock",
+        "SIReadLock",
+    ];
+    if EXACT.iter().any(|known| trimmed.eq_ignore_ascii_case(known)) {
+        return raw;
+    }
+    const INNODB_BASE: &[&str] = &["S", "X", "IS", "IX", "AUTO-INC", "AI"];
+    const INNODB_SUFFIX: &[&str] = &[" (row)", " (gap)", " (row and gap)", " (insert intention)"];
+    for suffix in INNODB_SUFFIX {
+        if let Some(base) = trimmed.strip_suffix(suffix)
+            && INNODB_BASE.iter().any(|known| base.eq_ignore_ascii_case(known))
+        {
+            return raw;
+        }
+    }
+    culprit_model::REDACTED_PLACEHOLDER
+}
+
 pub fn deadlocks(
     report: &DeadlockReport,
     engine: ResolvedEngine,
@@ -101,11 +248,11 @@ pub fn deadlocks(
         if policy.allows_original() {
             raw.to_owned()
         } else {
-            sanitize_relation_identifier(raw, grammar, 4, keep_parts + 1)
+            sanitize_relation_identifier(raw, grammar, 4, 1)
         }
     };
     json!({
-        "source": report.source,
+        "source": sanitize_deadlock_source(&report.source, policy),
         "scope": report.scope,
         "since_hours": report.since_hours,
         "count": database_scope.then_some(report.deadlocks.len()),
@@ -130,20 +277,20 @@ pub fn deadlocks(
                 "rolled_back": p.victim,
                 "application": masker.mask_opt(policy, SensitiveKind::NativeIdentity, p.application.as_deref()),
                 "login": masker.mask_opt(policy, SensitiveKind::LoginName, p.login.as_deref()),
-                "isolation": p.isolation,
+                "isolation": p.isolation.as_deref().map(|iso| sanitize_isolation(iso, policy)),
                 "statement": p.statement.as_deref().map(|sql| clip(&policy.sql(sql))),
             })).collect::<Vec<_>>(),
             "locks": d.resources.iter().map(|r| json!({
-                "kind": r.kind,
+                "kind": sanitize_resource_kind(&r.kind, policy),
                 "object": r.object.as_deref().map(sanitize_object),
                 "index": r.index.as_deref().map(sanitize_index),
                 "held_by": r.holders.iter().map(|h| json!({
                     "process": masker.mask_if(policy, SensitiveKind::SessionId, &h.process),
-                    "mode": h.mode,
+                    "mode": h.mode.as_deref().map(|mode| sanitize_lock_mode(mode, policy)),
                 })).collect::<Vec<_>>(),
                 "wanted_by": r.waiters.iter().map(|h| json!({
                     "process": masker.mask_if(policy, SensitiveKind::SessionId, &h.process),
-                    "mode": h.mode,
+                    "mode": h.mode.as_deref().map(|mode| sanitize_lock_mode(mode, policy)),
                 })).collect::<Vec<_>>(),
             })).collect::<Vec<_>>(),
             "fixes": d.fixes.iter().map(|fix| json!({

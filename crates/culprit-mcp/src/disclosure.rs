@@ -41,6 +41,7 @@ fn mask_optional_text(text: &mut Option<String>, policy: SqlDisclosure) {
 
 pub(super) fn dashboard(
     dashboard: &mut Dashboard,
+    engine: ResolvedEngine,
     policy: SqlDisclosure,
     masker: &IdentityMasker<'_>,
     findings: Option<&[Finding]>,
@@ -54,6 +55,7 @@ pub(super) fn dashboard(
         .map(|f| (f.id.to_string(), mask_finding_id(f, policy, masker).to_string()))
         .collect();
     let known_ref = (!known.is_empty()).then_some(&known);
+    dashboard.product = culprit_workspace::presentation::disclosure::sanitize_product_label(&dashboard.product, engine);
     dashboard.database = masker.mask_if(policy, SensitiveKind::DatabaseName, &dashboard.database);
     if !is_timestamp_scan_id(&dashboard.report_id) {
         dashboard.report_id = masker.mask(SensitiveKind::ScanId, &dashboard.report_id);
@@ -82,13 +84,12 @@ pub(super) fn dashboard(
                 ItemKind::Session => {
                     item.id = masker.mask(SensitiveKind::SessionId, &item.id);
                 }
-                ItemKind::IndexAdd | ItemKind::IndexCleanup => {
+                ItemKind::IndexAdd | ItemKind::IndexCleanup | ItemKind::Deadlock => {
                     item.id = masker.mask(SensitiveKind::NativeIdentity, &item.id);
                 }
                 ItemKind::Query
                 | ItemKind::Wait
                 | ItemKind::Signal
-                | ItemKind::Deadlock
                 | ItemKind::Rule
                 | ItemKind::PlanChange
                 | ItemKind::Capability => {}
@@ -126,11 +127,15 @@ pub(super) fn verification(
         }
         finding.id = masked_finding_ids.get(&finding.id).cloned().unwrap_or_else(|| "[unknown]".into());
         finding.title = policy.opaque(&finding.title).to_owned();
+        mask_optional_text(&mut finding.before, policy);
+        mask_optional_text(&mut finding.after, policy);
         mask_optional_text(&mut finding.note, policy);
     }
     for finding in &mut verification.new_findings {
         finding.id = masked_finding_ids.get(&finding.id).cloned().unwrap_or_else(|| "[unknown]".into());
         finding.title = policy.opaque(&finding.title).to_owned();
+        mask_optional_text(&mut finding.before, policy);
+        mask_optional_text(&mut finding.after, policy);
         mask_optional_text(&mut finding.note, policy);
     }
 }

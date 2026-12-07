@@ -344,7 +344,9 @@ fn project_summary(
         mask_string(text, policy);
         if let Some(finding_id) = finding {
             let mapped = mask_finding_id_str(finding_id.as_str(), policy, masker, Some(finding_ids));
-            *finding = culprit_core::FindingId::parse(&mapped).ok();
+            *finding = (mapped != culprit_model::REDACTED_PLACEHOLDER)
+                .then(|| culprit_core::FindingId::parse(&mapped).ok())
+                .flatten();
         }
     }
     for ForeignKeyIndex { schema, table, name, indexed: _ } in foreign_key_indexes {
@@ -619,21 +621,19 @@ fn typed_numeric_version(raw: &str) -> Option<&str> {
     token.split('.').all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit())).then_some(token)
 }
 
-/// Format `product` and `version` for a scan header, withholding any raw server banner beyond the typed numeric version
-/// when `!policy.allows_original()`.
-pub fn sanitized_server_header(product: &str, version: &str, policy: SqlDisclosure) -> String {
+/// Format `product` and `version` for a scan header, withholding any raw server banner beyond the engine's declared
+/// product label and typed numeric version when `!policy.allows_original()`.
+pub fn sanitized_server_header(
+    product: &str,
+    version: &str,
+    engine: culprit_core::ResolvedEngine,
+    policy: SqlDisclosure,
+) -> String {
     if policy.allows_original() {
         return format!("{product} {version}");
     }
+    let safe_product = sanitize_product_label(product, engine);
     let safe_version = typed_numeric_version(version).unwrap_or(culprit_model::REDACTED_PLACEHOLDER);
-    let trimmed_product = product.trim();
-    let safe_product = if trimmed_product.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, ' ' | '.' | '-' | '_'))
-        && !trimmed_product.contains('(')
-    {
-        trimmed_product
-    } else {
-        culprit_model::REDACTED_PLACEHOLDER
-    };
     format!("{safe_product} {safe_version}")
 }
 
@@ -642,23 +642,32 @@ fn is_pure_numeric_version(raw: &str) -> bool {
     typed_numeric_version(trimmed) == Some(trimmed)
 }
 
-fn sanitize_product_label(product: &str, engine: culprit_core::ResolvedEngine) -> String {
-    let label = engine.spec().label();
+/// Sanitize a server-reported product banner to an engine-declared product label (plus optional pure numeric version),
+/// derived strictly from `engine.spec().products()`.
+pub fn sanitize_product_label(product: &str, engine: culprit_core::ResolvedEngine) -> String {
     let trimmed = product.trim();
-    for prefix in [label, "MariaDB"] {
-        if prefix == "MariaDB" && engine.id() != culprit_core::engine_ids::MYSQL {
-            continue;
-        }
-        if trimmed == prefix {
-            return prefix.to_owned();
-        }
-        if let Some(rest) = trimmed.strip_prefix(prefix).and_then(|rest| rest.strip_prefix(' '))
-            && is_pure_numeric_version(rest)
-        {
-            return format!("{prefix} {rest}");
+    let products = engine.spec().products();
+    let ordered = products
+        .iter()
+        .filter(|descriptor| descriptor.prefix.is_some())
+        .chain(products.iter().filter(|descriptor| descriptor.prefix.is_none()));
+    let mut matched_variant: Option<&'static str> = None;
+    for descriptor in ordered {
+        for candidate in descriptor.prefix.into_iter().chain(std::iter::once(descriptor.label)) {
+            if trimmed == candidate {
+                return descriptor.label.to_owned();
+            }
+            if let Some(rest) = trimmed.strip_prefix(candidate).and_then(|rest| rest.strip_prefix(' ')) {
+                if is_pure_numeric_version(rest) {
+                    return format!("{} {rest}", descriptor.label);
+                }
+                if descriptor.prefix.is_some() && matched_variant.is_none() {
+                    matched_variant = Some(descriptor.label);
+                }
+            }
         }
     }
-    label.to_owned()
+    matched_variant.unwrap_or_else(|| engine.spec().label()).to_owned()
 }
 
 fn drift_summary_from_items(drift: &culprit_core::Drift, engine_a: culprit_core::ResolvedEngine, engine_b: culprit_core::ResolvedEngine) -> String {

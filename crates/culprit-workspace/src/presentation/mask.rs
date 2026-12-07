@@ -223,11 +223,11 @@ pub fn mask_finding_id_str(
         return raw.to_owned();
     }
     match raw.split_once(':') {
-        Some((check, suffix)) if culprit_core::CheckId::parse(check).is_ok() => {
+        Some((check, suffix)) if culprit_core::analysis::is_builtin_check_id(check) => {
             let token = masker.mask(SensitiveKind::NativeIdentity, suffix);
             format!("{check}:{token}")
         }
-        _ => masker.mask(SensitiveKind::NativeIdentity, raw),
+        _ => REDACTED_PLACEHOLDER.to_owned(),
     }
 }
 
