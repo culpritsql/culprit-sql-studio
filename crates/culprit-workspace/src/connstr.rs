@@ -1507,7 +1507,7 @@ mod tests {
         assert_eq!(mssql.option("hostNameInCertificate"), Some("db.example"));
     }
 
-    fn strip_cfg_test_items(source: &str) -> String {
+    pub(super) fn strip_cfg_test_items(source: &str) -> String {
         let lines: Vec<&str> = source.lines().collect();
         let mut out = String::with_capacity(source.len());
         let mut i = 0;
@@ -2446,6 +2446,89 @@ mod credential_boundaries {
         assert!(
             source_properties("postgres://u@db.example:5432/shop?sslmode=verify-full#CANARY_FRAG").is_err(),
             "source_properties must refuse URL #fragment instead of attaching it to the last value"
+        );
+    }
+
+    #[test]
+    fn round_44b_auth_selector_conflicts_unsupported_flows_and_model_boundary() {
+        let roster = culprit_portable_roster::builtin_roster();
+
+        // R44b-H4: two different Authentication= mechanisms in one string are a typed conflict,
+        // never silently accepted because both map to ENTRA.
+        for (label, input, left_canary, right_canary) in [
+            (
+                "interactive-vs-default",
+                "Server=db.example;Authentication=ActiveDirectoryInteractive;Authentication=ActiveDirectoryDefault",
+                "ActiveDirectoryInteractive",
+                "ActiveDirectoryDefault",
+            ),
+            (
+                "default-vs-msi",
+                "Server=db.example;Authentication=ActiveDirectoryDefault;Authentication=ActiveDirectoryManagedIdentity",
+                "ActiveDirectoryDefault",
+                "ActiveDirectoryManagedIdentity",
+            ),
+        ] {
+            let err = parse_as_in(input, None, &roster)
+                .err()
+                .unwrap_or_else(|| panic!("{label}: distinct Authentication= modes must conflict"));
+            assert_eq!(err.code, culprit_core::ErrorCode::InvalidInput, "{label}");
+            let serialized = serde_json::to_string(&err).unwrap();
+            assert!(serialized.to_ascii_lowercase().contains("authentication"), "{label}: {serialized}");
+            assert!(!serialized.contains(left_canary), "{label}: must not echo {left_canary}: {serialized}");
+            assert!(!serialized.contains(right_canary), "{label}: must not echo {right_canary}: {serialized}");
+        }
+
+        // Spacing/case aliases of the SAME supported mechanism still agree.
+        let same_mode = parse_as_in(
+            "Server=db.example;Authentication=ActiveDirectoryDefault;Authentication=Active Directory Default",
+            None,
+            &roster,
+        )
+        .unwrap()
+        .0;
+        assert_eq!(same_mode.auth, AuthKind::ENTRA);
+
+        // R44b-M1: unsupported Active Directory flows are refused with a typed error, never coerced to ENTRA.
+        for unsupported in [
+            "ActiveDirectoryIntegrated",
+            "Active Directory Integrated",
+            "ActiveDirectoryPassword",
+            "Active Directory Password",
+            "ActiveDirectoryServicePrincipal",
+            "Active Directory Service Principal",
+        ] {
+            let input = format!("Server=db.example;Authentication={unsupported}");
+            let err = parse_as_in(&input, None, &roster)
+                .err()
+                .unwrap_or_else(|| panic!("unsupported AD flow `{unsupported}` must be refused"));
+            assert_eq!(err.code, culprit_core::ErrorCode::InvalidInput, "{unsupported}");
+            let serialized = serde_json::to_string(&err).unwrap();
+            assert!(!serialized.contains(unsupported), "{unsupported}: must not echo value: {serialized}");
+        }
+
+        // R44b-H3: PostgreSQL and MySQL refuse authentication= as an undeclared option.
+        for (label, input) in [
+            ("pg-auth-entra", "postgres://u@db.example/shop?authentication=entra"),
+            ("mysql-auth-entra", "mysql://u@db.example/shop?authentication=entra"),
+            ("pg-auth-sqlpassword", "postgres://u@db.example/shop?authentication=SqlPassword"),
+        ] {
+            let err = parse_as_in(input, None, &roster).err().unwrap_or_else(|| panic!("{label}: must refuse"));
+            assert_eq!(err.code, culprit_core::ErrorCode::InvalidInput, "{label}");
+        }
+
+        // R44b-M1 boundary: SQL Server ADO.NET selector grammar must live in mssql-portable, not culprit-model.
+        let auth_kind_prod = super::tests::strip_cfg_test_items(include_str!("../../culprit-model/src/auth_kind.rs"));
+        assert!(
+            !auth_kind_prod.to_ascii_lowercase().contains("sqlpassword"),
+            "culprit-model/src/auth_kind.rs must not contain SQL Server 'sqlpassword' grammar"
+        );
+
+        // R44b-L2 boundary: dead error-swallowing ConnectionSpec::flag must not exist in culprit-protocol.
+        let protocol_conn = super::tests::strip_cfg_test_items(include_str!("../../culprit-protocol/src/connection.rs"));
+        assert!(
+            !protocol_conn.contains("pub fn flag("),
+            "culprit-protocol/src/connection.rs must not expose dead error-swallowing ConnectionSpec::flag"
         );
     }
 }
