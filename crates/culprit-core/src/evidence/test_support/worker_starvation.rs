@@ -188,7 +188,10 @@ pub fn worker_starvation_result(
         identified_resources: vec![],
         native_type: Some("LCK_M_X".into()),
         elapsed_ms: Some("5000".into()),
-        owners: vec![ActivityWaitOwner::Session { id: "63".into(), generation: Some("native-login-63".into()) }],
+        owners: vec![ActivityWaitOwner::Session {
+            id: "63".into(),
+            generation: Some(parallel.observation.key.session.generation.clone()),
+        }],
         resources: None,
     });
     let mut pending = task(1, &victim, 0);

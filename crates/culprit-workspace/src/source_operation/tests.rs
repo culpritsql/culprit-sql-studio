@@ -349,7 +349,7 @@ async fn historical_plan_keeps_catalog_marks_without_borrowing_workload_timing()
     ws.add_connection(NewConnection {
         name: "history".into(),
         input: "mssql://reader@fixture.invalid/orders".into(),
-        auth: Some(AuthKind::NONE),
+        auth: Some(AuthKind::PASSWORD),
         ..Default::default()
     })
     .unwrap();

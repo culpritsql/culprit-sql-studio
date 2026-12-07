@@ -464,7 +464,7 @@ async fn cli_and_mcp_publish_the_same_saved_sections_from_the_original() {
         name: name.into(),
         input: "Server=agent.example,14333;Database=culprit_demo".into(),
         engine: Some(engine_ids::MSSQL),
-        auth: Some(AuthKind::NONE),
+        auth: Some(AuthKind::PASSWORD),
         ..Default::default()
     })
     .unwrap();
@@ -784,7 +784,7 @@ async fn cli_and_mcp_publish_query_fragments_with_original_windows_and_no_native
         name: name.into(),
         input: "Server=source.example,14333;Database=culprit_demo".into(),
         engine: Some(engine_ids::MSSQL),
-        auth: Some(AuthKind::NONE),
+        auth: Some(AuthKind::PASSWORD),
         ..Default::default()
     })
     .unwrap();

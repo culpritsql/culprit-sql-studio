@@ -1138,15 +1138,34 @@ async fn plugged_in_posture_provider_merges_with_db_posture_and_never_fails_scan
     let _ = std::fs::remove_dir_all(home);
 }
 
-#[cfg(not(feature = "postgres"))]
 #[tokio::test]
 async fn missing_driver_refuses_before_reading_secrets_minting_tokens_or_opening_tunnels() {
     use culprit_workspace::secrets::{Memory, SecretStore};
     use std::sync::atomic::{AtomicUsize, Ordering};
 
+    static NO_DRIVER_ID: culprit_core::EngineId = culprit_core::EngineId::from_static("fixture-plugin-nodriver");
+    static NO_DRIVER_PROFILE: std::sync::OnceLock<&'static culprit_core::Profile> = std::sync::OnceLock::new();
+    let nodriver_profile = *NO_DRIVER_PROFILE.get_or_init(|| {
+        let base = culprit_portable_roster::builtin_roster().require(&engine_ids::POSTGRES).unwrap().spec();
+        Box::leak(Box::new(culprit_core::Profile {
+            id: &NO_DRIVER_ID,
+            debug_name: "FixturePluginNoDriver",
+            products: base.products,
+            connection: base.connection,
+            plan: base.plan,
+            grammar: base.grammar,
+            wire_sql_syntax: base.wire_sql_syntax,
+            catalog: base.catalog,
+            capabilities: base.capabilities,
+            reporting: base.reporting,
+        }))
+    });
+    let roster = Arc::new(culprit_core::Roster::new([nodriver_profile], &[&NO_DRIVER_ID]).unwrap());
+
     struct CountingSecrets {
         inner: Memory,
         reads: Arc<AtomicUsize>,
+        writes: Arc<AtomicUsize>,
     }
     impl SecretStore for CountingSecrets {
         fn get(&self, account: &str) -> Result<Option<culprit_core::Secret>> {
@@ -1154,6 +1173,7 @@ async fn missing_driver_refuses_before_reading_secrets_minting_tokens_or_opening
             self.inner.get(account)
         }
         fn set(&self, account: &str, secret: &culprit_core::Secret) -> Result<()> {
+            self.writes.fetch_add(1, Ordering::SeqCst);
             self.inner.set(account, secret)
         }
         fn delete(&self, account: &str) -> Result<()> {
@@ -1176,26 +1196,60 @@ async fn missing_driver_refuses_before_reading_secrets_minting_tokens_or_opening
     }
 
     let dir = tempfile::tempdir().unwrap();
-    let secret_reads = Arc::new(AtomicUsize::new(0));
-    let token_calls = Arc::new(AtomicUsize::new(0));
-    let ws = Workspace::open_in(dir.path(), Arc::new(culprit_portable_roster::builtin_roster()))
-        .with_secrets(Arc::new(CountingSecrets { inner: Memory::default(), reads: secret_reads.clone() }))
-        .with_database_tokens(Arc::new(CountingTokens(token_calls.clone())));
+    let shared_memory = Memory::default();
+    let seed_writes = Arc::new(AtomicUsize::new(0));
+    let seeder = Workspace::open_in(dir.path(), roster.clone())
+        .with_secrets(Arc::new(CountingSecrets {
+            inner: Memory::default(),
+            reads: Arc::new(AtomicUsize::new(0)),
+            writes: seed_writes.clone(),
+        }))
+        .with_provider(
+            NO_DRIVER_ID.clone(),
+            culprit_workspace::ProviderRegistration::new(
+                NO_DRIVER_ID.clone(),
+                Arc::new(|_, _| Err(Error::internal("seeder factory must not run"))),
+                culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
+                vec![],
+            )
+            .unwrap(),
+        )
+        .unwrap();
 
-    ws.add_connection_in(NewConnection {
-        name: "pg-pw".into(),
-        input: "postgres://canary_secret_user:canary-pw-secret@canary-db-host.invalid:5432/orders".into(),
-        auth: Some(AuthKind::PASSWORD),
-        ..Default::default()
-    })
-    .unwrap();
-    ws.add_connection_in(NewConnection {
-        name: "pg-token".into(),
-        input: "postgres://canary_secret_user@canary-db-host.invalid:5432/orders".into(),
-        auth: Some(AuthKind::ENTRA),
-        ..Default::default()
-    })
-    .unwrap();
+    seeder
+        .add_connection_in(NewConnection {
+            name: "nodriver-pw".into(),
+            input: "canary-db-host.invalid:5432".into(),
+            engine: Some(NO_DRIVER_ID.clone()),
+            database: Some("orders".into()),
+            user: Some("canary_secret_user".into()),
+            password: Some("canary-pw-secret".into()),
+            auth: Some(AuthKind::PASSWORD),
+            ..Default::default()
+        })
+        .unwrap();
+    seeder
+        .add_connection_in(NewConnection {
+            name: "nodriver-token".into(),
+            input: "canary-db-host.invalid:5432".into(),
+            engine: Some(NO_DRIVER_ID.clone()),
+            database: Some("orders".into()),
+            user: Some("canary_secret_user".into()),
+            auth: Some(AuthKind::ENTRA),
+            ..Default::default()
+        })
+        .unwrap();
+
+    let secret_reads = Arc::new(AtomicUsize::new(0));
+    let secret_writes = Arc::new(AtomicUsize::new(0));
+    let token_calls = Arc::new(AtomicUsize::new(0));
+    let ws = Workspace::open_in(dir.path(), roster)
+        .with_secrets(Arc::new(CountingSecrets {
+            inner: shared_memory,
+            reads: secret_reads.clone(),
+            writes: secret_writes.clone(),
+        }))
+        .with_database_tokens(Arc::new(CountingTokens(token_calls.clone())));
 
     let assert_clean = |error: &Error| {
         assert_eq!(error.code, ErrorCode::Unsupported);
@@ -1211,7 +1265,7 @@ async fn missing_driver_refuses_before_reading_secrets_minting_tokens_or_opening
         }
     };
 
-    for name in ["pg-pw", "pg-token"] {
+    for name in ["nodriver-pw", "nodriver-token"] {
         let probe_err =
             crate::observed::run(&ws, culprit_core::ProviderReadKind::Probe, async |op| ws.probe_in(name, op).await)
                 .await
@@ -1254,23 +1308,30 @@ async fn missing_driver_refuses_before_reading_secrets_minting_tokens_or_opening
         assert_clean(&scan_err);
     }
 
+    let set_pw_err = ws.set_password_in("nodriver-pw", &"canary-pw-secret".into()).unwrap_err();
+    assert_clean(&set_pw_err);
+
+    let draft = NewConnection {
+        name: "draft-nodriver".into(),
+        input: "canary-db-host.invalid:5432".into(),
+        engine: Some(NO_DRIVER_ID.clone()),
+        database: Some("orders".into()),
+        user: Some("canary_secret_user".into()),
+        auth: Some(AuthKind::ENTRA),
+        ..Default::default()
+    };
+    let draft_validate_err = ws.validate_connection_draft_in(&draft).unwrap_err();
+    assert_clean(&draft_validate_err);
+
     let draft_err = crate::observed::run(&ws, culprit_core::ProviderReadKind::Probe, async |op| {
-        ws.test_connection_in(
-            &NewConnection {
-                name: "draft-pg".into(),
-                input: "postgres://canary_secret_user@canary-db-host.invalid:5432/orders".into(),
-                auth: Some(AuthKind::ENTRA),
-                ..Default::default()
-            },
-            op,
-        )
-        .await
+        ws.test_connection_in(&draft, op).await
     })
     .await
     .unwrap_err();
     assert_clean(&draft_err);
 
     assert_eq!(secret_reads.load(Ordering::SeqCst), 0, "missing driver must not read SecretStore");
+    assert_eq!(secret_writes.load(Ordering::SeqCst), 0, "missing driver must not write SecretStore");
     assert_eq!(token_calls.load(Ordering::SeqCst), 0, "missing driver must not mint tokens");
 }
 

@@ -150,7 +150,7 @@ fn workspace_with_incarnation(
             name: "local-evidence".into(),
             input: "Server=fixture.invalid;Database=fixture".into(),
             engine: Some(culprit_core::engine_ids::MSSQL),
-            auth: Some(AuthKind::NONE),
+            auth: Some(AuthKind::PASSWORD),
             ..Default::default()
         })
         .unwrap();
@@ -519,7 +519,7 @@ async fn attaching_a_local_original_never_scans_a_replacement_alias() {
                     name: "local-evidence".into(),
                     input: "mssql://reader@replacement.example.test/orders".into(),
                     engine: Some(culprit_core::engine_ids::MSSQL),
-                    auth: Some(AuthKind::NONE),
+                    auth: Some(AuthKind::PASSWORD),
                     ..Default::default()
                 })?;
                 Ok(selected)
@@ -596,7 +596,7 @@ async fn a_local_original_cannot_be_attached_under_another_saved_id() {
             name: "other".into(),
             input: "Server=fixture.invalid;Database=fixture".into(),
             engine: Some(culprit_core::engine_ids::MSSQL),
-            auth: Some(AuthKind::NONE),
+            auth: Some(AuthKind::PASSWORD),
             ..Default::default()
         })
         .unwrap();

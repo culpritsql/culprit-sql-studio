@@ -268,3 +268,27 @@ async fn empty_all_group_totals_are_frozen_without_any_per_query_read() {
     assert_eq!(reader.queries(), 6, "all groups share the explicit empty timeline dataset");
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
 }
+
+#[tokio::test]
+async fn series_rows_refuses_non_integer_empty_or_overflowing_query_ids_before_querying() {
+    let original = runtime(None, 3, 4);
+    for bad in [
+        vec![String::new()],
+        vec!["3; DROP TABLE x".into()],
+        vec!["999999999999999999999999999".into()],
+        vec!["3".into(), String::new()],
+    ] {
+        let mut reader = Reader::new(FakeRead::new(vec![
+            Ok(vec![layout_row()]),
+            Ok(vec![window_row()]),
+            Ok(vec![bucket(&original, 4.0)]),
+            Ok(vec![bucket(&original, 4.0)]),
+        ]));
+        let result = reader.series_rows(60, 15, &bad).await;
+        assert!(result.is_err(), "invalid query_ids {bad:?} must be refused");
+        assert!(
+            reader.io.calls.iter().all(|call| !call.sql.contains("p.query_id IN (")),
+            "per-query timeline SQL must not run for invalid query_ids {bad:?}"
+        );
+    }
+}

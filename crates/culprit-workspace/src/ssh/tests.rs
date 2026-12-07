@@ -822,3 +822,195 @@ fn ssh_settings_that_cannot_be_used_say_why_in_english() {
         )
     );
 }
+
+#[tokio::test]
+async fn refusal_paths_never_materialize_certs_invoke_ssh_factory_or_clean_passwords() {
+    use culprit_core::{AuthKind, Environment, ErrorCode};
+    use std::sync::Arc;
+
+    #[derive(Default)]
+    struct CountingSecrets {
+        inner: crate::secrets::Memory,
+        gets: AtomicUsize,
+        deletes: AtomicUsize,
+    }
+    impl crate::secrets::SecretStore for CountingSecrets {
+        fn get(&self, account: &str) -> Result<Option<Secret>> {
+            self.gets.fetch_add(1, Ordering::SeqCst);
+            self.inner.get(account)
+        }
+        fn set(&self, account: &str, secret: &Secret) -> Result<()> {
+            self.inner.set(account, secret)
+        }
+        fn delete(&self, account: &str) -> Result<()> {
+            self.deletes.fetch_add(1, Ordering::SeqCst);
+            self.inner.delete(account)
+        }
+    }
+    struct CountingTokens {
+        kind: AuthKind,
+        calls: Arc<AtomicUsize>,
+    }
+    #[async_trait::async_trait]
+    impl culprit_auth::DatabaseTokenProvider for CountingTokens {
+        fn auth_kind(&self) -> AuthKind {
+            self.kind.clone()
+        }
+        async fn database_token(
+            &self,
+            _: culprit_auth::DatabaseTokenRequest<'_>,
+        ) -> Result<culprit_auth::DatabaseCredential> {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            Err(Error::internal("refusal path must not mint tokens"))
+        }
+    }
+
+    static NO_DRIVER_ID: EngineId = EngineId::from_static("fixture-ssh-nodriver");
+    static NO_DRIVER_PROFILE: std::sync::OnceLock<&'static culprit_core::Profile> = std::sync::OnceLock::new();
+    let nodriver_profile = *NO_DRIVER_PROFILE.get_or_init(|| {
+        let base = culprit_portable_roster::builtin_roster().require(&engine_ids::POSTGRES).unwrap().spec();
+        Box::leak(Box::new(culprit_core::Profile {
+            id: &NO_DRIVER_ID,
+            debug_name: "FixtureSshNoDriver",
+            products: base.products,
+            connection: base.connection,
+            plan: base.plan,
+            grammar: base.grammar,
+            wire_sql_syntax: base.wire_sql_syntax,
+            catalog: base.catalog,
+            capabilities: base.capabilities,
+            reporting: base.reporting,
+        }))
+    });
+
+    let cases: Vec<(&str, EngineId, AuthKind, culprit_core::Roster)> = vec![
+        (
+            "unknown-auth-kind",
+            engine_ids::POSTGRES,
+            AuthKind::parse("unregistered-idp").unwrap(),
+            culprit_portable_roster::builtin_roster(),
+        ),
+        ("mssql-none", engine_ids::MSSQL, AuthKind::NONE, culprit_portable_roster::builtin_roster()),
+        ("mssql-aws-iam", engine_ids::MSSQL, AuthKind::AWS_IAM, culprit_portable_roster::builtin_roster()),
+        ("clickhouse-entra", engine_ids::CLICKHOUSE, AuthKind::ENTRA, culprit_portable_roster::builtin_roster()),
+        ("yugabyte-aws-iam", engine_ids::YUGABYTE, AuthKind::AWS_IAM, culprit_portable_roster::builtin_roster()),
+        ("sqlite-password", engine_ids::SQLITE, AuthKind::PASSWORD, culprit_portable_roster::builtin_roster()),
+        (
+            "excluded-roster-engine",
+            engine_ids::POSTGRES,
+            AuthKind::ENTRA,
+            culprit_portable_roster::builtin_subset(&[engine_ids::SQLITE]).unwrap(),
+        ),
+        (
+            "missing-driver-engine",
+            NO_DRIVER_ID.clone(),
+            AuthKind::PASSWORD,
+            culprit_core::Roster::new([nodriver_profile], &[&NO_DRIVER_ID]).unwrap(),
+        ),
+    ];
+
+    for (label, engine, auth, roster) in cases {
+        let dir = tempfile::tempdir().unwrap();
+        let secrets = Arc::new(CountingSecrets::default());
+        let seed_ws = crate::Workspace::open_in(dir.path(), Arc::new(culprit_portable_roster::builtin_roster()))
+            .with_secrets(secrets.clone());
+        seed_ws
+            .add_connection(crate::NewConnection {
+                name: "target".into(),
+                input: "postgres://canary_user:canary-pw-secret@canary-host.invalid:5432/shop".into(),
+                auth: Some(AuthKind::PASSWORD),
+                ssh: Some(ssh("canary-bastion.invalid")),
+                ..Default::default()
+            })
+            .unwrap();
+        let mut stored = seed_ws.store.get("target").unwrap();
+        let staged_account = stored.password_account.clone().unwrap();
+        // Leave an unclaimed password account so try_clean_passwords(None) would delete from SecretStore if reached.
+        stored.password_account = None;
+        stored.engine = engine.clone();
+        stored.auth = auth.clone();
+        stored.options.insert("sslrootcert".into(), culprit_core::cloud::aws::RDS_CA.into());
+        if engine == engine_ids::SQLITE {
+            stored.ssh = None;
+        }
+        seed_ws.store.put("target", stored).unwrap();
+        assert_eq!(seed_ws.store.unclaimed_password_accounts().unwrap(), vec![staged_account]);
+
+        let ssh_calls = Arc::new(AtomicUsize::new(0));
+        let ssh_counter = ssh_calls.clone();
+        let token_calls = Arc::new(AtomicUsize::new(0));
+        let mut ws = crate::Workspace::open_in(dir.path(), Arc::new(roster))
+            .with_secrets(secrets.clone())
+            .with_database_tokens(Arc::new(CountingTokens { kind: auth.clone(), calls: token_calls.clone() }));
+        ws.ssh = Manager {
+            factory: Arc::new(move |_, _| {
+                ssh_counter.fetch_add(1, Ordering::SeqCst);
+                Err(Error::internal("refusal path must not open SSH tunnel"))
+            }),
+            ..Manager::default()
+        };
+
+        let gets_before = secrets.gets.load(Ordering::SeqCst);
+        let deletes_before = secrets.deletes.load(Ordering::SeqCst);
+
+        let provider_err = ws
+            .connection_service()
+            .provider("target")
+            .await
+            .err()
+            .unwrap_or_else(|| panic!("{label}: provider() must refuse"));
+        assert!(
+            matches!(provider_err.code, ErrorCode::Unsupported | ErrorCode::InvalidInput),
+            "{label}: {provider_err:?}"
+        );
+
+        let obs = ws.begin_provider_read(culprit_core::ProviderReadKind::Probe).unwrap();
+        let settings_call = ws
+            .test_connection_settings_in(
+                "target",
+                &crate::ConnectionSettings { environment: Environment::Production, security: None },
+                obs.operation().unwrap(),
+            )
+            .await
+            .unwrap();
+        assert!(settings_call.into_result().is_err(), "{label}: test_connection_settings_in must refuse");
+
+        let obs = ws.begin_provider_read(culprit_core::ProviderReadKind::Probe).unwrap();
+        let ssh_call = ws
+            .test_ssh_in(
+                "target",
+                (engine != engine_ids::SQLITE).then(|| ssh("canary-bastion.invalid")),
+                obs.operation().unwrap(),
+            )
+            .await
+            .unwrap();
+        assert!(ssh_call.into_result().is_err(), "{label}: test_ssh_in must refuse");
+
+        let draft = crate::NewConnection {
+            name: "draft".into(),
+            input: if engine == engine_ids::SQLITE {
+                "/tmp/canary-shop.sqlite3?sslrootcert=rds".into()
+            } else {
+                "canary-host.invalid:5432".into()
+            },
+            engine: Some(engine.clone()),
+            database: Some("shop".into()),
+            auth: Some(auth.clone()),
+            ssh: (engine != engine_ids::SQLITE).then(|| ssh("canary-bastion.invalid")),
+            ..Default::default()
+        };
+        let obs = ws.begin_provider_read(culprit_core::ProviderReadKind::Probe).unwrap();
+        let draft_call = ws.test_connection_in(&draft, obs.operation().unwrap()).await.unwrap();
+        assert!(draft_call.into_result().is_err(), "{label}: test_connection_in must refuse");
+
+        assert!(!dir.path().join("certs").exists(), "{label}: refusal must not materialize CA bundle");
+        assert_eq!(ssh_calls.load(Ordering::SeqCst), 0, "{label}: refusal must not invoke SSH factory");
+        assert_eq!(secrets.gets.load(Ordering::SeqCst), gets_before, "{label}: refusal must not read SecretStore");
+        assert_eq!(
+            secrets.deletes.load(Ordering::SeqCst),
+            deletes_before,
+            "{label}: refusal must not trigger try_clean_passwords"
+        );
+        assert_eq!(token_calls.load(Ordering::SeqCst), 0, "{label}: refusal must not mint tokens");
+    }
+}

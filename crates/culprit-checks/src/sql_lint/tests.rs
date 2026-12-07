@@ -600,3 +600,30 @@ fn contribution_keywords_volatile_functions_and_type_aliases_drive_portable_rule
     assert_eq!(normalized_base_type("int4"), "int4");
     assert_eq!(normalized_base_type_with("int4", FIXTURE_CONTRIBUTION.type_aliases), "integer");
 }
+
+#[test]
+fn confirmed_spans_fail_closed_on_mode_ambiguity_and_unclosed_delimiters() {
+    static DUAL_BACKSLASH_GRAMMAR: GrammarProfile = make_grammar(
+        &[
+            SqlMode { backslash: Backslash::Escapes, double_quote: DoubleQuote::Identifier },
+            SqlMode { backslash: Backslash::Literal, double_quote: DoubleQuote::Identifier },
+        ],
+        false,
+        false,
+        DollarQuote::IdentifierTag,
+        HashLineComment::Disabled,
+    );
+
+    assert_eq!(confirmed_statement_spans("SELECT 1; SELECT 2;", &DUAL_BACKSLASH_GRAMMAR).len(), 2);
+    // Semicolon aligns across backslash modes, but canonical scanner token spans diverge.
+    assert!(confirmed_statement_spans(r"SELECT 'a\'', 'b\''; SELECT 2;", &DUAL_BACKSLASH_GRAMMAR).is_empty());
+    // Unclosed string, block comment, dollar-quote, or quoted identifier anywhere in the script fails closed.
+    for sql in [
+        "SELECT 1; SELECT 'unclosed",
+        "SELECT 1; /* unclosed",
+        "SELECT 1; SELECT $tag$unclosed",
+        "SELECT 1; SELECT \"unclosed",
+    ] {
+        assert!(confirmed_statement_spans(sql, &DUAL_BACKSLASH_GRAMMAR).is_empty(), "{sql}");
+    }
+}

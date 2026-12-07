@@ -131,17 +131,18 @@ impl<R: NativeRead> Reader<R> {
         query_ids: &[String],
     ) -> Result<(Vec<Rec>, Vec<Rec>)> {
         self.admit()?;
+        let parsed_ids = crate::workload::parse_query_ids(query_ids)?;
         if self.batch.is_none() {
             let population = self.population().await?;
             let totals = self
                 .window_rows(window_minutes, |window| series_sql::totals_sql(bucket_minutes, population, window))
                 .await?;
             self.validate_series_populations(&totals, population)?;
-            let queries = if totals.is_empty() || query_ids.is_empty() {
+            let queries = if totals.is_empty() || parsed_ids.is_empty() {
                 Vec::new()
             } else {
                 self.window_rows(window_minutes, |window| {
-                    series_sql::per_query_sql(bucket_minutes, &crate::workload::id_list(query_ids), population, window)
+                    series_sql::per_query_sql(bucket_minutes, &parsed_ids, population, window)
                 })
                 .await?
             };
@@ -216,11 +217,15 @@ impl<R: NativeRead> Reader<R> {
             let result = if totals_empty || queries.is_empty() {
                 Ok(Vec::new())
             } else {
-                self.window_rows(window_minutes, |window| {
-                    series_sql::per_query_sql(bucket_minutes, &crate::workload::id_list(&queries), population, window)
-                })
-                .await
-                .and_then(|rows| self.validate_batch_series_queries(rows, &queries))
+                match crate::workload::parse_query_ids(&queries) {
+                    Ok(parsed_ids) => self
+                        .window_rows(window_minutes, |window| {
+                            series_sql::per_query_sql(bucket_minutes, &parsed_ids, population, window)
+                        })
+                        .await
+                        .and_then(|rows| self.validate_batch_series_queries(rows, &queries)),
+                    Err(error) => Err(error),
+                }
             };
             if let Some(batch) = &mut self.batch {
                 batch.per_query = Some(result.clone());
