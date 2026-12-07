@@ -1945,6 +1945,9 @@ async fn lint_sql_on_stats_ignores_masked_snapshot_canaries_and_matches_query_sc
             serde_json::from_str(include_str!("../../../../fixtures/postgres-demo.json")).unwrap();
         if plant_canaries {
             snap.server.database = "canary_lint_db_secret".into();
+            if let Some(identity) = snap.identity.as_mut() {
+                identity.database = "canary_lint_db_secret".into();
+            }
             snap.server.version = "PostgreSQL 16.4 (canary_lint_host_secret)".into();
             if let Some(col) = snap.columns.first_mut() {
                 col.default = Some("'canary_lint_default_secret'".into());
@@ -2007,14 +2010,30 @@ async fn lint_sql_on_stats_ignores_masked_snapshot_canaries_and_matches_query_sc
         .as_array()
         .unwrap()
         .iter()
-        .map(|f| (f["check"].clone(), f["severity"].clone()))
+        .map(|f| {
+            let check = f["id"]
+                .as_str()
+                .and_then(|id| id.strip_prefix("lint:"))
+                .and_then(|rest| rest.rsplit_once(':'))
+                .map(|(check, _)| check.to_owned());
+            (check, f["category"].clone(), f["severity"].clone(), f["confidence"].clone())
+        })
         .collect();
     let query_checks: Vec<_> = query_ordinary["findings"]
         .as_array()
         .unwrap()
         .iter()
-        .map(|f| (f["check"].clone(), f["severity"].clone()))
+        .map(|f| {
+            let check = f["id"].as_str().and_then(|id| id.split_once(':')).map(|(check, _)| check.to_owned());
+            (check, f["category"].clone(), f["severity"].clone(), f["confidence"].clone())
+        })
         .collect();
     assert!(!stats_checks.is_empty(), "expected lint_sql findings on demo snapshot");
+    assert!(
+        stats_checks.iter().all(|(check, category, severity, confidence)| {
+            check.is_some() && !category.is_null() && !severity.is_null() && !confidence.is_null()
+        }),
+        "lint_sql findings must carry non-null check id, category, severity, and confidence: {stats_checks:?}"
+    );
     assert_eq!(stats_checks, query_checks, "ordinary lint_sql schema findings must match between Stats and Query");
 }

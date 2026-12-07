@@ -537,12 +537,34 @@ async fn analyze_capture_checks_grant_before_lookup_requires_token_on_stats_and_
         analytical::test_support::LocalCaptureFixture,
         outbox::{CaptureRoute, CompletedCaptureBudget},
     };
-    use culprit_core::evidence::test_support::blocking_evidence_with_backend_context;
+    use culprit_core::evidence::test_support::{JobsCase, MetadataQueueCase, jobs_evidence, metadata_queue_evidence};
     use culprit_core::telemetry::SourceShutdown;
     use culprit_workspace::OutboxCaptureReader;
 
+    struct CountingOutboxReader {
+        inner: OutboxCaptureReader,
+        analyze_calls: AtomicUsize,
+        list_calls: AtomicUsize,
+    }
+    impl LocalCaptureReader for CountingOutboxReader {
+        fn timeout(&self) -> Duration {
+            self.inner.timeout()
+        }
+        fn analyze<'a>(&'a self, request: LocalCaptureRequest<'a>) -> LocalCaptureTask<'a> {
+            self.analyze_calls.fetch_add(1, Ordering::SeqCst);
+            self.inner.analyze(request)
+        }
+        fn list_scoped_observation_ids<'a>(
+            &'a self,
+            scope: culprit_workspace::AuthorizedLocalCaptureScope,
+        ) -> culprit_workspace::LocalCaptureIdsTask<'a> {
+            self.list_calls.fetch_add(1, Ordering::SeqCst);
+            self.inner.list_scoped_observation_ids(scope)
+        }
+    }
+
     // 1. Grant check runs BEFORE touching the reader/outbox: an absent observation_id with an unprojected
-    //    analysis (`session_census`) on Stats must return PermissionDenied with 0 reader invocations (no oracle).
+    //    analysis (`session_census`) on Stats returns localized PermissionDenied with 0 reader invocations (no oracle).
     let mut host = Host::new();
     let counter_reader = Arc::new(RefusedReader(AtomicUsize::new(0)));
     host.server = host.server.clone().with_local_captures(counter_reader.clone());
@@ -552,21 +574,35 @@ async fn analyze_capture_checks_grant_before_lookup_requires_token_on_stats_and_
         "observation_id": "f".repeat(32),
         "analysis": "session_census",
     });
-    let denied = host
-        .server
-        .handle("fixture", LOCAL_CAPTURE_TOOL, absent_unprojected.as_object().unwrap().clone())
-        .await;
+    let denied = culprit_core::i18n::scope_async(
+        "en",
+        host.server.handle("fixture", LOCAL_CAPTURE_TOOL, absent_unprojected.as_object().unwrap().clone()),
+    )
+    .await;
     assert_eq!(denied.is_error, Some(true), "{}", body(&denied));
     assert_eq!(body(&denied)["error"]["code"], "permission_denied", "{}", body(&denied));
+    let expected_en = culprit_core::i18n::scope("en", || culprit_core::t!("engine.agent.capture_requires_query"));
+    assert_eq!(body(&denied)["error"]["message"], expected_en);
+    let denied_fr = culprit_core::i18n::scope_async(
+        "fr",
+        host.server.handle("fixture", LOCAL_CAPTURE_TOOL, absent_unprojected.as_object().unwrap().clone()),
+    )
+    .await;
+    assert_eq!(denied_fr.is_error, Some(true), "{}", body(&denied_fr));
+    assert_eq!(body(&denied_fr)["error"]["code"], "permission_denied", "{}", body(&denied_fr));
+    let expected_fr = culprit_core::i18n::scope("fr", || culprit_core::t!("engine.agent.capture_requires_query"));
+    assert_ne!(expected_fr, expected_en);
+    assert_eq!(body(&denied_fr)["error"]["message"], expected_fr);
     assert_eq!(
         counter_reader.0.load(Ordering::SeqCst),
         0,
         "unprojected analysis on Stats must be refused before invoking LocalCaptureReader"
     );
 
-    // 2. On Stats, raw observation_id, malformed string, and absent token all return identical NotFound,
-    //    while the keyed ObservationId token succeeds, masks blocking/metadata_queue prose, and keys references.
-    let (source, rows) = blocking_evidence_with_backend_context();
+    // 2. On Stats, raw observation_id and malformed non-token input are refused with NotFound BEFORE any reader call
+    //    and match absent-token NotFound verbatim, while the keyed ObservationId token succeeds, masks blocking and
+    //    non-empty metadata_queue prose/explanations, and keys references.
+    let (source, rows) = metadata_queue_evidence(MetadataQueueCase::Observed);
     let mut host = Host::with_saved_connection(culprit_core::engine_ids::POSTGRES, "postgres://reader@localhost/shop");
     host.server.ws.set_agent_access("local-evidence", AgentAccess::Stats).unwrap();
     let admitted = host.server.ws.agent_read("local-evidence").unwrap();
@@ -576,14 +612,17 @@ async fn analyze_capture_checks_grant_before_lookup_requires_token_on_stats_and_
     let blocking_fixture =
         LocalCaptureFixture::with_shutdown_on(source, rows, SourceShutdown::Quiescent, route).await;
     drop(admitted);
-    host.server = host.server.clone().with_local_captures(Arc::new(
-        OutboxCaptureReader::delivery(
+    let counting_reader = Arc::new(CountingOutboxReader {
+        inner: OutboxCaptureReader::delivery(
             blocking_fixture.outbox.as_ref().unwrap().delivery(),
             CompletedCaptureBudget::default(),
             Arc::new(culprit_portable_roster::builtin_roster()),
         )
         .unwrap(),
-    ));
+        analyze_calls: AtomicUsize::new(0),
+        list_calls: AtomicUsize::new(0),
+    });
+    host.server = host.server.clone().with_local_captures(counting_reader.clone());
     let raw_id = blocking_fixture.manifest.capture.observation_id.clone();
     let valid_token = masker.mask(culprit_model::SensitiveKind::ObservationId, &raw_id);
     let absent_token = masker.mask(culprit_model::SensitiveKind::ObservationId, "absent-capture-id");
@@ -602,8 +641,23 @@ async fn analyze_capture_checks_grant_before_lookup_requires_token_on_stats_and_
     };
 
     let raw_reply = call_blocking(&raw_id).await;
+    assert_eq!(
+        (counting_reader.list_calls.load(Ordering::SeqCst), counting_reader.analyze_calls.load(Ordering::SeqCst)),
+        (0, 0),
+        "raw non-token observation_id must be refused before any LocalCaptureReader call"
+    );
     let malformed_reply = call_blocking("not-a-valid-token").await;
+    assert_eq!(
+        (counting_reader.list_calls.load(Ordering::SeqCst), counting_reader.analyze_calls.load(Ordering::SeqCst)),
+        (0, 0),
+        "malformed non-token observation_id must be refused before any LocalCaptureReader call"
+    );
     let absent_reply = call_blocking(&absent_token).await;
+    assert_eq!(
+        counting_reader.analyze_calls.load(Ordering::SeqCst),
+        0,
+        "absent observation token must not invoke LocalCaptureReader::analyze"
+    );
     assert_eq!(raw_reply.is_error, Some(true), "raw observation_id must be refused on Stats: {}", body(&raw_reply));
     assert_eq!(body(&raw_reply)["error"]["code"], "not_found", "{}", body(&raw_reply));
     assert_eq!(
@@ -619,6 +673,7 @@ async fn analyze_capture_checks_grant_before_lookup_requires_token_on_stats_and_
 
     let token_reply = call_blocking(&valid_token).await;
     assert_ne!(token_reply.is_error, Some(true), "keyed observation token must succeed on Stats: {}", body(&token_reply));
+    assert_eq!(counting_reader.analyze_calls.load(Ordering::SeqCst), 1);
     let payload = body(&token_reply);
     for field in ["title", "summary", "investigation", "verify"] {
         let text = payload["blocking"][field].as_str().unwrap_or_default();
@@ -635,8 +690,13 @@ async fn analyze_capture_checks_grant_before_lookup_requires_token_on_stats_and_
         let text = line.as_str().unwrap_or_default();
         assert!(text.is_empty() || text == "…", "metadata_queue.limitations not masked: {text:?}");
     }
-    for exp in mq["explanations"].as_array().into_iter().flatten() {
-        for field in ["investigation", "verify"] {
+    let explanations = mq["explanations"].as_array().expect("metadata_queue.explanations array");
+    assert!(
+        !explanations.is_empty(),
+        "MetadataQueueCase::Observed must populate metadata_queue.explanations: {mq}"
+    );
+    for exp in explanations {
+        for field in ["victim_summary", "mechanism", "investigation", "verify"] {
             let text = exp[field].as_str().unwrap_or_default();
             assert!(text.is_empty() || text == "…", "metadata_queue.explanations[].{field} not masked: {text:?}");
         }
@@ -649,11 +709,63 @@ async fn analyze_capture_checks_grant_before_lookup_requires_token_on_stats_and_
             "{ptr} must use keyed IdentityMasker token on Stats, got `{reference}`"
         );
     }
-    if let Some(chain) = payload["blocking"]["chains"].as_array().and_then(|arr| arr.first()) {
+    let chains = payload["blocking"]["chains"].as_array().expect("blocking.chains array");
+    assert!(!chains.is_empty(), "MetadataQueueCase::Observed must populate blocking.chains");
+    for chain in chains {
         let reference = chain["reference"].as_str().unwrap_or_default();
         assert!(
             reference.starts_with("redacted-"),
             "blocking chain reference must use keyed IdentityMasker token on Stats, got `{reference}`"
         );
     }
+
+    // 3. Snapshot entry_reference uses keyed IdentityMasker tokens on Stats and unkeyed SHA-256 hex on Query.
+    let (jobs_source, jobs_rows) = jobs_evidence(JobsCase::Failed);
+    let jobs_admitted = host.server.ws.agent_read("local-evidence").unwrap();
+    let jobs_saved = jobs_admitted.local_capture_route();
+    let jobs_route = CaptureRoute { id: jobs_saved.id, generation: jobs_saved.generation };
+    let jobs_fixture =
+        LocalCaptureFixture::with_shutdown_on(jobs_source, jobs_rows, SourceShutdown::Quiescent, jobs_route).await;
+    drop(jobs_admitted);
+    host.server = host.server.clone().with_local_captures(Arc::new(
+        OutboxCaptureReader::delivery(
+            jobs_fixture.outbox.as_ref().unwrap().delivery(),
+            CompletedCaptureBudget::default(),
+            Arc::new(culprit_portable_roster::builtin_roster()),
+        )
+        .unwrap(),
+    ));
+    let jobs_raw_id = jobs_fixture.manifest.capture.observation_id.clone();
+    let jobs_token = masker.mask(culprit_model::SensitiveKind::ObservationId, &jobs_raw_id);
+    let jobs_stats_args = json!({
+        "connection": "local-evidence",
+        "observation_id": jobs_token,
+        "analysis": "jobs",
+    });
+    let jobs_stats =
+        host.server.handle("fixture", LOCAL_CAPTURE_TOOL, jobs_stats_args.as_object().unwrap().clone()).await;
+    assert_ne!(jobs_stats.is_error, Some(true), "jobs capture on Stats failed: {}", body(&jobs_stats));
+    let stats_entries = body(&jobs_stats)["jobs"]["entries"].as_array().expect("jobs.entries array").clone();
+    assert!(!stats_entries.is_empty(), "JobsCase::Failed must populate jobs.entries");
+    for entry in &stats_entries {
+        let reference = entry["reference"].as_str().unwrap_or_default();
+        assert!(
+            reference.starts_with("redacted-"),
+            "jobs entry_reference must use keyed IdentityMasker token on Stats, got `{reference}`"
+        );
+    }
+    host.server.ws.set_agent_access("local-evidence", AgentAccess::Query).unwrap();
+    let jobs_query_args = json!({
+        "connection": "local-evidence",
+        "observation_id": jobs_raw_id,
+        "analysis": "jobs",
+    });
+    let jobs_query =
+        host.server.handle("fixture", LOCAL_CAPTURE_TOOL, jobs_query_args.as_object().unwrap().clone()).await;
+    assert_ne!(jobs_query.is_error, Some(true), "jobs capture on Query failed: {}", body(&jobs_query));
+    let query_entries = body(&jobs_query)["jobs"]["entries"].as_array().expect("jobs.entries array").clone();
+    assert_eq!(query_entries.len(), stats_entries.len());
+    let query_ref = query_entries[0]["reference"].as_str().unwrap_or_default();
+    assert!(!query_ref.starts_with("redacted-"), "Query entry_reference should remain unmasked digest: {query_ref}");
+    assert_ne!(query_ref, stats_entries[0]["reference"].as_str().unwrap_or_default());
 }
