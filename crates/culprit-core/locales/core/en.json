@@ -199,6 +199,7 @@
   "core.io.recorded.maximum_no_growth": "File maximum setting: no growth allowed.",
   "core.io.recorded.maximum_unlimited": "No fixed file maximum is configured; storage, database and platform limits still apply.",
   "core.io.replica": "Native replica: {replica}.",
+  "core.redact.recommendation_reason_omitted": "Recommendation details omitted from shared data.",
   "core.resource_io.compute_local_ssd.label": "Local SSD I/O",
   "core.resource_io.compute_local_ssd.meaning": "The native percentage covers local SSD I/O from RBPEX and tempdb. Page-server I/O is excluded.",
   "core.resource_io.data_files.label": "Data-file I/O",

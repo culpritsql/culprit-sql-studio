@@ -92,6 +92,173 @@ pub struct QueryHint {
     pub last_failure_reason: Option<String>,
 }
 
+/// Closed set of documented SQL Server Query Store plan-forcing and query-hint failure codes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum QueryStoreFailureCode {
+    None,
+    NoDb,
+    NoIndex,
+    NoPlan,
+    GeneralFailure,
+    TimeOut,
+    CompileTimeout,
+    MemoryLimitExceeded,
+    CompilationAborted,
+    Aborted,
+    NoPlanForce,
+    PlanDbIdMismatch,
+    DuplicatePlan,
+    InvalidPlan,
+    QueryStoreNotActive,
+    QueryHintError,
+    SyntaxError,
+    InvalidHint,
+    ConflictingHint,
+}
+
+impl QueryStoreFailureCode {
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_uppercase().as_str() {
+            "NONE" => Some(Self::None),
+            "NO_DB" => Some(Self::NoDb),
+            "NO_INDEX" => Some(Self::NoIndex),
+            "NO_PLAN" => Some(Self::NoPlan),
+            "GENERAL_FAILURE" => Some(Self::GeneralFailure),
+            "TIME_OUT" => Some(Self::TimeOut),
+            "COMPILE_TIMEOUT" => Some(Self::CompileTimeout),
+            "MEMORY_LIMIT_EXCEEDED" => Some(Self::MemoryLimitExceeded),
+            "COMPILATION_ABORTED" => Some(Self::CompilationAborted),
+            "ABORTED" => Some(Self::Aborted),
+            "NO_PLAN_FORCE" => Some(Self::NoPlanForce),
+            "PLAN_DB_ID_MISMATCH" => Some(Self::PlanDbIdMismatch),
+            "DUPLICATE_PLAN" => Some(Self::DuplicatePlan),
+            "INVALID_PLAN" => Some(Self::InvalidPlan),
+            "QUERY_STORE_NOT_ACTIVE" => Some(Self::QueryStoreNotActive),
+            "QUERY_HINT_ERROR" => Some(Self::QueryHintError),
+            "SYNTAX_ERROR" => Some(Self::SyntaxError),
+            "INVALID_HINT" => Some(Self::InvalidHint),
+            "CONFLICTING_HINT" => Some(Self::ConflictingHint),
+            _ => None,
+        }
+    }
+
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::None => "NONE",
+            Self::NoDb => "NO_DB",
+            Self::NoIndex => "NO_INDEX",
+            Self::NoPlan => "NO_PLAN",
+            Self::GeneralFailure => "GENERAL_FAILURE",
+            Self::TimeOut => "TIME_OUT",
+            Self::CompileTimeout => "COMPILE_TIMEOUT",
+            Self::MemoryLimitExceeded => "MEMORY_LIMIT_EXCEEDED",
+            Self::CompilationAborted => "COMPILATION_ABORTED",
+            Self::Aborted => "ABORTED",
+            Self::NoPlanForce => "NO_PLAN_FORCE",
+            Self::PlanDbIdMismatch => "PLAN_DB_ID_MISMATCH",
+            Self::DuplicatePlan => "DUPLICATE_PLAN",
+            Self::InvalidPlan => "INVALID_PLAN",
+            Self::QueryStoreNotActive => "QUERY_STORE_NOT_ACTIVE",
+            Self::QueryHintError => "QUERY_HINT_ERROR",
+            Self::SyntaxError => "SYNTAX_ERROR",
+            Self::InvalidHint => "INVALID_HINT",
+            Self::ConflictingHint => "CONFLICTING_HINT",
+        }
+    }
+}
+
+/// Typed classification of a Query Store forcing/hint failure reason: a documented state code
+/// (which survives redaction) or arbitrary engine text (passed at granted level, withheld on redaction).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FailureReason {
+    Code(QueryStoreFailureCode),
+    Other(String),
+}
+
+impl FailureReason {
+    pub fn classify(raw: &str) -> Self {
+        match QueryStoreFailureCode::parse(raw) {
+            Some(code) => Self::Code(code),
+            None => Self::Other(raw.to_owned()),
+        }
+    }
+
+    pub fn to_message_value(&self) -> culprit_model::i18n::MessageValue {
+        match self {
+            Self::Code(code) => culprit_model::i18n::MessageValue::Text(code.as_str().into()),
+            Self::Other(text) => culprit_model::i18n::MessageValue::EngineError(text.clone()),
+        }
+    }
+}
+
+/// Closed set of documented `sys.database_automatic_tuning_options.reason_desc` state codes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AutomaticTuningReasonCode {
+    Default,
+    Disabled,
+    AutoConfigured,
+    AutoConfiguredOff,
+    InheritedFromServer,
+    QueryStoreOff,
+    QueryStoreReadOnly,
+    NotSupported,
+    MutuallyExclusive,
+}
+
+impl AutomaticTuningReasonCode {
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_uppercase().as_str() {
+            "DEFAULT" => Some(Self::Default),
+            "DISABLED" => Some(Self::Disabled),
+            "AUTO_CONFIGURED" => Some(Self::AutoConfigured),
+            "AUTO_CONFIGURED_OFF" => Some(Self::AutoConfiguredOff),
+            "INHERITED_FROM_SERVER" => Some(Self::InheritedFromServer),
+            "QUERY_STORE_OFF" => Some(Self::QueryStoreOff),
+            "QUERY_STORE_READ_ONLY" => Some(Self::QueryStoreReadOnly),
+            "NOT_SUPPORTED" => Some(Self::NotSupported),
+            "MUTUALLY_EXCLUSIVE" => Some(Self::MutuallyExclusive),
+            _ => None,
+        }
+    }
+
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Default => "DEFAULT",
+            Self::Disabled => "DISABLED",
+            Self::AutoConfigured => "AUTO_CONFIGURED",
+            Self::AutoConfiguredOff => "AUTO_CONFIGURED_OFF",
+            Self::InheritedFromServer => "INHERITED_FROM_SERVER",
+            Self::QueryStoreOff => "QUERY_STORE_OFF",
+            Self::QueryStoreReadOnly => "QUERY_STORE_READ_ONLY",
+            Self::NotSupported => "NOT_SUPPORTED",
+            Self::MutuallyExclusive => "MUTUALLY_EXCLUSIVE",
+        }
+    }
+}
+
+/// Typed classification of an automatic-tuning option reason: a known state code or other text.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AutomaticTuningReason {
+    Code(AutomaticTuningReasonCode),
+    Other(String),
+}
+
+impl AutomaticTuningReason {
+    pub fn classify(raw: &str) -> Self {
+        match AutomaticTuningReasonCode::parse(raw) {
+            Some(code) => Self::Code(code),
+            None => Self::Other(raw.to_owned()),
+        }
+    }
+
+    pub fn to_message_value(&self) -> culprit_model::i18n::MessageValue {
+        match self {
+            Self::Code(code) => culprit_model::i18n::MessageValue::Text(code.as_str().into()),
+            Self::Other(text) => culprit_model::i18n::MessageValue::EngineError(text.clone()),
+        }
+    }
+}
+
 #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 #[derive(culprit_model::EngineOwners)]

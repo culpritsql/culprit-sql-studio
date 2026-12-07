@@ -52,8 +52,24 @@ pub fn project_with(finding: &mut Finding, policy: SqlDisclosure, fix_sql: FixSq
     } = base;
 
     *id = projected_id;
-    *title = policy.opaque(title).into();
-    *summary = policy.opaque(summary).into();
+    let redact_text = |text: &str| policy.opaque(text).to_owned();
+    if !policy.allows_original() {
+        if let Some(recorded) = &mut facts.base.messages.title {
+            culprit_model::redact::redact_recorded_message(recorded, &redact_text);
+            *title = recorded.render();
+        } else {
+            *title = policy.opaque(title).into();
+        }
+        if let Some(recorded) = &mut facts.base.messages.summary {
+            culprit_model::redact::redact_recorded_message(recorded, &redact_text);
+            *summary = recorded.render();
+        } else {
+            *summary = policy.opaque(summary).into();
+        }
+    } else {
+        *title = policy.opaque(title).into();
+        *summary = policy.opaque(summary).into();
+    }
 
     let Subject { kind, name } = subject;
     if !policy.allows_original() {
@@ -75,9 +91,16 @@ pub fn project_with(finding: &mut Finding, policy: SqlDisclosure, fix_sql: FixSq
     let Impact { score: _, db_time_share: _, time_ms_per_day: _, label, label_key: _ } = impact;
     *label = policy.opaque(label).into();
 
-    for Metric { label, value: _, unit: _, text, key: _ } in metrics {
+    for (idx, Metric { label, value: _, unit: _, text, key: _ }) in metrics.iter_mut().enumerate() {
         *label = policy.opaque(label).into();
-        *text = text.as_deref().map(|value| policy.opaque(value).into());
+        if !policy.allows_original()
+            && let Some(recorded) = u32::try_from(idx).ok().and_then(|i| facts.base.messages.metric_texts.get_mut(&i))
+        {
+            culprit_model::redact::redact_recorded_value(recorded, &redact_text);
+            *text = Some(recorded.render_text());
+        } else {
+            *text = text.as_deref().map(|value| policy.opaque(value).into());
+        }
     }
     for QueryRef { id: _, plan_node: _, note } in queries {
         *note = note.as_deref().map(|text| policy.opaque(text).into());
@@ -130,6 +153,7 @@ fn project_facts(facts: &mut FindingFacts, policy: SqlDisclosure, masker: &Ident
         index_advice: _,
         signal_slot: _,
         focuses_plan_view: _,
+        messages: _,
     } = base;
 
     *statement = None;

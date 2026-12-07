@@ -200,6 +200,8 @@ pub struct Words {
     pub metric_texts: Vec<Option<String>>,
     /// Optional notes in the same order as the query references.
     pub query_notes: Vec<Option<String>>,
+    /// Recorded catalog messages for title, summary, or metric texts carrying typed arguments (e.g. engine error text).
+    pub messages: culprit_model::finding::FindingMessages,
 }
 
 impl Words {
@@ -290,6 +292,7 @@ fn build_finding<Case>(
     let mut facts = decision.facts;
     declaration.apply_facts(&mut facts);
     facts.plan_timeline = words.plan_timeline;
+    facts.messages = words.messages;
     let metrics = evidence
         .metrics
         .into_iter()

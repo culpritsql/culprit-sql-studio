@@ -166,7 +166,11 @@ fn render(case: ValidatedCase<'_>) -> TuningExplanation {
                 desired = &value.desired,
                 actual = &value.actual,
                 has_reason = if value.reason.is_some() { "yes" } else { "no" },
-                reason = value.reason.as_deref().unwrap_or_default()
+                reason = value
+                    .reason
+                    .as_deref()
+                    .map(|raw| crate::workload_advice::AutomaticTuningReason::classify(raw).to_message_value())
+                    .unwrap_or_else(|| MessageValue::Text(String::new()))
             ),
             message!("view.tuning.option.investigation"),
         ),
@@ -199,7 +203,11 @@ fn render(case: ValidatedCase<'_>) -> TuningExplanation {
                 plan = &native.plan_id,
                 count = MessageValue::Digits(native.failures.clone()),
                 has_reason = if native.last_failure_reason.is_some() { "yes" } else { "no" },
-                reason = native.last_failure_reason.as_deref().unwrap_or_default()
+                reason = native
+                    .last_failure_reason
+                    .as_deref()
+                    .map(|raw| crate::workload_advice::FailureReason::classify(raw).to_message_value())
+                    .unwrap_or_else(|| MessageValue::Text(String::new()))
             ),
             message!("view.tuning.configuration.investigation"),
         ),
@@ -212,7 +220,11 @@ fn render(case: ValidatedCase<'_>) -> TuningExplanation {
                 hint = &native.hint_id,
                 count = MessageValue::Digits(native.failures.clone()),
                 has_reason = if native.last_failure_reason.is_some() { "yes" } else { "no" },
-                reason = native.last_failure_reason.as_deref().unwrap_or_default()
+                reason = native
+                    .last_failure_reason
+                    .as_deref()
+                    .map(|raw| crate::workload_advice::FailureReason::classify(raw).to_message_value())
+                    .unwrap_or_else(|| MessageValue::Text(String::new()))
             ),
             message!("view.tuning.configuration.investigation"),
         ),
