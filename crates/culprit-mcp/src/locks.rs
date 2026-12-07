@@ -357,4 +357,144 @@ mod tests {
         assert!(!response.to_string().contains("stale_owner_request"));
         assert_eq!(live.sessions[1].sql.as_deref(), Some("DELETE FROM stale_owner_request"));
     }
+
+    #[test]
+    fn deadlocks_strips_database_qualifier_from_index_and_withholds_unknown_source_isolation_kind_and_mode_on_stats() {
+        use culprit_core::{Deadlock, DeadlockProcess, DeadlockResource, LockHolder, MeasurementScope};
+
+        let roster = culprit_portable_roster::builtin_roster();
+        let masker = IdentityMasker::unstamped();
+        struct Granted;
+        impl culprit_model::disclosure::QueryAccess for Granted {
+            fn allows_original_sql(&self, _: &culprit_core::EngineId) -> bool {
+                true
+            }
+        }
+
+        // 1. R44b-H5: 3-part MSSQL/PG and 2-part MySQL index qualifiers must keep only the leaf index name.
+        for (engine_id, raw_index) in [
+            (culprit_core::engine_ids::MSSQL, "secret_prod_db.dbo.ix_orders"),
+            (culprit_core::engine_ids::POSTGRES, "secret_prod_db.public.ix_orders"),
+            (culprit_core::engine_ids::MYSQL, "secret_prod_db.ix_orders"),
+        ] {
+            let engine = roster.require(&engine_id).unwrap();
+            let policy = SqlDisclosure::redacted(engine.grammar());
+            let mut d = Deadlock::new(
+                "system_health",
+                Some("2026-10-11T12:00:00Z".into()),
+                vec![DeadlockProcess { id: "p1".into(), session: Some("55".into()), ..Default::default() }],
+                vec![DeadlockResource {
+                    id: "r1".into(),
+                    kind: "keylock".into(),
+                    object: Some("secret_prod_db.dbo.orders".into()),
+                    index: Some(raw_index.into()),
+                    holders: vec![LockHolder { process: "p1".into(), mode: Some("X".into()) }],
+                    waiters: vec![],
+                }],
+            );
+            d.objects = vec!["secret_prod_db.dbo.orders".into()];
+            let report = DeadlockReport {
+                scope: Some(MeasurementScope::Database),
+                source: "system_health".into(),
+                since_hours: 24.0,
+                deadlocks: vec![d],
+                ..Default::default()
+            };
+            let redacted = deadlocks(&report, engine, policy, &masker, None);
+            assert!(
+                !redacted.to_string().contains("secret_prod_db"),
+                "{engine_id} leaked database qualifier from index `{raw_index}`: {redacted}"
+            );
+            assert_eq!(redacted["deadlocks"][0]["locks"][0]["index"], "ix_orders", "{engine_id}");
+        }
+
+        // 2. R44b-M2: unknown source/isolation/kind/mode are withheld on Stats while closed known engine tokens survive.
+        let engine = roster.require(&culprit_core::engine_ids::MSSQL).unwrap();
+        let redacted_policy = SqlDisclosure::redacted(engine.grammar());
+        let granted = SqlDisclosure::at_publication(engine, &Granted);
+        let hostile = DeadlockReport {
+            scope: Some(MeasurementScope::Database),
+            source: "CANARY_SOURCE".into(),
+            since_hours: 24.0,
+            deadlocks: vec![Deadlock::new(
+                "CANARY_SOURCE",
+                Some("2026-10-11T12:00:00Z".into()),
+                vec![DeadlockProcess {
+                    id: "p1".into(),
+                    session: Some("55".into()),
+                    isolation: Some("CANARY_ISO".into()),
+                    ..Default::default()
+                }],
+                vec![DeadlockResource {
+                    id: "r1".into(),
+                    kind: "CANARY_KIND".into(),
+                    object: Some("dbo.orders".into()),
+                    index: Some("ix_orders".into()),
+                    holders: vec![LockHolder { process: "p1".into(), mode: Some("CANARY_MODE".into()) }],
+                    waiters: vec![LockHolder { process: "p2".into(), mode: Some("CANARY_WAIT_MODE".into()) }],
+                }],
+            )],
+            ..Default::default()
+        };
+        let on_granted = deadlocks(&hostile, engine, granted, &masker, None);
+        assert_eq!(on_granted["source"], "CANARY_SOURCE");
+        assert_eq!(on_granted["deadlocks"][0]["processes"][0]["isolation"], "CANARY_ISO");
+        assert_eq!(on_granted["deadlocks"][0]["locks"][0]["kind"], "CANARY_KIND");
+        assert_eq!(on_granted["deadlocks"][0]["locks"][0]["held_by"][0]["mode"], "CANARY_MODE");
+
+        let on_stats = deadlocks(&hostile, engine, redacted_policy, &masker, None);
+        let serialized = on_stats.to_string();
+        for canary in ["CANARY_SOURCE", "CANARY_ISO", "CANARY_KIND", "CANARY_MODE", "CANARY_WAIT_MODE"] {
+            assert!(!serialized.contains(canary), "deadlocks on Stats leaked `{canary}`: {serialized}");
+        }
+        assert_eq!(on_stats["source"], "…");
+        assert_eq!(on_stats["deadlocks"][0]["processes"][0]["isolation"], "…");
+        assert_eq!(on_stats["deadlocks"][0]["locks"][0]["kind"], "…");
+        assert_eq!(on_stats["deadlocks"][0]["locks"][0]["held_by"][0]["mode"], "…");
+        assert_eq!(on_stats["deadlocks"][0]["locks"][0]["wanted_by"][0]["mode"], "…");
+
+        // Positive control: known engine tokens survive on Stats.
+        let known = DeadlockReport {
+            scope: Some(MeasurementScope::Database),
+            source: "system_health".into(),
+            since_hours: 24.0,
+            deadlocks: vec![Deadlock::new(
+                "system_health",
+                Some("2026-10-11T12:00:00Z".into()),
+                vec![DeadlockProcess {
+                    id: "p1".into(),
+                    session: Some("55".into()),
+                    isolation: Some("read committed".into()),
+                    ..Default::default()
+                }],
+                vec![
+                    DeadlockResource {
+                        id: "r1".into(),
+                        kind: "keylock".into(),
+                        object: Some("dbo.orders".into()),
+                        index: Some("ix_orders".into()),
+                        holders: vec![LockHolder { process: "p1".into(), mode: Some("X".into()) }],
+                        waiters: vec![LockHolder { process: "p2".into(), mode: Some("AccessExclusiveLock".into()) }],
+                    },
+                    DeadlockResource {
+                        id: "r2".into(),
+                        kind: "RECORD".into(),
+                        object: Some("orders".into()),
+                        index: Some("PRIMARY".into()),
+                        holders: vec![LockHolder { process: "p1".into(), mode: Some("X (row)".into()) }],
+                        waiters: vec![],
+                    },
+                ],
+            )],
+            ..Default::default()
+        };
+        let known_stats = deadlocks(&known, engine, redacted_policy, &masker, None);
+        assert_eq!(known_stats["source"], "system_health");
+        assert_eq!(known_stats["deadlocks"][0]["processes"][0]["isolation"], "read committed");
+        assert_eq!(known_stats["deadlocks"][0]["locks"][0]["kind"], "keylock");
+        assert_eq!(known_stats["deadlocks"][0]["locks"][0]["held_by"][0]["mode"], "X");
+        assert_eq!(known_stats["deadlocks"][0]["locks"][0]["wanted_by"][0]["mode"], "AccessExclusiveLock");
+        assert_eq!(known_stats["deadlocks"][0]["locks"][1]["kind"], "RECORD");
+        assert_eq!(known_stats["deadlocks"][0]["locks"][1]["held_by"][0]["mode"], "X (row)");
+    }
 }

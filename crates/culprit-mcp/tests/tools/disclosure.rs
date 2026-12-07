@@ -2037,3 +2037,291 @@ async fn lint_sql_on_stats_ignores_masked_snapshot_canaries_and_matches_query_sc
     );
     assert_eq!(stats_checks, query_checks, "ordinary lint_sql schema findings must match between Stats and Query");
 }
+
+#[tokio::test]
+async fn server_banner_and_dashboard_deadlock_id_are_sanitized_on_stats() {
+    use culprit_core::{Deadlock, DeadlockProcess, DeadlockReport, DeadlockResource, LockHolder, MeasurementScope};
+
+    let roster = culprit_portable_roster::builtin_roster();
+    let pg = roster.require(&culprit_core::engine_ids::POSTGRES).unwrap();
+    let mut snap: culprit_core::SnapshotDraft =
+        serde_json::from_str(include_str!("../../../../fixtures/postgres-demo.json")).unwrap();
+    let raw_product = "PostgreSQL on prod-billing-01.corp.internal";
+    let raw_version = "16.4 (Ubuntu prod-billing-01.corp.internal)";
+    let raw_deadlock_id = "deadlock:prod_billing_db:42";
+    snap.server.product = raw_product.into();
+    snap.server.version = raw_version.into();
+    let mut dl = Deadlock::new(
+        "pg_stat_database",
+        Some(snap.taken_at.clone()),
+        vec![DeadlockProcess { id: "p1".into(), session: Some("55".into()), victim: true, ..Default::default() }],
+        vec![DeadlockResource {
+            id: "r1".into(),
+            kind: "relation".into(),
+            object: Some("public.orders".into()),
+            index: None,
+            holders: vec![LockHolder { process: "p1".into(), mode: Some("AccessExclusiveLock".into()) }],
+            waiters: vec![],
+        }],
+    );
+    dl.id = raw_deadlock_id.into();
+    dl.objects = vec!["public.orders".into()];
+    snap.deadlocks = Some(DeadlockReport {
+        scope: Some(MeasurementScope::Database),
+        source: "pg_stat_database".into(),
+        since_hours: 24.0,
+        deadlocks: vec![dl],
+        ..Default::default()
+    });
+    let analyzed = culprit_core::analysis::analyze_admitted(snap, &[], &roster, pg).unwrap();
+    let query_id = analyzed.snapshot.workload.as_ref().unwrap().queries[0].id.clone();
+
+    let f = fixture_with_factory("banner-deadlock-stats", None);
+    f.ws.add_connection(NewConnection {
+        name: "pg-banner".into(),
+        input: "postgres://reader@localhost/demo".into(),
+        engine: Some(culprit_core::engine_ids::POSTGRES),
+        ..Default::default()
+    })
+    .unwrap();
+    culprit_workspace::reports::save_for_connection(&f.ws, "pg-banner", &analyzed).unwrap();
+    f.ws.set_agent_access("pg-banner", AgentAccess::Stats).unwrap();
+
+    let s = server(&f, Options::default());
+    let masker = f.ws.identity_masker();
+    let expected_dl_token = masker.mask(culprit_model::SensitiveKind::NativeIdentity, raw_deadlock_id);
+
+    for (tool, args) in [
+        ("findings", json!({ "connection": "pg-banner" })),
+        ("top_queries", json!({ "connection": "pg-banner" })),
+        ("query", json!({ "connection": "pg-banner", "query_id": query_id })),
+        ("schema", json!({ "connection": "pg-banner" })),
+        ("schema", json!({ "connection": "pg-banner", "table": "public.orders" })),
+    ] {
+        let reply = success(&s, tool, args).await;
+        assert_eq!(reply["scan"]["server"], "PostgreSQL 16.4", "{tool} leaked server banner: {reply}");
+        assert!(!reply.to_string().contains("prod-billing-01"), "{tool} leaked hostname: {reply}");
+    }
+
+    let dash = success(&s, "dashboard", json!({ "connection": "pg-banner", "live": false })).await;
+    assert_eq!(dash["product"], "PostgreSQL", "dashboard leaked server banner: {dash}");
+    assert!(!dash.to_string().contains("prod-billing-01"), "dashboard leaked hostname: {dash}");
+    assert!(!dash.to_string().contains("prod_billing_db"), "dashboard leaked deadlock id: {dash}");
+    let dl_tile = dash["tiles"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["key"] == "deadlocks")
+        .expect("deadlocks tile");
+    let dl_items = dl_tile["items"].as_array().expect("deadlocks tile items");
+    assert!(!dl_items.is_empty(), "expected deadlock item in dashboard tile: {dl_tile}");
+    assert_eq!(
+        dl_items[0]["id"], expected_dl_token,
+        "dashboard deadlock item id must be masked with NativeIdentity token: {dl_tile}"
+    );
+
+    let list = success(&s, "list_connections", json!({})).await;
+    let pg_row = list["connections"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["name"] == "pg-banner")
+        .expect("pg-banner connection row");
+    assert_eq!(
+        pg_row["latest_scan"]["product"], "PostgreSQL",
+        "list_connections leaked server banner: {pg_row}"
+    );
+    assert!(!pg_row.to_string().contains("prod-billing-01"), "list_connections leaked hostname: {pg_row}");
+
+    // Positive control on Query: raw product banner and raw deadlock id remain disclosed.
+    f.ws.set_agent_access("pg-banner", AgentAccess::Query).unwrap();
+    let dash_query = success(&s, "dashboard", json!({ "connection": "pg-banner", "live": false })).await;
+    assert_eq!(dash_query["product"], raw_product);
+    let dl_tile_q = dash_query["tiles"].as_array().unwrap().iter().find(|t| t["key"] == "deadlocks").unwrap();
+    assert_eq!(dl_tile_q["items"][0]["id"], raw_deadlock_id);
+}
+
+#[tokio::test]
+async fn verify_covers_all_subject_kinds_statuses_and_masks_before_after_impact_labels() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    struct AllSubjectVerifyCheck {
+        after_phase: Arc<AtomicBool>,
+    }
+
+    impl culprit_core::Check for AllSubjectVerifyCheck {
+        fn info_in(&self, _: culprit_core::CheckEngines<'_>) -> culprit_core::CheckInfo {
+            culprit_core::CheckInfo {
+                id: culprit_core::CheckId::parse("test.all-subjects").unwrap(),
+                title: "All subjects verify test".into(),
+                category: culprit_core::Category::Configuration,
+                engines: vec![culprit_core::engine_ids::MSSQL],
+                requires: vec![],
+                description: String::new(),
+            }
+        }
+
+        fn run_in(
+            &self,
+            _: &culprit_core::SnapshotDraft,
+            _: culprit_core::EngineAccess,
+            _: culprit_core::CheckPlans<'_>,
+        ) -> Vec<culprit_core::Finding> {
+            let check = culprit_core::CheckId::parse("test.all-subjects").unwrap();
+            let make = |id: &str, kind: culprit_core::SubjectKind, name: &str, impact_label: &str| {
+                culprit_core::Finding::from(culprit_model::finding::Finding {
+                    id: culprit_core::FindingId::parse(id).unwrap(),
+                    check: check.clone(),
+                    category: culprit_core::Category::Configuration,
+                    severity: culprit_core::Severity::Medium,
+                    actionability: Default::default(),
+                    confidence: culprit_core::Confidence::High,
+                    title: format!("Title for {name}"),
+                    summary: format!("Summary for {name}"),
+                    subject: culprit_core::Subject { kind, name: name.into() },
+                    impact: culprit_model::finding::Impact {
+                        label: impact_label.into(),
+                        ..Default::default()
+                    },
+                    metrics: vec![],
+                    queries: vec![],
+                    fix: None,
+                    verify: vec![],
+                    verification_basis: Default::default(),
+                    caveats: vec![],
+                    last_seen: None,
+                    inactive: false,
+                    facts: Default::default(),
+                })
+            };
+            if !self.after_phase.load(Ordering::SeqCst) {
+                vec![
+                    make("missing-index:dbo.secret_tbl_still", culprit_core::SubjectKind::Table, "dbo.secret_tbl_still", "CANARY_IMPACT_BEFORE_TABLE"),
+                    make("unused-index:dbo.secret_idx_fixed", culprit_core::SubjectKind::Index, "dbo.secret_idx_fixed", "CANARY_IMPACT_BEFORE_INDEX"),
+                    make("replication-slot:billing_slot", culprit_core::SubjectKind::Database, "billing_slot", "CANARY_IMPACT_BEFORE_DB"),
+                    make("heavy-query:q_still_1", culprit_core::SubjectKind::Query, "q_still_1", "CANARY_IMPACT_BEFORE_QUERY"),
+                    make("config:work_mem", culprit_core::SubjectKind::Setting, "work_mem", "CANARY_IMPACT_BEFORE_SETTING"),
+                    make("opaque-colonless-db-finding", culprit_core::SubjectKind::Database, "opaque_db_target", "CANARY_IMPACT_BEFORE_COLONLESS"),
+                ]
+            } else {
+                vec![
+                    make("missing-index:dbo.secret_tbl_still", culprit_core::SubjectKind::Table, "dbo.secret_tbl_still", "CANARY_IMPACT_AFTER_TABLE"),
+                    make("replication-slot:billing_slot", culprit_core::SubjectKind::Database, "billing_slot", "CANARY_IMPACT_AFTER_DB"),
+                    make("heavy-query:q_still_1", culprit_core::SubjectKind::Query, "q_still_1", "CANARY_IMPACT_AFTER_QUERY"),
+                    make("config:work_mem", culprit_core::SubjectKind::Setting, "work_mem", "CANARY_IMPACT_AFTER_SETTING"),
+                    make("opaque-colonless-db-finding", culprit_core::SubjectKind::Database, "opaque_db_target", "CANARY_IMPACT_AFTER_COLONLESS"),
+                    make("duplicate-index:dbo.secret_idx_new", culprit_core::SubjectKind::Index, "dbo.secret_idx_new", "CANARY_IMPACT_NEW_INDEX"),
+                ]
+            }
+        }
+    }
+
+    let after_phase = Arc::new(AtomicBool::new(false));
+    let f = fixture_configured("verify-all-subjects-statuses", None, |ws| {
+        ws.with_check(Arc::new(AllSubjectVerifyCheck { after_phase: after_phase.clone() }))
+    });
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/mssql-demo.report.json");
+    let before_report = f.ws.analyze_file(&path).unwrap();
+    reports::save_for_connection(&f.ws, CONNECTION, &before_report).unwrap();
+    after_phase.store(true, Ordering::SeqCst);
+
+    let s = server(&f, Options::default());
+
+    // 1. Positive control on Query: before/after impact labels and all statuses are visible.
+    f.ws.set_agent_access(CONNECTION, AgentAccess::Query).unwrap();
+    let query_body = success(&s, "verify", json!({ "connection": CONNECTION })).await;
+    let query_json = query_body.to_string();
+    assert!(query_json.contains("CANARY_IMPACT_BEFORE_TABLE"), "Query verify should show before impact: {query_body}");
+    assert!(query_json.contains("CANARY_IMPACT_AFTER_TABLE"), "Query verify should show after impact: {query_body}");
+    assert!(query_json.contains("CANARY_IMPACT_NEW_INDEX"), "Query verify should show new impact: {query_body}");
+
+    // 2. Re-save before_report and verify at Stats: cover all 5 SubjectKinds, colonless ID, Fixed/StillPresent/New, and impact masking.
+    reports::save_for_connection(&f.ws, CONNECTION, &before_report).unwrap();
+    f.ws.set_agent_access(CONNECTION, AgentAccess::Stats).unwrap();
+    let stats_body = success(&s, "verify", json!({ "connection": CONNECTION })).await;
+    let stats_json = stats_body.to_string();
+    for secret in [
+        "CANARY_IMPACT_BEFORE_TABLE",
+        "CANARY_IMPACT_BEFORE_INDEX",
+        "CANARY_IMPACT_BEFORE_DB",
+        "CANARY_IMPACT_BEFORE_QUERY",
+        "CANARY_IMPACT_BEFORE_SETTING",
+        "CANARY_IMPACT_BEFORE_COLONLESS",
+        "CANARY_IMPACT_AFTER_TABLE",
+        "CANARY_IMPACT_AFTER_DB",
+        "CANARY_IMPACT_AFTER_QUERY",
+        "CANARY_IMPACT_AFTER_SETTING",
+        "CANARY_IMPACT_AFTER_COLONLESS",
+        "CANARY_IMPACT_NEW_INDEX",
+        "secret_tbl_still",
+        "secret_idx_fixed",
+        "secret_idx_new",
+        "billing_slot",
+        "opaque-colonless-db-finding",
+    ] {
+        assert!(!stats_json.contains(secret), "verify on Stats leaked `{secret}`: {stats_body}");
+    }
+
+    let masker = f.ws.identity_masker();
+    let expected_table =
+        format!("missing-index:{}", masker.mask(culprit_model::SensitiveKind::NativeIdentity, "dbo.secret_tbl_still"));
+    let expected_index_fixed =
+        format!("unused-index:{}", masker.mask(culprit_model::SensitiveKind::NativeIdentity, "dbo.secret_idx_fixed"));
+    let expected_db =
+        format!("replication-slot:{}", masker.mask(culprit_model::SensitiveKind::NativeIdentity, "billing_slot"));
+    let expected_new_index =
+        format!("duplicate-index:{}", masker.mask(culprit_model::SensitiveKind::NativeIdentity, "dbo.secret_idx_new"));
+
+    let findings = stats_body["findings"].as_array().unwrap();
+    let find_entry = |id: &str| findings.iter().find(|entry| entry["id"] == id);
+    let table_entry = find_entry(&expected_table).expect("Table StillPresent finding");
+    assert_eq!(table_entry["status"], "still-present");
+    assert_eq!(table_entry["before"], "…");
+    assert_eq!(table_entry["after"], "…");
+
+    let fixed_entry = find_entry(&expected_index_fixed).expect("Index Fixed finding");
+    assert_eq!(fixed_entry["status"], "fixed");
+    assert_eq!(fixed_entry["before"], "…");
+    assert!(fixed_entry["after"].is_null());
+
+    let db_entry = find_entry(&expected_db).expect("Database StillPresent finding");
+    assert_eq!(db_entry["status"], "still-present");
+    assert_eq!(db_entry["before"], "…");
+    assert_eq!(db_entry["after"], "…");
+
+    let query_entry = find_entry("heavy-query:q_still_1").expect("Query StillPresent finding");
+    assert_eq!(query_entry["status"], "still-present");
+    assert_eq!(query_entry["before"], "…");
+    assert_eq!(query_entry["after"], "…");
+
+    let setting_entry = find_entry("config:work_mem").expect("Setting StillPresent finding");
+    assert_eq!(setting_entry["status"], "still-present");
+    assert_eq!(setting_entry["before"], "…");
+    assert_eq!(setting_entry["after"], "…");
+
+    let colonless_entry = find_entry("[unknown]").expect("Colon-less Database finding masked to [unknown]");
+    assert_eq!(colonless_entry["status"], "still-present");
+    assert_eq!(colonless_entry["before"], "…");
+    assert_eq!(colonless_entry["after"], "…");
+
+    let new_findings = stats_body["new_findings"].as_array().unwrap();
+    let new_entry = new_findings
+        .iter()
+        .find(|entry| entry["id"] == expected_new_index)
+        .expect("Index New finding in new_findings");
+    assert_eq!(new_entry["status"], "new");
+    assert_eq!(new_entry["after"], "…");
+
+    // 3. Explicit absent ID produces VerifyStatus::Unknown without leaking caller input.
+    reports::save_for_connection(&f.ws, CONNECTION, &before_report).unwrap();
+    let unknown_body = success(
+        &s,
+        "verify",
+        json!({ "connection": CONNECTION, "finding_ids": ["test.all-subjects:absent_canary_id"] }),
+    )
+    .await;
+    assert!(!unknown_body.to_string().contains("absent_canary_id"));
+    let unknown_entry = &unknown_body["findings"][0];
+    assert_eq!(unknown_entry["status"], "unknown");
+    assert_eq!(unknown_entry["id"], "[unknown]");
+}

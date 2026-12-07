@@ -1830,3 +1830,65 @@ fn drift_disclosure_sanitizes_identifiers_renders_catalog_messages_and_withholds
     // Summary is rebuilt from typed counts.
     assert!(projected.summary.contains("4 differences"), "{}", projected.summary);
 }
+
+#[test]
+fn cli_drift_disclosure_covers_column_and_setting_items() {
+    use culprit_core::{Drift, DriftItem, DriftKind, DriftPresence, DriftSide, Environment};
+
+    let side = |conn: &str, db: &str| DriftSide {
+        connection: conn.into(),
+        environment: Environment::Staging,
+        engine: culprit_core::engine_ids::MSSQL,
+        product: "SQL Server 2022".into(),
+        version: "16.0.4295.3".into(),
+        database: db.into(),
+        taken_at: "2026-10-11T12:00:00Z".into(),
+    };
+    let drift = Drift {
+        a: side("primary", "canary_col_db_a"),
+        b: side("staging", "canary_col_db_b"),
+        summary: "POISONED_SUMMARY".into(),
+        items: vec![
+            DriftItem {
+                kind: DriftKind::Column,
+                presence: DriftPresence::Different,
+                subject: "canary_col_db_a.shop.orders.customer_id".into(),
+                title: "raw column canary_col_db_a".into(),
+                a: Some("varchar(255) DEFAULT 'canary_col_val_a'".into()),
+                b: Some("bigint".into()),
+                sql: None,
+                sql_for: None,
+            },
+            DriftItem {
+                kind: DriftKind::Setting,
+                presence: DriftPresence::Different,
+                subject: "work_mem".into(),
+                title: "raw setting canary_setting_title".into(),
+                a: Some("canary_setting_val_a".into()),
+                b: Some("canary_setting_val_b".into()),
+                sql: None,
+                sql_for: None,
+            },
+        ],
+    };
+
+    let projected = disclosure::drift(&drift).unwrap();
+    let serialized = serde_json::to_string(&projected).unwrap();
+    for canary in [
+        "canary_col_db_a",
+        "canary_col_db_b",
+        "canary_col_val_a",
+        "canary_setting_title",
+        "canary_setting_val_a",
+        "canary_setting_val_b",
+        "POISONED_SUMMARY",
+    ] {
+        assert!(!serialized.contains(canary), "projected drift leaked `{canary}`: {serialized}");
+    }
+    assert_eq!(projected.items[0].subject, "shop.orders.customer_id");
+    assert_eq!(projected.items[0].a.as_deref(), Some("?"));
+    assert_eq!(projected.items[1].subject, "work_mem");
+    assert_eq!(projected.items[1].a.as_deref(), Some("?"));
+    assert_eq!(projected.items[1].b.as_deref(), Some("?"));
+    assert!(projected.summary.contains("2 differences"), "{}", projected.summary);
+}

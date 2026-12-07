@@ -979,4 +979,56 @@ mod tests {
             note.finding
         );
     }
+
+    #[test]
+    fn drift_product_label_uses_engine_declared_products_and_rejects_raw_banners() {
+        let roster = culprit_portable_roster::builtin_roster();
+        let pg = roster.require(&culprit_core::engine_ids::POSTGRES).unwrap();
+        let mysql = roster.require(&culprit_core::engine_ids::MYSQL).unwrap();
+        let masker = IdentityMasker::unstamped();
+
+        let make_side = |conn: &str, engine: culprit_core::EngineId, product: &str, version: &str| {
+            culprit_core::DriftSide {
+                connection: conn.into(),
+                environment: culprit_core::Environment::Staging,
+                engine,
+                product: product.into(),
+                version: version.into(),
+                database: "secret_db".into(),
+                taken_at: "2026-10-11T12:00:00Z".into(),
+            }
+        };
+
+        // Declared engine product variant TimescaleDB on Postgres must survive via engine.spec().products(),
+        // while arbitrary server banner text collapses to the engine's declared primary label.
+        let mut pg_drift = culprit_core::Drift {
+            a: make_side("primary", culprit_core::engine_ids::POSTGRES, "TimescaleDB 2.15", "16.4 (Ubuntu secret-host)"),
+            b: make_side(
+                "staging",
+                culprit_core::engine_ids::POSTGRES,
+                "PostgreSQL on prod-billing-01.corp.internal",
+                "16.4",
+            ),
+            summary: String::new(),
+            items: vec![],
+        };
+        let pg_policy = SqlDisclosure::redacted(pg.grammar());
+        super::drift(&mut pg_drift, pg_policy, pg_policy, &masker, &masker, &roster).unwrap();
+        assert_eq!(pg_drift.a.product, "TimescaleDB 2.15");
+        assert_eq!(pg_drift.b.product, "PostgreSQL");
+        assert!(!pg_drift.b.product.contains("prod-billing-01"));
+
+        // Declared engine product variant MariaDB on MySQL also survives via engine.spec().products().
+        let mut mysql_drift = culprit_core::Drift {
+            a: make_side("primary", culprit_core::engine_ids::MYSQL, "MariaDB 11.4", "11.4.2-MariaDB-secret"),
+            b: make_side("staging", culprit_core::engine_ids::MYSQL, "MySQL on prod-mysql-01.corp.internal", "8.0.36"),
+            summary: String::new(),
+            items: vec![],
+        };
+        let mysql_policy = SqlDisclosure::redacted(mysql.grammar());
+        super::drift(&mut mysql_drift, mysql_policy, mysql_policy, &masker, &masker, &roster).unwrap();
+        assert_eq!(mysql_drift.a.product, "MariaDB 11.4");
+        assert_eq!(mysql_drift.b.product, "MySQL");
+        assert!(!mysql_drift.b.product.contains("prod-mysql-01"));
+    }
 }

@@ -867,4 +867,88 @@ mod tests {
             assert!(!serde_json::to_string(&raw).unwrap().contains(CANARY));
         }
     }
+
+    #[test]
+    fn mask_finding_id_str_only_preserves_registered_check_ids_and_for_redaction_covers_all_subjects() {
+        let policy = redacted_pg();
+        let masker = IdentityMasker::unstamped();
+
+        // R44b-H8: arbitrary pre-colon prefixes (hostnames, 3-part names, unregistered slugs) must NOT leak.
+        for hostile in [
+            "prod-billing-01.corp.internal:5432",
+            "secret_db.dbo.customers:ix_1",
+            "unregistered-check-slug:secret_target",
+        ] {
+            let masked = mask_finding_id_str(hostile, policy, &masker, None);
+            assert_eq!(
+                masked, REDACTED_PLACEHOLDER,
+                "unregistered pre-colon prefix `{hostile}` must withhold whole id to placeholder, got `{masked}`"
+            );
+            assert!(!masked.contains("prod-billing-01"));
+            assert!(!masked.contains("secret_db"));
+            assert!(!masked.contains("unregistered-check-slug"));
+        }
+
+        // Registered built-in check IDs retain `<check>:<token>` while masking the target suffix.
+        for (raw, check) in [
+            ("missing-index:dbo.secret_orders", "missing-index"),
+            ("unused-index:public.ix_secret", "unused-index"),
+            ("config:work_mem", "config"),
+        ] {
+            let masked = mask_finding_id_str(raw, policy, &masker, None);
+            assert!(
+                masked.starts_with(&format!("{check}:")),
+                "registered check id `{check}` should keep prefix in `{masked}`"
+            );
+            assert!(!masked.contains("secret_orders") && !masked.contains("ix_secret"));
+        }
+
+        // R43b-H14 / R44a-L1: direct coverage of mask_finding_id_for_redaction across all 5 SubjectKinds + colon-less ID.
+        let make = |id: &str, kind: SubjectKind, name: &str| -> Finding {
+            let check = id.split_once(':').map_or("config", |(prefix, _)| prefix);
+            Finding::from(culprit_model::finding::Finding {
+                id: FindingId::parse(id).unwrap(),
+                check: culprit_core::CheckId::parse(check).unwrap(),
+                category: culprit_core::Category::Configuration,
+                severity: culprit_core::Severity::Low,
+                actionability: Default::default(),
+                confidence: culprit_core::Confidence::Medium,
+                title: "Test".into(),
+                summary: "Test".into(),
+                subject: culprit_core::Subject { kind, name: name.into() },
+                impact: Default::default(),
+                metrics: vec![],
+                queries: vec![],
+                fix: None,
+                verify: vec![],
+                verification_basis: Default::default(),
+                caveats: vec![],
+                last_seen: None,
+                inactive: false,
+                facts: Default::default(),
+            })
+        };
+        let table = make("missing-index:dbo.secret_orders", SubjectKind::Table, "dbo.secret_orders");
+        let index = make("unused-index:public.ix_secret", SubjectKind::Index, "public.ix_secret");
+        let db = make("replication-slot:billing_slot", SubjectKind::Database, "billing_slot");
+        let query = make("heavy-query:q_1", SubjectKind::Query, "q_1");
+        let setting = make("config:work_mem", SubjectKind::Setting, "work_mem");
+        let colonless = make("opaque-colonless-id", SubjectKind::Database, "billing_slot");
+
+        assert_eq!(
+            mask_finding_id_for_redaction(&table, &masker),
+            format!("missing-index:{}", masker.mask(SensitiveKind::NativeIdentity, "dbo.secret_orders"))
+        );
+        assert_eq!(
+            mask_finding_id_for_redaction(&index, &masker),
+            format!("unused-index:{}", masker.mask(SensitiveKind::NativeIdentity, "public.ix_secret"))
+        );
+        assert_eq!(
+            mask_finding_id_for_redaction(&db, &masker),
+            format!("replication-slot:{}", masker.mask(SensitiveKind::NativeIdentity, "billing_slot"))
+        );
+        assert_eq!(mask_finding_id_for_redaction(&query, &masker), "heavy-query:q_1");
+        assert_eq!(mask_finding_id_for_redaction(&setting, &masker), "config:work_mem");
+        assert_eq!(mask_finding_id_for_redaction(&colonless, &masker), "[unknown]");
+    }
 }
