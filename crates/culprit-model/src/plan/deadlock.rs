@@ -517,11 +517,40 @@ fn rcsi(d: &Deadlock, rcsi_sql: Option<(crate::AdviceFragment, crate::AdviceFrag
     }
 }
 
-pub fn redact_processes_for_grammar(processes: &mut [DeadlockProcess], grammar: &crate::dialect::GrammarProfile) {
+fn redact_process_statements_and_actors(processes: &mut [DeadlockProcess], grammar: &crate::dialect::GrammarProfile) {
     for process in processes {
         process.statement = process.statement.as_deref().map(|sql| crate::sql::redact_sql_for_grammar(sql, grammar));
         process.login = None;
         process.host = None;
         process.application = None;
+    }
+}
+
+pub fn redact_processes_for_grammar(processes: &mut [DeadlockProcess], grammar: &crate::dialect::GrammarProfile) {
+    redact_process_statements_and_actors(processes, grammar);
+    for process in processes {
+        process.database = None;
+    }
+}
+
+/// The single shared deadlock redaction path: scrubs process statements and client actors, classifies
+/// patterns and fixes while database presence is still visible, scrubs every `DeadlockFix.sql` in place,
+/// and clears `DeadlockProcess.database` so no canary database name survives on the wire.
+pub fn redact_for(
+    policy: DeadlockPolicy,
+    dialect: &dyn crate::Dialect,
+    grammar: &crate::dialect::GrammarProfile,
+    deadlock: &mut Deadlock,
+) {
+    redact_process_statements_and_actors(&mut deadlock.processes, grammar);
+    classify_for(policy, deadlock);
+    for fix in &mut deadlock.fixes {
+        fix.sql = fix
+            .sql
+            .as_ref()
+            .and_then(|sql| sql.redact(crate::AdviceDisclosure::Redacted, dialect, grammar).ok());
+    }
+    for process in &mut deadlock.processes {
+        process.database = None;
     }
 }

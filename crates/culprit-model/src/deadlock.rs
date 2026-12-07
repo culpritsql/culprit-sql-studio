@@ -4,31 +4,25 @@
 
 pub use crate::plan::deadlock::{
     Deadlock, DeadlockFix, DeadlockFixKind, DeadlockPattern, DeadlockPolicy, DeadlockProcess, DeadlockReport,
-    DeadlockResource, LockHolder, classify_for, redact_processes_for_grammar,
+    DeadlockResource, LockHolder, classify_for, redact_for, redact_processes_for_grammar,
 };
 
-pub fn redact_in(deadlock: &mut Deadlock, profile: &crate::Profile) {
-    redact_processes_for_grammar(&mut deadlock.processes, profile.grammar());
-    classify_in(profile, deadlock);
-    for fix in &mut deadlock.fixes {
-        fix.sql = fix
-            .sql
-            .as_ref()
-            .and_then(|sql| sql.redact(crate::AdviceDisclosure::Redacted, profile.dialect(), profile.grammar()).ok());
+fn policy_for(profile: &crate::Profile) -> DeadlockPolicy {
+    let syntax = profile.dialect().advice_syntax();
+    DeadlockPolicy {
+        key_lookup_uses_rcsi: profile.deadlock_key_lookup_uses_rcsi(),
+        write_lock_hint_sql: syntax.and_then(|s| s.deadlock_write_lock_hint),
+        rcsi_sql: syntax.and_then(|s| s.deadlock_rcsi),
+        retry_detail: profile.deadlock_retry_detail(),
     }
 }
 
+pub fn redact_in(deadlock: &mut Deadlock, profile: &crate::Profile) {
+    redact_for(policy_for(profile), profile.dialect(), profile.grammar(), deadlock);
+}
+
 pub fn classify_in(profile: &crate::Profile, deadlock: &mut Deadlock) {
-    let syntax = profile.dialect().advice_syntax();
-    classify_for(
-        DeadlockPolicy {
-            key_lookup_uses_rcsi: profile.deadlock_key_lookup_uses_rcsi(),
-            write_lock_hint_sql: syntax.and_then(|s| s.deadlock_write_lock_hint),
-            rcsi_sql: syntax.and_then(|s| s.deadlock_rcsi),
-            retry_detail: profile.deadlock_retry_detail(),
-        },
-        deadlock,
-    );
+    classify_for(policy_for(profile), deadlock);
 }
 
 #[cfg(test)]

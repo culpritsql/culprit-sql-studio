@@ -2,8 +2,7 @@
 use culprit_model::{
     Error, Result,
     deadlock::{
-        Deadlock, DeadlockPolicy, DeadlockProcess, DeadlockResource, LockHolder, classify_for,
-        redact_processes_for_grammar,
+        Deadlock, DeadlockPolicy, DeadlockProcess, DeadlockResource, LockHolder, classify_for, redact_for,
     },
     message, t,
 };
@@ -207,23 +206,23 @@ pub fn parse_deadlock_node(node: Node, source: &str, at: Option<String>) -> Opti
     Some(d)
 }
 
-fn classify(deadlock: &mut Deadlock) {
+fn deadlock_policy() -> DeadlockPolicy {
     let policy = &crate::profile::PLAN;
     let syntax = &crate::advice_fragments::ADVICE_SYNTAX;
-    classify_for(
-        DeadlockPolicy {
-            key_lookup_uses_rcsi: policy.deadlock_key_lookup_uses_rcsi,
-            write_lock_hint_sql: syntax.deadlock_write_lock_hint,
-            rcsi_sql: syntax.deadlock_rcsi,
-            retry_detail: policy.deadlock_retry_detail.as_ref().map(culprit_model::TextSpec::render),
-        },
-        deadlock,
-    );
+    DeadlockPolicy {
+        key_lookup_uses_rcsi: policy.deadlock_key_lookup_uses_rcsi,
+        write_lock_hint_sql: syntax.deadlock_write_lock_hint,
+        rcsi_sql: syntax.deadlock_rcsi,
+        retry_detail: policy.deadlock_retry_detail.as_ref().map(culprit_model::TextSpec::render),
+    }
+}
+
+fn classify(deadlock: &mut Deadlock) {
+    classify_for(deadlock_policy(), deadlock);
 }
 
 pub(super) fn redact(deadlock: &mut Deadlock) {
-    redact_processes_for_grammar(&mut deadlock.processes, &crate::GRAMMAR);
-    classify(deadlock);
+    redact_for(deadlock_policy(), crate::profile::PLAN.dialect, &crate::GRAMMAR, deadlock);
 }
 
 #[cfg(test)]
