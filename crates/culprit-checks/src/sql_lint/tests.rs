@@ -130,6 +130,16 @@ static PLAN: PlanProfile = PlanProfile {
     redact_function_to_two_parts: false,
     redact_parameter_type_schema: false,
     redact_xml_plan: false,
+    plan_operators: &[],
+    plan_text_labels: &[],
+    plan_text_measures: &[],
+    plan_trailing_metric_keys: &[],
+    plan_json_keys: &[],
+    plan_json_enums: &[],
+    plan_prop_keys: &[],
+    plan_prop_enums: &[],
+    plan_fact_enums: &[],
+    plan_fact_catalog_keys: &[],
 };
 
 static CATALOG: CatalogProfile = CatalogProfile {

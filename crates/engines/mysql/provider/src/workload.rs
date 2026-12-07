@@ -495,9 +495,8 @@ fn sample_plan(
     let mut clean = crate::native_plan::redact(&plan)?;
     clean.edit_portable(|clean| {
         clean.raw = plan.raw.as_deref().map(|raw| {
-            let grammar = policy.grammar();
-            culprit_model::plan::redact_json_plan(raw, grammar)
-                .unwrap_or_else(|| culprit_model::plan::redact_text_plan(raw, grammar))
+            culprit_model::plan::redact_json_plan_for_policy(raw, &policy)
+                .unwrap_or_else(|| culprit_model::plan::redact_text_plan_for_policy(raw, &policy))
                 .into()
         });
         clean.statement = Some(digest_text.to_string());

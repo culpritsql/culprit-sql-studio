@@ -33,16 +33,16 @@ pub fn redact_parameter_context_in(context: &mut crate::plan_facts::PlanParamete
 
 /// Redact original plan text from a checked view. Pass the raw text and policy from the same `PlanView`.
 pub fn redact_native_in(raw: &str, policy: PlanPolicy) -> String {
-    redact_native_for(raw, policy.grammar(), policy.redact_xml_plan())
+    redact_native_for(raw, policy.plan_profile(), policy.grammar())
 }
 
 pub(crate) fn redact_native_for_profile(raw: &str, profile: &crate::Profile) -> String {
-    redact_native_for(raw, profile.grammar(), profile.redact_xml_plan())
+    redact_native_for(raw, profile.plan, profile.grammar())
 }
 
-fn redact_native_for(raw: &str, grammar: &GrammarProfile, redact_xml_plan: bool) -> String {
-    culprit_plans::redact::redact_native(raw, grammar, |raw, grammar| {
-        if redact_xml_plan {
+fn redact_native_for(raw: &str, plan: &culprit_model::PlanProfile, grammar: &GrammarProfile) -> String {
+    culprit_plans::redact::redact_native_for_profile(raw, plan, grammar, |raw, grammar| {
+        if plan.redact_xml_plan {
             culprit_mssql_portable::plan::showplan::redact_showplan(raw, grammar)
         } else {
             culprit_mssql_portable::plan::showplan::redaction_failed()

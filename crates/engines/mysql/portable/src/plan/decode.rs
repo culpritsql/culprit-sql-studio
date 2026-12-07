@@ -29,7 +29,7 @@ impl PlanCodec for JsonCodec {
     }
 
     fn redact_raw(&self, text: &str, policy: &'static PlanPolicy) -> Result<Option<String>> {
-        Ok(culprit_model::plan::redact_json_plan(text, policy.grammar()))
+        Ok(culprit_model::plan::redact_json_plan_for_policy(text, policy))
     }
 }
 
@@ -51,7 +51,7 @@ impl PlanCodec for TreeCodec {
     }
 
     fn redact_raw(&self, text: &str, policy: &'static PlanPolicy) -> Result<Option<String>> {
-        Ok(Some(culprit_model::plan::redact_text_plan(text, policy.grammar())))
+        Ok(Some(culprit_model::plan::redact_text_plan_for_policy(text, policy)))
     }
 }
 
