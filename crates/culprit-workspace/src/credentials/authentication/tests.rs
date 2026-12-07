@@ -66,6 +66,7 @@ fn fixture(auth: AuthKind, certificate: Option<&str>) -> Fixture {
     let workspace =
         Workspace::open_in(directory.path(), std::sync::Arc::new(culprit_portable_roster::builtin_roster()))
             .with_secrets(Arc::new(UntouchedSecrets))
+            .unwrap()
             .with_provider(
                 engine_ids::POSTGRES,
                 ProviderRegistration::new(
@@ -153,7 +154,7 @@ async fn unavailable_rds_bundle_refuses_before_even_an_injected_credential_or_na
     }
     let fixture = fixture(AuthKind::AWS_IAM, Some(culprit_core::cloud::aws::RDS_CA));
     let acquisitions = Arc::new(AtomicUsize::new(0));
-    let workspace = fixture.workspace.with_database_tokens(Arc::new(Tokens(acquisitions.clone())));
+    let workspace = fixture.workspace.with_database_tokens(Arc::new(Tokens(acquisitions.clone()))).unwrap();
     let error = workspace.connection_service().provider("fixture").await.err().unwrap();
     assert_eq!(error.code, ErrorCode::Unsupported);
     assert_eq!(acquisitions.load(Ordering::SeqCst), 0);
@@ -356,6 +357,7 @@ async fn register_refuses_password_none_duplicates_and_builtin_shadowing() {
         let shadow_sign_outs = Arc::new(AtomicUsize::new(0));
         let shadow_err = Workspace::open_in(dir.path(), Arc::new(culprit_portable_roster::builtin_roster()))
             .with_secrets(Arc::new(culprit_auth::Memory::default()))
+            .unwrap()
             .with_authentication_provider(Arc::new(StaticProvider {
                 kind: AuthKind::ENTRA,
                 token: "shadowed-entra",
@@ -372,6 +374,7 @@ async fn register_refuses_password_none_duplicates_and_builtin_shadowing() {
         let shadow_sign_outs = Arc::new(AtomicUsize::new(0));
         let shadow_err = Workspace::open_in(dir.path(), Arc::new(culprit_portable_roster::builtin_roster()))
             .with_secrets(Arc::new(culprit_auth::Memory::default()))
+            .unwrap()
             .with_authentication_provider(Arc::new(StaticProvider {
                 kind: AuthKind::AWS_IAM,
                 token: "shadowed-aws",
@@ -482,6 +485,7 @@ fn sign_out_scopes_each_provider_to_its_own_connections_and_secret_namespace_inc
         Arc::new(culprit_portable_roster::builtin_subset(&[engine_ids::SQLITE]).unwrap()),
     )
     .with_secrets(secrets.clone())
+    .unwrap()
     .with_authentication_provider(Arc::new(RecordingSignOutProvider {
         kind: AuthKind::ENTRA,
         seen: entra_seen.clone(),

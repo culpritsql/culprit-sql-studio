@@ -233,7 +233,7 @@ fn configured(path: &Path, state: &Arc<Boundaries>) -> Workspace {
             ..Default::default()
         })
         .unwrap();
-    workspace.with_secrets(Arc::new(UnusedSecrets(state.clone())))
+    workspace.with_secrets(Arc::new(UnusedSecrets(state.clone()))).unwrap()
 }
 fn baseline_request() -> CollectionRequest {
     CollectionRequest {

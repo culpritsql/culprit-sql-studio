@@ -46,6 +46,7 @@ async fn workspace_uses_the_same_credential_interface_for_entra_and_iam_without_
         let workspace =
             Workspace::open_in(directory.path(), std::sync::Arc::new(culprit_portable_roster::builtin_roster()))
                 .with_database_tokens(tokens.clone())
+                .unwrap()
                 .with_provider(
                     engine_ids::POSTGRES,
                     crate::ProviderRegistration::new(
@@ -98,7 +99,8 @@ async fn an_injected_provider_for_another_authentication_mode_is_rejected_before
     let tokens = Arc::new(Tokens { kind: AuthKind::AWS_IAM, requests: Mutex::new(vec![]) });
     let workspace =
         Workspace::open_in(directory.path(), std::sync::Arc::new(culprit_portable_roster::builtin_roster()))
-            .with_database_tokens(tokens.clone());
+            .with_database_tokens(tokens.clone())
+            .unwrap();
     workspace
         .add_connection(NewConnection {
             name: "fixture".into(),

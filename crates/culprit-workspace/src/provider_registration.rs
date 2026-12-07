@@ -311,14 +311,15 @@ impl ProviderRegistration {
     #[cfg(feature = "collector")]
     /// Installing a measurement issuer grants no acceptance authority. Its Approve result additionally requires
     /// this registration's independently declared pure native-cost verifier.
+    /// Set-once: a second call is refused.
     pub fn with_native_qualification_issuer(
         mut self,
         factory: RecipeQualificationFactory,
         issuer: RecipeQualificationIssuer,
-    ) -> Self {
+    ) -> Result<Self> {
         self.issuer = Some(issuer);
         self.qualification_factory = Some(factory);
-        self
+        Ok(self)
     }
 
     #[cfg(feature = "collector")]

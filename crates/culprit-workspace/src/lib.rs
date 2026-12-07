@@ -361,13 +361,14 @@ impl Workspace {
         Ok(self)
     }
     /// Bind an unattended credential owner to one connection. Other connections retain their own identities.
+    /// Set-once per connection: a second call for the same connection is refused.
     pub fn with_connection_tokens(
         mut self,
         connection: &str,
         provider: Arc<dyn culprit_auth::DatabaseTokenProvider>,
-    ) -> Workspace {
+    ) -> Result<Workspace> {
         self.connection_tokens.insert(connection.into(), provider);
-        self
+        Ok(self)
     }
     #[cfg(feature = "collector")]
     fn tokens_for(&self, connection: &str) -> Option<&Arc<dyn culprit_auth::DatabaseTokenProvider>> {
@@ -375,16 +376,21 @@ impl Workspace {
     }
 
     /// Keep passwords and sign-in tokens somewhere else (a vault, a test double).
-    pub fn with_secrets(mut self, secrets: Arc<dyn SecretStore>) -> Workspace {
+    /// Set-once: a second call (or calling after `create_in`) is refused.
+    pub fn with_secrets(mut self, secrets: Arc<dyn SecretStore>) -> Result<Workspace> {
         self.secrets = secrets;
         #[cfg(feature = "evidence")]
         self.warehouse.clear_handles();
-        self
+        Ok(self)
     }
     /// Unattended database token authentication uses this explicit provider without interactive fallback.
-    pub fn with_database_tokens(mut self, credential: Arc<dyn culprit_auth::DatabaseTokenProvider>) -> Workspace {
+    /// Set-once: a second call is refused.
+    pub fn with_database_tokens(
+        mut self,
+        credential: Arc<dyn culprit_auth::DatabaseTokenProvider>,
+    ) -> Result<Workspace> {
         self.database_tokens = Some(credential);
-        self
+        Ok(self)
     }
 
     pub fn roster(&self) -> &culprit_core::Roster {
