@@ -8,7 +8,7 @@ use culprit_model::finding::{CatalogObjectRef, FindingCause, FindingRole, FixAct
 use culprit_model::refinement::{RefinementDecision, RefinementOutcome};
 use culprit_model::resources::CleanupHorizon;
 use culprit_model::sql::maintenance_statement_for_grammar;
-use culprit_model::{format, key, t};
+use culprit_model::key;
 
 use crate::sql_lint::split_statements;
 use crate::stale_statistics::CHANGES_SINCE_UPDATE;
@@ -217,19 +217,22 @@ pub fn apply<F: RefinableFinding, P: RefinePlan, C, V, W, T, Tb: RefineTable>(
             }
         })
         .collect();
-    for (d, source) in decisions.iter().zip(&sources) {
-        let source = source.finding();
-        let f = findings[d.into].finding_mut();
-        f.severity = f.severity.max(source.severity);
-        f.impact.score = f.impact.score.max(source.impact.score);
+    for (d, source_entry) in decisions.iter().zip(&sources) {
+        let source = source_entry.finding();
+        {
+            let f = findings[d.into].finding_mut();
+            f.severity = f.severity.max(source.severity);
+            f.impact.score = f.impact.score.max(source.impact.score);
+        }
         match d.evidence {
-            Evidence::Compiles => {
-                f.metrics.extend(source.metrics.iter().filter(|m| COMPILES.iter().any(|k| m.is(k))).cloned())
-            }
-            Evidence::Slot { .. } => f
-                .metrics
-                .extend(source.metrics.iter().filter(|m| m.is(key!("check.held_cleanup.metric.behind"))).cloned()),
+            Evidence::Compiles => super::extend_metrics_from(&mut findings[d.into], source_entry, |m, _| {
+                COMPILES.iter().any(|k| m.is(k))
+            }),
+            Evidence::Slot { .. } => super::extend_metrics_from(&mut findings[d.into], source_entry, |m, _| {
+                m.is(key!("check.held_cleanup.metric.behind"))
+            }),
             Evidence::Statistics { ref target, .. } => {
+                let f = findings[d.into].finding_mut();
                 let already_refreshes = f.facts.portable().fix_kind == Some(FixActionKind::RefreshStatistics)
                     || f.fix.as_ref().and_then(|fix| fix.sql.as_deref()).is_some_and(|sql| {
                         fix_sql_refreshes_statistics(sql, cx.profile.grammar(), cx.host.fix_refreshes_statistics)
@@ -246,28 +249,31 @@ pub fn apply<F: RefinableFinding, P: RefinePlan, C, V, W, T, Tb: RefineTable>(
     }
     for (d, source) in decisions.iter().zip(&sources) {
         let source = source.finding();
-        let f = findings[d.into].finding_mut();
-        f.summary.push(' ');
-        match d.evidence {
+        let sentence = match d.evidence {
             Evidence::Compiles => {
-                f.summary.push_str(&t!("refine.maintenance.compiles", title = source.title.trim_end_matches('.')));
+                let f = findings[d.into].finding_mut();
                 f.verify.extend(source.verify.iter().cloned());
                 f.facts.portable_mut().advice.running_totals_explained |=
                     source.facts.portable().advice.running_totals_explained;
+                culprit_model::message!("refine.maintenance.compiles", title = source.title.trim_end_matches('.'))
             }
-            Evidence::Statistics { changes, .. } => f.summary.push_str(&match changes {
-                Some(c) => t!("refine.maintenance.statistics_changes", changes = format::count(c)),
-                None => t!("refine.maintenance.statistics"),
-            }),
+            Evidence::Statistics { changes, .. } => match changes {
+                Some(c) => culprit_model::message!(
+                    "refine.maintenance.statistics_changes",
+                    changes = culprit_model::i18n::MessageValue::Count(c)
+                ),
+                None => culprit_model::message!("refine.maintenance.statistics"),
+            },
             Evidence::Slot { transactions, catalog_only } => {
-                let transactions = format::count(transactions);
-                f.summary.push_str(&if catalog_only {
-                    t!("refine.maintenance.slot_catalog", transactions = transactions)
+                let transactions = culprit_model::i18n::MessageValue::Count(transactions);
+                if catalog_only {
+                    culprit_model::message!("refine.maintenance.slot_catalog", transactions = transactions)
                 } else {
-                    t!("refine.maintenance.slot_vacuum", transactions = transactions)
-                });
+                    culprit_model::message!("refine.maintenance.slot_vacuum", transactions = transactions)
+                }
             }
-        }
+        };
+        super::append_summary_message(&mut findings[d.into], sentence);
     }
     let gone: BTreeSet<_> = decisions.iter().map(|d| d.from).collect();
     let mut at = 0;

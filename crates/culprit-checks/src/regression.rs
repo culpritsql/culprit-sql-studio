@@ -450,14 +450,26 @@ pub fn step_sentence<P, C, V, W, T>(
     regression: &Regression<'_, P, C, V, W, T>,
     told_elsewhere: bool,
 ) -> String {
+    step_sentence_message(culprit_model::i18n::Message::from(time), regression, told_elsewhere).render()
+}
+
+/// Typed catalog-message form of [`step_sentence`] so post-record refinement preserves argument kinds.
+pub fn step_sentence_message<P, C, V, W, T>(
+    time: culprit_model::i18n::Message,
+    regression: &Regression<'_, P, C, V, W, T>,
+    told_elsewhere: bool,
+) -> culprit_model::i18n::Message {
+    use culprit_model::i18n::MessageValue;
     let Regression { shift: s, since, after_hours, .. } = regression;
-    let (until, before, after, runs) =
-        (short_when(since), format::duration(s.before_ms), format::duration(s.after_ms), format::count(s.after_runs));
-    // A day's worth over most of a day of slow runs; under that, their total over the span.
-    let (per_day, total) = (format::duration(s.extra_ms() * 24.0 / after_hours), format::duration(s.extra_ms()));
-    let span = hours_phrase(*after_hours);
+    let until = short_when(since);
+    let before = MessageValue::Duration(s.before_ms);
+    let after = MessageValue::Duration(s.after_ms);
+    let runs = MessageValue::Count(s.after_runs);
+    let per_day = MessageValue::Duration(s.extra_ms() * 24.0 / after_hours);
+    let total = MessageValue::Duration(s.extra_ms());
+    let span = hours_phrase_message(*after_hours);
     match (*after_hours >= 20.0, told_elsewhere) {
-        (true, false) => t!(
+        (true, false) => culprit_model::message!(
             "check.regression.summary.per_day",
             until = until,
             before = before,
@@ -466,7 +478,7 @@ pub fn step_sentence<P, C, V, W, T>(
             extra = per_day,
             time = time
         ),
-        (true, true) => t!(
+        (true, true) => culprit_model::message!(
             "check.regression.timeline.per_day",
             until = until,
             before = before,
@@ -475,7 +487,7 @@ pub fn step_sentence<P, C, V, W, T>(
             extra = per_day,
             time = time
         ),
-        (false, false) => t!(
+        (false, false) => culprit_model::message!(
             "check.regression.summary.total",
             until = until,
             before = before,
@@ -485,7 +497,7 @@ pub fn step_sentence<P, C, V, W, T>(
             time = time,
             span = span
         ),
-        (false, true) => t!(
+        (false, true) => culprit_model::message!(
             "check.regression.timeline.total",
             until = until,
             before = before,
@@ -506,8 +518,20 @@ pub fn regression_timeline_with<'s, P, C, V: PlanVariantTiming, W, T>(
     queries: impl Iterator<Item = &'s QueryStat<P, C, V, W, T>>,
     time_noun: String,
 ) -> Option<String> {
+    regression_timeline_message_with(workload, started_at, query, queries, culprit_model::i18n::Message::from(time_noun))
+        .map(|message| message.render())
+}
+
+/// Typed catalog-message form of [`regression_timeline_with`].
+pub fn regression_timeline_message_with<'s, P, C, V: PlanVariantTiming, W, T>(
+    workload: &'s Workload<P, C, V, W, T>,
+    started_at: Option<&str>,
+    query: &str,
+    queries: impl Iterator<Item = &'s QueryStat<P, C, V, W, T>>,
+    time_noun: culprit_model::i18n::Message,
+) -> Option<culprit_model::i18n::Message> {
     let regression = regression_cases(workload, started_at, queries).into_iter().find(|r| r.query.id == query)?;
-    Some(step_sentence(time_noun, &regression, true))
+    Some(step_sentence_message(time_noun, &regression, true))
 }
 
 /// A plan that first ran around the start of the slow period and is slower than an earlier one.
@@ -544,11 +568,11 @@ fn times(factor: f64) -> String {
     t!("common.factor", n = format::digits(n))
 }
 
-fn hours_phrase(hours: f64) -> String {
+fn hours_phrase_message(hours: f64) -> culprit_model::i18n::Message {
     if hours >= 1.5 {
-        t!("check.regression.span.hours", n = hours.round())
+        culprit_model::message!("check.regression.span.hours", n = hours.round())
     } else {
-        t!("check.regression.span.minutes", n = (hours * 60.0).round().max(1.0))
+        culprit_model::message!("check.regression.span.minutes", n = (hours * 60.0).round().max(1.0))
     }
 }
 
