@@ -654,6 +654,8 @@ fn split_column_reference_alias_steps<'a>(
 
 fn parse_column_reference_parts_for(expression: &str, syntax: ColumnReferenceSyntax) -> Option<Vec<String>> {
     let expr = expression.trim();
+    // Redacted expression identifiers replace stripped database qualifiers with a single leading `….`.
+    let expr = expr.strip_prefix("….").unwrap_or(expr);
     if expr.is_empty() {
         return None;
     }
