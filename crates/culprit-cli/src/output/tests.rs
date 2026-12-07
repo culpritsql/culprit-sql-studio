@@ -1744,3 +1744,13 @@ fn redacted_report_masks_summary_identities_nested_operational_fields_and_snapsh
         }
     }
 }
+
+#[test]
+fn table_ddl_legacy_text_wire_input_is_refused_without_leaking_canary() {
+    let legacy = r#"{"schema":"canary_ddl_schema","table":"canary_ddl_table","original":false,"text":"CREATE TABLE canary_ddl_schema.canary_ddl_table (code TEXT DEFAULT 'CANARY_DDL_TEXT_SECRET')","items":[]}"#;
+    let err = serde_json::from_str::<culprit_model::catalog::TableDdl>(legacy)
+        .expect_err("legacy TableDdl carrying `text` must be refused on the wire");
+    let message = err.to_string();
+    assert!(!message.contains("CANARY_DDL_TEXT_SECRET"), "error text leaked canary: {message}");
+    assert!(!message.contains("canary_ddl_schema"), "error text leaked schema canary: {message}");
+}

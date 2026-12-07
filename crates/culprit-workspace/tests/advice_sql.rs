@@ -909,3 +909,95 @@ fn every_engine_advice_builder_fragment_round_trips_through_wire_json() {
         }
     }
 }
+
+#[test]
+fn table_ddl_refuses_legacy_text_serializes_empty_items_and_redacts_notes() {
+    use culprit_model::catalog::{TableDdl, TableDdlItem};
+    use culprit_model::i18n::Message;
+
+    let roster = culprit_portable_roster::builtin_roster();
+    let pg = roster.require(&EngineId::from_static("postgres")).unwrap();
+
+    // Legacy wire JSON carrying a free-text `text` field must be refused with a typed error
+    // without echoing the canary SQL or database name.
+    for legacy in [
+        r#"{"schema":"dbo","table":"orders","original":false,"text":"CREATE TABLE secret_db.dbo.orders (x TEXT DEFAULT 'CANARY_DDL_TEXT_SECRET')"}"#,
+        r#"{"schema":"dbo","table":"orders","original":false,"text":"CREATE TABLE secret_db.dbo.orders (x TEXT DEFAULT 'CANARY_DDL_TEXT_SECRET')","items":[]}"#,
+        r#"{"schema":"dbo","table":"orders","original":false,"text":"","items":[]}"#,
+    ] {
+        let err = serde_json::from_str::<TableDdl>(legacy)
+            .expect_err("legacy TableDdl carrying a `text` field must be refused");
+        let msg = err.to_string();
+        assert!(!msg.contains("CANARY_DDL_TEXT_SECRET"), "error echoed canary: {msg}");
+        assert!(!msg.contains("secret_db"), "error echoed database canary: {msg}");
+    }
+
+    // Empty `items` serializes as an empty typed list with no free-text `text` key in wire or presented JSON.
+    let empty_ddl = TableDdl::from_items("public", "orders", false, Vec::new());
+    let wire = serde_json::to_value(&empty_ddl).unwrap();
+    assert!(wire.get("text").is_none(), "wire TableDdl must not emit a `text` field: {wire}");
+    assert_eq!(wire.get("items"), Some(&serde_json::json!([])), "wire TableDdl must emit empty `items` array: {wire}");
+
+    for disclosure in [culprit_model::AdviceDisclosure::Granted, culprit_model::AdviceDisclosure::Redacted] {
+        let presented = culprit_model::present_json_for_engine(&empty_ddl, pg, &roster, disclosure).unwrap();
+        assert!(presented.get("text").is_none(), "presented TableDdl must not emit a `text` field: {presented}");
+        assert_eq!(
+            presented.get("items"),
+            Some(&serde_json::json!([])),
+            "presented TableDdl must emit empty `items` array: {presented}"
+        );
+    }
+
+    // Unscoped presentation must fail closed even when `items` is empty.
+    assert!(
+        culprit_model::present_json_for_owners(
+            &empty_ddl,
+            &roster,
+            culprit_model::AdviceDisclosure::Redacted,
+        )
+        .is_err(),
+        "unscoped TableDdl presentation must fail closed"
+    );
+
+    // TableDdlItem.note must not leak at AdviceDisclosure::Redacted on either `render_text` or `present_json_for_engine`.
+    let noted = TableDdl::from_items(
+        "public",
+        "orders",
+        false,
+        vec![
+            TableDdlItem::sql(culprit_model::SuggestedSql::engine_statement(
+                "CREATE TABLE public.orders (note TEXT DEFAULT 'CANARY_DDL_SQL_SECRET')",
+            )),
+            TableDdlItem::note(Message::from("CANARY_DDL_NOTE_SECRET")),
+        ],
+    );
+    let granted_text = noted
+        .render_text(culprit_model::AdviceDisclosure::Granted, pg.dialect(), pg.grammar())
+        .unwrap();
+    assert!(granted_text.contains("CANARY_DDL_NOTE_SECRET"));
+    assert!(granted_text.contains("CANARY_DDL_SQL_SECRET"));
+
+    let redacted_text = noted
+        .render_text(culprit_model::AdviceDisclosure::Redacted, pg.dialect(), pg.grammar())
+        .unwrap();
+    assert!(!redacted_text.contains("CANARY_DDL_NOTE_SECRET"), "redacted render_text leaked note: {redacted_text}");
+    assert!(!redacted_text.contains("CANARY_DDL_SQL_SECRET"), "redacted render_text leaked sql: {redacted_text}");
+
+    let presented_redacted = culprit_model::present_json_for_engine(
+        &noted,
+        pg,
+        &roster,
+        culprit_model::AdviceDisclosure::Redacted,
+    )
+    .unwrap();
+    let presented_str = serde_json::to_string(&presented_redacted).unwrap();
+    assert!(
+        !presented_str.contains("CANARY_DDL_NOTE_SECRET"),
+        "redacted presented TableDdl JSON leaked note: {presented_str}"
+    );
+    assert!(
+        !presented_str.contains("CANARY_DDL_SQL_SECRET"),
+        "redacted presented TableDdl JSON leaked sql: {presented_str}"
+    );
+    assert!(presented_redacted.get("text").is_none(), "presented TableDdl must not emit `text`: {presented_redacted}");
+}
