@@ -1317,3 +1317,581 @@ fn present_json_for_owners_presents_classified_deadlocks_with_zero_or_multiple_o
         "present_json_for_engine must refuse foreign classified deadlock instead of rendering under enclosing engine"
     );
 }
+
+#[test]
+fn deadlock_redaction_strips_database_qualifiers_from_objects_procedures_and_prose() {
+    use culprit_core::engine_ids::{MSSQL, MYSQL, POSTGRES};
+    use culprit_model::deadlock::{DeadlockResource, LockHolder};
+
+    let roster = culprit_portable_roster::builtin_roster();
+    let mysql = roster.require(&MYSQL).unwrap();
+    let mssql = roster.require(&MSSQL).unwrap();
+    let pg = roster.require(&POSTGRES).unwrap();
+
+    // 1. MySQL 2-part InnoDB names (`canary_mysql_db.orders`, `canary_mysql_db.sp_checkout`) must strip DB qualifier.
+    let mut mysql_dl = Deadlock::new(
+        "InnoDB status",
+        Some("2026-10-25T03:30:00Z".into()),
+        vec![
+            DeadlockProcess {
+                id: "1".into(),
+                session: Some("101".into()),
+                victim: true,
+                statement: Some("UPDATE orders SET total = 99 WHERE note = 'CANARY_MYSQL_VAL'".into()),
+                procedure: Some("canary_mysql_db.sp_checkout".into()),
+                login: Some("app".into()),
+                host: Some("web-1".into()),
+                database: Some("canary_mysql_db".into()),
+                ..Default::default()
+            },
+            DeadlockProcess {
+                id: "2".into(),
+                session: Some("102".into()),
+                victim: false,
+                statement: Some("UPDATE customers SET name = 'CANARY_MYSQL_VAL2' WHERE id = 7".into()),
+                procedure: Some("`canary_mysql_db`.`sp_billing`".into()),
+                database: Some("canary_mysql_db".into()),
+                ..Default::default()
+            },
+        ],
+        vec![
+            DeadlockResource {
+                id: "r1".into(),
+                kind: "RECORD".into(),
+                object: Some("canary_mysql_db.orders".into()),
+                index: Some("PRIMARY".into()),
+                holders: vec![LockHolder { process: "1".into(), mode: Some("X".into()) }],
+                waiters: vec![LockHolder { process: "2".into(), mode: Some("X".into()) }],
+            },
+            DeadlockResource {
+                id: "r2".into(),
+                kind: "RECORD".into(),
+                object: Some("canary_mysql_db.customers".into()),
+                index: Some("PRIMARY".into()),
+                holders: vec![LockHolder { process: "2".into(), mode: Some("X".into()) }],
+                waiters: vec![LockHolder { process: "1".into(), mode: Some("X".into()) }],
+            },
+        ],
+    );
+    culprit_model::deadlock::classify_in(mysql.spec(), &mut mysql_dl);
+    culprit_model::deadlock::redact_in(&mut mysql_dl, mysql.spec());
+    assert_eq!(mysql_dl.resources[0].object.as_deref(), Some("orders"));
+    assert_eq!(mysql_dl.resources[1].object.as_deref(), Some("customers"));
+    assert_eq!(mysql_dl.processes[0].procedure.as_deref(), Some("sp_checkout"));
+    assert_eq!(mysql_dl.processes[1].procedure.as_deref(), Some("`sp_billing`"));
+    assert_eq!(mysql_dl.objects, vec!["customers", "orders"]);
+    let mysql_wire = serde_json::to_string(&mysql_dl).unwrap();
+    assert!(!mysql_wire.contains("canary_mysql_db"), "MySQL redacted deadlock leaked db canary: {mysql_wire}");
+    assert!(!mysql_wire.contains("CANARY_MYSQL_VAL"), "MySQL redacted deadlock leaked value canary: {mysql_wire}");
+    assert!(mysql_dl.headline.contains("orders") && mysql_dl.headline.contains("customers"));
+    assert!(mysql_dl.explanation.contains("orders") && mysql_dl.explanation.contains("customers"));
+    assert!(mysql_dl.fixes.iter().any(|f| f.detail.contains("orders") && f.detail.contains("customers")));
+
+    // 2. MSSQL 3-part and 4-part names must strip database/server qualifiers down to schema.table / schema.proc.
+    let mut mssql_dl = Deadlock::new(
+        "system_health",
+        Some("2026-10-25T03:30:00Z".into()),
+        vec![
+            DeadlockProcess {
+                id: "p1".into(),
+                session: Some("61".into()),
+                victim: true,
+                statement: Some("SELECT id FROM dbo.orders WHERE note = N'CANARY_MS_VAL'".into()),
+                procedure: Some("canary_mssql_db.dbo.sp_secret".into()),
+                database: Some("canary_mssql_db".into()),
+                ..Default::default()
+            },
+            DeadlockProcess {
+                id: "p2".into(),
+                session: Some("64".into()),
+                victim: false,
+                statement: Some("UPDATE dbo.orders SET total = 1 WHERE id = 2".into()),
+                procedure: Some("[srv_canary].[canary_mssql_db].[dbo].[sp_other]".into()),
+                database: Some("canary_mssql_db".into()),
+                ..Default::default()
+            },
+        ],
+        vec![
+            DeadlockResource {
+                id: "l1".into(),
+                kind: "keylock".into(),
+                object: Some("canary_mssql_db.dbo.orders".into()),
+                index: Some("ix_orders_status".into()),
+                holders: vec![LockHolder { process: "p1".into(), mode: Some("S".into()) }],
+                waiters: vec![LockHolder { process: "p2".into(), mode: Some("X".into()) }],
+            },
+            DeadlockResource {
+                id: "l2".into(),
+                kind: "keylock".into(),
+                object: Some("srv_canary.canary_mssql_db.dbo.customers".into()),
+                index: Some("PK_customers".into()),
+                holders: vec![LockHolder { process: "p2".into(), mode: Some("X".into()) }],
+                waiters: vec![LockHolder { process: "p1".into(), mode: Some("S".into()) }],
+            },
+        ],
+    );
+    culprit_model::deadlock::classify_in(mssql.spec(), &mut mssql_dl);
+    culprit_model::deadlock::redact_in(&mut mssql_dl, mssql.spec());
+    assert_eq!(mssql_dl.resources[0].object.as_deref(), Some("dbo.orders"));
+    assert_eq!(mssql_dl.resources[1].object.as_deref(), Some("dbo.customers"));
+    assert_eq!(mssql_dl.processes[0].procedure.as_deref(), Some("dbo.sp_secret"));
+    assert_eq!(mssql_dl.processes[1].procedure.as_deref(), Some("[dbo].[sp_other]"));
+    assert_eq!(mssql_dl.objects, vec!["dbo.customers", "dbo.orders"]);
+    let mssql_wire = serde_json::to_string(&mssql_dl).unwrap();
+    assert!(!mssql_wire.contains("canary_mssql_db"), "MSSQL redacted deadlock leaked db canary: {mssql_wire}");
+    assert!(!mssql_wire.contains("srv_canary"), "MSSQL redacted deadlock leaked server canary: {mssql_wire}");
+    assert!(!mssql_wire.contains("CANARY_MS_VAL"), "MSSQL redacted deadlock leaked value canary: {mssql_wire}");
+
+    // 3. Malformed / empty-component / multi-token identifiers must be withheld completely.
+    let mut bad_dl = Deadlock::new(
+        "system_health",
+        None,
+        vec![
+            DeadlockProcess {
+                id: "p1".into(),
+                session: Some("1".into()),
+                victim: true,
+                procedure: Some("canary_malformed..sp_proc".into()),
+                ..Default::default()
+            },
+            DeadlockProcess {
+                id: "p2".into(),
+                session: Some("2".into()),
+                victim: false,
+                procedure: Some("canary_sql; DROP TABLE x".into()),
+                ..Default::default()
+            },
+        ],
+        vec![
+            DeadlockResource {
+                id: "r1".into(),
+                kind: "keylock".into(),
+                object: Some("canary_malformed..orders".into()),
+                index: Some("ix; canary_idx_inject".into()),
+                holders: vec![LockHolder { process: "p1".into(), mode: Some("X".into()) }],
+                waiters: vec![LockHolder { process: "p2".into(), mode: Some("X".into()) }],
+            },
+            DeadlockResource {
+                id: "r2".into(),
+                kind: "keylock".into(),
+                object: Some("canary_trailing.".into()),
+                index: None,
+                holders: vec![LockHolder { process: "p2".into(), mode: Some("X".into()) }],
+                waiters: vec![LockHolder { process: "p1".into(), mode: Some("X".into()) }],
+            },
+        ],
+    );
+    culprit_model::deadlock::classify_in(mssql.spec(), &mut bad_dl);
+    culprit_model::deadlock::redact_in(&mut bad_dl, mssql.spec());
+    assert!(bad_dl.resources.iter().all(|r| r.object.is_none() && r.index.is_none()));
+    assert!(bad_dl.processes.iter().all(|p| p.procedure.is_none()));
+    assert!(bad_dl.objects.is_empty());
+    let bad_wire = serde_json::to_string(&bad_dl).unwrap();
+    for canary in ["canary_malformed", "canary_trailing", "canary_sql", "canary_idx_inject"] {
+        assert!(!bad_wire.contains(canary), "malformed deadlock identifier leaked `{canary}`: {bad_wire}");
+    }
+
+    // 4. OppositeOrder `who_ran_what` story (resources with no table name) must redact statement literals inside prose.
+    let mut story_dl = Deadlock::new(
+        "postgres log",
+        None,
+        vec![
+            DeadlockProcess {
+                id: "p1".into(),
+                session: Some("539".into()),
+                victim: true,
+                statement: Some("UPDATE customers SET name = 'CANARY_STORY_SECRET_A' WHERE id = 42".into()),
+                ..Default::default()
+            },
+            DeadlockProcess {
+                id: "p2".into(),
+                session: Some("545".into()),
+                victim: false,
+                statement: Some("UPDATE orders SET note = 'CANARY_STORY_SECRET_B' WHERE id = 99".into()),
+                ..Default::default()
+            },
+        ],
+        vec![
+            DeadlockResource {
+                id: "r1".into(),
+                kind: "transaction".into(),
+                object: None,
+                index: None,
+                holders: vec![LockHolder { process: "p1".into(), mode: Some("X".into()) }],
+                waiters: vec![LockHolder { process: "p2".into(), mode: Some("X".into()) }],
+            },
+            DeadlockResource {
+                id: "r2".into(),
+                kind: "transaction".into(),
+                object: None,
+                index: None,
+                holders: vec![LockHolder { process: "p2".into(), mode: Some("X".into()) }],
+                waiters: vec![LockHolder { process: "p1".into(), mode: Some("X".into()) }],
+            },
+        ],
+    );
+    culprit_model::deadlock::classify_in(pg.spec(), &mut story_dl);
+    assert!(story_dl.explanation.contains("CANARY_STORY_SECRET_A"));
+    culprit_model::deadlock::redact_in(&mut story_dl, pg.spec());
+    let story_wire = serde_json::to_string(&story_dl).unwrap();
+    assert!(!story_wire.contains("CANARY_STORY_SECRET_A"), "story leaked A: {story_wire}");
+    assert!(!story_wire.contains("CANARY_STORY_SECRET_B"), "story leaked B: {story_wire}");
+
+    // 5. Retained DeadlockEvent::redact_for_grammar must strip qualifiers from resources[].object and processes[].procedure.
+    let mut event = culprit_protocol::DeadlockEvent {
+        position: culprit_model::plan::digest(b"pos-h2"),
+        file_id: culprit_model::plan::digest(b"file-h2"),
+        file_offset: "1".into(),
+        graph_ordinal: 0,
+        at: "2026-10-25T03:30:00Z".into(),
+        processes: vec![DeadlockProcess {
+            id: "p1".into(),
+            statement: Some("SELECT 'secret'".into()),
+            procedure: Some("canary_ev_db.dbo.sp_ev".into()),
+            database: Some("canary_ev_db".into()),
+            ..Default::default()
+        }],
+        resources: vec![DeadlockResource {
+            id: "r1".into(),
+            kind: "keylock".into(),
+            object: Some("canary_ev_db.dbo.orders".into()),
+            index: Some("PK_orders".into()),
+            holders: vec![],
+            waiters: vec![],
+        }],
+        pattern: DeadlockPattern::Cycle,
+    };
+    event.redact_for_grammar(mssql.grammar());
+    assert_eq!(event.resources[0].object.as_deref(), Some("dbo.orders"));
+    assert_eq!(event.processes[0].procedure.as_deref(), Some("dbo.sp_ev"));
+    assert!(event.processes[0].database.is_none());
+    let event_wire = serde_json::to_string(&event).unwrap();
+    assert!(!event_wire.contains("canary_ev_db"), "DeadlockEvent leaked db canary: {event_wire}");
+}
+
+#[test]
+fn deadlock_redaction_does_not_classify_and_is_idempotent_across_every_fix_kind() {
+    use culprit_core::engine_ids::{MSSQL, MYSQL, POSTGRES};
+    use culprit_model::AdviceDisclosure;
+    use culprit_model::deadlock::{DeadlockFixKind, DeadlockResource, LockHolder};
+    use std::collections::BTreeSet;
+
+    let roster = culprit_portable_roster::builtin_roster();
+    let mssql = roster.require(&MSSQL).unwrap();
+    let mysql = roster.require(&MYSQL).unwrap();
+    let pg = roster.require(&POSTGRES).unwrap();
+
+    let mut seen_fix_kinds = BTreeSet::new();
+    let mut check_idempotent = |label: &str, engine: culprit_model::Engine, mut dl: Deadlock| {
+        culprit_model::deadlock::classify_in(engine.spec(), &mut dl);
+        for fix in &dl.fixes {
+            if let Some(kind) = fix.kind {
+                seen_fix_kinds.insert(format!("{kind:?}"));
+            }
+        }
+        culprit_model::deadlock::redact_in(&mut dl, engine.spec());
+        let once = dl.clone();
+        culprit_model::deadlock::redact_in(&mut dl, engine.spec());
+        assert_eq!(dl, once, "{label}: second redact_in pass must equal first pass");
+        once
+    };
+
+    // 1. MSSQL KeyLookup (SkipLookup + ReadCommittedSnapshot with SQL + Retry).
+    let mssql_kl = check_idempotent(
+        "mssql key-lookup",
+        mssql,
+        Deadlock::new(
+            "system_health",
+            Some("2026-10-25T03:30:00Z".into()),
+            vec![
+                DeadlockProcess {
+                    id: "p1".into(),
+                    session: Some("61".into()),
+                    victim: true,
+                    statement: Some("SELECT id FROM dbo.orders WHERE status = 'open'".into()),
+                    database: Some("canary_idempotent_db".into()),
+                    ..Default::default()
+                },
+                DeadlockProcess {
+                    id: "p2".into(),
+                    session: Some("64".into()),
+                    victim: false,
+                    statement: Some("UPDATE dbo.orders SET status = 'paid' WHERE id = 1".into()),
+                    database: Some("canary_idempotent_db".into()),
+                    ..Default::default()
+                },
+            ],
+            vec![
+                DeadlockResource {
+                    id: "l1".into(),
+                    kind: "keylock".into(),
+                    object: Some("canary_idempotent_db.dbo.orders".into()),
+                    index: Some("ix_orders_status".into()),
+                    holders: vec![LockHolder { process: "p1".into(), mode: Some("S".into()) }],
+                    waiters: vec![LockHolder { process: "p2".into(), mode: Some("X".into()) }],
+                },
+                DeadlockResource {
+                    id: "l2".into(),
+                    kind: "keylock".into(),
+                    object: Some("canary_idempotent_db.dbo.orders".into()),
+                    index: Some("PK_orders".into()),
+                    holders: vec![LockHolder { process: "p2".into(), mode: Some("X".into()) }],
+                    waiters: vec![LockHolder { process: "p1".into(), mode: Some("S".into()) }],
+                },
+            ],
+        ),
+    );
+    let rcsi = mssql_kl
+        .fixes
+        .iter()
+        .find(|f| f.kind == Some(DeadlockFixKind::ReadCommittedSnapshot))
+        .expect("MSSQL key-lookup keeps RCSI fix");
+    assert_eq!(
+        rcsi.sql.as_ref().expect("RCSI SQL must survive repeated redaction").render(
+            AdviceDisclosure::Granted,
+            mssql.dialect(),
+            mssql.grammar()
+        )
+        .unwrap(),
+        "ALTER DATABASE [database] SET READ_COMMITTED_SNAPSHOT ON;"
+    );
+
+    // 2. MySQL KeyLookup (PrimaryKey + Retry).
+    check_idempotent(
+        "mysql key-lookup",
+        mysql,
+        Deadlock::new(
+            "InnoDB status",
+            None,
+            vec![
+                DeadlockProcess { id: "1".into(), session: Some("10".into()), victim: true, ..Default::default() },
+                DeadlockProcess { id: "2".into(), session: Some("11".into()), victim: false, ..Default::default() },
+            ],
+            vec![
+                DeadlockResource {
+                    id: "l1".into(),
+                    kind: "RECORD".into(),
+                    object: Some("canary_db.orders".into()),
+                    index: Some("idx_status".into()),
+                    holders: vec![LockHolder { process: "1".into(), mode: Some("S".into()) }],
+                    waiters: vec![LockHolder { process: "2".into(), mode: Some("X".into()) }],
+                },
+                DeadlockResource {
+                    id: "l2".into(),
+                    kind: "RECORD".into(),
+                    object: Some("canary_db.orders".into()),
+                    index: Some("PRIMARY".into()),
+                    holders: vec![LockHolder { process: "2".into(), mode: Some("X".into()) }],
+                    waiters: vec![LockHolder { process: "1".into(), mode: Some("S".into()) }],
+                },
+            ],
+        ),
+    );
+
+    // 3. MSSQL & MySQL LockConversion (WriteLock with SQL + Retry).
+    for (label, engine, object) in [
+        ("mssql lock-conversion", mssql, "canary_db.dbo.orders"),
+        ("mysql lock-conversion", mysql, "canary_db.orders"),
+    ] {
+        let converted = check_idempotent(
+            label,
+            engine,
+            Deadlock::new(
+                "test",
+                None,
+                vec![
+                    DeadlockProcess { id: "p1".into(), session: Some("1".into()), victim: true, ..Default::default() },
+                    DeadlockProcess { id: "p2".into(), session: Some("2".into()), victim: false, ..Default::default() },
+                ],
+                vec![DeadlockResource {
+                    id: "l1".into(),
+                    kind: "keylock".into(),
+                    object: Some(object.into()),
+                    index: Some("PK_orders".into()),
+                    holders: vec![
+                        LockHolder { process: "p1".into(), mode: Some("S".into()) },
+                        LockHolder { process: "p2".into(), mode: Some("S".into()) },
+                    ],
+                    waiters: vec![
+                        LockHolder { process: "p1".into(), mode: Some("X".into()) },
+                        LockHolder { process: "p2".into(), mode: Some("X".into()) },
+                    ],
+                }],
+            ),
+        );
+        let write_lock = converted
+            .fixes
+            .iter()
+            .find(|f| f.kind == Some(DeadlockFixKind::WriteLock))
+            .expect("lock conversion produces WriteLock fix");
+        assert!(write_lock.sql.is_some(), "{label}: WriteLock SQL must survive repeated redaction");
+    }
+
+    // 4. OppositeOrder (SameOrder + ShortTransactions + Retry) — both table story and SQL story.
+    check_idempotent(
+        "postgres opposite-order story",
+        pg,
+        Deadlock::new(
+            "postgres log",
+            None,
+            vec![
+                DeadlockProcess {
+                    id: "p1".into(),
+                    session: Some("539".into()),
+                    victim: true,
+                    statement: Some("UPDATE customers SET name = 'secret_a' WHERE id = 1".into()),
+                    ..Default::default()
+                },
+                DeadlockProcess {
+                    id: "p2".into(),
+                    session: Some("545".into()),
+                    victim: false,
+                    statement: Some("UPDATE orders SET note = 'secret_b' WHERE id = 2".into()),
+                    ..Default::default()
+                },
+            ],
+            vec![
+                DeadlockResource {
+                    id: "r1".into(),
+                    kind: "transaction".into(),
+                    object: None,
+                    index: None,
+                    holders: vec![LockHolder { process: "p1".into(), mode: Some("X".into()) }],
+                    waiters: vec![LockHolder { process: "p2".into(), mode: Some("X".into()) }],
+                },
+                DeadlockResource {
+                    id: "r2".into(),
+                    kind: "transaction".into(),
+                    object: None,
+                    index: None,
+                    holders: vec![LockHolder { process: "p2".into(), mode: Some("X".into()) }],
+                    waiters: vec![LockHolder { process: "p1".into(), mode: Some("X".into()) }],
+                },
+            ],
+        ),
+    );
+
+    // 5. MSSQL LockEscalation (FewerRows + Retry).
+    check_idempotent(
+        "mssql lock-escalation",
+        mssql,
+        Deadlock::new(
+            "system_health",
+            None,
+            vec![
+                DeadlockProcess { id: "p1".into(), session: Some("1".into()), victim: true, ..Default::default() },
+                DeadlockProcess { id: "p2".into(), session: Some("2".into()), victim: false, ..Default::default() },
+            ],
+            vec![DeadlockResource {
+                id: "t1".into(),
+                kind: "objectlock".into(),
+                object: Some("canary_db.dbo.orders".into()),
+                index: None,
+                holders: vec![LockHolder { process: "p1".into(), mode: Some("X".into()) }],
+                waiters: vec![LockHolder { process: "p2".into(), mode: Some("S".into()) }],
+            }],
+        ),
+    );
+
+    // 6. MSSQL Parallelism (ParallelPlan).
+    check_idempotent(
+        "mssql parallelism",
+        mssql,
+        Deadlock::new(
+            "system_health",
+            None,
+            vec![
+                DeadlockProcess { id: "p1".into(), session: Some("77".into()), victim: true, ..Default::default() },
+                DeadlockProcess { id: "p2".into(), session: Some("77".into()), victim: false, ..Default::default() },
+            ],
+            vec![DeadlockResource {
+                id: "e1".into(),
+                kind: "exchangeEvent".into(),
+                object: None,
+                index: None,
+                holders: vec![LockHolder { process: "p1".into(), mode: None }],
+                waiters: vec![LockHolder { process: "p2".into(), mode: None }],
+            }],
+        ),
+    );
+
+    // 7. Postgres Cycle (SameOrder + ShortTransactions + Retry).
+    check_idempotent(
+        "postgres cycle",
+        pg,
+        Deadlock::new(
+            "postgres log",
+            None,
+            vec![DeadlockProcess { id: "p1".into(), session: Some("9".into()), victim: true, ..Default::default() }],
+            vec![DeadlockResource {
+                id: "r1".into(),
+                kind: "tuple".into(),
+                object: Some("canary_db.public.orders".into()),
+                index: None,
+                holders: vec![LockHolder { process: "p1".into(), mode: Some("X".into()) }],
+                waiters: vec![LockHolder { process: "p1".into(), mode: Some("X".into()) }],
+            }],
+        ),
+    );
+
+    for expected in [
+        DeadlockFixKind::SkipLookup,
+        DeadlockFixKind::PrimaryKey,
+        DeadlockFixKind::WriteLock,
+        DeadlockFixKind::SameOrder,
+        DeadlockFixKind::ShortTransactions,
+        DeadlockFixKind::FewerRows,
+        DeadlockFixKind::ParallelPlan,
+        DeadlockFixKind::Retry,
+        DeadlockFixKind::ReadCommittedSnapshot,
+    ] {
+        assert!(seen_fix_kinds.contains(&format!("{expected:?}")), "test must cover DeadlockFixKind::{expected:?}");
+    }
+
+    // 8. Redaction must NOT classify: an unclassified Deadlock stays unclassified while still scrubbing its fields.
+    let mut unclassified = Deadlock::new(
+        "system_health",
+        None,
+        vec![DeadlockProcess {
+            id: "p1".into(),
+            session: Some("1".into()),
+            victim: true,
+            statement: Some("SELECT 'secret'".into()),
+            procedure: Some("canary_db.dbo.sp_raw".into()),
+            database: Some("canary_db".into()),
+            ..Default::default()
+        }],
+        vec![DeadlockResource {
+            id: "r1".into(),
+            kind: "keylock".into(),
+            object: Some("canary_db.dbo.orders".into()),
+            index: Some("PK_orders".into()),
+            holders: vec![],
+            waiters: vec![],
+        }],
+    );
+    culprit_model::deadlock::redact_in(&mut unclassified, mssql.spec());
+    assert!(unclassified.headline.is_empty(), "redact_in must not classify an unclassified deadlock");
+    assert!(unclassified.explanation.is_empty(), "redact_in must not classify an unclassified deadlock");
+    assert!(unclassified.fixes.is_empty(), "redact_in must not synthesize fixes on redaction");
+    assert!(unclassified.processes[0].database.is_none());
+    assert_eq!(unclassified.processes[0].procedure.as_deref(), Some("dbo.sp_raw"));
+    assert_eq!(unclassified.resources[0].object.as_deref(), Some("dbo.orders"));
+}
+
+#[test]
+fn warehouse_deadlock_replay_routes_projected_deadlocks_through_redaction() {
+    let source = std::fs::read_to_string(format!(
+        "{}/../culprit-core/src/warehouse_projection/replay/incidents/window/telemetry.rs",
+        env!("CARGO_MANIFEST_DIR")
+    ))
+    .expect("read warehouse window telemetry replay");
+    let block_start = source
+        .find("TelemetryCollection::DeadlockHistory")
+        .expect("DeadlockHistory projection block in telemetry.rs");
+    let block = &source[block_start..source.len().min(block_start + 900)];
+    assert!(
+        block.contains("deadlock::classify_in") && block.contains("deadlock::redact_in"),
+        "warehouse deadlock replay must classify once at ingress and redact before storing: {block}"
+    );
+}

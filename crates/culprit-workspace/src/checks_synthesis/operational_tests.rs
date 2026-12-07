@@ -861,3 +861,82 @@ async fn backup_history_and_database_properties_captures_synthesize_posture_find
         "Azure SQL Database must never synthesize integrity-check-overdue"
     );
 }
+
+#[test]
+fn retained_deadlock_synthesis_classifies_once_and_strips_database_qualifiers() {
+    let (base_db, _) = test_support::cleanup_evidence(CleanupCase::LocalLoggedGenerator);
+    let db_source = CollectionDescription {
+        target: base_db.target,
+        partition: SourcePartition::Target,
+        source: source_id::DEADLOCKS.into(),
+        continuity: SourceContinuity::Unverified,
+        observation: SourceObservation::event_history(EventHistoryDescription {
+            from: "2020-01-01T11:00:00Z".into(),
+            until: "2020-01-01T12:00:00Z".into(),
+            observed_at: "2020-01-01T12:00:01Z".into(),
+            retained_from: None,
+            history_complete: false,
+            unavailable_error: None,
+        }),
+    };
+    let canary_db = "canary_retained_db";
+    let event = culprit_core::telemetry::DeadlockEvent {
+        position: digest(b"retained-deadlock-pos"),
+        file_id: digest(b"retained-deadlock-file"),
+        file_offset: "100".into(),
+        graph_ordinal: 0,
+        at: "2020-01-01T11:30:00Z".into(),
+        processes: vec![
+            culprit_core::DeadlockProcess {
+                id: "p1".into(),
+                session: Some("52".into()),
+                victim: true,
+                statement: Some("SELECT OrderTotal FROM dbo.Orders WHERE CustomerId = 42".into()),
+                procedure: Some(format!("{canary_db}.dbo.sp_retained")),
+                database: Some(canary_db.into()),
+                wait_mode: Some("S".into()),
+                ..Default::default()
+            },
+            culprit_core::DeadlockProcess {
+                id: "p2".into(),
+                session: Some("67".into()),
+                victim: false,
+                statement: Some("UPDATE dbo.Orders SET Status = 'PAID' WHERE OrderId = 99".into()),
+                database: Some(canary_db.into()),
+                wait_mode: Some("X".into()),
+                ..Default::default()
+            },
+        ],
+        resources: vec![
+            culprit_core::DeadlockResource {
+                id: "keylock1".into(),
+                kind: "keylock".into(),
+                object: Some(format!("{canary_db}.dbo.Orders")),
+                index: Some("PK_Orders".into()),
+                holders: vec![culprit_core::LockHolder { process: "p2".into(), mode: Some("X".into()) }],
+                waiters: vec![culprit_core::LockHolder { process: "p1".into(), mode: Some("S".into()) }],
+            },
+            culprit_core::DeadlockResource {
+                id: "keylock2".into(),
+                kind: "keylock".into(),
+                object: Some(format!("{canary_db}.dbo.Orders")),
+                index: Some("IX_Orders_CustomerId".into()),
+                holders: vec![culprit_core::LockHolder { process: "p1".into(), mode: Some("S".into()) }],
+                waiters: vec![culprit_core::LockHolder { process: "p2".into(), mode: Some("X".into()) }],
+            },
+        ],
+        pattern: culprit_core::DeadlockPattern::KeyLookup,
+    };
+    let db_buf =
+        DeadlockCaptureBuffer::new(db_source, "db-deadlock-canary-1", vec![TelemetryRecord::Deadlock(event)]);
+    let db_basis = db_buf.projection();
+    let finding_gold = policy()
+        .analyze_originals(&[&db_basis as &dyn OriginalProjection<NativeProjection>], RECORDED_AT, &display(), vec![])
+        .unwrap();
+    finding_gold.validate().unwrap();
+    let deadlock_finding =
+        finding_gold.findings.iter().find(|row| row.finding.check == "deadlocks").expect("deadlocks finding");
+    let json = serde_json::to_string(&deadlock_finding).unwrap();
+    assert!(!json.contains(canary_db), "retained deadlock finding leaked db canary: {json}");
+    assert!(json.contains("dbo.Orders"), "retained deadlock finding must retain schema.table: {json}");
+}
