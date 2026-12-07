@@ -321,4 +321,66 @@ mod tests {
         assert_eq!(work_findings[0].severity, Severity::High);
         assert!(work_findings[0].fix.as_ref().unwrap().sql.is_some());
     }
+
+    #[test]
+    fn lifecycle_refine_keeps_recorded_fix_summary_and_verify_aligned_r44b_m4() {
+        let (mut s, mut f) = scenario();
+        let stale_fix = culprit_model::message!("check.deadlocks.counter.fix");
+        let stale_verify = culprit_model::message!("check.deadlocks.counter.verify");
+        f.fix.as_mut().unwrap().summary = stale_fix.render();
+        f.verify = vec![stale_verify.render()];
+        f.facts.base.messages.fix_summary = Some(stale_fix.clone());
+        f.facts.base.messages.verify = vec![stale_verify.clone()];
+
+        // 1. Policy::Once prepends a verify step: recorded verify must shift in sync (index 0 = new, index 1 = old).
+        s.workload.as_mut().unwrap().queries[0].executions = 1.0;
+        let mut once_findings = vec![f.clone()];
+        Rule(Policy::Once).refine_fixture(&s, &mut once_findings);
+        assert_eq!(once_findings[0].verify.len(), 2);
+        if !once_findings[0].facts.base.messages.verify.is_empty() {
+            assert_eq!(once_findings[0].facts.base.messages.verify.len(), 2);
+            assert_eq!(once_findings[0].facts.base.messages.verify[0].render(), once_findings[0].verify[0]);
+            assert_eq!(once_findings[0].facts.base.messages.verify[1].render(), once_findings[0].verify[1]);
+        }
+
+        // 2. Policy::Creation overwrites fix.summary: stale recorded fix_summary must not survive.
+        let mut creation_f = f.clone();
+        creation_f.inactive = true;
+        let mut creation_findings = vec![creation_f];
+        Rule(Policy::Creation).refine_fixture(&s, &mut creation_findings);
+        if let Some(recorded) = &creation_findings[0].facts.base.messages.fix_summary {
+            assert_eq!(recorded.render(), creation_findings[0].fix.as_ref().unwrap().summary);
+        }
+
+        // 3. Policy::Verification replaces verify wholesale: stale recorded verify must not survive.
+        let mut verify_f = f.clone();
+        verify_f.inactive = true;
+        let mut verify_findings = vec![verify_f];
+        Rule(Policy::Verification).refine_fixture(&s, &mut verify_findings);
+        if let Some(recorded) = verify_findings[0].facts.base.messages.verify.first() {
+            assert_eq!(recorded.render(), verify_findings[0].verify[0]);
+        }
+
+        // 4. Policy::IndexWork wraps fix.summary and replaces verify: recorded messages must stay aligned or clear.
+        let mut work_findings = vec![f.clone()];
+        Rule(Policy::IndexWork).refine_fixture(&s, &mut work_findings);
+        if let Some(recorded) = &work_findings[0].facts.base.messages.fix_summary {
+            assert_eq!(recorded.render(), work_findings[0].fix.as_ref().unwrap().summary);
+        }
+        if let Some(recorded) = work_findings[0].facts.base.messages.verify.first() {
+            assert_eq!(recorded.render(), work_findings[0].verify[0]);
+        }
+
+        // 5. Policy::Gone replaces fix.summary and verify wholesale.
+        s.workload.as_mut().unwrap().queries[0].text = "UPDATE shop.gone_table SET x = 1".into();
+        s.workload.as_mut().unwrap().queries[0].plan = None;
+        let mut gone_findings = vec![f];
+        Rule(Policy::Gone).refine_fixture(&s, &mut gone_findings);
+        if let Some(recorded) = &gone_findings[0].facts.base.messages.fix_summary {
+            assert_eq!(recorded.render(), gone_findings[0].fix.as_ref().unwrap().summary);
+        }
+        if let Some(recorded) = gone_findings[0].facts.base.messages.verify.first() {
+            assert_eq!(recorded.render(), gone_findings[0].verify[0]);
+        }
+    }
 }

@@ -676,4 +676,86 @@ mod tests {
         assert_eq!(metric_label_source("heavy-query", "unregistered.fake.key"), ProseSource::User);
         assert_eq!(impact_label_source("heavy-query"), ProseSource::Product);
     }
+
+    #[test]
+    fn tampered_orphaned_recorded_messages_are_cleared_on_redaction_r44b_h9() {
+        use culprit_model::finding::{Actionability, Category, Confidence, Impact, VerificationBasis};
+        use culprit_model::i18n::{Message, MessageValue};
+        use culprit_model::{CheckId, FindingId, Fix, Metric, Severity, Unit};
+
+        let mut tampered = Finding {
+            id: FindingId::parse("deadlocks:counter").unwrap(),
+            check: CheckId::parse("deadlocks").unwrap(),
+            category: Category::Queries,
+            severity: Severity::Medium,
+            actionability: Actionability::NeedsAttention,
+            confidence: Confidence::High,
+            title: "Deadlocks recorded".into(),
+            summary: "Summary".into(),
+            subject: Subject { kind: SubjectKind::Database, name: "shop".into() },
+            impact: Impact::default(),
+            metrics: vec![Metric::new("Count", 3.0, Unit::Count)],
+            queries: vec![],
+            fix: None,
+            verify: vec![],
+            verification_basis: VerificationBasis::Rescan,
+            caveats: vec![],
+            last_seen: None,
+            inactive: false,
+            facts: FindingFacts::default(),
+        };
+        tampered.facts.messages.fix_summary = Some(Message::from("CANARY_FIX_999"));
+        tampered.facts.messages.verify = vec![Message::from("CANARY_VERIFY_999")];
+        tampered.facts.messages.metric_texts.insert(0, MessageValue::Text("CANARY_TEXTLESS_METRIC_999".into()));
+        tampered.facts.messages.metric_texts.insert(5, MessageValue::Text("CANARY_OOB_METRIC_999".into()));
+
+        redact_finding_fields(&mut tampered, |f| f, &[&TEST_GRAMMAR], &[&TEST_GRAMMAR], None);
+        let debug = format!("{tampered:?}");
+        assert!(!debug.contains("CANARY_FIX_999"), "orphaned fix_summary leaked: {debug}");
+        assert!(!debug.contains("CANARY_VERIFY_999"), "out-of-bounds verify message leaked: {debug}");
+        assert!(!debug.contains("CANARY_TEXTLESS_METRIC_999"), "orphaned metric_text leaked: {debug}");
+        assert!(!debug.contains("CANARY_OOB_METRIC_999"), "out-of-bounds metric_text leaked: {debug}");
+        assert!(tampered.facts.messages.fix_summary.is_none());
+        assert!(tampered.facts.messages.verify.is_empty());
+        assert!(tampered.facts.messages.metric_texts.is_empty());
+
+        // Partial out-of-bounds verify alongside real A2 catalog messages: real step survives, extra entry truncated.
+        let last_run_verify = culprit_model::message!(
+            "check.last_actual_plans.last_query_plan_stats.verify",
+            queries = culprit_model::message!("ui.common.view.queries"),
+            last_run = culprit_model::message!("ui.common.last_run")
+        );
+        let deadlock_verify = culprit_model::message!("check.deadlocks.counter.verify");
+        let deadlock_fix = culprit_model::message!("check.deadlocks.counter.fix");
+        let mut a2 = Finding {
+            id: FindingId::parse("deadlocks:counter").unwrap(),
+            check: CheckId::parse("deadlocks").unwrap(),
+            category: Category::Queries,
+            severity: Severity::Medium,
+            actionability: Actionability::NeedsAttention,
+            confidence: Confidence::High,
+            title: "Deadlocks".into(),
+            summary: "Summary".into(),
+            subject: Subject { kind: SubjectKind::Database, name: "shop".into() },
+            impact: Impact::default(),
+            metrics: vec![],
+            queries: vec![],
+            fix: Some(Fix { summary: deadlock_fix.render(), sql: None, cost: None }),
+            verify: vec![last_run_verify.render(), deadlock_verify.render()],
+            verification_basis: VerificationBasis::Rescan,
+            caveats: vec![],
+            last_seen: None,
+            inactive: false,
+            facts: FindingFacts::default(),
+        };
+        a2.facts.messages.fix_summary = Some(deadlock_fix);
+        a2.facts.messages.verify = vec![last_run_verify, deadlock_verify, Message::from("CANARY_TRAILING_VERIFY_999")];
+
+        redact_finding_fields(&mut a2, |f| f, &[&TEST_GRAMMAR], &[&TEST_GRAMMAR], None);
+        let debug_a2 = format!("{a2:?}");
+        assert!(!debug_a2.contains("CANARY_TRAILING_VERIFY_999"), "trailing verify leaked: {debug_a2}");
+        assert_eq!(a2.facts.messages.verify.len(), 2);
+        assert!(a2.verify[0].contains("pick \"Last run\""), "A2 Last run lost: {}", a2.verify[0]);
+        assert!(a2.verify[1].contains("Find \"deadlock detected\""), "A2 deadlock detected lost: {}", a2.verify[1]);
+    }
 }

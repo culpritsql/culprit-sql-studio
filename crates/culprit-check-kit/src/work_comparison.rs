@@ -95,3 +95,82 @@ impl<'a> WorkComparison<'a> {
         )
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::WorkComparison;
+    use culprit_model::Counter;
+    use culprit_model::workload::{QueryCosts, QueryStat, StatementTemporaryWork, StatementWorkBaseline};
+
+    #[test]
+    fn describe_message_preserves_valid_timestamps_through_redaction_r44b_l4() {
+        let baseline = StatementWorkBaseline {
+            from: "2020-01-01T10:00:00Z".into(),
+            until: "2020-01-01T11:00:00Z".into(),
+            executions: 30.0,
+            mean_time_ms: 10.0,
+            temporary_work: Some(StatementTemporaryWork::BlockIo {
+                source: "pg_stat_statements".into(),
+                read_blocks: None,
+                written_blocks: Some(Counter::new(30)),
+                bytes_per_block: Some(8192),
+                read_time_ms: None,
+                write_time_ms: None,
+            }),
+            parallel_workers: None,
+        };
+        let query = QueryStat {
+            native_identity: None,
+            native_plan_identity: None,
+            requests: None,
+            resolved_write_target: None,
+            id: "q1".into(),
+            query_hash: None,
+            text: "SELECT 1".into(),
+            parameters: None,
+            object_name: None,
+            executions: 20.0,
+            total_time_ms: 1600.0,
+            mean_time_ms: 80.0,
+            max_time_ms: None,
+            stddev_time_ms: None,
+            cpu_time_ms: None,
+            rows: None,
+            logical_reads: None,
+            physical_reads: None,
+            temporary_work: Some(StatementTemporaryWork::BlockIo {
+                source: "pg_stat_statements".into(),
+                read_blocks: None,
+                written_blocks: Some(Counter::new(400)),
+                bytes_per_block: Some(8192),
+                read_time_ms: None,
+                write_time_ms: None,
+            }),
+            first_seen: None,
+            last_seen: None,
+            plans: vec![],
+            variant_family: None,
+            plan: None,
+            waits: vec![],
+            waits_coverage: None,
+            trend: None,
+            spread: None,
+            costs: Some(QueryCosts { preceding_work: Some(Box::new(baseline)), ..Default::default() }),
+            rows_affected: None,
+            plan_id: None,
+            plan_history: None,
+        };
+        let cmp = WorkComparison::written_blocks(&query).expect("comparison");
+        let mut msg = cmp.describe_message(culprit_model::message!("check.temp_spill.written_blocks_per_call"));
+        culprit_model::redact::redact_recorded_message(&mut msg, &|_| "…".into());
+        let rendered = msg.render();
+        assert!(
+            rendered.contains("2020-01-01T10:00:00Z") && rendered.contains("2020-01-01T11:00:00Z"),
+            "valid comparison timestamps must survive redaction: {rendered}"
+        );
+        assert!(
+            rendered.contains("30 calls averaged 10 ms") && rendered.contains("20 calls averaged 80 ms"),
+            "measured counts and durations must survive redaction: {rendered}"
+        );
+    }
+}

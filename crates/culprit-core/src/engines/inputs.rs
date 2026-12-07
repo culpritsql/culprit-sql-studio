@@ -252,4 +252,61 @@ mod tests {
             assert_eq!(ResolvedReport::resolve(&candidate, &roster).err(), Some(refusal.clone()), "{location}");
         }
     }
+
+    #[test]
+    fn tampered_saved_finding_with_orphaned_recorded_messages_is_refused_on_read_r44b_h9() {
+        use culprit_model::i18n::{Message, MessageValue};
+
+        let report: Report = serde_json::from_str(include_str!("../../../../fixtures/pg-demo.report.json")).unwrap();
+        let roster = culprit_portable_roster::builtin_roster();
+        let base_finding = report.findings[0].clone();
+
+        // 1. Orphaned fix_summary with fix = None
+        let mut orphaned_fix = base_finding.clone();
+        orphaned_fix.fix = None;
+        orphaned_fix.facts.base.messages.fix_summary = Some(Message::from("CANARY_FIX_999"));
+        let json_fix = serde_json::to_string(&orphaned_fix).unwrap();
+        assert!(
+            serde_json::from_str::<crate::Finding>(&json_fix).is_err(),
+            "deserializing finding with orphaned fix_summary must fail"
+        );
+        let mut bad_report = report.clone();
+        bad_report.findings[0] = orphaned_fix;
+        assert_eq!(ResolvedReport::resolve(&bad_report, &roster).err(), Some(EngineRefusal::InvalidSource));
+
+        // 2. Out-of-bounds recorded verify message
+        let mut oob_verify = base_finding.clone();
+        oob_verify.verify.clear();
+        oob_verify.facts.base.messages.verify = vec![Message::from("CANARY_VERIFY_999")];
+        let json_verify = serde_json::to_string(&oob_verify).unwrap();
+        assert!(
+            serde_json::from_str::<crate::Finding>(&json_verify).is_err(),
+            "deserializing finding with out-of-bounds verify message must fail"
+        );
+        let mut bad_report = report.clone();
+        bad_report.findings[0] = oob_verify;
+        assert_eq!(ResolvedReport::resolve(&bad_report, &roster).err(), Some(EngineRefusal::InvalidSource));
+
+        // 3. Out-of-bounds recorded metric_texts entry
+        let mut oob_metric = base_finding.clone();
+        oob_metric.facts.base.messages.metric_texts.insert(999, MessageValue::Text("CANARY_METRIC_999".into()));
+        let json_metric = serde_json::to_string(&oob_metric).unwrap();
+        assert!(
+            serde_json::from_str::<crate::Finding>(&json_metric).is_err(),
+            "deserializing finding with out-of-bounds metric_texts must fail"
+        );
+        let mut bad_report = report.clone();
+        bad_report.findings[0] = oob_metric;
+        assert_eq!(ResolvedReport::resolve(&bad_report, &roster).err(), Some(EngineRefusal::InvalidSource));
+
+        // 4. Recorded metric_texts targeting a metric that has no text field
+        let mut textless_metric = base_finding;
+        textless_metric.metrics = vec![culprit_model::Metric::new("Count", 1.0, culprit_model::Unit::Count)];
+        textless_metric.facts.base.messages.metric_texts.insert(0, MessageValue::Text("CANARY_TEXTLESS_999".into()));
+        let json_textless = serde_json::to_string(&textless_metric).unwrap();
+        assert!(
+            serde_json::from_str::<crate::Finding>(&json_textless).is_err(),
+            "deserializing finding with metric_texts for textless metric must fail"
+        );
+    }
 }

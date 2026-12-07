@@ -107,4 +107,39 @@ mod tests {
         assert!(redacted.title.contains("[redacted]"), "{}", redacted.title);
         assert!(!redacted.title.contains("1205 lock wait timeout"), "{}", redacted.title);
     }
+
+    #[test]
+    fn presentation_refine_syncs_recorded_fix_summary_and_verify_r44b_m4() {
+        let s: Snapshot = serde_json::from_str(include_str!("../../../../../fixtures/mssql-demo.json")).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&s.server.engine)).unwrap();
+        let owner = roster.require(&s.server.engine).unwrap();
+        let report = crate::analysis::analyze_admitted(s.clone(), &[], &roster, owner).unwrap();
+        let mut f = report.findings[0].clone();
+
+        let db_prefix = format!("[{}].", s.server.database);
+        let qualified = format!("{db_prefix}[dbo].[orders]");
+        let fix_msg = culprit_model::i18n::Message::from(format!("Inspect {qualified} before deploying."));
+        let verify_msg = culprit_model::i18n::Message::from(format!("Re-check {qualified} after deploying."));
+        f.fix = Some(crate::Fix { summary: fix_msg.render(), sql: None, cost: None });
+        f.verify = vec![verify_msg.render()];
+        f.facts.base.messages.fix_summary = Some(fix_msg);
+        f.facts.base.messages.verify = vec![verify_msg];
+
+        let mut findings = vec![f];
+        Rule(Policy::Names).refine_fixture(&s, &mut findings);
+        let refined = &findings[0];
+
+        assert!(!refined.fix.as_ref().unwrap().summary.contains(&db_prefix));
+        assert!(!refined.verify[0].contains(&db_prefix));
+        assert_eq!(
+            refined.facts.base.messages.fix_summary.as_ref().expect("fix_summary").render(),
+            refined.fix.as_ref().unwrap().summary,
+            "recorded fix_summary must match prefix-stripped fix.summary"
+        );
+        assert_eq!(
+            refined.facts.base.messages.verify[0].render(),
+            refined.verify[0],
+            "recorded verify[0] must match prefix-stripped verify[0]"
+        );
+    }
 }

@@ -147,4 +147,48 @@ mod scope_tests {
             assert_eq!(findings.iter().any(|finding| finding.check == "heavy-query"), !should_join);
         }
     }
+
+    #[test]
+    fn timeline_merge_keeps_recorded_verify_messages_aligned_r44b_m4() {
+        let mut snapshot: Snapshot =
+            serde_json::from_str(include_str!("../../../../../fixtures/mssql-demo.json")).unwrap();
+        snapshot.workload.as_mut().unwrap().population_catalog = Some(RuntimePopulationCatalog {
+            membership: crate::RuntimePopulationMembership::NativeCatalog,
+            source: crate::source_id::QUERY_STORE.into(),
+            partitioned: false,
+            requires_selection: false,
+            populations: Vec::new(),
+        });
+        snapshot.tuning = Some(TuningAdvice { plan_scope: QueryStoreScope::Local, ..Default::default() });
+        let query = &snapshot.queries()[0];
+        let mut native = support::finding(
+            "tuning-advice",
+            "force",
+            crate::Category::Queries,
+            support::subject(SubjectKind::Query, &query.id),
+        );
+        native.queries = vec![QueryRef { id: query.id.clone(), plan_node: None, note: None }];
+        native.facts.recommended_plan =
+            Some(crate::FindingPlanRecommendation { plan: "8".into(), cpu_saved_share: Some(0.8) });
+        native.impact.db_time_share = Some(0.9);
+        native.severity = Severity::Medium;
+        native.verify = vec!["Confirm the forced plan stays active.".into()];
+
+        let mut timeline = native.clone();
+        timeline.id = culprit_model::FindingId::parse("regression:original").expect("valid fixture identifier");
+        timeline.check = culprit_model::CheckId::parse("regression").expect("valid fixture identifier");
+        timeline.facts.refine_role = Some(FindingRole::Regression);
+        timeline.facts.recommended_plan = None;
+        let recorded_verify = culprit_model::message!("check.deadlocks.counter.verify");
+        timeline.verify = vec![recorded_verify.render()];
+        timeline.facts.base.messages.verify = vec![recorded_verify];
+
+        let mut findings = vec![native, timeline];
+        Rule(Policy::PlanStory).refine_fixture(&snapshot, &mut findings);
+        assert_eq!(findings.len(), 1);
+        assert_eq!(findings[0].verify.len(), 2);
+        assert_eq!(findings[0].facts.base.messages.verify.len(), 2, "recorded verify must align with target verify");
+        assert_eq!(findings[0].facts.base.messages.verify[0].render(), findings[0].verify[0]);
+        assert_eq!(findings[0].facts.base.messages.verify[1].render(), findings[0].verify[1]);
+    }
 }
