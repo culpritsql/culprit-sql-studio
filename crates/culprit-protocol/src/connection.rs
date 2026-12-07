@@ -267,3 +267,85 @@ pub fn exclusive_ca_hint(
         message!("core.connection_security.exclusive_ca_file_hint")
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn test_security_spec() -> ConnectionSecuritySpec {
+        serde_json::from_value(serde_json::json!({
+            "modes": [
+                {
+                    "value": "disabled",
+                    "aliases": [],
+                    "label": "disabled",
+                    "description": "disabled",
+                    "allows_plaintext": true,
+                    "verifies_identity": false,
+                    "certificate_options": false,
+                    "uses_ca": false,
+                    "allows_trust_certificate": false,
+                    "ca_verifies_certificate": false
+                },
+                {
+                    "value": "verify_identity",
+                    "aliases": [],
+                    "label": "verify_identity",
+                    "description": "verify_identity",
+                    "allows_plaintext": false,
+                    "verifies_identity": true,
+                    "certificate_options": true,
+                    "uses_ca": true,
+                    "allows_trust_certificate": false,
+                    "ca_verifies_certificate": false
+                },
+                {
+                    "value": "verify_strict",
+                    "aliases": [],
+                    "label": "verify_strict",
+                    "description": "verify_strict",
+                    "allows_plaintext": false,
+                    "verifies_identity": true,
+                    "certificate_options": true,
+                    "uses_ca": true,
+                    "allows_trust_certificate": false,
+                    "ca_verifies_certificate": false
+                }
+            ],
+            "default_mode": "verify_identity",
+            "local_default_mode": "disabled",
+            "mode_option": "ssl-mode",
+            "mode_aliases": ["ssl-mode", "ssl_mode"],
+            "ca_option": "ssl-ca",
+            "ca_aliases": ["ssl-ca", "ssl_ca"],
+            "ca_is_exclusive": false,
+            "trust_certificate_option": null,
+            "hostname_option": null
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn resolve_raw_mode_rejects_conflicting_mode_aliases_on_every_auth_kind() {
+        let security = test_security_spec();
+        for (auth, first, second) in [
+            (AuthKind::PASSWORD, "verify_identity", "disabled"),
+            (AuthKind::PASSWORD, "disabled", "verify_identity"),
+            (AuthKind::from_static("token"), "verify_identity", "verify_strict"),
+        ] {
+            let mut spec = ConnectionSpec { host: "db.example.test".into(), auth, ..Default::default() };
+            spec.options.insert("ssl-mode".into(), first.into());
+            spec.options.insert("ssl_mode".into(), second.into());
+            let err = resolve_raw_mode(&security, &spec)
+                .expect_err("conflicting mode aliases must be rejected regardless of auth kind");
+            assert_eq!(err.code, ErrorCode::InvalidInput);
+        }
+
+        // Agreeing aliases resolve normally.
+        let mut agreeing =
+            ConnectionSpec { host: "db.example.test".into(), auth: AuthKind::PASSWORD, ..Default::default() };
+        agreeing.options.insert("ssl-mode".into(), "verify_identity".into());
+        agreeing.options.insert("ssl_mode".into(), "VERIFY_IDENTITY".into());
+        assert_eq!(resolve_raw_mode(&security, &agreeing).unwrap().value, "verify_identity");
+    }
+}
