@@ -149,7 +149,7 @@ pub enum AdvicePart {
         quote: AdviceIdentifierQuote,
     },
     /// User- or catalog-derived SQL expression (e.g. partial index filter, column default).
-    /// Rendered verbatim at granted level and withheld as `…` at redacted level until S9 expression redaction lands.
+    /// Rendered verbatim at granted level and via the S9 expression redactor at redacted level.
     UserExpression { text: String },
     /// User- or snapshot-derived literal value.
     /// Quoted by the engine at granted level and rendered as `?` at redacted level.
@@ -282,7 +282,7 @@ impl AdviceSql {
                     if policy.allows_original() {
                         out.push_str(text);
                     } else {
-                        out.push('…');
+                        out.push_str(&crate::sql::redact_expression_for_grammar(text, grammar));
                     }
                 }
                 AdvicePart::UserValue { value, style } => {
@@ -624,6 +624,20 @@ mod tests {
         counter_update_last_insert_id: false,
         implicit_statement_boundary: None,
         maintenance: None,
+        redact_template_leads: &[],
+        redact_ddl_modifiers: &[],
+        redact_parameter_header: false,
+        redact_explain_forms: &[],
+        redact_explain_paren_options: &[],
+        redact_known_non_template_leads: &[],
+        redact_batch_terminator: None,
+        redact_implicit_boundary_words: &[],
+        redact_implicit_boundary_exceptions: &[],
+        redact_cut_clauses: &[],
+        redact_external_relation_functions: &[],
+        redact_parameter_markers: &[],
+        two_part_relation_leads_with_database: false,
+        redact_two_part_builtin_qualifiers: &[],
     };
 
     fn granted_disclosure() -> SqlDisclosure {
