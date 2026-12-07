@@ -832,7 +832,10 @@ impl CulpritMcp {
                 let findings = if policy.allows_original() {
                     None
                 } else {
-                    source.report(window, None).ok().flatten().map(|report| report.findings)
+                    let report = self
+                        .authorized_result(&source, &a.connection, source.report(window, None))
+                        .map_err(|error| saved_report_error(&a.connection, error))?;
+                    report.map(|report| report.findings)
                 };
                 crate::disclosure::dashboard(&mut dashboard, policy, &masker, findings.as_deref());
                 for tile in &mut dashboard.tiles {
@@ -916,7 +919,8 @@ impl CulpritMcp {
                 let result = source.changes(&request).await;
                 let result = self.authorized_result(&source, &connection, result)?;
                 let policy = self.publication_sql(&source, &connection)?;
-                Ok(view::changes(&result, policy))
+                let masker = source.identity_masker();
+                Ok(view::changes(&result, policy, &masker))
             }),
             Some(ToolId::Events) => tool_task(move || async move {
                 let (connection, request) = input.checked(|a: EventsArgs| {
@@ -933,7 +937,8 @@ impl CulpritMcp {
                 let result = source.events(&request).await;
                 let result = self.authorized_result(&source, &connection, result)?;
                 let policy = self.publication_sql(&source, &connection)?;
-                Ok(view::events(&result, policy))
+                let masker = source.identity_masker();
+                Ok(view::events(&result, policy, &masker))
             }),
             Some(ToolId::CloudMetrics) => tool_task(move || async move {
                 let (connection, request) = input.checked(|a: EventsArgs| {
@@ -948,7 +953,10 @@ impl CulpritMcp {
                 })?;
                 let source = self.start_agent_read(&connections, &connection)?;
                 let result = source.cloud_metrics(&request).await;
-                Ok(view::cloud(&self.authorized_result(&source, &connection, result)?))
+                let result = self.authorized_result(&source, &connection, result)?;
+                let policy = self.publication_sql(&source, &connection)?;
+                let masker = source.identity_masker();
+                Ok(view::cloud(&result, policy, &masker))
             }),
             Some(ToolId::Explain) => tool_task(move || async move {
                 let (a, receipt) = input.prepare::<ExplainArgs, _>(Ok)?;
@@ -963,11 +971,13 @@ impl CulpritMcp {
             }),
             Some(ToolId::Live) => tool_task(move || async move {
                 let a: ConnectionArgs = input.decode()?;
-                Ok(view::live(&self.agent_live(&connections, &a.connection).await?))
+                let (live, policy, masker) = self.agent_live(&connections, &a.connection).await?;
+                Ok(view::live(&live, policy, &masker))
             }),
             Some(ToolId::Blocking) => tool_task(move || async move {
                 let a: ConnectionArgs = input.decode()?;
-                Ok(crate::locks::blocking(&self.agent_live(&connections, &a.connection).await?))
+                let (live, policy, masker) = self.agent_live(&connections, &a.connection).await?;
+                Ok(crate::locks::blocking(&live, policy, &masker))
             }),
             Some(ToolId::Deadlocks) => tool_task(move || async move {
                 let (connection, since_hours) = input.checked(|a: DeadlocksArgs| {
@@ -978,7 +988,30 @@ impl CulpritMcp {
                 let source = self.start_agent_read(&connections, &connection)?;
                 let result = source.deadlocks(since_hours).await;
                 let result = self.authorized_result(&source, &connection, result)?;
-                Ok(crate::locks::deadlocks(&result, self.publication_sql(&source, &connection)?))
+                let engine = self.roster().require(&source.engine())?;
+                let policy = self.publication_sql(&source, &connection)?;
+                let masker = source.identity_masker();
+                let known: Option<std::collections::BTreeMap<String, String>> = if policy.allows_original() {
+                    None
+                } else {
+                    let report = self
+                        .authorized_result(&source, &connection, source.report(None, None))
+                        .map_err(|error| saved_report_error(&connection, error))?;
+                    report.map(|report| {
+                        report
+                            .findings
+                            .iter()
+                            .map(|f| {
+                                (
+                                    f.id.to_string(),
+                                    culprit_workspace::presentation::mask::mask_finding_id(f, policy, &masker)
+                                        .to_string(),
+                                )
+                            })
+                            .collect()
+                    })
+                };
+                Ok(crate::locks::deadlocks(&result, engine, policy, &masker, known.as_ref()))
             }),
             Some(ToolId::Waits) => tool_task(move || async move {
                 let ((a, window, seconds), receipt) = input.prepare(|a: WaitsArgs| {
@@ -1117,7 +1150,14 @@ impl CulpritMcp {
                 let source = self.start_agent_read(&connections, &a.connection)?;
                 let report = self.report_for(&source, &a.connection, window, a.report_id.as_deref())?;
                 let policy = self.publication_sql(&source, &a.connection)?;
-                Ok(view::top_queries(&report, a.by.unwrap_or_default(), a.limit.unwrap_or(15).clamp(1, 50), policy))
+                let masker = source.identity_masker();
+                Ok(view::top_queries(
+                    &report,
+                    a.by.unwrap_or_default(),
+                    a.limit.unwrap_or(15).clamp(1, 50),
+                    policy,
+                    &masker,
+                ))
             }
             Some(ToolId::Query) => {
                 let (a, window) = input.checked(with_window!(QueryArgs))?;
@@ -1166,13 +1206,13 @@ impl CulpritMcp {
                 let source = self.start_agent_read(&connections, &a.connection)?;
                 let report = self.report_for(&source, &a.connection, window, a.report_id.as_deref())?;
                 let policy = self.publication_sql(&source, &a.connection)?;
+                let masker = source.identity_masker();
                 match a.table.as_deref() {
                     Some(table) => {
                         let owner = self.roster().require(&source.engine())?;
-                        let masker = source.identity_masker();
                         Ok(view::table_at_publication(&report, table, owner, policy, &masker)?)
                     }
-                    None => Ok(view::tables(&report, policy)),
+                    None => Ok(view::tables(&report, policy, &masker)),
                 }
             }
             Some(ToolId::IndexAdvice) => {
@@ -1181,7 +1221,16 @@ impl CulpritMcp {
                 let advice = source.index_advice();
                 let policy = self.publication_sql(&source, &a.connection)?;
                 let mut advice = advice?;
-                crate::disclosure::index_advice(&mut advice, policy);
+                let masker = source.identity_masker();
+                let findings = if policy.allows_original() {
+                    None
+                } else {
+                    let report = self
+                        .authorized_result(&source, &a.connection, source.report(None, None))
+                        .map_err(|error| saved_report_error(&a.connection, error))?;
+                    report.map(|report| report.findings)
+                };
+                crate::disclosure::index_advice(&mut advice, policy, &masker, findings.as_deref(), self.roster())?;
                 Ok(response::value(advice)?)
             }
             Some(ToolId::ExportFinding) => {
@@ -1246,7 +1295,16 @@ impl CulpritMcp {
                 let mut drift = culprit_workspace::drift_reports_in(&ra, &rb, self.roster())?;
                 let left_policy = self.publication_sql(&left, &a.a)?;
                 let right_policy = self.publication_sql(&right, &a.b)?;
-                crate::disclosure::drift(&mut drift, left_policy, right_policy);
+                let left_masker = left.identity_masker();
+                let right_masker = right.identity_masker();
+                crate::disclosure::drift(
+                    &mut drift,
+                    left_policy,
+                    right_policy,
+                    &left_masker,
+                    &right_masker,
+                    self.roster(),
+                )?;
                 Ok(response::value(&drift)?)
             }
             _ => Err(unknown_tool(tool).into()),
@@ -1277,7 +1335,8 @@ impl CulpritMcp {
         let plan = progress.plan.as_ref().map(|plan| self.ws.plan_view(plan)).transpose()?;
         let engine = self.roster().require(&source.engine())?;
         let policy = crate::disclosure::for_current_grant(engine, &current);
-        Ok(view::progress_at_publication(&progress, plan, policy))
+        let masker = source.identity_masker();
+        Ok(view::progress_at_publication(&progress, plan, policy, &masker))
     }
 
     fn list_connections(&self, connections: &AgentConnections) -> Result<Value> {
@@ -1307,11 +1366,12 @@ impl CulpritMcp {
             };
             let engine = self.roster().require(&c.engine)?;
             let policy = crate::disclosure::for_current_grant(engine, &c);
+            let masker = source.identity_masker();
             connections.push(json!({
                 "name": c.name,
                 "engine": c.engine,
                 "environment": c.environment,
-                "database": c.database,
+                "database": masker.mask_opt(policy, culprit_model::SensitiveKind::DatabaseName, c.database.as_deref()),
                 "agent_access": c.agent_access,
                 "latest_scan": latest.map(|r| json!({
                     "taken_at": r.taken_at,
@@ -1372,15 +1432,24 @@ impl CulpritMcp {
         Ok(crate::disclosure::for_current_grant(engine, &current))
     }
 
-    async fn agent_live(&self, connections: &AgentConnections, name: &str) -> ToolResult<culprit_core::LiveState> {
+    async fn agent_live(
+        &self,
+        connections: &AgentConnections,
+        name: &str,
+    ) -> ToolResult<(
+        culprit_core::LiveState,
+        culprit_model::disclosure::SqlDisclosure,
+        culprit_workspace::presentation::mask::IdentityMasker<'static>,
+    )> {
         let source = self.start_agent_read(connections, name)?;
         let live = source.live_admitted().await;
         let policy = self.publication_sql(&source, name)?;
+        let masker = source.identity_masker();
         let mut live = live?;
         if !policy.allows_original() {
             view::redact_live_statements(&mut live, policy);
         }
-        Ok(live)
+        Ok((live, policy, masker))
     }
 
     fn report_for(

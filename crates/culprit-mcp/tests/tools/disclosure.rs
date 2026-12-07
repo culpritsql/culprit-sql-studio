@@ -425,12 +425,16 @@ async fn query_discloses_only_the_permitted_statement_and_compiled_values() {
     for finding in row["findings"].as_array_mut().unwrap() {
         finding["title"] = json!("…");
     }
+    assert_eq!(original["scan"]["database"], "culprit_demo");
+    let masked_db = f.ws.identity_masker().mask(culprit_model::SensitiveKind::DatabaseName, "culprit_demo");
+    original["scan"]["database"] = json!(masked_db);
     if original["scan"]["headline"] != "" {
         original["scan"]["headline"] = json!("…");
     }
     f.ws.set_agent_access(CONNECTION, AgentAccess::Stats).unwrap();
     let stats = success(&s, "query", args).await;
     assert_no_literals(&stats);
+    assert_ne!(stats["scan"]["database"], "culprit_demo");
     assert_eq!(stats, original, "measurements, findings and plan identity must match after disclosure");
 }
 
@@ -521,22 +525,58 @@ async fn retained_plan_tools_preserve_the_acquisition_note_and_withheld_sql() {
     }
 }
 
-fn masked_live_response(tool: &str, mut original: Value) -> Value {
+fn masked_live_response(
+    tool: &str,
+    mut original: Value,
+    masker: &culprit_workspace::presentation::mask::IdentityMasker<'_>,
+) -> Value {
+    let tok = |id: &str| masker.mask(culprit_model::SensitiveKind::SessionId, id);
+    let (t41, t42, t43) = (tok("41"), tok("42"), tok("43"));
     if tool == "live" {
         let sessions = original["sessions"].as_array_mut().unwrap();
         assert_eq!(sessions.len(), 3);
+        assert_eq!(sessions[0]["id"], "42");
+        assert_eq!(sessions[0]["blocked_by"], "41");
+        assert_eq!(sessions[1]["id"], "43");
+        assert_eq!(sessions[1]["blocked_by"], "42");
+        assert_eq!(sessions[2]["id"], "41");
+        assert!(sessions[2]["blocked_by"].is_null());
+        sessions[0]["id"] = json!(&t42);
+        sessions[0]["blocked_by"] = json!(&t41);
+        sessions[1]["id"] = json!(&t43);
+        sessions[1]["blocked_by"] = json!(&t42);
+        sessions[2]["id"] = json!(&t41);
         for session in sessions {
             assert_eq!(session["sql"], SQL);
             session["sql"] = json!(MASKED);
         }
     } else {
-        let root = &mut original["chains"][0]["tree"];
+        let chain = &mut original["chains"][0];
+        assert_eq!(chain["head"], "41");
+        chain["head"] = json!(&t41);
+        if chain["headline"] != "" {
+            chain["headline"] = json!("…");
+        }
+        if chain["advice"] != "" {
+            chain["advice"] = json!("…");
+        }
+        let root = &mut chain["tree"];
+        assert_eq!(root["session"], "41");
+        root["session"] = json!(&t41);
         assert_eq!(root["sql"], SQL);
         root["sql"] = json!(MASKED);
         let child = &mut root["blocks"][0];
+        assert_eq!(child["session"], "42");
+        assert_eq!(child["waits_for"], "41");
+        child["session"] = json!(&t42);
+        child["waits_for"] = json!(&t41);
         assert_eq!(child["sql"], "SELECT N'private-tree'");
         child["sql"] = json!("SELECT N'?'");
         let leaf = &mut child["blocks"][0];
+        assert_eq!(leaf["session"], "43");
+        assert_eq!(leaf["waits_for"], "42");
+        leaf["session"] = json!(&t43);
+        leaf["waits_for"] = json!(&t42);
         assert_eq!(leaf["sql"], SQL);
         leaf["sql"] = json!(MASKED);
     }
@@ -548,6 +588,9 @@ async fn live_and_blocking_disclose_only_the_permitted_session_and_tree_sql() {
     let f = disclosure_fixture("live-disclosure", None);
     let s = server(&f, Options::default());
     let args = json!({"connection":CONNECTION});
+    let masker = f.ws.identity_masker();
+    let mut stats_live = Value::Null;
+    let mut stats_blocking = Value::Null;
     for (tool, digest) in [
         ("live", "1bf882dfd18c06390262d53902d46a8030ea09bc632ff2e4a8981a16182ce82f"),
         ("blocking", "a3b702429aefac9228bf2e42802ddf2f0df64652ef6955da606b0cffed4ecc06"),
@@ -555,12 +598,33 @@ async fn live_and_blocking_disclose_only_the_permitted_session_and_tree_sql() {
         f.ws.set_agent_access(CONNECTION, AgentAccess::Query).unwrap();
         let original = success(&s, tool, args.clone()).await;
         assert_base_response(&original, digest);
-        let expected = masked_live_response(tool, original);
+        let expected = masked_live_response(tool, original, &masker);
         f.ws.set_agent_access(CONNECTION, AgentAccess::Stats).unwrap();
         let stats = success(&s, tool, args.clone()).await;
         assert_no_literals(&stats);
-        assert_eq!(stats, expected, "{tool} changed something other than statement text");
+        for raw_id in ["\"41\"", "\"42\"", "\"43\""] {
+            assert!(!stats.to_string().contains(raw_id), "{tool} leaked raw session id {raw_id}: {stats}");
+        }
+        assert_eq!(stats, expected, "{tool} changed something other than masked statement/identity/prose fields");
+        if tool == "live" {
+            stats_live = stats;
+        } else {
+            stats_blocking = stats;
+        }
     }
+    // Stable session linkage across `live` and `blocking` chains.
+    let live_blocker_id = stats_live["sessions"][2]["id"].clone();
+    let live_middle_id = stats_live["sessions"][0]["id"].clone();
+    let live_leaf_id = stats_live["sessions"][1]["id"].clone();
+    assert_eq!(stats_live["sessions"][0]["blocked_by"], live_blocker_id);
+    assert_eq!(stats_live["sessions"][1]["blocked_by"], live_middle_id);
+    let chain = &stats_blocking["chains"][0];
+    assert_eq!(chain["head"], live_blocker_id);
+    assert_eq!(chain["tree"]["session"], live_blocker_id);
+    assert_eq!(chain["tree"]["blocks"][0]["session"], live_middle_id);
+    assert_eq!(chain["tree"]["blocks"][0]["waits_for"], live_blocker_id);
+    assert_eq!(chain["tree"]["blocks"][0]["blocks"][0]["session"], live_leaf_id);
+    assert_eq!(chain["tree"]["blocks"][0]["blocks"][0]["waits_for"], live_middle_id);
 }
 
 // A saved query has no provider await. Pause inside its normal report recheck instead.

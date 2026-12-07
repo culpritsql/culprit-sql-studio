@@ -344,9 +344,7 @@ fn project_summary(
         mask_string(text, policy);
         if let Some(finding_id) = finding {
             let mapped = mask_finding_id_str(finding_id.as_str(), policy, masker, Some(finding_ids));
-            if let Ok(parsed) = culprit_core::FindingId::parse(&mapped) {
-                *finding_id = parsed;
-            }
+            *finding = culprit_core::FindingId::parse(&mapped).ok();
         }
     }
     for ForeignKeyIndex { schema, table, name, indexed: _ } in foreign_key_indexes {
@@ -599,6 +597,345 @@ pub fn report(source: &ResolvedReport<'_>) -> Result<Report> {
     project_operational(operational, policy, &masker);
 
     Ok(report)
+}
+
+/// Sanitize a schema/object/index identifier using the scanner identifier rule, cutting leading database qualifiers
+/// down to `keep_parts` and withholding non-identifiers as [`culprit_model::REDACTED_PLACEHOLDER`].
+pub fn sanitize_relation_identifier(
+    text: &str,
+    grammar: &culprit_model::dialect::GrammarProfile,
+    max_parts: usize,
+    keep_parts: usize,
+) -> String {
+    culprit_model::plan::sanitize_scanner_identifier_keep(text.trim(), grammar, max_parts, keep_parts, false)
+        .unwrap_or_else(|| culprit_model::REDACTED_PLACEHOLDER.to_owned())
+}
+
+fn typed_numeric_version(raw: &str) -> Option<&str> {
+    let token = raw.trim().split_whitespace().next()?;
+    if token.is_empty() || token.len() > 32 {
+        return None;
+    }
+    token.split('.').all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit())).then_some(token)
+}
+
+/// Format `product` and `version` for a scan header, withholding any raw server banner beyond the typed numeric version
+/// when `!policy.allows_original()`.
+pub fn sanitized_server_header(product: &str, version: &str, policy: SqlDisclosure) -> String {
+    if policy.allows_original() {
+        return format!("{product} {version}");
+    }
+    let safe_version = typed_numeric_version(version).unwrap_or(culprit_model::REDACTED_PLACEHOLDER);
+    let trimmed_product = product.trim();
+    let safe_product = if trimmed_product.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, ' ' | '.' | '-' | '_'))
+        && !trimmed_product.contains('(')
+    {
+        trimmed_product
+    } else {
+        culprit_model::REDACTED_PLACEHOLDER
+    };
+    format!("{safe_product} {safe_version}")
+}
+
+fn is_pure_numeric_version(raw: &str) -> bool {
+    let trimmed = raw.trim();
+    typed_numeric_version(trimmed) == Some(trimmed)
+}
+
+fn sanitize_product_label(product: &str, engine: culprit_core::ResolvedEngine) -> String {
+    let label = engine.spec().label();
+    let trimmed = product.trim();
+    for prefix in [label, "MariaDB"] {
+        if prefix == "MariaDB" && engine.id() != culprit_core::engine_ids::MYSQL {
+            continue;
+        }
+        if trimmed == prefix {
+            return prefix.to_owned();
+        }
+        if let Some(rest) = trimmed.strip_prefix(prefix).and_then(|rest| rest.strip_prefix(' '))
+            && is_pure_numeric_version(rest)
+        {
+            return format!("{prefix} {rest}");
+        }
+    }
+    label.to_owned()
+}
+
+fn drift_summary_from_items(drift: &culprit_core::Drift, engine_a: culprit_core::ResolvedEngine, engine_b: culprit_core::ResolvedEngine) -> String {
+    use culprit_core::{DriftKind, DriftPresence, format, i18n, key, t};
+    if drift.a.engine != drift.b.engine {
+        return t!(
+            "view.drift.engines_differ",
+            a = &drift.a.connection,
+            engine_a = engine_a.spec().label(),
+            b = &drift.b.connection,
+            engine_b = engine_b.spec().label()
+        );
+    }
+    let real: Vec<&culprit_core::DriftItem> =
+        drift.items.iter().filter(|i| i.presence != DriftPresence::Renamed).collect();
+    let renamed = drift.items.len() - real.len();
+    let counted = |noun: &str, n: usize| {
+        i18n::t(noun, &[("n", i18n::Arg::Number(n as f64)), ("count", i18n::Arg::Text(n.to_string()))])
+    };
+    let mut parts = Vec::new();
+    for (kind, noun) in [
+        (DriftKind::Index, key!("view.drift.count.index")),
+        (DriftKind::Table, key!("view.drift.count.table")),
+        (DriftKind::Column, key!("view.drift.count.column")),
+        (DriftKind::Setting, key!("view.drift.count.setting")),
+        (DriftKind::Version, key!("view.drift.count.version")),
+    ] {
+        let count = real.iter().filter(|i| i.kind == kind).count();
+        if count > 0 {
+            parts.push(counted(noun, count));
+        }
+    }
+    let mut summary = vec![if real.is_empty() {
+        t!("view.drift.none")
+    } else {
+        t!("view.drift.differences", n = real.len(), count = real.len().to_string(), parts = format::list(&parts))
+    }];
+    if renamed > 0 {
+        summary.push(t!("view.drift.renamed", n = renamed, count = renamed.to_string()));
+    }
+    summary.join(" ")
+}
+
+/// One shared disclosure projection for [`culprit_core::Drift`] across CLI and MCP surfaces.
+pub fn drift(
+    drift: &mut culprit_core::Drift,
+    a: SqlDisclosure,
+    b: SqlDisclosure,
+    masker_a: &IdentityMasker<'_>,
+    masker_b: &IdentityMasker<'_>,
+    roster: &culprit_core::Roster,
+) -> Result<()> {
+    use culprit_core::{DriftKind, DriftPresence, t};
+    use culprit_model::REDACTED_PLACEHOLDER;
+    use culprit_model::disclosure::SqlFragment;
+
+    if a.allows_original() && b.allows_original() {
+        return Ok(());
+    }
+    let engine_a = roster.require(&drift.a.engine)?;
+    let engine_b = roster.require(&drift.b.engine)?;
+    let grammar_a = engine_a.grammar();
+    let keep_parts = usize::from(engine_a.spec().plan.plan_ident_keep_parts.max(1))
+        .min(usize::from(engine_b.spec().plan.plan_ident_keep_parts.max(1)));
+
+    drift.a.database = masker_a.mask_if(a, SensitiveKind::DatabaseName, &drift.a.database);
+    drift.b.database = masker_b.mask_if(b, SensitiveKind::DatabaseName, &drift.b.database);
+    if !a.allows_original() {
+        drift.a.product = sanitize_product_label(&drift.a.product, engine_a);
+        drift.a.version = typed_numeric_version(&drift.a.version).unwrap_or(REDACTED_PLACEHOLDER).to_owned();
+    }
+    if !b.allows_original() {
+        drift.b.product = sanitize_product_label(&drift.b.product, engine_b);
+        drift.b.version = typed_numeric_version(&drift.b.version).unwrap_or(REDACTED_PLACEHOLDER).to_owned();
+    }
+
+    let conn_a = drift.a.connection.clone();
+    let conn_b = drift.b.connection.clone();
+    let ver_a = drift.a.version.clone();
+    let ver_b = drift.b.version.clone();
+
+    for item in &mut drift.items {
+        item.subject = match item.kind {
+            DriftKind::Table => sanitize_relation_identifier(&item.subject, grammar_a, 4, keep_parts),
+            DriftKind::Index | DriftKind::Column => {
+                sanitize_relation_identifier(&item.subject, grammar_a, 4, keep_parts + 1)
+            }
+            DriftKind::Setting => sanitize_relation_identifier(&item.subject, grammar_a, 2, 2),
+            DriftKind::Version => {
+                if matches!(item.subject.as_str(), "version" | "engine") {
+                    item.subject.clone()
+                } else {
+                    REDACTED_PLACEHOLDER.to_owned()
+                }
+            }
+        };
+
+        let side_val = |text: &str, policy: SqlDisclosure, side_ver: &str, side_label: &str| match item.kind {
+            DriftKind::Index | DriftKind::Table => policy.sql(text).into_owned(),
+            DriftKind::Setting | DriftKind::Column => policy.project(SqlFragment::Literal(text)).into_owned(),
+            DriftKind::Version => {
+                if item.subject == "engine" {
+                    side_label.to_owned()
+                } else if policy.allows_original() {
+                    text.to_owned()
+                } else {
+                    side_ver.to_owned()
+                }
+            }
+        };
+        item.a = item.a.as_deref().map(|text| side_val(text, a, &ver_a, engine_a.spec().label()));
+        item.b = item.b.as_deref().map(|text| side_val(text, b, &ver_b, engine_b.spec().label()));
+
+        item.title = match (item.kind, item.presence) {
+            (_, DriftPresence::OnlyA) => t!("view.drift.only_in", subject = &item.subject, has = &conn_a, lacks = &conn_b),
+            (_, DriftPresence::OnlyB) => t!("view.drift.only_in", subject = &item.subject, has = &conn_b, lacks = &conn_a),
+            (DriftKind::Version, _) if item.subject == "engine" => t!(
+                "view.drift.engines_differ",
+                a = &conn_a,
+                engine_a = engine_a.spec().label(),
+                b = &conn_b,
+                engine_b = engine_b.spec().label()
+            ),
+            (DriftKind::Version, _) => t!(
+                "view.drift.version",
+                a = &conn_a,
+                version_a = item.a.as_deref().unwrap_or(REDACTED_PLACEHOLDER),
+                b = &conn_b,
+                version_b = item.b.as_deref().unwrap_or(REDACTED_PLACEHOLDER)
+            ),
+            (DriftKind::Setting, _) | (DriftKind::Table, _) => t!(
+                "view.drift.setting",
+                setting = &item.subject,
+                value_a = item.a.as_deref().unwrap_or(REDACTED_PLACEHOLDER),
+                a = &conn_a,
+                value_b = item.b.as_deref().unwrap_or(REDACTED_PLACEHOLDER),
+                b = &conn_b
+            ),
+            (DriftKind::Column, _) => t!(
+                "view.drift.column_type",
+                column = &item.subject,
+                type_a = item.a.as_deref().unwrap_or(REDACTED_PLACEHOLDER),
+                a = &conn_a,
+                type_b = item.b.as_deref().unwrap_or(REDACTED_PLACEHOLDER),
+                b = &conn_b
+            ),
+            (DriftKind::Index, DriftPresence::Renamed) => {
+                let (table, idx_a) = item.subject.rsplit_once('.').unwrap_or((REDACTED_PLACEHOLDER, &item.subject));
+                let idx_b = item
+                    .b
+                    .as_deref()
+                    .and_then(|def| def.split_whitespace().next())
+                    .map(|tok| sanitize_relation_identifier(tok, engine_b.grammar(), 1, 1))
+                    .unwrap_or_else(|| REDACTED_PLACEHOLDER.to_owned());
+                t!(
+                    "view.drift.index_renamed",
+                    table = table,
+                    index_a = idx_a,
+                    a = &conn_a,
+                    index_b = idx_b,
+                    b = &conn_b
+                )
+            }
+            (DriftKind::Index, DriftPresence::Different) => {
+                let (table, idx) = item.subject.rsplit_once('.').unwrap_or((REDACTED_PLACEHOLDER, &item.subject));
+                t!(
+                    "view.drift.index_different",
+                    index = idx,
+                    table = table,
+                    definition_a = item.a.as_deref().unwrap_or(REDACTED_PLACEHOLDER),
+                    a = &conn_a,
+                    definition_b = item.b.as_deref().unwrap_or(REDACTED_PLACEHOLDER),
+                    b = &conn_b
+                )
+            }
+        };
+
+        // A proposed statement can copy a definition from the opposite side.
+        item.sql = None;
+        item.sql_for = None;
+    }
+
+    drift.summary = drift_summary_from_items(drift, engine_a, engine_b);
+    Ok(())
+}
+
+/// One shared disclosure projection for [`culprit_core::IndexAdvice`] across MCP and CLI JSON outputs.
+pub fn index_advice(
+    advice: &mut culprit_core::IndexAdvice,
+    policy: SqlDisclosure,
+    masker: &IdentityMasker<'_>,
+    known_findings: Option<&BTreeMap<String, String>>,
+    roster: &culprit_core::Roster,
+) -> Result<()> {
+    if policy.allows_original() {
+        return Ok(());
+    }
+    let grammar = advice.engine.as_ref().map(|engine| roster.require(engine).map(|e| e.grammar())).transpose()?;
+    let sanitize_ident = |raw: &mut String| {
+        if let Some(grammar) = grammar {
+            *raw = sanitize_relation_identifier(raw, grammar, 1, 1);
+        } else {
+            *raw = masker.mask(SensitiveKind::NativeIdentity, raw);
+        }
+    };
+    let sanitize_opt_ident = |raw: &mut Option<String>| {
+        if let Some(value) = raw {
+            sanitize_ident(value);
+        }
+    };
+
+    mask_string(&mut advice.counters, policy);
+    for candidate in &mut advice.candidates {
+        sanitize_ident(&mut candidate.schema);
+        sanitize_ident(&mut candidate.table);
+        for key in &mut candidate.keys {
+            sanitize_ident(key);
+        }
+        for col in &mut candidate.include {
+            sanitize_ident(col);
+        }
+        sanitize_opt_ident(&mut candidate.widens);
+        mask_string(&mut candidate.reason, policy);
+        candidate.sql = candidate.sql.as_deref().map(|sql| policy.sql(sql).into_owned());
+        candidate.filter = candidate.filter.as_deref().map(|sql| policy.sql(sql).into_owned());
+        mask_opt_string(&mut candidate.write_cost, policy);
+        for query in &mut candidate.queries {
+            query.text = policy.sql(&query.text).into_owned();
+        }
+        for req in &mut candidate.requests {
+            for col in &mut req.equality {
+                sanitize_ident(col);
+            }
+            for col in &mut req.inequality {
+                sanitize_ident(col);
+            }
+            for col in &mut req.include {
+                sanitize_ident(col);
+            }
+        }
+        mask_strings(&mut candidate.verify, policy);
+        if let Some(finding_id) = &mut candidate.finding_id {
+            *finding_id = mask_finding_id_str(finding_id, policy, masker, known_findings);
+        }
+    }
+    for cleanup in &mut advice.cleanups {
+        sanitize_ident(&mut cleanup.schema);
+        sanitize_ident(&mut cleanup.table);
+        sanitize_ident(&mut cleanup.index);
+        for key in &mut cleanup.keys {
+            sanitize_ident(key);
+        }
+        sanitize_opt_ident(&mut cleanup.other);
+        for key in &mut cleanup.other_keys {
+            sanitize_ident(key);
+        }
+        mask_string(&mut cleanup.reason, policy);
+        cleanup.sql = cleanup.sql.as_deref().map(|sql| policy.sql(sql).into_owned());
+        mask_strings(&mut cleanup.caveats, policy);
+        if let Some(finding_id) = &mut cleanup.finding_id {
+            *finding_id = mask_finding_id_str(finding_id, policy, masker, known_findings);
+        }
+    }
+    for table in &mut advice.tables {
+        sanitize_ident(&mut table.schema);
+        sanitize_ident(&mut table.table);
+        mask_string(&mut table.reason, policy);
+        table.sql = table.sql.as_deref().map(|sql| policy.sql(sql).into_owned());
+        for query in &mut table.queries {
+            query.text = policy.sql(&query.text).into_owned();
+        }
+        if let Some(finding_id) = &mut table.finding_id {
+            *finding_id = mask_finding_id_str(finding_id, policy, masker, known_findings);
+        }
+    }
+    mask_strings(&mut advice.notes, policy);
+    Ok(())
 }
 
 #[cfg(test)]

@@ -170,71 +170,19 @@ pub fn is_timestamp_scan_id(value: &str) -> bool {
 }
 
 /// Whether `finding.id` (`<check>:<subject_key>`) embeds a database, table, index, file, or holder identity.
+///
+/// Decided strictly from the typed [`SubjectKind`]; never from string heuristics.
 pub fn finding_id_embeds_identity(finding: &Finding) -> bool {
     match finding.subject.kind {
-        SubjectKind::Table | SubjectKind::Index => true,
         SubjectKind::Query | SubjectKind::Setting => false,
-        SubjectKind::Database => {
-            let Some((_, suffix)) = finding.id.as_str().split_once(':') else {
-                return false;
-            };
-            // A 64-hex lowercase SHA-256 custody digest already hides underlying file/object names.
-            if suffix.len() == 64 && suffix.bytes().all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f')) {
-                return false;
-            }
-            !finding.facts.storage_files.is_empty()
-                || finding.facts.cleanup_holder.is_some()
-                || finding.facts.cleanup_retention_key.is_some()
-                || finding.facts.table.is_some()
-                || !finding.facts.catalog_refs.is_empty()
-                || suffix.contains(['/', '\\', '.'])
-                || (!finding.subject.name.is_empty()
-                    && suffix.to_ascii_lowercase().contains(&finding.subject.name.to_ascii_lowercase()))
-        }
+        SubjectKind::Table | SubjectKind::Index | SubjectKind::Database => true,
     }
 }
 
-/// Fallback classifier for finding IDs when only the ID string is available (e.g. absorbed refinement targets or dashboard items).
-pub fn finding_id_str_embeds_identity(id: &str) -> bool {
-    let Some((check, suffix)) = id.split_once(':') else {
-        return false;
-    };
-    if matches!(
-        check,
-        "config"
-            | "last-actual-plans"
-            | "heavy-query"
-            | "chatty-query"
-            | "failing-query"
-            | "lock-time"
-            | "big-result"
-            | "temp-spill"
-            | "regression"
-            | "planning-time"
-            | "jit-overhead"
-            | "log-volume"
-    ) {
-        return false;
-    }
-    if matches!(suffix, "server" | "counter") {
-        return false;
-    }
-    // Pure integer query IDs, 16-char hex query hashes, or `*:query-<digits>` plan-insight IDs carry no object identity.
-    let signed_int = suffix.strip_prefix('-').unwrap_or(suffix);
-    if !signed_int.is_empty() && signed_int.bytes().all(|b| b.is_ascii_digit()) {
-        return false;
-    }
-    if suffix.len() == 16 && suffix.bytes().all(|b| b.is_ascii_hexdigit()) {
-        return false;
-    }
-    if suffix.rsplit_once(':').is_some_and(|(_, tail)| {
-        tail.strip_prefix("query-").is_some_and(|n| {
-            let digits = n.strip_prefix('-').unwrap_or(n);
-            !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit())
-        })
-    }) {
-        return false;
-    }
+/// Fallback classifier when only an untyped finding-ID string is available without a [`Finding`].
+///
+/// Always fails closed (`true`) so unknown or unparseable IDs are treated as carrying identity.
+pub fn finding_id_str_embeds_identity(_id: &str) -> bool {
     true
 }
 
@@ -244,13 +192,13 @@ pub fn mask_finding_id(finding: &Finding, policy: SqlDisclosure, masker: &Identi
         return finding.id.clone();
     }
     let Some((check, suffix)) = finding.id.as_str().split_once(':') else {
-        return finding.id.clone();
+        return FindingId::from_static("finding:[redacted]");
     };
     let token = masker.mask(SensitiveKind::NativeIdentity, suffix);
-    FindingId::parse(&format!("{check}:{token}")).unwrap_or_else(|_| finding.id.clone())
+    FindingId::parse(&format!("{check}:{token}")).unwrap_or_else(|_| FindingId::from_static("finding:[redacted]"))
 }
 
-/// Mask an identity-bearing finding's ID using its typed [`Finding::subject`] and facts (never a check-name heuristic).
+/// Mask an identity-bearing finding's ID using its typed [`Finding::subject`] (never a check-name heuristic).
 pub fn mask_finding_id_for_redaction(finding: &Finding, masker: &IdentityMasker<'_>) -> String {
     if !finding_id_embeds_identity(finding) {
         return finding.id.as_str().to_owned();
@@ -278,11 +226,13 @@ pub fn mask_finding_id_str(
     if !finding_id_str_embeds_identity(raw) {
         return raw.to_owned();
     }
-    let Some((check, suffix)) = raw.split_once(':') else {
-        return raw.to_owned();
-    };
-    let token = masker.mask(SensitiveKind::NativeIdentity, suffix);
-    format!("{check}:{token}")
+    match raw.split_once(':') {
+        Some((check, suffix)) if culprit_core::CheckId::parse(check).is_ok() => {
+            let token = masker.mask(SensitiveKind::NativeIdentity, suffix);
+            format!("{check}:{token}")
+        }
+        _ => masker.mask(SensitiveKind::NativeIdentity, raw),
+    }
 }
 
 /// Resolve either a raw finding ID (when `allows_original`) or a workspace-keyed tokenized finding ID

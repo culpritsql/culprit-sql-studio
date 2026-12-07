@@ -1,6 +1,13 @@
 //! Compact views for the `blocking` and `deadlocks` tools. Database text (statements, names) is returned as data.
 
-use culprit_core::{BlockNode, DeadlockReport, LiveState};
+use std::collections::BTreeMap;
+
+use culprit_core::{BlockNode, DeadlockReport, LiveState, ResolvedEngine};
+use culprit_model::{SensitiveKind, disclosure::SqlDisclosure};
+use culprit_workspace::presentation::{
+    disclosure::sanitize_relation_identifier,
+    mask::{IdentityMasker, mask_finding_id_str},
+};
 use serde_json::{Value, json};
 
 const SQL_CLIP: usize = 300;
@@ -18,25 +25,25 @@ fn round(v: f64) -> f64 {
     v.round()
 }
 
-fn node(n: &BlockNode) -> Value {
+fn node(n: &BlockNode, policy: SqlDisclosure, masker: &IdentityMasker<'_>) -> Value {
     let s = n.context.as_ref();
     json!({
-        "session": n.session,
+        "session": masker.mask_if(policy, SensitiveKind::SessionId, &n.session),
         "state": s.map(|s| s.state.clone()),
-        "user": s.and_then(|s| s.user.clone()),
-        "host": s.and_then(|s| s.host.clone()),
-        "application": s.and_then(|s| s.application.clone()),
-        "waits_for": n.waits_for,
+        "user": masker.mask_opt(policy, SensitiveKind::LoginName, s.and_then(|s| s.user.as_deref())),
+        "host": masker.mask_opt(policy, SensitiveKind::HostEndpoint, s.and_then(|s| s.host.as_deref())),
+        "application": masker.mask_opt(policy, SensitiveKind::NativeIdentity, s.and_then(|s| s.application.as_deref())),
+        "waits_for": masker.mask_opt(policy, SensitiveKind::SessionId, n.waits_for.as_deref()),
         "wait_type": s.and_then(|s| s.wait.clone()),
         "wait_ms": s.and_then(|s| s.wait_ms).map(round),
         "elapsed_ms": s.and_then(|s| s.elapsed_ms).map(round),
         "transaction_ms": s.and_then(|s| s.transaction_ms).map(round),
-        "sql": s.and_then(|s| s.sql.as_deref()).map(clip),
-        "blocks": n.children.iter().map(node).collect::<Vec<_>>(),
+        "sql": s.and_then(|s| s.sql.as_deref()).map(|sql| clip(&policy.sql(sql))),
+        "blocks": n.children.iter().map(|child| node(child, policy, masker)).collect::<Vec<_>>(),
     })
 }
 
-pub fn blocking(live: &LiveState) -> Value {
+pub fn blocking(live: &LiveState, policy: SqlDisclosure, masker: &IdentityMasker<'_>) -> Value {
     let incomplete = live.blocking_incomplete();
     let chains: Vec<_> = live
         .blocking
@@ -45,22 +52,23 @@ pub fn blocking(live: &LiveState) -> Value {
         .flat_map(|blocking| &blocking.chains)
         .map(|c| {
             json!({
-                "head": c.head,
+                "head": masker.mask_if(policy, SensitiveKind::SessionId, &c.head),
                 "head_kind": c.head_kind,
-                "headline": c.headline,
-                "advice": c.advice,
+                "headline": policy.opaque(&c.headline),
+                "advice": policy.opaque(&c.advice),
                 "waiters": c.waiters,
                 "longest_wait_ms": c.longest_wait_ms.map(round),
-                "tree": node(&c.tree),
+                "tree": node(&c.tree, policy, masker),
             })
         })
         .collect();
+    let notes: Vec<_> = live.notes.iter().map(|note| policy.opaque(note)).collect();
     let mut response = json!({
         "taken_at": live.taken_at,
         "waiting": live.blocking.as_ref().map_or(0, |blocking| blocking.waiting),
         "chains": chains,
         "incomplete": incomplete,
-        "notes": live.notes,
+        "notes": notes,
     });
     if live.blocking.is_none() {
         response["summary"] = json!(if incomplete {
@@ -72,8 +80,30 @@ pub fn blocking(live: &LiveState) -> Value {
     response
 }
 
-pub fn deadlocks(report: &DeadlockReport, policy: culprit_model::disclosure::SqlDisclosure) -> Value {
+pub fn deadlocks(
+    report: &DeadlockReport,
+    engine: ResolvedEngine,
+    policy: SqlDisclosure,
+    masker: &IdentityMasker<'_>,
+    known_findings: Option<&BTreeMap<String, String>>,
+) -> Value {
     let database_scope = report.has_database_scope();
+    let grammar = engine.grammar();
+    let keep_parts = usize::from(engine.spec().plan.plan_ident_keep_parts.max(1));
+    let sanitize_object = |raw: &str| {
+        if policy.allows_original() {
+            raw.to_owned()
+        } else {
+            sanitize_relation_identifier(raw, grammar, 4, keep_parts)
+        }
+    };
+    let sanitize_index = |raw: &str| {
+        if policy.allows_original() {
+            raw.to_owned()
+        } else {
+            sanitize_relation_identifier(raw, grammar, 4, keep_parts + 1)
+        }
+    };
     json!({
         "source": report.source,
         "scope": report.scope,
@@ -87,34 +117,40 @@ pub fn deadlocks(report: &DeadlockReport, policy: culprit_model::disclosure::Sql
             "counted_since": report.counted_since,
         },
         "database_scope_note": (!database_scope).then(|| culprit_core::t!("evidence.deadlocks.database_scope")),
-        "note": report.note,
+        "note": report.note.as_deref().map(|note| policy.opaque(note)),
         "deadlocks": report.deadlocks.iter().take(20).map(|d| json!({
-            "id": d.id,
+            "id": masker.mask_if(policy, SensitiveKind::NativeIdentity, &d.id),
             "at": d.at,
             "pattern": d.pattern,
-            "objects": d.objects,
+            "objects": d.objects.iter().map(|obj| sanitize_object(obj)).collect::<Vec<_>>(),
             "headline": policy.opaque(&d.headline),
             "explanation": policy.opaque(&d.explanation),
             "processes": d.processes.iter().map(|p| json!({
-                "session": p.session,
+                "session": masker.mask_opt(policy, SensitiveKind::SessionId, p.session.as_deref()),
                 "rolled_back": p.victim,
-                "application": p.application,
-                "login": p.login,
+                "application": masker.mask_opt(policy, SensitiveKind::NativeIdentity, p.application.as_deref()),
+                "login": masker.mask_opt(policy, SensitiveKind::LoginName, p.login.as_deref()),
                 "isolation": p.isolation,
                 "statement": p.statement.as_deref().map(|sql| clip(&policy.sql(sql))),
             })).collect::<Vec<_>>(),
             "locks": d.resources.iter().map(|r| json!({
                 "kind": r.kind,
-                "object": r.object,
-                "index": r.index,
-                "held_by": r.holders.iter().map(|h| json!({ "process": h.process, "mode": h.mode })).collect::<Vec<_>>(),
-                "wanted_by": r.waiters.iter().map(|h| json!({ "process": h.process, "mode": h.mode })).collect::<Vec<_>>(),
+                "object": r.object.as_deref().map(sanitize_object),
+                "index": r.index.as_deref().map(sanitize_index),
+                "held_by": r.holders.iter().map(|h| json!({
+                    "process": masker.mask_if(policy, SensitiveKind::SessionId, &h.process),
+                    "mode": h.mode,
+                })).collect::<Vec<_>>(),
+                "wanted_by": r.waiters.iter().map(|h| json!({
+                    "process": masker.mask_if(policy, SensitiveKind::SessionId, &h.process),
+                    "mode": h.mode,
+                })).collect::<Vec<_>>(),
             })).collect::<Vec<_>>(),
             "fixes": d.fixes.iter().map(|fix| json!({
                 "title": policy.opaque(&fix.title),
                 "detail": policy.opaque(&fix.detail),
                 "sql": fix.sql.as_deref().map(|sql| policy.sql(sql)),
-                "finding": fix.finding,
+                "finding": fix.finding.as_deref().map(|id| mask_finding_id_str(id, policy, masker, known_findings)),
                 "kind": fix.kind,
             })).collect::<Vec<_>>(),
         })).collect::<Vec<_>>(),
@@ -125,16 +161,30 @@ pub fn deadlocks(report: &DeadlockReport, policy: culprit_model::disclosure::Sql
 mod tests {
     use super::*;
 
-    fn test_policy() -> culprit_model::disclosure::SqlDisclosure {
-        let roster = culprit_portable_roster::builtin_roster();
-        let engine = roster.require(&culprit_core::engine_ids::POSTGRES).unwrap();
-        culprit_model::disclosure::SqlDisclosure::redacted(engine.grammar())
+    fn test_engine() -> ResolvedEngine {
+        culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::POSTGRES).unwrap()
+    }
+
+    fn test_policy() -> SqlDisclosure {
+        SqlDisclosure::redacted(test_engine().grammar())
+    }
+
+    fn granted_policy() -> SqlDisclosure {
+        struct Granted;
+        impl culprit_model::disclosure::QueryAccess for Granted {
+            fn allows_original_sql(&self, _: &culprit_core::EngineId) -> bool {
+                true
+            }
+        }
+        SqlDisclosure::at_publication(test_engine(), &Granted)
     }
 
     #[test]
     fn shared_and_unresolved_deadlock_history_never_becomes_a_database_count() {
         use culprit_core::{Deadlock, MeasurementScope};
 
+        let engine = test_engine();
+        let masker = IdentityMasker::unstamped();
         for scope in [
             None,
             Some(MeasurementScope::Server),
@@ -155,17 +205,21 @@ mod tests {
                     note: Some("Original source limitation".into()),
                     ..Default::default()
                 };
-                let response = deadlocks(&report, test_policy());
-                assert_eq!(response["scope"], json!(scope));
-                for field in ["count", "counted", "counted_since"] {
-                    assert!(response[field].is_null(), "unqualified database {field}");
+                for (policy, expected_note) in
+                    [(granted_policy(), "Original source limitation"), (test_policy(), "…")]
+                {
+                    let response = deadlocks(&report, engine, policy, &masker, None);
+                    assert_eq!(response["scope"], json!(scope));
+                    for field in ["count", "counted", "counted_since"] {
+                        assert!(response[field].is_null(), "unqualified database {field}");
+                    }
+                    assert_eq!(response["history"]["graph_count"], report.deadlocks.len());
+                    assert_eq!(response["history"]["counted"], 72.0);
+                    assert_eq!(response["history"]["counted_since"], "2026-11-01T00:00:00Z");
+                    assert_eq!(response["deadlocks"].as_array().unwrap().len(), report.deadlocks.len());
+                    assert_eq!(response["note"], expected_note);
+                    assert!(response["database_scope_note"].as_str().is_some_and(|note| !note.is_empty()));
                 }
-                assert_eq!(response["history"]["graph_count"], report.deadlocks.len());
-                assert_eq!(response["history"]["counted"], 72.0);
-                assert_eq!(response["history"]["counted_since"], "2026-11-01T00:00:00Z");
-                assert_eq!(response["deadlocks"].as_array().unwrap().len(), report.deadlocks.len());
-                assert_eq!(response["note"], "Original source limitation");
-                assert!(response["database_scope_note"].as_str().is_some_and(|note| !note.is_empty()));
             }
         }
     }
@@ -178,7 +232,7 @@ mod tests {
             counted_since: Some("2026-11-01T00:00:00Z".into()),
             ..Default::default()
         };
-        let response = deadlocks(&report, test_policy());
+        let response = deadlocks(&report, test_engine(), test_policy(), &IdentityMasker::unstamped(), None);
         assert_eq!(response["scope"], "database");
         assert_eq!(response["count"], 0);
         assert_eq!(response["counted"], 72.0);
@@ -209,12 +263,13 @@ mod tests {
     fn complete_empty_observation_is_distinct_from_missing_permissions() {
         culprit_core::i18n::scope("en", || {
             let mut live = live();
-            let known = blocking(&live);
+            let masker = IdentityMasker::unstamped();
+            let known = blocking(&live, granted_policy(), &masker);
             assert_eq!(known["incomplete"], false);
             assert_eq!(known["notes"], json!([]));
             assert_eq!(known["summary"], "Nothing is blocked.");
             live.notes.push("Lock permissions are missing.".into());
-            let incomplete = blocking(&live);
+            let incomplete = blocking(&live, granted_policy(), &masker);
             assert_eq!(incomplete["incomplete"], true);
             assert_eq!(incomplete["notes"], json!(live.notes));
             assert_eq!(incomplete["waiting"], 0);
@@ -225,7 +280,7 @@ mod tests {
     fn an_unresolved_wait_does_not_report_a_healthy_empty_graph() {
         let mut live = live();
         live.sessions.push(session("51", None));
-        let response = blocking(&live);
+        let response = blocking(&live, granted_policy(), &IdentityMasker::unstamped());
         assert_eq!(response["incomplete"], true);
         assert_ne!(response["summary"], "Nothing is blocked.");
     }
@@ -240,7 +295,7 @@ mod tests {
             &[],
             &[],
         );
-        let response = blocking(&live);
+        let response = blocking(&live, granted_policy(), &IdentityMasker::unstamped());
         assert_eq!(response["waiting"], 1);
         assert_eq!(response["chains"].as_array().unwrap().len(), 1);
         assert_eq!(response["incomplete"], true);
@@ -262,7 +317,7 @@ mod tests {
         );
         live.sessions[0].sql = Some("DELETE FROM replacement_request".into());
         live.sessions[0].application = Some("replacement-program".into());
-        let response = blocking(&live);
+        let response = blocking(&live, granted_policy(), &IdentityMasker::unstamped());
         let tree = &response["chains"][0]["tree"];
         assert_eq!(tree["sql"], "SELECT original_owner");
         assert_eq!(tree["application"], "original-program");
@@ -287,7 +342,7 @@ mod tests {
             &[],
             &["20".into()],
         );
-        let response = blocking(&live);
+        let response = blocking(&live, granted_policy(), &IdentityMasker::unstamped());
         let middle = &response["chains"][0]["tree"]["blocks"][0];
         assert_eq!(response["waiting"], 2);
         assert_eq!(middle["session"], "20");

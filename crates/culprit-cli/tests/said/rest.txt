@@ -467,7 +467,7 @@ $ culprit --format sarif drift <repo>/fixtures/mssql-demo.report.json <repo>/fix
             }
           ],
           "message": {
-            "text": "shop.order_items.ix_order_items_order_id"
+            "text": "shop.order_items.ix_order_items_order_id exists in mssql-demo-staging but not in mssql-demo."
           },
           "ruleId": "drift:index"
         },
@@ -489,7 +489,7 @@ $ culprit --format sarif drift <repo>/fixtures/mssql-demo.report.json <repo>/fix
             }
           ],
           "message": {
-            "text": "shop.support_tickets.ix_support_tickets_priority"
+            "text": "shop.support_tickets.ix_support_tickets_priority exists in mssql-demo but not in mssql-demo-staging."
           },
           "ruleId": "drift:index"
         },
@@ -511,7 +511,7 @@ $ culprit --format sarif drift <repo>/fixtures/mssql-demo.report.json <repo>/fix
             }
           ],
           "message": {
-            "text": "shop.orders.ix_orders_channel"
+            "text": "shop.orders has the same index under different names: ix_orders_channel in mssql-demo, ix_orders_by_channel in mssql-demo-staging."
           },
           "ruleId": "drift:index"
         },
@@ -533,7 +533,7 @@ $ culprit --format sarif drift <repo>/fixtures/mssql-demo.report.json <repo>/fix
             }
           ],
           "message": {
-            "text": "archive.child"
+            "text": "archive.child exists in mssql-demo but not in mssql-demo-staging."
           },
           "ruleId": "drift:table"
         },
@@ -555,7 +555,7 @@ $ culprit --format sarif drift <repo>/fixtures/mssql-demo.report.json <repo>/fix
             }
           ],
           "message": {
-            "text": "archive.hot"
+            "text": "archive.hot exists in mssql-demo but not in mssql-demo-staging."
           },
           "ruleId": "drift:table"
         },
@@ -577,7 +577,7 @@ $ culprit --format sarif drift <repo>/fixtures/mssql-demo.report.json <repo>/fix
             }
           ],
           "message": {
-            "text": "shop.customers.email"
+            "text": "shop.customers.email is ? in mssql-demo and ? in mssql-demo-staging."
           },
           "ruleId": "drift:column"
         },
@@ -599,7 +599,7 @@ $ culprit --format sarif drift <repo>/fixtures/mssql-demo.report.json <repo>/fix
             }
           ],
           "message": {
-            "text": "compatibility_level"
+            "text": "compatibility_level is ? in mssql-demo and ? in mssql-demo-staging."
           },
           "ruleId": "drift:setting"
         },
@@ -621,7 +621,7 @@ $ culprit --format sarif drift <repo>/fixtures/mssql-demo.report.json <repo>/fix
             }
           ],
           "message": {
-            "text": "is_read_committed_snapshot_on"
+            "text": "is_read_committed_snapshot_on is ? in mssql-demo and ? in mssql-demo-staging."
           },
           "ruleId": "drift:setting"
         },
@@ -643,7 +643,7 @@ $ culprit --format sarif drift <repo>/fixtures/mssql-demo.report.json <repo>/fix
             }
           ],
           "message": {
-            "text": "version"
+            "text": "mssql-demo runs 16.0.4295.3 and mssql-demo-staging runs 16.0.4175.1."
           },
           "ruleId": "drift:version"
         }
