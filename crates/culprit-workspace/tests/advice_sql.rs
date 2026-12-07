@@ -1028,6 +1028,12 @@ fn deadlock_redaction_uses_one_path_scrubbing_fix_sql_and_process_database_acros
         .iter()
         .find(|f| f.kind == Some(DeadlockFixKind::ReadCommittedSnapshot))
         .expect("live deadlock keeps RCSI fix");
+    let expected_rcsi = format!(
+        "{}{}{}",
+        culprit_mssql_portable::advice_fragments::ALTER_DATABASE.as_str(),
+        culprit_model::SensitiveKind::DatabaseName.sql_placeholder(),
+        culprit_mssql_portable::advice_fragments::SET_RCSI_WITH_ROLLBACK.as_str(),
+    );
     assert_eq!(
         live_rcsi
             .sql
@@ -1035,7 +1041,7 @@ fn deadlock_redaction_uses_one_path_scrubbing_fix_sql_and_process_database_acros
             .unwrap()
             .render(culprit_model::AdviceDisclosure::Granted, mssql.dialect(), mssql.grammar())
             .unwrap(),
-        "ALTER DATABASE [database] SET READ_COMMITTED_SNAPSHOT ON;"
+        expected_rcsi
     );
 
     // 2. XE XML import path via culprit_plans::events::parse_in (reaches WASM, Tauri, and CLI logs).
@@ -1065,8 +1071,8 @@ fn deadlock_redaction_uses_one_path_scrubbing_fix_sql_and_process_database_acros
     let batch_json = serde_json::to_string(&batch_presented).unwrap();
     assert!(!batch_json.contains(canary_xml), "XE XML batch leaked db canary at Granted: {batch_json}");
     assert!(
-        batch_json.contains("ALTER DATABASE [database] SET READ_COMMITTED_SNAPSHOT ON;"),
-        "XE XML batch must render redacted RCSI placeholder: {batch_json}"
+        batch_json.contains(&expected_rcsi),
+        "XE XML batch must render redacted RCSI placeholder ({expected_rcsi}): {batch_json}"
     );
 
     // 3. Retained DeadlockEvent::redact_for_grammar must clear process.database as well.
@@ -1231,6 +1237,12 @@ fn present_json_for_owners_presents_classified_deadlocks_with_zero_or_multiple_o
     let mssql = roster.require(&MSSQL).unwrap();
     let pg = roster.require(&POSTGRES).unwrap();
 
+    let expected_rcsi = format!(
+        "{}{}{}",
+        culprit_mssql_portable::advice_fragments::ALTER_DATABASE.as_str(),
+        culprit_model::SensitiveKind::DatabaseName.sql_placeholder(),
+        culprit_mssql_portable::advice_fragments::SET_RCSI_WITH_ROLLBACK.as_str(),
+    );
     let mut dl = Deadlock::new(
         "system_health",
         Some("2026-10-25T03:30:00Z".into()),
@@ -1239,6 +1251,9 @@ fn present_json_for_owners_presents_classified_deadlocks_with_zero_or_multiple_o
                 id: "p1".into(),
                 session: Some("61".into()),
                 victim: true,
+                statement: Some("SELECT id FROM dbo.orders WHERE note = N'CANARY_WINDOW_VAL'".into()),
+                procedure: Some("canary_window_db.dbo.sp_win".into()),
+                login: Some("canary_window_login".into()),
                 database: Some("canary_window_db".into()),
                 ..Default::default()
             },
@@ -1254,7 +1269,7 @@ fn present_json_for_owners_presents_classified_deadlocks_with_zero_or_multiple_o
             DeadlockResource {
                 id: "r1".into(),
                 kind: "keylock".into(),
-                object: Some("dbo.orders".into()),
+                object: Some("canary_window_db.dbo.orders".into()),
                 index: Some("ix_orders_status".into()),
                 holders: vec![LockHolder { process: "p1".into(), mode: Some("S".into()) }],
                 waiters: vec![LockHolder { process: "p2".into(), mode: Some("X".into()) }],
@@ -1262,7 +1277,7 @@ fn present_json_for_owners_presents_classified_deadlocks_with_zero_or_multiple_o
             DeadlockResource {
                 id: "r2".into(),
                 kind: "keylock".into(),
-                object: Some("dbo.orders".into()),
+                object: Some("canary_window_db.dbo.orders".into()),
                 index: Some("PK_orders".into()),
                 holders: vec![LockHolder { process: "p2".into(), mode: Some("X".into()) }],
                 waiters: vec![LockHolder { process: "p1".into(), mode: Some("S".into()) }],
@@ -1273,14 +1288,17 @@ fn present_json_for_owners_presents_classified_deadlocks_with_zero_or_multiple_o
     assert!(dl.fixes.iter().any(|f| f.sql.is_some()), "classified MSSQL key-lookup deadlock has RCSI fix SQL");
 
     // 1. WindowTelemetry with zero other engine-tagged fields (only the classified deadlock).
+    // Presenting an unredacted classified deadlock at Redacted level must apply deadlock redaction itself.
     let telemetry = WindowTelemetry { deadlocks: vec![dl.clone()], ..Default::default() };
     let presented_single =
         culprit_model::present_json_for_owners(&telemetry, &roster, AdviceDisclosure::Redacted).unwrap();
     let single_json = serde_json::to_string(&presented_single).unwrap();
-    assert!(!single_json.contains("canary_window_db"), "redacted window telemetry leaked db canary: {single_json}");
+    for canary in ["canary_window_db", "CANARY_WINDOW_VAL", "canary_window_login"] {
+        assert!(!single_json.contains(canary), "redacted window telemetry leaked `{canary}`: {single_json}");
+    }
     assert!(
-        single_json.contains("ALTER DATABASE [database] SET READ_COMMITTED_SNAPSHOT ON;"),
-        "window telemetry with classified deadlock must render RCSI SQL as string: {single_json}"
+        single_json.contains(&expected_rcsi),
+        "window telemetry with classified deadlock must render RCSI SQL as string ({expected_rcsi}): {single_json}"
     );
     for fix in presented_single["deadlocks"][0]["fixes"].as_array().unwrap() {
         if let Some(sql) = fix.get("sql")
@@ -1300,10 +1318,12 @@ fn present_json_for_owners_presents_classified_deadlocks_with_zero_or_multiple_o
     let multi = MultiOwnerWindow { other_engine: POSTGRES, telemetry: telemetry.clone() };
     let presented_multi = culprit_model::present_json_for_owners(&multi, &roster, AdviceDisclosure::Redacted).unwrap();
     let multi_json = serde_json::to_string(&presented_multi).unwrap();
-    assert!(!multi_json.contains("canary_window_db"), "multi-owner window leaked db canary: {multi_json}");
+    for canary in ["canary_window_db", "CANARY_WINDOW_VAL", "canary_window_login"] {
+        assert!(!multi_json.contains(canary), "multi-owner window leaked `{canary}`: {multi_json}");
+    }
     assert!(
-        multi_json.contains("ALTER DATABASE [database] SET READ_COMMITTED_SNAPSHOT ON;"),
-        "multi-owner window must render MSSQL deadlock fix SQL as string: {multi_json}"
+        multi_json.contains(&expected_rcsi),
+        "multi-owner window must render MSSQL deadlock fix SQL as string ({expected_rcsi}): {multi_json}"
     );
 
     // 3. Roster omitting MSSQL must refuse both present_json_for_owners and present_json_for_engine (fail closed).
@@ -1646,6 +1666,12 @@ fn deadlock_redaction_does_not_classify_and_is_idempotent_across_every_fix_kind(
         .iter()
         .find(|f| f.kind == Some(DeadlockFixKind::ReadCommittedSnapshot))
         .expect("MSSQL key-lookup keeps RCSI fix");
+    let expected_rcsi = format!(
+        "{}{}{}",
+        culprit_mssql_portable::advice_fragments::ALTER_DATABASE.as_str(),
+        culprit_model::SensitiveKind::DatabaseName.sql_placeholder(),
+        culprit_mssql_portable::advice_fragments::SET_RCSI_WITH_ROLLBACK.as_str(),
+    );
     assert_eq!(
         rcsi.sql.as_ref().expect("RCSI SQL must survive repeated redaction").render(
             AdviceDisclosure::Granted,
@@ -1653,7 +1679,7 @@ fn deadlock_redaction_does_not_classify_and_is_idempotent_across_every_fix_kind(
             mssql.grammar()
         )
         .unwrap(),
-        "ALTER DATABASE [database] SET READ_COMMITTED_SNAPSHOT ON;"
+        expected_rcsi
     );
 
     // 2. MySQL KeyLookup (PrimaryKey + Retry).
@@ -1894,4 +1920,172 @@ fn warehouse_deadlock_replay_routes_projected_deadlocks_through_redaction() {
         block.contains("deadlock::classify_in") && block.contains("deadlock::redact_in"),
         "warehouse deadlock replay must classify once at ingress and redact before storing: {block}"
     );
+}
+
+#[test]
+fn deadlock_advice_engine_persists_on_wire_validates_on_read_and_survives_round_trip() {
+    use culprit_core::{
+        WindowTelemetry,
+        deadlock::{Deadlock, DeadlockProcess, DeadlockResource, LockHolder},
+        engine_ids::{MSSQL, POSTGRES},
+    };
+    use culprit_model::{AdviceDisclosure, EngineId, EngineOwners};
+
+    let roster = culprit_portable_roster::builtin_roster();
+    let pg_only = culprit_portable_roster::builtin_subset(&[POSTGRES]).unwrap();
+    let mssql = roster.require(&MSSQL).unwrap();
+    let pg = roster.require(&POSTGRES).unwrap();
+    let expected_rcsi = format!(
+        "{}{}{}",
+        culprit_mssql_portable::advice_fragments::ALTER_DATABASE.as_str(),
+        culprit_model::SensitiveKind::DatabaseName.sql_placeholder(),
+        culprit_mssql_portable::advice_fragments::SET_RCSI_WITH_ROLLBACK.as_str(),
+    );
+
+    let mut dl = Deadlock::new(
+        "system_health",
+        Some("2026-10-25T03:30:00Z".into()),
+        vec![
+            DeadlockProcess {
+                id: "p1".into(),
+                session: Some("61".into()),
+                victim: true,
+                statement: Some("SELECT id FROM dbo.orders WHERE note = N'CANARY_RT_VAL'".into()),
+                database: Some("canary_rt_db".into()),
+                ..Default::default()
+            },
+            DeadlockProcess {
+                id: "p2".into(),
+                session: Some("64".into()),
+                victim: false,
+                database: Some("canary_rt_db".into()),
+                ..Default::default()
+            },
+        ],
+        vec![
+            DeadlockResource {
+                id: "r1".into(),
+                kind: "keylock".into(),
+                object: Some("canary_rt_db.dbo.orders".into()),
+                index: Some("ix_orders_status".into()),
+                holders: vec![LockHolder { process: "p1".into(), mode: Some("S".into()) }],
+                waiters: vec![LockHolder { process: "p2".into(), mode: Some("X".into()) }],
+            },
+            DeadlockResource {
+                id: "r2".into(),
+                kind: "keylock".into(),
+                object: Some("canary_rt_db.dbo.orders".into()),
+                index: Some("PK_orders".into()),
+                holders: vec![LockHolder { process: "p2".into(), mode: Some("X".into()) }],
+                waiters: vec![LockHolder { process: "p1".into(), mode: Some("S".into()) }],
+            },
+        ],
+    );
+    culprit_core::deadlock::classify_in(mssql.spec(), &mut dl);
+
+    // 1. Wire JSON persists `advice_engine` and round-trips cleanly inside an admitted roster.
+    let wire = serde_json::to_string(&dl).unwrap();
+    let wire_val: serde_json::Value = serde_json::from_str(&wire).unwrap();
+    assert_eq!(
+        wire_val.get("advice_engine").and_then(|v| v.as_str()),
+        Some("mssql"),
+        "wire Deadlock must persist advice_engine: {wire}"
+    );
+    let round_tripped: Deadlock =
+        culprit_model::with_roster_advice_fragments(&roster, None, || serde_json::from_str(&wire))
+            .expect("admitted roster must deserialize wire Deadlock with its own fragments");
+    assert_eq!(round_tripped, dl);
+    assert_eq!(round_tripped.advice_engine(), Some(&MSSQL));
+
+    // 2. Round-tripped Deadlock works in zero-owner and multi-owner containers at Granted and Redacted.
+    #[derive(serde::Serialize, EngineOwners)]
+    #[engine_owners(api = culprit_model)]
+    struct MultiOwnerWindow {
+        other_engine: EngineId,
+        telemetry: WindowTelemetry,
+    }
+    let telemetry = WindowTelemetry { deadlocks: vec![round_tripped.clone()], ..Default::default() };
+    let multi = MultiOwnerWindow { other_engine: POSTGRES, telemetry: telemetry.clone() };
+
+    let zero_redacted =
+        culprit_model::present_json_for_owners(&telemetry, &roster, AdviceDisclosure::Redacted).unwrap();
+    let zero_redacted_json = serde_json::to_string(&zero_redacted).unwrap();
+    assert!(!zero_redacted_json.contains("canary_rt_db"), "redacted round-trip leaked db: {zero_redacted_json}");
+    assert!(!zero_redacted_json.contains("CANARY_RT_VAL"), "redacted round-trip leaked val: {zero_redacted_json}");
+    assert!(zero_redacted_json.contains(&expected_rcsi), "missing RCSI SQL: {zero_redacted_json}");
+
+    let multi_granted = culprit_model::present_json_for_owners(&multi, &roster, AdviceDisclosure::Granted).unwrap();
+    let multi_granted_json = serde_json::to_string(&multi_granted).unwrap();
+    assert!(
+        multi_granted_json.contains("[canary_rt_db]"),
+        "granted multi-owner round-trip must render database name: {multi_granted_json}"
+    );
+
+    // 3. Reversed JSON key order (`fixes` before `advice_engine`) still validates against `advice_engine`.
+    let reversed = serde_json::json!({
+        "fixes": wire_val["fixes"],
+        "id": wire_val["id"],
+        "at": wire_val["at"],
+        "source": wire_val["source"],
+        "processes": wire_val["processes"],
+        "resources": wire_val["resources"],
+        "pattern": wire_val["pattern"],
+        "objects": wire_val["objects"],
+        "headline": wire_val["headline"],
+        "explanation": wire_val["explanation"],
+        "advice_engine": "mssql",
+    });
+    let reversed_str = serde_json::to_string(&reversed).unwrap();
+    let decoded_reversed: Deadlock =
+        culprit_model::with_roster_advice_fragments(&roster, None, || serde_json::from_str(&reversed_str))
+            .expect("Deadlock deserialize must work when fixes precedes advice_engine");
+    assert_eq!(decoded_reversed, dl);
+
+    // 4. Foreign-owner refusal on read AND on presentation (roster omitting MSSQL).
+    assert!(
+        culprit_model::with_roster_advice_fragments(&pg_only, None, || serde_json::from_str::<Deadlock>(&wire))
+            .is_err(),
+        "Deadlock with unadmitted advice_engine must be refused on read"
+    );
+    assert!(
+        culprit_model::present_json_for_owners(&multi, &pg_only, AdviceDisclosure::Granted).is_err(),
+        "multi-owner container with round-tripped foreign Deadlock must fail closed under pg_only"
+    );
+    assert!(
+        culprit_model::present_json_for_engine(&telemetry, pg, &pg_only, AdviceDisclosure::Granted).is_err(),
+        "present_json_for_engine must refuse round-tripped foreign Deadlock"
+    );
+
+    // 5. Deadlock carrying advice SQL without `advice_engine` must be refused on read.
+    let mut missing_owner = wire_val.clone();
+    missing_owner.as_object_mut().unwrap().remove("advice_engine");
+    let missing_owner_str = serde_json::to_string(&missing_owner).unwrap();
+    assert!(
+        culprit_model::with_roster_advice_fragments(&roster, Some(mssql), || {
+            serde_json::from_str::<Deadlock>(&missing_owner_str)
+        })
+        .is_err(),
+        "Deadlock carrying advice SQL without advice_engine must be refused on read"
+    );
+
+    // 6. Deadlock carrying a foreign engine's fragment or forged product text under `advice_engine: "mssql"`
+    // must be refused on read even when both Postgres and MSSQL are admitted.
+    for bad_fragment in ["VACUUM ANALYZE ", "SELECT 'forged'"] {
+        let mut forged = reversed.clone();
+        forged["fixes"] = serde_json::json!([{
+            "title": "Fix",
+            "detail": "Detail",
+            "sql": { "parts": [{ "kind": "product", "text": bad_fragment }] },
+            "finding": null,
+            "kind": null
+        }]);
+        let forged_str = serde_json::to_string(&forged).unwrap();
+        assert!(
+            culprit_model::with_roster_advice_fragments(&roster, Some(pg), || {
+                serde_json::from_str::<Deadlock>(&forged_str)
+            })
+            .is_err(),
+            "Deadlock with advice_engine=mssql must refuse non-MSSQL fragment `{bad_fragment}`"
+        );
+    }
 }

@@ -156,9 +156,15 @@ fn xe_xml_key_lookup_deadlock_redacts_fix_sql_and_clears_process_database() {
         .find(|f| f.kind == Some(culprit_model::deadlock::DeadlockFixKind::ReadCommittedSnapshot))
         .expect("key-lookup deadlock produces RCSI fix");
     let sql = rcsi.sql.as_ref().expect("RCSI fix carries AdviceSql");
+    let expected_rcsi = format!(
+        "{}{}{}",
+        crate::advice_fragments::ALTER_DATABASE.as_str(),
+        culprit_model::SensitiveKind::DatabaseName.sql_placeholder(),
+        crate::advice_fragments::SET_RCSI_WITH_ROLLBACK.as_str(),
+    );
     for disclosure in [culprit_model::AdviceDisclosure::Granted, culprit_model::AdviceDisclosure::Redacted] {
         let rendered = sql.render(disclosure, crate::profile::PLAN.dialect, &crate::GRAMMAR).unwrap();
-        assert_eq!(rendered, "ALTER DATABASE [database] SET READ_COMMITTED_SNAPSHOT ON;");
+        assert_eq!(rendered, expected_rcsi);
         assert!(!rendered.contains(canary_db), "rendered RCSI fix leaked canary db: {rendered}");
     }
     let wire = serde_json::to_string(graph).unwrap();
