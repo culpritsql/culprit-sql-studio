@@ -111,6 +111,7 @@ pub struct Reports<'a> {
     pub(crate) store: &'a crate::store::Store,
     pub(crate) roster: &'a Arc<culprit_core::Roster>,
     pub(crate) checks: &'a [Arc<dyn Check>],
+    pub(crate) secrets: Option<&'a Arc<dyn crate::secrets::SecretStore>>,
 }
 
 struct RouteReportInput {
@@ -153,6 +154,12 @@ impl Reports<'_> {
         Ok(self.paths.reports_dir(name))
     }
 
+    fn has_workspace_redaction_key(&self) -> bool {
+        self.secrets.is_some_and(|store| {
+            crate::redaction_ingress::RedactionIngress::load(&self.paths.config, store.as_ref()).is_ok()
+        })
+    }
+
     pub(crate) async fn background<T: Send + 'static>(
         &self,
         read: impl for<'a> FnOnce(Reports<'a>) -> Result<T> + Send + 'static,
@@ -160,9 +167,10 @@ impl Reports<'_> {
         let paths = Paths { config: self.paths.config.clone(), data: self.paths.data.clone() };
         let checks = self.checks.to_vec();
         let roster = self.roster.clone();
+        let secrets = self.secrets.cloned();
         crate::run_blocking(move || {
             let store = crate::store::Store::new(&paths);
-            read(Reports { paths: &paths, store: &store, roster: &roster, checks: &checks })
+            read(Reports { paths: &paths, store: &store, roster: &roster, checks: &checks, secrets: secrets.as_ref() })
         })
         .await
     }
@@ -182,7 +190,7 @@ impl Reports<'_> {
     /// The newest saved report, or the newest one scanned with a window of `window_minutes` when given, read the way a
     /// scan taken now would read the same data ([`crate::Workspace::analyze_file`]).
     pub fn latest_report(&self, name: &str, window_minutes: Option<u32>) -> Result<Option<Report>> {
-        self.latest_report_with_secrets(name, window_minutes, None)
+        self.latest_report_with_secrets(name, window_minutes, self.secrets.map(|store| store.as_ref()))
     }
 
     pub(crate) fn latest_report_with_secrets(
@@ -202,7 +210,13 @@ impl Reports<'_> {
         population: Option<&culprit_core::telemetry::NativeIdentity>,
     ) -> Result<Option<Report>> {
         let (directory, row) = self.try_reports_target(name)?;
-        self.latest_saved_in(&directory, row.as_ref(), None, window_minutes, population)
+        self.latest_saved_in(
+            &directory,
+            row.as_ref(),
+            self.secrets.map(|store| store.as_ref()),
+            window_minutes,
+            population,
+        )
     }
 
     fn latest_saved_in(
@@ -262,7 +276,10 @@ impl Reports<'_> {
             }
         };
         let path = report_path_at(&directory, &route.name, selected)?;
-        let (input, collected) = reports::load_route_input(&path, selected, route, self.roster, purpose)?;
+        let (mut input, collected, owned) = reports::load_route_input(&path, selected, route, self.roster, purpose)?;
+        if !(owned && self.has_workspace_redaction_key()) {
+            input.detach_redaction_tokens();
+        }
         if report_id.is_none()
             && (window.is_some_and(|window| {
                 input.snapshot.options.as_ref().map(|options| options.window_in_minutes()) != Some(window)
@@ -291,15 +308,16 @@ impl Reports<'_> {
 
     pub(crate) fn select_from_latest<T>(
         &self,
-        directory: &std::path::Path,
+        name: &str,
         window_minutes: Option<u32>,
         select: impl FnOnce(ReportSelection<'_>) -> Result<T>,
     ) -> Result<Option<(Report, T)>> {
+        let (directory, row) = self.try_reports_target(name)?;
         let window_minutes = crate::window::validate_optional_minutes(window_minutes)?;
-        let Some(summary) = reports::latest_selected_summary(directory, window_minutes, None)? else {
+        let Some(summary) = reports::latest_selected_summary(&directory, window_minutes, None)? else {
             return Ok(None);
         };
-        self.select_from_file(&directory.join(format!("{}.json", summary.id)), select).map(Some)
+        self.select_from_saved_file(&directory.join(format!("{}.json", summary.id)), row.as_ref(), select).map(Some)
     }
 
     pub(crate) fn select_from_file<T>(
@@ -309,6 +327,20 @@ impl Reports<'_> {
     ) -> Result<(Report, T)> {
         let mut input = reports::load_selection_input(path, self.roster)?;
         input.detach_redaction_tokens();
+        self.select_from_input(path, input, select)
+    }
+
+    fn select_from_saved_file<T>(
+        &self,
+        path: &std::path::Path,
+        row: Option<&crate::store::StoredConnection>,
+        select: impl FnOnce(ReportSelection<'_>) -> Result<T>,
+    ) -> Result<(Report, T)> {
+        let retain_stamps = row.is_some() && self.has_workspace_redaction_key();
+        let (mut input, owned) = reports::load_saved_selection_input(path, row.filter(|_| retain_stamps), self.roster)?;
+        if !owned {
+            input.detach_redaction_tokens();
+        }
         self.select_from_input(path, input, select)
     }
 
@@ -350,12 +382,12 @@ impl Reports<'_> {
 
     pub(crate) fn select_from_report_at<T>(
         &self,
-        directory: &std::path::Path,
         name: &str,
         report_id: &str,
         select: impl FnOnce(ReportSelection<'_>) -> Result<T>,
     ) -> Result<(Report, T)> {
-        self.select_from_file(&report_path_at(directory, name, report_id)?, select)
+        let (directory, row) = self.try_reports_target(name)?;
+        self.select_from_saved_file(&report_path_at(&directory, name, report_id)?, row.as_ref(), select)
     }
 
     pub(crate) fn latest_comparison_report(&self, route: &crate::connection::SavedRoute) -> Result<Option<Report>> {
@@ -566,7 +598,7 @@ impl Reports<'_> {
     }
 
     pub fn report_at(&self, name: &str, report_id: &str) -> Result<Report> {
-        self.report_at_with_secrets(name, report_id, None)
+        self.report_at_with_secrets(name, report_id, self.secrets.map(|store| store.as_ref()))
     }
 
     pub(crate) fn report_at_with_secrets(

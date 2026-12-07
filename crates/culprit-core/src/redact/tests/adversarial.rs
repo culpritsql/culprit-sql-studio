@@ -635,3 +635,44 @@ fn statement_state_machine_hints_ddl_option_dollars_settings_and_copy_never_leak
         assert_redacted_and_idempotent(&id, grammar, copy_no_semi, "987654321");
     }
 }
+
+#[test]
+fn resource_bounds_depth_cap_strip_cap_and_unambiguous_escape_prefix_hold() {
+    let roster = culprit_portable_roster::builtin_roster();
+    let deep_sql = format!("SELECT {}1{}", "(".repeat(1_000), ")".repeat(1_000));
+    let deep_prose = format!("Query `{deep_sql}` done");
+
+    for owner in roster.engines() {
+        let id = owner.id();
+        let grammar = owner.grammar();
+        assert_eq!(
+            crate::redact::redact_sql_for_grammar(&deep_sql, grammar),
+            "…",
+            "{id:?} must fail closed when parenthesis nesting exceeds the cap"
+        );
+        let prose_out = crate::redact::redact_prose_for_grammar(&deep_prose, grammar);
+        assert!(
+            prose_out.contains('…') && !prose_out.contains("done"),
+            "{id:?} prose code span must fail closed past depth cap: {prose_out:?}"
+        );
+    }
+
+    let oversize_parts = "[db].[dbo].[orders].[col] ".repeat((culprit_model::sql::MAX_REDACT_INPUT_BYTES / 26) + 2);
+    assert!(oversize_parts.len() > culprit_model::sql::MAX_REDACT_INPUT_BYTES);
+    assert_eq!(culprit_model::sql::strip_database(&oversize_parts), "…");
+    assert_eq!(culprit_model::sql::strip_parts(&oversize_parts, 2), "…");
+
+    // Unambiguous E'...' must not roll back fail-closed truncation across earlier unambiguous identifiers.
+    for id in [crate::engine_ids::POSTGRES, crate::engine_ids::YUGABYTE] {
+        let grammar = roster.require(&id).unwrap().grammar();
+        let sql = r#"SELECT "orders"."esc" = E'can\'ary-pg-esc' AND "secret_dq_ident_pg'" = 987654321 AND "orders"."dir" = 'C:\' AND "orders"."tok" = 'CANARY_AFTER_DIR'"#;
+        let out = crate::redact::redact_sql_for_grammar(sql, grammar);
+        assert!(
+            out.contains("secret_dq_ident_pg"),
+            "{id:?} must keep unambiguous quoted identifier before 'C:\\': {out:?}"
+        );
+        for canary in ["ary-pg-esc", "987654321", "CANARY_AFTER_DIR"] {
+            assert!(!out.contains(canary), "{id:?} leaked {canary}: {out:?}");
+        }
+    }
+}
