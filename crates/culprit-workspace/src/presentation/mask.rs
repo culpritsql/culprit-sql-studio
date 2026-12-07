@@ -809,4 +809,41 @@ mod tests {
         );
         assert_ne!(masked_long, long_finding.id);
     }
+
+    #[test]
+    fn mask_message_masks_every_text_arg_and_bounds_measurements_and_timestamps() {
+        use std::collections::BTreeMap;
+        const CANARY: &str = "CANARY_MASK_MSG_ARG_9876543";
+        let policy = redacted_pg();
+        let ingress = RedactionIngress::from_test_secret(&culprit_core::Secret::from("51".repeat(32))).unwrap();
+        let masker = IdentityMasker::keyed(ingress);
+        let english = culprit_model::i18n::english();
+
+        for key in english.keys() {
+            let template = english.message(key).expect("english key has template");
+            let arg_kinds = culprit_model::i18n::argument_kinds(template).expect("english template parses");
+            let arguments: BTreeMap<String, MessageValue> = arg_kinds
+                .keys()
+                .map(|name| (name.clone(), MessageValue::Text(CANARY.to_owned())))
+                .collect();
+            let mut text = LocalizedText::new(Message::Catalog { key: key.to_owned(), arguments });
+            mask_localized_text(&mut text, policy, &masker);
+            let wire = serde_json::to_string(&text).unwrap();
+            assert!(!wire.contains(CANARY), "mask_localized_text leaked canary in wire for {key}: {wire}");
+            assert!(!text.text().contains(CANARY), "mask_localized_text leaked canary in text for {key}: {}", text.text());
+        }
+
+        // Exact measurements and timestamps enforce tight digit bounds and calendar/clock validation.
+        assert!(is_exact_measurement("1,234,567"));
+        assert!(is_exact_measurement(&"9".repeat(39)));
+        assert!(!is_exact_measurement(&"9".repeat(40)));
+        assert!(!is_exact_measurement(&format!("1{}", ",".repeat(50))));
+        assert!(is_timestamp("2026-02-28T23:59:59.123456789Z"));
+        assert!(!is_timestamp("9999-99-99T99:99:99Z"));
+        assert!(!is_timestamp("2026-01-01T00:00:00.1234567890Z"));
+        assert!(is_timestamp_scan_id("20261011T120001.123456789Z"));
+        assert!(!is_timestamp_scan_id("99999999T999999Z"));
+        assert!(!is_timestamp_scan_id("20260229T120001Z"));
+        assert!(!is_timestamp_scan_id("20261011T120001.1234567890Z"));
+    }
 }

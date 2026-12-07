@@ -981,4 +981,129 @@ mod tests {
         assert_eq!(repl.measurements.properties.get("slot_name"), repl.slot_name.as_ref());
         assert!(repl.is_valid());
     }
+
+    #[cfg(not(culprit_browser_catalog))]
+    #[test]
+    fn redact_scoped_message_masks_every_text_argument_across_every_registered_catalog_key_and_keeps_closed_relation_keywords() {
+        const CANARY: &str = "CANARY_SCOPED_TEXT_SECRET_9876543";
+        let english = crate::i18n::english();
+        let stamps = stamps_for(|visit| {
+            visit(SensitiveKind::Node, CANARY);
+            visit(SensitiveKind::Node, "01234567-89ab-cdef-0123-456789abcdef");
+        });
+        let lookup = stamps.lookup();
+
+        for key in english.keys() {
+            let template = english.message(key).expect("english key has template");
+            let arg_kinds = crate::i18n::argument_kinds(template).expect("english template parses");
+            let mut arguments: BTreeMap<String, MessageValue> = arg_kinds
+                .keys()
+                .map(|name| (name.clone(), MessageValue::Text(CANARY.to_owned())))
+                .collect();
+            arguments.insert("extra_undeclared".to_owned(), MessageValue::Text(CANARY.to_owned()));
+            let mut msg = Message::Catalog { key: key.to_owned(), arguments };
+            redact_scoped_message(&mut msg, &lookup);
+            let wire = serde_json::to_string(&msg).unwrap();
+            let rendered = msg.render();
+            assert!(!wire.contains(CANARY), "redact_scoped_message leaked canary in wire JSON for {key}: {wire}");
+            assert!(!rendered.contains(CANARY), "redact_scoped_message leaked canary in rendered text for {key}: {rendered}");
+        }
+
+        // Closed static YSQL relation labels carried as MessageValue::Keyword survive redaction,
+        // while tampered Text or arbitrary deserialized Keyword values are withheld.
+        let node = "01234567-89ab-cdef-0123-456789abcdef";
+        for relation in ["yb_active_session_history", "yb_pg_stat_plans", "yb_terminated_queries"] {
+            let mut msg = crate::message!(
+                "model.observation.source.ysql",
+                relation = MessageValue::keyword(relation),
+                scope = MessageValue::keyword("node"),
+                node = node,
+                limited = MessageValue::keyword("no"),
+                role = ""
+            );
+            redact_scoped_message(&mut msg, &lookup);
+            let rendered = msg.render();
+            assert!(rendered.contains(relation), "closed relation keyword `{relation}` must survive redaction: {rendered}");
+            assert!(!rendered.contains(node), "node UUID leaked: {rendered}");
+            assert!(rendered.contains("redacted-"), "node must be masked: {rendered}");
+        }
+
+        let mut tampered_text = crate::message!(
+            "model.observation.source.ysql",
+            relation = CANARY,
+            scope = MessageValue::keyword("cluster"),
+            node = "",
+            limited = MessageValue::keyword("no"),
+            role = ""
+        );
+        redact_scoped_message(&mut tampered_text, &lookup);
+        assert!(!tampered_text.render().contains(CANARY));
+        assert!(!serde_json::to_string(&tampered_text).unwrap().contains(CANARY));
+
+        let tampered_kw_json = serde_json::json!({
+            "kind": "catalog",
+            "key": "model.observation.source.ysql",
+            "arguments": {
+                "relation": { "kind": "keyword", "value": CANARY },
+                "scope": { "kind": "keyword", "value": "cluster" },
+                "node": { "kind": "text", "value": "" },
+                "limited": { "kind": "keyword", "value": "no" },
+                "role": { "kind": "text", "value": "" }
+            }
+        });
+        let mut tampered_kw: Message = serde_json::from_value(tampered_kw_json).unwrap();
+        redact_scoped_message(&mut tampered_kw, &lookup);
+        assert!(!tampered_kw.render().contains(CANARY));
+        assert!(!serde_json::to_string(&tampered_kw).unwrap().contains(CANARY));
+    }
+
+    #[test]
+    fn is_valid_digits_and_is_valid_timestamp_enforce_tight_bounds_and_calendar_ranges() {
+        assert!(is_valid_digits("0"));
+        assert!(is_valid_digits("-42"));
+        assert!(is_valid_digits("123456.789"));
+        assert!(is_valid_digits(&"9".repeat(39)));
+        assert!(!is_valid_digits(""));
+        assert!(!is_valid_digits("-"));
+        assert!(!is_valid_digits("123."));
+        assert!(!is_valid_digits(".45"));
+        assert!(!is_valid_digits(&"9".repeat(40)));
+        assert!(!is_valid_digits(&format!("{}.{}", "9".repeat(20), "9".repeat(20))));
+
+        assert!(is_valid_timestamp("2026-02-28T23:59:59Z"));
+        assert!(is_valid_timestamp("2024-02-29T23:59:60.123456789+05:30"));
+        assert!(is_valid_timestamp("2026-10-24 06:52:49.123456"));
+        for bad in [
+            "9999-99-99T99:99:99Z",
+            "2026-00-10T00:00:00Z",
+            "2026-13-10T00:00:00Z",
+            "2026-01-00T00:00:00Z",
+            "2026-02-29T00:00:00Z",
+            "2026-04-31T00:00:00Z",
+            "2026-01-01T24:00:00Z",
+            "2026-01-01T00:60:00Z",
+            "2026-01-01T00:00:61Z",
+            "2026-01-01T00:00:00.1234567890Z",
+            "2026-01-01T00:00:00+24:00",
+            "2026-01-01T00:00:00-00:60",
+        ] {
+            assert!(!is_valid_timestamp(bad), "invalid timestamp `{bad}` was accepted");
+        }
+    }
+
+    #[cfg(all(not(culprit_browser_catalog), feature = "locales"))]
+    #[test]
+    fn tuning_code_select_keys_exist_in_every_shipped_locale() {
+        let langs = crate::i18n::languages();
+        assert!(langs.len() >= 9, "expected all 9 shipped locales, got {}", langs.len());
+        for lang in &langs {
+            for key in ["view.tuning.failure_code", "view.tuning.option_reason_code"] {
+                assert!(
+                    lang.message(key).is_some(),
+                    "locale `{}` is missing catalog key `{key}`",
+                    lang.code
+                );
+            }
+        }
+    }
 }
