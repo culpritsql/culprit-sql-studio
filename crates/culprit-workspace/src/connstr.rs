@@ -27,12 +27,15 @@ struct ConnectionDraft {
 
 impl ConnectionDraft {
     fn complete(mut self, profile: Option<&culprit_core::Profile>) -> Result<ConnectionSpec> {
-        validate_security_options(&self.options, profile)?;
+        let security = profile.and_then(culprit_core::Profile::connection_security);
+        validate_security_options(&self.options, security.as_ref())?;
         for (key, value) in self.options {
-            absorb_option(&mut self.spec, &key, &value, profile);
+            absorb_option(&mut self.spec, &key, &value, profile, security.as_ref());
         }
         if is_azure_sql(&self.spec.host) {
-            self.spec.options.entry("encrypt".into()).or_insert_with(|| "true".into());
+            if let Some(security) = security.as_ref() {
+                self.spec.options.entry(security.mode_option.clone()).or_insert_with(|| security.default_mode.clone());
+            }
             if self.spec.auth == AuthKind::PASSWORD && self.spec.user.is_none() && self.spec.password.is_none() {
                 self.spec.auth = AuthKind::ENTRA;
             }
@@ -507,28 +510,45 @@ fn parse_port(port: &str) -> Result<u16> {
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum SecuritySlot {
     Authentication,
-    Encrypt,
-    TrustServerCertificate,
-    TrustServerCertificateCa,
-    HostNameInCertificate,
-    SslMode,
-    SslRootCert,
+    Mode,
+    Ca,
+    TrustCertificate,
+    Hostname,
 }
 
 fn normalize_option_key(key: &str) -> String {
     key.to_ascii_lowercase().replace([' ', '_', '-'], "")
 }
 
-fn security_slot(normalized: &str) -> Option<SecuritySlot> {
-    match normalized {
-        "authentication" => Some(SecuritySlot::Authentication),
-        "encrypt" => Some(SecuritySlot::Encrypt),
-        "trustservercertificate" => Some(SecuritySlot::TrustServerCertificate),
-        "trustservercertificateca" => Some(SecuritySlot::TrustServerCertificateCa),
-        "hostnameincertificate" => Some(SecuritySlot::HostNameInCertificate),
-        "sslmode" => Some(SecuritySlot::SslMode),
-        "sslrootcert" | "sslca" => Some(SecuritySlot::SslRootCert),
-        _ => None,
+fn matches_declared_option(key: &str, primary: &str, aliases: &[String]) -> bool {
+    key.eq_ignore_ascii_case(primary) || aliases.iter().any(|alias| key.eq_ignore_ascii_case(alias))
+}
+
+fn security_slot(key: &str, security: Option<&culprit_core::ConnectionSecuritySpec>) -> Option<SecuritySlot> {
+    if key.eq_ignore_ascii_case("authentication") {
+        return Some(SecuritySlot::Authentication);
+    }
+    let security = security?;
+    if matches_declared_option(key, &security.mode_option, &security.mode_aliases) {
+        Some(SecuritySlot::Mode)
+    } else if matches_declared_option(key, &security.ca_option, &security.ca_aliases) {
+        Some(SecuritySlot::Ca)
+    } else if security.trust_certificate_option.as_deref().is_some_and(|opt| key.eq_ignore_ascii_case(opt)) {
+        Some(SecuritySlot::TrustCertificate)
+    } else if security.hostname_option.as_deref().is_some_and(|opt| key.eq_ignore_ascii_case(opt)) {
+        Some(SecuritySlot::Hostname)
+    } else {
+        None
+    }
+}
+
+fn slot_option_name(slot: SecuritySlot, security: Option<&culprit_core::ConnectionSecuritySpec>) -> &str {
+    match slot {
+        SecuritySlot::Authentication => "authentication",
+        SecuritySlot::Mode => security.map_or("", |s| s.mode_option.as_str()),
+        SecuritySlot::Ca => security.map_or("", |s| s.ca_option.as_str()),
+        SecuritySlot::TrustCertificate => security.and_then(|s| s.trust_certificate_option.as_deref()).unwrap_or(""),
+        SecuritySlot::Hostname => security.and_then(|s| s.hostname_option.as_deref()).unwrap_or(""),
     }
 }
 
@@ -547,19 +567,14 @@ fn security_values_agree(
     security: Option<&culprit_core::ConnectionSecuritySpec>,
 ) -> bool {
     match slot {
-        SecuritySlot::Authentication | SecuritySlot::HostNameInCertificate => {
+        SecuritySlot::Authentication | SecuritySlot::Hostname => {
             !existing.trim().is_empty() && existing.trim().eq_ignore_ascii_case(value.trim())
         }
-        SecuritySlot::Encrypt | SecuritySlot::SslMode => {
+        SecuritySlot::Mode => {
             if existing.trim().is_empty() || value.trim().is_empty() {
                 return false;
             }
-            let target = if slot == SecuritySlot::Encrypt { "encrypt" } else { "sslmode" };
-            let owned = security.filter(|security| {
-                normalize_option_key(&security.mode_option) == target
-                    || security.mode_aliases.iter().any(|alias| normalize_option_key(alias) == target)
-            });
-            match owned {
+            match security {
                 Some(security) => matches!(
                     (security.raw_mode(existing), security.raw_mode(value)),
                     (Some(left), Some(right)) if left.value == right.value
@@ -567,29 +582,35 @@ fn security_values_agree(
                 None => existing.trim().eq_ignore_ascii_case(value.trim()),
             }
         }
-        SecuritySlot::TrustServerCertificate => {
+        SecuritySlot::TrustCertificate => {
             parse_strict_bool(existing).is_some_and(|left| parse_strict_bool(value) == Some(left))
         }
-        SecuritySlot::TrustServerCertificateCa | SecuritySlot::SslRootCert => {
+        SecuritySlot::Ca => {
             existing == value || security.is_some_and(|s| s.is_system_ca(existing) && s.is_system_ca(value))
         }
     }
 }
 
-fn validate_security_options(options: &[(String, String)], profile: Option<&culprit_core::Profile>) -> Result<()> {
-    let security = profile.and_then(culprit_core::Profile::connection_security);
+fn validate_security_options(
+    options: &[(String, String)],
+    security: Option<&culprit_core::ConnectionSecuritySpec>,
+) -> Result<()> {
     let mut seen: std::collections::BTreeMap<SecuritySlot, &str> = std::collections::BTreeMap::new();
     for (key, value) in options {
-        let normalized = normalize_option_key(key);
-        let Some(slot) = security_slot(&normalized) else {
+        let Some(slot) = security_slot(key, security) else {
             continue;
         };
-        if slot == SecuritySlot::TrustServerCertificate && parse_strict_bool(value).is_none() {
-            return Err(Error::invalid(t!("core.connection_security.unsupported_certificate_options")));
+        let option = slot_option_name(slot, security);
+        if slot == SecuritySlot::TrustCertificate && parse_strict_bool(value).is_none() {
+            return Err(Error::invalid(t!("core.connection_security.unsupported_certificate_options"))
+                .with_hint(culprit_core::message!("core.connection_security.invalid_flag_option_hint", option = option)));
         }
         if let Some(&existing) = seen.get(&slot) {
-            if !security_values_agree(slot, existing, value, security.as_ref()) {
-                return Err(Error::invalid(t!("core.connection_security.unsupported_certificate_options")));
+            if !security_values_agree(slot, existing, value, security) {
+                return Err(Error::invalid(culprit_core::message!(
+                    "core.connection_security.conflicting_option",
+                    option = option
+                )));
             }
         } else {
             seen.insert(slot, value.as_str());
@@ -598,33 +619,46 @@ fn validate_security_options(options: &[(String, String)], profile: Option<&culp
     Ok(())
 }
 
-fn absorb_option(spec: &mut ConnectionSpec, key: &str, value: &str, profile: Option<&culprit_core::Profile>) {
-    let normalized = normalize_option_key(key);
-    match normalized.as_str() {
-        "authentication" => {
-            let v = value.to_ascii_lowercase();
-            if v.contains("activedirectory") || v.contains("active directory") || v.contains("entra") {
-                spec.auth = AuthKind::ENTRA;
+fn absorb_option(
+    spec: &mut ConnectionSpec,
+    key: &str,
+    value: &str,
+    profile: Option<&culprit_core::Profile>,
+    security: Option<&culprit_core::ConnectionSecuritySpec>,
+) {
+    if let Some(slot) = security_slot(key, security) {
+        match slot {
+            SecuritySlot::Authentication => {
+                let v = value.to_ascii_lowercase();
+                if v.contains("activedirectory") || v.contains("active directory") || v.contains("entra") {
+                    spec.auth = AuthKind::ENTRA;
+                }
+            }
+            SecuritySlot::Mode => {
+                if let Some(security) = security {
+                    spec.options.entry(security.mode_option.clone()).or_insert_with(|| value.to_string());
+                }
+            }
+            SecuritySlot::Ca => {
+                if let Some(security) = security {
+                    spec.options.entry(security.ca_option.clone()).or_insert_with(|| value.to_string());
+                }
+            }
+            SecuritySlot::TrustCertificate => {
+                if let Some(target) = security.and_then(|s| s.trust_certificate_option.as_ref()) {
+                    spec.options.entry(target.clone()).or_insert_with(|| value.to_string());
+                }
+            }
+            SecuritySlot::Hostname => {
+                if let Some(target) = security.and_then(|s| s.hostname_option.as_ref()) {
+                    spec.options.entry(target.clone()).or_insert_with(|| value.to_string());
+                }
             }
         }
-        "encrypt" => {
-            spec.options.entry("encrypt".into()).or_insert_with(|| value.to_string());
-        }
-        "trustservercertificate" => {
-            spec.options.entry("trustServerCertificate".into()).or_insert_with(|| value.to_string());
-        }
-        "trustservercertificateca" => {
-            spec.options.entry("trustServerCertificateCA".into()).or_insert_with(|| value.to_string());
-        }
-        "hostnameincertificate" => {
-            spec.options.entry("hostNameInCertificate".into()).or_insert_with(|| value.to_string());
-        }
-        "sslmode" => {
-            spec.options.entry("sslmode".into()).or_insert_with(|| value.to_string());
-        }
-        "sslrootcert" | "sslca" => {
-            spec.options.entry("sslrootcert".into()).or_insert_with(|| value.to_string());
-        }
+        return;
+    }
+    let normalized = normalize_option_key(key);
+    match normalized.as_str() {
         "applicationintent" => {
             spec.options.insert("applicationIntent".into(), value.to_string());
         }
@@ -1084,7 +1118,8 @@ mod tests {
         assert_eq!(spec.option("trustServerCertificateCA"), Some("/tmp/company.pem"));
         assert_eq!(spec.option("hostNameInCertificate"), Some("db.internal"));
         let owner = fixture_roster().require(spec.engine.as_ref().unwrap()).unwrap();
-        let security = culprit_core::ResolvedConnection::open(&spec, owner).unwrap().connection_security().unwrap();
+        let security =
+            culprit_core::ResolvedConnection::open(&spec, owner).unwrap().connection_security().unwrap().unwrap();
         assert_eq!(security.settings.ca_certificate.as_deref(), Some("/tmp/company.pem"));
         assert_eq!(security.settings.certificate_hostname.as_deref(), Some("db.internal"));
     }
@@ -1092,8 +1127,8 @@ mod tests {
     #[test]
     fn tls_options_survive_any_spelling() {
         let s = parse_fixture("mysql://app@db.example.com/shop?ssl-mode=DISABLED&ssl-ca=/etc/ca.pem").unwrap();
-        assert_eq!(s.option("sslmode"), Some("DISABLED"));
-        assert_eq!(s.option("sslrootcert"), Some("/etc/ca.pem"));
+        assert_eq!(s.option("ssl-mode"), Some("DISABLED"));
+        assert_eq!(s.option("ssl-ca"), Some("/etc/ca.pem"));
         let p =
             parse_fixture("postgres://app@db.example.com/shop?sslmode=verify-full&sslrootcert=/etc/ca.pem").unwrap();
         assert_eq!(p.option("sslmode"), Some("verify-full"));
@@ -1152,14 +1187,14 @@ mod tests {
             "Server=db.example;Encrypt=true;encrypt=optional",
             "jdbc:sqlserver://db.example:1433;databaseName=shop;encrypt=strict;encrypt=false",
             "Server=db.example;TrustServerCertificate=false;TrustServerCertificate=true",
-            "Server=db.example;TrustServerCertificate=false;trust_server_certificate=true",
-            "mssql://u@db.example:1433/shop?trustServerCertificate=false&trust-server-certificate=true",
+            "Server=db.example;TrustServerCertificate=false;trustServerCertificate=true",
+            "mssql://u@db.example:1433/shop?TrustServerCertificate=false&trustServerCertificate=true",
             "Server=db.example;TrustServerCertificate=invalid",
             "mssql://u@db.example:1433/shop?trustServerCertificate=maybe",
             "Server=db.example;TrustServerCertificateCA=/good.pem;TrustServerCertificateCA=/evil.pem",
-            "Server=db.example;TrustServerCertificateCA=/good.pem;trust_server_certificate_ca=/Good.pem",
+            "Server=db.example;TrustServerCertificateCA=/good.pem;trustServerCertificateCA=/Good.pem",
             "Server=db.example;HostNameInCertificate=good.example;HostNameInCertificate=evil.example",
-            "Server=db.example;HostNameInCertificate=good.example;host_name_in_certificate=",
+            "Server=db.example;HostNameInCertificate=good.example;hostnameincertificate=",
             "postgres://u@db.example/shop?sslmode=verify-full&sslrootcert=/good.pem&sslca=/evil.pem",
             "postgres://u@db.example/shop?sslrootcert=/good.pem&sslrootcert=/Good.pem",
             "mysql://u@db.example/shop?ssl-mode=VERIFY_IDENTITY&ssl-ca=/good.pem&ssl_ca=/evil.pem",
@@ -1175,6 +1210,10 @@ mod tests {
                 .err()
                 .unwrap_or_else(|| panic!("must refuse conflicting or invalid security options: {input}"));
             assert_eq!(err.code, culprit_core::ErrorCode::InvalidInput, "{input}");
+            let serialized = serde_json::to_string(&err).unwrap();
+            for forbidden in ["/good.pem", "/evil.pem", "/Good.pem", "good.example", "evil.example", "invalid", "maybe", "bogus"] {
+                assert!(!serialized.contains(forbidden), "{input}: error leaked `{forbidden}`: {serialized}");
+            }
         }
 
         // Agreeing duplicate security options remain accepted.
@@ -1204,10 +1243,10 @@ mod tests {
         )
         .unwrap()
         .0;
-        assert_eq!(mysql.option("sslmode"), Some("VERIFY_IDENTITY"));
+        assert_eq!(mysql.option("ssl-mode"), Some("VERIFY_IDENTITY"));
 
         let mssql = parse_as_in(
-            "Server=db.example;Encrypt=true;encrypt=TRUE;TrustServerCertificate=false;trust_server_certificate=FALSE;HostNameInCertificate=db.example;hostNameInCertificate=DB.EXAMPLE",
+            "Server=db.example;Encrypt=true;encrypt=TRUE;TrustServerCertificate=false;trustServerCertificate=FALSE;HostNameInCertificate=db.example;hostNameInCertificate=DB.EXAMPLE",
             None,
             &roster,
         )

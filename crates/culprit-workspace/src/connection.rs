@@ -363,7 +363,7 @@ impl Connections<'_> {
     ) -> Result<(ConnectionInfo, ResolvedEngine)> {
         let engine = roster.require(&stored.engine)?;
         let spec = stored.spec();
-        let security = ResolvedConnection::open(&spec, engine)?.connection_security();
+        let security = ResolvedConnection::open(&spec, engine)?.connection_security()?;
         Ok((self.info_with_security(name, stored, security, Some(engine)), engine))
     }
 
@@ -1002,20 +1002,22 @@ impl Connections<'_> {
         batch_save_test::before_commit();
         let committed = self.store.insert_batch(rows)?;
         retire();
-        Ok(committed
+        let projected = committed
             .into_iter()
             .zip(security)
             .map(|((name, stored), (security, engine))| {
                 let projected = security
                     .as_ref()
-                    .map(|security| culprit_core::describe_connection_security(security, &stored.spec()));
+                    .map(|security| culprit_core::describe_connection_security(security, &stored.spec()))
+                    .transpose()?;
                 let mut info = self.info_with_security(&name, &stored, projected, engine);
                 if self.retire_legacy_alias_reports(&name).is_err() {
                     info.save_warning = Some(crate::types::ConnectionSaveWarning::LegacyReportsNotMoved);
                 }
-                info
+                Ok(info)
             })
-            .collect())
+            .collect::<Result<Vec<_>>>()?;
+        Ok(projected)
     }
 
     /// Replace the `rds` placeholder in certificate-authority options with the bundled RDS authorities on disk.
@@ -1908,7 +1910,10 @@ fn parsed_connection(spec: ConnectionSpec, engine: Option<ResolvedEngine>, via_s
         _ => Environment::Development,
     };
     Ok(ParsedConnection {
-        security: security.as_ref().map(|security| culprit_core::describe_connection_security(security, &spec)),
+        security: security
+            .as_ref()
+            .map(|security| culprit_core::describe_connection_security(security, &spec))
+            .transpose()?,
         engine: spec.engine.clone(),
         host: spec.host.clone(),
         port: spec.port,
@@ -2545,7 +2550,7 @@ mod raw_tls_spellings_tests {
                     spec.host = host.into();
                     let connection = ResolvedConnection::open(&spec, owner).unwrap();
                     connection.validate_security().unwrap();
-                    let info = connection.connection_security().unwrap();
+                    let info = connection.connection_security().unwrap().unwrap();
                     assert_eq!(info.settings.mode, None, "{engine:?} {raw:?}");
                     assert_eq!(info.effective_mode, expected, "{engine:?} {host}");
                     assert_eq!(native_tls_mode(&spec), expected, "{engine:?} {host}");
@@ -2616,7 +2621,7 @@ mod raw_tls_spellings_tests {
         }
         let connection = ResolvedConnection::open(&spec, owner).unwrap();
         connection.validate_security().unwrap();
-        assert_eq!(connection.connection_security().unwrap().effective_mode, canonical, "{engine:?} {raw}");
+        assert_eq!(connection.connection_security().unwrap().unwrap().effective_mode, canonical, "{engine:?} {raw}");
         assert_eq!(native_tls_mode(&spec), canonical, "{engine:?} {raw}");
     }
 }

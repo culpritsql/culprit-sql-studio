@@ -33,7 +33,7 @@ fn import_and_read(ws: &Workspace, candidate: &ImportCandidate, alias: &str) -> 
     let admitted = ResolvedConnection::open(&spec, owner).unwrap();
     assert_eq!(
         review,
-        &ConnectionReview::from_preview_in(admitted, imported_mode, review.source_tls_not_imported),
+        &ConnectionReview::from_preview_in(admitted, imported_mode, review.source_tls_not_imported).unwrap(),
         "{alias}"
     );
     #[cfg(all(feature = "connection-tls-tests", debug_assertions))]
@@ -94,7 +94,7 @@ fn next_line_before_mysql_disabled_uses_the_recognized_mode() {
     let spec = stored.spec();
     let owner = ws.roster().require(&stored.engine).unwrap();
     let admitted = ResolvedConnection::open(&spec, owner).unwrap();
-    assert_eq!(admitted.connection_security().unwrap().effective_mode, "DISABLED");
+    assert_eq!(admitted.connection_security().unwrap().unwrap().effective_mode, "DISABLED");
 }
 
 #[test]
@@ -141,7 +141,7 @@ fn ipv6_looking_host_uses_the_remote_default_for_both_policies() {
         let spec = stored.spec();
         let owner = ws.roster().require(&stored.engine).unwrap();
         let admitted = ResolvedConnection::open(&spec, owner).unwrap();
-        assert_eq!(admitted.connection_security().unwrap().default_mode, "verify-full");
+        assert_eq!(admitted.connection_security().unwrap().unwrap().default_mode, "verify-full");
     }
 }
 

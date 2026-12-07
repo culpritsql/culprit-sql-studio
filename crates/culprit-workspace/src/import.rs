@@ -881,7 +881,7 @@ fn prepare_with_tls(
         ResolvedConnection::open(&spec, admitted)?,
         policy.imported_mode,
         policy.omitted,
-    );
+    )?;
     Ok((stored, review))
 }
 
@@ -1173,8 +1173,11 @@ mod tests {
                 );
                 let spec = stored.spec();
                 let owner = crate::fixture_admission::fixture_engine(&stored.engine);
-                let security =
-                    culprit_core::ResolvedConnection::open(&spec, owner).unwrap().connection_security().unwrap();
+                let security = culprit_core::ResolvedConnection::open(&spec, owner)
+                    .unwrap()
+                    .connection_security()
+                    .unwrap()
+                    .unwrap();
                 assert_eq!(security.effective_mode, effective_mode, "{alias}");
             }
         }

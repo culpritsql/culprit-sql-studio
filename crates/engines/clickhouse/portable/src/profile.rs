@@ -120,12 +120,7 @@ static READ_SAFETY: ReadSafetyProfile = ReadSafetyProfile {
 static CONNECTION: ConnectionProfile = ConnectionProfile {
     display: culprit_model::profile::ConnectionDisplay::STANDARD,
     selection_aliases: &[],
-    connection_options: &[
-        ("culpritendpoints", "culprit_endpoints"),
-        ("sslmode", "sslmode"),
-        ("sslrootcert", "sslrootcert"),
-        ("sslca", "sslrootcert"),
-    ],
+    connection_options: &[("culpritendpoints", "culprit_endpoints")],
     default_database: "default",
     system_databases: &["system", "information_schema"],
     default_port: Some(8443),

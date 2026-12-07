@@ -212,7 +212,11 @@ pub fn resolve_raw_mode<'a>(
     let mut selected: Option<&ConnectionSecurityMode> = None;
     let requires_verified = requires_verified_tls(spec);
     for (key, value) in &spec.options {
-        let Some(option) = descriptor.mode_aliases.iter().find(|name| key.eq_ignore_ascii_case(name)) else {
+        let option = if key.eq_ignore_ascii_case(&descriptor.mode_option) {
+            descriptor.mode_option.as_str()
+        } else if let Some(alias) = descriptor.mode_aliases.iter().find(|name| key.eq_ignore_ascii_case(name)) {
+            alias.as_str()
+        } else {
             continue;
         };
         if value.trim().is_empty() {
@@ -225,14 +229,14 @@ pub fn resolve_raw_mode<'a>(
         }
         if let Some(existing) = selected {
             if existing.value != mode.value {
-                return Err(unknown_raw_mode(descriptor, option));
+                return Err(conflicting_option(&descriptor.mode_option));
             }
         } else {
             selected = Some(mode);
         }
     }
     if saw_empty && selected.is_some() {
-        return Err(unknown_raw_mode(descriptor, &descriptor.mode_option));
+        return Err(conflicting_option(&descriptor.mode_option));
     }
     let resolved = effective_raw_mode(descriptor, spec, selected)
         .ok_or_else(|| unknown_raw_mode(descriptor, &descriptor.mode_option))?;
@@ -250,7 +254,9 @@ pub fn resolve_ca_option<'a>(
     let mut saw_empty = false;
     let mut selected: Option<(&'a str, &'a str)> = None;
     for (key, value) in &spec.options {
-        if !security.ca_aliases.iter().any(|name| key.eq_ignore_ascii_case(name)) {
+        if !key.eq_ignore_ascii_case(&security.ca_option)
+            && !security.ca_aliases.iter().any(|name| key.eq_ignore_ascii_case(name))
+        {
             continue;
         }
         if value.is_empty() {
@@ -261,18 +267,14 @@ pub fn resolve_ca_option<'a>(
             let same = existing == value.as_str()
                 || (security.is_system_ca(existing) && security.is_system_ca(value));
             if !same {
-                return Err(Error::invalid(culprit_model::t!(
-                    "core.connection_security.unsupported_certificate_options"
-                )));
+                return Err(certificate_conflict(&security.ca_option));
             }
         } else {
             selected = Some((key.as_str(), value.as_str()));
         }
     }
     if saw_empty && selected.is_some() {
-        return Err(Error::invalid(culprit_model::t!(
-            "core.connection_security.unsupported_certificate_options"
-        )));
+        return Err(certificate_conflict(&security.ca_option));
     }
     Ok(selected)
 }
@@ -288,19 +290,16 @@ fn parse_bool_flag(value: &str) -> Option<bool> {
 /// Resolve a boolean security option across all ASCII case-insensitive matches in `spec.options`.
 /// Refuses invalid booleans (never silently `false`) and conflicting duplicate values.
 pub fn resolve_flag_option(spec: &ConnectionSpec, names: &[&str]) -> Result<Option<bool>> {
+    let canonical = names.first().copied().unwrap_or_default();
     let mut selected: Option<bool> = None;
     for (key, value) in &spec.options {
         if !names.iter().any(|name| key.eq_ignore_ascii_case(name)) {
             continue;
         }
-        let parsed = parse_bool_flag(value).ok_or_else(|| {
-            Error::invalid(culprit_model::t!("core.connection_security.unsupported_certificate_options"))
-        })?;
+        let parsed = parse_bool_flag(value).ok_or_else(|| invalid_flag_option(canonical))?;
         if let Some(existing) = selected {
             if existing != parsed {
-                return Err(Error::invalid(culprit_model::t!(
-                    "core.connection_security.unsupported_certificate_options"
-                )));
+                return Err(certificate_conflict(canonical));
             }
         } else {
             selected = Some(parsed);
@@ -316,6 +315,7 @@ pub fn resolve_single_option<'a>(
     names: &[&str],
     case_insensitive_value: bool,
 ) -> Result<Option<(&'a str, &'a str)>> {
+    let canonical = names.first().copied().unwrap_or_default();
     let mut selected: Option<(&'a str, &'a str)> = None;
     for (key, value) in &spec.options {
         if !names.iter().any(|name| key.eq_ignore_ascii_case(name)) {
@@ -328,15 +328,27 @@ pub fn resolve_single_option<'a>(
                 existing == value.as_str()
             };
             if !same {
-                return Err(Error::invalid(culprit_model::t!(
-                    "core.connection_security.unsupported_certificate_options"
-                )));
+                return Err(certificate_conflict(canonical));
             }
         } else {
             selected = Some((key.as_str(), value.as_str()));
         }
     }
     Ok(selected.filter(|(_, value)| !value.is_empty()))
+}
+
+fn conflicting_option(option: &str) -> Error {
+    Error::invalid(message!("core.connection_security.conflicting_option", option = option))
+}
+
+fn certificate_conflict(option: &str) -> Error {
+    Error::invalid(culprit_model::t!("core.connection_security.unsupported_certificate_options"))
+        .with_hint(message!("core.connection_security.conflicting_option_hint", option = option))
+}
+
+fn invalid_flag_option(option: &str) -> Error {
+    Error::invalid(culprit_model::t!("core.connection_security.unsupported_certificate_options"))
+        .with_hint(message!("core.connection_security.invalid_flag_option_hint", option = option))
 }
 
 fn unknown_raw_mode(descriptor: &ConnectionSecuritySpec, option: &str) -> Error {

@@ -32,15 +32,15 @@ fn every_provider_describes_its_security_and_defaults() {
         let mut remote = spec(engine.clone());
         let Some(facts) = fixture_owner.spec().connection_security() else {
             assert!(!fixture_owner.spec().abilities().sessions);
-            assert!(crate::test_support::connection(&roster, &remote).connection_security().is_none());
+            assert!(crate::test_support::connection(&roster, &remote).connection_security().unwrap().is_none());
             continue;
         };
-        let info = crate::test_support::connection(&roster, &remote).connection_security().unwrap();
+        let info = crate::test_support::connection(&roster, &remote).connection_security().unwrap().unwrap();
         let default = facts.mode(&info.effective_mode).unwrap();
         assert!(default.verifies_identity && !default.allows_plaintext, "{engine:?}");
         remote.host = "localhost".into();
         assert_eq!(
-            crate::test_support::connection(&roster, &remote).connection_security().unwrap().default_mode,
+            crate::test_support::connection(&roster, &remote).connection_security().unwrap().unwrap().default_mode,
             facts.local_default_mode
         );
         for mode in &facts.modes {
@@ -108,7 +108,7 @@ fn compatible_structured_security_keeps_each_descriptor_option_spelling() {
         let mut connection = spec(engine.clone());
         connection.options = BTreeMap::from([
             (mode_key.to_ascii_uppercase(), "previous".into()),
-            ("sslrootcert".into(), "old.pem".into()),
+            (ca_key.to_ascii_uppercase(), "old.pem".into()),
             ("region".into(), "eu-west-1".into()),
         ]);
         let supports_hostname = engine == crate::engine_ids::MSSQL;
@@ -175,7 +175,7 @@ fn present_empty_security_clears_explicit_options_for_each_descriptor() {
         .unwrap();
 
         assert_eq!(connection.options, BTreeMap::from([("region".into(), "eu-west-1".into())]), "{engine:?}");
-        let security = crate::test_support::connection(&roster, &connection).connection_security().unwrap();
+        let security = crate::test_support::connection(&roster, &connection).connection_security().unwrap().unwrap();
         assert_eq!(security.settings, ConnectionSecurity::default(), "{engine:?}");
         assert_eq!(security.effective_mode, facts.default_mode, "{engine:?}");
     }
@@ -243,10 +243,14 @@ fn explicit_settings_replace_all_aliases_and_preserve_unrelated_options() {
         ("sslrootcert".into(), "old.pem".into()),
         ("region".into(), "eu-west-1".into()),
     ]);
-    assert_eq!(
-        crate::test_support::connection(&roster, &connection).connection_security().unwrap().settings.mode.as_deref(),
-        Some("VERIFY_IDENTITY")
-    );
+    let conflict = crate::test_support::connection(&roster, &connection)
+        .connection_security()
+        .expect_err("conflicting mode spellings must return a typed conflict");
+    assert_eq!(conflict.code, crate::ErrorCode::InvalidInput);
+    let conflict_text = serde_json::to_string(&conflict).unwrap();
+    assert!(conflict_text.contains("ssl-mode"), "conflict error must name ssl-mode: {conflict_text}");
+    assert!(!conflict_text.contains("VERIFY_IDENTITY"), "conflict error must not leak value: {conflict_text}");
+    assert!(!conflict_text.contains("REQUIRED"), "conflict error must not leak value: {conflict_text}");
     {
         let owner = crate::test_support::engine(&roster, &connection.engine.clone().unwrap());
         ConnectionSecurity { mode: Some("disable".into()), ..Default::default() }.apply_in(&mut connection, owner)
@@ -255,6 +259,16 @@ fn explicit_settings_replace_all_aliases_and_preserve_unrelated_options() {
     assert_eq!(connection.option("ssl-mode"), Some("DISABLED"));
     assert_eq!(connection.options.len(), 2);
     assert_eq!(connection.option("region"), Some("eu-west-1"));
+    assert_eq!(
+        crate::test_support::connection(&roster, &connection)
+            .connection_security()
+            .unwrap()
+            .unwrap()
+            .settings
+            .mode
+            .as_deref(),
+        Some("DISABLED")
+    );
     {
         let owner = crate::test_support::engine(&roster, &connection.engine.clone().unwrap());
         ConnectionSecurity::default().apply_in(&mut connection, owner)
@@ -262,9 +276,32 @@ fn explicit_settings_replace_all_aliases_and_preserve_unrelated_options() {
     .unwrap();
     assert_eq!(connection.options.len(), 1);
     assert_eq!(
-        crate::test_support::connection(&roster, &connection).connection_security().unwrap().effective_mode,
+        crate::test_support::connection(&roster, &connection).connection_security().unwrap().unwrap().effective_mode,
         "VERIFY_IDENTITY"
     );
+
+    // Same value under two spellings is not a conflict.
+    let mut agreeing = spec(crate::engine_ids::MYSQL);
+    agreeing.options.extend([
+        ("sslmode".into(), "VERIFY_IDENTITY".into()),
+        ("SSL-Mode".into(), "verify-identity".into()),
+        ("sslrootcert".into(), "/test/ca.pem".into()),
+        ("ssl-ca".into(), "/test/ca.pem".into()),
+    ]);
+    let described = crate::test_support::connection(&roster, &agreeing).connection_security().unwrap().unwrap();
+    assert_eq!(described.settings.mode.as_deref(), Some("VERIFY_IDENTITY"));
+    assert_eq!(described.settings.ca_certificate.as_deref(), Some("/test/ca.pem"));
+    let reviewed =
+        super::ConnectionReview::from_preview_in(crate::test_support::connection(&roster, &agreeing), true, false)
+            .unwrap();
+    assert_eq!(
+        reviewed.tls_mode,
+        super::ReviewedTlsMode::Explicit {
+            id: "VERIFY_IDENTITY".into(),
+            label_key: "ui.connection_security.mode.verify_identity".into(),
+        }
+    );
+    assert_eq!(reviewed.ca_certificate.as_deref(), Some("/test/ca.pem"));
 }
 
 #[test]
@@ -286,7 +323,7 @@ fn token_authentication_refuses_a_downgrade_before_mutating_options() {
         assert_eq!(connection.options, original);
         connection.host = "localhost".into();
         assert_eq!(
-            crate::test_support::connection(&roster, &connection).connection_security().unwrap().default_mode,
+            crate::test_support::connection(&roster, &connection).connection_security().unwrap().unwrap().default_mode,
             facts.default_mode
         );
     }
@@ -320,6 +357,7 @@ fn strict_sql_server_cannot_skip_certificate_verification() {
         crate::test_support::connection(&roster, &connection)
             .connection_security()
             .unwrap()
+            .unwrap()
             .settings
             .certificate_hostname
             .as_deref(),
@@ -333,7 +371,13 @@ fn unrecognized_saved_modes_remain_visible_and_can_be_repaired() {
     let mut connection = spec(crate::engine_ids::POSTGRES);
     connection.options.insert("sslmode".into(), "unsupported".into());
     assert_eq!(
-        crate::test_support::connection(&roster, &connection).connection_security().unwrap().settings.mode.as_deref(),
+        crate::test_support::connection(&roster, &connection)
+            .connection_security()
+            .unwrap()
+            .unwrap()
+            .settings
+            .mode
+            .as_deref(),
         Some("unsupported")
     );
     assert!(
@@ -350,7 +394,7 @@ fn unrecognized_saved_modes_remain_visible_and_can_be_repaired() {
     }
     .unwrap();
     assert_eq!(
-        crate::test_support::connection(&roster, &connection).connection_security().unwrap().effective_mode,
+        crate::test_support::connection(&roster, &connection).connection_security().unwrap().unwrap().effective_mode,
         "verify-full"
     );
 }
@@ -385,6 +429,7 @@ fn imported_trust_flags_use_the_same_boolean_semantics_as_the_driver() {
             crate::test_support::connection(&roster, &connection)
                 .connection_security()
                 .unwrap()
+                .unwrap()
                 .settings
                 .trust_server_certificate,
             "{value}"
@@ -395,6 +440,7 @@ fn imported_trust_flags_use_the_same_boolean_semantics_as_the_driver() {
         assert!(
             !crate::test_support::connection(&roster, &connection)
                 .connection_security()
+                .unwrap()
                 .unwrap()
                 .settings
                 .trust_server_certificate,
@@ -503,7 +549,7 @@ fn token_authentication_refuses_explicit_downgraded_raw_routes() {
                 absent.host = host.into();
                 let admitted = crate::test_support::connection(&roster, &absent);
                 assert!(admitted.validate_security().is_ok(), "{:?} {auth:?} absent on {host}", owner.id());
-                let info = admitted.connection_security().unwrap();
+                let info = admitted.connection_security().unwrap().unwrap();
                 assert_eq!(info.effective_mode, security.default_mode, "{:?} {auth:?} on {host}", owner.id());
             }
 
@@ -674,29 +720,50 @@ fn option_map_conflicts_invalid_booleans_and_declared_aliases_are_refused_across
         crate::ErrorCode::InvalidInput
     );
 
-    // 4. describe_connection_security and ConnectionReview::from_preview_in must not silently pick the first conflicting alias.
+    // 4. describe_connection_security and ConnectionReview::from_preview_in return typed conflicts on disagreeing aliases.
     let mut conflicting_pg = spec(crate::engine_ids::POSTGRES);
     conflicting_pg.options.insert("sslmode".into(), "verify-full".into());
     conflicting_pg.options.insert("ssl-mode".into(), "disable".into());
     conflicting_pg.options.insert("sslrootcert".into(), "/test/a.pem".into());
     conflicting_pg.options.insert("sslca".into(), "/test/b.pem".into());
-    let described = crate::test_support::connection(&roster, &conflicting_pg).connection_security().unwrap();
-    assert_eq!(described.settings.mode, None, "conflicting mode aliases must not report the first alias as active");
-    assert_eq!(
-        described.settings.ca_certificate, None,
-        "conflicting CA aliases must not report the first alias as active"
-    );
+    let described_err = crate::test_support::connection(&roster, &conflicting_pg)
+        .connection_security()
+        .expect_err("conflicting mode aliases must return a typed conflict");
+    assert_eq!(described_err.code, crate::ErrorCode::InvalidInput);
+    let described_json = serde_json::to_string(&described_err).unwrap();
+    assert!(described_json.contains("sslmode"), "{described_json}");
+    assert!(!described_json.contains("verify-full") && !described_json.contains("disable"), "{described_json}");
 
-    let review = super::ConnectionReview::from_preview_in(
+    let review_err = super::ConnectionReview::from_preview_in(
         crate::test_support::connection(&roster, &conflicting_pg),
         true,
         false,
-    );
-    assert!(
-        !matches!(review.tls_mode, super::ReviewedTlsMode::Explicit { .. }),
-        "conflicting mode aliases must not produce ReviewedTlsMode::Explicit"
-    );
-    assert_eq!(review.ca_certificate, None);
+    )
+    .expect_err("conflicting mode aliases must return a typed conflict in ConnectionReview");
+    assert_eq!(review_err.code, crate::ErrorCode::InvalidInput);
+    let review_json = serde_json::to_string(&review_err).unwrap();
+    assert!(review_json.contains("sslmode"), "{review_json}");
+    assert!(!review_json.contains("verify-full") && !review_json.contains("disable"), "{review_json}");
+
+    // Conflicting CA aliases alone also fail both describe and review, naming the option and hiding values.
+    let mut conflicting_ca = spec(crate::engine_ids::POSTGRES);
+    conflicting_ca.options.insert("sslmode".into(), "verify-full".into());
+    conflicting_ca.options.insert("sslrootcert".into(), "/CANARY_CA_1.pem".into());
+    conflicting_ca.options.insert("sslca".into(), "/CANARY_CA_2.pem".into());
+    for err in [
+        crate::test_support::connection(&roster, &conflicting_ca).connection_security().unwrap_err(),
+        super::ConnectionReview::from_preview_in(
+            crate::test_support::connection(&roster, &conflicting_ca),
+            true,
+            false,
+        )
+        .unwrap_err(),
+    ] {
+        assert_eq!(err.code, crate::ErrorCode::InvalidInput);
+        let serialized = serde_json::to_string(&err).unwrap();
+        assert!(serialized.contains("sslrootcert"), "{serialized}");
+        assert!(!serialized.contains("CANARY_CA_1") && !serialized.contains("CANARY_CA_2"), "{serialized}");
+    }
 }
 
 #[test]

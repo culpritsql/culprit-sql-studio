@@ -3,8 +3,8 @@ use ts_rs::TS;
 
 use super::route::route_default;
 use crate::{
-    AuthKind, ConnectionSecurityMode, ConnectionSpec, EngineId, ResolvedConnection, cloud::aws::RDS_CA,
-    engines::Profile,
+    AuthKind, ConnectionSecurityMode, ConnectionSpec, EngineId, Error, ResolvedConnection, Result,
+    cloud::aws::RDS_CA, engines::Profile, message,
 };
 use culprit_protocol::connection::{resolve_ca_option, resolve_flag_option, resolve_single_option};
 
@@ -56,7 +56,7 @@ impl ConnectionReview {
         connection: ResolvedConnection<'_>,
         imported_mode: bool,
         source_tls_not_imported: bool,
-    ) -> Self {
+    ) -> Result<Self> {
         let engine = connection.engine();
         Self::from_profile(engine.id(), connection.wire(), engine.spec(), imported_mode, source_tls_not_imported)
     }
@@ -67,7 +67,7 @@ impl ConnectionReview {
         profile: &Profile,
         imported_mode: bool,
         source_tls_not_imported: bool,
-    ) -> Self {
+    ) -> Result<Self> {
         let mut trust_server_certificate = None;
         let mut certificate_hostname = None;
         let mut ca_certificate = None;
@@ -78,35 +78,64 @@ impl ConnectionReview {
         if let Some(security) = profile.connection_security() {
             let (default, local) = route_default(&security, spec);
             let default = security.import_mode(default).expect("a descriptor declares its route defaults");
+            let mut saw_empty = false;
+            let mut raw_unrecognized: Option<&str> = None;
             let mut explicit: Option<&ConnectionSecurityMode> = None;
-            let mut mode_conflict = false;
-            for (_, value) in security.raw_mode_options(&spec.options) {
-                let Some(parsed) = security.import_mode(value) else {
-                    mode_conflict = true;
-                    break;
-                };
-                if let Some(existing) = explicit {
-                    if existing.value != parsed.value {
-                        mode_conflict = true;
-                        break;
+            for (key, value) in &spec.options {
+                if !key.eq_ignore_ascii_case(&security.mode_option)
+                    && !security.mode_aliases.iter().any(|name| key.eq_ignore_ascii_case(name))
+                {
+                    continue;
+                }
+                if value.trim().is_empty() {
+                    saw_empty = true;
+                    continue;
+                }
+                match security.import_mode(value) {
+                    Some(parsed) => {
+                        if raw_unrecognized.is_some()
+                            || explicit.is_some_and(|existing| existing.value != parsed.value)
+                        {
+                            return Err(Error::invalid(message!(
+                                "core.connection_security.conflicting_option",
+                                option = &security.mode_option
+                            )));
+                        }
+                        explicit = Some(parsed);
                     }
-                } else {
-                    explicit = Some(parsed);
+                    None => {
+                        if explicit.is_some()
+                            || raw_unrecognized.is_some_and(|existing| !existing.eq_ignore_ascii_case(value))
+                        {
+                            return Err(Error::invalid(message!(
+                                "core.connection_security.conflicting_option",
+                                option = &security.mode_option
+                            )));
+                        }
+                        raw_unrecognized = Some(value);
+                    }
                 }
             }
-            if mode_conflict {
-                explicit = None;
+            if saw_empty && (explicit.is_some() || raw_unrecognized.is_some()) {
+                return Err(Error::invalid(message!(
+                    "core.connection_security.conflicting_option",
+                    option = &security.mode_option
+                )));
             }
             trust_server_certificate = security
                 .trust_certificate_option
                 .as_deref()
-                .and_then(|key| resolve_flag_option(spec, &[key]).ok().flatten());
+                .map(|key| resolve_flag_option(spec, &[key]))
+                .transpose()?
+                .flatten();
             certificate_hostname = security
                 .hostname_option
                 .as_deref()
-                .and_then(|key| resolve_single_option(spec, &[key], true).ok().flatten())
+                .map(|key| resolve_single_option(spec, &[key], true))
+                .transpose()?
+                .flatten()
                 .map(|(_, value)| value.to_owned());
-            let ca = resolve_ca_option(&security, spec).ok().flatten().map(|(_, value)| value.to_owned());
+            let ca = resolve_ca_option(&security, spec)?.map(|(_, value)| value.to_owned());
             bundled_rds_ca = ca.as_deref() == Some(RDS_CA);
             ca_extends_default_roots = ca.is_some() && !security.ca_is_exclusive;
             ca_certificate = ca.filter(|_| !bundled_rds_ca);
@@ -118,7 +147,7 @@ impl ConnectionReview {
                 ReviewedTlsMode::Default { id: mode.value.clone(), label_key: mode.label.clone(), local }
             };
         }
-        Self {
+        Ok(Self {
             engine,
             host: spec.host.clone(),
             port: spec.port,
@@ -136,6 +165,6 @@ impl ConnectionReview {
             ca_certificate,
             ca_extends_default_roots,
             source_tls_not_imported,
-        }
+        })
     }
 }
