@@ -170,7 +170,7 @@ struct Route {
 }
 
 fn is_forbidden_v4(v4: std::net::Ipv4Addr) -> bool {
-    v4.is_loopback() || v4.is_link_local() || v4.is_unspecified()
+    v4.is_loopback() || v4.is_link_local() || v4.octets()[0] == 0
 }
 
 fn is_non_canonical_numeric_ip(host: &str) -> bool {

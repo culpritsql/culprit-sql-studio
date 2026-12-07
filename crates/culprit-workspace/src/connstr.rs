@@ -24,6 +24,7 @@ struct ConnectionDraft {
     spec: ConnectionSpec,
     options: Vec<(String, String)>,
     ignored_options: Vec<String>,
+    bare_query_flags: u32,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -34,14 +35,170 @@ pub(crate) enum ImportAuthSelector {
     Unsupported { known_flow: Option<&'static str> },
 }
 
+enum AuthSelectorState {
+    Unseen,
+    Single(&'static str, AuthKind),
+    Conflicting,
+    Unsupported(Option<&'static str>),
+}
+
+/// Shared engine-profile option classifier for bulk import across URL parameters, ADS/VS Code JSON
+/// options, DBeaver properties/handlers, DataGrip driver-properties, and jTDS `;props`.
+pub(crate) struct ImportOptionClassifier {
+    profile: Option<&'static culprit_core::Profile>,
+    security: Option<culprit_core::connection_security::ConnectionSecuritySpec>,
+    honoured: std::collections::BTreeMap<&'static str, Option<String>>,
+    auth_selector: AuthSelectorState,
+    options_not_imported: Vec<String>,
+    unnamed_options_not_imported: u32,
+}
+
+impl ImportOptionClassifier {
+    pub(crate) fn new(profile: Option<&'static culprit_core::Profile>) -> Self {
+        Self {
+            profile,
+            security: profile.and_then(culprit_core::Profile::connection_security),
+            honoured: std::collections::BTreeMap::new(),
+            auth_selector: AuthSelectorState::Unseen,
+            options_not_imported: Vec::new(),
+            unnamed_options_not_imported: 0,
+        }
+    }
+
+    pub(crate) fn add_unnamed(&mut self, count: u32) {
+        self.unnamed_options_not_imported = self.unnamed_options_not_imported.saturating_add(count);
+    }
+
+    pub(crate) fn absorb(&mut self, key: &str, value: &str) {
+        if let Some(slot) = security_slot(key, self.profile, self.security.as_ref()) {
+            if slot == SecuritySlot::Authentication {
+                match parse_auth_selector(self.profile, value) {
+                    Some((canonical, kind)) => match &self.auth_selector {
+                        AuthSelectorState::Unseen => self.auth_selector = AuthSelectorState::Single(canonical, kind),
+                        AuthSelectorState::Single(existing, _) if *existing == canonical => {}
+                        AuthSelectorState::Single(_, _)
+                        | AuthSelectorState::Conflicting
+                        | AuthSelectorState::Unsupported(_) => {
+                            self.auth_selector = AuthSelectorState::Conflicting;
+                        }
+                    },
+                    None => {
+                        let known = self.profile.and_then(|p| p.unsupported_connection_auth_selector(value));
+                        self.auth_selector = match &self.auth_selector {
+                            AuthSelectorState::Unseen => AuthSelectorState::Unsupported(known),
+                            AuthSelectorState::Unsupported(existing) if *existing == known && known.is_some() => {
+                                AuthSelectorState::Unsupported(known)
+                            }
+                            _ => AuthSelectorState::Conflicting,
+                        };
+                    }
+                }
+            }
+            // TLS slots (Mode, Ca, TrustCertificate, Hostname) are decided by `import::tls::SourceTls`.
+            return;
+        }
+        if let Some(profile) = self.profile {
+            if let Some(canonical) = profile.auth_option(key).or_else(|| profile.connection_option(key)) {
+                let trimmed = value.trim();
+                if trimmed.is_empty() {
+                    self.honoured.insert(canonical, None);
+                    record_not_imported_option(
+                        canonical,
+                        &mut self.options_not_imported,
+                        &mut self.unnamed_options_not_imported,
+                    );
+                } else {
+                    match self.honoured.get(canonical) {
+                        None => {
+                            self.honoured.insert(canonical, Some(trimmed.to_owned()));
+                        }
+                        Some(Some(existing)) if existing == trimmed => {}
+                        Some(_) => {
+                            self.honoured.insert(canonical, None);
+                            record_not_imported_option(
+                                canonical,
+                                &mut self.options_not_imported,
+                                &mut self.unnamed_options_not_imported,
+                            );
+                        }
+                    }
+                }
+                return;
+            }
+            if profile.is_ignored_connection_option(key) {
+                record_not_imported_option(
+                    key,
+                    &mut self.options_not_imported,
+                    &mut self.unnamed_options_not_imported,
+                );
+                return;
+            }
+        }
+        // Credentials (user/password) are never stored, echoed, or surfaced; only safe key names
+        // (<= 64 printable ASCII identifier chars) are carried, others counted.
+        if !is_url_credential_key(key) {
+            record_not_imported_option(
+                key,
+                &mut self.options_not_imported,
+                &mut self.unnamed_options_not_imported,
+            );
+        }
+    }
+
+    pub(crate) fn absorb_non_scalar(&mut self, key: &str) {
+        if let Some(slot) = security_slot(key, self.profile, self.security.as_ref()) {
+            if slot == SecuritySlot::Authentication {
+                self.auth_selector = match &self.auth_selector {
+                    AuthSelectorState::Unseen => AuthSelectorState::Unsupported(None),
+                    _ => AuthSelectorState::Conflicting,
+                };
+            }
+            return;
+        }
+        if let Some(profile) = self.profile
+            && let Some(canonical) = profile.auth_option(key).or_else(|| profile.connection_option(key))
+        {
+            self.honoured.insert(canonical, None);
+            record_not_imported_option(
+                canonical,
+                &mut self.options_not_imported,
+                &mut self.unnamed_options_not_imported,
+            );
+            return;
+        }
+        if !is_url_credential_key(key) {
+            record_not_imported_option(
+                key,
+                &mut self.options_not_imported,
+                &mut self.unnamed_options_not_imported,
+            );
+        }
+    }
+
+    pub(crate) fn apply_to(self, spec: &mut ConnectionSpec) -> (ImportAuthSelector, Vec<String>, u32) {
+        for (canonical, value) in self.honoured {
+            if let Some(value) = value {
+                spec.options.insert(canonical.into(), value);
+            }
+        }
+        let auth_selector = match self.auth_selector {
+            AuthSelectorState::Unseen => ImportAuthSelector::Unseen,
+            AuthSelectorState::Single(_, kind) => {
+                spec.auth = kind.clone();
+                ImportAuthSelector::Selected(kind)
+            }
+            AuthSelectorState::Conflicting => ImportAuthSelector::Conflicting,
+            AuthSelectorState::Unsupported(known_flow) => ImportAuthSelector::Unsupported { known_flow },
+        };
+        (auth_selector, self.options_not_imported, self.unnamed_options_not_imported)
+    }
+}
+
 pub(crate) struct ImportedConnection {
     pub(crate) spec: ConnectionSpec,
-    /// Outcome of any declared `Authentication=` selector in the connection string.
-    pub(crate) auth_selector: ImportAuthSelector,
-    /// Safe key names (<= 64 printable ASCII identifier chars) not imported (never values).
-    pub(crate) options_not_imported: Vec<String>,
-    /// Count of non-imported option keys whose names were omitted as unsafe or overlong.
-    pub(crate) unnamed_options_not_imported: u32,
+    /// Shared classifier pre-populated from URL properties; external tool importers feed their
+    /// structured properties into this same classifier before applying it to `spec`.
+    pub(crate) classifier: ImportOptionClassifier,
 }
 
 fn record_not_imported_option(key: &str, named: &mut Vec<String>, unnamed: &mut u32) {
@@ -59,7 +216,10 @@ fn is_url_credential_key(key: &str) -> bool {
 }
 
 impl ConnectionDraft {
-    fn complete(mut self, profile: Option<&culprit_core::Profile>) -> Result<(ConnectionSpec, Vec<String>)> {
+    fn complete(mut self, profile: Option<&'static culprit_core::Profile>) -> Result<(ConnectionSpec, Vec<String>)> {
+        if self.bare_query_flags > 0 {
+            return Err(invalid_url());
+        }
         let security = profile.and_then(culprit_core::Profile::connection_security);
         validate_and_classify_options(&self.options, profile, security.as_ref())?;
         for (key, value) in self.options {
@@ -76,109 +236,15 @@ impl ConnectionDraft {
         Ok((self.spec, self.ignored_options))
     }
 
-    fn complete_for_import(mut self, profile: Option<&culprit_core::Profile>) -> ImportedConnection {
+    fn complete_for_import(mut self, profile: Option<&'static culprit_core::Profile>) -> ImportedConnection {
         // URL credentials are never carried out of import parsing.
         self.spec.password = None;
-        let security = profile.and_then(culprit_core::Profile::connection_security);
-        let mut options_not_imported = Vec::new();
-        let mut unnamed_options_not_imported = 0u32;
-        let mut honoured: std::collections::BTreeMap<&'static str, Option<String>> = std::collections::BTreeMap::new();
-        enum AuthSelectorState {
-            Unseen,
-            Single(&'static str, AuthKind),
-            Conflicting,
-            Unsupported(Option<&'static str>),
-        }
-        let mut auth_selector = AuthSelectorState::Unseen;
-
+        let mut classifier = ImportOptionClassifier::new(profile);
+        classifier.add_unnamed(self.bare_query_flags);
         for (key, value) in self.options {
-            if let Some(slot) = security_slot(&key, profile, security.as_ref()) {
-                if slot == SecuritySlot::Authentication {
-                    match parse_auth_selector(profile, &value) {
-                        Some((canonical, kind)) => match &auth_selector {
-                            AuthSelectorState::Unseen => auth_selector = AuthSelectorState::Single(canonical, kind),
-                            AuthSelectorState::Single(existing, _) if *existing == canonical => {}
-                            AuthSelectorState::Single(_, _)
-                            | AuthSelectorState::Conflicting
-                            | AuthSelectorState::Unsupported(_) => {
-                                auth_selector = AuthSelectorState::Conflicting;
-                            }
-                        },
-                        None => {
-                            let known = profile.and_then(|p| p.unsupported_connection_auth_selector(&value));
-                            auth_selector = match &auth_selector {
-                                AuthSelectorState::Unseen => AuthSelectorState::Unsupported(known),
-                                AuthSelectorState::Unsupported(existing) if *existing == known && known.is_some() => {
-                                    AuthSelectorState::Unsupported(known)
-                                }
-                                _ => AuthSelectorState::Conflicting,
-                            };
-                        }
-                    }
-                }
-                // TLS slots (Mode, Ca, TrustCertificate, Hostname) are decided by `import::tls::SourceTls`.
-                continue;
-            }
-            if let Some(profile) = profile {
-                if let Some(canonical) = profile.auth_option(&key).or_else(|| profile.connection_option(&key)) {
-                    let trimmed = value.trim();
-                    if trimmed.is_empty() {
-                        honoured.insert(canonical, None);
-                        record_not_imported_option(
-                            canonical,
-                            &mut options_not_imported,
-                            &mut unnamed_options_not_imported,
-                        );
-                    } else {
-                        match honoured.get(canonical) {
-                            None => {
-                                honoured.insert(canonical, Some(trimmed.to_owned()));
-                            }
-                            Some(Some(existing)) if existing == trimmed => {}
-                            Some(_) => {
-                                honoured.insert(canonical, None);
-                                record_not_imported_option(
-                                    canonical,
-                                    &mut options_not_imported,
-                                    &mut unnamed_options_not_imported,
-                                );
-                            }
-                        }
-                    }
-                    continue;
-                }
-                if profile.is_ignored_connection_option(&key) {
-                    record_not_imported_option(&key, &mut options_not_imported, &mut unnamed_options_not_imported);
-                    continue;
-                }
-            }
-            // Credentials in the URL (user/password) and undeclared keys are never stored or echoed;
-            // only safe key names (<= 64 printable ASCII identifier chars) are carried, others counted.
-            if !is_url_credential_key(&key) {
-                record_not_imported_option(&key, &mut options_not_imported, &mut unnamed_options_not_imported);
-            }
+            classifier.absorb(&key, &value);
         }
-
-        for (canonical, value) in honoured {
-            if let Some(value) = value {
-                self.spec.options.insert(canonical.into(), value);
-            }
-        }
-        let auth_selector = match auth_selector {
-            AuthSelectorState::Unseen => ImportAuthSelector::Unseen,
-            AuthSelectorState::Single(_, kind) => {
-                self.spec.auth = kind.clone();
-                ImportAuthSelector::Selected(kind)
-            }
-            AuthSelectorState::Conflicting => ImportAuthSelector::Conflicting,
-            AuthSelectorState::Unsupported(known_flow) => ImportAuthSelector::Unsupported { known_flow },
-        };
-        ImportedConnection {
-            spec: self.spec,
-            auth_selector,
-            options_not_imported,
-            unnamed_options_not_imported,
-        }
+        ImportedConnection { spec: self.spec, classifier }
     }
 }
 
@@ -194,9 +260,78 @@ pub(crate) fn parse_for_import_as(
     picked: Option<EngineId>,
     roster: &Roster,
 ) -> Result<ImportedConnection> {
-    let draft = select_engine(input, picked)?;
+    let mut draft = select_engine(input, picked.clone())?;
+    if let Some(picked_engine) = picked {
+        let final_engine = if picked_engine == engine_ids::POSTGRES && draft.spec.engine == Some(engine_ids::YUGABYTE) {
+            engine_ids::YUGABYTE
+        } else {
+            picked_engine
+        };
+        draft.spec.engine = Some(final_engine);
+    }
     let engine = draft.spec.engine.as_ref().map(|id| roster.require(id)).transpose()?;
     Ok(draft.complete_for_import(engine.map(|owner| owner.spec())))
+}
+
+/// Parse a jTDS SQL Server JDBC URL (`jdbc:jtds:sqlserver://host:port/db;k=v;...`) for bulk import,
+/// refusing `#fragment` in the authority and classifying all `;props` against the target engine profile.
+pub(crate) fn parse_jtds_for_import_as(
+    input: &str,
+    picked: Option<EngineId>,
+    roster: &Roster,
+) -> Result<ImportedConnection> {
+    const PREFIX: &str = "jdbc:jtds:sqlserver://";
+    let input = input.trim();
+    if input.get(..PREFIX.len()).is_none_or(|prefix| !prefix.eq_ignore_ascii_case(PREFIX)) {
+        return Err(invalid_url());
+    }
+    let rest = &input[PREFIX.len()..];
+    let (authority_and_db, props) = rest.split_once(';').unwrap_or((rest, ""));
+    if authority_and_db.contains('#') {
+        return Err(invalid_url());
+    }
+    let (hostport, db) = authority_and_db.split_once('/').unwrap_or((authority_and_db, ""));
+    let (host, port) = split_url_host_port(hostport)?;
+    if host.is_empty() {
+        return Err(invalid_url());
+    }
+    let final_engine = picked.unwrap_or(engine_ids::MSSQL);
+    let owner = roster.require(&final_engine)?;
+    let mut spec = ConnectionSpec {
+        engine: Some(final_engine),
+        host,
+        port,
+        database: Some(db.to_string()).filter(|d| !d.is_empty()),
+        ..Default::default()
+    };
+    let mut classifier = ImportOptionClassifier::new(Some(owner.spec()));
+    if !props.is_empty() {
+        match properties::parse(props, properties::Grammar::Ado) {
+            Ok(pairs) if !pairs.iter().any(|(_, value)| value.starts_with('{')) => {
+                for (key, value) in pairs {
+                    match key.to_ascii_lowercase().as_str() {
+                        "databasename" | "database" => {
+                            if spec.database.is_none() && !value.is_empty() {
+                                spec.database = Some(value);
+                            }
+                        }
+                        "user" | "username" => {
+                            if spec.user.is_none() && !value.is_empty() {
+                                spec.user = Some(value);
+                            }
+                        }
+                        "password" | "pwd" => {}
+                        _ => classifier.absorb(key, &value),
+                    }
+                }
+            }
+            _ => {
+                let count = props.split(';').filter(|segment| !segment.trim().is_empty()).count().max(1);
+                classifier.add_unnamed(u32::try_from(count).unwrap_or(u32::MAX));
+            }
+        }
+    }
+    Ok(ImportedConnection { spec, classifier })
 }
 
 /// Parse credential-bearing input at the point where its connection and owner are resolved.
@@ -385,6 +520,7 @@ fn file_draft(id: &EngineId, file: &FileConnection, raw_input: &str, path: &str)
         },
         options,
         ignored_options: Vec::new(),
+        bare_query_flags: 0,
     })
 }
 
@@ -456,8 +592,11 @@ pub(crate) fn source_properties(input: &str) -> Result<Vec<(String, String)>> {
     let input = input.trim();
     let lower = input.to_ascii_lowercase();
     let properties = if lower.starts_with("jdbc:sqlserver:") || lower.starts_with("jdbc:jtds:sqlserver:") {
-        let input = input.split_once(';').map_or("", |(_, properties)| properties);
-        let parsed = properties::parse(input, properties::Grammar::Ado)?;
+        let (authority, props) = input.split_once(';').unwrap_or((input, ""));
+        if authority.contains('#') {
+            return Err(invalid_url());
+        }
+        let parsed = properties::parse(props, properties::Grammar::Ado)?;
         if parsed.iter().any(|(_, value)| value.starts_with('{')) {
             return Err(invalid_url());
         }
@@ -478,14 +617,24 @@ pub(crate) fn source_properties(input: &str) -> Result<Vec<(String, String)>> {
 }
 
 fn url_properties(query: &str) -> Result<Vec<(String, String)>> {
-    let mut properties = Vec::new();
-    for pair in query.split('&').filter(|pair| !pair.is_empty()) {
-        let Some((key, value)) = pair.split_once('=') else {
-            return Err(invalid_url());
-        };
-        properties.push((decode(key), decode(value)));
+    let (properties, bare_flags) = url_properties_lenient(query);
+    if bare_flags > 0 {
+        return Err(invalid_url());
     }
     Ok(properties)
+}
+
+fn url_properties_lenient(query: &str) -> (Vec<(String, String)>, u32) {
+    let mut properties = Vec::new();
+    let mut bare_flags = 0u32;
+    for pair in query.split('&').filter(|pair| !pair.is_empty()) {
+        if let Some((key, value)) = pair.split_once('=') {
+            properties.push((decode(key), decode(value)));
+        } else {
+            bare_flags = bare_flags.saturating_add(1);
+        }
+    }
+    (properties, bare_flags)
 }
 
 fn parse_url(engine: EngineId, rest: &str) -> Result<ConnectionDraft> {
@@ -521,7 +670,10 @@ fn parse_url(engine: EngineId, rest: &str) -> Result<ConnectionDraft> {
     if !database.is_empty() {
         spec.database = Some(database);
     }
-    finish(spec, url_properties(query)?)
+    let (options, bare_query_flags) = url_properties_lenient(query);
+    let mut draft = finish(spec, options)?;
+    draft.bare_query_flags = bare_query_flags;
+    Ok(draft)
 }
 
 fn parse_ado(input: &str) -> Result<ConnectionDraft> {
@@ -916,7 +1068,7 @@ fn finish(mut spec: ConnectionSpec, options: Vec<(String, String)>) -> Result<Co
     if spec.engine.is_none() {
         spec.engine = guess_engine(&spec.host, spec.port);
     }
-    Ok(ConnectionDraft { spec, options, ignored_options: Vec::new() })
+    Ok(ConnectionDraft { spec, options, ignored_options: Vec::new(), bare_query_flags: 0 })
 }
 
 fn is_azure_sql(host: &str) -> bool {

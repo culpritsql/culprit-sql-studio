@@ -510,10 +510,13 @@ fn parse_vscode_settings(
     // Azure Data Studio: provider + options. VS Code mssql: flat profiles.
     for entry in settings.members("datasource.connections").flat_map(Json::items) {
         let provider = str_at(entry, "providerName").unwrap_or("MSSQL");
-        let mut options = entry.members("options");
-        let selected = options.next_back().unwrap_or(entry);
-        let tls = json_profile_tls(selected, options);
-        if let Some(c) = ads_profile(source, file, provider, selected, tls, roster, &mut skipped) {
+        let options: Vec<&Json> = entry.members("options").collect();
+        let (selected, extra): (&Json, &[&Json]) = match options.split_last() {
+            Some((last, rest)) => (*last, rest),
+            None => (entry, &[]),
+        };
+        let tls = json_profile_tls(selected, extra.iter().copied());
+        if let Some(c) = ads_profile(source, file, provider, selected, extra, tls, roster, &mut skipped) {
             out.push(c);
         }
     }
@@ -523,6 +526,7 @@ fn parse_vscode_settings(
             file,
             "MSSQL",
             profile,
+            &[],
             json_profile_tls(profile, std::iter::empty()),
             roster,
             &mut skipped,
@@ -531,6 +535,40 @@ fn parse_vscode_settings(
         }
     }
     Ok(ParsedCandidates { candidates: out, skipped })
+}
+
+fn absorb_json_option(classifier: &mut connstr::ImportOptionClassifier, key: &str, value: &Json) {
+    match value.scalar() {
+        Some(Value::String(text)) => classifier.absorb(key, text),
+        Some(Value::Bool(flag)) => classifier.absorb(key, if *flag { "true" } else { "false" }),
+        Some(Value::Number(num)) => classifier.absorb(key, &num.to_string()),
+        _ => classifier.absorb_non_scalar(key),
+    }
+}
+
+fn is_ads_structural_key(key: &str) -> bool {
+    matches!(
+        key.to_ascii_lowercase().as_str(),
+        "server"
+            | "host"
+            | "port"
+            | "database"
+            | "dbname"
+            | "user"
+            | "username"
+            | "password"
+            | "pwd"
+            | "connectionstring"
+            | "connectionname"
+            | "profilename"
+            | "databasedisplayname"
+            | "authenticationtype"
+            | "authentication"
+            | "savepassword"
+            | "emptypasswordinput"
+            | "groupid"
+            | "id"
+    )
 }
 
 fn json_profile_tls<'a>(selected: &'a Json, other: impl Iterator<Item = &'a Json>) -> SourceTls {
@@ -544,11 +582,13 @@ fn json_profile_tls<'a>(selected: &'a Json, other: impl Iterator<Item = &'a Json
     tls
 }
 
+#[allow(clippy::too_many_arguments)]
 fn ads_profile(
     source: ImportSource,
     file: &str,
     provider: &str,
     o: &Json,
+    extra: &[&Json],
     tls: SourceTls,
     roster: &Roster,
     skipped: &mut Vec<SkippedImport>,
@@ -561,17 +601,16 @@ fn ads_profile(
         _ => return None,
     };
     let origin = first_str(o, &["connectionName", "profileName", "databaseDisplayName"]);
-    let (mut spec, auth_selector, omitted_options) = match str_at(o, "connectionString") {
+    let (mut spec, mut classifier, admitted) = match str_at(o, "connectionString") {
         Some(cs) => {
             let parsed = connstr::parse_for_import_as(cs, Some(engine.clone()), roster).ok()?;
-            (
-                parsed.spec,
-                parsed.auth_selector,
-                (parsed.options_not_imported, parsed.unnamed_options_not_imported),
-            )
+            let final_engine = parsed.spec.engine.clone()?;
+            let admitted = roster.resolve(&final_engine).ok()?;
+            (parsed.spec, parsed.classifier, admitted)
         }
         None => {
             let server = first_str(o, &["server", "host"])?;
+            let admitted = roster.resolve(&engine).ok()?;
             let mut spec = match engine.as_str() {
                 "mssql" => mssql_server(server)?,
                 _ => ConnectionSpec {
@@ -585,17 +624,20 @@ fn ads_profile(
             }
             spec.database = first_str(o, &["database", "dbname"]).map(str::to_string);
             spec.user = first_str(o, &["user", "userName", "username"]).map(str::to_string);
-            (spec, connstr::ImportAuthSelector::Unseen, (Vec::new(), 0))
+            (spec, connstr::ImportOptionClassifier::new(Some(admitted.spec())), admitted)
         }
     };
-    let engine = if engine == engine_ids::POSTGRES && spec.engine == Some(engine_ids::YUGABYTE) {
-        engine_ids::YUGABYTE
-    } else {
-        engine
-    };
+    let engine = admitted.id();
     spec.engine = Some(engine.clone());
     spec.password = None;
-    let admitted = roster.resolve(&engine).ok()?;
+    for options in extra.iter().copied().chain(std::iter::once(o)) {
+        for (key, value) in options.fields() {
+            if !is_ads_structural_key(key) {
+                absorb_json_option(&mut classifier, key, value);
+            }
+        }
+    }
+    let (auth_selector, options_not_imported, unnamed_options_not_imported) = classifier.apply_to(&mut spec);
     let external = first_str(o, &["authenticationType", "authentication"]).map(parse_ads_auth);
     let (auth, note) = match resolve_import_auth(admitted, external, auth_selector) {
         Ok(resolved) => resolved,
@@ -605,7 +647,16 @@ fn ads_profile(
         }
     };
     spec.auth = auth;
-    candidate(source, file, origin, spec, (None, note), tls, omitted_options, roster)
+    candidate(
+        source,
+        file,
+        origin,
+        spec,
+        (None, note),
+        tls,
+        (options_not_imported, unnamed_options_not_imported),
+        roster,
+    )
 }
 
 /// `tcp:host,1433`, `host,1433` or `host\instance` (named instances need their port).
@@ -713,25 +764,26 @@ fn parse_dbeaver(text: &str, file: &str, roster: &Roster) -> Result<ParsedCandid
         let Some(cfg) = c.get("configuration") else { continue };
         let manual = str_at(cfg, "configurationType").is_none_or(|t| !t.eq_ignore_ascii_case("url"));
         let url = str_at(cfg, "url").filter(|_| !manual);
-        let (mut spec, auth_selector, omitted_options) = match url {
+        let (mut spec, mut classifier, admitted) = match url {
             Some(url) if jtds_url(url) => match datagrip_url(url, Some(engine.clone()), roster) {
-                Some(parsed) => (
-                    parsed.spec,
-                    parsed.auth_selector,
-                    (parsed.options_not_imported, parsed.unnamed_options_not_imported),
-                ),
+                Some(parsed) => {
+                    let Some(final_engine) = parsed.spec.engine.clone() else { continue };
+                    let Ok(admitted) = roster.resolve(&final_engine) else { continue };
+                    (parsed.spec, parsed.classifier, admitted)
+                }
                 None => continue,
             },
             Some(url) => match connstr::parse_for_import_as(url, Some(engine.clone()), roster) {
-                Ok(parsed) => (
-                    parsed.spec,
-                    parsed.auth_selector,
-                    (parsed.options_not_imported, parsed.unnamed_options_not_imported),
-                ),
+                Ok(parsed) => {
+                    let Some(final_engine) = parsed.spec.engine.clone() else { continue };
+                    let Ok(admitted) = roster.resolve(&final_engine) else { continue };
+                    (parsed.spec, parsed.classifier, admitted)
+                }
                 Err(_) => continue,
             },
             _ => {
                 let Some(host) = str_at(cfg, "host") else { continue };
+                let Ok(admitted) = roster.resolve(&engine) else { continue };
                 (
                     ConnectionSpec {
                         engine: Some(engine.clone()),
@@ -740,22 +792,33 @@ fn parse_dbeaver(text: &str, file: &str, roster: &Roster) -> Result<ParsedCandid
                         database: str_at(cfg, "database").map(str::to_string),
                         ..Default::default()
                     },
-                    connstr::ImportAuthSelector::Unseen,
-                    (Vec::new(), 0),
+                    connstr::ImportOptionClassifier::new(Some(admitted.spec())),
+                    admitted,
                 )
             }
         };
-        let engine = if engine == engine_ids::POSTGRES && spec.engine == Some(engine_ids::YUGABYTE) {
-            engine_ids::YUGABYTE
-        } else {
-            engine
-        };
+        let engine = admitted.id();
         spec.engine = Some(engine.clone());
         spec.password = None;
         if let Some(user) = str_at(cfg, "user") {
             spec.user = Some(user.to_string());
         }
-        let Ok(admitted) = roster.resolve(&engine) else { continue };
+        let tls = dbeaver_tls(c, !manual);
+        for properties in cfg.members("properties") {
+            for (key, value) in properties.fields() {
+                absorb_json_option(&mut classifier, key, value);
+            }
+        }
+        for (_, handler) in cfg.members("handlers").flat_map(Json::fields) {
+            if handler.get("enabled").and_then(Json::as_bool) == Some(true) {
+                for properties in handler.members("properties") {
+                    for (key, value) in properties.fields() {
+                        absorb_json_option(&mut classifier, key, value);
+                    }
+                }
+            }
+        }
+        let (auth_selector, options_not_imported, unnamed_options_not_imported) = classifier.apply_to(&mut spec);
         let external = str_at(cfg, "auth-model").map(parse_dbeaver_auth);
         let (auth, note) = match resolve_import_auth(admitted, external, auth_selector) {
             Ok(resolved) => resolved,
@@ -772,19 +835,6 @@ fn parse_dbeaver(text: &str, file: &str, roster: &Roster) -> Result<ParsedCandid
             }
         };
         spec.auth = auth;
-        let tls = dbeaver_tls(c, !manual);
-        if let Some(properties) = cfg.get("properties") {
-            for (key, value) in properties.fields() {
-                if let Some(canonical) = admitted
-                    .spec()
-                    .connection_option(key)
-                    .or_else(|| admitted.spec().auth_option(key))
-                    && let Some(val) = value.as_str().map(str::trim).filter(|v| !v.is_empty())
-                {
-                    set(&mut spec, canonical, val);
-                }
-            }
-        }
         let environment = match str_at(cfg, "type").map(str::to_ascii_lowercase).as_deref() {
             Some("prod") => Some(Environment::Production),
             Some("test") => Some(Environment::Staging),
@@ -798,7 +848,7 @@ fn parse_dbeaver(text: &str, file: &str, roster: &Roster) -> Result<ParsedCandid
             spec,
             (environment, note),
             tls,
-            omitted_options,
+            (options_not_imported, unnamed_options_not_imported),
             roster,
         ) {
             out.push(found);
@@ -870,12 +920,11 @@ fn datagrip_sources(
         let picked = yugabyte_driver(&driver).then_some(engine_ids::YUGABYTE);
         let Some(parsed) = datagrip_url(url, picked, roster) else { continue };
         let mut spec = parsed.spec;
-        let auth_selector = parsed.auth_selector;
-        let omitted_options = (parsed.options_not_imported, parsed.unnamed_options_not_imported);
+        let mut classifier = parsed.classifier;
         let engine = if spec.engine == Some(engine_ids::POSTGRES) && yugabyte_driver(&driver) {
             engine_ids::YUGABYTE
         } else {
-            spec.engine.unwrap_or(engine_ids::POSTGRES)
+            spec.engine.clone().unwrap_or(engine_ids::POSTGRES)
         };
         spec.password = None;
         let uuid = ds.attribute("uuid").unwrap_or("");
@@ -883,6 +932,22 @@ fn datagrip_sources(
             spec.user = Some(user.clone());
         }
         let Ok(admitted) = roster.resolve(&engine) else { continue };
+        let mut tls = SourceTls::from_url(Some(url));
+        for property in ds
+            .children()
+            .filter(|node| node.has_tag_name("driver-properties"))
+            .flat_map(|node| node.children().filter(|node| node.has_tag_name("property")))
+        {
+            if let Some(key) = property.attribute("name") {
+                let value = property.attribute("value").or_else(|| property.text());
+                tls.record(key, value);
+                match value {
+                    Some(v) => classifier.absorb(key, v),
+                    None => classifier.absorb_non_scalar(key),
+                }
+            }
+        }
+        let (auth_selector, options_not_imported, unnamed_options_not_imported) = classifier.apply_to(&mut spec);
         let external = child("auth-provider").filter(|s| !s.is_empty()).map(parse_datagrip_auth);
         let (auth, note) = match resolve_import_auth(admitted, external, auth_selector) {
             Ok(resolved) => resolved,
@@ -900,16 +965,6 @@ fn datagrip_sources(
         };
         spec.auth = auth;
         spec.engine = Some(engine);
-        let mut tls = SourceTls::from_url(Some(url));
-        for property in ds
-            .children()
-            .filter(|node| node.has_tag_name("driver-properties"))
-            .flat_map(|node| node.children().filter(|node| node.has_tag_name("property")))
-        {
-            if let Some(key) = property.attribute("name") {
-                tls.record(key, property.attribute("value").or_else(|| property.text()));
-            }
-        }
         if let Some(found) = candidate(
             ImportSource::Datagrip,
             file,
@@ -917,7 +972,7 @@ fn datagrip_sources(
             spec,
             (None, note),
             tls,
-            omitted_options,
+            (options_not_imported, unnamed_options_not_imported),
             roster,
         ) {
             out.push(found);
@@ -944,28 +999,10 @@ fn datagrip_user_names(doc: &roxmltree::Document) -> BTreeMap<String, String> {
     out
 }
 
-/// JDBC URLs, including jTDS (`jdbc:jtds:sqlserver://host:port/db`) which `connstr` doesn't speak.
+/// JDBC URLs, including jTDS (`jdbc:jtds:sqlserver://host:port/db;k=v`) which `connstr` parses for import.
 fn datagrip_url(url: &str, picked: Option<EngineId>, roster: &Roster) -> Option<connstr::ImportedConnection> {
-    let lower = url.to_ascii_lowercase();
-    if let Some(rest) = lower.strip_prefix("jdbc:jtds:sqlserver://").map(|_| &url["jdbc:jtds:sqlserver://".len()..]) {
-        let rest = rest.split(';').next().unwrap_or(rest);
-        let (hostport, db) = rest.split_once('/').unwrap_or((rest, ""));
-        let (host, port) = match hostport.rsplit_once(':') {
-            Some((h, p)) => (h, p.parse().ok()),
-            None => (hostport, None),
-        };
-        return Some(connstr::ImportedConnection {
-            spec: ConnectionSpec {
-                engine: Some(engine_ids::MSSQL),
-                host: host.to_string(),
-                port,
-                database: Some(db.to_string()).filter(|d| !d.is_empty()),
-                ..Default::default()
-            },
-            auth_selector: connstr::ImportAuthSelector::Unseen,
-            options_not_imported: Vec::new(),
-            unnamed_options_not_imported: 0,
-        });
+    if jtds_url(url) {
+        return connstr::parse_jtds_for_import_as(url, picked, roster).ok();
     }
     connstr::parse_for_import_as(url, picked, roster).ok().filter(|p| p.spec.engine.is_some() && !p.spec.host.is_empty())
 }
@@ -986,10 +1023,6 @@ fn port_of(v: &Json) -> Option<u16> {
         Value::String(s) => s.trim().parse().ok(),
         _ => None,
     }
-}
-
-fn set(spec: &mut ConnectionSpec, key: &str, value: &str) {
-    spec.options.insert(key.to_string(), value.to_string());
 }
 
 fn is_local(host: &str) -> bool {
@@ -1125,10 +1158,40 @@ fn dedupe(list: &mut Vec<SourceCandidate>) {
                 k.row.user = k.row.user.take().or(c.user);
                 k.row.note = k.row.note.take().or(c.note);
                 k.tls.combine(tls);
-                for (key, value) in c.options {
-                    k.row.options.entry(key).or_insert(value);
-                }
                 for key in c.options_not_imported {
+                    if !k.row.options_not_imported.iter().any(|existing| existing.eq_ignore_ascii_case(&key)) {
+                        k.row.options_not_imported.push(key);
+                    }
+                }
+                let mut conflicted_keys = Vec::new();
+                for (key, value) in c.options {
+                    let already_not_imported =
+                        k.row.options_not_imported.iter().any(|existing| existing.eq_ignore_ascii_case(&key));
+                    if already_not_imported {
+                        conflicted_keys.push(key);
+                        continue;
+                    }
+                    match k.row.options.get(&key) {
+                        None => {
+                            k.row.options.insert(key, value);
+                        }
+                        Some(existing) if existing.trim() == value.trim() => {}
+                        Some(_) => {
+                            conflicted_keys.push(key);
+                        }
+                    }
+                }
+                let dropped_from_existing: Vec<String> = k
+                    .row
+                    .options
+                    .keys()
+                    .filter(|key| {
+                        k.row.options_not_imported.iter().any(|existing| existing.eq_ignore_ascii_case(key))
+                    })
+                    .cloned()
+                    .collect();
+                for key in conflicted_keys.into_iter().chain(dropped_from_existing) {
+                    k.row.options.remove(&key);
                     if !k.row.options_not_imported.iter().any(|existing| existing.eq_ignore_ascii_case(&key)) {
                         k.row.options_not_imported.push(key);
                     }
