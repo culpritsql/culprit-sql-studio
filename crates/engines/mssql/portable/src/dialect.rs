@@ -64,11 +64,28 @@ impl Dialect for Mssql {
     }
 }
 
+/// SQL Server's `sysname` identifier length limit (128 UTF-16/Unicode characters).
+pub const MAX_SYSNAME_CHARS: usize = 128;
+
+fn is_forbidden_tsql_ddl_char(ch: char) -> bool {
+    ch.is_control()
+        || matches!(
+            ch,
+            '\u{200E}'
+                | '\u{200F}'
+                | '\u{2028}'
+                | '\u{2029}'
+                | '\u{202A}'..='\u{202E}'
+                | '\u{2066}'..='\u{2069}'
+                | '\u{FEFF}'
+        )
+}
+
 /// Quote a T-SQL Unicode string literal (`N'...'`), doubling single quotes and rejecting
-/// NUL, line breaks, and control characters that could split a script batch (`GO`) or break
-/// out of DDL comments.
+/// names over 128 characters (`sysname`), NUL, line breaks, BiDi/format overrides, and
+/// control characters that could split a script batch (`GO`) or spoof DDL.
 pub fn quote_unicode_string(value: &str) -> culprit_model::Result<String> {
-    if value.chars().any(|ch| ch.is_control() || matches!(ch, '\u{2028}' | '\u{2029}')) {
+    if value.chars().count() > MAX_SYSNAME_CHARS || value.chars().any(is_forbidden_tsql_ddl_char) {
         return Err(culprit_model::Error::invalid(culprit_model::t!("collection.invalid_source")));
     }
     let mut quoted = String::with_capacity(value.len() + 3);
@@ -84,17 +101,14 @@ pub fn quote_unicode_string(value: &str) -> culprit_model::Result<String> {
     Ok(quoted)
 }
 
-/// Quote a T-SQL Extended Events session identifier, rejecting empty names, NUL, line breaks,
-/// and control characters. Simple non-keyword ASCII identifiers stay unquoted; all other valid
-/// names are bracket-quoted with `]` doubled.
+/// Quote a T-SQL Extended Events session identifier unconditionally as `[...]` with `]` doubled,
+/// rejecting empty names, names over 128 characters (`sysname`), NUL, line breaks, BiDi/format
+/// overrides, and control characters.
 pub fn quote_event_session_identifier(name: &str) -> culprit_model::Result<String> {
-    if name.is_empty() || name.chars().any(|ch| ch.is_control() || matches!(ch, '\u{2028}' | '\u{2029}')) {
+    if name.is_empty() || name.chars().count() > MAX_SYSNAME_CHARS || name.chars().any(is_forbidden_tsql_ddl_char) {
         return Err(culprit_model::Error::invalid(culprit_model::t!("collection.invalid_source")));
     }
-    let simple = name.starts_with(|ch: char| ch.is_ascii_alphabetic() || ch == '_')
-        && name.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
-        && !MSSQL_STATEMENTS.iter().any(|kw| kw.eq_ignore_ascii_case(name));
-    Ok(if simple { name.to_owned() } else { Mssql.quote(name) })
+    Ok(Mssql.quote(name))
 }
 
 fn mutating_function(_: &str) -> bool {

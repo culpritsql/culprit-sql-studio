@@ -1694,7 +1694,7 @@ fn an_escalation_lists_the_writes_to_its_own_table() {
     assert_eq!(listed, vec![("5", Some("Changes about 1 row a run."))]);
     let fix = f.fix.clone().unwrap();
     let sql = fix.sql.unwrap_or_default();
-    assert!(!sql.contains("DELETE TOP") && sql.contains("CREATE EVENT SESSION culprit_lock_escalation"), "{sql}");
+    assert!(!sql.contains("DELETE TOP") && sql.contains("CREATE EVENT SESSION [culprit_lock_escalation]"), "{sql}");
     assert!(
         fix.summary.starts_with(
             "None of the statements in the query history changes thousands of rows of order_items at once"
